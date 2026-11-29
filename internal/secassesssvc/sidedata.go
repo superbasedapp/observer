@@ -56,6 +56,8 @@ var sideCaps = map[string]int{
 	SideTree:   64 << 10,
 	SideModel:  maxSideModel,
 	SideProbes: 1 << 20,
+	// The LLM red team's checkpoint (llmrt_store.go): one JSON line per attempt.
+	SideLLMRTAttempts: maxSideAttempts,
 }
 
 // MaxSideTree is the cap of tree.json, for callers that fit a snapshot to it.
@@ -92,6 +94,10 @@ func NewSideData(dir string) *SideData { return &SideData{dir: dir} }
 
 // Side returns the side data that belongs to this run record.
 func (s *Store) Side() *SideData { return s.side }
+
+// RecordPath is the path of the run record file ("" for a keep-nothing store):
+// the key the process-wide registries of this record (SharedRunners) use.
+func (s *Store) RecordPath() string { return s.path }
 
 func (d *SideData) path(runID, name string) (string, error) {
 	if !secassess.ValidRunID(runID) {

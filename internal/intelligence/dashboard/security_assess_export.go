@@ -50,6 +50,9 @@ func (s *Server) handleSecurityAssessExport(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	if s.securityAssessLLMRTExport(w, r) {
+		return
+	}
 	q := r.URL.Query()
 	format := -1
 	for i, f := range securityAssessExportFormats {

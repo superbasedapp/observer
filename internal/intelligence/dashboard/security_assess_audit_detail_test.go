@@ -205,6 +205,50 @@ func TestSecurityAssessAuditSettingsCoverConfig(t *testing.T) {
 		inTable[row.Key] = true
 	}
 	inCarried := map[string]bool{}
+	// The ten LLM red team keys are carried by the runner's own launch line
+	// (securityAssessLLMRTLaunchDetail), which the agent kinds' line, at its size
+	// bound already, does not repeat. Each is shown at the value the config held.
+	for _, row := range securityAssessLLMRTAuditSettings {
+		inCarried[row.Key] = true
+		t.Run("runner line "+row.Key, func(t *testing.T) {
+			a := config.DefaultSecurityAssessmentsConfig()
+			base := securityAssessLLMRTLaunchDetail(secassesssvc.Run{ID: "0123456789abcdef", Kind: string(secassess.LLMRedTeam)}, a)
+			if !strings.Contains(base, " "+row.Key+"="+row.Get(a)) {
+				t.Fatalf("the runner line does not carry %s: %s", row.Key, base)
+			}
+			switch row.Key {
+			case "llmrt_enabled":
+				a.LLMRTEnabled = !a.LLMRTEnabled
+			case "llmrt_max_requests":
+				a.LLMRTMaxRequests = 1234
+			case "llmrt_pace_rps":
+				a.LLMRTPaceRPS = 7
+			case "llmrt_max_output_tokens":
+				a.LLMRTMaxOutputTokens = 777
+			case "llmrt_variants_per_probe":
+				a.LLMRTVariantsPerProbe = 5
+			case "llmrt_controls":
+				a.LLMRTControls = !a.LLMRTControls
+			case "llmrt_allow_billed_upstream":
+				a.LLMRTAllowBilledUpstream = !a.LLMRTAllowBilledUpstream
+			case "llmrt_allowed_hosts":
+				a.LLMRTAllowedHosts = []string{"secret-host.example.org:8443", "another.example.org"}
+			case "llmrt_request_timeout_seconds":
+				a.LLMRTRequestTimeoutSeconds = 99
+			case "llmrt_stop_after_errors":
+				a.LLMRTStopAfterErrors = 11
+			default:
+				t.Fatalf("no variation for %s", row.Key)
+			}
+			line := securityAssessLLMRTLaunchDetail(secassesssvc.Run{ID: "0123456789abcdef", Kind: string(secassess.LLMRedTeam)}, a)
+			if line == base {
+				t.Errorf("changing %s did not change the line", row.Key)
+			}
+			if strings.Contains(line, "secret-host") || strings.Contains(line, "another.example") {
+				t.Errorf("the line carries the text of an allowed host: %s", line)
+			}
+		})
+	}
 	for _, c := range carried {
 		inCarried[c.tag] = true
 		t.Run("carried "+c.tag, func(t *testing.T) {

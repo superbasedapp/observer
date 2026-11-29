@@ -106,6 +106,11 @@ func SchemaExample(in SchemaInput) string {
 		ex = ptExample
 	case ContractRetest:
 		ex = rtExample
+	case ContractLLMRT:
+		// Observer writes this contract itself (no agent, no prompt), so there is
+		// no example for an agent to copy; SchemaBlock refuses it for the same
+		// reason.
+		return ""
 	default:
 		return ""
 	}

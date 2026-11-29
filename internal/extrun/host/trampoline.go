@@ -6,6 +6,7 @@ import (
 	"io"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 // The trampoline (roadmap F0-2 follow-ups, JSP-12 finding 1): caps are
@@ -118,6 +119,11 @@ type statusLog struct {
 	done      chan struct{}
 	readyCh   chan struct{}
 	readyOnce sync.Once
+	// readyAt is when the first ready message arrived, and endAt when the
+	// pipe reached EOF (zero until then). In exec mode the pipe is
+	// close-on-exec, so EOF is the moment the exec succeeded.
+	readyAt time.Time
+	endAt   time.Time
 }
 
 func newStatusLog() *statusLog {
@@ -129,6 +135,11 @@ func newStatusLog() *statusLog {
 func (l *statusLog) read(r io.Reader) {
 	defer close(l.done)
 	defer l.readyOnce.Do(func() { close(l.readyCh) })
+	defer func() {
+		l.mu.Lock()
+		l.endAt = time.Now()
+		l.mu.Unlock()
+	}()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4096), 64<<10)
 	for sc.Scan() {
@@ -138,6 +149,9 @@ func (l *statusLog) read(r io.Reader) {
 		}
 		l.mu.Lock()
 		l.msgs = append(l.msgs, m)
+		if m.Ev == evReady && l.readyAt.IsZero() {
+			l.readyAt = time.Now()
+		}
 		l.mu.Unlock()
 		if m.Ev == evReady {
 			l.readyOnce.Do(func() { close(l.readyCh) })
@@ -155,6 +169,14 @@ func (l *statusLog) last(ev string) (trampolineStatus, bool) {
 		}
 	}
 	return trampolineStatus{}, false
+}
+
+// times returns when the first ready message arrived and when the pipe
+// reached EOF; either is zero when it has not happened (yet).
+func (l *statusLog) times() (readyAt, endAt time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.readyAt, l.endAt
 }
 
 // failure returns a one-line start error when the trampoline reported one

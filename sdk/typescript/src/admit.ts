@@ -90,6 +90,23 @@ export interface Verdict {
    * for any other refusal.
    */
   planRefusal?: PlanRefusalError;
+  // App approvals (lane W3-APPROVALS): the org's answer to a deferred ask,
+  // or to consumeApproval(). Each is "" (or 0) when the body lacks it, as
+  // every answer from a server without app approvals does.
+  /** `approval_required` on a deferred ask, `approval_already_used` on a second use, else "". */
+  code: string;
+  /** The approval the answer is about ("" when none). */
+  approvalId: string;
+  /**
+   * `pending`, `approved`, `denied`, `expired`, `consumed` or `invalidated`;
+   * `unavailable` when the org could not park the approval (the ask is then
+   * answered as without defer); "" when none.
+   */
+  approvalStatus: string;
+  /** How long to wait before polling the approval again, in ms (0 when the answer names none). */
+  retryAfterMs: number;
+  /** When the approval expires (RFC 3339; "" when none). */
+  expiresAt: string;
 }
 
 export interface AdmitOptions {
@@ -118,6 +135,45 @@ export interface AdmitOptions {
   timeoutMs?: number;
   /** Deny when no decision could be obtained. Env: SUPERBASED_ADMISSION_FAIL_CLOSED. Default false. */
   failClosed?: boolean;
+  // App approvals (lane W3-APPROVALS). Sent only to the organization's admit
+  // route (`<orgUrl>/v1/sdk/admit`), never to a machine's admission check;
+  // an option left unset is not sent.
+  /** The tool call being admitted; an approval is bound to it. */
+  tool?: string;
+  /** The tool call's arguments, a JSON object; an approval is bound to them. */
+  args?: Record<string, unknown>;
+  /** The run the call belongs to; an approval is bound to it. */
+  runId?: string;
+  /** The member (id or email) who should decide; they must be on the organization's reviewer list. */
+  reviewer?: string;
+  /**
+   * Wait for a person on an `ask`: with the organization's app approvals on,
+   * the answer is `allowed: false`, `code: "approval_required"` and an
+   * `approvalId` to wait on ({@link waitForApproval}) and redeem
+   * (`consumeApproval`). Sent only when true.
+   */
+  defer?: boolean;
+}
+
+/** The app approval fields admit() sends to the org's admit route: only those the caller set. */
+function deferFields(opts: AdmitOptions): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (opts.tool) out.tool = opts.tool;
+  if (opts.args !== undefined && opts.args !== null) out.args = opts.args;
+  if (opts.runId) out.run_id = opts.runId;
+  if (opts.reviewer) out.reviewer = opts.reviewer;
+  if (opts.defer === true) out.defer = true;
+  return out;
+}
+
+/** Whether the check goes to the organization's admit route: the org's URL, or an endpoint on its `/v1/sdk/admit` path. */
+function isOrgAdmission(target: Target): boolean {
+  if (target.org) return true;
+  try {
+    return new URL(target.url).pathname.replace(/\/+$/, "").endsWith(SDK_ADMIT_PATH);
+  } catch {
+    return false;
+  }
 }
 
 const advertised = new Map<string, number>();
@@ -271,6 +327,11 @@ export function parseVerdict(body: unknown): Verdict | null {
     verdictId: typeof vid === "string" || (typeof vid === "number" && Number.isFinite(vid)) ? String(vid) : "",
     httpStatus: 0,
     error: "",
+    code: str(d, "code"),
+    approvalId: str(d, "approval_id"),
+    approvalStatus: str(d, "approval_status"),
+    retryAfterMs: num(d, "retry_after_ms"),
+    expiresAt: str(d, "expires_at"),
   };
 }
 
@@ -314,7 +375,8 @@ function machineAdmissionUrl(): string {
   return runtime.admissionUrl || (s ? s.nodeUrl + MACHINE_ADMISSION_PATH : DEFAULT_ADMISSION_ENDPOINT);
 }
 
-function activeTraceId(): string {
+/** The active span's trace id ("" when none). */
+export function activeTraceId(): string {
   try {
     const ctx = trace.getActiveSpan()?.spanContext();
     if (ctx && /^[0-9a-f]{32}$/.test(ctx.traceId) && !/^0+$/.test(ctx.traceId)) return ctx.traceId;
@@ -352,6 +414,11 @@ function degraded(cause: string, failClosed: boolean, started: number, httpStatu
     verdictId: "",
     httpStatus,
     error: error.slice(0, 300),
+    code: "",
+    approvalId: "",
+    approvalStatus: "",
+    retryAfterMs: 0,
+    expiresAt: "",
   };
 }
 
@@ -379,6 +446,12 @@ export function serviceName(env: Env): string {
  *
  * Never rejects. When no decision can be obtained it admits, unless
  * `failClosed` is set; `degraded` says why.
+ *
+ * App approvals: with `defer: true` (and the call's `tool`, `args`, `runId`,
+ * `reviewer`), an `ask` the organization routes to a person answers
+ * `allowed: false`, `code: "approval_required"` and an `approvalId`: wait
+ * with `waitForApproval`, then redeem the decision once with
+ * `consumeApproval`. These options go to the organization only.
  */
 export async function admit(message: string, opts: AdmitOptions = {}): Promise<Verdict> {
   const started = Date.now();
@@ -394,7 +467,7 @@ export async function admit(message: string, opts: AdmitOptions = {}): Promise<V
     // else init's process-wide value (contract section 2), as in Python.
     const cur = getCurrentAttributes();
     const s = runtime.settings;
-    const payload = JSON.stringify({
+    const fields = {
       text: message == null ? "" : String(message),
       tenant: opts.tenant || cur.tenant || s?.tenant || "",
       user: opts.user || cur.user || s?.user || "",
@@ -404,9 +477,13 @@ export async function admit(message: string, opts: AdmitOptions = {}): Promise<V
       service: serviceName(env),
       trace_id: opts.traceId ?? activeTraceId(),
       request_id: opts.requestId ?? "",
-    });
+    };
+    // The app approval fields go to the org's admit route only, never to a
+    // machine (W3-APPROVALS); the fallback below sends the plain payload.
+    const payload = JSON.stringify(fields);
+    const first = isOrgAdmission(target) ? JSON.stringify({ ...fields, ...deferFields(opts) }) : payload;
     const key = opts.apiKey ?? (target.sendKey ? (runtime.settings?.apiKey || env.SUPERBASED_API_KEY || "") : "");
-    let v = await post(url, key, payload, opts, failClosed, started);
+    let v = await post(url, key, first, opts, failClosed, started);
     if (target.org && !v.degraded && v.mode === "off") {
       // The org has no admission policy, so it made no decision (L-05).
       // Under destination both, this machine's policy decides (the key never

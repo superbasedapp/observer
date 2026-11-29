@@ -1,0 +1,6 @@
+#0 content done_all
+    text(0,0) "Paris is the capital of France." snapshot done path=[choices 0 message content]
+    tool_call(0,0) "{\"q\":\"France\"}" snapshot done path=[choices 0 message tool_calls 0 function arguments] name="lookup"
+parts:
+  text(0,0) name="" text="Paris is the capital of France."
+  tool_call(0,0) name="lookup" text="{\"q\":\"France\"}"

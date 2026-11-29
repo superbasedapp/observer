@@ -1,15 +1,22 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
   CODE_SECURITY_SETTINGS,
   codeSecurityCardVisible,
   codeSecurityFieldPaths,
+  codeSecurityHostsDraft,
+  codeSecurityHostsFromText,
+  codeSecurityHostsProblem,
+  codeSecurityHostsToText,
   codeSecurityOptionLabel,
   codeSecurityParse,
   codeSecurityPatch,
   codeSecurityRows,
   codeSecurityValue,
+  LLMRT_HOSTS_MAX_ENTRIES,
+  LLMRT_HOST_MAX_CHARS,
 } from "./codeSecuritySettings.ts";
 import type { ComponentsView } from "./componentState.ts";
 
@@ -130,6 +137,16 @@ test("every row is complete and keyed under security.", () => {
     "Security.Assessments.DisplayRedaction",
     "Security.Assessments.DiagramMaxNodes",
     "Security.Assessments.DiagramLabelChars",
+    "Security.Assessments.LLMRTEnabled",
+    "Security.Assessments.LLMRTMaxRequests",
+    "Security.Assessments.LLMRTPaceRPS",
+    "Security.Assessments.LLMRTMaxOutputTokens",
+    "Security.Assessments.LLMRTVariantsPerProbe",
+    "Security.Assessments.LLMRTControls",
+    "Security.Assessments.LLMRTAllowBilledUpstream",
+    "Security.Assessments.LLMRTAllowedHosts",
+    "Security.Assessments.LLMRTRequestTimeoutSeconds",
+    "Security.Assessments.LLMRTStopAfterErrors",
     "Security.Licenses.Deny",
     "Security.Licenses.Allow",
     "Security.Licenses.Unknown",
@@ -210,6 +227,16 @@ test("a row shows only while its owning component is active", () => {
     "security.assessments.display_redaction",
     "security.assessments.diagram_max_nodes",
     "security.assessments.diagram_label_chars",
+    "security.assessments.llmrt_enabled",
+    "security.assessments.llmrt_max_requests",
+    "security.assessments.llmrt_pace_rps",
+    "security.assessments.llmrt_max_output_tokens",
+    "security.assessments.llmrt_variants_per_probe",
+    "security.assessments.llmrt_controls",
+    "security.assessments.llmrt_allow_billed_upstream",
+    "security.assessments.llmrt_allowed_hosts",
+    "security.assessments.llmrt_request_timeout_seconds",
+    "security.assessments.llmrt_stop_after_errors",
   ];
   const root = ["security.retention.days", ...scanning, "security.mcp.tools", "security.statusline.segment", "security.notify.critical", ...assessments];
   assert.deepEqual(keys(codeSecurityRows(v([["security", "active"]]), all)), root);
@@ -379,4 +406,120 @@ test("a picker value of 1 is labelled with the singular unit, and every other co
     if (!r.unit || !r.values.includes(1)) continue;
     assert.doesNotMatch(codeSecurityOptionLabel(r, 1), /^1 (lines|files|nodes|days|hours|minutes|seconds|requests|characters|entries|findings|jobs)\b/, `${r.key} reads ${codeSecurityOptionLabel(r, 1)}`);
   }
+});
+
+
+test("the LLM red team's ten rows follow the diagram settings; the switch and the spend switch are off by default, and the hosts row is the one list preset", () => {
+  const keys = CODE_SECURITY_SETTINGS.map((r) => r.key);
+  const at = keys.indexOf("security.assessments.llmrt_enabled");
+  assert.equal(keys[at - 1], "security.assessments.diagram_label_chars");
+  assert.equal(keys.slice(at).filter((k) => k.startsWith("security.assessments.llmrt_")).length, 10);
+  const row = (k: string) => CODE_SECURITY_SETTINGS.find((r) => r.key === `security.assessments.${k}`)!;
+  for (const k of ["llmrt_enabled", "llmrt_allow_billed_upstream"]) {
+    assert.equal(row(k).defaultValue, false, `${k} is off by default`);
+    assert.deepEqual(row(k).values, [true, false]);
+  }
+  assert.equal(row("llmrt_controls").defaultValue, true);
+  assert.deepEqual(row("llmrt_max_requests").values, [100, 300, 1000, 2500, 5000]);
+  assert.equal(row("llmrt_max_requests").defaultValue, 300);
+  assert.equal(row("llmrt_pace_rps").defaultValue, 2);
+  assert.equal(row("llmrt_max_output_tokens").defaultValue, 256);
+  assert.equal(row("llmrt_variants_per_probe").defaultValue, 2);
+  assert.equal(row("llmrt_request_timeout_seconds").defaultValue, 60);
+  assert.equal(row("llmrt_stop_after_errors").defaultValue, 5);
+  const hosts = row("llmrt_allowed_hosts");
+  assert.equal(hosts.values.length, 1);
+  assert.equal(hosts.values[0], hosts.defaultValue, "the one preset is the default, the same array");
+  assert.deepEqual(hosts.defaultValue, []);
+  // The row is an editor (review item 9): the developer writes the hosts, one on each line, in the dashboard. Its words name no command and no config key (the copy rules).
+  assert.equal(hosts.editor, "hosts");
+  assert.match(hosts.help, /one host, or host and port, on each line/);
+  assert.doesNotMatch(hosts.help, /observer config|config\.toml|llmrt_|security\.assessments|configuration file/);
+  assert.match(row("llmrt_allow_billed_upstream").help, /may spend your own budget, in the tokens its plan shows/);
+  assert.match(row("llmrt_max_requests").help, /findings are never capped, only this budget/);
+});
+
+// ---- the hosts editor (review item 9) ----
+
+const hostsRow = () => CODE_SECURITY_SETTINGS.find((r) => r.key === "security.assessments.llmrt_allowed_hosts")!;
+const goSource = (rel: string) => readFileSync(new URL(`../../../${rel}`, import.meta.url), "utf8");
+
+test("the editor's two limits are the configuration file's (read from the Go source)", () => {
+  const src = goSource("internal/config/security_assess.go");
+  assert.equal(Number(src.match(/securityAssessmentsMaxLLMRTHosts\s*=\s*(\d+)/)?.[1]), LLMRT_HOSTS_MAX_ENTRIES);
+  assert.equal(Number(src.match(/securityAssessmentsMaxLLMRTHostChars\s*=\s*(\d+)/)?.[1]), LLMRT_HOST_MAX_CHARS);
+});
+
+test("the editor holds a list to the configuration file's rules: the Go side's shared cases, row by row", () => {
+  const fixture = JSON.parse(goSource("internal/secassess/testdata/llmrt_allowed_hosts_cases.json")) as { cases: { name: string; hosts: string[]; bad: string }[] };
+  assert.ok(fixture.cases.length >= 20);
+  for (const c of fixture.cases) {
+    const problem = codeSecurityHostsProblem(c.hosts);
+    if (c.bad === "") assert.equal(problem, "", c.name);
+    else assert.ok(problem.toLowerCase().includes(c.bad), `${c.name}: "${problem}" does not hold "${c.bad}"`);
+    // An entry is never echoed, only its place in the list.
+    for (const h of c.hosts) if (h !== "" && h.length < 100) assert.ok(!problem.includes(h), `${c.name}: echoes ${h}`);
+  }
+});
+
+test("what is typed is read one host a line, a comma also separating, blanks left out and entries kept as written", () => {
+  assert.deepEqual(codeSecurityHostsFromText(""), []);
+  assert.deepEqual(codeSecurityHostsFromText("  \n \r\n"), []);
+  assert.deepEqual(codeSecurityHostsFromText("a.example.org\n  b.example.org:8443 \r\n\nc.example.org"), ["a.example.org", "b.example.org:8443", "c.example.org"]);
+  assert.deepEqual(codeSecurityHostsFromText("a.example.org, b.example.org"), ["a.example.org", "b.example.org"]);
+  // A space inside an entry is a mistake the check names, not something the editor tidies.
+  assert.deepEqual(codeSecurityHostsFromText("a b.example.org"), ["a b.example.org"]);
+  assert.notEqual(codeSecurityHostsProblem(codeSecurityHostsFromText("a b.example.org")), "");
+  assert.equal(codeSecurityHostsToText(["a.example.org", "b.example.org"]), "a.example.org\nb.example.org");
+  assert.equal(codeSecurityHostsToText([]), "");
+  // Text and list round-trip.
+  const hosts = ["gateway.example.org", "[::1]:8443"];
+  assert.deepEqual(codeSecurityHostsFromText(codeSecurityHostsToText(hosts)), hosts);
+});
+
+test("the hosts row reads any list of strings from the config, writes only a list the file accepts, and shows the empty list for a nil one", () => {
+  const row = hostsRow();
+  const at = (v: unknown) => ({ Security: { Assessments: { LLMRTAllowedHosts: v } } });
+  assert.deepEqual(codeSecurityValue(at(["gateway.example.org", "[::1]:8443"]), row), ["gateway.example.org", "[::1]:8443"], "a hand-written list is shown, not read as unavailable");
+  assert.deepEqual(codeSecurityValue(at([]), row), []);
+  assert.deepEqual(codeSecurityValue(at(null), row), []);
+  assert.equal(codeSecurityValue(at("gateway.example.org"), row), null);
+  assert.equal(codeSecurityValue(at([1, 2]), row), null);
+  assert.equal(codeSecurityValue({}, row), null);
+  // The patch: the key, the new list and the old one; null when nothing changes or the file would refuse it.
+  assert.deepEqual(codeSecurityPatch(row, [], ["a.example.org"]), { key: row.key, value: ["a.example.org"], was: [] });
+  assert.deepEqual(codeSecurityPatch(row, ["a.example.org"], []), { key: row.key, value: [], was: ["a.example.org"] });
+  assert.equal(codeSecurityPatch(row, ["a.example.org"], ["a.example.org"]), null);
+  assert.equal(codeSecurityPatch(row, [], ["bad host"]), null);
+  assert.equal(codeSecurityPatch(row, [], Array.from({ length: 17 }, (_, i) => `h${i}.example.org`)), null);
+  assert.equal(codeSecurityPatch(row, null, ["a.example.org"]), null);
+  assert.equal(codeSecurityPatch(row, [], "a.example.org"), null);
+});
+
+test("the default label and contract coverage of the hosts row are unchanged: its one preset is the empty list", () => {
+  const row = hostsRow();
+  assert.equal(codeSecurityOptionLabel(row, []), "None (default)");
+  assert.equal(codeSecurityParse(row, ""), row.values[0]);
+});
+
+test("the editor's draft: nothing typed shows the held list, a problem is said only once the list differs, and a list with a problem cannot be saved", () => {
+  const held = ["gateway.example.org"];
+  assert.deepEqual(codeSecurityHostsDraft(held, null), { text: "gateway.example.org", hosts: held, dirty: false, problem: "", canSave: false });
+  assert.deepEqual(codeSecurityHostsDraft([], null), { text: "", hosts: [], dirty: false, problem: "", canSave: false });
+  const added = codeSecurityHostsDraft(held, "gateway.example.org\nmy-app.example.org:8443\n");
+  assert.deepEqual([added.dirty, added.problem, added.canSave, added.hosts], [true, "", true, ["gateway.example.org", "my-app.example.org:8443"]]);
+  // Retyping the held list exactly is not a change.
+  assert.equal(codeSecurityHostsDraft(held, "  gateway.example.org  \n").dirty, false);
+  // Clearing the list is a change that can be saved.
+  assert.deepEqual([codeSecurityHostsDraft(held, "").dirty, codeSecurityHostsDraft(held, "").canSave], [true, true]);
+  // A mistake is named and blocks the save; the entry is not echoed.
+  const bad = codeSecurityHostsDraft(held, "https://gateway.example.org");
+  assert.deepEqual([bad.dirty, bad.canSave], [true, false]);
+  assert.match(bad.problem, /^Entry 1 may hold only ASCII letters/);
+  assert.ok(!bad.problem.includes("https"));
+  const many = codeSecurityHostsDraft([], Array.from({ length: 17 }, (_, i) => `h${i}.example.org`).join("\n"));
+  assert.equal(many.problem, "The list has 17 entries, at most 16 are allowed.");
+  assert.equal(many.canSave, false);
+  // A list that was saved by hand and is over the limit is not blamed until it is changed.
+  assert.equal(codeSecurityHostsDraft(Array.from({ length: 17 }, (_, i) => `h${i}.example.org`), null).problem, "");
 });

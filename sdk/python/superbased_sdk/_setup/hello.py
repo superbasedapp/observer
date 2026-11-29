@@ -8,16 +8,22 @@ computer's ``GET /api/obs/trace/{id}``, the organization's ``GET
 /v1/sdk/traces/{id}/cost`` (scope ``sdk:read``), once a second for up to 60
 seconds. A refusal is read with the SDK's one plan-refusal parser and said
 as the server sent it (the table ``REFUSAL_ROWS``).
+
+The SDK's own lines while it starts reach setup's output through the
+``superbased_sdk`` logger; the ones this machine's Observer relays (its own
+key and default destination) are left out when the caller says so (the
+planner's ``MACHINE_WARNINGS_SHOWN``, AA-14).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-from .. import _http, _keys
+from .. import _destination, _http, _keys
 
 ARRIVAL_WAIT = 60.0
 ARRIVAL_EVERY = 1.0
@@ -76,13 +82,26 @@ class Sent:
     warnings: List[str] = field(default_factory=list)
 
 
-def send(destination: str, service: str, env: Optional[Mapping[str, str]] = None) -> Sent:
-    """Send the hello span through the SDK."""
+class _NoMachineWarnings(logging.Filter):
+    """Drops the SDK's log lines that relay the machine's own warnings
+    (marked by ``_destination.log_once``, never matched by their text)."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not getattr(record, _destination.MACHINE_RECORD_ATTR, False)
+
+
+def send(destination: str, service: str, env: Optional[Mapping[str, str]] = None, *, machine_warnings: bool = True) -> Sent:
+    """Send the hello span through the SDK. ``machine_warnings`` False: the
+    lines the machine relays are not logged while the SDK starts."""
     import superbased_sdk as sb
     from superbased_sdk import _export
 
     saved = os.environ.get("SUPERBASED_FIRST_TRACE_LINK")
     os.environ["SUPERBASED_FIRST_TRACE_LINK"] = "0"  # setup prints its own link
+    logger = logging.getLogger("superbased_sdk")
+    hide = None if machine_warnings else _NoMachineWarnings()
+    if hide is not None:
+        logger.addFilter(hide)
     started = time.time()
     try:
         sb.init(destination=destination, service_name=service, instrument="off", quiet=True)
@@ -90,6 +109,8 @@ def send(destination: str, service: str, env: Optional[Mapping[str, str]] = None
             tid = format(sp.get_span_context().trace_id, "032x")
         exported = sb.flush(10.0)
     finally:
+        if hide is not None:
+            logger.removeFilter(hide)
         if saved is None:
             os.environ.pop("SUPERBASED_FIRST_TRACE_LINK", None)
         else:

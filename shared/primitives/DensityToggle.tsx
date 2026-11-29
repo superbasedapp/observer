@@ -1,58 +1,44 @@
-import clsx from "clsx";
-import { SegmentedControl } from "./SegmentedControl";
-import { DENSITY, type DensityMode } from "../lib/density";
+import { SettingRow } from "./SettingRow";
+import { Toggle } from "./Toggle";
+import { densityRow, type DensityMode } from "../lib/density";
 
-// DensityToggle - the "Comfortable / Compact" switch. Pure: the value comes
-// in, the choice goes out through onChange; persistence and the <html>
-// data-density stamp belong to the caller (shared/lib/useDensity).
+// DensityToggle - the one "Compact" switch (L-266 item 7), the row each
+// app's Settings -> Appearance section renders. It replaced the two-segment
+// Comfortable / Compact control the three top bars and the phone drawer
+// carried: one setting reads as one switch, and a per-browser layout choice
+// belongs with the other appearance settings, not in the bar.
 //
-// `labels` decides how the plain-word labels show (the icons always show):
-//   always     - visible at every width
-//   responsive - visually hidden below `sm`, visible from `sm` up (a tight
-//                phone top bar keeps the icons; screen readers keep the words)
-//   wide       - visually hidden below `lg`, visible from `lg` up
-//   hidden     - visually hidden at every width (still read by screen readers)
-
-type LabelMode = "always" | "responsive" | "wide" | "hidden";
-
-// LABEL_CLASS: label mode -> static classes on the label span.
-const LABEL_CLASS: Record<LabelMode, string> = {
-  always: "",
-  responsive: "sr-only sm:not-sr-only",
-  wide: "sr-only lg:not-sr-only",
-  hidden: "sr-only",
-};
+// Pure: the value comes in, the choice goes out through onChange;
+// persistence and the <html> data-density stamp belong to the caller
+// (shared/lib/useDensity). The stored values stay "comfortable" and
+// "compact" (shared/lib/density.ts), so a choice saved by the old control
+// survives.
 
 export function DensityToggle({
   value,
   onChange,
-  labels = "always",
-  size = "sm",
   className,
 }: {
   value: DensityMode;
   onChange: (mode: DensityMode) => void;
-  labels?: LabelMode;
-  size?: "sm" | "md";
   className?: string;
 }) {
+  const compact = value === "compact";
   return (
-    <div
-      role="group"
-      aria-label="Density"
-      title="Density"
-      className={clsx("inline-flex", className)}
+    <SettingRow
+      layout="split"
+      control="compact"
+      label="Compact"
+      subject="Compact"
+      description={densityRow("compact").description}
+      consequence={compact ? "On. Saved in this browser." : "Off: comfortable spacing, the default."}
+      className={className}
     >
-      <SegmentedControl<DensityMode>
-        size={size}
-        value={value}
-        onChange={onChange}
-        options={DENSITY.map((row) => ({
-          value: row.mode,
-          icon: row.icon,
-          label: <span className={LABEL_CLASS[labels] || undefined}>{row.label}</span>,
-        }))}
+      <Toggle
+        on={compact}
+        onChange={(on) => onChange(on ? "compact" : "comfortable")}
+        ariaLabel="Compact"
       />
-    </div>
+    </SettingRow>
   );
 }

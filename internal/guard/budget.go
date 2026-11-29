@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/ledgerofrecord"
 	"github.com/marmutapp/superbased-observer/internal/policy"
 )
 
@@ -111,6 +112,62 @@ type BudgetSnapshot struct {
 	// SessionModel is SessionTool's sibling, for the same reason: the
 	// process-control pass knows a session and a tool but no model.
 	SessionModel string
+	// GatewayLedger carries the one-ledger inputs for the daily and monthly
+	// windows (internal/ledgerofrecord, AI gateway lane W2-LEDGER): the
+	// gateway figures of the org's signed body and the part of THIS read the
+	// rule assigns to the gateway. The zero value composes nothing, so a
+	// lookup that never fills it keeps today's comparison.
+	GatewayLedger BudgetGatewayLedger
+}
+
+// BudgetGatewayLedger is the one-ledger half of a BudgetSnapshot. The guard
+// composes it at stamp time (compose), never the lookup: the figure's
+// freshness is judged against the guard's own clock when the decision is
+// made, not when the snapshot was read.
+type BudgetGatewayLedger struct {
+	// Figures are the gateway figures of the org's signed body
+	// (orgclient.GatewayLedgerFigures).
+	Figures ledgerofrecord.WindowFigures
+	// MaxAge bounds a figure's age (ledgerofrecord.GatewayFigureMaxAge of the
+	// node's push cadence, the cadence the cross-machine baseline's own
+	// window comes from); zero means the default rail cadence.
+	MaxAge time.Duration
+	// BaselineAt is when the composition boundary last composed the
+	// cross-machine baseline from the same enrollment's body (zero: none).
+	// A figure fresh at that instant stays applied while that baseline is in
+	// force (ledgerofrecord.PublishedFigure.AtTied, review D2).
+	BaselineAt time.Time
+	// The gateway-recorded part of the snapshot's daily and monthly totals,
+	// and the part of it stamped after the figures' cutoff
+	// (store.GuardBudgetGatewaySplit).
+	DailyUSD, MonthlyUSD                 float64
+	DailyTokens, MonthlyTokens           int64
+	DailyAfterUSD, MonthlyAfterUSD       float64
+	DailyAfterTokens, MonthlyAfterTokens int64
+}
+
+// compose returns the daily and monthly numbers the budget rows compare: each
+// window's own spend with its gateway-recorded part replaced by the gateway's
+// committed amount when that window's figure applies at now, or applied when
+// the baseline beside it was composed (ledgerofrecord.ComposeNode,
+// PublishedFigure.AtTied), unchanged otherwise.
+func (l BudgetGatewayLedger) compose(now time.Time, dailyUSD float64, dailyTokens int64, monthlyUSD float64, monthlyTokens int64) (float64, int64, float64, int64) {
+	if !l.Figures.Any() {
+		return dailyUSD, dailyTokens, monthlyUSD, monthlyTokens
+	}
+	maxAge := l.MaxAge
+	if maxAge <= 0 {
+		maxAge = ledgerofrecord.GatewayFigureMaxAge(0)
+	}
+	dailyUSD, dailyTokens = ledgerofrecord.ComposeNode(ledgerofrecord.NodeTally{
+		USD: dailyUSD, Tokens: dailyTokens, GatewayUSD: l.DailyUSD, GatewayTokens: l.DailyTokens,
+		GatewayAfterFigureUSD: l.DailyAfterUSD, GatewayAfterFigureTokens: l.DailyAfterTokens,
+	}, l.Figures.Daily.AtTied(maxAge, now, l.BaselineAt))
+	monthlyUSD, monthlyTokens = ledgerofrecord.ComposeNode(ledgerofrecord.NodeTally{
+		USD: monthlyUSD, Tokens: monthlyTokens, GatewayUSD: l.MonthlyUSD, GatewayTokens: l.MonthlyTokens,
+		GatewayAfterFigureUSD: l.MonthlyAfterUSD, GatewayAfterFigureTokens: l.MonthlyAfterTokens,
+	}, l.Figures.Monthly.AtTied(maxAge, now, l.BaselineAt))
+	return dailyUSD, dailyTokens, monthlyUSD, monthlyTokens
 }
 
 // BudgetAccountingEvidence verifies that a captured accounting snapshot still
@@ -618,6 +675,12 @@ func (g *Guard) stampBudgetSnapshotWithin(ev *policy.Event, fresh bool, maxAge t
 	ev.DailyTokens = e.snap.DailyTokens
 	ev.WeeklyTokens = e.snap.WeeklyTokens
 	ev.MonthlyTokens = e.snap.MonthlyTokens
+	// ONE LEDGER (W2-LEDGER, gap row A23): in a window whose cap the org's AI
+	// gateway also enforces, the gateway's committed amount replaces this
+	// node's own count of the turns the gateway recorded, so a turn is counted
+	// once and the gateway spend this node never saw is counted at all.
+	ev.DailyCostUSD, ev.DailyTokens, ev.MonthlyCostUSD, ev.MonthlyTokens = e.snap.GatewayLedger.compose(
+		now, ev.DailyCostUSD, ev.DailyTokens, ev.MonthlyCostUSD, ev.MonthlyTokens)
 	ev.USDUnavailable = e.snap.USDUnavailable
 	ev.TokensUnavailable = e.snap.TokensUnavailable
 	// The per-subject slices for the organization's tool/model caps. Keyed by

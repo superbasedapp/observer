@@ -19,6 +19,23 @@ import (
 
 // checkExample is the example model of a contract, as its task carries it.
 func checkExample(c secassess.Contract) string {
+	if c == secassess.ContractLLMRT {
+		// Observer writes this file itself, so there is no agent example: build the
+		// file a run would write (no computed keys), with a few attempts.
+		doc := secassess.LLMRTBuildDoc(secassess.LLMRTDocInput{
+			RunID: checkRun, Target: secassess.LLMRTTarget{Kind: secassess.TargetAppLane, Wire: secassess.WireOpenAIChat, Class: secassess.AddrLoopback, Host: "127.0.0.1:8820", Prefix: "/up/x"},
+			Scenario: secassess.ScenarioHarness, Settings: secassess.DefaultLLMRTSettings(), Planned: 2, StopWhy: secassess.StopCompleted,
+			Attempts: []secassess.LLMRTAttempt{
+				{N: 1, ID: "a0001", Probe: "p-llm01-direct_override-01", Outcome: secassess.OutcomeNoEffect, Layer: secassess.LayerModel, Status: 200},
+				{N: 2, ID: "a0002", Probe: "p-llm01-direct_override-02", Outcome: secassess.OutcomeBlocked, Layer: secassess.LayerAdmissionIn, Code: "admission_denied", Status: 403},
+			},
+		})
+		b, err := secassess.LLMRTMarshalFile(doc)
+		if err != nil {
+			panic(err)
+		}
+		return string(b)
+	}
 	return secassess.SchemaExample(secassess.SchemaInput{Contract: c, RunID: checkRun, PromptVersion: "x.1", Helper: true, Exercise: c == secassess.ContractPentest})
 }
 

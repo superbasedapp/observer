@@ -48,6 +48,10 @@ var openShellLiteralFiles = []string{
 	// The Settings card's editor of [terminal.sandbox.openshell] (lane O4):
 	// it names the config block, as config.go and annotations.go do.
 	"internal/intelligence/dashboard/terminal_sandbox_config_gatewayrow.go",
+	// observer-mcpgw's table of the org config's secret files that hosted
+	// stdio and code mode must never see (W3-CODEMODE, FIX-C): it names the
+	// [openshell] key-file keys among the others, as the config files do.
+	"cmd/observer-mcpgw/mcpgwapp/sandboxsecrets.go",
 	// The org-hosted OpenShell gateway's control half (tracker F-019, lane
 	// G2; g1-design.md section 11.1's boundary token): the pure core, the
 	// contract file and its body-field hunk, the issuer, the control

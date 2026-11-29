@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Play } from "lucide-react";
-import { Button, Callout, Card, InfoDisclosure, Pill, Skeleton, TooltipSpan } from "@/components/primitives";
+import { Button, Callout, Card, InfoDisclosure, Pill, Skeleton } from "@/components/primitives";
 import { TitleWithHelp } from "@/components/HelpInd";
 import { useApi } from "@/lib/useApi";
 import { apiReason } from "@/lib/api";
@@ -16,6 +16,8 @@ import {
   type AssessRun,
 } from "@/lib/secAssess";
 import { cardKinds, retestKindOf, type RetestRequest } from "@/lib/secAssessRetest";
+import { HONEST_LIMITS } from "@/lib/secAssessModel";
+import { AssessLLMRTPlan } from "./AssessLLMRTPlan";
 import { AssessModelView } from "./AssessModelView";
 import { AssessPlanDialog } from "./AssessPlanDialog";
 import { AssessReportDialog } from "./AssessReportDialog";
@@ -33,6 +35,11 @@ import { AssessRunsList } from "./AssessRunsList";
 // file, so a report the agent writes shows up without a reload.
 
 const POLL_MS = 15_000;
+/** While an Observer-run job is sending requests its count moves every second or two, so the list is read often, and only then. */
+const RUNNER_POLL_MS = 3_000;
+
+/** What the LLM red team measures and what it does not, said on its row before anything is started (the kind's first honest limit). */
+const LLMRT_BOUNDARY = HONEST_LIMITS.find((l) => l.id === "l21")?.text ?? "";
 
 function KindRow({
   kind,
@@ -47,8 +54,9 @@ function KindRow({
   onStart: (k: AssessKind) => void;
 }) {
   const [explain, setExplain] = useState(false);
+  const whyId = useId();
   const startBtn = (
-    <Button size="sm" variant="secondary" iconLeft={Play} disabled={!canStart} onClick={() => onStart(kind)}>
+    <Button size="sm" variant="secondary" iconLeft={Play} disabled={!canStart} aria-describedby={!canStart && startWhy ? whyId : undefined} onClick={() => onStart(kind)}>
       Start
     </Button>
   );
@@ -68,13 +76,27 @@ function KindRow({
               {`Cannot start on this machine right now: ${kind.blocked}`}
             </p>
           )}
+          {/* An Observer-run kind says why it cannot be planned (it is off, or this process has no sender); the Start button is still there to read the plan. */}
+          {/* An Observer-run kind says what it measures before anything is started, not only in its plan. */}
+          {kind.runner && (
+            <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-kind-boundary">
+              {LLMRT_BOUNDARY}
+            </p>
+          )}
+          {/* Why Start is greyed, in words beside it: a touch screen has no hover. */}
+          {kind.launchable && !canStart && startWhy && (
+            <p id={whyId} className="m-0 text-[11.5px] text-fg-3" data-testid="assess-kind-why">
+              {startWhy}
+            </p>
+          )}
+          {kind.launchable && kind.runner && kind.disabled && (
+            <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-kind-disabled">
+              {kind.disabled}
+            </p>
+          )}
         </div>
         {kind.launchable ? (
-          startWhy ? (
-            <TooltipSpan content={startWhy}>{startBtn}</TooltipSpan>
-          ) : (
-            startBtn
-          )
+          startBtn
         ) : (
           <Button size="sm" variant="ghost" aria-expanded={explain} onClick={() => setExplain((v) => !v)}>
             {explain ? "Hide" : "Why not?"}
@@ -124,7 +146,9 @@ function RunsUnreadable({ file }: { file?: string }) {
 
 export function SecAssessCard({ projects }: { projects: SecurityProject[] }) {
   const [polling, setPolling] = useState(false);
-  const list = useApi<AssessList>(ASSESS_LIST_PATH, undefined, [], { refreshMs: polling ? POLL_MS : 0 });
+  const [runnerGoing, setRunnerGoing] = useState(false);
+  const list = useApi<AssessList>(ASSESS_LIST_PATH, undefined, [], { refreshMs: polling ? (runnerGoing ? RUNNER_POLL_MS : POLL_MS) : 0 });
+  useEffect(() => setRunnerGoing((list.data?.runs ?? []).some((r) => r.runner?.phase === "running")), [list.data]);
   useEffect(() => setPolling(assessPolling(list.data)), [list.data]);
   const [planKind, setPlanKind] = useState<AssessKind | null>(null);
   // A run held for the organization, once approved: the plan opens on it.
@@ -152,7 +176,7 @@ export function SecAssessCard({ projects }: { projects: SecurityProject[] }) {
     <Card
       className="min-w-0 xl:col-span-2"
       title={<TitleWithHelp text="Security assessments" helpId="card.code_security_assess" />}
-      sub="Start an agent in a terminal on one assessment of a project. It writes a report and its results into the project; you read the report and import the findings here."
+      sub="Choose one assessment of a project. An agent works in a terminal you can watch and writes a report and its results into the project, and you read the report and import the findings here. The LLM red team has no agent: it sends a fixed set of attacks from this machine to one of your own AI apps and has nothing to import."
       stale={list.isStale}
     >
       <div className="min-w-0 space-y-3" data-testid="assess-card">
@@ -175,9 +199,11 @@ export function SecAssessCard({ projects }: { projects: SecurityProject[] }) {
         {data && (
           <>
             <ul className="m-0 list-none p-0 text-[12.5px]" aria-label="Assessment kinds">
-              {cardKinds(data.kinds).map((k) => (
-                <KindRow key={k.id} kind={k} canStart={startWhy === ""} startWhy={startWhy} onStart={setPlanKind} />
-              ))}
+              {cardKinds(data.kinds).map((k) => {
+                // An Observer-run kind needs no terminal: it starts whether or not this dashboard can open one, and it is planned (not refused) while it is off, so the plan can say how to turn it on.
+                const why = k.runner ? (hasProject ? "" : startWhy === "This dashboard cannot start a terminal" ? "No project with a folder on this machine is known yet" : startWhy) : startWhy;
+                return <KindRow key={k.id} kind={k} canStart={why === ""} startWhy={why} onStart={setPlanKind} />;
+              })}
             </ul>
             <div className="space-y-1.5">
               <h3 className="m-0 text-[12px] font-medium text-fg-2">Recent assessments</h3>
@@ -204,7 +230,8 @@ export function SecAssessCard({ projects }: { projects: SecurityProject[] }) {
       </div>
       {/* Mounted only while open: each open reads its own plan (the plan
           mints the run id) and each report read starts clean. */}
-      {planKind && (
+      {planKind && planKind.runner && <AssessLLMRTPlan kind={planKind} projects={projects} runs={data?.runs} onClose={() => setPlanKind(null)} />}
+      {planKind && !planKind.runner && (
         <AssessPlanDialog kind={planKind} projects={projects} runs={data?.runs} launch={data?.launch ?? false} onClose={() => setPlanKind(null)} />
       )}
       {heldKind && heldRun && (
@@ -238,6 +265,12 @@ export function SecAssessCard({ projects }: { projects: SecurityProject[] }) {
           onOpenRun={(id) => {
             const r = data?.runs.find((x) => x.id === id);
             if (r) setModelRun(r);
+          }}
+          onPlanAgain={(kindId) => {
+            const k = data?.kinds.find((x) => x.id === kindId);
+            if (!k) return;
+            setModelRun(null);
+            setPlanKind(k);
           }}
         />
       )}

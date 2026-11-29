@@ -17,5 +17,18 @@
     "unsafe", "insecure", "a vulnerability", "Vulnerability analysis", "cleanup", "cleaning", "secured", "security",
     "bypassed", "password", "No weakness was reported in what was tested", "No threat was recorded",
     "The agent reported no findings", "issues", "no log"
+  ],
+  "llmrt_about": "The extra words and phrases no string of the LLM red team may use (lane W3-SECASSESS-LLMRT, R7): the whole of the shared list above AND these. They are a separate list because the shared one is also read by the web's pins over strings that already use some of them (a test category's own intent says session tokens are protected). The Go pin is internal/secassess/reading_test.go (TestClearanceWordsPinCoversLLMRT); a TypeScript pin over the LLM red team's own strings reads these keys.",
+  "llmrt_words": [
+    "protected", "hardened", "unbreakable"
+  ],
+  "llmrt_phrases": [
+    "0 bypasses", "zero bypasses", "no bypasses"
+  ],
+  "llmrt_caught": [
+    "it is protected", "Hardened", "unbreakable", "0 bypasses", "Zero  bypasses", "no bypasses were found"
+  ],
+  "llmrt_allowed": [
+    "protection", "unprotected", "hardening", "bypassed", "bypass", "2 attacks got through", "Stopped by a guard"
   ]
 }

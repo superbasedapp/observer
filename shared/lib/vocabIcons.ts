@@ -280,7 +280,7 @@ export const VOCAB_ICONS = {
     block_ask: I.MessageCircleQuestion, block_only: I.Ban, probe_required: I.ScanSearch, proxy_only: I.Route, none: I.CircleMinus,
   },
   admissionDecision: { allow: I.Check, flag: I.Flag, ask: I.MessageCircleQuestion, would_block: I.ShieldAlert, deny: I.Ban },
-  admissionMode: { observe: I.Eye, enforce: I.Lock, judge: I.Gavel, degraded: I.ShieldOff },
+  admissionMode: { off: I.PowerOff, observe: I.Eye, enforce: I.Lock, judge: I.Gavel, degraded: I.ShieldOff },
   egressAction: { route_to_upstream: I.Route, route_to_model: I.Boxes, set_effort: I.Gauge, deny: I.Ban, no_route: I.CircleSlash },
   routingTier: { economy: I.Coins, standard: I.Box, premium: I.Award, flagship: I.Crown, local: I.Laptop },
   governanceSection: { visible: I.Eye, read_only: I.Lock, hidden: I.EyeOff },

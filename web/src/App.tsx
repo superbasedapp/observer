@@ -34,6 +34,8 @@ import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { NotFoundPage } from "@/pages/NotFound";
 import { NotInstalled } from "@/components/NotInstalled";
 import { AppsStart } from "@/components/apps/AppsStart";
+import { APPS_HOME_PATH, appsRouteView, appsStartMode, isAppsPath, type AppsRouteView } from "@/lib/planeaFirstRun";
+import { useObsRoutesUp } from "@/lib/useObsRoutesUp";
 import { PAGE_ROUTES } from "@/lib/components.gen";
 import { isComponentActive } from "@/lib/componentState";
 import { useComponentState } from "@/lib/useComponents";
@@ -53,7 +55,13 @@ import { useApiActivity } from "@/lib/useApi";
 import { useRouteRider } from "@shared/lib/routeRider";
 import { NAV_ITEMS } from "@/lib/nav";
 import { reportToCostSearch } from "@/lib/nodePageTabs";
-import { isSectionHidden, isSectionReadOnly, useGovernance, useGovernanceVisibility } from "@/lib/governance";
+import {
+  isSectionHidden,
+  isSectionReadOnly,
+  useGovernance,
+  useGovernanceVisibility,
+  type Governance,
+} from "@/lib/governance";
 import { FLOOR_NAV_IDS, type GovernancePosture } from "@/lib/visibility";
 import { ManagedNotice, ManagedReadOnlyBar } from "@/components/ManagedNotice";
 
@@ -123,6 +131,39 @@ function PostureUnresolved({
       </div>
     </div>
   );
+}
+
+// AppsRouteState renders an AI apps route that is not showing its page
+// (L-266 item 1, lib/planeaFirstRun.ts APPS_ROUTE_RULES): /apps and a
+// direct /apps/traces load answer each state with this same page.
+function AppsRouteState({
+  view,
+  posture,
+  onRetry,
+  gov,
+  navId,
+}: {
+  view: Exclude<AppsRouteView, "page">;
+  posture: GovernancePosture;
+  onRetry: () => void;
+  gov: Governance | null;
+  navId: string;
+}) {
+  switch (view) {
+    case "posture_pending":
+    case "posture_unavailable":
+      return <PostureUnresolved posture={posture} onRetry={onRetry} />;
+    case "managed":
+      return <ManagedNotice gov={gov} navId={navId} />;
+    case "loading":
+      return <RouteFallback />;
+    case "first_run":
+      return (
+        <RouteErrorBoundary>
+          <AppsStart />
+        </RouteErrorBoundary>
+      );
+  }
 }
 
 // ReportRedirect retires the standalone /report page (platform tabs plan §3
@@ -246,7 +287,7 @@ export default function App() {
   // Mobile nav drawer (< lg). The sidebar is a static sibling on
   // desktop and an overlay drawer on small screens; this drives it.
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   // Governed-node route guard: a direct-URL visit to a page this
   // machine's organization hid must render an honest notice, not a
   // blank page or a 404. No-op on a solo node (gov.data is
@@ -270,6 +311,21 @@ export default function App() {
   const routeComponent = componentForPath(pathname);
   const routeNotInstalled =
     !routeUnresolved && !routeHidden && !isComponentActive(compState.data?.view, routeComponent);
+  // The AI apps route guard (L-266 item 1): /apps and every page under it,
+  // opened the default way, resolve through one table, so /apps and a
+  // direct /apps/traces load show the same page in every state. /apps
+  // itself (no nav id) is judged by the page it forwards to. Opened to turn
+  // AI Apps on (?enable=1), /apps keeps its own page.
+  const obsUp = useObsRoutesUp();
+  const appsNavId = routeNavId || (navIdForPath(APPS_HOME_PATH) ?? "");
+  const appsView =
+    isAppsPath(pathname) && appsStartMode(search) === "default"
+      ? appsRouteView({
+          posture: visibility.posture,
+          hidden: visibility.posture === "ready" && isSectionHidden(visibility.gov, appsNavId),
+          up: obsUp,
+        })
+      : null;
   // Close the drawer whenever the route changes (nav tap, command
   // palette, back button) so it never lingers over the new page.
   useEffect(() => {
@@ -399,7 +455,15 @@ export default function App() {
                 T-855). */}
             <div className="min-h-0 flex-1 overflow-y-auto">
               {routeReadOnly && <ManagedReadOnlyBar gov={gov.data} navId={routeNavId} />}
-              {routeUnresolved ? (
+              {appsView != null && appsView !== "page" ? (
+                <AppsRouteState
+                  view={appsView}
+                  posture={visibility.posture}
+                  onRetry={visibility.reload}
+                  gov={gov.data}
+                  navId={appsNavId}
+                />
+              ) : routeUnresolved ? (
                 <PostureUnresolved posture={visibility.posture} onRetry={visibility.reload} />
               ) : routeHidden ? (
                 <ManagedNotice gov={gov.data} navId={routeNavId} />

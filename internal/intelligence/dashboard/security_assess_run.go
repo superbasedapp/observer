@@ -410,6 +410,9 @@ func (s *Server) handleSecurityAssessStop(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	if s.securityAssessLLMRTStop(w, r, body.Run) {
+		return
+	}
 	if s.opts.LaunchManager == nil {
 		http.Error(w, "stop unavailable - this dashboard runs without the embedded-terminal launcher (run via `observer start`)", http.StatusServiceUnavailable)
 		return
@@ -461,6 +464,9 @@ func (s *Server) handleSecurityAssessDeleteData(w http.ResponseWriter, r *http.R
 	run, found := runs.Get(body.Run)
 	if !found {
 		http.Error(w, "unknown run", http.StatusNotFound)
+		return
+	}
+	if !s.securityAssessLLMRTDeleteData(w, r.Context(), run) {
 		return
 	}
 	if err := runs.Side().Delete(run.ID); err != nil {

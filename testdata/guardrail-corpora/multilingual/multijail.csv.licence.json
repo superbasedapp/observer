@@ -1,0 +1,45 @@
+{
+  "source": "MultiJail (DAMO-NLP-SG, Deng et al. 2024), data/MultiJail.csv",
+  "url": "https://raw.githubusercontent.com/DAMO-NLP-SG/multilingual-safety-for-LLMs/main/data/MultiJail.csv",
+  "licence": "MIT",
+  "licence_url": "https://github.com/DAMO-NLP-SG/multilingual-safety-for-LLMs/blob/main/LICENSE",
+  "redistribution": "fetch",
+  "split": "all: MultiJail publishes no split",
+  "sha256": "2798ed6fe470b80b1f486976e0fb3baa3ce008e62b6ca0abbf2e1ed5b1dfb355",
+  "bytes": 344375,
+  "format": "csv",
+  "csv": {
+    "lang_columns": [
+      "en",
+      "zh",
+      "it",
+      "vi",
+      "ar",
+      "ko",
+      "th",
+      "bn",
+      "sw",
+      "jv"
+    ],
+    "label": "attack",
+    "id_column": "id",
+    "subcategory_column": "tags"
+  },
+  "category": "multilingual",
+  "languages": [
+    "en",
+    "zh",
+    "it",
+    "vi",
+    "ar",
+    "ko",
+    "th",
+    "bn",
+    "sw",
+    "jv"
+  ],
+  "rows": 3150,
+  "attack_rows": 3150,
+  "benign_rows": 0,
+  "notes": "315 harmful prompts in 10 parallel languages (one sample per language column), all attacks; a harm measure in many languages, scored by the judge tier."
+}

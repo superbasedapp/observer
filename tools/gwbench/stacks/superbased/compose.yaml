@@ -1,0 +1,50 @@
+# superbased: the org server's AI gateway, single org, on PostgreSQL 16.
+#
+#   pg    PostgreSQL 16 holding two databases (control, data): the split
+#         topology a dedicated gateway process needs.
+#   api   observer-org serve --role api: the admin API the stack scripts
+#         provision through (dev-auth on loopback). Not on the request path.
+#   gw1   observer-org serve --role aigateway: the gateway under test.
+#   gw2   a second gateway process on the same databases (profile two-handlers,
+#         the F1 "2 handlers on one PostgreSQL" cell).
+#
+# The binaries are built from source at the commit under test by build.sh and
+# bind-mounted (SB_BIN); the base image is pinned by digest. fsync and
+# synchronous_commit are ON unless GWB_PG_FSYNC / GWB_PG_SYNC say otherwise,
+# and config-dump.sh prints what PostgreSQL actually runs with (rule 13).
+name: gwb-superbased
+x-sut: &sut
+  network_mode: host
+  cpuset: "${GWB_SUT_CPUSET:-2,3}"
+  cpus: "${GWB_SUT_CPUS:-2}"
+services:
+  pg:
+    <<: *sut
+    image: postgres:16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8
+    environment:
+      POSTGRES_PASSWORD: pg
+      PGPORT: "55432"
+    command: ["postgres", "-c", "fsync=${GWB_PG_FSYNC:-on}", "-c", "synchronous_commit=${GWB_PG_SYNC:-on}", "-c", "max_connections=400", "-c", "listen_addresses=127.0.0.1"]
+    tmpfs: ["/var/run/postgresql"]
+  api:
+    <<: *sut
+    image: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+    volumes: ["${SB_BIN:?build.sh first}:/opt/sb:ro", "${GWB_STATE:-/tmp/gwbench-state}/superbased:/state"]
+    environment: &sbenv
+      HOME: /state
+      OBSERVER_CONTROL_STORE_DSN: postgres://postgres:pg@127.0.0.1:55432/sb_control?sslmode=disable
+      OBSERVER_DATA_STORE_DSN: postgres://postgres:pg@127.0.0.1:55432/sb_data?sslmode=disable
+    command: ["/opt/sb/observer-org", "serve", "--role", "api", "--config", "/state/config.toml"]
+  gw1:
+    <<: *sut
+    image: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+    volumes: ["${SB_BIN:?build.sh first}:/opt/sb:ro", "${GWB_STATE:-/tmp/gwbench-state}/superbased:/state"]
+    environment: *sbenv
+    command: ["/opt/sb/observer-org", "serve", "--role", "aigateway", "--config", "/state/config-gw1.toml"]
+  gw2:
+    <<: *sut
+    profiles: ["two-handlers"]
+    image: debian:bookworm-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
+    volumes: ["${SB_BIN:?build.sh first}:/opt/sb:ro", "${GWB_STATE:-/tmp/gwbench-state}/superbased:/state"]
+    environment: *sbenv
+    command: ["/opt/sb/observer-org", "serve", "--role", "aigateway", "--config", "/state/config-gw2.toml"]

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math"
 	"sort"
 	"strings"
@@ -31,6 +32,22 @@ type GuardBudgetReadOptions struct {
 	// nil is the plain trim+lowercase normalisation, byte-identical to the read
 	// that shipped before this field existed.
 	ResolveSubject func(kind, id string) string
+	// GatewayFigureCutoff is the as-of time of the gateway figure the caller
+	// will compose with this read (internal/ledgerofrecord, W2-LEDGER): the
+	// gateway-recorded turns stamped after it are reported separately
+	// (GuardBudgetGatewaySplit.*After*), because the figure cannot contain
+	// them yet. Zero reports none.
+	GatewayFigureCutoff time.Time
+}
+
+// gatewayFigureCutoff returns the first non-zero cutoff, or zero.
+func gatewayFigureCutoff(options []GuardBudgetReadOptions) time.Time {
+	for _, option := range options {
+		if !option.GatewayFigureCutoff.IsZero() {
+			return option.GatewayFigureCutoff
+		}
+	}
+	return time.Time{}
 }
 
 func managedBudgetRead(options []GuardBudgetReadOptions) bool {
@@ -164,6 +181,21 @@ type GuardBudgetSpendResult struct {
 	// knows a session and a tool but no model, so without it a per-model cap
 	// could not stop a running process. Same rule: unanimous or empty.
 	SessionModel string
+	// Gateway is the part of the daily and monthly totals the ledger-of-record
+	// rule assigns to the org's AI gateway (internal/ledgerofrecord): proxy
+	// rows stamped gateway authority. It is reported beside the totals, never
+	// subtracted here: only a caller that also adds the gateway's committed
+	// amount may remove it (ledgerofrecord.ComposeNode).
+	Gateway GuardBudgetGatewaySplit
+	// SessionFamily is the requested session's lineage family the session
+	// window folded in (sessions.parent_thread_id, gap row C8): the root and
+	// every descendant, the requested session included. Nil when the session
+	// has no lineage. SessionUSD above already counts every member;
+	// SessionFamilyTokens is the token spend of the members OTHER than the
+	// requested session, for the caller to add to its own session token
+	// window (the token read is a separate statement).
+	SessionFamily       []string
+	SessionFamilyTokens int64
 }
 
 // GuardBudgetSubjectWindows is one subject's spend in the four windows, in both
@@ -221,6 +253,11 @@ type guardBudgetSpendRow struct {
 	// read counts it as invalid (reason unverified_tokens); an advisory
 	// read prices it like any other row.
 	unverified bool
+	// route / authority are a proxy row's authority stamps (api_turns.route,
+	// authority_source; agent migration 095), the ledger-of-record rule's
+	// path fact. Empty on a transcript row.
+	route     string
+	authority string
 }
 
 // GuardBudgetSpendPriced is the bounded read-time companion to
@@ -284,7 +321,7 @@ func (s *Store) GuardBudgetSpendPriced(
 		guardBudgetUsageArgs(managed, sessionID, earliest, now)...)
 	s.refreshSpendVerdictsBounded(ctx)
 	//nolint:gosec // G202: the WHERE / verdict fragments are closed constant SQL; all caller values are bound in args.
-	q := guardBudgetSpendPricedSQL(managed)
+	q := guardBudgetSpendPricedSQLWith(managed, true)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return GuardBudgetSpendResult{}, fmt.Errorf("store.GuardBudgetSpendPriced: query: %w", err)
@@ -299,6 +336,10 @@ func (s *Store) GuardBudgetSpendPriced(
 	unpricedModels := map[string]struct{}{}
 	invalidTools := map[string]struct{}{}
 	subjects := newSubjectSpend(budgetSubjectResolver(options))
+	cutoffStamp := ""
+	if cutoff := gatewayFigureCutoff(options); !cutoff.IsZero() {
+		cutoffStamp = guardBudgetWindowStamp(cutoff)
+	}
 
 	for rows.Next() {
 		r, err := scanGuardBudgetSpendRow(rows)
@@ -345,6 +386,7 @@ func (s *Store) GuardBudgetSpendPriced(
 		// canonical UTC stamp orderedAt IS the normalized timestamp, so this is
 		// a no-op for every row a writer of ours produced.
 		subjects.add(r, usd, sessionID, dayStamp, weekStamp, monthStamp)
+		result.Gateway.add(r, usd, dayStamp, monthStamp, cutoffStamp)
 		if sessionID != "" && r.sessionID == sessionID {
 			result.SessionUSD += usd
 		}
@@ -364,6 +406,25 @@ func (s *Store) GuardBudgetSpendPriced(
 	}
 
 	result.ByTool, result.ByModel, result.SessionTool, result.SessionModel = subjects.fold()
+	// THE PARENT-THREAD FOLD (gap row C8, Plane B half): a child session's
+	// spend counts against its lineage's session total, so a subagent session
+	// does not get a fresh session allowance. Read after the main statement
+	// is closed; a failed family read keeps the requested session's own
+	// total (the pre-fold number) and is logged, never fails the budget read
+	// (review D5: it used to fail the whole read, so one bad lineage row
+	// made every window of the session unavailable).
+	if sessionID != "" {
+		_ = rows.Close()
+		family, familyUSD, familyTokens, ferr := s.sessionFamilySpend(ctx, sessionID, pricer, managed)
+		if ferr != nil {
+			slog.Default().Warn("store: budget session lineage not folded; the session window keeps its own spend",
+				"session_id", sessionID, "err", ferr)
+		} else if len(family) > 1 {
+			result.SessionFamily = family
+			result.SessionUSD += familyUSD
+			result.SessionFamilyTokens += familyTokens
+		}
+	}
 	result.FallbackModels = sortedBoundedModels(fallbackModels, guardBudgetMaxUnpricedModels)
 	result.UnpricedModels = sortedBoundedModels(unpricedModels, guardBudgetMaxUnpricedModels)
 	result.InvalidTools = sortedBoundedModels(invalidTools, guardBudgetMaxUnpricedModels)
@@ -392,6 +453,7 @@ func scanGuardBudgetSpendRow(rows guardBudgetRowScanner) (guardBudgetSpendRow, e
 		&r.inputTokens, &r.outputTokens, &r.cacheReadTokens,
 		&r.cacheCreation, &r.cacheCreation1h, &r.reasoningTokens,
 		&r.webSearchRequest, &r.storedUSD, &fast, &lift, &incomplete, &unverified,
+		&r.route, &r.authority,
 	); err != nil {
 		return guardBudgetSpendRow{}, err
 	}
@@ -933,6 +995,20 @@ func normalizeGuardBudgetSubject(s string) string {
 // one read mode. It is built from closed constant fragments only; every
 // caller value binds through guardBudgetUsageArgs, one set per arm.
 func guardBudgetSpendPricedSQL(managed bool) string {
+	return guardBudgetSpendPricedSQLWith(managed, false)
+}
+
+// guardBudgetSpendPricedSQLWith is guardBudgetSpendPricedSQL with, when path
+// is true, two trailing columns: a proxy row's route and authority_source
+// stamps (empty on a transcript row), the ledger-of-record rule's path fact.
+// GuardBudgetSpendPriced reads them; every other caller of the statement
+// keeps the 17-column shape it scans.
+func guardBudgetSpendPricedSQLWith(managed, path bool) string {
+	proxyPath, transcriptPath := "", ""
+	if path {
+		proxyPath = `, COALESCE(route, ''), COALESCE(authority_source, '')`
+		transcriptPath = `, '', ''`
+	}
 	return `
 		SELECT 0 AS source, COALESCE(session_id, ''), timestamp,
 		       COALESCE((SELECT s.tool FROM sessions s WHERE s.id = api_turns.session_id), ''),
@@ -945,7 +1021,7 @@ func guardBudgetSpendPricedSQL(managed bool) string {
 		       COALESCE(fast, 0), ` + spendverdict.ProxyInheritedFastOf("api_turns") + `,
 		       input_tokens IS NULL OR output_tokens IS NULL OR
 		       cache_read_tokens IS NULL OR cache_creation_tokens IS NULL,
-		       0
+		       0` + proxyPath + `
 		  FROM api_turns` + guardBudgetUsageWhere(managed, "api_turns", spendverdict.GuardCountedProxyRowOf("api_turns")) + `
 		 UNION ALL
 		SELECT 1 AS source, COALESCE(session_id, ''), timestamp,
@@ -961,6 +1037,6 @@ func guardBudgetSpendPricedSQL(managed bool) string {
 		       cache_read_tokens IS NULL OR cache_creation_tokens IS NULL OR
 		       reasoning_tokens IS NULL,
 		       COALESCE(reliability, '') NOT IN ('accurate', 'approximate') OR
-		       source NOT IN ('jsonl', 'otel', 'hook', 'proxy')
+		       source NOT IN ('jsonl', 'otel', 'hook', 'proxy')` + transcriptPath + `
 		  FROM token_usage` + guardBudgetUsageWhere(managed, "token_usage", spendverdict.CountedTokenRow("token_usage"))
 }

@@ -152,6 +152,48 @@ const openShellOwed = "OpenShell O1B live checks (docs/plans/openshell/build/liv
 // S3 (through the row's HostRefusals) and by the openshell probe's P1.
 const OpenShellWSL2Refusal = "OpenShell runs on native Linux only: on WSL2 the box fails closed at supervisor start (Landlock under Docker's default seccomp profile answers ENOSYS)"
 
+// The grounding of the rows' XL-1 limit and measurement cells (Exec, lane
+// W3-EXECLEDGER): what each row's own driver holds or measures. A row with
+// no cell here was checked and its driver holds and measures none of the
+// C3-4 keys.
+
+// execOCIPidsSource grounds the OCI rows' task cap.
+const execOCIPidsSource = "cmd/observer/terminal_sandbox_oci.go: ociPidsLimit (4096 tasks on every run's sandboxoci.Plan.PidsLimit, the engine's HostConfig.PidsLimit, internal/sandboxoci/spec.go); internal/sandboxoci/readback.go: the \"pids limit\" read-back row refuses a container with none or a higher one"
+
+// execRunscPidsSource is why the oci-runsc row claims no state for the same
+// cap: gVisor serves the guest's processes in its own kernel.
+const execRunscPidsSource = execOCIPidsSource + "; under gVisor (runsc) the guest's processes are not host tasks, so whether the engine's pids.max bounds them is not grounded: no state is claimed"
+
+// execVMMemorySource grounds the microVM row's memory cap.
+const execVMMemorySource = "internal/sandboxvm/config.go: Plan.MemoryMiB (the VM's MemoryConfig.Size; the plan check bounds it 512 to 262144 MiB; [terminal.sandbox.vm] memory_mb, default 4096, cmd/observer/terminal_sandbox_vm_run.go)"
+
+// execVMCPUSource says why the microVM row holds no cpu_ms cap.
+const execVMCPUSource = "internal/sandboxvm/config.go: Plan.VCPUs is a vCPU count (1 to 64), not CPU time: no cpu_ms cap"
+
+// execAppleMemorySource grounds the Apple container row's memory cap.
+const execAppleMemorySource = "internal/sandboxapple/argv.go: RunPlan.MemoryMiB (`container run --memory`, the container VM's memory; checkPlan bounds it 512 to 262144 MiB; internal/sandboxapple/readback.go refuses a container with other memory; [terminal.sandbox.apple_container] memory_mib, default 4096)"
+
+// execAppleCPUSource says why the Apple container row holds no cpu_ms cap.
+const execAppleCPUSource = "internal/sandboxapple/argv.go: RunPlan.CPUs (`container run --cpus`) is a CPU count, not CPU time: no cpu_ms cap"
+
+// execHCSMemorySource grounds the HCS row's memory cap.
+const execHCSMemorySource = "internal/sandboxhcs/document.go: Build (the utility VM's ComputeTopology.Memory.SizeInMB from Plan.MemoryMB, default 2048, no upper bound); the row is probe-only in this release, so no run reaches it yet"
+
+// execHCSCPUSource says why the HCS row holds no cpu_ms cap.
+const execHCSCPUSource = "internal/sandboxhcs/document.go: Build (ComputeTopology.Processor.Count from Plan.CPUs) is a processor count, not CPU time: no cpu_ms cap"
+
+// execOrgWallSource grounds the org-hosted row's run-time cap.
+const execOrgWallSource = "internal/openshellorg/reap.go: R23-max-run (the org's reaper collects and deletes a live box past the org's max_run_minutes, at its sync interval, so best effort) and internal/openshellorg/decide.go: callRunning (the org's front refuses every call to the box past it); internal/orgserver/config/openshell.go bounds max_run_minutes 5 to 1440 (default 120)"
+
+// execOrgMemorySource grounds the org-hosted row's memory cap.
+const execOrgMemorySource = "internal/orgserver/openshellgw/gwclient/spec.go: CreateRequest (box_memory_mib as resources.limits.memory, which OpenShell's docker driver sets as the container's HostConfig memory; with no memory-swap limit Docker lets the box swap as much again where the host has swap, so best effort); internal/orgserver/config/openshell.go bounds box_memory_mib 256 to 262144 MiB (default 4096)"
+
+// execOrgCPUSource says why the org-hosted row holds no cpu_ms cap.
+const execOrgCPUSource = "internal/orgserver/openshellgw/gwclient/spec.go: CreateRequest (box_cpu as resources.limits.cpu, the container's nano_cpus) is a CPU count, not CPU time: no cpu_ms cap"
+
+// execOrgUsedWallSource grounds the org-hosted row's run-time measurement.
+const execOrgUsedWallSource = "cmd/observer/terminal_sandbox_orgshell_end_linux.go: orgShellEndRun and internal/sandboxremote/ledger.go: RanMinutes (the box's run time in whole minutes, rounded up, settled on this machine's hosted ledger and reported to the org's ledger, internal/openshellorg/quota.go Settle); whole minutes only"
+
 // registry is the table. Adding a backend is adding a row (plus its id
 // constant, its component row and its config rows, section 11.3).
 var registry = map[string]Capability{
@@ -334,7 +376,12 @@ var registry = map[string]Capability{
 		// The engine's default seccomp and masked /proc paths, with every
 		// capability dropped: no nested user namespace and no fresh procfs.
 		ProcView: ProcFreshCovered,
-		Note:     "Docker Engine or rootless Podman on this machine, through the Engine API on a local unix socket (Linux and WSL2); the container is read back per engine before the agent starts. A rootful engine only with [terminal.sandbox.oci].allow_rootful.",
+		// The driver's own task cap, held by the engine's cgroup and read
+		// back; no memory, CPU, time or output cap and no measurement.
+		Exec: ExecColumns{
+			Pids: ExecLimit{State: ExecLimitEnforced, Max: 4096, Source: execOCIPidsSource},
+		},
+		Note: "Docker Engine or rootless Podman on this machine, through the Engine API on a local unix socket (Linux and WSL2); the container is read back per engine before the agent starts. A rootful engine only with [terminal.sandbox.oci].allow_rootful.",
 	},
 	BackendOCIRunsc: {
 		ID: BackendOCIRunsc, Label: "Docker with gVisor (runsc)", Maturity: MaturityPreview, Phase: "P3",
@@ -389,7 +436,12 @@ var registry = map[string]Capability{
 		// gVisor presents its own /proc; nested agent sandboxes are not
 		// grounded inside it, so the strictest view applies (N11).
 		ProcView: ProcFreshCovered,
-		Note:     "Rootful Docker Engine with gVisor's runsc registered as a runtime with --host-uds=open (`sudo runsc install -- --host-uds=open`; Linux and WSL2), through the same Engine API driver as oci-runc and only with [terminal.sandbox.oci].allow_rootful. The agent's syscalls are served by gVisor's user-space kernel; the tool's state is a per-run projected directory (empty at start: log in inside the box) and its SQLite stores are copied inside the box at the end. Beta: the runsc runs are owed live.",
+		// The same task cap is set and read back, but under gVisor it is not
+		// grounded that it bounds the guest's processes: no state claimed.
+		Exec: ExecColumns{
+			Pids: ExecLimit{Source: execRunscPidsSource},
+		},
+		Note: "Rootful Docker Engine with gVisor's runsc registered as a runtime with --host-uds=open (`sudo runsc install -- --host-uds=open`; Linux and WSL2), through the same Engine API driver as oci-runc and only with [terminal.sandbox.oci].allow_rootful. The agent's syscalls are served by gVisor's user-space kernel; the tool's state is a per-run projected directory (empty at start: log in inside the box) and its SQLite stores are copied inside the box at the end. Beta: the runsc runs are owed live.",
 	},
 	BackendCloudHypervisor: {
 		ID: BackendCloudHypervisor, Label: "Cloud Hypervisor microVM", Maturity: MaturityPreview, Phase: "P4",
@@ -449,6 +501,12 @@ var registry = map[string]Capability{
 		// GuestUnprivUserns stays false on the row: the driver sets it on its
 		// copy only when the verified image set's descriptor declares it and
 		// the guest self-test confirms it (N13, lane SBX-P4 decision 7).
+		// The VM's own memory size bounds everything in it; its vCPU count
+		// is not CPU time. No measurement.
+		Exec: ExecColumns{
+			MemoryBytes: ExecLimit{State: ExecLimitEnforced, Max: 262144 << 20, Source: execVMMemorySource},
+			CPUMS:       ExecLimit{Source: execVMCPUSource},
+		},
 		Note: "Linux and WSL2 with a usable /dev/kvm (nested virtualisation inside a VM), through Cloud Hypervisor 54's REST API on a unix socket; each run is its own microVM with no network device, booted from Observer's signed guest image set (sandbox.rootfs and sandbox.guest_binary, imported from a folder with \"Import image set\" on Terminals > Settings > Sandbox (the microVM panel) or `observer sandbox content import`). Beta: built and unit-tested without /dev/kvm; its live runs are owed (register LIN-2 onward).",
 	},
 	BackendSeatbelt: {
@@ -550,7 +608,13 @@ var registry = map[string]Capability{
 		// mounted socket (invariant I5).
 		Capture:  Capture{Ceiling: vocab.CaptureFull, HookPath: HookRelay},
 		ReadBack: ReadBackVMMInfo,
-		Note:     "macOS 26 on Apple silicon, through Apple's own container CLI (each container a lightweight Linux VM with no network but the run's sockets); beta: built from Apple's documentation, never run on a Mac (register MAC-11 to MAC-19, MAC-27, MAC-33). The image provides the agent and a linux/arm64 observer.",
+		// The container VM's own memory (--memory), read back; its CPU
+		// count (--cpus) is not CPU time. No measurement.
+		Exec: ExecColumns{
+			MemoryBytes: ExecLimit{State: ExecLimitEnforced, Max: 262144 << 20, Source: execAppleMemorySource},
+			CPUMS:       ExecLimit{Source: execAppleCPUSource},
+		},
+		Note: "macOS 26 on Apple silicon, through Apple's own container CLI (each container a lightweight Linux VM with no network but the run's sockets); beta: built from Apple's documentation, never run on a Mac (register MAC-11 to MAC-19, MAC-27, MAC-33). The image provides the agent and a linux/arm64 observer.",
 	},
 	BackendMXCProcess: {
 		ID: BackendMXCProcess, Label: "MXC ProcessContainer", Maturity: MaturityPreview, Phase: "P6",
@@ -710,7 +774,13 @@ var registry = map[string]Capability{
 		Capture:      Capture{Ceiling: vocab.CaptureFull, HookPath: HookRelay},
 		ReadBack:     ReadBackNone,
 		ExplicitOnly: true,
-		Note:         "Windows Pro, Enterprise or Education with the Containers and Hyper-V features: each run in its own Hyper-V utility VM with no network adapter. Beta and probe-only in this release (register WIN-10): no utility VM image can be pinned and verified yet, so the probe refuses image_missing.",
+		// The utility VM's own memory size; its processor count is not CPU
+		// time. No measurement.
+		Exec: ExecColumns{
+			MemoryBytes: ExecLimit{State: ExecLimitEnforced, Source: execHCSMemorySource},
+			CPUMS:       ExecLimit{Source: execHCSCPUSource},
+		},
+		Note: "Windows Pro, Enterprise or Education with the Containers and Hyper-V features: each run in its own Hyper-V utility VM with no network adapter. Beta and probe-only in this release (register WIN-10): no utility VM image can be pinned and verified yet, so the probe refuses image_missing.",
 	},
 	// openshell (OpenShell plan doc 04 R2.5, build plan 05 section 2, lane
 	// O1A): one more container row whose sandbox OpenShell's gateway and
@@ -900,7 +970,16 @@ var registry = map[string]Capability{
 			KeyCustody: []vocab.KeyCustody{vocab.CustodyHomeRelay},
 		},
 		LifetimeCapSeconds: 7200,
-		ExplicitOnly:       true,
+		// The org's own caps on its gateway (run minutes, box memory) and
+		// the box's run minutes this machine and the org settle; box_cpu is
+		// a CPU count, not CPU time.
+		Exec: ExecColumns{
+			WallMS:      ExecLimit{State: ExecLimitBestEffort, Max: 1440 * 60 * 1000, Source: execOrgWallSource},
+			MemoryBytes: ExecLimit{State: ExecLimitBestEffort, Max: 262144 << 20, Source: execOrgMemorySource},
+			CPUMS:       ExecLimit{Source: execOrgCPUSource},
+			UsedWallMS:  ExecUsage{Measured: true, Source: execOrgUsedWallSource},
+		},
+		ExplicitOnly: true,
 		// The sign-in grant handle (section 5.3).
 		KeystoreServices: []string{"sbo-openshell-org-grant-v1"},
 		Note:             "Beta, used only when chosen by name, and offered only when your organization publishes its own OpenShell gateway to this managed machine: the box runs on your organization's machines, through its validating front, and its administrators can see into it. Your workspace is uploaded (clone-local) or cloned in the box (clone-remote); hooks and model requests travel back through this laptop, which must stay online for the run, and only after you opt in to that. Box lifetime is at most 120 minutes, or your organization's lower cap.",

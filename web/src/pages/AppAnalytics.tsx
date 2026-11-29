@@ -30,7 +30,7 @@ export function AppAnalyticsPage() {
       <PageHeader
         icon={navIcon("app-analytics")}
         className={APPS_HEADER_CLASS}
-        title="Analytics"
+        title="App analytics"
         sub="How your apps did in the window: volume, spend, errors and latency, broken down by model and service."
         right={<WindowPicker days={days} onChange={setDays} />}
       />

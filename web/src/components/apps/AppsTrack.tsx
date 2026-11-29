@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { GatedLink } from "@/components/GatedLink";
+import { useHrefGate } from "@/lib/governance";
 import clsx from "clsx";
 import { ArrowRight, Check, Telescope } from "lucide-react";
 import {
@@ -36,7 +37,7 @@ import {
   ObsLanding,
   SegmentedControl,
 } from "@/components/primitives";
-import { AppsFirstRunCard, SdkSnippet } from "@/components/apps/AppsFirstRunCard";
+import { APPS_TRACES_PATH, AppsFirstRunCard, ManagedAppsCard, SdkSnippet } from "@/components/apps/AppsFirstRunCard";
 import { useApi } from "@/lib/useApi";
 import { localConfirmHeaders } from "@/lib/api";
 import { refreshAfterAppsChange } from "@/lib/useComponents";
@@ -45,6 +46,7 @@ import { fmtCompact, fmtCostFine, fmtRelative } from "@/lib/format";
 import { useNowTick } from "@/lib/useNowTick";
 import { PRODUCT_NAMES } from "@shared/lib/productNames";
 import { provenanceText } from "@shared/components/planea/costSource";
+import { MODEL_CALLS_PARAM, modelCallsFromParam } from "@shared/components/planea/modelCalls";
 import type { ConfigResponse } from "@/lib/types";
 import type { AppTraceRow, AppTracesResult } from "@/lib/planeaApi";
 import {
@@ -193,6 +195,10 @@ export function AppsTrack({
     setOpenedTrace(id);
   }, []);
 
+  // AA-15: on a managed machine whose organization hides AI Apps' pages, a
+  // Turn on button would lead to pages this machine does not show.
+  const hiddenByOrg = useHrefGate()(APPS_TRACES_PATH) === "managed";
+
   if (phase === "legacy") return <AppsFirstRunCard variant={mode === "overview" ? "overview" : "page"} />;
 
   return (
@@ -209,6 +215,7 @@ export function AppsTrack({
         report={report}
         onEnable={() => void turnOn()}
         onOpened={markOpened}
+        hiddenByOrg={hiddenByOrg}
       />
     </div>
   );
@@ -256,6 +263,9 @@ export type AppsTrackBodyProps = {
   report: AppsEnableReport | null;
   onEnable: () => void;
   onOpened: (traceId: string) => void;
+  /** The organization hides AI Apps' pages on this machine (governance):
+   *  the consent phases say so instead of offering Turn on (AA-15). */
+  hiddenByOrg?: boolean;
 };
 
 /** AppsTrackBody renders one phase; pure props, so tests render it. */
@@ -266,8 +276,9 @@ export function AppsTrackBody(p: AppsTrackBodyProps) {
     case "unavailable":
       return <UnavailableCard apps={p.apps} />;
     case "consent":
-      return <ConsentCard {...p} />;
+      return p.hiddenByOrg ? <ManagedAppsCard /> : <ConsentCard {...p} />;
     case "bind_failed":
+      if (p.hiddenByOrg) return <ManagedAppsCard />;
       return (
         <div className="space-y-3">
           <WaitingCard {...p} />
@@ -513,9 +524,15 @@ function SendWaitingCard({ apps, receiver, dashboard, codingHistory, phase }: Ap
   );
 }
 
+/** FIRST_TRACE_PARAMS reads the newest trace the Traces list shows by
+ *  default: one that made a model call (the list's default model-calls view,
+ *  modelCallsFromParam of no parameter), so an app traced in attached mode
+ *  never offers its HTTP or socket trace as its first one (e2e finding m8). */
+export const FIRST_TRACE_PARAMS = { limit: 1, [MODEL_CALLS_PARAM]: modelCallsFromParam(null) };
+
 /** FirstTraceCard is plan 3.6 (e): real numbers from the trace, shown once. */
 export function FirstTraceCard({ apps, onOpened }: { apps: FirstRunApps | null | undefined; onOpened: (id: string) => void }) {
-  const list = useApi<AppTracesResult>("/api/obs/traces", { limit: 1 });
+  const list = useApi<AppTracesResult>("/api/obs/traces", FIRST_TRACE_PARAMS);
   const row = list.data?.traces?.[0] ?? null;
   const prov = row ? list.data?.cost_provenance?.[row.trace_id] : undefined;
   // The provenance in words ("computed", "no model calls"), never the raw label.

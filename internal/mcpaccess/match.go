@@ -152,8 +152,11 @@ func decisionFor(g Grant, reason string) Decision {
 
 // effectClassFor maps a grant onto the mcp_decision.effect_class vocabulary.
 func effectClassFor(g Grant) string {
-	if g.Effect == EffectAsk {
+	switch g.Effect {
+	case EffectAsk:
 		return "ask"
+	case EffectJudge:
+		return "judge"
 	}
 	return actionResource[g.Action].effectClass
 }

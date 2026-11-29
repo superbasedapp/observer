@@ -113,11 +113,15 @@ func (g *Guard) BudgetWindowSpendNow() (BudgetWindowSpend, bool) {
 		return BudgetWindowSpend{}, false
 	}
 	b := g.budgetBaseline()
+	// The same one-ledger composition the stamped event gets (W2-LEDGER), so
+	// a warning and a verdict never disagree about the gateway's share.
+	dUSD, dTok, mUSD, mTok := snap.GatewayLedger.compose(g.budgetNow(),
+		snap.DailyUSD, snap.DailyTokens, snap.MonthlyUSD, snap.MonthlyTokens)
 	return BudgetWindowSpend{
-		DailyUSD: snap.DailyUSD + b.DailyUSD, MonthlyUSD: snap.MonthlyUSD + b.MonthlyUSD,
-		DailyTokens: snap.DailyTokens + b.DailyTokens, MonthlyTokens: snap.MonthlyTokens + b.MonthlyTokens,
-		LocalDailyUSD: snap.DailyUSD, LocalMonthlyUSD: snap.MonthlyUSD,
-		LocalDailyTokens: snap.DailyTokens, LocalMonthlyTokens: snap.MonthlyTokens,
+		DailyUSD: dUSD + b.DailyUSD, MonthlyUSD: mUSD + b.MonthlyUSD,
+		DailyTokens: dTok + b.DailyTokens, MonthlyTokens: mTok + b.MonthlyTokens,
+		LocalDailyUSD: dUSD, LocalMonthlyUSD: mUSD,
+		LocalDailyTokens: dTok, LocalMonthlyTokens: mTok,
 		BaselineFlagOnly: g.budgetBaselineFlagOnly(),
 	}, true
 }

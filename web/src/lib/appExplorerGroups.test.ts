@@ -22,6 +22,8 @@ test("the explorer group types allow a null cost and carry the attribution field
 
 test("AppTraces passes the server's note to the group table", () => {
   const page = read("pages/AppTraces.tsx");
-  assert.match(page, /note=\{q\.data\?\.note\}/);
+  // FB-TRACES appends the model-call filter's hidden-count sentence to the
+  // server's note; the server's note still leads (W3-MERGE2).
+  assert.match(page, /note=\{\[q\.data\?\.note, modelCallsHiddenSentence\(modelCalls, hidden\)\]/);
   assert.match(page, /costUsd: g\.total_cost_usd,/);
 });

@@ -17,6 +17,12 @@ import java.util.Map;
  * {@link Admit#BAD_RESPONSE} or {@link Admit#ADMISSION_OFF};
  * {@link #httpStatus()} and {@link #error()} carry the detail;
  * {@link #planRefusal()} is set when the org's plan refused the check.
+ *
+ * <p>App approvals (lane W3-APPROVALS): {@link #code()},
+ * {@link #approvalId()}, {@link #approvalStatus()}, {@link #retryAfterMs()}
+ * and {@link #expiresAt()} carry the organization's answer to a deferred ask
+ * or to {@link Approvals#consume}; each is "" (or 0) when the answer lacks
+ * it, as every answer from a server without app approvals does.
  */
 public final class Verdict {
   boolean allowed;
@@ -33,6 +39,11 @@ public final class Verdict {
   int httpStatus;
   String error = "";
   PlanRefusalException planRefusal;
+  String code = "";
+  String approvalId = "";
+  String approvalStatus = "";
+  long retryAfterMs;
+  String expiresAt = "";
 
   Verdict() {}
 
@@ -61,6 +72,12 @@ public final class Verdict {
     } else if (vid instanceof Double && ((Double) vid) == Math.rint((Double) vid)) {
       v.verdictId = Long.toString(((Double) vid).longValue());
     }
+    v.code = str(d, "code");
+    v.approvalId = str(d, "approval_id");
+    v.approvalStatus = str(d, "approval_status");
+    Object retry = d.get("retry_after_ms");
+    v.retryAfterMs = retry instanceof Number ? ((Number) retry).longValue() : 0;
+    v.expiresAt = str(d, "expires_at");
     return v;
   }
 
@@ -136,6 +153,36 @@ public final class Verdict {
     return planRefusal;
   }
 
+  /** {@code approval_required} on a deferred ask, {@code approval_already_used} on a second use, else "". */
+  public String code() {
+    return code;
+  }
+
+  /** The approval the answer is about ("" when none). */
+  public String approvalId() {
+    return approvalId;
+  }
+
+  /**
+   * {@code pending}, {@code approved}, {@code denied}, {@code expired},
+   * {@code consumed} or {@code invalidated}; {@code unavailable} when the
+   * organization could not park the approval (the ask is then answered as
+   * without defer); "" when none.
+   */
+  public String approvalStatus() {
+    return approvalStatus;
+  }
+
+  /** How long to wait before polling the approval again, in ms (0 when the answer names none). */
+  public long retryAfterMs() {
+    return retryAfterMs;
+  }
+
+  /** When the approval expires (RFC 3339; "" when none). */
+  public String expiresAt() {
+    return expiresAt;
+  }
+
   /** Every field by its wire name. */
   public Map<String, Object> toMap() {
     Map<String, Object> m = new LinkedHashMap<>();
@@ -153,6 +200,11 @@ public final class Verdict {
     m.put("http_status", httpStatus);
     m.put("error", error);
     m.put("plan_refusal", planRefusal == null ? null : planRefusal.toMap());
+    m.put("code", code);
+    m.put("approval_id", approvalId);
+    m.put("approval_status", approvalStatus);
+    m.put("retry_after_ms", retryAfterMs);
+    m.put("expires_at", expiresAt);
     return m;
   }
 

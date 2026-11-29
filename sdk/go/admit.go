@@ -64,6 +64,24 @@ type Verdict struct {
 	// and UpgradeURL say why and where to fix it); the verdict is degraded
 	// as for any other refusal.
 	PlanRefusal *PlanRefusalError `json:"plan_refusal,omitempty"`
+
+	// App approvals (lane W3-APPROVALS): the org's answer to a deferred ask
+	// or to ConsumeApproval. Each is empty (or 0) when the answer lacks it,
+	// as every answer from a server without app approvals does.
+
+	// Code is ApprovalRequired on a deferred ask, ApprovalAlreadyUsed on a
+	// second use of one approval, else "".
+	Code string `json:"code,omitempty"`
+	// ApprovalID is the approval the answer is about.
+	ApprovalID string `json:"approval_id,omitempty"`
+	// ApprovalStatus is pending, approved, denied, expired, consumed or
+	// invalidated; unavailable when the org could not park the approval
+	// (the ask is then answered as without Defer).
+	ApprovalStatus string `json:"approval_status,omitempty"`
+	// RetryAfterMS is how long to wait before polling the approval again.
+	RetryAfterMS int64 `json:"retry_after_ms,omitempty"`
+	// ExpiresAt is when the approval expires (RFC 3339).
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 func verdictFrom(d map[string]any) Verdict {
@@ -84,6 +102,11 @@ func verdictFrom(d map[string]any) Verdict {
 	v.JudgeUsed, _ = d["judge_used"].(bool)
 	if n, ok := jsonFloat(d["latency_ms"]); ok {
 		v.LatencyMS = int64(n)
+	}
+	v.Code, v.ApprovalID, v.ApprovalStatus = jsonStr(d, "code"), jsonStr(d, "approval_id"), jsonStr(d, "approval_status")
+	v.ExpiresAt = jsonStr(d, "expires_at")
+	if n, ok := jsonFloat(d["retry_after_ms"]); ok {
+		v.RetryAfterMS = int64(n)
 	}
 	id, ok := d["verdict_id"]
 	if !ok {
@@ -310,6 +333,62 @@ type AdmitOptions struct {
 	// FailClosed denies when no decision could be obtained
 	// (SUPERBASED_ADMISSION_FAIL_CLOSED); the default admits.
 	FailClosed *bool
+
+	// App approvals (lane W3-APPROVALS). These go to the organization's
+	// admit route only, never to a machine's admission check, and an
+	// option left at its zero value is not sent.
+
+	// Tool is the tool call being admitted; an approval is bound to it.
+	Tool string
+	// Args are the tool call's arguments (a JSON object); an approval is
+	// bound to them. nil is not sent.
+	Args map[string]any
+	// RunID is the run the call belongs to; an approval is bound to it.
+	RunID string
+	// Reviewer is the member (id or email) who should decide; they must be
+	// on the organization's reviewer list.
+	Reviewer string
+	// Defer asks the org to wait for a person on an ask: with the org's app
+	// approvals on, the answer is Allowed false, Code ApprovalRequired and
+	// an ApprovalID to wait on (WaitForApproval) and redeem
+	// (ConsumeApproval).
+	Defer bool
+}
+
+// deferFields are the app approval fields Admit sends to the org's admit
+// route: only those the caller set.
+func (o AdmitOptions) deferFields() map[string]any {
+	out := map[string]any{}
+	if o.Tool != "" {
+		out["tool"] = o.Tool
+	}
+	if o.Args != nil {
+		out["args"] = o.Args
+	}
+	if o.RunID != "" {
+		out["run_id"] = o.RunID
+	}
+	if o.Reviewer != "" {
+		out["reviewer"] = o.Reviewer
+	}
+	if o.Defer {
+		out["defer"] = true
+	}
+	return out
+}
+
+// isOrgAdmission reports whether the check goes to the organization's
+// admit route: an org origin, or an explicit endpoint on its /v1/sdk/admit
+// path.
+func isOrgAdmission(rawURL, origin string) bool {
+	switch origin {
+	case originOrg, originPlanOrg:
+		return true
+	case originExplicit:
+		u, err := url.Parse(rawURL)
+		return err == nil && strings.HasSuffix(strings.TrimRight(u.Path, "/"), sdkAdmitPath)
+	}
+	return false
 }
 
 // where the admit URL came from decides whether a credential may ride along.
@@ -372,6 +451,12 @@ func machineAdmissionURL() string {
 // APIKey also goes to a loopback endpoint. Redirects are never followed. An org
 // verdict with mode off is no decision: under destination both this machine
 // is asked (without the key); otherwise the verdict is degraded admission-off.
+//
+// App approvals: with Defer (and the call's Tool, Args, RunID, Reviewer), an
+// ask the organization routes to a person answers Allowed false, Code
+// ApprovalRequired and an ApprovalID: wait with WaitForApproval, then redeem
+// the decision once with ConsumeApproval. Those options go to the
+// organization only.
 func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 	started := time.Now()
 	// Resolve fail-closed before any other work, so the last-resort panic
@@ -412,7 +497,7 @@ func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 	if traceID == "" {
 		traceID = CurrentTraceID(ctx)
 	}
-	payload, _ := marshalCompact(map[string]any{
+	fields := map[string]any{
 		"text":       message,
 		"tenant":     pickID(o.Tenant, "tenant", func(s *Settings) string { return s.Tenant }),
 		"user":       pickID(o.User, "user", func(s *Settings) string { return s.User }),
@@ -420,8 +505,25 @@ func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 		"service":    admitServiceName(),
 		"trace_id":   traceID,
 		"request_id": o.RequestID,
-	})
-	v = admitPost(ctx, rawURL, origin, initKey, payload, o, env, failClosed, started)
+	}
+	payload, _ := marshalCompact(fields)
+	// The app approval fields go to the org's admit route only, never to a
+	// machine (W3-APPROVALS); the fallback below sends the plain payload.
+	first := payload
+	if extra := o.deferFields(); len(extra) > 0 && isOrgAdmission(rawURL, origin) {
+		for k, val := range extra {
+			fields[k] = val
+		}
+		b, err := marshalCompact(fields)
+		if err != nil {
+			v = degradedVerdict(DegradedBadResponse, failClosed, 0, "the admit options are not JSON: "+err.Error(), started)
+			noteDegraded(v, rawURL)
+			stampVerdict(ctx, v)
+			return v
+		}
+		first = b
+	}
+	v = admitPost(ctx, rawURL, origin, initKey, first, o, env, failClosed, started)
 	if (origin == originOrg || origin == originPlanOrg) && v.Degraded == "" && v.Mode == "off" {
 		p := activePlan()
 		if origin == originPlanOrg && p != nil && p.destination == DestinationBoth {

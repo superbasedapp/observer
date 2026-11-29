@@ -43,6 +43,8 @@ from . import _keys
 from . import _instrument
 from ._instrument import instrument, uninstrument
 from ._cost import async_get_trace_cost, get_trace_cost
+# The customer governance API (AI gateway wave 2, lane W2-BUDSCOPE).
+from ._quota import CustomerAPIDisabledError, QuotaError, get_quota, get_usage_ledger
 from . import _gatewayid
 from ._gatewayid import GatewayAuth, async_gateway_event_hooks, gateway_event_hooks, gateway_headers, stamp_gateway_request_id
 from ._aigateway import (
@@ -112,6 +114,29 @@ from ._admit import (
     UNAVAILABLE,
     Verdict,
     admit,
+)
+# W2-RUN: runs, usage limits, tool guards and pre-send token counting.
+from ._run_limits import (
+    RunProblemError,
+    UsageLimitExceeded,
+    UsageLimiter,
+    UsageLimits,
+    run_headers,
+    run_start_body,
+)
+from ._runs import RunControlError, RunView, get_run, kill_run, start_run
+from ._tool_guard import ToolBlocked, ToolDecision, ToolDeferred, ToolGuard, ToolGuardStop, ToolRetry
+from ._token_count import count_request_tokens, count_tokens
+# W3-APPROVALS: app approvals (park a tool call for a person, wait, redeem once; gap row C3).
+from ._approvals import (
+    APPROVAL_ALREADY_USED,
+    APPROVAL_REQUIRED,
+    Approval,
+    ApprovalError,
+    consume_approval,
+    get_approval,
+    request_approval,
+    wait_for_approval,
 )
 
 __version__ = "0.2.0"
@@ -215,6 +240,46 @@ __all__ = [
     "TRANSPORT",
     "HTTP_ERROR",
     "BAD_RESPONSE",
+    # The customer governance API (lane W2-BUDSCOPE).
+    "get_quota",
+    "get_usage_ledger",
+    "QuotaError",
+    "CustomerAPIDisabledError",
+]
+
+# W2-RUN: runs, usage limits, tool guards and pre-send token counting.
+__all__ += [
+    "run_headers",
+    "run_start_body",
+    "UsageLimits",
+    "UsageLimiter",
+    "UsageLimitExceeded",
+    "RunProblemError",
+    "start_run",
+    "kill_run",
+    "get_run",
+    "RunView",
+    "RunControlError",
+    "ToolGuard",
+    "ToolDecision",
+    "ToolGuardStop",
+    "ToolBlocked",
+    "ToolDeferred",
+    "ToolRetry",
+    "count_tokens",
+    "count_request_tokens",
+]
+
+# W3-APPROVALS: app approvals (park a tool call for a person, wait, redeem once).
+__all__ += [
+    "request_approval",
+    "get_approval",
+    "wait_for_approval",
+    "consume_approval",
+    "Approval",
+    "ApprovalError",
+    "APPROVAL_REQUIRED",
+    "APPROVAL_ALREADY_USED",
 ]
 
 # Canonical OpenInference span kinds (uppercase; Observer's mapper normalizes

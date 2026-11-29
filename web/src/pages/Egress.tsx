@@ -127,7 +127,7 @@ export function EgressPage() {
     <div className="space-y-6 p-4 sm:p-6">
       <PageHeader
         icon={navIcon("egress")}
-        title="Egress"
+        title="App egress"
         sub="Where your AI apps' end-user requests were routed, by verdict, budget or cohort. Kept on this machine."
         right={
           <GatedLink to={ROUTING_HREF} managed={null} className={buttonClasses({ size: "sm" })}>

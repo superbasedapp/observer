@@ -1,7 +1,9 @@
 // Package promptreg is the one owner of the prompt registry's rules (Plane A
 // build-out W3-3, lane B8; contract
 // docs/plans/plane-a-sdk-buildout/contracts/prompts.md; ruling D10: a
-// registry with labels, fetch/cache and a span stamp, no playground).
+// registry with labels, fetch/cache and a span stamp; the org dashboard's
+// prompt playground is a recorded exception (AI gateway competitive
+// build-out L-255, internal/orgserver/playground)).
 //
 // It is PURE: no database/sql, no net/http, no fsnotify, no internal/obs
 // (imports_test.go). The registry has two store seams that both call it:

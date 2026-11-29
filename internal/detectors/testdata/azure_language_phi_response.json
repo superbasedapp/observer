@@ -1,0 +1,21 @@
+{
+  "kind": "PiiEntityRecognitionResults",
+  "results": {
+    "documents": [
+      {
+        "redactedText": "Patient *********, MRN 4455667, seen **********.",
+        "id": "0",
+        "entities": [
+          {"text": "Zoë Smith", "category": "Person", "offset": 8, "length": 9, "confidenceScore": 0.99},
+          {"text": "2026-03-02", "category": "DateTime", "subcategory": "Date", "offset": 37, "length": 10, "confidenceScore": 0.8},
+          {"text": "MRN", "category": "Organization", "offset": 19, "length": 3, "confidenceScore": 0.41},
+          {"text": "unknown", "category": "Age", "offset": 200, "length": 5, "confidenceScore": 0.9}
+        ],
+        "warnings": []
+      },
+      {"redactedText": "No identifiers in this note.", "id": "2", "entities": [], "warnings": []}
+    ],
+    "errors": [],
+    "modelVersion": "2025-01-15"
+  }
+}

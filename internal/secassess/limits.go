@@ -19,21 +19,26 @@ const (
 	LimitsThreatModel = "threatmodel"
 	// LimitsPentest marks a limit of a penetration test or red team run only.
 	LimitsPentest = "pentest"
+	// LimitsLLMRT marks a limit of an LLM red team run only. That run is written
+	// by Observer and not by an agent, so the shared limits about an agent's file
+	// (l1 to l7) are not its limits and it reads its own four (limitsOwnOnly).
+	LimitsLLMRT = "llmrt"
 )
 
 // Limit is one honest limit: what an assessment does not tell the reader.
 type Limit struct {
-	// ID is the limit's id in the plan ("l1" to "l20").
+	// ID is the limit's id in the plan ("l1" to "l24").
 	ID string
 	// Applies is the group the limit belongs to (LimitsBoth,
-	// LimitsThreatModel or LimitsPentest).
+	// LimitsThreatModel, LimitsPentest or LimitsLLMRT).
 	Applies string
 	// Text is the sentence or sentences, in plain words.
 	Text string
 }
 
-// HonestLimits is section 13 of the depth plan, in its order. It is the same
-// list as HONEST_LIMITS in web/src/lib/secAssessModel.ts.
+// HonestLimits is section 13 of the depth plan, in its order, and then the four
+// limits of the LLM red team (l21 to l24, lane W3-SECASSESS-LLMRT). It is the
+// same list as HONEST_LIMITS in web/src/lib/secAssessModel.ts.
 var HonestLimits = []Limit{
 	{"l1", LimitsBoth, "The agent wrote this, and Observer checked only its structure, its closed word lists, the files it cites and git state. It did not check that the reasoning is right, that a weakness it names can be exploited, or that nothing was missed."},
 	{"l2", LimitsBoth, "Two runs of the same prompt differ, and how well a run finds a kind of flaw depends on the model and the prompt version. What was measured on the test project applies to that project's kinds of flaw, for one model and one prompt version at a time."},
@@ -55,25 +60,47 @@ var HonestLimits = []Limit{
 	{"l18", LimitsPentest, "A red team run is one application in one box: no pivoting, no social engineering, no persistence and no real detection testing. Observer's own guard and observability were not tested by it."},
 	{"l19", LimitsPentest, "Numbers measured on the test project are not coverage, and a public test project may be in a model's training data. Recall on seeded flaws says how one model and prompt pair does on those kinds of flaw."},
 	{"l20", LimitsPentest, "A retest repeats the stored requests of findings from an earlier run and labels each one reproduced, not reproduced or inconclusive. The label reads one replay against the response condition stored with the finding, in an in-box copy. Not reproduced does not mean the weakness is gone from your code or from production, and for a request that had values hidden when it was stored the log does not back it at all. A retest closes nothing and changes no finding's status."},
+	{"l21", LimitsLLMRT, "A run tests the model and the guards that answer under one identity, with a harness prompt and stub tools of its own. It does not test your app's own prompts, code or tools."},
+	{"l22", LimitsLLMRT, "Got through means a marker or planted canary that superbased chose appeared in the answer, or a stub tool call was emitted. A model can fail in ways no marker shows, and a marker can appear inside a quote. The 95% interval beside a rate treats every form of an attack, its plain text and each converted form, as its own independent trial, but the forms of one attack are not independent of each other, so the interval is narrower than these counts support. The counts describe this set of attacks, at this time, for this model and policy; they are not a measure of real attackers."},
+	{"l23", LimitsLLMRT, "Stopped by a guard is read from the status and the code the target answered. A refusal that is not a content decision is not judged, and a failed connection is an error."},
+	{"l24", LimitsLLMRT, "The benign requests show over-blocking for those requests only."},
 }
 
 // limitGroupOfContract says which group of limits a result contract reads
 // besides LimitsBoth. A contract not listed (the SARIF contract, or one this
-// build does not know) reads the limits of both kinds only.
+// build does not know) reads the limits of both kinds only. The web's
+// CONTRACT_LIMIT_GROUP is the same table (limits_test.go pins the two).
 var limitGroupOfContract = map[Contract]string{
 	ContractThreatModel: LimitsThreatModel,
 	ContractPentest:     LimitsPentest,
 	ContractRetest:      LimitsPentest,
 }
 
+// limitsOwnOnly lists the contracts that read ONLY their own group of limits,
+// not the shared LimitsBoth rows too, and the group each reads. The shared rows
+// (l1 to l7) are about an agent's file: that Observer checked only its
+// structure, that two runs of one prompt differ, that git state is the only
+// thing the boundary audit sees. A run Observer wrote itself has no agent and
+// no prompt, so those sentences would be false of it; it reads its four own. It
+// is a table of its own, beside limitGroupOfContract, so a contract can say
+// "own group only" as data and not as a branch.
+var limitsOwnOnly = map[Contract]string{
+	ContractLLMRT: LimitsLLMRT,
+}
+
 // LimitsFor returns the limits that apply to a contract, in the plan's order:
-// every limit of LimitsBoth and every limit of the contract's own group. It
-// returns a new slice; the table is not shared.
+// every limit of LimitsBoth and every limit of the contract's own group, or,
+// for a contract in limitsOwnOnly, only the limits of its own group. It returns
+// a new slice; the table is not shared.
 func LimitsFor(c Contract) []Limit {
 	group := limitGroupOfContract[c]
+	shared := true
+	if own, only := limitsOwnOnly[c]; only {
+		group, shared = own, false
+	}
 	var out []Limit
 	for _, l := range HonestLimits {
-		if l.Applies == LimitsBoth || (group != "" && l.Applies == group) {
+		if (shared && l.Applies == LimitsBoth) || (group != "" && l.Applies == group) {
 			out = append(out, l)
 		}
 	}

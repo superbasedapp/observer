@@ -74,6 +74,41 @@ export const CRITERION_TYPE_LABEL: Readonly<Record<string, string>> = {
   denied_topics: "Denied topics",
   jailbreak: "Jailbreak",
   custom: "Custom (judged)",
+  pii: "Personal data",
+  secrets: "Secrets",
+};
+
+// DETECTOR_ACTION_LABEL: a pii or secrets criterion's action.
+export const DETECTOR_ACTION_LABEL: Readonly<Record<string, string>> = {
+  "": "Apply the decision",
+  deny: "Apply the decision",
+  mask: "Mask each match",
+  redact: "Redact each match",
+};
+
+// PII_CATEGORY_LABEL: a pii criterion's categories (types.ts PII_CATEGORIES).
+export const PII_CATEGORY_LABEL: Readonly<Record<string, string>> = {
+  card: "Payment card",
+  iban: "IBAN",
+  ssn: "US Social Security number",
+  aadhaar: "Aadhaar number",
+  phone: "Phone number",
+  email: "Email address",
+  nino: "UK National Insurance number",
+  pan: "India PAN",
+  npi: "US provider NPI",
+  dea: "US DEA number",
+  // W2-EXTDET (M40)
+  mrn: "Medical record number",
+  date_of_service: "Date of service",
+};
+
+// HEURISTICS_LABEL: the jailbreak heuristics table; every v2 hit is a
+// heuristic, never a classifier verdict.
+export const HEURISTICS_LABEL: Readonly<Record<string, string>> = {
+  "": "Standard (English)",
+  v1: "Standard (English)",
+  v2: "Extended heuristic (multilingual and structural)",
 };
 
 // VERDICT_PATH_LABEL: a verdict's degraded code when it is NOT a failure,
@@ -106,4 +141,53 @@ export const EGRESS_OUTCOME_LABEL: Readonly<Record<string, string>> = {
   upstream_error: "upstream error",
   fallback_open: "fell back",
   splice_failed: "splice failed",
+};
+
+// CRITERION_FAIL_MODE_LABEL: what a criterion does when its check cannot
+// decide (types.ts CRITERION_FAIL_MODES).
+export const CRITERION_FAIL_MODE_LABEL: Readonly<Record<string, string>> = {
+  "": "Policy default",
+  open: "Let it through and flag it",
+  closed: "Block it",
+};
+
+// OUTPUT_CRITERION_TYPE_LABEL: an output criterion's type (types.ts
+// OUTPUT_CRITERION_TYPES).
+export const OUTPUT_CRITERION_TYPE_LABEL: Readonly<Record<string, string>> = {
+  denied_topics: "Denied topics",
+  pii: "Personal data",
+  secrets: "Secrets",
+  custom: "Custom (judged)",
+  tool_names: "Tool names (deny list)",
+  dangerous_actions: "Dangerous actions",
+};
+
+// OUTPUT_TARGET_LABEL: what part of the response an output criterion reads.
+export const OUTPUT_TARGET_LABEL: Readonly<Record<string, string>> = {
+  "": "Text",
+  text: "Text",
+  tool_calls: "Tool calls",
+  both: "Text and tool calls",
+};
+
+// OUTPUT_HOLD_LABEL and OUTPUT_HOLD_GUARANTEE: a hold-back mode and what it
+// guarantees (types.ts OUTPUT_HOLDS).
+export const OUTPUT_HOLD_LABEL: Readonly<Record<string, string>> = {
+  "": "Part complete",
+  pass: "Pass",
+  hold_chars: "Hold N characters",
+  part_complete: "Part complete",
+  buffer_all: "Buffer all",
+};
+// The guarantees hold when the policy enforces and every check fails closed:
+// observe always runs in pass mode, so nothing is held back, and a check with
+// fail_mode open that errors or times out passes its text (W23R-33,
+// W3FXV-4). Each guarantee says so in its first sentence.
+export const OUTPUT_HOLD_GUARANTEE: Readonly<Record<string, string>> = {
+  "": "When the policy enforces, each part is released only once it is complete and checked. No protected text leaks when its checks fail closed.",
+  pass: "Everything is released as it arrives; checks only observe. Guarantees nothing.",
+  hold_chars:
+    "When the policy enforces, text is released N characters behind the newest checked text. A match of N characters or fewer never leaks when its checks fail closed.",
+  part_complete: "When the policy enforces, each part is released only once it is complete and checked. No protected text leaks when its checks fail closed.",
+  buffer_all: "When the policy enforces, nothing is released before the whole response is checked.",
 };

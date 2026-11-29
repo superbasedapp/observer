@@ -259,7 +259,13 @@ test("the bulk result in one sentence", () => {
 
 test("a tool's capture state in plain words", () => {
   assert.equal(toolCaptureLabel(tool({ watcher_active: false })).text, "Not captured yet");
-  assert.equal(toolCaptureLabel(tool({})).text, "Reading session files");
+  // First-run #14: a found tool whose first read finished with no session.
+  assert.equal(toolCaptureLabel(tool({})).text, "No sessions yet");
+  assert.equal(toolCaptureLabel(tool({ sessions: 3 })).text, "Reading session files");
+  assert.equal(
+    toolCaptureLabel(tool({ history: { state: "scanning", files_found: 4, files_processed: 1, files_failed: 0 } })).text,
+    "Reading session files",
+  );
   assert.equal(toolCaptureLabel(tool({ hooks: { registered: true } })).text, "On");
   assert.equal(toolCaptureLabel(tool({ hooks: { registered: true }, proxy: { registered: true } })).text, "Fully on");
 });

@@ -1,0 +1,14 @@
+data: {"id":"chatcmpl-AAAA0001","object":"chat.completion.chunk","created":1764115200,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"role":"assistant","content":"","refusal":null},"logprobs":null,"finish_reason":null}],"obfuscation":"q2Xk"}
+
+data: {"id":"chatcmpl-AAAA0001","object":"chat.completion.chunk","created":1764115200,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"reasoning_content":"The user wants a bird name."},"logprobs":null,"finish_reason":null}],"obfuscation":"a1"}
+
+data: {"id":"chatcmpl-AAAA0001","object":"chat.completion.chunk","created":1764115200,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":"The bird is a NIGHT"},"logprobs":null,"finish_reason":null}],"obfuscation":"Zt"}
+
+data: {"id":"chatcmpl-AAAA0001","object":"chat.completion.chunk","created":1764115200,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{"content":"JAR, café \"quoted\"."},"logprobs":null,"finish_reason":null}],"obfuscation":"m"}
+
+data: {"id":"chatcmpl-AAAA0001","object":"chat.completion.chunk","created":1764115200,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"stop"}],"obfuscation":"9Xk"}
+
+data: {"id":"chatcmpl-AAAA0001","object":"chat.completion.chunk","created":1764115200,"model":"gpt-5-mini-2025-08-07","service_tier":"default","system_fingerprint":null,"choices":[],"usage":{"prompt_tokens":21,"completion_tokens":12,"total_tokens":33,"prompt_tokens_details":{"cached_tokens":0,"audio_tokens":0},"completion_tokens_details":{"reasoning_tokens":0,"audio_tokens":0,"accepted_prediction_tokens":0,"rejected_prediction_tokens":0}},"obfuscation":"k"}
+
+data: [DONE]
+

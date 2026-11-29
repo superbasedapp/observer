@@ -122,15 +122,17 @@ func matchesIDEShape(path string) bool {
 	return filepath.Base(filepath.Dir(lower)) == ideSessionsDirName
 }
 
-// ideRoots returns the IDE store roots: $MISTRALCODE_GLOBAL_DIR/sessions
+// ideRootsWith returns the IDE store roots: $MISTRALCODE_GLOBAL_DIR/sessions
 // first when the operator has overridden the extension's storage root,
 // then <home>/.mistralcode/sessions for every cross-mount-resolved $HOME
 // (the same add(env)+per-home shape clinecli uses for CLINE_DIR). The env
 // var is only meaningful for THIS process's environment, so it is not
-// re-resolved per home.
-func ideRoots() []string {
+// re-resolved per home. getenv is the environment lookup defaultRoots
+// resolved through crossmount.HomeEnv, so an isolated process reads no
+// MISTRALCODE_GLOBAL_DIR.
+func ideRootsWith(getenv func(string) string) []string {
 	var roots []string
-	if env := strings.TrimSpace(os.Getenv(ideGlobalDirEnv)); env != "" {
+	if env := strings.TrimSpace(getenv(ideGlobalDirEnv)); env != "" {
 		roots = append(roots, filepath.Join(env, ideSessionsDirName))
 	}
 	for _, h := range homeRoots() {

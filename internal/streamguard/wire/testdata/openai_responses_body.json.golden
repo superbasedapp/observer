@@ -1,0 +1,6 @@
+#0 content done_all
+    text(0,0) "Hello there." snapshot done path=[output 0 content 0 text]
+    refusal(0,1) "Not that part." snapshot done path=[output 0 content 1 refusal]
+parts:
+  text(0,0) name="" text="Hello there."
+  refusal(0,1) name="" text="Not that part."

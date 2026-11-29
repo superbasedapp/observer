@@ -14,7 +14,7 @@ export type Decision = "allow" | "flag" | "ask" | "deny";
 export type Severity = "info" | "warn" | "high" | "critical";
 export type AdmissionMode = "off" | "observe" | "enforce";
 export type EgressMode = "off" | "advise" | "enforce";
-export type CriterionType = "valid_use_case" | "denied_topics" | "jailbreak" | "custom";
+export type CriterionType = "valid_use_case" | "denied_topics" | "jailbreak" | "custom" | "pii" | "secrets";
 
 // JUDGED_TYPES are the criterion types that call the LLM judge (and therefore
 // need a `definition`). The rest are deterministic and run offline.
@@ -22,6 +22,47 @@ export const JUDGED_TYPES: CriterionType[] = ["valid_use_case", "custom"];
 export function isJudged(t: CriterionType): boolean {
   return JUDGED_TYPES.includes(t);
 }
+
+// DETECTOR_TYPES are the deterministic detector types (AI gateway wave 1):
+// pii matches personal data by category, secrets matches credentials by
+// typed detector. Each carries `categories` (empty = every one) and an
+// `action`. The lists mirror internal/scrub (PIICategories, SecretTypes),
+// held equal by policyfam/admission TestEditorVocabMirrorsDetectorLists.
+export const DETECTOR_TYPES: CriterionType[] = ["pii", "secrets"];
+export function isDetector(t: CriterionType): boolean {
+  return DETECTOR_TYPES.includes(t);
+}
+// W2-EXTDET appends mrn (medical record numbers) and date_of_service (M40).
+export const PII_CATEGORIES = ["card", "iban", "ssn", "aadhaar", "phone", "email", "nino", "pan", "npi", "dea", "mrn", "date_of_service"] as const;
+export const SECRET_TYPES = [
+  "github_pat",
+  "bearer_token",
+  "api_key_prefixed",
+  "api_key_named",
+  "aws_access_key",
+  "private_key_block",
+  "json_secret_value",
+  "env_secret_value",
+  "secret_assignment",
+  "api_key_assignment",
+  "export_secret",
+  "connection_string_password",
+  "github_pat_fine",
+  "gcp_api_key",
+  "slack_token",
+  "jwt",
+  "aws_secret_key",
+] as const;
+
+// A detector's action: "" or deny leaves the text and applies the decision;
+// mask and redact rewrite each match (pair them with decision allow or flag).
+// This machine's policy may use mask and redact; an org-published one may
+// not until the gateway applies them.
+export type DetectorAction = "" | "deny" | "mask" | "redact";
+export const DETECTOR_ACTIONS: DetectorAction[] = ["", "deny", "mask", "redact"];
+
+// The jailbreak heuristics table: "" (v1, the default) or v2.
+export type AdmissionHeuristics = "" | "v1" | "v2";
 
 export type AdmissionCriterion = {
   id: string;
@@ -31,7 +72,113 @@ export type AdmissionCriterion = {
   topics: string[];
   decision: Decision;
   severity: Severity;
+  /** categories narrow a pii or secrets criterion (empty = every one). */
+  categories?: string[];
+  /** action of a pii or secrets criterion. */
+  action?: DetectorAction;
+  /** fail_mode: what the criterion does when its check cannot decide
+   *  ("" = the policy's strict). */
+  fail_mode?: CriterionFailMode;
+  /** timeout_ms: the criterion's own check deadline (0 = engine default). */
+  timeout_ms?: number;
 };
+
+// A criterion's fail mode when its check cannot decide; "" = the policy's
+// strict (AI gateway wave 1, L-209 ruling 5).
+export type CriterionFailMode = "" | "open" | "closed";
+export const CRITERION_FAIL_MODES: CriterionFailMode[] = ["", "open", "closed"];
+
+/** AdmissionSelector is a policy's applies_to (on this machine a key is an
+ *  app lane id); every list optional, all empty = every request. */
+export type AdmissionSelector = {
+  services?: string[];
+  keys?: string[];
+  models?: string[];
+  tags?: string[];
+};
+
+// --- The node output policy ([observability.admission.output], lane
+// W2-GUARD-WIRE): criteria checked on a model's output on a local app lane
+// (/up/<id>) before it is released to the app. The wire shape is the org
+// family's admission.output body (policyfam/admission OutputBodyV1); this
+// machine carries no schema. Every list is a table of rows. ---
+
+export type OutputCriterionType = "denied_topics" | "pii" | "secrets" | "custom" | "tool_names" | "dangerous_actions";
+export const OUTPUT_CRITERION_TYPES: OutputCriterionType[] = ["denied_topics", "pii", "secrets", "custom", "tool_names", "dangerous_actions"];
+
+/** OUTPUT_TYPE_NEEDS says what each output criterion type needs (one row
+ *  per type). */
+export const OUTPUT_TYPE_NEEDS: Readonly<Record<OutputCriterionType, { definition?: boolean; topics?: boolean; tools?: boolean; toolCallsOnly?: boolean; detector?: boolean }>> = {
+  denied_topics: { topics: true },
+  pii: { detector: true },
+  secrets: { detector: true },
+  custom: { definition: true },
+  tool_names: { tools: true, toolCallsOnly: true },
+  dangerous_actions: { toolCallsOnly: true },
+};
+
+export type OutputTarget = "" | "text" | "tool_calls" | "both";
+export const OUTPUT_TARGETS: OutputTarget[] = ["", "text", "tool_calls", "both"];
+
+/** OutputHold is the hold-back mode; "" is part_complete. */
+export type OutputHold = "" | "pass" | "hold_chars" | "part_complete" | "buffer_all";
+export const OUTPUT_HOLDS: OutputHold[] = ["", "pass", "hold_chars", "part_complete", "buffer_all"];
+
+export type OutputCriterion = {
+  id: string;
+  type: OutputCriterionType;
+  name?: string;
+  definition?: string;
+  topics?: string[];
+  categories?: string[];
+  action?: DetectorAction;
+  target?: OutputTarget;
+  tools?: string[];
+  decision: Decision;
+  severity?: Severity;
+  fail_mode?: CriterionFailMode;
+  timeout_ms?: number;
+};
+
+/** NodeOutputPolicy is the node output policy in its wire shape. mode ""
+ *  is observe (a block never written). */
+export type NodeOutputPolicy = {
+  mode: "" | AdmissionMode;
+  strict?: boolean;
+  applies_to?: AdmissionSelector;
+  criteria?: OutputCriterion[];
+  hold?: OutputHold;
+  hold_chars?: number;
+  check_timeout_ms?: number;
+  order?: string[];
+  chain?: boolean;
+};
+
+/** outputPolicyNotes are the client-side checks the daemon's lint also
+ *  makes, shown while editing (the daemon stays the real gate). */
+export function outputPolicyNotes(p: NodeOutputPolicy): string[] {
+  const notes: string[] = [];
+  const hold = p.hold ?? "";
+  if (hold === "hold_chars" && !(p.hold_chars && p.hold_chars >= 1)) notes.push("Hold N characters needs N of at least 1.");
+  if (hold !== "hold_chars" && p.hold_chars) notes.push("N applies only to Hold N characters.");
+  if ((p.check_timeout_ms ?? 0) > 30000) notes.push("The check deadline is at most 30000 ms.");
+  const ids = new Set((p.criteria ?? []).map((c) => c.id));
+  const seen = new Set<string>();
+  for (const id of p.order ?? []) {
+    if (!ids.has(id)) notes.push(`Order names ${id}, which is not a criterion.`);
+    if (seen.has(id)) notes.push(`Order names ${id} twice.`);
+    seen.add(id);
+  }
+  return notes;
+}
+
+/** newOutputCriterionId returns an id unique within the output policy. */
+export function newOutputCriterionId(existing: OutputCriterion[]): string {
+  let n = existing.length + 1;
+  const ids = new Set(existing.map((c) => c.id));
+  while (ids.has(`output-${n}`)) n += 1;
+  return `output-${n}`;
+}
 
 export type AdmissionPrefilter = {
   allow: string[];
@@ -46,6 +193,17 @@ export type AdmissionPolicy = {
   secret_remote_judge: "" | Decision;
   prefilter: AdmissionPrefilter;
   criteria: AdmissionCriterion[];
+  /** heuristics: the jailbreak table version ("" = v1). */
+  heuristics?: AdmissionHeuristics;
+  /** normalize: also check normalized (decoded, folded) text. */
+  normalize?: boolean;
+  /** scan_tool_results: also check tool-result content. */
+  scan_tool_results?: boolean;
+  /** applies_to: absent = every request. */
+  applies_to?: AdmissionSelector;
+  /** output: this machine's output policy; absent on a daemon without one
+   *  (and on a POST that leaves it untouched). */
+  output?: NodeOutputPolicy;
 };
 
 export type AdmissionPolicyGet = {
@@ -137,6 +295,8 @@ export type LintIssue = {
   rule_name?: string;
   message: string;
   fatal: boolean;
+  /** policy: "output" for a finding about the output policy. */
+  policy?: string;
 };
 export type PolicyApplyResponse = {
   applied: boolean;
@@ -145,6 +305,8 @@ export type PolicyApplyResponse = {
   policy_hash?: string;
   error?: string;
   issues: LintIssue[];
+  /** output_applied: a posted output policy is live. */
+  output_applied?: boolean;
 };
 
 // --- Admission verdict (POST /admission/test) ---
@@ -157,7 +319,7 @@ export type Verdict = {
   mode: string;
   judge_used: boolean;
   // A CODE, not a flag (admission pipeline.go Degraded*): a genuine fail-open
-  // ("timeout-failopen", "judge-error", "no-judge") or the deterministic layer
+  // ("timeout-failopen", "judge-error", "judge-verdict-invalid", "no-judge") or the deterministic layer
   // that decided ("prefiltered", "secret-gate", "budget-gate", ...).
   degraded?: string;
   enforce_decision: Decision;

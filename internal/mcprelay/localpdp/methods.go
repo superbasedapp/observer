@@ -8,11 +8,14 @@ import (
 )
 
 // methodParams is the subset of a JSON-RPC params object the dispatch table
-// reads to find the addressed name (never the argument values).
+// reads to find the addressed name. Arguments are read only by the grant
+// condition table (conditions.go: a grant's args predicates), never by the
+// dispatch.
 type methodParams struct {
-	Name string `json:"name"`
-	URI  string `json:"uri"`
-	Ref  struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+	URI       string          `json:"uri"`
+	Ref       struct {
 		Name string `json:"name"`
 		URI  string `json:"uri"`
 	} `json:"ref"`

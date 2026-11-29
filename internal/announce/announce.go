@@ -54,6 +54,10 @@ const MaxTitleChars = 120
 // ("2026-07-31-example"), never free text.
 const MaxIDChars = 128
 
+// MaxPathChars caps Path. An in-app address is a route plus a short
+// query ("/code-security", "/apps?enable=1"), never a document.
+const MaxPathChars = 256
+
 // Announcement is the single shape carried by every rail (plan §1) —
 // the compiled-in release slice, the npm-registry piggyback field, and
 // (later) the org document all decode to exactly this. The JSON tags
@@ -75,6 +79,13 @@ type Announcement struct {
 	// URL is an optional https link (release notes, advisory). Rendered
 	// as a single "Details →" anchor. http:// is rejected outright.
 	URL string `json:"url,omitempty"`
+	// Path is an optional in-app address ("/code-security"): a route of
+	// the dashboard that shows the announcement, rendered as a router link
+	// and preferred over URL when both are set. It begins with one "/" and
+	// carries no scheme and no host, so it can never leave the dashboard
+	// (L-266, item 2: a feature banner points at the feature, not at a
+	// release page). Additive on every rail: an older reader ignores it.
+	Path string `json:"path,omitempty"`
 	// ExpiresAt is RFC3339 and REQUIRED on every rail: the banner
 	// self-retires, because a stale banner is worse than no banner.
 	ExpiresAt string `json:"expires_at"`
@@ -108,7 +119,7 @@ var knownPlatforms = map[string]bool{"darwin": true, "linux": true, "windows": t
 //		Severity:  SeverityNotice,
 //		Title:     "Conversation compression is now off by default",
 //		Body:      "v1.30 flips [compression.conversation].enabled to false ...",
-//		URL:       "https://superbased.app/docs/guides/compression",
+//		Path:      "/compression",
 //		ExpiresAt: "2026-10-01T00:00:00Z",
 //		Source:    SourceRelease,
 //	}
@@ -119,7 +130,9 @@ var knownPlatforms = map[string]bool{"darwin": true, "linux": true, "windows": t
 // is for security advisories only. An announcement about one operating
 // system names it in Platforms (runtime.GOOS values), on rail R2 too
 // ("platforms" in npm/observer/package.json), so other machines never see
-// it (U-01). Run the package tests after
+// it (U-01). A feature banner links to the feature: Path, an in-app
+// route ("/code-security"), or a URL under superbased.app/docs, never a
+// GitHub release page (see the package doc). Run the package tests after
 // editing — TestReleaseAnnouncementsAreValid validates every literal
 // here, so a malformed announcement fails the build, not the dashboard.
 //
@@ -136,8 +149,14 @@ var knownPlatforms = map[string]bool{"darwin": true, "linux": true, "windows": t
 //
 // The disk-maintenance banner pairs with the 2026-08-26 disk/compute
 // remediation (CHANGELOG v1.32.0); its R2 copy in npm/observer/package.json
-// takes that rail's single slot because older installs — the audience that
+// took that rail's single slot because older installs — the audience that
 // still has the bug — are exactly who R2 reaches.
+//
+// The two v1.37.0 code security banners (v1.37.0-macos13-codesec and
+// v1.37.0-codesec) were retired on 2026-11-27 (L-266, item 2): they linked
+// to the v1.37.0 GitHub release page and named the Security page, which is
+// Guard, while code security is /code-security. Their R2 copy went with
+// them. Their ids stay retired: never reuse them.
 var releaseAnnouncements = []Announcement{
 	{
 		ID:        "2026-08-26-disk-maintenance-fix",
@@ -157,29 +176,6 @@ var releaseAnnouncements = []Announcement{
 		URL:       "https://github.com/superbasedapp/plugins",
 		ExpiresAt: "2026-10-01T00:00:00Z",
 		Source:    SourceRelease,
-	},
-	{
-		// macOS only (U-01). It keeps its id so a Mac that dismissed it is
-		// not shown it again; the code security half is repeated for the
-		// other platforms under its own id below.
-		ID:        "v1.37.0-macos13-codesec",
-		Severity:  SeverityNotice,
-		Title:     "v1.37.0 needs macOS 13 or later, and code security is now on",
-		Body:      "This release needs macOS 13 Ventura or later. On macOS 12, stay on v1.36.0. Code security is now on by default in the developer and full editions, so an agent commit or push can ask you first. See it on the Security page.",
-		URL:       "https://github.com/superbasedapp/observer/releases/tag/v1.37.0",
-		ExpiresAt: "2026-12-30T00:00:00Z",
-		Source:    SourceRelease,
-		Platforms: []string{"darwin"},
-	},
-	{
-		ID:        "v1.37.0-codesec",
-		Severity:  SeverityNotice,
-		Title:     "Code security is now on",
-		Body:      "Code security is now on by default in the developer and full editions, so an agent commit or push can ask you first. See it on the Security page.",
-		URL:       "https://github.com/superbasedapp/observer/releases/tag/v1.37.0",
-		ExpiresAt: "2026-12-30T00:00:00Z",
-		Source:    SourceRelease,
-		Platforms: []string{"linux", "windows"},
 	},
 }
 
@@ -247,6 +243,11 @@ func Validate(a Announcement) error {
 			return fmt.Errorf("%w: url has no host", ErrInvalid)
 		}
 	}
+	if a.Path != "" {
+		if err := validatePath(a.Path); err != nil {
+			return err
+		}
+	}
 	if a.FixedIn != "" {
 		if _, ok := parseRelease(a.FixedIn); !ok {
 			return fmt.Errorf("%w: fixed_in %q is not a release version (1.2.3)", ErrInvalid, a.FixedIn)
@@ -262,6 +263,29 @@ func Validate(a Announcement) error {
 	}
 	if _, err := time.Parse(time.RFC3339, a.ExpiresAt); err != nil {
 		return fmt.Errorf("%w: expires_at is not RFC3339: %w", ErrInvalid, err)
+	}
+	return nil
+}
+
+// validatePath enforces the in-app Path rule: one leading "/", then a
+// relative route with no scheme, no host and no backslash (a browser reads
+// "/\host" as "//host"), plain text, at most MaxPathChars runes.
+func validatePath(p string) error {
+	if utf8.RuneCountInString(p) > MaxPathChars {
+		return fmt.Errorf("%w: path exceeds %d chars", ErrInvalid, MaxPathChars)
+	}
+	if hasControlChars(p) || strings.ContainsAny(p, " \\") {
+		return fmt.Errorf("%w: path must be plain text with no spaces or backslashes", ErrInvalid)
+	}
+	if !strings.HasPrefix(p, "/") || strings.HasPrefix(p, "//") {
+		return fmt.Errorf("%w: path must begin with a single /, got %q", ErrInvalid, p)
+	}
+	u, err := url.Parse(p)
+	if err != nil {
+		return fmt.Errorf("%w: path is unparseable: %w", ErrInvalid, err)
+	}
+	if u.Scheme != "" || u.Host != "" || u.User != nil {
+		return fmt.Errorf("%w: path must carry no scheme or host", ErrInvalid)
 	}
 	return nil
 }

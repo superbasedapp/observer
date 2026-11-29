@@ -14,3 +14,7 @@ import (
 // live terminals the loop reconciles against): no loop starts.
 func startSecurityAssessRelax(context.Context, *gatedGroup, string, string, *sql.DB, func(string) (dashapi.TerminalSessionLink, bool), func(string)) {
 }
+
+// startSecurityAssessLLMRT has nothing to do either: the LLM red team's job and
+// its restart pass are part of the security module.
+func startSecurityAssessLLMRT(context.Context, *gatedGroup, string, string, *sql.DB) {}

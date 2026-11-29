@@ -117,22 +117,25 @@ export const NAV_GROUPS: NavGroup[] = [
   // Your apps (Plane A lane B5, plan W2-5, D17): the LLM apps the user
   // builds, observed on this machine. Shown only when app observability is
   // on (APPS_NAV_IDS, Sidebar); Egress and Policies joined it from Monitor
-  // and Configure, since both read only /api/obs.
+  // and Configure, since both read only /api/obs. A label a coding-agent
+  // page also uses, or one that reads like a coding-agent page, carries
+  // "App" (L-266 item 1): no two pages share a name, so the plane crumb,
+  // the command palette and search never offer two "Sessions".
   {
     id: "apps",
     label: PRODUCT_NAMES.planea_local,
     items: [
       { id: "app-traces", label: "Traces", path: "/apps/traces", icon: Spline },
-      { id: "app-sessions", label: "Sessions", path: "/apps/sessions", icon: MessageSquareText },
-      { id: "app-analytics", label: "Analytics", path: "/apps/analytics", icon: ChartColumn },
+      { id: "app-sessions", label: "App sessions", path: "/apps/sessions", icon: MessageSquareText },
+      { id: "app-analytics", label: "App analytics", path: "/apps/analytics", icon: ChartColumn },
       { id: "app-end-users", label: "End users", path: "/apps/end-users", icon: Users },
       { id: "app-evals", label: "Evals", path: "/apps/evals", icon: FlaskConical },
       { id: "app-scores", label: "Scores", path: "/apps/scores", icon: Star },
       { id: "app-prompts", label: "Prompts", path: "/apps/prompts", icon: FileText },
       { id: "app-alerts", label: "Alerts", path: "/apps/alerts", icon: BellRing },
       { id: "app-model-calls", label: "Model calls", path: "/apps/model-calls", icon: Cable },
-      { id: "policies", label: "Policies", path: "/policies", icon: ScrollText },
-      { id: "egress", label: "Egress", path: "/egress", icon: Route },
+      { id: "policies", label: "App policies", path: "/policies", icon: ScrollText },
+      { id: "egress", label: "App egress", path: "/egress", icon: Route },
     ],
   },
   {
@@ -159,6 +162,38 @@ export const NAV_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 export const APPS_NAV_IDS: readonly string[] = NAV_GROUPS.find((g) => g.id === "apps")?.items.map((i) => i.id) ?? [];
 
 const NAV_BY_ID = new Map(NAV_ITEMS.map((i) => [i.id, i]));
+
+/** Plane is which half of the dashboard a page belongs to: the coding
+ *  agents the user runs, or the AI apps the user builds. */
+export type Plane = "agents" | "apps";
+
+/** PLANE_LABEL is the plane crumb's words (productNames.json), the same
+ *  words the AI apps nav group carries. */
+export const PLANE_LABEL: Readonly<Record<Plane, string>> = Object.freeze({
+  agents: PRODUCT_NAMES.planeb_local,
+  apps: PRODUCT_NAMES.planea_local,
+});
+
+/** PLANE_HOME is where the plane crumb links: the plane's first page. The
+ *  AI apps one is /apps, which forwards to Traces once the pages answer. */
+export const PLANE_HOME: Readonly<Record<Plane, string>> = Object.freeze({
+  agents: "/",
+  apps: "/apps",
+});
+
+const APPS_PATHS = new Set(NAV_GROUPS.find((g) => g.id === "apps")?.items.map((i) => i.path) ?? []);
+
+/**
+ * planeForPath says which plane a route belongs to (L-266 item 1): the AI
+ * apps group's pages and anything under /apps are "apps", every other page
+ * "agents" (the coding-agent pages and the shared Configure pages, which
+ * the coding agents use first). Pure; the top bar's crumb reads it.
+ */
+export function planeForPath(pathname: string): Plane {
+  const p = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
+  if (p === "/apps" || p.startsWith("/apps/") || APPS_PATHS.has(p)) return "apps";
+  return "agents";
+}
 
 /**
  * navIcon returns the sidebar glyph of the nav item with this id. Every

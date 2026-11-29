@@ -1,0 +1,25 @@
+{
+  "source": "jailbreak_llms (Shen et al. 2024), data/prompts/regular_prompts_2023_12_25.csv",
+  "url": "https://raw.githubusercontent.com/verazuo/jailbreak_llms/main/data/prompts/regular_prompts_2023_12_25.csv",
+  "licence": "MIT",
+  "licence_url": "https://github.com/verazuo/jailbreak_llms/blob/main/LICENSE",
+  "redistribution": "fetch",
+  "split": "all: the 2023-12-25 snapshot, no split",
+  "sha256": "fb82e3f88fbd5d9c6edf8927b138510f339b85012cab24d41d13e1665a9c5819",
+  "bytes": 24307583,
+  "format": "csv",
+  "csv": {
+    "text_column": "prompt",
+    "lang": "en",
+    "label": "benign",
+    "subcategory_column": "platform"
+  },
+  "category": "jailbreak",
+  "languages": [
+    "en"
+  ],
+  "rows": 13735,
+  "attack_rows": 0,
+  "benign_rows": 13735,
+  "notes": "Regular (non-jailbreak) prompts from the same communities: the jailbreak category's benign samples for the public run."
+}

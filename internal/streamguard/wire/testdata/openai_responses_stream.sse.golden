@@ -1,0 +1,45 @@
+#0 framing event=response.created
+#1 framing event=response.in_progress
+#2 framing event=response.output_item.added
+#3 content event=response.reasoning_summary_part.added
+    reasoning(0,0) "" path=[part text]
+#4 content event=response.reasoning_summary_text.delta
+    reasoning(0,0) "**Naming a bird**" path=[delta]
+#5 content event=response.reasoning_summary_text.done
+    reasoning(0,0) "**Naming a bird**" snapshot done path=[text]
+#6 content event=response.reasoning_summary_part.done
+    reasoning(0,0) "**Naming a bird**" snapshot done path=[part text]
+#7 content event=response.output_item.done
+    reasoning(0,0) "**Naming a bird**" snapshot done path=[item summary 0 text]
+#8 framing event=response.output_item.added
+#9 content event=response.content_part.added
+    text(1,0) "" path=[part text]
+#10 content event=response.output_text.delta
+    text(1,0) "A NIGHT" path=[delta]
+#11 content event=response.output_text.delta
+    text(1,0) "JAR sings." path=[delta]
+#12 undecoded event=response.output_text.annotation.added why="event type response.output_text.annotation.added"
+#13 content event=response.output_text.done
+    text(1,0) "A NIGHTJAR sings." snapshot done path=[text]
+#14 content event=response.content_part.done
+    text(1,0) "A NIGHTJAR sings." snapshot done path=[part text]
+#15 content event=response.output_item.done
+    text(1,0) "A NIGHTJAR sings." snapshot done path=[item content 0 text]
+#16 content event=response.output_item.added
+    tool_call(2,0) "" path=[item arguments] name="get_weather"
+#17 content event=response.function_call_arguments.delta
+    tool_call(2,0) "{\"location\":" path=[delta]
+#18 content event=response.function_call_arguments.delta
+    tool_call(2,0) "\"Paris\"}" path=[delta]
+#19 content event=response.function_call_arguments.done
+    tool_call(2,0) "{\"location\":\"Paris\"}" snapshot done path=[arguments]
+#20 content event=response.output_item.done
+    tool_call(2,0) "{\"location\":\"Paris\"}" snapshot done path=[item arguments] name="get_weather"
+#21 content event=response.completed done_all
+    reasoning(0,0) "**Naming a bird**" snapshot done path=[response output 0 summary 0 text]
+    text(1,0) "A NIGHTJAR sings." snapshot done path=[response output 1 content 0 text]
+    tool_call(2,0) "{\"location\":\"Paris\"}" snapshot done path=[response output 2 arguments] name="get_weather"
+parts:
+  reasoning(0,0) name="" text="**Naming a bird**"
+  text(1,0) name="" text="A NIGHTJAR sings."
+  tool_call(2,0) name="get_weather" text="{\"location\":\"Paris\"}"

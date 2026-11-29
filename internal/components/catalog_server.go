@@ -28,6 +28,11 @@ func serverRows() []Component {
 			Title:  "Org server core",
 			About:  "API, ingest, rollup, retention, RBAC, local auth, the admin dashboard, budgets, pricing, the update mirror, policy rails, SQLite and PostgreSQL, the local object store and the embedded NATS log.",
 			Levels: lv(onlyL0, onlyL0, ""),
+			// The neutral hash-chain primitive is shared by the AI gateway's
+			// gw_audit chain and Agent Access's audit chain (internal/mcpgw/audit,
+			// lane W2-MCPARGS, M49), so it is core: an omit build of either
+			// component still links it for the other.
+			Packages: []string{"internal/hashchain"},
 			DirectModules: []string{
 				"github.com/jackc/pgx/v5", "modernc.org/sqlite", "github.com/nats-io/nats-server/v2", "github.com/nats-io/nats.go",
 				"github.com/parquet-go/parquet-go", "github.com/BurntSushi/toml", "github.com/spf13/cobra", "github.com/google/uuid",
@@ -41,7 +46,23 @@ func serverRows() []Component {
 				// builds OTel attribute values) is core (D-436).
 				"go.opentelemetry.io/otel",
 			},
-			Surface:   Surface{Listeners: []Listener{{Proto: "tcp", Addr: ":8443", Auth: "SSO / local sign-in sessions", Trigger: TriggerAutomatic}}},
+			Surface: Surface{
+				Listeners: []Listener{{Proto: "tcp", Addr: ":8443", Auth: "SSO / local sign-in sessions", Trigger: TriggerAutomatic}},
+				Egress: []Egress{
+					// Lane W2-AUDIT2 (risk R13): each signed audit anchor pushed
+					// to storage the organization controls; off until an org
+					// admin adds a target, refused on a pooled server until D-32.
+					{Host: "<org-added anchor export target>", Purpose: "Pushes each signed audit anchor to storage the organization controls", Gate: "an org admin's enabled anchor export target (single-org; pooled refused until D-32)", Trigger: TriggerOptIn},
+					// Budget alert webhooks (lane W2-BUDSCOPE, gap row A16): the
+					// evaluator (internal/orgserver/budget) is core.
+					{
+						Host:    "<admin-configured budget webhook URL>",
+						Purpose: "Budget threshold alerts (the 60 s poll's and the AI gateway's settle-time ones), signed with HMAC-SHA256 under a per-URL secret sealed per org; public addresses only on a shared server, no redirect followed, connect and total timeouts, the answer read up to 64 KiB",
+						Gate:    "config: a budget with an alert webhook URL; a pooled server sends the settle-time alerts only with [dashboard].budget_settle_webhooks_pooled (off by default)",
+						Trigger: TriggerOptIn,
+					},
+				},
+			},
 			Stability: StabilityStable,
 			Images:    img(ImageIn, ImageIn),
 			Note:      "Embedded NATS is part of org.core: it is the default log engine (Q11).",
@@ -139,12 +160,33 @@ func serverRows() []Component {
 			Packages: []string{
 				"internal/orgserver/gateway", "internal/orgserver/gateway/convention",
 				"internal/orgserver/consumers/otlpapplier",
+				// AI Apps OTLP forwarding (lane W2-SPANS): the pure core, its store, the
+				// guarded exporter, the durable-log forwarder and the admin routes. They
+				// decode records through the gateway's codec, so they leave with it.
+				"internal/orgserver/otelforward", "internal/orgserver/otelforward/forwardstore",
+				"internal/orgserver/otelforward/exporter", "internal/orgserver/otelforward/consumer",
+				"internal/orgserver/otelforward/admin",
+				// The AI Apps gateway latency read (lane W2-SPANS).
+				"internal/orgserver/obsgwlatency",
 			},
 			DirectModules: []string{"google.golang.org/grpc", "google.golang.org/protobuf", "go.opentelemetry.io/proto/otlp", "google.golang.org/genproto/googleapis/rpc"},
-			Surface:       Surface{Listeners: []Listener{{Proto: "tcp", Addr: ":4317", Auth: "machine identity credential", Trigger: TriggerOptIn}}},
-			Stability:     StabilityPreview,
-			Images:        img(ImageIn, ImageOut),
-			Note:          "Compiled out by -tags sbo_omit_org_planea_gateway (lane MP-L1F): the wiring pairs server_gateway.go, clickhouseworker codec_otlp.go and recovery apply_otlp.go link their _off.go files, leaving the gateway, its span convention and the OTLP applier consumer out. Two packages it once listed are core: internal/orgserver/collector publishes node pushes as well as OTLP batches onto the durable log, and internal/orgserver/gateway/classify is the pure content classifier the insight runtime also uses. Without it the ClickHouse worker parks every OTLP record and a log replay stops at the first OTLP record.",
+			Surface: Surface{
+				Listeners: []Listener{{Proto: "tcp", Addr: ":4317", Auth: "machine identity credential", Trigger: TriggerOptIn}},
+				// AI Apps OTLP forwarding (lane W2-SPANS): dialled through the
+				// public-only guarded client, no redirects, bounded time and
+				// response (internal/orgserver/otelforward/exporter).
+				Egress: []Egress{
+					{
+						Host:    "<org-configured OTLP endpoint>",
+						Purpose: "Forwards the organization's AI Apps spans (SDK and AI gateway spans; metadata only unless the admin chose content and the org's capture level holds it) to an OTLP/HTTP endpoint its admin names, a third party the customer chooses",
+						Gate:    "config: an org admin added and enabled a forwarding target; pooled: also the operator switch [gateway.otel_forward] pooled_allowed",
+						Trigger: TriggerOptIn,
+					},
+				},
+			},
+			Stability: StabilityPreview,
+			Images:    img(ImageIn, ImageOut),
+			Note:      "Compiled out by -tags sbo_omit_org_planea_gateway (lane MP-L1F): the wiring pairs server_gateway.go, clickhouseworker codec_otlp.go and recovery apply_otlp.go link their _off.go files, leaving the gateway, its span convention and the OTLP applier consumer out. Two packages it once listed are core: internal/orgserver/collector publishes node pushes as well as OTLP batches onto the durable log, and internal/orgserver/gateway/classify is the pure content classifier the insight runtime also uses. Without it the ClickHouse worker parks every OTLP record and a log replay stops at the first OTLP record.",
 		},
 		{
 			ID: "org.aigateway", Class: ClassServer, Binary: BinaryOrg,
@@ -158,17 +200,134 @@ func serverRows() []Component {
 			// (gwcore/ratecardstore) are core: budgets, pricing and access
 			// grants own them.
 			Levels: l1Done,
-			Routes: []string{"/api/org/ai-gateway"},
+			Routes: []string{
+				"/api/org/ai-gateway",
+				// AI gateway wave 3, lane W3-WORKSPACES: the workspace admin
+				// routes (internal/orgserver/workspaceadmin).
+				"/api/org/workspaces",
+				// /api/org/playground: the prompt playground (lane W3-PLAYGROUND,
+				// own row), off with the gateway.
+				"/api/org/playground",
+			},
 			Packages: []string{
 				"internal/aigateway", "internal/aigateway/providerext", "internal/aigateway/gwhttp", "internal/aigateway/gwstore",
+				// The wave-1 extension registry and the /metrics stub (AI
+				// gateway competitive build-out, lane W0.5-SEAMS).
+				"internal/aigateway/gwext", "internal/aigateway/gwmetrics",
+				// The gateway's metadata-only spans (lane W2-SPANS): the pure
+				// span core, and its durable-log bridge, whose AI Apps half is
+				// compiled out with org.planea.gateway (bridge_off.go). The
+				// bridge imports internal/telemetrylog, so it lives under
+				// internal/orgserver (ADR-0006, lead ruling L-233).
+				"internal/aigateway/gwspans", "internal/orgserver/gwspanslog",
+				// The response guard (seam S-2): its wire decoders (lane
+				// W1-SGUARD), which aigateway's StreamMarkers imports, and
+				// the pure guard core, which gwext's guard extension builds
+				// each org's output guard from (lane W2-GUARD-WIRE).
+				"internal/streamguard/wire", "internal/streamguard",
+				// The admission redaction applied to the forwarded request:
+				// the app gate's stash and the S-8 body rewrite (lane
+				// W2-GUARD-WIRE), linked only by tagged files.
+				"internal/redactbody",
+				// internal/hashchain (the neutral hash-chain primitives, lane
+				// W1-AUDIT) is no longer listed here: lane W2-AUDIT2's admin
+				// audit chain (internal/orgserver/auditatomic/auditchain, server
+				// core) imports it, so every org image links it (merge item
+				// M49's shared home; W2-MCPARGS moves internal/mcpgw/audit onto
+				// it).
+				// The per-call receipt core and its HTTP adapter (lane
+				// W2-AUDIT2): the admin receipt route and the SDK receipt
+				// reader.
+				"internal/orgserver/gwreceipts", "internal/orgserver/gwreceipts/receipthttp",
+				// The routing core and its admin routes (lane W1-ROUTE).
+				"internal/aigateway/gwroute", "internal/orgserver/gwrouteadmin",
+				// The end-user identity core, its JWKS fetcher and hooks, the
+				// key identity admin routes and the PostgreSQL revocation feed
+				// (lane W2-IDENT).
+				"internal/aigateway/gwident", "internal/aigateway/gwidentnet", "internal/orgserver/gwkeyadmin",
+				"internal/aigateway/gwcore/keyrevoke/revokefeed",
+				// The lease ledger, the admission engine and the limits
+				// admin routes (lane W2-LEASE).
+				"internal/aigateway/lease", "internal/aigateway/lease/admit", "internal/orgserver/gwlimitsadmin",
+				"internal/orgserver/gwlimitsadmin/admitcharge",
+				// The response cache core and the embeddings client (lane
+				// W2-CACHE) and the cache admin routes (mounted by the wave-2
+				// merge step).
+				"internal/respcache", "internal/aigateway/gwembed", "internal/orgserver/gwcacheadmin",
+				// The external detectors: the pure core, the network side
+				// and the store with its admin routes (lane W2-EXTDET).
+				"internal/detectors", "internal/detectors/detectorsnet", "internal/orgserver/gwdetectors",
 				"internal/orgserver/gwadmin", "internal/orgserver/gwmembers", "internal/orgserver/gwreconcile",
+				// The per-key reconcile reads (lane W2-LEDGER, M50 / W1R-15),
+				// imported only by the tagged reconcile handlers.
+				"internal/orgserver/gwreconcile/keystore",
 				"internal/orgserver/planebadmit", "internal/orgserver/gwcostjoin/gwaudit",
 				// The pooled AI gateway's listener (lane L2): imported only by
 				// tagged files, so an omit build already leaves it out; listed
 				// so the omit fence checks it (L-177).
 				"internal/orgserver/aigwpooled",
+				// Cloud identity for upstreams (lane W2-PROV2, gap row N12):
+				// the pure signer and its fixed-host fetchers, imported only by
+				// tagged wiring files.
+				"internal/aigateway/cloudauth", "internal/aigateway/cloudauth/cloudauthnet",
+				// Lane W3-DEPLOY (own rows): the placement routing core (the
+				// org's data control requirement and allowed regions, hook
+				// H-9) and its admin routes (mounted by the wave 3 merge
+				// step). No egress: a placement is a declaration.
+				"internal/aigateway/gwplacement", "internal/orgserver/gwplacementadmin",
+				// Lane W3-AUTOROUTE: the pure auto-model core gwroute plans
+				// the `auto` virtual model with (gap rows E6, E8). Plane B's
+				// internal/routing (proxy.routing) is ported, never imported.
+				"internal/aigateway/autoroute",
+				// Its F5 stretch: the opt-in app-traffic compression core the
+				// xlate slot runs (the node's internal/compression is the node
+				// component proxy.compression and is never imported).
+				"internal/aigateway/gwcompress",
+				// Format translation between provider wires for cross-shape
+				// attempts (lane W2b-XLATE, gap row E2): the pure translator
+				// behind the gateway's per-attempt hooks H-6 and H-7.
+				"internal/wiretranslate",
+				// The sandbox execution ledger (lane W3-EXECLEDGER, gap row
+				// C11): the pure recorder and cost-per-task core, and its store
+				// (exec_compute_rate, exec_usage). Linked by the run admin
+				// routes and, through its composition root, observer-mcpgw.
+				"internal/execledger", "internal/execledger/execstore",
+				// The governed HTTP relay (lane W3-HTTPRELAY, own rows): the
+				// pure relay core, its public-only dialer and the relay
+				// target admin routes (mounted by the W3 merge step,
+				// MP-HTTPRELAY-2).
+				"internal/httprelay", "internal/httprelay/relaynet", "internal/orgserver/gwrelayadmin",
+				// Realtime WebSocket sessions (lane W3-REALTIME, gap row E11):
+				// the pure session core and its WebSocket I/O (the one package
+				// that imports github.com/coder/websocket, an org.core direct
+				// module), reached from gwhttp's realtime path (hook H-8).
+				"internal/aigateway/realtime", "internal/aigateway/realtime/realtimenet",
+				// Its per-org policy's admin routes (mounted single-org only by
+				// the W3 merge step).
+				"internal/orgserver/gwrealtimeadmin",
+				// AI gateway wave 3, lane W3-WORKSPACES.
+				// The pure workspace fence and workspace budget scope core,
+				// imported by gwstore's workspace membership store.
+				"internal/aigateway/gwworkspace",
+				// The workspace admin routes, mounted by the W3 merge.
+				"internal/orgserver/workspaceadmin",
+				// The org dashboard's prompt playground (lane W3-PLAYGROUND,
+				// own rows): its service and routes, the pure core, and the
+				// one package that dials (the org's own gateway).
+				"internal/orgserver/playground", "internal/orgserver/playground/core", "internal/orgserver/playground/gwcall",
 			},
-			DirectModules: []string{"github.com/google/uuid"},
+			DirectModules: []string{
+				"github.com/google/uuid",
+				// gwspanslog builds the OTLP export of the gateway's spans
+				// (lane W2-SPANS).
+				"go.opentelemetry.io/proto/otlp", "google.golang.org/protobuf",
+				// revokefeed listens for key revocations on PostgreSQL
+				// LISTEN/NOTIFY (lane W2-IDENT).
+				"github.com/jackc/pgx/v5",
+				// realtimenet dials and serves realtime WebSocket sessions
+				// (lane W3-REALTIME; the module already in go.mod).
+				"github.com/coder/websocket",
+			},
 			// The egress is the hosted provider allow-list (L-172, plan
 			// hosted-ai-gateway 3.4, decision 3): on a pooled server an
 			// upstream is one of these four kinds at its own host, and the
@@ -181,12 +340,52 @@ func serverRows() []Component {
 				{Host: "openrouter.ai", Purpose: "Forwards gateway requests to OpenRouter (upstream kind openrouter)", Gate: "config; pooled: org.aigateway on for the org and an upstream its admin added", Trigger: TriggerOptIn},
 				{Host: "<resource>.openai.azure.com", Purpose: "Forwards gateway requests to Azure OpenAI (upstream kind azure_openai)", Gate: "config; pooled: org.aigateway on for the org and an upstream its admin added", Trigger: TriggerOptIn},
 				{Host: "<configured upstream>", Purpose: "Forwards gateway requests to a custom or local upstream (single-org servers only; refused on a pooled server)", Gate: "config", Trigger: TriggerOptIn},
+				// Realtime sessions (lane W3-REALTIME): the org's own upstream's
+				// realtime WebSocket endpoint, dialled through gwhttp's guarded
+				// client pool; no new host class.
+				{Host: "<the org's own gateway upstream>", Purpose: "Relays a realtime WebSocket session (text, audio and control events) to the org's own upstream's realtime endpoint, metered one reservation per response; single-org servers only (a pooled server answers realtime_disabled)", Gate: "config: an org admin sets the org's realtime policy enabled (gw_realtime_policy, off by default); single-org only", Trigger: TriggerOptIn},
+				// The response cache's embeddings calls (lane W2-CACHE, E-1):
+				// the same org upstreams, never a new host.
+				{Host: "<the org's own gateway upstream>", Purpose: "Asks the org's own upstream for an embedding of a request's text (the response cache's semantic tier); off unless the server enables it and an org admin sets an exact_semantic policy", Gate: "config: [aigateway.response_cache] enabled and semantic, and an org policy in mode exact_semantic", Trigger: TriggerOptIn},
 				// The app admission gate's judge (hosted AI gateway lane
 				// L6): the org's own provider tagged admission_judge, dialed
 				// through internal/orgserver/llmprovider. On a pooled server
 				// that client reaches public addresses only, and a loopback
 				// base URL or allow_private_network is refused at save.
+				// An app key's IdP key set (lane W2-IDENT, decision D-32):
+				// the JWKS URL the org admin enters, fetched through the
+				// public-only dialer with no redirects, a size cap and
+				// timeouts (internal/aigateway/gwidentnet). Off for every key
+				// until an admin sets verify or strict; refused on a pooled
+				// server until the operator decides D-32.
+				{Host: "<app key's IdP JWKS URL>", Purpose: "Reads the public keys of the identity provider an app key's end-user tokens are signed by, to verify those tokens; a GET with no request content and no end-user identity", Gate: "config: an admin sets an app key's identity mode to verify or strict (single-org servers; a pooled server refuses it until decision D-32)", Trigger: TriggerOptIn},
 				{Host: "<org admission_judge provider>", Purpose: "Asks the org's own admission judge (its model provider tagged admission_judge) about an app key's request, under the org's published admission.input policy; a pooled server dials public addresses only", Gate: "config: a published admission.input policy with a judged criterion and a provider tagged admission_judge", Trigger: TriggerOptIn},
+				// Cloud identity for upstreams (lane W2-PROV2, gap row N12):
+				// an upstream whose sealed credential is an identity
+				// descriptor mints a short-lived credential at a fixed host
+				// (internal/aigateway/cloudauth/cloudauthnet). The metadata
+				// lane is self-hosted only: a pooled server never builds it
+				// and refuses every mode that borrows the host's identity.
+				{Host: "sts.<region>.amazonaws.com", Purpose: "Mints temporary AWS credentials (STS AssumeRole, with the org's external id on a pooled server) for a Bedrock upstream whose credential is an identity descriptor", Gate: "config: an upstream with an aws_assume_role identity descriptor", Trigger: TriggerOptIn},
+				{Host: "login.microsoftonline.com", Purpose: "Trades a platform client assertion for an Azure AD token (azure_federated); needs a platform principal, which no server wires by default", Gate: "config: an upstream with an azure_federated identity descriptor and an operator-supplied platform principal", Trigger: TriggerOptIn},
+				{Host: "sts.googleapis.com", Purpose: "GCP workload identity federation token exchange (gcp_workload_identity); needs a platform principal, which no server wires by default", Gate: "config: an upstream with a gcp_workload_identity identity descriptor and an operator-supplied platform principal", Trigger: TriggerOptIn},
+				{Host: "iamcredentials.googleapis.com", Purpose: "Impersonates the descriptor's service account with the federated token (generateAccessToken)", Gate: "config: a gcp_workload_identity descriptor naming a service_account_email", Trigger: TriggerOptIn},
+				{Host: "169.254.169.254", Purpose: "Self-hosted only: the host's own AWS instance role (IMDSv2), Azure managed identity or GCP metadata.google.internal token, over a dialer that reaches this one address; never built on a pooled server", Gate: "config: an upstream with an aws_instance_role, aws_assume_role source instance, azure_managed_identity or gcp_metadata descriptor on a self-hosted server", Trigger: TriggerOptIn},
+				// The prompt playground's runs (lane W3-PLAYGROUND, own row):
+				// the org's OWN gateway, never a customer URL.
+				{Host: "<the org's own AI gateway>", Purpose: "A prompt playground run (or a playground eval run's generation) is a real gateway call with the playground's server-held app key: loopback on a single-org server, the deployment's private network ([playground] gateway_urls) on a pooled one; no proxy, no redirects, timeouts and a relay cap", Gate: "an org admin turns the playground on (org_playground_key, off by default) and a member runs it", Trigger: TriggerOptIn},
+				// The external detectors (lane W2-EXTDET, review F-15,
+				// decision D-32): each sends the request text it examines
+				// to the recipient named here, off until an org admin turns
+				// the detector on and acknowledges that.
+				{Host: "bedrock-runtime.<region>.amazonaws.com", Purpose: "Sends the request text an external detector examines to Amazon Web Services (Bedrock ApplyGuardrail, SigV4 with the org's own sealed AWS key)", Gate: "an org admin enabled a Bedrock guardrail detector and acknowledged that request content goes to Amazon Web Services; or ran its test-connection with a fixed sample", Trigger: TriggerOptIn},
+				{Host: "api.openai.com", Purpose: "Sends the request text an external detector examines to OpenAI (the moderation endpoint, with the org's own sealed key)", Gate: "an org admin enabled an OpenAI moderation detector and acknowledged that request content goes to OpenAI; or ran its test-connection with a fixed sample", Trigger: TriggerOptIn},
+				{Host: "<admin-configured detector URL>", Purpose: "Sends the request text an external detector examines to the URL an org admin typed (an Azure AI Content Safety or Azure AI Language resource endpoint, a detector webhook or a custom hook): public addresses only through the public-only dialer, no redirects, connect and total timeouts and a response-size cap", Gate: "an org admin enabled the detector and acknowledged that request content goes to that recipient; or ran its test-connection with a fixed sample", Trigger: TriggerOptIn},
+				// The governed HTTP relay (lane W3-HTTPRELAY, review F-15,
+				// decision D-32): a call on the relay path goes to the
+				// target the org admin named, with its content and the org's
+				// credential for that service.
+				{Host: "<admin-configured relay target>", Purpose: "Relays an agent's or app's HTTP/API call (its body and allow-listed headers) to the https URL an org admin configured as a relay target, with the org's own sealed credential for that service: through the public-only dialer, no redirects, connect and total timeouts and a response-size cap; each call is priced, booked on the org's budgets and audited as metadata", Gate: "an org admin added the relay target and turned it on, acknowledging that request content and the org's credential go to that third party (single-org servers; a pooled server refuses it until decision D-32)", Trigger: TriggerOptIn},
 			}},
 			Stability: StabilityPreview,
 			Images:    img(ImageOff, ImageOut),
@@ -211,7 +410,48 @@ func serverRows() []Component {
 				"internal/mcpgw/oauthstore", "internal/mcpgw/stswire", "internal/orgserver/agentaccesspurge",
 				"internal/orgserver/agentaccessalert", "internal/orgserver/agentaccessdiag", "internal/orgserver/agentaccesswire",
 				"internal/orgserver/agentaccessreapply", "internal/orgserver/mcpgwadmin", "internal/orgserver/mcpregistry",
-				"internal/mcpaccess", "internal/policyfam/mcpaccess", "internal/agentid/idstore", "internal/agentid/keyprovider",
+				"internal/mcpaccess", "internal/mcpaccess/cedar", "internal/policyfam/mcpaccess", "internal/agentid/idstore", "internal/agentid/keyprovider",
+				// Lane W3-CODEMODE (wave 3, gap row C7): the pure OpenAPI-to-MCP
+				// converter and its network half (the admin's one-time fetch
+				// through mcpregistry; observer-mcpgw's bridge calls). The
+				// hosted stdio supervisor (internal/mcpgw/stdiohost) is linked
+				// only by observer-mcpgw, so it is disclosed in Surface below,
+				// not listed here (TestComponentsPackagesInClosure checks the
+				// org binary).
+				"internal/mcpgw/openapimcp", "internal/mcpgw/openapimcp/openapibridge",
+			},
+			Surface: Surface{
+				// Lane W3-CODEMODE: observer-mcpgw's bridge role, default off and
+				// started only when an enabled hosted-stdio row (with
+				// [agent_access.hosted_stdio] enabled on a single-tenant
+				// server) or an OpenAPI source exists.
+				Listeners: []Listener{
+					{Proto: "tcp", Addr: "127.0.0.1:<ephemeral> (one per bridged server)", Loopback: true, Auth: "a per-listener secret generated at bind, sent only by the hop (header x-sbo-bridge-secret, compared in constant time; any other request answers 401); reached only through the hop and its egress allow entry for that server", Trigger: TriggerOptIn},
+					// Lane W3-CODEMODE: code mode's per-execution tool channel
+					// (internal/sandboxexec/local), bound only while an
+					// execute_code call runs and [agent_access.code_mode] is on.
+					{Proto: "unix", Addr: "<code mode run dir>/output/tools.sock (one per execution)", Loopback: true, Auth: "owner-only (0600 in a 0700 directory), per-execution keyed frames", ConfigKey: "agent_access.code_mode.enabled", Trigger: TriggerOptIn},
+				},
+				Egress: []Egress{
+					{
+						Host:    "<admin-named OpenAPI document URL>",
+						Purpose: "Fetches an OpenAPI document once, on the admin's action, through the SSRF-guarded mcpegress client under the server's own policy (public only unless allow_private_network; never link-local or metadata; no redirect; timeouts; 2 MiB)",
+						Gate:    "an org admin's fetch of an openapi server's source (refused on a pooled server, plan decision D-32)",
+						Trigger: TriggerUserTriggered,
+					},
+					{
+						Host:    "<admin-stored OpenAPI base URL>",
+						Purpose: "One request per governed tools/call to an OpenAPI server, from observer-mcpgw's bridge role, through the same guarded client (no redirect; connect and total timeouts; a 1 MiB response cap); a third party the customer chooses",
+						Gate:    "[agent_access].enabled and an mcp_openapi_source row (refused on a pooled server, D-32)",
+						Trigger: TriggerOptIn,
+					},
+				},
+				Processes: []string{
+					"the hosted stdio MCP server an org admin registered (an absolute program already on the server; started by observer-mcpgw's bridge role inside bwrap: no network, a read-only root, one writable directory)",
+					"bwrap (the one-shot isolation profile every hosted stdio process runs in)",
+					// Lane W3-CODEMODE: code mode (internal/sandboxexec/local).
+					"bwrap and the configured Python interpreter (python3; MCP code mode's one-shot executions in observer-mcpgw: no network, a read-only root and project, one writable output directory; only while [agent_access.code_mode] is enabled)",
+				},
 			},
 			// The audit writer's OTLP span sink (otlp_sdk.go) is built only by
 			// observer-mcpgw; in observer-org the writer needs no exporter, so

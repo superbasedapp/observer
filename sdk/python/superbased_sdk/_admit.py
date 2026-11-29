@@ -79,6 +79,15 @@ class Verdict:
     ``plan_refusal`` is set when the org's plan refused the check (a
     ``PlanRefusalError``: its message and ``upgrade_url`` say why and where
     to fix it); the verdict is degraded as for any other refusal.
+
+    App approvals (lane W3-APPROVALS), each "" (or 0) when the answer lacks
+    it, as every answer from a server without app approvals does: ``code``
+    (``approval_required`` on a deferred ask, ``approval_already_used`` on a
+    second use), ``approval_id``, ``approval_status`` (``pending``,
+    ``approved``, ``denied``, ``expired``, ``consumed``, ``invalidated``, or
+    ``unavailable`` when the org could not park it and answered the ask as
+    without defer), ``retry_after_ms`` (when to poll again) and
+    ``expires_at`` (RFC 3339).
     """
 
     __slots__ = (
@@ -96,6 +105,12 @@ class Verdict:
         "http_status",
         "error",
         "plan_refusal",
+        # W3-APPROVALS
+        "code",
+        "approval_id",
+        "approval_status",
+        "retry_after_ms",
+        "expires_at",
     )
 
     def __init__(self, data: Optional[Mapping[str, Any]] = None, **overrides: Any) -> None:
@@ -117,6 +132,11 @@ class Verdict:
         self.http_status: int = 0
         self.error: str = ""
         self.plan_refusal: Optional[_planrefusal.PlanRefusalError] = None
+        self.code: str = _str(d, "code")
+        self.approval_id: str = _str(d, "approval_id")
+        self.approval_status: str = _str(d, "approval_status")
+        self.retry_after_ms: int = _int(d, "retry_after_ms")
+        self.expires_at: str = _str(d, "expires_at")
         for k, v in overrides.items():
             setattr(self, k, v)
 
@@ -436,6 +456,11 @@ def admit(
     headers: Optional[Mapping[str, str]] = None,
     timeout: Optional[float] = None,
     fail_closed: Optional[bool] = None,
+    tool: Optional[str] = None,
+    args: Optional[Mapping[str, Any]] = None,
+    run_id: Optional[str] = None,
+    reviewer: Optional[str] = None,
+    defer: bool = False,
 ) -> Verdict:
     """Check an incoming user message against the app's admission policy
     BEFORE running the agent, and get an allow/flag/ask/deny verdict::
@@ -461,6 +486,15 @@ def admit(
     (connect, headers and body). ``fail_closed`` (or
     ``$SUPERBASED_ADMISSION_FAIL_CLOSED=1``) denies when no decision could be
     obtained; the default admits. Never raises.
+
+    App approvals (W3-APPROVALS): ``tool``, ``args`` (a JSON object),
+    ``run_id``, ``reviewer`` (a member id or email on the org's reviewer
+    list) and ``defer=True`` go to the organization's admit route only,
+    never to a machine's admission check, and an option left unset is not
+    sent. With ``defer=True`` and the org's app approvals on, an ``ask``
+    answers ``allowed=False``, ``code="approval_required"`` and an
+    ``approval_id``: wait with ``wait_for_approval``, then redeem the
+    decision once with ``consume_approval``.
     """
     started = time.monotonic()
     # Resolve fail-closed before any other work, so the last-resort handler
@@ -481,11 +515,44 @@ def admit(
             timeout=timeout,
             fail_closed=closed,
             started=started,
+            defer_fields=_defer_fields(tool, args, run_id, reviewer, defer),
         )
     except Exception as exc:  # noqa: BLE001 - the last line of defence: never raise into the host
         v = _degraded(BAD_RESPONSE, fail_closed=closed, error=f"{type(exc).__name__}: {exc}", started=started)
         note_degraded(v, "")
         return v
+
+
+def _defer_fields(tool: Optional[str], args: Optional[Mapping[str, Any]], run_id: Optional[str], reviewer: Optional[str], defer: bool) -> Dict[str, Any]:
+    """The app approval fields admit() sends to the org's admit route: only
+    those the caller set (W3-APPROVALS)."""
+    out: Dict[str, Any] = {}
+    if tool:
+        out["tool"] = str(tool)
+    if args is not None:
+        out["args"] = dict(args) if isinstance(args, Mapping) else args
+    if run_id:
+        out["run_id"] = str(run_id)
+    if reviewer:
+        out["reviewer"] = str(reviewer)
+    if defer is True:
+        out["defer"] = True
+    return out
+
+
+def _is_org_admission(url: str, origin: str) -> bool:
+    """Whether the check goes to the organization's admit route: an org
+    origin, or an explicit endpoint on its /v1/sdk/admit path."""
+    if origin in (ORG, PLAN_ORG):
+        return True
+    if origin != EXPLICIT:
+        return False
+    try:
+        from urllib.parse import urlsplit
+
+        return urlsplit(url).path.rstrip("/").endswith(SDK_ADMIT_PATH)
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _resolve_fail_closed(arg: Optional[bool]) -> bool:
@@ -521,21 +588,25 @@ def _admit(message: Any, *, started: float, **kw: Any) -> Verdict:
     # else init()'s process-wide value (contract section 2).
     scope = _scope_values()
     base = _init_identity()
-    payload = json.dumps(
-        {
-            "text": "" if message is None else str(message),
-            "tenant": kw["tenant"] or scope.get("tenant") or base.get("tenant", ""),
-            "user": kw["user"] or scope.get("user") or base.get("user", ""),
-            "session": kw["session"] or scope.get("session_id") or base.get("session_id", ""),
-            # service.name: service-scoped budget caps bind on it, on the
-            # machine and on the org.
-            "service": _service_name(env),
-            "trace_id": kw["trace_id"] or _current_trace_id(),
-            "request_id": kw["request_id"] or "",
-        }
-    ).encode("utf-8")
+    fields: Dict[str, Any] = {
+        "text": "" if message is None else str(message),
+        "tenant": kw["tenant"] or scope.get("tenant") or base.get("tenant", ""),
+        "user": kw["user"] or scope.get("user") or base.get("user", ""),
+        "session": kw["session"] or scope.get("session_id") or base.get("session_id", ""),
+        # service.name: service-scoped budget caps bind on it, on the
+        # machine and on the org.
+        "service": _service_name(env),
+        "trace_id": kw["trace_id"] or _current_trace_id(),
+        "request_id": kw["request_id"] or "",
+    }
+    # The app approval fields go to the org's admit route only, never to a
+    # machine (W3-APPROVALS); the fallback below sends the plain payload.
+    payload = json.dumps(fields).encode("utf-8")
+    first = payload
+    if _is_org_admission(url, origin) and kw["defer_fields"]:
+        first = json.dumps(dict(fields, **kw["defer_fields"])).encode("utf-8")
 
-    v = _post(url, origin, init_key, payload, kw, env, fail_closed, started)
+    v = _post(url, origin, init_key, first, kw, env, fail_closed, started)
     if origin in (ORG, PLAN_ORG) and not v.degraded and v.mode == "off":
         # The org has no admission policy, so it made no decision (L-05).
         # Under destination both, this machine's policy decides; otherwise

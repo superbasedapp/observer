@@ -220,6 +220,9 @@ type securityAssessModelJS struct {
 	// retest first (a penetration test or red team run; depth plan W7.2). They
 	// are read from the retest runs' own stored copies and change nothing here.
 	Retests []secassesssvc.RetestView `json:"retests,omitempty"`
+	// LLMRT is the LLM red team's part of the answer: the policy suggestions and
+	// the corpus candidates (security_assess_llmrt_export.go).
+	LLMRT *securityAssessLLMRTViewJS `json:"llmrt,omitempty"`
 }
 
 // securityAssessProbeLogJS is how much of the helper's log an answer carries.
@@ -280,7 +283,15 @@ func (s *Server) handleSecurityAssessModel(w http.ResponseWriter, r *http.Reques
 		out.Stale = secassesssvc.Describe(root, run).ModelStale
 		out.Drift, _ = secassesssvc.StampsDriftWithin(root, rec.Files, securityAssessRefBudget(a))
 	}
-	if since := r.URL.Query().Get("since"); since != "" {
+	var llmrtCompare *secassess.LLMRTComparison
+	if since := r.URL.Query().Get("since"); since != "" && run.Runner != nil {
+		cmp, code, msg := s.securityAssessLLMRTSince(side, run, rec, since)
+		if code != "" {
+			writeSinceRefused(w, code, msg)
+			return
+		}
+		llmrtCompare = cmp
+	} else if since != "" {
 		diff, code, msg := s.securityAssessDiff(side, run, rec, since)
 		if code != "" {
 			writeSinceRefused(w, code, msg)
@@ -293,7 +304,29 @@ func (s *Server) handleSecurityAssessModel(w http.ResponseWriter, r *http.Reques
 	out.finish(res, hidden, redact, a)
 	out.attachProbes(side, run.ID, redact)
 	out.attachRetests(secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)), run.ID, redact)
+	out.LLMRT = s.securityAssessLLMRTView(r, rec)
+	if out.LLMRT != nil {
+		out.LLMRT.Compare = llmrtCompare
+	}
 	writeJSON(w, out)
+}
+
+// securityAssessSinceRun finds the earlier run a comparison names and checks it
+// may be compared with run: listed, not the run itself, the same project and the
+// same kind, and started before it. A refusal comes back as a code and the
+// words for it. Both comparisons (a threat model's and an LLM red team's) ask it
+// first.
+func (s *Server) securityAssessSinceRun(run secassesssvc.Run, since string) (secassesssvc.Run, string, string) {
+	prev, ok := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)).Get(since)
+	switch {
+	case !ok || prev.ID == run.ID:
+		return secassesssvc.Run{}, codeSinceUnknown, "the run to compare with is not listed, or it is this run"
+	case prev.ProjectRootHash != run.ProjectRootHash || prev.Kind != run.Kind:
+		return secassesssvc.Run{}, codeSinceMismatch, "a run can be compared only with an earlier run of the same project and the same kind of assessment"
+	case prev.CreatedAt.After(run.CreatedAt):
+		return secassesssvc.Run{}, codeSinceLater, "the run to compare with was started after this run; compare a run with an earlier one"
+	}
+	return prev, "", ""
 }
 
 // securityAssessDiff compares the run's stored threat model with an earlier
@@ -301,15 +334,10 @@ func (s *Server) handleSecurityAssessModel(w http.ResponseWriter, r *http.Reques
 // words for it; the comparison is made from the two stored copies, and nothing
 // of the earlier model goes to an agent.
 func (s *Server) securityAssessDiff(side *secassesssvc.SideData, run secassesssvc.Run, cur secassesssvc.ModelRecord, since string) (secassess.ModelDiff, string, string) {
-	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
-	prev, ok := runs.Get(since)
+	prev, code, msg := s.securityAssessSinceRun(run, since)
 	switch {
-	case !ok || prev.ID == run.ID:
-		return secassess.ModelDiff{}, codeSinceUnknown, "the run to compare with is not listed, or it is this run"
-	case prev.ProjectRootHash != run.ProjectRootHash || prev.Kind != run.Kind:
-		return secassess.ModelDiff{}, codeSinceMismatch, "a run can be compared only with an earlier run of the same project and the same kind of assessment"
-	case prev.CreatedAt.After(run.CreatedAt):
-		return secassess.ModelDiff{}, codeSinceLater, "the run to compare with was started after this run; compare a run with an earlier one"
+	case code != "":
+		return secassess.ModelDiff{}, code, msg
 	case secassess.Contract(run.Contract) != secassess.ContractThreatModel || cur.Result.TM == nil:
 		return secassess.ModelDiff{}, codeSinceNotTM, "only a threat model with a kept model can be compared with an earlier run"
 	}

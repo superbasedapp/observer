@@ -106,3 +106,6 @@ func newMCPRelayPointReader(_ *mcpRelayHandle, lastFetch func() orgclient.Policy
 func mcpAccessStatusSeam(string, *sql.DB) func(ctx context.Context, verifyChain bool) (any, error) {
 	return nil
 }
+
+// bindHookMCPAccess binds nothing: the relay is not in this image.
+func bindHookMCPAccess(config.Config, *guard.Guard) {}

@@ -1,0 +1,24 @@
+# Tyk Gateway OSS v5.8 (MPL-2.0) + Redis 7. Profile bare only (decision D-23:
+# Tyk's budget enforcement is enterprise, so its governed number is compared
+# with its published claim only). bare = token auth (a Tyk key in the
+# Authorization header) + a plain reverse proxy to the mock; rate limiting,
+# quotas and analytics OFF on the API definition, stated by config-dump.sh.
+# Tyk OSS has no OpenAI-aware plugin, so it forwards bytes; that is what its
+# bare cell measures.
+name: gwb-tyk
+x-sut: &sut
+  network_mode: host
+  cpuset: "${GWB_SUT_CPUSET:-2,3}"
+  cpus: "${GWB_SUT_CPUS:-2}"
+services:
+  redis:
+    <<: *sut
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--port", "16381", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no"]
+  tyk:
+    <<: *sut
+    image: tykio/tyk-gateway@sha256:bd7a677963e4c26ad65c53337785099a6d09014d1ec3760f91b42665fad59a97
+    volumes:
+      - "${GWB_STATE:-/tmp/gwbench-state}/tyk/tyk.conf:/opt/tyk-gateway/tyk.conf:ro"
+      - "${GWB_STATE:-/tmp/gwbench-state}/tyk/apps:/opt/tyk-gateway/apps:ro"
+    depends_on: [redis]

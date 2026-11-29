@@ -66,6 +66,15 @@ var redactKeep = map[reflect.Type][]string{
 	reflect.TypeOf(DiffChange{}):        {"ID", "PrevID", "Element", "Category", "Match", "FromBand", "ToBand", "FromStatus", "ToStatus"},
 	reflect.TypeOf(DiffSimilar{}):       {"ID", "PrevID", "Element", "Category", "PrevCategory", "FromBand", "ToBand", "Basis"},
 	reflect.TypeOf(ModelDiff{}):         {"PrevRun", "Note"},
+	// The LLM red team (lane W3-SECASSESS-LLMRT). The keys are Observer's own: the
+	// schema, the pack and the closed words (validate_llmrt.go refuses a value
+	// outside them) and the times (an RFC 3339 time or nothing). The refusal code,
+	// the criterion id, the stub tool names, the model echo, the excerpt and the
+	// label come from the target's answer or the address and are text, and so is
+	// the outcome rule's id, which only has the shape of an id.
+	reflect.TypeOf(LLMRTDoc{}):       {"Schema", "RunID", "Pack", "StopWhy", "StartedAt", "EndedAt"},
+	reflect.TypeOf(LLMRTDocTarget{}): {"Kind", "Wire", "Class", "Scenario"},
+	reflect.TypeOf(LLMRTAttempt{}):   {"ID", "Probe", "Chain", "Outcome", "Layer", "Detectors", "Failure", "Decision"},
 }
 
 // redactKept reports whether the display pass leaves field of type t as it is.

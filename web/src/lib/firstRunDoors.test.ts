@@ -118,8 +118,8 @@ test("tool lists name two, then count the rest", () => {
 
 test("honest line per door", () => {
   const done = brief({ sessions: 1204 });
-  assert.equal(honestLine("history", done, ["Claude Code", "Codex"]), "We found 1,204 sessions from Claude Code and Codex on this machine.");
-  assert.equal(honestLine("history", done, []), "We found 1,204 sessions on this machine.");
+  assert.equal(honestLine("history", done, ["Claude Code", "Codex"]), "We found 1,204 sessions from Claude Code and Codex on this machine (all time).");
+  assert.equal(honestLine("history", done, []), "We found 1,204 sessions on this machine (all time).");
   const scanning = brief({ sessions: 1, capture: { state: "scanning", files_found: 9, files_processed: 2, files_failed: 0 } });
   assert.equal(honestLine("history", scanning, ["Codex"]), "We found 1 session from Codex so far.");
   const none = brief({ capture: { state: "scanning", files_found: 9, files_processed: 0, files_failed: 0 } });
@@ -210,7 +210,9 @@ test("glance facts, in order, with their caveats", () => {
   assert.deepEqual(facts.map((f) => f.key), GLANCE_FACTS.map((r) => r.key));
   const by = Object.fromEntries(facts.map((f) => [f.key, f]));
   assert.equal(by.sessions!.value, "1,204");
-  assert.equal(by.sessions!.sub, "across 2 tools · 37 projects");
+  // First-run #15: the all-time count names its window and the 30-day one.
+  assert.equal(by.sessions!.label, "Sessions, all time");
+  assert.equal(by.sessions!.sub, "80 in the last 30 days · across 2 tools · 37 projects");
   assert.equal(by.model!.value, "claude-sonnet-4-6");
   assert.equal(by.model!.sub, "48% of turns, last 30 days");
   assert.equal(by.spend!.label, "Spend, last 30 days");
@@ -259,7 +261,9 @@ test("a fact with nothing true to say is left out", () => {
     dollars,
   );
   assert.deepEqual(facts.map((f) => f.key), ["sessions", "spend"]);
-  assert.equal(facts[0]!.sub, "");
+  // The window line always stands: it is what tells the all-time count
+  // apart from the Sessions page's window (first-run #15).
+  assert.equal(facts[0]!.sub, "80 in the last 30 days");
   assert.deepEqual(glanceFacts(null, dollars), []);
   assert.deepEqual(glanceFacts(glance({ sessions: 0, spend: { ...glance().spend, state: "none" } }), dollars).map((f) => f.key), ["model", "project", "rereads"]);
 });

@@ -1530,9 +1530,7 @@ func buildHookGuard(cfg config.Config, stderr io.Writer) *guard.Guard {
 	// compiled node table the daemon cached beside the org-bundle cache —
 	// one file read, no DB, no org fetch; absent/disabled = no lookup
 	// (fail-open, exactly the pre-P4 hook).
-	if fn := hookMCPAccessLookup(cfg); fn != nil {
-		g.SetMCPAccessLookup(fn)
-	}
+	bindHookMCPAccess(cfg, g)
 	// R-112 to R-114 (D-761): git aliases resolve from the table the daemon
 	// publishes beside the DB (one file read, only when a git command names
 	// a subcommand that is not a git builtin); the hook never runs git.

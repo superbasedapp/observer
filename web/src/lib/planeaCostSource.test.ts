@@ -9,6 +9,7 @@ import {
   parseCostDetail,
   provenanceText,
   provenanceTitle,
+  spanMadeModelCall,
 } from "../../../shared/components/planea/costSource.ts";
 import { inspectorData, spanCostDetail } from "./planeaMap.ts";
 import type { AppTraceDetail } from "./planeaApi.ts";
@@ -78,4 +79,17 @@ test("the machine's trace detail: the TraceCost source wins on the span", () => 
   assert.equal(det.proxy_exact, 0.025);
   assert.equal(det.reported, 0.02);
   assert.equal(det.delta_reported, 0.005);
+});
+
+test("a span with nothing to price made no model call: no cost block (e2e m8)", () => {
+  // An attached-mode HTTP or socket span: no model, no source, no cost, no tokens.
+  assert.equal(spanMadeModelCall({ model: "", cost_source: "", cost_usd: null, total_tokens: 0 }), false);
+  assert.equal(spanMadeModelCall({}), false);
+  // The org's shape of the same span: its cost serialised as 0, not null.
+  assert.equal(spanMadeModelCall({ model: "", cost_source: "", cost_usd: 0, total_tokens: 0 }), false);
+  // Anything to price keeps the block, an unpriced model call included.
+  assert.equal(spanMadeModelCall({ model: "gpt-5-nano", cost_source: "", cost_usd: null, total_tokens: 0 }), true);
+  assert.equal(spanMadeModelCall({ model: "", cost_source: "computed", cost_usd: null, total_tokens: 0 }), true);
+  assert.equal(spanMadeModelCall({ model: "", cost_source: "", cost_usd: 0.001, total_tokens: 0 }), true);
+  assert.equal(spanMadeModelCall({ model: "", cost_source: "", cost_usd: null, total_tokens: 12 }), true);
 });

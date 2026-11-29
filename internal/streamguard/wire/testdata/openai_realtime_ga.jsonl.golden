@@ -1,0 +1,28 @@
+#0 framing
+#1 framing
+#2 framing
+#3 framing
+#4 framing
+#5 framing
+#6 framing
+#7 framing
+#8 framing
+#9 content
+    text(0,0) "" path=[part text]
+#10 content
+    text(0,0) "A night" path=[delta]
+#11 content
+    text(0,0) "jar." path=[delta]
+#12 content
+    text(0,0) "A nightjar." snapshot done path=[text]
+#13 content
+    text(0,0) "A nightjar." snapshot done path=[part text]
+#14 content
+    text(0,0) "A nightjar." snapshot done path=[item content 0 text]
+#15 content
+    text(0,0) "A nightjar." snapshot done path=[item content 0 text]
+#16 content done_all
+    text(0,0) "A nightjar." snapshot done path=[response output 0 content 0 text]
+#17 framing
+parts:
+  text(0,0) name="" text="A nightjar."

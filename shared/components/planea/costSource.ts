@@ -96,6 +96,27 @@ export function provenanceText(p: CostProvenance | null | undefined): string {
  *  not the same as unpriced (live finding L-21). */
 export const NO_MODEL_CALLS = "no_model_calls";
 
+/** spanMadeModelCall reports whether a span has anything to price: it names
+ *  a model, carries a cost source or a cost above zero, or counted tokens.
+ *  The org serialises an unpriced span's cost as 0 (rollup/obstraces.go), so
+ *  a zero cost alone says nothing. A span with none of these (an HTTP or
+ *  socket span of an attached-mode app, a plain tool or agent span) made no
+ *  model call, so its detail shows no cost block rather than "Unpriced" (e2e
+ *  finding m8; the same rule as NO_MODEL_CALLS for a trace). */
+export function spanMadeModelCall(span: {
+  model?: string | null;
+  cost_source?: string | null;
+  cost_usd?: number | null;
+  total_tokens?: number | null;
+}): boolean {
+  return (
+    Boolean(span.model) ||
+    isPriced(span.cost_source) ||
+    (typeof span.cost_usd === "number" && span.cost_usd > 0) ||
+    (typeof span.total_tokens === "number" && span.total_tokens > 0)
+  );
+}
+
 /** provenanceTitle is the trace cell's tooltip: the count per source. */
 export function provenanceTitle(p: CostProvenance | null | undefined): string {
   if (!p) return "The server did not say where this trace's cost came from.";

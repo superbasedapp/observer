@@ -29,6 +29,7 @@ import { AgentGraphSvg, type AgentGraphEdgeInput, type AgentGraphNodeInput } fro
 import { KindChip } from "./chips";
 import { usePlaneAMoney } from "./money";
 import { PlaneACostBreakdown, PlaneACostCell, PlaneATraceCostCell } from "./costCell";
+import { spanMadeModelCall } from "./costSource";
 import type {
   PlaneAContentEntry,
   PlaneACostProvenance,
@@ -628,7 +629,7 @@ function SpanOverviewTab({ span }: { span: PlaneASpan }) {
         {span.parent_span_id && <DetailRow label="Parent span ID" value={span.parent_span_id} mono />}
         {span.request_id && <DetailRow label="Request ID" value={span.request_id} mono />}
       </div>
-      <PlaneACostBreakdown span={span} />
+      {spanMadeModelCall(span) && <PlaneACostBreakdown span={span} />}
       {Boolean(hasWedge) &&
         (span.enrichment?.found ? (
           <div className="rounded-2 border border-success/30 bg-success-soft/40 p-2.5 text-[12px]">

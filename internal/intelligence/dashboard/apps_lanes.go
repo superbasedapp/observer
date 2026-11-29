@@ -22,8 +22,11 @@ import (
 //
 // Every route is owner-local (CapabilityLocal): a lane decides where an app's
 // model calls and their provider key go. A write goes through
-// config.EditAppLanes, the writer `observer apps lane add|remove` shares; a
-// running daemon serves the change after its next start.
+// config.EditAppLanes, the writer `observer apps lane add|remove` shares,
+// then fires the daemon's config-saved hook (notifyConfigSaved), so a running
+// daemon reloads its lanes as it does after the CLI's write. A dashboard with
+// no hook wired (a standalone `observer dashboard`) answers
+// restart_required: the change waits for the daemon's next start.
 
 // appLanesBody is the GET /api/apps/lanes answer.
 type appLanesBody struct {
@@ -34,7 +37,9 @@ type appLanesBody struct {
 	IncludeUsage bool `json:"include_usage"`
 	// ProxyEnabled is [proxy] enabled: a lane needs the proxy.
 	ProxyEnabled bool `json:"proxy_enabled"`
-	// RestartRequired: a change takes effect at the daemon's next start.
+	// RestartRequired: a change takes effect only at the daemon's next
+	// start, because this dashboard has no config-saved hook to reload it
+	// (false when the hook is wired: the lanes reload at once).
 	RestartRequired bool `json:"restart_required"`
 	// Enforcement is the honest residual (section 2 of the plan): the app
 	// keeps its provider key, so the lane enforces only calls sent through it.
@@ -65,7 +70,7 @@ func (s *Server) handleAppLanes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, appLanesBodyOf(cfg))
+		writeJSON(w, s.appLanesBody(cfg))
 	case http.MethodPost:
 		if !requireConfirmToken(w, r) {
 			return
@@ -81,7 +86,8 @@ func (s *Server) handleAppLanes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.recordManageAudit(r, "app_lane_add", "id="+req.ID)
-		writeJSON(w, appLanesBodyOf(cfg))
+		s.notifyConfigSaved()
+		writeJSON(w, s.appLanesBody(cfg))
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "GET or POST", http.StatusMethodNotAllowed)
@@ -111,7 +117,8 @@ func (s *Server) handleAppLaneItem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.recordManageAudit(r, "app_lane_remove", "id="+id)
-	writeJSON(w, appLanesBodyOf(cfg))
+	s.notifyConfigSaved()
+	writeJSON(w, s.appLanesBody(cfg))
 }
 
 // addAppLaneTo validates and writes one lane through the shared rules
@@ -150,6 +157,15 @@ func (s *Server) appLanesConfig() (config.Config, error) {
 }
 
 // appLanesBodyOf builds the GET body from a config.
+// appLanesBody is appLanesBodyOf with restart_required read from whether
+// this dashboard reloads the daemon's config after a write (W1-UPKEEP
+// request 1): a wired config-saved hook reloads the lanes at once.
+func (s *Server) appLanesBody(cfg config.Config) appLanesBody {
+	b := appLanesBodyOf(cfg)
+	b.RestartRequired = s.opts.OnConfigSaved == nil
+	return b
+}
+
 func appLanesBodyOf(cfg config.Config) appLanesBody {
 	b := appLanesBody{
 		Lanes:           applane.List(cfg.Proxy.Upstreams, cfg.Proxy.AppLanes.Models, cfg.Proxy.Port),

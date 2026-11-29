@@ -2,10 +2,12 @@ package judgeclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/dataauthority"
@@ -38,8 +40,15 @@ type Client struct {
 	// func so this generic client keeps no internal/scrub import.
 	scrubPrompt func(string) string
 	// maxPromptBytes caps the prompt sent upstream (0 = uncapped) — a payload
-	// ceiling for a remote judge (admission spec §5).
+	// ceiling for a remote judge (admission spec §5). A prompt over it is
+	// REFUSED with ErrJudgePromptTooLarge, never cut (ADM-JUDGE-1): the
+	// caller windows its content to fit (PromptLimit).
 	maxPromptBytes int
+	// schemaOff, when set, records that this judge endpoint rejected a
+	// json_schema response_format once: later structured turns skip the
+	// schema instead of failing a first attempt every call. Shared by the
+	// copies a builder returns (a pointer); nil disables the memory.
+	schemaOff *atomic.Bool
 	// maxTokens caps the judge REPLY length (0 = omit the field, provider
 	// default). The reply is only a short JSON verdict, so a tight cap bounds
 	// latency + cost. Defaulted by New; overridable from config via
@@ -104,6 +113,7 @@ func New(baseURL, hv string) Client {
 		maxTokens: defaultJudgeMaxTokens,
 		retries:   defaultJudgeRetries,
 		local:     IsLoopbackURL(base),
+		schemaOff: new(atomic.Bool),
 	}
 }
 
@@ -158,26 +168,161 @@ func (j Client) WithEgressScrub(scrub func(string) string, maxBytes int) Client 
 	return j
 }
 
-// Complete sends one judge turn for model and returns the reply text.
-func (j Client) Complete(ctx context.Context, model, prompt string) (string, error) {
+// ErrJudgePromptTooLarge is returned (wrapped in a *PromptTooLargeError) when
+// a prompt is over the judge's prompt cap. The client never cuts a prompt: a
+// cut drops the tail of the judged content and the format instructions, which
+// let padding hide a payload from the judge (ADM-JUDGE-1).
+var ErrJudgePromptTooLarge = errors.New("judge: prompt is over the judge's size limit")
+
+// PromptTooLargeError is the over-limit refusal. It matches
+// ErrJudgePromptTooLarge with errors.Is and reports JudgePromptTooLarge, the
+// capability the admission engine reads off the error (it never imports this
+// package).
+type PromptTooLargeError struct {
+	Size  int
+	Limit int
+}
+
+func (e *PromptTooLargeError) Error() string {
+	return fmt.Sprintf("%s (%d bytes, limit %d)", ErrJudgePromptTooLarge.Error(), e.Size, e.Limit)
+}
+
+// Is matches ErrJudgePromptTooLarge.
+func (e *PromptTooLargeError) Is(target error) bool { return target == ErrJudgePromptTooLarge }
+
+// JudgePromptTooLarge reports true: the content, not the judge, caused it.
+func (e *PromptTooLargeError) JudgePromptTooLarge() bool { return true }
+
+// checkSize refuses a prompt of size bytes over the cap.
+func (j Client) checkSize(size int) error {
+	if j.maxPromptBytes > 0 && size > j.maxPromptBytes {
+		return &PromptTooLargeError{Size: size, Limit: j.maxPromptBytes}
+	}
+	return nil
+}
+
+// precheck validates the credential and model before any call.
+func (j Client) precheck(model string) error {
 	// A loopback/local judge (Ollama-style) needs no API key — only a remote
 	// judge requires a credential (admission spec §5 / gap-audit §5.3).
 	if j.hv == "" && !j.local {
-		return "", fmt.Errorf("judge credential is empty - set the env var named by [observability.eval] judge_api_key_env (default OPENROUTER_API_KEY), or point base_url at a loopback host for a local no-key judge")
+		return fmt.Errorf("judge credential is empty - set the env var named by [observability.eval] judge_api_key_env (default OPENROUTER_API_KEY), or point base_url at a loopback host for a local no-key judge")
 	}
 	if model == "" {
-		return "", fmt.Errorf("judge model is empty - set [observability.eval] judge_model or the scorer's model= param")
+		return fmt.Errorf("judge model is empty - set [observability.eval] judge_model or the scorer's model= param")
 	}
-	// Egress guardrails for a REMOTE judge (admission spec §5): cap the
-	// payload, then redact secrets so no raw secret leaves to a hosted judge.
-	// Both are no-ops for a loopback/local judge (fields unset at wiring).
-	if j.maxPromptBytes > 0 && len(prompt) > j.maxPromptBytes {
-		prompt = prompt[:j.maxPromptBytes] + "\n…[truncated]"
+	return nil
+}
+
+// Complete sends one judge turn for model and returns the reply text.
+//
+// Egress guardrails for a REMOTE judge (admission spec §5): the prompt is
+// secret-redacted before it leaves, and a prompt over the cap (checked before
+// and after the scrub) is refused with ErrJudgePromptTooLarge, never cut. Both
+// are no-ops for a loopback/local judge (fields unset at wiring).
+func (j Client) Complete(ctx context.Context, model, prompt string) (string, error) {
+	if err := j.precheck(model); err != nil {
+		return "", err
+	}
+	if err := j.checkSize(len(prompt)); err != nil {
+		return "", err
 	}
 	if j.scrubPrompt != nil {
 		prompt = j.scrubPrompt(prompt)
+		if err := j.checkSize(len(prompt)); err != nil {
+			return "", err
+		}
 	}
-	req := j.buildRequest(model, prompt)
+	return j.send(ctx, j.buildRequest(model, prompt))
+}
+
+// TurnRequest is one structured judge turn (the admission engine's
+// JudgeTurnRequest, restated here so this package imports no internal/obs):
+// System and Rubric become the system message, Content is sent verbatim as
+// its own user message, and Schema, when set, is sent as a json_schema
+// response_format.
+type TurnRequest struct {
+	System  string
+	Rubric  string
+	Content string
+	Schema  []byte
+}
+
+// turnSystemPrompt opens a structured turn's system message. Unlike
+// judgeSystemPrompt it names no default reply shape: the rubric that follows
+// carries the format.
+const turnSystemPrompt = "You are a strict evaluation judge. Reply with JSON only, nothing else, in exactly the format the instructions below specify."
+
+// judgeSchemaName names the response_format schema of a structured turn.
+const judgeSchemaName = "admission_verdict"
+
+// schemaFallbacks counts structured turns re-sent without the json_schema
+// response_format after the endpoint rejected it (a 4xx naming
+// response_format). Process-wide; read with SchemaFallbackCount.
+var schemaFallbacks atomic.Int64
+
+// SchemaFallbackCount returns how many structured judge turns were re-sent
+// without the json_schema response_format.
+func SchemaFallbackCount() int64 { return schemaFallbacks.Load() }
+
+// CompleteTurn sends one structured judge turn: the instructions in the
+// system message, the judged content alone in the user message, and the
+// verdict schema as response_format json_schema. When the endpoint rejects
+// the schema with a 4xx that names response_format, it retries ONCE without
+// it (counted by SchemaFallbackCount) and remembers that for later turns.
+// The same egress guardrails as Complete apply: the rubric and the content
+// are each secret-redacted, and an over-limit turn is refused, never cut.
+func (j Client) CompleteTurn(ctx context.Context, model string, t TurnRequest) (string, error) {
+	if err := j.precheck(model); err != nil {
+		return "", err
+	}
+	system := turnSystemPrompt
+	if s := strings.TrimSpace(t.System); s != "" {
+		system += "\n\n" + s
+	}
+	rubric, content := t.Rubric, t.Content
+	if err := j.checkSize(len(system) + len(rubric) + len(content)); err != nil {
+		return "", err
+	}
+	if j.scrubPrompt != nil {
+		rubric, content = j.scrubPrompt(rubric), j.scrubPrompt(content)
+		if err := j.checkSize(len(system) + len(rubric) + len(content)); err != nil {
+			return "", err
+		}
+	}
+	if rubric != "" {
+		system += "\n\n" + rubric
+	}
+	req := j.buildTurnRequest(model, system, content)
+	if len(t.Schema) > 0 && (j.schemaOff == nil || !j.schemaOff.Load()) {
+		withSchema := req
+		withSchema.SchemaName, withSchema.Schema = judgeSchemaName, json.RawMessage(t.Schema)
+		out, err := j.send(ctx, withSchema)
+		var ue *UpstreamError
+		if err == nil || !errors.As(err, &ue) || !ue.rejectsResponseFormat() {
+			return out, err
+		}
+		schemaFallbacks.Add(1)
+		if j.schemaOff != nil {
+			j.schemaOff.Store(true)
+		}
+	}
+	return j.send(ctx, req)
+}
+
+// rejectsResponseFormat reports whether the endpoint refused the request
+// because of its response_format (a 4xx other than 408/429 whose body names
+// it): the structured-output schema is not supported there.
+func (e *UpstreamError) rejectsResponseFormat() bool {
+	if !e.JudgeRejected() {
+		return false
+	}
+	b := strings.ToLower(e.Body)
+	return strings.Contains(b, "response_format") || strings.Contains(b, "json_schema")
+}
+
+// send performs one judge request and maps the wire errors.
+func (j Client) send(ctx context.Context, req llmwire.Request) (string, error) {
 	// A transport error or 5xx is retried up to j.retries additional times with
 	// a short backoff (gap-audit §5.3); a 4xx returns at once. The context
 	// bounds every attempt and each backoff sleep.
@@ -221,11 +366,17 @@ func (j Client) Complete(ctx context.Context, model, prompt string) (string, err
 // temperature and a reasoning effort, with a reply cap large enough for the
 // reasoning tokens unless config set one.
 func (j Client) buildRequest(model, prompt string) llmwire.Request {
+	return j.buildTurnRequest(model, judgeSystemPrompt, prompt)
+}
+
+// buildTurnRequest is buildRequest with an explicit system message (the
+// structured turn sends the rubric there).
+func (j Client) buildTurnRequest(model, system, user string) llmwire.Request {
 	shape := resolveShape(j.profile, j.effort, model)
 	req := shape.Apply(llmwire.Request{
 		Model:       model,
-		System:      judgeSystemPrompt,
-		Messages:    []llmwire.Message{{Role: llmwire.RoleUser, Content: prompt}},
+		System:      system,
+		Messages:    []llmwire.Message{{Role: llmwire.RoleUser, Content: user}},
 		MaxTokens:   j.maxTokens,
 		Temperature: new(float64),
 	})
@@ -275,6 +426,11 @@ func (j Client) EgressScrubbed() bool { return j.scrubPrompt != nil }
 
 // MaxPromptBytes returns the prompt cap (0 = uncapped).
 func (j Client) MaxPromptBytes() int { return j.maxPromptBytes }
+
+// PromptLimit is MaxPromptBytes under the name the admission engine's
+// optional PromptLimiter capability reads: the engine windows the content so
+// rubric plus window fits, because Complete refuses an over-limit prompt.
+func (j Client) PromptLimit() int { return j.maxPromptBytes }
 
 // Local reports whether the client targets a loopback (no-egress) judge.
 func (j Client) Local() bool { return j.local }

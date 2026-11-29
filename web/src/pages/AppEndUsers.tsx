@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { UsersRound } from "lucide-react";
 import { ChartShell, DataTable, EmptyState, PageHeader, StatCard, StatStrip, TableSkeleton } from "@/components/primitives";
@@ -12,6 +12,16 @@ import { navIcon } from "@/lib/nav";
 import type { AppEndUserRow, AppEndUsersResult } from "@/lib/planeaApi";
 import { APPS_HEADER_CLASS, AppsGate, ReadState, WindowPicker, useAppsWindow } from "@/components/apps/AppsChrome";
 import { AppsMetricIcon } from "@/components/apps/AppsMetricIcon";
+import {
+  MODEL_CALLS_PARAM,
+  ModelCallsShowHidden,
+  ModelCallsToggle,
+  modelCallsFromParam,
+  modelCallsHiddenCount,
+  modelCallsHiddenSentence,
+  modelCallsUrlValue,
+  type ModelCallsView,
+} from "@shared/components/planea/modelCalls";
 
 // Your apps > End users (Plane A lane B5, plan W2-5, W3-4 node parity): spend,
 // errors and latency per end user of your apps (GET /api/obs/end-users,
@@ -20,13 +30,29 @@ import { AppsMetricIcon } from "@/components/apps/AppsMetricIcon";
 // organization (the SDK destination, or an AI apps share). The columns
 // extend the shared
 // EndUserSpendCard's (cost, share, tokens, traces) with errors and latency.
+// Like Traces, it counts the traces that made a model call by default and
+// says how many it hid; the switch (?model_calls=any) counts every trace
+// (FB-TRACES). Cost is the same either way: a trace without a model call
+// carries none.
 
 export function AppEndUsersPage() {
   const [days, setDays] = useAppsWindow();
   const navigate = useNavigate();
   // A row opens the Traces page, which a managed machine may hide.
   const tracesShown = useHrefGate()("/apps/traces") === "shown";
-  const q = useApi<AppEndUsersResult>("/api/obs/end-users", { days }, [days]);
+  const [sp, setSp] = useSearchParams();
+  const modelCalls = modelCallsFromParam(sp.get(MODEL_CALLS_PARAM));
+  const setModelCalls = (v: ModelCallsView) => {
+    const next = new URLSearchParams(sp);
+    const w = modelCallsUrlValue(v);
+    if (w) next.set(MODEL_CALLS_PARAM, w);
+    else next.delete(MODEL_CALLS_PARAM);
+    setSp(next, { replace: true });
+  };
+  const q = useApi<AppEndUsersResult>("/api/obs/end-users", { days, [MODEL_CALLS_PARAM]: modelCalls }, [days, modelCalls]);
+  const hidden = q.data?.model_calls_hidden;
+  // A row opens its traces in the same view.
+  const tracesView = modelCallsUrlValue(modelCalls) ? `&${MODEL_CALLS_PARAM}=${modelCallsUrlValue(modelCalls)}` : "";
   const columns = useMemo<ColumnDef<AppEndUserRow, any>[]>(
     () => [
       { accessorKey: "end_user", header: "End user", cell: (c) => <span className="text-fg-1">{c.row.original.end_user}</span> },
@@ -66,6 +92,9 @@ export function AppEndUsersPage() {
         right={<WindowPicker days={days} onChange={setDays} />}
       />
       <AppsGate>
+        <section className="flex flex-wrap items-center gap-2" aria-label="End user filters">
+          <ModelCallsToggle view={modelCalls} hidden={hidden} onChange={setModelCalls} />
+        </section>
         <ReadState error={q.error} onRetry={q.reload} feature="End users" />
         {!q.error && (
           <>
@@ -87,9 +116,22 @@ export function AppEndUsersPage() {
                 stale={q.isStale}
               />
             </StatStrip>
-            <ChartShell title="By end user" stale={q.isStale}>
+            <ChartShell
+              title="By end user"
+              sub={modelCallsHiddenCount(modelCalls, hidden) > 0 ? modelCallsHiddenSentence(modelCalls, hidden) : undefined}
+              stale={q.isStale}
+            >
               {q.loading && !d ? (
                 <TableSkeleton rows={8} />
+              ) : (d?.end_users.length ?? 0) === 0 && modelCallsHiddenCount(modelCalls, hidden) > 0 ? (
+                <EmptyState
+                  variant="inline"
+                  icon={UsersRound}
+                  title="No end users with model calls in this window"
+                  body={`${modelCallsHiddenSentence(modelCalls, hidden)} They are usually HTTP or socket requests your app's tracer also sends.`}
+                >
+                  <ModelCallsShowHidden view={modelCalls} hidden={hidden} onShow={() => setModelCalls("any")} />
+                </EmptyState>
               ) : (d?.end_users.length ?? 0) === 0 ? (
                 <EmptyState
                   variant="inline"
@@ -103,7 +145,7 @@ export function AppEndUsersPage() {
                   columns={columns}
                   rowKey={(r) => r.end_user}
                   onRowClick={
-                    tracesShown ? (r) => navigate(`/apps/traces?days=${days}&end_user=${encodeURIComponent(r.end_user)}`) : undefined
+                    tracesShown ? (r) => navigate(`/apps/traces?days=${days}&end_user=${encodeURIComponent(r.end_user)}${tracesView}`) : undefined
                   }
                   initialSort={[{ id: "cost_usd", desc: true }]}
                   zebra

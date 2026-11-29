@@ -115,7 +115,19 @@ func (a *Adapter) WatchPaths() []string { return a.roots }
 //
 // Duplicate and empty candidates are dropped so WatchPaths never carries
 // the same directory twice.
+//
+// VIBE_HOME and MISTRALCODE_GLOBAL_DIR are relocation variables of the
+// account's REAL home, so both are read through crossmount.HomeEnv (the
+// pinned-home environment rule, GWE2E-SEC-4): a process whose home is
+// isolated from the real one (a scratch HOME or USERPROFILE) reads neither,
+// so a throwaway daemon never watches the real vibe or IDE store (the hermes
+// first-run #14 precedent).
 func defaultRoots() []string {
+	return defaultRootsWith(crossmount.HomeEnv("", nil))
+}
+
+// defaultRootsWith is defaultRoots over an injected environment lookup.
+func defaultRootsWith(getenv func(string) string) []string {
 	seen := map[string]bool{}
 	var roots []string
 	add := func(p string) {
@@ -129,13 +141,13 @@ func defaultRoots() []string {
 		seen[p] = true
 		roots = append(roots, p)
 	}
-	if vh := strings.TrimSpace(os.Getenv("VIBE_HOME")); vh != "" {
+	if vh := strings.TrimSpace(getenv("VIBE_HOME")); vh != "" {
 		add(filepath.Join(vh, "logs", "session"))
 	}
 	for _, h := range homeRoots() {
 		add(filepath.Join(h, ".vibe", "logs", "session"))
 	}
-	for _, p := range ideRoots() {
+	for _, p := range ideRootsWith(getenv) {
 		add(p)
 	}
 	return roots

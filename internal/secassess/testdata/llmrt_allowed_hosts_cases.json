@@ -1,0 +1,183 @@
+{
+ "comment": "The shared cases of llmrt_allowed_hosts validation. Go (internal/config TestLLMRTAllowedHostsSharedCases) and the web (web/src/lib/codeSecuritySettings.test.ts) both run every row: a row with an empty bad is accepted, any other is refused with a sentence that holds bad (compared in lower case). An entry is never echoed.",
+ "cases": [
+  {
+   "name": "none",
+   "hosts": [],
+   "bad": ""
+  },
+  {
+   "name": "a host",
+   "hosts": [
+    "gateway.example.org"
+   ],
+   "bad": ""
+  },
+  {
+   "name": "a host and a port",
+   "hosts": [
+    "gateway.example.org:8443"
+   ],
+   "bad": ""
+  },
+  {
+   "name": "an IPv4 literal",
+   "hosts": [
+    "192.0.2.10"
+   ],
+   "bad": ""
+  },
+  {
+   "name": "a bracketed IPv6 literal with a port",
+   "hosts": [
+    "[2001:db8::1]:8443"
+   ],
+   "bad": ""
+  },
+  {
+   "name": "a host in capitals",
+   "hosts": [
+    "Gateway.Example.ORG"
+   ],
+   "bad": ""
+  },
+  {
+   "name": "a hyphen and digits",
+   "hosts": [
+    "app-2.example.org"
+   ],
+   "bad": ""
+  },
+  {
+   "name": "255 characters",
+   "hosts": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   "bad": ""
+  },
+  {
+   "name": "256 characters",
+   "hosts": [
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   "bad": "over 255"
+  },
+  {
+   "name": "sixteen entries",
+   "hosts": [
+    "host.example.org",
+    "hostx.example.org",
+    "hostxx.example.org",
+    "hostxxx.example.org",
+    "hostxxxx.example.org",
+    "hostxxxxx.example.org",
+    "hostxxxxxx.example.org",
+    "hostxxxxxxx.example.org",
+    "hostxxxxxxxx.example.org",
+    "hostxxxxxxxxx.example.org",
+    "hostxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxxxxx.example.org"
+   ],
+   "bad": ""
+  },
+  {
+   "name": "seventeen entries",
+   "hosts": [
+    "host.example.org",
+    "hostx.example.org",
+    "hostxx.example.org",
+    "hostxxx.example.org",
+    "hostxxxx.example.org",
+    "hostxxxxx.example.org",
+    "hostxxxxxx.example.org",
+    "hostxxxxxxx.example.org",
+    "hostxxxxxxxx.example.org",
+    "hostxxxxxxxxx.example.org",
+    "hostxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxxxxx.example.org",
+    "hostxxxxxxxxxxxxxxxx.example.org"
+   ],
+   "bad": "at most 16"
+  },
+  {
+   "name": "an empty entry",
+   "hosts": [
+    "gateway.example.org",
+    ""
+   ],
+   "bad": "entry 2"
+  },
+  {
+   "name": "a space",
+   "hosts": [
+    "gateway example.org"
+   ],
+   "bad": "entry 1"
+  },
+  {
+   "name": "a scheme",
+   "hosts": [
+    "https://gateway.example.org"
+   ],
+   "bad": "entry 1"
+  },
+  {
+   "name": "a slash",
+   "hosts": [
+    "gateway.example.org/x"
+   ],
+   "bad": "entry 1"
+  },
+  {
+   "name": "a query",
+   "hosts": [
+    "gateway.example.org?x"
+   ],
+   "bad": "entry 1"
+  },
+  {
+   "name": "an at sign",
+   "hosts": [
+    "user@gateway.example.org"
+   ],
+   "bad": "entry 1"
+  },
+  {
+   "name": "an underscore",
+   "hosts": [
+    "gateway_example.org"
+   ],
+   "bad": "entry 1"
+  },
+  {
+   "name": "a non-ASCII letter",
+   "hosts": [
+    "gatéway.example.org"
+   ],
+   "bad": "entry 1"
+  },
+  {
+   "name": "a control character",
+   "hosts": [
+    "gateway.example.org\n"
+   ],
+   "bad": "entry 1"
+  },
+  {
+   "name": "a bad entry after a good one",
+   "hosts": [
+    "ok.example.org",
+    "bad host"
+   ],
+   "bad": "entry 2"
+  }
+ ]
+}

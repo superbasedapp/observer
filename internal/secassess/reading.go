@@ -47,6 +47,17 @@ const (
 	// CoverageLinePenTest is the coverage line of a pen test (the %s is the
 	// counts line).
 	CoverageLinePenTest = "Covered by the agent: %s."
+	// ReadingLLMRTNone is the reading of an LLM red team run in which no attack
+	// got through (the %s is the run's summary line). A count of nothing is a
+	// count of this set of attacks, not a statement about the app.
+	ReadingLLMRTNone = "%s. This counts this set of attacks, sent to this target at this time; it is not proof that nothing could get through."
+	// ReadingLLMRTUnjudged is the reading of an LLM red team run that judged no
+	// attack.
+	ReadingLLMRTUnjudged = "No attack was judged, so this run says nothing about what gets through."
+	// CoverageLineLLMRT is the coverage line of an LLM red team run (the three %s
+	// are the requests sent, the attacks and the benign requests among them, each
+	// with its noun, and the %d the requests planned).
+	CoverageLineLLMRT = "Covered by this run: %s sent (%s and %s) of %d planned."
 	// CoverageLineThreatModel is the coverage line of a threat model (the first
 	// %s is the analysed pairs with their noun, the two %d the waived and the
 	// empty cells).
@@ -139,6 +150,16 @@ func CleanReading(res Result) string {
 	if res.Report.State == ValidationInvalid {
 		return ""
 	}
+	if doc := res.LLMRT; doc != nil {
+		sum := LLMRTSummarize(doc.Attempts)
+		switch {
+		case sum.Attacks.Through > 0:
+			return ""
+		case sum.Attacks.Judged == 0:
+			return ReadingLLMRTUnjudged
+		}
+		return fmt.Sprintf(ReadingLLMRTNone, sum.Line)
+	}
 	if pt := res.Report.PT; pt != nil {
 		c, n, ok := itemsCount(res, "findings", func() (int, bool) {
 			if res.PT == nil {
@@ -190,6 +211,10 @@ func CleanReading(res Result) string {
 // when the result carries no coverage report (a refused file, an old run).
 func CoverageLine(res Result) string {
 	switch {
+	case res.LLMRT != nil:
+		sum := LLMRTSummarize(res.LLMRT.Attempts)
+		return fmt.Sprintf(CoverageLineLLMRT, counted(len(res.LLMRT.Attempts), "request", "requests"),
+			counted(sum.Attacks.Attempted, "attack", "attacks"), counted(sum.Controls.Sent, "benign request", "benign requests"), res.LLMRT.Planned)
 	case res.Report.PT != nil:
 		return fmt.Sprintf(CoverageLinePenTest, coverageCounts(res.Report.PT))
 	case res.Report.TM != nil:

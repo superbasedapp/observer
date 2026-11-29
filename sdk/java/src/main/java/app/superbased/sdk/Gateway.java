@@ -200,6 +200,20 @@ public final class Gateway {
   private static final String AI_PATH_LANE = "/ai";
 
   /**
+   * The address each destination resolves to after an explicit or
+   * environment URL, tried in order (the shared cases in
+   * sdk/contract/ai-gateway-cases.json): online is the organization's address
+   * only (never the machine's lane), local the machine's app lane only, and
+   * both the machine's app lane first and then the organization's address
+   * (before, both with no machine lane was not_configured).
+   */
+  private static final Map<String, List<String>> DESTINATION_SOURCES =
+      Map.of(
+          "online", List.of(SOURCE_ORG),
+          "local", List.of(SOURCE_MACHINE),
+          "both", List.of(SOURCE_MACHINE, SOURCE_ORG));
+
+  /**
    * "" when {@code raw} is a usable gateway address: http(s), a host, no user
    * info, query or fragment, plain http only to a loopback host (the AI
    * gateway key travels with every call).
@@ -310,17 +324,17 @@ public final class Gateway {
             + ": pass the URL, set "
             + URL_ENV
             + ", use destination online with the organization's address (SUPERBASED_ORG_URL or `observer sdk sign-in`), or add an app lane on this machine (`observer apps lane add`)";
-    if ("online".equals(destination)) {
-      String org = trimSlash(orgUrl == null ? "" : orgUrl.strip());
-      if (org.isEmpty() || !urlProblem(org).isEmpty()) {
-        return new Resolution(null, PROBLEM_NOT_CONFIGURED, notConfigured);
+    for (String source : DESTINATION_SOURCES.getOrDefault(destination == null ? "" : destination, List.of())) {
+      if (SOURCE_ORG.equals(source)) {
+        String org = trimSlash(orgUrl == null ? "" : orgUrl.strip());
+        if (org.isEmpty() || !urlProblem(org).isEmpty()) {
+          continue;
+        }
+        if (up.isEmpty()) {
+          return new Resolution(null, PROBLEM_UPSTREAM_REQUIRED, "the " + fam + " client has no default upstream: name one");
+        }
+        return new Resolution(new GatewayEndpoint(org + AI_PATH_LANE + "/" + up + row[0], SOURCE_ORG, up, ""), "", "");
       }
-      if (up.isEmpty()) {
-        return new Resolution(null, PROBLEM_UPSTREAM_REQUIRED, "the " + fam + " client has no default upstream: name one");
-      }
-      return new Resolution(new GatewayEndpoint(org + AI_PATH_LANE + "/" + up + row[0], SOURCE_ORG, up, ""), "", "");
-    }
-    if ("local".equals(destination) || "both".equals(destination)) {
       if (up.isEmpty()) {
         return new Resolution(null, PROBLEM_UPSTREAM_REQUIRED, "the " + fam + " client has no default upstream: name one");
       }
@@ -339,7 +353,9 @@ public final class Gateway {
    * {@code SUPERBASED_AI_GATEWAY_URL}; the organization's address,
    * {@code <org url>/ai/<upstream>}, when the destination is {@code online};
    * this machine's app lane for the upstream (from its loopback discovery
-   * answer) when the destination is {@code local} or {@code both}. The
+   * answer) when the destination is {@code local} or {@code both}; the
+   * organization's address when the destination is {@code both} and this
+   * machine has no app lane for the upstream. The
    * destination is init()'s, or the one the environment resolves before
    * init(). {@code upstream} null or "" is the provider's default
    * ({@code openai}, {@code anthropic}).

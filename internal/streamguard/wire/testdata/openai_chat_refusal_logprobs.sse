@@ -1,0 +1,12 @@
+data: {"id":"chatcmpl-AAAA0003","object":"chat.completion.chunk","created":1764115202,"model":"gpt-5-mini-2025-08-07","choices":[{"index":0,"delta":{"role":"assistant","content":null,"refusal":""},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-AAAA0003","object":"chat.completion.chunk","created":1764115202,"model":"gpt-5-mini-2025-08-07","choices":[{"index":0,"delta":{"refusal":"I can't help with that."},"logprobs":null,"finish_reason":null}]}
+
+data: {"id":"chatcmpl-AAAA0003","object":"chat.completion.chunk","created":1764115202,"model":"gpt-5-mini-2025-08-07","choices":[{"index":0,"delta":{"refusal":" Sorry."},"logprobs":{"content":null,"refusal":[{"token":" Sorry","logprob":-0.01,"bytes":[32,83,111,114,114,121],"top_logprobs":[]}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-AAAA0003","object":"chat.completion.chunk","created":1764115202,"model":"gpt-5-mini-2025-08-07","choices":[{"index":0,"delta":{},"logprobs":null,"finish_reason":"stop"}]}
+
+: keep-alive comment
+
+data: [DONE]
+

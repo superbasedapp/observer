@@ -16,7 +16,8 @@
 
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { GatedLink } from "@/components/GatedLink";
+import { GatedLink, MANAGED_LINK_TEXT } from "@/components/GatedLink";
+import { useHrefGate } from "@/lib/governance";
 import { Telescope } from "lucide-react";
 import {
   Button,
@@ -148,6 +149,8 @@ export function AppsFirstRunCard({ variant }: { variant: "overview" | "page" }) 
   const phase = firstRunPhase({ component, enabled, routesUp: routesUp === true });
   const action = firstRunAction(phase, apps.data?.hot_enable);
   const consent = apps.data?.consent.sentence;
+  // AA-15: no Turn on that leads to pages the organization hides here.
+  const hiddenByOrg = useHrefGate()(APPS_TRACES_PATH) === "managed";
 
   if (variant === "overview" && !showOnOverview(phase, dismissed)) return null;
   if (phase === "on") return null;
@@ -229,7 +232,8 @@ export function AppsFirstRunCard({ variant }: { variant: "overview" | "page" }) 
             start it in place. Run observer apps on against the running daemon, or restart it.
           </Callout>
         )}
-        {action === "turn_on" && (
+        {action === "turn_on" && hiddenByOrg && <ManagedAppsCard />}
+        {action === "turn_on" && !hiddenByOrg && (
           <div className="flex flex-wrap items-center gap-3">
             <ConfirmButton
               variant="primary"
@@ -247,7 +251,7 @@ export function AppsFirstRunCard({ variant }: { variant: "overview" | "page" }) 
             </GatedLink>
           </div>
         )}
-        {action === "turn_on" && consent && <p className="text-fg-3">{consent}</p>}
+        {action === "turn_on" && !hiddenByOrg && consent && <p className="text-fg-3">{consent}</p>}
         {result && (
           <p role="status" className={result.tone === "success" ? "text-success" : "text-danger"}>
             {result.text}
@@ -261,5 +265,21 @@ export function AppsFirstRunCard({ variant }: { variant: "overview" | "page" }) 
         )}
       </div>
     </ChartShell>
+  );
+}
+
+/** APPS_TRACES_PATH is AI Apps' traces page: when the organization hides it
+ *  on this machine, turning AI Apps on here would show nothing (AA-15). */
+export const APPS_TRACES_PATH = "/apps/traces";
+
+/** ManagedAppsCard stands in for Turn on when the organization hides AI
+ *  Apps' pages on this machine: turning it on would only lead to pages this
+ *  machine does not show (AA-15). */
+export function ManagedAppsCard() {
+  return (
+    <Callout tone="info" title={MANAGED_LINK_TEXT}>
+      Your organization hides {PRODUCT_NAMES.planea}&apos; pages on this machine, so turning it on here would show
+      nothing. Ask your organization&apos;s admin if you need it.
+    </Callout>
   );
 }

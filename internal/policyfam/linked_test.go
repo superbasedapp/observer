@@ -137,12 +137,17 @@ func TestLinkedFamilyLegs(t *testing.T) {
 	}
 }
 
-// TestFamilyTableOrder pins the stable order: the two module families are
-// appended last, linked-only.
+// TestFamilyTableOrder pins the stable order: the two module families were
+// appended after the eight v1 families, linked-only, and admission.output
+// (lane W1-DETECT-VOCAB) after them, so no earlier index moved.
 func TestFamilyTableOrder(t *testing.T) {
 	n := len(SupportedFamilies)
-	if n < 2 || SupportedFamilies[n-2] != FamilySecurityScanning || SupportedFamilies[n-1] != FamilyTerminalsIsolation {
+	if n < 3 || SupportedFamilies[n-3] != FamilySecurityScanning || SupportedFamilies[n-2] != FamilyTerminalsIsolation ||
+		SupportedFamilies[n-1] != FamilyAdmissionOutput {
 		t.Fatalf("SupportedFamilies = %v", SupportedFamilies)
+	}
+	if IsLinkedOnlyFamily(FamilyAdmissionOutput) {
+		t.Error("admission.output is compiled in every build, not linked")
 	}
 	for _, f := range []string{FamilyMCPAccess, FamilySecurityScanning, FamilyTerminalsIsolation} {
 		if !IsLinkedOnlyFamily(f) {

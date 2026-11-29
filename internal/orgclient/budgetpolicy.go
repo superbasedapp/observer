@@ -13,8 +13,10 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/ledgerofrecord"
 	"github.com/marmutapp/superbased-observer/internal/orgcontract"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -220,6 +222,12 @@ type budgetCache struct {
 	// ETag/304 and outage fallback purposes.
 	identity store.OrgBudgetIdentity
 	witness  store.OrgBudgetWitness
+	// ledger says this node composes the one-ledger fields
+	// (orgcontract.BudgetLedgerCapability, W2-LEDGER): only then does the
+	// fetch advertise the token. Off by default, so a node whose guard does
+	// not compose the gateway figure is never served a baseline that already
+	// had the gateway's turns taken out.
+	ledger atomic.Bool
 }
 
 // snapshot returns the cached body under the lock.
@@ -381,6 +389,13 @@ func (c *Client) budgetFetchRequest(ctx context.Context, enr *store.Enrolment, i
 	// offline-revert fields. A plain query marker, the ?policy_caps precedent:
 	// a server that predates it ignores it.
 	url := strings.TrimRight(enr.OrgServerURL, "/") + "/api/agent/budget?policy_caps=" + orgcontract.BudgetGrantCapability + "," + orgcontract.BudgetAppCapability
+	// ONE LEDGER (W2-LEDGER): advertised only by a node whose guard composes
+	// the gateway figure (SetBudgetLedgerComposition). The server then fills
+	// each gateway-enforced cap's figure and removes the gateway's turns from
+	// the baseline; a node that would not add the figure back must not ask.
+	if c.budget.ledger.Load() {
+		url += "," + orgcontract.BudgetLedgerCapability
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, empty, orgcontract.BudgetFetchUnreachable,
@@ -604,6 +619,45 @@ func (c *Client) FetchBudgetPolicy(ctx context.Context) (BudgetFetchOutcome, err
 		return outcome, err
 	}
 	return c.acceptBudgetDocument(ctx, resp, enr, identity, cached)
+}
+
+// SetBudgetLedgerComposition says whether this node composes the one-ledger
+// fields of the budget body (internal/ledgerofrecord; the guard's budget
+// lookup reads them back through GatewayLedgerFigures). It gates the
+// orgcontract.BudgetLedgerCapability token on the fetch. The composition root
+// turns it on in the same change that wires the composition; off (the zero
+// value) keeps the body the node was served before W2-LEDGER.
+func (c *Client) SetBudgetLedgerComposition(on bool) {
+	if c == nil {
+		return
+	}
+	c.budget.ledger.Store(on)
+}
+
+// BudgetLedgerComposition reports SetBudgetLedgerComposition's setting.
+func (c *Client) BudgetLedgerComposition() bool {
+	return c != nil && c.budget.ledger.Load()
+}
+
+// GatewayLedgerFigures returns the one-ledger figures of the node's persisted
+// budget body (ledgerofrecord.WindowFiguresOf) when that body belongs to the
+// enrollment epoch binding; the zero value otherwise. The body was verified
+// against the org's pinned key before it was persisted (acceptBudgetDocument),
+// so this read trusts it exactly as the published composition does. It reads
+// the store rather than a Client so the guard's budget lookup, which holds
+// only the store, can compose without a second publication path.
+func GatewayLedgerFigures(ctx context.Context, st *store.Store, binding string) (ledgerofrecord.WindowFigures, error) {
+	if st == nil || binding == "" {
+		return ledgerofrecord.WindowFigures{}, nil
+	}
+	cached, err := st.LoadOrgBudget(ctx)
+	if err != nil {
+		return ledgerofrecord.WindowFigures{}, fmt.Errorf("orgclient.GatewayLedgerFigures: %w", err)
+	}
+	if !cached.Have || cached.Binding != binding {
+		return ledgerofrecord.WindowFigures{}, nil
+	}
+	return ledgerofrecord.WindowFiguresOf(cached.Body.Caps), nil
 }
 
 // LoadPersistedBudget restores the last VERIFIED budget document from

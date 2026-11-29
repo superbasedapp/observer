@@ -131,6 +131,24 @@ func CompileBody(raw []byte, maxBytes int64) (PolicySpec, []byte, error) {
 	return spec, canon, nil
 }
 
+// PublishProblem is the publish gate of a planeb.admission body: the inner
+// admission body's admission.PublishProblem, the fatal lint the node editor
+// runs (review W1R-3). CompileBody stays lenient for decoding.
+func PublishProblem(raw []byte, maxBytes int64) error {
+	var b Body
+	if err := json.Unmarshal(raw, &b); err != nil {
+		return fmt.Errorf("planebadmission: invalid JSON: %w", err)
+	}
+	innerMax := maxBytes
+	if innerMax <= 0 {
+		innerMax = DefaultMaxBytes
+	}
+	if err := admission.PublishProblem(b.Admission, innerMax); err != nil {
+		return fmt.Errorf("planebadmission: admission: %w", err)
+	}
+	return nil
+}
+
 // NodeJudgeCapability is the live-capability token a node advertises when it
 // can run the node lane's judge through the org-controlled relay (purpose
 // coding_admission). The org server requires it of a body that sets

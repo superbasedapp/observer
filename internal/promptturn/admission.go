@@ -50,6 +50,14 @@ type Admission struct {
 	// ids), "body:unparsed" (a non-empty body that is not a JSON object) and
 	// "shape:unknown" (a body whose wire shape is not known).
 	Unaccounted []string
+	// ToolResults are the text of every tool result the body carries, in
+	// body order, each non-blank, whatever the scope (under
+	// AdmissionConversation they are also Units). An admission policy that
+	// sets scan_tool_results runs its deterministic layers and detectors over
+	// them (lane W1-DETECT-ENGINE); the judge reads only Units. Empty does
+	// not consider them: a body of tool results alone is still one with no
+	// user content to judge.
+	ToolResults []string
 }
 
 // Empty reports a view with nothing to judge and nothing unaccounted: a body
@@ -202,7 +210,21 @@ func (a *accounting) view(msgs []admMsg, scope AdmissionScope) Admission {
 	} else {
 		units = lastTurnUnits(msgs, unacc)
 	}
-	return Admission{Units: units, Unaccounted: sortedKeys(unacc)}
+	return Admission{Units: units, Unaccounted: sortedKeys(unacc), ToolResults: toolResultTexts(msgs)}
+}
+
+// toolResultTexts is the text of every tool result in msgs, in body order,
+// each non-blank.
+func toolResultTexts(msgs []admMsg) []string {
+	var out []string
+	for _, m := range msgs {
+		for _, p := range m.parts {
+			if p.kind == partTool && strings.TrimSpace(p.text) != "" {
+				out = append(out, p.text)
+			}
+		}
+	}
+	return out
 }
 
 // lastTurnUnits is the newest user turn's text: every user message after the

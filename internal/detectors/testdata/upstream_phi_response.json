@@ -1,0 +1,16 @@
+{
+  "id": "chatcmpl-0000000000000005",
+  "object": "chat.completion",
+  "model": "gpt-oss-120b",
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "```json\n{\"entities\":[{\"category\":\"name\",\"start\":8,\"end\":18,\"text\":\"Zoë Smith\"},{\"category\":\"Medical Record Number\",\"start\":24,\"end\":31},{\"category\":\"date\",\"start\":500,\"end\":510}]}\n```"
+      },
+      "finish_reason": "stop"
+    }
+  ],
+  "usage": {"prompt_tokens": 310, "completion_tokens": 61, "total_tokens": 371}
+}

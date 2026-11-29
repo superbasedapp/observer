@@ -1,0 +1,4 @@
+{
+ "mock-frontier": {"in_per_mtok": 5, "out_per_mtok": 25, "cache_read_per_mtok": 0.5, "cache_write_per_mtok": 6.25},
+ "mock-small": {"in_per_mtok": 0.25, "out_per_mtok": 1.25, "cache_read_per_mtok": 0.025, "cache_write_per_mtok": 0.3125}
+}

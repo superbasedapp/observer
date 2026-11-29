@@ -15,6 +15,9 @@ import (
 // the client base URL is printed, a duplicate or a bad id is refused, and
 // remove takes both away.
 func TestAppsLaneAddListRemove(t *testing.T) {
+	orig := pokeReload
+	pokeReload = func() bool { return false } // never reach a live daemon
+	t.Cleanup(func() { pokeReload = orig })
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.toml")
 	if err := os.WriteFile(path, []byte("# my config\n[proxy]\nport = 8820\n"), 0o600); err != nil {

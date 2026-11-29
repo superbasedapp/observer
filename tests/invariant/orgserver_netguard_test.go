@@ -51,7 +51,7 @@ func TestOrgServerOutboundIsGuarded(t *testing.T) {
 	// client through netguard.
 	sites := []string{
 		"internal/orgserver/obsalert/obsalert.go",
-		"internal/orgserver/budget/budget.go",
+		"internal/orgserver/budget/webhook.go", // the budget webhook client (lane W2-BUDSCOPE moved it out of budget.go)
 		"internal/orgserver/auth/oidc.go",
 		"internal/orgserver/auth/saml.go",
 		"internal/orgserver/authsettings_handlers.go",

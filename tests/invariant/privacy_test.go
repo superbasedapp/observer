@@ -1392,6 +1392,26 @@ var forbiddenGatewayTables = []string{
 	"gw_rate_card",
 	"gw_upstream_member_credential",
 	"gw_audit",
+	// The gw_audit hash chain's signed anchors (server migration 397 / PG
+	// 0582, AI gateway wave 1 lane W1-AUDIT): server-only; no node sends or
+	// receives them.
+	"gw_audit_anchor",
+	// The node-recorded spend offset per gateway cap window (server
+	// migration 407 / PG 0594, AI gateway wave 2 lane W2-LEDGER): sums the
+	// org server derives from rows nodes already pushed; server-only, no node
+	// sends or receives it.
+	"gw_node_spend_offset",
+	// The admin audit_log chain's signed anchors and the org's anchor export
+	// targets (server migration 422 / PG 0609, AI gateway wave 2 lane
+	// W2-AUDIT2): server-only; no node sends or receives them.
+	"audit_log_anchor",
+	"audit_anchor_export_target",
+	// AI gateway wave 2 lane W2-BUDSCOPE (server migrations 404-405 / PG
+	// 0591-0592): the admin-authored per-key budget-scope labels and the
+	// threshold crossings the settle path writes. Server-only; no node sends
+	// or receives them.
+	"gw_key_tag",
+	"gw_budget_threshold_event",
 	// Provider-billing reconciliation runs (server migration 117, P6, HG5):
 	// imported provider billing reconciled against gw_audit. SERVER-ONLY gateway
 	// data, never on the push wire.
@@ -1409,6 +1429,88 @@ var forbiddenGatewayTables = []string{
 	"ingest_quarantine",
 	// Server-only occurrence fences (migration 137), never node push state.
 	"ingest_apply_receipt",
+	// AI gateway routing (server migrations 394-395 / PG 0580-0581, lane
+	// W1-ROUTE): the org's upstream groups and model alias table, admin
+	// configuration the node never possesses.
+	"gw_upstream_group",
+	"gw_model_alias",
+	// AI gateway budget-breach downgrade rules and the per-org route
+	// generation (server migration 399 / PG 0586, lane W2-ROUTE-WIRE):
+	// admin configuration and a server-side counter the node never
+	// possesses.
+	"gw_route_downgrade",
+	"gw_route_generation",
+	// AI gateway identity (server migrations 400-402 / PG 0587-0589, lane
+	// W2-IDENT): an app key's IdP settings, the org's self-mint policy and
+	// the admin API token hashes, admin configuration and credentials the
+	// node never possesses.
+	"gw_app_idp",
+	"gw_selfmint_policy",
+	"org_api_token",
+	// AI gateway lease ledger and admission limits (server migrations
+	// 408-409 / PG 0595-0597, lane W2-LEASE): per-cap lease policies, lease
+	// records, rate-limit rows and exact concurrency leases, server-only
+	// ledger and admission state the node never possesses.
+	"gw_cap_lease_policy",
+	"gw_cap_lease",
+	"gw_rate_limit",
+	"gw_concurrency_lease",
+	// AI gateway runs (server migrations 411-412 / PG 0598-0599, wave 2
+	// lane W2-RUN): runs, their default caps and per-request holds,
+	// server-only gateway state the node never possesses.
+	"gw_run",
+	"gw_run_default_caps",
+	"gw_run_usage",
+	// AI gateway response cache (server migration 415 / PG 0602, lane
+	// W2-CACHE): sealed response bodies and the cache policy, server-only
+	// content the node never possesses and never pushes.
+	"gw_response_cache",
+	"gw_cache_policy",
+	// AI Apps OTLP forwarding targets and the gateway-span switch (server
+	// migration 417 / PG 0604, lane W2-SPANS): admin configuration the node
+	// never possesses (the header values are sealed in org_secret).
+	"obs_otel_forward_target",
+	"obs_gateway_span_setting",
+	// AI gateway external detectors (server migrations 413-414 / PG
+	// 0600-0601, lane W2-EXTDET): detector configuration with a sealed
+	// credential reference, and the semantic checks' sealed org-authored
+	// examples; server-only, the node never possesses either.
+	"gw_detector",
+	"gw_detector_example",
+	// AI gateway auto virtual models and the model quality snapshot (PG
+	// 0615-0616, wave 3 lane W3-AUTOROUTE; PostgreSQL only): admin
+	// configuration and a server-side aggregate the node never possesses.
+	"gw_autoroute_policy",
+	"gw_model_quality",
+	// The F5 compression switch (PG 0616, lane W3-AUTOROUTE).
+	"gw_compress_policy",
+	// AI gateway HTTP relay targets (PG 0622 only, wave 3 lane
+	// W3-HTTPRELAY; own row): admin configuration with a sealed credential
+	// reference, server-only; the node never possesses it.
+	"gw_relay_target",
+	// AI gateway wave 3, lane W3-WORKSPACES (PG 0626): key and upstream
+	// membership in workspaces, server-only gateway configuration the node
+	// never possesses.
+	"gw_workspace_key",
+	"gw_workspace_upstream",
+	// AI gateway realtime policy (PG 0629, lane W3-REALTIME): an org's
+	// realtime switch and session limits, admin configuration the node never
+	// possesses.
+	"gw_realtime_policy",
+	// Sandbox execution ledger (PG 0632-0633, wave 3 lane W3-EXECLEDGER):
+	// an organization's internal compute rates and one numbers-only row per
+	// sandbox execution, server-only ledger state the node never possesses.
+	"exec_compute_rate",
+	"exec_usage",
+	// AI gateway upstream placement (PG 0635, wave 3 lane W3-DEPLOY; own
+	// rows): an upstream's declared region, admin configuration the node
+	// never possesses and never pushes.
+	"gw_upstream_placement",
+	// The prompt playground's settings (PG 0636, lane W3-PLAYGROUND, own
+	// row): the per-org switch, limits and a store: reference to the
+	// sealed server-held gateway key; server-only, the node never
+	// possesses it.
+	"org_playground_key",
 }
 
 // forbiddenOrgControlPlaneTables are SERVER-ONLY P1-4/P1-7/P1-9 control-plane
@@ -1619,6 +1721,10 @@ var forbiddenOrgControlPlaneTables = []string{
 	// it.
 	"budgets",
 	"budget_alert_events",
+	// The budget webhook signing secrets, sealed per org, one per URL
+	// (server migration 405 / PG 0592, AI gateway wave 2 lane W2-BUDSCOPE):
+	// a credential store the evaluator signs with, never shipped.
+	"budget_webhook_endpoint",
 	"issued_bearers",
 	"revoked_bearers",
 	"enrolment_tokens",
@@ -2109,6 +2215,29 @@ var forbiddenOrgControlPlaneTables = []string{
 	// responses, transcripts). All server-only.
 	"org_vendor_content_consents",
 	"org_vendor_content",
+	// Online-eval regressions (server migration 418 / PG 0605, AI gateway
+	// wave 2 lane W2-EVALS): the per-rule passing baseline per input digest
+	// and the regression suggestions. Org-side only, never on the node wire.
+	"org_eval_online_baseline",
+	"org_eval_regression",
+	// App approvals and admission replay (PG 0617-0618, AI gateway wave 3
+	// lane W3-APPROVALS): parked app tool-call approvals (the call's digest
+	// and metadata only), the org's app approvals settings and the replay
+	// runs' aggregates. Org-side only, never on the node wire.
+	"app_approval_request",
+	"app_approval_settings",
+	"admission_replay_run",
+	// Lane W3-CODEMODE (AI gateway wave 3, PG 0620-0621, PostgreSQL only):
+	// an OpenAPI server's admin-authored source document and a hosted stdio
+	// server's launch line. Org-side admin configuration the org server and
+	// observer-mcpgw read; never on the node wire in either direction.
+	"mcp_openapi_source",
+	"mcp_hosted_stdio",
+	// AI gateway wave 3, lane W3-WORKSPACES (PG 0625): the workspace
+	// registry and its memberships, admin labels on the org side only,
+	// never on the node wire.
+	"org_workspaces",
+	"org_workspace_members",
 }
 
 // TestForbiddenOrgControlPlaneTablesExpectedSet is the NON-GAMEABLE membership
@@ -2499,6 +2628,19 @@ func TestForbiddenOrgControlPlaneTablesExpectedSet(t *testing.T) {
 		"org_intel_digest_mail",
 		// The org purge's run record (0470, M7a.1).
 		"org_purge_runs",
+		// Online-eval regressions (server 418, PG 0605; W2-EVALS).
+		"org_eval_online_baseline",
+		"org_eval_regression",
+		// App approvals and admission replay (PG 0617-0618; W3-APPROVALS).
+		"app_approval_request",
+		"app_approval_settings",
+		"admission_replay_run",
+		// OpenAPI sources and hosted stdio rows (PG 0620-0621; W3-CODEMODE).
+		"mcp_openapi_source",
+		"mcp_hosted_stdio",
+		// The workspace registry (PG 0625; W3-WORKSPACES).
+		"org_workspaces",
+		"org_workspace_members",
 	}
 	have := make(map[string]struct{}, len(forbiddenOrgControlPlaneTables))
 	for _, n := range forbiddenOrgControlPlaneTables {
@@ -2539,12 +2681,72 @@ func TestForbiddenGatewayTablesExpectedSet(t *testing.T) {
 		"gw_reservation",
 		"gw_reservation_scope",
 		"gw_audit",
+		// The gw_audit chain's anchors (server 397, PG 0582; W1-AUDIT).
+		"gw_audit_anchor",
+		// The node-recorded spend offset (server 407, PG 0594; W2-LEDGER).
+		"gw_node_spend_offset",
+		// The audit_log chain's anchors and the anchor export targets
+		// (server 422, PG 0609; W2-AUDIT2).
+		"audit_log_anchor",
+		"audit_anchor_export_target",
+		// W2-BUDSCOPE's key labels and threshold events (server 404-405).
+		"gw_key_tag",
+		"gw_budget_threshold_event",
 		// Stateless-collectors durable-log terminal-quarantine table (server
 		// migration 136): removing it from forbiddenGatewayTables fails HERE,
 		// which in turn would stop TestSelectUnpushedSinceExcludesCacheTables
 		// from guarding the name out of orgpush.go.
 		"ingest_quarantine",
 		"ingest_apply_receipt",
+		// AI gateway routing (server migrations 394-395, lane W1-ROUTE).
+		"gw_upstream_group",
+		"gw_model_alias",
+		// AI gateway downgrade rules and route generation (server
+		// migration 399, lane W2-ROUTE-WIRE).
+		"gw_route_downgrade",
+		"gw_route_generation",
+		// AI gateway identity (server migrations 400-402, lane W2-IDENT).
+		"gw_app_idp",
+		"gw_selfmint_policy",
+		"org_api_token",
+		// AI gateway lease ledger and admission limits (lane W2-LEASE).
+		"gw_cap_lease_policy",
+		"gw_cap_lease",
+		"gw_rate_limit",
+		"gw_concurrency_lease",
+		// AI gateway runs (server migrations 411-412, lane W2-RUN).
+		"gw_run",
+		"gw_run_default_caps",
+		"gw_run_usage",
+		// AI gateway response cache (server migration 415, lane W2-CACHE).
+		"gw_response_cache",
+		"gw_cache_policy",
+		// AI Apps OTLP forwarding (server migration 417, lane W2-SPANS).
+		"obs_otel_forward_target",
+		"obs_gateway_span_setting",
+		// AI gateway external detectors (server migrations 413-414, lane
+		// W2-EXTDET).
+		"gw_detector",
+		"gw_detector_example",
+		// AI gateway auto models and the quality snapshot (PG 0615-0616,
+		// lane W3-AUTOROUTE).
+		"gw_autoroute_policy",
+		"gw_model_quality",
+		"gw_compress_policy",
+		// AI gateway HTTP relay targets (PG 0622, lane W3-HTTPRELAY).
+		"gw_relay_target",
+		// AI gateway workspace membership (PG 0626, lane W3-WORKSPACES).
+		"gw_workspace_key",
+		"gw_workspace_upstream",
+		// AI gateway realtime policy (PG 0629, lane W3-REALTIME).
+		"gw_realtime_policy",
+		// Sandbox execution ledger (PG 0632-0633, lane W3-EXECLEDGER).
+		"exec_compute_rate",
+		"exec_usage",
+		// AI gateway upstream placement (PG 0635, lane W3-DEPLOY).
+		"gw_upstream_placement",
+		// The prompt playground's settings (PG 0636, lane W3-PLAYGROUND).
+		"org_playground_key",
 	}
 	have := make(map[string]struct{}, len(forbiddenGatewayTables))
 	for _, n := range forbiddenGatewayTables {

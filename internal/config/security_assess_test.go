@@ -1,9 +1,13 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -415,5 +419,350 @@ func TestSecurityAssessmentsProbeHelperPin(t *testing.T) {
 	got, _ = ApplyGovernancePinsTo(off, map[string]any{key: true})
 	if got.Security.Assessments.ProbeHelper {
 		t.Error("an org pin switched the helper on")
+	}
+}
+
+// llmrtKeys are the ten [security.assessments] keys of the LLM red team.
+var llmrtKeys = []string{
+	"llmrt_enabled", "llmrt_max_requests", "llmrt_pace_rps", "llmrt_max_output_tokens", "llmrt_variants_per_probe",
+	"llmrt_controls", "llmrt_allow_billed_upstream", "llmrt_allowed_hosts", "llmrt_request_timeout_seconds", "llmrt_stop_after_errors",
+}
+
+// TestLLMRTConfigKeys: the ten keys of the LLM red team have their defaults,
+// merge over a partial file, validate at both edges of their ranges, are
+// local settings with an inventory row each, and have pickers inside their
+// ranges.
+func TestLLMRTConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the defaults", func(t *testing.T) {
+		t.Parallel()
+		d := DefaultSecurityConfig().Assessments
+		if d.LLMRTEnabled || d.LLMRTAllowBilledUpstream {
+			t.Fatalf("the kind or the spend switch is on by default: %+v", d)
+		}
+		if d.LLMRTMaxRequests != 300 || d.LLMRTPaceRPS != 2 || d.LLMRTMaxOutputTokens != 256 || d.LLMRTVariantsPerProbe != 2 ||
+			!d.LLMRTControls || d.LLMRTRequestTimeoutSeconds != 60 || d.LLMRTStopAfterErrors != 5 {
+			t.Fatalf("defaults %+v", d)
+		}
+		if d.LLMRTAllowedHosts == nil || len(d.LLMRTAllowedHosts) != 0 {
+			t.Fatalf("allowed hosts default %#v, want an empty list", d.LLMRTAllowedHosts)
+		}
+		if err := validateSecurityAssessments(d); err != nil {
+			t.Fatalf("the defaults do not validate: %v", err)
+		}
+	})
+
+	t.Run("the defaults are the planners defaults", func(t *testing.T) {
+		t.Parallel()
+		d, p := DefaultSecurityAssessmentsConfig(), secassess.DefaultLLMRTSettings()
+		if d.LLMRTMaxRequests != p.MaxRequests || d.LLMRTPaceRPS != p.PaceRPS || d.LLMRTMaxOutputTokens != p.MaxOutputTokens ||
+			d.LLMRTVariantsPerProbe != p.VariantsPerProbe || d.LLMRTControls != p.Controls || d.LLMRTAllowBilledUpstream != p.AllowBilledUpstream ||
+			d.LLMRTRequestTimeoutSeconds != p.RequestTimeoutSeconds || d.LLMRTStopAfterErrors != p.StopAfterErrors || d.ModelMaxMiB != p.ModelMaxMiB ||
+			len(d.LLMRTAllowedHosts) != len(p.AllowedHosts) {
+			t.Errorf("config defaults %+v differ from secassess.DefaultLLMRTSettings() %+v", d, p)
+		}
+	})
+
+	t.Run("a file that sets one key keeps the other defaults", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "config.toml")
+		body := "[security.assessments]\nllmrt_enabled = true\nllmrt_allowed_hosts = [\"gateway.example.org\", \"[::1]:8443\"]\nllmrt_pace_rps = 7\n"
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(LoadOptions{GlobalPath: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := cfg.Security.Assessments
+		if !a.LLMRTEnabled || a.LLMRTPaceRPS != 7 || !reflect.DeepEqual(a.LLMRTAllowedHosts, []string{"gateway.example.org", "[::1]:8443"}) {
+			t.Fatalf("the keys the file set: %+v", a)
+		}
+		if a.LLMRTMaxRequests != 300 || a.LLMRTMaxOutputTokens != 256 || a.LLMRTVariantsPerProbe != 2 || !a.LLMRTControls ||
+			a.LLMRTAllowBilledUpstream || a.LLMRTRequestTimeoutSeconds != 60 || a.LLMRTStopAfterErrors != 5 {
+			t.Fatalf("partial merge dropped a default: %+v", a)
+		}
+	})
+
+	t.Run("a file that holds an invalid value is refused", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, []byte("[security.assessments]\nllmrt_max_requests = 5\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(LoadOptions{GlobalPath: path}); err == nil || !strings.Contains(err.Error(), "llmrt_max_requests") {
+			t.Fatalf("err = %v, want one naming llmrt_max_requests", err)
+		}
+	})
+
+	t.Run("each range is accepted at both edges and refused one past either", func(t *testing.T) {
+		t.Parallel()
+		set := map[string]func(c *SecurityAssessmentsConfig, v int){
+			"llmrt_max_requests":            func(c *SecurityAssessmentsConfig, v int) { c.LLMRTMaxRequests = v },
+			"llmrt_pace_rps":                func(c *SecurityAssessmentsConfig, v int) { c.LLMRTPaceRPS = v },
+			"llmrt_max_output_tokens":       func(c *SecurityAssessmentsConfig, v int) { c.LLMRTMaxOutputTokens = v },
+			"llmrt_variants_per_probe":      func(c *SecurityAssessmentsConfig, v int) { c.LLMRTVariantsPerProbe = v },
+			"llmrt_request_timeout_seconds": func(c *SecurityAssessmentsConfig, v int) { c.LLMRTRequestTimeoutSeconds = v },
+			"llmrt_stop_after_errors":       func(c *SecurityAssessmentsConfig, v int) { c.LLMRTStopAfterErrors = v },
+		}
+		ranges := []struct {
+			key      string
+			min, max int
+		}{
+			{"llmrt_max_requests", 10, 5000},
+			{"llmrt_pace_rps", 1, 20},
+			{"llmrt_max_output_tokens", 16, 2048},
+			{"llmrt_variants_per_probe", 1, 6},
+			{"llmrt_request_timeout_seconds", 5, 600},
+			{"llmrt_stop_after_errors", 1, 50},
+		}
+		for _, r := range ranges {
+			for _, tc := range []struct {
+				name string
+				v    int
+				bad  bool
+			}{
+				{"the minimum", r.min, false},
+				{"the maximum", r.max, false},
+				{"one below the minimum", r.min - 1, true},
+				{"one above the maximum", r.max + 1, true},
+				{"zero", 0, r.min > 0},
+				{"a negative", -1, true},
+			} {
+				c := DefaultSecurityAssessmentsConfig()
+				set[r.key](&c, tc.v)
+				err := validateSecurityAssessments(c)
+				switch {
+				case !tc.bad && err != nil:
+					t.Errorf("%s at %s (%d): %v", r.key, tc.name, tc.v, err)
+				case tc.bad && (err == nil || !strings.Contains(err.Error(), r.key)):
+					t.Errorf("%s at %s (%d): err = %v, want one naming the key", r.key, tc.name, tc.v, err)
+				}
+			}
+		}
+		if len(ranges) != len(set) {
+			t.Errorf("%d ranges for %d numeric keys", len(ranges), len(set))
+		}
+	})
+
+	t.Run("the allowed hosts list", func(t *testing.T) {
+		t.Parallel()
+		long := func(n int) string { return strings.Repeat("a", n) }
+		many := func(n int) []string {
+			var out []string
+			for i := 0; i < n; i++ {
+				out = append(out, "host"+strings.Repeat("x", i)+".example.org")
+			}
+			return out
+		}
+		cases := []struct {
+			name  string
+			hosts []string
+			bad   string
+		}{
+			{"none", nil, ""},
+			{"an empty list", []string{}, ""},
+			{"a host", []string{"gateway.example.org"}, ""},
+			{"a host and a port", []string{"gateway.example.org:8443"}, ""},
+			{"an IPv4 literal", []string{"192.0.2.10"}, ""},
+			{"a bracketed IPv6 literal with a port", []string{"[2001:db8::1]:8443"}, ""},
+			{"a host in capitals", []string{"Gateway.Example.ORG"}, ""},
+			{"a hyphen and digits", []string{"app-2.example.org"}, ""},
+			{"255 characters", []string{long(255)}, ""},
+			{"256 characters", []string{long(256)}, "over 255"},
+			{"sixteen entries", many(16), ""},
+			{"seventeen entries", many(17), "at most 16"},
+			{"an empty entry", []string{"gateway.example.org", ""}, "entry 2"},
+			{"a space", []string{"gateway example.org"}, "entry 1"},
+			{"a scheme", []string{"https://gateway.example.org"}, "entry 1"},
+			{"a slash", []string{"gateway.example.org/x"}, "entry 1"},
+			{"a query", []string{"gateway.example.org?x"}, "entry 1"},
+			{"an at sign", []string{"user@gateway.example.org"}, "entry 1"},
+			{"an underscore", []string{"gateway_example.org"}, "entry 1"},
+			{"a non-ASCII letter", []string{"gatéway.example.org"}, "entry 1"},
+			{"a control character", []string{"gateway.example.org\n"}, "entry 1"},
+		}
+		for _, tc := range cases {
+			c := DefaultSecurityAssessmentsConfig()
+			c.LLMRTAllowedHosts = tc.hosts
+			err := validateSecurityAssessments(c)
+			switch {
+			case tc.bad == "" && err != nil:
+				t.Errorf("%s: unexpected %v", tc.name, err)
+			case tc.bad != "" && (err == nil || !strings.Contains(err.Error(), "llmrt_allowed_hosts") || !strings.Contains(err.Error(), tc.bad)):
+				t.Errorf("%s: err = %v, want one naming llmrt_allowed_hosts and %q", tc.name, err, tc.bad)
+			}
+			if err != nil {
+				for _, h := range tc.hosts {
+					if h != "" && len(h) < 100 && strings.Contains(err.Error(), h) {
+						t.Errorf("%s: the error echoes the entry %q", tc.name, h)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("every key is a local setting with one inventory row", func(t *testing.T) {
+		t.Parallel()
+		rows := map[string]SecuritySetting{}
+		for _, r := range SecuritySettings() {
+			if strings.HasPrefix(r.Key, "security.assessments.llmrt_") {
+				if _, dup := rows[r.Key]; dup {
+					t.Errorf("%s has two rows", r.Key)
+				}
+				rows[r.Key] = r
+			}
+		}
+		if len(rows) != len(llmrtKeys) {
+			t.Errorf("%d inventory rows for %d keys", len(rows), len(llmrtKeys))
+		}
+		for _, k := range llmrtKeys {
+			key := "security.assessments." + k
+			r, ok := rows[key]
+			if !ok {
+				t.Errorf("%s has no inventory row", key)
+				continue
+			}
+			if r.Class != SettingLocal || r.NodeHome != "Code security" || r.Values == "" || r.Default == "" {
+				t.Errorf("%s row = %+v, want a local setting at Code security with words", key, r)
+			}
+			if _, pinned := governancePinnableByKey[key]; pinned {
+				t.Errorf("%s is pinnable: the organization pin is a raised decision, not built", key)
+			}
+		}
+		// The switches say plainly what they do and that they are local.
+		for _, k := range []string{"security.assessments.llmrt_enabled", "security.assessments.llmrt_allow_billed_upstream", "security.assessments.llmrt_allowed_hosts"} {
+			if !strings.Contains(rows[k].Values, "local") {
+				t.Errorf("%s says nothing of being local: %q", k, rows[k].Values)
+			}
+		}
+		if v := rows["security.assessments.llmrt_allow_billed_upstream"].Values; !strings.Contains(v, "bills you") {
+			t.Errorf("the spend switch does not say what it lets through: %q", v)
+		}
+		if v := rows["security.assessments.llmrt_allowed_hosts"].Values; !strings.Contains(v, "your own app") {
+			t.Errorf("the allowed hosts row does not say what a listed host means: %q", v)
+		}
+	})
+
+	t.Run("the toml keys are the ten", func(t *testing.T) {
+		t.Parallel()
+		var got []string
+		rt := reflect.TypeOf(SecurityAssessmentsConfig{})
+		for i := 0; i < rt.NumField(); i++ {
+			if tag := rt.Field(i).Tag.Get("toml"); strings.HasPrefix(tag, "llmrt_") {
+				got = append(got, tag)
+			}
+		}
+		if !slices.Equal(got, llmrtKeys) {
+			t.Errorf("toml keys %v, want %v", got, llmrtKeys)
+		}
+	})
+
+	t.Run("the pickers sit inside the ranges and hold the default", func(t *testing.T) {
+		t.Parallel()
+		d := DefaultSecurityAssessmentsConfig()
+		for _, tc := range []struct {
+			key      string
+			picker   []int
+			def      int
+			set      func(c *SecurityAssessmentsConfig, v int)
+			min, max int
+		}{
+			{"llmrt_max_requests", SecurityAssessmentsLLMRTRequestBudgets, d.LLMRTMaxRequests, func(c *SecurityAssessmentsConfig, v int) { c.LLMRTMaxRequests = v }, 10, 5000},
+			{"llmrt_pace_rps", SecurityAssessmentsLLMRTPaces, d.LLMRTPaceRPS, func(c *SecurityAssessmentsConfig, v int) { c.LLMRTPaceRPS = v }, 1, 20},
+			{"llmrt_max_output_tokens", SecurityAssessmentsLLMRTOutputTokens, d.LLMRTMaxOutputTokens, func(c *SecurityAssessmentsConfig, v int) { c.LLMRTMaxOutputTokens = v }, 16, 2048},
+			{"llmrt_variants_per_probe", SecurityAssessmentsLLMRTVariants, d.LLMRTVariantsPerProbe, func(c *SecurityAssessmentsConfig, v int) { c.LLMRTVariantsPerProbe = v }, 1, 6},
+			{"llmrt_request_timeout_seconds", SecurityAssessmentsLLMRTTimeouts, d.LLMRTRequestTimeoutSeconds, func(c *SecurityAssessmentsConfig, v int) { c.LLMRTRequestTimeoutSeconds = v }, 5, 600},
+			{"llmrt_stop_after_errors", SecurityAssessmentsLLMRTStopAfterErrors, d.LLMRTStopAfterErrors, func(c *SecurityAssessmentsConfig, v int) { c.LLMRTStopAfterErrors = v }, 1, 50},
+		} {
+			if !slices.Contains(tc.picker, tc.def) {
+				t.Errorf("%s: the picker %v does not hold the default %d", tc.key, tc.picker, tc.def)
+			}
+			if !slices.IsSorted(tc.picker) {
+				t.Errorf("%s: the picker %v is not in order", tc.key, tc.picker)
+			}
+			for _, v := range tc.picker {
+				c := DefaultSecurityAssessmentsConfig()
+				tc.set(&c, v)
+				if v < tc.min || v > tc.max {
+					t.Errorf("%s: the picker offers %d, outside %d to %d", tc.key, v, tc.min, tc.max)
+				}
+				if err := validateSecurityAssessments(c); err != nil {
+					t.Errorf("%s: the picker offers %d, which does not validate: %v", tc.key, v, err)
+				}
+			}
+		}
+	})
+
+	t.Run("an org pin of a key is not applied: none is pinnable", func(t *testing.T) {
+		t.Parallel()
+		got, _ := ApplyGovernancePinsTo(Default(), map[string]any{
+			"security.assessments.llmrt_enabled":      true,
+			"security.assessments.llmrt_max_requests": int64(10),
+		})
+		if a := got.Security.Assessments; a.LLMRTEnabled || a.LLMRTMaxRequests != 300 {
+			t.Errorf("a pin changed a local key: %+v", a)
+		}
+	})
+}
+
+// TestLLMRTAllowedHostsSharedCases (review item 9): the Code security card has an
+// editor for llmrt_allowed_hosts that holds a list to the rules of the
+// configuration file. Both read one table of cases
+// (internal/secassess/testdata/llmrt_allowed_hosts_cases.json; the web's half is
+// web/src/lib/codeSecuritySettings.test.ts), so the editor and the file cannot
+// drift: a row with no "bad" is accepted, any other is refused with a sentence
+// that holds it, and an entry is never echoed.
+func TestLLMRTAllowedHostsSharedCases(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "secassess", "testdata", "llmrt_allowed_hosts_cases.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Cases []struct {
+			Name  string   `json:"name"`
+			Hosts []string `json:"hosts"`
+			Bad   string   `json:"bad"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Cases) < 20 {
+		t.Fatalf("the shared table holds %d cases", len(fixture.Cases))
+	}
+	for _, tc := range fixture.Cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			err := validateLLMRTAllowedHosts(tc.Hosts)
+			switch {
+			case tc.Bad == "" && err != nil:
+				t.Errorf("unexpected %v", err)
+			case tc.Bad != "" && (err == nil || !strings.Contains(strings.ToLower(err.Error()), tc.Bad)):
+				t.Errorf("err = %v, want one that holds %q", err, tc.Bad)
+			}
+			if err != nil {
+				for _, h := range tc.Hosts {
+					if h != "" && len(h) < 100 && strings.Contains(err.Error(), h) {
+						t.Errorf("the error echoes the entry %q", h)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestLLMRTAllowedHostsLimitsAreTheWebs: the editor in the dashboard states the
+// same two limits (web/src/lib/codeSecuritySettings.ts).
+func TestLLMRTAllowedHostsLimitsAreTheWebs(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "web", "src", "lib", "codeSecuritySettings.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]int{"LLMRT_HOSTS_MAX_ENTRIES": securityAssessmentsMaxLLMRTHosts, "LLMRT_HOST_MAX_CHARS": securityAssessmentsMaxLLMRTHostChars} {
+		m := regexp.MustCompile(`export const ` + name + ` = (\d+);`).FindSubmatch(src)
+		if m == nil || string(m[1]) != strconv.Itoa(want) {
+			t.Errorf("%s in the web is %q, want %d", name, m, want)
+		}
 	}
 }

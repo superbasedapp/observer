@@ -46,8 +46,10 @@ import (
 //     proxy's admitter and gateway rail are fixed when the proxy is built,
 //     and the alert loop and the organization push read their gates at
 //     start. pending names them (appsPendingRules); the enable answer, the
-//     status and the dashboard show the list, and the admission routes use
-//     the proxy's own admission service or none.
+//     status and the dashboard show the list. The SDK's admission check
+//     enforces the configured policy at once (obsHotDashboardRoutes, AA-13),
+//     with the org-published policy composed onto it on an enrolled node
+//     and kept current (GWE2E-SEC-1); only the proxy's admitter waits.
 //
 // It never names an internal/obs type: the obs-owned pieces are the
 // build-tagged functions obsRoutePatterns, obsHotDashboardRoutes,
@@ -316,8 +318,8 @@ func (a *appsRuntime) enable(ctx context.Context) planechoice.EnableReport {
 	f.Pending = a.pending(cfg)
 	// The routes, installed behind the gate (opened only once the receiver
 	// listens, so the pages never say "on" while spans would be lost). The
-	// admission routes get the proxy's own admission service or none, never
-	// one the proxy does not consult (obsHotDashboardRoutes).
+	// admission routes enforce the configured policy now, or refuse when an
+	// enforce policy cannot start (obsHotDashboardRoutes, AA-13).
 	if !a.gate.Load() {
 		a.install(obsHotDashboardRoutes(a.ctx, cfg, a.configPath, a.db, a.admission, slices.Contains(f.Pending, appsPendingAdmission), a.logger))
 	}
@@ -359,7 +361,10 @@ func (a *appsRuntime) disable(ctx context.Context) (appsDisableReport, error) {
 // The names pending reports (the CLI, the enable answer and the dashboard
 // print them as they are).
 const (
-	appsPendingAdmission  = "admission"
+	// appsPendingAdmission is the proxy's admitter: a hot enable cannot
+	// bind it. The SDK's admission check enforces the configured policy at
+	// once (obsHotDashboardRoutes, AA-13), so this names only the proxy.
+	appsPendingAdmission  = "proxy admission"
 	appsPendingEgress     = "egress routing"
 	appsPendingProxyTurns = "proxy turn traces"
 	appsPendingAlerts     = "alerts"

@@ -266,6 +266,12 @@ type ObsAdmissionRow struct {
 	WorkspaceID   string `json:"workspace_id,omitempty"`
 	EnvironmentID string `json:"environment_id,omitempty"`
 	VerdictID     string `json:"verdict_id,omitempty"`
+	// Service is the app's service name on an org verdict record (the SDK
+	// admit request's service, or the AI gateway key's bound service; lane
+	// FB-VERDICT-SRV). A name the admin chose, never content; ingest stores
+	// it only on an org verdict record and ignores it on a node push.
+	// Additive: an older record omits it.
+	Service string `json:"service,omitempty"`
 
 	// --- Content-bearing (PII / prose) — ship ONLY under shipsRawContent() ---
 	// Tenant is the hosted-app tenant identifier.

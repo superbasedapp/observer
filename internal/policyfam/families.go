@@ -82,7 +82,16 @@ var familyTable = []familyRow{
 	// family NACKs with ErrFamilyNotLinked.
 	{Name: FamilySecurityScanning, LinkedOnly: true},
 	{Name: FamilyTerminalsIsolation, LinkedOnly: true},
+	// The admission.output family (lane W1-DETECT-VOCAB): criteria over a
+	// model's output and its tool calls. Evaluated since lane W2-GUARD-WIRE
+	// by the AI gateway's response guard and the node's app lane
+	// (admission.OutputEnforced).
+	{Name: FamilyAdmissionOutput},
 }
+
+// FamilyAdmissionOutput is the admission.output family: criteria over model
+// output text and tool calls (internal/policyfam/admission output.go).
+const FamilyAdmissionOutput = "admission.output"
 
 // SupportedFamilies is the v1 closed enum, in a stable order: familyTable's
 // names.
@@ -195,6 +204,12 @@ func CompileFamilyBody(family string, raw []byte, maxBytes int64) (spec any, can
 			return nil, nil, cerr
 		}
 		return s, canon, nil
+	case FamilyAdmissionOutput:
+		s, canon, cerr := admission.CompileOutputBody(raw, maxBytes)
+		if cerr != nil {
+			return nil, nil, cerr
+		}
+		return s, canon, nil
 	case FamilyNodeComponents:
 		// LENIENT on this, the agent accept path (the node.governance
 		// precedent): an exact component id this build does not know is
@@ -301,6 +316,8 @@ func SpecRequestsEnforceMode(family string, spec any) bool {
 		return true
 	case FamilyPlaneBAdmission:
 		return planebadmission.Enforces(spec.(planebadmission.PolicySpec)) //nolint:forcetypeassert // caller contract: spec came from CompileFamilyBody(family, ...)
+	case FamilyAdmissionOutput:
+		return spec.(admission.OutputPolicySpec).Mode == admission.ModeEnforce //nolint:forcetypeassert // caller contract: spec came from CompileFamilyBody(family, ...)
 	case FamilyNodeComponents:
 		// node.components has no mode field: blocking or requiring a
 		// component changes what the node runs the moment it resolves, so

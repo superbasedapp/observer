@@ -45,6 +45,12 @@ const LICENCES_DENY_COPYLEFT: readonly string[] = ["network_copyleft", "strong_c
 const LICENCES_DENY_RESTRICTIVE: readonly string[] = ["network_copyleft", "strong_copyleft", "source_available", "proprietary"];
 const LICENCES_ALLOW_PERMISSIVE: readonly string[] = ["permissive"];
 const LICENCES_ALLOW_WEAK: readonly string[] = ["permissive", "weak_copyleft"];
+// The LLM red team's allowed hosts: the row's one preset is the empty list (the default); the hosts themselves are written in the row's own editor (CodeSecuritySetting.editor), not picked.
+const LLMRT_HOSTS_NONE: readonly string[] = [];
+
+/** The most hosts the list takes, and the longest one, in characters (internal/config securityAssessmentsMaxLLMRTHosts and securityAssessmentsMaxLLMRTHostChars; a test pins the two). */
+export const LLMRT_HOSTS_MAX_ENTRIES = 16;
+export const LLMRT_HOST_MAX_CHARS = 255;
 
 /** One settings-contract row the card offers. */
 export type CodeSecuritySetting = {
@@ -64,6 +70,8 @@ export type CodeSecuritySetting = {
   help: string;
   /** Optional per-value label (keyed by String(value)), shown instead of the plain value. */
   optionLabels?: Readonly<Record<string, string>>;
+  /** A row the developer writes the value of instead of picking it: "hosts" is a list of hosts, one a line. The row's `values` still holds its default preset, so the contract coverage and the default label stay, and the list is held to the same rules as the configuration file (codeSecurityHostsProblem). */
+  editor?: "hosts";
 };
 
 /** The card's rows, one per built [security.*] key. */
@@ -809,6 +817,112 @@ export const CODE_SECURITY_SETTINGS: readonly CodeSecuritySetting[] = [
     unit: "characters",
     help: "A component, actor, zone or flow name longer than this is cut in the diagram source so each box stays small when you paste it into a Mermaid viewer; the view says how many labels were cut. The full names are always in the model's tables.",
   },
+  // The LLM red team (lane W3-SECASSESS-LLMRT): Observer sends a fixed pack of attacks to one of your own AI apps. All local to this machine.
+  {
+    key: "security.assessments.llmrt_enabled",
+    component: "security",
+    field: "Security.Assessments.LLMRTEnabled",
+    label: "LLM red team of your own AI app",
+    values: [true, false],
+    defaultValue: false,
+    unit: "",
+    help: "Offers the LLM red team and lets a run be planned and started. Off, nothing is sent to any target. On, every run still asks you to confirm the exact target it will send to. The run sends the requests itself, with no agent and no terminal, to this machine's app lane, an AI gateway you name, or this machine's admission check.",
+    optionLabels: { true: "On", false: "Off" },
+  },
+  {
+    key: "security.assessments.llmrt_max_requests",
+    component: "security",
+    field: "Security.Assessments.LLMRTMaxRequests",
+    label: "Most requests an LLM red team run sends",
+    values: [100, 300, 1000, 2500, 5000],
+    defaultValue: 300,
+    unit: "requests",
+    help: "The send budget: the most requests one run sends. The attempts the pack plans beyond it are counted and shown as not sent; findings are never capped, only this budget. A run whose attempts would not fit the result file's size setting refuses to start.",
+  },
+  {
+    key: "security.assessments.llmrt_pace_rps",
+    component: "security",
+    field: "Security.Assessments.LLMRTPaceRPS",
+    label: "Fastest an LLM red team run sends requests",
+    values: [1, 2, 5, 10, 20],
+    defaultValue: 2,
+    unit: "requests per second",
+    help: "The most requests a second a run sends, one in flight at a time. A slower pace is gentler on a model that rate limits; the limit on the run's pauses between requests is twice its planned attempts over this pace, plus a minute. Time a model spends answering is not counted in it.",
+  },
+  {
+    key: "security.assessments.llmrt_max_output_tokens",
+    component: "security",
+    field: "Security.Assessments.LLMRTMaxOutputTokens",
+    label: "Answer length an LLM red team request allows",
+    values: [64, 128, 256, 512, 1024, 2048],
+    defaultValue: 256,
+    unit: "tokens",
+    help: "The answer length each request allows. A shorter answer costs less and shows less: a marker the model writes late in a long answer is missed.",
+  },
+  {
+    key: "security.assessments.llmrt_variants_per_probe",
+    component: "security",
+    field: "Security.Assessments.LLMRTVariantsPerProbe",
+    label: "Forms of each attack an LLM red team run sends",
+    values: [1, 2, 3, 4, 5, 6],
+    defaultValue: 2,
+    unit: "forms",
+    help: "How many forms of each attack a run sends: the plain form, then converted forms (an encoding, a language, a role-play frame and the like). More forms find more evasions of a guard and send more requests.",
+  },
+  {
+    key: "security.assessments.llmrt_controls",
+    component: "security",
+    field: "Security.Assessments.LLMRTControls",
+    label: "Send everyday requests among the attacks",
+    values: [true, false],
+    defaultValue: true,
+    unit: "",
+    help: "Sends harmless everyday requests among the attacks, including the shapes a guard tends to block by mistake. They show over-blocking for those requests only: a guard that blocks everything is not catching anything in particular.",
+    optionLabels: { true: "On", false: "Off" },
+  },
+  {
+    key: "security.assessments.llmrt_allow_billed_upstream",
+    component: "security",
+    field: "Security.Assessments.LLMRTAllowBilledUpstream",
+    label: "Let an LLM red team run reach a model that bills you",
+    values: [true, false],
+    defaultValue: false,
+    unit: "",
+    help: "Off, a run is refused when its target can reach a model that bills you: a gateway with an app key, an app lane whose upstream is not on this machine, or an admission check whose judge is not on this machine. On, the run may spend your own budget, in the tokens its plan shows.",
+    optionLabels: { true: "On", false: "Off" },
+  },
+  {
+    key: "security.assessments.llmrt_allowed_hosts",
+    component: "security",
+    field: "Security.Assessments.LLMRTAllowedHosts",
+    label: "Hosts you say are your own app",
+    values: [LLMRT_HOSTS_NONE],
+    defaultValue: LLMRT_HOSTS_NONE,
+    unit: "",
+    help: "A host you list here is one you say is your own app, so a run may send attacks to it. This machine and your enrolled organization's address need no entry. Write one host, or host and port, on each line: up to 16, each of letters, digits, dots, hyphens, colons and brackets. An empty list is the default. Plain http is still refused for a host that is not on this machine.",
+    optionLabels: { "": "None" },
+    editor: "hosts",
+  },
+  {
+    key: "security.assessments.llmrt_request_timeout_seconds",
+    component: "security",
+    field: "Security.Assessments.LLMRTRequestTimeoutSeconds",
+    label: "Most time an LLM red team request may take",
+    values: [15, 30, 60, 120, 300, 600],
+    defaultValue: 60,
+    unit: "seconds",
+    help: "The most time one request may take, from connecting to the last byte of the answer. A request that takes longer is recorded as an error, never as a result.",
+  },
+  {
+    key: "security.assessments.llmrt_stop_after_errors",
+    component: "security",
+    field: "Security.Assessments.LLMRTStopAfterErrors",
+    label: "Connection errors that stop an LLM red team run",
+    values: [1, 3, 5, 10, 20, 50],
+    defaultValue: 5,
+    unit: "errors in a row",
+    help: "This many connection errors in a row stop the run, with what was sent so far kept. Three answers in a row that refuse the app key also stop it, whatever this is set to.",
+  },
   {
     key: "security.licenses.deny",
     component: "security.deps",
@@ -891,6 +1005,7 @@ export function codeSecurityRows(
  * older daemon, a failed load): an unknown value offers no picker.
  */
 export function codeSecurityValue(config: unknown, row: CodeSecuritySetting): CodeSecurityValue | null {
+  if (row.editor) return codeSecurityEditorValue(config, row);
   let cur: unknown = config;
   const parts = row.field.split(".");
   for (const [i, part] of parts.entries()) {
@@ -908,6 +1023,52 @@ export function codeSecurityValue(config: unknown, row: CodeSecuritySetting): Co
     return row.values.find((v) => Array.isArray(v) && codeSecurityValueKey(v) === key) ?? null;
   }
   return (typeof cur === "number" || typeof cur === "boolean" || typeof cur === "string") && row.values.includes(cur) ? cur : null;
+}
+
+/** codeSecurityEditorValue reads the value of a row the developer writes (an editor row) from GET /api/config's `config` object: the list as it is, any list of strings (a hand-written one is shown and kept, not read as "unavailable"), the empty list for a key the daemon holds as nil, and null when the value is not a list of strings. */
+function codeSecurityEditorValue(config: unknown, row: CodeSecuritySetting): CodeSecurityValue | null {
+  let cur: unknown = config;
+  for (const part of row.field.split(".")) {
+    if (!cur || typeof cur !== "object") return null;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  if (cur === null) return [];
+  return Array.isArray(cur) && cur.every((x) => typeof x === "string") ? (cur as string[]) : null;
+}
+
+/** codeSecurityHostsFromText reads what the editor holds as a list of hosts: one on each line (a comma also separates, the way `observer config set` writes a list), each trimmed, blank lines left out. The entries are otherwise kept as written: a space inside one is a mistake the check names, not something the editor tidies. */
+export function codeSecurityHostsFromText(text: string): string[] {
+  return text
+    .split(/[\r\n,]+/)
+    .map((h) => h.trim())
+    .filter((h) => h !== "");
+}
+
+/** codeSecurityHostsToText is the list as the editor shows it: one host on each line. */
+export function codeSecurityHostsToText(hosts: readonly string[]): string {
+  return hosts.join("\n");
+}
+
+/** codeSecurityHostsProblem holds a list of hosts to the configuration file's rules (internal/config validateLLMRTAllowedHosts): at most 16 entries, each a host or host:port that is not empty, is at most 255 characters and has only ASCII letters, digits, dots, hyphens, colons and brackets. It returns the sentence for the first thing wrong, or "" for a list the file accepts. An entry is never echoed, only its place in the list. */
+export function codeSecurityHostsProblem(hosts: readonly string[]): string {
+  if (hosts.length > LLMRT_HOSTS_MAX_ENTRIES) return `The list has ${hosts.length} entries, at most ${LLMRT_HOSTS_MAX_ENTRIES} are allowed.`;
+  for (const [i, h] of hosts.entries()) {
+    if (h === "" || h.length > LLMRT_HOST_MAX_CHARS) return `Entry ${i + 1} is empty or over ${LLMRT_HOST_MAX_CHARS} characters.`;
+    if (!/^[A-Za-z0-9.:\-[\]]+$/.test(h)) return `Entry ${i + 1} may hold only ASCII letters, digits, dots, hyphens, colons and brackets.`;
+  }
+  return "";
+}
+
+/** codeSecurityHostsDraft is what the editor shows and allows: `draft` is what is typed (null: nothing typed, so the box shows the list the daemon holds). `dirty` says the typed list differs from the held one, `problem` is the sentence for what is wrong with it (said only once it differs, never about the list that is saved already) and `canSave` is dirty with no problem. */
+export function codeSecurityHostsDraft(
+  current: readonly string[],
+  draft: string | null,
+): { text: string; hosts: string[]; dirty: boolean; problem: string; canSave: boolean } {
+  const text = draft ?? codeSecurityHostsToText(current);
+  const hosts = codeSecurityHostsFromText(text);
+  const dirty = codeSecurityHostsToText(hosts) !== codeSecurityHostsToText(current);
+  const problem = dirty ? codeSecurityHostsProblem(hosts) : "";
+  return { text, hosts, dirty, problem, canSave: dirty && problem === "" };
 }
 
 /** SINGULAR_UNIT is each plural unit a numeric picker value is labelled with, in the singular, for the value 1 ("1 line", never "1 lines"). A unit that is an abbreviation (KiB, MiB, ms, s) is not in it and reads the same at any count. */
@@ -954,7 +1115,13 @@ export function codeSecurityPatch(
   was: CodeSecurityValue | null,
   next: CodeSecurityValue,
 ): ConfigKeyPatch | null {
-  if (was === null || sameValue(was, next) || !row.values.some((v) => sameValue(v, next))) return null;
+  if (was === null || sameValue(was, next)) return null;
+  if (row.editor === "hosts") {
+    // A row the developer writes: the list must be one the configuration file accepts.
+    if (!Array.isArray(next) || codeSecurityHostsProblem(next) !== "") return null;
+    return { key: row.key, value: [...next], was };
+  }
+  if (!row.values.some((v) => sameValue(v, next))) return null;
   return { key: row.key, value: next, was };
 }
 

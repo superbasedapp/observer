@@ -91,7 +91,7 @@ func TestSecurityAssessList(t *testing.T) {
 	if code := getAssessJSON(t, s.handleSecurityAssess, "/api/security/assessments", &out); code != http.StatusOK {
 		t.Fatalf("list: %d", code)
 	}
-	if len(out.Kinds) != 7 || !out.Launch || len(out.Runs) != 0 || out.ImportAvailable {
+	if len(out.Kinds) != 8 || !out.Launch || len(out.Runs) != 0 || out.ImportAvailable {
 		t.Fatalf("list = %+v", out)
 	}
 	byID := map[string]securityAssessKindJS{}
@@ -100,6 +100,15 @@ func TestSecurityAssessList(t *testing.T) {
 	}
 	if k := byID["rasp"]; k.Launchable || k.Reason == "" || k.Pointer == "" {
 		t.Errorf("rasp = %+v", k)
+	}
+	// The LLM red team is Observer-run: it needs no sandbox and no terminal, and
+	// this server has no request sender wired, so the card says why it cannot be
+	// planned (the runner column and the disabled sentence are data, not a name).
+	if k := byID["llm_red_team"]; !k.Runner || k.Sandbox != "na" || k.Target != "endpoint" || k.Blocked != "" || k.Disabled == "" || !k.Launchable {
+		t.Errorf("llm_red_team = %+v", k)
+	}
+	if k := byID["pentest_local"]; k.Runner || k.Disabled != "" {
+		t.Errorf("an agent kind reads as a runner or disabled: %+v", k)
 	}
 	if k := byID["pentest_local"]; k.Blocked != "" || k.Sandbox != "required" || k.Target != "required" {
 		t.Errorf("pentest on a good machine = %+v", k)

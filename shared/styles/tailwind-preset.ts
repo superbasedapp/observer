@@ -123,7 +123,9 @@ const preset: Partial<Config> = {
       // override). Additive keys, so every numeric spacing class keeps its
       // meaning: py-row / py-head (table rows / headers), px-cell /
       // px-cell-num (table cells, numeric cells), p-card (Card), px-stat-x /
-      // py-stat-y (StatCard).
+      // py-stat-y (StatCard), gap-chart (ChartShell), and the page frame:
+      // space-y-page / gap-page between a page's sections, p-page and
+      // sm:p-page-sm around them (L-266 item 7).
       spacing: {
         row: "var(--density-row-y)",
         head: "var(--density-head-y)",
@@ -132,6 +134,10 @@ const preset: Partial<Config> = {
         card: "var(--density-card-pad)",
         "stat-x": "var(--density-stat-x)",
         "stat-y": "var(--density-stat-y)",
+        chart: "var(--density-chart-gap)",
+        page: "var(--density-page-gap)",
+        "page-pad": "var(--density-page-pad)",
+        "page-pad-sm": "var(--density-page-pad-sm)",
       },
       minHeight: {
         stat: "var(--density-stat-min-h)",

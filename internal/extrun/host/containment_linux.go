@@ -267,6 +267,17 @@ func (g cgroupGroup) close() { waitCgroupEmpty(g.dir, 2*time.Second) }
 // settle waits, after the kill, until the cgroup has no members left.
 func (g cgroupGroup) settle() { waitCgroupEmpty(g.dir, 2*time.Second) }
 
+// usage reads what the run used from its cgroup: the executor calls it once
+// the cgroup has settled (every member gone, so the counters are final) and
+// before the run's cleanup removes a configured cgroup. A transient systemd
+// scope is collected by systemd once it empties, so its files can already
+// be gone; that run is then not measured.
+func (g cgroupGroup) usage() runUsage {
+	return cgroupUsage(func(name string) ([]byte, error) {
+		return os.ReadFile(filepath.Join(g.dir, name)) //nolint:gosec // G304: a fixed file name under the run's own cgroup directory
+	})
+}
+
 // cgroupMembers lists the pids in a cgroup.
 func cgroupMembers(dir string) []int {
 	data, err := os.ReadFile(filepath.Join(dir, "cgroup.procs"))

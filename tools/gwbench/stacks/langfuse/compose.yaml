@@ -1,0 +1,14 @@
+# Langfuse AI Gateway 4.86.0 (MIT). NOT RUNNABLE ON ITS OWN: it takes keys,
+# providers and routes from a Langfuse web server (LANGFUSE_AI_GATEWAY_WEB_URL)
+# and needs Redis. See README.md. Kept so the pin is recorded.
+name: gwb-langfuse
+services:
+  ai-gateway:
+    network_mode: host
+    cpuset: "${GWB_SUT_CPUSET:-2,3}"
+    cpus: "${GWB_SUT_CPUS:-2}"
+    image: langfuse/ai-gateway@sha256:efaa15e27b97be5d539ea6dd36515a0df28f1afe8a59d868a300187ec524914e
+    environment:
+      LANGFUSE_AI_GATEWAY_WEB_URL: "${LANGFUSE_WEB_URL:?the Langfuse web server}"
+      LANGFUSE_AI_GATEWAY_SERVICE_KEY: "${LANGFUSE_AI_GATEWAY_SERVICE_KEY:?}"
+      LANGFUSE_AI_GATEWAY_REDIS_URL: "${LANGFUSE_AI_GATEWAY_REDIS_URL:?}"

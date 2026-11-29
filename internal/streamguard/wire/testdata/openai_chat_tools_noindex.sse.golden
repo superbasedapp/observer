@@ -1,0 +1,20 @@
+#0 content
+    tool_call(0,0) "" path=[choices 0 delta tool_calls 0 function arguments] name="get_weather"
+#1 content
+    tool_call(0,0) "{\"loc" path=[choices 0 delta tool_calls 0 function arguments]
+#2 content
+    tool_call(0,0) "ation\": \"Par" path=[choices 0 delta tool_calls 0 function arguments]
+#3 content
+    tool_call(0,0) "is\"}" path=[choices 0 delta tool_calls 0 function arguments]
+#4 content
+    tool_call(0,1) "{\"tz\": \"CET\"}" path=[choices 0 delta tool_calls 0 function arguments] name="get_time"
+#5 content
+    tool_call(0,2) "{\"cmd\": \"rm" path=[choices 0 delta tool_calls 0 function arguments] name="run_shell"
+#6 content
+    tool_call(0,2) " -rf /\"}" path=[choices 0 delta tool_calls 0 function arguments]
+#7 content done_choice=[0]
+#8 framing done_all
+parts:
+  tool_call(0,0) name="get_weather" text="{\"location\": \"Paris\"}"
+  tool_call(0,1) name="get_time" text="{\"tz\": \"CET\"}"
+  tool_call(0,2) name="run_shell" text="{\"cmd\": \"rm -rf /\"}"

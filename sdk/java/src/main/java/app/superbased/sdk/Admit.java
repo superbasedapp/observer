@@ -239,6 +239,25 @@ public final class Admit {
     return new String[] {DEFAULT_ADMISSION_ENDPOINT, MACHINE, ""};
   }
 
+  /**
+   * Whether the check goes to the organization's admit route: an org origin,
+   * or an explicit endpoint on its {@code /v1/sdk/admit} path (W3-APPROVALS).
+   */
+  static boolean isOrgAdmission(String url, String origin) {
+    if (ORG.equals(origin) || PLAN_ORG.equals(origin)) {
+      return true;
+    }
+    if (!EXPLICIT.equals(origin)) {
+      return false;
+    }
+    try {
+      String path = URI.create(url).getPath();
+      return path != null && Http.stripRight(path, '/').endsWith(SDK_ADMIT_PATH);
+    } catch (RuntimeException e) {
+      return false;
+    }
+  }
+
   private static String machineAdmissionUrl() {
     Destination.Plan plan = Superbased.plan();
     if (plan == null) {
@@ -354,8 +373,17 @@ public final class Admit {
     payload.put("trace_id", firstNonEmpty(o.traceId, AttributeContext.currentTraceId()));
     payload.put("request_id", firstNonEmpty(o.requestId));
     byte[] body = Json.write(payload).getBytes(StandardCharsets.UTF_8);
+    // The app approval fields go to the org's admit route only, never to a
+    // machine (W3-APPROVALS); the fallback below sends the plain payload.
+    byte[] first = body;
+    Map<String, Object> extra = o.deferFields();
+    if (!extra.isEmpty() && isOrgAdmission(url, origin)) {
+      Map<String, Object> withDefer = new LinkedHashMap<>(payload);
+      withDefer.putAll(extra);
+      first = Json.write(withDefer).getBytes(StandardCharsets.UTF_8);
+    }
 
-    Verdict v = post(url, origin, initKey, body, o.apiKey, o.headers, o.timeout, env, failClosed, started);
+    Verdict v = post(url, origin, initKey, first, o.apiKey, o.headers, o.timeout, env, failClosed, started);
     if ((ORG.equals(origin) || PLAN_ORG.equals(origin)) && v.degraded.isEmpty() && "off".equals(v.mode)) {
       // The org has no admission policy, so it made no decision (L-05).
       Destination.Plan plan = Superbased.plan();

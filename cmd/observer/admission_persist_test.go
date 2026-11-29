@@ -135,3 +135,17 @@ func TestAdmissionPolicyPersisterPreservesUnrelated(t *testing.T) {
 		t.Errorf("policy not applied over seed: mode=%q", cfg.Observability.Admission.Mode)
 	}
 }
+
+// TestApplyAdmissionEditorPolicyCarriesDetectorVocabulary proves a persisted
+// editor policy keeps heuristics and a detector criterion's categories and
+// action in [observability.admission].
+func TestApplyAdmissionEditorPolicyCarriesDetectorVocabulary(t *testing.T) {
+	p := admissionEditorPolicy{Mode: "observe", Heuristics: "v2", Criteria: []admissionEditorCriterion{
+		{ID: "s", Type: "secrets", Categories: []string{"github_pat"}, Action: "redact", Decision: "flag"},
+	}}
+	cfg := applyAdmissionEditorPolicy(config.Config{}, p)
+	ac := cfg.Observability.Admission
+	if ac.Heuristics != "v2" || ac.Criterion[0].Action != "redact" || len(ac.Criterion[0].Categories) != 1 {
+		t.Fatalf("persisted config = %+v", ac)
+	}
+}

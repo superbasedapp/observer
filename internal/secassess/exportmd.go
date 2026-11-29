@@ -53,7 +53,7 @@ func RenderMarkdown(m ExportMeta, res Result) string {
 	var w mdWriter
 	contract := exportContract(res)
 	w.heading(1, mdTitle(m, contract))
-	mdProvenance(&w, m, CountRedactionMarkers(res))
+	mdProvenance(&w, m, CountRedactionMarkers(res), contract)
 	mdReading(&w, res)
 	mdValidation(&w, res.Report)
 	if res.TM != nil {
@@ -62,7 +62,10 @@ func RenderMarkdown(m ExportMeta, res Result) string {
 	if res.PT != nil {
 		mdPenTest(&w, res)
 	}
-	if res.TM == nil && res.PT == nil {
+	if res.LLMRT != nil {
+		mdLLMRT(&w, res.LLMRT)
+	}
+	if res.TM == nil && res.PT == nil && res.LLMRT == nil {
 		w.heading(2, "Model")
 		w.para("No model was kept in this copy: the file was refused, or the model did not fit the stored copy. Only the validation report above is shown.")
 	}
@@ -80,6 +83,8 @@ func exportContract(res Result) Contract {
 		return ContractThreatModel
 	case res.PT != nil:
 		return ContractPentest
+	case res.LLMRT != nil:
+		return ContractLLMRT
 	}
 	return ""
 }
@@ -116,7 +121,7 @@ func validExportSHA(s string) bool {
 
 // mdProvenance says where the document comes from: who wrote it, from what,
 // when it was checked, how the secrets were handled and what the check covered.
-func mdProvenance(w *mdWriter, m ExportMeta, marked int) {
+func mdProvenance(w *mdWriter, m ExportMeta, marked int, c Contract) {
 	run := "an unnamed run"
 	if ValidRunID(m.RunID) {
 		run = "run " + m.RunID
@@ -125,18 +130,28 @@ func mdProvenance(w *mdWriter, m ExportMeta, marked int) {
 	if !m.ValidatedAt.IsZero() {
 		when = "on " + m.ValidatedAt.UTC().Format("2006-01-02 15:04:05") + " UTC"
 	}
-	s := "Observer wrote this report from the checked copy of " + run + " that it kept. It is not the agent's own report: " +
-		"the agent's prose is not carried over, and each sentence of the agent's that appears below is marked as the agent's. " +
-		"It was validated " + when + "."
-	if m.Anyway {
-		s += " It was validated before the run ended, so the agent may not have finished writing the model."
+	runner, byObserver := mdRunnerContracts[c]
+	var s string
+	if byObserver {
+		s = runner.Provenance(run, when, m.Anyway)
+	} else {
+		s = "Observer wrote this report from the checked copy of " + run + " that it kept. It is not the agent's own report: " +
+			"the agent's prose is not carried over, and each sentence of the agent's that appears below is marked as the agent's. " +
+			"It was validated " + when + "."
+		if m.Anyway {
+			s += " It was validated before the run ended, so the agent may not have finished writing the model."
+		}
 	}
 	w.para(s)
 	if validExportSHA(m.SourceSHA) {
 		w.para("The file that was checked has the fingerprint " + m.SourceSHA + ".")
 	}
 	w.para(redactionSentence(m, marked))
-	w.para(limitText("l1"))
+	if !byObserver {
+		// The first shared limit is about the agent's file; a run Observer wrote
+		// itself reads its own limits at the end of the document.
+		w.para(limitText("l1"))
+	}
 }
 
 // redactionRows is how the document says what hiding did, walked top down: the
@@ -216,7 +231,10 @@ func mdValidation(w *mdWriter, rep Report) {
 		w.para("The file was refused for this reason: " + mdWords(rep.Fatal) + ".")
 	}
 	mdCounts(w, rep.Counts)
-	mdRefTally(w, rep.Refs)
+	if _, byObserver := mdRunnerContracts[rep.Contract]; !byObserver {
+		// A run Observer wrote cites no file, so there is nothing to tally.
+		mdRefTally(w, rep.Refs)
+	}
 	mdRefCheck(w, rep.RefCheck)
 	mdIgnored(w, rep)
 	mdIssues(w, rep)
@@ -287,10 +305,14 @@ func mdIgnored(w *mdWriter, rep Report) {
 	if rep.Ignored <= 0 {
 		return
 	}
-	s := counted(rep.Ignored, "field", "fields") + " of the agent's file " + mdPlural(rep.Ignored, "was", "were") +
+	owner, named := "the agent's file", "named by the agent as"
+	if r, ok := mdRunnerContracts[rep.Contract]; ok {
+		owner, named = r.File, r.Named
+	}
+	s := counted(rep.Ignored, "field", "fields") + " of " + owner + " " + mdPlural(rep.Ignored, "was", "were") +
 		" not in the schema and " + mdPlural(rep.Ignored, "was", "were") + " ignored"
 	if len(rep.IgnoredKeys) > 0 {
-		s += " (named by the agent as: " + mdText(strings.Join(rep.IgnoredKeys, ", "))
+		s += " (" + named + ": " + mdText(strings.Join(rep.IgnoredKeys, ", "))
 		if rep.Ignored > len(rep.IgnoredKeys) {
 			s += ", and others"
 		}

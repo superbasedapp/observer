@@ -94,13 +94,36 @@ func TestLimitsContractGroupsMatchTheWeb(t *testing.T) {
 	}
 }
 
-// TestLimitsTable pins the shape of the table on its own: 20 limits, ids l1 to
-// l20 in order, a closed group word, and a text that is one plain line.
-func TestLimitsTable(t *testing.T) {
-	if len(HonestLimits) != 20 {
-		t.Fatalf("%d limits, want 20", len(HonestLimits))
+// TestLimitsOwnOnlyMatchesTheWeb pins the table of contracts that read only
+// their own group of limits (limitsOwnOnly): CONTRACT_OWN_LIMITS_ONLY in the
+// TypeScript.
+func TestLimitsOwnOnlyMatchesTheWeb(t *testing.T) {
+	src := limitsTSSource(t)
+	block := regexp.MustCompile(`(?s)const CONTRACT_OWN_LIMITS_ONLY[^=]*=\s*new Map\(\[(.*?)\]\);`).FindStringSubmatch(src)
+	if block == nil {
+		t.Fatal("CONTRACT_OWN_LIMITS_ONLY was not found in secAssessModel.ts")
 	}
-	groups := map[string]bool{LimitsBoth: true, LimitsThreatModel: true, LimitsPentest: true}
+	web := map[string]string{}
+	for _, m := range regexp.MustCompile(`\["([^"]+)",\s*"([^"]+)"\]`).FindAllStringSubmatch(block[1], -1) {
+		web[m[1]] = m[2]
+	}
+	if len(web) != len(limitsOwnOnly) {
+		t.Fatalf("the web maps %d own-only contracts and Go %d: %v vs %v", len(web), len(limitsOwnOnly), web, limitsOwnOnly)
+	}
+	for c, g := range limitsOwnOnly {
+		if web[string(c)] != g {
+			t.Errorf("contract %q: web group %q, Go group %q", c, web[string(c)], g)
+		}
+	}
+}
+
+// TestLimitsTable pins the shape of the table on its own: 24 limits, ids l1 to
+// l24 in order, a closed group word, and a text that is one plain line.
+func TestLimitsTable(t *testing.T) {
+	if len(HonestLimits) != 24 {
+		t.Fatalf("%d limits, want 24", len(HonestLimits))
+	}
+	groups := map[string]bool{LimitsBoth: true, LimitsThreatModel: true, LimitsPentest: true, LimitsLLMRT: true}
 	for i, l := range HonestLimits {
 		if want := "l" + strconv.Itoa(i+1); l.ID != want {
 			t.Errorf("limit %d has the id %q, want %q", i+1, l.ID, want)
@@ -127,6 +150,7 @@ func TestLimitsFor(t *testing.T) {
 		{"threat model", ContractThreatModel, tm},
 		{"pen test", ContractPentest, pt},
 		{"retest", ContractRetest, pt},
+		{"an LLM red team reads its own four and none of the shared rows", ContractLLMRT, []string{"l21", "l22", "l23", "l24"}},
 		{"sarif reads only the shared rows", ContractSARIF, both},
 		{"an empty contract reads only the shared rows", "", both},
 		{"a contract this build does not know", "future.v9", both},
@@ -174,5 +198,32 @@ func TestLimitText(t *testing.T) {
 	}
 	if limitText("l99") != "" || limitText("") != "" {
 		t.Error("an id that is not in the table must read as empty")
+	}
+}
+
+// TestLimitSaysTheIntervalTreatsFormsAsIndependent (review item 11): the 95%
+// Wilson interval beside a rate is over the judged attempts, and the converted
+// forms of one attack are not independent trials, so the limit that is printed on
+// the plan, the results view and every export says the interval is narrower than
+// the counts support.
+func TestLimitSaysTheIntervalTreatsFormsAsIndependent(t *testing.T) {
+	var l22 string
+	for _, l := range LimitsFor(ContractLLMRT) {
+		if l.ID == "l22" {
+			l22 = l.Text
+		}
+	}
+	for _, want := range []string{"95% interval", "independent trial", "not independent of each other", "narrower than these counts support"} {
+		if !strings.Contains(l22, want) {
+			t.Errorf("l22 does not say %q: %q", want, l22)
+		}
+	}
+	// It is a limit of the LLM red team only.
+	for _, c := range []Contract{ContractThreatModel, ContractPentest} {
+		for _, l := range LimitsFor(c) {
+			if strings.Contains(l.Text, "independent trial") {
+				t.Errorf("%s reads the LLM red team's limit %s", c, l.ID)
+			}
+		}
 	}
 }

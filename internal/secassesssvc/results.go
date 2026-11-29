@@ -137,6 +137,11 @@ func (v *View) stateOf(imp secassess.ImportOutcome) secassess.State {
 	if r := v.Run.Validation; r != nil {
 		m.Validation = secassess.ValidationState(r.State)
 	}
+	if v.Run.Runner != nil {
+		// An Observer-run job: its phase says running or interrupted before any
+		// file is read (a checkpoint is not a result).
+		return secassess.StateWhenEnded(secassess.StateOfRunner(RunnerPhaseOf(v.Run), v.Files, m, imp), ended)
+	}
 	return secassess.StateWhenEnded(secassess.StateOfModel(v.Files, m, imp), ended)
 }
 

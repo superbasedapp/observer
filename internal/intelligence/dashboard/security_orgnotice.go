@@ -18,8 +18,9 @@ import (
 // views can see under its current settings, stated plainly: it is
 // information, not a privacy promise. The "Not for evaluating" line appears
 // only when the organization chose to show it. It reads only this node's own
-// state (Options.SecurityOrgShare) and what the last push response carried
-// (stored in schema_meta); it sends nothing.
+// state (Options.SecurityOrgShare, the enrolment record) and what the last
+// push response carried (stored in schema_meta); it sends nothing. A node
+// that is not enrolled has no organization, so it shows no notice.
 
 // securityNoticeShared is the closed "what is shared" text, one row per
 // condition, walked top-down (CLAUDE.md rule 5).
@@ -102,6 +103,17 @@ func (s *Server) handleSecurityOrgNotice(w http.ResponseWriter, r *http.Request)
 	}
 	share, ok := read(r.Context())
 	if !ok {
+		writeJSON(w, out)
+		return
+	}
+	// Only an enrolled node shares anything with an organization: the share
+	// level defaults to posture whether or not the node is enrolled, so a
+	// never-enrolled node showed "Shared with your organization" on every
+	// page (first-run #13). The enrolment is read live, so enrolling (or
+	// leaving) changes the notice without a restart; an unreadable
+	// enrolment shows no notice.
+	enrolment, err := store.New(s.db()).LoadEnrolment(r.Context())
+	if err != nil || enrolment == nil {
 		writeJSON(w, out)
 		return
 	}

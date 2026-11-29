@@ -22,6 +22,7 @@
 // surfaced by AnnouncementBanner and is always dismissible.
 
 import { useCallback, useState, useSyncExternalStore } from "react";
+import { announcementPath } from "./announcePath.ts";
 
 // SESSION_KEY caches the npm probe across reloads in the same browser
 // tab. 6h is well under our typical release cadence (multiple-per-day
@@ -57,6 +58,9 @@ export type ReleaseAnnouncement = {
   // platforms, optional: the operating systems (runtime.GOOS values) the
   // announcement is about (announce.Platforms; U-01). Absent = every one.
   platforms?: string[];
+  // path, optional: an in-app route the banner links to, preferred over url
+  // (announce.Path; L-266 item 2). Validated by lib/announcePath.ts.
+  path?: string;
 };
 
 // ANNOUNCE_PLATFORMS mirrors announce's closed platform set.
@@ -102,6 +106,8 @@ export function parseAnnouncement(
     }
   }
   const source = str(a.source) === "org" ? "org" : "release";
+  // An invalid path is dropped (the rest still shows), as an http url is.
+  const path = announcementPath(a);
   const fixedIn = str(a.fixed_in).trim();
   // An unknown platform makes the whole announcement invalid, as in
   // announce.Validate: a scope we cannot read must not widen to everyone.
@@ -122,6 +128,7 @@ export function parseAnnouncement(
     source,
     ...(fixedIn ? { fixed_in: fixedIn } : {}),
     ...(platforms ? { platforms } : {}),
+    ...(path ? { path } : {}),
   };
 }
 

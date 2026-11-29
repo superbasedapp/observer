@@ -33,7 +33,7 @@
 import type { Context } from "@opentelemetry/api";
 import type { ReadableSpan, Span, SpanProcessor } from "@opentelemetry/sdk-trace-base";
 
-import { DESTINATION_CHOICES, trimSlash, type DestinationChoice, type Settings } from "./config.js";
+import { DESTINATION_CHOICES, MACHINE_WARNING_PREFIX, trimSlash, type DestinationChoice, type Settings } from "./config.js";
 import { dashboardProblem, expired, expiryNote, readCredentialRecord, type SdkFileState } from "./credfile.js";
 import { legsOf, stats } from "./export.js";
 
@@ -209,7 +209,7 @@ export function readCredentialFile(path: string): { key: string; gateway: string
 
 /** Settings with what the machine supplied filled in; explicit settings win. Also returns problems. */
 export function withDiscovered(s: Settings, d: Discovered, choice: DestinationChoice): { settings: Settings; problems: string[] } {
-  const problems = [...d.warnings.map((w) => `machine: ${w}`), ...(d.refused ?? [])];
+  const problems = [...d.warnings.map((w) => `${MACHINE_WARNING_PREFIX}${w}`), ...(d.refused ?? [])];
   const out: Settings = { ...s };
   if (d.localTracesUrl) out.advertisedEndpoint = d.localTracesUrl;
   // Where the key goes comes from the owner-only key file, never from the

@@ -28,6 +28,7 @@ import {
   destinationProblems,
   destinations,
   localEndpointNamed,
+  LOG_PREFIX,
   resolveDestinationChoice,
   resolveSettings,
   type Destination,
@@ -163,6 +164,8 @@ export {
 } from "./planrefusal.js";
 export * from "./scores.js";
 export * from "./cost.js";
+// The customer governance API (AI gateway wave 2, lane W2-BUDSCOPE).
+export * from "./quota.js";
 export {
   AI_GATEWAY_KEY_ENV,
   AI_GATEWAY_URL_ENV,
@@ -192,6 +195,54 @@ export {
   type GatewayResolution,
   type GatewaySource,
 } from "./aigateway.js";
+// W2-RUN: runs, usage limits, tool guards and pre-send token counting (gap rows J3, J4, J5).
+export {
+  PARENT_RUN_ID_HEADER,
+  RUN_ID_HEADER,
+  RunLimits,
+  RunProblemError,
+  UsageLimitExceededError,
+  UsageLimits,
+  runHeaders,
+  type RunLimitsOptions,
+  type RunProblem,
+  type RunStartBody,
+  type UsageLimitName,
+  type UsageLimitsInput,
+} from "./runlimits.js";
+export { RUNS_PATH, RunControlError, getRun, killRun, parseRunView, startRun, type RunState, type RunView } from "./runs.js";
+export {
+  RETRY_LIMIT_MESSAGE,
+  ToolBlockedError,
+  ToolDeferredError,
+  ToolGuard,
+  ToolGuardError,
+  ToolRetryError,
+  ToolRuleError,
+  jsonEqual,
+  type ToolAction,
+  type ToolDecision,
+  type ToolRule,
+} from "./toolguard.js";
+export { ESTIMATOR_BYTES4, ESTIMATOR_SCRIPT, countBodyTokens, countTokens, type TokenEstimator } from "./tokencount.js";
+export { TOKEN_CLASSES, TOKEN_RANGES } from "./tokentable.js";
+// W3-APPROVALS: app approvals (park a tool call for a person, wait, redeem once; gap row C3).
+export {
+  APPROVALS_PATH,
+  APPROVAL_ALREADY_USED,
+  APPROVAL_REQUIRED,
+  ApprovalError,
+  DEFAULT_APPROVAL_POLL_MS,
+  consumeApproval,
+  getApproval,
+  parseApproval,
+  requestApproval,
+  waitForApproval,
+  type Approval,
+  type ApprovalCall,
+  type ApprovalWaitResult,
+  type WaitForApprovalOptions,
+} from "./approvals.js";
 export * from "./prompts.js";
 export * from "./experiments.js";
 export {
@@ -341,7 +392,7 @@ function warnOnce(lines: string[]): void {
     stats.lastError = l;
     stats.lastErrorAt = Date.now();
     try {
-      console.warn(`@superbased/sdk: ${l}`);
+      console.warn(`${LOG_PREFIX}${l}`);
     } catch {
       // ignore
     }

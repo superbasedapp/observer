@@ -626,13 +626,30 @@ def test_a_bad_flag_is_exit_4_not_waiting():
 # --- this computer (3.7) ---------------------------------------------------------------------
 
 
+# The warnings a real machine's discovery answer carries (the daemon's
+# sdkcredsvc.discoveryWarnings rows), as plain text the SDK relays.
+OBS_OFF_WARNING = "observability is off on this machine ([observability] enabled = false), so it refuses an app's spans; turn it on in Settings"
+NO_KEY_FILE_WARNING = (
+    "this machine cannot keep an SDK key file (Windows is not supported yet), so `observer sdk sign-in` does not apply "
+    "here and the destination stays local unless you set it; to send an app's data to your organization, give the app "
+    "an admin-issued key in SUPERBASED_API_KEY"
+)
+
+
 class Machine:
-    def __init__(self, stub, monkeypatch, *, enabled=False, signed_in=False, turn_on_after=0):
+    """This computer's Observer. Its discovery answer follows its state, as
+    the real one does: ``warnings`` carries the observability-off line while
+    AI Apps is off, plus ``extra_warnings`` (the Windows key-file line, say);
+    ``discovery_enabled`` pins ``local.enabled`` whatever the state."""
+
+    def __init__(self, stub, monkeypatch, *, enabled=False, signed_in=False, turn_on_after=0, extra_warnings=(), discovery_enabled=None):
         self.stub = stub
         self.on = enabled
         self.signed_in = signed_in
         self.status_reads = 0
         self.turn_on_after = turn_on_after
+        self.extra_warnings = list(extra_warnings)
+        self.discovery_enabled = discovery_enabled
         self.enables = []
         monkeypatch.setenv("SUPERBASED_DISCOVER", "1")
         monkeypatch.setenv("SUPERBASED_NODE_URL", stub.url)
@@ -653,10 +670,12 @@ class Machine:
         stub.routes = Routes(orig)
 
     def _discovery(self, req):
+        on = self.on if self.discovery_enabled is None else self.discovery_enabled
+        warnings = self.extra_warnings + ([] if on else [OBS_OFF_WARNING])
         return 200, {
             "api_version": 1, "destination": "both" if self.signed_in else "local", "source": "config", "configured": "",
             "signed_in": self.signed_in,
-            "local": {"enabled": self.on, "otlp_traces_url": self.stub.url + "/v1/traces"}, "online": {}, "warnings": [],
+            "local": {"enabled": on, "otlp_traces_url": self.stub.url + "/v1/traces"}, "online": {}, "warnings": warnings,
         }, {}
 
     def _status(self, req):
@@ -710,6 +729,96 @@ def test_local_no_terminal_opens_the_page_and_waits_for_the_click(stub, tmp_path
     code, out, err = run([], deps(open_browser=lambda url: opened.append(url) or True))
     assert code == P.EXIT_DONE, out + err
     assert opened == [f"{stub.url}/apps?enable=1&from=setup"] and m.enables == []
+
+
+@pytest.mark.parametrize(
+    "how, kw",
+    [
+        ("terminal", dict(terminal=True, ask=lambda prompt: "y")),
+        ("dashboard", dict(open_browser=lambda url: True)),
+    ],
+)
+def test_a_successful_enable_is_not_followed_by_observability_off(how, kw, stub, tmp_path, monkeypatch):
+    """AA-14: the discovery answer read before the enable said off; after
+    the enable the hello reads the machine again, so neither the machine's
+    line nor the SDK's own says observability is off."""
+    m = Machine(stub, monkeypatch, enabled=False, turn_on_after=3 if how == "dashboard" else 0)
+    (tmp_path / "requirements.txt").write_text("\n")
+    monkeypatch.chdir(tmp_path)
+    code, out, err = run([], deps(**kw))
+    assert code == P.EXIT_DONE, out + err
+    assert "AI Apps is on." in out
+    assert "observability is off" not in out + err
+    assert stub.paths("GET").count("/api/sdk/destination") == 2  # once to plan, once more after the enable
+    assert (m.enables != []) == (how == "terminal")
+
+
+def test_turned_on_elsewhere_before_the_enable_is_read_again(stub, tmp_path, monkeypatch):
+    """Discovery said off when the destination was planned, and the status
+    already says on when the enable phase asks (turned on in another
+    window): the hello still reads the machine again."""
+    m = Machine(stub, monkeypatch, enabled=True)
+    reads = []
+
+    def discovery(req):
+        reads.append(req)
+        m.discovery_enabled = len(reads) > 1  # off when planned, on from then on
+        return m._discovery(req)
+
+    stub.route("GET", "/api/sdk/destination", discovery)
+    (tmp_path / "requirements.txt").write_text("\n")
+    monkeypatch.chdir(tmp_path)
+    code, out, err = run(["--local"])
+    assert code == P.EXIT_DONE, out + err
+    assert len(reads) == 2 and m.enables == []
+    assert "observability is off" not in out + err
+
+
+def test_a_machine_still_off_after_the_enable_is_still_said(stub, tmp_path, monkeypatch):
+    """The SDK's own local line stays honest: a machine that answers its
+    status on while its discovery still says off is reported (only the
+    machine's relayed copy is left out of a local-only hello)."""
+    Machine(stub, monkeypatch, enabled=True, discovery_enabled=False)
+    (tmp_path / "requirements.txt").write_text("\n")
+    monkeypatch.chdir(tmp_path)
+    code, out, err = run(["--local"])
+    assert "superbased_sdk: observability is off on this machine, so it refuses local spans" in err
+    assert OBS_OFF_WARNING not in out + err
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_a_local_only_setup_on_windows_says_nothing_about_a_key_file(enabled, stub, tmp_path, monkeypatch):
+    """AA-14: a Windows machine's discovery answer always carries its
+    key-file line; a local-only setup needs no key, so it is not printed.
+    The platform is Windows for the SDK-held file's rules (an absent file
+    reads the same there)."""
+    monkeypatch.setattr(_credfile, "platform_of", lambda os_name="nt": _credfile.WINDOWS)
+    Machine(stub, monkeypatch, enabled=enabled, extra_warnings=[NO_KEY_FILE_WARNING])
+    (tmp_path / "requirements.txt").write_text("\n")
+    monkeypatch.chdir(tmp_path)
+    code, out, err = run(["--local"], deps(terminal=True, ask=lambda prompt: "y"))
+    assert code == P.EXIT_DONE, out + err
+    assert "cannot keep an SDK key file" not in out + err
+    assert "sdk sign-in" not in out + err
+
+
+def test_an_online_setup_still_shows_the_machines_warnings(stub, tmp_path, monkeypatch):
+    """The other rows of MACHINE_WARNINGS_SHOWN: a hello that may use the
+    machine's key shows what the machine says about it."""
+    Machine(stub, monkeypatch, enabled=True, signed_in=True, extra_warnings=["your SDK key expires in 3 days"])
+    (tmp_path / "requirements.txt").write_text("\n")
+    monkeypatch.chdir(tmp_path)
+    code, out, err = run(["--online", "--no-install"])
+    assert "superbased_sdk: machine: your SDK key expires in 3 days" in err
+
+
+@pytest.mark.parametrize("dest, shown", [("local", False), ("online", True), ("both", True), ("anything else", True)])
+def test_machine_warnings_shown(dest, shown):
+    assert P.machine_warnings_shown(dest) is shown
+
+
+def test_every_machine_warnings_row_has_a_case():
+    assert {d for d, _ in P.MACHINE_WARNINGS_SHOWN} == {P.LOCAL, P.ONLINE, P.BOTH}
 
 
 def test_local_on_no_terminal_is_local_and_says_how_to_add_online(stub, tmp_path, monkeypatch):
@@ -848,6 +957,65 @@ def test_an_exception_never_carries_a_secret(world, monkeypatch):
     assert code == P.EXIT_UNEXPECTED
     assert "FAKE-sdk-key-secret-for-contract-tests-only" not in out + err
     assert "[redacted]" in out  # the guard caught what the bug put in the message
+
+
+# --- folding people lines on word boundaries (AA-14) --------------------------------------------
+
+LONG_HELP = (
+    "superbased_sdk: machine: " + NO_KEY_FILE_WARNING + " (see https://superbased.app/docs/sdk/keys-and-scopes"
+    "#an-address-long-enough-to-be-wider-than-a-narrow-console) and a-very-long-hyphenated-word-that-must-stay-whole."
+)
+
+
+@pytest.mark.parametrize("width", range(20, 121, 7))
+def test_wrap_never_splits_a_word(width):
+    from superbased_sdk._setup.out import CONTINUATION, wrap
+
+    folded = wrap(LONG_HELP, width)
+    lines = folded.split("\n")
+    assert len(lines) > 1
+    # The same words, in order, none cut: only the spaces between them changed.
+    assert folded.split() == LONG_HELP.split()
+    words = set(LONG_HELP.split())
+    for i, line in enumerate(lines):
+        assert line.startswith(CONTINUATION) == (i > 0)
+        assert all(w in words for w in line.split()), line
+        # A line is never wider than asked, unless it is one word that is.
+        assert len(line) <= width or len(line.split()) == 1, (width, line)
+
+
+def test_wrap_leaves_short_lines_commands_and_non_terminals_alone():
+    from superbased_sdk._setup.out import wrap
+
+    assert wrap(LONG_HELP, 0) == LONG_HELP  # not a terminal
+    assert wrap(LONG_HELP, 10) == LONG_HELP  # too narrow to help
+    assert wrap("short line", 40) == "short line"
+    command = "    " + P.INSTALL_OBSERVER_LINE_WINDOWS
+    assert wrap(command, 40) == command  # a line a person copies stays one line
+    # Each line of a message is folded on its own; its indentation is kept.
+    folded = wrap("first line\n  " + "word " * 20, 30)
+    assert folded.startswith("first line\n  word") and all(len(x) <= 30 for x in folded.split("\n"))
+
+
+def test_output_folds_people_lines_only_after_the_guard():
+    from superbased_sdk._setup.out import Output, Secrets, terminal_width
+
+    assert terminal_width(io.StringIO()) == 0  # a pipe or a file: written whole
+    secrets = Secrets()
+    secret = "ik_9." + "s" * 40
+    secrets.add(secret)
+    out, err = io.StringIO(), io.StringIO()
+    o = Output(secrets, json_mode=True, stdout=out, stderr=err, width=40)
+    o.say("Stored the key " + secret + " in a file only you can read, and it is never printed.")
+    o.warn(LONG_HELP)
+    o.warn(LONG_HELP, fold=False)
+    o.event("hello", message=LONG_HELP)
+    people = err.getvalue().splitlines()
+    assert secret[5:] not in err.getvalue() and "[redacted]" in err.getvalue()
+    assert all(len(x) <= 40 or len(x.split()) == 1 for x in people[: -1])
+    assert people[-1] == LONG_HELP  # fold=False: as it is
+    (event,) = out.getvalue().splitlines()  # the JSON line is never folded
+    assert json.loads(event)["message"] == LONG_HELP
 
 
 def test_setup_sources_never_name_the_ai_gateway_or_the_machine_credential_route():

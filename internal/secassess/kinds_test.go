@@ -16,14 +16,17 @@ func TestKindTable(t *testing.T) {
 		target     TargetPolicy
 		files      []string
 		mode       string
+		// runner says Observer runs the kind itself: no agent, no prompt.
+		runner bool
 	}{
-		{ThreatModel, "tm", true, SandboxOptional, TargetNone, []string{FileReport, FileAssessment}, "Read-only"},
-		{PentestLocal, "pt", true, SandboxRequired, TargetRequired, []string{FileReport, FileAssessment}, "Sandboxed"},
-		{RedTeamLocal, "rt", true, SandboxRequired, TargetRequired, []string{FileReport, FileAssessment}, "Sandboxed"},
-		{PentestRetest, "prt", true, SandboxRequired, TargetRequired, []string{FileReport, FileAssessment}, "Sandboxed"},
-		{CSPMReadonly, "cspm", true, SandboxOptional, TargetNone, []string{FileReport, FileSARIF, FileCommands}, "Your cloud session"},
-		{IASTInstrumentedTests, "iast", true, SandboxOptional, TargetNone, []string{FileReport, FileSARIF}, "Partial"},
-		{RASP, "rasp", false, SandboxNA, TargetNone, nil, "Not agent-shaped"},
+		{ThreatModel, "tm", true, SandboxOptional, TargetNone, []string{FileReport, FileAssessment}, "Read-only", false},
+		{PentestLocal, "pt", true, SandboxRequired, TargetRequired, []string{FileReport, FileAssessment}, "Sandboxed", false},
+		{RedTeamLocal, "rt", true, SandboxRequired, TargetRequired, []string{FileReport, FileAssessment}, "Sandboxed", false},
+		{PentestRetest, "prt", true, SandboxRequired, TargetRequired, []string{FileReport, FileAssessment}, "Sandboxed", false},
+		{CSPMReadonly, "cspm", true, SandboxOptional, TargetNone, []string{FileReport, FileSARIF, FileCommands}, "Your cloud session", false},
+		{IASTInstrumentedTests, "iast", true, SandboxOptional, TargetNone, []string{FileReport, FileSARIF}, "Partial", false},
+		{LLMRedTeam, "llmrt", true, SandboxNA, TargetEndpoint, []string{FileReport, FileAssessment}, "Run by superbased", true},
+		{RASP, "rasp", false, SandboxNA, TargetNone, nil, "Not agent-shaped", false},
 	}
 	if got := len(Kinds()); got != len(cases) {
 		t.Fatalf("%d kinds in the table, %d rows here", got, len(cases))
@@ -43,14 +46,32 @@ func TestKindTable(t *testing.T) {
 			if k.Title == "" || k.Summary == "" {
 				t.Error("no title or summary")
 			}
-			if tc.launchable {
+			if k.Runner() != tc.runner || (k.Launch == LaunchRunner) != tc.runner {
+				t.Errorf("runner = %v, want %v", k.Runner(), tc.runner)
+			}
+			switch {
+			case tc.runner:
+				// Observer runs it: it has a launch but no agent, so no prompt
+				// words, no terminal columns and no sandbox.
+				if k.Role != "" || len(k.Steps) != 0 || len(k.Method) != 0 || len(k.Headings) != 0 || len(k.StopWhen) != 0 {
+					t.Errorf("a runner kind carries prompt words: %+v", k)
+				}
+				// Its boundary lines are its own: the agent's common rules (work only in
+				// this project, never commit) are not rules of a job the daemon runs.
+				if len(k.Boundary) == 0 || !slices.Equal(k.BoundaryLines(), k.Boundary) {
+					t.Errorf("a runner kind's boundary lines must be its own alone: %v", k.BoundaryLines())
+				}
+				if k.Note == "" || k.Reason != "" || k.Pointer != "" || k.Sandbox != SandboxNA {
+					t.Errorf("a runner kind needs a note and no not-launchable reason: %+v", k)
+				}
+			case tc.launchable:
 				if k.Role == "" || (len(k.Steps) == 0 && len(k.Method) == 0) || len(k.Headings) == 0 || k.Note == "" {
 					t.Errorf("a launchable kind lacks its words: %+v", k)
 				}
 				if k.Reason != "" || k.Pointer != "" {
 					t.Error("a launchable kind carries a not-launchable reason")
 				}
-			} else if k.Reason == "" || k.Pointer == "" || k.Role != "" || len(k.Steps) != 0 || len(k.Method) != 0 {
+			case k.Reason == "" || k.Pointer == "" || k.Role != "" || len(k.Steps) != 0 || len(k.Method) != 0:
 				t.Errorf("a non-launchable kind must carry a reason and a pointer only: %+v", k)
 			}
 		})
@@ -132,6 +153,7 @@ func TestKindResultContractColumns(t *testing.T) {
 		{RedTeamLocal, ContractPentest, SARIFDerived, "pt.7", false},
 		{CSPMReadonly, "", SARIFAgentFile, "", true},
 		{IASTInstrumentedTests, "", SARIFAgentFile, "", true},
+		{LLMRedTeam, ContractLLMRT, SARIFNone, "llmrt.1", false},
 		{RASP, "", SARIFNone, "", false},
 	}
 	for _, tc := range cases {
@@ -166,9 +188,11 @@ func TestKindStepsOrMethod(t *testing.T) {
 	for _, k := range Kinds() {
 		t.Run(string(k.ID), func(t *testing.T) {
 			switch {
-			case !k.Launchable:
+			case !k.Launchable || k.Runner():
+				// A kind with no launch, and a kind Observer runs itself (there is no
+				// prompt to carry them), have neither.
 				if len(k.Steps) != 0 || len(k.Method) != 0 {
-					t.Errorf("a kind with no launch carries steps (%d) or a method (%d)", len(k.Steps), len(k.Method))
+					t.Errorf("a kind with no prompt carries steps (%d) or a method (%d)", len(k.Steps), len(k.Method))
 				}
 			case len(k.Method) > 0:
 				if len(k.Steps) != 0 {
@@ -198,7 +222,9 @@ func TestOtherRunsBoundary(t *testing.T) {
 	}
 	target, _ := ParseTarget("http://localhost:3000/")
 	for _, k := range Kinds() {
-		if !k.Launchable {
+		if !k.Launchable || k.Runner() {
+			// A kind Observer runs itself has no agent to be told (and no prompt:
+			// TestRunnerKindHasNoPrompt).
 			continue
 		}
 		in := PromptInput{Kind: k.ID, RunID: testRun, ProjectName: "p"}

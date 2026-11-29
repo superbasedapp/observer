@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
-import { NAV_GROUPS, NAV_ITEMS, navIcon } from "./nav.ts";
+import { NAV_GROUPS, NAV_ITEMS, PLANE_LABEL, navIcon, planeForPath } from "./nav.ts";
 import { DollarSign } from "lucide-react";
 import { setCostDisplayMode } from "../../../shared/lib/format.ts";
 
@@ -23,6 +23,8 @@ test("nav ids and paths are unique", () => {
   const cases: { name: string; values: string[] }[] = [
     { name: "id", values: NAV_ITEMS.map((i) => i.id) },
     { name: "path", values: NAV_ITEMS.map((i) => i.path) },
+    // L-266 item 1: no two pages share a name (there were two "Sessions").
+    { name: "label", values: NAV_ITEMS.map((i) => i.label) },
     { name: "group id", values: NAV_GROUPS.map((g) => g.id) },
   ];
   for (const c of cases) {
@@ -100,4 +102,27 @@ test("navGroupsForTrack: apps first for apps and both, unchanged otherwise", asy
   // A filtered nav without the group is left alone.
   const noApps = NAV_GROUPS.filter((g) => g.id !== "apps");
   assert.deepEqual(navGroupsForTrack(noApps, "apps").map((g) => g.id), noApps.map((g) => g.id));
+});
+
+// L-266 item 1: the plane crumb. One row per route shape.
+test("planeForPath puts every route in one plane", () => {
+  const rows: { path: string; want: "agents" | "apps" }[] = [
+    { path: "/", want: "agents" },
+    { path: "/sessions", want: "agents" },
+    { path: "/code-security", want: "agents" },
+    { path: "/settings", want: "agents" },
+    { path: "/apps", want: "apps" },
+    { path: "/apps/", want: "apps" },
+    { path: "/apps/traces", want: "apps" },
+    { path: "/apps/sessions", want: "apps" },
+    { path: "/policies", want: "apps" },
+    { path: "/egress", want: "apps" },
+    { path: "/applications", want: "agents" },
+  ];
+  for (const r of rows) assert.equal(planeForPath(r.path), r.want, r.path);
+  for (const it of NAV_GROUPS.find((g) => g.id === "apps")!.items) {
+    assert.equal(planeForPath(it.path), "apps", `${it.id} is an AI apps page`);
+  }
+  assert.equal(PLANE_LABEL.apps, NAV_GROUPS.find((g) => g.id === "apps")!.label, "the crumb and the nav group use the same words");
+  assert.equal(PLANE_LABEL.agents, "Coding agents");
 });

@@ -475,11 +475,13 @@
    index.html pre-paint script and shared/lib/useDensity. Theme-independent:
    both themes share these. The default block equals the pre-density
    rendering exactly (py-1.5 / py-2 / px-2 / px-1.5 / p-4 / px-4 py-3 /
-   min-h-[104px]), so nothing moves for a viewer who never touches the
-   toggle; compact is the only override. Exposed to Tailwind by the shared
-   preset as py-row, py-head, px-cell, px-cell-num, p-card, px-stat-x,
-   py-stat-y, min-h-stat. Every token must appear in BOTH blocks
-   (web/src/lib/density.test.ts). */
+   min-h-[104px], and gap-3 / space-y-6 / p-4 / sm:p-6 for the chart and
+   page frame), so nothing moves for a viewer who never turns Compact on;
+   compact is the only override. Exposed to Tailwind by the shared preset as
+   py-row, py-head, px-cell, px-cell-num, p-card, px-stat-x, py-stat-y,
+   min-h-stat, gap-chart, gap-page / space-y-page, p-page-pad and
+   p-page-pad-sm.
+   Every token must appear in BOTH blocks (web/src/lib/density.test.ts). */
 :root,
 :root[data-density="comfortable"] {
   --density-row-y: 6px;
@@ -490,6 +492,10 @@
   --density-stat-x: 16px;
   --density-stat-y: 12px;
   --density-stat-min-h: 104px;
+  --density-chart-gap: 12px;
+  --density-page-gap: 24px;
+  --density-page-pad: 16px;
+  --density-page-pad-sm: 24px;
 }
 
 :root[data-density="compact"] {
@@ -501,4 +507,31 @@
   --density-stat-x: 12px;
   --density-stat-y: 8px;
   --density-stat-min-h: 88px;
+  --density-chart-gap: 8px;
+  --density-page-gap: 16px;
+  --density-page-pad: 12px;
+  --density-page-pad-sm: 16px;
+}
+
+/* The page frame in compact (L-266 item 7): Compact used to move only table
+   rows, about 3px, because each page sets its own frame (space-y-6 / gap-6
+   between sections, p-4 sm:p-6 around them) in its own file. Until a page
+   uses the page tokens directly (space-y-page, p-page-pad, sm:p-page-pad-sm), these
+   rules bring its frame onto them. They are scoped to a routed page's root,
+   the direct child of the shared PageTransition wrapper (.sb-page-enter, in
+   every app), and only to compact, so the comfortable rendering is the
+   classes' own. */
+:root[data-density="compact"] .sb-page-enter > :is(.space-y-6, .space-y-5) > :not([hidden]) ~ :not([hidden]) {
+  margin-top: var(--density-page-gap);
+}
+:root[data-density="compact"] .sb-page-enter > :is(.gap-6, .gap-5) {
+  gap: var(--density-page-gap);
+}
+:root[data-density="compact"] .sb-page-enter > .p-4 {
+  padding: var(--density-page-pad);
+}
+@media (min-width: 640px) {
+  :root[data-density="compact"] .sb-page-enter > .sm\:p-6 {
+    padding: var(--density-page-pad-sm);
+  }
 }

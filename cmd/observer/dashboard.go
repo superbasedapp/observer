@@ -85,6 +85,9 @@ func newDashboardCmd() *cobra.Command {
 				Ctx: cmd.Context(), Cfg: cfg, ConfigPath: configPath, ResolvedConfigPath: resolvedConfigPath,
 				DB: database, Surfaces: surfaces, Remote: remoteCtrl, Governance: ngov,
 				ProcessArchive: processArchive,
+				// This command runs no proxy and cannot know a daemon's --port, so
+				// the configured port is the best it has.
+				ProxyPort: cfg.Proxy.Port,
 				// No loops run here, so fresh services, not the daemon's.
 				Plans:       newPlansService(cfg, database, slog.Default()),
 				CloudAgents: newCloudAgentsService(cfg, database, slog.Default()),

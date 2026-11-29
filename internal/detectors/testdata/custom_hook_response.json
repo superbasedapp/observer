@@ -1,0 +1,5 @@
+{
+  "blocked": false,
+  "findings": [{"segment": 0, "category": "phone", "score": 1, "start": 11, "end": 19}],
+  "replacements": [{"segment": 0, "text": "Call me at [PHONE]"}]
+}

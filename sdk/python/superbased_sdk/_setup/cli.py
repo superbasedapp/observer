@@ -155,7 +155,7 @@ def run(argv: Sequence[str], *, env: Optional[Mapping[str, str]] = None, deps: O
         except KeyboardInterrupt:
             return _stop(out, "interrupted", "stopped", P.EXIT_WAITING)
         except Exception as exc:  # noqa: BLE001 - a setup bug: exit 1, the stack on stderr only
-            out.warn(traceback.format_exc())
+            out.warn(traceback.format_exc(), fold=False)
             return _stop(out, "unexpected", f"setup failed: {type(exc).__name__}: {exc}", P.EXIT_UNEXPECTED)
 
 
@@ -386,6 +386,7 @@ class _Run:
         if not st.answered:
             raise _Stop("enable_unavailable", "This computer's Observer did not answer its AI Apps status; is it a current version?", P.EXIT_ENVIRONMENT)
         if st.on:
+            self.reread_machine()  # turned on since the destination phase read it off
             return
         if self.terminal:
             if st.consent:
@@ -398,8 +399,7 @@ class _Run:
             if not r.ok:
                 self.out.event("enable", state="failed")
                 raise _Stop("enable_failed", f"AI Apps could not be turned on: {r.message}" + (f" {r.fix}" if r.fix else ""), P.EXIT_ENVIRONMENT)
-            self.out.say("AI Apps is on.")
-            self.out.event("enable", state="on", by="terminal")
+            self.turned_on("terminal")
             return
         url = local.page_url(self.node_url)
         opened = (not self.a.no_browser) and self.d.open_browser(url)
@@ -416,10 +416,23 @@ class _Run:
         while self.d.clock.monotonic() < deadline:
             self.d.clock.sleep(local.POLL_EVERY)
             if local.status(self.d.http, self.node_url).on:
-                self.out.say("AI Apps is on.")
-                self.out.event("enable", state="on", by="dashboard")
+                self.turned_on("dashboard")
                 return
         raise _Stop("enable_waiting", "AI Apps is still off. Turn it on (the page above, or `observer apps on`) and run setup again.", P.EXIT_WAITING)
+
+    def turned_on(self, by: str) -> None:
+        """AI Apps is now on: say so, and read the machine again."""
+        self.reread_machine()
+        self.out.say("AI Apps is on.")
+        self.out.event("enable", state="on", by=by)
+
+    def reread_machine(self) -> None:
+        """Drop the discovery answer the destination phase read: it said AI
+        Apps was off, and the SDK keeps an answer for the whole process. The
+        hello's init then reads the machine again and reports its state after
+        the enable, not before it (AA-14: a stale "observability is off"
+        after a successful enable)."""
+        _destination.reset_cache()
 
     # --- phase 4, online (3.6) ------------------------------------------------------------------
 
@@ -546,7 +559,7 @@ class _Run:
     # --- phase 5 (3.8) ----------------------------------------------------------------------------
 
     def hello(self, dest: str, svc: str) -> Tuple[int, Dict[str, str]]:
-        sent = hello.send(dest, svc, self.env)
+        sent = hello.send(dest, svc, self.env, machine_warnings=P.machine_warnings_shown(dest))
         links: Dict[str, str] = {}
         try:
             self.out.event("hello", trace_id=sent.trace_id, service_name=svc, destination=dest)

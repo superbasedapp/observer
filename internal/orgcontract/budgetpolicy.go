@@ -49,6 +49,16 @@ import (
 // cap_usd). Both ends read this one constant.
 const BudgetGrantCapability = "budget_grants.v1"
 
+// BudgetLedgerCapability is the ?policy_caps token a node sends on
+// GET /api/agent/budget to say it understands BudgetPolicyCap's one-ledger
+// fields (gateway_ledger, gateway_committed_usd_micros,
+// gateway_committed_tokens, gateway_committed_as_of; W2-LEDGER) and composes
+// them by internal/ledgerofrecord. The server populates those fields only on a
+// response to a request that carried it, the BudgetGrantCapability rule: an
+// agent that does not send it is served exactly the body it was served
+// before, and keeps counting its gateway-routed turns itself.
+const BudgetLedgerCapability = "budget_ledger.v1"
+
 // Budget policy period vocabulary. These are the SAME strings the org
 // server's `budgets.period` column stores (internal/orgserver/rollup's
 // BudgetPeriod* constants); they are re-declared here because orgcontract must
@@ -210,6 +220,39 @@ type BudgetPolicyCap struct {
 	// budget-increase request asks to raise; the approver can still change
 	// it. Same gate as the grant fields above.
 	BudgetID string `json:"budget_id,omitempty"`
+
+	// ---- one ledger across the AI gateway and this rail (W2-LEDGER, gap row
+	// A23). APPEND-ONLY + omitempty, served only to a fetch that advertised
+	// BudgetLedgerCapability (rule 2 of the canonicalisation rule below: a
+	// populated field an agent does not know fails its signature check).
+	//
+	// GatewayLedger is true when the org's AI gateway also enforces this cap
+	// (the budget row is projected into gw_budget_cap on a window that
+	// matches Period). The gateway's reservation ledger then RECORDS every
+	// turn that went through the gateway, and the node composes
+	//
+	//	own spend on turns that did not go through the gateway
+	//	  + GatewayCommitted* (the gateway's settled plus held amount)
+	//	  + Spent* (the cross-machine baseline)
+	//
+	// instead of counting its gateway-routed turns a second time
+	// (internal/ledgerofrecord). False, the zero value, keeps the comparison
+	// the node made before this field existed.
+	GatewayLedger bool `json:"gateway_ledger,omitempty"`
+	// GatewayCommittedUSDMicros / GatewayCommittedTokens are the gateway's
+	// committed amount (settled plus held) for this cap's scope in its
+	// current window, integer micro-dollars as the gateway ledger keeps them.
+	// Zero with GatewayLedger true is an honest "the gateway has recorded
+	// nothing in this window".
+	GatewayCommittedUSDMicros int64 `json:"gateway_committed_usd_micros,omitempty"`
+	GatewayCommittedTokens    int64 `json:"gateway_committed_tokens,omitempty"`
+	// GatewayCommittedAsOf is when the server read the gateway figure,
+	// RFC3339 truncated to the minute (the SpentAsOf rule). The node applies
+	// the figure only inside ledgerofrecord.GatewayFigureMaxAge of it; a
+	// stale or undated figure composes to the pre-field comparison. It is the
+	// staleness bound's clock: overshoot across both paths is at most what the
+	// gateway can admit between this read and the node's next poll.
+	GatewayCommittedAsOf string `json:"gateway_committed_as_of,omitempty"`
 }
 
 // RevertExpiredGrant returns c with its grant overlay dropped when the grant

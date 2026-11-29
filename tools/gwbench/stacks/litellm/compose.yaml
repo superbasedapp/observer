@@ -1,0 +1,41 @@
+# LiteLLM proxy (MIT core), the current release at the pin: v1.111.0
+# (LITELLM_RELEASE_TAG in the image). Profiles:
+#   bare      the proxy with a master key (auth + forward), no database, no
+#             Redis, no callbacks; 2 uvicorn workers for the 2-CPU quota.
+#   bare-rust as bare with LITELLM_RUST_FIRST=true: the Rust front forwards
+#             every request to the Python proxy (labelled separately).
+#   governed  plus PostgreSQL (virtual keys, spend tracking) and Redis, a key
+#             with three budgets (key, user, team max_budget), set far above
+#             the run's spend.
+# Every container is network_mode: host on the same cpuset/quota as the
+# other systems under test (lib.sh).
+name: gwb-litellm
+x-sut: &sut
+  network_mode: host
+  cpuset: "${GWB_SUT_CPUSET:-2,3}"
+  cpus: "${GWB_SUT_CPUS:-2}"
+services:
+  litellm:
+    <<: *sut
+    image: litellm/litellm@sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46
+    volumes: ["${GWB_STATE:-/tmp/gwbench-state}/litellm/config.yaml:/app/config.yaml:ro"]
+    env_file: ["${GWB_STATE:-/tmp/gwbench-state}/litellm/db.env"]
+    environment:
+      LITELLM_MASTER_KEY: "${LITELLM_MASTER_KEY:?up.sh sets it}"
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+      LITELLM_RUST_FIRST: "${LITELLM_RUST_FIRST:-false}"
+      STORE_MODEL_IN_DB: "False"
+      LITELLM_LOG: "ERROR"
+      DISABLE_SCHEMA_UPDATE: "${LITELLM_DISABLE_SCHEMA_UPDATE:-true}"
+    command: ["--config", "/app/config.yaml", "--host", "127.0.0.1", "--port", "18400", "--num_workers", "${LITELLM_WORKERS:-2}"]
+  pg:
+    <<: *sut
+    profiles: ["governed"]
+    image: postgres:16@sha256:07abc3f43c9395b0bdbbab36bc25ddb0e8d83cd4fcafb5fb7d6abe14ff156dd8
+    environment: {POSTGRES_PASSWORD: pg, PGPORT: "55433", POSTGRES_DB: litellm}
+    command: ["postgres", "-c", "fsync=on", "-c", "synchronous_commit=on", "-c", "listen_addresses=127.0.0.1"]
+  redis:
+    <<: *sut
+    profiles: ["governed"]
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    command: ["redis-server", "--port", "16380", "--bind", "127.0.0.1", "--save", "", "--appendonly", "no"]

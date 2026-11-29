@@ -17,6 +17,6 @@
 // trusted from a client, and every string that came from a repository, a
 // scanner or an agent is cleaned before it is used.
 //
-// Ownership: all work on this module is done by a Sonnet 5.5 subagent at xhigh
-// effort (CLAUDE.md "Agent-run security assessments module: ownership rule").
+// Ownership: the module has its own ownership rule, which says who may edit it
+// (CLAUDE.md "Agent-run security assessments module: ownership rule").
 package secassess

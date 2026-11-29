@@ -1,0 +1,40 @@
+{
+  "usage": {
+    "topicPolicyUnits": 1,
+    "contentPolicyUnits": 1,
+    "wordPolicyUnits": 1,
+    "sensitiveInformationPolicyUnits": 1,
+    "sensitiveInformationPolicyFreeUnits": 0,
+    "contextualGroundingPolicyUnits": 0
+  },
+  "action": "GUARDRAIL_INTERVENED",
+  "actionReason": "Guardrail blocked.",
+  "outputs": [{"text": "Sorry, the model cannot answer this question."}],
+  "assessments": [
+    {
+      "topicPolicy": {
+        "topics": [{"name": "Investment Advice", "type": "DENY", "action": "BLOCKED", "detected": true}]
+      },
+      "contentPolicy": {
+        "filters": [
+          {"type": "INSULTS", "confidence": "HIGH", "filterStrength": "HIGH", "action": "BLOCKED", "detected": true},
+          {"type": "VIOLENCE", "confidence": "NONE", "filterStrength": "MEDIUM", "action": "NONE", "detected": false}
+        ]
+      },
+      "wordPolicy": {
+        "customWords": [{"match": "savings", "action": "BLOCKED", "detected": true}],
+        "managedWordLists": [{"match": "idiot", "type": "PROFANITY", "action": "BLOCKED", "detected": true}]
+      },
+      "sensitiveInformationPolicy": {
+        "piiEntities": [{"match": "jane.doe@example.com", "type": "EMAIL", "action": "ANONYMIZED", "detected": true}],
+        "regexes": [{"name": "Account Number", "match": "ACCT-0001", "regex": "ACCT-\\d+", "action": "BLOCKED", "detected": true}]
+      },
+      "invocationMetrics": {
+        "guardrailProcessingLatency": 212,
+        "usage": {"topicPolicyUnits": 1, "contentPolicyUnits": 1, "wordPolicyUnits": 1, "sensitiveInformationPolicyUnits": 1},
+        "guardrailCoverage": {"textCharacters": {"guarded": 74, "total": 74}}
+      }
+    }
+  ],
+  "guardrailCoverage": {"textCharacters": {"guarded": 74, "total": 74}}
+}

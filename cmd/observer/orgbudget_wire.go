@@ -318,6 +318,15 @@ func (h *orgBudgetHandle) apply(o orgclient.BudgetFetchOutcome) {
 	// Label-only: a breach of an org-authored window renders in the org's
 	// terms (finding A5). No number or decision depends on it.
 	h.guard.SetBudgetOrigins(guardBudgetOriginsOf(effective.Origins))
+	// ONE LEDGER (W2-LEDGER, review D2): the guard's budget lookup judges the
+	// body's gateway figures on the cadence this composition judged the
+	// cross-machine baseline on, and keeps a figure applied while the
+	// baseline composed beside it is (guardwire.go budgetGatewayLedger).
+	tie := budgetLedgerTie{binding: o.Binding, pushInterval: o.PushInterval}
+	if o.HaveBody {
+		tie.composedAt = caps.Now
+	}
+	publishBudgetLedgerTie(h.guard, tie)
 	// ONE COMPOSITION, ONE PUBLICATION (adversarial review of BUD-N, P2-6).
 	//
 	// The org's PER-TOOL / PER-MODEL caps and the cross-machine baseline are
@@ -447,6 +456,9 @@ func wireCLIBudgetPosture(ctx context.Context, b orgBundle, logger *slog.Logger)
 	b.client.SetBudgetPostureProvider(nodeInterventionPostureProvider(ctx, b.store, dbPath,
 		nodeBudgetPricingPostureProvider(dbPath, budgetWire.postureProvider())))
 	b.client.SetBudgetMaxDocumentAge(budgetDocumentMaxAge(b.cfg.Guard.Budget, logger))
+	// The guard's budget lookup composes the gateway figures (guardwire.go),
+	// so this node may ask for them (W2-LEDGER).
+	b.client.SetBudgetLedgerComposition(true)
 	primed, err := b.client.LoadPersistedBudget(ctx)
 	if err != nil {
 		logger.Warn("team budget: could not load the persisted document", "err", err)

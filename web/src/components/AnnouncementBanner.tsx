@@ -9,6 +9,8 @@ import {
 } from "@/lib/version";
 import type { StatusSnapshot } from "@/lib/types";
 import { useHostOS } from "@/lib/keyPlatform";
+import { announcementLink, announcementPath } from "@/lib/announcePath";
+import { GatedLink } from "@/components/GatedLink";
 import { Icon, Tooltip } from "@/components/primitives";
 import { X } from "lucide-react";
 
@@ -30,13 +32,19 @@ import { X } from "lucide-react";
 // needs no change for it.
 //
 // Content is rendered as PLAIN TEXT. No field is ever interpreted as
-// HTML or markdown, and the optional link is a single https anchor —
-// the plan (§6) records "rich bodies" as a deliberate non-goal.
+// HTML or markdown, and the optional link is a single one — the plan (§6)
+// records "rich bodies" as a deliberate non-goal. The link is the in-app
+// `path` when there is one (a router link through the visibility gate,
+// L-266 item 2), else the https `url` ("Details").
 const ACK_KEY = "sb_announce_ack";
 
 type AnnouncementsResponse = {
   announcements?: ReleaseAnnouncement[] | null;
 };
+
+/** BannerAnnouncement is a validated announcement plus its optional in-app
+ *  path (lib/announcePath.ts), read from the same row. */
+export type BannerAnnouncement = ReleaseAnnouncement & { path?: string };
 
 function acks(): Record<string, true> {
   try {
@@ -66,17 +74,18 @@ const SEVERITY_RANK: Record<ReleaseAnnouncement["severity"], number> = {
 // applies the same https-only rule to every rail.
 export function mergeAnnouncements(
   ...sources: (ReleaseAnnouncement[] | ReleaseAnnouncement | null | undefined)[]
-): ReleaseAnnouncement[] {
+): BannerAnnouncement[] {
   const now = Date.now();
   const seen = new Set<string>();
-  const out: ReleaseAnnouncement[] = [];
+  const out: BannerAnnouncement[] = [];
   for (const src of sources) {
     if (!src) continue;
     for (const raw of Array.isArray(src) ? src : [src]) {
       const a = parseAnnouncement(raw, now);
       if (!a || seen.has(a.id)) continue;
       seen.add(a.id);
-      out.push(a);
+      const path = announcementPath(raw);
+      out.push(path ? { ...a, path } : a);
     }
   }
   return out.sort((x, y) => {
@@ -144,7 +153,6 @@ export function AnnouncementBanner() {
   const showing = merged.find((a) => !acked[a.id]);
   if (!showing) return null;
 
-  const style = severityClasses(showing.severity);
   const dismiss = () => {
     const next = acks();
     next[showing.id] = true;
@@ -156,6 +164,21 @@ export function AnnouncementBanner() {
     bump((n) => n + 1);
   };
 
+  return <AnnouncementStrip announcement={showing} onDismiss={dismiss} />;
+}
+
+/** AnnouncementStrip renders one announcement: the severity label, the
+ *  plain-text title and body, its one link and Dismiss. */
+export function AnnouncementStrip({
+  announcement: a,
+  onDismiss,
+}: {
+  announcement: BannerAnnouncement;
+  onDismiss: () => void;
+}) {
+  const style = severityClasses(a.severity);
+  const link = announcementLink(a);
+  const linkClass = "shrink-0 text-[11px] font-medium text-accent hover:text-accent-strong";
   return (
     <div
       className={`flex items-center gap-2 border-b px-4 py-1.5 text-[11.5px] text-fg-2 ${style.strip}`}
@@ -163,24 +186,32 @@ export function AnnouncementBanner() {
     >
       <span className={style.label}>{style.text}</span>
       <span className="min-w-0 truncate">
-        <span className="font-medium text-fg-1">{showing.title}</span>
-        {showing.body ? ` - ${showing.body}` : ""}
+        <span className="font-medium text-fg-1">{a.title}</span>
+        {a.body ? ` - ${a.body}` : ""}
       </span>
       <div className="flex-1" />
-      {showing.url && (
+      {link?.kind === "path" && (
+        // managed={null}: where the organization hides that page and has no
+        // online equivalent, the banner offers no link rather than a dead one.
+        <GatedLink to={link.to} managed={null} className={linkClass} data-testid="announcement-path">
+          {link.label} →
+        </GatedLink>
+      )}
+      {link?.kind === "url" && (
         <a
-          href={showing.url}
+          href={link.href}
           target="_blank"
           rel="noopener noreferrer"
-          className="shrink-0 text-[11px] font-medium text-accent hover:text-accent-strong"
+          className={linkClass}
+          data-testid="announcement-url"
         >
-          Details →
+          {link.label} →
         </a>
       )}
       <Tooltip content="Dismiss">
         <button
           type="button"
-          onClick={dismiss}
+          onClick={onDismiss}
           aria-label="Dismiss announcement"
           className="inline-flex shrink-0 items-center rounded-2 border border-line-2 bg-bg-2 px-1.5 py-1 text-fg-2 hover:bg-bg-3"
         >

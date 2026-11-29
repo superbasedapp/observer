@@ -43,6 +43,7 @@ import { ProcessCaptureEstimateCard } from "./settings/ProcessCaptureEstimateCar
 import { ShellWrapCard } from "./settings/ShellWrapCard";
 import { SDK_DESTINATION_FIELDS, SdkDestinationCard } from "./settings/SdkDestinationCard";
 import { FocusSection } from "./settings/FocusSection";
+import { AppearanceCard } from "./settings/AppearanceCard";
 import { AppsSwitchCard } from "./settings/AppsSwitchCard";
 import { ComponentsSetupCard } from "@/components/ComponentsSetupCard";
 import { PRODUCT_NAMES } from "@shared/lib/productNames";
@@ -219,9 +220,10 @@ type SectionDef = {
 };
 
 // SECTION_ALIASES maps a requested `?section=` to the section that renders
-// it: "account" is the user-facing name of the enrolment section, and the
-// old Cloud Intelligence links land on Account, where it lives now.
-const SECTION_ALIASES: Record<string, SectionId> = { account: "enrolment", cloud: "enrolment" };
+// it: "account" is the user-facing name of the enrolment section, the old
+// Cloud Intelligence links land on Account, where it lives now, and
+// "appearance" (theme and Compact, L-266 item 7) is a card of General.
+const SECTION_ALIASES: Record<string, SectionId> = { account: "enrolment", cloud: "enrolment", appearance: "general" };
 
 function resolveSectionAlias(requested: string | null): string | null {
   if (requested == null) return null;
@@ -237,7 +239,7 @@ const SECTIONS: SectionDef[] = [
     icon: Compass,
     about: {
       summary:
-        "What you use superbased for: AI coding agents, the AI apps and agents you build, or both. It decides what the Overview's getting-started steps and the navigation show first. Nothing is turned off and no page is hidden.",
+        "What you use superbased for: AI coding agents, the AI apps and agents you build, or both. It decides what the Overview's getting-started steps and the navigation show first. Nothing is turned off and no page is hidden. Appearance (theme and Compact) is here too.",
       whenModified:
         "You came for coding agents and now build an AI app too (or the other way round), or you want the getting-started steps back after Hide.",
       behavior:
@@ -860,6 +862,8 @@ export function SettingsPage() {
               {active === "general" && (
                 <div className="space-y-4">
                   <FocusSection readOnly={readOnly} />
+                  {/* Theme and Compact, per browser (L-266 item 7). */}
+                  <AppearanceCard />
                   {/* The components pointer that was on the Overview (plan
                       section 6): first-run screens are for results. */}
                   <ComponentsSetupCard />

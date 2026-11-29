@@ -1,0 +1,9 @@
+#0 framing
+#1 content
+    refusal(0,0) "I can't help with that." path=[choices 0 delta refusal]
+#2 undecoded why="unmodelled choice field logprobs"
+#3 content done_choice=[0]
+#4 framing
+#5 framing done_all
+parts:
+  refusal(0,0) name="" text="I can't help with that."

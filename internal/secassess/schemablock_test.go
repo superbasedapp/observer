@@ -190,10 +190,15 @@ func TestSchemaBlockFollowsTheHelper(t *testing.T) {
 
 // TestSchemaBlockRefusesAKindWithoutAModel: a SARIF contract has no block.
 func TestSchemaBlockRefusesAKindWithoutAModel(t *testing.T) {
-	for _, c := range []Contract{"", ContractSARIF} {
+	// An LLM red team run has a model file but no agent writes it: Observer does,
+	// so there is no block to give an agent and no example of one.
+	for _, c := range []Contract{"", ContractSARIF, ContractLLMRT} {
 		if b, err := SchemaBlock(SchemaInput{Contract: c, RunID: modelRun}); err == nil || b != "" {
 			t.Errorf("contract %q: block %q, err %v", c, b, err)
 		}
+	}
+	if ex := SchemaExample(SchemaInput{Contract: ContractLLMRT, RunID: modelRun}); ex != "" {
+		t.Errorf("an LLM red team run has an example: %q", ex)
 	}
 }
 

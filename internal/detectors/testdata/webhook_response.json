@@ -1,0 +1,7 @@
+{
+  "blocked": true,
+  "findings": [
+    {"segment": 1, "category": "Prompt_Injection", "score": 0.97, "start": 0, "end": 28, "blocked": true},
+    {"segment": 0, "category": "address", "start": 18, "end": 35}
+  ]
+}

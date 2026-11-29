@@ -439,6 +439,21 @@ func TestRedactKeepTable(t *testing.T) {
 	if redactKept(reflect.TypeOf(Threat{}), "Title") || !redactKept(reflect.TypeOf(Threat{}), "ID") {
 		t.Error("the title of a threat is text and its id is a key")
 	}
+	// An LLM red team attempt keeps its ids and its words, and hides every text a
+	// target or a pack can put in it.
+	for _, f := range []string{"ID", "Probe", "Chain", "Outcome", "Layer", "Detectors", "Failure", "Decision"} {
+		if !redactKept(reflect.TypeOf(LLMRTAttempt{}), f) {
+			t.Errorf("LLMRTAttempt.%s is a key and must be kept", f)
+		}
+	}
+	for _, f := range []string{"Code", "Criterion", "Rule", "Tools", "Model", "Excerpt"} {
+		if redactKept(reflect.TypeOf(LLMRTAttempt{}), f) {
+			t.Errorf("LLMRTAttempt.%s is text and must be redacted", f)
+		}
+	}
+	if redactKept(reflect.TypeOf(LLMRTDocTarget{}), "Label") || !redactKept(reflect.TypeOf(LLMRTDocTarget{}), "Kind") {
+		t.Error("the label of a target is text and its kind is a key")
+	}
 	bad := map[reflect.Type][]string{reflect.TypeOf(Threat{}): {"Missing", "Nope"}}
 	saved := redactKeep
 	defer func() { redactKeep = saved }()

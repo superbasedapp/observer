@@ -18,6 +18,10 @@ import (
 // chatCompletionsJudge is the judge client.
 type chatCompletionsJudge = judgeclient.Client
 
+// judgeTurnRequest is one structured judge turn (judgeclient.TurnRequest):
+// the admission judge's content kept out of the rubric's message.
+type judgeTurnRequest = judgeclient.TurnRequest
+
 // judgeMaxPromptBytes caps the prompt sent to a remote judge.
 const judgeMaxPromptBytes = judgeclient.RemoteMaxPromptBytes
 

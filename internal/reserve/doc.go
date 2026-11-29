@@ -27,9 +27,17 @@
 //     never clamped; an underrun refunds the rest), a settle that cannot say
 //     what it cost keeps the worst case, a release or expiry refunds all of
 //     it, a reconciliation books the worst case.
+//     A hold a reconciliation swept (HoldSwept) may still get its real
+//     outcome once: that close corrects the estimate already booked
+//     (Settlement.Corrects), and a second reconciliation is a no-op.
+//   - clampRules decide whether a hold a hard cap cannot cover may be
+//     admitted with its output lowered (AI gateway seam S-5): the switch,
+//     terms that can size an output, a full fit (no clamp), a clamp to the
+//     tightest hard cap's headroom down to the caller's floor, or a refusal.
 //   - replayRules decide a request key seen before: fresh, rejoin the open
 //     hold, or refuse as a replay or as in flight.
-//   - windowRules key an instant into a daily, monthly or live bucket in a
+//   - windowRules key an instant into a daily, monthly, weekly (ISO),
+//     quarterly, lifetime or live bucket in a
 //     given location.
 //
 // How the two ledgers differ is DATA on these types, never a second code

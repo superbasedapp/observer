@@ -1,0 +1,538 @@
+{
+  "tokenizer": "sbo-bytes4-v1",
+  "fixture": "catalog508.json",
+  "k": 5,
+  "rule": "per task: 1 search_tools call (k=5), then 1 call of the found tool (call_tool in search mode, call() inside execute_code in code mode); 10 tasks per size, targets spread evenly over the first N tools; query = the target name's words after the first (odd tasks add the first word)",
+  "sizes": [
+    {
+      "tools": 10,
+      "tasks": [
+        {
+          "query": "summarize document",
+          "target": "chat_summarize_document",
+          "hits": [
+            "chat_summarize_document",
+            "tickets_summarize_ticket"
+          ],
+          "found": true,
+          "result_tokens": 559
+        },
+        {
+          "query": "comment dashboard inventory",
+          "target": "inventory_comment_dashboard",
+          "hits": [
+            "inventory_comment_dashboard"
+          ],
+          "found": true,
+          "result_tokens": 480
+        },
+        {
+          "query": "assign schedule",
+          "target": "shipping_assign_schedule",
+          "hits": [
+            "shipping_assign_schedule"
+          ],
+          "found": true,
+          "result_tokens": 183
+        },
+        {
+          "query": "search folders hr",
+          "target": "hr_search_folders",
+          "hits": [
+            "hr_search_folders",
+            "orders_search_shipments",
+            "inventory_comment_dashboard"
+          ],
+          "found": true,
+          "result_tokens": 730
+        },
+        {
+          "query": "export queries",
+          "target": "analytics_export_queries",
+          "hits": [
+            "analytics_export_queries",
+            "calendar_export_employees",
+            "chat_summarize_document"
+          ],
+          "found": true,
+          "result_tokens": 593
+        },
+        {
+          "query": "archive record calendar",
+          "target": "calendar_archive_record",
+          "hits": [
+            "calendar_archive_record",
+            "calendar_export_employees",
+            "deploy_reject_release"
+          ],
+          "found": true,
+          "result_tokens": 544
+        },
+        {
+          "query": "search shipments",
+          "target": "orders_search_shipments",
+          "hits": [
+            "orders_search_shipments",
+            "hr_search_folders",
+            "inventory_comment_dashboard"
+          ],
+          "found": true,
+          "result_tokens": 730
+        },
+        {
+          "query": "summarize ticket tickets",
+          "target": "tickets_summarize_ticket",
+          "hits": [
+            "tickets_summarize_ticket",
+            "chat_summarize_document"
+          ],
+          "found": true,
+          "result_tokens": 559
+        },
+        {
+          "query": "export employees",
+          "target": "calendar_export_employees",
+          "hits": [
+            "calendar_export_employees",
+            "analytics_export_queries",
+            "chat_summarize_document"
+          ],
+          "found": true,
+          "result_tokens": 593
+        },
+        {
+          "query": "reject release deploy",
+          "target": "deploy_reject_release",
+          "hits": [
+            "deploy_reject_release"
+          ],
+          "found": true,
+          "result_tokens": 157
+        }
+      ]
+    },
+    {
+      "tools": 100,
+      "tasks": [
+        {
+          "query": "summarize document",
+          "target": "chat_summarize_document",
+          "hits": [
+            "chat_summarize_document",
+            "calendar_summarize_customer",
+            "hr_summarize_category",
+            "shipping_summarize_entry",
+            "deploy_summarize_event"
+          ],
+          "found": true,
+          "result_tokens": 1359
+        },
+        {
+          "query": "tag category payments",
+          "target": "payments_tag_category",
+          "hits": [
+            "payments_tag_category",
+            "hr_summarize_category",
+            "surveys_archive_category",
+            "assets_tag_schedule",
+            "shipping_tag_comment"
+          ],
+          "found": true,
+          "result_tokens": 1478
+        },
+        {
+          "query": "restore query",
+          "target": "analytics_restore_query",
+          "hits": [
+            "analytics_restore_query",
+            "inventory_archive_query",
+            "catalog_schedule_query",
+            "orders_restore_channel",
+            "wiki_comment_query"
+          ],
+          "found": true,
+          "result_tokens": 1857
+        },
+        {
+          "query": "publish category crm",
+          "target": "crm_publish_category",
+          "hits": [
+            "crm_publish_category",
+            "crm_publish_budget",
+            "projects_publish_note",
+            "hr_summarize_category",
+            "surveys_archive_category"
+          ],
+          "found": true,
+          "result_tokens": 1457
+        },
+        {
+          "query": "archive category",
+          "target": "shipping_archive_category",
+          "hits": [
+            "surveys_archive_category",
+            "shipping_archive_category",
+            "calendar_archive_record",
+            "hr_summarize_category",
+            "notes_archive_report"
+          ],
+          "found": true,
+          "result_tokens": 791
+        },
+        {
+          "query": "list events contacts",
+          "target": "contacts_list_events",
+          "hits": [
+            "contacts_list_events",
+            "contacts_list_shipments",
+            "forms_list_webhooks",
+            "tickets_list_projects",
+            "payments_list_metrics"
+          ],
+          "found": true,
+          "result_tokens": 757
+        },
+        {
+          "query": "archive report",
+          "target": "notes_archive_report",
+          "hits": [
+            "notes_archive_report",
+            "calendar_archive_record",
+            "surveys_archive_category",
+            "tickets_archive_employee",
+            "inventory_archive_query"
+          ],
+          "found": true,
+          "result_tokens": 1320
+        },
+        {
+          "query": "get payment assets",
+          "target": "assets_get_payment",
+          "hits": [
+            "assets_get_payment",
+            "assets_schedule_payment",
+            "calendar_get_shipment",
+            "assets_tag_schedule",
+            "assets_publish_project"
+          ],
+          "found": true,
+          "result_tokens": 1177
+        },
+        {
+          "query": "update team",
+          "target": "payments_update_team",
+          "hits": [
+            "payments_update_team",
+            "assets_update_account",
+            "shipping_comment_team",
+            "analytics_update_account",
+            "support_update_event"
+          ],
+          "found": true,
+          "result_tokens": 679
+        },
+        {
+          "query": "list metrics payments",
+          "target": "payments_list_metrics",
+          "hits": [
+            "payments_list_metrics",
+            "contacts_list_shipments",
+            "forms_list_webhooks",
+            "tickets_list_projects",
+            "contacts_list_events"
+          ],
+          "found": true,
+          "result_tokens": 757
+        }
+      ]
+    },
+    {
+      "tools": 500,
+      "tasks": [
+        {
+          "query": "summarize document",
+          "target": "chat_summarize_document",
+          "hits": [
+            "chat_summarize_document",
+            "analytics_restore_document",
+            "billing_archive_document",
+            "billing_create_document",
+            "calendar_schedule_document"
+          ],
+          "found": true,
+          "result_tokens": 1410
+        },
+        {
+          "query": "list events contacts",
+          "target": "contacts_list_events",
+          "hits": [
+            "contacts_list_events",
+            "contacts_list_shipments",
+            "contacts_list_records",
+            "forms_list_webhooks",
+            "tickets_list_projects"
+          ],
+          "found": true,
+          "result_tokens": 1183
+        },
+        {
+          "query": "comment user",
+          "target": "shipping_comment_user",
+          "hits": [
+            "shipping_comment_user",
+            "calendar_approve_user",
+            "calendar_publish_comment",
+            "inventory_comment_dashboard",
+            "notes_restore_user"
+          ],
+          "found": true,
+          "result_tokens": 2035
+        },
+        {
+          "query": "approve file assets",
+          "target": "assets_approve_file",
+          "hits": [
+            "assets_approve_file",
+            "assets_approve_asset",
+            "assets_approve_metric",
+            "files_approve_asset",
+            "calendar_approve_survey"
+          ],
+          "found": true,
+          "result_tokens": 1110
+        },
+        {
+          "query": "import shipments",
+          "target": "docs_import_shipments",
+          "hits": [
+            "docs_import_shipments",
+            "assets_import_templates",
+            "chat_import_events",
+            "crm_import_entries",
+            "logs_import_forms"
+          ],
+          "found": true,
+          "result_tokens": 638
+        },
+        {
+          "query": "update query billing",
+          "target": "billing_update_query",
+          "hits": [
+            "billing_update_query",
+            "billing_update_account",
+            "hr_update_query",
+            "billing_update_payment",
+            "inventory_archive_query"
+          ],
+          "found": true,
+          "result_tokens": 1759
+        },
+        {
+          "query": "delete label",
+          "target": "inventory_delete_label",
+          "hits": [
+            "payments_delete_label",
+            "inventory_delete_label",
+            "contacts_tag_label",
+            "logs_delete_account",
+            "payments_update_label"
+          ],
+          "found": true,
+          "result_tokens": 2619
+        },
+        {
+          "query": "export labels chat",
+          "target": "chat_export_labels",
+          "hits": [
+            "chat_export_labels",
+            "contacts_export_assets",
+            "analytics_export_queries",
+            "calendar_export_employees",
+            "catalog_export_contacts"
+          ],
+          "found": true,
+          "result_tokens": 1143
+        },
+        {
+          "query": "get category",
+          "target": "chat_get_category",
+          "hits": [
+            "inventory_get_category",
+            "reports_get_category",
+            "chat_get_category",
+            "logs_schedule_category",
+            "shipping_get_attachment"
+          ],
+          "found": true,
+          "result_tokens": 2020
+        },
+        {
+          "query": "tag category projects",
+          "target": "projects_tag_category",
+          "hits": [
+            "projects_tag_category",
+            "wiki_tag_category",
+            "projects_tag_note",
+            "projects_tag_query",
+            "payments_tag_category"
+          ],
+          "found": true,
+          "result_tokens": 1950
+        }
+      ]
+    },
+    {
+      "tools": 508,
+      "tasks": [
+        {
+          "query": "summarize document",
+          "target": "chat_summarize_document",
+          "hits": [
+            "chat_summarize_document",
+            "analytics_restore_document",
+            "billing_archive_document",
+            "billing_create_document",
+            "calendar_schedule_document"
+          ],
+          "found": true,
+          "result_tokens": 1410
+        },
+        {
+          "query": "list events contacts",
+          "target": "contacts_list_events",
+          "hits": [
+            "contacts_list_events",
+            "contacts_list_shipments",
+            "contacts_list_records",
+            "docs_list_queries",
+            "forms_list_webhooks"
+          ],
+          "found": true,
+          "result_tokens": 1736
+        },
+        {
+          "query": "summarize file",
+          "target": "notes_summarize_file",
+          "hits": [
+            "notes_summarize_file",
+            "catalog_summarize_file",
+            "assets_approve_file",
+            "files_summarize_team",
+            "calendar_summarize_customer"
+          ],
+          "found": true,
+          "result_tokens": 1394
+        },
+        {
+          "query": "schedule category logs",
+          "target": "logs_schedule_category",
+          "hits": [
+            "logs_schedule_category",
+            "logs_schedule_order",
+            "logs_restore_schedule",
+            "logs_schedule_label",
+            "logs_tag_schedule"
+          ],
+          "found": true,
+          "result_tokens": 1395
+        },
+        {
+          "query": "get asset",
+          "target": "catalog_get_asset",
+          "hits": [
+            "deploy_get_asset",
+            "catalog_get_asset",
+            "docs_get_asset",
+            "assets_get_payment",
+            "tickets_delete_asset"
+          ],
+          "found": true,
+          "result_tokens": 945
+        },
+        {
+          "query": "approve asset assets",
+          "target": "assets_approve_asset",
+          "hits": [
+            "assets_approve_asset",
+            "assets_approve_file",
+            "assets_approve_metric",
+            "docs_export_assets",
+            "files_approve_asset"
+          ],
+          "found": true,
+          "result_tokens": 1640
+        },
+        {
+          "query": "export notes",
+          "target": "assets_export_notes",
+          "hits": [
+            "assets_export_notes",
+            "analytics_export_queries",
+            "calendar_export_employees",
+            "catalog_export_contacts",
+            "chat_export_labels"
+          ],
+          "found": true,
+          "result_tokens": 1181
+        },
+        {
+          "query": "comment account orders",
+          "target": "orders_comment_account",
+          "hits": [
+            "orders_comment_account",
+            "orders_comment_customer",
+            "inventory_comment_dashboard",
+            "assets_update_account",
+            "calendar_publish_comment"
+          ],
+          "found": true,
+          "result_tokens": 1392
+        },
+        {
+          "query": "create schedule",
+          "target": "calendar_create_schedule",
+          "hits": [
+            "calendar_create_schedule",
+            "hr_create_schedule",
+            "forms_schedule_schedule",
+            "analytics_create_item",
+            "assets_schedule_payment"
+          ],
+          "found": true,
+          "result_tokens": 1310
+        },
+        {
+          "query": "tag metric tickets",
+          "target": "tickets_tag_metric",
+          "hits": [
+            "tickets_tag_metric",
+            "tickets_tag_message",
+            "crm_tag_metric",
+            "orders_tag_metric",
+            "crm_comment_metric"
+          ],
+          "found": true,
+          "result_tokens": 2149
+        }
+      ]
+    }
+  ],
+  "cap_probes": {
+    "tools": 508,
+    "tasks": [
+      {
+        "query": "inventory_get_item",
+        "target": "inventory_get_item",
+        "hits": [
+          "inventory_get_item",
+          "inventory_get_category",
+          "inventory_publish_item",
+          "inventory_import_items",
+          "analytics_create_item"
+        ],
+        "found": true,
+        "result_tokens": 3571
+      }
+    ]
+  }
+}

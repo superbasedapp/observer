@@ -17,6 +17,13 @@
 //     decoded slice to Merge as one more source. Nothing here knows the
 //     org types exist.
 //
+// Where a feature banner points (L-266, item 2): at the feature, inside the
+// dashboard (Path, an in-app route such as "/code-security", rendered as a
+// router link), or at superbased.app/docs (URL). Never at a GitHub release
+// page: release notes age, name old versions and send a fresh install
+// back in time. TestReleaseBannersNeverLinkAReleasePage holds rail R1 to
+// it; rail R2's copy in npm/observer/package.json follows the same rule.
+//
 // The one thing this package must never grow is an outbound call: an
 // unsolicited fetch to a SuperBased-controlled host is precisely the
 // phone-home class PRIVACY.md, `observer privacy` and the

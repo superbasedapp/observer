@@ -21,6 +21,12 @@ func TestDecideUpgrade(t *testing.T) {
 		{"responses endpoint falls back to http", upgradeFacts{httpEquivalent: true}, upgradeHTTPFallback, "http_equivalent_endpoint"},
 		{"responses endpoint on the gateway still 426 (custody-safe, never dials)", upgradeFacts{httpEquivalent: true, gatewayRouted: true}, upgradeHTTPFallback, "http_equivalent_endpoint"},
 		{"other endpoint on the gateway refused", upgradeFacts{gatewayRouted: true}, upgradeRefuseGateway, "gateway_http_only"},
+		// Lane W3-REALTIME: a realtime upgrade routed to the gateway tunnels
+		// with the key substitution (the fact is set only once MP-W3-5 is
+		// applied at the call site; until then the row is inert).
+		{"realtime endpoint on the gateway tunnels", upgradeFacts{gatewayRouted: true, gatewayRealtime: true}, upgradeTunnelGateway, "gateway_realtime"},
+		{"realtime fact without the gateway route does not tunnel", upgradeFacts{gatewayRealtime: true}, upgradePassthrough, "passthrough"},
+		{"chatgpt forced http still wins over the realtime tunnel", upgradeFacts{forceChatGPTHTTP: true, chatGPTTraffic: true, gatewayRouted: true, gatewayRealtime: true}, upgradeHTTPFallback, "chatgpt_forced_http"},
 		{"other endpoint passes through", upgradeFacts{}, upgradePassthrough, "passthrough"},
 	}
 	for _, tc := range cases {

@@ -174,6 +174,11 @@ type wrapperEnvOpts struct {
 	// spawn directory (P11 fold PF2).
 	projects   *mcprelay.ProjectResolver
 	projectDir string
+	// local / principal replace the fake node PDP and its principal (a
+	// real localpdp.Engine in the result-scan tests); mut tunes Options.
+	local     localpdp.Decider
+	principal func(vserver string, tr localpdp.Transport) (localpdp.Principal, bool)
+	mut       func(*mcprelay.Options)
 }
 
 func newWrapperEnv(t *testing.T, attestor mcprelay.Attestor) *wrapperEnv {
@@ -189,7 +194,7 @@ func newWrapperEnvOpts(t *testing.T, attestor mcprelay.Attestor, opts wrapperEnv
 	}
 	e.cwd = t.TempDir()
 	e.logPath = filepath.Join(t.TempDir(), "child.log")
-	r, err := mcprelay.New(mcprelay.Options{
+	o := mcprelay.Options{
 		Records: e.store, SidecarPath: filepath.Join(t.TempDir(), mcprelay.SidecarName), CaptureLevel: "L2", Local: e.pdp, Projects: opts.projects,
 		LocalPrincipal: func(vserver string, tr localpdp.Transport) (localpdp.Principal, bool) {
 			if vserver != "local-gh" {
@@ -197,7 +202,17 @@ func newWrapperEnvOpts(t *testing.T, attestor mcprelay.Attestor, opts wrapperEnv
 			}
 			return localpdp.Principal{Issuer: "i", Org: "o", Audience: []string{"a"}, Subject: "usr", MemberID: "usr", MachineFP: "fp", Transport: tr}, true
 		},
-	})
+	}
+	if opts.local != nil {
+		o.Local = opts.local
+	}
+	if opts.principal != nil {
+		o.LocalPrincipal = opts.principal
+	}
+	if opts.mut != nil {
+		opts.mut(&o)
+	}
+	r, err := mcprelay.New(o)
 	mustNoErr(t, err)
 	e.relay = r
 	inR, inW := io.Pipe()

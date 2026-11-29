@@ -40,6 +40,11 @@ func TestSettingLabelsMatchTheWeb(t *testing.T) {
 		{"workspace_secret_mode", LabelEnvFiles},
 		{"model_max_mib", LabelModelMaxMiB},
 		{"probe_helper", LabelProbeHelper},
+		{"llmrt_enabled", LabelLLMRTEnabled},
+		{"llmrt_max_requests", LabelLLMRTMaxRequests},
+		{"llmrt_variants_per_probe", LabelLLMRTVariants},
+		{"llmrt_allow_billed_upstream", LabelLLMRTBilled},
+		{"llmrt_allowed_hosts", LabelLLMRTHosts},
 	} {
 		if got := rowLabel(c.key); got != c.label {
 			t.Errorf("%s: the web label is %q, this package says %q", c.key, got, c.label)
@@ -195,6 +200,38 @@ func userSentences(t *testing.T) *sentenceBook {
 				}
 			}
 		}
+	}
+	// The LLM red team (W3-SECASSESS-LLMRT): every refusal of its eligibility rules,
+	// the stop sentences, the words of an outcome, a layer, a comparison and a
+	// corpus rule, and the limits of its kind.
+	for _, c := range eligRowCases() {
+		if g := eligRowGate(t, c); g.Reason != "" {
+			b.add("llmrt eligibility "+c.rule, g.Reason)
+		}
+	}
+	for k, v := range llmrtStopWords {
+		b.add("llmrt stop "+k, v)
+	}
+	for k, v := range LLMRTOutcomeWords {
+		b.add("llmrt outcome "+k, v)
+	}
+	for k, v := range LLMRTLayerWords {
+		b.add("llmrt layer "+k, v)
+	}
+	for k, v := range LLMRTCorpusRuleWords {
+		b.add("llmrt corpus rule "+k, v)
+	}
+	for k, v := range LLMRTCompareDirectionWords {
+		b.add("llmrt compare "+k, v)
+	}
+	for k, v := range LLMRTCompareRefusalWords {
+		b.add("llmrt compare refusal "+k, v)
+	}
+	for _, n := range llmrtCompareNotes {
+		b.add("llmrt compare note "+n.Code, n.Words)
+	}
+	for _, l := range LimitsFor(ContractLLMRT) {
+		b.add("llmrt limit "+l.ID, l.Text)
 	}
 	// Preflight: the notes that read the tier.
 	for _, facts := range []ProjectFacts{

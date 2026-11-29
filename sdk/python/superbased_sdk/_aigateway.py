@@ -140,6 +140,19 @@ def _machine_lane(local: Any, upstream: str) -> str:
     return ""
 
 
+# The address each destination resolves to after an explicit or environment
+# URL, tried in order (the shared cases in sdk/contract/ai-gateway-cases.json):
+# online is the organization's address only (never the machine's lane), local
+# the machine's app lane only, and both the machine's app lane first and then
+# the organization's address (before, both with no machine lane was
+# not_configured).
+_DESTINATION_SOURCES: Mapping[str, Tuple[str, ...]] = {
+    "online": (SOURCE_ORG,),
+    "local": (SOURCE_MACHINE,),
+    "both": (SOURCE_MACHINE, SOURCE_ORG),
+}
+
+
 def resolve_endpoint(
     provider: str,
     *,
@@ -175,19 +188,20 @@ def resolve_endpoint(
         "organization's address (SUPERBASED_ORG_URL or `observer sdk sign-in`), or add an app lane on this "
         "machine (`observer apps lane add`)"
     )
-    if destination == "online":
-        org = (org_url or "").strip().rstrip("/")
-        if not org or url_problem(org):
-            return None, NOT_CONFIGURED, not_configured
-        if not up:
-            return None, UPSTREAM_REQUIRED, f"the {fam} client has no default upstream: name one"
-        return GatewayEndpoint(f"{org}{_AI_PATH_LANE}/{up}{suffix}", SOURCE_ORG, up), "", ""
-    if destination in ("local", "both"):
-        if not up:
-            return None, UPSTREAM_REQUIRED, f"the {fam} client has no default upstream: name one"
-        base = _machine_lane(local() if local is not None else None, up)
-        if base:
-            return GatewayEndpoint(base + suffix, SOURCE_MACHINE, up), "", ""
+    for source in _DESTINATION_SOURCES.get(destination, ()):
+        if source == SOURCE_ORG:
+            org = (org_url or "").strip().rstrip("/")
+            if not org or url_problem(org):
+                continue
+            if not up:
+                return None, UPSTREAM_REQUIRED, f"the {fam} client has no default upstream: name one"
+            return GatewayEndpoint(f"{org}{_AI_PATH_LANE}/{up}{suffix}", SOURCE_ORG, up), "", ""
+        if source == SOURCE_MACHINE:
+            if not up:
+                return None, UPSTREAM_REQUIRED, f"the {fam} client has no default upstream: name one"
+            base = _machine_lane(local() if local is not None else None, up)
+            if base:
+                return GatewayEndpoint(base + suffix, SOURCE_MACHINE, up), "", ""
     return None, NOT_CONFIGURED, not_configured
 
 
@@ -212,7 +226,9 @@ def gateway_endpoint(provider: str, upstream: Optional[str] = None, *, url: Opti
        SDK already uses: ``org_url=``, ``SUPERBASED_ORG_URL`` or the sign-in
        key file);
     4. this machine's app lane for the upstream, from its loopback discovery
-       answer, when the destination is ``local`` or ``both``.
+       answer, when the destination is ``local`` or ``both``;
+    5. the organization's address, when the destination is ``both`` and this
+       machine has no app lane for the upstream.
 
     The destination is ``init()``'s, or the one the environment resolves
     before ``init()``. Raises ``GatewayNotConfigured`` when nothing applies; it
@@ -364,6 +380,8 @@ MODEL_NOT_ALLOWED = "model_not_allowed"
 ADMISSION_DENIED = "admission_denied"
 PLAN_REQUIRED = "plan_required"
 QUOTA_EXCEEDED = "quota_exceeded"
+RUN_KILLED = "run_killed"  # 409: the run (or a run above it) was killed
+RUN_LIMIT_EXCEEDED = "run_limit_exceeded"  # 429: a run cap was reached
 OTHER = "other"
 
 AIGW_QUOTA_EXCEEDED = _planrefusal.AIGW_QUOTA_EXCEEDED
@@ -376,13 +394,16 @@ _KINDS: Dict[str, Tuple[int, str]] = {
     "admission_denied": (403, ADMISSION_DENIED),
     _planrefusal.PLAN_REQUIRED: (403, PLAN_REQUIRED),
     AIGW_QUOTA_EXCEEDED: (429, QUOTA_EXCEEDED),
+    "run_killed": (409, RUN_KILLED),
+    "run_limit_exceeded": (429, RUN_LIMIT_EXCEEDED),
 }
 
 
 @dataclass(frozen=True)
 class GatewayBudget:
-    """The cap a 402 refusal names, in the cap's own unit (``usd`` or
-    ``tokens``). A ``remaining`` below zero is how far calls already let
+    """The cap a 402 refusal (or a 429 ``run_limit_exceeded``) names, in the
+    cap's own unit (``usd``, ``tokens``, ``requests``, or ``wall_clock``,
+    which carries no numbers). A ``remaining`` below zero is how far calls already let
     through went past the cap; None means the body did not say."""
 
     level: Optional[str] = None
@@ -398,9 +419,10 @@ class GatewayRefusalError(RuntimeError):
 
     ``kind`` is ``budget_exceeded`` (402), ``model_not_allowed``,
     ``admission_denied``, ``plan_required`` (403), ``quota_exceeded`` (429,
-    the organization's monthly allowance) or ``other``; ``code`` the gateway's
+    the organization's monthly allowance), ``run_killed`` (409),
+    ``run_limit_exceeded`` (429, a run cap) or ``other``; ``code`` the gateway's
     reason; ``request_id`` its ``X-SBO-Request-Id``; ``retry_after`` the
-    Retry-After header in seconds. ``budget`` is set for a budget refusal,
+    Retry-After header in seconds. ``budget`` is set for a budget or run cap refusal,
     ``plan_refusal`` (a ``PlanRefusalError``) for a plan refusal that names
     where to change the plan."""
 
@@ -473,7 +495,11 @@ def _message(obj: Mapping[str, Any], code: str) -> str:
 
 def _budget(obj: Mapping[str, Any]) -> GatewayBudget:
     unit = obj.get("unit") if isinstance(obj.get("unit"), str) else None
-    fields = {"usd": ("remaining_usd", "cap_usd"), "tokens": ("remaining_tokens", "cap_tokens")}.get(unit or "")
+    fields = {
+        "usd": ("remaining_usd", "cap_usd"),
+        "tokens": ("remaining_tokens", "cap_tokens"),
+        "requests": ("remaining_requests", "cap_requests"),
+    }.get(unit or "")
     remaining = _num(obj.get(fields[0])) if fields else None
     cap = _num(obj.get(fields[1])) if fields else None
     return GatewayBudget(
@@ -542,7 +568,7 @@ def _parse(status: int, body: Any, headers: Optional[Mapping[str, Any]]) -> Opti
         status=status,
         request_id=request_id,
         retry_after=_planrefusal._retry_after(headers),
-        budget=_budget(obj) if code == "budget_exceeded" else None,
+        budget=_budget(obj) if code in ("budget_exceeded", "run_limit_exceeded") else None,
         plan_refusal=plan_refusal,
     )
 

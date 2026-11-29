@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/marmutapp/superbased-observer/internal/cefvendor"
 )
 
 // Event is one guard audit event in export-facing form. The cmd layer
@@ -137,7 +139,7 @@ func escapeCEFExtension(s string) string {
 
 // CEFLine renders one event as a CEF:0 record (guard spec §11.4):
 //
-//	CEF:0|SuperBased|ObserverGuard|<version>|<rule_id>|<name>|<sev>|ext
+//	CEF:0|superbased|ObserverGuard|<version>|<rule_id>|<name>|<sev>|ext
 //
 // The event name is "<category> <decision>" — compact and stable for
 // SIEM grouping; the long-form rationale travels in msg. Extension
@@ -155,7 +157,7 @@ func CEFLine(ev Event, version string) string {
 	}
 
 	var b strings.Builder
-	b.WriteString("CEF:0|SuperBased|ObserverGuard|")
+	b.WriteString("CEF:0|" + cefvendor.Vendor + "|ObserverGuard|")
 	b.WriteString(escapeCEFHeader(version))
 	b.WriteString("|")
 	b.WriteString(escapeCEFHeader(ev.RuleID))

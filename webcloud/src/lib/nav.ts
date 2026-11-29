@@ -7,6 +7,7 @@ import {
   KeyRound,
   LayoutDashboard,
   ShieldCheck,
+  SlidersHorizontal,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -36,6 +37,9 @@ export const NAV_ITEMS: NavItemDef[] = [
   { to: "/privacy", label: "Privacy & machines", icon: ShieldCheck },
   // C2: passkeys and recovery codes (portalmfa.go).
   { to: "/security", label: "Sign-in security", icon: KeyRound },
+  // L-266 item 7: this browser's appearance (theme, Compact), which left the
+  // top bar.
+  { to: "/settings", label: "Settings", icon: SlidersHorizontal },
 ];
 
 /** LEGACY_NAV_LABEL heads the navigation section of the old personal pages. */

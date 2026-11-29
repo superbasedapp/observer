@@ -11,7 +11,8 @@ import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { FoldedStrip, OfferLine, SurfaceHeader, SwitchBackLine } from "@/components/firstrun/GetStartedSurface";
-import { AppsTrackBody, AppsTrackHeader, FirstTraceView, GlanceView, type AppsTrackBodyProps } from "@/components/apps/AppsTrack";
+import { AppsTrackBody, AppsTrackHeader, FIRST_TRACE_PARAMS, FirstTraceCard, FirstTraceView, GlanceView, type AppsTrackBodyProps } from "@/components/apps/AppsTrack";
+import { MODEL_CALLS_PARAM, modelCallsFromParam } from "@shared/components/planea/modelCalls";
 import { FocusControl, FOCUS_HELP } from "@/pages/settings/FocusSection";
 import { APPS_SWITCH_RULES, AppsSwitchView, appsSwitchButtons, appsSwitchState } from "@/pages/settings/AppsSwitchCard";
 import { refreshAfterAppsChange } from "@/lib/useComponents";
@@ -388,4 +389,40 @@ test("refreshAfterAppsChange re-reads the component state and the routes probe",
   const keys: string[] = [];
   refreshAfterAppsChange((k) => keys.push(k));
   assert.deepEqual(keys, ["/api/components/state", "/api/obs/enabled"]);
+});
+
+test("first trace: the card reads the trace the Traces list shows by default (e2e m8)", async () => {
+  // The Traces list's default is traces that made a model call; the card asks
+  // for the same view, so an attached-mode HTTP or socket trace is never it.
+  assert.equal(FIRST_TRACE_PARAMS[MODEL_CALLS_PARAM], modelCallsFromParam(null));
+  assert.equal(FIRST_TRACE_PARAMS[MODEL_CALLS_PARAM], "with");
+  await apiCache.fetch(buildUrl("/api/obs/traces", FIRST_TRACE_PARAMS), async () => ({
+    traces: [
+      {
+        trace_id: "llm1",
+        root_name: "turn-1",
+        source: "sdk",
+        session_id: "",
+        status: "ok",
+        started_at: "2026-11-20T10:00:00Z",
+        ended_at: "2026-11-20T10:00:01Z",
+        duration_ms: 1000,
+        span_count: 3,
+        cost_usd: 0.002,
+        input_tokens: 100,
+        output_tokens: 20,
+        cache_read_tokens: 0,
+        cache_write_tokens: 0,
+        reasoning_tokens: 0,
+        total_tokens: 120,
+        model: "gpt-5-nano",
+        service: "bot",
+      },
+    ],
+  }));
+  const html = render(
+    <FirstTraceCard apps={apps({ on: true, latest_trace: { trace_id: "sock1", name: "GET /socket.io/2", service: "bot" } })} onOpened={noop} />,
+  );
+  assert.match(html, /href="\/apps\/traces\?trace=llm1"/);
+  assert.doesNotMatch(html, /sock1|socket\.io/);
 });

@@ -213,7 +213,14 @@ func exHostileResult(t *testing.T) (Result, int) {
 	f.fill(t, reflect.ValueOf(&res).Elem())
 	c := res.TM.System.Components
 	res.TM.System.Flows[0].From, res.TM.System.Flows[0].To = c[0].ID, c[1].ID
-	return res, f.n
+	// An LLM red team run is written by Observer and printed by its own report,
+	// whose escaping has its own test (TestLLMRTReportEscapesHostileText): the
+	// document of this walk is an agent's, so the filler's LLM red team strings
+	// are taken out and not counted.
+	var llm []exField
+	exFields(reflect.ValueOf(res.LLMRT), "Result.LLMRT", &llm)
+	res.LLMRT = nil
+	return res, f.n - len(llm)
 }
 
 // TestRenderMarkdownHostileModel is the escaping test of the whole document.

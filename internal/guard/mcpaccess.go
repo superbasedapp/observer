@@ -43,6 +43,32 @@ type MCPAccessVerdict struct {
 // non-blocking: it runs on the hook reply path.
 type MCPAccessLookup func(server, tool string) MCPAccessVerdict
 
+// MCPAccessCall is one MCP call as a boundary sees it (lane W2-MCPARGS,
+// R-W2MA-2): the server and bare tool name plus, when the boundary has
+// them, the tools/call arguments object and the coding session id.
+type MCPAccessCall struct {
+	Server    string
+	Tool      string
+	Arguments []byte
+	SessionID string
+}
+
+// MCPAccessCallLookup answers one MCP call with its arguments and session.
+// When wired it is consulted instead of MCPAccessLookup, so a grant with
+// argument predicates or named session taints is evaluated rather than read
+// as a deny for want of the inputs. Same contract as MCPAccessLookup: cheap,
+// non-blocking, Known=false on any failure.
+type MCPAccessCallLookup func(call MCPAccessCall) MCPAccessVerdict
+
+// SetMCPAccessCallLookup wires (or, with nil, removes) the call lookup.
+func (g *Guard) SetMCPAccessCallLookup(fn MCPAccessCallLookup) {
+	if fn == nil {
+		g.mcpAccessCall.Store(nil)
+		return
+	}
+	g.mcpAccessCall.Store(&fn)
+}
+
 // SetMCPAccessLookup wires (or, with nil, removes) the node MCP-access
 // lookup. Safe to call after construction and concurrently with
 // evaluation: the daemon binds it once the relay's table holder exists,
@@ -62,15 +88,19 @@ func (g *Guard) stampMCPAccess(ev *policy.Event) {
 	if ev.Kind != policy.KindMCPCall {
 		return
 	}
-	fnp := g.mcpAccess.Load()
-	if fnp == nil || *fnp == nil {
-		return
-	}
 	server := policy.MCPServerFromTarget(ev.Target)
 	if server == "" {
 		return
 	}
-	v := (*fnp)(server, policy.MCPToolFromTarget(ev.Target))
+	tool := policy.MCPToolFromTarget(ev.Target)
+	var v MCPAccessVerdict
+	if cp := g.mcpAccessCall.Load(); cp != nil && *cp != nil {
+		v = (*cp)(MCPAccessCall{Server: server, Tool: tool, Arguments: ev.Raw, SessionID: ev.SessionID})
+	} else if fnp := g.mcpAccess.Load(); fnp != nil && *fnp != nil {
+		v = (*fnp)(server, tool)
+	} else {
+		return
+	}
 	if !v.Known || v.Allowed {
 		return
 	}

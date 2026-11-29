@@ -8,13 +8,65 @@
  * The phases never put them in a message in the first place; the reporter
  * counts any it had to take out (`redactions`), and the contract test
  * asserts that count stays 0 as well as that no output carries them.
+ *
+ * A line for people that is longer than the terminal is folded on spaces
+ * (`foldText`), after the guard, so a console never breaks it inside a word
+ * (AA-14); a JSON line, or a line to a pipe or a file, is written whole.
  */
 
 export interface Sink {
   write(s: string): void;
+  /** The terminal's width in columns; absent or 0 when the sink is not a terminal (nothing is folded). */
+  readonly columns?: number;
 }
 
 export const REDACTED = "[redacted]";
+
+/** A line indented this much (the init line, the start command) is a command a person copies: never folded. */
+export const COMMAND_INDENT = 4;
+/** Folded lines after the first are indented this much more than the first. */
+export const CONTINUATION = "  ";
+/** Narrower than this, folding helps no one: lines are written whole. */
+export const MIN_FOLD_WIDTH = 20;
+
+/**
+ * `text` folded to `width` columns at spaces only: a word, a path or an
+ * address is never split (one longer than `width` keeps a line of its own)
+ * and a hyphen is not a break. Each line of `text` is folded on its own; a
+ * line indented COMMAND_INDENT spaces or more is left whole. `width` below
+ * MIN_FOLD_WIDTH (0: not a terminal): unchanged. Pure.
+ */
+export function foldText(text: string, width: number): string {
+  if (!(width >= MIN_FOLD_WIDTH)) return text;
+  return text
+    .split("\n")
+    .map((line) => {
+      const lead = /^ */.exec(line)![0];
+      if (line.length <= width || lead.length >= COMMAND_INDENT) return line;
+      const rest = lead + CONTINUATION;
+      const out: string[] = [];
+      let cur = "";
+      // Words with the run of spaces before each; a run is dropped where the line breaks.
+      for (const m of line.slice(lead.length).matchAll(/( *)([^ ]+)/g)) {
+        const [, gap, word] = m;
+        if (!cur) cur = (out.length ? rest : lead) + word;
+        else if (cur.length + gap.length + word.length <= width) cur += gap + word;
+        else {
+          out.push(cur);
+          cur = rest + word;
+        }
+      }
+      if (cur) out.push(cur);
+      return out.join("\n");
+    })
+    .join("\n");
+}
+
+/** The columns a line may fill on `sink`: its terminal's width less one (a line that fills the last column makes some consoles, the Windows one among them, add an empty line), or 0. */
+export function foldWidth(sink: Sink): number {
+  const c = sink.columns ?? 0;
+  return c > 0 ? c - 1 : 0;
+}
 
 export class Reporter {
   /** How many times a secret had to be taken out of a line (0 when the phases behaved). */
@@ -47,16 +99,16 @@ export class Reporter {
     return out;
   }
 
-  /** A line for people (stdout; stderr under --json). */
+  /** A line for people (stdout; stderr under --json), folded to the terminal after the guard. */
   say(line = ""): void {
-    const text = this.redact(line) + "\n";
-    if (this.json) this.stderr.write(text);
-    else this.stdout.write(text);
+    const sink = this.json ? this.stderr : this.stdout;
+    sink.write(foldText(this.redact(line), foldWidth(sink)) + "\n");
   }
 
-  /** A warning for people (stderr). */
-  warn(line: string): void {
-    this.stderr.write(this.redact(line) + "\n");
+  /** A warning for people (stderr); `fold` false writes it as it is (a stack trace). */
+  warn(line: string, fold = true): void {
+    const text = this.redact(line);
+    this.stderr.write((fold ? foldText(text, foldWidth(this.stderr)) : text) + "\n");
   }
 
   /** One phase's object (stdout under --json; nothing otherwise). */

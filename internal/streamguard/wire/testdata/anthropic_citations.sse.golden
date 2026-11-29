@@ -1,0 +1,14 @@
+#0 framing event=message_start
+#1 content event=content_block_start
+    text(0,0) "" path=[content_block text]
+#2 undecoded event=content_block_delta why="delta type citations_delta"
+#3 content event=content_block_delta
+    text(0,0) "the grass is green" path=[delta text]
+#4 content event=content_block_stop
+    text(0,0) "" done
+#5 undecoded event=content_block_start why="content block type redacted_thinking"
+#6 framing event=content_block_stop
+#7 framing event=message_delta
+#8 framing event=message_stop done_all
+parts:
+  text(0,0) name="" text="the grass is green"

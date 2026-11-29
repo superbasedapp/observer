@@ -47,6 +47,18 @@ func TestValidate(t *testing.T) {
 			a.URL = "https://superbased.app/docs/reference/measurement-honesty"
 		})},
 		{name: "org source accepted", in: with(func(a *Announcement) { a.Source = SourceOrg })},
+		{name: "in-app path accepted", in: with(func(a *Announcement) { a.Path = "/code-security" })},
+		// FB-LOCAL FBL-4: these look like a second host but resolve on the
+		// dashboard's own origin ("/%2F%2Fevil" keeps its escaped slashes in
+		// one segment; "/..//evil" resolves to the path "//evil", never a
+		// host), so they are in-app paths.
+		{name: "escaped double slash is an in-app path", in: with(func(a *Announcement) { a.Path = "/%2F%2Fevil" })},
+		{name: "dot-dot before a double slash is an in-app path", in: with(func(a *Announcement) { a.Path = "/..//evil" })},
+		{name: "in-app path with a query accepted", in: with(func(a *Announcement) { a.Path = "/apps?enable=1" })},
+		{name: "in-app path beside a url accepted", in: with(func(a *Announcement) {
+			a.Path = "/code-security"
+			a.URL = "https://superbased.app/docs/guides/code-security"
+		})},
 		{name: "critical severity accepted", in: with(func(a *Announcement) { a.Severity = SeverityCritical })},
 		{name: "notice severity accepted", in: with(func(a *Announcement) { a.Severity = SeverityNotice })},
 		{name: "body at exactly 280 runes", in: with(func(a *Announcement) {
@@ -105,6 +117,46 @@ func TestValidate(t *testing.T) {
 			name:    "https url without host rejected",
 			in:      with(func(a *Announcement) { a.URL = "https:///notes" }),
 			wantErr: true, wantMsg: "no host",
+		},
+		{
+			name:    "path without a leading slash rejected",
+			in:      with(func(a *Announcement) { a.Path = "code-security" }),
+			wantErr: true, wantMsg: "single /",
+		},
+		{
+			name:    "protocol-relative path rejected",
+			in:      with(func(a *Announcement) { a.Path = "//evil.example/x" }),
+			wantErr: true, wantMsg: "single /",
+		},
+		{
+			name:    "path with a scheme rejected",
+			in:      with(func(a *Announcement) { a.Path = "https://superbased.app/docs" }),
+			wantErr: true, wantMsg: "single /",
+		},
+		{
+			name:    "javascript path rejected",
+			in:      with(func(a *Announcement) { a.Path = "javascript:alert(1)" }),
+			wantErr: true, wantMsg: "single /",
+		},
+		{
+			name:    "backslash path rejected",
+			in:      with(func(a *Announcement) { a.Path = "/\\evil.example" }),
+			wantErr: true, wantMsg: "backslashes",
+		},
+		{
+			name:    "path with a space rejected",
+			in:      with(func(a *Announcement) { a.Path = "/code security" }),
+			wantErr: true, wantMsg: "no spaces",
+		},
+		{
+			name:    "path with a newline rejected",
+			in:      with(func(a *Announcement) { a.Path = "/code-security\n" }),
+			wantErr: true, wantMsg: "plain text",
+		},
+		{
+			name:    "over-long path rejected",
+			in:      with(func(a *Announcement) { a.Path = "/" + strings.Repeat("x", MaxPathChars) }),
+			wantErr: true, wantMsg: "path exceeds",
 		},
 		{
 			name:    "unknown severity rejected",
@@ -514,25 +566,30 @@ func TestForPlatform(t *testing.T) {
 	}
 }
 
-// TestReleaseMacOSNoticeIsDarwinOnly pins U-01 on the compiled-in rail: the
-// macOS 13 notice never reaches a Linux or Windows machine, and those still
-// hear that code security is on.
-func TestReleaseMacOSNoticeIsDarwinOnly(t *testing.T) {
-	for _, goos := range []string{"linux", "windows", "darwin"} {
-		var macOS, codesec bool
-		for _, a := range ForPlatform(Release(), goos) {
-			if strings.Contains(a.Title+a.Body, "macOS") {
-				macOS = true
-			}
-			if strings.Contains(a.Body, "Code security is now on") {
-				codesec = true
-			}
+// TestReleaseBannersNeverLinkAReleasePage pins the package doc's rule on
+// rail R1 (L-266, item 2): a banner points in-app (Path) or at
+// superbased.app/docs, never at a GitHub release page. The two literals that
+// expired before the rule (2026-11-27) are left as history; every banner
+// live after it is held to the rule.
+func TestReleaseBannersNeverLinkAReleasePage(t *testing.T) {
+	rule := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	for _, a := range releaseAnnouncements {
+		exp, err := time.Parse(time.RFC3339, a.ExpiresAt)
+		if err != nil || !exp.After(rule) {
+			continue
 		}
-		if macOS != (goos == "darwin") {
-			t.Errorf("%s: macOS notice shown = %v", goos, macOS)
+		if strings.Contains(a.URL, "github.com/") && strings.Contains(a.URL, "/releases") {
+			t.Errorf("%s links a GitHub release page (%s); point it in-app (Path) or at superbased.app/docs", a.ID, a.URL)
 		}
-		if !codesec {
-			t.Errorf("%s: no code security notice", goos)
+	}
+}
+
+// TestRetiredCodeSecurityBanners pins item 2's retirement: neither v1.37.0
+// code security banner is compiled in any more, on any platform.
+func TestRetiredCodeSecurityBanners(t *testing.T) {
+	for _, a := range releaseAnnouncements {
+		if a.ID == "v1.37.0-macos13-codesec" || a.ID == "v1.37.0-codesec" {
+			t.Errorf("retired banner %q is still compiled in", a.ID)
 		}
 	}
 }

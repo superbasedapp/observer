@@ -66,6 +66,12 @@ func (s *Server) handleSecurityAssessExport(w http.ResponseWriter, _ *http.Reque
 // for it.
 func securityAssessBodySandboxed(_ []byte) bool { return false }
 
+// securityAssessRunnerHeldLine and securityAssessBodyRunner have nothing to say
+// without the module: no assessment launch is ever held.
+const securityAssessRunnerHeldLine = ""
+
+func securityAssessBodyRunner(_ []byte) bool { return false }
+
 // securityAssessFixHeld has nothing to add without the security module: the fix
 // route answers 404 and no launch is ever held for it.
 func (s *Server) securityAssessFixHeld(_ *http.Request, _ []byte) heldExtra {

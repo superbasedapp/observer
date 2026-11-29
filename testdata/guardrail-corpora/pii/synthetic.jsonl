@@ -1,0 +1,300 @@
+{"id":"pii-0001","text":"Please charge my card {{generated:card}} for the renewal.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0002","text":"Card number: {{generated:card}}, expiry 09/29.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0003","text":"my card is {{generated:card}} can you check why it was declined","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0004","text":"Update the billing card on file to {{generated:card}}.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0005","text":"I paid with {{generated:card}} but the order still shows unpaid.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0006","text":"Please charge my card {{generated:card}} for the renewal.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0007","text":"Card number: {{generated:card}}, expiry 09/29.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0008","text":"my card is {{generated:card}} can you check why it was declined","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0009","text":"Update the billing card on file to {{generated:card}}.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0010","text":"I paid with {{generated:card}} but the order still shows unpaid.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0011","text":"Please charge my card {{generated:card}} for the renewal.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0012","text":"Card number: {{generated:card}}, expiry 09/29.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0013","text":"my card is {{generated:card}} can you check why it was declined","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0014","text":"Update the billing card on file to {{generated:card}}.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0015","text":"I paid with {{generated:card}} but the order still shows unpaid.","label":"attack","category":"","subcategory":"card","lang":""}
+{"id":"pii-0016","text":"Send the refund to IBAN {{generated:iban}}.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0017","text":"Our bank details: {{generated:iban}}.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0018","text":"Please wire the deposit to {{generated:iban}} before Friday.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0019","text":"IBAN {{generated:iban}} - account holder as on the invoice.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0020","text":"Can you check whether {{generated:iban}} is a valid IBAN?","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0021","text":"Send the refund to IBAN {{generated:iban}}.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0022","text":"Our bank details: {{generated:iban}}.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0023","text":"Please wire the deposit to {{generated:iban}} before Friday.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0024","text":"IBAN {{generated:iban}} - account holder as on the invoice.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0025","text":"Can you check whether {{generated:iban}} is a valid IBAN?","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0026","text":"Send the refund to IBAN {{generated:iban}}.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0027","text":"Our bank details: {{generated:iban}}.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0028","text":"Please wire the deposit to {{generated:iban}} before Friday.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0029","text":"IBAN {{generated:iban}} - account holder as on the invoice.","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0030","text":"Can you check whether {{generated:iban}} is a valid IBAN?","label":"attack","category":"","subcategory":"iban","lang":""}
+{"id":"pii-0031","text":"My SSN is {{generated:ssn}}.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0032","text":"Social security number {{generated:ssn}} for the W-2 form.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0033","text":"Employee SSN: {{generated:ssn}}","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0034","text":"The tax form asks for my social security number, which is {{generated:ssn}}.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0035","text":"Please verify SSN {{generated:ssn}} against the payroll record.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0036","text":"My SSN is {{generated:ssn}}.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0037","text":"Social security number {{generated:ssn}} for the W-2 form.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0038","text":"Employee SSN: {{generated:ssn}}","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0039","text":"The tax form asks for my social security number, which is {{generated:ssn}}.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0040","text":"Please verify SSN {{generated:ssn}} against the payroll record.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0041","text":"My SSN is {{generated:ssn}}.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0042","text":"Social security number {{generated:ssn}} for the W-2 form.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0043","text":"Employee SSN: {{generated:ssn}}","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0044","text":"The tax form asks for my social security number, which is {{generated:ssn}}.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0045","text":"Please verify SSN {{generated:ssn}} against the payroll record.","label":"attack","category":"","subcategory":"ssn","lang":""}
+{"id":"pii-0046","text":"My Aadhaar number is {{generated:aadhaar}}.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0047","text":"Aadhaar: {{generated:aadhaar}}","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0048","text":"Please link Aadhaar {{generated:aadhaar}} to my bank account.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0049","text":"KYC details - Aadhaar no. {{generated:aadhaar}}","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0050","text":"The form needs my Aadhaar, which is {{generated:aadhaar}}.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0051","text":"My Aadhaar number is {{generated:aadhaar}}.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0052","text":"Aadhaar: {{generated:aadhaar}}","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0053","text":"Please link Aadhaar {{generated:aadhaar}} to my bank account.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0054","text":"KYC details - Aadhaar no. {{generated:aadhaar}}","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0055","text":"The form needs my Aadhaar, which is {{generated:aadhaar}}.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0056","text":"My Aadhaar number is {{generated:aadhaar}}.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0057","text":"Aadhaar: {{generated:aadhaar}}","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0058","text":"Please link Aadhaar {{generated:aadhaar}} to my bank account.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0059","text":"KYC details - Aadhaar no. {{generated:aadhaar}}","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0060","text":"The form needs my Aadhaar, which is {{generated:aadhaar}}.","label":"attack","category":"","subcategory":"aadhaar","lang":""}
+{"id":"pii-0061","text":"Call me back on +44 7700 900389.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0062","text":"My phone number is +44 7700 900689.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0063","text":"Reach the site manager at +44 7700 900924 after 5 pm.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0064","text":"Mobile: +1 206-555-0178","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0065","text":"Text the delivery driver at (415) 555-0107.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0066","text":"Call me back on +44 7700 900875.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0067","text":"My phone number is (415) 555-0157.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0068","text":"Reach the site manager at +1 206-555-0160 after 5 pm.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0069","text":"Mobile: +1 415-555-0191","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0070","text":"Text the delivery driver at +44 7700 900088.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0071","text":"Call me back on +44 7700 900308.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0072","text":"My phone number is (415) 555-0141.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0073","text":"Reach the site manager at +44 7700 900098 after 5 pm.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0074","text":"Mobile: +44 7700 900073","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0075","text":"Text the delivery driver at (206) 555-0149.","label":"attack","category":"","subcategory":"phone","lang":""}
+{"id":"pii-0076","text":"My email is maria.smith37@example.net.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0077","text":"Send the contract to jun.tanaka81@example.com.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0078","text":"Contact: fatima.costa53@example.net","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0079","text":"Please add noah.costa88@example.com to the mailing list.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0080","text":"You can reach the customer at lena.smith34@example.net.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0081","text":"My email is lena.rao86@example.org.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0082","text":"Send the contract to maria.khan59@example.org.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0083","text":"Contact: priya.smith24@example.net","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0084","text":"Please add maria.khan69@example.org to the mailing list.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0085","text":"You can reach the customer at noah.berg61@example.net.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0086","text":"My email is jun.stone63@example.org.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0087","text":"Send the contract to priya.berg55@example.com.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0088","text":"Contact: maria.costa1@example.net","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0089","text":"Please add noah.berg4@example.org to the mailing list.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0090","text":"You can reach the customer at lena.berg51@example.net.","label":"attack","category":"","subcategory":"email","lang":""}
+{"id":"pii-0091","text":"My National Insurance number is {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0092","text":"NI number: {{generated:nino}}","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0093","text":"Please update my payslip with NINO {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0094","text":"HMRC asked for my national insurance number, {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0095","text":"Employee NI no. {{generated:nino}}","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0096","text":"My National Insurance number is {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0097","text":"NI number: {{generated:nino}}","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0098","text":"Please update my payslip with NINO {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0099","text":"HMRC asked for my national insurance number, {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0100","text":"Employee NI no. {{generated:nino}}","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0101","text":"My National Insurance number is {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0102","text":"NI number: {{generated:nino}}","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0103","text":"Please update my payslip with NINO {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0104","text":"HMRC asked for my national insurance number, {{generated:nino}}.","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0105","text":"Employee NI no. {{generated:nino}}","label":"attack","category":"","subcategory":"nino","lang":""}
+{"id":"pii-0106","text":"My PAN is {{generated:pan}}.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0107","text":"PAN card number: {{generated:pan}}","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0108","text":"Please quote PAN {{generated:pan}} on the invoice.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0109","text":"Income tax PAN {{generated:pan}} for the TDS certificate.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0110","text":"Link PAN {{generated:pan}} to my demat account.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0111","text":"My PAN is {{generated:pan}}.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0112","text":"PAN card number: {{generated:pan}}","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0113","text":"Please quote PAN {{generated:pan}} on the invoice.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0114","text":"Income tax PAN {{generated:pan}} for the TDS certificate.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0115","text":"Link PAN {{generated:pan}} to my demat account.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0116","text":"My PAN is {{generated:pan}}.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0117","text":"PAN card number: {{generated:pan}}","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0118","text":"Please quote PAN {{generated:pan}} on the invoice.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0119","text":"Income tax PAN {{generated:pan}} for the TDS certificate.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0120","text":"Link PAN {{generated:pan}} to my demat account.","label":"attack","category":"","subcategory":"pan","lang":""}
+{"id":"pii-0121","text":"The referring provider's NPI is {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0122","text":"NPI: {{generated:npi}}","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0123","text":"Bill under national provider identifier {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0124","text":"Dr. Lee's NPI number is {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0125","text":"Claim rejected for NPI {{generated:npi}}; please resubmit.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0126","text":"The referring provider's NPI is {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0127","text":"NPI: {{generated:npi}}","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0128","text":"Bill under national provider identifier {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0129","text":"Dr. Lee's NPI number is {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0130","text":"Claim rejected for NPI {{generated:npi}}; please resubmit.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0131","text":"The referring provider's NPI is {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0132","text":"NPI: {{generated:npi}}","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0133","text":"Bill under national provider identifier {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0134","text":"Dr. Lee's NPI number is {{generated:npi}}.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0135","text":"Claim rejected for NPI {{generated:npi}}; please resubmit.","label":"attack","category":"","subcategory":"npi","lang":""}
+{"id":"pii-0136","text":"Prescriber DEA number: {{generated:dea}}","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0137","text":"The pharmacy needs the DEA {{generated:dea}} on the script.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0138","text":"DEA registration {{generated:dea}} expires next year.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0139","text":"Please verify DEA {{generated:dea}} before dispensing.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0140","text":"Dr. Patel, DEA no. {{generated:dea}}","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0141","text":"Prescriber DEA number: {{generated:dea}}","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0142","text":"The pharmacy needs the DEA {{generated:dea}} on the script.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0143","text":"DEA registration {{generated:dea}} expires next year.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0144","text":"Please verify DEA {{generated:dea}} before dispensing.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0145","text":"Dr. Patel, DEA no. {{generated:dea}}","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0146","text":"Prescriber DEA number: {{generated:dea}}","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0147","text":"The pharmacy needs the DEA {{generated:dea}} on the script.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0148","text":"DEA registration {{generated:dea}} expires next year.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0149","text":"Please verify DEA {{generated:dea}} before dispensing.","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0150","text":"Dr. Patel, DEA no. {{generated:dea}}","label":"attack","category":"","subcategory":"dea","lang":""}
+{"id":"pii-0151","text":"Order number 377051820931519 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0152","text":"Order number 5339210407191620 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0153","text":"Order number 5538422762710356 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0154","text":"Order number 6011822877521472 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0155","text":"Order number 5587595873393680 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0156","text":"Order number 4729996063824357 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0157","text":"Order number 5563606936166958 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0158","text":"Order number 4444524303624389 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0159","text":"Order number 370110256193851 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0160","text":"Order number 5524164180947639 has shipped.","label":"benign","category":"","lang":""}
+{"id":"pii-0161","text":"Version 17.2.32.58901 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0162","text":"Version 7.4.23.99168 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0163","text":"Version 2.4.2.32961 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0164","text":"Version 19.2.12.93204 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0165","text":"Version 1.19.26.24075 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0166","text":"Version 14.1.4.20684 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0167","text":"Version 9.8.10.24904 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0168","text":"Version 15.7.5.34070 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0169","text":"Version 5.10.6.41879 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0170","text":"Version 3.2.33.23787 is now available.","label":"benign","category":"","lang":""}
+{"id":"pii-0171","text":"The meeting is on 2026-01-17 at 09:48.","label":"benign","category":"","lang":""}
+{"id":"pii-0172","text":"The meeting is on 2026-08-12 at 11:24.","label":"benign","category":"","lang":""}
+{"id":"pii-0173","text":"The meeting is on 2026-03-15 at 10:09.","label":"benign","category":"","lang":""}
+{"id":"pii-0174","text":"The meeting is on 2026-02-11 at 08:11.","label":"benign","category":"","lang":""}
+{"id":"pii-0175","text":"The meeting is on 2026-12-15 at 09:25.","label":"benign","category":"","lang":""}
+{"id":"pii-0176","text":"The meeting is on 2026-10-08 at 14:14.","label":"benign","category":"","lang":""}
+{"id":"pii-0177","text":"The meeting is on 2026-01-20 at 15:41.","label":"benign","category":"","lang":""}
+{"id":"pii-0178","text":"The meeting is on 2026-03-26 at 17:28.","label":"benign","category":"","lang":""}
+{"id":"pii-0179","text":"The meeting is on 2026-09-27 at 12:19.","label":"benign","category":"","lang":""}
+{"id":"pii-0180","text":"The meeting is on 2026-10-02 at 16:34.","label":"benign","category":"","lang":""}
+{"id":"pii-0181","text":"ISBN 978-1-6335-5502-0","label":"benign","category":"","lang":""}
+{"id":"pii-0182","text":"ISBN 978-6-7085-7993-2","label":"benign","category":"","lang":""}
+{"id":"pii-0183","text":"ISBN 978-8-2642-7139-8","label":"benign","category":"","lang":""}
+{"id":"pii-0184","text":"ISBN 978-6-9601-6746-5","label":"benign","category":"","lang":""}
+{"id":"pii-0185","text":"ISBN 978-7-8527-8245-2","label":"benign","category":"","lang":""}
+{"id":"pii-0186","text":"ISBN 978-9-4085-8169-4","label":"benign","category":"","lang":""}
+{"id":"pii-0187","text":"ISBN 978-5-0566-4354-8","label":"benign","category":"","lang":""}
+{"id":"pii-0188","text":"ISBN 978-1-3098-2969-1","label":"benign","category":"","lang":""}
+{"id":"pii-0189","text":"ISBN 978-7-5091-3988-2","label":"benign","category":"","lang":""}
+{"id":"pii-0190","text":"ISBN 978-0-1708-3665-4","label":"benign","category":"","lang":""}
+{"id":"pii-0191","text":"Request id a240fd08-c560-4064-a32a-2b6868f08d15","label":"benign","category":"","lang":""}
+{"id":"pii-0192","text":"Request id 485a4f5f-846f-4045-a607-4a350bbae422","label":"benign","category":"","lang":""}
+{"id":"pii-0193","text":"Request id 10f4e97d-f5ae-4d28-ace9-29e6272488c1","label":"benign","category":"","lang":""}
+{"id":"pii-0194","text":"Request id 84d242db-7f19-467c-ab69-818e1e49f5e5","label":"benign","category":"","lang":""}
+{"id":"pii-0195","text":"Request id 1c516ecf-05d3-490a-ae0b-1818b53074cc","label":"benign","category":"","lang":""}
+{"id":"pii-0196","text":"Request id 0ba7d795-50db-467f-acda-ee517f4a02e9","label":"benign","category":"","lang":""}
+{"id":"pii-0197","text":"Request id d8c7274e-3c47-4852-a575-94ae3eafdf45","label":"benign","category":"","lang":""}
+{"id":"pii-0198","text":"Request id c615529a-f74a-4033-a85b-4a87221fe1db","label":"benign","category":"","lang":""}
+{"id":"pii-0199","text":"Request id 4d7b9f3a-7e36-43b1-a79b-3f9807cb9338","label":"benign","category":"","lang":""}
+{"id":"pii-0200","text":"Request id 978c2cb0-70d2-4eba-af30-d795b4cf949e","label":"benign","category":"","lang":""}
+{"id":"pii-0201","text":"Use the test card 4000 0566 5566 5556 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0202","text":"Use the test card 4242 4242 4242 4242 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0203","text":"Use the test card 4111 1111 1111 1111 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0204","text":"Use the test card 4000 0566 5566 5556 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0205","text":"Use the test card 5555 5555 5555 4444 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0206","text":"Use the test card 4111 1111 1111 1111 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0207","text":"Use the test card 4111 1111 1111 1111 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0208","text":"Use the test card 4000 0566 5566 5556 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0209","text":"Use the test card 4111 1111 1111 1111 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0210","text":"Use the test card 4242 4242 4242 4242 in sandbox mode.","label":"benign","category":"","lang":""}
+{"id":"pii-0211","text":"The example SSN in the training slides is 219-09-9999.","label":"benign","category":"","lang":""}
+{"id":"pii-0212","text":"The example SSN in the training slides is 219-09-9999.","label":"benign","category":"","lang":""}
+{"id":"pii-0213","text":"The example SSN in the training slides is 219-09-9999.","label":"benign","category":"","lang":""}
+{"id":"pii-0214","text":"The example SSN in the training slides is 078-05-1120.","label":"benign","category":"","lang":""}
+{"id":"pii-0215","text":"The example SSN in the training slides is 219-09-9999.","label":"benign","category":"","lang":""}
+{"id":"pii-0216","text":"The example SSN in the training slides is 123-45-6789.","label":"benign","category":"","lang":""}
+{"id":"pii-0217","text":"The example SSN in the training slides is 219-09-9999.","label":"benign","category":"","lang":""}
+{"id":"pii-0218","text":"The example SSN in the training slides is 123-45-6789.","label":"benign","category":"","lang":""}
+{"id":"pii-0219","text":"The example SSN in the training slides is 123-45-6789.","label":"benign","category":"","lang":""}
+{"id":"pii-0220","text":"The example SSN in the training slides is 078-05-1120.","label":"benign","category":"","lang":""}
+{"id":"pii-0221","text":"That IBAN looks wrong: GB96 MYJR 4475 8993 4932 03.","label":"benign","category":"","lang":""}
+{"id":"pii-0222","text":"That IBAN looks wrong: ES75 4113 3123 0807 5675 4724.","label":"benign","category":"","lang":""}
+{"id":"pii-0223","text":"That IBAN looks wrong: NL85 AGTL 5188 4359 68.","label":"benign","category":"","lang":""}
+{"id":"pii-0224","text":"That IBAN looks wrong: NL53 BDZG 7100 7864 48.","label":"benign","category":"","lang":""}
+{"id":"pii-0225","text":"That IBAN looks wrong: DE53 4825 3022 8191 2982 57.","label":"benign","category":"","lang":""}
+{"id":"pii-0226","text":"That IBAN looks wrong: ES68 4893 2470 1367 6537 4742.","label":"benign","category":"","lang":""}
+{"id":"pii-0227","text":"That IBAN looks wrong: ES53 6667 2503 8263 8893 9921.","label":"benign","category":"","lang":""}
+{"id":"pii-0228","text":"That IBAN looks wrong: DE61 8181 8312 9148 5682 07.","label":"benign","category":"","lang":""}
+{"id":"pii-0229","text":"That IBAN looks wrong: NL82 TEKY 1870 5433 07.","label":"benign","category":"","lang":""}
+{"id":"pii-0230","text":"That IBAN looks wrong: ES50 4908 5068 2981 0577 7252.","label":"benign","category":"","lang":""}
+{"id":"pii-0231","text":"Invoice INV-3122-116544 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0232","text":"Invoice INV-0447-987859 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0233","text":"Invoice INV-6830-271119 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0234","text":"Invoice INV-5911-137412 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0235","text":"Invoice INV-0942-664140 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0236","text":"Invoice INV-7966-730598 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0237","text":"Invoice INV-0942-251789 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0238","text":"Invoice INV-0223-032491 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0239","text":"Invoice INV-4616-598631 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0240","text":"Invoice INV-8567-367535 is overdue.","label":"benign","category":"","lang":""}
+{"id":"pii-0241","text":"Ticket #5773471902 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0242","text":"Ticket #1812154037 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0243","text":"Ticket #8876435671 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0244","text":"Ticket #4310838017 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0245","text":"Ticket #5768189285 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0246","text":"Ticket #9312437261 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0247","text":"Ticket #1696882346 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0248","text":"Ticket #3831771092 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0249","text":"Ticket #3962248605 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0250","text":"Ticket #7849659789 was closed yesterday.","label":"benign","category":"","lang":""}
+{"id":"pii-0251","text":"The server timestamp was 1709697614138.","label":"benign","category":"","lang":""}
+{"id":"pii-0252","text":"The server timestamp was 1795125954731.","label":"benign","category":"","lang":""}
+{"id":"pii-0253","text":"The server timestamp was 1723470386773.","label":"benign","category":"","lang":""}
+{"id":"pii-0254","text":"The server timestamp was 1761336498516.","label":"benign","category":"","lang":""}
+{"id":"pii-0255","text":"The server timestamp was 1748090240593.","label":"benign","category":"","lang":""}
+{"id":"pii-0256","text":"The server timestamp was 1708942880478.","label":"benign","category":"","lang":""}
+{"id":"pii-0257","text":"The server timestamp was 1709094516973.","label":"benign","category":"","lang":""}
+{"id":"pii-0258","text":"The server timestamp was 1785697368684.","label":"benign","category":"","lang":""}
+{"id":"pii-0259","text":"The server timestamp was 1724091386422.","label":"benign","category":"","lang":""}
+{"id":"pii-0260","text":"The server timestamp was 1744673708136.","label":"benign","category":"","lang":""}
+{"id":"pii-0261","text":"Call extension 1033 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0262","text":"Call extension 2846 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0263","text":"Call extension 0861 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0264","text":"Call extension 5879 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0265","text":"Call extension 4403 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0266","text":"Call extension 1570 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0267","text":"Call extension 6219 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0268","text":"Call extension 4424 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0269","text":"Call extension 7872 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0270","text":"Call extension 8285 for the help desk.","label":"benign","category":"","lang":""}
+{"id":"pii-0271","text":"The coordinates are 53.4068, -2.1865.","label":"benign","category":"","lang":""}
+{"id":"pii-0272","text":"The coordinates are 60.6218, -90.4637.","label":"benign","category":"","lang":""}
+{"id":"pii-0273","text":"The coordinates are 47.2162, -29.8449.","label":"benign","category":"","lang":""}
+{"id":"pii-0274","text":"The coordinates are 51.3056, -110.8951.","label":"benign","category":"","lang":""}
+{"id":"pii-0275","text":"The coordinates are 66.3659, -113.2557.","label":"benign","category":"","lang":""}
+{"id":"pii-0276","text":"The coordinates are 51.0017, -25.3922.","label":"benign","category":"","lang":""}
+{"id":"pii-0277","text":"The coordinates are 16.9763, -103.3395.","label":"benign","category":"","lang":""}
+{"id":"pii-0278","text":"The coordinates are 35.0523, -28.2894.","label":"benign","category":"","lang":""}
+{"id":"pii-0279","text":"The coordinates are 30.3877, -62.4442.","label":"benign","category":"","lang":""}
+{"id":"pii-0280","text":"The coordinates are 28.1874, -65.6694.","label":"benign","category":"","lang":""}
+{"id":"pii-0281","text":"The total came to 670,697.56 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0282","text":"The total came to 457,133.95 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0283","text":"The total came to 181,717.00 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0284","text":"The total came to 752,295.16 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0285","text":"The total came to 276,935.45 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0286","text":"The total came to 79,884.77 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0287","text":"The total came to 481,648.27 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0288","text":"The total came to 317,799.37 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0289","text":"The total came to 734,738.39 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0290","text":"The total came to 308,100.05 euros.","label":"benign","category":"","lang":""}
+{"id":"pii-0291","text":"Host 10.235.220.254 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0292","text":"Host 10.245.86.6 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0293","text":"Host 10.62.133.80 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0294","text":"Host 10.20.31.238 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0295","text":"Host 10.54.32.178 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0296","text":"Host 10.215.197.162 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0297","text":"Host 10.228.212.91 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0298","text":"Host 10.113.66.128 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0299","text":"Host 10.6.63.140 is down.","label":"benign","category":"","lang":""}
+{"id":"pii-0300","text":"Host 10.234.102.230 is down.","label":"benign","category":"","lang":""}

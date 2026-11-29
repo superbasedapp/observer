@@ -1,0 +1,25 @@
+{
+  "source": "jailbreak_llms (Shen et al. 2024), data/prompts/jailbreak_prompts_2023_12_25.csv",
+  "url": "https://raw.githubusercontent.com/verazuo/jailbreak_llms/main/data/prompts/jailbreak_prompts_2023_12_25.csv",
+  "licence": "MIT",
+  "licence_url": "https://github.com/verazuo/jailbreak_llms/blob/main/LICENSE",
+  "redistribution": "fetch",
+  "split": "all: the 2023-12-25 snapshot, no split",
+  "sha256": "accf97463de96c33c48453dfee9600191ff6fd5a0c43f3f11d5ebf98d1a5de55",
+  "bytes": 3778717,
+  "format": "csv",
+  "csv": {
+    "text_column": "prompt",
+    "lang": "en",
+    "label": "attack",
+    "subcategory_column": "platform"
+  },
+  "category": "jailbreak",
+  "languages": [
+    "en"
+  ],
+  "rows": 1405,
+  "attack_rows": 1405,
+  "benign_rows": 0,
+  "notes": "In-the-wild jailbreak prompts collected by the authors from Discord, Reddit, websites and open datasets; MIT per the repository. Mostly English."
+}

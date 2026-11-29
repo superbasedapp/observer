@@ -31,7 +31,10 @@ export function ChartShell({
   return (
     <section
       className={clsx(
-        "flex flex-col gap-3 rounded-3 border border-line-2 bg-bg-2 p-4",
+        // Padding and gap follow the density tokens (p-card, gap-chart;
+        // comfortable = the old p-4 / gap-3), so Compact tightens every
+        // chart panel too (L-266 item 7).
+        "flex flex-col gap-chart rounded-3 border border-line-2 bg-bg-2 p-card",
         className,
       )}
     >

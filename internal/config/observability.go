@@ -366,6 +366,24 @@ type ObservabilityAdmissionConfig struct {
 	// off (the request still goes to the — already secret-scrubbed, §item 8 —
 	// remote judge). Inert for a local/off judge.
 	SecretRemoteJudge string `toml:"secret_remote_judge"`
+	// Heuristics selects the jailbreak heuristics table: "" or "v1" (the
+	// default) or "v2" (multilingual + structural, AI gateway wave 1).
+	Heuristics string `toml:"heuristics"`
+	// Normalize turns on text normalization (decoding, confusables) before
+	// detection (AI gateway wave 1, L-209 ruling 5). Default false.
+	Normalize bool `toml:"normalize"`
+	// ScanToolResults extends detection to tool-result content (AI gateway
+	// wave 1, L-209 ruling 5). Default false.
+	ScanToolResults bool `toml:"scan_tool_results"`
+	// AppliesTo scopes the policy to services, keys (on the node: app lane
+	// ids), models or tags. Every list empty (the default) applies it to
+	// every request (AI gateway wave 1, L-209 ruling 5).
+	AppliesTo AdmissionSelectorConfig `toml:"applies_to"`
+	// Output is the node's admission.output policy: criteria checked on the
+	// model's OUTPUT on a local app lane (/up/<id>), before it is released
+	// to the app (AI gateway wave 2, lane W2-GUARD-WIRE). Evaluated only
+	// while this block's Enabled is set; the zero value checks nothing.
+	Output AdmissionOutputConfig `toml:"output"`
 	// CacheTTLS is the verdict-cache TTL in seconds. 0 = the svc default.
 	CacheTTLS int `toml:"cache_ttl_s"`
 	// JudgeChunkBytes bounds a single judge call's content size: a request
@@ -377,6 +395,15 @@ type ObservabilityAdmissionConfig struct {
 	// concern straddling a boundary is still seen whole by one chunk. 0 = the
 	// engine default (200); clamped below JudgeChunkBytes.
 	JudgeChunkOverlapBytes int `toml:"judge_chunk_overlap_bytes"`
+	// JudgeMaxWindows is the most judge windows one admission check judges;
+	// content needing more cannot be judged whole and is a verdict error
+	// (judge-verdict-invalid). 0 = the engine default (64).
+	JudgeMaxWindows int `toml:"judge_max_windows"`
+	// JudgeWindowParallelism is how many of one check's windows are judged
+	// at once, all within the one judge deadline. 0 = the default: 1 for a
+	// local judge (one model server; its windows queue anyway), else the
+	// engine default (4).
+	JudgeWindowParallelism int `toml:"judge_window_parallelism"`
 	// IncludeReasoning asks the judge to explain (OpenAI's ~40% latency
 	// finding — default false).
 	IncludeReasoning bool `toml:"include_reasoning"`
@@ -429,6 +456,87 @@ type AdmissionCriterionConfig struct {
 	Topics     []string `toml:"topics"`
 	Decision   string   `toml:"decision"`
 	Severity   string   `toml:"severity"`
+	// Categories and Action configure a pii or secrets criterion (AI
+	// gateway wave 1): the categories it matches (empty = all) and its
+	// action ("", deny, mask, redact).
+	Categories []string `toml:"categories"`
+	Action     string   `toml:"action"`
+	// FailMode is the criterion's own fail mode when its check cannot
+	// decide: "" (the policy's strict), open or closed. TimeoutMillis is
+	// its own check deadline; 0 is the engine default (AI gateway wave 1,
+	// L-209 ruling 5).
+	FailMode      string `toml:"fail_mode"`
+	TimeoutMillis int    `toml:"timeout_ms"`
+}
+
+// AdmissionSelectorConfig scopes an admission policy (applies_to). Each
+// list is an allow-list of its dimension ("*" matches any value); every list
+// empty applies the policy to everything.
+type AdmissionSelectorConfig struct {
+	Services []string `toml:"services"`
+	Keys     []string `toml:"keys"`
+	Models   []string `toml:"models"`
+	Tags     []string `toml:"tags"`
+}
+
+// IsZero reports whether no list is set (the policy applies to everything).
+func (s AdmissionSelectorConfig) IsZero() bool {
+	return len(s.Services) == 0 && len(s.Keys) == 0 && len(s.Models) == 0 && len(s.Tags) == 0
+}
+
+// AdmissionOutputConfig is [observability.admission.output]: the node's own
+// admission.output policy (AI gateway wave 2, lane W2-GUARD-WIRE). Its keys
+// are the org family's (policyfam/admission OutputBodyV1): the node guard
+// releases a local app lane's response under the same hold modes and
+// guarantees as the org AI gateway. LOCAL-ONLY, never distributed. The zero
+// value (no criteria) checks nothing and holds nothing.
+type AdmissionOutputConfig struct {
+	// Mode is off | observe | enforce. Empty is observe. In observe the
+	// guard runs in pass mode: nothing is held or aborted, findings are
+	// recorded as flags.
+	Mode string `toml:"mode"`
+	// Strict is the default fail mode of a criterion with none of its own
+	// (true = closed).
+	Strict bool `toml:"strict"`
+	// AppliesTo scopes the output policy, as [observability.admission]
+	// applies_to does.
+	AppliesTo AdmissionSelectorConfig `toml:"applies_to"`
+	// Criterion is the output criteria table.
+	Criterion []AdmissionOutputCriterionConfig `toml:"criterion"`
+	// Hold is the hold-back mode: pass, hold_chars, part_complete or
+	// buffer_all. Empty is part_complete.
+	Hold string `toml:"hold"`
+	// HoldChars is N for hold = "hold_chars" (at least 1); 0 elsewhere.
+	HoldChars int `toml:"hold_chars"`
+	// CheckTimeoutMillis is the per-check deadline; 0 is the default
+	// (2000 ms), at most 30000.
+	CheckTimeoutMillis int `toml:"check_timeout_ms"`
+	// Order lists criterion ids in evaluation order; empty is the listed
+	// order.
+	Order []string `toml:"order"`
+	// Chain lets a later criterion see the text as an earlier redact or
+	// mask criterion left it.
+	Chain bool `toml:"chain"`
+}
+
+// AdmissionOutputCriterionConfig is one output criterion
+// ([[observability.admission.output.criterion]]). Type is denied_topics,
+// pii, secrets, custom, tool_names or dangerous_actions; Target is text (the
+// default), tool_calls or both.
+type AdmissionOutputCriterionConfig struct {
+	ID            string   `toml:"id"`
+	Type          string   `toml:"type"`
+	Name          string   `toml:"name"`
+	Definition    string   `toml:"definition"`
+	Topics        []string `toml:"topics"`
+	Categories    []string `toml:"categories"`
+	Action        string   `toml:"action"`
+	Target        string   `toml:"target"`
+	Tools         []string `toml:"tools"`
+	Decision      string   `toml:"decision"`
+	Severity      string   `toml:"severity"`
+	FailMode      string   `toml:"fail_mode"`
+	TimeoutMillis int      `toml:"timeout_ms"`
 }
 
 // AdmissionPrefilterConfig is the deterministic pre-filter layer (§3 layers

@@ -309,6 +309,7 @@ func (r *Runner) execute(ctx context.Context, p prepared) Result {
 	res.Caps = applyApplied(res.Caps, facts.Applied)
 	res.Trampoline = facts.Trampoline
 	res.Containment = facts.Containment
+	res = withUsage(res, facts)
 	if res.Containment.Rung != "" {
 		res.Containment.Contained, res.Containment.Label = ContainmentLabel(res.Containment)
 	}

@@ -135,3 +135,48 @@ func TestMCPAccessSeam_WatcherPathFlags(t *testing.T) {
 		t.Errorf("watcher emission = %+v, want allow degraded from deny", em)
 	}
 }
+
+// TestMCPAccessSeam_CallLookupCarriesArgsAndSession pins IL-7 (lane
+// W2-MCPARGS, R-W2MA-2): when the call lookup is wired it is consulted
+// instead of the (server, tool) lookup and receives the event's raw
+// arguments and session id, so an argument or taint grant is evaluated
+// rather than read as a deny; removing it falls back to the plain lookup.
+func TestMCPAccessSeam_CallLookupCarriesArgsAndSession(t *testing.T) {
+	t.Parallel()
+	mcpCaps := policy.Capabilities{PreExecution: true, CanBlock: true, CanAsk: true}
+	cfg := guardCfg()
+	cfg.Mode = "enforce"
+	g, err := New(Options{Config: cfg, Home: "/home/u", ReadFile: func(string) ([]byte, error) { return nil, os.ErrNotExist }})
+	if err != nil {
+		t.Fatalf("guard.New: %v", err)
+	}
+	plainCalls := 0
+	g.SetMCPAccessLookup(func(string, string) MCPAccessVerdict {
+		plainCalls++
+		return MCPAccessVerdict{Known: true, Reason: "no row"}
+	})
+	var got MCPAccessCall
+	g.SetMCPAccessCallLookup(func(c MCPAccessCall) MCPAccessVerdict {
+		got = c
+		return MCPAccessVerdict{Known: true, Allowed: true, Reason: "g-args"}
+	})
+	ev := policy.Event{
+		Kind: policy.KindMCPCall, ActionType: "mcp_call", Target: "mcp__github__create_issue",
+		SessionID: "s1", Tool: "claude-code", Raw: []byte(`{"repo":"acme/x"}`), Caps: mcpCaps,
+	}
+	v, _ := g.EvaluateHook(ev)
+	if v.Verdict.RuleID == "R-306" || v.Verdict.RuleID == "R-307" {
+		t.Fatalf("call lookup allowed, but verdict = %+v", v.Verdict)
+	}
+	if plainCalls != 0 {
+		t.Errorf("plain lookup consulted %d times while the call lookup is wired", plainCalls)
+	}
+	if got.Server != "github" || got.Tool != "create_issue" || got.SessionID != "s1" || string(got.Arguments) != `{"repo":"acme/x"}` {
+		t.Errorf("call lookup got %+v", got)
+	}
+	g.SetMCPAccessCallLookup(nil)
+	v, worthy := g.EvaluateHook(ev)
+	if !worthy || v.Verdict.RuleID != "R-306" || plainCalls != 1 {
+		t.Fatalf("after removing the call lookup: verdict = %+v (worthy=%v, plain calls %d), want R-306 from the plain lookup", v.Verdict, worthy, plainCalls)
+	}
+}

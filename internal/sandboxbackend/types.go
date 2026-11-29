@@ -3,7 +3,7 @@ package sandboxbackend
 import "github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 
 // RegistryVersion moves with every enum or row-shape change.
-const RegistryVersion = 12
+const RegistryVersion = 13
 
 // Maturity says whether a row may be offered at all.
 type Maturity string
@@ -472,6 +472,14 @@ type Capability struct {
 	// LifetimeCapSeconds is a remote box's hard lifetime; 0 means none
 	// (S13).
 	LifetimeCapSeconds int
+	// Exec are the row's XL-1 limit and measurement columns (lane
+	// W3-EXECLEDGER, plan decision D-14): what the row's OWN driver
+	// enforces or measures for a run, never what the external-program
+	// runner (internal/extrun) holds around it; the composition root
+	// composes the two. Only local and self-hosted rows carry cells; a
+	// vendor-hosted or planned row keeps the zero value, which states
+	// nothing.
+	Exec ExecColumns
 	// KeystoreServices are the OS keychain services the row's driver
 	// writes (custody=keychain). `observer uninstall --all` removes this
 	// home's entries in them through this field, whether or not the driver
@@ -581,3 +589,138 @@ const (
 	// ProcInherited: the host's /proc is visible as is.
 	ProcInherited ProcView = "inherited"
 )
+
+// The XL-1 resource names (contract C3-4): a closed vocabulary. A limit key
+// names a cap a run may carry; a usage key names a measurement a run may
+// report. The unit is in the name: milliseconds, bytes, or a count of tasks.
+const (
+	ExecLimitWallMS      = "wall_ms"
+	ExecLimitCPUMS       = "cpu_ms"
+	ExecLimitMemoryBytes = "memory_bytes"
+	ExecLimitOutputBytes = "output_bytes"
+	ExecLimitPids        = "pids"
+
+	ExecUsageWallMS          = "wall_ms"
+	ExecUsageCPUMS           = "cpu_ms"
+	ExecUsageMemoryPeakBytes = "memory_peak_bytes"
+	ExecUsageOutputBytes     = "output_bytes"
+	ExecUsageEgressBytes     = "egress_bytes"
+	ExecUsageStartupMS       = "startup_ms"
+)
+
+// ExecLimitState is how a backend's own driver holds one limit.
+type ExecLimitState string
+
+// The closed ExecLimitState vocabulary.
+const (
+	// ExecLimitNone is the zero value: the driver holds no such limit (or
+	// it is not grounded).
+	ExecLimitNone ExecLimitState = ""
+	// ExecLimitEnforced: the driver holds the limit for the whole run.
+	ExecLimitEnforced ExecLimitState = "enforced"
+	// ExecLimitBestEffort: the driver applies the limit, but a run can get
+	// past it (it is polled, or it bounds only part of the resource); the
+	// cell's Source says how.
+	ExecLimitBestEffort ExecLimitState = "best_effort"
+)
+
+// ExecLimit is one limit cell of a backend row.
+type ExecLimit struct {
+	State ExecLimitState
+	// Max is the driver's own hard maximum in the key's unit (ms, bytes,
+	// count); 0 states none.
+	Max int64
+	// Source grounds the cell: "<repo-relative file>: <field or function>".
+	Source string
+}
+
+// ExecUsage is one measurement cell of a backend row.
+type ExecUsage struct {
+	// Measured: the row's driver itself measures this for a run.
+	Measured bool
+	// Source grounds the cell: "<repo-relative file>: <field or function>",
+	// with the measurement's granularity when it is coarse.
+	Source string
+}
+
+// ExecColumns are a backend row's XL-1 limit and measurement columns (lane
+// W3-EXECLEDGER, plan decision D-14). The zero value states nothing;
+// vendor-hosted and planned rows keep it.
+type ExecColumns struct {
+	// The limit cells, one per C3-4 limit key.
+	WallMS, CPUMS, MemoryBytes, OutputBytes, Pids ExecLimit
+	// The measurement cells, one per C3-4 usage key.
+	UsedWallMS, UsedCPUMS, UsedMemoryPeakBytes, UsedOutputBytes, UsedEgressBytes, UsedStartupMS ExecUsage
+}
+
+// execCell is one row of the key-to-cell table: a C3-4 key and the one
+// accessor of its cell, a limit or a usage (exactly one is set).
+type execCell struct {
+	key   string
+	limit func(ExecColumns) ExecLimit
+	usage func(ExecColumns) ExecUsage
+}
+
+// execCells is the ONE key-to-cell table, in contract order: the limit keys
+// first, then the usage keys. ExecLimitKeys, ExecUsageKeys, Limit and Usage
+// all walk it, so a key and its cell are named in one place.
+var execCells = []execCell{
+	{key: ExecLimitWallMS, limit: func(c ExecColumns) ExecLimit { return c.WallMS }},
+	{key: ExecLimitCPUMS, limit: func(c ExecColumns) ExecLimit { return c.CPUMS }},
+	{key: ExecLimitMemoryBytes, limit: func(c ExecColumns) ExecLimit { return c.MemoryBytes }},
+	{key: ExecLimitOutputBytes, limit: func(c ExecColumns) ExecLimit { return c.OutputBytes }},
+	{key: ExecLimitPids, limit: func(c ExecColumns) ExecLimit { return c.Pids }},
+	{key: ExecUsageWallMS, usage: func(c ExecColumns) ExecUsage { return c.UsedWallMS }},
+	{key: ExecUsageCPUMS, usage: func(c ExecColumns) ExecUsage { return c.UsedCPUMS }},
+	{key: ExecUsageMemoryPeakBytes, usage: func(c ExecColumns) ExecUsage { return c.UsedMemoryPeakBytes }},
+	{key: ExecUsageOutputBytes, usage: func(c ExecColumns) ExecUsage { return c.UsedOutputBytes }},
+	{key: ExecUsageEgressBytes, usage: func(c ExecColumns) ExecUsage { return c.UsedEgressBytes }},
+	{key: ExecUsageStartupMS, usage: func(c ExecColumns) ExecUsage { return c.UsedStartupMS }},
+}
+
+// ExecLimitKeys returns the C3-4 limit keys in contract order.
+func ExecLimitKeys() []string {
+	var out []string
+	for _, r := range execCells {
+		if r.limit != nil {
+			out = append(out, r.key)
+		}
+	}
+	return out
+}
+
+// ExecUsageKeys returns the C3-4 usage keys in contract order.
+func ExecUsageKeys() []string {
+	var out []string
+	for _, r := range execCells {
+		if r.usage != nil {
+			out = append(out, r.key)
+		}
+	}
+	return out
+}
+
+// Limit returns the cell of a C3-4 limit key; ok is false for a key outside
+// the vocabulary.
+func (c ExecColumns) Limit(key string) (ExecLimit, bool) {
+	for _, r := range execCells {
+		if r.limit != nil && r.key == key {
+			return r.limit(c), true
+		}
+	}
+	return ExecLimit{}, false
+}
+
+// Usage returns the cell of a C3-4 usage key; ok is false for a key outside
+// the vocabulary.
+func (c ExecColumns) Usage(key string) (ExecUsage, bool) {
+	for _, r := range execCells {
+		if r.usage != nil && r.key == key {
+			return r.usage(c), true
+		}
+	}
+	return ExecUsage{}, false
+}
+
+// Empty reports whether no cell is set.
+func (c ExecColumns) Empty() bool { return c == ExecColumns{} }

@@ -70,6 +70,24 @@ const RESERVED = new Set(["v1", "v1beta"]);
 const AI_PATH_LANE = "/ai";
 
 /**
+ * The address each destination resolves to after an explicit or environment
+ * URL, tried in order (the shared cases in sdk/contract/ai-gateway-cases.json):
+ * `online` is the organization's address only (never the machine's lane),
+ * `local` the machine's app lane only, and `both` the machine's app lane
+ * first and then the organization's address (before, `both` with no machine
+ * lane was not_configured).
+ */
+const DESTINATION_SOURCES: Readonly<Record<string, readonly ("org" | "machine")[]>> = {
+  online: ["org"],
+  local: ["machine"],
+  both: ["machine", "org"],
+};
+
+function destinationSources(destination: string): readonly ("org" | "machine")[] {
+  return Object.prototype.hasOwnProperty.call(DESTINATION_SOURCES, destination) ? DESTINATION_SOURCES[destination] : [];
+}
+
+/**
  * "" when `raw` is a usable gateway address: http(s), a host, no user info,
  * query or fragment, plain http only to a loopback host (the AI gateway key
  * travels with every call).
@@ -149,13 +167,13 @@ export function resolveGatewayEndpoint(input: GatewayResolveInput): GatewayResol
   const notConfigured =
     `no AI gateway address for ${fam}: pass the URL, set ${AI_GATEWAY_URL_ENV}, use destination online with the ` +
     "organization's address (SUPERBASED_ORG_URL or `observer sdk sign-in`), or add an app lane on this machine (`observer apps lane add`)";
-  if (input.destination === "online") {
-    const org = trimSlash((input.orgUrl ?? "").trim());
-    if (!org || gatewayUrlProblem(org)) return fail("not_configured", notConfigured);
-    if (!up) return fail("upstream_required", `the ${fam} client has no default upstream: name one`);
-    return { endpoint: { baseUrl: `${org}${AI_PATH_LANE}/${up}${row.suffix}`, source: "org", upstream: up, upstreamHeader: "" }, problem: "", message: "" };
-  }
-  if (input.destination === "local" || input.destination === "both") {
+  for (const source of destinationSources(input.destination)) {
+    if (source === "org") {
+      const org = trimSlash((input.orgUrl ?? "").trim());
+      if (!org || gatewayUrlProblem(org)) continue;
+      if (!up) return fail("upstream_required", `the ${fam} client has no default upstream: name one`);
+      return { endpoint: { baseUrl: `${org}${AI_PATH_LANE}/${up}${row.suffix}`, source: "org", upstream: up, upstreamHeader: "" }, problem: "", message: "" };
+    }
     if (!up) return fail("upstream_required", `the ${fam} client has no default upstream: name one`);
     const base = machineLane(input.local ? input.local() : undefined, up);
     if (base) return { endpoint: { baseUrl: base + row.suffix, source: "machine", upstream: up, upstreamHeader: "" }, problem: "", message: "" };
@@ -199,7 +217,9 @@ export interface GatewayOptions {
  * `url`; `SUPERBASED_AI_GATEWAY_URL`; the organization's address
  * (`<org url>/ai/<upstream>`) when the destination is `online`; this
  * machine's app lane for the upstream (from its loopback discovery answer)
- * when the destination is `local` or `both`. The destination is init()'s
+ * when the destination is `local` or `both`; the organization's address when
+ * the destination is `both` and this machine has no app lane for the
+ * upstream. The destination is init()'s
  * once it is known, else the environment's (then the machine's). Rejects
  * with {@link GatewayNotConfiguredError} when nothing applies: it never falls
  * back to the provider itself, which would skip every rule the gateway applies.
@@ -342,7 +362,15 @@ export function anthropicOptions(input: GatewayClientInput = {}): Promise<Gatewa
 // --- refusals ------------------------------------------------------------------------
 
 /** What an AI gateway refusal is. */
-export type GatewayRefusalKind = "budget_exceeded" | "model_not_allowed" | "admission_denied" | "plan_required" | "quota_exceeded" | "other";
+export type GatewayRefusalKind =
+  | "budget_exceeded"
+  | "model_not_allowed"
+  | "admission_denied"
+  | "plan_required"
+  | "quota_exceeded"
+  | "run_killed"
+  | "run_limit_exceeded"
+  | "other";
 
 /** code -> the status it rides on and the kind. One row per code; any other code, or a code on another status, is "other". */
 const KINDS: Record<string, { status: number; kind: GatewayRefusalKind }> = {
@@ -351,11 +379,29 @@ const KINDS: Record<string, { status: number; kind: GatewayRefusalKind }> = {
   admission_denied: { status: 403, kind: "admission_denied" },
   [PLAN_REQUIRED]: { status: 403, kind: "plan_required" },
   [AIGW_QUOTA_EXCEEDED]: { status: 429, kind: "quota_exceeded" },
+  // W2-RUN: the run (or an ancestor) was killed; a run cap was reached.
+  run_killed: { status: 409, kind: "run_killed" },
+  run_limit_exceeded: { status: 429, kind: "run_limit_exceeded" },
 };
 
 const known = (code: string) => Object.prototype.hasOwnProperty.call(KINDS, code);
 
-/** The cap a 402 refusal names, in the cap's own unit. A `remaining` below zero is how far calls already let through went past the cap; null means the body did not say. */
+/** The codes whose body names a cap ({@link GatewayBudget}). */
+const BUDGET_CODES: ReadonlySet<string> = new Set(["budget_exceeded", "run_limit_exceeded"]);
+
+/** unit -> the body's [remaining, cap] fields. One row per unit; any other unit (wall_clock included) carries no numbers. */
+const BUDGET_FIELDS: Readonly<Record<string, readonly [string, string]>> = {
+  usd: ["remaining_usd", "cap_usd"],
+  tokens: ["remaining_tokens", "cap_tokens"],
+  requests: ["remaining_requests", "cap_requests"],
+};
+
+/**
+ * The cap a 402 `budget_exceeded` or 429 `run_limit_exceeded` refusal names,
+ * in the cap's own unit (`usd`, `tokens` or `requests`; `wall_clock` carries
+ * no numbers). A `remaining` below zero is how far calls already let through
+ * went past the cap; null means the body did not say.
+ */
 export interface GatewayBudget {
   level: string | null;
   scopeId: string | null;
@@ -380,9 +426,11 @@ export interface GatewayRefusalFields {
 /**
  * The AI gateway refused a model call. `kind` is `budget_exceeded` (402),
  * `model_not_allowed`, `admission_denied`, `plan_required` (403),
- * `quota_exceeded` (429, the organization's monthly allowance) or `other`;
- * `code` the gateway's reason; `requestId` its `X-SBO-Request-Id`. `budget`
- * is set for a budget refusal, `planRefusal` for a plan refusal that names
+ * `quota_exceeded` (429, the organization's monthly allowance), `run_killed`
+ * (409, the run or an ancestor was killed), `run_limit_exceeded` (429, a run
+ * cap was reached) or `other`; `code` the gateway's reason; `requestId` its
+ * `X-SBO-Request-Id`. `budget` is set for a budget or run-cap refusal
+ * (`level` `run`, `scopeId` the run id), `planRefusal` for a plan refusal that names
  * where to change the plan.
  */
 export class GatewayRefusalError extends Error implements GatewayRefusalFields {
@@ -428,7 +476,7 @@ function bodyOf(body: unknown): unknown {
 function budgetOf(o: Record<string, unknown>): GatewayBudget {
   const unit = typeof o.unit === "string" ? o.unit : null;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
-  const fields = unit === "usd" ? ["remaining_usd", "cap_usd"] : unit === "tokens" ? ["remaining_tokens", "cap_tokens"] : null;
+  const fields = unit !== null && Object.prototype.hasOwnProperty.call(BUDGET_FIELDS, unit) ? BUDGET_FIELDS[unit] : null;
   return {
     level: typeof o.level === "string" ? o.level : null,
     scopeId: typeof o.scope_id === "string" ? o.scope_id : null,
@@ -467,7 +515,7 @@ export function parseGatewayRefusal(status: number, body: unknown, headers?: Hea
       requestId: header(headers, "x-sbo-request-id") || header(headers, "request-id") || header(headers, "x-request-id"),
     };
     if (/^\d+$/.test(retry)) f.retryAfterMs = Number(retry) * 1000;
-    if (code === "budget_exceeded") f.budget = budgetOf(o);
+    if (BUDGET_CODES.has(code)) f.budget = budgetOf(o);
     if (code === PLAN_REQUIRED || code === AIGW_QUOTA_EXCEEDED) {
       // The plan detail is the planrefusal body's top-level fields; its parser reads the code from a string error.
       const norm: Record<string, unknown> = { ...o, error: code };

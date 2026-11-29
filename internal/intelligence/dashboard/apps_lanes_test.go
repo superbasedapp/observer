@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/applane"
@@ -90,5 +91,37 @@ func TestAppLanesBodyStatesWhereCapsCount(t *testing.T) {
 	b = appLanesBodyOf(cfg)
 	if b.CapSpend != applane.CapSpendRecorded || b.CapSpendNote != "" {
 		t.Fatalf("observability on: cap_spend=%q note=%q", b.CapSpend, b.CapSpendNote)
+	}
+}
+
+// TestAppLanesWritesReloadTheDaemon pins W1-UPKEEP request 1 (merge item
+// M24): a dashboard lane write fires the daemon's config-saved hook, as the
+// CLI's write does, and restart_required says whether the change waits for a
+// restart (it does not while the hook is wired).
+func TestAppLanesWritesReloadTheDaemon(t *testing.T) {
+	f := newFirstRunFixture(t, true)
+	var saved atomic.Int32
+	f.server.opts.OnConfigSaved = func() { saved.Add(1) }
+	h := f.server.Handler()
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(rr, armLocalWrite(req))
+		return rr
+	}
+	rr := do(http.MethodPost, "/api/apps/lanes", `{"id":"openai","models":["gpt-5-nano"]}`)
+	var b appLanesBody
+	if err := json.Unmarshal(rr.Body.Bytes(), &b); rr.Code != http.StatusOK || err != nil {
+		t.Fatalf("POST: %d %s (%v)", rr.Code, rr.Body, err)
+	}
+	if saved.Load() != 1 || b.RestartRequired {
+		t.Fatalf("after POST: hook fired %d time(s), restart_required %v; want once and false", saved.Load(), b.RestartRequired)
+	}
+	if rr := do(http.MethodDelete, "/api/apps/lanes/openai", `{}`); rr.Code != http.StatusOK || saved.Load() != 2 {
+		t.Fatalf("DELETE: %d %s, hook fired %d time(s), want 200 and twice", rr.Code, rr.Body, saved.Load())
+	}
+	if rr := do(http.MethodPost, "/api/apps/lanes", `{"id":"openai","upstream":"http://example.com"}`); rr.Code != http.StatusBadRequest || saved.Load() != 2 {
+		t.Fatalf("a refused write: %d, hook fired %d time(s); want 400 and no new reload", rr.Code, saved.Load())
 	}
 }

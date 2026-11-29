@@ -75,7 +75,10 @@ const reply = (fx, name, patch) => {
 /**
  * Run setup through the stubs. scenario: create, polls, redeem (name or
  * list), hello (arrived | not_seen | a plan-refusal case name), machine (null
- * or {signed_in, local_enabled}), flags, tty, answers, observerOnPath,
+ * or {signed_in, local_enabled, warnings?: (on) => string[] (the discovery
+ * answer's warnings, from whether AI Apps is on), discovery_enabled?: pins
+ * local.enabled in the discovery answer}), platform (default this one), flags,
+ * tty, answers, observerOnPath,
  * sdkFile ("valid"), files (project), openBrowser (true), write ("fails"),
  * revoke.
  */
@@ -137,6 +140,7 @@ async function runScenario(sc) {
     }
     machine.handler = (r) => {
       if (r.path === "/api/sdk/destination") {
+        const on = sc.machine.discovery_enabled ?? enableState.on;
         return {
           body: {
             api_version: 1,
@@ -144,9 +148,9 @@ async function runScenario(sc) {
             source: "config",
             configured: "",
             signed_in: !!sc.machine.signed_in,
-            local: { enabled: enableState.on, otlp_traces_url: `${machine.url}/v1/traces` },
+            local: { enabled: on, otlp_traces_url: `${machine.url}/v1/traces` },
             online: sc.machine.signed_in ? { gateway_url: tenantBase, credential_present: true, credential_file: machineKeyFile, dashboard_url: "https://acme.superbased.app" } : {},
-            warnings: [],
+            warnings: sc.machine.warnings ? sc.machine.warnings(on) : [],
           },
         };
       }
@@ -204,7 +208,7 @@ async function runScenario(sc) {
       env: process.env,
       cwd: project,
       home: join(root, "home"),
-      platform: process.platform,
+      platform: sc.platform ?? process.platform,
       hostname: "studio-mac",
       arch: "x64",
       tty: !!sc.tty,
@@ -537,6 +541,127 @@ test("local enable with no terminal and no browser: the page and observer apps o
   assert.equal(r.exit, 2);
   assert.match(r.stdout, /\/apps\?enable=1&from=setup/);
   assert.match(r.stdout, /observer apps on/);
+});
+
+// --- AA-14: what the hello says about the machine -----------------------------
+
+// The warnings a real machine's discovery answer carries (the daemon's
+// sdkcredsvc.discoveryWarnings rows), as plain text the runtime relays.
+const OBS_OFF_WARNING = "observability is off on this machine ([observability] enabled = false), so it refuses an app's spans; turn it on in Settings";
+const NO_KEY_FILE_WARNING =
+  "this machine cannot keep an SDK key file (Windows is not supported yet), so `observer sdk sign-in` does not apply here and the destination stays local unless you set it; to send an app's data to your organization, give the app an admin-issued key in SUPERBASED_API_KEY";
+/** A machine whose discovery warnings follow its state, as the real one's do. */
+const realMachine = (o = {}, extra = []) => ({ signed_in: false, local_enabled: false, ...o, warnings: (on) => [...extra, ...(on ? [] : [OBS_OFF_WARNING])] });
+
+for (const [how, sc] of [
+  ["on a terminal", { tty: true, answers: [true] }],
+  ["by the dashboard click", { tty: false }],
+]) {
+  test(`AA-14: a successful enable (${how}) is not followed by an observability-off line`, { skip: !unix && "unix" }, async () => {
+    const r = await runScenario({ flags: ["--local"], machine: realMachine(), observerOnPath: true, ...sc });
+    assert.equal(r.exit, 0, r.stderr);
+    assert.match(r.stdout, /AI Apps is on\./);
+    const text = allText(r);
+    assert.ok(!/observability is off|\[observability\] off/.test(text), text);
+  });
+}
+
+test("AA-14: a machine still off after the enable is still said, by the runtime's own line", { skip: !unix && "unix" }, async () => {
+  const r = await runScenario({ flags: ["--local"], machine: { ...realMachine({ local_enabled: true }), discovery_enabled: false }, observerOnPath: true });
+  assert.match(r.stderr, /@superbased\/sdk: this machine's Observer has \[observability\] off, so it refuses local spans/);
+  assert.ok(!allText(r).includes(OBS_OFF_WARNING), "the machine's relayed copy is left out of a local-only hello");
+});
+
+for (const on of [false, true]) {
+  test(`AA-14: a local-only setup on a Windows machine says nothing about a key file (AI Apps ${on ? "on" : "off"})`, { skip: !unix && "unix" }, async () => {
+    const r = await runScenario({ flags: ["--local"], machine: realMachine({ local_enabled: on }, [NO_KEY_FILE_WARNING]), platform: "win32", observerOnPath: true, tty: true, answers: [true] });
+    assert.equal(r.exit, 0, r.stderr);
+    const text = allText(r);
+    assert.ok(!text.includes("cannot keep an SDK key file") && !text.includes("sdk sign-in"), text);
+  });
+}
+
+test("AA-14: an online setup with the machine's key still shows the machine's warnings", { skip: !unix && "unix" }, async () => {
+  const r = await runScenario({ flags: ["--online", "--no-install"], machine: realMachine({ signed_in: true, local_enabled: true }, ["your SDK key expires in 3 days"]) });
+  assert.equal(r.exit, 0, r.stderr);
+  assert.match(r.stderr, /@superbased\/sdk: machine: your SDK key expires in 3 days/);
+});
+
+test("AA-14: machineWarningsShown, one case per row; isMachineLine reads the runtime's relay", async () => {
+  const { machineWarningsShown, MACHINE_WARNINGS_SHOWN } = await import("../dist/esm/setup/plan.js");
+  const { isMachineLine, withRuntimeWarnings } = await import("../dist/esm/setup/hello.js");
+  for (const [dest, shown] of [["local", false], ["online", true], ["both", true], ["anything else", true]]) assert.equal(machineWarningsShown(dest), shown, dest);
+  assert.deepEqual(MACHINE_WARNINGS_SHOWN.map(([d]) => d).sort(), ["both", "local", "online"]);
+  assert.ok(isMachineLine(`@superbased/sdk: machine: ${NO_KEY_FILE_WARNING}`));
+  assert.ok(!isMachineLine("@superbased/sdk: this machine's Observer has [observability] off, so it refuses local spans"));
+  // console.warn is routed while the hello runs and put back however it ends.
+  const before = console.warn;
+  const seen = [];
+  await assert.rejects(
+    withRuntimeWarnings((l) => seen.push(l), false, async () => {
+      console.warn("@superbased/sdk: machine: %s", "dropped");
+      console.warn("@superbased/sdk: kept");
+      throw new Error("boom");
+    }),
+    /boom/,
+  );
+  assert.equal(console.warn, before);
+  assert.deepEqual(seen, ["@superbased/sdk: kept"]);
+});
+
+// --- AA-14: folding people lines on word boundaries ---------------------------
+
+const LONG_HELP = `@superbased/sdk: machine: ${NO_KEY_FILE_WARNING} (see https://superbased.app/docs/sdk/keys-and-scopes#an-address-long-enough-to-be-wider-than-a-narrow-console) and a-very-long-hyphenated-word-that-must-stay-whole.`;
+
+test("AA-14: foldText never splits a word", async () => {
+  const { foldText, CONTINUATION } = await import("../dist/esm/setup/output.js");
+  const words = LONG_HELP.split(/\s+/);
+  for (let width = 20; width <= 120; width += 7) {
+    const folded = foldText(LONG_HELP, width);
+    const lines = folded.split("\n");
+    assert.ok(lines.length > 1, `${width}`);
+    // The same words, in order, none cut: only the spaces between them changed.
+    assert.deepEqual(folded.split(/\s+/).filter(Boolean), words, `${width}`);
+    lines.forEach((line, i) => {
+      assert.equal(line.startsWith(CONTINUATION), i > 0, `${width}: ${line}`);
+      for (const w of line.trim().split(/\s+/)) assert.ok(words.includes(w), `${width}: ${w}`);
+      assert.ok(line.length <= width || line.trim().split(/\s+/).length === 1, `${width}: ${line}`);
+    });
+  }
+});
+
+test("AA-14: foldText leaves short lines, commands and non-terminals alone", async () => {
+  const { foldText, foldWidth } = await import("../dist/esm/setup/output.js");
+  assert.equal(foldText(LONG_HELP, 0), LONG_HELP, "not a terminal");
+  assert.equal(foldText(LONG_HELP, 10), LONG_HELP, "too narrow to help");
+  assert.equal(foldText("short line", 40), "short line");
+  const command = `    "start": "node --import @superbased/sdk/register ./dist/server/index.js --port 8080 --host 0.0.0.0"`;
+  assert.equal(foldText(command, 40), command, "a line a person copies stays one line");
+  assert.equal(foldText("a  b", 20), "a  b", "spaces inside a line that fits are kept");
+  const folded = foldText(`first line\n  ${"word ".repeat(20)}`, 30);
+  assert.ok(folded.startsWith("first line\n  word") && folded.split("\n").every((l) => l.length <= 30), folded);
+  assert.equal(foldWidth({ write() {} }), 0);
+  assert.equal(foldWidth({ write() {}, columns: 80 }), 79);
+});
+
+test("AA-14: the reporter folds people lines after the guard, never a JSON line", async () => {
+  const { Reporter } = await import("../dist/esm/setup/output.js");
+  const out = { ...capture(), columns: 41 };
+  const err = { ...capture(), columns: 41 };
+  const rep = new Reporter(true, out, err);
+  const secret = "00000000000000000000000000000001.FAKE-sdk-key-secret";
+  rep.secret(secret);
+  rep.say(`Stored the key ${secret} in a file only you can read, and it is never printed.`);
+  rep.warn(LONG_HELP);
+  rep.warn(LONG_HELP, false);
+  rep.event("hello", { message: LONG_HELP });
+  const people = err.text().split("\n").filter(Boolean);
+  assert.ok(!err.text().includes("FAKE-sdk-key-secret") && err.text().includes("[redacted]"));
+  assert.ok(people.slice(0, -1).every((l) => l.length <= 40 || l.trim().split(/\s+/).length === 1), people.join("\n"));
+  assert.equal(people.at(-1), LONG_HELP, "fold false: as it is");
+  const events = out.text().split("\n").filter(Boolean);
+  assert.equal(events.length, 1, "the JSON line is never folded");
+  assert.equal(JSON.parse(events[0]).message, LONG_HELP);
 });
 
 // --- hello, idempotence, forget, status ---------------------------------------
