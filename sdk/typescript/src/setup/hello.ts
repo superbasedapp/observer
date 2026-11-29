@@ -21,8 +21,16 @@
  *
  * The key the arrival check sends stays inside this module (read from the
  * runtime's settings, where it is not enumerable); it is never returned.
+ *
+ * The runtime's warning lines while it starts (console.warn) go to setup's
+ * own output (`warn`: the secret guard and the folding); the ones this
+ * machine's Observer relays (its own key and default destination) are left
+ * out when the caller says so (the planner's MACHINE_WARNINGS_SHOWN, AA-14).
  */
 
+import { format } from "node:util";
+
+import { LOG_PREFIX, MACHINE_WARNING_PREFIX } from "../config.js";
 import type * as Runtime from "../index.js";
 import { obj, str, type HttpFn } from "./net.js";
 import { EXIT, type Clock } from "./device.js";
@@ -64,6 +72,34 @@ export interface HelloInput {
   destination: "local" | "online" | "both";
   serviceName: string;
   nodeUrl: string;
+  /** Show the warnings the machine relays (default true; the planner's machineWarningsShown). */
+  machineWarnings?: boolean;
+  /** Where the runtime's warning lines go while it starts (default: console.warn as it was). */
+  warn?: (line: string) => void;
+}
+
+/** Whether a runtime warning line is one the machine relayed (`@superbased/sdk: machine: ...`). */
+export function isMachineLine(line: string): boolean {
+  return line.startsWith(LOG_PREFIX + MACHINE_WARNING_PREFIX);
+}
+
+/**
+ * Run `fn` with the runtime's console.warn lines sent to `warn`, leaving out
+ * the machine's relayed lines when `machineWarnings` is false; console.warn
+ * is put back afterwards, however `fn` ends.
+ */
+export async function withRuntimeWarnings<T>(warn: ((line: string) => void) | undefined, machineWarnings: boolean, fn: () => Promise<T>): Promise<T> {
+  const original = console.warn;
+  const to = warn ?? ((line: string) => original.call(console, line));
+  console.warn = (...args: unknown[]) => {
+    const line = format(...args);
+    if (machineWarnings || !isMachineLine(line)) to(line);
+  };
+  try {
+    return await fn();
+  } finally {
+    console.warn = original;
+  }
 }
 
 export type HelloOutcome =
@@ -88,6 +124,10 @@ export async function loadRuntime(): Promise<typeof Runtime> {
 /** Send the hello span through the runtime. */
 export async function sendHello(input: HelloInput, http: HttpFn, sdk?: typeof Runtime): Promise<HelloOutcome> {
   const rt = sdk ?? (await loadRuntime());
+  return withRuntimeWarnings(input.warn, input.machineWarnings ?? true, () => helloThrough(rt, input, http));
+}
+
+async function helloThrough(rt: typeof Runtime, input: HelloInput, http: HttpFn): Promise<HelloOutcome> {
   // setup prints its own link; the runtime's first-trace line would repeat it.
   process.env[rt.FIRST_TRACE_ENV] = "0";
   rt.init({ destination: input.destination, serviceName: input.serviceName, instrument: "off", nodeUrl: input.nodeUrl, exitHook: false });

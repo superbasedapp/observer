@@ -432,14 +432,23 @@ export function wiringResultLine(outcomes: readonly WiringOutcome[]): { text: st
   return { text: `Turned on for ${n(okTools.size)}. ${look}`, tone: "warn" };
 }
 
+/** CAPTURE_LABELS words a found tool's capture state for the step 2 list,
+ *  walked top-down; the first row that matches decides. A tool whose folder
+ *  exists but whose first read finished with no session says so, rather than
+ *  "Reading session files" beside a tool that has nothing to read (first-run
+ *  #14). One test case per row. */
+const CAPTURE_LABELS: readonly { when: (t: FirstRunTool) => boolean; text: string; tone: ConnectTone }[] = [
+  { when: (t) => !t.watcher_active, text: "Not captured yet", tone: "neutral" },
+  { when: (t) => !!t.hooks?.registered && !!t.proxy?.registered, text: "Fully on", tone: "success" },
+  { when: (t) => !!t.hooks?.registered || !!t.proxy?.registered, text: "On", tone: "success" },
+  { when: (t) => t.sessions === 0 && t.history.state === "done", text: "No sessions yet", tone: "neutral" },
+  { when: () => true, text: "Reading session files", tone: "accent" },
+];
+
 /** A found tool's capture state for the step 2 list, in plain words. */
 export function toolCaptureLabel(t: FirstRunTool): { text: string; tone: ConnectTone } {
-  if (!t.watcher_active) return { text: "Not captured yet", tone: "neutral" };
-  const hooksOn = !!t.hooks?.registered;
-  const routed = !!t.proxy?.registered;
-  if (hooksOn && routed) return { text: "Fully on", tone: "success" };
-  if (hooksOn || routed) return { text: "On", tone: "success" };
-  return { text: "Reading session files", tone: "accent" };
+  const row = CAPTURE_LABELS.find((r) => r.when(t))!;
+  return { text: row.text, tone: row.tone };
 }
 
 // ---- the top bar's account control ----------------------------------------

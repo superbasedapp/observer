@@ -14,11 +14,13 @@ import java.util.Map;
  * {@code sdk/contract/ai-gateway-cases.json}). {@link #kind()} is
  * {@code budget_exceeded} (402), {@code model_not_allowed},
  * {@code admission_denied}, {@code plan_required} (403), {@code quota_exceeded}
- * (429, the organization's monthly allowance) or {@code other};
- * {@link #code()} the gateway's reason; {@link #requestId()} its
- * {@code X-SBO-Request-Id}. {@link #budget()} is set for a budget refusal,
- * {@link #planRefusal()} for a plan refusal that names where to change the
- * plan. {@link #parse} reads one from an HTTP answer.
+ * (429, the organization's monthly allowance), {@code run_killed} (409, the
+ * run or an ancestor was killed), {@code run_limit_exceeded} (429, a run cap
+ * was reached) or {@code other}; {@link #code()} the gateway's reason;
+ * {@link #requestId()} its {@code X-SBO-Request-Id}. {@link #budget()} is set
+ * for a budget or run-cap refusal, {@link #planRefusal()} for a plan refusal
+ * that names where to change the plan. {@link #parse} reads one from an HTTP
+ * answer.
  */
 public class GatewayRefusalException extends RuntimeException {
   private static final long serialVersionUID = 1L;
@@ -28,6 +30,10 @@ public class GatewayRefusalException extends RuntimeException {
   public static final String ADMISSION_DENIED = "admission_denied";
   public static final String PLAN_REQUIRED = "plan_required";
   public static final String QUOTA_EXCEEDED = "quota_exceeded";
+  /** The run, or a run above it, was killed (409; W2-RUN). */
+  public static final String RUN_KILLED = "run_killed";
+  /** A run cap was reached (429; W2-RUN): {@link #budget()} names it, level {@code run}. */
+  public static final String RUN_LIMIT_EXCEEDED = "run_limit_exceeded";
   public static final String OTHER = "other";
 
   /** code -> {status, kind}. One row per code; any other code, or a code on another status, is "other". */
@@ -37,7 +43,19 @@ public class GatewayRefusalException extends RuntimeException {
           "model_not_allowed", new Object[] {403, MODEL_NOT_ALLOWED},
           "admission_denied", new Object[] {403, ADMISSION_DENIED},
           PlanRefusalException.PLAN_REQUIRED, new Object[] {403, PLAN_REQUIRED},
-          PlanRefusalException.AIGW_QUOTA_EXCEEDED, new Object[] {429, QUOTA_EXCEEDED});
+          PlanRefusalException.AIGW_QUOTA_EXCEEDED, new Object[] {429, QUOTA_EXCEEDED},
+          "run_killed", new Object[] {409, RUN_KILLED},
+          "run_limit_exceeded", new Object[] {429, RUN_LIMIT_EXCEEDED});
+
+  /** The codes whose body names a cap ({@link Budget}). */
+  private static final java.util.Set<String> BUDGET_CODES = java.util.Set.of("budget_exceeded", "run_limit_exceeded");
+
+  /** unit -> the body's {remaining, cap} fields. One row per unit; any other unit ({@code wall_clock} included) carries no numbers. */
+  private static final Map<String, String[]> BUDGET_FIELDS =
+      Map.of(
+          "usd", new String[] {"remaining_usd", "cap_usd"},
+          "tokens", new String[] {"remaining_tokens", "cap_tokens"},
+          "requests", new String[] {"remaining_requests", "cap_requests"});
 
   private final String kind;
   private final String code;
@@ -92,9 +110,11 @@ public class GatewayRefusalException extends RuntimeException {
   }
 
   /**
-   * The cap a 402 refusal names, in the cap's own unit ({@code usd} or
-   * {@code tokens}). A null field was absent; a remaining below zero is how
-   * far calls already let through went past the cap.
+   * The cap a 402 {@code budget_exceeded} or 429 {@code run_limit_exceeded}
+   * refusal names, in the cap's own unit ({@code usd}, {@code tokens} or
+   * {@code requests}; {@code wall_clock} carries no numbers). A null field was
+   * absent; a remaining below zero is how far calls already let through went
+   * past the cap.
    */
   public static final class Budget implements java.io.Serializable {
     private static final long serialVersionUID = 1L;
@@ -196,7 +216,7 @@ public class GatewayRefusalException extends RuntimeException {
       message = "the AI gateway refused the call (" + code + ")";
     }
     String requestId = Util.first(header(headers, "x-sbo-request-id"), header(headers, "request-id"), header(headers, "x-request-id"));
-    Budget budget = "budget_exceeded".equals(code) ? budget(m) : null;
+    Budget budget = BUDGET_CODES.contains(code) ? budget(m) : null;
     PlanRefusalException plan = null;
     if (PlanRefusalException.PLAN_REQUIRED.equals(code) || PlanRefusalException.AIGW_QUOTA_EXCEEDED.equals(code)) {
       // The plan detail is the planrefusal body's top-level fields; its parser reads the code from a string error.
@@ -212,7 +232,7 @@ public class GatewayRefusalException extends RuntimeException {
 
   private static Budget budget(Map<String, Object> m) {
     String unit = m.get("unit") instanceof String ? (String) m.get("unit") : null;
-    String[] fields = "usd".equals(unit) ? new String[] {"remaining_usd", "cap_usd"} : "tokens".equals(unit) ? new String[] {"remaining_tokens", "cap_tokens"} : null;
+    String[] fields = unit == null ? null : BUDGET_FIELDS.get(unit);
     return new Budget(
         m.get("level") instanceof String ? (String) m.get("level") : null,
         m.get("scope_id") instanceof String ? (String) m.get("scope_id") : null,

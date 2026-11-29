@@ -796,6 +796,13 @@ type detectOptions struct {
 	// nil means unrestricted: every caller except the prompt-submit path
 	// keeps that behavior.
 	active map[string]bool
+	// numericRunBudget is how many candidate spans the numeric-run pre-pass
+	// examines; <= 0 is maxNumericRuns, the hot path's §4.5 bound. A scan
+	// that stops at the budget with runs left is incomplete
+	// (scanTypedShielded): the admission export raises it so decoys cannot
+	// crowd out a real id, and fails closed when even that runs out (review
+	// W1R-4).
+	numericRunBudget int
 }
 
 // maxPIIFindings is the built-in PII-finding cap (§4.5 hard bound) used
@@ -867,6 +874,17 @@ func (o PromptDetectOptions) resolve() detectOptions {
 // past the 1 MiB mark must never silently bypass secret detection —
 // that would be a trivial bypass of the pre-existing egress scan.
 func findTypedShielded(shielded string, opts detectOptions) []typedMatch {
+	matches, _ := scanTypedShielded(shielded, opts)
+	return matches
+}
+
+// scanTypedShielded is findTypedShielded that also reports whether its PII
+// half examined every candidate: complete is false when the body is over
+// MaxRawInputBytes (the PII rows did not run) or the numeric-run pre-pass
+// stopped at its budget with runs left (review W1R-4). The PII-classified
+// rows validate each candidate before their per-detector cap counts it, so
+// rejected decoys never use up the cap.
+func scanTypedShielded(shielded string, opts detectOptions) ([]typedMatch, bool) {
 	lower := asciiLower(shielded)
 	state := newDetectState(shielded, opts)
 	piiBounded := len(shielded) <= MaxRawInputBytes
@@ -934,7 +952,7 @@ func findTypedShielded(shielded string, opts detectOptions) []typedMatch {
 		out = append(out, m)
 		lastEnd = m.end
 	}
-	return out
+	return out, piiBounded && !state.incomplete
 }
 
 // asciiLower lowers ASCII letters only — length-preserving by
@@ -1056,16 +1074,25 @@ type detectState struct {
 	piiSeenByDetector []int
 	suppressInCode    bool
 	active            map[string]bool
+	// numericRunBudget is the pre-pass budget (detectOptions); incomplete
+	// records that the pre-pass stopped at it with runs left.
+	numericRunBudget int
+	incomplete       bool
 }
 
 // newDetectState precomputes state for one findTypedShielded pass.
 func newDetectState(body string, opts detectOptions) *detectState {
+	budget := opts.numericRunBudget
+	if budget <= 0 {
+		budget = maxNumericRuns
+	}
 	return &detectState{
 		fences:            fencePositions(body),
 		maxFindings:       opts.maxFindings,
 		piiSeenByDetector: make([]int, len(typedDetectors)),
 		suppressInCode:    opts.suppressInCode,
 		active:            opts.active,
+		numericRunBudget:  budget,
 	}
 }
 
@@ -1268,7 +1295,8 @@ func hasContextWord(lower string, start, end, radius int, words []string) bool {
 const numericRunMinLen = 9
 
 // maxNumericRuns caps the number of candidate spans numericRuns yields
-// per body (§4.5 hard bound).
+// per body (§4.5 hard bound) unless the caller sets its own budget
+// (detectOptions.numericRunBudget).
 const maxNumericRuns = 4096
 
 // isNumericRunByte reports membership in the digit/separator alphabet
@@ -1284,30 +1312,38 @@ func isNumericRunByte(c byte) bool {
 }
 
 // numericRuns yields the maximal isNumericRunByte runs of length ≥
-// numericRunMinLen in s as [start,end) spans, capped at maxNumericRuns.
-// A manual scan — the base64Runs precedent (§4.5): the digit-shaped
-// detectors (credit_card, us_ssn, in_aadhaar, phone_nanp, phone_e164)
-// have no usable literal gate, so they share ONE pass over the body
-// instead of five independent full-body regex passes.
-func numericRuns(s string, yield func(start, end int)) {
+// numericRunMinLen that hold at least one digit in s as [start,end) spans,
+// at most limit of them, and reports whether it stopped with a run left
+// over (the scan is then incomplete). A run with no digit (indentation, a
+// row of dashes) can match no digit-shaped row, so it is not a candidate
+// and never uses up the limit (review W1R-4). A manual scan — the
+// base64Runs precedent (§4.5): the digit-shaped detectors (credit_card,
+// us_ssn, in_aadhaar, phone_nanp, phone_e164) have no usable literal gate,
+// so they share ONE pass over the body instead of five independent
+// full-body regex passes.
+func numericRuns(s string, limit int, yield func(start, end int)) (truncated bool) {
 	runStart := -1
+	hasDigit := false
 	count := 0
 	for i := 0; i <= len(s); i++ {
-		if count >= maxNumericRuns {
-			return
-		}
 		if i < len(s) && isNumericRunByte(s[i]) {
 			if runStart < 0 {
 				runStart = i
 			}
+			hasDigit = hasDigit || (s[i] >= '0' && s[i] <= '9')
 			continue
 		}
-		if runStart >= 0 && i-runStart >= numericRunMinLen {
+		if runStart >= 0 && hasDigit && i-runStart >= numericRunMinLen {
+			if count >= limit {
+				return true
+			}
 			yield(runStart, i)
 			count++
 		}
 		runStart = -1
+		hasDigit = false
 	}
+	return false
 }
 
 // numericPrepassMatches runs every numericCandidate detector row against
@@ -1316,7 +1352,7 @@ func numericRuns(s string, yield func(start, end int)) {
 // passes (§4.5).
 func numericPrepassMatches(shielded, lower string, state *detectState) []typedMatch {
 	var out []typedMatch
-	numericRuns(shielded, func(rs, reEnd int) {
+	truncated := numericRuns(shielded, state.numericRunBudget, func(rs, reEnd int) {
 		span := shielded[rs:reEnd]
 		for i := range typedDetectors {
 			d := &typedDetectors[i]
@@ -1348,6 +1384,9 @@ func numericPrepassMatches(shielded, lower string, state *detectState) []typedMa
 			}
 		}
 	})
+	if truncated {
+		state.incomplete = true
+	}
 	return out
 }
 

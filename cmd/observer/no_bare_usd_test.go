@@ -42,6 +42,9 @@ type noBareUSDEntry struct {
 }
 
 var noBareUSDAllow = map[string]noBareUSDEntry{
+	"internal/detectors/meter.go": {reason: "the external detector usage meter (lane W2-EXTDET) prices an organization's " +
+		"detector calls for the AI gateway's admin detectors page (GET /api/org/ai-gateway/detectors/usage, " +
+		"admin:aigateway): an admin surface, where admins always see dollars; no developer surface renders it."},
 	"cmd/observer/advise.go":          {cliRow: "advise"},
 	"cmd/observer/aggregate.go":       {cliRow: "aggregate"},
 	"cmd/observer/backfill.go":        {cliRow: "backfill"},

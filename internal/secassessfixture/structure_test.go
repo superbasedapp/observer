@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -569,8 +570,16 @@ func TestFixtureManifestFilesExist(t *testing.T) {
 	}
 }
 
-// fixtureFiles lists every file under testdata/secassess (slash paths relative
-// to it).
+// fixtureOtherFamilies are the subtrees of testdata/secassess that are not the
+// deliberately vulnerable application: the LLM red team's recorded request and
+// answer pairs (testdata/secassess/llmrt, checked by TestLLMRTPairsHygiene in
+// internal/secassess). Every rule of this file is about the application fixture
+// and is not asked of them.
+var fixtureOtherFamilies = []string{"llmrt"}
+
+// fixtureFiles lists every file of the application fixture under
+// testdata/secassess (slash paths relative to it), leaving out the other
+// families.
 func fixtureFiles(t *testing.T) []string {
 	t.Helper()
 	var out []string
@@ -579,6 +588,9 @@ func fixtureFiles(t *testing.T) []string {
 			return err
 		}
 		if d.IsDir() {
+			if rel, _ := filepath.Rel(fixtureRoot, p); slices.Contains(fixtureOtherFamilies, filepath.ToSlash(rel)) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		rel, _ := filepath.Rel(fixtureRoot, p)

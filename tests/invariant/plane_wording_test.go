@@ -110,7 +110,6 @@ var planeWordingAllow = map[string]planeWordingAllowEntry{
 		1,
 		"the OTLPClaimRules row name, an identifier pinned by otlpclaim_test.go, not prose",
 	},
-	"docs/plane-b-demo-client-walkthrough.md|hosted-apps-area": {1, allowHistory},
 
 	// The Agent Access glossary lists the retired terms it replaces, on
 	// purpose, so a search for the old words finds the new one.

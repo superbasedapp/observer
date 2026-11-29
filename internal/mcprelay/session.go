@@ -33,6 +33,9 @@ type sessionSpec struct {
 	corr        Correlation
 	// projectHash is the relay-attested project of the stream (P11(e)).
 	projectHash string
+	// stream is the stream's own id (minted by newSession): the session
+	// identity taints are keyed by when no coding session is anchored.
+	stream string
 }
 
 // session mediates one client stream.
@@ -55,6 +58,9 @@ type session struct {
 }
 
 func newSession(r *Relay, spec sessionSpec, in io.Reader, out io.Writer, up Upstream) *session {
+	if spec.stream == "" {
+		spec.stream, _ = randomID() // "" on a failed read: the subject keys the taints
+	}
 	return &session{r: r, spec: spec, in: in, out: out, up: up, pending: map[string]Verdict{}}
 }
 
@@ -70,6 +76,7 @@ func (s *session) call(raw []byte) Call {
 	return Call{
 		Target: s.spec.target, Raw: raw, Transport: s.spec.transport, Attestation: s.spec.attestation,
 		Agent: s.spec.agent, Product: s.spec.product, Corr: s.spec.corr, ProjectHash: s.spec.projectHash,
+		Stream: s.spec.stream,
 	}
 }
 
@@ -137,21 +144,32 @@ func (s *session) forget(v Verdict) {
 }
 
 // reply handles one upstream frame: a response completes its pending
-// request (catalogue filter applied when the local PDP set one); every
-// frame is relayed verbatim otherwise.
+// request (catalogue filter applied when the local PDP set one, then the
+// grant's result scan); server requests and notifications are relayed
+// verbatim; an unparseable or unmatched frame crosses the result scan of
+// any pending scanned call before it is relayed.
 func (s *session) reply(ctx context.Context, frame []byte) error {
 	m, err := ParseMessage(frame)
-	if err != nil || !m.IsResponse() {
-		return s.write(frame)
+	if err == nil && !m.IsResponse() {
+		return s.write(frame) // a server request / notification is not a result
 	}
-	s.pmu.Lock()
-	v, ok := s.pending[m.IDKey()]
-	if ok {
-		delete(s.pending, m.IDKey())
+	var v Verdict
+	ok := false
+	if err == nil {
+		s.pmu.Lock()
+		v, ok = s.pending[m.IDKey()]
+		if ok {
+			delete(s.pending, m.IDKey())
+		}
+		s.pmu.Unlock()
 	}
-	s.pmu.Unlock()
 	if !ok {
-		return s.write(frame)
+		// An unparseable or unmatched frame still crosses the result scan
+		// of any pending scanned call (resultscan.go).
+		if out, release := s.scanStray(ctx, frame); release {
+			return s.write(out)
+		}
+		return nil
 	}
 	out := frame
 	if len(v.Visible) > 0 || v.Visible != nil {
@@ -163,7 +181,11 @@ func (s *session) reply(ctx context.Context, frame []byte) error {
 		eb, _ := json.Marshal(m.Error)
 		errBody = string(eb)
 	}
-	s.r.Complete(ctx, v, status, out, errBody)
+	out, marker := s.r.scanResult(ctx, v, out) // W2-MCPARGS result scan (resultscan.go)
+	if marker == ResultScanBlocked {
+		errBody = "" // the withheld frame's own error is never recorded
+	}
+	s.r.Complete(ctx, v, resultScanStatus(status, marker), out, errBody)
 	return s.write(out)
 }
 

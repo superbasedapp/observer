@@ -40,7 +40,20 @@ export interface AppTraceRow extends PlaneATraceIdentity {
   admission?: AdmissionMark;
 }
 
-export interface AppTracesResult {
+/** The ?model_calls= filter of the trace-counting routes (FB-TRACES): the
+ *  traces that made a model call, the ones that made none, or every trace
+ *  (the routes' default). */
+export type AppModelCallsFilter = "with" | "without" | "any";
+
+/** What a trace-counting route says about its model_calls filter: the
+ *  filter in effect and how many of the window's traces it hid. Absent
+ *  from an older daemon. */
+export interface AppModelCallsEcho {
+  model_calls?: AppModelCallsFilter;
+  model_calls_hidden?: number;
+}
+
+export interface AppTracesResult extends AppModelCallsEcho {
   traces: AppTraceRow[];
   total?: number;
   /** Per trace id: where its cost came from (W4-2, contracts/cost-source.md §5). */
@@ -137,7 +150,7 @@ export interface AppSessionRow extends PlaneATraceIdentity {
   last_at: string;
 }
 
-export interface AppSessionsResult {
+export interface AppSessionsResult extends AppModelCallsEcho {
   window_days: number;
   total: number;
   limit: number;
@@ -200,7 +213,7 @@ export interface AppEndUserRow {
   service?: string;
 }
 
-export interface AppEndUsersResult {
+export interface AppEndUsersResult extends AppModelCallsEcho {
   window_days: number;
   truncated: boolean;
   total_cost_usd: number;
@@ -391,6 +404,9 @@ export interface AppExplorerGroups {
   // totals can add up to more than the window; note says so in words.
   totals_may_overlap?: boolean;
   note?: string;
+  /** Traces the model_calls filter left out of every group (omitted when
+   *  none). */
+  model_calls_hidden?: number;
 }
 
 // ------------------------------------------------------------ helpers

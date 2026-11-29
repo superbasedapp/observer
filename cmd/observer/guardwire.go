@@ -13,6 +13,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/govern"
 	"github.com/marmutapp/superbased-observer/internal/guard"
 	"github.com/marmutapp/superbased-observer/internal/guard/notify"
+	"github.com/marmutapp/superbased-observer/internal/ledgerofrecord"
 	"github.com/marmutapp/superbased-observer/internal/orgbudget"
 	"github.com/marmutapp/superbased-observer/internal/orgclient"
 	"github.com/marmutapp/superbased-observer/internal/policy"
@@ -64,6 +65,96 @@ func acquireProcessGuard(ctx context.Context, cfg config.Config, st *store.Store
 // same immutable guard snapshot as the numeric cap.
 func budgetWindowStarts(now time.Time, calendars guard.BudgetCalendars) (dayStart, weekStart, monthStart time.Time) {
 	return orgbudget.CalendarWindowStarts(now, orgbudget.Zone(calendars.DailyTimezone), orgbudget.Zone(calendars.MonthlyTimezone))
+}
+
+// budgetLedgerTie is what the org budget composition boundary
+// (orgBudgetHandle.apply) last published for one guard: the enrollment binding
+// of the composed body, the push cadence its cross-machine baseline's freshness
+// window came from (orgbudget.BaselineMaxAge), and when it composed a verified
+// body (zero when it had none). The guard's budget lookup judges the gateway
+// figures on the same cadence and ties them to that composition (review D2),
+// because the baseline beside them had the gateway-routed turns taken out.
+type budgetLedgerTie struct {
+	binding      string
+	pushInterval time.Duration
+	composedAt   time.Time
+}
+
+// processBudgetLedgerTies holds the last budgetLedgerTie per guard: one
+// writer (orgBudgetHandle.apply), one reader (budgetGatewayLedger).
+var processBudgetLedgerTies sync.Map // *guard.Guard -> budgetLedgerTie
+
+// publishBudgetLedgerTie records the composition boundary's tie for g. A nil
+// guard (the CLI's own recomposition) records nothing.
+func publishBudgetLedgerTie(g *guard.Guard, tie budgetLedgerTie) {
+	if g == nil {
+		return
+	}
+	processBudgetLedgerTies.Store(g, tie)
+}
+
+// budgetLedgerTieFor returns the last tie published for g.
+func budgetLedgerTieFor(g *guard.Guard) (budgetLedgerTie, bool) {
+	if g == nil {
+		return budgetLedgerTie{}, false
+	}
+	v, ok := processBudgetLedgerTies.Load(g)
+	if !ok {
+		return budgetLedgerTie{}, false
+	}
+	tie, ok := v.(budgetLedgerTie)
+	return tie, ok
+}
+
+// budgetGatewayLedger reads the one-ledger inputs of one budget lookup
+// (W2-LEDGER, gap row A23): the gateway figures of the node's persisted signed
+// body when that body belongs to binding, the enrollment epoch the guard's
+// composed engine, and so its cross-machine baseline, was published for.
+//
+// MANAGED OR NOT (review D1). This node advertises the ledger capability on
+// every org-client fetch, so the server takes the other machines'
+// gateway-routed turns out of every cap baseline it serves; every lookup that
+// adds that baseline (the managed hard admission, the soft and report
+// admission, the watcher lane, BudgetWindowSpendNow, an individual node) must
+// therefore add the gateway figure back. Reading it only on a managed hard
+// admission left the others comparing a stripped baseline with nothing added.
+//
+// A figure dated before its window's start (the previous calendar day or
+// month) is dropped. The figure's max age is GatewayFigureMaxAge of the push
+// cadence the baseline's window came from, and BaselineAt ties it to the
+// composition that published that baseline (review D2). An empty binding (no
+// enrollment) reads nothing.
+func budgetGatewayLedger(ctx context.Context, st *store.Store, g *guard.Guard, binding string, dayStart, monthStart time.Time) (guard.BudgetGatewayLedger, error) {
+	if binding == "" {
+		return guard.BudgetGatewayLedger{}, nil
+	}
+	figs, err := orgclient.GatewayLedgerFigures(ctx, st, binding)
+	if err != nil {
+		return guard.BudgetGatewayLedger{}, err
+	}
+	figs = figs.Within(dayStart, monthStart)
+	if !figs.Any() {
+		return guard.BudgetGatewayLedger{}, nil
+	}
+	out := guard.BudgetGatewayLedger{Figures: figs, MaxAge: ledgerofrecord.GatewayFigureMaxAge(0)}
+	if tie, ok := budgetLedgerTieFor(g); ok && tie.binding == binding {
+		out.MaxAge = ledgerofrecord.GatewayFigureMaxAge(tie.pushInterval)
+		out.BaselineAt = tie.composedAt
+	}
+	return out, nil
+}
+
+// withGatewaySplit fills a lookup's one-ledger inputs with the
+// gateway-recorded part of the read (store.GuardBudgetGatewaySplit).
+func withGatewaySplit(l guard.BudgetGatewayLedger, s store.GuardBudgetGatewaySplit) guard.BudgetGatewayLedger {
+	if !l.Figures.Any() {
+		return guard.BudgetGatewayLedger{}
+	}
+	l.DailyUSD, l.MonthlyUSD = s.DailyUSD, s.MonthlyUSD
+	l.DailyTokens, l.MonthlyTokens = s.DailyTokens, s.MonthlyTokens
+	l.DailyAfterUSD, l.MonthlyAfterUSD = s.DailyAfterUSD, s.MonthlyAfterUSD
+	l.DailyAfterTokens, l.MonthlyAfterTokens = s.DailyAfterTokens, s.MonthlyAfterTokens
+	return l
 }
 
 // lookupProcessGuard returns the already-constructed per-(process, db-path)
@@ -269,9 +360,22 @@ func buildGuardForStore(ctx context.Context, cfg config.Config, st *store.Store,
 			}
 			pricer = managedBudgetTablePricer(table, accounting.BudgetBinding)
 		}
+		// ONE LEDGER (W2-LEDGER, gap row A23; review D1, D2): the gateway
+		// figures of the org's signed body for the enrollment epoch this
+		// guard's engine was composed for, read for EVERY lookup that names
+		// one, managed or not (budgetGatewayLedger). The read then reports
+		// the gateway-recorded part of each window, and the part after the
+		// figures' cutoff, so the guard can compose them at stamp time.
+		ledger, ferr := budgetGatewayLedger(lctx, st, g, accounting.BudgetBinding, dayStart, monthStart)
+		if ferr != nil {
+			logger.Warn("guard: budget gateway figures unavailable; composing without them", "err", ferr)
+		}
 		spend, err := st.GuardBudgetSpendPriced(
 			lctx, sessionID, dayStart, weekStart, monthStart, pricer,
-			store.GuardBudgetReadOptions{Managed: accounting.Managed, ResolveSubject: resolveSubject},
+			store.GuardBudgetReadOptions{
+				Managed: accounting.Managed, ResolveSubject: resolveSubject,
+				GatewayFigureCutoff: ledger.Figures.Cutoff(),
+			},
 		)
 		if err != nil {
 			logger.Warn("guard: budget spend lookup failed", "err", err)
@@ -307,10 +411,11 @@ func buildGuardForStore(ctx context.Context, cfg config.Config, st *store.Store,
 			// about which turns they counted. SessionTool lets the proxy
 			// admission lane — which holds a session id and no tool — scope a
 			// per-tool cap at all.
-			ByTool:       subjectWindowsOf(spend.ByTool),
-			ByModel:      subjectWindowsOf(spend.ByModel),
-			SessionTool:  spend.SessionTool,
-			SessionModel: spend.SessionModel,
+			ByTool:        subjectWindowsOf(spend.ByTool),
+			ByModel:       subjectWindowsOf(spend.ByModel),
+			SessionTool:   spend.SessionTool,
+			SessionModel:  spend.SessionModel,
+			GatewayLedger: withGatewaySplit(ledger, spend.Gateway),
 			// UNPRICED ROWS NO LONGER CLOSE A WINDOW (ruling A2, 2026-09-15).
 			// They are priced by the fallback ladder and counted; what is left
 			// unavailable here is only what the price table itself could not
@@ -361,6 +466,10 @@ func buildGuardForStore(ctx context.Context, cfg config.Config, st *store.Store,
 			snap.WeeklyTokens = tok.WeeklyTokens
 			snap.WeeklyTokensExpiresAt = tok.WeeklyExpiresAt
 			snap.MonthlyTokens = tok.MonthlyTokens
+			// The parent-thread fold (gap row C8): the session token window
+			// counts the lineage family's other sessions, as the dollar
+			// window already does inside GuardBudgetSpendPriced.
+			snap.SessionTokens += spend.SessionFamilyTokens
 		}
 		// Provider usage-window utilization (B-610..B-613). Advisory-
 		// grade and node-wide; a missing window leaves the fields 0

@@ -91,7 +91,7 @@ func execProgram(p trampolinePayload, report func(trampolineStatus), fail func(s
 		return fail("cgroup_safety", fmt.Errorf("the run's cgroup %q is the daemon's own (%q) or one of its ancestors", ready.Cgroup, p.NotUnder), trampExitCgroup)
 	}
 	set := func(res int, v int64) error {
-		lim := unix.Rlimit{Cur: uint64(v), Max: uint64(v)}
+		lim := rlimitOf(v)
 		return unix.Setrlimit(res, &lim)
 	}
 	if p.CPUSeconds > 0 {

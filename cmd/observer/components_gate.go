@@ -468,7 +468,7 @@ var moduleGates = []moduleGate{
 		// a bad [security] value of an inactive module is set aside by
 		// config.Load (component_sections.go).
 		component: "security",
-		loops:     []string{"security.posture", "security.quickscan", "security.exceptions", "security.notify", "security.assessrelax"},
+		loops:     []string{"security.posture", "security.quickscan", "security.exceptions", "security.notify", "security.assessrelax", "security.assess.llmrt"},
 	},
 	{
 		// Secret detection (security Phase C): the post-write feed, which

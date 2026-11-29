@@ -87,7 +87,7 @@ func TestCEFLine(t *testing.T) {
 	t.Parallel()
 	t.Run("full event", func(t *testing.T) {
 		got := CEFLine(fullEvent(), "1.8.3")
-		want := "CEF:0|SuperBased|ObserverGuard|1.8.3|R-101|destructive deny|10|" +
+		want := "CEF:0|superbased|ObserverGuard|1.8.3|R-101|destructive deny|10|" +
 			"rt=1781172000000 cat=destructive act=deny outcome=enforced " +
 			"cs1Label=sessionId cs1=sess-1 cs2Label=tool cs2=claude-code " +
 			"cs3Label=eventKind cs3=shell_exec cs4Label=targetHash cs4=aabbcc " +
@@ -100,7 +100,7 @@ func TestCEFLine(t *testing.T) {
 	})
 	t.Run("minimal event omits empty extensions", func(t *testing.T) {
 		got := CEFLine(Event{ID: 1, RuleID: "R-1", Severity: "warn", Decision: "flag", Category: "exfil"}, "v")
-		want := "CEF:0|SuperBased|ObserverGuard|v|R-1|exfil flag|4|" +
+		want := "CEF:0|superbased|ObserverGuard|v|R-1|exfil flag|4|" +
 			"cat=exfil act=flag outcome=observed sboEventId=1"
 		if got != want {
 			t.Errorf("CEFLine:\n got %q\nwant %q", got, want)

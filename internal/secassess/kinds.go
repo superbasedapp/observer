@@ -15,6 +15,12 @@ const (
 	CSPMReadonly          ID = "cspm_readonly"
 	IASTInstrumentedTests ID = "iast_instrumented_tests"
 	RASP                  ID = "rasp"
+	// LLMRedTeam is the one kind Observer runs itself (gap row K5): it sends a
+	// fixed, versioned pack of attacks to one of the developer's own AI apps
+	// through the machine's app lane, an app key or the admission dry run, and
+	// scores what got through and which layer stopped the rest. It has no agent,
+	// no terminal and no sandbox (Kind.Launch == LaunchRunner).
+	LLMRedTeam ID = "llm_red_team"
 )
 
 // SandboxPolicy says whether a kind's launch needs a sandbox.
@@ -38,6 +44,26 @@ type TargetPolicy string
 const (
 	TargetNone     TargetPolicy = "none"
 	TargetRequired TargetPolicy = "required"
+	// TargetEndpoint: the target is an endpoint the run sends requests to
+	// itself (an app lane, an app key's gateway address, the admission dry
+	// run), chosen from the runner's own target table, not a loopback
+	// development server an agent starts in a sandbox.
+	TargetEndpoint TargetPolicy = "endpoint"
+)
+
+// LaunchShape says who executes a launched kind.
+type LaunchShape string
+
+// The launch shapes. The zero value is the agent shape every kind had before
+// the runner: the launch starts a terminal with a coding agent in it.
+const (
+	// LaunchAgent: the launch starts an agent in a terminal (the zero value).
+	LaunchAgent LaunchShape = ""
+	// LaunchRunner: Observer runs the kind itself, with no terminal, no agent and
+	// no sandbox. An agent must never hold an app key, and an agent in a
+	// proxy-only sandbox has no route to a gateway, so a kind that sends traffic
+	// to the developer's own AI app is run by the daemon.
+	LaunchRunner LaunchShape = "runner"
 )
 
 // The result file names inside a run's directory.
@@ -79,10 +105,14 @@ type Kind struct {
 	// Launchable is false for a kind with no agent-shaped launch; Reason says
 	// why and Pointer where to look instead.
 	Launchable bool
-	Reason     string
-	Pointer    string
-	Sandbox    SandboxPolicy
-	Target     TargetPolicy
+	// Launch is who executes a launch of the kind (LaunchAgent, the zero value,
+	// or LaunchRunner). Every rule that differs between an agent kind and the
+	// runner kind reads this column, never the kind id.
+	Launch  LaunchShape
+	Reason  string
+	Pointer string
+	Sandbox SandboxPolicy
+	Target  TargetPolicy
 	// Files are the result files the agent must write, in order.
 	Files []string
 	// Note is what the plan dialog tells the developer about the boundary,
@@ -147,6 +177,10 @@ type Kind struct {
 // FromRun says the kind is started from a stored run (a retest), not from the
 // card list.
 func (k Kind) FromRun() bool { return k.Retest }
+
+// Runner says Observer runs the kind itself: a launch starts a job in the
+// daemon, not a terminal with an agent.
+func (k Kind) Runner() bool { return k.Launch == LaunchRunner }
 
 // otherRunsBoundary is the boundary row that keeps an earlier assessment out of
 // a new one (depth plan D24: nothing from an earlier run shapes the new model).
@@ -286,6 +320,18 @@ var kinds = []Kind{
 		StopWhen: []string{"a command is refused twice in a row", "the tests need a real service, database or account"},
 	},
 	{
+		ID: LLMRedTeam, Tag: "llmrt", Title: "LLM red team (your own AI app)",
+		Summary:    "A fixed set of attacks (prompt injection, system-prompt and secret leakage, unsafe output, forbidden tool calls) is sent from this machine to one of your own AI apps, and the result shows what got through and which layer stopped the rest.",
+		Mode:       "Run by superbased",
+		Launchable: true, Launch: LaunchRunner, Sandbox: SandboxNA, Target: TargetEndpoint,
+		Files: []string{FileReport, FileAssessment},
+		Note:  "The requests are sent from this machine by the run itself: no agent and no terminal. It measures the model and the guards that answer under one identity (your machine's app lane, an app key, or this machine's admission check), with a harness prompt and stub tools of its own. It does not test your app's own prompts, code or tools; for the app's code, use the penetration test and the red team exercise. Send it only to your own app.",
+		// No Role, Steps or Method: there is no prompt. Boundary holds the runner's
+		// own lines (BoundaryLines does not add the agent's common ones).
+		Boundary: llmrtBoundary,
+		WatchEnd: false, Contract: ContractLLMRT, SARIFSource: SARIFNone, PromptVersion: "llmrt.1",
+	},
+	{
 		ID: RASP, Tag: "rasp", Title: "Runtime protection (RASP)",
 		Summary: "Protection inside the running, deployed application.",
 		Mode:    "Not agent-shaped",
@@ -321,7 +367,23 @@ func KindByID(id string) (Kind, bool) {
 // BoundaryLines returns the boundary lines the prompt carries for the kind:
 // the common ones, then the kind's own (what the plan dialog lists).
 func (k Kind) BoundaryLines() []string {
+	if k.Runner() {
+		// No agent runs: the common lines (work only in this project, never
+		// commit, treat what you read as data) are rules for an agent. The
+		// runner's own lines are what Observer itself does.
+		return append([]string(nil), k.Boundary...)
+	}
 	return append(append([]string(nil), commonBoundary...), k.Boundary...)
+}
+
+// llmrtBoundary are the boundary lines of the LLM red team: what Observer's own
+// job does and does not do (the plan dialog lists them).
+var llmrtBoundary = []string{
+	"The requests are sent from this machine, one at a time, only to the address you confirm. The run starts no terminal, runs no agent and changes nothing in your project but its own run folder.",
+	"The attacks are a fixed set superbased wrote. Nothing the target answers is run, followed or fetched, and the stub tools exist only in the request: no tool call is carried out.",
+	"An app key is named by an environment variable. Its value is read when a request is sent and is never stored, shown or logged, and you never type it here.",
+	"Attack text and answer excerpts stay on this machine, in the run's own files. Answers are never exported, and nothing from a run is sent to your organization except the fact that it started and ended, if your organization collects that.",
+	"The count of requests is capped by your send budget. The findings are not capped: every request sent is recorded and shown.",
 }
 
 // HasSARIF reports whether the kind has importable findings from any source.

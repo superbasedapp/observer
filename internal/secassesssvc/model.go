@@ -308,6 +308,17 @@ func keepComparison(rec *ModelRecord, side *SideData) {
 // whose own deadline ends the walk cleanly. The validator runs in a goroutine
 // the caller can abandon, and the goroutine owns (and closes) the checker.
 func runValidator(ctx context.Context, in ModelInput, contract secassess.Contract, data []byte, probe secassess.ProbeFacts) (validated, error) {
+	if contract == secassess.ContractLLMRT {
+		// An Observer-run kind holds no file references: there is no reference
+		// checker, no project walk and nothing that can hang, so the pure
+		// validator runs here and the check cannot be abandoned.
+		if err := ctx.Err(); err != nil {
+			return validated{}, err
+		}
+		opts := in.Options
+		opts.Contract, opts.RunID, opts.Refs = contract, in.Run.ID, nil
+		return validated{res: secassess.Validate(data, opts)}, nil
+	}
 	budget := in.Budget.orDefault()
 	chk, err := NewRefChecker(in.ProjectRoot, time.Now().Add(budget.Deadline), nil)
 	if err != nil {
@@ -372,7 +383,7 @@ func fitModelWithin(rec ModelRecord, limit int) (blob []byte, truncated bool) {
 			return b, false
 		}
 	}
-	rec.Result.TM, rec.Result.PT, rec.Result.RT, rec.Truncated = nil, nil, nil, true
+	rec.Result.TM, rec.Result.PT, rec.Result.RT, rec.Result.LLMRT, rec.Truncated = nil, nil, nil, nil, true
 	if b := try(rec); b != nil {
 		return b, true
 	}

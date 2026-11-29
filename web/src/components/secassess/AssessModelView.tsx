@@ -21,10 +21,12 @@ import {
   sinceCandidates,
   type AssessModelResponse,
   type ModelRecord,
+  observerWrote,
 } from "@/lib/secAssessModel";
 import { FIX_AFTER_END_WORDS, assessFixEnabled } from "@/lib/secAssessFix";
 import { retestsByFinding, type RetestRequest } from "@/lib/secAssessRetest";
 import { AssessExercise } from "./AssessExercise";
+import { LLMRTPanel, LLMRT_TABS } from "./AssessLLMRTView";
 import { AssessRetestContext, RetestClosedNote, type AssessRetestContextValue } from "./AssessRetestLabel";
 import { RetestAction } from "./AssessRetestPicker";
 import { RetestReplayed, RetestResults } from "./AssessRetestView";
@@ -55,14 +57,15 @@ import { AgentText, SubHeading } from "./modelParts";
 // right: see the limits on the last tab.
 
 /** The tab ids of both kinds of model view. */
-export type ModelTabId = "overview" | "threats" | "matrix" | "system" | "flows" | "trees" | "coverage" | "findings" | "exercise" | "results" | "replayed" | "checked";
+export type ModelTabId = "overview" | "threats" | "matrix" | "system" | "flows" | "trees" | "coverage" | "findings" | "exercise" | "results" | "replayed" | "attempts" | "evasions" | "policy" | "corpus" | "checked";
 
-type Kind = "tm" | "pt" | "rt" | "none";
+type Kind = "tm" | "pt" | "rt" | "llm" | "none";
 
 function kindOf(contract: string): Kind {
   if (contract === "threatmodel.v1") return "tm";
   if (contract === "pentest.v1") return "pt";
   if (contract === "retest.v1") return "rt";
+  if (contract === "llmrt.v1") return "llm";
   return "none";
 }
 
@@ -106,6 +109,9 @@ export function modelTabs(rec: ModelRecord): TabDef<ModelTabId>[] {
       checked,
     ];
   }
+  if (kind === "llm" && rec.result?.llmrt) {
+    return [...LLMRT_TABS.map((t) => (t.id === "attempts" ? { ...t, ariaLabel: "Attempts", count: rec.result?.llmrt?.attempts?.length ?? 0 } : t)), checked];
+  }
   if (kind === "rt" && rec.result?.rt) {
     return [{ id: "results", label: "Results", ariaLabel: "Results", count: rec.result.rt.results?.length ?? 0 }, { id: "replayed", label: "Replayed" }, checked];
   }
@@ -117,13 +123,13 @@ const TAB_PREFIX = "assess-model";
 /** Notices over the tabs: the check is out of date, cited files changed, only the report is kept, the check was partial, secrets are hidden. */
 function Notices({ data, onShowChecked }: { data: AssessModelResponse; onShowChecked: () => void }) {
   const drift = data.drift ?? [];
-  const note = redactionNote(data.redaction);
+  const note = redactionNote(data.redaction, data.record?.contract);
   const partial = partialNotice(data.record);
   return (
     <div className="space-y-2">
       {data.stale && (
         <div data-testid="assess-model-stale">
-          <Callout tone="warn" title="The agent's model file changed after this check">
+          <Callout tone="warn" title={observerWrote(data.record?.contract) ? "The result file changed after this check" : "The agent's model file changed after this check"}>
             What is shown is the checked copy, which may not match the file now. Check the run again to read the new one.
           </Callout>
         </div>
@@ -227,6 +233,7 @@ export function AssessModelView({
   initialSince,
   onRetest,
   onOpenRun,
+  onPlanAgain,
 }: {
   run: AssessRun;
   /** Every run of the list: the earlier runs a threat model can be compared with come from it. */
@@ -240,6 +247,8 @@ export function AssessModelView({
   onRetest?: (req: RetestRequest) => void;
   /** Opens another run's own view (a retest that labelled a finding of this run). */
   onOpenRun?: (runId: string) => void;
+  /** Opens the plan for another run of a kind (the LLM red team's stop that asks for a fix and a new run). */
+  onPlanAgain?: (kindId: string) => void;
 }) {
   // The comparison opens on the earlier run the run was launched with, when that run can still be compared with; a caller that names one (a deep link, a test) wins, and "" means none.
   const [since, setSince] = useState(() => initialSince ?? defaultSince(run, sinceCandidates(run, runs)));
@@ -255,8 +264,9 @@ export function AssessModelView({
   const tm = rec?.result?.tm;
   const pt = rec?.result?.pt;
   const rt = rec?.result?.rt;
+  const llm = rec?.result?.llmrt;
   const report = rec?.result?.report;
-  const hasModel = kind === "tm" ? !!tm : kind === "pt" ? !!pt : kind === "rt" ? !!rt : false;
+  const hasModel = kind === "tm" ? !!tm : kind === "pt" ? !!pt : kind === "rt" ? !!rt : kind === "llm" ? !!llm : false;
   // A fix may be asked for from a stored model once its run has ended: until then the server refuses (a fix would change the files the run's git check is watching), so the button is not offered and a line says why.
   const fixCtx = useMemo(() => ({ runId: run.id, enabled: assessFixEnabled(hasModel, run.ended_at) }), [run.id, hasModel, run.ended_at]);
   // The labels the run's retests gave its findings, and whether a retest's own view can be opened from here.
@@ -275,23 +285,27 @@ export function AssessModelView({
 
   const candidates = useMemo(() => sinceCandidates(run, runs), [run, runs]);
   const cmpDiff = cmp.data?.since && (!cmp.data.since.prev_run || cmp.data.since.prev_run === since) ? cmp.data.since : undefined;
-  const cmpFetching = cmp.loading || cmp.isStale || (cmp.isRefreshing && !cmpDiff);
-  const sinceState = {
+  // The LLM red team's comparison arrives in its own member of the same answer.
+  const cmpCompare = cmp.data?.llmrt?.compare && (!cmp.data.llmrt.compare.prev_run || cmp.data.llmrt.compare.prev_run === since) ? cmp.data.llmrt.compare : undefined;
+  const cmpHave = kind === "llm" ? cmpCompare : cmpDiff;
+  const cmpFetching = cmp.loading || cmp.isStale || (cmp.isRefreshing && !cmpHave);
+  const sinceCommon = {
     value: since,
     onChange: setSince,
     candidates,
     // A comparison already on screen stays while it is read again; a refusal or a failed read shows only when there is none.
-    loading: since !== "" && !cmpDiff && !cmp.error && cmpFetching,
+    loading: since !== "" && !cmpHave && !cmp.error && cmpFetching,
     error:
-      since === "" || cmpDiff
+      since === "" || cmpHave
         ? ""
         : cmp.error
           ? modelErrorWords(cmp.error)
           : !cmpFetching
             ? "The comparison is not available for that run."
             : "",
-    diff: since !== "" ? cmpDiff : undefined,
   };
+  const sinceState = { ...sinceCommon, diff: since !== "" ? cmpDiff : undefined };
+  const llmrtSince = { ...sinceCommon, compare: since !== "" ? cmpCompare : undefined };
 
   const validatedAt = rec?.validated_at ?? run.validation?.at;
   const audit = assessAuditLine(run);
@@ -410,6 +424,16 @@ export function AssessModelView({
                     <FindingList findings={pt.findings} vocab={data.vocab} counts={itemCounts(rec, "findings")} probes={data.probes} probeLog={data.probe_log} evidence={report.evidence} issues={report.issues} />
                   </div>
                 </TabPanel>
+              </>
+            )}
+
+            {kind === "llm" && llm && (
+              <>
+                {LLMRT_TABS.map((t) => (
+                  <TabPanel key={t.id} id={t.id} active={active} idPrefix={TAB_PREFIX}>
+                    <LLMRTPanel tab={t.id} data={data} run={run} since={llmrtSince} onReload={base.reload} onPlanAgain={onPlanAgain ? () => onPlanAgain(run.kind) : undefined} />
+                  </TabPanel>
+                ))}
               </>
             )}
 

@@ -129,16 +129,15 @@ func sameAsAny(kept []os.FileInfo, fi os.FileInfo) bool {
 // internal/adapter/kirocrew each had their own copy. A per-package
 // helper stays local only when its semantics actually differ (see
 // each caller's history for why these four did not).
+//
+// The variable is read through crossmount.HomeEnv (homeEnv, the pinned-home
+// environment rule, GWE2E-SEC-4; W1-UPKEEP request 3): a relocation variable
+// belongs to the account's REAL home, so a process whose home is isolated
+// from it (a scratch HOME or USERPROFILE, a throwaway daemon) reads none and
+// never watches the real profile's store. It is HomeAbsEnvRoot under its
+// older name.
 func AbsEnvRoot(name string) string {
-	v := strings.TrimSpace(os.Getenv(name))
-	if v == "" {
-		return ""
-	}
-	abs, err := filepath.Abs(v)
-	if err != nil {
-		return ""
-	}
-	return abs
+	return absEnvRootWith(homeEnv(), name)
 }
 
 // rootIdentityKey normalizes a cleaned path for map-key comparison,

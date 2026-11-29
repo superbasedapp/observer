@@ -34,6 +34,15 @@ DISCOVERY_TIMEOUT = 0.5  # seconds, one attempt (contract section 4)
 ADMISSION_PATH = "/api/obs/admission/check"
 SDK_ADMIT_PATH = "/v1/sdk/admit"
 
+# A warning the machine's discovery answer carried is relayed as
+# ``machine: <its text>`` (contract section 4: the SDK logs them once).
+MACHINE_PREFIX = "machine: "
+# The attribute ``log_once`` sets on a log record: True when the line is one
+# the machine relayed (``Plan.machine_warnings``), so a caller that has no use
+# for the machine's own key and default destination (setup's local-only
+# hello) can leave those lines out without reading their text.
+MACHINE_RECORD_ATTR = "superbased_from_machine"
+
 _LOCAL_HEADER_ENVS = ("OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS")
 
 
@@ -54,6 +63,10 @@ class Plan:
     machine_admit_url: str = ""
     degraded: str = ""  # what is missing for the chosen destination, "" when nothing
     warnings: Tuple[str, ...] = ()
+    # The warnings above that the machine's discovery answer carried (each
+    # with MACHINE_PREFIX); they describe the machine's own SDK key and its
+    # own default destination.
+    machine_warnings: Tuple[str, ...] = ()
     notes: Tuple[str, ...] = ()  # informational (no machine answered discovery)
     signed_in: Optional[bool] = None  # from discovery; None when not asked
     machine_answered: bool = False  # this machine answered discovery
@@ -267,6 +280,7 @@ def resolve(
 ) -> Plan:
     """The destination plan for ``settings`` (contract sections 3, 5, 6, 7)."""
     warnings: List[str] = []
+    machine_warnings: List[str] = []
     notes: List[str] = []
     dest = _valid(explicit_destination or "", "init(destination=)", warnings)
     source = "argument" if dest else ""
@@ -329,7 +343,8 @@ def resolve(
         online: Dict[str, Any] = online_raw if isinstance(online_raw, dict) else {}
         for w in found.get("warnings") or ():
             if isinstance(w, str) and w:
-                warnings.append("machine: " + w)
+                machine_warnings.append(MACHINE_PREFIX + w)
+                warnings.append(MACHINE_PREFIX + w)
         if not dest:
             dest = _valid(str(found.get("destination") or ""), "the machine", warnings)
             source = "machine" if dest else ""
@@ -441,6 +456,7 @@ def resolve(
         machine_admit_url=machine_admit_url,
         degraded=degraded,
         warnings=tuple(warnings),
+        machine_warnings=tuple(machine_warnings),
         notes=tuple(notes),
         signed_in=signed_in,
         machine_answered=found is not None,
@@ -489,7 +505,8 @@ _logged: set = set()
 
 def log_once(plan: Plan) -> None:
     """Write each degraded reason and warning (WARNING) and note (INFO) to the
-    ``superbased_sdk`` logger once per process."""
+    ``superbased_sdk`` logger once per process. A line the machine relayed
+    carries ``MACHINE_RECORD_ATTR`` = True on its record."""
     rows = [(logging.WARNING, m) for m in ((plan.degraded,) if plan.degraded else ()) + plan.warnings]
     rows += [(logging.INFO, m) for m in plan.notes]
     for level, msg in rows:
@@ -497,7 +514,7 @@ def log_once(plan: Plan) -> None:
             if msg in _logged:
                 continue
             _logged.add(msg)
-        LOG.log(level, "superbased_sdk: %s", msg)
+        LOG.log(level, "superbased_sdk: %s", msg, extra={MACHINE_RECORD_ATTR: msg in plan.machine_warnings})
 
 
 def reset_for_tests() -> None:

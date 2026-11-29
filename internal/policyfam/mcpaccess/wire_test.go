@@ -48,8 +48,21 @@ func TestCompileBodyRows(t *testing.T) {
 		{name: "bad mode", raw: body("audit", allowGrant), bad: true},
 		{name: "stray top-level key", raw: `{"registry":` + registryJSON + `,"grants":[],"rules":[]}`, bad: true},
 		{name: "stray condition key (never dropped)", raw: body("", strings.Replace(allowGrant, `"enabled":true`, `"enabled":true,"conditions":{"window":"9-5"}`, 1)), bad: true},
-		{name: "judge effect -> feature_unavailable", raw: body("", strings.Replace(allowGrant, `"effect":"allow"`, `"effect":"judge"`, 1)), bad: true, lintCode: core.CodeFeatureUnavailable},
-		{name: "taint -> feature_unavailable", raw: body("", strings.Replace(allowGrant, `"enabled":true`, `"enabled":true,"conditions":{"taint":true}`, 1)), bad: true, lintCode: core.CodeFeatureUnavailable},
+		// W2-MCPARGS (gap row C2): effect=judge and named taints compile. A
+		// judge grant with no judge configured is a WARN (every matching
+		// call denies, fail closed); the legacy unnamed taint flag names no
+		// taint and is refused.
+		{name: "judge effect compiles with a judge_not_configured WARN", raw: body("", strings.Replace(allowGrant, `"effect":"allow"`, `"effect":"judge"`, 1)), check: func(t *testing.T, s PolicySpec) {
+			if !core.Has(s.Problems, core.CodeJudgeNotConfigured) {
+				t.Fatalf("problems %v", s.Problems)
+			}
+		}},
+		{name: "named taint compiles", raw: body("", strings.Replace(allowGrant, `"enabled":true`, `"enabled":true,"conditions":{"taints":["secrets"]}`, 1)), check: func(t *testing.T, s PolicySpec) {
+			if core.Has(s.Problems, core.CodeUnknownTaint) {
+				t.Fatalf("problems %v", s.Problems)
+			}
+		}},
+		{name: "legacy unnamed taint -> unknown_taint", raw: body("", strings.Replace(allowGrant, `"enabled":true`, `"enabled":true,"conditions":{"taint":true}`, 1)), bad: true, lintCode: core.CodeUnknownTaint},
 		{name: "wildcard action", raw: body("", strings.Replace(allowGrant, `"action":"call"`, `"action":"*"`, 1)), bad: true, lintCode: core.CodeWildcardAction},
 		{name: "passthrough on dpop vserver (R14.11)", raw: strings.Replace(strings.Replace(body("", allowGrant), `"sender_constraint":"bearer"`, `"sender_constraint":"dpop"`, 1), `"credential_mode":"service"`, `"credential_mode":"passthrough"`, 1), bad: true, lintCode: core.CodePassthroughOnNonBearer},
 		{name: "trailing data", raw: body("", allowGrant) + `{}`, bad: true},
@@ -99,18 +112,18 @@ func TestCompileBodyRows(t *testing.T) {
 
 // TestDecodeBodyRefusesUnavailableFeatures is the Sol P2 finding-4 contract:
 // the PUBLIC decoder runs the lint and returns the typed *core.LintError for
-// every error-severity problem (judge / taint / requires_mfa / a task-action
-// grant -> feature_unavailable; wildcard action; passthrough on a non-bearer
-// vserver), never a valid Body every compiler would later refuse. A clean
-// body still decodes.
+// every error-severity problem (requires_mfa / a task-action grant ->
+// feature_unavailable; the legacy unnamed taint flag -> unknown_taint;
+// wildcard action; passthrough on a non-bearer vserver), never a valid Body
+// every compiler would later refuse. A clean body still decodes, and so
+// does an effect=judge grant (W2-MCPARGS: a WARN, not a refusal).
 func TestDecodeBodyRefusesUnavailableFeatures(t *testing.T) {
 	cases := []struct {
 		name string
 		raw  string
 		code string
 	}{
-		{"judge effect", body("", strings.Replace(allowGrant, `"effect":"allow"`, `"effect":"judge"`, 1)), core.CodeFeatureUnavailable},
-		{"taint condition", body("", strings.Replace(allowGrant, `"enabled":true`, `"enabled":true,"conditions":{"taint":true}`, 1)), core.CodeFeatureUnavailable},
+		{"legacy unnamed taint condition", body("", strings.Replace(allowGrant, `"enabled":true`, `"enabled":true,"conditions":{"taint":true}`, 1)), core.CodeUnknownTaint},
 		{"requires_mfa", body("", strings.Replace(allowGrant, `"enabled":true`, `"enabled":true,"conditions":{"requires_mfa":true}`, 1)), core.CodeFeatureUnavailable},
 		{"tasks/get grant (no CEL method discriminator)", body("", strings.Replace(allowGrant, `"action":"call"`, `"action":"tasks/get"`, 1)), core.CodeFeatureUnavailable},
 		{"tasks/cancel grant", body("", strings.Replace(allowGrant, `"action":"call"`, `"action":"tasks/cancel"`, 1)), core.CodeFeatureUnavailable},
@@ -135,9 +148,13 @@ func TestDecodeBodyRefusesUnavailableFeatures(t *testing.T) {
 	if _, err := DecodeBody([]byte(body("enforce", allowGrant)), 0); err != nil {
 		t.Fatalf("clean body refused: %v", err)
 	}
-	// Warnings never refuse the decoder: an empty grant set decodes.
+	// Warnings never refuse the decoder: an empty grant set decodes, and so
+	// does a judge grant with no judge configured (judge_not_configured).
 	if _, err := DecodeBody([]byte(body("", "")), 0); err != nil {
 		t.Fatalf("warn-only body refused: %v", err)
+	}
+	if _, err := DecodeBody([]byte(body("", strings.Replace(allowGrant, `"effect":"allow"`, `"effect":"judge"`, 1))), 0); err != nil {
+		t.Fatalf("judge body refused: %v", err)
 	}
 }
 
@@ -184,9 +201,13 @@ func TestCompileBodyCanonicalisesApprovedSnapshot(t *testing.T) {
 }
 
 func TestLintReportsWithoutRefusing(t *testing.T) {
-	ps, err := Lint([]byte(body("", strings.Replace(allowGrant, `"effect":"allow"`, `"effect":"judge"`, 1))), 0)
+	ps, err := Lint([]byte(body("", strings.Replace(allowGrant, `"enabled":true`, `"enabled":true,"conditions":{"requires_mfa":true}`, 1))), 0)
 	if err != nil || !core.Has(ps, core.CodeFeatureUnavailable) {
 		t.Fatalf("lint = %v, %v", ps, err)
+	}
+	ps, err = Lint([]byte(body("", strings.Replace(allowGrant, `"effect":"allow"`, `"effect":"judge"`, 1))), 0)
+	if err != nil || !core.Has(ps, core.CodeJudgeNotConfigured) {
+		t.Fatalf("lint judge = %v, %v", ps, err)
 	}
 	if _, err := Lint([]byte(`{"mode":"nope"}`), 0); !errors.Is(err, ErrMode) {
 		t.Fatalf("lint bad mode = %v", err)

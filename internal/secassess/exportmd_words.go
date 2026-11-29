@@ -60,6 +60,7 @@ var validationStateWords = map[ValidationState]string{
 var contractPlainNames = map[Contract]string{
 	ContractThreatModel: "Threat model",
 	ContractPentest:     "Penetration test",
+	ContractLLMRT:       "LLM red team",
 }
 
 // contractPlainFallback names an assessment whose kind and contract are both

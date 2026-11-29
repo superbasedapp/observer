@@ -1026,6 +1026,8 @@ function goRefusalCodes(): Map<string, string> {
   for (const f of ["internal/secassess/eligible.go", "internal/secassess/consent.go"]) {
     add(f, readFileSync(new URL(f, repo), "utf8"), [/^\s*Code[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
   }
+  // The LLM red team's rules L1 to L13 send their own closed codes through the launch route.
+  add("internal/secassess/llmrt_eligible.go", readFileSync(new URL("internal/secassess/llmrt_eligible.go", repo), "utf8"), [/^\s*LLMRTRefusal[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
   const dir = new URL("internal/intelligence/dashboard/", repo);
   for (const f of readdirSync(dir)) {
     if (!/^security_assess.*\.go$/.test(f) || f.endsWith("_test.go")) continue;

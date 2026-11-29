@@ -846,5 +846,10 @@ func newLogger(level string) *slog.Logger {
 	default:
 		lvl = slog.LevelInfo
 	}
+	// An interactive `observer start` splits its log (consolelog.go): every
+	// line to daemon.log, warnings and errors also to the console.
+	if sink := processLogSink.Load(); sink != nil {
+		return slog.New(newSplitLogHandler(os.Stderr, sink.file, lvl))
+	}
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 }

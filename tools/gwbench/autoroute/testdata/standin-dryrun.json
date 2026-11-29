@@ -1,0 +1,20 @@
+{
+ "upstreams": {
+  "a": "http://127.0.0.1:18181",
+  "b": "http://127.0.0.1:18182",
+  "c": "http://127.0.0.1:18183",
+  "d": "http://127.0.0.1:18184"
+ },
+ "routes": {
+  "direct-a": {"kind": "direct", "members": [{"upstream": "a", "model": "mock-a"}]},
+  "direct-b": {"kind": "direct", "members": [{"upstream": "b", "model": "mock-b"}]},
+  "direct-c": {"kind": "direct", "members": [{"upstream": "c", "model": "mock-c-1"}]},
+  "auto-ttft": {"kind": "auto", "objective": "latency", "members": [{"upstream": "a", "model": "mock-a"}, {"upstream": "b", "model": "mock-b"}]},
+  "direct-frontier": {"kind": "direct", "members": [{"upstream": "c", "model": "mock-frontier"}]},
+  "auto-task": {"kind": "auto", "objective": "category", "members": [{"upstream": "d", "model": "mock-small"}, {"upstream": "c", "model": "mock-frontier"}], "category": {"hard": 1}}
+ },
+ "families": [
+  {"prefix": "group-", "kind": "group", "sizes": [2, 4, 8, 16], "upstream": "c", "model_prefix": "mock-c-"},
+  {"prefix": "auto-", "kind": "auto", "objective": "latency", "sizes": [2, 4, 8, 16], "upstream": "c", "model_prefix": "mock-c-"}
+ ]
+}

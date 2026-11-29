@@ -7,7 +7,7 @@ import (
 )
 
 // TestPackageImports_Bounded pins export PURE with ZERO observer imports (guard
-// spec 17.1): the 11.4 no-network invariant is structural, a formatter that
+// spec 17.1) but the CEF vendor constant leaf (internal/cefvendor): the 11.4 no-network invariant is structural, a formatter that
 // cannot open a socket cannot exfiltrate.
 func TestPackageImports_Bounded(t *testing.T) {
 	t.Parallel()
@@ -26,6 +26,8 @@ func TestPackageImports_Bounded(t *testing.T) {
 		ForbiddenPrefixes: []string{
 			"github.com/marmutapp/superbased-observer/",
 		},
+		// The CEF vendor constant (a constants leaf that imports nothing).
+		Except: []string{"github.com/marmutapp/superbased-observer/internal/cefvendor"},
 		Reason: "module boundary 17.1",
 	})
 }

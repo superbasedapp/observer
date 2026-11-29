@@ -137,6 +137,13 @@ test("the card lists every kind with its mode, Start for a launchable one and Wh
   assert.match(html, /data-testid="assess-empty"/);
 });
 
+test("the card's line about the LLM red team says it has no agent and names no product", async () => {
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list());
+  const html = card();
+  assert.match(html, /The LLM red team has no agent: it sends a fixed set of attacks from this machine to one of your own AI apps and has nothing to import\./);
+  assert.doesNotMatch(html, /run by Observer itself/);
+});
+
 test("a kind the machine cannot run now says why on the card", async () => {
   await apiCache.fetch(ASSESS_LIST_PATH, async () =>
     list({ kinds: [base, { ...pentest, blocked: "No sandbox that confines the network is available.", blocked_code: "sandbox_unavailable" }] }),

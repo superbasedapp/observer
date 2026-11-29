@@ -163,6 +163,17 @@ var egressLanes = []egressLane{
 		Gate:     "the user adds an account; experimental sources are a per-provider opt-in",
 		Pins:     []string{"planlimits_egress_test.go"},
 	},
+	// The LLM red team's sender (lane W3-SECASSESS-LLMRT, requirement R5, ledger
+	// SECASSESS-12): the one package of the security assessments module that
+	// dials. cmd/observer wires it (security_assess_llmrt_wire.go) as the
+	// dashboard's request seam.
+	{
+		ID: "security.assess.llmrt", Pkg: "internal/secassessnet", Kind: egressRemote,
+		Reaches:  "the developer's own AI app, over HTTP only: this machine's proxy app lane on loopback, an AI gateway address the developer named (loopback by default; the organization's own address or a host the developer added to llmrt_allowed_hosts by their own act), and this machine's own dashboard for the admission dry run and its two status reads",
+		Triggers: []egressTrigger{trigUserAction},
+		Gate:     "`[security.assessments] llmrt_enabled` plus the allow rule (loopback, the enrolled organization's address, or llmrt_allowed_hosts) plus a typed confirm; a spend-capable target also needs `llmrt_allow_billed_upstream`; the key is read from a named environment variable at send time and never stored",
+		Pins:     []string{"secassess_llmrt_egress_test.go"},
+	},
 	// The hosted sandbox drivers (sandbox plan section 13 P7, lane SBX-P7):
 	// the promoted sandbox.remote planned lane, one row per vendor client.
 	{

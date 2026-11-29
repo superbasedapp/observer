@@ -64,6 +64,18 @@ type nodeDashboardDeps struct {
 	// (the daemon invalidates its rail gate's live opt-in read); nil
 	// standalone.
 	OrgIntelChanged func()
+	// ProxyPort is the port the LLM red team's app lane target names: the port
+	// this process's proxy is bound to, 0 when nothing binds it (the daemon
+	// passes llmrtProxyPort of the address buildProxy returned, so a --port
+	// override is honoured, a config change after the bind cannot move it, and
+	// a daemon with the proxy loop off refuses the plan). A run therefore never
+	// aims at whatever else listens on the configured port. It is a builder
+	// input, not a dashapi.Options field (Options.ProxyPort is the daemon-only
+	// setup-route value: the same bound proxy port, set after the builder and
+	// kept even when the proxy loop is off). The standalone dashboard runs
+	// no proxy and cannot know a daemon's --port, so it passes [proxy].port as
+	// read once at its start.
+	ProxyPort int
 }
 
 // nodeDashboardOptions builds every dashapi.Options field the daemon's
@@ -265,6 +277,10 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		// unreadable).
 		RuleRelaxation:     dashboardRuleRelaxation(d.ResolvedConfigPath, database),
 		SandboxGatewayPort: sandboxGatewayPortFunc(),
+		// The LLM red team (security_assess_llmrt_wire.go): the machine's facts and
+		// the one egress function, under the daemon's lifetime context. It names
+		// the proxy port this process binds (d.ProxyPort), through this one seam.
+		LLMRT: dashboardLLMRT(d.Ctx, cfg, d.ResolvedConfigPath, d.ProxyPort),
 		// Remote-access substrate (plan §4). Nil unless [remote] is enabled
 		// AND a pairing secret is provisioned, so a non-loopback dashboard
 		// bind stays fail-closed.

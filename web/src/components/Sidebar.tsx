@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink } from "react-router-dom";
 import clsx from "clsx";
-import { ChevronLeft, Telescope, X } from "lucide-react";
+import { ChevronLeft, RotateCw, ShieldQuestion, Telescope, X } from "lucide-react";
 import { APPS_NAV_IDS, NAV_GROUPS, navGroupsForTrack } from "@/lib/nav";
 import { FIRST_RUN_PATH, type FirstRunResponse } from "@/lib/firstRun";
 import { useApi } from "@/lib/useApi";
 import { filterNavGroups, useGovernance, useGovernanceVisibility } from "@/lib/governance";
-import { hiddenNavIds } from "@/lib/visibility";
+import { hiddenNavIds, type GovernancePosture } from "@/lib/visibility";
 import { filterNavByComponents } from "@/lib/componentState";
 import { useInactiveNavIds } from "@/lib/useComponents";
 import { useAppsNavHidden, useObsRoutesUp } from "@/lib/useObsRoutesUp";
@@ -74,6 +74,11 @@ export function Sidebar({
   const navHidden = [...(showMessagesNav(messages) ? inactiveNav : [...inactiveNav, "messages"]), ...appsHidden];
   const governed = filterNavGroups(NAV_GROUPS, visibility.gov);
   const filtered = filterNavByComponents(governed, navHidden);
+  // While the posture is pending or failing the nav fails closed (above);
+  // the access row says so and counts the pages waiting on it, instead of
+  // the nav silently shrinking (L-266 item 1).
+  const accessWaiting =
+    visibility.posture === "ready" ? 0 : navItemCount(filterNavByComponents(NAV_GROUPS, navHidden)) - navItemCount(filtered);
   // The persistent AI Apps item (review E-71): while the AI Apps pages are
   // not in the nav it stands in for their group and opens the first-run
   // page, after "Not now" too; never where the organization hides them.
@@ -178,7 +183,15 @@ export function Sidebar({
             WebkitMaskImage: "linear-gradient(to bottom, black calc(100% - 28px), transparent)",
           }}
         >
-          {navGroups.map((g) => (
+          {visibility.posture !== "ready" && (
+            <GovernanceAccessRow
+              posture={visibility.posture}
+              waiting={accessWaiting}
+              onRetry={visibility.reload}
+              collapsed={collapsed}
+            />
+          )}
+          {navGroups.map((g, gi) => (
             <div key={g.id} className="mb-5">
               <div
                 className={clsx(
@@ -191,6 +204,21 @@ export function Sidebar({
               >
                 {g.label}
               </div>
+              {/* On the icon rail a rule takes the label's place, so the
+                  groups (and the AI apps plane, labelled in its tooltip)
+                  stay apart (L-266 item 1). */}
+              {collapsed && gi > 0 && (
+                <Tooltip content={g.label} side="right">
+                  <div
+                    aria-hidden
+                    data-testid={`nav-rail-rule-${g.id}`}
+                    className={clsx(
+                      "mx-2 mb-2 hidden h-px lg:block",
+                      g.id === "apps" ? "bg-info/60" : "bg-line-2",
+                    )}
+                  />
+                </Tooltip>
+              )}
               {g.items.map((it) => (
                 // Collapsed-rail affordance: a themed tooltip (side="right"
                 // reads naturally on a left rail) shows the label only when
@@ -281,17 +309,17 @@ export function Sidebar({
             </div>
           ))}
         </nav>
-        {/* Below xl: the top bar gives its room to the page title (and,
-            from sm to xl, to its status chips: it shows the theme but not
-            the density there), so the display preferences live here too. */}
+        {/* Below sm the top bar gives the theme's room to the page, so the
+            theme lives here too; at sm and up the bar carries it. Compact
+            is a switch in Settings, Appearance (L-266 item 7). */}
         <div
           className={clsx(
-            "flex items-center justify-between gap-2 border-t border-line-1 px-3 py-2 xl:hidden",
+            "flex items-center justify-between gap-2 border-t border-line-1 px-3 py-2 sm:hidden",
             // The collapsed rail has no room for it; the drawer still shows it.
             collapsed && "lg:hidden",
           )}
         >
-          <span className="text-[11px] text-fg-3">Display</span>
+          <span className="text-[11px] text-fg-3">Theme</span>
           <DisplayControls />
         </div>
         {/* Desktop-only collapse toggle — always reachable (visible in
@@ -354,6 +382,87 @@ export function Sidebar({
         </div>
       </aside>
     </>
+  );
+}
+
+// navItemCount counts the pages of a nav.
+function navItemCount(groups: readonly { items: readonly unknown[] }[]): number {
+  return groups.reduce((n, g) => n + g.items.length, 0);
+}
+
+/**
+ * GovernanceAccessRow is the nav's visible "checking" state (L-266 item 1):
+ * while this machine's page visibility (/api/governance) is pending or
+ * failing, the nav lists only the pages that never wait on it (fail-closed,
+ * Sol A4-05). The row says so, counts the pages waiting, and on a failure
+ * offers Retry, which re-reads /api/governance.
+ */
+export function GovernanceAccessRow({
+  posture,
+  waiting,
+  onRetry,
+  collapsed = false,
+}: {
+  posture: Exclude<GovernancePosture, "ready">;
+  waiting: number;
+  onRetry: () => void;
+  collapsed?: boolean;
+}) {
+  const failed = posture === "unavailable";
+  const title = failed ? "Couldn't load access" : "Checking access…";
+  const pages = `${waiting} page${waiting === 1 ? "" : "s"}`;
+  const detail = failed
+    ? `${pages} stay hidden until it loads.`
+    : `${pages} appear once it answers.`;
+  return (
+    <div
+      role="status"
+      data-testid={failed ? "nav-access-failed" : "nav-access-pending"}
+      className={clsx(
+        "mb-4 rounded-2 border px-2 py-1.5 text-[11px]",
+        failed ? "border-warn/40 bg-warn-soft" : "border-line-2 bg-bg-2",
+        collapsed && "lg:border-0 lg:bg-transparent lg:p-0",
+      )}
+    >
+      {/* The icon rail keeps one icon (its tooltip carries the words);
+          the drawer and the expanded rail show the row. */}
+      <Tooltip content={collapsed ? `${title} ${detail}` : null} side="right">
+        <button
+          type="button"
+          onClick={failed ? onRetry : undefined}
+          disabled={!failed}
+          aria-label={failed ? `${title}. Retry` : title}
+          className={clsx(
+            "hidden h-7 w-full place-items-center rounded-2 text-fg-3 hover:bg-bg-2 disabled:cursor-default",
+            collapsed && "lg:grid",
+            failed && "text-warn",
+          )}
+        >
+          <Icon icon={failed ? ShieldQuestion : RotateCw} size={14} className={failed ? undefined : "animate-spin motion-reduce:animate-none"} />
+        </button>
+      </Tooltip>
+      <div className={clsx("flex items-start gap-2", collapsed && "lg:hidden")}>
+        <Icon
+          icon={failed ? ShieldQuestion : RotateCw}
+          size={13}
+          className={clsx("mt-px shrink-0", failed ? "text-warn" : "animate-spin text-fg-3 motion-reduce:animate-none")}
+        />
+        <div className="min-w-0 flex-1">
+          <div className={clsx("font-medium", failed ? "text-warn" : "text-fg-1")}>{title}</div>
+          <div className="text-[10.5px] text-fg-3">{detail}</div>
+        </div>
+        {failed && (
+          <button
+            type="button"
+            onClick={onRetry}
+            data-testid="nav-access-retry"
+            className="sb-press shrink-0 rounded-2 border border-line-2 bg-bg-1 px-1.5 py-0.5 text-[10.5px] font-medium text-fg-1 hover:bg-bg-3"
+          >
+            Retry
+          </button>
+        )}
+      </div>
+    </div>
   );
 }
 

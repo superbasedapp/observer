@@ -59,6 +59,9 @@ const OrgDetail = lazy(() =>
 const Security = lazy(() =>
   import("./pages/Security").then((m) => ({ default: m.Security })),
 );
+const Settings = lazy(() =>
+  import("./pages/Settings").then((m) => ({ default: m.Settings })),
+);
 const Moved = lazy(() =>
   import("./pages/Moved").then((m) => ({ default: m.Moved })),
 );
@@ -401,6 +404,14 @@ export function App() {
         element={
           <RequireAuth>
             <Security />
+          </RequireAuth>
+        }
+      />
+      <Route
+        path="/settings"
+        element={
+          <RequireAuth>
+            <Settings />
           </RequireAuth>
         }
       />

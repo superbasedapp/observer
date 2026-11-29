@@ -2,14 +2,23 @@ package localpdp
 
 import (
 	"context"
+	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/mcpaccess"
+	"github.com/marmutapp/superbased-observer/internal/mcpaccess/resultscan"
 )
 
 // Engine is the node PDP. Tables is the hot-swappable current table; a nil
 // Holder or nil current table refuses every call (VerdictError, typed).
 type Engine struct {
 	Tables *Holder
+	// Taints is the relay's session taint state (lane W2-MCPARGS): the
+	// relay records scanned results' taints here and a grant naming a
+	// taint the session carries denies. nil = no taint state: a grant that
+	// names taints denies (it cannot prove the session clean).
+	Taints *resultscan.TaintStore
+	// Now is the clock the taint state is read at (nil -> time.Now).
+	Now func() time.Time
 }
 
 var (
@@ -76,6 +85,9 @@ func (e *Engine) CheckRequest(_ context.Context, req Request) Decision {
 		in.Name = ""
 	}
 	d := t.Node.Evaluate(in)
+	// W2-MCPARGS: the grant's args predicates and named taints, then the
+	// judge effect, fail closed (conditions.go).
+	d = e.applyConditions(t, d, req, params)
 	base.Effect, base.EffectClass, base.MatchedGrant, base.Reason = string(d.Effect), d.EffectClass, d.MatchedGrant, d.Reason
 	if base.EffectClass == "" {
 		base.EffectClass = effectClassOf(spec.Action)
@@ -96,6 +108,7 @@ func (e *Engine) CheckRequest(_ context.Context, req Request) Decision {
 		}
 	}
 	base.Verdict = VerdictPass
+	stampResultScan(&base, t, d, spec.Action, req.TaintKey)
 	return base
 }
 

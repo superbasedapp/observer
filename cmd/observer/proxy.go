@@ -97,13 +97,16 @@ func newProxyStartCmd() *cobra.Command {
 				if pcfg, pdb, pcleanup, perr := loadConfigAndDB(ctx, configPath); perr == nil {
 					bootstrapUpstreams, bootstrapAutoLane := pcfg.Proxy.Upstreams, pcfg.Proxy.AutoDefaultLane
 					bootstrapOrgRoute := pcfg.Proxy.OrgRoute
-					gw := newGatewayProvidersHandle(
+					var gw *gatewayProvidersHandle
+					gw = newGatewayProvidersHandle(
 						p.SetLaneTable,
-						func() {
+						// The boot routing, then the app lanes as the config
+						// holds them now (W1-UPKEEP request 2).
+						gatewayProvidersClearWithLanes(func() {
 							_ = p.SetRoutingSnapshotWithFallback(bootstrapUpstreams, bootstrapAutoLane,
 								bootstrapOrgRoute.Mode, bootstrapOrgRoute.Primary, bootstrapOrgRoute.Fallbacks,
 								bootstrapOrgRoute.TerminalPolicy, bootstrapOrgRoute.DirectFallbackCustodyAck)
-						},
+						}, configPath, p, &gw, nil),
 						p.LaneTable,
 					)
 					// Bind the atomic lanes+org-route+fallback setter (Sol S7 /

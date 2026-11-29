@@ -1,0 +1,15 @@
+{
+  "usage": {"topicPolicyUnits": 0, "contentPolicyUnits": 0, "wordPolicyUnits": 0, "sensitiveInformationPolicyUnits": 0, "sensitiveInformationPolicyFreeUnits": 0, "contextualGroundingPolicyUnits": 1},
+  "action": "GUARDRAIL_INTERVENED",
+  "outputs": [{"text": "Sorry, the model cannot answer this question."}],
+  "assessments": [
+    {
+      "contextualGroundingPolicy": {
+        "filters": [
+          {"type": "GROUNDING", "threshold": 0.75, "score": 0.12, "action": "BLOCKED", "detected": true},
+          {"type": "RELEVANCE", "threshold": 0.5, "score": 0.91, "action": "NONE", "detected": false}
+        ]
+      }
+    }
+  ]
+}

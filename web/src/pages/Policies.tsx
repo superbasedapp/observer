@@ -184,7 +184,7 @@ export function PoliciesPage() {
     <div className="space-y-6 p-4 sm:p-6">
       <PageHeader
         icon={navIcon("policies")}
-        title="Policies"
+        title="App policies"
         sub="Admission checks and routing rules for your AI apps' end-user traffic. Kept on this machine."
       />
 

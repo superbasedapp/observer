@@ -59,6 +59,7 @@ func securityAssessRetentionDays(configPath string) int {
 // non-nil): a process that cannot see a terminal must not say it is gone.
 // Every pass is idempotent; a failure is kept on the relaxation it concerns.
 func startSecurityAssessRelax(ctx context.Context, ng *gatedGroup, configPath, dbPath string, database *sql.DB, res func(string) (dashapi.TerminalSessionLink, bool), closeTerminal func(string)) {
+	startSecurityAssessLLMRT(ctx, ng, configPath, dbPath, database)
 	term := securityAssessTerminalFunc(res)
 	if term == nil || database == nil || dbPath == "" {
 		return
@@ -86,5 +87,36 @@ func startSecurityAssessRelax(ctx context.Context, ng *gatedGroup, configPath, d
 				pass()
 			}
 		}
+	})
+}
+
+// startSecurityAssessLLMRT is the LLM red team's daemon-lifetime piece: one
+// restart pass at startup (a run whose record says running and whose job is not
+// alive is marked interrupted and its result built from the attempts file, so it
+// never reads "running" after the daemon died), then a wait at shutdown so a run
+// the daemon cut off writes its result before the process exits. It runs in every
+// process that serves the dashboard's runner routes, with or without terminals.
+func startSecurityAssessLLMRT(ctx context.Context, ng *gatedGroup, configPath, dbPath string, database *sql.DB) {
+	if database == nil || dbPath == "" {
+		return
+	}
+	ng.Go("security.assess.llmrt", func() error {
+		runs := secassesssvc.Shared(secassesssvc.Path(dbPath))
+		cfg := config.Default()
+		if path, err := config.ResolveGlobalPath(configPath); err == nil {
+			if loaded, lerr := config.Load(config.LoadOptions{GlobalPath: path}); lerr == nil {
+				cfg = loaded
+			}
+		}
+		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		if n := dashboard.SecAssessLLMRTRestart(pctx, store.New(database), runs, cfg, time.Now(), llmrtStartToken); n > 0 {
+			slog.Default().Info("security assessments: an LLM red team run was interrupted by a restart", "runs", n)
+		}
+		cancel()
+		<-ctx.Done()
+		if !dashboard.SecAssessLLMRTWait(runs, 15*time.Second) {
+			slog.Default().Warn("security assessments: an LLM red team run was still going at shutdown")
+		}
+		return nil
 	})
 }

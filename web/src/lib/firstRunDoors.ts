@@ -151,9 +151,11 @@ export function honestLine(door: Door, brief: FirstRunResponse | null, toolNames
       if (sessions === 0) return "We found AI coding history on this machine. Reading it now.";
       const from = toolList(toolNames);
       const tail = from ? ` from ${from}` : "";
+      // "all time": the count is the machine's whole history, wider than the
+      // Sessions page's default window (first-run #15).
       return scanning
         ? `We found ${plural(sessions, "session")}${tail} so far.`
-        : `We found ${plural(sessions, "session")}${tail} on this machine.`;
+        : `We found ${plural(sessions, "session")}${tail} on this machine (all time).`;
     }
     case "looking":
       return "Looking for AI coding history on this machine.";
@@ -300,14 +302,19 @@ function spendFact(g: GlanceResponse, money: Money): GlanceFact | null {
  */
 export const GLANCE_FACTS: readonly FactRule[] = [
   {
+    // The value counts every session this machine holds, so the label says
+    // "all time" and the first line under it gives the window the Sessions
+    // page opens on: the card read 27 beside a Sessions page reading 5 with
+    // no hint that the windows differ (first-run #15).
     key: "sessions",
     build: (g) =>
       g.sessions > 0
         ? {
             key: "sessions",
-            label: "Sessions",
+            label: "Sessions, all time",
             value: fmtN(g.sessions),
             sub: [
+              `${fmtN(g.recent_sessions ?? 0)} in the ${days(g)}`,
               g.tools.length > 0 ? `across ${plural(g.tools.length, "tool")}` : "",
               g.project_count > 0 ? plural(g.project_count, "project") : "",
             ]

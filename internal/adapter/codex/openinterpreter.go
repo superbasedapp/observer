@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 
@@ -139,7 +138,17 @@ var desktopStoreSubpath = []string{"codex-home", "sessions"}
 // stat-gated by the watcher) and the cost of omitting them is silent
 // zero-capture on a Mac. Re-ground and drop this note when a macOS or
 // Linux desktop install is available.
+//
+// %APPDATA% belongs to the account's REAL profile, so it is read through
+// crossmount.HomeEnv (GWE2E-SEC-4, W1-UPKEEP request 4): a process whose
+// USERPROFILE is a scratch folder reads the conventional layout under it.
 func (a *Adapter) desktopStoreRoots(h crossmount.HomeRoot) []string {
+	return a.desktopStoreRootsWith(h, runtime.GOOS, crossmount.HomeEnv("", nil))
+}
+
+// desktopStoreRootsWith is desktopStoreRoots over an injected GOOS and
+// environment lookup.
+func (a *Adapter) desktopStoreRootsWith(h crossmount.HomeRoot, goos string, getenv func(string) string) []string {
 	if a.desktopAppDir == "" {
 		return nil
 	}
@@ -147,8 +156,8 @@ func (a *Adapter) desktopStoreRoots(h crossmount.HomeRoot) []string {
 	switch h.OS {
 	case crossmount.OSWindows:
 		base = filepath.Join(h.Path, "AppData", "Roaming", a.desktopAppDir)
-		if h.Origin == "native" && runtime.GOOS == "windows" {
-			if appData := os.Getenv("APPDATA"); appData != "" {
+		if h.Origin == "native" && goos == "windows" {
+			if appData := getenv("APPDATA"); appData != "" {
 				base = filepath.Join(appData, a.desktopAppDir)
 			}
 		}

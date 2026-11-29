@@ -120,7 +120,7 @@ func TestGuardExportCmd_CEFWithSeverityFilter(t *testing.T) {
 	if strings.Contains(out, "|R-001|") {
 		t.Errorf("info event must be filtered at min-severity high:\n%s", out)
 	}
-	if !strings.Contains(out, "CEF:0|SuperBased|ObserverGuard|") {
+	if !strings.Contains(out, "CEF:0|superbased|ObserverGuard|") {
 		t.Errorf("missing CEF header:\n%s", out)
 	}
 	if !strings.Contains(out, "|R-002|destructive flag|8|") || !strings.Contains(out, "|R-003|destructive deny|10|") {

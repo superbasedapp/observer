@@ -40,6 +40,21 @@ func TestSecurityOrgNotice(t *testing.T) {
 	if n := get(); n.Active {
 		t.Fatalf("nothing shared and no floor must be inactive: %+v", n)
 	}
+	// First-run #13: a never-enrolled node resolves to posture sharing by
+	// default, yet it shares nothing with any organization.
+	share = dashapi.SecurityOrgShare{Level: "posture"}
+	if n := get(); n.Active || len(n.Shared) != 0 {
+		t.Fatalf("a node that is not enrolled must show no notice: %+v", n)
+	}
+	if err := store.New(s.db()).WriteEnrolment(context.Background(), store.Enrolment{
+		OrgID: "org-1", OrgName: "Acme", OrgServerURL: "https://org.example", UserID: "u1",
+		UserEmail: "dev@example.com", EnrolledAt: "2026-11-26T00:00:00Z", BearerKeyID: "k1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if n := get(); !n.Active || len(n.Shared) != 1 {
+		t.Fatalf("an enrolled node sharing posture must show the notice: %+v", n)
+	}
 	share = dashapi.SecurityOrgShare{Level: "findings", Managed: true, FloorsInForce: true}
 	if err := store.New(s.db()).SetSecurityOrgPurpose(context.Background(), "audit_evidence"); err != nil {
 		t.Fatal(err)

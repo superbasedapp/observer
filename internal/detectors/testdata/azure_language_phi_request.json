@@ -1,0 +1,10 @@
+{
+  "kind": "PiiEntityRecognition",
+  "parameters": {"domain": "phi", "modelVersion": "latest", "stringIndexType": "UnicodeCodePoint"},
+  "analysisInput": {
+    "documents": [
+      {"id": "0", "language": "en", "text": "Patient Zoë Smith, MRN 4455667, seen 2026-03-02."},
+      {"id": "2", "language": "en", "text": "No identifiers in this note."}
+    ]
+  }
+}

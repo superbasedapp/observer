@@ -22,8 +22,8 @@ func TestLintTable(t *testing.T) {
 		wantErr  bool
 	}{
 		{"golden is clean", base, "", false},
-		{"judge effect -> feature_unavailable", mk(func(s *Spec) { s.Grants[0].Effect = EffectJudge }), CodeFeatureUnavailable, true},
-		{"taint condition -> feature_unavailable", mk(func(s *Spec) { s.Grants[0].Conditions.Taint = true }), CodeFeatureUnavailable, true},
+		{"judge effect without a judge -> warn (W2-MCPARGS)", mk(func(s *Spec) { s.Grants[0].Effect = EffectJudge }), CodeJudgeNotConfigured, false},
+		{"legacy unnamed taint -> unknown_taint (W2-MCPARGS)", mk(func(s *Spec) { s.Grants[0].Conditions.Taint = true }), CodeUnknownTaint, true},
 		{"requires_mfa -> feature_unavailable", mk(func(s *Spec) { s.Grants[0].Conditions.RequiresMFA = true }), CodeFeatureUnavailable, true},
 		{"unknown action", mk(func(s *Spec) { s.Grants[0].Action = "tasks/create" }), CodeUnknownAction, true},
 		{"wildcard action", mk(func(s *Spec) { s.Grants[0].Action = "*" }), CodeWildcardAction, true},

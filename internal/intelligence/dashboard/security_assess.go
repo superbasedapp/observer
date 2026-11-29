@@ -74,6 +74,11 @@ type securityAssessKindJS struct {
 	// the list of assessments (the retest).
 	Exercise bool `json:"exercise,omitempty"`
 	FromRun  bool `json:"from_run,omitempty"`
+	// Runner says Observer runs the kind itself (no agent, no terminal, no
+	// sandbox); Disabled is why a runner kind cannot be planned now ("" when it
+	// can), so the card says so without a plan read.
+	Runner   bool   `json:"runner,omitempty"`
+	Disabled string `json:"disabled,omitempty"`
 }
 
 type securityAssessFilesJS struct {
@@ -150,6 +155,8 @@ type securityAssessRunJS struct {
 	// Relaxed is how many verdicts the run's relaxations changed (Approx is the
 	// org-grant half, counted by grant rather than by run).
 	Relaxed *secassesssvc.RelaxedCount `json:"relaxed,omitempty"`
+	// Runner is an Observer-run job's part of the row (the LLM red team).
+	Runner *securityAssessRunnerJS `json:"runner,omitempty"`
 }
 
 // securityAssessRelaxJS is one relaxation on a run, as the runs list shows it.
@@ -248,6 +255,9 @@ type securityAssessPlanJS struct {
 	// earlier run a retest replays with the findings it can and will replay.
 	Objective *securityAssessObjectiveJS  `json:"objective,omitempty"`
 	Retest    *securityAssessRetestPlanJS `json:"retest,omitempty"`
+	// LLMRT is the plan of an Observer-run kind (the LLM red team): the target
+	// facts, the worst-case bound and the settings in force.
+	LLMRT *securityAssessLLMRTPlanJS `json:"llmrt,omitempty"`
 }
 
 // securityAssessRelaxRowJS is one relaxation row of the plan: the table's words
@@ -351,7 +361,7 @@ func securityAssessKindOf(k secassess.Kind) securityAssessKindJS {
 	return securityAssessKindJS{
 		ID: string(k.ID), Title: k.Title, Summary: k.Summary, Mode: k.Mode, Launchable: k.Launchable,
 		Reason: k.Reason, Pointer: k.Pointer, Sandbox: string(k.Sandbox), Target: string(k.Target), Files: files, Note: k.Note,
-		Exercise: k.Exercise, FromRun: k.FromRun(),
+		Exercise: k.Exercise, FromRun: k.FromRun(), Runner: k.Runner(),
 	}
 }
 
@@ -466,6 +476,10 @@ func securityAssessRelaxView(rs []secassesssvc.Relax) []securityAssessRelaxJS {
 // answer from the grant cache.
 func (s *Server) securityAssessRunViewFull(ctx context.Context, r secassesssvc.Run, root string) securityAssessRunJS {
 	js := securityAssessRunView(r, root)
+	js.Runner = securityAssessRunnerView(r, s.llmrtRunners())
+	if js.Runner != nil && js.Runner.Live {
+		js.CanStop = true // an Observer-run job has no terminal; Stop cancels the job
+	}
 	side := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)).Side()
 	js.HasData = side.Has(r.ID)
 	js.HasModel = side.HasFile(r.ID, secassesssvc.SideModel)
@@ -488,6 +502,7 @@ func (s *Server) handleSecurityAssess(w http.ResponseWriter, r *http.Request) {
 	for _, k := range secassess.Kinds() {
 		js := securityAssessKindOf(k)
 		js.Relaxable = len(secassess.RelaxationsFor(k.ID)) > 0
+		js.Disabled = s.securityAssessRunnerDisabled(k)
 		if k.Launchable && k.Sandbox == secassess.SandboxRequired {
 			// Judge the machine with a placeholder project and target: what
 			// stops every launch of this kind here.
@@ -566,6 +581,10 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 	if !k.Launchable {
 		out.Reason, out.Code, out.Rule = k.Reason, secassess.CodeNotLaunchable, "E1"
 		writeJSON(w, out)
+		return
+	}
+	if k.Runner() {
+		s.securityAssessLLMRTPlan(w, r, &out, ref.Root)
 		return
 	}
 	src, ok := s.securityAssessPlanSourceOf(w, q, k, &out)
@@ -791,6 +810,9 @@ type securityAssessLaunchRequest struct {
 	Objective  string   `json:"objective"`
 	OfRun      string   `json:"of_run"`
 	FindingIDs []string `json:"finding_ids"`
+	// LLMRT is the target of an Observer-run kind (the LLM red team); the body of
+	// such a launch names no tool and starts no terminal.
+	LLMRT *secassess.LLMRTRequest `json:"llmrt"`
 	terminalLaunchRequest
 }
 
@@ -884,6 +906,9 @@ func (s *Server) handleSecurityAssessLaunch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if !requireJSONConfirm(w, r) {
+		return
+	}
+	if s.securityAssessLLMRTLaunchRoute(w, r) {
 		return
 	}
 	if s.opts.LaunchManager == nil {

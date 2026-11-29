@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/dpop"
+	"github.com/marmutapp/superbased-observer/internal/mcpaccess/resultscan"
 	"github.com/marmutapp/superbased-observer/internal/mcprelay/localpdp"
 	"github.com/marmutapp/superbased-observer/internal/mcprelay/record"
 )
@@ -81,6 +82,16 @@ type Options struct {
 	// project hash the relay attests in its actor assertion (P11(e);
 	// projectid.go). nil -> NewProjectResolver(nil) (internal/git).
 	Projects *ProjectResolver
+	// Taints is the relay's session taint state (lane W2-MCPARGS,
+	// resultscan.go): scanned results' taints are recorded here, and the
+	// local PDP refuses a grant naming a taint the session carries, so it
+	// must be the SAME store as the local engine's (localpdp.Engine.Taints).
+	// nil -> the local engine's store when Local is a *localpdp.Engine with
+	// one, else a relay-local bounded store (resultscan.NewTaintStore).
+	Taints *resultscan.TaintStore
+	// ResultScanLimits bound one result scan (zero fields take
+	// resultscan.DefaultLimits).
+	ResultScanLimits resultscan.Limits
 }
 
 // Relay is the node mediation core shared by every serving mode.
@@ -138,6 +149,13 @@ func New(o Options) (*Relay, error) {
 	}
 	if o.Projects == nil {
 		o.Projects = NewProjectResolver(nil)
+	}
+	if o.Taints == nil {
+		if eng, ok := o.Local.(*localpdp.Engine); ok && eng.Taints != nil {
+			o.Taints = eng.Taints
+		} else {
+			o.Taints = resultscan.NewTaintStore(0, 0)
+		}
 	}
 	rec, err := newRecorder(context.Background(), o.Records, o.SidecarPath, o.AuditMode, o.Now)
 	if err != nil {
@@ -198,6 +216,10 @@ type Call struct {
 	ProtocolVersion string
 	// SessionID is a legacy Mcp-Session-Id to carry to the front.
 	SessionID string
+	// Stream identifies the client stream the call arrived on (minted per
+	// mediated stdio stream; "" on loopback). With no coding-session anchor
+	// it is the session identity the call's taints are keyed by.
+	Stream string
 }
 
 // Verdict is the pre-forward outcome of one call.
@@ -355,6 +377,7 @@ func (r *Relay) decideLocal(ctx context.Context, c Call, msg *Message, v *Verdic
 	d := r.o.Local.CheckRequest(ctx, localpdp.Request{
 		VServerID: c.Target.VServer, Method: msg.Method, Tool: v.target, Params: msg.Params, Server: c.Target.ServerID,
 		Principal: p, CallID: v.CallID, JSONRPCID: msg.IDKey(),
+		TaintKey: resultscan.SessionKey(c.Corr.CodingSessionID, c.Stream, "", p.Subject),
 	})
 	if d.Stripped || d.Verdict == localpdp.VerdictError {
 		code, m := localpdp.CodeUnavailable, "relay: cannot decide"

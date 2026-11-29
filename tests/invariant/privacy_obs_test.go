@@ -120,6 +120,10 @@ func TestObsAdmissionWireShape(t *testing.T) {
 		// R-A06: org SDK verdict records only (server-published, never set by
 		// a node, ignored on a node push): non-secret credential ids.
 		"CredID": true, "WorkspaceID": true, "EnvironmentID": true, "VerdictID": true,
+		// Lane FB-VERDICT-SRV: the app's service name on an org verdict
+		// record (server-published, never set by a node, ignored on a node
+		// push); a name the admin chose, not content.
+		"Service": true,
 	}
 	// Gated: PII / prose — ship ONLY under shipsRawContent() (stripped in
 	// composeObsTiers otherwise).

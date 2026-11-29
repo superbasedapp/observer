@@ -1,0 +1,13 @@
+#0 framing
+#1 content
+    reasoning(0,0) "The user wants a bird name." path=[choices 0 delta reasoning_content]
+#2 content
+    text(0,0) "The bird is a NIGHT" path=[choices 0 delta content]
+#3 content
+    text(0,0) "JAR, café \"quoted\"." path=[choices 0 delta content]
+#4 content done_choice=[0]
+#5 framing
+#6 framing done_all
+parts:
+  reasoning(0,0) name="" text="The user wants a bird name."
+  text(0,0) name="" text="The bird is a NIGHTJAR, café \"quoted\"."

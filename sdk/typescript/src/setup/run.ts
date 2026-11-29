@@ -41,6 +41,7 @@ import {
   heldFact,
   installArgv,
   installPackages,
+  machineWarningsShown,
   nextSteps,
   otherLanguageAdvice,
   planDestination,
@@ -92,8 +93,18 @@ export function defaultDeps(version: string, ask: (q: string) => Promise<boolean
     hostname: hostname(),
     arch: process.arch,
     tty: process.stdin.isTTY === true && process.stdout.isTTY === true,
-    stdout: { write: (s) => process.stdout.write(s) },
-    stderr: { write: (s) => process.stderr.write(s) },
+    stdout: {
+      write: (s) => process.stdout.write(s),
+      get columns() {
+        return process.stdout.isTTY ? (process.stdout.columns ?? 0) : 0;
+      },
+    },
+    stderr: {
+      write: (s) => process.stderr.write(s),
+      get columns() {
+        return process.stderr.isTTY ? (process.stderr.columns ?? 0) : 0;
+      },
+    },
     http: httpFetch,
     clock: realClock,
     ask,
@@ -217,7 +228,7 @@ export async function runSetup(argv: readonly string[], deps: Deps): Promise<num
     // An unexpected error: its message (never a secret: the reporter takes any out); the stack only on stderr.
     const message = err instanceof Error ? err.message : String(err);
     out.warn(`setup: ${message}`);
-    if (err instanceof Error && err.stack && deps.env.SUPERBASED_DEBUG) out.warn(err.stack);
+    if (err instanceof Error && err.stack && deps.env.SUPERBASED_DEBUG) out.warn(err.stack, false);
     out.event("error", { code: "unexpected", message, exit: EXIT.internal });
     return EXIT.internal;
   }
@@ -331,7 +342,11 @@ async function phases(args: SetupArgs, out: Reporter, deps: Deps): Promise<numbe
   }
 
   // 5. Hello and arrival.
-  const hello = await sendHello({ destination: plan.destination, serviceName: service, nodeUrl }, deps.http, deps.runtime);
+  const hello = await sendHello(
+    { destination: plan.destination, serviceName: service, nodeUrl, machineWarnings: machineWarningsShown(plan.destination), warn: (l) => out.warn(l) },
+    deps.http,
+    deps.runtime,
+  );
   try {
     if (hello.kind === "refused") return fail(out, EXIT.refused, "plan_refusal", hello.lines);
     if (hello.kind === "failed") return fail(out, hello.exit, "hello_failed", [hello.message]);

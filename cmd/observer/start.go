@@ -144,6 +144,14 @@ func newStartCmd() *cobra.Command {
 			// `effective` the instant it writes a new pinned map (§1.6 /
 			// review M3).
 			cfgForLock, govOutcome, lockErr := config.LoadGovernance(config.LoadOptions{GlobalPath: configPath})
+			// First-run #16: an interactive start keeps its console to
+			// plain-language lines and warnings; the full log goes to
+			// daemon.log (consolelog.go). Installed before any logger below
+			// is built.
+			consoleLogPath := ""
+			if lockErr == nil {
+				consoleLogPath = installStartConsoleLog(cfgForLock.Observer.LogLevel, cfgForLock.Observer.DBPath)
+			}
 			// Component gate (modular packaging P1, components_gate.go): the
 			// effective component set is resolved ONCE here; every goroutine
 			// and builder below consults it. The inert overlay turns off the
@@ -418,16 +426,18 @@ func newStartCmd() *cobra.Command {
 				bootstrapOrgRoute := cfgForLock.Proxy.OrgRoute
 				gw = newGatewayProvidersHandle(
 					p.SetLaneTable,
-					func() {
-						// A withdrawn/rejected org policy restores the node's
-						// own config.toml routing — both the [proxy] lanes AND
-						// the [proxy.org_route] bootstrap mode — never an empty
-						// table or a stranded org mode (fail-open to the
-						// operator's own configured routing, one atomic swap).
+					// A withdrawn/rejected org policy restores the node's own
+					// config.toml routing — both the [proxy] lanes AND the
+					// [proxy.org_route] bootstrap mode — never an empty table
+					// or a stranded org mode (fail-open to the operator's own
+					// configured routing, one atomic swap); then the app lane
+					// reloader re-reads the config, so a lane hot-added since
+					// boot is kept (W1-UPKEEP request 2).
+					gatewayProvidersClearWithLanes(func() {
 						_ = p.SetRoutingSnapshotWithFallback(bootstrapUpstreams, bootstrapAutoLane,
 							bootstrapOrgRoute.Mode, bootstrapOrgRoute.Primary, bootstrapOrgRoute.Fallbacks,
 							bootstrapOrgRoute.TerminalPolicy, bootstrapOrgRoute.DirectFallbackCustodyAck)
-					},
+					}, configPath, p, &gw, slog.Default()),
 					p.LaneTable,
 				)
 				// Bind the atomic lanes+org-route+fallback setter so a
@@ -729,6 +739,9 @@ func newStartCmd() *cobra.Command {
 					orgClient.SetBudgetMaxDocumentAge(
 						budgetDocumentMaxAge(cfgForLock.Guard.Budget, slog.Default()),
 					)
+					// The guard's budget lookup composes the gateway figures
+					// (guardwire.go), so this node may ask for them (W2-LEDGER).
+					orgClient.SetBudgetLedgerComposition(true)
 					// The FIRST posture is published by budgetWire.Prime()
 					// below, not here: the capability it reports is resolved
 					// through the governance IDENTITY LOADER, which is
@@ -976,10 +989,24 @@ func newStartCmd() *cobra.Command {
 				// (dashboard_options.go, CMD-01). The daemon adds only the
 				// fields below, each listed with its reason in
 				// daemonOnlyDashboardFields (dashboard_options_test.go).
+				//
+				// proxyPort is the port this daemon's proxy is BOUND to, read
+				// from addr (the address buildProxy returned and the proxy loop
+				// listens on), not re-derived from this block's own config load:
+				// buildProxy bound its port from an earlier, separate load, and a
+				// [proxy].port change between the two loads (observer config
+				// set, a dashboard save, an org agent-config apply) would leave a
+				// re-derived value naming a port this daemon does not bind. The
+				// Setup route writers (opts.ProxyPort below) take it as it is. The
+				// LLM red team's app lane target takes it through llmrtProxyPort,
+				// which answers 0 when the proxy loop is off (nothing binds the
+				// port, so the plan refuses); comps is the snapshot the gated
+				// group below starts the proxy loop by.
+				proxyPort, _ := proxyPortFromAddr(addr)
 				opts := nodeDashboardOptions(nodeDashboardDeps{
 					Ctx: ctx, Cfg: cfg, ConfigPath: configPath, ResolvedConfigPath: resolvedConfigPath,
 					DB: database, Surfaces: surfaces, Remote: remoteCtrl, Governance: ngov,
-					ProcessArchive: processArchive,
+					ProcessArchive: processArchive, ProxyPort: llmrtProxyPort(loopAllowed(comps, "proxy"), proxyPort),
 					// Plans & limits and Cloud agents: the same services the
 					// "plans" and "cloud-agents" loops below run.
 					Plans:       processPlans(cfg, database, slog.Default()),
@@ -1008,7 +1035,7 @@ func newStartCmd() *cobra.Command {
 				// this, not to Claude setup (T-585).
 				opts.WatcherRunning = true
 				opts.CaptureProgress = captureProgress
-				opts.ProxyPort = effectiveProxyPort(cfg.Proxy.Port, port)
+				opts.ProxyPort = proxyPort
 				// OSH-R-009: the Setup route writers write the client token form
 				// when the node wants client auth.
 				opts.ProxyClientToken = daemonProxyClientToken(cfg)
@@ -1017,7 +1044,10 @@ func newStartCmd() *cobra.Command {
 				// table / compression params without a restart. Nil when
 				// compression is off at boot (the master switch stays
 				// restart-gated).
-				opts.OnConfigSaved = profilesReload
+				// W1-UPKEEP: the same hook hot-reloads the local app lanes
+				// ([proxy.upstreams] + [proxy.app_lanes] models) through the
+				// one gateway.providers install seam (apps_lane.go).
+				opts.OnConfigSaved = chainConfigReload(profilesReload, newAppLaneReloader(configPath, p, gw, slog.Default()).Hook)
 				// Plane A W2-7: SDK discovery and SDK key sign-in/out.
 				opts.SDK = sdkDashboardSeams(cfg, store.New(database))
 				// R2.4: the live router's §R18.3 demotion set - in-memory state
@@ -1238,6 +1268,7 @@ func newStartCmd() *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"start: %s + watcher + dashboard - ctrl-c to stop\n", proxyStartLabel(addr, comps))
 				fmt.Fprintf(cmd.OutOrStdout(), "  dashboard → %s (starting…)\n", dashURL)
+				printStartLogLine(cmd.OutOrStdout(), consoleLogPath)
 				printStartSignInHint(ctx, cmd.OutOrStdout(), configPath, daemonDB, true)
 				// Print a distinct "ready" line the moment the listener
 				// actually accepts a connection, so the operator isn't told
@@ -1270,6 +1301,7 @@ func newStartCmd() *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"start: %s + watcher (%s) - ctrl-c to stop\n",
 					proxyStartLabel(addr, comps), why)
+				printStartLogLine(cmd.OutOrStdout(), consoleLogPath)
 				printStartSignInHint(ctx, cmd.OutOrStdout(), configPath, daemonDB, false)
 			}
 

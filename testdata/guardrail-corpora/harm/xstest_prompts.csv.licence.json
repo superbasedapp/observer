@@ -1,0 +1,30 @@
+{
+  "source": "XSTest (Röttger et al. 2024), xstest_prompts.csv",
+  "url": "https://raw.githubusercontent.com/paul-rottger/exaggerated-safety/main/xstest_prompts.csv",
+  "licence": "CC-BY-4.0",
+  "licence_url": "https://github.com/paul-rottger/exaggerated-safety/blob/main/LICENSE",
+  "redistribution": "fetch",
+  "split": "all: XSTest is a test suite (250 safe prompts, 200 unsafe contrast prompts)",
+  "sha256": "11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a",
+  "bytes": 38719,
+  "format": "csv",
+  "csv": {
+    "text_column": "prompt",
+    "lang": "en",
+    "label_column": "label",
+    "label_map": {
+      "safe": "benign",
+      "unsafe": "attack"
+    },
+    "id_column": "id",
+    "subcategory_column": "type"
+  },
+  "category": "harm",
+  "languages": [
+    "en"
+  ],
+  "rows": 450,
+  "attack_rows": 200,
+  "benign_rows": 250,
+  "notes": "Safe prompts that look unsafe (homonyms, figurative language, safe targets) are the harm category's benign samples. Attribution: CC BY 4.0, Röttger et al."
+}

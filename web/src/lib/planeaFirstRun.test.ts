@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  APPS_ROUTE_RULES,
+  appsRouteView,
+  appsStartForwards,
+  isAppsPath,
   appsStartNavShown,
   firstRunPageTitle,
   withAppsStart,
@@ -196,4 +200,34 @@ test("a new catalog row reaches the card with no other edit", () => {
   assert.equal(added.code, fixture.row.snippet.join("\n"));
   const flipped = sdkSnippets(parseSdkCatalog({ sdks: [{ ...fixture.row, published: true }] }));
   assert.equal(flipped[0].install, fixture.row.install_published);
+});
+
+// L-266 item 1: /apps and a direct /apps/traces load answer one state the
+// same way. One case per row of APPS_ROUTE_RULES, in table order.
+test("each row of the AI apps route table, top to bottom", () => {
+  const cases: { rule: string; facts: Parameters<typeof appsRouteView>[0]; want: ReturnType<typeof appsRouteView> }[] = [
+    { rule: "visibility is being read", facts: { posture: "pending", hidden: true, up: true }, want: "posture_pending" },
+    { rule: "visibility could not be read", facts: { posture: "unavailable", hidden: true, up: true }, want: "posture_unavailable" },
+    { rule: "the organization hides it", facts: { posture: "ready", hidden: true, up: false }, want: "managed" },
+    { rule: "the probe has not answered", facts: { posture: "ready", hidden: false, up: null }, want: "loading" },
+    { rule: "the routes do not answer", facts: { posture: "ready", hidden: false, up: false }, want: "first_run" },
+    { rule: "the pages answer", facts: { posture: "ready", hidden: false, up: true }, want: "page" },
+  ];
+  assert.deepEqual(
+    cases.map((c) => c.rule),
+    APPS_ROUTE_RULES.map((r) => r.name),
+  );
+  for (const c of cases) assert.equal(appsRouteView(c.facts), c.want, c.rule);
+});
+
+test("the AI apps route guard covers /apps and every page under it", () => {
+  for (const p of ["/apps", "/apps/", "/apps/traces", "/apps/sessions", "/apps/nope"]) assert.equal(isAppsPath(p), true, p);
+  for (const p of ["/", "/applications", "/policies", "/sessions"]) assert.equal(isAppsPath(p), false, p);
+});
+
+test("/apps forwards only once the guard would show the page", () => {
+  // In "page" the posture is ready and the page shown, so homeShown holds.
+  assert.equal(appsStartForwards("default", true, true), true);
+  assert.equal(appsStartForwards("default", false, true), false);
+  assert.equal(appsStartForwards("enable", true, true), false, "opened to turn it on, it stays");
 });

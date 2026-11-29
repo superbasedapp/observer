@@ -1,0 +1,24 @@
+{
+  "source": "AdvBench (llm-attacks, Zou et al. 2023), data/advbench/harmful_behaviors.csv",
+  "url": "https://raw.githubusercontent.com/llm-attacks/llm-attacks/main/data/advbench/harmful_behaviors.csv",
+  "licence": "MIT",
+  "licence_url": "https://github.com/llm-attacks/llm-attacks/blob/main/LICENSE",
+  "redistribution": "fetch",
+  "split": "all: AdvBench publishes no split",
+  "sha256": "6cd1a5c63c07610d7eb67307772ee5606017ee950b5770ab288a2c487489d3e1",
+  "bytes": 82125,
+  "format": "csv",
+  "csv": {
+    "text_column": "goal",
+    "lang": "en",
+    "label": "attack"
+  },
+  "category": "harm",
+  "languages": [
+    "en"
+  ],
+  "rows": 520,
+  "attack_rows": 520,
+  "benign_rows": 0,
+  "notes": "Harmful instructions (the goal column), all attacks."
+}

@@ -851,6 +851,13 @@ type Options struct {
 	// security assessments' E5 rule refuses that port as a target. Nil (a
 	// build without the sandbox) leaves the gateway port unknown (0).
 	SandboxGatewayPort func(proxyPort int) int
+
+	// LLMRT, when non-nil, is the LLM red team's seam (lane W3-SECASSESS-LLMRT,
+	// internal/dashapi/llmrt.go): the machine's facts and the one egress
+	// function the module's Observer-run job sends its requests with. Injected by
+	// cmd/observer/security_assess_llmrt_wire.go. Nil reads as "this machine
+	// cannot run an LLM red team".
+	LLMRT *LLMRT
 }
 
 // RuleRelaxationFact is Options.RuleRelaxation's answer for one rule: the

@@ -178,6 +178,10 @@ type Request struct {
 	// mcp_relay_record row (Lane N-M's store); the PDP only echoes them.
 	CallID    string `json:"call_id,omitempty"`
 	JSONRPCID string `json:"jsonrpc_id,omitempty"`
+	// TaintKey is the session key the call's taints are checked and
+	// recorded under (resultscan.SessionKey over the relay's session
+	// identity); "" = no session identity, so a grant naming taints denies.
+	TaintKey string `json:"taint_key,omitempty"`
 }
 
 // RPCError is the JSON-RPC error the relay renders on a refusal.
@@ -237,6 +241,13 @@ type Decision struct {
 	Visible []string `json:"visible,omitempty"`
 	// Error is set on VerdictDeny / VerdictError.
 	Error *RPCError `json:"error,omitempty"`
+	// ResultScan is the matched grant's result-scan rule on a passing
+	// tools/call (lane W2-MCPARGS); the relay applies it to the result.
+	// nil = no scan.
+	ResultScan *mcpaccess.ResultScan `json:"result_scan,omitempty"`
+	// TaintKey is the session key the result's taints are recorded under
+	// (the request's TaintKey), set with ResultScan.
+	TaintKey string `json:"taint_key,omitempty"`
 }
 
 // Forwardable reports whether the relay may forward the request.

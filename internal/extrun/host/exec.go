@@ -242,6 +242,7 @@ func (e *Executor) Exec(ctx context.Context, p extrun.Plan) extrun.ExecFacts {
 	if !ok {
 		return facts
 	}
+	started := time.Now()
 	e.track(l, true)
 	defer e.track(l, false)
 	defer l.grp.close()
@@ -337,8 +338,14 @@ func (e *Executor) Exec(ctx context.Context, p extrun.Plan) extrun.ExecFacts {
 	}
 	ready, _ = l.status.last(evReady)
 	facts.Applied = appliedCaps(p.Limits, ready, l.tramp)
-	if fail := l.status.failure(); fail != "" && facts.KillReason == extrun.KillNone {
+	fail := l.status.failure()
+	if fail != "" && facts.KillReason == extrun.KillNone {
 		facts.StartErr = fail
+	}
+	if fail == "" {
+		// The program's process started: a trampoline whose exec failed
+		// after its ready report never started it, and has no startup.
+		facts.Startup, facts.StartupMeasured = startupOf(l, start, started)
 	}
 
 	facts.Duration = time.Since(start)
@@ -365,6 +372,10 @@ func (e *Executor) Exec(ctx context.Context, p extrun.Plan) extrun.ExecFacts {
 	if st, ok := l.grp.(settler); ok {
 		st.settle()
 	}
+	// What the run used is read here: every member is gone, so the counters
+	// are final, and the deferred cleanup has not yet removed the run's
+	// cgroup.
+	setUsage(&facts, usageOf(runtime.GOOS, l.rung, l.grp))
 	cont.Survivors = e.survivors(l)
 	facts.Containment = cont
 	return facts
@@ -689,6 +700,57 @@ func monitorChildren(g procGroup, limit int, every time.Duration, stop <-chan st
 		case <-t.C:
 		}
 	}
+}
+
+// startupRow is one row of the startup table: how one kind of start knows
+// the moment the program's process started (zero when it does not).
+type startupRow struct {
+	at func(l *launch, started time.Time) time.Time
+}
+
+// startupRows is walked top-down; the first row that knows the moment
+// wins.
+var startupRows = []startupRow{
+	// The exec-mode trampoline's status pipe is close-on-exec and nothing
+	// else holds it, so its EOF is the moment the exec of the program (or
+	// of the isolation wrapper the plan names) succeeded.
+	{func(l *launch, _ time.Time) time.Time {
+		if !l.tramp || l.setup.mode != modeExec {
+			return time.Time{}
+		}
+		_, end := l.status.times()
+		return end
+	}},
+	// The supervisor keeps the pipe open for its exit report, so the inner
+	// trampoline's ready report, sent just before its exec, is the latest
+	// word on the start (the exec itself is not in it).
+	{func(l *launch, _ time.Time) time.Time {
+		if !l.tramp {
+			return time.Time{}
+		}
+		ready, _ := l.status.times()
+		return ready
+	}},
+	// A direct start returned once the exec succeeded (Unix), or once the
+	// program was put in its job object and resumed (Windows).
+	{func(_ *launch, started time.Time) time.Time { return started }},
+}
+
+// startupOf is a started run's host-side launch latency: from the run's
+// start to the first moment the startup table knows. ok is false when no
+// row knows a moment at or after the start.
+func startupOf(l *launch, start, started time.Time) (time.Duration, bool) {
+	for _, r := range startupRows {
+		at := r.at(l, started)
+		if at.IsZero() {
+			continue
+		}
+		if at.Before(start) {
+			return 0, false
+		}
+		return at.Sub(start), true
+	}
+	return 0, false
 }
 
 // closeAll closes every file, ignoring errors (a second close is harmless)

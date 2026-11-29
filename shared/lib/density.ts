@@ -37,7 +37,7 @@ export const DENSITY: readonly DensityRow[] = [
     mode: "compact",
     label: "Compact",
     icon: Rows4,
-    description: "Tighter rows and panels, so more fits on screen.",
+    description: "Tighter rows, panels and page gaps, so more fits on screen.",
   },
 ];
 
@@ -130,4 +130,9 @@ export const DENSITY_TOKENS: readonly string[] = [
   "--density-stat-x",
   "--density-stat-y",
   "--density-stat-min-h",
+  // The chart panel's gap and the page frame (L-266 item 7).
+  "--density-chart-gap",
+  "--density-page-gap",
+  "--density-page-pad",
+  "--density-page-pad-sm",
 ];

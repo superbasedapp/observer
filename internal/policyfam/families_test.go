@@ -41,6 +41,9 @@ func TestSupportedFamiliesDriveDispatch(t *testing.T) {
 		// SBX-P1B).
 		FamilySecurityScanning:   `{}`,
 		FamilyTerminalsIsolation: `{}`,
+		// admission.output (lane W1-DETECT-VOCAB): enforce with no
+		// criteria compiles (its lint says it checks nothing).
+		FamilyAdmissionOutput: `{"mode":"enforce"}`,
 	}
 
 	if len(minimalBody) != len(SupportedFamilies) {

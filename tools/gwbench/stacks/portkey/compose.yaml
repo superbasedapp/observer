@@ -1,0 +1,16 @@
+# Portkey AI gateway OSS (MIT), @portkey-ai/gateway 1.15.2 at the pin.
+# Profile bare only: the OSS gateway has no auth of its own (it forwards the
+# caller's provider key), so "bare" here is forward-only, no auth, and is
+# labelled so. The provider and the mock's address travel in Portkey's own
+# request headers (x-portkey-provider, x-portkey-custom-host), set by the
+# target spec up.sh writes. Run as the image's node server, headless.
+name: gwb-portkey
+services:
+  portkey:
+    network_mode: host
+    cpuset: "${GWB_SUT_CPUSET:-2,3}"
+    cpus: "${GWB_SUT_CPUS:-2}"
+    image: portkeyai/gateway@sha256:97f094d9c8a764cbfaa2a7138c0017b247ca923bb06db1b4c13b7f8a33b5200d
+    entrypoint: ["node", "build/start-server.js", "--port=18787", "--headless"]
+    environment:
+      NODE_ENV: production

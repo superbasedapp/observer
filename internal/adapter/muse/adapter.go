@@ -77,7 +77,18 @@ func (a *Adapter) WatchPaths() []string { return a.roots }
 // as well. `$XDG_DATA_HOME` is honoured for the CURRENT process only — it
 // is a per-host variable and inventing one for a foreign home would be a
 // guess, not a capability.
+//
+// XDG_DATA_HOME is a relocation variable of the account's REAL home, so it is
+// read through crossmount.HomeEnv (the pinned-home environment rule,
+// GWE2E-SEC-4): a process whose home is isolated from the real one (a scratch
+// HOME) reads none, so a throwaway daemon never watches the real Muse store
+// (the hermes first-run #14 precedent).
 func defaultRoots() []string {
+	return defaultRootsWith(crossmount.HomeEnv("", nil))
+}
+
+// defaultRootsWith is defaultRoots over an injected environment lookup.
+func defaultRootsWith(getenv func(string) string) []string {
 	seen := map[string]bool{}
 	var roots []string
 	add := func(p string) {
@@ -87,7 +98,7 @@ func defaultRoots() []string {
 		seen[p] = true
 		roots = append(roots, p)
 	}
-	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); filepath.IsAbs(xdg) {
+	if xdg := strings.TrimSpace(getenv("XDG_DATA_HOME")); filepath.IsAbs(xdg) {
 		add(filepath.Join(xdg, "muse", "sessions"))
 	}
 	for _, h := range crossmount.AllHomes() {

@@ -22,8 +22,13 @@ const clineDataArtifact = "cline/global-state"
 // route writer and the MCP writer read one ladder. CLINE_DIR alone needs no
 // data root ($CLINE_DIR is a home root already), and a relative value names
 // no directory the daemon can watch.
+//
+// CLINE_DATA_DIR and CLINE_DIR are relocation variables of the account's REAL
+// home, so they are read through crossmount.HomeEnv (the pinned-home
+// environment rule, GWE2E-SEC-4): an isolated process (a scratch HOME or
+// USERPROFILE) reads neither.
 func defaultDataRoots() []string {
-	return dataRootsFrom(os.Getenv, runtime.GOOS)
+	return dataRootsFrom(crossmount.HomeEnv("", nil), runtime.GOOS)
 }
 
 // dataRootsFrom is defaultDataRoots with the environment injected.
@@ -49,7 +54,16 @@ func dataRootsFrom(getenv func(string) string, goos string) []string {
 // cross-mount candidates from other OSes still contribute their default
 // `<home>/.cline` paths. Mirrors how the Cline CLI's @cline/shared
 // storage resolver reads the env.
+//
+// CLINE_DIR is read through crossmount.HomeEnv (GWE2E-SEC-4, the hermes
+// first-run #14 rule): a process whose home is isolated from the real one
+// reads none, so a throwaway daemon never watches the real Cline CLI store.
 func defaultRoots() []string {
+	return defaultRootsWith(crossmount.HomeEnv("", nil))
+}
+
+// defaultRootsWith is defaultRoots over an injected environment lookup.
+func defaultRootsWith(getenv func(string) string) []string {
 	var roots []string
 	seen := map[string]struct{}{}
 	add := func(p string) {
@@ -65,7 +79,7 @@ func defaultRoots() []string {
 	}
 
 	// CLINE_DIR wins on the native side when set.
-	if env := strings.TrimSpace(os.Getenv("CLINE_DIR")); env != "" {
+	if env := strings.TrimSpace(getenv("CLINE_DIR")); env != "" {
 		add(env)
 	}
 

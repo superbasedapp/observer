@@ -12,6 +12,8 @@ without a network (one case per row):
   SDK-held file);
 - ``POLL_ROWS``, ``REDEEM_ROWS``, ``CREATE_ROWS``: each answer of the device
   flow (3.6) to a state and an exit code;
+- ``MACHINE_WARNINGS_SHOWN``: whether the hello shows the machine's own
+  relayed warnings, by its destination;
 - the exit codes.
 """
 
@@ -280,6 +282,32 @@ def stop_message(stop: str, windows: bool = False) -> str:
     if stop == STOP_INSTALL_OBSERVER:
         msg += "\n    " + (INSTALL_OBSERVER_LINE_WINDOWS if windows else INSTALL_OBSERVER_LINE)
     return msg
+
+
+# Whether the hello shows the warnings this machine's Observer relays through
+# the SDK (its discovery answer's ``warnings``), by the destination the hello
+# sends to (AA-14). Those warnings describe the machine's own SDK key and its
+# own default destination. A local-only hello names its destination itself
+# and uses no key, and the local receiver is what the enable phase read and
+# turned on (the SDK's own ``local.enabled`` line still says when it is off),
+# so none of them applies there: on a machine that cannot keep an SDK key file
+# (Windows today) the machine's key line would otherwise follow a setup that
+# needs no key. ``online`` and ``both`` may use the machine's key, so its
+# warnings are shown.
+MACHINE_WARNINGS_SHOWN: Tuple[Tuple[str, bool], ...] = (
+    (LOCAL, False),
+    (ONLINE, True),
+    (BOTH, True),
+)
+
+
+def machine_warnings_shown(destination: str) -> bool:
+    """Whether a hello to ``destination`` shows the machine's relayed
+    warnings (``MACHINE_WARNINGS_SHOWN``; shown for anything not listed)."""
+    for dest, shown in MACHINE_WARNINGS_SHOWN:
+        if dest == destination:
+            return shown
+    return True
 
 
 def read_answer(question: str, raw: str) -> str:

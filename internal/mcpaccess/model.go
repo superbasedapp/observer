@@ -9,8 +9,10 @@ import (
 // Effect is a grant's effect (mcp_grant.effect CHECK).
 type Effect string
 
-// Effects. EffectJudge is in the DDL vocabulary but rejected by every v1
-// compiler with a feature_unavailable lint error (R8.1).
+// Effects. EffectJudge (gap row C2, lane W2-MCPARGS) decides a matched
+// call by a judge verdict in the PDP: it ranks with ask (deny > ask/judge >
+// allow), renders into CEL as an allow like ask (the PDP in front of the
+// gateway owns the verdict), and fails CLOSED on every judge error (D-38).
 const (
 	EffectAllow Effect = "allow"
 	EffectDeny  Effect = "deny"
@@ -20,7 +22,7 @@ const (
 
 // effectPrecedence is the default-deny precedence table (plan §10 "deny >
 // ask/judge > allow; unmatched = deny"): a lower number wins.
-var effectPrecedence = map[Effect]int{EffectDeny: 0, EffectAsk: 1, EffectAllow: 2}
+var effectPrecedence = map[Effect]int{EffectDeny: 0, EffectAsk: 1, EffectJudge: 1, EffectAllow: 2}
 
 // Action is the enumerated MCP action class (mcp_grant.action). There is NO
 // wildcard (R8.30.g): a future method needs an explicit row.
@@ -180,7 +182,7 @@ func (r subjectClaimRule) contextGated() bool { return r.present != nil }
 // context is absent: deny and ask do (the more restrictive outcome - a
 // caller that withholds its project can never slip past a project deny),
 // allow never does (R10.9 "fail project-scoped grants CLOSED").
-func failClosedEffect(e Effect) bool { return e == EffectDeny || e == EffectAsk }
+func failClosedEffect(e Effect) bool { return e == EffectDeny || e == EffectAsk || e == EffectJudge }
 
 // ValidSubjectValue reports whether value is well-formed for kind (the lint
 // row CodeInvalidSubjectValue): a project value must be a project hash, a
@@ -232,20 +234,92 @@ func (r Resource) AnyName() bool { return r.Name == "" || r.Name == "*" }
 
 // Conditions is the typed subset of mcp_grant.conditions_json v1 enforces.
 // The floors are MINIMUM ranks (R8.23.i) the compiler expands to accepted-
-// value sets. Taint and RequiresMFA are decoded so they can be REFUSED with
-// a typed feature_unavailable error (R8.1) rather than dropped.
+// value sets. RequiresMFA is decoded so it can be REFUSED with a typed
+// feature_unavailable error (R8.1) rather than dropped.
+//
+// Args, Taints, Judge and ResultScan (gap row C2, lane W2-MCPARGS) are
+// PDP-owned conditions: the PDP evaluates them after the grant matches; the
+// CEL target renders the grant without them (the Go front decides every
+// call before agentgateway sees it, as for ask). All are omitempty, so a
+// grant that sets none of them encodes, hashes and compiles exactly as
+// before.
 type Conditions struct {
 	RequiresCredAssurance     string `json:"requires_cred_assurance,omitempty"`
 	RequiresClientAttestation string `json:"requires_client_attestation,omitempty"`
 	// ExpiresAt is a unix-seconds grant expiry; 0 = none. An expired grant is
 	// dropped at Normalize with an expired_grant WARN.
 	ExpiresAt int64 `json:"expires_at,omitempty"`
-	// Taint is any taint/toxic-flow condition (v1.x, P6b): feature_unavailable.
+	// Taint is the legacy unnamed taint flag. It names no taint, so lint
+	// refuses it (CodeUnknownTaint); a grant names its taints in Taints.
 	Taint bool `json:"taint,omitempty"`
 	// RequiresMFA needs a fresh user assertion no v1 token carries (R6):
 	// feature_unavailable.
 	RequiresMFA bool `json:"requires_mfa,omitempty"`
+	// PDPConditions holds the PDP-owned conditions. It is an EMBEDDED
+	// POINTER so Conditions stays comparable (callers compare it with ==)
+	// and its JSON stays flat ("args", "taints", "judge", "result_scan" sit
+	// beside the floors). Read it only through the PDP* accessors, which
+	// are nil-safe.
+	*PDPConditions
 }
+
+// PDPConditions are the conditions the PDP evaluates after a grant matches
+// (lane W2-MCPARGS, gap row C2).
+type PDPConditions struct {
+	// Args are argument predicates over params.arguments (all must hold).
+	Args []ArgPredicate `json:"args,omitempty"`
+	// Taints names session taints (TaintNames vocabulary) that refuse the
+	// call: when the caller's session carries any of them, the grant's
+	// allow / ask / judge becomes a deny.
+	Taints []string `json:"taints,omitempty"`
+	// Judge configures an effect=judge grant (nil = the default rubric).
+	Judge *JudgeSpec `json:"judge,omitempty"`
+	// ResultScan scans the result of a call this grant allowed.
+	ResultScan *ResultScan `json:"result_scan,omitempty"`
+}
+
+// PDPArgs returns the argument predicates (nil-safe).
+func (c Conditions) PDPArgs() []ArgPredicate {
+	if c.PDPConditions == nil {
+		return nil
+	}
+	return c.Args
+}
+
+// PDPTaints returns the named taints (nil-safe).
+func (c Conditions) PDPTaints() []string {
+	if c.PDPConditions == nil {
+		return nil
+	}
+	return c.Taints
+}
+
+// PDPJudge returns the judge block (nil-safe).
+func (c Conditions) PDPJudge() *JudgeSpec {
+	if c.PDPConditions == nil {
+		return nil
+	}
+	return c.Judge
+}
+
+// PDPResultScan returns the result-scan rule (nil-safe).
+func (c Conditions) PDPResultScan() *ResultScan {
+	if c.PDPConditions == nil {
+		return nil
+	}
+	return c.ResultScan
+}
+
+// JudgeSpec is the judge effect's configuration: the criterion the judge
+// applies to the call (tool name, server and the argument SHAPE and values
+// as the PDP hands them), bounded. The org's judge model and caps come from
+// the admission judge binding, never from the grant.
+type JudgeSpec struct {
+	Criterion string `json:"criterion,omitempty"`
+}
+
+// MaxJudgeCriterionBytes bounds JudgeSpec.Criterion.
+const MaxJudgeCriterionBytes = 2048
 
 // Grant mirrors one mcp_grant row.
 type Grant struct {
@@ -336,6 +410,12 @@ type Registry struct {
 	GatewayBaseURI string    `json:"gateway_base_uri,omitempty"`
 	PolicyGen      int64     `json:"policy_gen"`
 	VServers       []VServer `json:"vservers"`
+	// JudgeConfigured is LIVE evaluator state, never policy: whether the
+	// evaluator that will run this policy has a judge wired (the admission
+	// judge binding). It never serialises, so it cannot change a
+	// compiled_hash. Unset, an effect=judge grant lints a WARN
+	// (CodeJudgeNotConfigured): every judge call would deny, fail closed.
+	JudgeConfigured bool `json:"-"`
 }
 
 // ServerByRef resolves a member by its id or its backend target name.

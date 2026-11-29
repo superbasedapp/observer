@@ -2798,6 +2798,12 @@ var policyResourceSupportedFamilies = map[string]bool{
 	// would roll its write back (JSP-1 R4).
 	"security.scanning":   true,
 	"terminals.isolation": true,
+	// admission.output (AI gateway wave 1, lane W1-DETECT-VOCAB): criteria
+	// over model output and tool calls, added in the SAME change as
+	// policyfam.FamilyAdmissionOutput (policyfam_sync_test.go pins the two).
+	// A released loader does not know it, so a writer puts it in
+	// accept_module_families (policyfamilies.go), never accept_families.
+	"admission.output": true,
 }
 
 // policyResourceFamilyList renders policyResourceSupportedFamilies, sorted,

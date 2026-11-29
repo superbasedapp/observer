@@ -31,6 +31,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -48,6 +49,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/govern"
 	"github.com/marmutapp/superbased-observer/internal/guard"
 	"github.com/marmutapp/superbased-observer/internal/mcpaccess"
+	"github.com/marmutapp/superbased-observer/internal/mcpaccess/resultscan"
 	"github.com/marmutapp/superbased-observer/internal/mcpegress"
 	"github.com/marmutapp/superbased-observer/internal/mcpregister"
 	"github.com/marmutapp/superbased-observer/internal/mcprelay"
@@ -161,7 +163,13 @@ func newMCPRelayHandle(cfg config.Config, st *store.Store, ngov *nodeGovernanceH
 		cache:  localpdp.Cache{Path: localpdp.SiblingPath(orgBundleCachePath(cfg), cfg.Observer.DBPath)},
 		logger: logger,
 	}
-	h.engine = &localpdp.Engine{Tables: h.tables}
+	// W2-MCPARGS (HW-W2MA-1): the session taint state the local engine
+	// checks a grant's named taints against. The relay built over this handle
+	// (buildMCPRelay) records scanned results' taints into the SAME store, and
+	// in the daemon the guard lookup reads it too, so a taint grant evaluates
+	// instead of denying for want of a store. In-process only: a hook process
+	// clears it (hookMCPAccessLookup), because it cannot see a relay's taints.
+	h.engine = &localpdp.Engine{Tables: h.tables, Taints: resultscan.NewTaintStore(0, 0)}
 	if st != nil {
 		h.managed = managedTenancyLookup(st)
 		h.identity = mcpRelayNodeIdentity(context.Background(), st)
@@ -401,14 +409,73 @@ func (h *mcpRelayHandle) orgAuth() bool {
 // decide answers one (server, tool) pair for the capability-reduced points
 // (hook / proxy): transport unknown → attestation `claimed`, so
 // product-scoped grants are NOT honoured here (the honest posture: neither
-// point can attest the client).
+// point can attest the client). It is decideCall with neither the call's
+// arguments nor its session: a grant with argument predicates or named
+// taints cannot hold there and reads as a deny (fail closed).
 func (h *mcpRelayHandle) decide(server, tool string) guard.MCPAccessVerdict {
+	return h.decideCall(mcpAccessCall{Server: server, Tool: tool})
+}
+
+// mcpAccessCall is one MCP tool call as a capability-reduced point sees it
+// (lane W2-MCPARGS, R-W2MA-2): the server and bare tool name, plus, when the
+// point has them, the call's arguments (the JSON object the client sent as
+// tools/call params.arguments) and the coding session id it belongs to.
+type mcpAccessCall struct {
+	Server    string
+	Tool      string
+	Arguments json.RawMessage
+	SessionID string
+}
+
+// mcpAccessParams is the tools/call params object decideCall hands the local
+// engine: the addressed name plus the arguments the args predicates read.
+type mcpAccessParams struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+// mcpAccessCallParams renders c as tools/call params. Arguments that are not
+// a valid JSON value are dropped rather than sent: the call then reads as
+// carrying no arguments, so an argument predicate is false (deny), never a
+// PDP params error the access table would turn into "no finding".
+func mcpAccessCallParams(c mcpAccessCall) json.RawMessage {
+	p := mcpAccessParams{Name: c.Tool}
+	if len(c.Arguments) > 0 && json.Valid(c.Arguments) {
+		p.Arguments = c.Arguments
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
+// mcpAccessTaintKey is the session key a capability-reduced point checks
+// named taints under: the coding session alone, the same key the relay
+// records a session's taints under (resultscan.SessionKey over
+// Corr.CodingSessionID). There is no stream or subject fallback here: a
+// subject key would never see taints recorded under a session key and would
+// read every session clean, so a call with no session id carries no key and
+// a taint grant denies (it cannot prove the session clean).
+func mcpAccessTaintKey(c mcpAccessCall) string {
+	if c.SessionID == "" {
+		return ""
+	}
+	return resultscan.SessionKey(c.SessionID, "", "", "")
+}
+
+// decideCall answers one MCP call for the capability-reduced points. It
+// passes the call's {"name","arguments"} as Params and the session key as
+// TaintKey (R-W2MA-2), so a grant with argument predicates or named taints
+// is evaluated by the local engine's condition table exactly as the relay
+// evaluates it, instead of reading as a deny for want of the inputs.
+func (h *mcpRelayHandle) decideCall(c mcpAccessCall) guard.MCPAccessVerdict {
 	t := h.Table()
 	if t == nil {
 		return guard.MCPAccessVerdict{}
 	}
 	orgAuth := h.orgAuth()
-	vs, serverRef, known := resolveVServer(t.Node.Registry, server)
+	vs, serverRef, known := resolveVServer(t.Node.Registry, c.Server)
 	var d localpdp.Decision
 	if known {
 		p, ok := t.NodePrincipal(h.identity, vs, localpdp.TransportUnknown)
@@ -416,7 +483,8 @@ func (h *mcpRelayHandle) decide(server, tool string) guard.MCPAccessVerdict {
 			known = false
 		} else {
 			d = h.engine.CheckRequest(context.Background(), localpdp.Request{
-				VServerID: vs, Method: "tools/call", Tool: tool, Server: serverRef, Principal: p,
+				VServerID: vs, Method: "tools/call", Tool: c.Tool, Server: serverRef, Principal: p,
+				Params: mcpAccessCallParams(c), TaintKey: mcpAccessTaintKey(c),
 			})
 		}
 	}
@@ -536,6 +604,7 @@ func wireMCPRelay(cfg config.Config, st *store.Store, ngov *nodeGovernanceHandle
 	processMCPRelay.Store(h)
 	if g != nil {
 		g.SetMCPAccessLookup(h.AccessLookup())
+		g.SetMCPAccessCallLookup(h.AccessCallLookup())
 	}
 	h.logger.Info("mcp-relay: node-side seams wired",
 		"mode", cfg.MCPRelay.Mode, "audit_mode", cfg.MCPRelay.AuditMode,
@@ -550,6 +619,16 @@ func wireMCPRelay(cfg config.Config, st *store.Store, ngov *nodeGovernanceHandle
 // cache / relay disabled → nil (no finding; fail-open, memory
 // feedback_hook_fail_open_on_timeout).
 func hookMCPAccessLookup(cfg config.Config) guard.MCPAccessLookup {
+	h := hookMCPRelayHandle(cfg)
+	if h == nil {
+		return nil
+	}
+	return h.AccessLookup()
+}
+
+// hookMCPRelayHandle builds the hook process's relay handle over the cached
+// table, or nil when the relay is off or no table is cached.
+func hookMCPRelayHandle(cfg config.Config) *mcpRelayHandle {
 	if !cfg.MCPRelay.Enabled {
 		return nil
 	}
@@ -557,7 +636,25 @@ func hookMCPAccessLookup(cfg config.Config) guard.MCPAccessLookup {
 	if h.Table() == nil {
 		return nil
 	}
-	return h.AccessLookup()
+	// A hook process holds no session taints: they live in the relay
+	// processes' memory (AA-MCPARGS-3). An empty store here would read every
+	// session clean, so the hook drops it and a grant naming taints denies
+	// ("taint state is not available"), as before W2-MCPARGS: fail closed.
+	h.engine.Taints = nil
+	return h
+}
+
+// bindHookMCPAccess binds the hook guard's two MCP-access seams from ONE
+// handle (one cache read per hook process): the call lookup, which carries
+// the call's arguments and session (R-W2MA-2) and is the one stampMCPAccess
+// consults, and the (server, tool) lookup beside it.
+func bindHookMCPAccess(cfg config.Config, g *guard.Guard) {
+	h := hookMCPRelayHandle(cfg)
+	if h == nil || g == nil {
+		return
+	}
+	g.SetMCPAccessLookup(h.AccessLookup())
+	g.SetMCPAccessCallLookup(h.AccessCallLookup())
 }
 
 // serveMCPRelayLoopback binds the dedicated loopback listener when
@@ -1223,6 +1320,7 @@ func buildMCPRelay(ctx context.Context, cfg config.Config, db *sql.DB, st *store
 		SidecarPath:  filepath.Join(filepath.Dir(cfg.Observer.DBPath), "mcp-relay-loss.json"),
 		AuditMode:    cfg.MCPRelay.AuditMode,
 		Local:        h.engine,
+		Taints:       h.engine.Taints, // W2-MCPARGS (HW-W2MA-1): records into the store the engine checks
 		CaptureLevel: captureLevel,
 		Log:          logger,
 		LocalPrincipal: func(vserver string, transport localpdp.Transport) (localpdp.Principal, bool) {
@@ -1301,4 +1399,11 @@ func startMCPRelayRuntime(ctx context.Context, cfg config.Config, db *sql.DB, st
 		"restart_note", "the relay rides the daemon: restart it with `observer service restart` (route OFF -> stop -> relaunch -> route ON)")
 	processMCPRelayRemote.Store(&remote)
 	return rt, nil
+}
+
+// AccessCallLookup is the call-level guard seam (R-W2MA-2).
+func (h *mcpRelayHandle) AccessCallLookup() guard.MCPAccessCallLookup {
+	return func(c guard.MCPAccessCall) guard.MCPAccessVerdict {
+		return h.decideCall(mcpAccessCall{Server: c.Server, Tool: c.Tool, Arguments: c.Arguments, SessionID: c.SessionID})
+	}
 }

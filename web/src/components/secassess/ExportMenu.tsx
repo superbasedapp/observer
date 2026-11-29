@@ -3,7 +3,7 @@ import { Copy, FileDown } from "lucide-react";
 import { Button, TooltipSpan } from "@/components/primitives";
 import { HelpInd } from "@/components/HelpInd";
 import { useMediaQuery } from "@/lib/useMediaQuery";
-import type { AssessModelResponse } from "@/lib/secAssessModel";
+import { observerWrote, type AssessModelResponse } from "@/lib/secAssessModel";
 import type { AssessRun } from "@/lib/secAssess";
 import {
   EXPORT_DOWNLOADS,
@@ -56,12 +56,14 @@ export function exportItems(data: AssessModelResponse): ExportItem[] {
       text: () => source,
     });
   }
-  const model = data?.record?.result?.tm ?? data?.record?.result?.pt;
+  const model = data?.record?.result?.tm ?? data?.record?.result?.pt ?? data?.record?.result?.llmrt;
   if (model) {
     items.push({
       id: "model",
       label: "Copy checked model",
-      description: "The checked copy as Observer shows it, as JSON, with recognised secrets hidden while hiding is on. It is not the agent's file as written.",
+      description: observerWrote(data?.record?.contract)
+        ? "The checked result as shown here, as JSON, with recognised secrets hidden while hiding is on."
+        : "The checked copy as Observer shows it, as JSON, with recognised secrets hidden while hiding is on. It is not the agent's file as written.",
       text: () => JSON.stringify(model, null, 2),
     });
   }
@@ -70,12 +72,16 @@ export function exportItems(data: AssessModelResponse): ExportItem[] {
 
 /** exportDownloadsAvailable is whether the answer holds a model the two downloads can render: the same condition as the copy of the checked model. */
 export function exportDownloadsAvailable(data: AssessModelResponse | null | undefined): boolean {
-  return !!(data?.record?.result?.tm ?? data?.record?.result?.pt);
+  return !!(data?.record?.result?.tm ?? data?.record?.result?.pt ?? data?.record?.result?.llmrt);
 }
 
 /** The sentence under the buttons when there is a model to copy. */
 export const EXPORT_NOTE =
   "The copy is the checked model as Observer shows it, with recognised secrets hidden while hiding is on. It is not the agent's file as written.";
+
+/** The same sentences for a result Observer wrote itself: there is no agent's file to say it is not. */
+export const EXPORT_NOTE_OBSERVER = "The copy is the checked result as shown here, with recognised secrets hidden while hiding is on.";
+export const EXPORT_DOWNLOAD_NOTE_OBSERVER = "The downloads are rendered from the checked copy, and recognised secrets are hidden in them while hiding is on.";
 
 /** saveBlob hands a file to the browser as a download and releases it. */
 function saveBlob(blob: Blob, name: string): void {
@@ -189,12 +195,12 @@ export function ExportMenu({
           )}
           {items.length > 0 && (
             <p className="m-0 basis-full text-[11px] text-fg-3" data-testid="assess-export-note">
-              {EXPORT_NOTE}
+              {observerWrote(data?.record?.contract) ? EXPORT_NOTE_OBSERVER : EXPORT_NOTE}
             </p>
           )}
           {canDownload && (
             <p className="m-0 basis-full text-[11px] text-fg-3" data-testid="assess-export-download-note">
-              {EXPORT_DOWNLOAD_NOTE}
+              {observerWrote(data?.record?.contract) ? EXPORT_DOWNLOAD_NOTE_OBSERVER : EXPORT_DOWNLOAD_NOTE}
               <HelpInd id="card.code_security_assess_export" />
             </p>
           )}

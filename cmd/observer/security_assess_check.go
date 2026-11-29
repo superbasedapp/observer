@@ -62,6 +62,10 @@ var securityAssessChecks = map[secassess.Contract]securityAssessCheck{
 	secassess.ContractThreatModel: {rows: []string{"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"}, refs: true},
 	secassess.ContractPentest:     {rows: []string{"V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8"}, refs: true},
 	secassess.ContractRetest:      {rows: []string{"V1", "V2", "RT3", "RT4", "RT5", "RT6"}, prepare: prepareRetestCheck},
+	// The LLM red team's file is written by Observer itself (no agent runs); the
+	// check reads one a developer hands it with the same rows the run's own
+	// validation uses. It holds no file references, so there is no reference check.
+	secassess.ContractLLMRT: {rows: []string{"V1", "V2", "LV3", "LV4", "LV5", "LV6", "LV7", "LV8"}},
 }
 
 // securityAssessCheckRow reports whether a contract's check reports a row.

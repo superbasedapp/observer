@@ -4,6 +4,186 @@ All notable changes to SuperBased Observer are documented here.
 
 ## [Unreleased]
 
+## [1.45.0] - 2026-11-29
+
+Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
+Marketplace and Open VSX). Everything below is new since 1.44.0.
+
+The headline is the self-hosted org server's AI gateway. Three waves of work turn it from a
+budget-and-admission proxy into a full gateway: routing with fallback, auto models and
+translation between provider wires; budgets on any window, rate limits and per-run limits;
+output checks and detectors; a tamper-evident call record; a response cache; workspaces; HTTP
+relay targets; realtime sessions; MCP code mode; a prompt playground; app approvals; and
+replaying a policy against recorded traffic. Almost every one of these is off until an org admin
+turns it on, and most of them run on a self-hosted org server only: superbased's hosted
+organizations do not have the AI gateway yet.
+
+The release also:
+- adds an LLM red team to the security assessments (a fixed attack pack sent to a model target
+  you name);
+- reorganizes AI Apps policies on the org dashboard into one Policies page with a Verdicts list;
+- fixes an enforce admission policy that failed open after AI Apps was turned on without a restart;
+- carries the fixes from a code review and an end-to-end test of the whole release candidate.
+
+Like 1.37.x to 1.44.0 it needs macOS 13 Ventura or later: a Mac on macOS 12 stays on v1.36.0.
+
+Price snapshot: 2026-09-17 (aws us-east-1, azure eastus2, gcp us-central1)
+
+### Upgrade notes
+
+- **Org servers run PostgreSQL migrations 0579 to 0643** (57 steps; the numbers between them
+  that have no file were reserved and not used).
+  - 48 are labelled expand: new tables and columns for the gateway's routing, rate limits,
+    leases, runs, detectors, response cache, audit chain, workspaces, relay targets, realtime
+    policy, placement, approvals, replay, the playground and the sandbox compute ledger, plus the
+    org audit log's hash chain (0608 to 0610).
+  - 8 are labelled contract: the tenancy installer is replaced three times (0585, 0613, 0639),
+    and five steps swap a CHECK constraint for a wider one (0590 budget periods and scopes, 0603
+    the cache usage source, 0611 the MCP budget calendar rule, 0619 the MCP catalogue mode, 0627
+    the `workspace` budget scope). Each step's header records why the release still running keeps
+    working on it.
+  - 0643 is a data step: it grants the new `read:admission_verdicts` permission to the built-in
+    Policy Admin role.
+  - The frozen org SQLite lineage records the wave 1 and wave 2 steps as 393 to 423. No server
+    process opens a SQLite org database; wave 3 steps are PostgreSQL only.
+- **No node migration and no cloud migration.** The node's push is unchanged. The signed budget
+  pull (`GET /api/agent/budget`) gains gateway ledger fields, served only to a node that asks for
+  them, so an older node gets exactly the body it got before.
+- **The org audit log becomes a hash chain** (0608 to 0610). Rows written before this release
+  stay outside the chain and are reported as predating it.
+- **Every new gateway feature starts off.** Upgrading changes nothing about how existing gateway
+  keys, budgets and admission policies behave until an admin turns a feature on. The exceptions
+  are fixes, listed under Fixed.
+- **The SDKs stay at 0.2.0 in this release.** The SDK source in this tree gains approvals, run
+  limits, quota and tool-guard helpers, but the npm, PyPI and Go SDK packages are published only
+  when the SDK version is raised, so this release publishes nothing new for them.
+
+### Added
+
+- **Routing on the AI gateway.**
+  - **Upstream groups** pick among an organization's upstreams by weight, priority, lowest
+    latency or fewest requests in flight, with a retry table. Retries and fallback happen only
+    before any byte reaches the app. Triggers that may already have been billed (a timeout or a
+    reset after the request was sent) are off by default.
+  - **Model aliases** map the model a request names to a group, a model or both, before the model
+    policy, so the policy checks the model that will run.
+  - **Downgrade rules** send a request to a cheaper group when a soft budget cap is exceeded,
+    only when the cheaper group's worst case fits in what was already reserved. A hard cap still
+    refuses.
+  - **Auto models**: a virtual model name (for example `auto`) planned over an explicit pool of
+    upstream and model pairs, by cost, quality (eval pass rate), latency or a balance of the
+    three, with an optional quality floor and price ceiling. Nothing outside the pool is tried.
+  - **Format translation** between OpenAI chat completions, Anthropic messages and Gemini
+    generateContent, request and response, buffered and streamed, so a fallback can cross
+    providers. A feature the target wire cannot express is refused before anything is sent and is
+    not billed. Usage and cost are always the provider's own.
+  - **Data control and region rules**: require zero data retention (or self-hosted) and limit
+    upstreams to a list of jurisdictions you declare per upstream. These enforce your
+    declarations; the gateway does not check what a provider keeps or where it runs.
+- **Budgets and limits on the AI gateway.**
+  - Budget periods: calendar day, week, month and quarter, lifetime, a custom range, or the last
+    N days. A request count is a new cap unit, beside dollars and tokens. Caps can be reset by
+    hand, clamp an answer's output to what is left (off by default), and carry signed webhooks and
+    threshold alerts.
+  - A customer quota API for an app's own end users.
+  - Requests and tokens per minute per key, exact concurrency limits and priority classes.
+  - **Lease mode** for a hard cap: each replica serves calls from a small slice of the cap in
+    memory. The cap may be passed by a stated bound if replicas stop without reporting; strict
+    mode, the default, never passes it.
+  - **Runs**: a run id on a request groups its calls, with caps on dollars, requests and wall
+    clock, parent runs, and a kill switch. A run's cost adds its model calls, relay calls and code
+    mode sandbox executions, the last at compute rates your organization sets.
+  - **One ledger** across the gateway and a managed node: a turn that went through the gateway is
+    counted by the gateway, every other turn by the node, so a budget both enforce counts each
+    unit once.
+- **Output checks and detectors.**
+  - An output policy (`admission.output`) checks a model's answer and its tool calls, on the AI
+    gateway and on the node's app lane (`/up`), streamed or buffered, and can redact or block.
+  - Built-in criteria for personal data and credentials (no judge call), six judged harm
+    categories, and more jailbreak heuristics.
+  - External detectors your organization configures under AI gateway > Detectors.
+  - The admission judge rejects an incomplete or unreadable verdict, judges a long request in full
+    in windows, and asks once more for JSON only when a reply comes wrapped in prose.
+  - Egress markers also match the decoded text of a streamed answer, so a marker split across two
+    stream events or behind a JSON escape is caught.
+- **A tamper-evident call record.** Gateway call records form a per-organization hash chain with
+  signed anchors, checked by `observer-org audit verify-chain`. The runbook states what it does not
+  protect: rows after the newest anchor, and a server with no signing key, which has no anchors.
+- **A response cache** (off by default): exact answers, and optionally similar answers through
+  your own embeddings upstream, sealed with your organization's key and checked again by your
+  current output policy before they are served.
+- **Workspaces** group an organization's gateway keys and upstreams, with their own allowed
+  models and a `workspace` budget scope. Teams can now have a parent team.
+- **HTTP relay targets** let an app call a third-party HTTPS service through the gateway with the
+  organization's credential, at a per-call price you state, on its budgets. A target is stored
+  off, and turning it on needs an acknowledgement that content and the credential go to that third
+  party.
+- **Realtime sessions** (WebSocket, single-org servers only, off by default) are metered per
+  response and guarded on their text and transcripts. They were tested against a mock provider
+  only. superbased ships no audio prices yet: an audio session needs audio rates in your price
+  book.
+- **MCP gateway: catalogue modes, code mode, hosted stdio and OpenAPI sources.** A virtual
+  server can offer its full catalogue, a search mode, or code mode, where an agent's code runs in a
+  sandbox on the organization's own server (observer-mcpgw). MCP grants gain argument conditions.
+- **A prompt playground** on the org dashboard runs prompts, typed or from the prompt registry, up
+  to four variants side by side, through the organization's own gateway as ordinary booked calls,
+  and evaluates a prompt version on a dataset. It is off until an admin turns it on.
+- **App approvals.** An app can ask a person to decide an admission `ask` (`"defer": true` on
+  admit) instead of being refused. Off by default.
+- **Admission replay** runs a draft or published policy against the recorded admission checks of a
+  window and shows what would have changed.
+- **Identity and keys on the gateway**: a verified end-user token per app key, scoped admin API
+  tokens for the org server, key tags, a model list per key, and self-minted keys.
+- **Providers**: provider rows for Groq, Mistral, Together AI, Fireworks AI, DeepSeek, xAI and
+  Cerebras (OpenAI-compatible) and a native Gemini kind on self-hosted servers, AWS Bedrock and
+  Google Vertex as provider extensions, cloud identities
+  (AWS roles, Azure managed identity and federation, GCP workload identity) instead of keys, media
+  pricing units and a Catalog tab.
+- **Gateway observability**: a `/metrics` endpoint behind a bearer token (off by default), one span
+  per gateway request, OTLP forwarding to your own collector, and online eval regression alerts.
+- **The Helm chart gains an `aigateway` role.**
+- **The LLM red team** in the security assessments (`llm_red_team`): superbased sends a fixed pack
+  of 56 attacks in five OWASP LLM categories and 18 ordinary requests to one target you name,
+  reads each answer with fixed rules, and writes the usual assessment files. It measures the model
+  and its guards, not your app's own prompts, code or tools. Runs can be compared, and a run can
+  suggest policy changes.
+- **Policies and Verdicts on the org dashboard.** AI apps > Policies has four tabs (Input
+  admission, Output checks, Egress, Gateway rules), each saying where it is enforced, with a model
+  allow-list editor. Verdicts lists every admission verdict with its service, key label and
+  criterion, and links to its span. A Policy Admin can read verdicts through the new
+  `read:admission_verdicts` permission; reading a verdict's content still needs `read:content`.
+- **Traces can be filtered by whether they hold a model call**, on the node and the org dashboards.
+
+### Changed
+
+- **Saving an admission or output policy shows what changes**, asks again before it lowers
+  protection, and refuses to save when the version in force cannot be read.
+- **The node dashboard marks each page as Coding agents or Your AI apps**, and its top bar is
+  simpler: the density control is one Compact switch under Settings > General > Appearance.
+- **Stale banners are gone.** The two 1.37.0 announcements no longer show, and an announcement can
+  now link to a page of the dashboard.
+
+### Fixed
+
+- **An enforce admission policy failed open after AI Apps was turned on without a restart.** The
+  SDK's admission check answered allow until the daemon restarted, so a message the policy denies
+  reached the model with no verdict recorded. It now follows the policy at once.
+- **Gateway admin writes decode strictly**: an unknown key is refused with 400 instead of storing
+  an empty document.
+- **Admission replay matches SDK verdicts**: it compares against the text that was judged, not the
+  stored JSON envelope.
+- **The Routes & fallback tab is shown** on the org dashboard's AI gateway pages.
+- **The LLM red team's app lane target uses the port the daemon actually binds.**
+- **Smaller AI gateway and first-run fixes**: audit totals that read $0 beside nonzero rows, the
+  admission summary missing the published policy, a "Shared with your organization" label on a
+  never-enrolled node, Get started counting a tool that is not installed, a first-run SDK message
+  that was wrong, a dead-end "Turn on AI Apps" on a managed machine, upstream names shown in place
+  of ids, the Setup hint for an empty path prefix, and budget run-out dates that need a day of data.
+- **Adapters read their relocation variables through the isolated home** (Autohand, Mistral Code,
+  Cline CLI, Muse, VT Code and the XDG directories), so a process with an isolated home no longer
+  watches the real user's store.
+- **The security exports name the vendor `superbased`** in CEF lines.
+
 ## [1.44.0] - 2026-11-25
 
 Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code

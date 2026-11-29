@@ -121,6 +121,9 @@ func BuildPrompt(in PromptInput) (string, error) {
 	if !ok || !k.Launchable {
 		return "", errors.New("secassess.BuildPrompt: not a launchable kind")
 	}
+	if k.Runner() {
+		return "", errors.New("secassess.BuildPrompt: Observer runs this kind itself, so it has no prompt")
+	}
 	p := ResultPaths(in.RunID)
 	if p.Dir == "" {
 		return "", errors.New("secassess.BuildPrompt: bad run id")

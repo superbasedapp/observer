@@ -13,8 +13,9 @@ import (
 type builder func(params map[string]string, judge JudgeClient) (Scorer, error)
 
 // registry is the table-driven scorer catalog (CLAUDE.md rule #5). Every entry
-// is a deterministic, node-local check except llm_judge. A new scorer is one
-// row here + its builder — no switch grows.
+// is a deterministic, node-local check except the judge scorers (llm_judge
+// and the library's faithfulness, relevance and agent_judge). A new scorer is
+// one row here + its builder + its catalog row (library.go) — no switch grows.
 var registry = map[string]builder{
 	"exact_match":   buildExactMatch,
 	"contains":      buildContains,
@@ -26,6 +27,12 @@ var registry = map[string]builder{
 	"latency_under": buildLatencyUnder,
 	"cost_under":    buildCostUnder,
 	"llm_judge":     buildLLMJudge,
+	// The packaged library (lane W2-EVALS, library.go).
+	"faithfulness": buildRubricJudge("faithfulness"),
+	"relevance":    buildRubricJudge("relevance"),
+	"agent_judge":  buildRubricJudge("agent_judge"),
+	"trajectory":   buildTrajectory,
+	"tool_call":    buildToolCall,
 }
 
 // fn is a code scorer's pure body: it returns a normalized score, pass, and a
@@ -140,32 +147,6 @@ func buildCostUnder(params map[string]string, _ JudgeClient) (Scorer, error) {
 	}}, nil
 }
 
-// judgeScorer is the LLM-as-judge scorer: it renders {{input}}/{{output}}/
-// {{reference}} into the prompt, asks the injected judge, and parses a numeric
-// score from the reply. passed = score >= threshold.
-type judgeScorer struct {
-	model     string
-	prompt    string
-	threshold float64
-	judge     JudgeClient
-}
-
-func (j judgeScorer) Name() string { return "llm_judge" }
-
-func (j judgeScorer) Score(ctx context.Context, s Sample) (Score, error) {
-	prompt := strings.NewReplacer(
-		"{{input}}", s.Input,
-		"{{output}}", s.Output,
-		"{{reference}}", s.Reference,
-	).Replace(j.prompt)
-	resp, err := j.judge.Judge(ctx, JudgeRequest{Model: j.model, Prompt: prompt})
-	if err != nil {
-		return Score{}, fmt.Errorf("eval: llm_judge call failed: %w", err)
-	}
-	score, rationale := parseJudgeReply(resp.Text)
-	return Score{Scorer: "llm_judge", Score: score, Passed: score >= j.threshold, Rationale: rationale}, nil
-}
-
 func buildLLMJudge(params map[string]string, judge JudgeClient) (Scorer, error) {
 	if judge == nil {
 		return nil, fmt.Errorf("eval: llm_judge requires a judge client (none wired - set [observability.eval] judge_model and bind a host JudgeClient)")
@@ -182,7 +163,13 @@ func buildLLMJudge(params map[string]string, judge JudgeClient) (Scorer, error) 
 		}
 		threshold = v
 	}
-	return judgeScorer{model: params["model"], prompt: prompt, threshold: threshold, judge: judge}, nil
+	// The author's prompt is windowed like every judge scorer's (window.go):
+	// an input over the window is judged in windows, never cut.
+	cfg, err := windowConfigFrom(params, judgeWindowDefaults(AggregateMean), true)
+	if err != nil {
+		return nil, err
+	}
+	return windowedJudge{name: "llm_judge", model: params["model"], template: prompt, cfg: cfg, passAt: threshold, judge: judge}, nil
 }
 
 // parseJudgeReply extracts a [0,1] score from a judge reply. It accepts a JSON

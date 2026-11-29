@@ -609,6 +609,13 @@ type Proxy struct {
 	// already read the old snapshot. nil/empty upstreams map when no
 	// [proxy.upstreams] are configured (fail-open to the fixed three).
 	lanes atomic.Pointer[laneTable]
+
+	// appLaneModels is the live app-lane model allow-list (applane.go):
+	// seeded from Options.AppLanes.Models and swapped whole by
+	// SetAppLaneModels, so a lane hot add never serves a lane without its
+	// list (W1-UPKEEP).
+	appLaneModels atomic.Pointer[map[string][]string]
+
 	// laneGen is the monotonically increasing source of laneTable.generation
 	// ids (Sol S7). Every setter that publishes a new laneTable (New,
 	// SetUpstreams, SetLaneTable, SetOrgGatewayRoute) calls nextGeneration()
@@ -980,6 +987,7 @@ func New(opts Options) (*Proxy, error) {
 	// SetUpstreams/SetLaneTable/SetOrgGatewayRoute use for a later hot
 	// swap. orgRoute starts at its zero value (orgModeNode — inert).
 	p.lanes.Store(&laneTable{upstreams: explicitUpstreams, autoDefault: opts.AutoDefaultLane, generation: p.nextGeneration()})
+	p.SetAppLaneModels(opts.AppLanes.Models)
 	return p, nil
 }
 
@@ -1573,7 +1581,9 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 		// An app lane on an exposed listener with no client auth (decision
 		// 8, loopback only): refused before anything is forwarded,
 		// recorded or judged. Coding-agent lanes are unaffected.
-		writeAppLaneRefusal(w, providerForPath(r.URL.Path), http.StatusForbidden, appLaneCodeExposed, appLaneExposedMessage)
+		p.refuseAppLane(w, r, AppLaneRefusal{
+			Lane: upstreamLaneID, Provider: providerForPath(r.URL.Path), Status: http.StatusForbidden, Code: appLaneCodeExposed,
+		}, appLaneExposedMessage)
 		return
 	}
 	if upstreamLaneID != "" {
@@ -1666,9 +1676,20 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 			chatGPTTraffic:   isChatGPTBackendPath(r.URL.Path) || chatgptAuth,
 			httpEquivalent:   isResponsesEndpoint(r.URL.Path),
 			gatewayRouted:    gatewayRouted,
+			gatewayRealtime:  gatewayRouted && isRealtimeEndpoint(r.URL.Path),
 		})
 		if decision == upgradeHTTPFallback {
 			writeUpgradeFallback(w)
+			return
+		}
+		// Lane W3-REALTIME (MP-W3-5): a realtime upgrade routed to the org AI
+		// Gateway is tunnelled to the gateway with the HTTP path's key
+		// substitution (serveGatewayRealtimeTunnel): every developer
+		// credential shape is stripped and the virtual key attached, so it
+		// never reaches serveUpgradePassthrough below (G1). The gateway, not
+		// the proxy, meters and audits the session: no api_turns row.
+		if decision == upgradeTunnelGateway {
+			p.serveGatewayRealtimeTunnel(w, r, upstream)
 			return
 		}
 		// G1 (custody blocker on the WS path): when this upgrade resolved to the
@@ -1828,7 +1849,10 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	// never forwarded and records no turn.
 	if lane := obsUpstreamLane(r); lane != "" && !p.appLaneModelAllowed(lane, topModel) {
 		p.logger.Info("proxy: app lane refused a model outside its allow-list", "lane", lane, "model", topModel)
-		writeAppLaneRefusal(w, provider, http.StatusForbidden, appLaneCodeModel, "Model not allowed on this app lane.")
+		p.refuseAppLane(w, r, AppLaneRefusal{
+			Lane: lane, Provider: provider, Model: topModel, Status: http.StatusForbidden, Code: appLaneCodeModel,
+			User: p.admissionUser(r), Service: appLaneService(r), RequestID: proxyRequestID,
+		}, "Model not allowed on this app lane.")
 		return
 	}
 
@@ -2220,7 +2244,10 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 				reason = "Usage budget exceeded."
 			}
 			p.logger.Info("proxy: app lane reservation refused", "lane", lane, "code", code)
-			writeAppLaneRefusal(w, provider, status, code, reason)
+			p.refuseAppLane(w, r, AppLaneRefusal{
+				Lane: lane, Provider: provider, Model: topModel, Status: status, Code: code,
+				User: p.admissionUser(r), Service: appLaneService(r), RequestID: proxyRequestID,
+			}, reason)
 			return
 		}
 		if hold := dec.Hold; hold != nil {
@@ -2522,9 +2549,14 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	// each rung. A non-gateway request takes the byte-identical single-forward
 	// path.
 	var resp *http.Response
+	// ladderDirect: the ladder walked to its custody-acked terminalDirect
+	// rung, so the provider answered directly and the gateway never reserved
+	// the call (W2-LEDGER request LEDGER-3; stampTurn below).
+	ladderDirect := false
 	if gatewayRouted {
+		ladder := gatewayLadderEndpoints(routeSnap)
 		resp, err = p.walkGatewayLadder(r, outReq, reqBody, reqShapeBody, fallbackChain, provider, &reqShape, gatewayLadderCtx{
-			endpoints:         gatewayLadderEndpoints(routeSnap),
+			endpoints:         ladder,
 			upstreamPath:      upstreamPath,
 			rawQuery:          outURL.RawQuery,
 			terminal:          routeSnap.orgRoute.terminal,
@@ -2537,6 +2569,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 			origAzureAPIKey:   origAzureAPIKey,
 			origKeyQuery:      origKeyQuery,
 		})
+		ladderDirect = err == nil && gatewayLadderWentDirect(resp, ladder, p.directUpstreamForProvider(provider))
 	} else {
 		resp, err = p.forwardReliable(r, outReq, reqBody, reqShapeBody, fallbackChain, provider, &reqShape)
 	}
@@ -2605,7 +2638,10 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 			t.RequestID = laneRequestID
 		}
 		t.RequestID = resolveRequestID(t.RequestID)
-		stampRoute(t, gatewayRouted, routeGeneration)
+		// A terminalDirect fallback turn is a direct turn (route direct,
+		// authority node): the ledger of record counts it on the node,
+		// since the gateway never reserved it (W2-LEDGER LEDGER-3).
+		stampRoute(t, gatewayRouted && !ladderDirect, routeGeneration)
 		t.PromptID = promptID
 		t.RequestClass = reqClass
 	}
@@ -2636,7 +2672,6 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	// Tool-version capture (T-784): the REQUEST's User-Agent names the
 	// client build; offered only when the request is session-bound.
 	p.captureToolVersion(r.Header, sessionID)
-	w.WriteHeader(resp.StatusCode)
 
 	contentType := resp.Header.Get("Content-Type")
 	// chatgpt.com/backend-api/codex/responses returns SSE bodies with an
@@ -2649,21 +2684,54 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	// waiting for child process to exit)`, and each turn takes ~2 min
 	// wall instead of ~10 s. See docs/observer-platform-issues-v4.md V4-1.
 	isStream := strings.HasPrefix(contentType, "text/event-stream") || chatgptAuth
+
+	// Local app lane output guard (outputguard.go, lane W2-GUARD-WIRE): the
+	// node's admission.output policy decides what of a 2xx lane answer is
+	// released to the app. In a holding mode the status waits for the first
+	// release (C1); a guard that cannot open, or an encoded body it cannot
+	// read, is refused before any byte (outRefused). Either way the turn
+	// below is built from the UPSTREAM bytes (C8), so the ledger never
+	// depends on what was released. Off a lane, or with no factory, outRelay
+	// is nil and everything below is unchanged.
+	var outRelay *outputRelay
+	outRefused := false
+	if lane := obsUpstreamLane(r); lane != "" {
+		outRelay, outRefused = p.openOutputGuard(w, r, OutputGuardMeta{
+			Lane: lane, Provider: provider, Model: topModel,
+			Service: appLaneService(r), User: p.admissionUser(r), RequestID: proxyRequestID,
+			Endpoint: r.URL.Path, ContentType: contentType, ContentEncoding: resp.Header.Get("Content-Encoding"),
+			Streaming: isStream, StatusCode: resp.StatusCode,
+		}, AppLaneRefusal{
+			Lane: lane, Provider: provider, Model: topModel,
+			User: p.admissionUser(r), Service: appLaneService(r), RequestID: proxyRequestID,
+		})
+	}
+	if !outRefused {
+		writeLaneStatus(w, resp.StatusCode, outRelay)
+	}
+
 	// V6-3 defense-in-depth: on the streaming path only, flush
 	// upstream status+headers immediately so codex's inner pipe has
 	// SOMETHING to consume before the first SSE event arrives. Gated
 	// on isStream because flushing in the non-stream path would let
 	// the client read the response before the synchronous
 	// insertTurnDetached completes — racing tests that check sink
-	// state immediately after http.Post returns.
-	if isStream {
+	// state immediately after http.Post returns. A holding output guard
+	// withholds the status, so there is nothing to flush yet.
+	if isStream && !outRefused && !outRelay.holding() {
 		if flusher, ok := w.(http.Flusher); ok {
 			flusher.Flush()
 		}
 	}
 
 	if isStream {
-		captured := p.teeStream(r.Context(), w, resp.Body)
+		var captured []byte
+		upstreamDone := true
+		if outRefused {
+			captured = readUpstreamForUsage(resp.Body)
+		} else {
+			captured, upstreamDone = p.teeStreamGuarded(r.Context(), w, resp.Body, outRelay)
+		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			// Upstream returned an error status. The captured body might
 			// be either a plain JSON error (when the upstream returned
@@ -2709,6 +2777,13 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 			apiTurnID = p.insertTurnAndCacheDetached(r, turn, reqShape, provider, routerToken, "proxy: insert api_turn (stream)")
 			p.synthesizeObsTrace(turn, apiTurnID, r, reqShapeBody, captured)
 		}
+		if !upstreamDone && outRelay != nil && outRelay.aborted {
+			// The output guard ended the stream, and the upstream read
+			// stopped with it (as the org gateway's does): its usage may be
+			// incomplete, so the lane hold keeps its worst case rather than
+			// settle at a partial count (never booked low).
+			laneClose = AppLaneClose{Outcome: AppLaneUnknown}
+		}
 		captureNetwork(resp.StatusCode, captured, true, apiTurnID, turn.RequestID, "", nil, resp.Header)
 		// Guard response inspection (§8.3): the captured SSE carries
 		// the model's intended next actions; the client already has
@@ -2722,14 +2797,27 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	// Non-streaming: buffer the full body so we can inspect + forward.
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
+		if outRelay != nil {
+			// A guarded body that never arrived whole: nothing it held is
+			// released (a holding guard answers 502, not an empty 200).
+			outRelay.cut()
+		}
 		p.logger.Warn("proxy: read upstream body", "err", err)
 		captureNetwork(resp.StatusCode, nil, false, 0, "", "response_read_error", err, resp.Header)
 		return
 	}
-	if _, err := w.Write(respBody); err != nil {
-		p.logger.Warn("proxy: write client body", "err", err)
-		captureNetwork(resp.StatusCode, respBody, false, 0, "", "", err, resp.Header)
-		return
+	switch {
+	case outRefused:
+		// Refused before any byte: nothing is released; the body is still
+		// recorded below from the upstream bytes (C8).
+	case outRelay != nil:
+		outRelay.releaseGuardedBody(respBody)
+	default:
+		if _, err := w.Write(respBody); err != nil {
+			p.logger.Warn("proxy: write client body", "err", err)
+			captureNetwork(resp.StatusCode, respBody, false, 0, "", "", err, resp.Header)
+			return
+		}
 	}
 	// SSE content-sniffing: chatgpt.com/backend-api/codex/responses
 	// (observed 2026-05-08 against codex 0.129.0) returns SSE bodies
@@ -4108,6 +4196,9 @@ func savingsPercent(before, after int) int {
 // the fallback executor (Sol S10) which re-labels Route after the ladder
 // walk; this base stamp covers the direct and primary-gateway cases.
 func stampRoute(t *models.APITurn, gatewayRouted bool, generation uint64) {
+	// A ladder that walked to its terminalDirect rung reaches this function
+	// with gatewayRouted false (serve's stampTurn, W2-LEDGER LEDGER-3), so
+	// that turn is stamped direct / node like any other direct turn.
 	t.RoutingGeneration = int64(generation)
 	if gatewayRouted {
 		t.Route = models.TurnRouteGateway
@@ -4116,6 +4207,29 @@ func stampRoute(t *models.APITurn, gatewayRouted bool, generation uint64) {
 	}
 	t.Route = models.TurnRouteDirect
 	t.AuthoritySource = models.TurnAuthorityNode
+}
+
+// gatewayLadderWentDirect reports whether a Gateway-Mode request's final
+// response came from the provider directly (the ladder's custody-acked
+// terminalDirect rung, gatewayfallback.go) rather than from one of the ladder's
+// gateway endpoints (W2-LEDGER request LEDGER-3). The ladder sends only to its
+// endpoints or to the direct upstream, so a response whose request went to the
+// direct upstream's origin and to no ladder endpoint's is the direct rung's. A
+// synthetic hold or break-glass reply carries no request and is not direct.
+func gatewayLadderWentDirect(resp *http.Response, ladder []*url.URL, direct *url.URL) bool {
+	if resp == nil || resp.Request == nil || resp.Request.URL == nil || direct == nil {
+		return false
+	}
+	got := resp.Request.URL
+	sameOrigin := func(u *url.URL) bool {
+		return u != nil && strings.EqualFold(u.Scheme, got.Scheme) && strings.EqualFold(u.Host, got.Host)
+	}
+	for _, e := range ladder {
+		if sameOrigin(e) {
+			return false
+		}
+	}
+	return sameOrigin(direct)
 }
 
 func (p *Proxy) buildTurn(

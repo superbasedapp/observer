@@ -259,6 +259,9 @@ type Guard struct {
 	// exists. nil = no compiled table in this process → no R-306/R-307
 	// finding is ever stamped.
 	mcpAccess atomic.Pointer[MCPAccessLookup]
+	// mcpAccessCall is the call-level MCP-access lookup (W2-MCPARGS); when
+	// set it is used instead of mcpAccess.
+	mcpAccessCall atomic.Pointer[MCPAccessCallLookup]
 	// gitAliases is the injected per-project git alias table
 	// (gitalias.go: SetGitAliasLookup), read by every engine through
 	// gitAliasesFor, so wiring it after construction reaches engines that

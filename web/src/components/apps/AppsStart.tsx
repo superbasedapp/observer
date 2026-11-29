@@ -5,6 +5,12 @@
 // "absent" row). It lives under components/, not pages/: it is core and
 // carries no page of its own beyond the first-run card.
 //
+// Opened the default way, /apps is guarded like every AI apps page (L-266
+// item 1, App.tsx and lib/planeaFirstRun.ts APPS_ROUTE_RULES): the same
+// table decides /apps and a direct /apps/traces load, and the guard renders
+// this page for both when the routes do not answer. So this component only
+// ever forwards ("page") or shows the first-run card ("first_run").
+//
 // Opened with ?enable=1 (SDK quickstart plan 3.7: the SDK's setup opens
 // /apps?enable=1&from=setup when no terminal can ask the person y/N), the
 // page puts the Turn on button and the one consent sentence first, calls

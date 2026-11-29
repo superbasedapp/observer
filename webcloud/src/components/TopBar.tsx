@@ -2,8 +2,9 @@
 // dashboard's shell (web/src/components/TopBar.tsx). The portal has none of
 // the dashboard's operational surfaces (export/refresh, status pills,
 // instance switcher, help drawer) - this is the plain header the app needs:
-// a page label on the left, and the signed-in account + density + theme
-// toggles + sign out on the right.
+// a page label on the left, and the signed-in account + theme toggle + sign
+// out on the right. Compact is a switch in Settings, Appearance (L-266 item
+// 7), not a bar control.
 //
 // The account chip shows WHO is signed in, in the most human form available:
 // the display name the identity provider gave, then the email, then a
@@ -19,9 +20,6 @@ import { BrandLockup } from "./BrandMark";
 import { fmtShortId } from "@shared/lib/format";
 import { Button } from "@shared/primitives/Button";
 import { Tooltip } from "@shared/primitives/Tooltip";
-import { DensityToggle } from "@shared/primitives/DensityToggle";
-import { DENSITY_STORAGE_KEY } from "@shared/lib/density";
-import { useDensity } from "@shared/lib/useDensity";
 
 /** accountChip resolves what to show and what to reveal on hover. Returns null
  * when nothing at all is known, so the chip is omitted rather than blank. */
@@ -48,9 +46,6 @@ function accountChip(
 
 export function TopBar() {
   const navigate = useNavigate();
-  // Comfortable / Compact, a per-browser preference like the theme; the
-  // index.html pre-paint script stamps it before first paint.
-  const [density, setDensity] = useDensity(DENSITY_STORAGE_KEY.webcloud);
   const chip = accountChip(getAccountId(), getProfile());
 
   async function onSignOut() {
@@ -93,12 +88,6 @@ export function TopBar() {
             </span>
           </Tooltip>
         )}
-        {/* Not on phones: the bar there already holds the brand, the account
-            chip, the theme toggle and Sign out, and one more control clips
-            the brand. The stored choice still applies at every width. */}
-        <span className="hidden sm:inline-flex">
-          <DensityToggle value={density} onChange={setDensity} labels="wide" />
-        </span>
         <ThemeToggle />
         <Button variant="ghost" size="sm" onClick={onSignOut}>
           Sign out

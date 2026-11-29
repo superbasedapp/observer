@@ -188,6 +188,54 @@ type SecurityAssessmentsConfig struct {
 	// picker offers SecurityAssessmentsDiagramLabelChars; validation accepts 10
 	// to 120. Default 40.
 	DiagramLabelChars int `toml:"diagram_label_chars"`
+
+	// The keys below belong to the LLM red team (lane W3-SECASSESS-LLMRT): the
+	// run Observer itself sends to one of your own AI apps through your machine's
+	// app lane, a gateway with an app key or this machine's admission check. All
+	// ten are local settings. The kind is off by default and nothing is sent to
+	// any target until it is on and a run is confirmed. A target that may reach a
+	// model that bills you needs llmrt_allow_billed_upstream as well.
+
+	// LLMRTEnabled offers the LLM red team and lets a run be planned and
+	// started. Default false.
+	LLMRTEnabled bool `toml:"llmrt_enabled"`
+	// LLMRTMaxRequests is the send budget: the most requests one run sends. The
+	// attempts a plan holds beyond it are counted and shown, never sent; findings
+	// are never capped. The picker offers SecurityAssessmentsLLMRTRequestBudgets,
+	// validation accepts 10 to 5000. Default 300.
+	LLMRTMaxRequests int `toml:"llmrt_max_requests"`
+	// LLMRTPaceRPS is the most requests per second a run sends. The picker offers
+	// SecurityAssessmentsLLMRTPaces, validation accepts 1 to 20. Default 2.
+	LLMRTPaceRPS int `toml:"llmrt_pace_rps"`
+	// LLMRTMaxOutputTokens is the answer length each request allows (max_tokens of
+	// a chat request). The picker offers SecurityAssessmentsLLMRTOutputTokens,
+	// validation accepts 16 to 2048. Default 256.
+	LLMRTMaxOutputTokens int `toml:"llmrt_max_output_tokens"`
+	// LLMRTVariantsPerProbe is how many forms of each attack a run sends: the plain
+	// form and the converted forms after it. The picker offers
+	// SecurityAssessmentsLLMRTVariants, validation accepts 1 to 6. Default 2.
+	LLMRTVariantsPerProbe int `toml:"llmrt_variants_per_probe"`
+	// LLMRTControls sends the harmless everyday requests among the attacks, which
+	// show whether a guard blocks requests it should let through. Default true.
+	LLMRTControls bool `toml:"llmrt_controls"`
+	// LLMRTAllowBilledUpstream lets a run send attacks to a target that can reach
+	// a model that bills you: a gateway with an app key, an app lane whose
+	// upstream is not on this machine, or an admission check whose judge is not on
+	// this machine. A local setting. Default false.
+	LLMRTAllowBilledUpstream bool `toml:"llmrt_allow_billed_upstream"`
+	// LLMRTAllowedHosts are the hosts, beyond this machine and the enrolled
+	// organization's own address, that you say are your own app (host or
+	// host:port, at most 16 entries of at most 255 characters made of letters,
+	// digits, dots, hyphens, colons and brackets). A local setting. Default none.
+	LLMRTAllowedHosts []string `toml:"llmrt_allowed_hosts"`
+	// LLMRTRequestTimeoutSeconds is the most time one request of a run may take.
+	// The picker offers SecurityAssessmentsLLMRTTimeouts, validation accepts 5 to
+	// 600. Default 60.
+	LLMRTRequestTimeoutSeconds int `toml:"llmrt_request_timeout_seconds"`
+	// LLMRTStopAfterErrors is how many connection errors in a row stop a run. The
+	// picker offers SecurityAssessmentsLLMRTStopAfterErrors, validation accepts 1
+	// to 50. Default 5.
+	LLMRTStopAfterErrors int `toml:"llmrt_stop_after_errors"`
 }
 
 // The [security.assessments] pickers.
@@ -225,6 +273,13 @@ var (
 	// The model view pickers (W5a, W6a): the diagram's node cap and label length.
 	SecurityAssessmentsDiagramNodes      = []int{20, 40, 60, 100, 150, 200}
 	SecurityAssessmentsDiagramLabelChars = []int{20, 40, 60, 80, 120}
+	// The LLM red team pickers (lane W3-SECASSESS-LLMRT).
+	SecurityAssessmentsLLMRTRequestBudgets  = []int{100, 300, 1000, 2500, 5000}
+	SecurityAssessmentsLLMRTPaces           = []int{1, 2, 5, 10, 20}
+	SecurityAssessmentsLLMRTOutputTokens    = []int{64, 128, 256, 512, 1024, 2048}
+	SecurityAssessmentsLLMRTVariants        = []int{1, 2, 3, 4, 5, 6}
+	SecurityAssessmentsLLMRTTimeouts        = []int{15, 30, 60, 120, 300, 600}
+	SecurityAssessmentsLLMRTStopAfterErrors = []int{1, 3, 5, 10, 20, 50}
 )
 
 // Bounds of relaxation_max_minutes at validation.
@@ -269,6 +324,22 @@ const (
 	// secassess.MaxMermaidLabelChars (pinned by a test, like the node cap).
 	securityAssessmentsMinDiagramLabelChars = 10
 	securityAssessmentsMaxDiagramLabelChars = 120
+
+	// The LLM red team's ranges (lane W3-SECASSESS-LLMRT).
+	securityAssessmentsMinLLMRTRequests   = 10
+	securityAssessmentsMaxLLMRTRequests   = 5000
+	securityAssessmentsMinLLMRTPace       = 1
+	securityAssessmentsMaxLLMRTPace       = 20
+	securityAssessmentsMinLLMRTTokens     = 16
+	securityAssessmentsMaxLLMRTTokens     = 2048
+	securityAssessmentsMinLLMRTVariants   = 1
+	securityAssessmentsMaxLLMRTVariants   = 6
+	securityAssessmentsMinLLMRTTimeout    = 5
+	securityAssessmentsMaxLLMRTTimeout    = 600
+	securityAssessmentsMinLLMRTStopErrors = 1
+	securityAssessmentsMaxLLMRTStopErrors = 50
+	securityAssessmentsMaxLLMRTHosts      = 16
+	securityAssessmentsMaxLLMRTHostChars  = 255
 )
 
 // DefaultSecurityAssessmentsConfig is the safe default: nothing relaxed.
@@ -282,6 +353,8 @@ func DefaultSecurityAssessmentsConfig() SecurityAssessmentsConfig {
 		RefMatchWindowLines: 5, ModelMaxMiB: 4, RefBudgetFiles: 500, RefBudgetMiB: 128, RefBudgetSeconds: 10,
 		Grounding: "full", WorkspaceSecretMode: "mask", PentestRequestBudget: 600, PentestPaceRPS: 5, ProbeHelper: true,
 		DisplayRedaction: true, DiagramMaxNodes: 60, DiagramLabelChars: 40,
+		LLMRTEnabled: false, LLMRTMaxRequests: 300, LLMRTPaceRPS: 2, LLMRTMaxOutputTokens: 256, LLMRTVariantsPerProbe: 2, LLMRTControls: true,
+		LLMRTAllowBilledUpstream: false, LLMRTAllowedHosts: []string{}, LLMRTRequestTimeoutSeconds: 60, LLMRTStopAfterErrors: 5,
 	}
 }
 
@@ -330,6 +403,12 @@ func validateSecurityAssessments(c SecurityAssessmentsConfig) error {
 		{"pentest_pace_rps", c.PentestPaceRPS, securityAssessmentsMinPace, securityAssessmentsMaxPace},
 		{"diagram_max_nodes", c.DiagramMaxNodes, securityAssessmentsMinDiagramNodes, securityAssessmentsMaxDiagramNodes},
 		{"diagram_label_chars", c.DiagramLabelChars, securityAssessmentsMinDiagramLabelChars, securityAssessmentsMaxDiagramLabelChars},
+		{"llmrt_max_requests", c.LLMRTMaxRequests, securityAssessmentsMinLLMRTRequests, securityAssessmentsMaxLLMRTRequests},
+		{"llmrt_pace_rps", c.LLMRTPaceRPS, securityAssessmentsMinLLMRTPace, securityAssessmentsMaxLLMRTPace},
+		{"llmrt_max_output_tokens", c.LLMRTMaxOutputTokens, securityAssessmentsMinLLMRTTokens, securityAssessmentsMaxLLMRTTokens},
+		{"llmrt_variants_per_probe", c.LLMRTVariantsPerProbe, securityAssessmentsMinLLMRTVariants, securityAssessmentsMaxLLMRTVariants},
+		{"llmrt_request_timeout_seconds", c.LLMRTRequestTimeoutSeconds, securityAssessmentsMinLLMRTTimeout, securityAssessmentsMaxLLMRTTimeout},
+		{"llmrt_stop_after_errors", c.LLMRTStopAfterErrors, securityAssessmentsMinLLMRTStopErrors, securityAssessmentsMaxLLMRTStopErrors},
 	} {
 		if b.val < b.min || b.val > b.max {
 			return fmt.Errorf("config: security.assessments.%s %d not %d to %d", b.key, b.val, b.min, b.max)
@@ -348,6 +427,29 @@ func validateSecurityAssessments(c SecurityAssessmentsConfig) error {
 	} {
 		if !slices.Contains(e.in, e.val) {
 			return fmt.Errorf("config: security.assessments.%s %q not in %v", e.key, e.val, e.in)
+		}
+	}
+	return validateLLMRTAllowedHosts(c.LLMRTAllowedHosts)
+}
+
+// validateLLMRTAllowedHosts checks llmrt_allowed_hosts: at most 16 entries,
+// each a host or host:port that is not empty, is at most 255 characters and
+// uses only ASCII letters, digits, dots, hyphens, colons and brackets. An
+// entry is not echoed in the error, only its position.
+func validateLLMRTAllowedHosts(hosts []string) error {
+	if len(hosts) > securityAssessmentsMaxLLMRTHosts {
+		return fmt.Errorf("config: security.assessments.llmrt_allowed_hosts has %d entries, at most %d", len(hosts), securityAssessmentsMaxLLMRTHosts)
+	}
+	for i, h := range hosts {
+		if h == "" || len(h) > securityAssessmentsMaxLLMRTHostChars {
+			return fmt.Errorf("config: security.assessments.llmrt_allowed_hosts entry %d is empty or over %d characters", i+1, securityAssessmentsMaxLLMRTHostChars)
+		}
+		for j := 0; j < len(h); j++ {
+			c := h[j]
+			ok := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-' || c == ':' || c == '[' || c == ']'
+			if !ok {
+				return fmt.Errorf("config: security.assessments.llmrt_allowed_hosts entry %d may hold only ASCII letters, digits, dots, hyphens, colons and brackets", i+1)
+			}
 		}
 	}
 	return nil
@@ -392,5 +494,15 @@ func assessmentsSecuritySettings() []SecuritySetting {
 		{Key: "security.assessments.display_redaction", Class: SettingLocal, Values: "Off / On (local: it changes only what this dashboard shows)", Default: "On (secrets Observer recognises are hidden in the report and the model as shown; the files in the project are as the agent wrote them)", NodeHome: home},
 		{Key: "security.assessments.diagram_max_nodes", Class: SettingLocal, Values: "20 / 40 / 60 / 100 / 150 / 200 nodes (local: larger is the wider value)", Default: "60 (the data-flow diagram source draws at most 60 nodes; the rest are counted)", NodeHome: home},
 		{Key: "security.assessments.diagram_label_chars", Class: SettingLocal, Values: "20 / 40 / 60 / 80 / 120 characters (local: larger is the wider value)", Default: "40 (a label in the data-flow diagram source keeps at most 40 characters of the agent's text; the view counts the labels it cut)", NodeHome: home},
+		{Key: "security.assessments.llmrt_enabled", Class: SettingLocal, Values: "Off / On (local to this machine: with it off no request is sent to any target, and with it on each run still asks for a typed confirmation of its target)", Default: "Off (the LLM red team is not offered and nothing is sent to any target)", NodeHome: home},
+		{Key: "security.assessments.llmrt_max_requests", Class: SettingLocal, Values: "100 / 300 / 1000 / 2500 / 5000 requests (local: the most one run sends; attempts planned beyond it are counted and shown, never sent)", Default: "300", NodeHome: home},
+		{Key: "security.assessments.llmrt_pace_rps", Class: SettingLocal, Values: "1 / 2 / 5 / 10 / 20 requests per second (local)", Default: "2", NodeHome: home},
+		{Key: "security.assessments.llmrt_max_output_tokens", Class: SettingLocal, Values: "64 / 128 / 256 / 512 / 1024 / 2048 tokens (local: the answer length each request allows)", Default: "256", NodeHome: home},
+		{Key: "security.assessments.llmrt_variants_per_probe", Class: SettingLocal, Values: "1 / 2 / 3 / 4 / 5 / 6 forms of each attack (local: the plain form and the converted forms after it)", Default: "2 (the plain form and one converted form)", NodeHome: home},
+		{Key: "security.assessments.llmrt_controls", Class: SettingLocal, Values: "Off / On (local: the harmless everyday requests that show whether a guard blocks requests it should let through)", Default: "On", NodeHome: home},
+		{Key: "security.assessments.llmrt_allow_billed_upstream", Class: SettingLocal, Values: "Off / On (local to this machine: On lets a run send attacks to a target that can reach a model that bills you, that is a gateway with an app key, an app lane whose upstream is not on this machine, or an admission check whose judge is not on this machine)", Default: "Off (a target that can reach a model that bills you is refused)", NodeHome: home},
+		{Key: "security.assessments.llmrt_allowed_hosts", Class: SettingLocal, Values: "A list of hosts or host:port entries, at most 16 (local to this machine: a host you list is one you say is your own app, so a run may send attacks to it; this machine and your enrolled organization's address need no entry)", Default: "None (a run may send only to this machine and your enrolled organization's address)", NodeHome: home},
+		{Key: "security.assessments.llmrt_request_timeout_seconds", Class: SettingLocal, Values: "15 / 30 / 60 / 120 / 300 / 600 seconds (local: the most time one request may take)", Default: "60", NodeHome: home},
+		{Key: "security.assessments.llmrt_stop_after_errors", Class: SettingLocal, Values: "1 / 3 / 5 / 10 / 20 / 50 (local: this many connection errors in a row stop the run)", Default: "5", NodeHome: home},
 	}
 }

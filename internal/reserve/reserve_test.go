@@ -306,7 +306,8 @@ func TestReplayRules(t *testing.T) {
 	}
 }
 
-// TestWindowKey is one row per windowRules row, plus the location rows.
+// TestWindowKey is one row per windowRules row (of the first three), plus
+// the location rows. TestWindowRules covers the rows lane W2-BUDSCOPE added.
 func TestWindowKey(t *testing.T) {
 	t.Parallel()
 	// 2026-11-01 03:30 UTC is still 2026-10-31 in UTC-8.
@@ -325,7 +326,7 @@ func TestWindowKey(t *testing.T) {
 		{name: "monthly UTC", w: WindowMonthly, want: "2026-11", ok: true},
 		{name: "monthly in the cap's zone", w: WindowMonthly, loc: west, want: "2026-10", ok: true},
 		{name: "live has one bucket", w: WindowLive, loc: west, want: LiveKey, ok: true},
-		{name: "unknown window", w: "weekly", want: "", ok: false},
+		{name: "unknown window", w: "fortnightly", want: "", ok: false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

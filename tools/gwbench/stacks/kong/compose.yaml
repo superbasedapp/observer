@@ -1,0 +1,25 @@
+# Kong Gateway OSS 3.9 (Apache-2.0), DB-less, with the OSS ai-proxy plugin.
+# Profile bare only (decision D-23: AI Rate Limiting Advanced and the other
+# governed AI plugins are enterprise): key-auth (auth) + ai-proxy (forward to
+# the mock as an OpenAI provider). Response buffering is Kong's default for
+# ai-proxy and is stated by config-dump.sh. Worker processes follow the CPU
+# quota (KONG_NGINX_WORKER_PROCESSES, 2 at the standard shape, 1 at Kong's
+# own published 1-vCPU shape: GWB_SUT_CPUS=1 GWB_SUT_CPUSET=3).
+name: gwb-kong
+services:
+  kong:
+    network_mode: host
+    cpuset: "${GWB_SUT_CPUSET:-2,3}"
+    cpus: "${GWB_SUT_CPUS:-2}"
+    image: kong@sha256:e9b87ddd0e6087792586e2cbba5ce91eadcbdd3d3673249aa4606f7207408c0d
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /kong/kong.yml
+      KONG_PROXY_LISTEN: 127.0.0.1:18000
+      KONG_ADMIN_LISTEN: 127.0.0.1:18001
+      KONG_NGINX_WORKER_PROCESSES: "${KONG_WORKERS:-2}"
+      KONG_PROXY_ACCESS_LOG: "off"
+      KONG_ADMIN_ACCESS_LOG: "off"
+      KONG_LOG_LEVEL: warn
+      KONG_ANONYMOUS_REPORTS: "off"
+    volumes: ["${GWB_STATE:-/tmp/gwbench-state}/kong:/kong:ro"]

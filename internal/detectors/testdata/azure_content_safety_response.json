@@ -1,0 +1,9 @@
+{
+  "blocklistsMatch": [],
+  "categoriesAnalysis": [
+    {"category": "Hate", "severity": 2},
+    {"category": "SelfHarm", "severity": 0},
+    {"category": "Sexual", "severity": 0},
+    {"category": "Violence", "severity": 4}
+  ]
+}

@@ -132,3 +132,15 @@ test("the /apps page: the nav item shows the first-run card, setup's link the tr
   assert.match(setup, /data-testid="apps-consent-first"/);
   assert.match(setup, /Stays on this machine\./);
 });
+
+test("on a machine whose organization hides AI Apps' pages, no Turn on (AA-15)", () => {
+  for (const phase of ["consent", "bind_failed"] as const) {
+    for (const mode of ["setup", "enable", "overview"] as const) {
+      const html = render(<AppsTrackBody {...body({ phase, mode, hiddenByOrg: true })} />);
+      assert.doesNotMatch(html, /Turn on AI Apps|Try again/, `${phase}/${mode} still offers Turn on`);
+      assert.match(html, /Managed by your organization/, `${phase}/${mode} does not say the organization manages it`);
+    }
+  }
+  // Not hidden: the button stays.
+  assert.match(render(<AppsTrackBody {...body({ phase: "consent", mode: "enable" })} />), /Turn on AI Apps/);
+});

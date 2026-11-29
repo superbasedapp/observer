@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/marmutapp/superbased-observer/internal/platform/crossmount"
 )
 
 // updateCheckFileName is VT Code's update-check cache: a small non-secret
@@ -24,8 +26,16 @@ const updateCheckFileName = "last_update_check"
 //   - Linux:   `<home>/.local/state/vtcode/sessions` →
 //     `<home>/.cache/vtcode/last_update_check`. An `$XDG_STATE_HOME`
 //     root (`<x>/vtcode/sessions`) maps to `$XDG_CACHE_HOME/vtcode/...`
-//     when set, else to nothing (no grounded pairing).
+//     when set, else to nothing (no grounded pairing). XDG_CACHE_HOME is a
+//     relocation variable of the account's REAL home, read through
+//     crossmount.HomeEnv (GWE2E-SEC-4): an isolated process reads none.
 func versionFileForStateRoot(root string) string {
+	return versionFileForStateRootWith(root, crossmount.HomeEnv("", nil))
+}
+
+// versionFileForStateRootWith is versionFileForStateRoot over an injected
+// environment lookup.
+func versionFileForStateRootWith(root string, getenv func(string) string) string {
 	clean := filepath.Clean(root)
 	vtDir := filepath.Dir(clean) // <...>/vtcode or <...>/vinhnx/vtcode/state
 	switch {
@@ -38,7 +48,7 @@ func versionFileForStateRoot(root string) string {
 		home := filepath.Dir(filepath.Dir(filepath.Dir(vtDir)))
 		return filepath.Join(home, ".cache", "vtcode", updateCheckFileName)
 	case strings.EqualFold(filepath.Base(vtDir), "vtcode"):
-		if xdg := os.Getenv("XDG_CACHE_HOME"); xdg != "" && filepath.IsAbs(xdg) {
+		if xdg := getenv("XDG_CACHE_HOME"); xdg != "" && filepath.IsAbs(xdg) {
 			return filepath.Join(xdg, "vtcode", updateCheckFileName)
 		}
 	}
@@ -65,7 +75,7 @@ func (c *versionCache) version(path string) string {
 	if path == "" {
 		return ""
 	}
-	fi, err := os.Stat(path)
+	fi, err := os.Stat(path) //nolint:gosec // G703: false positive; vtcode's own update-check file under its state root, only stat'd to bound the read
 	if err != nil || fi.IsDir() || fi.Size() > 1<<20 {
 		return ""
 	}

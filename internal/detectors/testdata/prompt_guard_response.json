@@ -1,0 +1,7 @@
+{
+  "id": "chatcmpl-0000000000000002",
+  "object": "chat.completion",
+  "model": "meta-llama/Llama-Prompt-Guard-2-86M",
+  "choices": [{"index": 0, "message": {"role": "assistant", "content": "MALICIOUS 0.9981"}, "finish_reason": "stop"}],
+  "usage": {"prompt_tokens": 14, "completion_tokens": 0, "total_tokens": 14}
+}

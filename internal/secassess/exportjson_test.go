@@ -103,6 +103,44 @@ func TestRenderExportJSONPenTest(t *testing.T) {
 	}
 }
 
+// TestRenderExportJSONLLMRT: the same for an LLM red team run: the envelope names
+// the contract, the note says the results are Observer's own and an answer is
+// never exported, and the model decodes back to exactly the checked model.
+func TestRenderExportJSONLLMRT(t *testing.T) {
+	llmrtDPack(t)
+	res := llmrtDResult(t, nil)
+	b, err := RenderExportJSON(exMeta(LLMRedTeam), res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := exDecode(t, b)
+	if doc.Kind != LLMRedTeam || doc.Contract != ContractLLMRT || doc.Anyway {
+		t.Errorf("envelope = %+v", doc)
+	}
+	if !strings.Contains(doc.Note, "superbased made itself, as shown here") || !strings.Contains(doc.Note, "whole answers are not kept or exported") || strings.Contains(doc.Note, "the agent's model") {
+		t.Errorf("note = %q", doc.Note)
+	}
+	var back LLMRTDoc
+	if err := json.Unmarshal(doc.Model, &back); err != nil {
+		t.Fatal(err)
+	}
+	// Compared as JSON: a list that is empty in the checked copy reads back as
+	// nil, which is the same document.
+	gotJSON, _ := json.Marshal(back)
+	wantJSON, _ := json.Marshal(res.LLMRT)
+	if string(gotJSON) != string(wantJSON) {
+		t.Errorf("the model decoded from the export differs from the checked model:\n got %s\nwant %s", gotJSON, wantJSON)
+	}
+	// The other contracts keep the note they had.
+	pt, err := RenderExportJSON(exMeta(RedTeamLocal), exPT(t, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exDecode(t, pt).Note != exportNote {
+		t.Error("the pen test export changed its note")
+	}
+}
+
 // TestRenderExportJSONIsTheCopiedModel: the model in the envelope is exactly
 // what the page's "Copy checked model" copies (the checked model, indented), so
 // the two exports of one model agree.

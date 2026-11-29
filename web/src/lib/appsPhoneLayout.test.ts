@@ -17,9 +17,9 @@ test("the top bar gives a phone its room", () => {
   assert.match(top, /<span className="contents max-sm:\[&>\[data-state=idle\]\]:hidden">\s*<RibbonChip \/>/);
   // The connected chip is its dot below sm; the label stays its name.
   assert.match(top, /<span className="sr-only sm:not-sr-only sm:truncate">\{view\.label\}<\/span>/);
-  // The breadcrumb never wraps, and its group label waits for xl.
+  // The breadcrumb never wraps, and its group label waits for 2xl.
   assert.match(top, /<div className="flex min-w-0 items-center gap-2 whitespace-nowrap">/);
-  assert.match(top, /<span className="hidden xl:inline">\{group\.label\}<\/span>/);
+  assert.match(top, /<span className=\{BREADCRUMB_GROUP_CLASS\} data-testid="crumb-group">\s*\{group\.label\}\s*<\/span>/);
 });
 
 test("every AI apps page header stacks its right slot below sm", () => {

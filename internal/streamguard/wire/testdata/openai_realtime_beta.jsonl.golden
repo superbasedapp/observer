@@ -1,0 +1,38 @@
+#0 framing
+#1 framing
+#2 framing
+#3 framing
+#4 content
+    transcript(0,0) ""
+#5 content
+    transcript(0,0) "It is a "
+#6 content
+    transcript(0,0) ""
+#7 content
+    transcript(0,0) "NIGHTJAR."
+#8 content
+    transcript(0,0) ""
+#9 content
+    transcript(0,0) ""
+#10 content
+    transcript(0,0) "It is a NIGHTJAR." snapshot done
+#11 content
+    transcript(0,0) "It is a NIGHTJAR." snapshot done
+#12 content
+    transcript(0,0) "It is a NIGHTJAR." snapshot done
+#13 content
+    tool_call(1,0) "" path=[item arguments] name="lookup_bird"
+#14 content
+    tool_call(1,0) "{\"bird\":" path=[delta]
+#15 content
+    tool_call(1,0) "\"nightjar\"}" path=[delta]
+#16 content
+    tool_call(1,0) "{\"bird\":\"nightjar\"}" snapshot done path=[arguments]
+#17 content
+    tool_call(1,0) "{\"bird\":\"nightjar\"}" snapshot done path=[item arguments] name="lookup_bird"
+#18 content done_all
+    transcript(0,0) "It is a NIGHTJAR." snapshot done
+    tool_call(1,0) "{\"bird\":\"nightjar\"}" snapshot done path=[response output 1 arguments] name="lookup_bird"
+parts:
+  transcript(0,0) name="" text="It is a NIGHTJAR."
+  tool_call(1,0) name="lookup_bird" text="{\"bird\":\"nightjar\"}"

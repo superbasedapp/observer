@@ -1,0 +1,4 @@
+# The corpus files are pinned by SHA-256 in their sidecars: git must never
+# rewrite their line endings (core.autocrlf on a Windows checkout would break
+# the checksums and every floor test that loads them).
+* -text

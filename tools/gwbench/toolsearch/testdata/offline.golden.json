@@ -1,0 +1,64 @@
+{
+  "test": "T17",
+  "cell": "D3",
+  "label": "first to publish on our own suite (not a beat)",
+  "tokenizer": "sbo-bytes4-v1",
+  "fixture": "catalog508.json",
+  "fixture_tools": 508,
+  "fixture_sha256": "dd7e8efc93ff1bff2ee6d263f1b45b3222af27991c6df94b4cc339bf57fea4c6",
+  "token_rule": "tokens per turn (sbo-bytes4-v1 = ceil(bytes/4) of the compact {name, description, inputSchema} per tool): full = every tool's descriptor; search = the search_tools and call_tool descriptors + the mean search_tools answer; code = the search_tools and execute_code descriptors + the same answer. The answer is counted on every turn (conservative: the first turn has not seen it yet). The found tool's own result is the same in every mode and is not counted; execute_code's code argument is model output and is not counted",
+  "trace": "per task: 1 search_tools call (k=5), then 1 call of the found tool (call_tool in search mode, call() inside execute_code in code mode); 10 tasks per size, targets spread evenly over the first N tools; query = the target name's words after the first (odd tasks add the first word)",
+  "k": 5,
+  "virtual_tokens": {
+    "search_tools": 119,
+    "call_tool": 104,
+    "execute_code": 220
+  },
+  "sizes": [
+    {
+      "tools": 10,
+      "full_tokens_per_turn": 2061,
+      "search_tokens_per_turn": 736,
+      "code_tokens_per_turn": 852,
+      "search_reduction_pct": 64.3,
+      "code_reduction_pct": 58.7,
+      "search_answer_tokens": 513,
+      "tasks": 10,
+      "target_in_hits": 10
+    },
+    {
+      "tools": 100,
+      "full_tokens_per_turn": 27440,
+      "search_tokens_per_turn": 1387,
+      "code_tokens_per_turn": 1503,
+      "search_reduction_pct": 94.9,
+      "code_reduction_pct": 94.5,
+      "search_answer_tokens": 1164,
+      "tasks": 10,
+      "target_in_hits": 10
+    },
+    {
+      "tools": 500,
+      "full_tokens_per_turn": 147547,
+      "search_tokens_per_turn": 1810,
+      "code_tokens_per_turn": 1926,
+      "search_reduction_pct": 98.8,
+      "code_reduction_pct": 98.7,
+      "search_answer_tokens": 1587,
+      "tasks": 10,
+      "target_in_hits": 10
+    },
+    {
+      "tools": 508,
+      "full_tokens_per_turn": 152184,
+      "search_tokens_per_turn": 1679,
+      "code_tokens_per_turn": 1795,
+      "search_reduction_pct": 98.9,
+      "code_reduction_pct": 98.8,
+      "search_answer_tokens": 1456,
+      "tasks": 10,
+      "target_in_hits": 10
+    }
+  ],
+  "success": "not measured: task success, wall time and cost per success run later, when plan decision D-22 names a model and a budget (tools/gwbench/toolsearch/TASK_SUCCESS_DESIGN.md); no model is called"
+}

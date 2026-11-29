@@ -222,6 +222,7 @@ type fakeAdmitter struct {
 	gotReqID       string
 	gotModel       string
 	gotUnaccounted []string
+	gotToolResults []string
 	route          *AdmitRoute
 	persistAtAdmit bool // when true, Admit returns no finalize handle
 
@@ -242,6 +243,7 @@ func (f *fakeAdmitter) Admit(_ context.Context, in AdmitInput) AdmitResult {
 	f.gotReqID = in.RequestID
 	f.gotModel = in.Model
 	f.gotUnaccounted = in.Unaccounted
+	f.gotToolResults = in.ToolResults
 	res := AdmitResult{Block: f.block, Reason: f.reason, Criterion: "AD-100", Route: f.route}
 	// A blocked verdict persists inside Admit (nothing is forwarded), exactly
 	// like the real obs adapter — no finalize handle travels back.

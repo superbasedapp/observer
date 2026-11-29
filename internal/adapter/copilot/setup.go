@@ -82,14 +82,24 @@ func EnsureDebugEnabled(ctx context.Context, logger Logger, homes []crossmount.H
 // settingsPath returns the VS Code User/settings.json location under
 // the given home, branching on the home's LOGICAL OS. Returns "" for
 // home OSes we don't recognize.
+//
+// %APPDATA% belongs to the account's REAL profile, so it is read through
+// crossmount.HomeEnv (GWE2E-SEC-4, W1-UPKEEP request 4): a process whose
+// USERPROFILE is a scratch folder never flips the real profile's settings.
 func settingsPath(h crossmount.HomeRoot) string {
+	return settingsPathWith(h, runtime.GOOS, crossmount.HomeEnv("", nil))
+}
+
+// settingsPathWith is settingsPath over an injected GOOS and environment
+// lookup.
+func settingsPathWith(h crossmount.HomeRoot, goos string, getenv func(string) string) string {
 	switch h.OS {
 	case crossmount.OSWindows:
 		// Native Windows users may have APPDATA pointing at a roaming
 		// profile redirect; respect that for the native home only.
 		// Cross-mount Windows homes use the conventional layout.
-		if h.Origin == "native" && runtime.GOOS == "windows" {
-			if appData := os.Getenv("APPDATA"); appData != "" {
+		if h.Origin == "native" && goos == "windows" {
+			if appData := getenv("APPDATA"); appData != "" {
 				return filepath.Join(appData, "Code", "User", "settings.json")
 			}
 		}

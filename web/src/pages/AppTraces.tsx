@@ -35,6 +35,16 @@ import { SavedViewsBar } from "@shared/components/planea/savedViews";
 import { LiveTailPanel } from "@shared/components/planea/liveTail";
 import { viewDraft, type PlaneASavedView } from "@shared/components/planea/explorerViewsModel";
 import { deleteMachineView, listMachineViews, saveMachineView, useMachineTail } from "@/lib/appExplorerViews";
+import {
+  MODEL_CALLS_PARAM,
+  ModelCallsShowHidden,
+  ModelCallsToggle,
+  modelCallsFromParam,
+  modelCallsHiddenCount,
+  modelCallsHiddenSentence,
+  modelCallsUrlValue,
+  type ModelCallsView,
+} from "@shared/components/planea/modelCalls";
 
 // Your apps > Traces (Plane A lane B5, plan W2-5, D17): the machine's trace
 // explorer over GET /api/obs/traces (filters, contracts/node-routes.md), the
@@ -49,6 +59,14 @@ import { deleteMachineView, listMachineViews, saveMachineView, useMachineTail } 
 // machine lists, a Live switch), the active filters as removable chips under
 // it, the saved views at its end. End user, service and session are picked
 // from what the machine saw in the window, never typed.
+//
+// FB-TRACES: the list and the groups show the traces that made a model call
+// by default (an app traced in attached mode also sends its HTTP and socket
+// spans); the filter row's switch shows the rest (?model_calls=any) and says
+// how many are hidden. The live tail does not take the filter (FBT-1): it
+// shows each trace once, when its first span lands, which for a batch span
+// processor is often an HTTP child before the model span, so it says that it
+// also shows traces without model calls.
 
 const PAGE = 50;
 
@@ -100,6 +118,10 @@ export function AppTracesPage() {
   const groupBy = sp.get("by") ?? "";
   const page = Math.max(1, Number(sp.get("page")) || 1);
   const live = sp.get("live") === "1";
+  const modelCalls = modelCallsFromParam(sp.get(MODEL_CALLS_PARAM));
+  // What the list or the groups last said the model-call filter hid (the
+  // live tail is by arrival and has no count).
+  const [hidden, setHidden] = useState<number | undefined>(undefined);
   const users = useFieldValues("user", days);
   const services = useFieldValues("service", days);
   const sessions = useFieldValues("session", days);
@@ -109,6 +131,10 @@ export function AppTracesPage() {
     () => ({ status, user: endUser, service, q: search }),
     [status, endUser, service, search],
   );
+  // The tail takes the explorer's filters but not the model-call filter
+  // (FBT-1: a trace is tailed once, when its first span lands, before its
+  // model span may have arrived); saved views keep the explorer's own filter
+  // names only.
   const tail = useMachineTail(explorerFilters, live);
   const [views, setViews] = useState<PlaneASavedView[]>([]);
   const [viewErr, setViewErr] = useState("");
@@ -126,6 +152,7 @@ export function AppTracesPage() {
     if (v.page === "groups" && v.group_by) next.set("by", v.group_by);
     next.set("view", v.id);
     if (live) next.set("live", "1");
+    if (modelCalls === "any") next.set(MODEL_CALLS_PARAM, modelCallsUrlValue(modelCalls));
     setSp(next, { replace: true });
   };
   const viewAction = async (fn: () => Promise<unknown>) => {
@@ -196,6 +223,11 @@ export function AppTracesPage() {
               disabled={!!groupBy || live}
               triggerTooltip={groupBy || live ? "The session filter applies to the trace list only." : undefined}
             />
+            <ModelCallsToggle
+              view={modelCalls}
+              hidden={live ? undefined : hidden}
+              onChange={(v: ModelCallsView) => set(MODEL_CALLS_PARAM, modelCallsUrlValue(v))}
+            />
             <span className="mx-1 hidden h-4 w-px bg-line-2 sm:block" aria-hidden />
             <ComboChip label="Group by" icon={<Icon icon={Group} size={11} />} value={groupBy} onChange={(v) => set("by", v)} options={GROUP_BY} popoverWidth={220} />
             <Toggle on={live} onChange={(on) => set("live", on ? "1" : "")} label="Live" />
@@ -214,7 +246,10 @@ export function AppTracesPage() {
           />
         </section>
         {live ? (
-          <ChartShell title="Live tail" sub="New traces that match the filters, as they arrive on this machine.">
+          <ChartShell
+            title="Live tail"
+            sub={`New traces that match the filters, as they arrive on this machine.${modelCalls === "with" ? " The tail also shows traces without model calls." : ""}`}
+          >
             <LiveTailPanel rows={tail.rows} state={tail.state} onTogglePause={tail.togglePause} onClear={tail.clear} onOpen={(id) => set("trace", id)} />
           </ChartShell>
         ) : groupBy ? (
@@ -225,6 +260,8 @@ export function AppTracesPage() {
             endUser={endUser}
             service={service}
             q={search}
+            modelCalls={modelCalls}
+            onHidden={setHidden}
             onView={
               DRILL_PARAM[groupBy]
                 ? (key) => {
@@ -243,6 +280,9 @@ export function AppTracesPage() {
             days={days}
             filters={{ status, end_user: endUser, service, session_id: session, q: search }}
             filtered={chips.length > 0}
+            modelCalls={modelCalls}
+            onHidden={setHidden}
+            onShowHidden={() => set(MODEL_CALLS_PARAM, modelCallsUrlValue("any"))}
             page={page}
             onPage={(p) => set("page", String(p))}
             onOpen={(id) => set("trace", id)}
@@ -258,6 +298,9 @@ function TraceList({
   days,
   filters,
   filtered,
+  modelCalls,
+  onHidden,
+  onShowHidden,
   page,
   onPage,
   onOpen,
@@ -265,13 +308,19 @@ function TraceList({
   days: number;
   filters: Record<string, string>;
   filtered: boolean;
+  modelCalls: ModelCallsView;
+  onHidden: (n: number | undefined) => void;
+  onShowHidden: () => void;
   page: number;
   onPage: (p: number) => void;
   onOpen: (id: string) => void;
 }) {
-  const params: Record<string, string | number> = { days, limit: PAGE, offset: (page - 1) * PAGE };
+  const params: Record<string, string | number> = { days, limit: PAGE, offset: (page - 1) * PAGE, [MODEL_CALLS_PARAM]: modelCalls };
   for (const [k, v] of Object.entries(filters)) if (v) params[k] = v;
-  const q = useApi<AppTracesResult>("/api/obs/traces", params, [days, page, JSON.stringify(filters)]);
+  const q = useApi<AppTracesResult>("/api/obs/traces", params, [days, page, modelCalls, JSON.stringify(filters)]);
+  const hidden = q.data?.model_calls_hidden;
+  useEffect(() => onHidden(hidden), [hidden, onHidden]);
+  const hiddenCount = modelCallsHiddenCount(modelCalls, hidden);
   const columns = useMemo<ColumnDef<AppTraceRow, any>[]>(
     () => [
       {
@@ -318,12 +367,31 @@ function TraceList({
   );
   const rows = q.data?.traces ?? [];
   return (
-    <ChartShell title="Traces" sub={q.data ? `${compact(q.data.total ?? rows.length)} in the window` : undefined} stale={q.isStale}>
+    <ChartShell
+      title="Traces"
+      sub={
+        q.data
+          ? `${compact(q.data.total ?? rows.length)} in the window${hiddenCount > 0 ? `; ${compact(hiddenCount)} without model calls hidden` : ""}`
+          : undefined
+      }
+      stale={q.isStale}
+    >
       <ReadState error={q.error} onRetry={q.reload} feature="Traces" />
       {q.loading && !q.data ? (
         <TableSkeleton rows={8} />
       ) : !q.error && rows.length === 0 ? (
-        filtered ? (
+        hiddenCount > 0 ? (
+          <EmptyState
+            variant="inline"
+            icon={Spline}
+            title={
+              filtered ? "No traces with model calls or admission verdicts match the filters" : "No traces with model calls or admission verdicts in this window"
+            }
+            body={`${modelCallsHiddenSentence(modelCalls, hidden)} They made no model call and have no admission verdict: usually HTTP or socket requests your app's tracer also sends.`}
+          >
+            <ModelCallsShowHidden view={modelCalls} hidden={hidden} onShow={onShowHidden} />
+          </EmptyState>
+        ) : filtered ? (
           <EmptyState variant="inline" icon={Spline} title="No traces match the filters" body="Clear a filter above, or widen the window." />
         ) : (
           <div className="space-y-3" data-testid="apps-traces-empty">
@@ -350,6 +418,8 @@ function Groups({
   endUser,
   service,
   q: search,
+  modelCalls,
+  onHidden,
   onView,
 }: {
   by: string;
@@ -358,14 +428,19 @@ function Groups({
   endUser: string;
   service: string;
   q: string;
+  modelCalls: ModelCallsView;
+  onHidden: (n: number | undefined) => void;
   onView?: (groupKey: string) => void;
 }) {
-  const params: Record<string, string | number> = { by, days };
+  const params: Record<string, string | number> = { by, days, [MODEL_CALLS_PARAM]: modelCalls };
   if (status) params.status = status;
   if (endUser) params.user = endUser;
   if (service) params.service = service;
   if (search) params.q = search;
-  const q = useApi<AppExplorerGroups>("/api/obs/explorer/groups", params, [by, days, status, endUser, service, search]);
+  const q = useApi<AppExplorerGroups>("/api/obs/explorer/groups", params, [by, days, status, endUser, service, search, modelCalls]);
+  // The explorer omits the count when nothing was hidden.
+  const hidden = q.data ? (q.data.model_calls_hidden ?? 0) : undefined;
+  useEffect(() => onHidden(hidden), [hidden, onHidden]);
   const rows: GroupDisplayRow[] = (q.data?.groups ?? []).map((g) => ({
     key: g.group_key,
     label: g.label,
@@ -384,7 +459,7 @@ function Groups({
       countLabel="Traces"
       loading={q.loading}
       truncatedGroups={q.data?.truncated_groups}
-      note={q.data?.note}
+      note={[q.data?.note, modelCallsHiddenSentence(modelCalls, hidden)].filter(Boolean).join(" ") || undefined}
       showAvgCostPerTrace
       showLastActivity
       onViewGroup={onView ? (r) => r.key && onView(r.key) : undefined}

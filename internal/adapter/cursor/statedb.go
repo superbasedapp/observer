@@ -106,11 +106,21 @@ func cursorGlobalStorageDir(h crossmount.HomeRoot) string {
 // (state.vscdb) and `logs/` (the hooks output-channel log, see
 // hookslog.go). The ONE owner of the per-OS table so the two readers
 // cannot drift. Returns "" for an unrecognized h.OS.
+//
+// %APPDATA% belongs to the account's REAL profile, so it is read through
+// crossmount.HomeEnv (GWE2E-SEC-4, W1-UPKEEP request 4): a process whose
+// USERPROFILE is a scratch folder reads the conventional layout under it.
 func cursorUserDataDir(h crossmount.HomeRoot) string {
+	return cursorUserDataDirWith(h, runtime.GOOS, crossmount.HomeEnv("", nil))
+}
+
+// cursorUserDataDirWith is cursorUserDataDir over an injected GOOS and
+// environment lookup.
+func cursorUserDataDirWith(h crossmount.HomeRoot, goos string, getenv func(string) string) string {
 	switch h.OS {
 	case crossmount.OSWindows:
-		if h.Origin == "native" && runtime.GOOS == "windows" {
-			if appData := os.Getenv("APPDATA"); appData != "" {
+		if h.Origin == "native" && goos == "windows" {
+			if appData := getenv("APPDATA"); appData != "" {
 				return filepath.Join(appData, "Cursor")
 			}
 		}

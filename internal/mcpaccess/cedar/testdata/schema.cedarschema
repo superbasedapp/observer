@@ -1,0 +1,89 @@
+// Cedar schema of the Agent Access grant export (internal/mcpaccess/cedar).
+// The policy decision point (PDP) is the authority; this schema is the
+// request shape an external Cedar evaluator needs to replay its grants.
+namespace SuperbasedMCP {
+  // A published virtual server (mcp_virtual_server); the entity id is the
+  // vserver id.
+  entity VServer {
+    slug: String,
+    audience: String
+  };
+  // A member server; the entity id is the registry server id, target its
+  // agentgateway MCP target name.
+  entity Server in [VServer] {
+    target: String
+  };
+  // The tool a tools/call addresses (a member of its server and vserver).
+  entity Tool in [Server, VServer] {
+    name: String
+  };
+  // The MCP resource a resources/read addresses.
+  entity Resource in [Server, VServer] {
+    name: String
+  };
+  // The name a PDP-owned action (discover, list, subscribe) addresses.
+  entity Item in [Server, VServer] {
+    name: String
+  };
+  // One argument of the call, the entity id its dot path inside
+  // params.arguments ("repo.owner", "files.0"). json is the value's
+  // canonical JSON (decoded then re-encoded with encoding/json: object keys
+  // sorted, numbers as float64, no insignificant space); str is set for a
+  // string, bool for a boolean, num for an integral number with
+  // |value| <= 2^53. An argument the call does not carry is absent from
+  // context.arguments.
+  entity Arg {
+    json?: String,
+    str?: String,
+    num?: Long,
+    bool?: Bool
+  };
+  // The caller, in the vocabulary of the minted at+jwt claims. An optional
+  // attribute is absent when the token does not carry the claim.
+  // team_ids is present only when the server-side roster claim is
+  // (sbo_team_ids); team_overflow is sbo_team_overflow.
+  entity Principal {
+    issuer: String,
+    org: String,
+    audience: Set<String>,
+    policy_gen: Long,
+    sub: String,
+    client_id?: String,
+    product?: String,
+    agent_kind?: String,
+    env?: String,
+    ws?: String,
+    groups: Set<String>,
+    team_ids?: Set<String>,
+    team_overflow: Bool,
+    project_hash?: String,
+    cred_assurance?: String,
+    client_attestation?: String
+  };
+  // arguments: the Arg entities of the call. session_taints: the taint
+  // names the caller's session carries, absent when the evaluator cannot
+  // prove the session clean. approved: an approval for this exact call was
+  // redeemed (ask). judge_verdict: the judge's verdict for this call
+  // ("allow" or "deny"; "" when no judge ran).
+  type Context = {
+    arguments: Set<Arg>,
+    session_taints?: Set<String>,
+    approved: Bool,
+    judge_verdict: String
+  };
+  action "discover", "list", "subscribe" appliesTo {
+    principal: [Principal],
+    resource: [Item],
+    context: Context
+  };
+  action "tools/call" appliesTo {
+    principal: [Principal],
+    resource: [Tool],
+    context: Context
+  };
+  action "resources/read" appliesTo {
+    principal: [Principal],
+    resource: [Resource],
+    context: Context
+  };
+}

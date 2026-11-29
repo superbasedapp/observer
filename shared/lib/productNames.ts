@@ -18,6 +18,9 @@ export interface ProductNames {
   planea_area: string;
   /** Plane A on a machine's own dashboard: the user's apps. */
   planea_local: string;
+  /** Plane B on a machine's own dashboard: the coding agents the user runs
+   *  (the node dashboard's plane crumb, L-266 item 1). */
+  planeb_local: string;
   /** The first-run question's options (decision 3): coding agents. */
   first_run_coding: string;
   /** The first-run question's options: the AI apps and agents you build. */
@@ -33,6 +36,7 @@ export const PRODUCT_NAMES: Readonly<ProductNames> = Object.freeze({
   planea_full: names.planea_full,
   planea_area: names.planea_area,
   planea_local: names.planea_local,
+  planeb_local: names.planeb_local,
   first_run_coding: names.first_run_coding,
   first_run_apps: names.first_run_apps,
   first_run_both: names.first_run_both,

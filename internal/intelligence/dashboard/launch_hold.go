@@ -94,6 +94,16 @@ var routeChosenSandbox = map[string]func(body []byte) bool{
 	"/api/security/assessments/launch": securityAssessBodySandboxed,
 }
 
+// routeRunnerBody are the launch routes that start an Observer-run job for some
+// bodies (the LLM red team): no agent, no terminal and no box. The held card
+// reads it, so such a launch is never shown as "unsandboxed: runs on this
+// machine with your access"; it says what is sent and to whom.
+var routeRunnerBody = map[string]func(body []byte) (line string, ok bool){
+	"/api/security/assessments/launch": func(body []byte) (string, bool) {
+		return securityAssessRunnerHeldLine, securityAssessBodyRunner(body)
+	},
+}
+
 // heldSandboxed says a held launch will run in a sandbox: its own sandbox
 // member is true, or its route sandboxes it itself.
 func heldSandboxed(row agentLaunchRoute, body []byte, member bool) bool {
@@ -375,13 +385,26 @@ func heldDetails(row agentLaunchRoute, path string, body []byte) []dashapi.Pendi
 		out = append(out, d)
 	}
 	if sandboxLineRoutes[row.pattern] {
-		if heldSandboxed(row, body, sandboxed) {
+		if line, runner := runnerHeldLine(row, body); runner {
+			out = append([]dashapi.PendingLaunchDetail{{Label: "sandbox", Value: line}}, out...)
+		} else if heldSandboxed(row, body, sandboxed) {
 			out = append([]dashapi.PendingLaunchDetail{{Label: "sandbox", Value: "sandboxed"}}, out...)
 		} else {
 			out = append([]dashapi.PendingLaunchDetail{{Label: "sandbox", Value: unsandboxedDetail, Warn: true}}, out...)
 		}
 	}
 	return out
+}
+
+// runnerHeldLine is the sandbox line of a held launch of an Observer-run kind,
+// and whether the body is one.
+func runnerHeldLine(row agentLaunchRoute, body []byte) (string, bool) {
+	read, ok := routeRunnerBody[row.pattern]
+	if !ok {
+		return "", false
+	}
+	line, runner := read(body)
+	return line, runner
 }
 
 // readMembers are the body members heldDetails reads for the human, keyed

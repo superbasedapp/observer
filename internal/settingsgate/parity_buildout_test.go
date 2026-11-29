@@ -29,7 +29,25 @@ var notBuildOutKeys = map[string]string{
 	"proxy.app_lanes.include_usage":            appLaneKeyReason,
 	"proxy.app_lanes.models":                   appLaneKeyReason,
 	"proxy.app_lanes.worst_case_output_tokens": appLaneKeyReason,
+
+	"security.assessments.llmrt_enabled":                 llmrtKeyReason,
+	"security.assessments.llmrt_max_requests":            llmrtKeyReason,
+	"security.assessments.llmrt_pace_rps":                llmrtKeyReason,
+	"security.assessments.llmrt_max_output_tokens":       llmrtKeyReason,
+	"security.assessments.llmrt_variants_per_probe":      llmrtKeyReason,
+	"security.assessments.llmrt_controls":                llmrtKeyReason,
+	"security.assessments.llmrt_allow_billed_upstream":   llmrtKeyReason,
+	"security.assessments.llmrt_allowed_hosts":           llmrtKeyReason,
+	"security.assessments.llmrt_request_timeout_seconds": llmrtKeyReason,
+	"security.assessments.llmrt_stop_after_errors":       llmrtKeyReason,
 }
+
+// llmrtKeyReason: the LLM red team's ten local settings (lane
+// W3-SECASSESS-LLMRT) sit in the security block's [security.assessments] table,
+// not the SDK build-out's observability block; their surface is the Code
+// security Settings card and `observer config set`, outside the build-out's
+// observability scope.
+const llmrtKeyReason = "the LLM red team's local setting (lane W3-SECASSESS-LLMRT): a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope"
 
 // appLaneKeyReason: the machine's local app lane keys (hosted AI gateway arc
 // lane L7, decision 8) sit in the proxy block, not the SDK build-out's

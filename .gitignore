@@ -285,6 +285,8 @@ model-pricing/scripts/extract-cache/
 /internal/obs/
 /internal/edge/
 /internal/aigateway/
+/internal/wiretranslate/
+/internal/execledger/
 /internal/vendorsurface/livecheck/
 /harness-gateway/
 /tests/e2e/orgserver/

@@ -118,6 +118,15 @@ var Lanes = []Lane{
 		EgressIDs: []string{"security.scan.opengrep.net", "security.scan.trivy.net", "security.scan.trivy.db"},
 	},
 	{
+		ID: "llm-red-team", Name: "LLM red team",
+		Sends:     "Observer's own fixed set of attack and everyday requests, in plain and converted forms, to one app you name; an app key you name by environment variable goes in one header of one request and is kept nowhere",
+		To:        "the address you typed and confirmed: this machine, your organization's own address, or a host you listed as your own app",
+		When:      "you start a run, after you turn the LLM red team on and type the target back",
+		Default:   DefaultOff,
+		TurnOff:   "leave `[security.assessments] llmrt_enabled` off, or do not start a run",
+		EgressIDs: []string{"security.assess.llmrt"},
+	},
+	{
 		ID: "sign-in", Name: "Sign-in and AI summaries",
 		Sends:     "your sign-in and this machine's public key; for AI summaries, only what you preview and approve",
 		To:        "cloud.superbased.app",

@@ -9,15 +9,21 @@ import (
 
 // Run scores every sample with every scorer, returning one Result per
 // (sample, scorer). A scorer error fails CLOSED — it becomes a Passed=false
-// Result with the error in the rationale, so a broken scorer is visible and
-// never silently drops a sample. Order is stable (sample-major, scorer-minor).
+// Result marked Errored with the error in the rationale, so a broken scorer
+// is visible and never silently drops a sample, and a host that keeps a
+// sample's history can tell it from a real failing score. Order is stable
+// (sample-major, scorer-minor).
 func Run(ctx context.Context, samples []Sample, scorers []Scorer) []Result {
 	out := make([]Result, 0, len(samples)*len(scorers))
 	for _, s := range samples {
 		for _, sc := range scorers {
+			if declined := declineClipped(sc, s); declined != nil {
+				out = append(out, Result{ItemID: s.ItemID, SpanID: s.SpanID, Score: *declined})
+				continue
+			}
 			res, err := sc.Score(ctx, s)
 			if err != nil {
-				res = Score{Scorer: sc.Name(), Score: 0, Passed: false, Rationale: "error: " + err.Error()}
+				res = Score{Scorer: sc.Name(), Score: 0, Passed: false, Rationale: "error: " + err.Error(), Errored: true}
 			}
 			if res.Scorer == "" {
 				res.Scorer = sc.Name()
@@ -28,29 +34,68 @@ func Run(ctx context.Context, samples []Sample, scorers []Scorer) []Result {
 	return out
 }
 
+// clipRules is the table declineClipped walks: a part of the sample the host
+// read clipped, the catalog test of a scorer that reads that part, and the
+// rationale it is declined with.
+var clipRules = []struct {
+	clipped   func(s Sample) bool
+	reads     func(name string) bool
+	rationale string
+}{
+	{
+		func(s Sample) bool { return s.Clipped }, ReadsContent,
+		"not scored: the content is bigger than the eval read bound",
+	},
+	{
+		func(s Sample) bool { return s.TrajectoryClipped }, ReadsTrajectory,
+		"not scored: the run has more tool calls than the eval read bound",
+	},
+}
+
+// declineClipped is Run's guard for a sample the host read clipped: a scorer
+// the catalog says reads a clipped part answers NotScoredInputTooLarge rather
+// than scoring the clipped part as if it were whole. nil when the scorer runs.
+func declineClipped(sc Scorer, s Sample) *Score {
+	for _, r := range clipRules {
+		if r.clipped(s) && r.reads(sc.Name()) {
+			return &Score{Scorer: sc.Name(), NotScored: NotScoredInputTooLarge, Rationale: r.rationale}
+		}
+	}
+	return nil
+}
+
 // Summary is the aggregate of a run: counts + mean score, used for the run row
 // and the CI --fail-under gate.
 type Summary struct {
 	Total     int
 	Passed    int
 	MeanScore float64
+	// NotScored counts the results a scorer declined (Score.NotScored); they
+	// are in neither Total, Passed nor MeanScore.
+	NotScored int
 }
 
-// Summarize aggregates results. Mean is over all results; PassRate is
-// Passed/Total. An empty input yields the zero Summary.
+// Summarize aggregates results. Mean is over all scored results; PassRate is
+// Passed/Total. A not-scored result counts in NotScored only. An empty input
+// (or one with nothing scored) yields a zero Total.
 func Summarize(results []Result) Summary {
-	if len(results) == 0 {
-		return Summary{}
-	}
+	var out Summary
 	var sum float64
-	passed := 0
 	for _, r := range results {
+		if r.Score.NotScored != "" {
+			out.NotScored++
+			continue
+		}
+		out.Total++
 		sum += r.Score.Score
 		if r.Score.Passed {
-			passed++
+			out.Passed++
 		}
 	}
-	return Summary{Total: len(results), Passed: passed, MeanScore: sum / float64(len(results))}
+	if out.Total > 0 {
+		out.MeanScore = sum / float64(out.Total)
+	}
+	return out
 }
 
 // PassRate is Passed/Total, or 0 when Total is 0.

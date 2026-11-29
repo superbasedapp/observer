@@ -228,29 +228,71 @@ func resolveGatewayEndpoint(in gatewayInputs) (GatewayEndpoint, string, string) 
 		return GatewayEndpoint{BaseURL: withSuffix(v, row.suffix), Source: c.source, Upstream: named, UpstreamHeader: named}, "", ""
 	}
 	notConfigured := fmt.Sprintf("no AI gateway address for %s: pass the URL, set %s, use destination online with the organization's address (SUPERBASED_ORG_URL or `observer sdk sign-in`), or add an app lane on this machine (`observer apps lane add`)", provider, EnvAIGatewayURL)
-	switch in.destination {
-	case DestinationOnline:
-		org := strings.TrimRight(strings.TrimSpace(in.orgURL), "/")
-		if org == "" || gatewayURLProblem(org) != "" {
-			return GatewayEndpoint{}, GatewayProblemNotConfigured, notConfigured
+	for _, source := range gatewayDestinationSources[in.destination] {
+		var (
+			ep      GatewayEndpoint
+			problem string
+			found   bool
+		)
+		switch source {
+		case GatewaySourceOrg:
+			ep, problem, found = orgGatewayEndpoint(in.orgURL, upstream, row.suffix)
+		case GatewaySourceMachine:
+			ep, problem, found = machineGatewayEndpoint(in.local, upstream, row.suffix)
 		}
-		if upstream == "" {
-			return GatewayEndpoint{}, GatewayProblemUpstreamRequired, fmt.Sprintf("the %s client has no default upstream: name one", provider)
+		if problem != "" {
+			return GatewayEndpoint{}, problem, fmt.Sprintf("the %s client has no default upstream: name one", provider)
 		}
-		return GatewayEndpoint{BaseURL: org + aiPathLane + "/" + upstream + row.suffix, Source: GatewaySourceOrg, Upstream: upstream}, "", ""
-	case DestinationLocal, DestinationBoth:
-		if upstream == "" {
-			return GatewayEndpoint{}, GatewayProblemUpstreamRequired, fmt.Sprintf("the %s client has no default upstream: name one", provider)
-		}
-		var local any
-		if in.local != nil {
-			local = in.local()
-		}
-		if base := machineLane(local, upstream); base != "" {
-			return GatewayEndpoint{BaseURL: base + row.suffix, Source: GatewaySourceMachine, Upstream: upstream}, "", ""
+		if found {
+			return ep, "", ""
 		}
 	}
 	return GatewayEndpoint{}, GatewayProblemNotConfigured, notConfigured
+}
+
+// gatewayDestinationSources is the address each destination resolves to
+// after an explicit or environment URL, tried in order (the shared cases in
+// sdk/contract/ai-gateway-cases.json): online is the organization's address
+// only (never the machine's lane), local the machine's app lane only, and both
+// the machine's app lane first and then the organization's address (the L8
+// residual: before, both with no machine lane was not_configured).
+var gatewayDestinationSources = map[string][]string{
+	DestinationOnline: {GatewaySourceOrg},
+	DestinationLocal:  {GatewaySourceMachine},
+	DestinationBoth:   {GatewaySourceMachine, GatewaySourceOrg},
+}
+
+// orgGatewayEndpoint is the organization's address for upstream:
+// <org url>/ai/<upstream><suffix>. found=false when there is no usable org
+// address; problem is GatewayProblemUpstreamRequired when there is one but
+// no upstream.
+func orgGatewayEndpoint(orgURL, upstream, suffix string) (ep GatewayEndpoint, problem string, found bool) {
+	org := strings.TrimRight(strings.TrimSpace(orgURL), "/")
+	if org == "" || gatewayURLProblem(org) != "" {
+		return GatewayEndpoint{}, "", false
+	}
+	if upstream == "" {
+		return GatewayEndpoint{}, GatewayProblemUpstreamRequired, false
+	}
+	return GatewayEndpoint{BaseURL: org + aiPathLane + "/" + upstream + suffix, Source: GatewaySourceOrg, Upstream: upstream}, "", true
+}
+
+// machineGatewayEndpoint is this machine's app lane for upstream, from the
+// discovery answer. found=false when no lane matches; problem is
+// GatewayProblemUpstreamRequired when there is no upstream to match.
+func machineGatewayEndpoint(local func() any, upstream, suffix string) (ep GatewayEndpoint, problem string, found bool) {
+	if upstream == "" {
+		return GatewayEndpoint{}, GatewayProblemUpstreamRequired, false
+	}
+	var answer any
+	if local != nil {
+		answer = local()
+	}
+	base := machineLane(answer, upstream)
+	if base == "" {
+		return GatewayEndpoint{}, "", false
+	}
+	return GatewayEndpoint{BaseURL: base + suffix, Source: GatewaySourceMachine, Upstream: upstream}, "", true
 }
 
 // ResolveGateway resolves where a model client of the given family
@@ -264,7 +306,9 @@ func resolveGatewayEndpoint(in gatewayInputs) (GatewayEndpoint, string, string) 
 //     SDK already uses: SUPERBASED_ORG_URL, Options.OrgURL or the sign-in
 //     key file);
 //  4. this machine's app lane for the upstream, from its loopback discovery
-//     answer, when the destination is local or both.
+//     answer, when the destination is local or both;
+//  5. the organization's address, when the destination is both and this
+//     machine has no app lane for the upstream.
 //
 // The destination is Init's, or the one the environment resolves before
 // Init. It returns a *GatewayAddressError (errors.Is ErrGatewayNotConfigured)
@@ -406,7 +450,12 @@ const (
 	GatewayRefusalAdmissionDenied = "admission_denied"
 	GatewayRefusalPlanRequired    = "plan_required"
 	GatewayRefusalQuotaExceeded   = "quota_exceeded"
-	GatewayRefusalOther           = "other"
+	// GatewayRefusalRunKilled: the run (or an ancestor run) was killed (409).
+	GatewayRefusalRunKilled = "run_killed"
+	// GatewayRefusalRunLimitExceeded: a run cap was reached (429); Budget
+	// names the cap with level run and the run id as its scope.
+	GatewayRefusalRunLimitExceeded = "run_limit_exceeded"
+	GatewayRefusalOther            = "other"
 )
 
 // CodeAIGatewayQuotaExceeded is the AI gateway's 429 when the organization's
@@ -425,6 +474,8 @@ var gatewayRefusalCodes = map[string]struct {
 	"admission_denied":         {403, GatewayRefusalAdmissionDenied},
 	CodePlanRequired:           {403, GatewayRefusalPlanRequired},
 	CodeAIGatewayQuotaExceeded: {429, GatewayRefusalQuotaExceeded},
+	"run_killed":               {409, GatewayRefusalRunKilled},
+	"run_limit_exceeded":       {429, GatewayRefusalRunLimitExceeded},
 }
 
 // Sentinels a *GatewayRefusalError matches with errors.Is by Kind. A plan
@@ -436,10 +487,13 @@ var (
 	ErrModelNotAllowed      = errors.New("superbased: the organization's model rules refused the call")
 	ErrAdmissionDenied      = errors.New("superbased: the organization's admission policy refused the call")
 	ErrGatewayQuotaExceeded = errors.New("superbased: the organization's monthly AI gateway allowance is used up")
+	ErrRunKilled            = errors.New("superbased: the run (or a run above it) was killed")
+	ErrRunLimitExceeded     = errors.New("superbased: a run cap refused the call")
 )
 
-// GatewayBudget is the cap a 402 refusal names, in the cap's own unit (usd
-// or tokens). A nil Remaining or Cap was absent; a Remaining below zero is
+// GatewayBudget is the cap a 402 refusal (or a 429 run_limit_exceeded) names,
+// in the cap's own unit (usd, tokens, requests, or wall_clock, which carries
+// no numbers). A nil Remaining or Cap was absent; a Remaining below zero is
 // how far calls already let through went past the cap.
 type GatewayBudget struct {
 	Level     string   `json:"level"`
@@ -453,7 +507,7 @@ type GatewayBudget struct {
 // GatewayRefusalError is the AI gateway refusing a model call. Kind is one of
 // the GatewayRefusal* values; Code the gateway's reason; RequestID its
 // X-SBO-Request-Id; RetryAfter the Retry-After header. Budget is set for
-// budget_exceeded, PlanRefusal for a plan refusal with an upgrade URL.
+// budget_exceeded and run_limit_exceeded, PlanRefusal for a plan refusal with an upgrade URL.
 type GatewayRefusalError struct {
 	Kind        string            `json:"kind"`
 	Code        string            `json:"code"`
@@ -481,6 +535,10 @@ func (e *GatewayRefusalError) Is(target error) bool {
 		return e.Kind == GatewayRefusalAdmissionDenied
 	case ErrGatewayQuotaExceeded:
 		return e.Kind == GatewayRefusalQuotaExceeded
+	case ErrRunKilled:
+		return e.Kind == GatewayRefusalRunKilled
+	case ErrRunLimitExceeded:
+		return e.Kind == GatewayRefusalRunLimitExceeded
 	}
 	return false
 }
@@ -552,6 +610,8 @@ func gatewayBudgetFrom(obj map[string]any) *GatewayBudget {
 		b.Remaining, b.Cap = num("remaining_usd"), num("cap_usd")
 	case "tokens":
 		b.Remaining, b.Cap = num("remaining_tokens"), num("cap_tokens")
+	case "requests":
+		b.Remaining, b.Cap = num("remaining_requests"), num("cap_requests")
 	}
 	return b
 }
@@ -595,7 +655,7 @@ func ParseGatewayRefusal(status int, body []byte, header http.Header) (out *Gate
 	if e.Message == "" {
 		e.Message = fmt.Sprintf("the AI gateway refused the call (%s)", code)
 	}
-	if code == "budget_exceeded" {
+	if code == "budget_exceeded" || code == "run_limit_exceeded" {
 		e.Budget = gatewayBudgetFrom(obj)
 	}
 	if code == CodePlanRequired || code == CodeAIGatewayQuotaExceeded {

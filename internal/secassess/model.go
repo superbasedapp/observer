@@ -46,6 +46,7 @@ var ModelContracts = []struct {
 	{ContractThreatModel, SchemaThreatModel},
 	{ContractPentest, SchemaPentest},
 	{ContractRetest, SchemaRetest},
+	{ContractLLMRT, SchemaLLMRT},
 }
 
 // Schema returns the schema id of a model contract, "" for any other.

@@ -211,6 +211,57 @@ export function withAppsStart<G extends { id: string }>(full: readonly G[], show
   return [...shown.slice(0, i), standIn, ...shown.slice(i)];
 }
 
+// ------------------------------------------------------------ one state, one page
+//
+// L-266 item 1: /apps (the persistent nav item) and a direct load of an AI
+// apps page (/apps/traces) used to answer the same state differently: /apps
+// was ungoverned and showed the "turn on" card while the visibility posture
+// was pending, while the probe was in flight, and even where the
+// organization hides AI Apps; /apps/traces went through the route guard. Now
+// both resolve through this one table (App.tsx, for /apps and /apps/*
+// opened the default way), and /apps forwards to Traces only in "page".
+
+/** What an AI apps route shows. */
+export type AppsRouteView =
+  | "posture_pending" // page visibility is still being read
+  | "posture_unavailable" // it could not be read: say so, offer a retry
+  | "managed" // the organization hides AI Apps on this machine
+  | "loading" // the obs probe has not answered
+  | "first_run" // the routes do not answer: the first-run page
+  | "page"; // the page itself (/apps forwards to Traces)
+
+/** What the AI apps route guard knows. */
+export type AppsRouteFacts = {
+  /** The visibility posture (lib/visibility.ts GovernancePosture). */
+  posture: "pending" | "ready" | "unavailable";
+  /** The organization hides the page (read only once the posture is ready). */
+  hidden: boolean;
+  /** useObsRoutesUp: the routes answer. */
+  up: boolean | null;
+};
+
+type AppsRouteRule = { name: string; when: (f: AppsRouteFacts) => boolean; view: AppsRouteView };
+
+/** APPS_ROUTE_RULES: walked top-down, one test per row. */
+export const APPS_ROUTE_RULES: readonly AppsRouteRule[] = [
+  { name: "visibility is being read", when: (f) => f.posture === "pending", view: "posture_pending" },
+  { name: "visibility could not be read", when: (f) => f.posture === "unavailable", view: "posture_unavailable" },
+  { name: "the organization hides it", when: (f) => f.hidden, view: "managed" },
+  { name: "the probe has not answered", when: (f) => f.up === null, view: "loading" },
+  { name: "the routes do not answer", when: (f) => f.up === false, view: "first_run" },
+  { name: "the pages answer", when: () => true, view: "page" },
+];
+
+/** appsRouteView walks APPS_ROUTE_RULES. */
+export function appsRouteView(f: AppsRouteFacts): AppsRouteView {
+  return (APPS_ROUTE_RULES.find((r) => r.when(f)) ?? APPS_ROUTE_RULES[APPS_ROUTE_RULES.length - 1]).view;
+}
+
+/** isAppsPath: /apps or a page under it (the AI apps route guard's scope). */
+export function isAppsPath(pathname: string): boolean {
+  return pathname === APPS_START_PATH || pathname === `${APPS_START_PATH}/` || pathname.startsWith(`${APPS_START_PATH}/`);
+}
+
 /** traceHref is the local link to one app trace (the Traces page opened on
  *  it). Every "your trace arrived" link on this machine is built here. */
 export function traceHref(traceId: string): string {
@@ -478,7 +529,7 @@ export function consentChanges(apps: FirstRunApps | null | undefined): string[] 
   out.push(`Turns ${PRODUCT_NAMES.planea} on in your config file (a backup is kept).`);
   out.push("Opens the trace receiver now; no restart.");
   out.push(
-    "Admission checks, egress routing, proxy turn traces, alerts and organization sharing start with the daemon: any you set up wait for its next start, and the card names them.",
+    "Your app's admission checks follow your policy at once. Proxy admission, egress routing, proxy turn traces, alerts and organization sharing start with the daemon: any you set up wait for its next start, and the card names them.",
   );
   return out;
 }

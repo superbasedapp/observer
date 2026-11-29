@@ -48,6 +48,139 @@ type AppLaneOptions struct {
 	WorstCaseOutputTokens int
 	// Gate is the optional budget reservation. nil ⇒ no reservation.
 	Gate AppLaneGate
+	// Refusals is the optional refusal record (W1-UPKEEP, the L7 residual
+	// "a lane refusal writes no audit row"): every lane refusal (exposed
+	// listener, model allow-list, budget) is handed to it after the refusal
+	// is written. Bound at the obs wiring point, which writes the
+	// metadata-only audit row; nil ⇒ refusals are logged only. When it also
+	// implements AppLaneOutputSink, each guarded response's output decisions
+	// are recorded there too (tracker W2M-65 F3).
+	Refusals AppLaneRefusalSink
+	// OutputGuards opens the output guard of a lane response (lane
+	// W2-GUARD-WIRE, outputguard.go): the node's admission.output policy,
+	// bound at the obs wiring point over internal/streamguard. nil ⇒ no
+	// output guard, every lane response relays as before.
+	OutputGuards OutputGuardFactory
+}
+
+// AppLaneRefusal is one refused lane call, metadata only: no request body,
+// prompt or provider key crosses the seam.
+type AppLaneRefusal struct {
+	// Lane is the /up/<id> lane id.
+	Lane string
+	// Provider is the client family the refusal was written for.
+	Provider string
+	// Model is the model the request named ("" when the refusal came before
+	// the body was read).
+	Model string
+	// User and Service are the app's client-asserted end user and service
+	// ("" when absent or refused before they were read).
+	User    string
+	Service string
+	// RequestID is the call's request id (the SDK's X-SBO-Request-Id when
+	// valid, else the proxy's own).
+	RequestID string
+	// Status and Code are the HTTP status and the refusal code written.
+	Status int
+	Code   string
+}
+
+// AppLaneRefusalSink records lane refusals. Implementations must be safe for
+// concurrent use and must not block the request for long (the proxy calls it
+// after the refusal is written, on the request goroutine).
+type AppLaneRefusalSink interface {
+	RecordAppLaneRefusal(ctx context.Context, r AppLaneRefusal)
+}
+
+// AppLaneOutputRecord is one guarded lane response's output decisions
+// (tracker W2M-65 F3), metadata only: criterion ids and flags, never the
+// response, a prompt or a key.
+type AppLaneOutputRecord struct {
+	// Lane, Provider, Model, User, Service and RequestID identify the call,
+	// as on AppLaneRefusal.
+	Lane, Provider, Model, User, Service, RequestID string
+	// Mode is the guard's hold-back mode.
+	Mode OutputGuardMode
+	// Criterion is the criterion whose abort ended the response ("" when
+	// none did; guard_error for a guard that failed closed without naming
+	// one, guard_encoded_refused for an encoded body).
+	Criterion string
+	// Blocked is true when the abort became a refusal before any byte (the
+	// refusal itself is also handed to RecordAppLaneRefusal).
+	Blocked bool
+	// Flags are the criteria that fired without ending the response (flag
+	// decisions, observe-mode findings, applied redactions).
+	Flags []string
+	// NotEnforced reports a check that did not run under an open fail mode.
+	NotEnforced bool
+}
+
+// AppLaneOutputSink is the optional capability of an AppLaneRefusalSink that
+// also records lane output decisions (AppLaneOutputRecord). Implementations
+// follow RecordAppLaneRefusal's rules: safe for concurrent use, quick, a
+// failure never changes the response.
+type AppLaneOutputSink interface {
+	RecordAppLaneOutput(ctx context.Context, r AppLaneOutputRecord)
+}
+
+// recordAppLaneOutput hands one output record to the refusal sink when it
+// can record it (AppLaneOutputSink); otherwise the record is dropped (the
+// abort is in the log). The response is already written.
+func (p *Proxy) recordAppLaneOutput(r *http.Request, rec AppLaneOutputRecord) {
+	sink, ok := p.appLanes.Refusals.(AppLaneOutputSink)
+	if !ok {
+		return
+	}
+	ctx := context.Background()
+	if r != nil {
+		ctx = context.WithoutCancel(r.Context())
+	}
+	sink.RecordAppLaneOutput(ctx, rec)
+}
+
+// refuseAppLane writes a lane refusal and hands it to the refusal sink. The
+// response is written first, so a slow or failing sink never changes what
+// the app sees.
+func (p *Proxy) refuseAppLane(w http.ResponseWriter, r *http.Request, rf AppLaneRefusal, msg string) {
+	writeAppLaneRefusal(w, rf.Provider, rf.Status, rf.Code, msg)
+	if p.appLanes.Refusals == nil {
+		return
+	}
+	ctx := context.Background()
+	if r != nil {
+		ctx = context.WithoutCancel(r.Context())
+	}
+	p.appLanes.Refusals.RecordAppLaneRefusal(ctx, rf)
+}
+
+// SetAppLaneModels swaps the live app-lane model allow-list
+// ([proxy.app_lanes] models) whole, so a lane added or edited while the
+// daemon runs is served under its list from its first call (the lane hot add
+// sets the list before it installs a new lane). The map is copied; nil means
+// no list applies to any lane. Safe for concurrent use.
+func (p *Proxy) SetAppLaneModels(models map[string][]string) {
+	next := cloneAppLaneModels(models)
+	p.appLaneModels.Store(&next)
+}
+
+// AppLaneModels returns a copy of the live app-lane model allow-list.
+func (p *Proxy) AppLaneModels() map[string][]string {
+	if m := p.appLaneModels.Load(); m != nil {
+		return cloneAppLaneModels(*m)
+	}
+	return nil
+}
+
+// cloneAppLaneModels deep-copies a model allow-list (nil stays nil).
+func cloneAppLaneModels(models map[string][]string) map[string][]string {
+	if models == nil {
+		return nil
+	}
+	out := make(map[string][]string, len(models))
+	for k, v := range models {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
 }
 
 // AppLaneGate is the optional budget reservation of the local app lane.
@@ -172,7 +305,11 @@ func appLaneRequestID(r *http.Request, lane string) string {
 // appLaneModelAllowed applies the lane's model allow-list. ok=true when no
 // list applies or the model matches.
 func (p *Proxy) appLaneModelAllowed(lane, model string) bool {
-	pats, has := applane.LanePatterns(p.appLanes.Models, lane)
+	var models map[string][]string
+	if m := p.appLaneModels.Load(); m != nil {
+		models = *m
+	}
+	pats, has := applane.LanePatterns(models, lane)
 	if !has {
 		return true
 	}

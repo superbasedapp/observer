@@ -42,7 +42,55 @@ const (
 	// ended (the terminal closed, the time box, Stop) is the run's EndWhy; the
 	// state says only that the ending produced nothing.
 	StateEndedEmpty State = "ended_empty"
+	// StateRunning: (runner kind) Observer's own job is sending requests now.
+	// It is derived from the run record's runner phase, never from a file.
+	StateRunning State = "running"
+	// StateInterrupted: (runner kind) the daemon stopped while the job was
+	// going. The model was built afterwards from the attempts the job had
+	// already recorded, so the results are partial; the state says so and
+	// outlives the validation of that partial model.
+	StateInterrupted State = "interrupted"
 )
+
+// RunnerPhase is where an Observer-run job is, as the run record says: a job
+// whose record says it is running and whose daemon is not alive anymore is
+// interrupted by the restart pass.
+type RunnerPhase string
+
+// The runner phases.
+const (
+	// RunnerRunning: the job is sending requests.
+	RunnerRunning RunnerPhase = "running"
+	// RunnerEnded: the job finished (completed, stopped by a rule, cancelled).
+	RunnerEnded RunnerPhase = "ended"
+	// RunnerInterrupted: the daemon stopped while the job was running.
+	RunnerInterrupted RunnerPhase = "interrupted"
+)
+
+// runnerStates is the ordered table of what a runner phase makes of a run's
+// state before the files are read: a running or interrupted job says so,
+// whatever is on disk (a checkpoint is not a result, and a partial model built
+// after a restart is still partial). A phase that is not a row leaves the
+// derivation to StateOfModel.
+var runnerStates = []struct {
+	Phase RunnerPhase
+	State State
+}{
+	{RunnerRunning, StateRunning},
+	{RunnerInterrupted, StateInterrupted},
+}
+
+// StateOfRunner derives the state of an Observer-run job: its phase first
+// (runnerStates), then the same file and validation derivation a model-contract
+// run has (StateOfModel).
+func StateOfRunner(p RunnerPhase, f FilesPresent, m ModelState, imp ImportOutcome) State {
+	for _, r := range runnerStates {
+		if r.Phase == p {
+			return r.State
+		}
+	}
+	return StateOfModel(f, m, imp)
+}
 
 // ImportOutcome is what the last import attempt recorded ("" none).
 type ImportOutcome string
@@ -160,7 +208,7 @@ func StateWhenEnded(s State, ended bool) State {
 // words.
 func States() []State {
 	return []State{
-		StateStarted, StateEndedEmpty, StateReportReady, StateModelReady, StateValidated, StateInvalid,
+		StateStarted, StateRunning, StateInterrupted, StateEndedEmpty, StateReportReady, StateModelReady, StateValidated, StateInvalid,
 		StateFindingsReady, StateImported, StateNoFindings, StateImportFailed, StateImportUnavailable,
 	}
 }

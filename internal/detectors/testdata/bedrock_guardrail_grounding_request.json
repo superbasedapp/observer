@@ -1,0 +1,8 @@
+{
+  "source": "OUTPUT",
+  "content": [
+    {"text": {"text": "London is the capital of the UK. Tokyo is the capital of Japan.", "qualifiers": ["grounding_source"]}},
+    {"text": {"text": "What is the capital of Japan?", "qualifiers": ["query"]}},
+    {"text": {"text": "The capital of Japan is London.", "qualifiers": ["guard_content"]}}
+  ]
+}

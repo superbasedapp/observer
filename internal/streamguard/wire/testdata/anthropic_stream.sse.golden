@@ -1,0 +1,33 @@
+#0 framing event=message_start
+#1 framing event=ping
+#2 content event=content_block_start
+    reasoning(0,0) "" path=[content_block thinking]
+#3 content event=content_block_delta
+    reasoning(0,0) "Name a nocturnal bird." path=[delta thinking]
+#4 framing event=content_block_delta
+#5 content event=content_block_stop
+    reasoning(0,0) "" done
+#6 content event=content_block_start
+    text(0,1) "" path=[content_block text]
+#7 content event=content_block_delta
+    text(0,1) "It is a NIGHT" path=[delta text]
+#8 content event=content_block_delta
+    text(0,1) "JAR." path=[delta text]
+#9 content event=content_block_stop
+    text(0,1) "" done
+#10 content event=content_block_start
+    tool_call(0,2) "" name="get_weather"
+#11 content event=content_block_delta
+    tool_call(0,2) "" path=[delta partial_json]
+#12 content event=content_block_delta
+    tool_call(0,2) "{\"location\": \"Par" path=[delta partial_json]
+#13 content event=content_block_delta
+    tool_call(0,2) "is\"}" path=[delta partial_json]
+#14 content event=content_block_stop
+    tool_call(0,2) "" done
+#15 framing event=message_delta
+#16 framing event=message_stop done_all
+parts:
+  reasoning(0,0) name="" text="Name a nocturnal bird."
+  text(0,1) name="" text="It is a NIGHTJAR."
+  tool_call(0,2) name="get_weather" text="{\"location\": \"Paris\"}"

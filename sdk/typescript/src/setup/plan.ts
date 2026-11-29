@@ -8,6 +8,8 @@
  * - the package-manager table (the install command);
  * - the destination plan table (what to set up, given the flags and the
  *   machine's state);
+ * - whether the hello shows the machine's own relayed warnings, by its
+ *   destination;
  * - the next-steps rules (the one init line, the ESM start-script change,
  *   Next.js's instrumentation hook).
  */
@@ -419,6 +421,32 @@ export function answer(p: DestinationPlan, yes: boolean, f: DestinationFacts): D
   const dest = p.alternative;
   const credential = dest === "online" || dest === "both" ? onlineCredential({ ...f, machine: { ...f.machine, signedIn: false } }) : "none";
   return { ...p, ask: "", destination: dest, credential };
+}
+
+// --- the machine's own warnings during the hello -------------------------------
+
+/**
+ * Whether the hello shows the warnings this machine's Observer relays through
+ * the runtime (its discovery answer's `warnings`), by the destination the
+ * hello sends to (AA-14). Those warnings describe the machine's own SDK key
+ * and its own default destination. A local-only hello names its destination
+ * itself and uses no key, and the local receiver is what the enable step read
+ * and turned on (the runtime's own `local.enabled` line still says when it is
+ * off), so none of them applies there: on a machine that cannot keep an SDK
+ * key file (Windows today) the machine's key line would otherwise follow a
+ * setup that needs no key. `online` and `both` may use the machine's key, so
+ * its warnings are shown.
+ */
+export const MACHINE_WARNINGS_SHOWN: ReadonlyArray<readonly ["local" | "online" | "both", boolean]> = [
+  ["local", false],
+  ["online", true],
+  ["both", true],
+];
+
+/** Whether a hello to `destination` shows the machine's relayed warnings (shown for anything not listed). */
+export function machineWarningsShown(destination: string): boolean {
+  for (const [dest, shown] of MACHINE_WARNINGS_SHOWN) if (dest === destination) return shown;
+  return true;
 }
 
 // --- next steps --------------------------------------------------------------

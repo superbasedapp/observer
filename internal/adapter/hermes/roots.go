@@ -1,7 +1,6 @@
 package hermes
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 
@@ -21,12 +20,26 @@ import (
 // disk, so unused candidates cost nothing.
 //
 // Respects HERMES_HOME when set on the running observer (rare — usually
-// only set by the user inside their hermes shell, not the observer's).
-// When set, HERMES_HOME REPLACES the per-home discovery on the running
-// process's native side; cross-mount candidates from other OSes still
-// contribute their default paths. This mirrors how the Hermes Python
-// loader reads the env var.
+// only set by the user inside their hermes shell, not the observer's),
+// adding it beside the per-home discovery; cross-mount candidates from other
+// OSes still contribute their default paths. This mirrors how the Hermes
+// Python loader reads the env var.
+//
+// HERMES_HOME is a relocation variable of the account's REAL home, so it is
+// read through crossmount.HomeEnv (the pinned-home environment rule): a
+// process whose home is isolated from the real one (a scratch HOME or
+// USERPROFILE) reads none, exactly as it detects no foreign profile. Read
+// directly, a HERMES_HOME set for the user's real profile points a
+// scratch-home daemon at the real Hermes store, whose sessions Get started
+// then counts on a home with no Hermes install (first-run #14, 2026-11-26,
+// where a scratch-home daemon on Windows hot-added the real profile's
+// hermes root).
 func defaultRoots() []string {
+	return defaultRootsWith(crossmount.HomeEnv("", nil))
+}
+
+// defaultRootsWith is defaultRoots over an injected environment lookup.
+func defaultRootsWith(getenv func(string) string) []string {
 	var roots []string
 	seen := map[string]struct{}{}
 	add := func(p string) {
@@ -39,7 +52,7 @@ func defaultRoots() []string {
 	}
 
 	// HERMES_HOME wins for the native side when set.
-	if env := strings.TrimSpace(os.Getenv("HERMES_HOME")); env != "" {
+	if env := strings.TrimSpace(getenv("HERMES_HOME")); env != "" {
 		add(env)
 	}
 

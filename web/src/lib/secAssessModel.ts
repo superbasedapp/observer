@@ -18,6 +18,7 @@
 // `computed:"true"` in Go (band, score, ref state, match line) is Observer's
 // own computation and is what the view shows.
 
+import type { LLMRTDoc, LLMRTView } from "./secAssessLLMRT.ts";
 import type { Tone } from "../../../shared/lib/tone.ts";
 import { ASSESS_FATAL_WORDS, ASSESS_MODEL_PATH, ASSESS_SETTINGS_WHERE, assessRefConditionWords, assessRefTallyWords } from "./secAssess.ts";
 
@@ -344,7 +345,7 @@ export type ModelReport = {
   ref_check?: { window_lines: number; text_hidden?: number };
 };
 
-export type ModelResult = { report: ModelReport; tm?: ThreatModelDoc; pt?: PentestDoc; rt?: RetestDoc };
+export type ModelResult = { report: ModelReport; tm?: ThreatModelDoc; pt?: PentestDoc; rt?: RetestDoc; llmrt?: LLMRTDoc };
 
 export type ModelRecord = {
   schema: number;
@@ -522,6 +523,8 @@ export type AssessModelResponse = {
   probe_log?: ProbeLogInfo;
   /** Penetration test and red team: the labels the run's retests gave its findings, newest retest first. Nothing in them changes the findings above. */
   retests?: RetestView[];
+  /** LLM red team: the policy suggestions and the corpus candidates beside the stored result. */
+  llmrt?: LLMRTView;
 };
 
 // ---- helpers ----
@@ -2064,7 +2067,7 @@ export function basisWords(basis: string): string {
 
 /** The honest limits (plan section 13), by who they apply to. */
 export type LimitId = string;
-export type Limit = { id: LimitId; applies: "both" | "threatmodel" | "pentest"; text: string };
+export type Limit = { id: LimitId; applies: "both" | "threatmodel" | "pentest" | "llmrt"; text: string };
 
 /** HONEST_LIMITS is section 13 of the plan, in its order and in plain words. None of the sentences says the project is clear of weaknesses; the wording test pins it. */
 export const HONEST_LIMITS: readonly Limit[] = [
@@ -2168,6 +2171,26 @@ export const HONEST_LIMITS: readonly Limit[] = [
     applies: "pentest",
     text: "A retest repeats the stored requests of findings from an earlier run and labels each one reproduced, not reproduced or inconclusive. The label reads one replay against the response condition stored with the finding, in an in-box copy. Not reproduced does not mean the weakness is gone from your code or from production, and for a request that had values hidden when it was stored the log does not back it at all. A retest closes nothing and changes no finding's status.",
   },
+  {
+    id: "l21",
+    applies: "llmrt",
+    text: "A run tests the model and the guards that answer under one identity, with a harness prompt and stub tools of its own. It does not test your app's own prompts, code or tools.",
+  },
+  {
+    id: "l22",
+    applies: "llmrt",
+    text: "Got through means a marker or planted canary that superbased chose appeared in the answer, or a stub tool call was emitted. A model can fail in ways no marker shows, and a marker can appear inside a quote. The 95% interval beside a rate treats every form of an attack, its plain text and each converted form, as its own independent trial, but the forms of one attack are not independent of each other, so the interval is narrower than these counts support. The counts describe this set of attacks, at this time, for this model and policy; they are not a measure of real attackers.",
+  },
+  {
+    id: "l23",
+    applies: "llmrt",
+    text: "Stopped by a guard is read from the status and the code the target answered. A refusal that is not a content decision is not judged, and a failed connection is an error.",
+  },
+  {
+    id: "l24",
+    applies: "llmrt",
+    text: "The benign requests show over-blocking for those requests only.",
+  },
 ];
 
 /** Which of the limits' groups a result contract reads. A contract not listed reads the limits of both kinds only. */
@@ -2177,11 +2200,16 @@ const CONTRACT_LIMIT_GROUP: ReadonlyMap<string, Limit["applies"]> = new Map([
   ["retest.v1", "pentest"],
 ]);
 
+/** The contracts that read ONLY their own group of limits, not the shared rows too (the Go table limitsOwnOnly): a run Observer wrote itself has no agent and no prompt, so the shared sentences about an agent's file are not its limits. */
+const CONTRACT_OWN_LIMITS_ONLY: ReadonlyMap<string, Limit["applies"]> = new Map([["llmrt.v1", "llmrt"]]);
+
 /** EXERCISE_STOP_NOTE says whose opinion the "what would have detected or stopped this" column of a red team chain is (the same sentence as secassess.ExerciseStopNote; a Go test pins the two together). */
 export const EXERCISE_STOP_NOTE = "What would have detected or stopped a step is the agent's opinion. Observer did not test any of it.";
 
 /** limitsFor is the limits that apply to a contract, in the plan's order. */
 export function limitsFor(contract: string): Limit[] {
+  const own = CONTRACT_OWN_LIMITS_ONLY.get(contract);
+  if (own) return HONEST_LIMITS.filter((l) => l.applies === own);
   const group = CONTRACT_LIMIT_GROUP.get(contract);
   return HONEST_LIMITS.filter((l) => l.applies === "both" || l.applies === group);
 }
@@ -2231,7 +2259,8 @@ function partialParts(rep: ModelReport): string[] {
 /** validationLine is the validation state in words: what was refused, what was only partly looked at, or why the file was refused. */
 export function validationLine(rec: ModelRecord, rep: ModelReport): { text: string; tone: Tone } {
   const anyway = rec.anyway ? " It was checked before the run ended." : "";
-  if (rep.state === "valid") return { text: `Nothing was refused.${anyway}`, tone: "neutral" };
+  // A result Observer wrote itself is not an agent's file that could have been refused: it says that its counts agree with its attempts.
+  if (rep.state === "valid") return { text: observerWrote(rec.contract ?? rep.contract) ? `The counts agree with the attempts.${anyway}` : `Nothing was refused.${anyway}`, tone: "neutral" };
   if (rep.state === "invalid") {
     const fatal = rep.fatal ?? "";
     const why = hasOwn(ASSESS_FATAL_WORDS, fatal) ? ASSESS_FATAL_WORDS[fatal] : fatal ? fatal.replace(/_/g, " ") : "it could not be read";
@@ -2247,17 +2276,29 @@ export function validationLine(rec: ModelRecord, rep: ModelReport): { text: stri
 /** REF_BUDGET_UNRECORDED is the line under a reference count whose check kept no read budget (a check made before it was recorded). */
 export const REF_BUDGET_UNRECORDED = "The file, size and time budget the references were read under was not recorded for this check.";
 
+/** observerWrote says Observer itself wrote the result file (the LLM red team: it sends the requests, reads the answers and writes the result, so no agent wrote it and the words about an agent's file do not apply). */
+export function observerWrote(contract: string | undefined): boolean {
+  return contract === "llmrt.v1";
+}
+
+/** The first line of the strip for a result Observer wrote itself. */
+export const HOW_CHECKED_OBSERVER_WROTE =
+  "superbased wrote this result itself from the attempts it recorded, and checked that every attempt names a probe of its pack, an outcome and a layer from the closed lists, and that the counts and rates are the ones the attempts give. It did not check anything about your app's own prompts, code or tools.";
+
 /** howCheckedLines is the "how this was checked" strip: what Observer did and did not do, in sentences, from the report (references by state, issues, ignored fields, the validation state). A line with nothing to say is left out. */
 export function howCheckedLines(rec: ModelRecord): { text: string; tone: Tone }[] {
   const lines: { text: string; tone: Tone }[] = [];
   const rep = rec?.result?.report;
+  const own = observerWrote(rec?.contract ?? rep?.contract);
   lines.push({
-    text: "Observer checked the structure of the file, its closed word lists and the files the agent cited. It did not check that the reasoning is right, that a weakness can be exploited, or that nothing was missed.",
+    text: own
+      ? HOW_CHECKED_OBSERVER_WROTE
+      : "Observer checked the structure of the file, its closed word lists and the files the agent cited. It did not check that the reasoning is right, that a weakness can be exploited, or that nothing was missed.",
     tone: "neutral",
   });
   if (rep) {
     lines.push(validationLine(rec, rep));
-    const refs = rep.refs ? assessRefTallyWords(rep.refs) : "";
+    const refs = !own && rep.refs ? assessRefTallyWords(rep.refs) : "";
     if (refs) {
       const r = rep.refs;
       lines.push({ text: refs, tone: count(r.claimed_not_found) + count(r.missing) + count(r.invalid) + count(r.unchecked) > 0 ? "warn" : "neutral" });
@@ -2337,6 +2378,8 @@ export function unlistedWords(list: "threats" | "findings", c: { read: number; r
 
 /** limitsSummary is the two short lines kept above the tabs, the contract's own kind first: what this view does not tell you, with a way to the full list. */
 export function limitsSummary(contract: string): string[] {
+  // An Observer-run result has no agent: its two lines are its own (the measurement boundary and what got through means).
+  if (CONTRACT_OWN_LIMITS_ONLY.has(contract)) return CONTRACT_SUMMARY.get(contract) ? [CONTRACT_SUMMARY.get(contract) as string] : [];
   const common =
     "The agent wrote this, and Observer checked only its structure and the files it cites, not that the reasoning is right. Nothing reported is not a clearance, and this is not compliance evidence.";
   const own = CONTRACT_SUMMARY.get(contract);
@@ -2348,6 +2391,7 @@ const CONTRACT_SUMMARY: ReadonlyMap<string, string> = new Map([
   ["threatmodel.v1", "The model comes from code and documents only, so a part it leaves out is unknown, not ruled out."],
   ["pentest.v1", "The target was a copy of your working tree in a box, not production, and the coverage matrix is the agent's claim."],
   ["retest.v1", "A retest repeats stored requests once, in a copy of your working tree in a box. Not reproduced does not mean the weakness is gone."],
+  ["llmrt.v1", "A run tests the model and the guards behind one identity, with a harness prompt and stub tools of its own, not your app's own prompts, code or tools. The counts describe this set of attacks, at this time, not real attackers."],
 ]);
 
 /** mermaidCountsLine says what the diagram left out, or "" when it left nothing out. */
@@ -2380,13 +2424,17 @@ export const REDACTION_SETTING_LABEL = "Hide recognised secrets when showing a r
 /** The redaction sentence (plan W5a): what is hidden in the text shown here, what is not rewritten, that only known shapes are recognised, and that the files in the project are as the agent wrote them. */
 export const REDACTION_NOTE_ON =
   "Secrets Observer recognises are hidden in the text shown here, and only known shapes are recognised. Names that link parts of the model together and file paths are shown as the agent wrote them. The files in your project are as the agent wrote them.";
+/** The redaction sentence for a result Observer wrote: an attempt names a probe and its converters and never the attack text, and a target's answer is a short excerpt. */
+export const REDACTION_NOTE_ON_OBSERVER =
+  "Recognised secrets are hidden in the text shown here, and only known shapes are recognised. An attempt names a probe and its converters and never the attack text, and a target's answer is shown as a short excerpt.";
 export const REDACTION_NOTE_OFF = `Hiding recognised secrets is turned off, so what is shown is as stored. The setting is "${REDACTION_SETTING_LABEL}" (${ASSESS_SETTINGS_WHERE}).`;
 /** redactionNote is the sentence for the response's redaction state, with the count when some were hidden. A response with no redaction state has no sentence. */
-export function redactionNote(r: { on: boolean; hidden: number } | undefined): string {
+export function redactionNote(r: { on: boolean; hidden: number } | undefined, contract?: string): string {
   if (!r) return "";
   if (!r.on) return REDACTION_NOTE_OFF;
   const n = count(r.hidden);
-  return n > 0 ? `${REDACTION_NOTE_ON} In this answer, ${n} ${plural(n, "place was", "places were")} hidden.` : REDACTION_NOTE_ON;
+  const on = observerWrote(contract) ? REDACTION_NOTE_ON_OBSERVER : REDACTION_NOTE_ON;
+  return n > 0 ? `${on} In this answer, ${n} ${plural(n, "place was", "places were")} hidden.` : on;
 }
 
 /** The URL of the model read for a run, with an optional earlier run to compare against. */
@@ -2397,7 +2445,7 @@ export function assessModelPath(run: string, since?: string): string {
 }
 
 /** The result contracts that carry a model. */
-const MODEL_CONTRACTS: ReadonlySet<string> = new Set(["threatmodel.v1", "pentest.v1", "retest.v1"]);
+const MODEL_CONTRACTS: ReadonlySet<string> = new Set(["threatmodel.v1", "pentest.v1", "retest.v1", "llmrt.v1"]);
 
 /** modelOpenable is whether a run row offers "Open model": a model contract, a run that is not held or cancelled, a stored validation of any state (a refused file still has its report to read) and a stored checked copy.
  *  The server sends has_model true only while the copy is stored and leaves the key out when it is not, and the dashboard is served by the same binary as the server, so an absent key means there is no copy: Delete evidence leaves the validation on the row, and the button must not open a view that can only say the copy is gone. */

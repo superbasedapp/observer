@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"runtime"
@@ -36,6 +37,29 @@ const (
 	nodeInterventionStatusRefresh = 10 * time.Second
 )
 
+// nodeInterventionStatusLevels is the log level of each controller state,
+// walked top-down; a state no row names logs at Info. "not_required" is every
+// individual node's steady state (no managed budget authority), so it is a
+// debug line, not console output on the first `observer start` of a
+// standalone node (first-run #16). One test case per row.
+var nodeInterventionStatusLevels = []struct {
+	state string
+	level slog.Level
+}{
+	{state: "not_required", level: slog.LevelDebug},
+	{state: "pending_control", level: slog.LevelDebug},
+}
+
+// nodeInterventionStatusLevel walks nodeInterventionStatusLevels for state.
+func nodeInterventionStatusLevel(state string) slog.Level {
+	for _, r := range nodeInterventionStatusLevels {
+		if r.state == state {
+			return r.level
+		}
+	}
+	return slog.LevelInfo
+}
+
 // runNodeIntervention is the mandatory enrolled-node process controller. The
 // optional observation toggle does not gate it. Normal individual nodes do
 // only the enrollment read; verified managed budget authority enables target
@@ -67,7 +91,8 @@ func runNodeIntervention(ctx context.Context, configPath string, capture *watche
 		}
 		key := status.State + "/" + status.Reason
 		if key != lastState {
-			logger.Info("node intervention: controller status", "state", status.State, "reason", status.Reason,
+			logger.Log(ctx, nodeInterventionStatusLevel(status.State), "node intervention: controller status",
+				"state", status.State, "reason", status.Reason,
 				"process_cutoff", status.ProcessCutoff, "execution_admission", status.ExecutionAdmission,
 				"request_admission", status.RequestAdmission)
 			lastState = key
@@ -81,7 +106,13 @@ func runNodeIntervention(ctx context.Context, configPath string, capture *watche
 			controller, probeErr = intervention.Inspect(ctx, os.Getpid())
 		}
 		status := nodeInterventionStatus{State: "pending_control", ProcessCutoff: "unavailable", ExecutionAdmission: "unavailable", RequestAdmission: "unavailable"}
-		auth, err := nodeInterventionAuthority(ctx, st, opts.TargetUID, time.Now().UTC())
+		// The authority read takes nodeInterventionAuthorityUID(), as every
+		// other caller does: opts.TargetUID is os.Getuid(), -1 on Windows,
+		// which the authority reads as "inputs unavailable", so every native
+		// Windows node, enrolled or not, printed "managed authority could not
+		// be verified" on start (first-run #16). opts.TargetUID still binds
+		// the process control below.
+		auth, err := nodeInterventionAuthority(ctx, st, nodeInterventionAuthorityUID(), time.Now().UTC())
 		switch {
 		case err != nil:
 			status.State, status.Reason = "control_unavailable", "managed authority could not be verified"

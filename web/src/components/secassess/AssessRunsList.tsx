@@ -39,9 +39,11 @@ import {
   assessRunWhere,
   assessTimeBoxLine,
   assessValidateLabel,
+  assessRunnerResultLine,
   assessValidationLine,
   type AssessRun,
 } from "@/lib/secAssess";
+import { llmrtCount, llmrtProgress, llmrtRunnerNext, llmrtRunnerWhere } from "@/lib/secAssessLLMRT";
 import { AssessRunExtras } from "./AssessRunExtras";
 
 // AssessRunsList is the recent assessment runs, newest first: the agent, the
@@ -55,6 +57,29 @@ import { AssessRunExtras } from "./AssessRunExtras";
 // the node's verified grant cache, with Approved: start once every rule is
 // covered and Cancel request to take the request back. A run that lifted a
 // guardrail lists each one, how it ended, and how many verdicts it changed.
+
+/** RunnerProgress is the live count of an Observer-run job: a bar and "Sent 120 of 300" while it goes, the final count after. */
+function RunnerProgress({ run }: { run: AssessRun }) {
+  const r = run.runner;
+  if (!r) return null;
+  const p = llmrtProgress(r);
+  const running = r.phase === "running";
+  return (
+    <div className="space-y-1" data-testid="assess-run-progress">
+      <div className="text-[11.5px] text-fg-2">
+        {/* While it goes the count is of what the budget lets it send; once it ended it is of what the pack planned, the same figure the results' Overview gives. */}
+        {!running && r.cut > 0
+          ? `Sent ${llmrtCount(Math.min(r.sent, r.planned))} of ${llmrtCount(r.planned + r.cut)} planned attempts; the send budget left ${llmrtCount(r.cut)} out.`
+          : `${p.text}${r.cut > 0 ? ` (${r.cut} planned attempts left out by the send budget)` : ""}`}
+      </div>
+      {running && (
+        <div className="h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-bg-3" role="progressbar" aria-label="Attacks sent" aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.pct} aria-valuetext={p.text}>
+          <div className="h-full bg-accent" style={{ width: `${p.pct}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
 
 function RunRow({
   run,
@@ -88,7 +113,7 @@ function RunRow({
   const auditLine = assessAuditLine(run);
   const canStop = assessCanStop(run);
   const canDeleteData = assessCanDeleteData(run);
-  const validationLine = assessValidationLine(run.validation);
+  const validationLine = run.runner ? assessRunnerResultLine(run.validation) : assessValidationLine(run.validation);
   const canValidate = assessCanValidate(run);
   const validateLabel = assessValidateLabel(run);
   const scopeLines = assessRunScopeLines(run, earlier);
@@ -187,11 +212,14 @@ function RunRow({
           </Pill>
         )}
       </div>
-      <div className="text-[11.5px] text-fg-3">
+      <div className="break-words text-[11.5px] text-fg-3" data-testid={run.runner ? "assess-run-runner-where" : undefined}>
         {held
           ? `${run.target ? `${run.target} · ` : ""}not started`
-          : `${toolMeta(run.tool).label} · ${assessRunWhere(run)}${run.seeded ? "" : " · task pasted by hand"}`}
+          : run.runner
+            ? llmrtRunnerWhere(run.runner)
+            : `${toolMeta(run.tool).label} · ${assessRunWhere(run)}${run.seeded ? "" : " · task pasted by hand"}`}
       </div>
+      {run.runner && <RunnerProgress run={run} />}
       {(scopeLines.scope || scopeLines.previous) && (
         <div className="break-words text-[11.5px] text-fg-3" data-testid="assess-run-scope">
           {scopeLines.scope}
@@ -200,7 +228,7 @@ function RunRow({
         </div>
       )}
       <AssessRunExtras run={run} runs={runs} />
-      <div className="text-[11.5px] text-fg-2">{held ? state.next : importLine || state.next}</div>
+      <div className="text-[11.5px] text-fg-2">{held ? state.next : run.runner ? llmrtRunnerNext(run.runner) || state.next : importLine || state.next}</div>
       {held && run.held && (
         <ul className="m-0 list-none space-y-0.5 p-0 text-[11.5px] text-fg-2" data-testid="assess-run-held">
           {run.held.rules.map((r) => (
@@ -283,10 +311,10 @@ function RunRow({
             size="sm"
             iconLeft={Square}
             confirmLabel="Stop the run?"
-            armedNote="Closes the run's terminal. Work the agent has not saved is lost; the run and anything it already wrote stay."
+            armedNote={run.runner ? "Stops sending requests. What was sent so far is kept and its result is written." : "Closes the run's terminal. Work the agent has not saved is lost; the run and anything it already wrote stay."}
             timeoutMs={8000}
             loading={busy}
-            onConfirm={() => void post(ASSESS_STOP_PATH, { run: run.id }, "The run has no terminal to stop.")}
+            onConfirm={() => void post(ASSESS_STOP_PATH, { run: run.id }, run.runner ? "The run is not going any more." : "The run has no terminal to stop.")}
             ariaLabel={`Stop the ${run.kind_title} run`}
           >
             Stop
@@ -329,12 +357,12 @@ function RunRow({
           ))}
         {canDeleteData && (
           <ConfirmButton
-            variant="danger-outline"
+            variant={run.runner ? "secondary" : "danger-outline"}
             armedVariant="danger"
             size="sm"
             iconLeft={Trash2}
             confirmLabel="Delete evidence?"
-            armedNote="Deletes the checked model and git snapshots stored for this run. The run, its report and its findings stay."
+            armedNote={run.runner ? "Deletes the stored result and the attempts recorded for this run, and its result files in the project's run folder. The run stays on the list." : "Deletes the checked model and git snapshots stored for this run. The run, its report and its findings stay."}
             timeoutMs={8000}
             loading={busy}
             onConfirm={() => void post(ASSESS_DELETE_DATA_PATH, { run: run.id }, "The run is no longer listed.")}

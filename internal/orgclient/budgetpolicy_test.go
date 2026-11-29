@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -992,5 +993,148 @@ func TestFetchBudgetPolicyReMeasuredBaselineReachesTheNode(t *testing.T) {
 	}
 	if eff.Baseline.MonthlyUSD != idleSpend {
 		t.Fatalf("composed baseline = %v, want %v", eff.Baseline.MonthlyUSD, idleSpend)
+	}
+}
+
+// --- one ledger across the gateway and the rail (W2-LEDGER) ---
+
+func advertisedCaps(bs *budgetServer) map[string]bool {
+	out := map[string]bool{}
+	caps, _ := bs.gotCaps.Load().([]string)
+	for _, v := range caps {
+		for _, tok := range strings.Split(v, ",") {
+			out[strings.TrimSpace(tok)] = true
+		}
+	}
+	return out
+}
+
+// TestBudgetPolicyLedgerCapabilityFollowsComposition: the node advertises
+// orgcontract.BudgetLedgerCapability only once the composition root says its
+// guard composes the gateway figure, and the figures of the accepted body
+// read back through GatewayLedgerFigures for the accepting epoch only.
+func TestBudgetPolicyLedgerCapabilityFollowsComposition(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	bs := newBudgetServer(t)
+	c, s, _ := enrolledClient(t, bs.srv.URL)
+	pinRoutingKey(t, s, encodeStdKey(pub))
+	body := budgetBody(9, 1_000)
+	body.Caps[0].GatewayLedger = true
+	body.Caps[0].GatewayCommittedUSDMicros = 2_500_000
+	body.Caps[0].GatewayCommittedTokens = 250
+	body.Caps[0].GatewayCommittedAsOf = time.Now().UTC().Truncate(time.Minute).Format(time.RFC3339)
+	doc, err := orgcontract.SignBudgetPolicy(priv, "org-1", "scim-42", body)
+	if err != nil {
+		t.Fatalf("SignBudgetPolicy: %v", err)
+	}
+	bs.doc.Store(&doc)
+
+	if _, err := c.FetchBudgetPolicy(context.Background()); err != nil {
+		t.Fatalf("FetchBudgetPolicy: %v", err)
+	}
+	if advertisedCaps(bs)[orgcontract.BudgetLedgerCapability] || c.BudgetLedgerComposition() {
+		t.Fatalf("advertised %s before the composition was wired", orgcontract.BudgetLedgerCapability)
+	}
+	c.SetBudgetLedgerComposition(true)
+	if _, err := c.FetchBudgetPolicy(context.Background()); err != nil {
+		t.Fatalf("FetchBudgetPolicy: %v", err)
+	}
+	got := advertisedCaps(bs)
+	if !got[orgcontract.BudgetLedgerCapability] || !got[orgcontract.BudgetGrantCapability] {
+		t.Fatalf("policy_caps = %v, want the ledger token beside the grant token", got)
+	}
+
+	identity, active, err := CurrentBudgetIdentity(context.Background(), s)
+	if err != nil || !active {
+		t.Fatalf("CurrentBudgetIdentity: %v %v", active, err)
+	}
+	figs, err := GatewayLedgerFigures(context.Background(), s, identity.Binding)
+	if err != nil {
+		t.Fatalf("GatewayLedgerFigures: %v", err)
+	}
+	if !figs.Monthly.GatewayLedger || figs.Monthly.USDMicros != 2_500_000 || figs.Monthly.Tokens != 250 || figs.Daily.GatewayLedger {
+		t.Fatalf("figures = %+v, want the monthly cap's gateway figure", figs)
+	}
+	if other, _ := GatewayLedgerFigures(context.Background(), s, "another-epoch"); other.Any() {
+		t.Fatal("a body accepted under another enrollment epoch must not compose")
+	}
+	if none, _ := GatewayLedgerFigures(context.Background(), nil, identity.Binding); none.Any() {
+		t.Fatal("no store, no figures")
+	}
+}
+
+// TestOldNodeIgnoresNewRailFields pins both compat directions of the additive
+// one-ledger fields. A body that carries none of them verifies byte for byte
+// on a node that knows them (a new node against an old server, or any node
+// that did not advertise the token). A body that DOES carry them would fail an
+// old node's signature check (it drops the unknown keys and re-marshals
+// shorter bytes), which is exactly why the server populates them only for a
+// fetch that advertised orgcontract.BudgetLedgerCapability.
+func TestOldNodeIgnoresNewRailFields(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+	decode := func(raw []byte) orgcontract.BudgetPolicyDoc {
+		t.Helper()
+		var d orgcontract.BudgetPolicyDoc
+		if err := json.Unmarshal(raw, &d); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		return d
+	}
+	// An old node: it knows none of the four keys, so they vanish on its decode.
+	oldNodeView := func(raw []byte) orgcontract.BudgetPolicyDoc {
+		t.Helper()
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		caps, _ := m["caps"].([]any)
+		for _, c := range caps {
+			cm := c.(map[string]any)
+			for _, k := range []string{"gateway_ledger", "gateway_committed_usd_micros", "gateway_committed_tokens", "gateway_committed_as_of"} {
+				delete(cm, k)
+			}
+		}
+		stripped, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return decode(stripped)
+	}
+
+	plain, err := orgcontract.SignBudgetPolicy(priv, "org-1", "scim-42", budgetBody(3, 500))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(plain)
+	if strings.Contains(string(raw), "gateway_") {
+		t.Fatalf("a body without the fields must not render them: %s", raw)
+	}
+	if err := orgcontract.VerifyBudgetPolicy(pub, "org-1", "scim-42", decode(raw)); err != nil {
+		t.Fatalf("new node, plain body: %v", err)
+	}
+	if err := orgcontract.VerifyBudgetPolicy(pub, "org-1", "scim-42", oldNodeView(raw)); err != nil {
+		t.Fatalf("old node, plain body: %v", err)
+	}
+
+	withLedger := budgetBody(3, 500)
+	withLedger.Caps[0].GatewayLedger = true
+	withLedger.Caps[0].GatewayCommittedUSDMicros = 1
+	withLedger.Caps[0].GatewayCommittedAsOf = "2026-11-26T12:00:00Z"
+	populated, err := orgcontract.SignBudgetPolicy(priv, "org-1", "scim-42", withLedger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = json.Marshal(populated)
+	if err := orgcontract.VerifyBudgetPolicy(pub, "org-1", "scim-42", decode(raw)); err != nil {
+		t.Fatalf("new node, populated body: %v", err)
+	}
+	if err := orgcontract.VerifyBudgetPolicy(pub, "org-1", "scim-42", oldNodeView(raw)); err == nil {
+		t.Fatal("an old node verified a body carrying fields it cannot know; the server's token gate would be unnecessary, re-check the canonicalisation rule")
 	}
 }

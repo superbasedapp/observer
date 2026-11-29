@@ -4,7 +4,11 @@
 // (internal/orgserver/orgeval). It holds the Sample/Score/Result/Spec types,
 // the scorer registry (exact_match, contains, icontains, regex_match,
 // json_valid, non_empty, status_ok, latency_under, cost_under, llm_judge),
-// and the Run/Summarize orchestration.
+// the Run/Summarize orchestration, the packaged scorer library and its
+// catalog (library.go: faithfulness, relevance, agent_judge, trajectory,
+// tool_call) and windowed judge scoring (window.go: an input over the judge
+// window is judged in windows and aggregated, or recorded not scored, never
+// truncated; lane W2-EVALS).
 //
 // This package imports no database/sql, net/http, or fsnotify — persistence
 // and the judge's outbound network call are the caller's responsibility,

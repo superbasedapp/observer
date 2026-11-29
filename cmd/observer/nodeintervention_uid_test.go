@@ -70,7 +70,7 @@ func TestNodeInterventionAuthorityCallersUseTheUIDHelper(t *testing.T) {
 			return true
 		})
 	}
-	if helper < 3 {
-		t.Fatalf("%d nodeInterventionAuthority calls pass nodeInterventionAuthorityUID(), want the launch, posture and control-line callers", helper)
+	if helper < 4 {
+		t.Fatalf("%d nodeInterventionAuthority calls pass nodeInterventionAuthorityUID(), want the launch, posture, control-line and controller callers", helper)
 	}
 }

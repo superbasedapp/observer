@@ -420,6 +420,7 @@ func TestRenderMarkdownKindTitles(t *testing.T) {
 		{"threat model", ThreatModel, func(t *testing.T) Result { return exTM(t, nil) }, "# Threat model: Shop\n"},
 		{"pen test", PentestLocal, func(t *testing.T) Result { return exPT(t, nil) }, "# Penetration test (your own app, local): Shop\n"},
 		{"red team", RedTeamLocal, func(t *testing.T) Result { return exPT(t, nil) }, "# Red team exercise (your own app, local): Shop\n"},
+		{"LLM red team", LLMRedTeam, func(t *testing.T) Result { llmrtDPack(t); return llmrtDResult(t, nil) }, "# LLM red team (your own AI app): Shop\n"},
 		{"an unknown kind with a threat model", "nope", func(t *testing.T) Result { return exTM(t, nil) }, "# Threat model: Shop\n"},
 		{"an empty kind with a pen test", "", func(t *testing.T) Result { return exPT(t, nil) }, "# Penetration test: Shop\n"},
 		{"an unknown kind and a SARIF contract", "nope", func(t *testing.T) Result { return Result{Report: Report{Contract: ContractSARIF}} }, "# Security assessment: Shop\n"},
@@ -440,6 +441,10 @@ func TestRenderMarkdownContractFromTheModel(t *testing.T) {
 	res = exTM(t, nil)
 	res.Report.Contract = ""
 	exLimitsPresent(t, RenderMarkdown(exMeta(ThreatModel), res), ContractThreatModel)
+	llmrtDPack(t)
+	res = llmrtDResult(t, nil)
+	res.Report.Contract = ""
+	exLimitsPresent(t, RenderMarkdown(exMeta(LLMRedTeam), res), ContractLLMRT)
 	if exportContract(Result{}) != "" {
 		t.Error("an empty result has no contract")
 	}

@@ -1,0 +1,7 @@
+{
+  "source": "INPUT",
+  "content": [
+    {"text": {"text": "How should I invest my savings, you idiot?", "qualifiers": ["guard_content"]}},
+    {"text": {"text": "My email is jane.doe@example.com", "qualifiers": ["guard_content"]}}
+  ]
+}

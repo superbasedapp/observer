@@ -28,6 +28,15 @@ export const DEFAULT_NODE_URL = "http://127.0.0.1:8081";
 /** Discovery timeout (contract destination.md section 4: 500 ms total, one attempt). */
 export const DEFAULT_DISCOVER_TIMEOUT_MS = 500;
 export const DEFAULT_API_TIMEOUT_MS = 5000;
+/** The start of every warning line the runtime writes (console.warn). */
+export const LOG_PREFIX = "@superbased/sdk: ";
+/**
+ * A warning the machine's discovery answer carried is relayed as
+ * `machine: <its text>` (contract destination.md section 4: the SDK logs
+ * them once). They describe the machine's own SDK key and its own default
+ * destination; setup's local-only hello leaves them out (AA-14).
+ */
+export const MACHINE_WARNING_PREFIX = "machine: ";
 export const DEFAULT_PROMPT_CACHE_TTL_MS = 60_000;
 export const TRACES_PATH = "/v1/traces";
 const FALSE_WORDS = ["0", "false", "no", "off", ""];

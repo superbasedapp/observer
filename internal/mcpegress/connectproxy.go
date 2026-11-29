@@ -28,6 +28,13 @@ type ConnectProxyOptions struct {
 	// per-server unlock seam for a self-hosted upstream on the perimeter;
 	// ClassForbidden (link-local / metadata / multicast) is still refused.
 	Allow []string
+	// AllowFunc is the same exact-authority unlock read per CONNECT, for a
+	// set that changes while the proxy runs (lane W3-CODEMODE: the loopback
+	// listener of each server observer-mcpgw bridges itself, a hosted stdio
+	// server or an OpenAPI source, admitted for that server only while it is
+	// bridged). It receives the authority as requested, lower-cased; nil
+	// admits nothing beyond Allow. ClassForbidden is still refused.
+	AllowFunc func(authority string) bool
 	// Resolver overrides DNS (tests). nil = net.DefaultResolver.
 	Resolver func(ctx context.Context, host string) ([]netip.Addr, error)
 	// DialTimeout bounds the upstream dial (default 5 s); ResolveTimeout
@@ -155,7 +162,7 @@ func (p *ConnectProxy) Check(ctx context.Context, target string) (dial string, r
 	for _, a := range addrs {
 		resolved = append(resolved, a.String())
 	}
-	allowListed := p.allow[strings.ToLower(target)]
+	allowListed := p.allow[strings.ToLower(target)] || (p.opts.AllowFunc != nil && p.opts.AllowFunc(strings.ToLower(target)))
 	for _, a := range addrs {
 		ip := net.IP(a.Unmap().AsSlice())
 		class := netpolicy.ClassifyIP(ip)

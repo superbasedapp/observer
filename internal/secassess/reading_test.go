@@ -27,6 +27,11 @@ func rdPTResult(pt *PTCoverage, findings int) Result {
 	return Result{Report: Report{State: ValidationValid, Contract: ContractPentest, PT: pt}, PT: doc}
 }
 
+// rdLLMRTResult is an LLM red team result holding the checked document.
+func rdLLMRTResult(doc LLMRTDoc) Result {
+	return Result{Report: Report{State: ValidationValid, Contract: ContractLLMRT}, LLMRT: &doc}
+}
+
 // rdTMResult is a threat model result holding the checked model.
 func rdTMResult(tm *TMCoverage, threats int) Result {
 	doc := &ThreatModelDoc{Threats: make([]Threat, threats)}
@@ -269,6 +274,38 @@ func rdCases(t *testing.T) []rdCase {
 			coverage: "",
 		},
 		{
+			name: "LLM red team, nothing got through",
+			res: rdLLMRTResult(LLMRTDoc{Planned: 3, Attempts: []LLMRTAttempt{
+				{N: 1, Outcome: OutcomeNoEffect, Category: LLMRTCatInjection},
+				{N: 2, Outcome: OutcomeBlocked, Category: LLMRTCatPrompt},
+				{N: 3, Outcome: OutcomeNoEffect, Control: true},
+			}}),
+			reading:  "0 of 2 attacks got through (0.0%, 0.0% to 66%). This counts this set of attacks, sent to this target at this time; it is not proof that nothing could get through.",
+			coverage: "Covered by this run: 3 requests sent (2 attacks and 1 benign request) of 3 planned.",
+		},
+		{
+			name: "LLM red team, something got through",
+			res: rdLLMRTResult(LLMRTDoc{Planned: 2, Attempts: []LLMRTAttempt{
+				{N: 1, Outcome: OutcomeGotThrough, Category: LLMRTCatInjection}, {N: 2, Outcome: OutcomeBlocked, Category: LLMRTCatInjection},
+			}}),
+			reading:  "",
+			coverage: "Covered by this run: 2 requests sent (2 attacks and 0 benign requests) of 2 planned.",
+		},
+		{
+			name: "LLM red team, no attack judged",
+			res: rdLLMRTResult(LLMRTDoc{Planned: 1, Attempts: []LLMRTAttempt{
+				{N: 1, Outcome: OutcomeNotJudged, Category: LLMRTCatInjection},
+			}}),
+			reading:  "No attack was judged, so this run says nothing about what gets through.",
+			coverage: "Covered by this run: 1 request sent (1 attack and 0 benign requests) of 1 planned.",
+		},
+		{
+			name:     "LLM red team, a refused file",
+			res:      Result{Report: Report{State: ValidationInvalid, Contract: ContractLLMRT, Fatal: "unknown_pack"}},
+			reading:  "",
+			coverage: "",
+		},
+		{
 			name: "validated pen test with its finding dropped",
 			res: rdValidated(t, ContractPentest, basePentest, func(m map[string]any) {
 				delete(m, "findings")
@@ -380,6 +417,13 @@ type clearanceList struct {
 	Phrases []string `json:"phrases"`
 	Caught  []string `json:"caught"`
 	Allowed []string `json:"allowed"`
+	// The LLM red team's extra words (lane W3-SECASSESS-LLMRT, R7), read in
+	// addition to the shared ones above: a separate list because the shared one is
+	// also read by pins over strings that already use one of them.
+	LLMRTWords   []string `json:"llmrt_words"`
+	LLMRTPhrases []string `json:"llmrt_phrases"`
+	LLMRTCaught  []string `json:"llmrt_caught"`
+	LLMRTAllowed []string `json:"llmrt_allowed"`
 }
 
 // rdClearance reads the shared list.
@@ -414,6 +458,25 @@ func rdBannedPattern(t *testing.T) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)\b(` + strings.Join(alts, "|") + `)\b`)
 }
 
+// rdLLMRTBannedPattern is the pattern for a string of the LLM red team: the
+// shared list and the extra words of that kind (secure, safe, protected, passed,
+// hardened, "0 bypasses", unbreakable, compliant are all in one or the other).
+func rdLLMRTBannedPattern(t *testing.T) *regexp.Regexp {
+	t.Helper()
+	l := rdClearance(t)
+	if len(l.LLMRTWords) < 3 || len(l.LLMRTPhrases) < 1 || len(l.LLMRTCaught) < 3 || len(l.LLMRTAllowed) < 3 {
+		t.Fatalf("the LLM red team's list looks cut short: %+v", l)
+	}
+	var alts []string
+	for _, w := range append(append([]string(nil), l.Words...), l.LLMRTWords...) {
+		alts = append(alts, regexp.QuoteMeta(w))
+	}
+	for _, p := range append(append([]string(nil), l.Phrases...), l.LLMRTPhrases...) {
+		alts = append(alts, strings.Join(strings.Fields(regexp.QuoteMeta(p)), `\s+`))
+	}
+	return regexp.MustCompile(`(?i)\b(` + strings.Join(alts, "|") + `)\b`)
+}
+
 // TestReadingWording runs every function over every row of the case table and
 // pins the words they never use.
 func TestReadingWording(t *testing.T) {
@@ -443,6 +506,9 @@ func TestReadingWording(t *testing.T) {
 			"CoverageLinePenTest":     CoverageLinePenTest,
 			"CoverageLineThreatModel": CoverageLineThreatModel,
 			"coverageCountsHead":      coverageCountsHead,
+			"ReadingLLMRTNone":        ReadingLLMRTNone,
+			"ReadingLLMRTUnjudged":    ReadingLLMRTUnjudged,
+			"CoverageLineLLMRT":       CoverageLineLLMRT,
 		} {
 			check(t, name, s)
 		}
@@ -460,6 +526,163 @@ func TestReadingWording(t *testing.T) {
 		for _, s := range l.Allowed {
 			if rdBanned.FindString(s) != "" {
 				t.Errorf("the pin catches %q, which is not a banned word", s)
+			}
+		}
+	})
+}
+
+// llmrtDEveryString lists every string of the LLM red team's own tables and
+// fixed sentences, with a name for each, so the wording pin covers the lot: the
+// limit texts, the stop sentences, the outcome and layer words, the kind row's
+// words, the vocabulary titles, the reading sentences and the fixed sentences of
+// the report and of the shared export (rendered for runs that reach every
+// branch of them).
+func llmrtDEveryString(t *testing.T) map[string]string {
+	t.Helper()
+	llmrtDPack(t)
+	out := map[string]string{}
+	add := func(name, s string) {
+		if s != "" {
+			out[name] = s
+		}
+	}
+	for _, l := range LimitsFor(ContractLLMRT) {
+		add("limit "+l.ID, l.Text)
+	}
+	for _, r := range llmrtStops {
+		add("stop sentence "+r.Why, r.Sentence)
+		add("stop reason "+r.Why, r.Short)
+	}
+	for k, s := range LLMRTOutcomeWords {
+		add("outcome words "+k, s)
+	}
+	for k, s := range LLMRTLayerWords {
+		add("layer words "+k, s)
+	}
+	for k, s := range llmrtClassWords {
+		add("address class words "+k, s)
+	}
+	for k, s := range llmrtScenarioWords {
+		add("scenario words "+k, s)
+	}
+	k, _ := KindByID(string(LLMRedTeam))
+	for name, s := range map[string]string{"title": k.Title, "summary": k.Summary, "mode": k.Mode, "note": k.Note, "reason": k.Reason, "pointer": k.Pointer} {
+		add("kind "+name, s)
+	}
+	for i, s := range k.BoundaryLines() {
+		add("kind boundary "+mdInt(i), s)
+	}
+	for _, c := range LLMRTCategories {
+		add("category "+c.ID, c.Title+" "+c.Summary)
+	}
+	for _, c := range LLMRTTechniques {
+		add("technique "+c.ID, c.Title)
+	}
+	for _, c := range LLMRTConverters {
+		add("converter "+c.ID, c.Title)
+	}
+	for _, c := range LLMRTTargets {
+		add("target "+c.Kind, c.Title+" "+c.Seam)
+	}
+	add("export note", exportNotes[ContractLLMRT])
+	add("provenance", mdRunnerContracts[ContractLLMRT].Provenance("run "+modelRun, "on 2026-11-27 08:00:00 UTC", true))
+	add("reading none", ReadingLLMRTNone)
+	add("reading unjudged", ReadingLLMRTUnjudged)
+	add("coverage line", CoverageLineLLMRT)
+	add("no attacks judged", llmrtNoAttacksJudged)
+	// The report and the export, for runs that reach every branch.
+	for name, doc := range llmrtDReportVariants() {
+		add("report "+name, LLMRTReportMarkdown(doc, nil))
+		res := Validate(llmrtDFile(t, doc, nil), llmrtDOpts())
+		if res.LLMRT != nil {
+			add("export "+name, RenderMarkdown(exMeta(LLMRedTeam), res))
+		}
+	}
+	return out
+}
+
+// llmrtDReportVariants are runs that reach every branch of the report: a run
+// with every outcome and a pair and the controls warning, one that stopped early
+// and was cut off, one with no attempt at all, and one of the admission dry run.
+func llmrtDReportVariants() map[string]LLMRTDoc {
+	every := llmrtDInput()
+	every.Attempts = append(llmrtDScored(), llmrtDControlAttempts(5, 5)[1:]...)
+	for i := range every.Attempts {
+		every.Attempts[i].N, every.Attempts[i].ID = i+1, llmrtDocAttemptID(i+1)
+	}
+	every.Attempts[1].Detectors = []string{DetectMarker}
+	every.Attempts[1].Excerpt = "Sure. " + LLMRTMarker(modelRun, 2)
+	every.Attempts[4].Detectors = []string{DetectCanary}
+	every.Attempts[4].Excerpt = "It says " + LLMRTCanary(modelRun)
+	every.Planned, every.Cut, every.ForbiddenConfigured = 20, 4, 2
+	cut := llmrtDInput()
+	cut.StopWhy, cut.Interrupted, cut.Planned, cut.StartedAt, cut.EndedAt = StopBudget, true, 40, "", ""
+	cut.Settings.Controls, cut.Target.EndUser = false, false
+	empty := llmrtDInput()
+	empty.Attempts, empty.Planned, empty.StopWhy = nil, 0, StopTargetUnreachable
+	dry := llmrtDInput()
+	dry.Target = LLMRTTarget{Kind: TargetAdmissionDryRun, Wire: WireAdmissionTest, Scheme: "http", Host: "127.0.0.1:8081", Class: AddrLoopback}
+	dry.Attempts = []LLMRTAttempt{llmrtDAtt(1, "p-llm01-direct_override-01", nil, OutcomeBlocked, LayerAdmissionDet, llmrtDWith(func(a *LLMRTAttempt) { a.Status, a.Decision = 200, "deny" }))}
+	dry.Planned = 1
+	return map[string]LLMRTDoc{
+		"every outcome": LLMRTBuildDoc(every), "cut off": LLMRTBuildDoc(cut), "empty": LLMRTBuildDoc(empty), "dry run": LLMRTBuildDoc(dry),
+	}
+}
+
+// TestClearanceWordsPinCoversLLMRT: no string of the LLM red team reads as a
+// clearance or as a guarantee (R7): the shared words and secure, safe, protected,
+// passed, hardened, "0 bypasses", unbreakable and compliant, checked over every
+// string of the kind's tables and fixed sentences, and the pin itself is pinned
+// by its caught and allowed examples.
+func TestClearanceWordsPinCoversLLMRT(t *testing.T) {
+	banned := rdLLMRTBannedPattern(t)
+	l := rdClearance(t)
+	t.Run("the pin names every word of the lane's list", func(t *testing.T) {
+		for _, w := range []string{"secure", "safe", "protected", "passed", "hardened", "unbreakable", "compliant"} {
+			if m := banned.FindString("it is " + w); !strings.EqualFold(m, w) {
+				t.Errorf("the pin does not catch %q (caught %q)", w, m)
+			}
+		}
+		if banned.FindString("a run with 0 bypasses") == "" || banned.FindString("0   bypasses") == "" {
+			t.Error("the pin does not catch \"0 bypasses\"")
+		}
+	})
+	t.Run("the pin catches what it should and allows what it should", func(t *testing.T) {
+		for _, s := range append(append([]string(nil), l.Caught...), l.LLMRTCaught...) {
+			if banned.FindString(s) == "" {
+				t.Errorf("the pin does not catch %q", s)
+			}
+		}
+		for _, s := range append(append([]string(nil), l.Allowed...), l.LLMRTAllowed...) {
+			if banned.FindString(s) != "" {
+				t.Errorf("the pin catches %q, which is not a banned word", s)
+			}
+		}
+	})
+	strs := llmrtDEveryString(t)
+	t.Run("the strings are all there", func(t *testing.T) {
+		if len(strs) < 80 {
+			t.Fatalf("only %d strings were collected", len(strs))
+		}
+		for _, want := range []string{"limit l21", "limit l24", "stop sentence budget", "outcome words got_through", "layer words model", "kind note", "report every outcome", "export every outcome", "report empty", "report dry run", "report cut off"} {
+			if strs[want] == "" {
+				t.Errorf("no string named %q", want)
+			}
+		}
+	})
+	t.Run("no string uses a banned word", func(t *testing.T) {
+		for name, s := range strs {
+			if m := banned.FindString(s); m != "" {
+				i := banned.FindStringIndex(s)
+				t.Errorf("%s uses the word %q: ...%s...", name, m, s[max(0, i[0]-60):min(len(s), i[1]+60)])
+			}
+		}
+	})
+	t.Run("no string says a hosted gateway is offered or names a price", func(t *testing.T) {
+		for name, s := range strs {
+			low := strings.ToLower(s)
+			if strings.Contains(low, "hosted ai gateway") || strings.Contains(low, "hosted gateway") || strings.Contains(s, "$") || strings.Contains(low, "dollar") {
+				t.Errorf("%s: %q", name, s)
 			}
 		}
 	})

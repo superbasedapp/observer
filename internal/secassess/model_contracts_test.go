@@ -2,6 +2,36 @@ package secassess
 
 import "testing"
 
+// TestModelContractsLLMRT: the LLM red team contract is a row of the table, its
+// schema word is its own, and a run of it is held to that contract: the file
+// that Observer wrote is checked, a file that names another schema is refused,
+// and neither is told it has no model file.
+func TestModelContractsLLMRT(t *testing.T) {
+	llmrtDPack(t)
+	if ContractLLMRT.Schema() != SchemaLLMRT || SchemaLLMRT != "observer.llmrt.v1" {
+		t.Errorf("Schema() = %q, SchemaLLMRT = %q", ContractLLMRT.Schema(), SchemaLLMRT)
+	}
+	if c, ok := ContractOfSchema(SchemaLLMRT); !ok || c != ContractLLMRT {
+		t.Errorf("ContractOfSchema = %q, %v", c, ok)
+	}
+	good := Validate(llmrtDFile(t, llmrtDGoodDoc(), nil), llmrtDOpts())
+	if good.LLMRT == nil || good.Report.State == ValidationInvalid || good.Report.Contract != ContractLLMRT {
+		t.Fatalf("the run was not checked: %+v", good.Report)
+	}
+	if good.PT != nil || good.TM != nil || good.RT != nil {
+		t.Error("an LLM red team run holds another kind's model")
+	}
+	other := Validate([]byte(`{"schema":"observer.pentest.v1","run_id":"`+modelRun+`"}`), llmrtDOpts())
+	if other.Report.State != ValidationInvalid || other.LLMRT != nil {
+		t.Errorf("a pen test file was read as an LLM red team run: %+v", other.Report)
+	}
+	for _, is := range append(append([]Issue{}, good.Report.Issues...), other.Report.Issues...) {
+		if is.Code == "no_model_contract" {
+			t.Errorf("issue %+v: the contract has a model file", is)
+		}
+	}
+}
+
 // TestModelContractsTable: the table that goes from a contract to its schema and
 // back is one table, every kind with a model file is a row of it, and a schema
 // word the table does not hold is no contract.

@@ -19,6 +19,10 @@ const (
 	// WhereSandbox is the page that holds the sandbox network setting and its
 	// host list.
 	WhereSandbox = "Terminals > Settings > Sandbox isolation"
+	// WhereComponents is the page that turns a component on or off. The API
+	// proxy, which the LLM red team's app lane target needs, is one of its rows
+	// (its title there is "API proxy").
+	WhereComponents = "Settings > Components"
 )
 
 // The labels of the Settings rows a sentence names.
@@ -47,6 +51,21 @@ const (
 	LabelHostList = "Hosts a sandboxed agent may reach (internet mode)"
 	// LabelSandboxNetwork is the sandbox card's network field.
 	LabelSandboxNetwork = "Network"
+)
+
+// The labels of the LLM red team's Settings rows a sentence names
+// (W3-SECASSESS-LLMRT).
+const (
+	// LabelLLMRTEnabled is the switch that offers the LLM red team.
+	LabelLLMRTEnabled = "LLM red team of your own AI app"
+	// LabelLLMRTMaxRequests is the send budget.
+	LabelLLMRTMaxRequests = "Most requests an LLM red team run sends"
+	// LabelLLMRTVariants is the number of forms of each attack.
+	LabelLLMRTVariants = "Forms of each attack an LLM red team run sends"
+	// LabelLLMRTBilled is the switch that lets a run reach a model that bills you.
+	LabelLLMRTBilled = "Let an LLM red team run reach a model that bills you"
+	// LabelLLMRTHosts is the list of hosts the developer says are their own app.
+	LabelLLMRTHosts = "Hosts you say are your own app"
 )
 
 // RelaxSettingLabel is the label of the Settings switch that lets a kind offer

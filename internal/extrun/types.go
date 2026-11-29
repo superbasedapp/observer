@@ -211,6 +211,17 @@ type ExecFacts struct {
 	// Containment is the containment block of the run record: the rung of
 	// the ordered table that held the run, and what it found.
 	Containment Containment
+	// CPU and CPUMeasured, PeakMemoryBytes and PeakMemoryMeasured, and
+	// Startup and StartupMeasured are what the run used and how long it
+	// took to start, as the executor read them (see Result). A value whose
+	// Measured flag is false is not a reading; the Runner records it as
+	// zero.
+	CPU                time.Duration
+	CPUMeasured        bool
+	PeakMemoryBytes    int64
+	PeakMemoryMeasured bool
+	Startup            time.Duration
+	StartupMeasured    bool
 }
 
 // Executor is the one exec seam. The production implementation lives in
@@ -375,4 +386,37 @@ type Result struct {
 	// Containment names the rung of the ordered containment table that held
 	// the run and what it found (survivors, swept processes, the cgroup).
 	Containment Containment
+	// CPU is the CPU time (user and system) everything in the run used,
+	// read after the run from the mechanism that held it: today only a
+	// per-run cgroup v2 on Linux (its cpu.stat usage_usec, which also counts
+	// the few milliseconds the trampoline, and a launcher, spent in the
+	// cgroup before the program's exec). CPUMeasured is false, and CPU zero,
+	// on every other rung and OS, and when the read failed.
+	CPU         time.Duration
+	CPUMeasured bool
+	// PeakMemoryBytes is the most memory the run's cgroup v2 was charged at
+	// once (memory.peak: anonymous memory, page cache and kernel memory),
+	// read after the run. PeakMemoryMeasured is false, and the value zero,
+	// where the cgroup has no memory controller, the kernel has no
+	// memory.peak (before Linux 5.19), on every other rung and OS, and when
+	// the read failed.
+	PeakMemoryBytes    int64
+	PeakMemoryMeasured bool
+	// Startup is the host-side launch latency: from the executor's start of
+	// the run (the instant Duration is measured from) to the program's
+	// process being started, so it includes the trampoline, the cgroup
+	// setup, a launcher's start (a transient systemd scope), the start of
+	// an isolation wrapper, and any containment rung that was tried and
+	// fell through. The end is the exec of the program succeeding where the
+	// executor sees it (a direct start returning; the exec-mode
+	// trampoline's close-on-exec status pipe closing; on Windows, the
+	// program resumed inside its job object), and the trampoline's report
+	// just before that exec under the not-contained rung's supervisor.
+	// Where an isolation provider wrapped the plan, the process started is
+	// the wrapper: what the wrapper does before it execs the program is not
+	// in it. It is NOT the program's own warm-up (an interpreter loading, a
+	// JIT compiling): that is in Duration only. StartupMeasured is false,
+	// and Startup zero, when the program never started.
+	Startup         time.Duration
+	StartupMeasured bool
 }

@@ -200,6 +200,11 @@ type Run struct {
 	Objective      string   `json:"objective,omitempty"`
 	RetestOf       string   `json:"retest_of,omitempty"`
 	RetestFindings []string `json:"retest_findings,omitempty"`
+
+	// Runner belongs to the LLM red team (lane W3-SECASSESS-LLMRT): the record of
+	// an Observer-run job, which has no terminal, no tool and no sandbox. nil for
+	// every other run. Tool, Handle and Backend stay empty for such a run.
+	Runner *RunnerRecord `json:"runner,omitempty"`
 }
 
 // RunSets are the preset ids (the settings' own words) a model run was asked
@@ -345,7 +350,16 @@ func NewRunID() string {
 // fields; the file keeps the newest MaxRuns. A run needs a valid id (mint one
 // with NewRunID) that is not already recorded.
 func (s *Store) Record(r Run, now time.Time) (Run, error) {
-	out, err := s.record(r, now)
+	return s.RecordGuarded(r, now, nil)
+}
+
+// RecordGuarded is Record with a check that reads the runs already recorded under
+// the same cross-process lock that appends the new one: when guard returns an
+// error nothing is written and the error is returned. A check made before the
+// lock could be passed by two processes at once; this one cannot (the LLM red
+// team's single run per node).
+func (s *Store) RecordGuarded(r Run, now time.Time, guard func(existing []Run) error) (Run, error) {
+	out, err := s.record(r, now, guard)
 	if err == nil {
 		// Side data of runs that fell out of the record goes with them.
 		s.PruneSide(0, now)
@@ -353,7 +367,7 @@ func (s *Store) Record(r Run, now time.Time) (Run, error) {
 	return out, err
 }
 
-func (s *Store) record(r Run, now time.Time) (Run, error) {
+func (s *Store) record(r Run, now time.Time, guard func(existing []Run) error) (Run, error) {
 	if !secassess.ValidRunID(r.ID) {
 		return r, errors.New("secassesssvc.Record: bad run id")
 	}
@@ -382,6 +396,11 @@ func (s *Store) record(r Run, now time.Time) (Run, error) {
 	for _, have := range f.Runs {
 		if have.ID == r.ID {
 			return r, ErrDuplicateRun
+		}
+	}
+	if guard != nil {
+		if gerr := guard(f.Runs); gerr != nil {
+			return r, gerr
 		}
 	}
 	f.Runs = append(f.Runs, r)
@@ -557,6 +576,7 @@ func capRun(r Run) Run {
 	r.Helper, r.HelperSHA, r.ConfigSHA = clip(r.Helper, maxField), clip(r.HelperSHA, maxField), clip(r.ConfigSHA, maxField)
 	r.Objective = clip(r.Objective, secassess.MaxObjective*4) // characters in the bound, bytes in the clip
 	r.RetestOf, r.RetestFindings = clip(r.RetestOf, maxField), capRetestFindings(r.RetestFindings)
+	r.Runner = capRunner(r.Runner)
 	// Start is never cut here: Record refuses a start choice over its bound
 	// (ErrStartTooLong), and a stored run was recorded under that check.
 	return r
@@ -644,6 +664,11 @@ func (s *Store) read() (file, error) {
 // neither an open relaxation nor an audit row to write, which is what the
 // reconcile pass looks at). Only such runs are ever dropped for size.
 func droppable(r Run) bool {
+	// A job that is sending requests is in use: its record is what the stop route,
+	// the restart pass and the run row read.
+	if r.Runner.Running() {
+		return false
+	}
 	switch r.Phase {
 	case PhaseHeld, PhaseClaimed:
 		return false

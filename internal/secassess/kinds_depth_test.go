@@ -22,9 +22,9 @@ func TestKindDepthColumns(t *testing.T) {
 	}
 	for _, k := range Kinds() {
 		w, ok := want[k.ID]
-		if !k.Launchable {
+		if !k.Launchable || k.Runner() {
 			if k.WatchEnd || k.TimeBoxMinutes != 0 || len(k.StopWhen) != 0 || k.TreePolicy != "" {
-				t.Errorf("%s: a kind with no launch carries run columns", k.ID)
+				t.Errorf("%s: a kind with no launch, or one Observer runs itself, carries run columns", k.ID)
 			}
 			continue
 		}
@@ -181,7 +181,7 @@ func TestPromptBudget(t *testing.T) {
 	// replay section of at most 6 KiB.
 	const retestPin = 16 << 10
 	for _, k := range Kinds() {
-		if !k.Launchable {
+		if !k.Launchable || k.Runner() { // a runner has no prompt (TestRunnerKindHasNoPrompt)
 			continue
 		}
 		worst := 0

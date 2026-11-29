@@ -1,0 +1,1229 @@
+{
+ "tokenizer": "cl100k_base",
+ "counted_with": "gpt-tokenizer@2.9.0 (MIT, bundles cl100k_base ranks), offline, via tokcount.cjs",
+ "rule": "words are lowercase ASCII letters joined by single spaces; cl100k's pre-tokenizer splits such text into one piece per word (' word'), so a text's token count is the first word's bare count plus every later word's spaced count. tokcount.cjs texts verifies the totals below against the real encoder.",
+ "seed": 1735288421,
+ "words": [
+  {
+   "w": "about",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "after",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "again",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "against",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "all",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "also",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "an",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "and",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "another",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "any",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "are",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "area",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "as",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "at",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "back",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "be",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "because",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "been",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "before",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "being",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "better",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "between",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "both",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "bright",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "business",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "but",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "by",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "came",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "can",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "careful",
+   "bare": 2,
+   "spaced": 1
+  },
+  {
+   "w": "case",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "change",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "city",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "clear",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "come",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "could",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "country",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "course",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "day",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "did",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "do",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "does",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "down",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "during",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "each",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "even",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "evening",
+   "bare": 2,
+   "spaced": 1
+  },
+  {
+   "w": "every",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "far",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "field",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "first",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "for",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "form",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "found",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "free",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "from",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "full",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "garden",
+   "bare": 2,
+   "spaced": 1
+  },
+  {
+   "w": "general",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "gentle",
+   "bare": 2,
+   "spaced": 1
+  },
+  {
+   "w": "get",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "go",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "good",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "great",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "green",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "group",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "half",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "hand",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "has",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "have",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "he",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "her",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "here",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "high",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "his",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "history",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "house",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "how",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "if",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "in",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "into",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "is",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "it",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "its",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "just",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "know",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "large",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "last",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "letter",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "level",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "life",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "light",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "like",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "line",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "little",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "local",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "long",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "made",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "make",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "man",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "many",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "market",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "may",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "me",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "men",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "might",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "model",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "more",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "morning",
+   "bare": 2,
+   "spaced": 1
+  },
+  {
+   "w": "most",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "much",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "music",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "must",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "my",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "need",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "never",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "new",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "no",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "not",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "now",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "number",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "of",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "off",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "old",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "on",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "once",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "one",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "only",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "open",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "or",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "orange",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "order",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "other",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "our",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "out",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "over",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "own",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "paper",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "part",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "people",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "plan",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "point",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "policy",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "power",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "problem",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "process",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "program",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "public",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "quiet",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "range",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "real",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "report",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "result",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "right",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "river",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "room",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "said",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "same",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "say",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "school",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "second",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "see",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "sense",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "service",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "she",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "should",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "silver",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "simple",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "since",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "small",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "so",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "some",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "state",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "still",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "story",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "street",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "study",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "such",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "summer",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "support",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "system",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "table",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "take",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "than",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "that",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "the",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "their",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "them",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "then",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "there",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "these",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "they",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "this",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "those",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "thought",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "three",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "through",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "time",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "to",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "too",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "toward",
+   "bare": 2,
+   "spaced": 1
+  },
+  {
+   "w": "two",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "under",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "up",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "upon",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "us",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "used",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "value",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "very",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "was",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "water",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "way",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "we",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "well",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "went",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "were",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "what",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "where",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "which",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "while",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "who",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "will",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "window",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "winter",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "with",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "work",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "world",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "year",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "years",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "yellow",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "you",
+   "bare": 1,
+   "spaced": 1
+  },
+  {
+   "w": "your",
+   "bare": 1,
+   "spaced": 1
+  }
+ ],
+ "sizes": [
+  {
+   "name": "200",
+   "target_tokens": 200,
+   "words": 200,
+   "tokens": 200,
+   "bytes": 1082,
+   "sha256": "45656daab4e30106f933bc5e71b636392c170dd4e492e16197c1be61eb5a4f0f"
+  },
+  {
+   "name": "1k",
+   "target_tokens": 1000,
+   "words": 1000,
+   "tokens": 1000,
+   "bytes": 5367,
+   "sha256": "f6b979b12f2dd5de3c4988e2a67f4be0b211a21c74d984909e91fb013ba1ff80"
+  },
+  {
+   "name": "2k",
+   "target_tokens": 2000,
+   "words": 2000,
+   "tokens": 2000,
+   "bytes": 10687,
+   "sha256": "3a22af9868eb9189de9f0fbdbf2d98809c4eee503f493d7d2bceb6c59337f602"
+  },
+  {
+   "name": "20k",
+   "target_tokens": 20000,
+   "words": 20000,
+   "tokens": 20000,
+   "bytes": 107005,
+   "sha256": "06bf95428c2dba930d695d462eb4fc64b59b9ca8a1015f175b78d76621005619"
+  },
+  {
+   "name": "100k",
+   "target_tokens": 100000,
+   "words": 100000,
+   "tokens": 100000,
+   "bytes": 535496,
+   "sha256": "60e99fce3b15ce904ad2382f03bfe377aa8805c8e38094a299a4628b4304ff75"
+  },
+  {
+   "name": "518kb",
+   "target_bytes": 518000,
+   "words": 96741,
+   "tokens": 96741,
+   "bytes": 518002,
+   "sha256": "d03e86e5910f7c46bbb075b1d461409f35c9f63861745225d0bd9f8ce07b9ef3"
+  }
+ ],
+ "verified_totals": {
+  "200": 200,
+  "1k": 1000,
+  "2k": 2000,
+  "20k": 20000,
+  "100k": 100000,
+  "518kb": 96741
+ },
+ "verified_with": "node tokcount.cjs texts <gpt-tokenizer@2.9.0 dir> <gwbench fixture dump output>/*.txt, 2026-11-26",
+ "id_marker": "each request appends ' [gwbench:<15 decimal digits>]' to the prompt: exactly 10 cl100k_base tokens for any digits (digits split in groups of three), counted with the same encoder. The recorded counts exclude it, so a request's true input is the size's tokens + 10.",
+ "output": "the mock's completion is 'ok' then ' ok' repeated: exactly one cl100k_base token per word"
+}

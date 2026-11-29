@@ -89,6 +89,11 @@ type AdmitInput struct {
 	// shadow finding under an observing one (finding H1, L-180), whatever
 	// Text says.
 	Unaccounted []string
+	// ToolResults are the text of every tool result the body carries
+	// (promptturn.AdmissionView's ToolResults): a policy with
+	// scan_tool_results runs its detectors over them (request R-E of lane
+	// W1-DETECT-ENGINE). Never judged; nil when the body carries none.
+	ToolResults []string
 }
 
 // AdmitRoute is the plain Plane-A egress route contract the gate returns for
@@ -233,6 +238,7 @@ func (p *Proxy) admit(ctx context.Context, provider string, body []byte, userID,
 		Model:           model,
 		PromptTokensEst: len(body) / 4,
 		Unaccounted:     view.Unaccounted,
+		ToolResults:     view.ToolResults,
 	})
 	if slices.Contains(view.Unaccounted, promptturn.UnaccountedUnparsed) {
 		// An undecoded body (gzip, §3.5) is never routed by egress: the

@@ -571,6 +571,16 @@ export type ConfigKeyPath =
   "security.assessments.display_redaction" |
   "security.assessments.diagram_max_nodes" |
   "security.assessments.diagram_label_chars" |
+  "security.assessments.llmrt_enabled" |
+  "security.assessments.llmrt_max_requests" |
+  "security.assessments.llmrt_pace_rps" |
+  "security.assessments.llmrt_max_output_tokens" |
+  "security.assessments.llmrt_variants_per_probe" |
+  "security.assessments.llmrt_controls" |
+  "security.assessments.llmrt_allow_billed_upstream" |
+  "security.assessments.llmrt_allowed_hosts" |
+  "security.assessments.llmrt_request_timeout_seconds" |
+  "security.assessments.llmrt_stop_after_errors" |
   "security.licenses.deny" |
   "security.licenses.allow" |
   "security.licenses.unknown" |
@@ -748,9 +758,30 @@ export type ConfigKeyPath =
   "observability.admission.prefilter.deny" |
   "observability.admission.prefilter.max_message_bytes" |
   "observability.admission.secret_remote_judge" |
+  "observability.admission.heuristics" |
+  "observability.admission.normalize" |
+  "observability.admission.scan_tool_results" |
+  "observability.admission.applies_to.services" |
+  "observability.admission.applies_to.keys" |
+  "observability.admission.applies_to.models" |
+  "observability.admission.applies_to.tags" |
+  "observability.admission.output.mode" |
+  "observability.admission.output.strict" |
+  "observability.admission.output.applies_to.services" |
+  "observability.admission.output.applies_to.keys" |
+  "observability.admission.output.applies_to.models" |
+  "observability.admission.output.applies_to.tags" |
+  "observability.admission.output.criterion" |
+  "observability.admission.output.hold" |
+  "observability.admission.output.hold_chars" |
+  "observability.admission.output.check_timeout_ms" |
+  "observability.admission.output.order" |
+  "observability.admission.output.chain" |
   "observability.admission.cache_ttl_s" |
   "observability.admission.judge_chunk_bytes" |
   "observability.admission.judge_chunk_overlap_bytes" |
+  "observability.admission.judge_max_windows" |
+  "observability.admission.judge_window_parallelism" |
   "observability.admission.include_reasoning" |
   "observability.admission.budget.enabled" |
   "observability.admission.budget.per_user_5h_usd" |

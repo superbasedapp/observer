@@ -1447,13 +1447,14 @@ test("basisWords: said as the agent's", () => {
 
 // ---- the honest limits ----
 
-test("HONEST_LIMITS: all 20 limits of plan section 13, in order, by who they apply to", () => {
-  assert.equal(HONEST_LIMITS.length, 20);
-  assert.deepEqual(HONEST_LIMITS.map((l) => l.id), Array.from({ length: 20 }, (_, i) => `l${i + 1}`));
+test("HONEST_LIMITS: the 20 limits of plan section 13 and the LLM red team's four, in order, by who they apply to", () => {
+  assert.equal(HONEST_LIMITS.length, 24);
+  assert.deepEqual(HONEST_LIMITS.map((l) => l.id), Array.from({ length: 24 }, (_, i) => `l${i + 1}`));
   const applies = HONEST_LIMITS.map((l) => l.applies);
   assert.deepEqual(applies.slice(0, 7), Array(7).fill("both"));
   assert.deepEqual(applies.slice(7, 11), Array(4).fill("threatmodel"));
-  assert.deepEqual(applies.slice(11), Array(9).fill("pentest"));
+  assert.deepEqual(applies.slice(11, 20), Array(9).fill("pentest"));
+  assert.deepEqual(applies.slice(20), Array(4).fill("llmrt"));
   for (const l of HONEST_LIMITS) {
     assert.ok(l.text.length > 40, `${l.id} is in words`);
     assert.match(l.text, /\.$/, `${l.id} ends as a sentence`);
@@ -2664,4 +2665,15 @@ test("the retest and red team fixtures hold only values the Go side can raise", 
   }
   // A chain step with no finding is in the fixture, so the cell for it is drawn.
   assert.ok(FIXTURE_RED_TEAM.record.result.pt!.exercise!.chain!.some((s) => !s.finding));
+});
+
+
+test("an LLM red team result reads its own four limits and none of the agent's", () => {
+  assert.deepEqual(limitsFor("llmrt.v1").map((l) => l.id), ["l21", "l22", "l23", "l24"]);
+  assert.deepEqual(limitsFor("pentest.v1").map((l) => l.id).filter((id) => ["l21", "l22", "l23", "l24"].includes(id)), []);
+  // The shared rows are about an agent's file; a run Observer wrote itself has none.
+  assert.ok(!limitsFor("llmrt.v1").some((l) => l.applies === "both"));
+  assert.equal(limitsSummary("llmrt.v1").length, 1);
+  assert.match(limitsSummary("llmrt.v1")[0], /not your app's own prompts, code or tools/);
+  assert.equal(modelOpenable({ contract: "llmrt.v1", phase: "started", validation: { state: "valid" }, has_model: true }), true);
 });

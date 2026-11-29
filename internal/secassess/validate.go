@@ -148,6 +148,9 @@ type Result struct {
 	TM     *ThreatModelDoc `json:"tm,omitempty"`
 	PT     *PentestDoc     `json:"pt,omitempty"`
 	RT     *RetestDoc      `json:"rt,omitempty"`
+	// LLMRT is the checked result of an LLM red team run (an Observer-run kind,
+	// llmrt.v1).
+	LLMRT *LLMRTDoc `json:"llmrt,omitempty"`
 }
 
 // ValidateOptions are the plain values a validation needs; the pure package
@@ -240,6 +243,7 @@ type validator struct {
 	tm     *ThreatModelDoc
 	pt     *PentestDoc
 	rt     *RetestDoc
+	llmrt  *LLMRTDoc
 	data   []byte
 	dead   map[string][]bool
 	ignore map[string]int
@@ -451,8 +455,11 @@ func (v *validator) finishIgnored() {
 func Validate(data []byte, o ValidateOptions) Result {
 	v := newValidator(data, o)
 	rules := valRules
-	if o.Contract == ContractRetest {
+	switch o.Contract {
+	case ContractRetest:
 		rules = retestRules
+	case ContractLLMRT:
+		rules = llmrtRules
 	}
 	for _, r := range rules {
 		if v.fatal {
@@ -463,7 +470,7 @@ func Validate(data []byte, o ValidateOptions) Result {
 	v.finish()
 	res := Result{Report: v.rep}
 	if !v.fatal {
-		res.TM, res.PT, res.RT = v.tm, v.pt, v.rt
+		res.TM, res.PT, res.RT, res.LLMRT = v.tm, v.pt, v.rt, v.llmrt
 	}
 	return res
 }
@@ -709,6 +716,8 @@ func ruleV2(v *validator) {
 		root = reflect.TypeOf(PentestDoc{})
 	case ContractRetest:
 		root = reflect.TypeOf(RetestDoc{})
+	case ContractLLMRT:
+		root = reflect.TypeOf(LLMRTDoc{})
 	}
 	v.prune(generic, root, "")
 	clean, err := json.Marshal(generic)
@@ -725,6 +734,9 @@ func ruleV2(v *validator) {
 	case ContractRetest:
 		v.rt = &RetestDoc{}
 		target = v.rt
+	case ContractLLMRT:
+		v.llmrt = &LLMRTDoc{}
+		target = v.llmrt
 	default:
 		v.tm = &ThreatModelDoc{}
 		target = v.tm
@@ -738,6 +750,8 @@ func ruleV2(v *validator) {
 		runID, got = v.pt.RunID, v.pt.Schema
 	case v.rt != nil:
 		runID, got = v.rt.RunID, v.rt.Schema
+	case v.llmrt != nil:
+		runID, got = v.llmrt.RunID, v.llmrt.Schema
 	default:
 		runID, got = v.tm.RunID, v.tm.Schema
 	}
@@ -806,9 +820,16 @@ func (v *validator) redactClean(s string, limit int) string {
 // redactCleanChanged is redactClean that also says whether either redaction pass
 // changed the text.
 func (v *validator) redactCleanChanged(s string, limit int) (string, bool) {
-	r1 := v.redact(s)
+	return redactCleanWith(v.redact, s, limit)
+}
+
+// redactCleanWith is redactCleanChanged over a redactor the caller chose (an LLM
+// red team excerpt keeps Observer's own tokens, which a plain redactor can
+// hide).
+func redactCleanWith(redact func(string) string, s string, limit int) (string, bool) {
+	r1 := redact(s)
 	c1 := clean(r1, limit)
-	r2 := v.redact(c1)
+	r2 := redact(c1)
 	return clean(r2, limit), r1 != s || r2 != c1
 }
 

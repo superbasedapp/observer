@@ -62,7 +62,19 @@ func hasSessionIDPrefix(name string) bool {
 //
 // Non-existent roots are kept (the watcher skips them); duplicates are
 // dropped.
+//
+// XDG_STATE_HOME is a relocation variable of the account's REAL home, so it
+// is read through adapter.HomeAbsEnvRoot (crossmount.HomeEnv, the pinned-home
+// environment rule, GWE2E-SEC-4): a process whose home is isolated from the
+// real one (a scratch HOME) reads none, so a throwaway daemon never watches
+// the real VT Code archive (the hermes first-run #14 precedent).
 func defaultStateRoots() []string {
+	return defaultStateRootsWith(adapter.HomeAbsEnvRoot)
+}
+
+// defaultStateRootsWith is defaultStateRoots over an injected absolute
+// environment-root lookup (adapter.HomeAbsEnvRoot in production).
+func defaultStateRootsWith(envRoot func(name string) string) []string {
 	var roots []string
 	seen := map[string]struct{}{}
 	add := func(p string) {
@@ -77,7 +89,7 @@ func defaultStateRoots() []string {
 		roots = append(roots, p)
 	}
 	if runtime.GOOS == "linux" {
-		if xdg := adapter.AbsEnvRoot("XDG_STATE_HOME"); xdg != "" {
+		if xdg := envRoot("XDG_STATE_HOME"); xdg != "" {
 			add(filepath.Join(xdg, "vtcode", sessionsDirName))
 		}
 	}

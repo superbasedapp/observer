@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -539,16 +542,99 @@ func newAdmissionStatusCmd() *cobra.Command {
 			}
 			fmt.Fprintf(out, "verdicts (24h): allow=%d flag=%d ask=%d deny=%d\n",
 				info.Decisions24h["allow"], info.Decisions24h["flag"], info.Decisions24h["ask"], info.Decisions24h["deny"])
-			chain := "ok"
-			if !info.ChainOK {
-				chain = "BROKEN - run `observer obs admission verify`"
-			}
-			fmt.Fprintf(out, "audit chain:    %d rows, %s\n", info.ChainRows, chain)
+			fmt.Fprintf(out, "audit chain:    %d rows, %s\n", info.ChainRows, admissionChainLabel(cfg.Observability.Admission.Enabled, info))
+			jc, ok := daemonAdmissionJudgeCounters(cmd.Context(), configPath)
+			printAdmissionJudgeCounters(out, jc, ok)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "path to config.toml")
 	return cmd
+}
+
+// admissionJudgeCounters mirrors the judge_counters object of the daemon's
+// GET /api/obs/admission/status (obs.AdmissionJudgeCounters, lane
+// W1-DETECT-ENGINE addendum 5); this file never imports internal/obs.
+type admissionJudgeCounters struct {
+	ParseFailures   int64 `json:"parse_failures"`
+	Reasks          int64 `json:"reasks"`
+	VerdictErrors   int64 `json:"verdict_errors"`
+	SchemaFallbacks int64 `json:"schema_fallbacks"`
+}
+
+// daemonAdmissionJudgeCounters reads the judge counters of the running
+// daemon serving this config's database (request R-F of lane
+// W1-DETECT-ENGINE): the counters live in the daemon's process, so the CLI's
+// own admission service would always report zero. ok is false when no such
+// daemon answers or its answer carries no counters. A var so a test can
+// replace it.
+var daemonAdmissionJudgeCounters = func(ctx context.Context, configPath string) (admissionJudgeCounters, bool) {
+	ctx, cancel := context.WithTimeout(ctx, daemonHandoffProbeTimeout+2*time.Second)
+	defer cancel()
+	t := resolveDaemonHandoff(ctx, configPath)
+	if !t.Use {
+		return admissionJudgeCounters{}, false
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.Base+"/api/obs/admission/status", nil)
+	if err != nil {
+		return admissionJudgeCounters{}, false
+	}
+	t.setDBIdentity(req)
+	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req) //nolint:gosec // G704: this node's own dashboard, resolved by resolveDaemonHandoff
+	if err != nil {
+		return admissionJudgeCounters{}, false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK || isDBIdentityRefusal(resp, t.DBIdentity) {
+		return admissionJudgeCounters{}, false
+	}
+	var body struct {
+		JudgeCounters *admissionJudgeCounters `json:"judge_counters"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil || body.JudgeCounters == nil {
+		return admissionJudgeCounters{}, false
+	}
+	return *body.JudgeCounters, true
+}
+
+// printAdmissionJudgeCounters prints the status command's judge counters
+// line: the daemon's counts since it started, or a note that only the
+// running daemon has them.
+func printAdmissionJudgeCounters(out io.Writer, c admissionJudgeCounters, ok bool) {
+	if !ok {
+		fmt.Fprintln(out, "judge counters: available from the running daemon only")
+		return
+	}
+	fmt.Fprintf(out, "judge counters: parse failures=%d re-asks=%d verdict errors=%d schema fallbacks=%d (since the daemon started)\n",
+		c.ParseFailures, c.Reasks, c.VerdictErrors, c.SchemaFallbacks)
+}
+
+// admissionChainLabels is the status command's audit-chain label, an ordered
+// rule table (first match wins). Admission that is off, or whose policy did
+// not compile, never reads the chain, so its result is "not checked", never
+// BROKEN (the L7 residual: a fresh machine with admission off printed
+// "0 rows, BROKEN").
+var admissionChainLabels = []struct {
+	when  func(enabled bool, info obsAdmissionStatusInfo) bool
+	label string
+}{
+	{func(enabled bool, _ obsAdmissionStatusInfo) bool { return !enabled }, "not checked (admission is off)"},
+	{
+		func(_ bool, info obsAdmissionStatusInfo) bool { return info.Mode == "off" },
+		"not checked (the policy did not compile - run `observer obs admission lint`)",
+	},
+	{func(_ bool, info obsAdmissionStatusInfo) bool { return info.ChainOK }, "ok"},
+	{func(bool, obsAdmissionStatusInfo) bool { return true }, "BROKEN - run `observer obs admission verify`"},
+}
+
+// admissionChainLabel walks admissionChainLabels.
+func admissionChainLabel(enabled bool, info obsAdmissionStatusInfo) string {
+	for _, r := range admissionChainLabels {
+		if r.when(enabled, info) {
+			return r.label
+		}
+	}
+	return ""
 }
 
 func newAdmissionTestCmd() *cobra.Command {

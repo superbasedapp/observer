@@ -17,7 +17,7 @@ const (
 
 // Problem codes (the closed vocabulary the dashboard and the CLI render).
 const (
-	// CodeFeatureUnavailable: judge effect / taint / requires_mfa (R8.1).
+	// CodeFeatureUnavailable: requires_mfa and task-action grants (R8.1).
 	CodeFeatureUnavailable = "feature_unavailable"
 	// CodeUnknownAction: action outside the enumerated set.
 	CodeUnknownAction = "unknown_action"
@@ -65,6 +65,24 @@ const (
 	// snapshot and none lists the name). The grant compiles but cannot match
 	// until a snapshot listing the tool is adopted (WARN, R9.8).
 	CodeUnapprovedToolName = "unapproved_tool_name"
+	// CodeInvalidArgPredicate: an args predicate that does not compile
+	// (unknown op, bad path, unsafe regex, missing operand) or too many.
+	CodeInvalidArgPredicate = "invalid_arg_predicate"
+	// CodeUnknownTaint: a taint name outside TaintNames, the legacy unnamed
+	// `taint: true`, or too many taints.
+	CodeUnknownTaint = "unknown_taint"
+	// CodeInvalidResultScan: a result_scan with an unknown detector or
+	// action, or too many detectors.
+	CodeInvalidResultScan = "invalid_result_scan"
+	// CodeInvalidJudge: a judge block on a grant whose effect is not judge,
+	// or a criterion over MaxJudgeCriterionBytes.
+	CodeInvalidJudge = "invalid_judge"
+	// CodeJudgeNotConfigured: an effect=judge grant while the evaluator has
+	// no judge wired (WARN: every such call denies, fail closed).
+	CodeJudgeNotConfigured = "judge_not_configured"
+	// CodeCallOnlyCondition: args or result_scan on a grant whose action is
+	// not tools/call (only a call carries arguments and a result).
+	CodeCallOnlyCondition = "call_only_condition"
 )
 
 // taskUnavailableMessage is the typed refusal of a task-action grant. It
@@ -266,17 +284,12 @@ var grantChecks = []grantCheck{
 	},
 	func(g Grant, _ Registry, _ int64) *Problem {
 		switch g.Effect {
-		case EffectAllow, EffectDeny, EffectAsk:
+		case EffectAllow, EffectDeny, EffectAsk, EffectJudge:
 			return nil
-		case EffectJudge:
-			return &Problem{Code: CodeFeatureUnavailable, Severity: SeverityError, GrantID: g.ID, Message: "effect judge is v1.x (P6b); the v1 compilers reject it rather than drop it (R8.1)"}
 		}
 		return &Problem{Code: CodeUnknownEffect, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("unknown effect %q", g.Effect)}
 	},
 	func(g Grant, _ Registry, _ int64) *Problem {
-		if g.Conditions.Taint {
-			return &Problem{Code: CodeFeatureUnavailable, Severity: SeverityError, GrantID: g.ID, Message: "taint conditions are v1.x (P6b); rejected, not dropped (R8.1)"}
-		}
 		if g.Conditions.RequiresMFA {
 			return &Problem{Code: CodeFeatureUnavailable, Severity: SeverityError, GrantID: g.ID, Message: "requires_mfa needs a fresh user assertion no v1 token carries (R6); rejected, not dropped"}
 		}
@@ -350,6 +363,11 @@ var grantChecks = []grantCheck{
 			Message: fmt.Sprintf("tool %q is not in the approved snapshot of any member it can reach; the grant cannot match until a snapshot listing it is adopted (R9.8)", g.Resource.Name),
 		}
 	},
+	lintArgs,
+	lintTaints,
+	lintResultScan,
+	lintJudge,
+	lintPDPConditionOnDeny,
 	func(g Grant, _ Registry, _ int64) *Problem {
 		if g.AuditClass != "" && !contains(AuditClasses, g.AuditClass) {
 			return &Problem{Code: CodeUnknownAuditClass, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("unknown audit_class %q", g.AuditClass)}
@@ -378,4 +396,93 @@ func lintGrant(g Grant, r Registry, now int64) []Problem {
 		}
 	}
 	return ps
+}
+
+// lintArgs is the args-predicate row: only a tools/call grant carries
+// arguments, at most MaxArgPredicates, each one compilable.
+func lintArgs(g Grant, _ Registry, _ int64) *Problem {
+	preds := g.Conditions.PDPArgs()
+	if len(preds) == 0 {
+		return nil
+	}
+	if g.Action != ActionCall {
+		return &Problem{Code: CodeCallOnlyCondition, Severity: SeverityError, GrantID: g.ID, Message: "args predicates apply to tools/call grants only"}
+	}
+	if len(preds) > MaxArgPredicates {
+		return &Problem{Code: CodeInvalidArgPredicate, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("more than %d args predicates", MaxArgPredicates)}
+	}
+	for i, p := range preds {
+		if err := ValidateArgPredicate(p); err != nil {
+			return &Problem{Code: CodeInvalidArgPredicate, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("args[%d] (%s): %v", i, p.Path, err)}
+		}
+	}
+	return nil
+}
+
+// lintTaints is the taint row: every name is in TaintNames, the legacy
+// unnamed flag names nothing and is refused, at most MaxGrantTaints.
+func lintTaints(g Grant, _ Registry, _ int64) *Problem {
+	c := g.Conditions
+	if c.Taint && len(c.PDPTaints()) == 0 {
+		return &Problem{Code: CodeUnknownTaint, Severity: SeverityError, GrantID: g.ID, Message: "taint: true names no taint; list the taint names in taints"}
+	}
+	if len(c.PDPTaints()) > MaxGrantTaints {
+		return &Problem{Code: CodeUnknownTaint, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("more than %d taints", MaxGrantTaints)}
+	}
+	for _, t := range c.PDPTaints() {
+		if !IsTaintName(t) {
+			return &Problem{Code: CodeUnknownTaint, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("unknown taint %q (a detector family pii / secrets, or pii.<category> / secrets.<type>)", t)}
+		}
+	}
+	return nil
+}
+
+// lintResultScan is the result-scan row: a tools/call grant, a known
+// action, known detectors.
+func lintResultScan(g Grant, _ Registry, _ int64) *Problem {
+	rs := g.Conditions.PDPResultScan()
+	if rs == nil {
+		return nil
+	}
+	if g.Action != ActionCall {
+		return &Problem{Code: CodeCallOnlyCondition, Severity: SeverityError, GrantID: g.ID, Message: "result_scan applies to tools/call grants only"}
+	}
+	if !ValidResultAction(rs.Action) {
+		return &Problem{Code: CodeInvalidResultScan, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("unknown result_scan action %q (taint, redact or block)", rs.Action)}
+	}
+	if len(rs.Detectors) > MaxResultDetectors {
+		return &Problem{Code: CodeInvalidResultScan, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("more than %d result_scan detectors", MaxResultDetectors)}
+	}
+	for _, d := range rs.Detectors {
+		if !IsTaintName(d) {
+			return &Problem{Code: CodeInvalidResultScan, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("unknown result_scan detector %q", d)}
+		}
+	}
+	return nil
+}
+
+// lintJudge is the judge row: a judge block only on a judge grant, a
+// bounded criterion, and a WARN when the evaluator has no judge wired.
+func lintJudge(g Grant, r Registry, _ int64) *Problem {
+	j := g.Conditions.PDPJudge()
+	if j != nil && g.Effect != EffectJudge {
+		return &Problem{Code: CodeInvalidJudge, Severity: SeverityError, GrantID: g.ID, Message: "a judge block needs effect judge"}
+	}
+	if j != nil && len(j.Criterion) > MaxJudgeCriterionBytes {
+		return &Problem{Code: CodeInvalidJudge, Severity: SeverityError, GrantID: g.ID, Message: fmt.Sprintf("judge criterion is longer than %d bytes", MaxJudgeCriterionBytes)}
+	}
+	if g.Effect == EffectJudge && !r.JudgeConfigured {
+		return &Problem{Code: CodeJudgeNotConfigured, Severity: SeverityWarn, GrantID: g.ID, Message: "effect judge with no judge configured for this evaluator: every matching call denies (fail closed)"}
+	}
+	return nil
+}
+
+// lintPDPConditionOnDeny keeps a deny unconditional (R6): args, taints
+// and a result scan only narrow what an allow / ask / judge admits.
+func lintPDPConditionOnDeny(g Grant, _ Registry, _ int64) *Problem {
+	c := g.Conditions
+	if g.Effect == EffectDeny && (len(c.PDPArgs()) > 0 || len(c.PDPTaints()) > 0 || c.PDPResultScan() != nil) {
+		return &Problem{Code: CodeConditionOnDeny, Severity: SeverityError, GrantID: g.ID, Message: "a deny grant must be an unconditional positive predicate (R6); args, taints and result_scan narrow an allow, ask or judge grant"}
+	}
+	return nil
 }

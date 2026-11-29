@@ -91,21 +91,47 @@ export const ADMISSION_DECISION: VocabDef<"allow" | "flag" | "ask" | "would_bloc
 // never passes for a clean one; any other code (a benign short-circuit or
 // cache marker) is `other`, warn, labelled by its raw code. Mirrors the
 // node's admission.IsDegraded classification.
-export const ADMISSION_DEGRADED: VocabDef<"timeout-failopen" | "judge-error" | "no-judge" | "other"> = {
+export const ADMISSION_DEGRADED: VocabDef<"timeout-failopen" | "judge-error" | "judge-verdict-invalid" | "no-judge" | "other"> = {
   vocab: "admissionMode",
   icons: { other: TriangleAlert },
   entries: {
     "timeout-failopen": { tone: "danger", label: "not enforced (judge failed)", glyph: "degraded" },
     "judge-error": { tone: "danger", label: "not enforced (judge refused the request)", glyph: "degraded" },
+    "judge-verdict-invalid": { tone: "danger", label: "judge verdict unreadable", glyph: "degraded" },
     "no-judge": { tone: "danger", label: "not enforced (no judge)", glyph: "degraded" },
     other: { tone: "warn" },
   },
 };
 
+// ADMISSION_DEGRADED_BLOCKED_LABEL: a genuine judge-failure code's chip on a
+// verdict that BLOCKED its call (the criterion fails closed). The
+// ADMISSION_DEGRADED labels above are true only of a call the failure let
+// through; a blocked call was enforced, so it never reads "not enforced"
+// (v1.45.0 e2e). admissionDegradedLabel picks the column.
+export const ADMISSION_DEGRADED_BLOCKED_LABEL: Readonly<Record<"timeout-failopen" | "judge-error" | "judge-verdict-invalid" | "no-judge", string>> = {
+  "timeout-failopen": "blocked (judge unavailable)",
+  "judge-error": "blocked (judge refused the request)",
+  "judge-verdict-invalid": "blocked (judge verdict unreadable)",
+  "no-judge": "blocked (no judge configured)",
+};
+
+/** admissionDegradedLabel is a known degraded code's chip label from the
+ *  verdict's own facts: ADMISSION_DEGRADED_BLOCKED_LABEL when the verdict
+ *  blocked its call, else ADMISSION_DEGRADED's label. Undefined for a code
+ *  neither table knows. */
+export function admissionDegradedLabel(code: string, blocked: boolean): string | undefined {
+  if (blocked && Object.prototype.hasOwnProperty.call(ADMISSION_DEGRADED_BLOCKED_LABEL, code)) {
+    return ADMISSION_DEGRADED_BLOCKED_LABEL[code as keyof typeof ADMISSION_DEGRADED_BLOCKED_LABEL];
+  }
+  if (code === "other" || !Object.prototype.hasOwnProperty.call(ADMISSION_DEGRADED.entries, code)) return undefined;
+  return ADMISSION_DEGRADED.entries[code as keyof typeof ADMISSION_DEGRADED.entries].label;
+}
+
 // ADMISSION_MODE: an admission policy's mode (enforce blocks for real).
-export const ADMISSION_MODE: VocabDef<"observe" | "enforce"> = {
+export const ADMISSION_MODE: VocabDef<"off" | "observe" | "enforce"> = {
   vocab: "admissionMode",
   entries: {
+    off: { tone: "neutral", label: "Off" },
     observe: { tone: "neutral", label: "Observe only" },
     enforce: { tone: "danger", label: "Enforce" },
   },

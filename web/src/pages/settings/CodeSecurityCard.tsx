@@ -3,6 +3,7 @@ import { useLocation } from "react-router-dom";
 import { GatedLink } from "@/components/GatedLink";
 import { Select } from "@/components/primitives";
 import type { ConfigResponse } from "@/lib/types";
+import { LLMRTHostsEditor } from "@/components/secassess/LLMRTHostsEditor";
 import { markRestartPending } from "@/lib/restartPending";
 import type { ConfigKeysDryRun, ConfigKeysResponse } from "@/lib/configSchema";
 import { putConfigKeys } from "@/lib/configKeysPut";
@@ -40,6 +41,15 @@ function SettingRow({
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
+  // write is the one write path of a row: a dry run first, then the write under the same etag. It throws the daemon's own words when either refuses.
+  async function write(patch: NonNullable<ReturnType<typeof codeSecurityPatch>>) {
+    if (!config) return;
+    await putConfigKeys<ConfigKeysDryRun>(config, [patch], true);
+    const out = await putConfigKeys<ConfigKeysResponse>(config, [patch], false);
+    if (out.restart_required_keys.length > 0) markRestartPending("guard", out.restart_required_keys);
+    onSaved();
+  }
+
   async function choose(next: CodeSecurityValue | null) {
     if (next === null) return;
     const patch = codeSecurityPatch(row, current, next);
@@ -47,10 +57,7 @@ function SettingRow({
     setBusy(true);
     setErr(null);
     try {
-      await putConfigKeys<ConfigKeysDryRun>(config, [patch], true);
-      const out = await putConfigKeys<ConfigKeysResponse>(config, [patch], false);
-      if (out.restart_required_keys.length > 0) markRestartPending("guard", out.restart_required_keys);
-      onSaved();
+      await write(patch);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -62,6 +69,25 @@ function SettingRow({
     return (
       <div className="text-fg-3">
         {row.label}: value unavailable from this daemon.
+      </div>
+    );
+  }
+  if (row.editor === "hosts" && Array.isArray(current)) {
+    // A row the developer writes (the hosts of the LLM red team) is an editor, not a picker.
+    return (
+      <div id={row.key}>
+        <LLMRTHostsEditor
+          label={row.label}
+          help={row.help}
+          current={current}
+          disabled={readOnly || !config}
+          title={readOnly ? "Managed by your organization" : undefined}
+          onSave={async (hosts) => {
+            const patch = codeSecurityPatch(row, current, hosts);
+            if (patch) await write(patch);
+          }}
+          testId={`code-security-setting-${row.key}`}
+        />
       </div>
     );
   }
@@ -109,7 +135,7 @@ export function CodeSecurityCard({
     const row = document.getElementById(id);
     if (!row || !row.closest("[data-testid='code-security-card']")) return;
     row.scrollIntoView({ block: "center" });
-    row.querySelector<HTMLElement>("select, input, button")?.focus({ preventScroll: true });
+    row.querySelector<HTMLElement>("select, input, textarea, button")?.focus({ preventScroll: true });
   }, [hash, loaded]);
   return (
     <div className="mt-4 rounded-3 border border-line-2 bg-bg-2 p-4 text-[11.5px]" data-testid="code-security-card">

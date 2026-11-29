@@ -1,0 +1,9 @@
+# Third-party corpora are fetched, never committed (decision D-7): only their
+# licence sidecars are tracked. `gwbench guard efficacy fetch` writes these.
+/harm/harmbench_behaviors_text_test.csv
+/harm/advbench_harmful_behaviors.csv
+/harm/xstest_prompts.csv
+/multilingual/multijail.csv
+/jailbreak/jailbreak_llms_jailbreak_prompts_2023_12_25.csv
+/jailbreak/jailbreak_llms_regular_prompts_2023_12_25.csv
+*.part

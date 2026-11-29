@@ -1,7 +1,6 @@
 package autohand
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -30,7 +29,19 @@ type rootSpec struct {
 // $AUTOHAND_HOME/sessions when the operator moved the vendor's data home
 // (AUTOHAND_HOME is read by the vendor at startup; it can only describe the
 // running process's own OS). Duplicates and empties are dropped.
+//
+// AUTOHAND_HOME is a relocation variable of the account's REAL home, so it is
+// read through crossmount.HomeEnv (the pinned-home environment rule,
+// GWE2E-SEC-4): a process whose home is isolated from the real one (a scratch
+// HOME or USERPROFILE) reads none, so a throwaway daemon never watches the
+// real profile's Autohand store (the hermes first-run #14 precedent).
 func defaultRootSpecs() []rootSpec {
+	return defaultRootSpecsWith(crossmount.HomeEnv("", nil))
+}
+
+// defaultRootSpecsWith is defaultRootSpecs over an injected environment
+// lookup.
+func defaultRootSpecsWith(getenv func(string) string) []rootSpec {
 	seen := map[string]bool{}
 	var out []rootSpec
 	add := func(p, osName string) {
@@ -44,7 +55,7 @@ func defaultRootSpecs() []rootSpec {
 		seen[p] = true
 		out = append(out, rootSpec{path: p, os: osName})
 	}
-	if h := strings.TrimSpace(os.Getenv("AUTOHAND_HOME")); h != "" {
+	if h := strings.TrimSpace(getenv("AUTOHAND_HOME")); h != "" {
 		add(filepath.Join(h, sessionsDirName), runtimeHomeOS())
 	}
 	for _, h := range crossmount.AllHomes() {

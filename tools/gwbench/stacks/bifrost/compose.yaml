@@ -1,0 +1,24 @@
+# Bifrost (Apache-2.0 OSS gateway), the image at the pin (built 2026-11-19).
+# Profiles (config written by up.sh):
+#   bare      one OpenAI provider pointed at the mock; request logging and the
+#             logs store OFF (Bifrost's default SQLite request log is on, the
+#             subject of its own published rebuttal, so it is turned off and
+#             stated); no config store, so no auth: Bifrost OSS's auth
+#             middleware needs the config store. Recorded as "no auth".
+#   governed  config store (SQLite) on, governance on, a virtual key with a
+#             budget, required on every request (x-bf-vk).
+# Bifrost fetches a pricing datasheet and model parameters from its vendor at
+# boot and refuses to start without them; both URLs point at the mock's empty
+# JSON (/_gwbench/empty.json), so it runs with no network and no price data.
+name: gwb-bifrost
+services:
+  bifrost:
+    network_mode: host
+    cpuset: "${GWB_SUT_CPUSET:-2,3}"
+    cpus: "${GWB_SUT_CPUS:-2}"
+    image: maximhq/bifrost@sha256:5968d007ba4f74ee01bc4ceb071decb9927a0b7bb43dbb9072208f75e2d522e3
+    environment:
+      APP_PORT: "18090"
+      APP_HOST: 127.0.0.1
+      LOG_LEVEL: warn
+    volumes: ["${GWB_STATE:-/tmp/gwbench-state}/bifrost/data:/app/data"]

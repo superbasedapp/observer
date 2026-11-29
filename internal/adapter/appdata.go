@@ -1,7 +1,6 @@
 package adapter
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -172,11 +171,21 @@ func AppDataRoots(h crossmount.HomeRoot, spec AppDataSpec) []string {
 // must be ignored). A foreign Linux home reached over \\wsl.localhost
 // belongs to a different environment, so this process's variable says
 // nothing about it.
+//
+// XDG_STATE_HOME is a relocation variable of the account's REAL home, so it
+// is read through crossmount.HomeEnv (GWE2E-SEC-4): an isolated process (a
+// scratch HOME) reads none.
 func nativeLinuxStateHome(h crossmount.HomeRoot) string {
-	if h.Origin != "native" || runtime.GOOS != "linux" {
+	return nativeLinuxStateHomeWith(h, runtime.GOOS, homeEnv())
+}
+
+// nativeLinuxStateHomeWith is nativeLinuxStateHome over an injected GOOS and
+// environment lookup.
+func nativeLinuxStateHomeWith(h crossmount.HomeRoot, goos string, getenv func(string) string) string {
+	if h.Origin != "native" || goos != "linux" {
 		return ""
 	}
-	v := strings.TrimSpace(os.Getenv("XDG_STATE_HOME"))
+	v := strings.TrimSpace(getenv("XDG_STATE_HOME"))
 	if v == "" || !filepath.IsAbs(v) {
 		return ""
 	}
@@ -189,9 +198,54 @@ func nativeLinuxStateHome(h crossmount.HomeRoot) string {
 // /mnt/c the running process's %APPDATA% describes a different
 // profile entirely, so consulting it there would point one user's
 // watch root at another user's directory.
+//
+// %APPDATA% and %LOCALAPPDATA% belong to the account's REAL profile in the
+// same way, so they are read through crossmount.HomeEnv (GWE2E-SEC-4): a
+// process whose USERPROFILE is a scratch folder reads neither, and resolves
+// the Roaming and Local shapes under the scratch home only.
 func nativeWindowsEnvDir(h crossmount.HomeRoot, name string) string {
-	if h.Origin != "native" || runtime.GOOS != "windows" {
+	return nativeWindowsEnvDirWith(h, name, runtime.GOOS, homeEnv())
+}
+
+// nativeWindowsEnvDirWith is nativeWindowsEnvDir over an injected GOOS and
+// environment lookup.
+func nativeWindowsEnvDirWith(h crossmount.HomeRoot, name, goos string, getenv func(string) string) string {
+	if h.Origin != "native" || goos != "windows" {
 		return ""
 	}
-	return strings.TrimSpace(os.Getenv(name))
+	return strings.TrimSpace(getenv(name))
+}
+
+// homeEnv is the environment lookup every relocation variable read in this
+// file goes through: crossmount.HomeEnv with no pinned home, so a process
+// whose home is isolated from the account's real one (a scratch HOME or
+// USERPROFILE) reads none of them (the pinned-home environment rule,
+// GWE2E-SEC-4; the hermes first-run #14 precedent).
+func homeEnv() func(string) string {
+	return crossmount.HomeEnv("", nil)
+}
+
+// HomeAbsEnvRoot is AbsEnvRoot for a relocation variable of the account's
+// REAL home (a tool's data-home override such as XDG_STATE_HOME): it reads
+// name through crossmount.HomeEnv, so a process whose home is isolated from
+// the real one returns "" whatever the variable says, and otherwise returns
+// the same absolute path AbsEnvRoot does. An adapter that watches a
+// relocated store calls this, never os.Getenv, so a throwaway daemon on a
+// scratch home never watches the real profile's store.
+func HomeAbsEnvRoot(name string) string {
+	return absEnvRootWith(homeEnv(), name)
+}
+
+// absEnvRootWith is the TrimSpace/Abs/""-on-failure fold of AbsEnvRoot over
+// an injected environment lookup.
+func absEnvRootWith(getenv func(string) string, name string) string {
+	v := strings.TrimSpace(getenv(name))
+	if v == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(v)
+	if err != nil {
+		return ""
+	}
+	return abs
 }

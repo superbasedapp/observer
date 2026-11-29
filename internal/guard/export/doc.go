@@ -24,7 +24,7 @@
 //
 // One line per event:
 //
-//	CEF:0|SuperBased|ObserverGuard|<version>|<rule_id>|<name>|<severity>|<extensions>
+//	CEF:0|superbased|ObserverGuard|<version>|<rule_id>|<name>|<severity>|<extensions>
 //
 // Header fields escape backslash and pipe; extension values escape
 // backslash, equals, and newlines (the asymmetry is the CEF spec's,

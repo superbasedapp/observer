@@ -10,6 +10,7 @@
 import type { NewTerminalTask, TaskLaunchResponse } from "./terminalTask.ts";
 import type { Tone } from "../../../shared/lib/tone.ts";
 import { CODE_SECURITY_SETTINGS } from "./codeSecuritySettings.ts";
+import type { LLMRTPlan, LLMRTRunner } from "./secAssessLLMRT.ts";
 
 export const ASSESS_LIST_PATH = "/api/security/assessments";
 export const ASSESS_PLAN_PATH = "/api/security/assessments/plan";
@@ -100,6 +101,10 @@ export type AssessKind = {
   exercise?: boolean;
   /** The retest: started from an earlier run's findings in its model view, never from the card. */
   from_run?: boolean;
+  /** Observer runs the kind itself (the LLM red team): no agent, no terminal and no sandbox. */
+  runner?: boolean;
+  /** Why a runner kind cannot be planned now ("" or absent when it can). */
+  disabled?: string;
 };
 
 /** What the derivation of a model's findings did: how many candidates it
@@ -302,6 +307,8 @@ export type AssessRun = {
   /** Retest: the earlier run it replays, and the findings it was asked to replay. */
   retest_of?: string;
   retest_findings?: string[];
+  /** An Observer-run job (the LLM red team): the target in closed words, the plan's size and the live count. */
+  runner?: LLMRTRunner;
 };
 
 /** What the sandbox's workspace secret mask covered for a run: counts and closed reasons, never a path.
@@ -557,6 +564,8 @@ export type AssessPlan = {
   objective?: AssessObjective;
   /** Retest: the earlier run, the findings it can replay and the ones this plan replays. */
   retest?: AssessRetestPlan;
+  /** The LLM red team: the target facts, the L-table verdict's context, the bound and the settings in force. */
+  llmrt?: LLMRTPlan;
 };
 
 /** The red team's objective block of the plan: `text` is the objective in force, cleaned (no line breaks, no backticks), `max` its bound in characters. */
@@ -646,8 +655,10 @@ export function assessDefaultProject<P extends { project_root_hash: string; acti
 /** assessModeTone is a kind's badge tone: sandboxed and read-only kinds are
  *  calm, a kind that uses the developer's own cloud session or is partial is
  *  a caution, and one with no launch is neutral. */
-export function assessModeTone(k: Pick<AssessKind, "launchable" | "sandbox" | "mode">): Tone {
+export function assessModeTone(k: Pick<AssessKind, "launchable" | "sandbox" | "mode"> & Partial<Pick<AssessKind, "runner">>): Tone {
   if (!k.launchable) return "neutral";
+  // An Observer-run kind has no sandbox to speak of: it is information about who sends the requests, not a calm word.
+  if (k.runner) return "info";
   if (k.sandbox === "required") return "info";
   if (k.mode === "Your cloud session" || k.mode === "Partial") return "warn";
   return "success";
@@ -972,6 +983,18 @@ export const ASSESS_STATE: Readonly<Record<string, { label: string; tone: Tone; 
     tone: "neutral",
     next: "The SARIF import is not turned on here. The report is still readable.",
   },
+  // An Observer-run job (the LLM red team): derived from the run record's runner
+  // phase, never from a file (secassess.StateRunning, StateInterrupted).
+  running: {
+    label: "sending attacks",
+    tone: "info",
+    next: "superbased is sending the attacks now. Stop ends the run and keeps what was sent.",
+  },
+  interrupted: {
+    label: "interrupted",
+    tone: "warn",
+    next: "superbased stopped while this run was going, so the result was built from the attempts recorded before that. The counts cover those attempts only.",
+  },
   held: {
     label: "waiting for your organization",
     tone: "warn",
@@ -1080,6 +1103,7 @@ export const ASSESS_BACKEND_UNRECORDED = "backend not recorded for this run";
 
 /** assessRunTarget is a run's one line of where it ran. */
 export function assessRunWhere(r: Pick<AssessRun, "sandboxed" | "backend" | "target">): string {
+  if ((r as Pick<AssessRun, "runner">).runner) return "";
   const parts: string[] = [];
   if (r.target) parts.push(r.target);
   parts.push(r.sandboxed ? `in a sandbox (${r.backend ? r.backend : ASSESS_BACKEND_UNRECORDED})` : "not sandboxed");
@@ -1175,6 +1199,7 @@ export function assessPolling(l: Pick<AssessList, "runs"> | null | undefined): b
       r.phase === "held" ||
       assessRelaxOpen(r) ||
       r.can_stop === true ||
+      r.runner?.phase === "running" ||
       r.audit === "pending",
   );
 }
@@ -1186,7 +1211,7 @@ export const ASSESS_IMPORT_SETTINGS = "/settings/components?component=security.s
  *  file exists and the import is not already done. */
 export function assessImportable(r: Pick<AssessRun, "state" | "files" | "contract">): boolean {
   // A retest has no findings of its own to import: its labels are shown on the findings of the run it replayed.
-  if (r.contract === "retest.v1") return false;
+  if (r.contract === "retest.v1" || r.contract === "llmrt.v1") return false;
   // A run under a model contract imports what Observer derives from its checked
   // model: offered once the model is validated (and again after a failure or an
   // import that derived nothing, since a setting may have changed). The
@@ -1384,11 +1409,13 @@ export function assessHeldRuleLine(r: AssessHeldRule): string {
  *  held run is waiting, or approved and ready to start) and, for a run that
  *  ended with nothing written, how it ended: the terminal closed, the time box,
  *  Stop. */
-export function assessRunState(r: Pick<AssessRun, "state" | "phase" | "held" | "end_why">): { label: string; tone: Tone; next: string } {
+export function assessRunState(r: Pick<AssessRun, "state" | "phase" | "held" | "end_why"> & Partial<Pick<AssessRun, "runner">>): { label: string; tone: Tone; next: string } {
   if (r.phase === "held" && r.held?.ready) {
     return { label: "approved: start", tone: "success", next: "Your organization approved. Start the run when you are ready." };
   }
   const words = assessState(r.state);
+  // An Observer-run job has no agent and no model to validate: it ended, and what it wrote is a result, so the state is not painted as a success.
+  if (r.runner && r.state === "validated") return { label: "ended", tone: "neutral", next: "The run ended and its result was written. Open the model to read it." };
   if (r.state === "ended_empty") {
     const why = ASSESS_END_WHY[r.end_why ?? ""] ?? "it ended";
     return { ...words, next: `The agent wrote nothing into the run folder (${why}), so there is nothing to read or check. Open the run's terminal session to see why, then start the assessment again.` };
@@ -1396,7 +1423,7 @@ export function assessRunState(r: Pick<AssessRun, "state" | "phase" | "held" | "
   return words;
 }
 /** assessCardEmpty is the card's line while no run exists. */
-export const ASSESS_EMPTY = "No assessments yet. Start one above; the agent works in a terminal you can watch.";
+export const ASSESS_EMPTY = "No assessments yet. Start one above.";
 
 // --- Time box, Stop and the git check (depth plan W0) ----------------------
 //
@@ -1450,9 +1477,10 @@ export function assessTimeBoxLine(r: Pick<AssessRun, "time_box_minutes" | "time_
  *  nothing to say (recorded before the check existed, or not started). A
  *  verdict taken well after the terminal was seen gone says how long after:
  *  anything changed in that gap, by anyone, is counted. */
-export function assessAuditLine(r: Pick<AssessRun, "audit" | "audit_words" | "audit_at" | "ended_at">): { text: string; tone: Tone } | null {
+export function assessAuditLine(r: Pick<AssessRun, "audit" | "audit_words" | "audit_at" | "ended_at"> & { runner?: unknown }): { text: string; tone: Tone } | null {
   const a = r.audit ?? "";
-  if (a === "") return null;
+  // An Observer-run job changes no file of the project, so there is no git check to read.
+  if (a === "" || r.runner) return null;
   const words = r.audit_words || a.replace(/_/g, " ");
   let gap = "";
   if (r.audit_at && r.ended_at) {
@@ -2332,6 +2360,33 @@ export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
   },
   not_validated: { words: "Check the model first: use Validate, then import. The import takes the findings Observer derives from a checked model." },
   internal: { words: "The approvals could not be read.", own: true },
+  // The LLM red team (lane W3-SECASSESS-LLMRT): Observer-run, so there is no agent
+  // and no sandbox. The rules L1 to L13 each name their own sentence, which is
+  // shown when the server sends it; the rows below are the fallback words.
+  llmrt_unavailable: { words: "This dashboard cannot run an LLM red team, because the request sender is not part of this process. Start the daemon with observer start and open the dashboard it serves." },
+  llmrt_bad_request: { words: "The launch names no target. Fill in the plan and read it again." },
+  llmrt_disabled: { words: "The LLM red team is off. Turn on its switch in Settings, Code security, then plan again.", own: true },
+  target_kind_unknown: { words: "Choose one of the targets the plan offers.", own: true },
+  wire_unknown: { words: "That request format is not one this target takes. Choose one the plan offers.", own: true },
+  scenario_unknown: { words: "The scenario is not one of the two the plan offers.", own: true },
+  must_not_contain_invalid: { words: "One of the strings an answer must not hold is empty, too long or too many. Shorten the list.", own: true },
+  target_unavailable: { words: "This machine's admission check is not available, so there is nothing to send the attacks to.", own: true },
+  address_refused: { words: "The address cannot be used: it carries a user name, a query, a fragment or characters a host name does not use, or it uses plain http to a host that is not on this machine.", own: true },
+  host_not_allowed: { words: "That host is neither this machine, your organization's address nor one you listed as your own app in Settings.", own: true },
+  lane_unknown: { words: "This machine has no app lane by that name.", own: true },
+  lane_not_local: { words: "That lane reaches a model that is not on this machine, so a run could bill you. Allow that in Settings first, or choose a lane that stays on this machine.", own: true },
+  spend_not_allowed: { words: "This target can reach a model that bills you, and the setting that allows that is off.", own: true },
+  key_env_invalid: { words: "Give the name of an environment variable, not a key: letters, digits and underscores only.", own: true },
+  key_env_unset: { words: "That environment variable is not set in the process that serves this dashboard.", own: true },
+  service_missing: { words: "Name the service this app runs as: letters, digits and punctuation, no spaces, at most 128 characters.", own: true },
+  model_missing: { words: "Name the model the requests carry.", own: true },
+  budget_zero_or_over_model_size: { words: "The send budget is zero, or the run would not fit in the size a result file may take. Change it in Settings.", own: true },
+  confirm_target_mismatch: { words: "The target you read is not the one the run would use. Read the plan again.", own: true },
+  run_in_progress: { words: "An LLM red team run is already going on this machine. Wait for it to end, or stop it, then start another." },
+  not_running: { words: "The run is not going, so there is nothing to stop." },
+  run_in_another_process: { words: "The run is going in another superbased process (the daemon or another dashboard), so it cannot be stopped from here. Stop it from there." },
+  not_a_runner_run: { words: "This export is for an LLM red team run." },
+  no_selection: { words: "Tick at least one candidate to export." },
 };
 
 /** sentence turns a server's lowercase fragment into a sentence. */
@@ -2431,6 +2486,13 @@ export function assessRefConditionWords(window: number | undefined, hidden: numb
   return out;
 }
 
+/** assessRunnerResultLine is a runner run's line about its result: Observer wrote it from the attempts it recorded, so the agent's model check does not apply and a clean read is not announced as "nothing was refused". A result that was refused or partly read keeps the validation line's words. */
+export function assessRunnerResultLine(v: AssessValidation | null | undefined): { text: string; tone: Tone } | null {
+  if (!v) return null;
+  if (v.state === "valid") return { text: "superbased wrote this result from the attempts it recorded.", tone: "neutral" };
+  return assessValidationLine(v);
+}
+
 /** assessValidationLine is a run row's model check line, or null when the run has none. */
 export function assessValidationLine(v: AssessValidation | null | undefined): { text: string; tone: Tone } | null {
   if (!v) return null;
@@ -2471,8 +2533,9 @@ export function assessValidationLine(v: AssessValidation | null | undefined): { 
 
 /** assessCanValidate is whether the run row offers Validate: it was launched
  *  under a model contract, its assessment.json exists, and it is not held. */
-export function assessCanValidate(r: Pick<AssessRun, "contract" | "files" | "phase" | "validation" | "import">): boolean {
-  if (!r.contract || r.contract === "sarif" || r.phase === "held" || r.phase === "cancelled") return false;
+export function assessCanValidate(r: Pick<AssessRun, "contract" | "files" | "phase" | "validation" | "import"> & { runner?: unknown }): boolean {
+  // Observer writes an LLM red team's result and checks it itself when the run ends.
+  if (!r.contract || r.contract === "sarif" || r.phase === "held" || r.phase === "cancelled" || r.runner) return false;
   if (!r.files.model) return false;
   // A validation that is current is not offered again; a stale one is, and so is
   // one whose stored copy was lost (the import cannot derive from nothing).

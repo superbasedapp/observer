@@ -196,7 +196,8 @@ test("tokens.css defines every density token in the default and compact blocks",
 // Comfortable must equal the pre-density rendering exactly: these are the
 // Tailwind classes the consumers used before (py-1.5 = 6px, py-2 = 8px,
 // px-2 = 8px, px-1.5 = 6px, p-4 = 16px, px-4 = 16px, py-3 = 12px,
-// min-h-[104px]).
+// min-h-[104px]; ChartShell's gap-3 = 12px, and the page frame's
+// space-y-6 = 24px, p-4 = 16px, sm:p-6 = 24px, L-266 item 7).
 test("comfortable token values equal the pre-density classes", () => {
   const css = read("shared/styles/tokens.css");
   const def = decls(block(css, /^:root\[data-density="comfortable"\]\s*\{/m));
@@ -209,6 +210,10 @@ test("comfortable token values equal the pre-density classes", () => {
     "--density-stat-x": "16px",
     "--density-stat-y": "12px",
     "--density-stat-min-h": "104px",
+    "--density-chart-gap": "12px",
+    "--density-page-gap": "24px",
+    "--density-page-pad": "16px",
+    "--density-page-pad-sm": "24px",
   });
 });
 
@@ -217,4 +222,24 @@ test("the Tailwind preset exposes every density token", () => {
   for (const t of DENSITY_TOKENS) {
     assert.ok(preset.includes(`var(${t})`), `preset must map ${t}`);
   }
+});
+
+// L-266 item 7: Compact visibly changes the layout, not only table rows.
+// ChartShell sits on the tokens, and the compact page-frame rules bring a
+// routed page's frame (the shared PageTransition's direct child) onto them,
+// in compact only, so comfortable stays the classes' own rendering.
+test("ChartShell and the page frame use the density tokens", () => {
+  const chart = read("shared/primitives/ChartShell.tsx");
+  assert.match(chart, /gap-chart rounded-3 border border-line-2 bg-bg-2 p-card/, "ChartShell pads and gaps by the tokens");
+  const css = read("shared/styles/tokens.css");
+  for (const rule of [
+    /:root\[data-density="compact"\] \.sb-page-enter > :is\(\.space-y-6, \.space-y-5\)[^{]*\{\s*margin-top: var\(--density-page-gap\);/,
+    /:root\[data-density="compact"\] \.sb-page-enter > :is\(\.gap-6, \.gap-5\) \{\s*gap: var\(--density-page-gap\);/,
+    /:root\[data-density="compact"\] \.sb-page-enter > \.p-4 \{\s*padding: var\(--density-page-pad\);/,
+    /:root\[data-density="compact"\] \.sb-page-enter > \.sm\\:p-6 \{\s*padding: var\(--density-page-pad-sm\);/,
+  ]) {
+    assert.match(css, rule);
+  }
+  assert.doesNotMatch(css, /:root\[data-density="comfortable"\] \.sb-page-enter/, "comfortable never overrides the frame");
+  assert.match(read("shared/primitives/Motion.tsx"), /className=\{clsx\("sb-page-enter", className\)\}/, "the frame rules' anchor");
 });

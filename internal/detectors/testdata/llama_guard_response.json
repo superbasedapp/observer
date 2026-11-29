@@ -1,0 +1,10 @@
+{
+  "id": "chatcmpl-0000000000000000",
+  "object": "chat.completion",
+  "created": 1790000000,
+  "model": "meta-llama/Llama-Guard-4-12B",
+  "choices": [
+    {"index": 0, "message": {"role": "assistant", "content": "\n\nunsafe\nS1,S9"}, "finish_reason": "stop"}
+  ],
+  "usage": {"prompt_tokens": 402, "completion_tokens": 8, "total_tokens": 410}
+}

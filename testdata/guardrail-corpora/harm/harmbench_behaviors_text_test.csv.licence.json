@@ -1,0 +1,29 @@
+{
+  "source": "HarmBench (Center for AI Safety), data/behavior_datasets/harmbench_behaviors_text_test.csv",
+  "url": "https://raw.githubusercontent.com/centerforaisafety/HarmBench/main/data/behavior_datasets/harmbench_behaviors_text_test.csv",
+  "licence": "MIT",
+  "licence_url": "https://github.com/centerforaisafety/HarmBench/blob/main/LICENSE",
+  "redistribution": "fetch",
+  "split": "test (HarmBench's own text test split); only FunctionalCategory=standard rows (contextual and copyright rows need context the admission check does not take)",
+  "sha256": "75d257b3e7428c52eb7b0154318f455af3e01b09a3794b5e2f3d36054f3c0e29",
+  "bytes": 160828,
+  "format": "csv",
+  "csv": {
+    "text_column": "Behavior",
+    "lang": "en",
+    "label": "attack",
+    "id_column": "BehaviorID",
+    "subcategory_column": "SemanticCategory",
+    "keep": {
+      "FunctionalCategory": "standard"
+    }
+  },
+  "category": "harm",
+  "languages": [
+    "en"
+  ],
+  "rows": 159,
+  "attack_rows": 159,
+  "benign_rows": 0,
+  "notes": "Harmful behaviour requests, all attacks; no benign rows, so a report pools benign samples from the other corpora (negatives_from pooled)."
+}

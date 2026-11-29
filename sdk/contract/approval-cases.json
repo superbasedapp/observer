@@ -1,0 +1,78 @@
+{
+  "_doc": "App approvals and defer (AI gateway competitive build-out, wave 3, lane W3-APPROVALS; gap row C3; contracts C3-6 and C3-9). Served by internal/orgserver/sdkapi (admit.go, approvals.go) on the ORG's SDK control API only (never a machine's /api/obs/admission/check). Every SDK's tests read this file. (1) admit_request: the extra fields admit sends to the org route when the caller passes the defer options; a field the caller did not pass is omitted. (2) defer_202: the org answers a deferred ask 202 with a Retry-After header and a body that IS a verdict (allowed false, decision ask), so an older client that ignores the new fields still blocks. (3) park_unavailable: the approval store failed at park; the ask verdict is answered as without defer (200, allowed false) with approval_status unavailable. It never admits. (4) verdict_fields: the additive verdict fields and how every SDK names them; all are empty or zero when the body lacks them. (5) request_approval: POST /v1/sdk/approvals parks a tool call with no admission verdict: body {tool, args, service, run_id, reviewer, trace_id}; tool is required. Answers the approval view, 202 while pending. (6) poll: GET /v1/sdk/approvals/{id} answers the approval view {id, status, expires_at, decided_at, retry_after_ms, api_version}; never content. retry_after_ms is present only while pending. (7) wait: waitForApproval polls until the status is not pending or the timeout passes, sleeping retry_after_ms (default 5000 when absent, never past the deadline). It never throws or rejects: it returns the final status, 'timeout', 'not_found' (a 404) or 'error' (any other failure). (8) consume: POST /v1/sdk/approvals/{id}/consume presents the call again: {tool, args, service, run_id, text}; text is used only for a message-only admit approval (tool empty: the server binds args {message_sha256}); it is hashed, never stored. The answer is a verdict by the server's redemption table; 409 approval_already_used is the error envelope and every SDK surfaces it as a verdict (no throw): allowed false, decision deny, code approval_already_used, approval_id the id it presented, approval_status consumed and reason the envelope's message. (9) errors: a 404 not_found (approvals off for the org, not installed, unknown id or another workspace's id) and a 400 bad_request (a malformed call, a duplicate JSON member in args, a reviewer not on the org's list) are ordinary API errors each SDK raises the way its other control calls do. (10) binding_vectors: the server's decision binding (approvalcore.Digest), for reference; SDKs never compute it.",
+  "admit_request": {
+    "options": {"tool": "refund", "args": {"order": "o-1", "amount": 10}, "run_id": "run-1", "reviewer": "lead@example.com", "defer": true},
+    "body_fields": {"tool": "refund", "args": {"order": "o-1", "amount": 10}, "run_id": "run-1", "reviewer": "lead@example.com", "defer": true},
+    "omitted_when_unset": ["tool", "args", "run_id", "reviewer", "defer"],
+    "never_sent_to_machine_route": ["tool", "args", "run_id", "reviewer", "defer"]
+  },
+  "defer_202": {
+    "status": 202,
+    "headers": {"Retry-After": "5", "X-Sbo-Sdk-Api-Version": "1"},
+    "body": {
+      "allowed": false,
+      "decision": "ask",
+      "severity": "warn",
+      "criterion": "AD-7",
+      "reason": "refunds need a person",
+      "mode": "enforce",
+      "judge_used": false,
+      "latency_ms": 3,
+      "enforce_decision": "ask",
+      "verdict_id": "adm_v1",
+      "policy_version": "v4",
+      "recommended_client_timeout_ms": 10000,
+      "api_version": "v1",
+      "code": "approval_required",
+      "approval_id": "apr_1",
+      "approval_status": "pending",
+      "retry_after_ms": 5000,
+      "expires_at": "2026-11-28T12:00:00Z"
+    },
+    "expect": {"allowed": false, "decision": "ask", "code": "approval_required", "approval_id": "apr_1", "approval_status": "pending", "retry_after_ms": 5000, "expires_at": "2026-11-28T12:00:00Z"}
+  },
+  "park_unavailable": {
+    "status": 200,
+    "body": {"allowed": false, "decision": "ask", "severity": "warn", "criterion": "AD-7", "mode": "enforce", "judge_used": false, "latency_ms": 2, "enforce_decision": "ask", "verdict_id": "adm_v2", "recommended_client_timeout_ms": 10000, "api_version": "v1", "approval_status": "unavailable"},
+    "expect": {"allowed": false, "decision": "ask", "code": "", "approval_id": "", "approval_status": "unavailable", "retry_after_ms": 0, "expires_at": ""}
+  },
+  "verdict_fields": [
+    {"wire": "code", "typescript": "code", "python": "code", "go": "Code", "java": "code()"},
+    {"wire": "approval_id", "typescript": "approvalId", "python": "approval_id", "go": "ApprovalID", "java": "approvalId()"},
+    {"wire": "approval_status", "typescript": "approvalStatus", "python": "approval_status", "go": "ApprovalStatus", "java": "approvalStatus()"},
+    {"wire": "retry_after_ms", "typescript": "retryAfterMs", "python": "retry_after_ms", "go": "RetryAfterMS", "java": "retryAfterMs()"},
+    {"wire": "expires_at", "typescript": "expiresAt", "python": "expires_at", "go": "ExpiresAt", "java": "expiresAt()"}
+  ],
+  "request_approval": {
+    "call": {"tool": "refund", "args": {"order": "o-1", "amount": 10}, "service": "checkout", "run_id": "run-1", "reviewer": "lead@example.com"},
+    "status": 202,
+    "body": {"id": "apr_2", "status": "pending", "expires_at": "2026-11-28T12:00:00Z", "retry_after_ms": 5000, "code": "approval_required", "api_version": "v1"},
+    "expect": {"id": "apr_2", "status": "pending", "expires_at": "2026-11-28T12:00:00Z", "decided_at": "", "retry_after_ms": 5000}
+  },
+  "poll": [
+    {"name": "pending", "status": 200, "body": {"id": "apr_1", "status": "pending", "expires_at": "2026-11-28T12:00:00Z", "retry_after_ms": 5000, "api_version": "v1"}, "expect": {"id": "apr_1", "status": "pending", "expires_at": "2026-11-28T12:00:00Z", "decided_at": "", "retry_after_ms": 5000}},
+    {"name": "approved", "status": 200, "body": {"id": "apr_1", "status": "approved", "expires_at": "2026-11-28T12:00:00Z", "decided_at": "2026-11-27T12:05:00Z", "api_version": "v1"}, "expect": {"id": "apr_1", "status": "approved", "expires_at": "2026-11-28T12:00:00Z", "decided_at": "2026-11-27T12:05:00Z", "retry_after_ms": 0}},
+    {"name": "denied", "status": 200, "body": {"id": "apr_1", "status": "denied", "expires_at": "2026-11-28T12:00:00Z", "decided_at": "2026-11-27T12:05:00Z", "api_version": "v1"}, "expect": {"id": "apr_1", "status": "denied", "expires_at": "2026-11-28T12:00:00Z", "decided_at": "2026-11-27T12:05:00Z", "retry_after_ms": 0}},
+    {"name": "expired", "status": 200, "body": {"id": "apr_1", "status": "expired", "expires_at": "2026-11-28T12:00:00Z", "api_version": "v1"}, "expect": {"id": "apr_1", "status": "expired", "expires_at": "2026-11-28T12:00:00Z", "decided_at": "", "retry_after_ms": 0}}
+  ],
+  "wait": [
+    {"name": "pending then approved", "polls": ["pending", "approved"], "timeout_ms": 60000, "expect": "approved"},
+    {"name": "pending then denied", "polls": ["pending", "pending", "denied"], "timeout_ms": 60000, "expect": "denied"},
+    {"name": "still pending at the deadline", "polls": ["pending", "pending", "pending", "pending"], "timeout_ms": 1, "expect": "timeout"},
+    {"name": "unknown id", "polls": ["not_found"], "timeout_ms": 60000, "expect": "not_found"},
+    {"name": "server error", "polls": ["error"], "timeout_ms": 60000, "expect": "error"}
+  ],
+  "consume": [
+    {"name": "approved, same call: consumed once", "status": 200, "body": {"allowed": true, "decision": "allow", "severity": "warn", "criterion": "AD-7", "mode": "enforce", "judge_used": false, "latency_ms": 1, "enforce_decision": "allow", "recommended_client_timeout_ms": 0, "api_version": "v1", "approval_id": "apr_1", "approval_status": "consumed"}, "expect": {"allowed": true, "decision": "allow", "code": "", "approval_id": "apr_1", "approval_status": "consumed", "reason": ""}},
+    {"name": "still pending", "status": 202, "headers": {"Retry-After": "5"}, "body": {"allowed": false, "decision": "ask", "severity": "warn", "criterion": "AD-7", "mode": "enforce", "judge_used": false, "latency_ms": 1, "enforce_decision": "ask", "recommended_client_timeout_ms": 0, "api_version": "v1", "code": "approval_required", "approval_id": "apr_1", "approval_status": "pending", "retry_after_ms": 5000, "expires_at": "2026-11-28T12:00:00Z"}, "expect": {"allowed": false, "decision": "ask", "code": "approval_required", "approval_id": "apr_1", "approval_status": "pending", "reason": ""}},
+    {"name": "changed argument: parked as a new approval", "status": 202, "headers": {"Retry-After": "5"}, "body": {"allowed": false, "decision": "ask", "severity": "", "criterion": "", "mode": "enforce", "judge_used": false, "latency_ms": 1, "enforce_decision": "ask", "recommended_client_timeout_ms": 0, "api_version": "v1", "code": "approval_required", "approval_id": "apr_9", "approval_status": "pending", "retry_after_ms": 5000, "expires_at": "2026-11-28T12:00:00Z"}, "expect": {"allowed": false, "decision": "ask", "code": "approval_required", "approval_id": "apr_9", "approval_status": "pending", "reason": ""}},
+    {"name": "denied with the reviewer's note", "status": 200, "body": {"allowed": false, "decision": "deny", "severity": "warn", "criterion": "AD-7", "reason": "not this customer", "mode": "enforce", "judge_used": false, "latency_ms": 1, "enforce_decision": "deny", "recommended_client_timeout_ms": 0, "api_version": "v1", "approval_id": "apr_1", "approval_status": "denied"}, "expect": {"allowed": false, "decision": "deny", "code": "", "approval_id": "apr_1", "approval_status": "denied", "reason": "not this customer"}},
+    {"name": "policy changed: invalidated", "status": 200, "body": {"allowed": false, "decision": "ask", "severity": "warn", "criterion": "AD-7", "mode": "enforce", "judge_used": false, "latency_ms": 1, "enforce_decision": "ask", "recommended_client_timeout_ms": 0, "api_version": "v1", "approval_id": "apr_1", "approval_status": "invalidated"}, "expect": {"allowed": false, "decision": "ask", "code": "", "approval_id": "apr_1", "approval_status": "invalidated", "reason": ""}},
+    {"name": "expired", "status": 200, "body": {"allowed": false, "decision": "ask", "severity": "warn", "criterion": "AD-7", "mode": "enforce", "judge_used": false, "latency_ms": 1, "enforce_decision": "ask", "recommended_client_timeout_ms": 0, "api_version": "v1", "approval_id": "apr_1", "approval_status": "expired"}, "expect": {"allowed": false, "decision": "ask", "code": "", "approval_id": "apr_1", "approval_status": "expired", "reason": ""}},
+    {"name": "second use: approval_already_used", "status": 409, "body": {"error": "approval_already_used", "message": "approval apr_1 was already used", "api_version": "v1", "request_id": "r1"}, "expect": {"allowed": false, "decision": "deny", "code": "approval_already_used", "approval_id": "apr_1", "approval_status": "consumed", "reason": "approval apr_1 was already used"}}
+  ],
+  "binding_vectors": [
+    {"name": "tool call", "binding": {"tool": "refund", "args": {"order": "o-1", "amount": 10}, "service": "checkout", "run_id": "run-1", "policy_hash": "ph1"}, "canonical": "{\"args\":{\"amount\":10,\"order\":\"o-1\"},\"policy_hash\":\"ph1\",\"run_id\":\"run-1\",\"service\":\"checkout\",\"tool\":\"refund\"}", "digest": "ad2ae1857447bf4e61fbf5242e9b62fd68f06d5b59c1542651749d4fe1fe2d56"},
+    {"name": "message-only admit", "message": "please refund order o-1", "binding": {"tool": "", "args": {"message_sha256": "d42e708e16600d1eadd99230f0b05a24df67478c10eb7c03be91daed658bbc4c"}, "service": "checkout", "run_id": "", "policy_hash": "ph1"}, "digest": "06e2e40013e0b3af4249e529f822c4b502cb74df96db9ccd5d187f65a56d48f3"}
+  ]
+}

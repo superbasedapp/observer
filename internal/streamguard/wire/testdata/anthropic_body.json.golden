@@ -1,0 +1,8 @@
+#0 content done_all
+    reasoning(0,0) "Look up the weather." snapshot done path=[content 0 thinking]
+    text(0,1) "Checking the weather in Paris." snapshot done path=[content 1 text]
+    tool_call(0,2) "{\"location\":\"Paris\",\"unit\":\"celsius\"}" snapshot done path=[content 2 input] name="get_weather"
+parts:
+  reasoning(0,0) name="" text="Look up the weather."
+  text(0,1) name="" text="Checking the weather in Paris."
+  tool_call(0,2) name="get_weather" text="{\"location\":\"Paris\",\"unit\":\"celsius\"}"

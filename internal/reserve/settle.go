@@ -14,6 +14,12 @@ const (
 	HoldOpen HoldState = "open"
 	// HoldFinal is a hold already settled, released, expired or reconciled.
 	HoldFinal HoldState = "final"
+	// HoldSwept is a hold a reconciliation closed at its estimate because
+	// its outcome looked lost, whose real outcome may still arrive (a call
+	// that outlived the sweep's horizon). One late settle, release or
+	// expiry corrects the booking from the estimate to what the work cost;
+	// the hold is final after that.
+	HoldSwept HoldState = "swept"
 )
 
 // Outcome is how a hold closes.
@@ -67,6 +73,11 @@ type Settlement struct {
 	// FreesSlot is true when the hold's in-flight slot (a concurrency cap)
 	// is freed.
 	FreesSlot bool
+	// Corrects is true when the close corrects a swept hold (HoldSwept):
+	// the windows already count Estimate as booked and hold nothing, so the
+	// caller applies Booked minus Estimate (Overrun minus Refund) to what
+	// they count, and frees no slot (the sweep freed it).
+	Corrects bool
 	// Rule is the settle rule that decided.
 	Rule string
 }
@@ -74,6 +85,7 @@ type Settlement struct {
 // The settle rule names.
 const (
 	RuleAlreadyFinal   = "already_final"
+	RuleSweptReconcile = "swept_reconcile_noop"
 	RuleUnknownActual  = "settle_actual_unknown"
 	RuleSettleOverrun  = "settle_overrun"
 	RuleSettleWithin   = "settle_within_estimate"
@@ -97,8 +109,13 @@ type settleRule struct {
 func settleRules() []settleRule {
 	return []settleRule{
 		// An already-final hold is untouched: a retried stream end, a second
-		// worker, or a sweep racing a settle closes it once.
-		{name: RuleAlreadyFinal, match: func(h Hold, _ Close) bool { return h.State != HoldOpen }},
+		// worker, or a sweep racing a settle closes it once. A state outside
+		// the vocabulary is final too (never booked twice).
+		{name: RuleAlreadyFinal, match: func(h Hold, _ Close) bool { return h.State != HoldOpen && h.State != HoldSwept }},
+		// A swept hold is already booked at its estimate: a second
+		// reconciliation changes nothing. Every other outcome corrects it
+		// (the rows below, with Settlement.Corrects).
+		{name: RuleSweptReconcile, match: func(h Hold, c Close) bool { return h.State == HoldSwept && c.Outcome == OutcomeReconcile }},
 		// A settle that cannot say what it cost keeps the worst case
 		// counted (the reconcile direction: never under-count).
 		{
@@ -148,7 +165,8 @@ func Settle(h Hold, c Close) (Settlement, error) {
 			return Settlement{Noop: true, Rule: r.name}, nil
 		}
 		booked := r.booked(h, c)
-		s := Settlement{Booked: booked, FreesSlot: true, Rule: r.name}
+		swept := h.State == HoldSwept
+		s := Settlement{Booked: booked, FreesSlot: !swept, Corrects: swept, Rule: r.name}
 		if booked < h.Estimate {
 			s.Refund = h.Estimate - booked
 		} else {

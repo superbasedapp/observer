@@ -24,6 +24,27 @@ type BodyV1 struct {
 	JudgeChunkOverlapBytes int               `json:"judge_chunk_overlap_bytes,omitempty"`
 	Prefilter              PrefilterBodyV1   `json:"prefilter,omitempty"`
 	Criteria               []CriterionBodyV1 `json:"criteria,omitempty"`
+	// Normalize, ScanToolResults and AppliesTo are omitempty and last, so a
+	// body that does not set them encodes (and hashes) exactly as before.
+	Normalize       bool            `json:"normalize,omitempty"`
+	ScanToolResults bool            `json:"scan_tool_results,omitempty"`
+	AppliesTo       *SelectorBodyV1 `json:"applies_to,omitempty"`
+	// Heuristics (wave 1, W1-DETECT-VOCAB) selects the jailbreak table;
+	// omitempty and last, like the fields above.
+	Heuristics string `json:"heuristics,omitempty"`
+	// Order and Chain (wave 2, W2-GUARD-WIRE, gap row B15): the criterion
+	// evaluation order and the redaction chaining switch; omitempty and
+	// last, like the fields above.
+	Order []string `json:"order,omitempty"`
+	Chain bool     `json:"chain,omitempty"`
+}
+
+// SelectorBodyV1 is the wire shape of a policy's applies_to selector.
+type SelectorBodyV1 struct {
+	Services []string `json:"services,omitempty"`
+	Keys     []string `json:"keys,omitempty"`
+	Models   []string `json:"models,omitempty"`
+	Tags     []string `json:"tags,omitempty"`
 }
 
 // PrefilterBodyV1 is the wire shape of the deterministic pre-filter layer.
@@ -42,6 +63,14 @@ type CriterionBodyV1 struct {
 	Topics     []string `json:"topics,omitempty"`
 	Decision   string   `json:"decision"`
 	Severity   string   `json:"severity,omitempty"`
+	// FailMode and TimeoutMillis are omitempty and last, like BodyV1's
+	// newer fields.
+	FailMode      string `json:"fail_mode,omitempty"`
+	TimeoutMillis int    `json:"timeout_ms,omitempty"`
+	// Categories and Action (wave 1, W1-DETECT-VOCAB) configure a pii or
+	// secrets criterion; omitempty and last.
+	Categories []string `json:"categories,omitempty"`
+	Action     string   `json:"action,omitempty"`
 }
 
 // ToPolicyInput maps the wire body onto the pure engine's input — the same
@@ -60,6 +89,14 @@ func (b BodyV1) ToPolicyInput() PolicyInput {
 			Deny:            b.Prefilter.Deny,
 			MaxMessageBytes: b.Prefilter.MaxMessageBytes,
 		},
+		Normalize:       b.Normalize,
+		ScanToolResults: b.ScanToolResults,
+		Heuristics:      b.Heuristics,
+		Order:           b.Order,
+		Chain:           b.Chain,
+	}
+	if a := b.AppliesTo; a != nil {
+		in.AppliesTo = &Selector{Services: a.Services, Keys: a.Keys, Models: a.Models, Tags: a.Tags}
 	}
 	for _, c := range b.Criteria {
 		in.Criteria = append(in.Criteria, CriterionInput{
@@ -70,6 +107,12 @@ func (b BodyV1) ToPolicyInput() PolicyInput {
 			Topics:     c.Topics,
 			Decision:   c.Decision,
 			Severity:   c.Severity,
+
+			FailMode:      c.FailMode,
+			TimeoutMillis: c.TimeoutMillis,
+
+			Categories: c.Categories,
+			Action:     c.Action,
 		})
 	}
 	return in
@@ -90,6 +133,14 @@ func BodyV1FromPolicyInput(in PolicyInput) BodyV1 {
 			Deny:            in.Prefilter.Deny,
 			MaxMessageBytes: in.Prefilter.MaxMessageBytes,
 		},
+		Normalize:       in.Normalize,
+		ScanToolResults: in.ScanToolResults,
+		Heuristics:      in.Heuristics,
+		Order:           in.Order,
+		Chain:           in.Chain,
+	}
+	if a := in.AppliesTo; a != nil {
+		b.AppliesTo = &SelectorBodyV1{Services: a.Services, Keys: a.Keys, Models: a.Models, Tags: a.Tags}
 	}
 	for _, c := range in.Criteria {
 		b.Criteria = append(b.Criteria, CriterionBodyV1{
@@ -100,6 +151,12 @@ func BodyV1FromPolicyInput(in PolicyInput) BodyV1 {
 			Topics:     c.Topics,
 			Decision:   c.Decision,
 			Severity:   c.Severity,
+
+			FailMode:      c.FailMode,
+			TimeoutMillis: c.TimeoutMillis,
+
+			Categories: c.Categories,
+			Action:     c.Action,
 		})
 	}
 	return b

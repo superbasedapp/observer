@@ -89,12 +89,12 @@ func TestStateOfModel(t *testing.T) {
 	}
 }
 
-// TestKindContracts pins the contract column: the four agent-modelled kinds
+// TestKindContracts pins the contract column: the four agent-modelled kinds, and the Observer-run LLM red team,
 // carry a model contract whose schema is the one the validator reads, the others
 // keep the SARIF contract (empty).
 func TestKindContracts(t *testing.T) {
 	want := map[ID]Contract{
-		ThreatModel: ContractThreatModel, PentestLocal: ContractPentest, RedTeamLocal: ContractPentest, PentestRetest: ContractRetest,
+		ThreatModel: ContractThreatModel, PentestLocal: ContractPentest, RedTeamLocal: ContractPentest, PentestRetest: ContractRetest, LLMRedTeam: ContractLLMRT,
 	}
 	for _, k := range Kinds() {
 		if got := k.Contract; got != want[k.ID] {
