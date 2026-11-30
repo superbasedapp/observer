@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
 import { Play } from "lucide-react";
+import clsx from "clsx";
 import { Icon, LiveDot, Tooltip } from "@/components/primitives";
 import { useOptionalLaunchDock } from "@/components/LaunchDock";
 import { useMediaQuery } from "@/lib/useMediaQuery";
@@ -7,6 +8,7 @@ import { useRemoteTerminalGate } from "@/lib/remoteTerminal";
 import { useConnectHandoff } from "@/lib/useConnectHandoff";
 import { useAccount, useConnectFlow } from "@/lib/useConnectFlow";
 import { RIBBON_TEXT, chipView, startToolFor, stripOpen } from "@/lib/ribbon";
+import { TOPBAR_WIDE_TEXT_CLASS } from "@/lib/topBarWidths";
 import { useLiveRibbon, useRibbonMinimised } from "./useLiveRibbon";
 
 // RibbonChip is the live ribbon's top-bar form (§8.2): "No agent running ·
@@ -52,10 +54,13 @@ export function RibbonChip() {
         className="flex h-6 shrink-0 items-center gap-1.5 rounded-pill border border-line-2 bg-bg-2 px-2 text-[10.5px] text-fg-3"
       >
         <LiveDot tone="idle" still size="sm" />
-        <span className="hidden md:inline">{view.text}</span>
+        {/* The sentence waits for 1,600 px (lib/topBarWidths.ts): below it
+            the top bar's breadcrumb had no room (v1.45.0 e2e Minor 3). The
+            action stays, and its accessible name carries the sentence. */}
+        <span className={TOPBAR_WIDE_TEXT_CLASS}>{view.text}</span>
         {view.action && (
           <>
-            <span aria-hidden className="hidden text-fg-4 md:inline">
+            <span aria-hidden className={clsx(TOPBAR_WIDE_TEXT_CLASS, "text-fg-4")}>
               ·
             </span>
             <button

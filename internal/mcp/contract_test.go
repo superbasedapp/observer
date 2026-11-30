@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/marmutapp/superbased-observer/internal/aigwmcp"
 	"github.com/marmutapp/superbased-observer/internal/secmcp"
 )
 
@@ -133,19 +134,40 @@ func TestContractCoversEveryRegisteredTool(t *testing.T) {
 // contract rows with Module set), as `observer serve` does while each
 // module is active: the security module's two tools (lane sec-gate2).
 func withModuleTools(o Options) Options {
-	for _, tl := range secmcp.Tools(secmcp.Deps{}) {
-		o.ExtraTools = append(o.ExtraTools, tl)
+	for _, m := range contractModules() {
+		o.ExtraTools = append(o.ExtraTools, m.tools...)
 	}
 	return o
+}
+
+// contractModule is one module whose tools a host adds as ExtraTools.
+type contractModule struct {
+	name  string
+	tools []Tool
+}
+
+// contractModules is the module table: the security module (lane
+// sec-gate2) and the AI gateway setup tools (lane AIGW-D).
+func contractModules() []contractModule {
+	var sec, gw []Tool
+	for _, tl := range secmcp.Tools(secmcp.Deps{}) {
+		sec = append(sec, tl)
+	}
+	for _, tl := range aigwmcp.Tools(aigwmcp.Deps{}) {
+		gw = append(gw, tl)
+	}
+	return []contractModule{{name: "security", tools: sec}, {name: aigwmcp.Module, tools: gw}}
 }
 
 // TestContractModuleRowsNameTheirModule: every module row is one the
 // module's own tool list carries, so a renamed module tool fails here.
 func TestContractModuleRowsNameTheirModule(t *testing.T) {
 	t.Parallel()
-	have := map[string]bool{}
-	for _, tl := range secmcp.Tools(secmcp.Deps{}) {
-		have[tl.Name()] = true
+	have := map[string]string{}
+	for _, m := range contractModules() {
+		for _, tl := range m.tools {
+			have[tl.Name()] = m.name
+		}
 	}
 	n := 0
 	for _, row := range ContractTools() {
@@ -153,12 +175,12 @@ func TestContractModuleRowsNameTheirModule(t *testing.T) {
 			continue
 		}
 		n++
-		if row.Module != "security" || !have[row.Name] {
-			t.Errorf("module row %+v is not a tool of the security module: %s", row, contractDocPointer)
+		if mod, ok := have[row.Name]; !ok || mod != row.Module {
+			t.Errorf("module row %+v is not a tool of module %q: %s", row, row.Module, contractDocPointer)
 		}
 	}
 	if n != len(have) {
-		t.Errorf("module rows = %d, security module tools = %d: %s", n, len(have), contractDocPointer)
+		t.Errorf("module rows = %d, module tools = %d: %s", n, len(have), contractDocPointer)
 	}
 }
 
@@ -256,7 +278,7 @@ var contractRequiredParams = map[string][]string{
 	"get_relations":    {"project_root", "file", "name", "kind"},
 	"get_symbols":      {"project_root", "requests"},
 	"retrieve_stashed": {"sha"},
-	// experimental (9, two of them the security module's): no cross-release promise, pinned so a change is
+	// experimental (9, two of them the security module's, plus the AI gateway module's ten below): no cross-release promise, pinned so a change is
 	// at least a deliberate edit rather than an accident.
 	"continue_session":       {},
 	"check_change":           {"path", "content"},
@@ -267,6 +289,17 @@ var contractRequiredParams = map[string][]string{
 	"get_session_tasks":      {"session_id"},
 	"get_settings":           {},
 	"set_setting":            {"key", "value"},
+	// experimental, the AI gateway module's (lane AIGW-D).
+	"aigateway_env":              {},
+	"aigateway_keys_mint":        {},
+	"aigateway_policy_set":       {"policy"},
+	"aigateway_policy_show":      {},
+	"aigateway_providers":        {},
+	"aigateway_setup":            {"provider"},
+	"aigateway_status":           {},
+	"aigateway_upstream_add":     {"upstream_id", "kind", "base_url"},
+	"aigateway_upstream_disable": {"upstream_id"},
+	"aigateway_upstreams_list":   {},
 }
 
 // listToolSchemas returns the `inputSchema` object tools/list advertises for

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/api"
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/availcompose"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/availwork"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
@@ -91,6 +92,7 @@ func TestStaffAvailabilityIssueFlowWithPostgres(t *testing.T) {
 	opsH := map[string]string{"X-SBCI-Staff-CSRF": opsCSRF}
 	type componentRow struct {
 		Component string          `json:"component"`
+		DefaultOn bool            `json:"default_on"`
 		Issued    bool            `json:"issued"`
 		Next      bool            `json:"next"`
 		Input     json.RawMessage `json:"input"`
@@ -100,7 +102,7 @@ func TestStaffAvailabilityIssueFlowWithPostgres(t *testing.T) {
 			Error string          `json:"error"`
 		} `json:"toggle"`
 	}
-	components := func(org string) componentRow {
+	componentOf := func(org, id string) componentRow {
 		t.Helper()
 		rec := h.do("GET", "/staff/api/orgs/"+org+"/components", nil, []*http.Cookie{supp}, nil)
 		var out struct {
@@ -109,16 +111,18 @@ func TestStaffAvailabilityIssueFlowWithPostgres(t *testing.T) {
 		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &out) != nil {
 			t.Fatalf("GET components = %d %s", rec.Code, rec.Body)
 		}
-		// The org lists every per-org component (org.security, and
-		// org.aigateway since the hosted AI gateway arc); this flow
-		// drives org.security only.
 		for _, c := range out.Components {
-			if c.Component == "org.security" {
+			if c.Component == id {
 				return c
 			}
 		}
-		t.Fatalf("GET components has no org.security row: %s", rec.Body)
+		t.Fatalf("GET components has no %s row: %s", id, rec.Body)
 		return componentRow{}
+	}
+	components := func(org string) componentRow {
+		t.Helper()
+		// This flow drives org.security; org.aigateway's leg is at the end.
+		return componentOf(org, "org.security")
 	}
 	type preview struct {
 		BaseVersion  int64            `json:"base_version"`
@@ -252,6 +256,73 @@ func TestStaffAvailabilityIssueFlowWithPostgres(t *testing.T) {
 	all := h.do("GET", "/staff/api/log?verb=availability.issue_requested", nil, []*http.Cookie{supp}, nil)
 	if strings.Count(all.Body.String(), `"verb":"availability.issue_requested"`) != 2 {
 		t.Fatalf("issue_requested rows = %s", all.Body)
+	}
+	// Lane AIGW-A, before the roll (SBCI_AVAILABILITY_EXCEPT_REACH off, the
+	// default): turning the AI gateway off for one org would write an
+	// except reach, which a host built before it refuses with the whole
+	// envelope. The button says so and the write is refused; nothing moves.
+	gw := componentOf(orgA, "org.aigateway")
+	if !gw.DefaultOn || !gw.Issued || !gw.Next || gw.Toggle.On || !strings.Contains(gw.Toggle.Error, "SBCI_AVAILABILITY_EXCEPT_REACH") || (gw.Toggle.Value != nil && string(gw.Toggle.Value) != "null") {
+		t.Fatalf("org.aigateway for org A with the except reach off = %+v (the button must say why it cannot)", gw)
+	}
+	if rec := h.do("PUT", "/staff/api/orgs/"+orgA+"/components/org.aigateway", map[string]any{"on": false, "reason": "AIGW-A off for A"}, []*http.Cookie{ops}, opsH); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "SBCI_AVAILABILITY_EXCEPT_REACH") {
+		t.Fatalf("gateway off for A with the except reach off = %d %s, want 400 naming the switch", rec.Code, rec.Body)
+	}
+	if c := componentOf(orgA, "org.aigateway"); c.Input != nil && string(c.Input) != "null" {
+		t.Fatalf("a refused toggle wrote an input: %s", c.Input)
+	}
+	// Review item 1: the raw staff write refuses an except value too, so no
+	// path stores a row that would hold every later issue.
+	if rec := h.do("PUT", "/staff/api/availability/components/org.aigateway", map[string]any{"value": map[string]any{"reach": "except", "orgs": []string{orgA}}, "reason": "AIGW-A raw except"}, []*http.Cookie{ops}, opsH); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "SBCI_AVAILABILITY_EXCEPT_REACH") {
+		t.Fatalf("raw except write with the switch off = %d %s, want 400 naming the switch", rec.Code, rec.Body)
+	}
+	if c := componentOf(orgA, "org.aigateway"); c.Input != nil && string(c.Input) != "null" {
+		t.Fatalf("a refused raw write stored an input: %s", c.Input)
+	}
+
+	// After the roll (the switch on, on the staff process and the worker):
+	// the one button turns it off for one org (an except reach) and back on
+	// (the row goes), never moving the other org.
+	h.exceptReachOn()
+	issuer, err = availwork.NewIssuer(availwork.IssuerConfig{
+		Store: worker, Signer: availwork.SignerFunc(key.sign),
+		Keys:    pc.KeySet{pc.NewDocumentKey(priv.Public().(ed25519.PublicKey))},
+		Compose: availcompose.Options{ExceptReach: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw = componentOf(orgA, "org.aigateway")
+	if !gw.DefaultOn || !gw.Issued || !gw.Next || gw.Toggle.On || gw.Toggle.Error != "" || !strings.Contains(string(gw.Toggle.Value), `"except"`) {
+		t.Fatalf("org.aigateway for org A before = %+v (default on, button turns it off)", gw)
+	}
+	if c := componentOf(orgA, "org.security"); c.DefaultOn {
+		t.Fatalf("org.security reads default on: %+v", c)
+	}
+	// The plan facts, and no owner-email state: the email gate (L-375) is
+	// decided on the host from the owner's verified platform sign-in, which
+	// the control plane cannot see, so the console never reports a guess
+	// (the old field read "unknown" for every live org).
+	body := h.do("GET", "/staff/api/orgs/"+orgA+"/components", nil, []*http.Cookie{supp}, nil).Body.String()
+	if !strings.Contains(body, `"plan":{"known":true`) || strings.Contains(body, `"owner_email"`) {
+		t.Fatalf("components body lacks plan, or reports an owner email the control plane cannot know: %s", body)
+	}
+	if rec := h.do("PUT", "/staff/api/orgs/"+orgA+"/components/org.aigateway", map[string]any{"on": false, "reason": "AIGW-A off for A"}, []*http.Cookie{ops}, opsH); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"except"`) {
+		t.Fatalf("gateway off for A = %d %s", rec.Code, rec.Body)
+	}
+	issue(getPreview())
+	if c := componentOf(orgA, "org.aigateway"); c.Issued || c.Next || !c.Toggle.On {
+		t.Fatalf("org.aigateway for org A after off = %+v", c)
+	}
+	if c := componentOf(orgB, "org.aigateway"); !c.Issued || !c.Next {
+		t.Fatalf("org.aigateway for org B = %+v, want still on", c)
+	}
+	if rec := h.do("PUT", "/staff/api/orgs/"+orgA+"/components/org.aigateway", map[string]any{"on": true, "reason": "AIGW-A back on for A"}, []*http.Cookie{ops}, opsH); rec.Code != http.StatusOK {
+		t.Fatalf("gateway back on for A = %d %s", rec.Code, rec.Body)
+	}
+	issue(getPreview())
+	if c := componentOf(orgA, "org.aigateway"); !c.Issued || !c.Next || c.Input != nil && string(c.Input) != "null" {
+		t.Fatalf("org.aigateway for org A back on = %+v (on, the row gone)", c)
 	}
 }
 

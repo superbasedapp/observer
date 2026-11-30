@@ -43,6 +43,7 @@ import { NotificationBell } from "@/components/NotificationBell";
 import { avatarInitials, identityLabel, type MeMachine } from "@/lib/you";
 import { PhoneTerminalButton } from "@/components/LaunchDock";
 import { RibbonChip } from "@/components/ribbon/RibbonChip";
+import { TOPBAR_WIDE_CHIP_CLASS, TOPBAR_WIDE_TEXT_CLASS } from "@/lib/topBarWidths";
 
 // `dashboard-refresh` is a window-level CustomEvent that useApi
 // listens for to re-fire its fetch. TopBar's Refresh button is the
@@ -199,10 +200,11 @@ export function TopBar({
             Between md and xl the column is too narrow for every chip (at
             1,024 px they ran about 100 px past the edge and gave the page a
             horizontal scrollbar, 2026-11-06), so the lowest-value ones
-            (last activity, the cloud chip, density, the link tools) wait
-            for xl. */}
+            (last activity, the cloud chip, density, the link tools) wait.
+            Last activity waits for 1,600 px (lib/topBarWidths.ts): below
+            it the page name had no room (v1.45.0 e2e Minor 3). */}
         <div className="hidden items-center gap-2 md:flex">
-          <span className="hidden xl:inline-flex">
+          <span className={TOPBAR_WIDE_CHIP_CLASS}>
             <LastActivity iso={lastSeen} />
           </span>
           <UpdateAvailablePill current={status.data?.version} />
@@ -464,7 +466,7 @@ function AccountControl() {
                 className="flex h-6 shrink-0 items-center gap-1 rounded-2 border border-line-2 bg-bg-2 px-2 text-[10.5px] font-medium text-fg-2 hover:bg-bg-3 hover:text-fg-0"
               >
                 <Icon icon={ExternalLink} size={11} />
-                <span className="hidden xl:inline">Open online</span>
+                <span className={TOPBAR_WIDE_TEXT_CLASS}>Open online</span>
               </a>
             </Tooltip>
           )}

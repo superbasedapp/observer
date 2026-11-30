@@ -457,6 +457,8 @@ var expectedClassification = map[string]string{
 	"/api/setup/codex-hooks":         "V",
 	"/api/setup/hooks":               "L",
 	"/api/setup/mcp":                 "L",
+	"/api/setup/agent/plan":          "L",
+	"/api/setup/agent/launch":        "L",
 	"/api/setup/telemetry":           "L",
 	"/api/setup/windows-homes":       "L",
 	"/api/setup/windows-homes/apply": "L",

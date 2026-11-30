@@ -336,8 +336,13 @@ func TestLaunchOpen(t *testing.T) {
 		}
 	}
 	// A row that is neither pooled-on nor launch-open is off at the floor.
-	if floor["org.log.kafka"] || floor["org.aigateway"] {
+	if floor["org.log.kafka"] || floor["org.security"] {
 		t.Errorf("floor opened a preview-off row: %v", PooledFloor(All()))
+	}
+	// The hosted AI gateway is launch-open (lane AIGW-A): on by default,
+	// entitlement and the per-org except reach still apply.
+	if !floor["org.aigateway"] {
+		t.Errorf("floor lacks org.aigateway, which is on for every pooled org by default")
 	}
 	if !floor["org.saml"] || !floor["org.core"] {
 		t.Errorf("floor lacks a pooled-on or core row")
@@ -388,6 +393,9 @@ func TestEvaluateAvailability(t *testing.T) {
 		{"cohort non-member", body(entry("preview", platformcontract.ReachCohort, nil, "ring3")), ShapePooled, []string{"org.core", "stable"}},
 		{"cohort never opens experimental", body(entry("exp", platformcontract.ReachCohort, nil, "ring2")), ShapePooled, []string{"org.core", "stable"}},
 		{"unknown reach fails closed", body(entry("stable", platformcontract.Reach("bogus"), nil, "")), ShapePooled, []string{"org.core"}},
+		{"except leaves a default-on row on for an org not listed", body(entry("stable", platformcontract.ReachExcept, []string{"other"}, "")), ShapePooled, []string{"org.core", "stable"}},
+		{"except turns a default-on row off for a listed org", body(entry("stable", platformcontract.ReachExcept, []string{"acme"}, "")), ShapePooled, []string{"org.core"}},
+		{"except never widens a default-off row", body(entry("preview", platformcontract.ReachExcept, []string{"other"}, "")), ShapePooled, []string{"org.core", "stable"}},
 	}
 	for _, tc := range cases {
 		tc := tc

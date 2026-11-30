@@ -184,6 +184,8 @@ function componentCard(extra: Partial<OrgComponentCardProps> = {}) {
       row={{
         component: "org.security",
         title: "Code security (org)",
+        default_on: false,
+        plan: { known: true, name: "business", in_plan: true, email_gate: false },
         issued: false,
         next: false,
         input: null,
@@ -209,11 +211,32 @@ test("Code security is off for an org by default, one button turns it on", () =>
   assert.doesNotMatch(componentCard({ canWrite: false }), /Turn on for this org/);
 });
 
+test("the AI gateway is on for an org by default, one button turns it off", () => {
+  const h = componentCard({
+    row: {
+      component: "org.aigateway",
+      title: "AI gateway",
+      default_on: true,
+      plan: { known: true, name: "personal_pro", in_plan: true, email_gate: false },
+      issued: true,
+      next: true,
+      input: null,
+      toggle: { on: false, value: { reach: "except", orgs: [ORG] }, error: "" },
+    },
+  });
+  assert.match(h, /On for every org its plan includes, unless staff turn it off for this org/);
+  assert.match(h, /On for this org/);
+  assert.match(h, />Turn off for this org</);
+  assert.doesNotMatch(h, /not issued yet/);
+});
+
 test("a switch not issued yet says so and points at Review and issue", () => {
   const h = componentCard({
     row: {
       component: "org.security",
       title: "Code security (org)",
+      default_on: false,
+        plan: { known: true, name: "business", in_plan: true, email_gate: false },
       issued: false,
       next: true,
       input: { reach: "named", orgs: [ORG] },
@@ -224,7 +247,7 @@ test("a switch not issued yet says so and points at Review and issue", () => {
   assert.match(h, />Turn off for this org</);
   assert.match(h, /Only 1 named org/);
   assert.match(h, /host changes only after the envelope is issued[\s\S]*Review and issue/);
-  assert.match(componentCard({ issueHere: false, row: { component: "c", title: "C", issued: false, next: true, input: null, toggle: { on: false, value: null, error: "" } } }), /ops or admin issue it/);
+  assert.match(componentCard({ issueHere: false, row: { component: "c", title: "C", default_on: false, plan: { known: true, name: "business", in_plan: true, email_gate: false }, issued: false, next: true, input: null, toggle: { on: false, value: null, error: "" } } }), /ops or admin issue it/);
 });
 
 test("a switch that cannot act is disabled with its reason and a link", () => {
@@ -232,6 +255,8 @@ test("a switch that cannot act is disabled with its reason and a link", () => {
     row: {
       component: "org.security",
       title: "Code security (org)",
+      default_on: false,
+        plan: { known: true, name: "business", in_plan: true, email_gate: false },
       issued: false,
       next: false,
       input: { reach: "cohort", cohort: "ring-1" },

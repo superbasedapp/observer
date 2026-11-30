@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/availcompose"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
 )
@@ -232,7 +233,7 @@ func (m *memStaffStore) ListAvailabilityInputs(context.Context) ([]store.Availab
 	return out, nil
 }
 
-func (m *memStaffStore) SetAvailabilityInput(_ context.Context, staffID string, in staffauth.AvailabilityInput, reason string, now time.Time) error {
+func (m *memStaffStore) SetAvailabilityInput(_ context.Context, staffID string, in staffauth.AvailabilityInput, reason string, now time.Time, _ availcompose.Options) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.inputs[string(in.Section)+"/"+in.Key] = store.AvailabilityInputRow{

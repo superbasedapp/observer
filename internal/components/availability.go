@@ -121,6 +121,12 @@ var envReachRules = []envReachRule{
 	{platformcontract.ReachCohort, func(e platformcontract.ComponentAvailability, c Component, _ Subject, cohorts map[string]bool, _ bool) bool {
 		return c.Reach.Has(ReachPooledOffer) && c.Stability != StabilityExperimental && cohorts[e.Cohort]
 	}},
+	// The stage default minus the listed orgs (lane AIGW-A): the per-org
+	// deny list of a component that is on by default. It can only narrow
+	// the floor, so it needs no catalog check.
+	{platformcontract.ReachExcept, func(e platformcontract.ComponentAvailability, _ Component, subj Subject, _ map[string]bool, floor bool) bool {
+		return floor && !containsID(e.Orgs, subj.Org)
+	}},
 }
 
 func envelopeAllows(e platformcontract.ComponentAvailability, c Component, subj Subject, cohorts map[string]bool, floor bool) bool {

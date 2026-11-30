@@ -107,7 +107,7 @@ func TestAvailabilityIssueRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAvailabilityInput(ctx, staffID, in, "offer to A", now); err != nil {
+	if err := s.SetAvailabilityInput(ctx, staffID, in, "offer to A", now, availcompose.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := w.AvailabilityInputsForIssue(ctx)
@@ -418,7 +418,7 @@ func TestSetOrgComponentInput(t *testing.T) {
 		{issOrgB, false, "", store.ErrNoChange},
 	}
 	for i, st := range steps {
-		_, err := s.SetOrgComponentInput(ctx, staffID, st.org, "org.security", st.on, "sr-17 step", now.Add(time.Duration(i)*time.Second))
+		_, err := s.SetOrgComponentInput(ctx, staffID, st.org, "org.security", st.on, "sr-17 step", now.Add(time.Duration(i)*time.Second), availcompose.Options{})
 		if !errors.Is(err, st.err) && (err != nil || st.err != nil) {
 			t.Fatalf("step %d: err = %v, want %v", i, err, st.err)
 		}
@@ -436,13 +436,13 @@ func TestSetOrgComponentInput(t *testing.T) {
 	}
 	// A cohort row cannot be changed for one org.
 	in, _ := staffauth.ValidateAvailabilityInput("components", "org.security", []byte(`{"reach":"cohort","cohort":"ring-1"}`))
-	if err := s.SetAvailabilityInput(ctx, staffID, in, "cohort", now); err != nil {
+	if err := s.SetAvailabilityInput(ctx, staffID, in, "cohort", now, availcompose.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetOrgComponentInput(ctx, staffID, issOrgA, "org.security", true, "x", now); !errors.Is(err, availcompose.ErrToggle) {
+	if _, err := s.SetOrgComponentInput(ctx, staffID, issOrgA, "org.security", true, "x", now, availcompose.Options{}); !errors.Is(err, availcompose.ErrToggle) {
 		t.Fatalf("toggle on a cohort row = %v, want ErrToggle", err)
 	}
-	if _, err := s.SetOrgComponentInput(ctx, staffID, issOrgA, "org.security", true, " ", now); !errors.Is(err, staffauth.ErrReasonRequired) {
+	if _, err := s.SetOrgComponentInput(ctx, staffID, issOrgA, "org.security", true, " ", now, availcompose.Options{}); !errors.Is(err, staffauth.ErrReasonRequired) {
 		t.Fatalf("blank reason = %v", err)
 	}
 }

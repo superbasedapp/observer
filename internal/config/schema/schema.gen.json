@@ -27,6 +27,7 @@
     "workspace",
     "security",
     "messages",
+    "aigateway",
     "archive",
     "mcp_relay",
     "advisor",
@@ -1006,6 +1007,14 @@
       "block": "messages",
       "doc": "MessagesConfig is the developer's [messages] section: where messages from\nthe org's admins surface on this machine\n(docs/plans/admin-developer-messaging-plan-2026-10-15.md sections 8 and 9,\noperator ruling D-688 1).\n\nIt is LOCAL-ONLY and the developer owns it: the org has no remote toggle\nfor any of these keys (the full_content precedent). Muting a surface never\nhides a message from the Messages page, which is the source of truth; a\ndeveloper can mute every push surface but cannot block an admin message\nfrom the inbox. Every key is read when it is used, so a change applies\nwithout a restart.",
       "help": "The developer's [messages] section: where messages from the org's admins surface on this machine. It is LOCAL-ONLY and the developer owns it: the org has no remote toggle for any of these keys (the full_content precedent). Muting a surface never hides a message from the Messages page, which is the source of truth; a developer can mute every push surface but cannot block an admin message from the inbox. Every key is read when it is used, so a change applies without a restart."
+    },
+    {
+      "path": "aigateway",
+      "field_path": "AIGateway",
+      "owner": "github.com/marmutapp/superbased-observer/internal/config.AIGatewayConfig",
+      "block": "aigateway",
+      "doc": "AIGatewayConfig is [aigateway]: this machine's own choices for\n`observer aigateway`, the CLI that sets up the organization's AI gateway\n(lane AIGW-D). LOCAL-ONLY: never distributed by an org.",
+      "help": "This machine's own choices for `observer aigateway`, the CLI that sets up the organization's AI gateway. LOCAL-ONLY: never distributed by an org."
     },
     {
       "path": "archive",
@@ -11427,6 +11436,23 @@
       "secret": false,
       "doc": "ReadReceipts lets your admins see when you have read a message. It is\nhonoured on an INDIVIDUAL enrolment only: a managed (org-provisioned)\nnode always sends read receipts (the enterprise full-capture ruling).\nAcknowledging a message is an explicit act and is always reported.\nDefault true.",
       "help": "Lets your admins see when you have read a message. It is honoured on an INDIVIDUAL enrolment only: a managed (org-provisioned) node always sends read receipts. Acknowledging a message is an explicit act and is always reported. Default true."
+    },
+    {
+      "path": "aigateway.mcp_tools",
+      "field_path": "AIGateway.MCPTools",
+      "kind": "bool",
+      "go_type": "bool",
+      "owner": "github.com/marmutapp/superbased-observer/internal/config.AIGatewayConfig",
+      "field": "MCPTools",
+      "block": "aigateway",
+      "table": "aigateway",
+      "tier": "plain",
+      "restart": "next_spawn",
+      "section": "mcp",
+      "prominence": "primary",
+      "secret": false,
+      "doc": "MCPTools adds the aigateway_* tools to `observer serve` (the MCP\nserver an AI client spawns) while this machine is signed in to an\norganization. Default false: the tools cost schema tokens on every\nturn, and only a person setting up the gateway needs them. Read once\nper spawned server.",
+      "help": "Adds the aigateway_* tools to `observer serve` (the MCP server an AI client spawns) while this machine is signed in to an organization. Default false: the tools cost schema tokens on every turn, and only a person setting up the gateway needs them. Read once per spawned server."
     },
     {
       "path": "archive.enabled",

@@ -242,6 +242,11 @@ func newServeCmd() *cobra.Command {
 			for _, t := range securityMCPToolsAt(cfg, database, logger, configPath) {
 				mcpOpts.ExtraTools = append(mcpOpts.ExtraTools, t)
 			}
+			// The AI gateway tools (lane AIGW-D): only while this machine
+			// is signed in to an organization.
+			for _, t := range aigatewayMCPTools(cfg, database, logger) {
+				mcpOpts.ExtraTools = append(mcpOpts.ExtraTools, t)
+			}
 			s, err := mcp.New(mcpOpts)
 			if err != nil {
 				return err

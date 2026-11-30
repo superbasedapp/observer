@@ -42,6 +42,8 @@ type staffPGHarness struct {
 	staffH http.Handler
 	app    *store.Store
 	pool   *pgxpool.Pool
+	// staffOpts are the staff handler's options (exceptReachOn rebuilds it).
+	staffOpts api.Options
 }
 
 func newStaffPGHarness(t *testing.T) *staffPGHarness {
@@ -77,14 +79,23 @@ func newStaffPGHarnessRL(t *testing.T, verifier staffauth.Verifier, rl *api.Rate
 		RateLimit:          &api.RateLimitConfig{},
 		RootRedirectURL:    &empty,
 	}).Handler()
-	staff := api.New(api.Options{
+	staffOpts := api.Options{
 		Store:           staffStore,
 		RateLimit:       rl,
 		RootRedirectURL: &empty,
 		StaffWebAuthn:   verifier,
 		StaffBaseURL:    staffPGOrigin,
-	}).StaffHandler()
-	return &staffPGHarness{t: t, cust: cust, staffH: staff, app: app, pool: pool}
+	}
+	staff := api.New(staffOpts).StaffHandler()
+	return &staffPGHarness{t: t, cust: cust, staffH: staff, app: app, pool: pool, staffOpts: staffOpts}
+}
+
+// exceptReachOn rebuilds the staff handler with the availability envelope's
+// except reach turned on (SBCI_AVAILABILITY_EXCEPT_REACH=on), over the same
+// store, so existing staff sessions stay valid.
+func (h *staffPGHarness) exceptReachOn() {
+	h.staffOpts.StaffAvailabilityExceptReach = true
+	h.staffH = api.New(h.staffOpts).StaffHandler()
 }
 
 func (h *staffPGHarness) do(method, path string, body any, cookies []*http.Cookie, headers map[string]string) *httptest.ResponseRecorder {

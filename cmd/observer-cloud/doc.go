@@ -181,4 +181,15 @@
 //	                        worker, with the host-API client on: the least delay
 //	                        before a waitlisted create is sent again, a Go
 //	                        duration from 1m to 1h (default 15m, W16-D5)
+//	SBCI_AVAILABILITY_EXCEPT_REACH
+//	                        worker (the availability issuer) and staff serve:
+//	                        on | off (default off). Off, an envelope never
+//	                        carries the components reach except (the per-org
+//	                        deny list of a default-on component) and the staff
+//	                        toggle refuses to write one: a host built before
+//	                        the reach refuses the whole envelope and keeps the
+//	                        old one. Turn it on on both processes only after
+//	                        every pooled host runs a build that knows it
+//	                        (docs/aigateway-runbook.md "Rolling the except
+//	                        reach"); any other value refuses to start
 package main

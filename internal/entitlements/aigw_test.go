@@ -151,3 +151,35 @@ func TestOnFloorPlan(t *testing.T) {
 		}
 	}
 }
+
+// TestAIGatewayNeedsVerifiedEmail (L-375): one case per row: Personal Free
+// (the personal floor, with or without a document) is gated; Personal Pro,
+// Business and a self-hosted org are not.
+func TestAIGatewayNeedsVerifiedEmail(t *testing.T) {
+	t.Parallel()
+	now := time.Unix(1_800_000_000, 0)
+	doc := func(plan string, v int) *Document {
+		b, err := Compose(plan, v, "org-1", now.Unix()-60, now.Unix()-60, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &Document{Version: 1, Body: b}
+	}
+	for _, c := range []struct {
+		name string
+		kind Kind
+		d    *Document
+		want bool
+	}{
+		{"personal floor, no document", KindPersonal, nil, true},
+		{"personal free v3 document", KindPersonal, doc("personal_free", 3), true},
+		{"personal pro v3", KindPersonal, doc("personal_pro", 3), false},
+		{"business v3", KindTeam, doc("business", 3), false},
+		{"team floor", KindTeam, nil, false},
+		{"self-hosted floor", KindSelfHosted, nil, false},
+	} {
+		if got := AIGatewayNeedsVerifiedEmail(Evaluate(c.kind, c.d, now)); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
+}

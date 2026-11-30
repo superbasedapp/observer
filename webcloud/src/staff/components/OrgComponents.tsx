@@ -1,11 +1,13 @@
 // OrgComponents: the per-org component switches on Org detail (lane
-// fix/sr-17-staff-control; today one row, Code security). Each card says
-// whether the issued envelope offers the component to this org and whether
-// the next one (the inputs now) would, and gives ops and admin one button
-// that turns it on or off for this org through ChangeDialog. Off is the
-// default: the component is offered only when staff turn it on. The button
-// changes the INPUT only; the org's host changes once the envelope is issued
-// (the IssueCard on the same page).
+// fix/sr-17-staff-control: Code security; lane AIGW-A: the AI gateway). Each
+// card says whether the issued envelope offers the component to this org and
+// whether the next one (the inputs now) would, and gives ops and admin one
+// button that turns it on or off for this org through ChangeDialog. A row's
+// default_on says which way it starts: Code security is off unless staff turn
+// it on (a named list); the AI gateway is on for every org its plan includes
+// unless staff turn it off for this one (an except list). The button changes
+// the INPUT only; the org's host changes once the envelope is issued (the
+// IssueCard on the same page).
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -39,7 +41,7 @@ export function OrgComponentCard(p: OrgComponentCardProps) {
   return (
     <Card
       title={p.row.title}
-      sub="Off unless staff turn it on for this org."
+      sub={v.sub}
       actions={
         p.canWrite ? (
           <Button
@@ -69,6 +71,8 @@ export function OrgComponentCard(p: OrgComponentCardProps) {
           <DefinitionRow label={v.issuedLabel} value={v.issuedText} />
           <DefinitionRow label={v.nextLabel} value={v.nextText} />
           {p.row.input != null && <DefinitionRow label="Input" value={describeReach(p.row.input)} />}
+          <DefinitionRow label="Plan" value={v.planText} />
+          {v.emailText && <DefinitionRow label="Email gate" value={v.emailText} />}
         </DefinitionList>
         {v.differs && (
           <p className="text-[11.5px] text-fg-2">
@@ -162,7 +166,7 @@ function ToggleDialog({ orgId, orgName, row, onClose, onDone }: { orgId: string;
       summary={
         <div className="flex flex-col gap-2">
           <p>
-            {on ? "Offer" : "Stop offering"} {row.title} to <strong>{orgName}</strong>. {v.afterText}
+            {on ? (row.default_on ? "Offer again" : "Offer") : "Stop offering"} {row.title} to <strong>{orgName}</strong>. {v.afterText}
           </p>
           <p className="text-[11.5px] text-fg-3">This changes the input only: the org&apos;s host changes after the envelope is issued.</p>
         </div>

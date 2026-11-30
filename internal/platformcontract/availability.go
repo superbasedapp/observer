@@ -6,10 +6,12 @@ import (
 )
 
 // This file is the body of the availability envelope, sbo-availability-v1
-// (plan 06 18.3.5): one platform-wide document with three typed sections.
+// (plan 06 18.3.5): one platform-wide document with three typed sections
+// and the optional assistant section (assistant.go, wave 4).
 //
 //	components     per server component: its reach (off, named orgs, a
-//	               cohort, or the stage default), with a reason and an author
+//	               cohort, the stage default, or the stage default except
+//	               named orgs), with a reason and an author
 //	org_controls   per org: ingest pause or throttle; per org and platform-wide
 //	               (org "*"), by route: inference admission (new jobs) and
 //	               dispatch (queued and running jobs), each on, paused or off
@@ -35,10 +37,23 @@ const (
 	ReachCohort Reach = "cohort"
 	// ReachStageDefault: whatever the compiled stage default says.
 	ReachStageDefault Reach = "stage-default"
+	// ReachExcept: whatever the compiled stage default says, except the
+	// orgs listed in Orgs, for whom the component is off (the per-org deny
+	// list of a component that is on by default; lane AIGW-A). It can only
+	// narrow the stage default, never widen it. Components only: a
+	// release_flags row may not carry it. A host built before this value
+	// refuses the whole envelope (unknown reach) and keeps the one in force,
+	// so the issuer emits it only behind an explicit switch
+	// (availcompose.Options.ExceptReach, SBCI_AVAILABILITY_EXCEPT_REACH,
+	// default off), set once every pooled host runs a build that
+	// knows it.
+	ReachExcept Reach = "except"
 )
 
 // KnownReaches lists every Reach.
-func KnownReaches() []Reach { return []Reach{ReachOff, ReachNamed, ReachCohort, ReachStageDefault} }
+func KnownReaches() []Reach {
+	return []Reach{ReachOff, ReachNamed, ReachCohort, ReachStageDefault, ReachExcept}
+}
 
 // Valid reports whether r is a known reach.
 func (r Reach) Valid() bool { return containsStr(KnownReaches(), r) }
@@ -97,6 +112,9 @@ type AvailabilityBody struct {
 	OrgControls []OrgControl `json:"org_controls"`
 	// ReleaseFlags is the release_flags section.
 	ReleaseFlags []ReleaseFlagAvailability `json:"release_flags"`
+	// Assistant is the assistant section (assistant.go): the staff's
+	// settings of the free setup assistant's platform model; nil: none.
+	Assistant *AssistantAvailability `json:"assistant,omitempty"`
 }
 
 // ComponentAvailability is one components row.
@@ -105,7 +123,8 @@ type ComponentAvailability struct {
 	Component string `json:"component"`
 	// Reach is how far it is cleared.
 	Reach Reach `json:"reach"`
-	// Orgs lists the orgs for ReachNamed (and only then).
+	// Orgs lists the orgs for ReachNamed (the orgs it is on for) and for
+	// ReachExcept (the orgs it is off for), and only then.
 	Orgs []string `json:"orgs,omitempty"`
 	// Cohort names the cohort for ReachCohort (and only then).
 	Cohort string `json:"cohort,omitempty"`
@@ -172,6 +191,8 @@ type reachRule struct {
 	reach      Reach
 	needOrgs   bool
 	needCohort bool
+	// componentsOnly: a release_flags row may not carry this reach.
+	componentsOnly bool
 }
 
 func reachRules() []reachRule {
@@ -180,18 +201,22 @@ func reachRules() []reachRule {
 		{reach: ReachNamed, needOrgs: true},
 		{reach: ReachCohort, needCohort: true},
 		{reach: ReachStageDefault},
+		{reach: ReachExcept, needOrgs: true, componentsOnly: true},
 	}
 }
 
-// checkReach applies the reach table to one row.
-func checkReach(field string, r Reach, orgs []string, cohort string) error {
+// checkReach applies the reach table to one row; component says whether it
+// is a components row (false: a release_flags row).
+func checkReach(field string, r Reach, orgs []string, cohort string, component bool) error {
 	for _, rule := range reachRules() {
 		if rule.reach != r {
 			continue
 		}
 		switch {
+		case rule.componentsOnly && !component:
+			return &ValidationError{Field: field + ".reach", Reason: "a components reach only"}
 		case rule.needOrgs != (len(orgs) > 0):
-			return &ValidationError{Field: field + ".orgs", Reason: "required for named reach and only then"}
+			return &ValidationError{Field: field + ".orgs", Reason: "required for named reach and except reach, and only then"}
 		case rule.needCohort != !blank(cohort):
 			return &ValidationError{Field: field + ".cohort", Reason: "required for cohort reach and only then"}
 		}
@@ -223,7 +248,7 @@ func (b AvailabilityBody) Validate() error {
 	if t, err := time.Parse(time.RFC3339, b.IssuedAt); err != nil || t.Location() != time.UTC {
 		return fmt.Errorf("platformcontract.AvailabilityBody.Validate: %w", &ValidationError{Field: "issued_at", Reason: "must be RFC 3339 UTC"})
 	}
-	checks := []func() error{b.validateComponents, b.validateOrgControls, b.validateReleaseFlags}
+	checks := []func() error{b.validateComponents, b.validateOrgControls, b.validateReleaseFlags, b.validateAssistant}
 	for _, c := range checks {
 		if err := c(); err != nil {
 			return fmt.Errorf("platformcontract.AvailabilityBody.Validate: %w", err)
@@ -236,7 +261,7 @@ func (b AvailabilityBody) validateComponents() error {
 	names := make([]string, 0, len(b.Components))
 	for _, c := range b.Components {
 		f := "components[" + c.Component + "]"
-		if err := firstErr(need("components.component", c.Component), checkReach(f, c.Reach, c.Orgs, c.Cohort),
+		if err := firstErr(need("components.component", c.Component), checkReach(f, c.Reach, c.Orgs, c.Cohort, true),
 			need(f+".reason", c.Reason), need(f+".author", c.Author)); err != nil {
 			return err
 		}
@@ -249,7 +274,7 @@ func (b AvailabilityBody) validateReleaseFlags() error {
 	names := make([]string, 0, len(b.ReleaseFlags))
 	for _, r := range b.ReleaseFlags {
 		f := "release_flags[" + r.Flag + "]"
-		if err := firstErr(need("release_flags.flag", r.Flag), checkReach(f, r.Reach, r.Orgs, r.Cohort),
+		if err := firstErr(need("release_flags.flag", r.Flag), checkReach(f, r.Reach, r.Orgs, r.Cohort, false),
 			need(f+".reason", r.Reason), need(f+".author", r.Author)); err != nil {
 			return err
 		}

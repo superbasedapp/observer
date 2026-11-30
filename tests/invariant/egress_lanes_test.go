@@ -132,9 +132,9 @@ var egressLanes = []egressLane{
 	},
 	{
 		ID: "org.client", Pkg: "internal/orgclient", Kind: egressRemote,
-		Reaches:  "the one org server the node is enrolled with: push, signed policy, pricing, budget and display pulls, update manifests and artifacts from the org mirror, the org server's security relay lookup on a managed node (install gate queries, public package names only), and, on a managed node whose org's signed security policy sets package_lookup = org_mirror, the org mirror's advisory shard objects (GET /api/agent/security/shards/<Set>/index|obj/<sha256>: content-addressed digests chosen from short hash prefixes of package names, never a name, version, path or code; lane RM-3)",
-		Triggers: []egressTrigger{trigDaemonLoop, trigUserCommand},
-		Gate:     "enrolment: no org URL or credential exists until `observer org enroll`",
+		Reaches:  "the one org server the node is enrolled with: push, signed policy, pricing, budget and display pulls, update manifests and artifacts from the org mirror, the org server's security relay lookup on a managed node (install gate queries, public package names only), and, on a managed node whose org's signed security policy sets package_lookup = org_mirror, the org mirror's advisory shard objects (GET /api/agent/security/shards/<Set>/index|obj/<sha256>: content-addressed digests chosen from short hash prefixes of package names, never a name, version, path or code; lane RM-3), and the org server's AI gateway admin routes under /api/org/ai-gateway/ for `observer aigateway` and its MCP tools, with an admin API token the user supplied (stdin, an owner-only file, OBSERVER_ORG_API_TOKEN or the keychain; lane AIGW-D, ledger AIGWCLI-1)",
+		Triggers: []egressTrigger{trigDaemonLoop, trigUserCommand, trigAIClient},
+		Gate:     "enrolment: no org URL or credential exists until `observer org enroll`; the AI gateway admin calls also need an organization admin API token the user supplied (the MCP tools read it from the keychain only, and are off unless [aigateway].mcp_tools is on), reach only the /api/org/ai-gateway/ prefix and follow no redirect",
 	},
 	{
 		ID: "org.client.gen", Pkg: "internal/orgclient/gen", Kind: egressRemote,

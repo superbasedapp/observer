@@ -102,6 +102,12 @@ const (
 	// in flight at once (plan 3.8 and 3.13, decision 4), across the
 	// gateway's replicas.
 	CapAIGWConcurrency CapName = "aigw.concurrency"
+	// CapAssistantQuestionsMonthly is the free hosted setup assistant's
+	// allowance of questions an org may ask on the PLATFORM's model in one
+	// UTC month (wave 4, ruling R-FB-4). It does not bound the assistant on
+	// the org's own key (BYOK): a plan that sells org.assistant without it
+	// (Team) offers the assistant with the org's own provider only.
+	CapAssistantQuestionsMonthly CapName = "assistant.questions_monthly"
 )
 
 // RetentionClasses are the only retention.days values a pooled document may
@@ -147,6 +153,7 @@ func capRules() []capRule {
 		{name: CapPlaneAGBMonthly, unit: "GB per month", kinds: pooled},
 		{name: CapAIGWRequestsMonthly, unit: "requests per month", kinds: pooled},
 		{name: CapAIGWConcurrency, unit: "concurrent requests", kinds: pooled},
+		{name: CapAssistantQuestionsMonthly, unit: "setup assistant questions per month", kinds: []Kind{KindPersonal}},
 	}
 }
 

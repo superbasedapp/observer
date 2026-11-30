@@ -228,6 +228,7 @@ var launchRouteSamples = map[string]struct{ path, body string }{
 	"/api/session/":                    {path: "/api/session/abc/launch", body: `{}`},
 	"/api/tools/launch":                {path: "/api/tools/launch", body: `{"tool":"claude-code"}`},
 	"/api/security/fix/launch":         {path: "/api/security/fix/launch", body: `{"tool":"claude-code","project_root_hash":"h"}`},
+	"/api/setup/agent/launch":          {path: "/api/setup/agent/launch", body: `{"tool":"claude-code"}`},
 	"/api/security/assessments/launch": {path: "/api/security/assessments/launch", body: `{"tool":"claude-code","assessment":"threat_model","project_root_hash":"h"}`},
 	"/api/security/assessments/fix":    {path: "/api/security/assessments/fix", body: `{"tool":"claude-code","run":"3fa9c2d17b0e4a56","item":"T-1"}`},
 	"/api/benchmarks/run":              {path: "/api/benchmarks/run", body: `{"spec":"x","confirm_spend":true}`},

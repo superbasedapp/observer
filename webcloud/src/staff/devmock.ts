@@ -180,8 +180,10 @@ interface MockDelivery {
 
 const SELF = "staff:11111111-2222-4333-8444-555555555555";
 const KEY_ID = "Zk3mQ1xU9pRv2sT8yW4aB6cD0eF7gH5iJ1kL3mN9oP2";
-const COMPONENT_TITLES: Record<string, string> = { "org.security": "Code security (org)" };
-const REACHES = ["off", "named", "cohort", "stage-default"];
+const COMPONENT_TITLES: Record<string, string> = { "org.security": "Code security (org)", "org.aigateway": "AI gateway" };
+/** DEFAULT_ON: the per-org components on the pooled launch floor. */
+const DEFAULT_ON: Record<string, boolean> = { "org.aigateway": true };
+const REACHES = ["off", "named", "cohort", "stage-default", "except"];
 const ROW_KEY: Record<string, string> = { components: "component", release_flags: "flag", org_controls: "org" };
 
 let issued: { version: number; issued_at: string; body: Body & { issued_at: string } } | null = null;
@@ -344,19 +346,29 @@ function seedIssue(scenario: string): void {
   }
 }
 
-function offered(value: unknown, orgId: string): boolean {
+function offered(value: unknown, orgId: string, defaultOn = false): boolean {
   const v = (value ?? {}) as { reach?: string; orgs?: string[] };
-  return v.reach === "named" && (v.orgs ?? []).includes(orgId);
+  if (v.reach === "named") return (v.orgs ?? []).includes(orgId);
+  if (v.reach === "except") return defaultOn && !(v.orgs ?? []).includes(orgId);
+  if (value == null || v.reach === "stage-default") return defaultOn;
+  return false;
 }
 
-/** toggleFor is what the one button writes to move orgId to on. */
-function toggleFor(input: unknown, orgId: string, on: boolean): { on: boolean; value: unknown; error: string } {
+/** toggleFor is what the one button writes to move orgId to on (the server's
+ *  availcompose.Toggle table, simplified). */
+function toggleFor(input: unknown, orgId: string, on: boolean, defaultOn = false): { on: boolean; value: unknown; error: string } {
   const v = (input ?? null) as { reach?: string; orgs?: string[] } | null;
   if (v && !REACHES.includes(String(v.reach))) return { on, value: null, error: "The stored value is not valid: fix or remove it on Availability." };
   if (v?.reach === "cohort") return { on, value: null, error: "This component reaches a cohort: edit it on Availability." };
+  if (defaultOn && (v == null || v.reach === "stage-default" || v.reach === "except")) {
+    const denied = v?.reach === "except" ? (v.orgs ?? []).filter((o) => o !== orgId) : [];
+    if (!on) return { on, value: { reach: "except", orgs: [...denied, orgId] }, error: "" };
+    return { on, value: denied.length > 0 ? { reach: "except", orgs: denied } : null, error: "" };
+  }
   const orgs = v?.reach === "named" ? (v.orgs ?? []).filter((o) => o !== orgId) : [];
   if (on) return { on, value: { reach: "named", orgs: [...orgs, orgId] }, error: "" };
-  return { on, value: orgs.length > 0 ? { reach: "named", orgs } : null, error: "" };
+  if (orgs.length > 0) return { on, value: { reach: "named", orgs }, error: "" };
+  return { on, value: defaultOn ? { reach: "off" } : null, error: "" };
 }
 
 // ---- the team create allow-list (stateful) -----------------------------------
@@ -406,8 +418,20 @@ function listAllowlist(includeRemoved: boolean): MockAllow[] {
 function componentRow(orgId: string, component: string) {
   const input = INPUTS.find((r) => r.section === "components" && r.key === component)?.value ?? null;
   const issuedRow = issued?.body.components.find((c) => c.component === component) ?? null;
-  const next = offered(input, orgId);
-  return { component, title: COMPONENT_TITLES[component], issued: offered(issuedRow, orgId), next, input, toggle: toggleFor(input, orgId, !next) };
+  const defaultOn = DEFAULT_ON[component] ?? false;
+  const next = offered(input, orgId, defaultOn);
+  return {
+    component,
+    title: COMPONENT_TITLES[component],
+    default_on: defaultOn,
+    // The mock's orgs are on Personal Free: the AI gateway is behind the
+    // email gate (L-375).
+    plan: { known: true, name: "personal_free", in_plan: true, email_gate: component === "org.aigateway" },
+    issued: offered(issuedRow, orgId, defaultOn),
+    next,
+    input,
+    toggle: toggleFor(input, orgId, !next, defaultOn),
+  };
 }
 
 export function installStaffDevMock(): void {
@@ -503,7 +527,7 @@ export function installStaffDevMock(): void {
       const org = ORGS.find((o) => o.org_id === comp[1]);
       if (!org) return json({ error: "no such org", code: "not_found" }, 404);
       if (!comp[2] && method === "GET") {
-        return json({ org_id: org.org_id, base_version: issued?.version ?? 0, components: Object.keys(COMPONENT_TITLES).map((c) => componentRow(org.org_id, c)) });
+        return json({ org_id: org.org_id, base_version: issued?.version ?? 0, components: Object.keys(COMPONENT_TITLES).map((c) => componentRow(org.org_id, c))});
       }
       const c = decodeURIComponent(comp[2] ?? "");
       if (method !== "PUT" || !COMPONENT_TITLES[c]) return json({ error: "no such component", code: "not_found" }, 404);
@@ -511,8 +535,9 @@ export function installStaffDevMock(): void {
       const reason = String(b.reason ?? "").trim();
       if (reason === "") return json({ error: "a reason is required", code: "reason_required" }, 400);
       const previous = INPUTS.find((r) => r.section === "components" && r.key === c)?.value ?? null;
-      if (offered(previous, org.org_id) === (b.on === true)) return json({ error: "the org is already in that state", code: "no_change" }, 409);
-      const t = toggleFor(previous, org.org_id, b.on === true);
+      const defaultOn = DEFAULT_ON[c] ?? false;
+      if (offered(previous, org.org_id, defaultOn) === (b.on === true)) return json({ error: "the org is already in that state", code: "no_change" }, 409);
+      const t = toggleFor(previous, org.org_id, b.on === true, defaultOn);
       if (t.error) return json({ error: t.error, code: "invalid_input" }, 400);
       setInput("components", c, t.value, reason);
       return json({ section: "components", key: c, value: t.value, previous });

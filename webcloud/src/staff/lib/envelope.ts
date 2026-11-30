@@ -15,11 +15,18 @@
 //                  platform-wide row. The value carries "org" (the org id,
 //                  or "*") so the composer never infers it from the key: the
 //                  stored key may not be "*" (the key CHECK).
+//   assistant      key = PLATFORM_KEY, the one platform-wide row: the free
+//                  setup assistant's settings (effort, agent, caps) and its
+//                  kill switch (enabled false). Every field is optional; an
+//                  absent field keeps each host's [platform.assistant]
+//                  config value. It never carries a credential, and never
+//                  the model: the model moves only with its price entry, in
+//                  each host's config.
 // Pure: no fetch, no React.
 
-export type Section = "components" | "org_controls" | "release_flags";
+export type Section = "components" | "org_controls" | "release_flags" | "assistant";
 
-export const SECTIONS: readonly Section[] = ["org_controls", "components", "release_flags"];
+export const SECTIONS: readonly Section[] = ["org_controls", "components", "release_flags", "assistant"];
 
 /** PLATFORM_KEY is the org_controls key of the platform-wide row. */
 export const PLATFORM_KEY = "platform";
@@ -32,8 +39,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
 // ---- reach (components, release_flags) ------------------------------------
 
-export type Reach = "off" | "named" | "cohort" | "stage-default";
-export const REACHES: readonly Reach[] = ["stage-default", "off", "named", "cohort"];
+export type Reach = "off" | "named" | "cohort" | "stage-default" | "except";
+export const REACHES: readonly Reach[] = ["stage-default", "off", "named", "cohort", "except"];
 
 export interface ReachValue {
   reach: Reach;
@@ -42,13 +49,20 @@ export interface ReachValue {
 }
 
 /** reachRules mirrors platformcontract's reach table: what each reach must
- *  and must not carry. */
-const reachRules: { reach: Reach; needOrgs: boolean; needCohort: boolean }[] = [
-  { reach: "off", needOrgs: false, needCohort: false },
-  { reach: "named", needOrgs: true, needCohort: false },
-  { reach: "cohort", needOrgs: false, needCohort: true },
-  { reach: "stage-default", needOrgs: false, needCohort: false },
+ *  and must not carry. "except" is the stage default minus the listed orgs
+ *  (the per-org deny list of a component on by default), components only. */
+const reachRules: { reach: Reach; needOrgs: boolean; needCohort: boolean; componentsOnly: boolean }[] = [
+  { reach: "off", needOrgs: false, needCohort: false, componentsOnly: false },
+  { reach: "named", needOrgs: true, needCohort: false, componentsOnly: false },
+  { reach: "cohort", needOrgs: false, needCohort: true, componentsOnly: false },
+  { reach: "stage-default", needOrgs: false, needCohort: false, componentsOnly: false },
+  { reach: "except", needOrgs: true, needCohort: false, componentsOnly: true },
 ];
+
+/** reachNeedsOrgs reports whether a reach carries an org list. */
+export function reachNeedsOrgs(r: Reach): boolean {
+  return reachRules.some((x) => x.reach === r && x.needOrgs);
+}
 
 export interface ReachDraft {
   reach: Reach;
@@ -65,16 +79,18 @@ export function splitList(text: string): string[] {
 }
 
 /** buildReach turns a draft into the stored value and the errors the body's
- *  rules would raise (empty when it is valid). */
-export function buildReach(d: ReachDraft): { value: ReachValue; errors: string[] } {
+ *  rules would raise (empty when it is valid); section is the input's
+ *  section (a release flag may not carry a components-only reach). */
+export function buildReach(d: ReachDraft, section: Section = "components"): { value: ReachValue; errors: string[] } {
   const rule = reachRules.find((r) => r.reach === d.reach);
   if (!rule) return { value: { reach: d.reach }, errors: [`unknown reach "${d.reach}"`] };
   const orgs = splitList(d.orgsText);
   const cohort = d.cohort.trim();
   const errors: string[] = [];
   const value: ReachValue = { reach: d.reach };
+  if (rule.componentsOnly && section !== "components") errors.push(`The ${d.reach} reach is for components only.`);
   if (rule.needOrgs) {
-    if (orgs.length === 0) errors.push("Named reach needs at least one org id.");
+    if (orgs.length === 0) errors.push(d.reach === "except" ? "Except reach needs at least one org id." : "Named reach needs at least one org id.");
     errors.push(...orgListErrors(orgs));
     value.orgs = orgs;
   }
@@ -94,6 +110,18 @@ function orgListErrors(orgs: string[]): string[] {
     seen.add(o);
   }
   return errors;
+}
+
+/** unknownOrgWarnings names the org ids of a named or except draft that are
+ *  not in the org registry (known; null when the registry could not be
+ *  read). A warning, not an error: a typo in an except list silently leaves
+ *  the intended org on, and one in a named list leaves it off. */
+export function unknownOrgWarnings(d: ReachDraft, known: ReadonlySet<string> | null): string[] {
+  if (!known || !reachNeedsOrgs(d.reach)) return [];
+  const unknown = splitList(d.orgsText).filter((o) => UUID_RE.test(o) && !known.has(o));
+  if (unknown.length === 0) return [];
+  const what = d.reach === "except" ? "this list turns nothing off for it" : "this list turns nothing on for it";
+  return unknown.map((o) => `"${o}" is not an org in the registry: ${what}. Check the id.`);
 }
 
 /** reachDraftFrom reads a stored value back into a draft (unknown shapes fall
@@ -116,6 +144,8 @@ export function describeReach(value: unknown): string {
       return `Cohort ${v.cohort ?? "?"}`;
     case "stage-default":
       return "Stage default";
+    case "except":
+      return `Stage default, off for ${v.orgs?.length ?? 0} org${v.orgs?.length === 1 ? "" : "s"}`;
     default:
       return "Unrecognized value";
   }
@@ -242,4 +272,163 @@ export function orgControlTone(value: unknown): ControlTone {
   if (v.ingest?.mode === "pause" || states.includes("paused")) return "warn";
   if (v.ingest?.mode === "throttle") return "info";
   return "neutral";
+}
+
+// ---- assistant (wave 4, W4-ASSIST-B) -------------------------------------
+
+/** ASSISTANT_EFFORTS mirrors platformcontract.AssistantEfforts. */
+export const ASSISTANT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+/** ASSISTANT_AGENTS are the harness gateway adapters that take the platform
+ *  key (platformassistant.KnownAgents). */
+export const ASSISTANT_AGENTS = ["pi"] as const;
+/** The defaults of ruling R-FB-4 (platformassistant.Defaults): what a blank
+ *  field keeps unless a host's config says otherwise. */
+export const ASSISTANT_DEFAULTS = {
+  effort: "high",
+  default_agent: "pi",
+  questions_per_month: 20,
+  org_daily_usd: 0.5,
+  global_daily_usd: 20,
+  turns_in_flight: 1,
+  max_output_tokens: 4096,
+  max_rounds: 8,
+} as const;
+
+/** The default model's price entry (platformassistant's price table): the
+ *  worst case of one turn is checked against the org daily cap with it, as
+ *  the composer does. */
+const DEFAULT_PRICE = { inPerMTok: 0.1, outPerMTok: 0.5, cacheWritePerMTok: 0.125, promptBound: 100000 } as const;
+
+/** worstCaseUSD mirrors platformassistant.EstimateUSD on the default entry:
+ *  rounds+1 calls, each at the prompt bound (the dearer of input and a cache
+ *  write) plus the whole output cap. */
+export function worstCaseUSD(rounds: number, maxOutputTokens: number): number {
+  const inPrice = Math.max(DEFAULT_PRICE.inPerMTok, DEFAULT_PRICE.cacheWritePerMTok);
+  return ((rounds + 1) * (DEFAULT_PRICE.promptBound * inPrice + maxOutputTokens * DEFAULT_PRICE.outPerMTok)) / 1_000_000;
+}
+
+export interface AssistantValue {
+  enabled?: boolean;
+  effort?: string;
+  default_agent?: string;
+  questions_per_month?: number;
+  org_daily_usd?: number;
+  global_daily_usd?: number;
+  turns_in_flight?: number;
+  max_output_tokens?: number;
+  max_rounds?: number;
+}
+
+/** AssistantNumberField names the numeric settings. */
+export type AssistantNumberField =
+  | "questions_per_month"
+  | "org_daily_usd"
+  | "global_daily_usd"
+  | "turns_in_flight"
+  | "max_output_tokens"
+  | "max_rounds";
+
+/** AssistantDraft is the editor's state: every field a string, "" keeps the
+ *  host's config value. state "off" is the kill switch. */
+export interface AssistantDraft {
+  state: "config" | "off";
+  effort: string;
+  default_agent: string;
+  questions_per_month: string;
+  org_daily_usd: string;
+  global_daily_usd: string;
+  turns_in_flight: string;
+  max_output_tokens: string;
+  max_rounds: string;
+}
+
+/** ASSISTANT_NUMBER_RULES mirrors platformcontract's assistantRules for the
+ *  numbers: one row per field, walked in order. */
+export const ASSISTANT_NUMBER_RULES: readonly { field: AssistantNumberField; label: string; integer: boolean; min: number; max: number }[] = [
+  { field: "questions_per_month", label: "Questions per org per month", integer: true, min: 0, max: 1e9 },
+  { field: "org_daily_usd", label: "Dollars per org per day", integer: false, min: 0, max: 1e9 },
+  { field: "global_daily_usd", label: "Dollars per day across every org", integer: false, min: 0, max: 1e9 },
+  { field: "turns_in_flight", label: "Turns at once per org", integer: true, min: 1, max: 1e9 },
+  { field: "max_output_tokens", label: "Output tokens per call", integer: true, min: 1, max: 128000 },
+  { field: "max_rounds", label: "Tool rounds per question", integer: true, min: 1, max: 64 },
+];
+
+export function emptyAssistantDraft(): AssistantDraft {
+  return {
+    state: "config",
+    effort: "",
+    default_agent: "",
+    questions_per_month: "",
+    org_daily_usd: "",
+    global_daily_usd: "",
+    turns_in_flight: "",
+    max_output_tokens: "",
+    max_rounds: "",
+  };
+}
+
+/** assistantDraftFrom loads a stored value into the editor. */
+export function assistantDraftFrom(value: unknown): AssistantDraft {
+  const v = (value ?? {}) as AssistantValue;
+  const d = emptyAssistantDraft();
+  d.state = v.enabled === false ? "off" : "config";
+  d.effort = v.effort ?? "";
+  d.default_agent = v.default_agent ?? "";
+  for (const r of ASSISTANT_NUMBER_RULES) {
+    const n = v[r.field];
+    d[r.field] = typeof n === "number" ? String(n) : "";
+  }
+  return d;
+}
+
+/** buildAssistant turns a draft into the stored value and the reasons it
+ *  cannot be stored (the body's rules, platformcontract assistantRules, and
+ *  the composer's check against the defaults). */
+export function buildAssistant(d: AssistantDraft): { value: AssistantValue; errors: string[] } {
+  const value: AssistantValue = {};
+  const errors: string[] = [];
+  if (d.state === "off") value.enabled = false;
+  if (d.effort !== "") {
+    if (!(ASSISTANT_EFFORTS as readonly string[]).includes(d.effort)) errors.push("The effort is one of low, medium, high, xhigh or max.");
+    value.effort = d.effort;
+  }
+  if (d.default_agent !== "") {
+    if (!(ASSISTANT_AGENTS as readonly string[]).includes(d.default_agent)) errors.push("The agent must be one that takes the platform key (pi).");
+    value.default_agent = d.default_agent;
+  }
+  for (const r of ASSISTANT_NUMBER_RULES) {
+    const text = d[r.field].trim();
+    if (text === "") continue;
+    const n = Number(text);
+    if (!Number.isFinite(n) || (r.integer && !Number.isInteger(n)) || n < r.min || n > r.max) {
+      errors.push(`${r.label} must be ${r.integer ? "a whole number" : "an amount"} from ${r.min} to ${r.max}.`);
+      continue;
+    }
+    value[r.field] = n;
+  }
+  const org = value.org_daily_usd ?? ASSISTANT_DEFAULTS.org_daily_usd;
+  const global = value.global_daily_usd ?? ASSISTANT_DEFAULTS.global_daily_usd;
+  if (org > global) errors.push("Dollars per org per day may not exceed dollars per day across every org.");
+  const worst = worstCaseUSD(value.max_rounds ?? ASSISTANT_DEFAULTS.max_rounds, value.max_output_tokens ?? ASSISTANT_DEFAULTS.max_output_tokens);
+  if (org > 0 && worst > org) {
+    errors.push(`One question's worst case ($${worst.toFixed(2)}) exceeds the dollars per org per day: lower the rounds or the output cap, or raise the cap.`);
+  }
+  if (Object.keys(value).length === 0) errors.push("Set at least one field, or switch the assistant off.");
+  return { value, errors };
+}
+
+/** describeAssistant is one line per setting for a list row. */
+export function describeAssistant(value: unknown): string[] {
+  const v = (value ?? {}) as AssistantValue;
+  const out: string[] = [];
+  if (v.enabled === false) out.push("Switched off on every host");
+  if (v.effort) out.push(`Effort ${v.effort}`);
+  if (v.default_agent) out.push(`Agent ${v.default_agent}`);
+  if (typeof v.questions_per_month === "number") out.push(`${v.questions_per_month} questions per org per month`);
+  if (typeof v.org_daily_usd === "number") out.push(`$${v.org_daily_usd} per org per day`);
+  if (typeof v.global_daily_usd === "number") out.push(`$${v.global_daily_usd} per day, every org`);
+  if (typeof v.turns_in_flight === "number") out.push(`${v.turns_in_flight} turn${v.turns_in_flight === 1 ? "" : "s"} at once per org`);
+  if (typeof v.max_output_tokens === "number") out.push(`${v.max_output_tokens} output tokens per call`);
+  if (typeof v.max_rounds === "number") out.push(`${v.max_rounds} tool rounds per question`);
+  return out.length > 0 ? out : ["Unrecognized value"];
 }

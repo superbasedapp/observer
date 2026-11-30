@@ -65,6 +65,7 @@ var agentLaunchRoutes = []agentLaunchRoute{
 	{pattern: "/api/session/", path: sessionLaunchPath.MatchString, what: "session continue or resume"},
 	{pattern: "/api/tools/launch", path: pathIs("/api/tools/launch"), what: "Tools card launch (a terminal window running the agent)"},
 	{pattern: "/api/security/fix/launch", path: pathIs("/api/security/fix/launch"), what: "Fix with an agent (Code security findings)"},
+	{pattern: "/api/setup/agent/launch", path: pathIs("/api/setup/agent/launch"), what: "Set up with my agent (your agent sets up superbased with the Observer MCP)"},
 	{pattern: "/api/security/assessments/launch", path: pathIs("/api/security/assessments/launch"), what: "Security assessment (an agent assesses a project)"},
 	{pattern: "/api/security/assessments/fix", path: pathIs("/api/security/assessments/fix"), what: "Fix a security assessment item (an agent edits the project)"},
 	{pattern: "/api/benchmarks/run", path: pathIs("/api/benchmarks/run"), body: benchmarkSpendBody, what: "Benchmarks spend run (drives agent harnesses)"},
@@ -80,6 +81,7 @@ var sandboxLineRoutes = map[string]bool{
 	"/api/session/":                    true,
 	"/api/tools/launch":                true,
 	"/api/security/fix/launch":         true,
+	"/api/setup/agent/launch":          true,
 	"/api/security/assessments/launch": true,
 	"/api/security/assessments/fix":    true,
 }
@@ -94,16 +96,6 @@ var routeChosenSandbox = map[string]func(body []byte) bool{
 	"/api/security/assessments/launch": securityAssessBodySandboxed,
 }
 
-// routeRunnerBody are the launch routes that start an Observer-run job for some
-// bodies (the LLM red team): no agent, no terminal and no box. The held card
-// reads it, so such a launch is never shown as "unsandboxed: runs on this
-// machine with your access"; it says what is sent and to whom.
-var routeRunnerBody = map[string]func(body []byte) (line string, ok bool){
-	"/api/security/assessments/launch": func(body []byte) (string, bool) {
-		return securityAssessRunnerHeldLine, securityAssessBodyRunner(body)
-	},
-}
-
 // heldSandboxed says a held launch will run in a sandbox: its own sandbox
 // member is true, or its route sandboxes it itself.
 func heldSandboxed(row agentLaunchRoute, body []byte, member bool) bool {
@@ -114,10 +106,12 @@ func heldSandboxed(row agentLaunchRoute, body []byte, member bool) bool {
 	return ok && chosen(body)
 }
 
-// heldExtra is what a route adds to its hold beyond the body's own members.
+// heldExtra is what a route adds to its hold beyond the body's own members. A
+// route may also replace the whole card (Card).
 type heldExtra struct {
 	// Details are rows only the server can compute, shown before the body's
-	// members (the card's first rows are Observer's, never the agent's).
+	// members (the card's first rows are Observer's, never the agent's). They are
+	// not used when Card is set: the card then has its own rows.
 	Details []dashapi.PendingLaunchDetail
 	// Body, when set, is the body the confirm replays in place of the agent's
 	// own, and the card shows its members. A route sets it to pin what the
@@ -126,13 +120,28 @@ type heldExtra struct {
 	// Refuse, when set, answers the request in the route's own words and holds
 	// nothing: the launch could not run as asked.
 	Refuse func(w http.ResponseWriter)
+	// Card, when set, is the whole card of the hold: its line and rows replace
+	// the generic card's, which names an agent's launch and lists the body's own
+	// members. A launch that starts no agent (an LLM red team run) has a card of
+	// its own words, and none of the body's members, a tool, a project folder or
+	// a sandbox is shown or named.
+	Card *heldCard
+}
+
+// heldCard is a route's own card: the one line a human confirms and its rows.
+type heldCard struct {
+	What    string
+	Details []dashapi.PendingLaunchDetail
 }
 
 // heldExtras are the routes whose hold computes more than the body's members:
 // the fix of an assessment item shows the exact prompt the confirm would start
-// and pins its digest into the replayed body (W6b-B1, M2).
+// and pins its digest into the replayed body (W6b-B1, M2); a launch of the LLM
+// red team is checked against the rules it would meet at the confirm and shows
+// its target and what it sends in plain words.
 var heldExtras = map[string]func(s *Server, r *http.Request, body []byte) heldExtra{
-	"/api/security/assessments/fix": (*Server).securityAssessFixHeld,
+	"/api/security/assessments/fix":    (*Server).securityAssessFixHeld,
+	"/api/security/assessments/launch": (*Server).securityAssessLaunchHeld,
 }
 
 // benchmarkSpendBody reports whether a benchmark run body asks to spend
@@ -229,8 +238,10 @@ func (s *Server) holdForHuman(w http.ResponseWriter, r *http.Request, row agentL
 	}
 	// A route that computes more than the body shows (the fix of an assessment
 	// item) answers, pins the body the confirm replays, and leads the card with
-	// rows of its own. It runs before the hold, on a request the hold may still
-	// refuse as full; a route bounds its own work (see its hook).
+	// rows of its own. A route may also replace the whole card with its own line
+	// and rows (a launch of the LLM red team, which starts no agent), or refuse
+	// the request before anything is held. It runs before the hold, on a request
+	// the hold may still refuse as full; a route bounds its own work (see its hook).
 	var extra heldExtra
 	if hook, ok := heldExtras[row.pattern]; ok {
 		extra = hook(s, r, body)
@@ -261,8 +272,15 @@ func (s *Server) holdForHuman(w http.ResponseWriter, r *http.Request, row agentL
 		}
 		return dashapi.PendingLaunchResult{Status: rec.status, ContentType: rec.header.Get("Content-Type"), Body: rec.buf.Bytes()}, nil
 	}
-	p := heldSummary(row, r.URL.Path, body)
-	p.Details = append(append([]dashapi.PendingLaunchDetail(nil), extra.Details...), p.Details...)
+	var p dashapi.PendingLaunch
+	if extra.Card != nil {
+		// A route's own card: no tool, project folder or sandbox, and none of the
+		// body's members.
+		p = dashapi.PendingLaunch{What: scrub.MaskCertainSecrets(extra.Card.What), Details: heldCardRows(extra.Card.Details)}
+	} else {
+		p = heldSummary(row, r.URL.Path, body)
+		p.Details = append(append([]dashapi.PendingLaunchDetail(nil), extra.Details...), p.Details...)
+	}
 	p.Front, p.Initiator, p.ParentSessionID = "dashboard", initiator, parent
 	held, err := s.opts.PendingLaunches.Hold(p, start)
 	if err != nil {
@@ -385,9 +403,7 @@ func heldDetails(row agentLaunchRoute, path string, body []byte) []dashapi.Pendi
 		out = append(out, d)
 	}
 	if sandboxLineRoutes[row.pattern] {
-		if line, runner := runnerHeldLine(row, body); runner {
-			out = append([]dashapi.PendingLaunchDetail{{Label: "sandbox", Value: line}}, out...)
-		} else if heldSandboxed(row, body, sandboxed) {
+		if heldSandboxed(row, body, sandboxed) {
 			out = append([]dashapi.PendingLaunchDetail{{Label: "sandbox", Value: "sandboxed"}}, out...)
 		} else {
 			out = append([]dashapi.PendingLaunchDetail{{Label: "sandbox", Value: unsandboxedDetail, Warn: true}}, out...)
@@ -396,15 +412,17 @@ func heldDetails(row agentLaunchRoute, path string, body []byte) []dashapi.Pendi
 	return out
 }
 
-// runnerHeldLine is the sandbox line of a held launch of an Observer-run kind,
-// and whether the body is one.
-func runnerHeldLine(row agentLaunchRoute, body []byte) (string, bool) {
-	read, ok := routeRunnerBody[row.pattern]
-	if !ok {
-		return "", false
+// heldCardRows is a route's own rows with any secret the body let through masked,
+// as every other shown value is. The rows are the route's words, bounded by the
+// rules that accepted the launch (a service name, a model and a lane have their
+// own length limits), so they are not cut the way a body member's value is.
+func heldCardRows(in []dashapi.PendingLaunchDetail) []dashapi.PendingLaunchDetail {
+	out := make([]dashapi.PendingLaunchDetail, len(in))
+	for i, d := range in {
+		d.Value = scrub.MaskCertainSecrets(d.Value)
+		out[i] = d
 	}
-	line, runner := read(body)
-	return line, runner
+	return out
 }
 
 // readMembers are the body members heldDetails reads for the human, keyed

@@ -61,7 +61,7 @@ func (s *Store) ListAvailabilityInputs(ctx context.Context) ([]AvailabilityInput
 // SetAvailabilityInput writes (inserts or replaces) one input as staff
 // member staffID and logs it. in comes from staffauth.ValidateAvailabilityInput
 // and reason from staffauth.ValidateReason.
-func (s *Store) SetAvailabilityInput(ctx context.Context, staffID string, in staffauth.AvailabilityInput, reason string, now time.Time) error {
+func (s *Store) SetAvailabilityInput(ctx context.Context, staffID string, in staffauth.AvailabilityInput, reason string, now time.Time, opts availcompose.Options) error {
 	reason, err := staffauth.ValidateReason(reason)
 	if err != nil {
 		return fmt.Errorf("cloudserver/store.SetAvailabilityInput: %w", err)
@@ -73,6 +73,12 @@ func (s *Store) SetAvailabilityInput(ctx context.Context, staffID string, in sta
 	// input the composer could not carry is refused here, never at issue
 	// time. The error wraps availcompose.ErrInvalidInput.
 	if err := availcompose.ValidateInput(string(in.Section), in.Key, in.Value); err != nil {
+		return fmt.Errorf("cloudserver/store.SetAvailabilityInput: %w", err)
+	}
+	// A reach the issuer's options refuse (the except reach while
+	// SBCI_AVAILABILITY_EXCEPT_REACH is off) is refused here too: one stored
+	// except row holds every later issue.
+	if err := availcompose.CheckInputReach(string(in.Section), in.Key, in.Value, opts); err != nil {
 		return fmt.Errorf("cloudserver/store.SetAvailabilityInput: %w", err)
 	}
 	now = nowOr(now)
@@ -190,8 +196,9 @@ type OrgComponentChange struct {
 // lock on the row's key, so two toggles of the same component for different
 // orgs cannot lose one another). ErrNoChange when the org is already in that
 // state; an error wrapping availcompose.ErrToggle when the toggle cannot be
-// made for one org.
-func (s *Store) SetOrgComponentInput(ctx context.Context, staffID, orgID, component string, on bool, reason string, now time.Time) (OrgComponentChange, error) {
+// made for one org, or would write a reach opts refuses (the except reach
+// while it is off, availcompose.Options).
+func (s *Store) SetOrgComponentInput(ctx context.Context, staffID, orgID, component string, on bool, reason string, now time.Time, opts availcompose.Options) (OrgComponentChange, error) {
 	reason, err := staffauth.ValidateReason(reason)
 	if err != nil {
 		return OrgComponentChange{}, fmt.Errorf("cloudserver/store.SetOrgComponentInput: %w", err)
@@ -207,7 +214,7 @@ func (s *Store) SetOrgComponentInput(ctx context.Context, staffID, orgID, compon
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
-		t, err := availcompose.Toggle(component, previous, orgID, on)
+		t, err := availcompose.ToggleWith(component, previous, orgID, on, opts)
 		if err != nil {
 			return err
 		}

@@ -168,7 +168,15 @@ type selfApprovalVerb struct {
 	grant bool
 	// desc names what the command does, for the verdict detail.
 	desc string
+	// family is the R-165 row that answers for the command ("" the guard's
+	// own; verbFamilyAIGateway the AI gateway's, with its own reason).
+	family string
 }
+
+// verbFamilyAIGateway marks the `observer aigateway` writes: they change the
+// organization's AI gateway with the org admin API token, not the guard, so
+// their deny names that (wave 4 e2e nit 2).
+const verbFamilyAIGateway = "aigateway"
 
 // selfApprovalVerbs is the R-165 CLI table, one row per command.
 var selfApprovalVerbs = []selfApprovalVerb{
@@ -212,6 +220,20 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// Installing an SDK key an admin issued (lane sdk-use-key) lets apps
 	// send data off this machine, the same as a sign-in.
 	{path: []string{"sdk", "use-key"}, grant: true, desc: "installs an SDK key an admin issued, which lets apps send data off this machine"},
+	// Lane AIGW-D (review item 1): `observer aigateway` changes the
+	// organization's AI gateway with the admin API token kept on this
+	// machine. Adding or turning off an upstream, minting a gateway key,
+	// replacing the model policy and keeping or removing the token are the
+	// person's: an agent's shell could otherwise point the gateway at a host
+	// of its choosing with a key from the environment. The reads (status,
+	// providers, upstreams list, policy show, env, token status) only print.
+	{path: []string{"aigateway", "setup"}, grant: true, desc: "adds a provider upstream to your organization's AI gateway with a provider key", family: verbFamilyAIGateway},
+	{path: []string{"aigateway", "upstreams", "add"}, grant: true, desc: "adds an upstream to your organization's AI gateway with a provider key", family: verbFamilyAIGateway},
+	{path: []string{"aigateway", "upstreams", "disable"}, grant: true, desc: "turns an upstream of your organization's AI gateway off", family: verbFamilyAIGateway},
+	{path: []string{"aigateway", "keys", "mint"}, grant: true, desc: "mints a gateway key on your organization", family: verbFamilyAIGateway},
+	{path: []string{"aigateway", "policy", "set"}, grant: true, desc: "replaces your organization's AI gateway model policy", family: verbFamilyAIGateway},
+	{path: []string{"aigateway", "token", "set"}, grant: true, desc: "keeps an organization admin API token on this machine", family: verbFamilyAIGateway},
+	{path: []string{"aigateway", "token", "clear"}, grant: true, desc: "removes the organization admin API token from this machine", family: verbFamilyAIGateway},
 	// Review finding R-C02 (ruling D19): the machine's alert channels are
 	// where alert data (rule, metric, value, dimensions, an end user among
 	// them) is sent off this machine, and the admission setup wizard writes
@@ -648,7 +670,7 @@ func namesSecurityRemoval(ids []string) bool {
 
 // matchSelfApprovalCLI is the R-165 CLI matcher for the grant (or, with
 // grant false, the request) rows.
-func matchSelfApprovalCLI(grant bool) MatchCmdFn {
+func matchSelfApprovalCLI(grant bool, family string) MatchCmdFn {
 	return func(_ *MatchContext, cmd *Command) (bool, string) {
 		args, ok := observerArgs(cmd)
 		if !ok {
@@ -656,7 +678,7 @@ func matchSelfApprovalCLI(grant bool) MatchCmdFn {
 		}
 		words := cliWords(args)
 		for _, v := range selfApprovalVerbs {
-			if v.grant != grant || !verbRowMatches(args, words, v) {
+			if v.grant != grant || v.family != family || !verbRowMatches(args, words, v) {
 				continue
 			}
 			return true, "observer " + strings.Join(v.path, " ") + " " + v.desc
@@ -1932,6 +1954,69 @@ func matchConsentRecordInline(ctx *MatchContext, cmd *Command) (bool, string) {
 	return inlinePathMatch(ctx, cmd, consentRecordPatterns)
 }
 
+// aigwTokenRecordPatterns is the admin API token `observer aigateway token
+// set` keeps (lane AIGW-D, review item 1): the keystore's owner-only file
+// store record (<observer dir>/sbo-aigateway-admin-v1.<record>, a home
+// tag possibly inserted after the service name). An agent reading it would
+// hold the organization's gateway admin power; writing it would swap the
+// token the person's own commands use.
+var aigwTokenRecordPatterns = []pathPattern{
+	{"**/sbo-aigateway-admin-v1.*", "the organization admin API token kept for observer aigateway"},
+}
+
+// aigwTokenService is the keychain service the token is kept under.
+const aigwTokenService = "sbo-aigateway-admin-v1"
+
+// aigwKeychainReaders are the commands that can read an OS keychain item:
+// the keychain CLIs and the interpreters a keyring one-liner runs in. A
+// search tool (grep, rg) naming the service in source text is not a read.
+var aigwKeychainReaders = map[string]bool{
+	"secret-tool": true, "security": true, "cmdkey": true, "keyring": true, "kwallet-query": true,
+	"python": true, "python3": true, "py": true, "node": true, "deno": true, "bun": true,
+	"ruby": true, "perl": true, "osascript": true, "pwsh": true, "powershell": true,
+}
+
+// matchAIGWTokenServiceLiteral is the keychain row: a keychain CLI or an
+// interpreter whose command names the token's keychain service (secret-tool
+// lookup, security find-generic-password, cmdkey, a keyring one-liner).
+// Nothing but Observer itself has a reason to ask a keychain for it, so
+// naming it there is judged as reading it.
+func matchAIGWTokenServiceLiteral(_ *MatchContext, cmd *Command) (bool, string) {
+	if aigwKeychainReaders[cmd.Base] && strings.Contains(strings.ToLower(cmd.Raw), aigwTokenService) {
+		return true, "a command naming the keychain service of the organization admin API token kept for observer aigateway"
+	}
+	return false, ""
+}
+
+// matchAIGWTokenRecordInline names the token's file in program text.
+func matchAIGWTokenRecordInline(ctx *MatchContext, cmd *Command) (bool, string) {
+	return inlinePathMatch(ctx, cmd, aigwTokenRecordPatterns)
+}
+
+// aigwTokenRecordRules returns the R-165 rows over the kept admin token:
+// every read and every write is denied.
+func aigwTokenRecordRules() []Rule {
+	fa := []EventKind{KindFileAccess, KindConfigChange}
+	shell := []EventKind{KindShellExec}
+	const advice = "The organization admin API token is the person's: an agent never reads or replaces it. Stop and tell the developer what you need; they run observer aigateway themselves."
+	row := func(applies []EventKind, m MatchFn, mc MatchCmdFn, doc string) Rule {
+		return Rule{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: applies, Match: m, MatchCmd: mc,
+			Observe: DecisionFlag, Enforce: DecisionDeny,
+			Doc: doc, Advice: advice,
+		}
+	}
+	return []Rule{
+		row(fa, faPathMatch(aigwTokenRecordPatterns, false), nil, "agent reading the organization admin API token kept for observer aigateway"),
+		row(fa, faPathMatch(aigwTokenRecordPatterns, true), nil, "agent writing the organization admin API token kept for observer aigateway"),
+		row(shell, nil, shPathMatch(aigwTokenRecordPatterns, false), "shell command reading the organization admin API token kept for observer aigateway"),
+		row(shell, nil, shPathMatch(aigwTokenRecordPatterns, true), "shell command writing the organization admin API token kept for observer aigateway"),
+		row(shell, nil, matchAIGWTokenRecordInline, "interpreter one-liner or inline script naming the organization admin API token's file"),
+		row(shell, nil, matchAIGWTokenServiceLiteral, "command naming the keychain service of the organization admin API token"),
+	}
+}
+
 // consentRecordRules returns the R-165 consent-record rows. R-160's
 // ~/.observer judgement leaves these two files to them
 // (observerConfigPath), so a write to a consent record reports R-165 and
@@ -2118,10 +2203,20 @@ func selfApprovalRules() []Rule {
 	return []Rule{
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
-			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true),
+			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, ""),
 			Observe: DecisionFlag, Enforce: DecisionDeny,
 			Doc:    "agent approving its own guard exception or loosening the guard (observer guard approve, guard disable and their siblings)",
 			Advice: advice,
+		},
+		// Wave 4 e2e nit 2: the AI gateway's writes are not a guard
+		// exception; they change the organization's gateway with its admin
+		// API token, so the deny says that.
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, verbFamilyAIGateway),
+			Observe: DecisionFlag, Enforce: DecisionDeny,
+			Doc:    "agent changing the organization's AI gateway configuration with the org admin API token kept on this machine (observer aigateway setup, upstreams add and disable, keys mint, policy set, token set and clear)",
+			Advice: "The organization's AI gateway (its upstreams, provider keys, gateway keys and model policy) and its admin API token are the person's to change. Stop and tell the developer what you wanted to change; they run the command themselves or make the change in the organization's dashboard.",
 		},
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
@@ -2175,7 +2270,7 @@ func selfApprovalRules() []Rule {
 		},
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
-			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(false),
+			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(false, ""),
 			Observe: DecisionFlag, Enforce: DecisionFlag,
 			Doc:    "agent requesting a guard exception (recorded; a human decides it)",
 			Advice: "Recorded so the developer sees who asked. The request goes to a human; the agent waits for the decision.",

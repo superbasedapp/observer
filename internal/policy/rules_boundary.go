@@ -424,6 +424,7 @@ func boundaryRules() []Rule {
 	rules = append(rules, gitHookRules()...)
 	rules = append(rules, selfApprovalRules()...)
 	rules = append(rules, consentRecordRules()...)
+	rules = append(rules, aigwTokenRecordRules()...)
 	// R-167: an agent widening its own sandbox egress host list
 	// (rules_sandboxallow.go, OpenShell lane N5).
 	rules = append(rules, sandboxAllowRules()...)
@@ -443,6 +444,9 @@ func observerConfigPath(p, home string) (string, bool) {
 	if _, ok := pathPatternMatch(p, home, consentRecordPatterns); ok {
 		return "", false
 	}
+	if _, ok := pathPatternMatch(p, home, aigwTokenRecordPatterns); ok {
+		return "", false
+	}
 	return pathPatternMatch(p, home, observerConfigPatterns)
 }
 
@@ -450,6 +454,11 @@ func observerConfigPath(p, home string) (string, bool) {
 // evaluation's memoized forms of p (evalmemo.go).
 func observerConfigPathAt(ctx *MatchContext, p string) (string, bool) {
 	if _, ok := homePathPatternMatch(ctx, p, consentRecordPatterns); ok {
+		return "", false
+	}
+	// The kept AI gateway admin token is R-165's (lane AIGW-D), which denies
+	// its reads as well as its writes.
+	if _, ok := homePathPatternMatch(ctx, p, aigwTokenRecordPatterns); ok {
 		return "", false
 	}
 	return homePathPatternMatch(ctx, p, observerConfigPatterns)

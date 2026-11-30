@@ -11,14 +11,13 @@ import (
 )
 
 // orgComponentIDs is the table of components the staff console turns on or
-// off for one org (lane SR-17: org.security first). A row must be a catalog
-// component that an envelope may open to named orgs in pooled
-// (components.ReachPooledOffer) and that is not on the pooled launch floor,
-// so "off" is its default and "on for this org" is a named reach
-// (TestOrgComponentsAreNamedOffers). org.aigateway is the hosted AI
-// gateway's beta switch (L-172, plan hosted-ai-gateway 3.14): staff name
-// the orgs it runs for; its general availability goes through component
-// reach, not this table.
+// off for one org. A row must be a catalog component that an envelope may
+// open to named orgs in pooled (components.ReachPooledOffer) and that is not
+// core (TestOrgComponentsArePerOrgOffers). Its default is the pooled launch
+// floor's: org.security (lane SR-17) is off unless staff name the org;
+// org.aigateway, the hosted AI gateway (L-172), is on the floor since lane
+// AIGW-A, so it is on for every org its plan entitles and staff switch it off
+// for one org with an except reach (the per-org deny list).
 var orgComponentIDs = []string{"org.security", "org.aigateway"}
 
 // OrgComponent is one per-org component the console controls.
@@ -27,6 +26,10 @@ type OrgComponent struct {
 	ID string `json:"component"`
 	// Title is the catalog title.
 	Title string `json:"title"`
+	// DefaultOn is whether the component is on the pooled launch floor: on
+	// for every org unless staff turn it off for one (true), or off unless
+	// staff turn it on (false).
+	DefaultOn bool `json:"default_on"`
 }
 
 // OrgComponents returns the per-org component table, with catalog titles.
@@ -35,7 +38,7 @@ func OrgComponents() []OrgComponent {
 	out := make([]OrgComponent, 0, len(orgComponentIDs))
 	for _, id := range orgComponentIDs {
 		if c, ok := components.Get(id); ok {
-			out = append(out, OrgComponent{ID: id, Title: c.Title})
+			out = append(out, OrgComponent{ID: id, Title: c.Title, DefaultOn: onFloor(id)})
 		}
 	}
 	return out
@@ -75,8 +78,17 @@ const (
 	// actAdd puts the org in the named list (a new named row if needed).
 	actAdd toggleAction = iota + 1
 	// actRemove takes the org out of the named list (the row goes when the
-	// list empties).
+	// list empties: the component is off at the floor).
 	actRemove
+	// actRemoveToOff takes the org out of the named list of a component that
+	// is on at the floor; when the list empties the row becomes an off
+	// reach, since removing it would turn the component on for every org.
+	actRemoveToOff
+	// actDeny puts the org in the except list (a new except row if needed).
+	actDeny
+	// actUndeny takes the org out of the except list (the row goes when the
+	// list empties: the component is on at the floor).
+	actUndeny
 	// actNone changes nothing (the org is already in that state).
 	actNone
 	// actRefuse cannot be done per org.
@@ -99,23 +111,32 @@ var (
 	no  = false
 )
 
-// toggleRules is THE toggle table, walked top down, first match wins.
+// toggleRules is THE toggle table, walked top down, first match wins. A
+// component off at the floor is switched with a named reach (an allow
+// list), one on at the floor with an except reach (a deny list).
 var toggleRules = []toggleRule{
 	{reach: pc.ReachCohort, on: true, action: actRefuse, why: "the component's reach is a cohort; change it on the Availability page"},
 	{reach: pc.ReachCohort, on: false, action: actRefuse, why: "the component's reach is a cohort; change it on the Availability page"},
 	{reach: pc.ReachNamed, on: true, action: actAdd},
-	{reach: pc.ReachNamed, on: false, action: actRemove},
+	{reach: pc.ReachNamed, on: false, floor: &no, action: actRemove},
+	{reach: pc.ReachNamed, on: false, floor: &yes, action: actRemoveToOff},
 	{reach: pc.ReachOff, on: true, action: actAdd, why: "replaces the platform-wide off with this org alone"},
 	{reach: pc.ReachOff, on: false, action: actNone},
+	// An except reach on the floor: the deny list.
+	{reach: pc.ReachExcept, on: true, floor: &yes, action: actUndeny},
+	{reach: pc.ReachExcept, on: false, floor: &yes, action: actDeny},
+	// Off the floor an except reach is off for every org: on names the org.
+	{reach: pc.ReachExcept, on: true, floor: &no, action: actAdd, why: "replaces the except list with this org alone"},
+	{reach: pc.ReachExcept, on: false, floor: &no, action: actNone},
 	// No row, or the stage default: the launch floor decides.
 	{reach: "", on: true, floor: &no, action: actAdd},
 	{reach: "", on: false, floor: &no, action: actNone},
 	{reach: "", on: true, floor: &yes, action: actNone},
-	{reach: "", on: false, floor: &yes, action: actRefuse, why: "the component is on for every org by default; switching it off for one org is not a named reach"},
+	{reach: "", on: false, floor: &yes, action: actDeny},
 	{reach: pc.ReachStageDefault, on: true, floor: &no, action: actAdd},
 	{reach: pc.ReachStageDefault, on: false, floor: &no, action: actNone},
 	{reach: pc.ReachStageDefault, on: true, floor: &yes, action: actNone},
-	{reach: pc.ReachStageDefault, on: false, floor: &yes, action: actRefuse, why: "the component is on for every org by default; switching it off for one org is not a named reach"},
+	{reach: pc.ReachStageDefault, on: false, floor: &yes, action: actDeny},
 }
 
 func toggleRuleFor(reach pc.Reach, on, floor bool) (toggleRule, bool) {
@@ -138,10 +159,34 @@ type Toggled struct {
 }
 
 // Toggle returns the components input for component that turns it on or off
-// for org, from the stored input value (nil: no row). It refuses a component
-// outside the per-org table, an org that is not a canonical org id, and a
-// stored row it cannot read.
+// for org, from the stored input value (nil: no row), under the default
+// Options (no except reach). It refuses a component outside the per-org
+// table, an org that is not a canonical org id, and a stored row it cannot
+// read.
 func Toggle(component string, current []byte, org string, on bool) (Toggled, error) {
+	return ToggleWith(component, current, org, on, Options{})
+}
+
+// ToggleWith is Toggle under opts: a change whose written value carries a
+// reach opts refuses (an except list while Options.ExceptReach is off, so
+// switching a default-on component off for one org) is refused with
+// ErrToggle, saying why. The one exception is turning an org back on in an
+// except list already stored (shrinksExcept): it only removes a denial, so
+// staff can clear a stored except row one org at a time while the switch is
+// off (the issuer holds until the row is gone; storedExceptReason).
+func ToggleWith(component string, current []byte, org string, on bool, opts Options) (Toggled, error) {
+	t, err := toggle(component, current, org, on)
+	if err != nil || !t.Changed || t.Value == nil {
+		return t, err
+	}
+	var v reachValue
+	if derr := decodeStrict(t.Value, &v); derr == nil && opts.exceptRefused(v.Reach) && !shrinksExcept(current, v) {
+		return Toggled{}, fmt.Errorf("%w: %s", ErrToggle, exceptOff)
+	}
+	return t, nil
+}
+
+func toggle(component string, current []byte, org string, on bool) (Toggled, error) {
 	if !IsOrgComponent(component) {
 		return Toggled{}, fmt.Errorf("%w: %s is not a per-org component", ErrToggle, component)
 	}
@@ -158,25 +203,43 @@ func Toggle(component string, current []byte, org string, on bool) (Toggled, err
 	if !ok {
 		return Toggled{}, fmt.Errorf("%w: unknown reach %q", ErrToggle, v.Reach)
 	}
-	named := []string(nil)
-	if v.Reach == pc.ReachNamed {
-		named = append(named, v.Orgs...)
+	listed := map[pc.Reach][]string{}
+	if v.Reach == pc.ReachNamed || v.Reach == pc.ReachExcept {
+		listed[v.Reach] = append([]string(nil), v.Orgs...)
 	}
+	named, denied := listed[pc.ReachNamed], listed[pc.ReachExcept]
 	switch rule.action {
 	case actAdd:
 		if slices.Contains(named, org) {
 			return Toggled{Value: current, Changed: false}, nil
 		}
-		return namedValue(component, append(named, org))
-	case actRemove:
+		return listValue(component, pc.ReachNamed, append(named, org))
+	case actRemove, actRemoveToOff:
 		if !slices.Contains(named, org) {
 			return Toggled{Value: current, Changed: false}, nil
 		}
 		rest := slices.DeleteFunc(named, func(o string) bool { return o == org })
+		switch {
+		case len(rest) > 0:
+			return listValue(component, pc.ReachNamed, rest)
+		case rule.action == actRemoveToOff:
+			return offValue(component)
+		}
+		return Toggled{Value: nil, Changed: true}, nil
+	case actDeny:
+		if slices.Contains(denied, org) {
+			return Toggled{Value: current, Changed: false}, nil
+		}
+		return listValue(component, pc.ReachExcept, append(denied, org))
+	case actUndeny:
+		if !slices.Contains(denied, org) {
+			return Toggled{Value: current, Changed: false}, nil
+		}
+		rest := slices.DeleteFunc(denied, func(o string) bool { return o == org })
 		if len(rest) == 0 {
 			return Toggled{Value: nil, Changed: true}, nil
 		}
-		return namedValue(component, rest)
+		return listValue(component, pc.ReachExcept, rest)
 	case actNone:
 		return Toggled{Value: current, Changed: false}, nil
 	default:
@@ -184,10 +247,19 @@ func Toggle(component string, current []byte, org string, on bool) (Toggled, err
 	}
 }
 
-// namedValue is the named-reach value for orgs (sorted), checked as an
-// input.
-func namedValue(component string, orgs []string) (Toggled, error) {
-	raw, err := json.Marshal(reachValue{Reach: pc.ReachNamed, Orgs: sortedCopy(orgs)})
+// listValue is the named or except reach value for orgs (sorted), checked as
+// an input.
+func listValue(component string, reach pc.Reach, orgs []string) (Toggled, error) {
+	return checkedValue(component, reachValue{Reach: reach, Orgs: sortedCopy(orgs)})
+}
+
+// offValue is the off reach value, checked as an input.
+func offValue(component string) (Toggled, error) {
+	return checkedValue(component, reachValue{Reach: pc.ReachOff})
+}
+
+func checkedValue(component string, v reachValue) (Toggled, error) {
+	raw, err := json.Marshal(v)
 	if err != nil {
 		return Toggled{}, fmt.Errorf("availcompose.Toggle: %w", err)
 	}

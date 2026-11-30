@@ -590,6 +590,7 @@ export type ConfigKeyPath =
   "messages.desktop" |
   "messages.alerts_only" |
   "messages.read_receipts" |
+  "aigateway.mcp_tools" |
   "archive.enabled" |
   "archive.path" |
   "archive.max_projects_per_pass" |

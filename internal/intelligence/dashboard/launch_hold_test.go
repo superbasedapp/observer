@@ -195,6 +195,7 @@ func TestHeldDetailsShowEveryBodyMember(t *testing.T) {
 		// Code security tasks: the fix route's selection and the assessment's
 		// run, target and its echo, each with the agent choice.
 		"/api/security/fix/launch":         `{"query":"","finding":"F-1","project_root_hash":"h1","tool":"claude-code","model":"opus"}`,
+		"/api/setup/agent/launch":          `{"tool":"claude-code","model":"opus"}`,
 		"/api/security/assessments/launch": `{"assessment":"pentest_local","project_root_hash":"h1","run_id":"20261114-ab12cd","target":"http://localhost:3000/","confirm_target":"http://localhost:3000/","relaxations":["R-179"],"tier_relax":true,"tool":"claude-code","model":"opus"}`,
 		"/api/security/assessments/fix":    `{"run":"3fa9c2d17b0e4a56","item":"T-1","prompt_sha256":"abc","tool":"claude-code","model":"opus"}`,
 	}

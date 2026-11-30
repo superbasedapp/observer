@@ -1911,6 +1911,10 @@ var forbiddenOrgControlPlaneTables = []string{
 	"platform_intel_holds",
 	"org_intel_login_consent",
 	"org_intel_digest_mail",
+	// The platform setup assistant's ledger (org PostgreSQL 0648, wave 4
+	// W4-ASSIST-B). Server-only: the platform's spend is never a node's.
+	"platform_assistant_spend",
+	"platform_assistant_holds",
 	// The org purge's run record on a pooled host (org PostgreSQL 0470, plan
 	// 07 M7a.1): counts per (org, lifecycle generation). Server-only: the
 	// purge is the host's, and no node ever names it.
@@ -2626,6 +2630,9 @@ func TestForbiddenOrgControlPlaneTablesExpectedSet(t *testing.T) {
 		"platform_intel_holds",
 		"org_intel_login_consent",
 		"org_intel_digest_mail",
+		// The platform setup assistant's ledger (0648, W4-ASSIST-B).
+		"platform_assistant_spend",
+		"platform_assistant_holds",
 		// The org purge's run record (0470, M7a.1).
 		"org_purge_runs",
 		// Online-eval regressions (server 418, PG 0605; W2-EVALS).
