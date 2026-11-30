@@ -32,6 +32,12 @@
 //     (tables, charts, forms, drawers), never for loads under 300 ms,
 //     refetches or polling, never over a security or denial moment, and
 //     errors keep `lost`.
+//   - operator ruling (lane ASSIST-PANEL, 2026-11-29): the org Assistant
+//     IS Obs. It sits on its floating launcher (idle; the dash while a turn
+//     runs out of sight; celebrate once for an unseen reply), in its panel
+//     header and its empty conversation (idle), and flies in its working
+//     turn. Replies carry a plain avatar, not the mascot, so a transcript
+//     never fills with animated copies.
 //
 // The artwork is data in shared/lib/mascot.ts (pure; pinned by
 // web/src/lib/mascot.test.ts); this file only maps it to elements. Lives

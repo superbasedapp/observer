@@ -24,6 +24,9 @@ export interface EnvelopeChange {
   kind: ChangeKind | string;
   before: unknown;
   after: unknown;
+  /** default_on: a component on the launch floor (lane AIGW-A): with no row
+   *  it is on for every org its plan includes. */
+  default_on?: boolean;
 }
 
 export type IssueState = "pending" | "issued" | "stale" | "failed";
@@ -96,12 +99,29 @@ export interface OrgComponentToggle {
 export interface OrgComponentRow {
   component: string;
   title: string;
+  /** default_on: the component is on for every org by default (the pooled
+   *  launch floor), so the button turns it off for this org (a deny-list
+   *  entry); false: off unless staff turn it on (a named list). */
+  default_on: boolean;
+  /** plan: what the org's plan in force says about the component. */
+  plan: OrgComponentPlan;
   /** issued: the newest issued envelope offers it to this org. */
   issued: boolean;
   /** next: the next envelope (the inputs now) would. */
   next: boolean;
   input: unknown;
   toggle: OrgComponentToggle;
+}
+
+export interface OrgComponentPlan {
+  /** known: false when the org's plan could not be read. */
+  known: boolean;
+  name: string;
+  /** in_plan: the plan includes it (with a non-zero allowance). */
+  in_plan: boolean;
+  /** email_gate: reached only with a verified owner email (Personal Free
+   *  and the AI gateway, operator ruling L-375). */
+  email_gate: boolean;
 }
 
 export interface OrgComponents {
@@ -118,6 +138,13 @@ export function normalizeOrgComponents(raw: Partial<OrgComponents> | null | unde
     base_version: r.base_version ?? 0,
     components: (r.components ?? []).map((c) => ({
       ...c,
+      default_on: !!c.default_on,
+      plan: {
+        known: !!c.plan?.known,
+        name: c.plan?.name ?? "",
+        in_plan: !!c.plan?.in_plan,
+        email_gate: !!c.plan?.email_gate,
+      },
       input: c.input ?? null,
       toggle: { on: !!c.toggle?.on, value: c.toggle?.value ?? null, error: c.toggle?.error ?? "" },
     })),
@@ -190,15 +217,20 @@ export function itemLabel(section: string, key: string, names?: Map<string, stri
   return { label: key, mono: true };
 }
 
-function orgsOf(v: unknown): string[] {
+/** DEFAULT_ON_REMOVED is the preview line of a default-on component whose
+ *  row goes: the launch floor applies. */
+export const DEFAULT_ON_REMOVED = "No row: on for every org its plan includes";
+
+function orgsOf(v: unknown, reach = "named"): string[] {
   const o = (v ?? {}) as { reach?: string; orgs?: unknown };
-  return o.reach === "named" && Array.isArray(o.orgs) ? o.orgs.filter((x): x is string => typeof x === "string") : [];
+  return o.reach === reach && Array.isArray(o.orgs) ? o.orgs.filter((x): x is string => typeof x === "string") : [];
 }
 
-/** orgDelta is which named orgs a reach row adds and drops. */
-export function orgDelta(before: unknown, after: unknown): { added: string[]; removed: string[] } {
-  const b = new Set(orgsOf(before));
-  const a = new Set(orgsOf(after));
+/** orgDelta is which orgs a reach row's list adds and drops: the named list
+ *  by default, or the except (deny) list. */
+export function orgDelta(before: unknown, after: unknown, reach = "named"): { added: string[]; removed: string[] } {
+  const b = new Set(orgsOf(before, reach));
+  const a = new Set(orgsOf(after, reach));
   return { added: [...a].filter((x) => !b.has(x)), removed: [...b].filter((x) => !a.has(x)) };
 }
 
@@ -251,6 +283,12 @@ export function changeView(c: EnvelopeChange, names?: Map<string, string>): Chan
       if (d.added.length > 0) after.push(`Adds ${orgList(d.added, names)}`);
       if (d.removed.length > 0) after.push(`Drops ${orgList(d.removed, names)}`);
     }
+    // The except (deny) list: who it turns off, who it turns back on.
+    const x = orgDelta(c.before, c.after, "except");
+    if (x.added.length > 0) after.push(`Off for ${orgList(x.added, names)}`);
+    if (x.removed.length > 0 && c.after != null) after.push(`Back on for ${orgList(x.removed, names)}`);
+    // A default-on component with no row is on for every entitled org.
+    if (c.after == null && c.default_on) after.push(DEFAULT_ON_REMOVED);
   }
   const sameSetting = c.before != null && c.after != null && before.join("\n") === after.join("\n");
   const reasonChanged = reasonOf(c.before) !== reasonOf(c.after);
@@ -479,25 +517,65 @@ export interface ComponentView {
   disabledReason: string | null;
   /** afterText says what the button leaves in the inputs. */
   afterText: string;
+  /** sub is the card's one-line default, worded for the stored input. */
+  sub: string;
+  /** planText is what the org's plan says about the component. */
+  planText: string;
+  /** emailText is the Personal Free email gate's line (null when the plan
+   *  has no email gate). */
+  emailText: string | null;
 }
 
-/** componentView is one per-org component row (off is the default). */
+/** EMAIL_GATE_TEXT is the Personal Free email gate's line (L-375, L-382).
+ *  The host decides it on every call from the owner's verified platform
+ *  sign-in (org_members.platform_email_verified_at), which the control plane
+ *  cannot see and no host report carries, so the console states the rule
+ *  and how to confirm it, never a state of its own. */
+export const EMAIL_GATE_TEXT =
+  "Personal Free reaches it only with a verified owner email. The host checks it on every call: the org's owner must have signed in to the org's dashboard with their superbased account after verifying their email address; until then calls get 403 email_unverified. This console cannot see that sign-in. To confirm it, sign in to the org's dashboard with support access and open Plan and usage: the AI gateway card shows the host's own reading. The owner opens the gateway by signing in to the org's dashboard again.";
+
+/** componentSub is the card's default line: a default-on component whose
+ *  stored input is a named list or an off row is not on for every org, and
+ *  says so. */
+function componentSub(row: OrgComponentRow): string {
+  if (!row.default_on) return "Off unless staff turn it on for this org.";
+  const reach = (row.input as { reach?: string } | null)?.reach;
+  if (reach === "named") return "On by default, but the stored input limits it to the orgs it names.";
+  if (reach === "off") return "On by default, but the stored input turns it off for every org.";
+  if (reach === "cohort") return "On by default, but the stored input limits it to a cohort.";
+  return "On for every org its plan includes, unless staff turn it off for this org.";
+}
+
+/** componentView is one per-org component row. Its default is the row's
+ *  default_on: off unless staff turn it on, or on for every org unless staff
+ *  turn it off for this one. With no envelope issued the host runs the
+ *  launch floor, which the server's issued flag already reflects. A plan
+ *  that does not include the component (or holds a 0 allowance) never reads
+ *  "On for this org": the host answers plan_required. */
 export function componentView(row: OrgComponentRow, baseVersion: number): ComponentView {
   const offered = (b: boolean) => (b ? "offered" : "not offered");
-  const issuedOn = baseVersion > 0 && row.issued;
+  const plan = row.plan ?? { known: false, name: "", in_plan: false, email_gate: false };
+  const notInPlan = plan.known && !plan.in_plan;
+  const issuedOn = row.issued && (baseVersion > 0 || row.default_on) && !notInPlan;
+  const removed = row.default_on
+    ? "The component's input row is removed, so it is on for this org by default (its plan permitting)."
+    : "The component's input row is removed, so the stage default applies.";
+  const gated = issuedOn && plan.email_gate;
   return {
-    headline: issuedOn ? "On for this org" : "Off for this org",
-    headlineTone: issuedOn ? "success" : "neutral",
+    headline: notInPlan ? "Not in this org's plan" : gated ? "On, behind the email gate" : issuedOn ? "On for this org" : "Off for this org",
+    headlineTone: gated ? "warn" : issuedOn ? "success" : "neutral",
     issuedLabel: baseVersion > 0 ? `Issued envelope (v${baseVersion})` : "Issued envelope",
-    issuedText: baseVersion > 0 ? offered(row.issued) : "none issued yet",
+    issuedText: baseVersion > 0 ? offered(row.issued) : row.default_on ? "none issued yet (on by default)" : "none issued yet",
     nextLabel: "Next envelope (inputs)",
     nextText: offered(row.next),
-    differs: issuedOn !== row.next,
+    differs: (row.issued && (baseVersion > 0 || row.default_on)) !== row.next,
     buttonLabel: row.toggle.on ? "Turn on for this org" : "Turn off for this org",
     disabledReason: row.toggle.error.trim() === "" ? null : row.toggle.error,
-    afterText:
-      row.toggle.value == null
-        ? "The component's input row is removed, so the stage default applies."
-        : `The component's input becomes: ${describeReach(row.toggle.value)}.`,
+    afterText: row.toggle.value == null ? removed : `The component's input becomes: ${describeReach(row.toggle.value)}.`,
+    sub: componentSub(row),
+    planText: !plan.known
+      ? "could not be read"
+      : `${plan.name || "unknown plan"}: ${plan.in_plan ? "includes it" : "does not include it (calls get plan_required)"}`,
+    emailText: plan.email_gate ? EMAIL_GATE_TEXT : null,
   };
 }

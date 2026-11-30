@@ -19,7 +19,8 @@ import { useApi } from "@/lib/useApi";
 import { fmtClock, fmtInt } from "@/lib/format";
 import { severityTone } from "@shared/lib/guardCatalog";
 import { VocabPill } from "@shared/lib/vocabPill";
-import { ADMISSION_DECISION, ADMISSION_DEGRADED } from "@shared/lib/obsVocab";
+import { ADMISSION_DECISION } from "@shared/lib/obsVocab";
+import { AdmissionDegradedPill, nodeVerdictBlocked } from "./DegradedPill";
 import { EGRESS_OUTCOME } from "@/lib/vocabTones";
 import { Select } from "./ui";
 import {
@@ -129,7 +130,7 @@ const VERDICT_COLUMNS: ColumnDef<Verdict, unknown>[] = [
       const v = row.original;
       // `degraded` is a code: only a genuine fail-open means the judge was
       // unavailable; any other code names the deterministic layer that decided.
-      if (isGenuineDegraded(v.degraded)) return <VocabDefPill of={ADMISSION_DEGRADED} value={v.degraded} />;
+      if (isGenuineDegraded(v.degraded)) return <AdmissionDegradedPill code={v.degraded} blocked={nodeVerdictBlocked(v.mode, v.decision)} />;
       return v.judge_used ? (
         <span className="whitespace-nowrap text-fg-3">{fmtInt(v.latency_ms)} ms</span>
       ) : (

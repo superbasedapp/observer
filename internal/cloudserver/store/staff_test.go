@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -399,22 +400,31 @@ func TestAvailabilityInputsAreLoggedWithTheirChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAvailabilityInput(ctx, staffID, bad, "should be refused", now); !errors.Is(err, availcompose.ErrInvalidInput) {
+	if err := s.SetAvailabilityInput(ctx, staffID, bad, "should be refused", now, availcompose.Options{}); !errors.Is(err, availcompose.ErrInvalidInput) {
 		t.Fatalf("invalid value: err = %v, want availcompose.ErrInvalidInput", err)
 	}
 	in, err := staffauth.ValidateAvailabilityInput("org_controls", org, []byte(`{"org":"`+org+`","ingest":{"mode":"pause"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAvailabilityInput(ctx, staffID, in, "incident 1", now); err != nil {
+	if err := s.SetAvailabilityInput(ctx, staffID, in, "incident 1", now, availcompose.Options{}); err != nil {
 		t.Fatalf("set: %v", err)
 	}
 	in2, _ := staffauth.ValidateAvailabilityInput("org_controls", org, []byte(`{"org":"`+org+`","ingest":{"mode":"throttle","rate_per_minute":10}}`))
-	if err := s.SetAvailabilityInput(ctx, staffID, in2, "incident 1, easing", now.Add(time.Minute)); err != nil {
+	if err := s.SetAvailabilityInput(ctx, staffID, in2, "incident 1, easing", now.Add(time.Minute), availcompose.Options{}); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
-	if err := s.SetAvailabilityInput(ctx, staffID, in2, " ", now); err == nil {
+	if err := s.SetAvailabilityInput(ctx, staffID, in2, " ", now, availcompose.Options{}); err == nil {
 		t.Fatal("a blank reason was accepted")
+	}
+	// Review item 1: an except value is refused at the store seam while the
+	// switch is off (it would hold every later issue), whoever calls it.
+	exc, err := staffauth.ValidateAvailabilityInput("components", "org.aigateway", []byte(`{"reach":"except","orgs":["`+org+`"]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAvailabilityInput(ctx, staffID, exc, "deny one org", now, availcompose.Options{}); !errors.Is(err, availcompose.ErrInvalidInput) || !strings.Contains(err.Error(), availcompose.EnvExceptReach) {
+		t.Fatalf("except with the switch off: err = %v, want ErrInvalidInput naming the switch", err)
 	}
 	rows, err := s.ListAvailabilityInputs(ctx)
 	if err != nil || len(rows) != 1 || rows[0].Author != staffauth.Actor(staffID) || rows[0].Reason != "incident 1, easing" {

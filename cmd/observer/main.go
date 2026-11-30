@@ -331,6 +331,7 @@ func observerSubcommandsWith(deps usageDeps) []*cobra.Command {
 		newConfigCmd(),
 		newSDKCmd(),
 		newAppsCmd(),
+		newAIGatewayCmd(),
 	}
 }
 

@@ -29,3 +29,16 @@ test("every AI apps page header stacks its right slot below sm", () => {
   }
   assert.match(read("../components/apps/AppsChrome.tsx"), /export const APPS_HEADER_CLASS = "flex-col sm:flex-row";/);
 });
+
+// v1.45.0 e2e Minor 3: at 1,280 to 1,599 px an enrolled node's status side
+// left the page name width 0. Its lower-value words wait for 1,600 px.
+test("the top bar's lower-value words wait for 1,600 px, so the page name fits from 1,280", () => {
+  const widths = read("./topBarWidths.ts");
+  assert.match(widths, /export const TOPBAR_WIDE_CHIP_CLASS = "hidden min-\[1600px\]:inline-flex";/);
+  assert.match(widths, /export const TOPBAR_WIDE_TEXT_CLASS = "hidden min-\[1600px\]:inline";/);
+  const top = read("../components/TopBar.tsx");
+  assert.match(top, /<span className=\{TOPBAR_WIDE_CHIP_CLASS\}>\s*<LastActivity iso=\{lastSeen\} \/>/);
+  assert.match(top, /<span className=\{TOPBAR_WIDE_TEXT_CLASS\}>Open online<\/span>/);
+  const chip = read("../components/ribbon/RibbonChip.tsx");
+  assert.match(chip, /<span className=\{TOPBAR_WIDE_TEXT_CLASS\}>\{view\.text\}<\/span>/);
+});

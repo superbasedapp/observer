@@ -390,43 +390,12 @@ func (s *Server) securityAssessLLMRTLaunchRoute(w http.ResponseWriter, r *http.R
 // rows (R12).
 func (s *Server) securityAssessLLMRTLaunch(w http.ResponseWriter, r *http.Request, k secassess.Kind, body securityAssessLaunchRequest) {
 	ctx := r.Context()
-	if !secassess.ValidRunID(body.RunID) {
-		http.Error(w, "bad run id: read the plan again", http.StatusBadRequest)
+	chk, refuse := s.securityAssessLLMRTCheck(ctx, body)
+	if refuse != nil {
+		refuse(w)
 		return
 	}
-	if body.LLMRT == nil {
-		writeSecurityAssessRefusal(w, http.StatusBadRequest, "", codeLLMRTBadRequest, "The launch names no target: fill in the plan and read it again.")
-		return
-	}
-	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
-	if _, recorded := runs.Get(body.RunID); recorded {
-		http.Error(w, "that run was already started: read the plan again", http.StatusConflict)
-		return
-	}
-	st := store.New(s.db())
-	index, err := securityProjectIndex(ctx, st)
-	if err != nil {
-		writeErrStatus(w, err, http.StatusInternalServerError)
-		return
-	}
-	ref, known := index[body.ProjectRootHash]
-	if !known {
-		http.Error(w, "unknown project", http.StatusNotFound)
-		return
-	}
-	facts, _, ok := s.securityAssessLLMRTFacts(ctx, ref.Root)
-	if !ok {
-		writeSecurityAssessRefusal(w, http.StatusServiceUnavailable, "", codeLLMRTUnavailable, "This dashboard cannot run an LLM red team: the request sender is not part of this process. Start the daemon with observer start and open the dashboard it serves.")
-		return
-	}
-	gate := secassess.LLMRTEligible(facts, *body.LLMRT, true)
-	if !gate.OK {
-		writeSecurityAssessRefusal(w, http.StatusConflict, gate.Rule, gate.Code, gate.Reason)
-		return
-	}
-	if s.writeSecurityAssessRecordErr(w, runs.CanRecord()) {
-		return
-	}
+	ref, facts, gate := chk.ref, chk.facts, chk.gate
 	relax := s.securityAssessRelaxFacts(ctx, k.ID, ref.Root, SandboxAvailability{})
 	reported, _ := secassess.ReportRoute(secassess.ReportInput{Tenancy: relax.Tenancy, ReportToOrg: relax.Policy.ReportToOrg})
 	cfg := s.securityAssessConfig()
@@ -450,6 +419,110 @@ func (s *Server) securityAssessLLMRTLaunch(w http.ResponseWriter, r *http.Reques
 	}
 	s.securityAssessAudit(ctx, reported, "launch", body.ProjectRootHash, "", securityAssessLLMRTLaunchDetail(run, cfg.Security.Assessments))
 	writeJSON(w, map[string]any{"run_id": run.ID, "run": s.securityAssessRunViewFull(ctx, run, ref.Root)})
+}
+
+// llmrtLaunchCheck is what a launch of the LLM red team has worked out before
+// anything starts: the project, this machine's facts and the verdict of the rules.
+type llmrtLaunchCheck struct {
+	ref   store.SecProjectRef
+	facts secassess.LLMRTFacts
+	gate  secassess.LLMRTGate
+}
+
+// securityAssessLLMRTCheck runs the launch's checks, in the order the launch has
+// always made them: the run id, the target member, a run already recorded, the
+// project, this machine's facts, the rules L1 to L13 with the typed confirmation
+// (L12), and last whether the run history can take a new run (an unreadable, full
+// or busy history refuses the launch). It writes nothing. A refusal comes back as
+// the function that answers it, so the launch and the hold of an agent's launch
+// answer a refused launch the same way and cannot drift apart.
+func (s *Server) securityAssessLLMRTCheck(ctx context.Context, body securityAssessLaunchRequest) (llmrtLaunchCheck, func(w http.ResponseWriter)) {
+	refused := func(f func(w http.ResponseWriter)) (llmrtLaunchCheck, func(w http.ResponseWriter)) {
+		return llmrtLaunchCheck{}, f
+	}
+	if !secassess.ValidRunID(body.RunID) {
+		return refused(func(w http.ResponseWriter) { http.Error(w, "bad run id: read the plan again", http.StatusBadRequest) })
+	}
+	if body.LLMRT == nil {
+		return refused(func(w http.ResponseWriter) {
+			writeSecurityAssessRefusal(w, http.StatusBadRequest, "", codeLLMRTBadRequest, "The launch names no target: fill in the plan and read it again.")
+		})
+	}
+	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
+	if _, recorded := runs.Get(body.RunID); recorded {
+		return refused(func(w http.ResponseWriter) {
+			http.Error(w, "that run was already started: read the plan again", http.StatusConflict)
+		})
+	}
+	index, err := securityProjectIndex(ctx, store.New(s.db()))
+	if err != nil {
+		return refused(func(w http.ResponseWriter) { writeErrStatus(w, err, http.StatusInternalServerError) })
+	}
+	ref, known := index[body.ProjectRootHash]
+	if !known {
+		return refused(func(w http.ResponseWriter) { http.Error(w, "unknown project", http.StatusNotFound) })
+	}
+	facts, _, ok := s.securityAssessLLMRTFacts(ctx, ref.Root)
+	if !ok {
+		return refused(func(w http.ResponseWriter) {
+			writeSecurityAssessRefusal(w, http.StatusServiceUnavailable, "", codeLLMRTUnavailable, "This dashboard cannot run an LLM red team: the request sender is not part of this process. Start the daemon with observer start and open the dashboard it serves.")
+		})
+	}
+	gate := secassess.LLMRTEligible(facts, *body.LLMRT, true)
+	if !gate.OK {
+		return refused(func(w http.ResponseWriter) {
+			writeSecurityAssessRefusal(w, http.StatusConflict, gate.Rule, gate.Code, gate.Reason)
+		})
+	}
+	// A record error with its own 409 refuses the launch; any other error does not
+	// (the launch has never stopped for one).
+	if err := runs.CanRecord(); err != nil {
+		if _, _, known := securityAssessRecordErrWords(err); known {
+			return refused(func(w http.ResponseWriter) { s.writeSecurityAssessRecordErr(w, err) })
+		}
+	}
+	return llmrtLaunchCheck{ref: ref, facts: facts, gate: gate}, nil
+}
+
+// securityAssessLaunchHeld is the hold's hook for the assessments launch route
+// (heldExtras). A launch of an Observer-run kind (the LLM red team) has no agent
+// and no terminal, so the generic card, which names an agent's assessment and
+// lists the body's members (the project's hash, a run id, the nested JSON), does
+// not describe it. This hook gives such a launch a card of its own, in plain
+// words (secassess.LLMRTHeldCard), built from the same checks the launch makes
+// (securityAssessLLMRTCheck) with the node's own settings, so the counts and the
+// cost line are the plan's. A launch the launch would refuse (the kind is off, the
+// host is not allowed, no such lane, the key variable is unset, a run is going,
+// the run history cannot take a run, a body the route would not read) is refused
+// here, in the launch route's own words, and held for nothing: the same choice
+// the fix route makes for a launch that could not run as asked. Any other body
+// (an agent kind) keeps the generic card.
+func (s *Server) securityAssessLaunchHeld(r *http.Request, body []byte) heldExtra {
+	if !securityAssessBodyRunner(body) {
+		return heldExtra{}
+	}
+	// The launch route reads at most securityAssessBodyMax and answers a longer
+	// body with this refusal; a hold does not keep a launch the route would not read.
+	if len(body) > securityAssessBodyMax {
+		tooLong := (&http.MaxBytesError{Limit: securityAssessBodyMax}).Error()
+		return heldExtra{Refuse: func(w http.ResponseWriter) { http.Error(w, "invalid JSON body: "+tooLong, http.StatusBadRequest) }}
+	}
+	var b securityAssessLaunchRequest
+	if err := json.Unmarshal(body, &b); err != nil {
+		return heldExtra{Refuse: func(w http.ResponseWriter) { http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest) }}
+	}
+	chk, refuse := s.securityAssessLLMRTCheck(r.Context(), b)
+	if refuse != nil {
+		return heldExtra{Refuse: refuse}
+	}
+	card := secassess.LLMRTHeldCard(secassess.LLMRTHeldInput{
+		Request: *b.LLMRT, Gate: chk.gate, Settings: chk.facts.Settings, RunID: b.RunID, Project: securityProjectName(chk.ref),
+	})
+	rows := make([]dashapi.PendingLaunchDetail, 0, len(card.Rows))
+	for _, row := range card.Rows {
+		rows = append(rows, dashapi.PendingLaunchDetail{Label: row.Label, Value: row.Value, Warn: row.Check})
+	}
+	return heldExtra{Card: &heldCard{What: card.What, Details: rows}}
 }
 
 func isRunnerBusy(err error) bool { return errors.Is(err, secassesssvc.ErrRunnerBusy) }
@@ -697,15 +770,10 @@ func SecAssessLLMRTWait(runs *secassesssvc.Store, d time.Duration) bool {
 	return secassesssvc.SharedRunners(runs.RecordPath()).Wait(d)
 }
 
-// securityAssessRunnerHeldLine is the sandbox line of a held launch of an
-// Observer-run kind: no agent, no terminal and no box, and it says what is sent
-// and to whom, not that something "runs on this machine with your access".
-const securityAssessRunnerHeldLine = "no sandbox and no agent: the run sends the requests itself, only to the address you confirm"
-
 // securityAssessBodyRunner reads a held launch body for the assessment it names
-// and says whether it is an Observer-run kind (the held card's sandbox line of
-// such a launch is securityAssessRunnerHeldLine). A body that does not decode,
-// or names no kind, is not one.
+// and says whether it is an Observer-run kind (the held card of such a launch is
+// securityAssessLaunchHeld's). A body that does not decode, or names no kind, is
+// not one.
 func securityAssessBodyRunner(body []byte) bool {
 	var b struct {
 		Assessment string `json:"assessment"`

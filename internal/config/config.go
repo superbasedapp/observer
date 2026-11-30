@@ -87,6 +87,9 @@ type Config struct {
 	// and developer messaging (T-854); see MessagesConfig. LOCAL-ONLY: the
 	// org has no remote toggle for it.
 	Messages MessagesConfig `toml:"messages"`
+	// AIGateway is [aigateway]: the `observer aigateway` CLI's own local
+	// choices (lane AIGW-D); see AIGatewayConfig. LOCAL-ONLY.
+	AIGateway AIGatewayConfig `toml:"aigateway"`
 	// Archive is the [archive] surface — cold storage for the corpus
 	// archival arc (docs/plans/observer-corpus-archival-lazyload-design-
 	// 2026-08-26.md). LOCAL-ONLY, never distributed to an org server, and

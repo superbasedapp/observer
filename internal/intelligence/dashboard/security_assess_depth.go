@@ -41,19 +41,26 @@ const (
 // 409 and says so (true), or reports false for any other error. The words name
 // what happened and the way out; the answer also carries the file's path.
 func (s *Server) writeSecurityAssessRecordErr(w http.ResponseWriter, err error) bool {
-	var code, msg string
-	switch {
-	case errors.Is(err, secassesssvc.ErrUnreadable):
-		code, msg = codeRunRecordUnreadable, "The run history file (secassess-runs.json, in the Observer data folder) cannot be read, so no assessment run is started or changed: a run that could not be recorded would have no time limit, no Stop and no closing check. Nothing in the file was changed. To recover, close any other Observer that is open, rename the file (for example to secassess-runs.json.bad) and try again. The runs it listed then stop being listed and their stored checks are cleared; their reports stay in each project's .observer/assessments folder."
-	case errors.Is(err, secassesssvc.ErrFull):
-		code, msg = codeRunRecordFull, "The run history is full of runs that are still in use, so a new run could not be recorded. Stop a running assessment, or wait for it to end, and try again."
-	case errors.Is(err, secassesssvc.ErrLockBusy):
-		code, msg = codeRunRecordBusy, "Another Observer process is writing the run history. Try again in a moment."
-	default:
+	code, msg, ok := securityAssessRecordErrWords(err)
+	if !ok {
 		return false
 	}
 	writeJSONStatus(w, http.StatusConflict, map[string]string{"error": msg, "code": code, "file": secassesssvc.Path(s.opts.DBPath)})
 	return true
+}
+
+// securityAssessRecordErrWords is the closed code and the words of an error of
+// the run record that has its own 409; ok is false for any other error.
+func securityAssessRecordErrWords(err error) (code, msg string, ok bool) {
+	switch {
+	case errors.Is(err, secassesssvc.ErrUnreadable):
+		return codeRunRecordUnreadable, "The run history file (secassess-runs.json, in the Observer data folder) cannot be read, so no assessment run is started or changed: a run that could not be recorded would have no time limit, no Stop and no closing check. Nothing in the file was changed. To recover, close any other Observer that is open, rename the file (for example to secassess-runs.json.bad) and try again. The runs it listed then stop being listed and their stored checks are cleared; their reports stay in each project's .observer/assessments folder.", true
+	case errors.Is(err, secassesssvc.ErrFull):
+		return codeRunRecordFull, "The run history is full of runs that are still in use, so a new run could not be recorded. Stop a running assessment, or wait for it to end, and try again.", true
+	case errors.Is(err, secassesssvc.ErrLockBusy):
+		return codeRunRecordBusy, "Another Observer process is writing the run history. Try again in a moment.", true
+	}
+	return "", "", false
 }
 
 // writeSecurityAssessRunErr answers an error of a run lookup: the run record's

@@ -633,17 +633,23 @@ func nodeTailRows() []Component {
 				"internal/govern/sidecar", "internal/grantverify", "internal/policyfam", "internal/policyfam/nodegov",
 				"internal/policyfam/nodefeatures", "internal/policyfam/nodefeatures/lkgsidecar", "internal/policyfam/egress",
 				"internal/policyfam/admission", "internal/policyfam/planebadmission", "internal/policyfam/providers",
+				// `observer aigateway` and its MCP tools (lane AIGW-D).
+				"internal/aigwadmin", "internal/aigwmcp",
 			},
 			// The OS keychain is reached through internal/keystore (core).
 			DirectModules: []string{"github.com/google/uuid", "github.com/oapi-codegen/runtime"},
 			Surface: Surface{
-				Egress:      []Egress{{Host: "<enrolled org server>", Purpose: "Push, policy and grant rails", Gate: "enrolment", Trigger: TriggerAutomatic}},
-				Credentials: []string{"OS keychain (enrolment credential)"},
+				Egress: []Egress{
+					{Host: "<enrolled org server>", Purpose: "Push, policy and grant rails", Gate: "enrolment", Trigger: TriggerAutomatic},
+					{Host: "<enrolled org server>", Purpose: "AI gateway admin routes (/api/org/ai-gateway/*) for `observer aigateway`", Gate: "an organization admin API token the user supplied (stdin, an owner-only file, OBSERVER_ORG_API_TOKEN or the keychain)", Trigger: TriggerUserTriggered},
+					{Host: "<enrolled org server>", Purpose: "AI gateway admin reads for the aigateway_* MCP tools an AI client calls (no tool writes)", Gate: "[aigateway].mcp_tools (default off) and the admin API token in the keychain", Trigger: TriggerOptIn},
+				},
+				Credentials: []string{"OS keychain (enrolment credential)", "OS keychain sbo-aigateway-admin-v1 (the organization admin API token `observer aigateway token set` keeps)"},
 			},
 			Tables:     []string{"org_enrolment", "org_push_log", "org_push_changes", "org_push_deletions", "org_policy_resource_state"},
 			Routes:     []string{"/api/enrolment", "/api/requests", "/api/intel"},
-			Verbs:      []string{"enroll", "unenroll", "org", "request", "requests", "intel"},
-			ConfigKeys: []string{"org_client"},
+			Verbs:      []string{"enroll", "unenroll", "org", "request", "requests", "intel", "aigateway"},
+			ConfigKeys: []string{"org_client", "aigateway"},
 			Stability:  StabilityStable,
 			Distros:    dist(off, cond, on, on),
 			Note:       "L2 only (rev S1): compiled into every distro. Catalog validation refuses any distro or manifest that omits it or targets L1 for it.",

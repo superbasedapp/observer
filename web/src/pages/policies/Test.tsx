@@ -18,7 +18,8 @@ import { fetchJSON } from "@/lib/api";
 import { fmtInt } from "@/lib/format";
 import { severityTone } from "@shared/lib/guardCatalog";
 import { VocabPill } from "@shared/lib/vocabPill";
-import { ADMISSION_DECISION, ADMISSION_DEGRADED } from "@shared/lib/obsVocab";
+import { ADMISSION_DECISION } from "@shared/lib/obsVocab";
+import { AdmissionDegradedPill } from "./DegradedPill";
 import { POLICY_MODE } from "@/lib/vocabTones";
 import { type Verdict, policyErrorText } from "./types";
 import { TEST_SAMPLES } from "./samples";
@@ -126,7 +127,9 @@ export function TestTab() {
 // deterministic layer that decided (a pre-filter deny is not degraded).
 function VerdictPath({ v }: { v: Verdict }) {
   const code = v.degraded ?? "";
-  if (isGenuineDegraded(code)) return <VocabDefPill of={ADMISSION_DEGRADED} value={code} />;
+  // `allowed` is what the call got: a refused call was enforced, so it
+  // never reads "not enforced".
+  if (isGenuineDegraded(code)) return <AdmissionDegradedPill code={code} blocked={!v.allowed} />;
   return (
     <>
       {v.judge_used ? <Pill variant="info">judge used</Pill> : <Pill variant="neutral">deterministic</Pill>}

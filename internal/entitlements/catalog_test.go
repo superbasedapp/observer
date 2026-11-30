@@ -281,8 +281,10 @@ func TestCurrentCarriesForward(t *testing.T) {
 		{"personal_pro", 1, 3, true},
 		{"personal_pro", 2, 3, true},
 		{"personal_pro", 3, 3, true},
-		{"personal_free", 1, 3, true},
-		{"personal_free", 2, 3, true},
+		{"personal_free", 1, 4, true},
+		{"personal_free", 2, 4, true},
+		{"personal_free", 3, 4, true},
+		{"personal_free", 4, 4, true},
 		{"team_lapsed", 1, 2, true},
 		{"business", 1, 1, true},
 		{"business", 2, 2, true},
@@ -348,7 +350,7 @@ func TestGrantingPlans(t *testing.T) {
 		kind Kind
 		want []string
 	}{
-		{KindPersonal, []string{"personal_free:3", "personal_pro:3"}},
+		{KindPersonal, []string{"personal_free:4", "personal_pro:3"}},
 		{KindTeam, []string{"business:3"}},
 		{KindAccount, nil},
 	}

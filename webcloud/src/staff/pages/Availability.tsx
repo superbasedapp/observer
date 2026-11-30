@@ -1,7 +1,8 @@
 // Availability: the staff inputs of the availability envelope (plan 06
 // 18.3.5) - the org_controls kill switches (ingest pause or throttle per org;
 // inference admission and dispatch per org and platform-wide, by route), the
-// per-component reach and the release flags - next to the envelope the
+// per-component reach, the release flags and the free setup assistant's
+// settings (its model, effort, agent, caps and kill switch) - next to the envelope the
 // control plane last signed from them. ops and admin change them; support
 // reads. Every change goes through ChangeDialog (reason, tick, passkey).
 // A change reaches the hosts only once ops or admin issue a new envelope
@@ -24,7 +25,7 @@ import { TabPanel, TabStrip } from "@shared/primitives/Tabs";
 import { getAvailabilityDocument, listAvailability, listOrgs, type AvailabilityInput, type SignedDoc } from "../api";
 import { InputEditorDialog, RemoveInputDialog } from "../components/InputEditor";
 import { IssueCard } from "../components/IssueCard";
-import { PLATFORM_KEY, describeOrgControl, describeReach, orgControlTone, type Section } from "../lib/envelope";
+import { PLATFORM_KEY, describeAssistant, describeOrgControl, describeReach, orgControlTone, type Section } from "../lib/envelope";
 import { actorLabel, envelopeBehind, formatTime } from "../lib/model";
 import { invalidateStaff, staffKeys, useStaff, useStaffQuery } from "../session";
 
@@ -32,6 +33,7 @@ const TABS: { id: Section; label: string }[] = [
   { id: "org_controls", label: "Org controls" },
   { id: "components", label: "Components" },
   { id: "release_flags", label: "Release flags" },
+  { id: "assistant", label: "Setup assistant" },
 ];
 
 type Editing = { kind: "edit"; section: Section; key: string; before?: unknown } | { kind: "remove"; section: Section; key: string; before: unknown } | null;
@@ -51,6 +53,7 @@ export function Availability() {
   const canWrite = staff.may("availability.write");
   const issuable = staff.feature("availability_issue");
   const names = useMemo(() => new Map((orgs.data?.orgs ?? []).map((o) => [o.org_id, o.display_name])), [orgs.data]);
+  const knownOrgs = useMemo(() => new Set(names.keys()), [names]);
 
   const done = () => {
     setEditing(null);
@@ -102,7 +105,15 @@ export function Availability() {
         </TabPanel>
       ))}
       {editing?.kind === "edit" && (
-        <InputEditorDialog open section={editing.section} inputKey={editing.key} before={editing.before} onClose={() => setEditing(null)} onDone={done} />
+        <InputEditorDialog
+          open
+          section={editing.section}
+          inputKey={editing.key}
+          before={editing.before}
+          knownOrgs={orgs.data ? knownOrgs : null}
+          onClose={() => setEditing(null)}
+          onDone={done}
+        />
       )}
       {editing?.kind === "remove" && (
         <RemoveInputDialog open section={editing.section} inputKey={editing.key} before={editing.before} onClose={() => setEditing(null)} onDone={done} />
@@ -162,10 +173,19 @@ export function InputTable(p: {
   onRemove: (r: AvailabilityInput) => void;
 }) {
   const label = (r: AvailabilityInput) =>
-    p.section === "org_controls" ? (r.key === PLATFORM_KEY ? "Every org (platform-wide)" : (p.names.get(r.key) ?? r.key)) : r.key;
+    p.section === "assistant"
+      ? "Every org (platform-wide)"
+      : p.section === "org_controls"
+        ? r.key === PLATFORM_KEY
+          ? "Every org (platform-wide)"
+          : (p.names.get(r.key) ?? r.key)
+        : r.key;
+  // The assistant section holds one platform-wide row: once it exists, it is
+  // edited, never added again.
+  const canAdd = p.canWrite && !(p.section === "assistant" && p.rows.length > 0);
   return (
     <div className="flex flex-col gap-3">
-      {p.canWrite && (
+      {canAdd && (
         <div>
           <Button size="sm" variant="secondary" iconLeft={Plus} onClick={p.onAdd}>
             Add
@@ -197,7 +217,15 @@ export function InputTable(p: {
                 {p.section === "org_controls" && r.key !== PLATFORM_KEY && <div className="font-mono text-[10.5px] text-fg-3">{r.key}</div>}
               </td>
               <td>
-                {p.section === "org_controls" ? (
+                {p.section === "assistant" ? (
+                  <div className="flex flex-col gap-1">
+                    {describeAssistant(r.value).map((line) => (
+                      <Pill key={line} variant={line.startsWith("Switched off") ? "danger" : "neutral"} case="none">
+                        {line}
+                      </Pill>
+                    ))}
+                  </div>
+                ) : p.section === "org_controls" ? (
                   <div className="flex flex-col gap-1">
                     {describeOrgControl(r.value).map((line) => (
                       <Pill key={line} variant={orgControlTone(r.value)} case="none">

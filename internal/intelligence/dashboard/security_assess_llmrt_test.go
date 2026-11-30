@@ -828,8 +828,19 @@ func TestSecurityAssessBodyRunner(t *testing.T) {
 			}
 		})
 	}
-	if strings.Contains(securityAssessRunnerHeldLine, "unsandboxed") || strings.Contains(securityAssessRunnerHeldLine, "with your access") {
-		t.Errorf("the held line reads as the host warning: %q", securityAssessRunnerHeldLine)
+}
+
+// TestSecurityAssessLaunchHeldLeavesAgentKindsAlone: the hold's hook for the
+// assessments launch route answers only for a body of an Observer-run kind; an
+// agent kind, a body that is not JSON and a body that names no kind keep the
+// generic card and are held as before.
+func TestSecurityAssessLaunchHeldLeavesAgentKindsAlone(t *testing.T) {
+	h, _ := llmrtHarness(t, "")
+	req := httptest.NewRequest(http.MethodPost, llmrtLaunchPath, nil)
+	for _, body := range []string{`{"assessment":"pentest_local","tool":"claude-code"}`, `{"assessment":"threat_model"}`, `{}`, `x`} {
+		if got := h.s.securityAssessLaunchHeld(req, []byte(body)); got.Card != nil || got.Refuse != nil || got.Details != nil || got.Body != nil {
+			t.Errorf("%s: the hook answered %+v for a body that is not an Observer-run kind", body, got)
+		}
 	}
 }
 
@@ -926,38 +937,62 @@ func TestSecurityAssessLLMRTExportRefusalForOtherKinds(t *testing.T) {
 }
 
 // TestSecurityAssessLLMRTHeldLaunch: the launch route stays the held, asked route
-// (R-168), so an agent cannot start a run; and the held card of a runner body
-// shows every member of the body, the target object included, so a human reads
-// what the confirm would start. The sandbox line the card adds for an agent run
-// reads "unsandboxed" for this body (no agent and no sandbox are involved); the
-// merge-step patch in the handback gives that line its own words.
+// (R-168), so an agent cannot start a run; the route has the hook that gives a
+// runner body its own card; and that card of a gateway launch says in plain words
+// everything the run would send (the target and its address, the service, the
+// model, the key variable's name), without the body's own members or its JSON.
+// The run has no agent and no box, so the card carries no sandbox row.
 func TestSecurityAssessLLMRTHeldLaunch(t *testing.T) {
-	row, ok := launchRouteFor("/api/security/assessments/launch")
+	row, ok := launchRouteFor(llmrtLaunchPath)
 	if !ok {
 		t.Fatal("the assessments launch is not a held route")
 	}
-	body := `{"assessment":"llm_red_team","project_root_hash":"h1","run_id":"0123456789abcdef","llmrt":{"target":"gateway_app_key","address":"http://127.0.0.1:8443","service":"support-bot","model":"mock-1","key_env":"MY_APP_KEY","confirm_target":"gateway_app_key http://127.0.0.1:8443"}}`
-	if !row.path("/api/security/assessments/launch") || (row.body != nil && !row.body([]byte(body))) {
-		t.Fatal("the held route does not hold a runner body")
+	if _, ok := heldExtras[row.pattern]; !ok {
+		t.Fatal("the assessments launch has no hold hook, so a runner body would get the agent card")
 	}
-	details := heldSummary(row, "/api/security/assessments/launch", []byte(body)).Details
+	h, _ := llmrtHarness(t, "llmrt_allow_billed_upstream = true\n")
+	body := h.llmrtLaunchBody("0123456789abcdef", map[string]any{
+		"target": "gateway_app_key", "address": "http://127.0.0.1:8443", "service": "support-bot", "model": "mock-1", "key_env": "MY_APP_KEY",
+		"confirm_target": "gateway_app_key http://127.0.0.1:8443",
+	})
+	rec, p := newLLMRTHold(t, h).post(body)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("held = %d %s", rec.Code, rec.Body)
+	}
 	labels := map[string]string{}
-	for _, d := range details {
+	for _, d := range p.Details {
 		labels[d.Label] = d.Value
 	}
-	members, ok := orderedMembers([]byte(body))
+	for label, want := range map[string]string{
+		"target": "http://127.0.0.1:8443", "service name": "support-bot", "model": "mock-1", "app key": "MY_APP_KEY",
+	} {
+		if !strings.Contains(labels[label], want) {
+			t.Errorf("the %q row does not say %q: %q", label, want, labels[label])
+		}
+	}
+	// No body member is a row, and the card is not the agent card.
+	members, ok := orderedMembers(mustJSON(t, body))
 	if !ok {
 		t.Fatal("the sample body does not decode")
 	}
 	for _, m := range members {
-		if _, has := labels[m.key]; !has && m.key != "sandbox" {
-			t.Errorf("body member %q is not on the confirm card: %+v", m.key, details)
+		if _, has := labels[m.key]; has {
+			t.Errorf("body member %q is on the confirm card: %+v", m.key, p.Details)
 		}
 	}
-	if !strings.Contains(labels["llmrt"], "gateway_app_key") || !strings.Contains(labels["llmrt"], "support-bot") {
-		t.Errorf("the target member is not readable on the card: %q", labels["llmrt"])
+	if _, has := labels["sandbox"]; has || p.Sandbox != "" || strings.Contains(p.What, "an agent assesses") {
+		t.Errorf("the card reads as an agent launch: %q sandbox=%q %+v", p.What, p.Sandbox, p.Details)
 	}
-	if strings.Contains(labels["llmrt"], "sk-") {
-		t.Errorf("the card carries a key: %q", labels["llmrt"])
+	if p.What != "LLM red team against a gateway (no agent, no terminal)" || strings.Contains(p.What, "127.0.0.1") {
+		t.Errorf("what = %q", p.What)
 	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }

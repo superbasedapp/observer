@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/api"
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/availcompose"
 	clouddb "github.com/marmutapp/superbased-observer/internal/cloudserver/db"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/oidcissuer"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth/passkey"
@@ -61,6 +62,15 @@ import (
 //	                            /staff/oauth2/authorize writes support codes
 //	                            for that issuer (M7a.2); unset, it answers
 //	                            501 not_available, as before
+//	SBCI_AVAILABILITY_EXCEPT_REACH
+//	                            on or off (default off): whether the staff
+//	                            preview and the per-org toggles may use the
+//	                            availability envelope's except reach. Set it
+//	                            on, here and on the worker, only after every
+//	                            pooled host runs a build that knows the
+//	                            reach (a host built before it refuses the
+//	                            whole envelope; docs/aigateway-runbook.md
+//	                            "Rolling the except reach")
 
 // Staff process environment variables.
 const (
@@ -139,6 +149,10 @@ type staffServeConfig struct {
 	// supportIssuer is the issuer the support authorize route writes codes
 	// for ("" leaves the route answering not_available).
 	supportIssuer string
+	// exceptReach allows the availability envelope's except reach in the
+	// staff preview and toggles (availcompose.EnvExceptReach, off by
+	// default; the worker reads the same variable).
+	exceptReach bool
 }
 
 // staffHostRule is one row of the staff host table: a host the staff
@@ -200,6 +214,9 @@ func resolveStaffServeConfig(getenv func(string) string) (staffServeConfig, erro
 		if _, err := oidcissuer.ValidateIssuerURL(c.supportIssuer); err != nil {
 			return staffServeConfig{}, fmt.Errorf("%s: %w", envStaffSupportIss, err)
 		}
+	}
+	if c.exceptReach, err = availcompose.ParseExceptReach(get(availcompose.EnvExceptReach)); err != nil {
+		return staffServeConfig{}, err
 	}
 	c.dsn = get(envStaffDSN)
 	if c.dsn == "" {
@@ -330,6 +347,9 @@ func newStaffServeCmd() *cobra.Command {
 				StaffSessionIdleTTL: parseOptionalDuration(log, envStaffIdleTTL),
 				// M7a.2: the support authorize route; "" keeps it 501.
 				StaffSupportIssuer: cfg.supportIssuer,
+				// AIGW-A roll: the except reach only after every pooled host
+				// knows it (docs/aigateway-runbook.md).
+				StaffAvailabilityExceptReach: cfg.exceptReach,
 				// M6.8: the staff console's own SPA under /staff/.
 				StaffSPA: webcloud.StaffHandler(),
 			})

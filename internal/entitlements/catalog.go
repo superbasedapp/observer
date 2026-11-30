@@ -73,6 +73,21 @@ const (
 	BusinessAIGWConcurrency = 64
 )
 
+// PersonalFreeAssistantQuestions is Personal Free's monthly allowance of
+// free setup assistant questions on the platform's model (personal_free v4,
+// ruling R-FB-4, 2026-11-28). The one place this number lives: the catalog
+// row below, the tests and the docs read it from here. Staff may lower the
+// platform-wide figure in the meta console ([platform.assistant]
+// questions_per_month and the availability envelope's assistant row); the
+// lower of the two applies.
+const PersonalFreeAssistantQuestions = 20
+
+// CapabilityAssistant is the org admin assistant's component id: the
+// capability a plan sells the assistant by (capability.go's row). With the
+// questions allowance it is the free setup assistant on the platform's
+// model; without it, the assistant on the org's own key.
+const CapabilityAssistant = "org.assistant"
+
 // CapabilityAIGateway is the AI gateway's component id (the model call path
 // that prices, budgets and polices an app's model calls): the capability a
 // plan sells the hosted AI gateway by (capability.go's row).
@@ -162,7 +177,7 @@ func planDefs() []planDef {
 		// every personal org holds at least Personal Free's allowance, and a
 		// v1 or v2 document composes with it until the issuer replaces it.
 		// Both carry their v2 holders forward (no price change).
-		{floor: true, carries: true, body: template(KindPersonal, "personal_free", 3, "Personal Free",
+		{carries: true, body: template(KindPersonal, "personal_free", 3, "Personal Free",
 			map[CapName]int64{
 				CapMembersMax: 1, CapMachineIdentitiesMax: 10, CapRetentionDays: 30, CapStorageGB: 1,
 				CapPushMBPerDay: 20, CapHoldsMax: 5, CapEnrichmentMonthly: 30,
@@ -170,6 +185,23 @@ func planDefs() []planDef {
 				CapPlaneAEventsMonthly: PersonalFreePlaneAEvents, CapPlaneAGBMonthly: PersonalFreePlaneAGB,
 				CapAIGWRequestsMonthly: PersonalFreeAIGWRequests, CapAIGWConcurrency: PersonalFreeAIGWConcurrency,
 			}, []string{CapabilityPlaneAGateway, CapabilityAIGateway}, nil)},
+		// personal_free v4 (wave 4, rulings R-FB-3 and R-FB-4, 2026-11-28): v3
+		// as released plus the free setup assistant, org.assistant with 20
+		// questions a month on the platform's model. It is the personal floor
+		// from the roll that ships it, so every personal org (a Personal Pro
+		// document included: it sets no assistant cap and composes with the
+		// floor) holds at least Personal Free's allowance, and a v1 to v3
+		// document composes with it until the issuer replaces it. It carries
+		// its v3 holders forward (no price change).
+		{floor: true, carries: true, body: template(KindPersonal, "personal_free", 4, "Personal Free",
+			map[CapName]int64{
+				CapMembersMax: 1, CapMachineIdentitiesMax: 10, CapRetentionDays: 30, CapStorageGB: 1,
+				CapPushMBPerDay: 20, CapHoldsMax: 5, CapEnrichmentMonthly: 30,
+				CapRequestsRPS: 10, CapRequestsBurst: 50,
+				CapPlaneAEventsMonthly: PersonalFreePlaneAEvents, CapPlaneAGBMonthly: PersonalFreePlaneAGB,
+				CapAIGWRequestsMonthly: PersonalFreeAIGWRequests, CapAIGWConcurrency: PersonalFreeAIGWConcurrency,
+				CapAssistantQuestionsMonthly: PersonalFreeAssistantQuestions,
+			}, []string{CapabilityPlaneAGateway, CapabilityAIGateway, CapabilityAssistant}, nil)},
 		{carries: true, body: template(KindPersonal, "personal_pro", 3, "Personal Pro",
 			map[CapName]int64{
 				CapRetentionDays: 60, CapStorageGB: 10, CapHoldsMax: 200, CapEnrichmentMonthly: 300,

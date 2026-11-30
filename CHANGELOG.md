@@ -4,6 +4,155 @@ All notable changes to SuperBased Observer are documented here.
 
 ## [Unreleased]
 
+## [1.46.0] - 2026-11-30
+
+Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
+Marketplace and Open VSX). Everything below is new since 1.45.0.
+
+The headline is superbased's hosted organizations. The org admin assistant now works on a hosted
+organization, in a floating panel on every page of the org dashboard, and can set up the AI
+gateway for you. The AI gateway is on by default for every hosted organization whose plan
+includes it, with twelve providers to choose from. On a Personal Free organization the
+assistant runs on superbased's own model, so it needs no key of yours, and the gateway needs the
+owner's verified email.
+
+The release also:
+- adds `observer aigateway`, a command to set up your organization's AI gateway from a signed-in
+  machine, with matching MCP tools that are off by default;
+- lets a Gemini client send its key in the `x-goog-api-key` header;
+- carries the fixes left over from the 1.45.0 end-to-end test.
+
+Like 1.37.x to 1.45.0 it needs macOS 13 Ventura or later: a Mac on macOS 12 stays on v1.36.0.
+
+Price snapshot: 2026-09-17 (aws us-east-1, azure eastus2, gcp us-central1)
+
+### Upgrade notes
+
+- **Org servers run PostgreSQL migrations 0648, 0650, 0651 and 0652** (4 steps; 0644 to 0647 and
+  0649 were reserved and not used).
+  - 0648 (contract) adds the hosted setup assistant's spend and hold tables. They are host-only
+    tables and carry amounts and token counts, never content or a member.
+  - 0650 (expand) adds each member's assistant consent and the organization's choice of agent.
+  - 0651 (contract) replaces the tenancy installer so it covers those four tables.
+  - 0652 (expand) adds `org_members.platform_email_verified_at`, the Personal Free email gate's
+    source. Its default is a constant, so no row is rewritten.
+  - The org SQLite lineage stays frozen: no server process opens a SQLite org database.
+- **No node migration.** The node's push is unchanged.
+- **The hosted cloud runs migrations 0160 and 0161**, which let staff store the setup
+  assistant's settings in the signed availability envelope. 0160 adds the wider CHECK as NOT
+  VALID and 0161 validates it. Self-hosted org servers do not use the cloud database.
+- **A self-hosted org server is unchanged until an admin acts.** The hosted setup assistant's
+  `[platform.assistant]` settings are off by default and apply only to superbased's hosted
+  servers. The harness gateway's new tenant-required mode applies only when
+  `GATEWAY_REQUIRE_TENANT` is set.
+- **The SDKs stay at 0.2.0 in this release.** Nothing changed in the SDK source, so this release
+  publishes no new npm, PyPI or Go SDK package.
+
+### Added
+
+- **The org admin assistant on hosted organizations.**
+  - The assistant's chat and its Approvals inbox now work on superbased's hosted organizations.
+    Every call runs inside the organization's own data, an approved change runs as the member
+    who approved it, and a tool the hosted server cannot run for one organization is refused in
+    plain words.
+  - **A floating, dockable Assistant panel on every page of the org dashboard**, opened from the
+    round Obs launcher at the bottom right. It floats and resizes from any edge, docks to the
+    left or right as a full-height drawer, minimizes back to the launcher, and is a full-screen
+    sheet on a phone. Cmd/Ctrl + . toggles it and Esc closes it. The panel remembers its layout
+    and your last conversation in this browser.
+  - **Consent on first open.** Each member picks which areas the assistant may look at and
+    accepts a disclosure that names Anthropic as the sub-processor. Nothing is ticked by default.
+    Consent only narrows what the assistant may use: it never grants more than the member's role
+    allows. A member can change or withdraw it later.
+  - **A free setup assistant on Personal Free organizations.** It runs on superbased's own model
+    through a sidecar that holds superbased's platform key, so the organization needs no key of
+    its own. It allows 20 questions a month and one question at a time, with a daily spend cap
+    per organization and across all organizations. When a cap is reached the assistant says so
+    plainly, and an organization that has set up its own AI provider is never metered this way.
+    If the setup assistant's service is down, it says the assistant is unavailable right now,
+    with no internal address or error. A turn that ends for a real reason, such as a time limit,
+    a tool loop or a provider error, says that reason in plain words. Where an organization has
+    chosen its own agent, the agent picker lists the free setup assistant as off and says how to
+    switch back.
+  - **The agent choice.** Settings > Assistant picks the agent: superbased's platform agent by
+    default, or the organization's own registered remote gateway and AI provider.
+  - **Set up with my agent** on the node dashboard (Settings > MCP) opens a dashboard terminal
+    where your own coding agent works through a setup task with the Observer MCP tools. Like
+    every launch, an agent's request to start it is held for you to confirm.
+- **The assistant sets up the AI gateway.** It lists the providers the gateway supports and your
+  upstreams, adds or updates an upstream, disables one (after your approval), mints an app key
+  (after your approval; only the approver sees it) and explains how to point an app at the
+  gateway. A provider key never goes through the assistant: it refuses a key-shaped value, and a
+  link opens the upstream's form on the dashboard with the key field ready.
+- **A credential pasted into the assistant is replaced by `[redacted credential]`** before the
+  message, or a session title drafted from it, is stored or sent to the model. The assistant tells
+  you it did so and asks you to rotate the key.
+- **The AI gateway on hosted organizations.** It is on by default for every hosted organization
+  whose plan includes it. Staff can turn it off for one organization. That per-organization
+  exception is behind a cloud switch that is off by default, and staff turn the switch on after
+  every host has rolled to this release. On Personal Free, the gateway answers only when the
+  organization's owner has signed in to the dashboard with a verified superbased account email.
+  Until then it refuses with `email_unverified`, and the Plan and usage card says why and what to
+  do.
+- **Twelve providers on the hosted gateway**: Anthropic, OpenAI, Google Gemini, Groq, Mistral,
+  Together AI, Fireworks AI, DeepSeek, xAI, Cerebras, OpenRouter and Azure OpenAI. Bedrock, Vertex,
+  local and custom upstreams stay self-hosted only. The gateway and Intelligence provider
+  pickers share one grouped, searchable list, and the Intelligence AI providers form saves the
+  provider and its key with one button.
+- **`observer aigateway`** sets up the AI gateway of the organization this machine is signed in
+  to. Its subcommands are `status`, `providers`, `setup --provider`, `upstreams list`,
+  `upstreams add`, `upstreams disable`, `keys mint`, `policy show`, `policy set`, `env` and
+  `token set`, `token status` and `token clear`. It takes an organization admin API token from
+  stdin, an owner-only file, `OBSERVER_ORG_API_TOKEN` or the keychain, never from the command
+  line. A minted gateway key is written to an owner-only file and never printed. `env` prints no
+  `GEMINI_API_KEY` line: Google's Python SDK reads that variable but not the gateway's base URL,
+  so it would send the gateway key to Google. For Gemini it prints the base URL and a note to set
+  the base URL and the gateway key in code. The guard denies every change and the kept token to
+  an AI agent's own shell. Its changes need an admin API token carrying `admin:aigateway`; a
+  server that sets `[auth].privileged_step_up` (the hosted service does) refuses them to a token
+  (`403 step_up_required`), and they are then made in the dashboard with a fresh multi-factor
+  sign-in. See `docs/aigateway-cli.md`.
+- **`aigateway_*` MCP tools**, off by default (`[aigateway].mcp_tools = true` turns them on, on a
+  signed-in machine). They read the gateway and, for each change or key step, hand you the
+  terminal command to run instead of making the change themselves. They refuse key-shaped
+  arguments.
+- **A Gemini client can send its key in `x-goog-api-key`**, the header Google's SDKs use, on the
+  gateway's Gemini native paths. `x-api-key` and a bearer token still take precedence, and the
+  header is never forwarded: the provider gets only the organization's own key. The native paths
+  take a member's own gateway key, not an app key, so the gateway's Setup page offers no native
+  Gemini snippet for the app keys it mints. It points an app at Gemini's OpenAI-compatible route
+  instead.
+
+### Changed
+
+- **Hosted gateways have a platform-wide request ceiling** of 200 requests a second per replica.
+  Above it a call is refused with 503 `aigw_platform_busy` and a `Retry-After` header. The
+  ceiling counts only calls the gateway admitted: a call with an unknown key, or one refused for
+  its plan, email or quota, does not spend it.
+- **Tokenomics price capture.** The 2026-11-29 maker capture is staged for the signed pricing
+  feed: GPT-6.2 Astra and Sol, Gemini 4 Neon and Hydrogen, qwen4-max, and the cache-write rates
+  the GPT-6 family was missing. It reaches nodes through the signed pricing feed once it is
+  approved, not through this release's binary.
+
+### Fixed
+
+- **An AI gateway realtime session closed near its budget cap after a response finished.** A
+  client event sent right after `response.done` was reserved while the finished response still
+  counted at its worst case. The gateway now waits for that response to settle first.
+- **The held card for an agent-launched LLM red team was wrong and unreadable.** It said "an agent
+  assesses a project" and showed a hash and raw JSON. It now says what the run sends, to which
+  target, which model and key variable it uses (never the key), how many tokens it plans at
+  worst and what it may cost. A launch the rules would refuse, or that the run history cannot
+  record, is refused at once instead of being held.
+- **A developer key's admission refusal after a judge failure** names the failure in plain words
+  and its code (`no-judge`, `judge_unavailable`), without the internal error chain.
+- **Smaller dashboard fixes from the 1.45.0 end-to-end test**: an enforced refusal after a judge
+  failure reads "blocked", never "not enforced"; the node top bar shows the page name from 1,280
+  px; a refused policy publish reads as one sentence; replay says when per-criterion counts need
+  the content permission; the routing group form's inputs have labels; Policies skips reads a
+  member's permissions rule out; and the Judge tile reads "No judge set up".
+- **The SARIF export's driver name** is lowercase "superbased org security evidence".
+
 ## [1.45.0] - 2026-11-29
 
 Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code

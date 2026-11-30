@@ -71,6 +71,7 @@ appear once per row.
 | R-114 | boundary | high | flag | ask | agent edit of .gitattributes adding a custom filter, diff or merge driver (a program the git config runs) |
 | R-114 | boundary | high | flag | ask | shell command writing .gitattributes with a custom filter, diff or merge driver |
 | R-165 | boundary | high | flag | deny | agent approving its own guard exception or loosening the guard (observer guard approve, guard disable and their siblings) |
+| R-165 | boundary | high | flag | deny | agent changing the organization's AI gateway configuration with the org admin API token kept on this machine (observer aigateway setup, upstreams add and disable, keys mint, policy set, token set and clear) |
 | R-165 | boundary | high | flag | deny | agent calling the local dashboard's guard approval or policy routes |
 | R-165 | boundary | high | flag | deny | interpreter one-liner or inline script calling the local dashboard's guard approval or policy routes |
 | R-165 | boundary | high | flag | deny | agent writing a grant into the guard's approvals table |
@@ -81,6 +82,12 @@ appear once per row.
 | R-165 | boundary | high | flag | deny | agent writing the developer's consent record (the scanner database accept or the online checks' disclosure) |
 | R-165 | boundary | high | flag | deny | shell command writing the developer's consent record (redirect, tee, cp, mv and their kin) |
 | R-165 | boundary | high | flag | deny | interpreter one-liner or inline script naming the developer's consent record |
+| R-165 | boundary | high | flag | deny | agent reading the organization admin API token kept for observer aigateway |
+| R-165 | boundary | high | flag | deny | agent writing the organization admin API token kept for observer aigateway |
+| R-165 | boundary | high | flag | deny | shell command reading the organization admin API token kept for observer aigateway |
+| R-165 | boundary | high | flag | deny | shell command writing the organization admin API token kept for observer aigateway |
+| R-165 | boundary | high | flag | deny | interpreter one-liner or inline script naming the organization admin API token's file |
+| R-165 | boundary | high | flag | deny | command naming the keychain service of the organization admin API token |
 | R-167 | boundary | high | flag | deny | agent calling the local dashboard to add a host to the sandbox egress allow-list (the refusal advisor's apply, or a settings route that writes the list) |
 | R-167 | boundary | high | flag | deny | agent setting the sandbox egress host allow-list with observer config set |
 | R-168 | boundary | high | ask | ask | agent launching another agent (observer launch or a launcher verb) |

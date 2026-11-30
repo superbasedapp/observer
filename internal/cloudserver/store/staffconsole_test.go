@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/availcompose"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
 )
@@ -163,7 +164,7 @@ func TestListStaffActionsFiltered(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAvailabilityInput(ctx, e.Staff.StaffID, in, "pause org a", now.Add(time.Minute)); err != nil {
+	if err := s.SetAvailabilityInput(ctx, e.Staff.StaffID, in, "pause org a", now.Add(time.Minute), availcompose.Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx,

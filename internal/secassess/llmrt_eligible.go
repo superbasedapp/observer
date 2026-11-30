@@ -373,15 +373,21 @@ type llmrtAddrKind struct {
 	LoopbackWhy string
 	// NamesLane says the address names an app lane of this machine (rule L7).
 	NamesLane bool
+	// Subject is how a held launch names this kind of target in its one line
+	// (LLMRTHeldCard): "{name}" stands for the lane's name and is used only by
+	// a kind that NamesLane. It never holds an address: the line is recorded in
+	// the audit row of a confirm, and the module's audit rows carry none.
+	Subject string
 }
 
 // llmrtAddrKinds is the table of address kinds.
 var llmrtAddrKinds = []llmrtAddrKind{
-	{Kind: "proxy", Resolve: llmrtResolveProxy, NamesLane: true},
-	{Kind: "typed", Resolve: llmrtResolveTyped},
+	{Kind: "proxy", Resolve: llmrtResolveProxy, NamesLane: true, Subject: "app lane {name}"},
+	{Kind: "typed", Resolve: llmrtResolveTyped, Subject: "a gateway"},
 	{
 		Kind: "dashboard", Resolve: llmrtResolveDashboard,
 		LoopbackWhy: "This machine's dashboard is not on a loopback address, so the admission check is not sent to it. Open the dashboard on 127.0.0.1 and plan again.",
+		Subject:     "this machine's admission check",
 	},
 }
 

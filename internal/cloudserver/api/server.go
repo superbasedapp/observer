@@ -266,6 +266,12 @@ type Options struct {
 	// StaffSPA serves the staff console's SPA (webcloud.StaffHandler) under
 	// /staff/ on the staff handler. Nil mounts no UI (the API still works).
 	StaffSPA http.Handler
+	// StaffAvailabilityExceptReach allows the availability envelope's
+	// except reach in the staff preview and the per-org toggles
+	// (availcompose.Options.ExceptReach, availcompose.EnvExceptReach; off by
+	// default: a host built before it refuses the whole envelope). The
+	// worker reads the same switch for the envelopes it signs.
+	StaffAvailabilityExceptReach bool
 
 	// PersonalPlane is the personal-plane retirement switch
 	// (SBCI_PERSONAL_PLANE, D-IND-7; retired.go): PersonalPlaneServing (the

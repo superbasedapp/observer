@@ -26,6 +26,19 @@ func TestAvailabilityBodyValidate(t *testing.T) {
 		{"reach cohort without a cohort", func(b *AvailabilityBody) { b.ReleaseFlags[0].Cohort = "" }, "release_flags[rf-new-ingest-path].cohort"},
 		{"reach stage-default bare", func(b *AvailabilityBody) { b.Components[1].Reach = ReachStageDefault }, ""},
 		{"unknown reach", func(b *AvailabilityBody) { b.Components[1].Reach = "everywhere" }, "components[org.gateway].reach"},
+		{"reach except with orgs", func(b *AvailabilityBody) {
+			b.Components[1].Reach, b.Components[1].Orgs = ReachExcept, []string{testOrg}
+		}, ""},
+		{"reach except without orgs", func(b *AvailabilityBody) { b.Components[1].Reach = ReachExcept }, "components[org.gateway].orgs"},
+		{"reach except with a cohort", func(b *AvailabilityBody) {
+			b.Components[1].Reach, b.Components[1].Orgs, b.Components[1].Cohort = ReachExcept, []string{testOrg}, "ring"
+		}, "components[org.gateway].cohort"},
+		{"reach except repeats an org", func(b *AvailabilityBody) {
+			b.Components[1].Reach, b.Components[1].Orgs = ReachExcept, []string{testOrg, testOrg}
+		}, "components[org.gateway].orgs"},
+		{"reach except on a release flag", func(b *AvailabilityBody) {
+			b.ReleaseFlags[0].Reach, b.ReleaseFlags[0].Orgs, b.ReleaseFlags[0].Cohort = ReachExcept, []string{testOrg}, ""
+		}, "release_flags[rf-new-ingest-path].reach"},
 		{"repeated named org", func(b *AvailabilityBody) { b.Components[0].Orgs = []string{testOrg, testOrg} }, "components[org.enrichment].orgs"},
 		{"component without a reason", func(b *AvailabilityBody) { b.Components[0].Reason = " " }, "components[org.enrichment].reason"},
 		{"component without an author", func(b *AvailabilityBody) { b.Components[0].Author = "" }, "components[org.enrichment].author"},

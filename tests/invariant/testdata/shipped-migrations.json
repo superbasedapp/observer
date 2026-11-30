@@ -5,8 +5,8 @@
       "name": "archive",
       "dir": "internal/archivestore/migrations",
       "head": 3,
-      "ref": "v1.44.0",
-      "commit": "c4d7a8d24cbbdccc06484db814553aaa7669d833",
+      "ref": "v1.45.0",
+      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
       "steps": [
         {
           "file": "001_archive_codeintel.sql",
@@ -26,8 +26,8 @@
       "name": "cloud",
       "dir": "internal/cloudserver/db/migrations",
       "head": 159,
-      "ref": "v1.44.0",
-      "commit": "c4d7a8d24cbbdccc06484db814553aaa7669d833",
+      "ref": "v1.45.0",
+      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
       "steps": [
         {
           "file": "0001_roles.sql",
@@ -483,8 +483,8 @@
       "name": "edge-wal",
       "dir": "internal/edge/wal/migrations",
       "head": 1,
-      "ref": "v1.44.0",
-      "commit": "c4d7a8d24cbbdccc06484db814553aaa7669d833",
+      "ref": "v1.45.0",
+      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
       "steps": [
         {
           "file": "001_edge_wal.sql",
@@ -496,8 +496,8 @@
       "name": "node",
       "dir": "internal/db/migrations",
       "head": 261,
-      "ref": "v1.44.0",
-      "commit": "c4d7a8d24cbbdccc06484db814553aaa7669d833",
+      "ref": "v1.45.0",
+      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
       "steps": [
         {
           "file": "001_initial.sql",
@@ -1421,8 +1421,8 @@
       "name": "obs",
       "dir": "internal/obs/store/migrations",
       "head": 28,
-      "ref": "v1.44.0",
-      "commit": "c4d7a8d24cbbdccc06484db814553aaa7669d833",
+      "ref": "v1.45.0",
+      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
       "steps": [
         {
           "file": "0001_init.sql",
@@ -1529,9 +1529,9 @@
     {
       "name": "org-pg",
       "dir": "internal/orgserver/db/pgmigrations",
-      "head": 578,
-      "ref": "v1.44.0",
-      "commit": "c4d7a8d24cbbdccc06484db814553aaa7669d833",
+      "head": 643,
+      "ref": "v1.45.0",
+      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
       "steps": [
         {
           "file": "0001_baseline.sql",
@@ -2724,15 +2724,243 @@
         {
           "file": "0578_tenancy_policies.sql",
           "blob": "652f2811a4f14f9e2822d8652a84815e92574c66"
+        },
+        {
+          "file": "0579_gw_budget_reservation_semantics.sql",
+          "blob": "c5e266f3466ac5a1684c217efb572c40d7667db3"
+        },
+        {
+          "file": "0580_gw_upstream_group.sql",
+          "blob": "df9f3eb036e6e5d0123bbced673746b4ee5e7398"
+        },
+        {
+          "file": "0581_gw_model_alias.sql",
+          "blob": "31c2b75dc58cb015e82cceb5e0616c9460f61e88"
+        },
+        {
+          "file": "0582_gw_audit_chain.sql",
+          "blob": "6c069c542454f12a229c3a757f89fc780c60d631"
+        },
+        {
+          "file": "0583_gw_audit_chain_idx.sql",
+          "blob": "345da56e9c004934ce9e888d403a2a847c54fdb6"
+        },
+        {
+          "file": "0584_gw_upstream_no_include_usage.sql",
+          "blob": "7feb3d1a2bfccf3c9688bdd70f0d6705308af10f"
+        },
+        {
+          "file": "0585_tenancy_policies.sql",
+          "blob": "53c6d441b3b229784b2f80ce18a00efb4dec0c94"
+        },
+        {
+          "file": "0586_gw_route_downgrade.sql",
+          "blob": "e101d8f1a72e03ff467dd2cff28e14ef24164455"
+        },
+        {
+          "file": "0587_gw_key_model_allow_and_selfmint.sql",
+          "blob": "4e1c63039160f601523286b42a0fef8035ffb014"
+        },
+        {
+          "file": "0588_gw_app_idp.sql",
+          "blob": "96564b7fbae2fc0f415ea71ec0ab0380a54a89f7"
+        },
+        {
+          "file": "0589_org_api_token.sql",
+          "blob": "f2311193eeaaca47befba69391ce367da86e96d5"
+        },
+        {
+          "file": "0590_budget_windows_units_reset.sql",
+          "blob": "42a1f9b9a911f78ca56f6a3d183af182653b2621"
+        },
+        {
+          "file": "0591_gw_key_tag.sql",
+          "blob": "54a13b902a9459ddf175b5e3fa5ce436c1be58a3"
+        },
+        {
+          "file": "0592_budget_webhooks_threshold_events.sql",
+          "blob": "38605b0cd9a0fb600c28b64a1adee19b9f4848c8"
+        },
+        {
+          "file": "0594_gw_node_spend_offset.sql",
+          "blob": "a45f05955a90396ae4de826e85c8b2e45fcfe7d7"
+        },
+        {
+          "file": "0595_gw_cap_lease.sql",
+          "blob": "d7d788cbaa1905311b36466c6c7d4e2566e76d28"
+        },
+        {
+          "file": "0596_gw_rate_limit.sql",
+          "blob": "6dcefcec875fdfb171e6a3f9d54ae27b0321f672"
+        },
+        {
+          "file": "0597_gw_concurrency_lease.sql",
+          "blob": "436cc2650a38e6e6065120e527c55d557c45a77b"
+        },
+        {
+          "file": "0598_gw_run.sql",
+          "blob": "4576ef68086fe1663c17786a981b7076b65fea14"
+        },
+        {
+          "file": "0599_gw_run_usage.sql",
+          "blob": "556ad44bb7c5a46c08c11d8fbe79c13c9f048e26"
+        },
+        {
+          "file": "0600_gw_detector.sql",
+          "blob": "2684e7376fae77ee5606bfc23bf23d532e80d665"
+        },
+        {
+          "file": "0601_gw_detector_example.sql",
+          "blob": "6f417218c85559544168a5cf4d9e73c06910cc95"
+        },
+        {
+          "file": "0602_gw_response_cache.sql",
+          "blob": "3054f16a819211a9672b4c27566f7a6e22c1a52a"
+        },
+        {
+          "file": "0603_gw_audit_usage_source_cache.sql",
+          "blob": "709523c52e5f40f4aa4b4b98631c5123bf209544"
+        },
+        {
+          "file": "0604_obs_otel_forward.sql",
+          "blob": "4de3b4752b7f5a0655dc3a2454f296033b629ddc"
+        },
+        {
+          "file": "0605_eval_online_regression_alert_kinds.sql",
+          "blob": "ef1b4823e56d2fc267a5afae8e8b0536b4f59403"
+        },
+        {
+          "file": "0608_audit_log_chain.sql",
+          "blob": "3c3b0058384636abc782738b35268c42ee269eeb"
+        },
+        {
+          "file": "0609_audit_log_anchor.sql",
+          "blob": "f16159c419fca1d332ff74480982822071c7ca6b"
+        },
+        {
+          "file": "0610_audit_log_chain_idx.sql",
+          "blob": "1127006e26ca3a07153831cf866d404151cd0631"
+        },
+        {
+          "file": "0611_budget_mcp_enforcing_calendar.sql",
+          "blob": "9b92f5f1e2ef628a57c5ba6ab81b3ee554ff83a3"
+        },
+        {
+          "file": "0613_tenancy_policies.sql",
+          "blob": "3ab152cd4ccb6df02efc83c8f839f2b9ec8b95fc"
+        },
+        {
+          "file": "0615_gw_autoroute_policy.sql",
+          "blob": "6d9d5698c4648572fc24bf756426edd7341a43dc"
+        },
+        {
+          "file": "0616_gw_model_quality.sql",
+          "blob": "dd24082590c718268ed8ff63de12745a10177022"
+        },
+        {
+          "file": "0617_app_approvals.sql",
+          "blob": "45a5af57c6e941080e2170a44647b7d72c4a9e5e"
+        },
+        {
+          "file": "0618_admission_replay.sql",
+          "blob": "fac8ae1c349137b00eecd8af01c73f7fae957439"
+        },
+        {
+          "file": "0619_mcp_vserver_catalogue_mode_code.sql",
+          "blob": "5cd80ce3673a66b85c854965457b9c5d4e79f1fd"
+        },
+        {
+          "file": "0620_mcp_openapi_source.sql",
+          "blob": "dde737df19c75349f60e7005c6237b988f28849c"
+        },
+        {
+          "file": "0621_mcp_hosted_stdio.sql",
+          "blob": "e51459dcf2116f730e54ac2467efa72d1639a14d"
+        },
+        {
+          "file": "0622_gw_relay_target.sql",
+          "blob": "6a0189ba33bf604839c8e8a1b712c48f70f63790"
+        },
+        {
+          "file": "0624_org_teams_parent.sql",
+          "blob": "c8662a4f8b3bbafc6bcbef760045530190c06555"
+        },
+        {
+          "file": "0625_org_workspaces.sql",
+          "blob": "c98ded18a770ab8743e06b850ec18220fce836c5"
+        },
+        {
+          "file": "0626_gw_workspace_membership.sql",
+          "blob": "7615de2858b523bad39d786ba6041ccebf610109"
+        },
+        {
+          "file": "0627_budget_workspace_scope.sql",
+          "blob": "441e42b1357155d94be752a72d40550ce2cf151f"
+        },
+        {
+          "file": "0628_org_teams_parent_idx.sql",
+          "blob": "92cfab1046c6690b8679a23a6e62f74359d0941d"
+        },
+        {
+          "file": "0629_gw_realtime_policy.sql",
+          "blob": "494f9828809c68ed5cdfa0e4fa4a3e37c1c200a7"
+        },
+        {
+          "file": "0631_gw_run_usage_kind.sql",
+          "blob": "8dd84899056603a82f331796e9a592d870b4b20b"
+        },
+        {
+          "file": "0632_exec_compute_rate.sql",
+          "blob": "d5f5b8fd8d5b5cae42266457e253a3226abe4be0"
+        },
+        {
+          "file": "0633_exec_usage.sql",
+          "blob": "e0f85a720c2b7070b22c47461a47dae7d234dbfc"
+        },
+        {
+          "file": "0634_gw_org_settings_placement.sql",
+          "blob": "e6754e4c0b22d2b85c22ba2f7f539236cd1bd8cc"
+        },
+        {
+          "file": "0635_gw_upstream_placement.sql",
+          "blob": "c72656e745f3fdb9f5875d0fe1b56f7eb06d6700"
+        },
+        {
+          "file": "0636_org_playground_key.sql",
+          "blob": "7ac7f0f9b475b32b4c033970cf0fd8281f946a27"
+        },
+        {
+          "file": "0637_org_eval_run_prompt_ref.sql",
+          "blob": "e27b3feee07d87493fee6d88bb4e3003745ee58c"
+        },
+        {
+          "file": "0639_tenancy_policies.sql",
+          "blob": "cbd95c1b05af097da18db8a3b64de7df8268001c"
+        },
+        {
+          "file": "0640_obs_admission_verdict_context.sql",
+          "blob": "549fa02965e14950c98f225826c6fd278fa7532d"
+        },
+        {
+          "file": "0641_gw_reservation_scope_booking.sql",
+          "blob": "f3224d5af9f70108633218b79542336c3a8bbf49"
+        },
+        {
+          "file": "0642_app_approval_request_verdict_idx.sql",
+          "blob": "de7e01ce0316b70673e248c755c3011ccaae0ebd"
+        },
+        {
+          "file": "0643_policy_admin_verdicts_key.sql",
+          "blob": "66fa68054b582bbb9429aad43608330b60cc1338"
         }
       ]
     },
     {
       "name": "org-sqlite",
       "dir": "internal/orgserver/db/migrations",
-      "head": 392,
-      "ref": "v1.44.0",
-      "commit": "c4d7a8d24cbbdccc06484db814553aaa7669d833",
+      "head": 423,
+      "ref": "v1.45.0",
+      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
       "steps": [
         {
           "file": "001_initial.sql",
@@ -4049,6 +4277,114 @@
         {
           "file": "392_sdk_key_grant_uses.sql",
           "blob": "7ae38122dbb582e8ae97821ace7a27b22c258774"
+        },
+        {
+          "file": "393_gw_budget_reservation_semantics.sql",
+          "blob": "3ce38bbed7eaf3fa6e384c1a32c62be0baf4f8a1"
+        },
+        {
+          "file": "394_gw_upstream_group.sql",
+          "blob": "717d18f399fca8922bdb3fe2957c7cf57ea1a039"
+        },
+        {
+          "file": "395_gw_model_alias.sql",
+          "blob": "f3d5f603aeec4504a2cd3a73b0b2b6abd9f0eada"
+        },
+        {
+          "file": "396_gw_audit_chain.sql",
+          "blob": "d0cba1a68a08828069d384b34d1fc1c44a4da203"
+        },
+        {
+          "file": "397_gw_audit_anchor.sql",
+          "blob": "49dbb52ad62936101ab70413b1edb686421ff0f4"
+        },
+        {
+          "file": "398_gw_upstream_no_include_usage.sql",
+          "blob": "1910b5355ea45366dca3c2a3e37693a6fb18b364"
+        },
+        {
+          "file": "399_gw_route_downgrade.sql",
+          "blob": "1d89cf64e293231cf37b7f63fe4cdfc63ba9967c"
+        },
+        {
+          "file": "400_gw_key_model_allow_and_selfmint.sql",
+          "blob": "6db115af14992532d44e91d384711c154097fbcd"
+        },
+        {
+          "file": "401_gw_app_idp.sql",
+          "blob": "e947c9e05f2a2ec76204ac89119ff06d6c5b078c"
+        },
+        {
+          "file": "402_org_api_token.sql",
+          "blob": "777449ec47a5077df21e1c9e7de64f644adbea45"
+        },
+        {
+          "file": "403_budget_windows_units_reset.sql",
+          "blob": "3e592729e4c056469ebb210f99fd7455e8f157ca"
+        },
+        {
+          "file": "404_gw_key_tag.sql",
+          "blob": "81cbda6f2e6eb7afee0a35f81991cfaf46984e69"
+        },
+        {
+          "file": "405_budget_webhooks_threshold_events.sql",
+          "blob": "53f65dc78a7fa3def81ff252dd6a8436f81a2fed"
+        },
+        {
+          "file": "407_gw_node_spend_offset.sql",
+          "blob": "5a890fd02cdad06de57bc597a0d501583d6b4d27"
+        },
+        {
+          "file": "408_gw_cap_lease.sql",
+          "blob": "ab79216784bd9194d586bf082f2af0fe1c5746ae"
+        },
+        {
+          "file": "409_gw_rate_limit.sql",
+          "blob": "1af8f378f2f8272aeed3573687baf402355ebb8f"
+        },
+        {
+          "file": "411_gw_run.sql",
+          "blob": "6cc002bd67e698593bf1523a6aae26d395936e4a"
+        },
+        {
+          "file": "412_gw_run_usage.sql",
+          "blob": "065210af58e8ec665687b1a3830e55f70cc781e5"
+        },
+        {
+          "file": "413_gw_detector.sql",
+          "blob": "91a9d12b4c9eab533933f1ff7e03656f70817855"
+        },
+        {
+          "file": "414_gw_detector_example.sql",
+          "blob": "2c4b22e0b1e0ac2c8af7ea9c3cfc10f4acfc010e"
+        },
+        {
+          "file": "415_gw_response_cache.sql",
+          "blob": "18c3c2f2d1c599382e3de2881d5543fb385cbbab"
+        },
+        {
+          "file": "416_gw_audit_usage_source_cache.sql",
+          "blob": "2c34494304762ab33ca48428db63f7ebfbcdb96a"
+        },
+        {
+          "file": "417_obs_otel_forward.sql",
+          "blob": "956ea377a5791a7da0f23604379c8349d8a350bc"
+        },
+        {
+          "file": "418_eval_online_regression_alert_kinds.sql",
+          "blob": "4de9f8655dffdcd4561795164f58437f5f77e27a"
+        },
+        {
+          "file": "421_audit_log_chain.sql",
+          "blob": "627a878490a3c8ea837e0cd2b20c8b1d053529f4"
+        },
+        {
+          "file": "422_audit_log_anchor.sql",
+          "blob": "d2ba55bd293363a63fd8131d7914e008687cb4c6"
+        },
+        {
+          "file": "423_gw_audit_request_digest.sql",
+          "blob": "37952ebbeb169d8a43e2bc0b55abe346b3815728"
         }
       ]
     }

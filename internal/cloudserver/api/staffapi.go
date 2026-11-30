@@ -115,7 +115,13 @@ func (s *Server) handleStaffAvailabilitySet(w http.ResponseWriter, r *http.Reque
 		writeErr(w, http.StatusBadRequest, "invalid_input", err.Error())
 		return
 	}
-	if err := s.staff.db.SetAvailabilityInput(r.Context(), p.StaffID, in, reason, s.now()); err != nil {
+	// The issuer's options (the except reach while the switch is off): a row
+	// it would refuse holds every later issue, so it is never stored.
+	if err := availcompose.CheckInputReach(string(in.Section), in.Key, in.Value, s.staff.compose); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_input", err.Error())
+		return
+	}
+	if err := s.staff.db.SetAvailabilityInput(r.Context(), p.StaffID, in, reason, s.now(), s.staff.compose); err != nil {
 		if errors.Is(err, availcompose.ErrInvalidInput) {
 			writeErr(w, http.StatusBadRequest, "invalid_input", err.Error())
 			return

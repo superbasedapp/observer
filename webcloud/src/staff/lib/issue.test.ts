@@ -11,6 +11,8 @@ import {
   changeView,
   classifyDelivery,
   componentView,
+  DEFAULT_ON_REMOVED,
+  EMAIL_GATE_TEXT,
   deliveryView,
   errorClassText,
   issueBlocking,
@@ -242,6 +244,8 @@ function row(extra: Partial<OrgComponentRow> = {}): OrgComponentRow {
   return {
     component: "org.security",
     title: "Code security (org)",
+    default_on: false,
+    plan: { known: true, name: "business", in_plan: true, email_gate: false },
     issued: false,
     next: false,
     input: null,
@@ -280,9 +284,89 @@ test("a switched component is not issued until the envelope is", () => {
   assert.equal(componentView(row({ toggle: { on: true, value: null, error: "reach is cohort: edit it on Availability" } }), 12).disabledReason, "reach is cohort: edit it on Availability");
 });
 
+test("a default-on component (the AI gateway) is on for an org, and the button turns it off", () => {
+  const gw = (extra: Partial<OrgComponentRow> = {}) =>
+    row({
+      component: "org.aigateway",
+      title: "AI gateway",
+      default_on: true,
+      issued: true,
+      next: true,
+      toggle: { on: false, value: { reach: "except", orgs: [ORG] }, error: "" },
+      ...extra,
+    });
+  const v = componentView(gw(), 12);
+  assert.equal(v.headline, "On for this org");
+  assert.equal(v.issuedText, "offered");
+  assert.equal(v.buttonLabel, "Turn off for this org");
+  assert.equal(v.afterText, "The component's input becomes: Stage default, off for 1 org.");
+  // With no envelope issued the host runs the launch floor: on.
+  const none = componentView(gw(), 0);
+  assert.equal(none.headline, "On for this org");
+  assert.equal(none.issuedText, "none issued yet (on by default)");
+  assert.equal(none.differs, false);
+  // Turned off, not issued yet; turning it back on removes the deny row.
+  const off = componentView(gw({ next: false, toggle: { on: true, value: null, error: "" } }), 12);
+  assert.equal(off.differs, true);
+  assert.equal(off.buttonLabel, "Turn on for this org");
+  assert.match(off.afterText, /on for this org by default/);
+});
+
+test("an except row's change names who it turns off and back on", () => {
+  const ORG2 = "22222222-3333-4444-8555-666666666666";
+  const v = changeView({
+    section: "components",
+    key: "org.aigateway",
+    kind: "changed",
+    before: { component: "org.aigateway", reach: "except", orgs: [ORG], reason: "r", author: "a" },
+    after: { component: "org.aigateway", reach: "except", orgs: [ORG2], reason: "r", author: "a" },
+  });
+  assert.ok(v.after.some((l) => l.startsWith("Off for ")), v.after.join("|"));
+  assert.ok(v.after.some((l) => l.startsWith("Back on for ")), v.after.join("|"));
+});
+
+test("a default-on card says when a stored input limits it, and never reads on for a plan without it", () => {
+  const gw = (extra: Partial<OrgComponentRow> = {}) =>
+    row({ component: "org.aigateway", title: "AI gateway", default_on: true, issued: true, next: true, toggle: { on: false, value: null, error: "" }, ...extra });
+  assert.match(componentView(gw(), 12).sub, /^On for every org its plan includes/);
+  assert.match(componentView(gw({ input: { reach: "named", orgs: [ORG] } }), 12).sub, /limits it to the orgs it names/);
+  assert.match(componentView(gw({ input: { reach: "off" } }), 12).sub, /turns it off for every org/);
+  const lapsed = componentView(gw({ plan: { known: true, name: "business", in_plan: false, email_gate: false } }), 12);
+  assert.equal(lapsed.headline, "Not in this org's plan");
+  assert.match(lapsed.planText, /plan_required/);
+  assert.equal(lapsed.differs, false);
+  const free = componentView(gw({ plan: { known: true, name: "personal_free", in_plan: true, email_gate: true } }), 12);
+  assert.equal(free.headline, "On, behind the email gate");
+  // The email gate runs on the host from the owner's verified platform
+  // sign-in, which the control plane cannot see: the line states the rule
+  // and how to confirm it, never a control-plane "owner email" state.
+  assert.equal(free.emailText, EMAIL_GATE_TEXT);
+  assert.match(free.emailText ?? "", /checks it on every call/);
+  assert.match(free.emailText ?? "", /signed in to the org's dashboard with their superbased account/);
+  assert.match(free.emailText ?? "", /support access and open Plan and usage/);
+  assert.doesNotMatch(free.emailText ?? "", /Owner email:/);
+  assert.equal(componentView(gw(), 12).emailText, null);
+  assert.equal(componentView(gw({ plan: { known: false, name: "", in_plan: false, email_gate: false } }), 12).planText, "could not be read");
+});
+
+test("removing a default-on component's row says it is on for every entitled org", () => {
+  const v = changeView({
+    section: "components",
+    key: "org.aigateway",
+    kind: "removed",
+    before: { component: "org.aigateway", reach: "named", orgs: [ORG], reason: "beta", author: "a" },
+    after: null,
+    default_on: true,
+  });
+  assert.ok(v.after.includes(DEFAULT_ON_REMOVED), v.after.join("|"));
+  const sec = changeView({ section: "components", key: "org.security", kind: "removed", before: { reach: "named", orgs: [ORG] }, after: null });
+  assert.ok(!sec.after.includes(DEFAULT_ON_REMOVED));
+});
+
 test("component rows fill what a server leaves out", () => {
   const c = normalizeOrgComponents({ org_id: ORG, base_version: 2, components: [{ ...row(), input: undefined, toggle: undefined as unknown as OrgComponentRow["toggle"] }] });
   assert.equal(c.components[0].input, null);
   assert.deepEqual(c.components[0].toggle, { on: false, value: null, error: "" });
+  assert.equal(normalizeOrgComponents({ components: [{ ...row(), default_on: undefined as unknown as boolean }] }).components[0].default_on, false);
   assert.deepEqual(normalizeOrgComponents({ org_id: ORG, base_version: 0, components: null as unknown as [] }).components, []);
 });

@@ -126,7 +126,7 @@ func TestPlanRules(t *testing.T) {
 		{name: "version zero grants nothing", org: createdTeam(orgA, created), kind: entitlements.KindTeam, sub: ptr(sub("business", 0, "active")), want: entitlementwork.Plan{Name: "team", Version: 1, NotAfter: launchEnd}},
 		{name: "launch window closed", org: createdTeam(orgA, testNow.Add(-entitlementwork.DefaultLaunchWindow)), kind: entitlements.KindTeam, want: entitlementwork.Plan{Name: "team_lapsed", Version: 2}},
 		{name: "create not acked: no launch yet", org: team(orgA, "provisioning"), kind: entitlements.KindTeam, want: entitlementwork.Plan{Name: "team_lapsed", Version: 2}},
-		{name: "personal org has no launch row", org: personal, kind: entitlements.KindPersonal, want: entitlementwork.Plan{Name: "personal_free", Version: 3}, rule: "floor"},
+		{name: "personal org has no launch row", org: personal, kind: entitlements.KindPersonal, want: entitlementwork.Plan{Name: "personal_free", Version: 4}, rule: "floor"},
 		{name: "personal subscription", org: personal, kind: entitlements.KindPersonal, sub: ptr(sub("personal_pro", 2, "active")), want: entitlementwork.Plan{Name: "personal_pro", Version: 3}, rule: "subscription"},
 		// L-166: the move to the v2 personal plans. A Personal Pro v1
 		// subscription (the version migrate-personal re-keyed Plus
@@ -135,15 +135,15 @@ func TestPlanRules(t *testing.T) {
 		// holders move by the price mapping).
 		{name: "personal_pro v1 subscription is carried to v3", org: personal, kind: entitlements.KindPersonal, sub: ptr(sub("personal_pro", 1, "active")), want: entitlementwork.Plan{Name: "personal_pro", Version: 3}, rule: "subscription"},
 		{name: "personal_pro v1 grant is carried to v3", org: personal, kind: entitlements.KindPersonal, grant: grant("personal_pro", 1, nil), want: entitlementwork.Plan{Name: "personal_pro", Version: 3}, rule: "org_grant"},
-		{name: "personal_free v1 grant is carried to v3", org: personal, kind: entitlements.KindPersonal, grant: grant("personal_free", 1, nil), want: entitlementwork.Plan{Name: "personal_free", Version: 3}, rule: "org_grant"},
+		{name: "personal_free v1 grant is carried to v4", org: personal, kind: entitlements.KindPersonal, grant: grant("personal_free", 1, nil), want: entitlementwork.Plan{Name: "personal_free", Version: 4}, rule: "org_grant"},
 		{name: "business v1 subscription is not carried", org: lapsedTeam, kind: entitlements.KindTeam, sub: ptr(sub("business", 1, "active")), want: entitlementwork.Plan{Name: "business", Version: 1}, rule: "subscription"},
 		// L-167: a Plus purchase (the account plan plus_beta) lands on the
 		// owner's personal org as Personal Pro at its newest version.
 		{name: "plus trial pairs too", org: personal, kind: entitlements.KindPersonal, owner: ptr(sub("plus_beta", 5, "trialing")), want: entitlementwork.Plan{Name: "personal_pro", Version: 3}, rule: "account_subscription"},
 		{name: "plus past_due within grace carries its end", org: personal, kind: entitlements.KindPersonal, owner: ptr(pastDue("plus_beta", testNow.Add(-13*24*time.Hour))), want: entitlementwork.Plan{Name: "personal_pro", Version: 3, NotAfter: testNow.Add(24 * time.Hour).Unix()}, rule: "account_subscription"},
-		{name: "plus past grace falls to the floor", org: personal, kind: entitlements.KindPersonal, owner: ptr(pastDue("plus_beta", testNow.Add(-15*24*time.Hour))), want: entitlementwork.Plan{Name: "personal_free", Version: 3}, rule: "floor"},
-		{name: "canceled plus falls to the floor", org: personal, kind: entitlements.KindPersonal, owner: ptr(sub("plus_beta", 5, "canceled")), want: entitlementwork.Plan{Name: "personal_free", Version: 3}, rule: "floor"},
-		{name: "an unpaired account plan pairs nothing", org: personal, kind: entitlements.KindPersonal, owner: ptr(sub("free", 5, "active")), want: entitlementwork.Plan{Name: "personal_free", Version: 3}, rule: "floor"},
+		{name: "plus past grace falls to the floor", org: personal, kind: entitlements.KindPersonal, owner: ptr(pastDue("plus_beta", testNow.Add(-15*24*time.Hour))), want: entitlementwork.Plan{Name: "personal_free", Version: 4}, rule: "floor"},
+		{name: "canceled plus falls to the floor", org: personal, kind: entitlements.KindPersonal, owner: ptr(sub("plus_beta", 5, "canceled")), want: entitlementwork.Plan{Name: "personal_free", Version: 4}, rule: "floor"},
+		{name: "an unpaired account plan pairs nothing", org: personal, kind: entitlements.KindPersonal, owner: ptr(sub("free", 5, "active")), want: entitlementwork.Plan{Name: "personal_free", Version: 4}, rule: "floor"},
 		{name: "the org's own row wins over the owner's", org: personal, kind: entitlements.KindPersonal, sub: ptr(sub("personal_pro", 1, "active")), owner: ptr(sub("plus_beta", 5, "canceled")), want: entitlementwork.Plan{Name: "personal_pro", Version: 3}, rule: "subscription"},
 		{name: "a team org never reads an owner", org: lapsedTeam, kind: entitlements.KindTeam, owner: ptr(sub("plus_beta", 5, "active")), want: entitlementwork.Plan{Name: "team_lapsed", Version: 2}, rule: "floor"},
 	}

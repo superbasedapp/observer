@@ -58,6 +58,22 @@ type ContractTool struct {
 // TestContractCoversEveryRegisteredTool; renaming or dropping a stable-tier
 // tool fails TestStableToolNamesPinned.
 var contractTools = []ContractTool{
+	// aigateway_* are the AI gateway setup tools (internal/aigwmcp, lane
+	// AIGW-D): `observer serve` adds them only while this machine is signed
+	// in to an organization and [aigateway].mcp_tools is on. No tool changes
+	// the organization: the two writes (aigateway_upstream_disable,
+	// aigateway_policy_set) say WRITE and, like the three key steps, return
+	// the terminal command for the person to run. New, so experimental.
+	{Name: "aigateway_env", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_keys_mint", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_policy_set", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_policy_show", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_providers", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_setup", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_status", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_upstream_add", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_upstream_disable", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
+	{Name: "aigateway_upstreams_list", Tier: TierExperimental, ConfigGated: true, Module: "aigateway"},
 	{Name: "cache_status", Tier: TierStable},
 	// check_change and get_security_findings are the security module's
 	// tools (internal/secmcp, lane sec-c3): `observer serve` adds them only

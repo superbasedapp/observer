@@ -34,13 +34,17 @@ type Change struct {
 	Before json.RawMessage `json:"before"`
 	// After is the row as the next body carries it (null when removed).
 	After json.RawMessage `json:"after"`
+	// DefaultOn marks a components row whose component is on the pooled
+	// launch floor (lane AIGW-A): removing its row turns it on for every
+	// org its plan includes, so the preview says so.
+	DefaultOn bool `json:"default_on,omitempty"`
 }
 
 // rowSet is one body's rows by section and key, as JSON.
 type rowSet map[string]map[string]json.RawMessage
 
 func rowsOf(b *pc.AvailabilityBody) rowSet {
-	out := rowSet{SectionComponents: {}, SectionOrgControls: {}, SectionReleaseFlags: {}}
+	out := rowSet{SectionComponents: {}, SectionOrgControls: {}, SectionReleaseFlags: {}, SectionAssistant: {}}
 	if b == nil {
 		return out
 	}
@@ -62,6 +66,9 @@ func rowsOf(b *pc.AvailabilityBody) rowSet {
 	}
 	for _, f := range b.ReleaseFlags {
 		put(SectionReleaseFlags, f.Flag, f)
+	}
+	if b.Assistant != nil {
+		put(SectionAssistant, PlatformKey, b.Assistant)
 	}
 	return out
 }
@@ -88,13 +95,14 @@ func Diff(prev, next *pc.AvailabilityBody) []Change {
 		for _, k := range sorted {
 			b, inBefore := before[section][k]
 			a, inAfter := after[section][k]
+			def := section == SectionComponents && onFloor(k)
 			switch {
 			case !inBefore:
-				out = append(out, Change{Section: section, Key: k, Kind: ChangeAdded, After: a})
+				out = append(out, Change{Section: section, Key: k, Kind: ChangeAdded, After: a, DefaultOn: def})
 			case !inAfter:
-				out = append(out, Change{Section: section, Key: k, Kind: ChangeRemoved, Before: b})
+				out = append(out, Change{Section: section, Key: k, Kind: ChangeRemoved, Before: b, DefaultOn: def})
 			case string(a) != string(b):
-				out = append(out, Change{Section: section, Key: k, Kind: ChangeChanged, Before: b, After: a})
+				out = append(out, Change{Section: section, Key: k, Kind: ChangeChanged, Before: b, After: a, DefaultOn: def})
 			}
 		}
 	}

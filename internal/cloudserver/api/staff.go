@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/availcompose"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/oidcissuer"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
@@ -78,7 +79,7 @@ type staffStore interface {
 	RecordStaffRefusal(ctx context.Context, staffID string, action staffauth.Action, code string, now time.Time) error
 	ListStaffActions(ctx context.Context, limit int) ([]store.StaffAction, error)
 	ListAvailabilityInputs(ctx context.Context) ([]store.AvailabilityInputRow, error)
-	SetAvailabilityInput(ctx context.Context, staffID string, in staffauth.AvailabilityInput, reason string, now time.Time) error
+	SetAvailabilityInput(ctx context.Context, staffID string, in staffauth.AvailabilityInput, reason string, now time.Time, opts availcompose.Options) error
 	DeleteAvailabilityInput(ctx context.Context, staffID string, section staffauth.Section, key, reason string, now time.Time) error
 }
 
@@ -104,6 +105,10 @@ type staffConfig struct {
 	// spa serves the staff console's SPA under /staff/ (staffconsole.go);
 	// nil mounts no UI.
 	spa http.Handler
+	// compose is the availability composer's options (the except reach,
+	// availcompose.Options): the preview, the per-org toggles and their
+	// writes all use it.
+	compose availcompose.Options
 	// mounted is the set of staff route patterns mountStaff registered (the
 	// feature probe's source).
 	mounted map[string]bool
@@ -159,6 +164,7 @@ func (s *Server) initStaff(o Options) {
 	}
 	c.support = s.staffSupportAuthorizer(o)
 	c.spa = o.StaffSPA
+	c.compose = availcompose.Options{ExceptReach: o.StaffAvailabilityExceptReach}
 	s.staff = c
 }
 

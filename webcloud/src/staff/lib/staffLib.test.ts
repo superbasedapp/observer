@@ -14,6 +14,7 @@ import {
   PLATFORM_KEY,
   buildOrgControl,
   buildReach,
+  unknownOrgWarnings,
   describeOrgControl,
   describeReach,
   orgControlDraftFrom,
@@ -249,4 +250,24 @@ test("the change dialog needs a valid change, a reason and the tick", async () =
   assert.equal(changeFormView({ ...base, blocking: ["bad"] }).canSubmit, false);
   assert.equal(changeFormView({ ...base, busy: true }).canSubmit, false);
   assert.equal(changeFormView({ ...base, ready: false }).submitLabel, "Verify passkey and apply");
+});
+
+test("the except reach is for components only, and needs org ids (platformcontract's table)", () => {
+  const org = "11111111-2222-4333-8444-555555555555";
+  assert.deepEqual(buildReach({ reach: "except", orgsText: org, cohort: "" }, "components").errors, []);
+  assert.deepEqual(buildReach({ reach: "except", orgsText: org, cohort: "" }, "components").value, { reach: "except", orgs: [org] });
+  assert.match(buildReach({ reach: "except", orgsText: org, cohort: "" }, "release_flags").errors.join(" "), /components only/);
+  assert.match(buildReach({ reach: "except", orgsText: "", cohort: "" }, "components").errors.join(" "), /Except reach needs at least one org id/);
+});
+
+test("an except or named org that is not in the registry is a warning", () => {
+  const known = new Set(["11111111-2222-4333-8444-555555555555"]);
+  const typo = "11111111-2222-4333-8444-555555555556";
+  const draft = { reach: "except" as const, orgsText: `11111111-2222-4333-8444-555555555555\n${typo}`, cohort: "" };
+  const w = unknownOrgWarnings(draft, known);
+  assert.equal(w.length, 1);
+  assert.match(w[0], /turns nothing off/);
+  assert.match(unknownOrgWarnings({ ...draft, reach: "named" }, known)[0], /turns nothing on/);
+  assert.deepEqual(unknownOrgWarnings(draft, null), [], "no registry read, no warning");
+  assert.deepEqual(unknownOrgWarnings({ ...draft, reach: "off" }, known), []);
 });

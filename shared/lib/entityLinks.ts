@@ -39,7 +39,8 @@ export type EntityKind =
   | "developer"
   | "project"
   | "team"
-  | "model";
+  | "model"
+  | "gateway-upstream";
 
 interface EntityRoute {
   // Whether this kind takes an id. Id-less kinds (policy) ignore any id
@@ -83,6 +84,16 @@ const ENTITY_ROUTES: Record<EntityKind, EntityRoute> = {
   // string, and the canonical "show me this model" destination the Models
   // page itself links to is the session list filtered by model.
   model: { hasId: true, to: (id) => `/sessions?model=${encodeURIComponent(id)}`, label: (id) => `model ${id}` },
+  // The AI gateway upstream's own form (Organization > AI Gateway >
+  // Upstreams; the page opens the edit form of ?upstream=). It is the secure
+  // entry link the assistant hands a member for a provider key (lane
+  // AIGW-C): the key goes from that form straight to the upstream route,
+  // never through the chat.
+  "gateway-upstream": {
+    hasId: true,
+    to: (id) => `/ai-gateway?tab=upstreams&upstream=${encodeURIComponent(id)}`,
+    label: (id) => `enter the provider key for upstream ${short(id)}`,
+  },
 };
 
 /** Every kind the table knows, in declaration order. Exported so a test can

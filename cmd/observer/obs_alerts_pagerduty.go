@@ -12,10 +12,12 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
 	"github.com/marmutapp/superbased-observer/internal/alertspec"
 	"github.com/marmutapp/superbased-observer/internal/config"
@@ -168,8 +170,22 @@ func testPagerDuty(ctx context.Context, key string, now time.Time) error {
 	return postPagerDuty(ctx, key, dedup, a)
 }
 
-// readSecretLine reads one trimmed line of stdin (8 KiB at most).
+// readSecretLine reads one trimmed line of stdin (8 KiB at most). When stdin
+// is a terminal it asks on stderr and reads with echo off (term.ReadPassword),
+// so a pasted secret never shows on the screen or in a terminal log.
 func readSecretLine(r io.Reader, what string) (string, error) {
+	if f, ok := r.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fmt.Fprintf(os.Stderr, "Paste the %s (it is not shown), then press Enter: ", what)
+		b, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(os.Stderr)
+		if err != nil {
+			return "", fmt.Errorf("read the %s from the terminal: %w", what, err)
+		}
+		if len(b) > 8<<10 {
+			return "", fmt.Errorf("the %s is longer than 8 KiB", what)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
 	line, err := bufio.NewReader(io.LimitReader(r, 8<<10)).ReadString('\n')
 	if err != nil && line == "" {
 		return "", fmt.Errorf("no %s on stdin", what)

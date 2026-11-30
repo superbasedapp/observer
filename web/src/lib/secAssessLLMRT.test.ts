@@ -554,6 +554,7 @@ test("a typed variable name is sent only when it is a name, and a key typed by m
   // Review item 6: the underscore forms are valid variable names by shape and are still keys.
   for (const key of [
     "ghp_0123456789abcdefghijklmnopqrstuvwxyz", "gho_0123456789abcdefghijklmnopqrstuvwxyz", "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
+    // The three Stripe-shaped names are split: GitHub push protection reads the whole literal as a live key.
     "sk_live_" + "51HxxxxxxxxxxxxxxxxxxxxxxxxxxA", "sk_test_" + "51HxxxxxxxxxxxxxxxxxxxxxxxxxxA", "rk_live_" + "51HxxxxxxxxxxxxxxxxxxxxxxxxxxA", "hf_abcdefghijklmnopqrstuvwxyzABCDEF",
     "npm_abcdefghijklmnopqrstuvwxyz0123456789", "AIzaSyD9tSrke72PouQMnMXa7eZSW0jkFMBWY", "AKIAIOSFODNN7EXAMPLE", "ASIAIOSFODNN7EXAMPLE", "aB3dE5fG7hI9jK1lM3nO",
     "gsk_abcdefghijklmnopqrstuvwxyz",

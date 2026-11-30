@@ -10,6 +10,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/availcompose"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
+	"github.com/marmutapp/superbased-observer/internal/entitlements"
 	pc "github.com/marmutapp/superbased-observer/internal/platformcontract"
 )
 
@@ -33,7 +34,7 @@ type staffIssueStore interface {
 	StaffAvailabilityIssueState(ctx context.Context) (store.AvailabilityIssueState, error)
 	RequestAvailabilityIssue(ctx context.Context, staffID string, in store.AvailabilityIssueInput, now time.Time) (store.AvailabilityIssueRequest, error)
 	CancelAvailabilityIssue(ctx context.Context, staffID, requestID, reason string, now time.Time) (store.AvailabilityIssueRequest, error)
-	SetOrgComponentInput(ctx context.Context, staffID, orgID, component string, on bool, reason string, now time.Time) (store.OrgComponentChange, error)
+	SetOrgComponentInput(ctx context.Context, staffID, orgID, component string, on bool, reason string, now time.Time, opts availcompose.Options) (store.OrgComponentChange, error)
 }
 
 // staffIssue returns the issue seam and the console read seam, or answers
@@ -105,7 +106,7 @@ func (s *Server) buildPreview(ctx context.Context, is staffIssueStore, cs staffC
 		return staffPreview{}, err
 	}
 	p := staffPreview{BaseVersion: f.base, InputsDigest: availcompose.Digest(f.inputs), Problems: []string{}, Changes: []availcompose.Change{}}
-	composed, err := availcompose.Compose(f.inputs, s.now())
+	composed, err := availcompose.ComposeWith(f.inputs, s.now(), s.staff.compose)
 	switch {
 	case err != nil:
 		p.Problems = append(p.Problems, err.Error())
@@ -265,12 +266,68 @@ func (s *Server) handleStaffAvailabilityIssueCancel(w http.ResponseWriter, r *ht
 
 // staffOrgComponentRow is one row of GET /staff/api/orgs/{id}/components.
 type staffOrgComponentRow struct {
-	Component string          `json:"component"`
-	Title     string          `json:"title"`
-	Issued    bool            `json:"issued"`
-	Next      bool            `json:"next"`
-	Input     json.RawMessage `json:"input"`
-	Toggle    staffToggle     `json:"toggle"`
+	Component string `json:"component"`
+	Title     string `json:"title"`
+	// DefaultOn: the component is on the pooled launch floor, so it is on
+	// for this org unless staff turn it off (lane AIGW-A).
+	DefaultOn bool `json:"default_on"`
+	// Plan is what the org's plan in force says about the component (lane
+	// AIGW-A): whether it is in the plan (a 0 allowance is not), and whether
+	// the plan reaches it only with a verified owner email (L-375).
+	Plan   staffComponentPlan `json:"plan"`
+	Issued bool               `json:"issued"`
+	Next   bool               `json:"next"`
+	Input  json.RawMessage    `json:"input"`
+	Toggle staffToggle        `json:"toggle"`
+}
+
+// staffComponentPlan is a row's plan facts.
+type staffComponentPlan struct {
+	// Known is false when the org's plan could not be read (an unreadable
+	// stored document).
+	Known bool `json:"known"`
+	// Name is the plan in force ("" when unknown).
+	Name string `json:"name"`
+	// InPlan: the plan includes the component (with a non-zero allowance,
+	// for a component that has one).
+	InPlan bool `json:"in_plan"`
+	// EmailGate: the plan reaches the component only with a verified owner
+	// email (Personal Free and the AI gateway, L-375).
+	EmailGate bool `json:"email_gate"`
+}
+
+// componentAllowanceCaps are the per-org components whose plan grant also
+// needs a non-zero allowance to be usable (a 0 allowance answers
+// plan_required at the host).
+var componentAllowanceCaps = map[string]entitlements.CapName{"org.aigateway": entitlements.CapAIGWRequestsMonthly}
+
+// componentPlan reads what the org's plan says about component.
+func componentPlan(e entitlements.Effective, known bool, component string) staffComponentPlan {
+	if !known {
+		return staffComponentPlan{}
+	}
+	in := e.Has(component)
+	if c, ok := componentAllowanceCaps[component]; ok && in {
+		l := e.Cap(c)
+		in = l.Set && (l.Unlimited || l.N > 0)
+	}
+	gate := component == entitlements.CapabilityAIGateway && in && entitlements.AIGatewayNeedsVerifiedEmail(e)
+	return staffComponentPlan{Known: true, Name: e.Plan().Name, InPlan: in, EmailGate: gate}
+}
+
+// staffOrgPlan evaluates the org's newest stored entitlements document (its
+// kind's floor when none), as the host does; false when the stored body
+// does not decode.
+func staffOrgPlan(d store.StaffOrgDetail, now time.Time) (entitlements.Effective, bool) {
+	kind := entitlements.Kind(d.Org.Kind)
+	if d.Entitlements == nil || len(d.Entitlements.Body) == 0 {
+		return entitlements.Evaluate(kind, nil, now), true
+	}
+	var b entitlements.Body
+	if err := json.Unmarshal(d.Entitlements.Body, &b); err != nil {
+		return entitlements.Effective{}, false
+	}
+	return entitlements.Evaluate(kind, &entitlements.Document{Version: d.Entitlements.Version, Body: b}, now), true
 }
 
 // staffToggle is what the row's one button does.
@@ -309,6 +366,13 @@ func (s *Server) handleStaffOrgComponents(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusInternalServerError, "internal", "could not read the availability inputs")
 		return
 	}
+	var (
+		eff       entitlements.Effective
+		planKnown bool
+	)
+	if d, derr := cs.StaffOrgDetail(r.Context(), orgID); derr == nil {
+		eff, planKnown = staffOrgPlan(d, s.now())
+	}
 	rows := []staffOrgComponentRow{}
 	for _, c := range availcompose.OrgComponents() {
 		var input json.RawMessage
@@ -319,10 +383,10 @@ func (s *Server) handleStaffOrgComponents(w http.ResponseWriter, r *http.Request
 		}
 		next := availcompose.InputOffered(c.ID, input, orgID)
 		row := staffOrgComponentRow{
-			Component: c.ID, Title: c.Title, Issued: availcompose.Offered(f.prev, c.ID, orgID), Next: next, Input: input,
+			Component: c.ID, Title: c.Title, DefaultOn: c.DefaultOn, Plan: componentPlan(eff, planKnown, c.ID), Issued: availcompose.Offered(f.prev, c.ID, orgID), Next: next, Input: input,
 			Toggle: staffToggle{On: !next},
 		}
-		t, err := availcompose.Toggle(c.ID, input, orgID, !next)
+		t, err := availcompose.ToggleWith(c.ID, input, orgID, !next, s.staff.compose)
 		if err != nil {
 			row.Toggle.Error = err.Error()
 		} else {
@@ -330,6 +394,14 @@ func (s *Server) handleStaffOrgComponents(w http.ResponseWriter, r *http.Request
 		}
 		rows = append(rows, row)
 	}
+	// No owner-email state: the AI gateway's Personal Free email gate
+	// (L-375, L-382) is decided on the host, at request time, from the
+	// owner's verified platform sign-in (org_members.platform_email_verified_at,
+	// internal/orgserver/memberemail). The control plane cannot see that
+	// column and no host report carries it, so the console states the rule
+	// and how to confirm it instead of a control-plane guess (whose
+	// definers answer only for provisioning orgs, so every live org read
+	// "unknown").
 	writeJSON(w, http.StatusOK, map[string]any{"org_id": orgID, "base_version": f.base, "components": rows})
 }
 
@@ -363,7 +435,7 @@ func (s *Server) handleStaffOrgComponentSet(w http.ResponseWriter, r *http.Reque
 	if !s.staffOrgExists(w, r, cs, orgID) {
 		return
 	}
-	ch, err := is.SetOrgComponentInput(r.Context(), p.StaffID, orgID, component, *body.On, reason, s.now())
+	ch, err := is.SetOrgComponentInput(r.Context(), p.StaffID, orgID, component, *body.On, reason, s.now(), s.staff.compose)
 	switch {
 	case errors.Is(err, store.ErrNoChange):
 		writeErr(w, http.StatusConflict, "no_change", "the org is already in that state")

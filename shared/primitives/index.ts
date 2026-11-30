@@ -119,6 +119,7 @@ export { EmptyIllustration, ILLUSTRATION_TITLES, type IllustrationKind } from ".
 export { Spinner, InlineLoading } from "./Spinner";
 export { ErrorState } from "./ErrorState";
 export { Obs, Mascot, toMascotState, type ObsState, type MascotState } from "./Obs";
+export { DockablePanel, applyResize, panelKeyAction, type DockablePanelProps } from "./DockablePanel";
 export { ObsFlight, ObsLoader, ObsInline, ObsMoment, ObsLanding, ObsJobRider } from "./ObsFlight";
 export { PermissionDenied, ReadOnlyBanner } from "./PermissionDenied";
 export { LiveDot, type LiveTone } from "./LiveDot";

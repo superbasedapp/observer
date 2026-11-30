@@ -139,10 +139,13 @@ const (
 	SectionOrgControls Section = "org_controls"
 	// SectionReleaseFlags: release flags (plan 06 18.4).
 	SectionReleaseFlags Section = "release_flags"
+	// SectionAssistant: the free setup assistant's platform-wide settings
+	// (wave 4 lane W4-ASSIST-B).
+	SectionAssistant Section = "assistant"
 )
 
 // KnownSections lists every section.
-var KnownSections = []Section{SectionComponents, SectionOrgControls, SectionReleaseFlags}
+var KnownSections = []Section{SectionComponents, SectionOrgControls, SectionReleaseFlags, SectionAssistant}
 
 // MaxAvailabilityValueBytes bounds an input value in its compact JSON form.
 // The database bounds the stored jsonb text at 8192 bytes; jsonb's text form

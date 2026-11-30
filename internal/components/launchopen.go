@@ -22,6 +22,13 @@ var launchOpen = []string{
 	// admin pages, on the request seam; staff close them with the deny list
 	// or the envelope.
 	"org.vendorconn",
+	// Lane AIGW-A (operator, 2026-11-29): the hosted AI gateway is on for
+	// every pooled org by default, still gated by the plan's org.aigateway
+	// capability (layer 3), the inference control for route aigateway and
+	// the usage gate (internal/orgserver/aigwpooled). Staff switch it off
+	// for one org with an except reach (the per-org deny list), the whole
+	// platform with an off reach, or one host with the deny list.
+	"org.aigateway",
 }
 
 // LaunchOpen returns the launch-open ids, sorted.

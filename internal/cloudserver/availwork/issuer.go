@@ -65,6 +65,10 @@ type IssuerConfig struct {
 	// MaxFailures bounds the failed passes of one request (0:
 	// DefaultMaxFailures).
 	MaxFailures int
+	// Compose is the composer's options (availcompose.Options: the except
+	// reach, off by default, so an except row fails the request
+	// invalid_inputs and nothing signed carries one).
+	Compose availcompose.Options
 }
 
 // Issuer carries out availability issue requests. One Issuer runs in one
@@ -245,7 +249,7 @@ func (i *Issuer) read(ctx context.Context, req store.AvailabilityIssueRequest, n
 			f.prev = &b
 		}
 	}
-	f.composed, err = availcompose.Compose(inputs, now)
+	f.composed, err = availcompose.ComposeWith(inputs, now, i.cfg.Compose)
 	if err != nil {
 		// A rule across rows that the rows alone pass: report it as a
 		// problem rather than retry forever.

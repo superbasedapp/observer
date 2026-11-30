@@ -284,3 +284,26 @@ func TestComposedBodyRoundTripsThroughJSON(t *testing.T) {
 		t.Fatalf("round trip changed the body:\n%s\n%s", c.JSON, again)
 	}
 }
+
+// TestDiffMarksDefaultOnRows (lane AIGW-A): a components change of a
+// component on the launch floor carries default_on, so the preview can say
+// that removing its row turns it on for every org its plan includes; a
+// default-off component's change does not.
+func TestDiffMarksDefaultOnRows(t *testing.T) {
+	t.Parallel()
+	prev := &pc.AvailabilityBody{IssuedAt: rowCheckTime, Components: []pc.ComponentAvailability{
+		{Component: "org.aigateway", Reach: pc.ReachNamed, Orgs: []string{orgA}, Reason: "beta", Author: "staff:a"},
+		{Component: "org.security", Reach: pc.ReachNamed, Orgs: []string{orgA}, Reason: "r", Author: "staff:a"},
+	}}
+	next := &pc.AvailabilityBody{IssuedAt: rowCheckTime}
+	got := map[string]Change{}
+	for _, c := range Diff(prev, next) {
+		got[c.Key] = c
+	}
+	if c := got["org.aigateway"]; c.Kind != ChangeRemoved || !c.DefaultOn {
+		t.Errorf("org.aigateway removal = %+v, want default_on", c)
+	}
+	if c := got["org.security"]; c.Kind != ChangeRemoved || c.DefaultOn {
+		t.Errorf("org.security removal = %+v, want no default_on", c)
+	}
+}

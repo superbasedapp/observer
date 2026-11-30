@@ -41,6 +41,7 @@ import { AntigravityHelperCard } from "./settings/AntigravityHelperCard";
 import { ETWCapturerCard } from "./settings/ETWCapturerCard";
 import { ProcessCaptureEstimateCard } from "./settings/ProcessCaptureEstimateCard";
 import { ShellWrapCard } from "./settings/ShellWrapCard";
+import { SetUpWithMyAgentCard } from "./settings/SetUpWithMyAgentCard";
 import { SDK_DESTINATION_FIELDS, SdkDestinationCard } from "./settings/SdkDestinationCard";
 import { FocusSection } from "./settings/FocusSection";
 import { AppearanceCard } from "./settings/AppearanceCard";
@@ -2437,7 +2438,10 @@ function SectionView({
                 <ProfilesReferenceCard />
               </>
             ) : section === "mcp" ? (
-              <MCPValueMeterCard />
+              <>
+                <SetUpWithMyAgentCard />
+                <MCPValueMeterCard />
+              </>
             ) : section === "routing" ? (
               <>
                 <RoutingRulesEditorCard readOnly={readOnly} />
