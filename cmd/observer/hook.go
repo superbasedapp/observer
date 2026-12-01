@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/marmutapp/superbased-observer/internal/budgetwarnfile"
+	"github.com/marmutapp/superbased-observer/internal/cloudsession"
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/contentcap"
 	"github.com/marmutapp/superbased-observer/internal/db"
@@ -409,9 +410,10 @@ func wavePromptReceiver(tool, dialect, promptEvent string) func(ctx context.Cont
 
 func newHookCmd() *cobra.Command {
 	var (
-		configPath     string
-		maxRuntime     time.Duration
-		bridgeSentinel bool
+		configPath       string
+		maxRuntime       time.Duration
+		bridgeSentinel   bool
+		cloudPluginEntry bool
 	)
 	cmd := &cobra.Command{
 		Use:   "hook <tool> <event>",
@@ -444,11 +446,14 @@ func newHookCmd() *cobra.Command {
 				exit = sentinelExit(os.Exit)
 				hookOSExit = exit
 			}
+			hookCloudPluginEntry.Store(cloudPluginEntry)
 			runHookInvocation(cmd.Context(), args, configPath, maxRuntime, exit)
 		},
 	}
 	cmd.Flags().BoolVar(&bridgeSentinel, hookbridgeSentinelFlagName, false, "set by `observer hook-bridge`: map every exit code other than 0 and 2 to the bridge's sentinel (internal/hookbridge)")
 	_ = cmd.Flags().MarkHidden(hookbridgeSentinelFlagName)
+	cmd.Flags().BoolVar(&cloudPluginEntry, strings.TrimPrefix(cloudsession.PluginLaunchFlag, "--"), false, "set by the superbased plugin's cloud launcher: this hook is one of the plugin's cloud entries (internal/cloudsession posture.go)")
+	_ = cmd.Flags().MarkHidden(strings.TrimPrefix(cloudsession.PluginLaunchFlag, "--"))
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to observer config.toml; when set, hook DB writes land on the config's observer.db (matches the proxy / MCP server invocations)")
 	cmd.Flags().DurationVar(&maxRuntime, "max-runtime", 0, "Hard wall-clock cap on a single hook invocation; on exceedance the process exits 0 (fail-open) so the host AI tool is never pinned, except a gate hook (tool/prompt gate) while guard enforcement is on, which BLOCKS the call with a reason (see installHookWatchdog). 0 = use OBSERVER_HOOK_MAX_RUNTIME or the 30s default (gate events are also capped below the host's own hook timeout).")
 	return cmd
@@ -484,7 +489,9 @@ func hookStateDirResolver(configPath string) func() string {
 // plan holds only across the cheap posture and config reads; after them an
 // interim plan from those reads (settleHookFailurePlan) governs until the
 // full derivation finishes, so a node that does not enforce is not closed
-// by a slow derivation.
+// by a slow derivation. The cloud hook rule (hook_cloudposture.go) runs after
+// the posture has settled, under the same deadline and panic guard, so its
+// local-node read can neither hang the hook nor escape the guard.
 func runHookInvocation(ctx context.Context, args []string, configPath string, maxRuntime time.Duration, exitFn func(int)) {
 	start := time.Now()
 	// P2-1 (adversarial review of the P1-4 fix): reset the
@@ -512,6 +519,11 @@ func runHookInvocation(ctx context.Context, args []string, configPath string, ma
 	if len(args) >= 2 {
 		event = canonicalHookEvent(tool, args[1])
 	}
+	// The cloud hook rule reads the host's own environment, the context in
+	// force before this invocation's own is set below (hook_cloudposture.go).
+	// The rule itself runs further down, inside the deadline and the panic
+	// guard.
+	cloudEnv := hookCloudEnv(hookctx.Process())
 	label := tool
 	if event != "" {
 		label = tool + ":" + event
@@ -567,7 +579,41 @@ func runHookInvocation(ctx context.Context, args []string, configPath string, ma
 	// The posture settles the plan BEFORE stdin is read. T-381: the cheap
 	// reads (posture, config) publish an interim plan first, so a slow full
 	// derivation on a node that does not enforce fails open, not closed.
-	setHookPlan(settleHookFailurePlan(plan, configPath, setHookPlan))
+	// It settles at most once: inside the cloud rule's local-node read when
+	// that read needs it, else right after the rule.
+	settled := false
+	settlePlan := func() hookFailurePlan {
+		if !settled {
+			settled = true
+			setHookPlan(settleHookFailurePlan(plan, configPath, setHookPlan))
+		}
+		return currentHookPlan()
+	}
+	// The superbased plugin's cloud mode (hook_cloudposture.go): a plugin
+	// local entry inside a cloud session does nothing, and a plugin cloud
+	// entry under the capture posture runs with the guard off. Off a cloud
+	// session this is always "run" and reads nothing. It runs here, under the
+	// absolute deadline and the panic guard armed above, so a local-node read
+	// that hangs or panics is answered like any other failure of this
+	// invocation (by the provisional plan, or the interim one once the
+	// posture's cheap reads are done).
+	if applyCloudHookRule(tool, cloudEnv, hookCloudPluginEntry.Load(), func() bool {
+		return hookLocalNodePosture(configPath, func() bool { return settlePlan().FailClosed })
+	}) {
+		// A skipped invocation records nothing, as it did before the rule
+		// moved under the deadline.
+		resetHookActivity()
+		return
+	}
+	if hookCloudCaptureOnly.Load() {
+		// The guard is off for a capture-only invocation, so no failure of it
+		// may block either: it never exits 2.
+		p := currentHookPlan()
+		p.FailClosed, p.UserPolicyFailClosed = false, false
+		setHookPlan(p)
+	} else {
+		settlePlan()
+	}
 	// D-221 / T-327: under the organization's fail_closed choice, an
 	// enforced gate stays closed while the user guard policy does not load
 	// (a no-op on every other plan, and on every individual node).

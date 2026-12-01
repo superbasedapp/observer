@@ -14,7 +14,7 @@ WEB_EMBED_DIST := internal/intelligence/dashboard/webapp/dist
 .PHONY: all build test test-race test-invariant test-restart-script test-assess-livecheck lint fmt vet tidy clean run cover \
         build-observer build-antigravity-bridge build-node-inspection install-node-inspection \
         web-install web-dev web-build web-clean \
-        plugins-build verify-plugins-build \
+        plugins-build verify-plugins-build verify-claude-plugin \
         taxonomy-build verify-taxonomy-build verify-taxonomy-ts \
         config-schema-build verify-config-schema \
         agentconfig-catalog-build verify-agentconfig-catalog \
@@ -256,6 +256,11 @@ plugins-build:
 # build-into-temp pattern.
 verify-plugins-build:
 	@scripts/verify-plugins-build.sh
+
+# Claude Code's own plugin validator, strict, over the superbased plugin and
+# its catalog (lane CCP-A). Uses `claude` on PATH, else the pinned CLI via npx.
+verify-claude-plugin:
+	@scripts/validate-claude-plugin.sh
 
 # ---------------------------------------------------------------
 # Dashboard action taxonomy (shared/lib/actiontax.gen.*). web/taxgen

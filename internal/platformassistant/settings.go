@@ -4,10 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	pc "github.com/marmutapp/superbased-observer/internal/platformcontract"
 )
 
 // HardMaxPromptTokens is the bound no setting may raise: every provider call
@@ -21,7 +22,9 @@ const HardMaxPromptTokens int64 = 100_000
 // these numbers live: the config's zero values resolve to them, and the
 // tests and the docs read them from here.
 const (
+	DefaultProvider          = "anthropic"
 	DefaultKind              = "anthropic"
+	DefaultBaseURL           = "https://api.anthropic.com"
 	DefaultModel             = "claude-haiku-5-5"
 	DefaultEffort            = "high"
 	DefaultAgent             = "pi"
@@ -85,10 +88,16 @@ type Settings struct {
 	// Enabled is false when the config leaves the assistant off or staff
 	// switched it off: no turn is served on the platform key.
 	Enabled bool
-	// Kind is the provider kind (the org provider vocabulary): anthropic.
+	// Provider is the provider preset id (the org provider catalog's): the
+	// config's, or the staff row's resolved by Resolve.
+	Provider string
+	// Kind is the provider's wire kind (the org provider vocabulary).
 	Kind string
-	// Model is the platform model id. It is the config's alone: staff never
-	// change it, so it never moves without its price entry.
+	// BaseURL is the provider's fixed public endpoint (the catalog's; never
+	// one a tenant or staff typed).
+	BaseURL string
+	// Model is the platform model id: the config's, or the staff row's. It
+	// never moves without its price entry (Resolve sets both).
 	Model string
 	// PricedFor is the model Price is the entry of: Validate refuses
 	// settings whose PricedFor is not Model.
@@ -126,7 +135,8 @@ type Settings struct {
 func Defaults() Settings {
 	p, _ := PriceFor(DefaultModel)
 	return Settings{
-		Kind: DefaultKind, Model: DefaultModel, PricedFor: DefaultModel, Effort: DefaultEffort, DefaultAgent: DefaultAgent,
+		Provider: DefaultProvider, Kind: DefaultKind, BaseURL: DefaultBaseURL,
+		Model: DefaultModel, PricedFor: DefaultModel, Effort: DefaultEffort, DefaultAgent: DefaultAgent,
 		QuestionsPerMonth: DefaultQuestionsPerMonth, OrgDailyUSD: DefaultOrgDailyUSD, GlobalDailyUSD: DefaultGlobalDailyUSD,
 		TurnsInFlight: DefaultTurnsInFlight, MaxPromptTokens: HardMaxPromptTokens, MaxOutputTokens: DefaultMaxOutputTokens,
 		MaxRounds: DefaultMaxRounds, TurnTimeout: DefaultTurnTimeout,
@@ -137,25 +147,19 @@ func Defaults() Settings {
 // KnownEfforts mirrors harness.KnownEfforts (the bridge's vocabulary).
 func KnownEfforts() []string { return []string{"low", "medium", "high", "xhigh", "max"} }
 
-// KnownKinds is the provider kinds the platform key may serve. Anthropic
-// only: the harness gateway's platform key is one provider's.
-func KnownKinds() []string { return []string{"anthropic"} }
-
-// KnownAgents is the harness gateway adapters that take the platform
-// credential (harness-gateway AdapterCapabilities.platformCredential).
-func KnownAgents() []string { return []string{"pi"} }
-
-// modelID is the shape of a model id: lower-case letters, digits, dot,
-// dash and underscore, 1 to 64 characters.
-var modelID = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-
 // ErrSettings marks settings that can never run.
 var ErrSettings = errors.New("platformassistant: invalid settings")
+
+// errOverCap marks the cost check's refusal (one turn's worst case past the
+// org daily cap), so a report can name it apart from the other bounds.
+var errOverCap = errors.New("over the org daily cap")
 
 // settingsRule is one row of settingsRules.
 type settingsRule struct {
 	refuse func(s Settings) bool
 	reason string
+	// err is a sentinel the refusal also wraps (nil: ErrSettings only).
+	err error
 }
 
 func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
@@ -164,11 +168,15 @@ func finite(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
 // hold whether the assistant is on or off, so a staff row that could never
 // run is refused before it is signed.
 var settingsRules = []settingsRule{
-	{refuse: func(s Settings) bool { return !slices.Contains(KnownKinds(), s.Kind) }, reason: "kind must be anthropic"},
-	{refuse: func(s Settings) bool { return !modelID.MatchString(s.Model) }, reason: "model must be a model id"},
-	{refuse: func(s Settings) bool { return s.PricedFor != s.Model }, reason: "the model has no price entry: a model other than " + DefaultModel + " needs all four prices and the long-context rule set explicitly"},
+	{refuse: func(s Settings) bool {
+		return !pc.ValidProviderID(s.Provider) || s.Kind == "" || !strings.HasPrefix(s.BaseURL, "https://")
+	}, reason: "the provider needs a preset id, a wire kind and an https endpoint"},
+	{refuse: func(s Settings) bool { return !pc.ValidModelID(s.Model) }, reason: "model must be a model id"},
+	{refuse: func(s Settings) bool { return s.PricedFor != s.Model }, reason: "the model has no price entry: a model the price list does not price needs all four prices and the long-context rule set explicitly in the config"},
 	{refuse: func(s Settings) bool { return !slices.Contains(KnownEfforts(), s.Effort) }, reason: "effort must be one of low, medium, high, xhigh or max"},
-	{refuse: func(s Settings) bool { return !slices.Contains(KnownAgents(), s.DefaultAgent) }, reason: "default agent must be one that takes the platform credential (pi)"},
+	{refuse: func(s Settings) bool {
+		return s.DefaultAgent == "" || len(s.DefaultAgent) > 32 || strings.ContainsAny(s.DefaultAgent, " \t\r\n")
+	}, reason: "the harness must be an adapter id (whether a host may run it is its gateway's report)"},
 	{refuse: func(s Settings) bool { return s.QuestionsPerMonth < 0 }, reason: "questions per month must not be negative"},
 	{refuse: func(s Settings) bool { return !finite(s.OrgDailyUSD) || s.OrgDailyUSD < 0 }, reason: "the org daily cap must be a finite amount, not negative"},
 	{refuse: func(s Settings) bool { return !finite(s.GlobalDailyUSD) || s.GlobalDailyUSD < 0 }, reason: "the global daily cap must be a finite amount, not negative"},
@@ -193,7 +201,7 @@ var settingsRules = []settingsRule{
 	{refuse: func(s Settings) bool { return s.Enabled && (s.Price.InPerMTok <= 0 || s.Price.OutPerMTok <= 0) }, reason: "an enabled assistant needs an input and an output price (the worst case cannot be bounded at zero)"},
 	{refuse: func(s Settings) bool {
 		return s.OrgDailyUSD > 0 && EstimateUSD(s, s.MaxRounds) > s.OrgDailyUSD
-	}, reason: "one turn's worst case exceeds the org daily cap: lower the rounds or the output cap, or raise the cap"},
+	}, reason: "one turn's worst case exceeds the org daily cap: lower the rounds or the output cap, or raise the cap", err: errOverCap},
 }
 
 // Validate refuses settings that can never run. Every refusal wraps
@@ -201,6 +209,9 @@ var settingsRules = []settingsRule{
 func (s Settings) Validate() error {
 	for _, r := range settingsRules {
 		if r.refuse(s) {
+			if r.err != nil {
+				return fmt.Errorf("%w: %w: %s", ErrSettings, r.err, r.reason)
+			}
 			return fmt.Errorf("%w: %s", ErrSettings, r.reason)
 		}
 	}
@@ -210,12 +221,17 @@ func (s Settings) Validate() error {
 // Override is the staff row's settings: every field the staff set, nil
 // where they left the config's value. Enabled false is the kill switch: a
 // staff row can always switch the assistant off, and can switch it on only
-// where the config enabled it (the key is the gateway's, never the row's).
-// The model is not here: it moves only with its price entry, in the config.
+// where the config enabled it (the keys are the gateway's, never the row's).
+// Provider and Model are resolved by Resolve, never by Apply: the model
+// moves only with its price entry.
 type Override struct {
-	Enabled           *bool
-	Effort            *string
+	Enabled *bool
+	Effort  *string
+	// DefaultAgent is the harness (the row's harness, or its older
+	// default_agent).
 	DefaultAgent      *string
+	Provider          *string
+	Model             *string
 	QuestionsPerMonth *int64
 	OrgDailyUSD       *float64
 	GlobalDailyUSD    *float64

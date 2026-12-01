@@ -181,6 +181,15 @@ var Lanes = []Lane{
 		EgressIDs: []string{"cloud.agents", "cloud.session"},
 	},
 	{
+		ID: "cloud-relay", Name: "Cloud session relay",
+		Sends:     "your Claude Code cloud sessions, sealed to this machine's key inside the cloud session, and this machine's requests to collect them",
+		To:        "the SuperBased relay (relay.superbased.app) from the cloud session; the Observer Cloud API's relay routes from this machine",
+		When:      "you turn the relay on and a cloud session with the superbased plugin runs",
+		Default:   DefaultOff,
+		TurnOff:   "turn the relay off (observer cloud relay disable)",
+		EgressIDs: []string{"cloud.session.relay", "cloud.session.relaypull"},
+	},
+	{
 		ID: "code-host", Name: "Code host",
 		Sends:     "requests to the code host you connected",
 		To:        "the GitHub API and your repositories' remotes",

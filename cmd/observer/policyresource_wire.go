@@ -998,7 +998,8 @@ func runPolicyResourcePoller(ctx context.Context, cfg config.Config, configPath 
 		logger = slog.Default()
 	}
 	logLinkedFamilyConflicts(logger)
-	lists := newLivePolicyLists(cfg, configPath, nodeLiveCapabilitiesFor(handle, componentSnapshotForConfig(cfg).ModuleActive), logger)
+	moduleActive := componentSnapshotForConfig(cfg).ModuleActive
+	lists := newLivePolicyLists(cfg, configPath, func() []string { return nodeLiveCapabilitiesFor(handle, moduleActive) }, logger)
 	ident := orgIdentityGateFor(ctx, oc)
 	adopter := newPolicyLayerAdopter()
 	logger.Debug("policy resource poller: starting", "families", policyfam.SupportedFamilies)

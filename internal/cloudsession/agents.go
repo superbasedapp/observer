@@ -172,6 +172,10 @@ type Agent struct {
 	// agent's MCP config (outside the repository): --mcp then prints the
 	// JSON to paste there instead of writing a file.
 	MCPSettings string
+	// Claim is where a flush finds the account email the session claims
+	// (the X-SBO-Claimed-Email header on an org delivery; claim.go). The
+	// zero value finds none.
+	Claim ClaimSource
 	// Unsupported, when set, is why init refuses this agent today.
 	Unsupported string
 	// Grounding records what is verified live and what is not.
@@ -228,6 +232,12 @@ var agents = []Agent{
 		DisplayName:  "Claude Code on the web",
 		HookTool:     "claude-code",
 		ScanAdapters: []string{"claude-code"},
+		// Grounded live 2026-11-30 inside a Claude Code cloud session (CLI
+		// 2.1.42): CLAUDE_CODE_USER_EMAIL equals ~/.claude.json
+		// oauthAccount.emailAddress, the signed-in account. Neither is in
+		// Claude Code's documentation. The VM's git user.email is NOT the
+		// account (it held an unrelated address), so it is never read.
+		Claim: ClaimSource{Env: "CLAUDE_CODE_USER_EMAIL", HomeFile: ".claude.json", JSONPath: []string{"oauthAccount", "emailAddress"}},
 		Markers: []Marker{
 			// CLAUDE_CODE_REMOTE=true is set in every cloud session and
 			// never locally (reference "Claude Code: session surfaces").

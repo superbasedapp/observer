@@ -5,9 +5,10 @@
 
 Local-first token, cost and cache observability for Claude Code.
 
-**Requires the `observer` binary already on your PATH.** This plugin is
-wiring only — it declares an MCP server and lifecycle hooks that call
-`observer`; it does not download or bundle it.
+**Requires the `observer` binary already on your PATH.** On your machine this
+plugin is wiring only — it declares an MCP server and lifecycle hooks that call
+`observer`; it does not download or bundle it. (In a Claude Code cloud session
+it can install a pinned observer itself; see "Cloud sessions" below.)
 
 ```bash
 npm i -g @superbased/observer     # or: pipx install superbased-observer
@@ -26,11 +27,77 @@ observer start                    # run the local daemon
 | Component | What it declares |
 |---|---|
 | `.mcp.json` | The `observer` MCP server: `observer serve` — on-demand project/session/cost queries from inside Claude Code. |
-| `hooks/hooks.json` | 24 lifecycle hooks: ConfigChange, CwdChanged, InstructionsLoaded, Notification, PermissionDenied, PermissionRequest, PostCompact, PostToolBatch, PostToolUse, PostToolUseFailure, PreCompact, PreToolUse, SessionEnd, SessionStart, Setup, Stop, StopFailure, SubagentStart, SubagentStop, TaskCompleted, TaskCreated, UserPromptExpansion, UserPromptSubmit, WorktreeRemove. Each runs `observer hook claude-code <event>` and records the event locally. |
+| `hooks/hooks.json` | 24 lifecycle hooks: ConfigChange, CwdChanged, InstructionsLoaded, Notification, PermissionDenied, PermissionRequest, PostCompact, PostToolBatch, PostToolUse, PostToolUseFailure, PreCompact, PreToolUse, SessionEnd, SessionStart, Setup, Stop, StopFailure, SubagentStart, SubagentStop, TaskCompleted, TaskCreated, UserPromptExpansion, UserPromptSubmit, WorktreeRemove. Each runs `observer hook claude-code <event>` from your PATH and records the event locally, exactly as before cloud mode (no shell wrapper, so Windows without Git Bash is unaffected). Cloud mode adds separate entries beside them that run the launcher below. |
+| `scripts/observer.sh` | The cloud launcher, run with `sh` by the cloud entries only. Outside a Claude Code cloud session it exits at once (on Windows without Git Bash those entries cannot start, a harmless non-blocking hook error); node and npm are never needed locally. |
+| `cloud/setup.sh`, `cloud/pin.env`, `cloud/hooks.sha256` | Cloud mode only: the installer, the pinned release and its npm sha512, and the digest of the hooks file the cloud flush checks before it ships anything. |
 
 Captured events are written to the local `~/.observer/observer.db`; the hook
 commands themselves make no network calls. (Shipping anything off the machine
 is a separate, opt-in Teams/org configuration this plugin does not touch.)
+
+## Cloud sessions
+
+The same plugin captures Claude Code **cloud** sessions (claude.ai/code),
+when it reaches them through your account: synced from
+claude.ai/customize/plugins, or forced for an organization through Claude's
+server-managed settings. Inside a cloud session (`CLAUDE_CODE_REMOTE=true`) the
+plugin's cloud entries run the launcher in cloud mode (its local entries
+stand aside there):
+
+- **Silent by default.** Without a SuperBased destination it exits 0 at once:
+  no install, no network call. A pin file that cannot be installed (no pins
+  yet, or a release without the relay for the relay destination) is refused
+  once and recorded in `install-refused` in the plugin's data directory;
+  `install.log` there is bounded.
+- **With a destination** (the org settings block, or an individual's relay
+  settings) it installs the observer release this plugin version pins from the
+  npm registry into the plugin's data directory, refuses it unless its sha512
+  matches the pin, and runs the same commands a repository set up with
+  `observer cloud-session init` runs: `observer hook claude-code <event>` for
+  PostToolUse, PostToolUseFailure, SessionEnd, SessionStart, Stop, SubagentStop, UserPromptSubmit, and `observer cloud-session flush` at session start, each
+  prompt, every 25 tool calls and the end.
+- It defers to a repository whose committed cloud-session hooks already
+  capture the session to the same destination, so nothing is captured twice
+  (and records that it deferred).
+- Before shipping, the flush checks the hooks file and the installed binary
+  against the digests recorded at release and at install, and holds delivery
+  (`plugin_changed`) when either differs.
+- **Guard posture** (`SBO_CLOUD_SESSION_GUARD`): `capture`, the default, only
+  captures; the prompt guard and the PreToolUse gate make no decision and
+  never block. `guard` runs the same guard decisions as on your machine,
+  with the policy of the observer installed in the session: in a fresh cloud
+  session that is the built-in defaults, guard mode `observe`, which records
+  risky tool calls without blocking them unless that observer's own
+  configuration says `enforce`; its prompt guard still blocks a
+  secret-shaped prompt (it asks once). The organization's guard policy is not
+  delivered to cloud VMs yet.
+
+Project settings (`.claude/settings.json` in the repository) can also set
+these variables. Server-managed settings win over project settings, so an
+organization's block cannot be overridden by a repository; a variable the
+block does not set (for example the relay's URL) can be. Claude Code does not
+tell a hook where a variable came from.
+
+The variables cloud mode reads (from the org's server-managed settings or the
+cloud environment, never typed into this plugin):
+
+| Variable | Meaning |
+|---|---|
+| `SBO_CLOUD_SESSION_DESTINATION` | `org` (your organization's server-managed settings) or `relay` (an individual's sealed relay). Anything else, or unset, keeps cloud mode silent. |
+| `SBO_CLOUD_SESSION_URL` | The org destination's origin (https); the flush appends the ingest route. |
+| `SBO_CLOUD_SESSION_TOKEN` | The org cloud capture token (`sbocc_...`), sent as `Authorization: Bearer`. |
+| `SBO_CLOUD_SESSION_TOKEN_FILE` | A file holding that token, instead of the variable. |
+| `SBO_CLOUD_SESSION_SHARE` | `full_content` or `metadata_only`. Advisory for the org: the org decides each session's share from the claimed member. Unset is metadata only. |
+| `SBO_CLOUD_SESSION_RELAY_KEY` | The relay destination: your node's public key (`sborpk1_...`), which every envelope is sealed to. |
+| `SBO_CLOUD_SESSION_RELAY_URL` | The relay origin; unset is `https://relay.superbased.app`. |
+| `SBO_CLOUD_SESSION_RELAY_MAC` | The relay destination: the sender secret your node generated and showed once; your node refuses a frame without it. Never sent to the relay. |
+| `SBO_CLOUD_SESSION_RELAY_TOKEN` | Not recommended: the relay put token, for an environment that cannot hold a network secret on the relay host. |
+| `SBO_CLOUD_SESSION_GUARD` | `capture` (the default; unset or anything else) only captures the gate events; `guard` runs the same guard decisions as on your machine. |
+| `SBO_CLOUD_SESSION_MCP` | `1` lets the plugin's MCP server run in the cloud session (it costs the MCP tool schema on every turn). |
+
+The destination host must be reachable from the cloud environment (Limited
+with the host under Allowed domains, or Full); the npm registry already is.
+Full reference: https://superbased.app/docs ("Cloud sessions").
 
 ## Don't double-wire
 

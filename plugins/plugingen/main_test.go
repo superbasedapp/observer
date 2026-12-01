@@ -2,16 +2,21 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha512"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudsession"
 	"github.com/marmutapp/superbased-observer/internal/mcp"
 )
 
@@ -81,7 +86,7 @@ func TestCommittedTreeHasNoStrayFiles(t *testing.T) {
 	// plugins/plugingen/opencode.go): plugingen owns the wiring constants
 	// and the README, not the npm plumbing. Listing them here means adding
 	// another hand-written file is a deliberate edit, not a silent gap.
-	for _, rel := range openCodeHandWrittenFiles() {
+	for _, rel := range append(openCodeHandWrittenFiles(), claudeCodeStampedFiles()...) {
 		want[rel] = true
 		if _, err := os.Stat(filepath.Join(root, "plugins", filepath.FromSlash(rel))); err != nil {
 			t.Errorf("declared hand-written file plugins/%s is missing: %v", rel, err)
@@ -424,22 +429,18 @@ func TestMCPManifestMatchesRegistrar(t *testing.T) {
 
 // TestHooksManifestMatchesRegistrar is the one-owner assertion for the hook
 // half: every event internal/hook registers into ~/.claude/settings.json
-// appears in the plugin's hooks/hooks.json with the same command, and the
-// file is wrapped in the documented outer "hooks" key.
+// appears in the plugin's hooks/hooks.json, in one group, whose FIRST
+// command is the registrar's command EXACTLY (`observer hook claude-code
+// <event>`, no shell wrapper: lane CCP-INT finding B1). The only other
+// commands are cloud mode's: a --cloud-only capture entry for each event
+// Rail S captures, a --cloud-gate entry for the gate-only events, and the
+// Rail S flush entries, in that order.
 func TestHooksManifestMatchesRegistrar(t *testing.T) {
 	files := generateOnce(t)
 	raw := fileByPath(t, files, "claude-code/"+pluginDir+"/hooks/hooks.json")
 
-	type hookCmd struct {
-		Type    string `json:"type"`
-		Command string `json:"command"`
-	}
-	type hookGroup struct {
-		Matcher string    `json:"matcher"`
-		Hooks   []hookCmd `json:"hooks"`
-	}
 	var doc struct {
-		Hooks map[string][]hookGroup `json:"hooks"`
+		Hooks map[string][]pluginHookGroup `json:"hooks"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		t.Fatalf("hooks.json is not valid JSON: %v", err)
@@ -456,23 +457,149 @@ func TestHooksManifestMatchesRegistrar(t *testing.T) {
 		t.Errorf("hooks.json declares %d events, the registrar registers %d",
 			len(doc.Hooks), len(w.claudeCodeHooks))
 	}
-	for event := range w.claudeCodeHooks {
+	localArgs := map[string][]string{}
+	for event, regRaw := range w.claudeCodeHooks {
+		var reg []pluginHookGroup
+		if err := json.Unmarshal(regRaw, &reg); err != nil || len(reg) != 1 || len(reg[0].Hooks) != 1 {
+			t.Fatalf("registrar event %q: unexpected shape %s", event, regRaw)
+		}
+		rest, _ := strings.CutPrefix(reg[0].Hooks[0].Command, pathBinary+" ")
+		localArgs[event] = strings.Fields(rest)
+	}
+	cloud, err := cloudsession.PluginCloudEntries(func(e string) ([]string, bool) { a, ok := localArgs[e]; return a, ok })
+	if err != nil {
+		t.Fatal(err)
+	}
+	flushes, err := cloudsession.PluginFlushEntries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCloud := map[string][]cloudsession.PluginHookEntry{}
+	for _, e := range append(cloud, flushes...) {
+		wantCloud[e.Event] = append(wantCloud[e.Event], e)
+	}
+	for event, regRaw := range w.claudeCodeHooks {
+		var reg []pluginHookGroup
+		_ = json.Unmarshal(regRaw, &reg)
+		if _, ok := strings.CutPrefix(reg[0].Hooks[0].Command, pathBinary+" hook claude-code "); !ok {
+			t.Fatalf("registrar event %q: %q is not a PATH-resolved observer hook", event, reg[0].Hooks[0].Command)
+		}
 		groups, ok := doc.Hooks[event]
 		if !ok {
 			t.Errorf("registrar event %q is missing from hooks.json", event)
 			continue
 		}
-		if len(groups) != 1 || len(groups[0].Hooks) != 1 {
-			t.Errorf("event %q: want exactly one group with one command, got %+v", event, groups)
+		if len(groups) != 1 || len(groups[0].Hooks) == 0 {
+			t.Errorf("event %q: want exactly one group, got %+v", event, groups)
 			continue
 		}
-		cmd := groups[0].Hooks[0]
-		if cmd.Type != "command" {
-			t.Errorf("event %q: type = %q, want \"command\"", event, cmd.Type)
+		cmds := groups[0].Hooks
+		if groups[0].Matcher != reg[0].Matcher {
+			t.Errorf("event %q: matcher %q, registrar %q", event, groups[0].Matcher, reg[0].Matcher)
 		}
-		if !strings.HasPrefix(cmd.Command, pathBinary+" hook claude-code ") {
-			t.Errorf("event %q: command %q is not a PATH-resolved observer hook", event, cmd.Command)
+		if cmds[0] != reg[0].Hooks[0] {
+			t.Errorf("event %q: local command %+v, want the registrar's %+v byte for byte", event, cmds[0], reg[0].Hooks[0])
 		}
+		want := wantCloud[event]
+		if len(cmds) != 1+len(want) {
+			t.Errorf("event %q: want the local command then %d cloud entries, got %+v", event, len(want), cmds)
+			continue
+		}
+		for i, e := range want {
+			c := cmds[1+i]
+			if c.Command != e.Command || c.Timeout != e.TimeoutSeconds || c.Timeout <= 0 {
+				t.Errorf("event %q cloud entry %d = %+v, want %+v", event, i, c, e)
+			}
+			if !strings.HasPrefix(c.Command, `sh "${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh" --cloud-`) {
+				t.Errorf("event %q: cloud entry %q does not run the launcher in a cloud mode", event, c.Command)
+			}
+		}
+	}
+	for event := range wantCloud {
+		if _, ok := w.claudeCodeHooks[event]; !ok {
+			t.Errorf("cloud event %q has no registrar event to ride with", event)
+		}
+	}
+}
+
+// TestPluginHooksDigestMatchesHooks pins the plugin guard's baseline to the
+// hooks file that ships: the generated digest is the canonical digest of
+// the generated hooks.json.
+func TestPluginHooksDigestMatchesHooks(t *testing.T) {
+	files := generateOnce(t)
+	hooks := fileByPath(t, files, claudeCloudPluginRoot+cloudsession.PluginHooksPath)
+	digest := fileByPath(t, files, claudeCloudPluginRoot+cloudsession.PluginHooksDigestPath)
+	got := cloudsession.ParsePluginHooksDigest(string(digest))
+	if got == "" {
+		t.Fatalf("%s is not one digest line: %q", cloudsession.PluginHooksDigestPath, digest)
+	}
+	if want := cloudsession.PluginHooksBlock(string(hooks)).Digest; got != want {
+		t.Errorf("hooks digest %s, the hooks file's %s", got, want)
+	}
+}
+
+// TestPluginPinFile pins the stamped pin file: committed, well formed, on
+// the release version, with the header internal/cloudsession owns, which
+// both release scripts write; and scripts/sync-npm-version.sh names it, so
+// a version bump clears the previous release's pins.
+func TestPluginPinFile(t *testing.T) {
+	root := repoRoot(t)
+	raw, err := os.ReadFile(filepath.Join(root, "plugins", filepath.FromSlash(claudeCloudPluginRoot+cloudsession.PluginPinPath)))
+	if err != nil {
+		t.Fatalf("the plugin pin file is missing: %v", err)
+	}
+	if !strings.HasPrefix(string(raw), cloudsession.PinFileHeader()) {
+		t.Errorf("%s does not start with cloudsession.PinFileHeader()", cloudsession.PluginPinPath)
+	}
+	version, pins := cloudsession.ParsePluginPin(string(raw))
+	if version != committedVersion(t) {
+		t.Errorf("pin file version %q, release %q (run scripts/sync-npm-version.sh)", version, committedVersion(t))
+	}
+	for arch, h := range pins {
+		if h == "" {
+			continue
+		}
+		if len(h) != 128 {
+			t.Errorf("pin %s is not a sha512 hex", arch)
+		}
+	}
+	stamp, err := os.ReadFile(filepath.Join(root, "scripts", "stamp-plugin-npm-pin.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSuffix(cloudsession.PinFileHeader(), "\n"), "\n") {
+		if !strings.Contains(string(stamp), "\n"+line+"\n") {
+			t.Errorf("scripts/stamp-plugin-npm-pin.sh does not write the header line %q", line)
+		}
+	}
+	sync, err := os.ReadFile(filepath.Join(root, "scripts", "sync-npm-version.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(sync), "plugins/"+claudeCloudPluginRoot+cloudsession.PluginPinPath) {
+		t.Error("scripts/sync-npm-version.sh does not name the plugin pin file")
+	}
+}
+
+// TestPluginCloudFilesAreGenerated pins that the launcher and installer
+// shipped are exactly internal/cloudsession's renderers' output.
+func TestPluginCloudFilesAreGenerated(t *testing.T) {
+	files := generateOnce(t)
+	launcher, err := cloudsession.RenderPluginLauncher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(fileByPath(t, files, claudeCloudPluginRoot+cloudsession.PluginLauncherPath)); got != launcher {
+		t.Error("the launcher is not cloudsession.RenderPluginLauncher's output")
+	}
+	setup := string(fileByPath(t, files, claudeCloudPluginRoot+cloudsession.PluginSetupPath))
+	for _, k := range vendorKeysBase64() {
+		if !strings.Contains(setup, k) {
+			t.Errorf("the installer does not carry vendor key %s", k)
+		}
+	}
+	if !strings.Contains(setup, "registry.npmjs.org") {
+		t.Error("the installer does not fetch from the npm registry")
 	}
 }
 
@@ -626,5 +753,121 @@ func TestRunWritesTree(t *testing.T) {
 		if !bytes.Equal(got, f.Data) {
 			t.Errorf("run wrote different bytes for %s", f.Path)
 		}
+	}
+}
+
+// TestLocalHookEntriesUnchangedFromMain pins finding B1 of lane CCP-INT: the
+// plugin's LOCAL entries are byte for byte what main 0c8098bfc shipped before
+// cloud mode (testdata/claude-code-hooks-main.json, that commit's hooks.json),
+// so a Windows machine that runs hooks through PowerShell, with no `sh`,
+// behaves exactly as before. In particular the PreToolUse gate's local
+// command is the plain `observer hook claude-code pre-tool`.
+func TestLocalHookEntriesUnchangedFromMain(t *testing.T) {
+	files := generateOnce(t)
+	type doc struct {
+		Hooks map[string][]pluginHookGroup `json:"hooks"`
+	}
+	var cur, main doc
+	if err := json.Unmarshal(fileByPath(t, files, "claude-code/"+pluginDir+"/hooks/hooks.json"), &cur); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join("testdata", "claude-code-hooks-main.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &main); err != nil {
+		t.Fatal(err)
+	}
+	local := func(d doc) map[string][]pluginHookGroup {
+		out := map[string][]pluginHookGroup{}
+		for ev, gs := range d.Hooks {
+			for _, g := range gs {
+				var keep []pluginHookCmd
+				for _, h := range g.Hooks {
+					if !strings.Contains(h.Command, cloudsession.PluginLauncherPath) {
+						keep = append(keep, h)
+					}
+				}
+				out[ev] = append(out[ev], pluginHookGroup{Matcher: g.Matcher, Hooks: keep})
+			}
+		}
+		return out
+	}
+	got, want := local(cur), local(main)
+	gb, _ := json.Marshal(got)
+	wb, _ := json.Marshal(want)
+	if string(gb) != string(wb) {
+		t.Errorf("local hook entries differ from main's:\n got %s\nwant %s", gb, wb)
+	}
+	pre := got["PreToolUse"]
+	if len(pre) != 1 || len(pre[0].Hooks) != 1 || pre[0].Hooks[0].Command != "observer hook claude-code pre-tool" || pre[0].Hooks[0].Timeout != 0 {
+		t.Errorf("PreToolUse local gate = %+v, want main's plain `observer hook claude-code pre-tool`", pre)
+	}
+}
+
+// TestStampPinScriptCapsAndVerify: the stamp script writes the CAPS line
+// internal/cloudsession owns, and its --verify mode (what a release
+// assembly runs, scripts/assemble-plugins-repo.sh) accepts a pin file only
+// when its pins equal the registry's dist.integrity for that exact version
+// (lane CCP-INT finding B4b). The registry is a fake curl on PATH.
+func TestStampPinScriptCapsAndVerify(t *testing.T) {
+	for _, tool := range []string{"bash", "node", "sed", "awk"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s not found", tool)
+		}
+	}
+	root := repoRoot(t)
+	script := filepath.Join(root, "scripts", "stamp-plugin-npm-pin.sh")
+	stamp, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(stamp), "\nCAPS="+cloudsession.PluginPinCaps+"\n") {
+		t.Errorf("the stamp script does not write CAPS=%s", cloudsession.PluginPinCaps)
+	}
+	asm, err := os.ReadFile(filepath.Join(root, "scripts", "assemble-plugins-repo.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(asm), `stamp-plugin-npm-pin.sh" "v$VERSION" --verify "$pin"`) {
+		t.Error("the release assembly does not verify the pin against the registry")
+	}
+
+	hexOf := func(s string) string { h := sha512.Sum512([]byte(s)); return hex.EncodeToString(h[:]) }
+	b64Of := func(s string) string { h := sha512.Sum512([]byte(s)); return base64.StdEncoding.EncodeToString(h[:]) }
+	fake := t.TempDir()
+	curl := `#!/bin/sh
+url=
+for a in "$@"; do case "$a" in http*) url=$a ;; esac; done
+case "$url" in
+  *observer-linux-x64/1.47.0) arch=x64; integ=` + b64Of("x64") + ` ;;
+  *observer-linux-arm64/1.47.0) arch=arm64; integ=` + b64Of("arm64") + ` ;;
+  *) exit 22 ;;
+esac
+printf '{"name":"@superbased/observer-linux-%s","version":"1.47.0","dist":{"tarball":"https://registry.npmjs.org/@superbased/observer-linux-%s/-/observer-linux-%s-1.47.0.tgz","integrity":"sha512-%s"}}' "$arch" "$arch" "$arch" "$integ"
+`
+	if err := os.WriteFile(filepath.Join(fake, "curl"), []byte(curl), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(pin string) error {
+		p := filepath.Join(t.TempDir(), "pin.env")
+		if err := os.WriteFile(p, []byte(pin), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("bash", script, "v1.47.0", "--verify", p)
+		cmd.Env = append(os.Environ(), "PATH="+fake+":"+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		return nil
+	}
+	good := "VERSION=1.47.0\nNPM_SHA512_X64=" + hexOf("x64") + "\nNPM_SHA512_ARM64=" + hexOf("arm64") + "\n"
+	if err := run(good); err != nil {
+		t.Errorf("matching pins refused: %v", err)
+	}
+	bad := "VERSION=1.47.0\nNPM_SHA512_X64=" + hexOf("tampered") + "\nNPM_SHA512_ARM64=" + hexOf("arm64") + "\n"
+	if err := run(bad); err == nil || !strings.Contains(err.Error(), "x64 pin is not the registry") {
+		t.Errorf("a pin that is not the registry's dist.integrity passed: %v", err)
 	}
 }

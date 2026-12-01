@@ -1,6 +1,6 @@
 {
   "name": "@superbased/sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "superbased SDK: send LLM-app and agent traces to superbased over OpenTelemetry (OTLP), with scores, experiments, prompts and auto-instrumentation.",
   "license": "Apache-2.0",
   "author": "superbased <contact@superbased.app>",

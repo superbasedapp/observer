@@ -73,6 +73,8 @@ var definerGrants = map[string][]string{
 	"sbci_team_create_allowed()":                                            {"sbci_api", "sbci_app"},
 	"sbci_sweep_expired_evidence(timestamp with time zone)":                 {"sbci_app", "sbci_worker"}, // 0151 (CLOUD-01): the worker runs the sweep
 	"sbci_sweep_expired_exports(timestamp with time zone)":                  {"sbci_api", "sbci_app"},
+	"sbci_relay_resolve_token(text)":                                        {"sbci_api", "sbci_app"}, // 0163 (CCP-C): the relay put route's token lookup
+	"sbci_sweep_expired_relay_frames(timestamp with time zone)":             {"sbci_api", "sbci_app"}, // 0163 (CCP-C): the relay retention sweep
 	"sbci_sweep_expired_pop_replay(timestamp with time zone)":               {"sbci_api", "sbci_app"},
 	"sbci_sweep_results_retention(timestamp with time zone)":                {"sbci_app", "sbci_worker"},
 	"sbci_sweep_retention(timestamp with time zone)":                        {"sbci_api", "sbci_app"},

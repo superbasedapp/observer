@@ -385,6 +385,14 @@ func (s *session) speak(ctx context.Context, r *response, turn int64) {
 	for k, v := range status {
 		done[k] = v
 	}
+	// The response stops being active before its response.done goes out: a
+	// client that answers response.done with the next response.create must
+	// not race the deferred clear into conversation_already_has_active_response.
+	s.mu.Lock()
+	if s.active == r {
+		s.active = nil
+	}
+	s.mu.Unlock()
 	_ = s.send(ctx, map[string]any{"type": "response.done", "response": done})
 }
 

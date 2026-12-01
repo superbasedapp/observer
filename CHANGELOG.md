@@ -4,6 +4,184 @@ All notable changes to SuperBased Observer are documented here.
 
 ## [Unreleased]
 
+## [1.47.0] - 2026-12-01
+
+Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
+Marketplace and Open VSX). Everything below is new since 1.46.0.
+
+The headline is the org admin assistant's own credentials. The assistant no longer acts on a
+member's browser session. Every tool call it makes goes through the org server's API with a
+scoped token minted from the areas the member consented to, never wider than the member, and an
+approved change runs under a one-shot key minted for the approver. The superbased Claude Code
+plugin also gains a cloud mode: a Claude Code cloud session can report to an organization with a
+new cloud capture token, or, for an individual, through an opt-in sealed relay to their own
+machine.
+
+The release also:
+- moves more of the assistant's tools onto superbased's hosted service, and lets superbased
+  staff choose the hosted setup assistant's provider, model and harness;
+- makes judged admission work end to end for AI Apps on managed machines;
+- publishes SDK 0.3.0 for Python, TypeScript and Go, and the feedback widget 0.3.0.
+
+Like 1.37.x to 1.46.0 it needs macOS 13 Ventura or later: a Mac on macOS 12 stays on v1.36.0.
+
+Price snapshot: 2026-09-17 (aws us-east-1, azure eastus2, gcp us-central1)
+
+### Upgrade notes
+
+- **Org servers run PostgreSQL migrations 0653 to 0660** (8 steps). **0655 is a contract step**,
+  so plan the roll for it.
+  - 0653 (expand) adds `policy_state.admission_judge`: whether each machine reported it can judge
+    (`yes` with its own judge, `org_relay` through the organization's, `no`, or empty for
+    unknown). Its default is a constant, so no row is rewritten.
+  - 0654 (expand) adds the cloud capture token's columns, and an `attribution` column on the 13
+    tables a claimed cloud batch writes. Constant defaults and NOT VALID CHECKs only.
+  - 0655 (contract) adds `cloud_capture` to the kind CHECK of `org_cloud_session_tokens`.
+    PostgreSQL cannot change a CHECK in place, so the step drops the old CHECK and adds the wider
+    one. Only minting a cloud capture token depends on it: before it runs, every push works and a
+    mint fails the old CHECK.
+  - 0656 (expand) adds the assistant's three token kinds to `org_api_token`.
+  - 0657 and 0658 (expand) add a `via` column to six side audit tables.
+  - 0659 (data) grants the new `write:evals` and `write:analytics` keys to every organization's
+    builtin admin, so nobody who could use those routes before loses access.
+  - 0660 (expand) adds `org_assistant_consent.source` (`member`, or `default` for the recorded
+    every-area selection). Existing rows read `member`.
+  - The org SQLite lineage stays frozen: no server process opens a SQLite org database.
+- **The node runs migration 262**: the sealed relay's node-local state, frame record and audit
+  tables. They never enter the org push. The node's push to the org server is unchanged.
+- **The hosted cloud runs migrations 0162 and 0163.** 0162 (expand) keeps each host's setup
+  assistant report. 0163 (labelled contract only because it revokes PUBLIC on two new functions)
+  adds the relay's inbox and frame tables. Self-hosted org servers do not use the cloud database.
+- **The assistant switches to scoped tokens on upgrade.** The cookie replay path is gone: with no
+  token, the assistant's tool calls fail closed instead of running on the member's session. A
+  member who already consented gets a credential minted from their stored selection at their next
+  turn, with no new prompt. On a single-organization server, a member who never chose gets a
+  recorded "every area" default. Approving a proposal needs a signed-in session, so an admin API
+  token cannot approve one.
+- **The sealed relay is off until the hosted settings enable it.** The receiver in
+  `observer-cloud` stays dark until `SBCI_RELAY=1`, and refuses to start without
+  `SBCI_RELAY_HOST`. Even then, nothing is sent or pulled for a machine until its owner accepts
+  the relay consent.
+- **The plugin's cloud mode is silent unless it is configured.** It does nothing without
+  `SBO_CLOUD_SESSION_DESTINATION` and that destination's settings, and the plugin's local hook
+  entries are unchanged.
+- **The SDKs move to 0.3.0 and this release publishes them** (npm `@superbased/sdk` and
+  `@superbased/feedback-widget`, PyPI `superbased-sdk`, Go `sdk/go/v0.3.0`). 1.45.0 carried the
+  SDK work in source but published nothing, because the version had not moved: runs, usage
+  limits, tool guards, token counting, the quota and usage-ledger client and the app approvals
+  client. The Java SDK's version moves to 0.3.0 too; it is still not on Maven Central.
+
+### Added
+
+- **The assistant's own credentials** (scoped tokens). See `docs/assistant.md` "The assistant's
+  own credentials".
+  - **An assistant credential** is minted when a member consents, from the areas they picked,
+    intersected with their own permissions. It is a server-held record, never a bearer, and a
+    promotion never widens it. It ends when the member withdraws consent, changes the picker
+    (it is replaced), deletes it, leaves the organization, an admin turns it off, or after 90
+    days unused (a re-mint from the stored selection is silent).
+  - **A turn key** is minted for each turn and revoked when the turn ends. Every read is an
+    ordinary API request through the org server's token gate, which narrows the member's live
+    permissions to the key's scopes. Its only POSTs are a closed list of reads (lint, validate,
+    simulate).
+  - **An exec key** is minted for the approver at approval, bound to that one proposal and the
+    routes its plan calls. The step-up is judged once, at approval. Super-admin is re-read on
+    every call, so a seat that moves mid-run stops the next call.
+  - **The audit names the token.** Every audit row a request writes through a token carries a
+    `via` (`api_token`, `assistant` with the credential, `assistant_approval` with the proposal),
+    inside the audit chain; the side audit tables carry it in their own column.
+- **The consent picker on single-organization servers.** It now shows there too, without the
+  sub-processor disclosure, and a member who has not chosen gets a recorded default of every
+  area.
+- **Credential off switches in the org dashboard.** On the Assistant page a member sees their
+  credential and can turn the assistant off for themselves (re-consenting undoes it). People >
+  Members has an "Assistant access" action for an admin to turn it off for a member, which only
+  an admin can undo. While the credential is off, the chat is hidden.
+- **Two RBAC keys, `write:evals` and `write:analytics`**, for the evaluation and analytics write
+  routes that were admin-only before. Migration 0659 grants both to the builtin admin; no other
+  role gets them.
+- **The superbased Claude Code plugin works in a Claude Code cloud session.** When the plugin
+  sees a cloud session, it installs the observer release pinned for it from npm and ships the
+  session to the destination it is given. An organization forces the plugin for every member
+  through Claude's server-managed settings; an individual turns it on for their account. See
+  `docs/cloud-sessions.md` "The superbased plugin in cloud sessions".
+- **The org cloud capture token.** An admin with `admin:bearers` mints it on Settings > Cloud
+  sessions > Cloud capture (`sbocc_...`, ingest only, 30 days by default, two live at once for
+  rotation). The card renders the managed-settings block to paste into Claude. Each batch names
+  the member it claims (`X-SBO-Claimed-Email`) and must match a current active member, or it is
+  refused with one generic answer. Claimed sessions and every row they bring are marked as
+  claimed, and every spend surface says "includes $X claimed cloud usage". **Claimed usage counts
+  toward the member's budgets and their enforcement.** Per-token rate limits and per-claim daily
+  quotas apply, and whether content is kept is decided per claim (a member with a managed
+  enrolment gets full content, anyone else is stripped to metadata).
+- **The sealed relay for individuals** (opt-in). Settings > Cloud Intelligence > "Claude Code
+  cloud sessions" > "Add to Claude", or `observer cloud relay enable`, shows a consent screen
+  first. A cloud session's batches are sealed to this machine's key with a sender check only this
+  machine and the cloud environment can make, so the relay at `relay.superbased.app` can neither
+  read nor forge them. This machine collects them about every 2 minutes; the relay keeps a batch
+  at most 7 days. `observer cloud relay status|pull|disable` manage it.
+- **"Guard cloud sessions"**, off by default. Without it, cloud hooks capture only and never
+  block. When it is on (`SBO_CLOUD_SESSION_GUARD=guard`), the observer in the cloud session runs
+  its built-in guard: a prompt that looks like it holds a secret is blocked (it asks once), and
+  risky tool calls are recorded but not blocked unless that environment's own observer
+  configuration sets guard mode to enforce. The organization's guard policy is not delivered to
+  cloud sessions yet.
+- **Staff control of the hosted setup assistant's provider, model and harness.** superbased.app
+  staff choose them on the staff console, which offers only choices every host can serve and
+  prices the worst case of a turn at the chosen model. The harnesses are pi (the default),
+  claude-code and codex, all on the platform key. Choosing a provider other than Anthropic shows
+  staff a plain warning that does not block the save, and asks every member to consent again.
+  Self-hosted org servers are unchanged.
+
+### Changed
+
+- **Tools removed from the assistant**: restarting the org server, the four update-mirror writes
+  (import an artifact, publish a manifest, create and move a rollout) and renaming the
+  organization. They stay operator actions in the dashboard and the CLI.
+- **186 session-gated routes, plus 20 that used to be admin-only with no key, now accept a
+  token.** Each of the 20 takes its narrowest existing key plus the admin role, the same floor as
+  the browser. Seven routes stay session-only: the four update-mirror writes, seal status,
+  restart and server info.
+- **More of the assistant works on the hosted service.** Seventeen more read tools, among them the
+  policy reads (`list_policy_families`, `policy_current`) that answered "not found", now run on
+  hosted organizations, which brings the tools offered there to 154 of 317. The consent picker
+  says how much of each area the hosted service offers, and the assistant names a tool the
+  hosted service does not offer yet instead of saying it was not found.
+- **A managed machine judges through the organization by default.** A machine enrolled under
+  managed tenancy whose enterprise-content grant is in force, and which names no judge of its own,
+  now sends judged admission and output checks to the organization's admission judge through the
+  org relay, instead of refusing every judged policy version. Publishing a judged policy warns
+  when machines cannot judge it, and the policy page shows which machines accepted it. See
+  `docs/admission-setup.md` §5.
+- **A strict admission policy now refuses a judged check when no judge exists.** "Strict" (and a
+  criterion's "Fail closed") used to cover only a judge that errors or times out; with no judge
+  wired at all, a judged criterion was admitted and marked not enforced. It now refuses, recorded
+  `no-judge` with `judge_unavailable`. This applies to a machine with no judge of its own and no
+  org route (an individual machine without `use_org_relay`, or a managed machine whose
+  enterprise-content grant is not in force or has lapsed). Input admission now matches the
+  output guard (`admission.output`), which already refused in that case. An open (non-strict)
+  policy is unchanged: it admits, marked not enforced.
+- **The admission policy editor lists machines only to a holder of `admin:fleet`.** The
+  per-machine rows of `GET /api/org/policy-resource/admission.input/state` name developers, so a
+  policy author without Machines and telemetry (and the org assistant acting for one) gets the
+  counts only.
+- **Release tooling: carried gate records.** A release's gate can carry the results of a green
+  full gate on an earlier base instead of re-running every unit, when the base is at or after the
+  latest release tag. The release scripts and the production fetch accept such a record and
+  check its base.
+
+### Fixed
+
+- **A cloud session batch could overwrite a machine's cache events on the org server.** A batch
+  sent with a member's ship token reused the node's event ids, so it could rewrite the rows of
+  the same ids a machine had pushed. Cloud batches now use their own id range.
+- **The Python SDK's CrewAI conformance test failed** after CrewAI 1.15.46 added four Agent
+  fields, which the CrewAI instrumentor writes into the span's `input.value`. That attribute is
+  content, so `capture_content=False` removes it; the test's CrewAI version is now capped at the
+  release its fixture was recorded against.
+- **A built `observer-cloud` binary was tracked at the repository root** and shipped in the public
+  tree from v1.44.0 to v1.46.0. It held no keys or tokens. It is removed and ignored.
+
 ## [1.46.0] - 2026-11-30
 
 Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code

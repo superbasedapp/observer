@@ -171,6 +171,7 @@ func resetHookInvocationState() {
 	hookFailOpenRecorded = false
 	hookPlanPtr.Store(nil)
 	resetHookInvocationComponents()
+	hookCloudCaptureOnly.Store(false)
 }
 
 // markHookDecided records, in ONE step under the reply lock, that the reply
@@ -775,6 +776,9 @@ func hookFailClosed(kind string, body []byte) bool {
 // error returned for the caller's own fallback. The load error's text is
 // not printed: a parse error can quote the file.
 func loadGateConfig(configPath string, body []byte, stderr io.Writer) (cfg config.Config, stop bool, cfgErr error) {
+	// A plugin cloud entry under the capture posture runs with the guard
+	// off (hook_cloudposture.go); every other invocation is unchanged.
+	defer func() { cfg = cloudCaptureOnlyConfig(cfg) }()
 	cfg, cfgErr = config.Load(config.LoadOptions{GlobalPath: configPath})
 	missing := cfgErr == nil && hookConfigMissing(configPath)
 	if (cfgErr != nil || missing) && hookFailClosed(guardposture.KindConfig, body) {

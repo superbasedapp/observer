@@ -15,8 +15,14 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/components"
 	"github.com/marmutapp/superbased-observer/internal/platformassistant"
+	"github.com/marmutapp/superbased-observer/internal/platformassistant/paprice"
 	pc "github.com/marmutapp/superbased-observer/internal/platformcontract"
 )
+
+// assistantCatalog resolves an assistant row's provider and model: the
+// platform's eligible presets and the price list compiled into this binary
+// (the same snapshot every pooled host of the release prices from).
+var assistantCatalog = paprice.Catalog
 
 // The input sections. They equal the availability_inputs.section CHECK
 // (cloud 0069, widened for assistant by cloud 0160) and
@@ -89,6 +95,9 @@ type assistantValue struct {
 	Enabled           *bool    `json:"enabled,omitempty"`
 	Effort            *string  `json:"effort,omitempty"`
 	DefaultAgent      *string  `json:"default_agent,omitempty"`
+	Harness           *string  `json:"harness,omitempty"`
+	Provider          *string  `json:"provider,omitempty"`
+	Model             *string  `json:"model,omitempty"`
 	QuestionsPerMonth *int64   `json:"questions_per_month,omitempty"`
 	OrgDailyUSD       *float64 `json:"org_daily_usd,omitempty"`
 	GlobalDailyUSD    *float64 `json:"global_daily_usd,omitempty"`
@@ -235,7 +244,11 @@ func addOrgControl(in Input, b *pc.AvailabilityBody) error {
 // addAssistant puts the one platform-wide assistant row into the body. The
 // key is PlatformKey (the settings are platform-wide; a per-org switch is the
 // org_controls inference control on route "assistant"), and the row must run
-// on the R-FB-4 defaults (platformassistant.CheckRow).
+// on the R-FB-4 defaults (platformassistant.CheckRow): a provider the
+// platform may call, a model the price list prices, and one question's
+// worst case at THAT model's price within the org daily cap. Whether each
+// host can serve the choice is the staff API's check against the hosts'
+// reports, not this pure composer's.
 func addAssistant(in Input, b *pc.AvailabilityBody) error {
 	if in.Key != PlatformKey {
 		return fmt.Errorf("key %q: the assistant row is platform-wide, key %q", in.Key, PlatformKey)
@@ -243,17 +256,15 @@ func addAssistant(in Input, b *pc.AvailabilityBody) error {
 	if b.Assistant != nil {
 		return errors.New("a second assistant row")
 	}
-	var v assistantValue
-	if err := decodeStrict(in.Value, &v); err != nil {
+	row, err := AssistantRow(in.Value)
+	if err != nil {
 		return err
 	}
-	row := &pc.AssistantAvailability{
-		Enabled: v.Enabled, Effort: v.Effort, DefaultAgent: v.DefaultAgent,
-		QuestionsPerMonth: v.QuestionsPerMonth, OrgDailyUSD: v.OrgDailyUSD, GlobalDailyUSD: v.GlobalDailyUSD,
-		TurnsInFlight: v.TurnsInFlight, MaxOutputTokens: v.MaxOutputTokens, MaxRounds: v.MaxRounds,
-		Reason: in.Reason, Author: in.Author,
-	}
-	if err := platformassistant.CheckRow(row); err != nil {
+	row.Reason, row.Author = in.Reason, in.Author
+	if _, err := platformassistant.CheckRow(row, assistantCatalog()); err != nil {
+		if r := platformassistant.ReasonOf(err); r != "" {
+			return fmt.Errorf("assistant: %s", platformassistant.Words(r))
+		}
 		return fmt.Errorf("assistant: %w", err)
 	}
 	b.Assistant = row

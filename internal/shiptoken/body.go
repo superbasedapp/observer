@@ -86,4 +86,9 @@ type Receipt struct {
 	// them (ledger CLOUDSESS-8); their rows are in DroppedRows. Omitted when
 	// none, and by the org destination, which keys sessions per member.
 	SkippedSessions map[string]int `json:"skipped_sessions,omitempty"`
+	// StrippedRows counts, per envelope family, the rows whose raw content
+	// the org route stripped because the claimed member's content posture is
+	// metadata only (cloud capture batches; lane CCP-INT, finding C5).
+	// Omitted when nothing was stripped.
+	StrippedRows map[string]int `json:"stripped_rows,omitempty"`
 }

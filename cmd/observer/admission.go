@@ -3,14 +3,11 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/spf13/cobra"
 
@@ -531,19 +528,31 @@ func newAdmissionStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// I-5: the policy in force lives in the daemon (the org layer
+			// included); the local service knows only the config file.
+			view := daemonAdmissionView(cmd.Context(), configPath)
+			facts := admissionOrgFactsFor(cmd.Context(), cfg, database)
+			live, notice := admissionStatusSource(view, facts)
+			if live {
+				info.Enabled, info.Mode, info.CriteriaCount = view.Enabled, view.Mode, view.CriteriaCount
+				info.JudgeHosting, info.PolicyHash = view.JudgeHosting, view.PolicyHash
+			}
 			out := cmd.OutOrStdout()
+			for _, line := range notice {
+				fmt.Fprintln(out, line)
+			}
 			fmt.Fprintf(out, "mode:           %s\n", info.Mode)
 			fmt.Fprintf(out, "enabled:        %t\n", info.Enabled)
 			fmt.Fprintf(out, "criteria:       %d\n", info.CriteriaCount)
 			fmt.Fprintf(out, "judge hosting:  %s\n", info.JudgeHosting)
-			printAdmissionJudgeEffect(out, obsAdmissionJudgeInEffect(cfg))
+			printAdmissionJudgeEffect(out, withOrgJudgeRoute(obsAdmissionJudgeInEffect(cfg), view, facts))
 			if info.PolicyHash != "" {
 				fmt.Fprintf(out, "policy hash:    %s\n", info.PolicyHash[:min(12, len(info.PolicyHash))])
 			}
 			fmt.Fprintf(out, "verdicts (24h): allow=%d flag=%d ask=%d deny=%d\n",
 				info.Decisions24h["allow"], info.Decisions24h["flag"], info.Decisions24h["ask"], info.Decisions24h["deny"])
-			fmt.Fprintf(out, "audit chain:    %d rows, %s\n", info.ChainRows, admissionChainLabel(cfg.Observability.Admission.Enabled, info))
-			jc, ok := daemonAdmissionJudgeCounters(cmd.Context(), configPath)
+			fmt.Fprintf(out, "audit chain:    %d rows, %s\n", info.ChainRows, admissionChainLabel(info.Enabled, info))
+			jc, ok := admissionJudgeCountersOf(view)
 			printAdmissionJudgeCounters(out, jc, ok)
 			return nil
 		},
@@ -566,35 +575,17 @@ type admissionJudgeCounters struct {
 // daemon serving this config's database (request R-F of lane
 // W1-DETECT-ENGINE): the counters live in the daemon's process, so the CLI's
 // own admission service would always report zero. ok is false when no such
-// daemon answers or its answer carries no counters. A var so a test can
-// replace it.
-var daemonAdmissionJudgeCounters = func(ctx context.Context, configPath string) (admissionJudgeCounters, bool) {
-	ctx, cancel := context.WithTimeout(ctx, daemonHandoffProbeTimeout+2*time.Second)
-	defer cancel()
-	t := resolveDaemonHandoff(ctx, configPath)
-	if !t.Use {
+// daemon answers or its answer carries no counters.
+func daemonAdmissionJudgeCounters(ctx context.Context, configPath string) (admissionJudgeCounters, bool) {
+	return admissionJudgeCountersOf(daemonAdmissionView(ctx, configPath))
+}
+
+// admissionJudgeCountersOf is the counters of one daemon status answer.
+func admissionJudgeCountersOf(v admissionDaemonView) (admissionJudgeCounters, bool) {
+	if v.State != admissionDaemonLive || v.JudgeCounters == nil {
 		return admissionJudgeCounters{}, false
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.Base+"/api/obs/admission/status", nil)
-	if err != nil {
-		return admissionJudgeCounters{}, false
-	}
-	t.setDBIdentity(req)
-	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req) //nolint:gosec // G704: this node's own dashboard, resolved by resolveDaemonHandoff
-	if err != nil {
-		return admissionJudgeCounters{}, false
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK || isDBIdentityRefusal(resp, t.DBIdentity) {
-		return admissionJudgeCounters{}, false
-	}
-	var body struct {
-		JudgeCounters *admissionJudgeCounters `json:"judge_counters"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil || body.JudgeCounters == nil {
-		return admissionJudgeCounters{}, false
-	}
-	return *body.JudgeCounters, true
+	return *v.JudgeCounters, true
 }
 
 // printAdmissionJudgeCounters prints the status command's judge counters
@@ -613,7 +604,10 @@ func printAdmissionJudgeCounters(out io.Writer, c admissionJudgeCounters, ok boo
 // rule table (first match wins). Admission that is off, or whose policy did
 // not compile, never reads the chain, so its result is "not checked", never
 // BROKEN (the L7 residual: a fresh machine with admission off printed
-// "0 rows, BROKEN").
+// "0 rows, BROKEN"). enabled is the effective value (the daemon's, when it
+// answered); when the daemon has admission on but this machine's local
+// config has it off, the CLI built no local service and read no chain, so
+// that is "not checked" too, never BROKEN.
 var admissionChainLabels = []struct {
 	when  func(enabled bool, info obsAdmissionStatusInfo) bool
 	label string
@@ -622,6 +616,10 @@ var admissionChainLabels = []struct {
 	{
 		func(_ bool, info obsAdmissionStatusInfo) bool { return info.Mode == "off" },
 		"not checked (the policy did not compile - run `observer obs admission lint`)",
+	},
+	{
+		func(_ bool, info obsAdmissionStatusInfo) bool { return !info.ChainChecked },
+		"not checked (admission is off in this machine's local config, so this command read no chain)",
 	},
 	{func(_ bool, info obsAdmissionStatusInfo) bool { return info.ChainOK }, "ok"},
 	{func(bool, obsAdmissionStatusInfo) bool { return true }, "BROKEN - run `observer obs admission verify`"},
@@ -657,6 +655,11 @@ func newAdmissionTestCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
+			// I-5: say so when the organization's policy decides here, since
+			// this dry run reads the local config only.
+			for _, line := range admissionTestNotice(admissionOrgFactsFor(cmd.Context(), cfg, database)) {
+				fmt.Fprintln(out, line)
+			}
 			if res.Disabled {
 				fmt.Fprintln(out, "admission is not enabled ([observability.admission] enabled = false)")
 				return nil

@@ -70,6 +70,8 @@ var staffFeatures = []staffFeature{
 	// The availability issue step and the per-org components (staffavail.go).
 	{name: "availability_issue", pattern: "POST /staff/api/availability/issue", need: (*Server).hasStaffIssueStore},
 	{name: "org_components", pattern: "GET /staff/api/orgs/{id}/components", need: (*Server).hasStaffIssueStore},
+	// The setup assistant's provider, model and harness control (staffassistant.go).
+	{name: "assistant_hosts", pattern: "GET /staff/api/assistant", need: (*Server).hasStaffAssistantStore},
 }
 
 func (s *Server) hasStaffConsoleStore() bool {

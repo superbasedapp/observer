@@ -60,6 +60,9 @@ type admissionJudgeEffect struct {
 	Summary string `json:"summary"`
 	// Warnings name configuration that does not do what it looks like.
 	Warnings []string `json:"warnings"`
+	// Running is the judge the daemon judges with now (the dashboard route,
+	// served by the daemon); nil from the CLI, which has no live service.
+	Running *admissionJudgeRunning `json:"running,omitempty"`
 }
 
 // judgeEndpointHost returns the host of a judge base URL ("" when none).
@@ -84,4 +87,32 @@ func printAdmissionJudgeEffect(out io.Writer, e admissionJudgeEffect) {
 	for _, w := range e.Warnings {
 		fmt.Fprintf(out, "judge warning:   %s\n", w)
 	}
+}
+
+// admissionJudgeRunning is the judge the daemon judges with NOW, beside the
+// config-file view above (fix/judged-admission item 6). The config view
+// alone could not show that a saved change waits for a restart, that the
+// judge's key variable is missing from the daemon's environment, or that a
+// managed machine with no judge config judges through the organization.
+type admissionJudgeRunning struct {
+	// Judge is judgeKindMachine, judgeKindOrg or judgeKindNone, from the
+	// live service's hosting label.
+	Judge string `json:"judge"`
+	// Hosting is the live hosting label (org_relay, local, provider, ...).
+	Hosting string `json:"hosting"`
+	// Source is "config" (the machine's own judge settings as the daemon
+	// started with them) or "org_managed_default" (a managed machine with no
+	// judge config, judging through the organization's judge,
+	// govern.AdmissionJudgeRoute).
+	Source string `json:"source"`
+	// RestartPending is true when the saved judge settings differ from the
+	// ones the daemon started with: they apply at the next restart.
+	RestartPending bool `json:"restart_pending"`
+	// KeyEnv is the NAME of the environment variable the saved machine judge
+	// reads its key from ("" when it needs none: the org relay, a loopback
+	// judge, or no judge). Never the key.
+	KeyEnv string `json:"key_env,omitempty"`
+	// KeyMissing is true when KeyEnv is unset or empty in the daemon's
+	// environment: the judge then fails every call.
+	KeyMissing bool `json:"key_missing"`
 }

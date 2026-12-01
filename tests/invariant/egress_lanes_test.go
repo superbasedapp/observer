@@ -253,8 +253,26 @@ var egressLanes = []egressLane{
 		ID: "cloud.session", Pkg: "internal/cloudsessionnet", Kind: egressRemote,
 		Reaches:  "the one destination a cloud-session flush names: the org server's ship-token route or the user's own node, over HTTPS (plain http only to a loopback host) with no redirects, the ship token as a bearer header, the org push envelope gzipped, bodies capped; and, for `cloud-session init` with the npm install source and no pin given, a GET of each Linux platform package's version document on the npm registry (dist.integrity, no credential, no redirect)",
 		Triggers: []egressTrigger{trigUserCommand},
-		Gate:     "`observer cloud-session flush`, which a committed repository hook runs inside a vendor's cloud sandbox and which does nothing without the vendor's cloud marker, and the developer's own `observer cloud-session init`; no daemon path links it",
+		Gate:     "`observer cloud-session flush`, which a committed repository hook or a hook of the superbased Claude Code plugin (`--rail plugin`) runs inside a vendor's cloud sandbox and which does nothing without the vendor's cloud marker, and the developer's own `observer cloud-session init`; the plugin's hooks also stay silent until a destination is configured; no daemon path links it",
 		Pins:     []string{"cloudsession_egress_test.go"},
+	},
+	// The sealed cloud-session relay's VM half (lane CCP-C, ledger
+	// CCPLUG-3; live since lane CCP-INT injected the shipper into the flush).
+	{
+		ID: "cloud.session.relay", Pkg: "internal/cloudrelayship", Kind: egressRemote,
+		Reaches:  "the SuperBased sealed relay's put route only (POST <relay URL>/relay/v1/frames, default relay.superbased.app), from inside a Claude Code cloud session: one frame per flush batch, sealed in the VM to the owner's node X25519 key and bound to the sender MAC before it leaves (no unsealed path; the MAC itself is never sent), over HTTPS (plain http only to a loopback host) with no redirects, the put token only in the Authorization header when the environment holds one (normally the egress proxy injects it from a network secret), bodies capped",
+		Triggers: []egressTrigger{trigHookProcess, trigUserCommand},
+		Gate:     "the superbased plugin's `observer cloud-session flush` with the relay destination, which runs only under the vendor's cloud marker and only with SBO_CLOUD_SESSION_RELAY_KEY and SBO_CLOUD_SESSION_RELAY_MAC set; the flush command injects the one shipper (cmd/observer/cloudsession_relay_ship.go) into the flush's options, never a package global; no daemon path links it",
+		Pins:     []string{"cloudrelay_egress_test.go"},
+	},
+	// The sealed cloud-session relay's node pull lane (lane CCP-C, ledger
+	// CCPLUG-3).
+	{
+		ID: "cloud.session.relaypull", Pkg: "internal/cloudrelayclient", Kind: egressRemote,
+		Reaches:  "the Observer Cloud API's relay routes only (PUT/GET/DELETE /v1/relay/inbox, POST /v1/relay/pull, POST /v1/relay/ack) at the configured cloud base URL: register the node's relay public key, pull the owner's own sealed cloud-session frames and ack them (the ack deletes them on the relay), signed with the node's cloud device credential (bearer + proof of possession, lent by internal/cloudclient and refused for any other host), HTTPS only (plain http only to a loopback host), no redirects, bodies capped",
+		Triggers: []egressTrigger{trigUserCommand, trigUserAction, trigDaemonLoop},
+		Gate:     "reachable only through internal/cloudgateway's relay family, which refuses before the network unless the node's relay consent record is live (the dashboard's consent screen of the current text, or `observer cloud relay enable --consent <version>`); the daemon ticker only spawns `observer cloud relay pull` while that record and a registered key exist; the opt-out (`relay disable`) is never gated",
+		Pins:     []string{"cloudrelay_egress_test.go", "cloud_egress_test.go"},
 	},
 	{
 		ID: "aggregate", Pkg: "internal/aggregateclient", Kind: egressRemote,

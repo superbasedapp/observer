@@ -200,6 +200,15 @@ type BudgetPolicyCap struct {
 	// (BudgetPostureRow.OrgBaselineUnattributed) so an admin reading
 	// "over budget" can see the caveat instead of discovering it.
 	SpentIncludesUnattributed bool `json:"spent_includes_unattributed,omitempty"`
+	// SpentClaimedUSD / SpentClaimedTokens are the part of SpentUSD /
+	// SpentTokens that org cloud capture tokens landed under the member's
+	// CLAIMED identity (cloud sessions the member's account email claimed,
+	// which nothing verified; lane CCP-INT C1). They are already inside
+	// Spent* and count toward the cap (operator ruling L-435); a node shows
+	// them as "includes claimed cloud usage" and never adds them again.
+	// Append-only, omitempty: a node that predates them ignores them.
+	SpentClaimedUSD    float64 `json:"spent_claimed_usd,omitempty"`
+	SpentClaimedTokens int64   `json:"spent_claimed_tokens,omitempty"`
 
 	// ---- request-grants additions (design §3.3). APPEND-ONLY + omitempty,
 	// served only to a fetch that advertised BudgetGrantCapability.

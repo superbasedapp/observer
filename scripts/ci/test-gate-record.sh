@@ -26,6 +26,23 @@
 # expected, no units expected, non-numeric units, malformed JSON, not an
 # object, no record.json, no record, a bad sha, the floor, no jq), always
 # exit 0, the answer also in $GITHUB_OUTPUT; --any-scope accepts scope gate.
+# build --base (a carried record): the runner lists the base's units in a
+# worktree of the base and the head's must-run units from the base's report
+# ledgers, cipkgs is asked whether the affected rule answers ALL, the
+# verifier gets the base, both listings, the base's reports and the facts
+# (ancestor, changed files, ALL), reports.txt names both commits' report
+# branches, both worktrees are removed; refused with no base report, when
+# the runner refuses the carried listing, and on a bad --base. check:
+# a carried record is gated=false for GitHub's question and gated=true with
+# --any-scope; a carried record with a bad base, and a full record naming a
+# base, are false. L-445 (the kcomp and kcbuild cases): a carried record from
+# a base's completed record (refs/gate-records-completed) whose failed units
+# are its base_failed units is true; a short base_failed list, a unit not
+# passed here, a base that did not complete, a carried base, a completed base
+# named as a passing one, no completed record, a base before the last tag and
+# a change to scripts/ci are false; a completed record is never a passing
+# one; build --completed publishes only to refs/gate-records-completed, and
+# build --base takes the completed record when there is no passing one.
 # add-images: a child commit carrying the other two files unchanged, a
 # repeat is a no-op, no record and a bad image spec are refused, an image
 # with no registry copy needs --source ops-vm-build and is recorded with it,
@@ -66,8 +83,9 @@ bad() {
 }
 
 # A private git: no user or system config, no hooks, a known identity.
-unset GITHUB_OUTPUT GITHUB_SHA TESTRUNNER GATEDRIVER GATE_RECORD_MIN_UNITS GIT_DIR GIT_WORK_TREE \
-  GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL STUB_TR_FAIL STUB_GD_FAIL STUB_RACE STUB_SCOPE
+unset GITHUB_OUTPUT GITHUB_SHA TESTRUNNER GATEDRIVER CIPKGS GATE_RECORD_MIN_UNITS SBO_OPS_TEST GIT_DIR GIT_WORK_TREE \
+  GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL STUB_TR_FAIL STUB_GD_FAIL STUB_RACE STUB_SCOPE \
+  STUB_TR_CARRY_FAIL STUB_ALL
 export HOME="$T/home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$T/home/.gitconfig"
 mkdir -p "$HOME"
 # Outside every repository: this script's own checkout is not the fixture.
@@ -91,6 +109,20 @@ echo "cwd=$(pwd) head=$(git rev-parse HEAD) args=$*" >>"$STUB_LOG/testrunner.log
 if [ "${STUB_TR_FAIL:-}" = 1 ]; then
   echo "flag provided but not defined: -list-units" >&2
   exit 2
+fi
+if [ "$1 $2" = "gate --rerun-failed-from" ]; then
+  # The carried listing: every --base-ledger must be a file.
+  prev=""
+  for a in "$@"; do
+    if [ "$prev" = --base-ledger ] && [ ! -f "$a" ]; then echo "stub testrunner: no ledger $a" >&2; exit 2; fi
+    prev=$a
+  done
+  if [ "${STUB_TR_CARRY_FAIL:-}" = 1 ]; then
+    echo "a carried gate of x from y is refused: the affected rule answers ALL for this diff" >&2
+    exit 1
+  fi
+  printf 'go:internal/b\nvet:no_obs\n'
+  exit 0
 fi
 [ "$1 $2" = "gate --full" ] || { echo "stub testrunner: unexpected $*" >&2; exit 2; }
 home=""
@@ -116,6 +148,11 @@ declare -A f=()
 images=()
 while [ $# -gt 0 ]; do
   case $1 in
+    --base-is-ancestor | --affected-all | --completed)
+      f[${1#--}]=1
+      shift
+      continue
+      ;;
     --image) images+=("$2") ;;
     --*) f[${1#--}]=$2 ;;
   esac
@@ -136,12 +173,25 @@ case $verb in
     cp "${f[host-checks]}" "$STUB_LOG/host-checks.seen"
     cp "${f[expected]}" "$STUB_LOG/expected.seen"
     printf '%s\n' "${f[driver]}" >"$STUB_LOG/driver.seen"
+    rm -rf "$STUB_LOG/base-reports.copy" "$STUB_LOG/carry.seen"
+    if [ -n "${f[base]:-}" ]; then
+      cp -r "${f[base-reports]}" "$STUB_LOG/base-reports.copy"
+      cp "${f[base-expected]}" "$STUB_LOG/base-expected.seen"
+      cp "${f[must-run]}" "$STUB_LOG/must-run.seen"
+      printf 'base=%s changed=%s ancestor=%s all=%s baserec=%s\n' "${f[base]}" "${f[changed-files]}" "${f[base-is-ancestor]:-0}" "${f[affected-all]:-0}" "$(jq -r .sha "${f[base-record]}")" >"$STUB_LOG/carry.seen"
+    fi
     mkdir -p "${f[out-dir]}"
-    jq -n --arg sha "${f[sha]}" --arg driver "${f[driver]}" --arg scope "${STUB_SCOPE:-release}" '{
+    jq -n --arg sha "${f[sha]}" --arg driver "${f[driver]}" --arg scope "${STUB_SCOPE:-release}" --arg base "${f[base]:-}" '{
       version: 1, sha: $sha, mode: "full", verdict: "GATE PASS", gate_run: "tr-20261121-000000-abcdef",
       ledger_digest: "sha256:00", units_pass: 600, units_env_known: 2, driver: $driver,
       gated_at: "2026-11-21T00:00:00Z", images: null, scope: $scope, source: "shard-reports",
-      units_expected: 602}' >"${f[out-dir]}/record.json"
+      units_expected: 602} + (if $base == "" then {} else {mode: "carried", base: $base, units_carried: 590} end)' >"${f[out-dir]}/record.json"
+    if [ "${f[completed]:-}" = 1 ]; then
+      : >"$STUB_LOG/completed.seen"
+      jq '.verdict = "GATE FAIL" | .images = [] | .units_failed = 2 | .units_expected = 604
+        | .failed = [{unit: "go:internal/a", result: "fail"}, {unit: "go:internal/b", result: "fail"}]' \
+        "${f[out-dir]}/record.json" >"${f[out-dir]}/r.tmp" && mv "${f[out-dir]}/r.tmp" "${f[out-dir]}/record.json"
+    fi
     printf 'unit\tcommit\tresult\n' >"${f[out-dir]}/ledger.snapshot.tsv"
     paste -sd' ' "$STUB_LOG/reports.seen" >"${f[out-dir]}/reports.txt"
     ;;
@@ -172,8 +222,15 @@ case $verb in
     ;;
 esac
 EOF
-chmod +x "$T/bin/testrunner" "$T/bin/gatedriver"
-export TESTRUNNER="$T/bin/testrunner" GATEDRIVER="$T/bin/gatedriver"
+cat >"$T/bin/cipkgs" <<'STUB'
+#!/usr/bin/env bash
+# stub cipkgs: affected --carry <base> <head>
+echo "cwd=$(pwd) head=$(git rev-parse HEAD) args=$*" >>"$STUB_LOG/cipkgs.log"
+[ "$1 $2" = "affected --carry" ] || { echo "stub cipkgs: unexpected $*" >&2; exit 2; }
+if [ "${STUB_ALL:-}" = 1 ]; then echo ALL; else printf 'internal/b\ntests/invariant\n'; fi
+STUB
+chmod +x "$T/bin/testrunner" "$T/bin/gatedriver" "$T/bin/cipkgs"
+export TESTRUNNER="$T/bin/testrunner" GATEDRIVER="$T/bin/gatedriver" CIPKGS="$T/bin/cipkgs"
 
 # ---------------------------------------------------------------- fixture
 
@@ -215,7 +272,8 @@ push_report() { # push_report <sha> <name> [flat]: a report branch on origin
   git -C "$d" push -q "$ORIGIN" "HEAD:refs/heads/claude/gate-results/${1:0:10}/$2"
 }
 
-# publish_raw <ref sha> <record.json text, or -none>: a hand-made record.
+# publish_raw <ref sha> <record.json text, or -none> [<namespace>]: a
+# hand-made record at <namespace>/<sha> (default refs/gate-records).
 publish_raw() {
   local blobs="" b
   if [ "$2" != -none ]; then
@@ -227,7 +285,7 @@ publish_raw() {
   local tree c
   tree=$(printf '%s' "$blobs" | git -C "$CLONE" mktree)
   c=$(git -C "$CLONE" commit-tree "$tree" -m raw)
-  git -C "$CLONE" push -q -f origin "$c:refs/gate-records/$1"
+  git -C "$CLONE" push -q -f origin "$c:${3:-refs/gate-records}/$1"
 }
 
 fake() { printf '%040x' "$1"; }
@@ -533,6 +591,136 @@ else
   show_io
 fi
 
+
+# 14. build --base: a carried record of HEADC from BASEC (BASEC <- HEADC on
+# branch carry, after CAND3), and SIDEC, a child of BASEC beside HEADC.
+git -C "$SEED" checkout -q -b carry "$CAND3"
+echo base >"$SEED/base.txt"
+git -C "$SEED" add -A
+git -C "$SEED" commit -qm base
+BASEC=$(git -C "$SEED" rev-parse HEAD)
+echo head >"$SEED/head.txt"
+echo more >>"$SEED/base.txt"
+git -C "$SEED" add -A
+git -C "$SEED" commit -qm head
+HEADC=$(git -C "$SEED" rev-parse HEAD)
+git -C "$SEED" checkout -q -b side "$BASEC"
+echo side >"$SEED/side.txt"
+git -C "$SEED" add -A
+git -C "$SEED" commit -qm side
+SIDEC=$(git -C "$SEED" rev-parse HEAD)
+git -C "$SEED" push -q "$ORIGIN" carry side
+git -C "$CLONE" fetch -q origin carry side
+push_gate_report() { # push_gate_report <sha> <name> <shard> [base]: a gate-scope report; prints its commit
+  local d="$T/grep-$1-$2"
+  rm -rf "$d"
+  git init -q "$d"
+  mkdir -p "$d/gate-results/$2"
+  jq -n --arg sha "$1" --arg shard "$3" --arg base "${4:-}" '{version: 1, purpose: "sbo-gate-shard-report-v1", sha: $sha,
+    shard: $shard, scope: "gate", omit_scope: "distro", host_class: "cloud", verdict: "GATE PASS", runs: ["tr-1"],
+    units: 1, host_checks: [], started_at: "2026-11-21T00:00:00Z", finished_at: "2026-11-21T00:10:00Z"}
+    + (if $base == "" then {} else {base: $base} end)' >"$d/gate-results/$2/report.json"
+  printf 'go:internal/a\t%s\tpass\t1\tcloud\t2026-11-21T00:00:00Z\ttr-1\tgate\n' "$1" >"$d/gate-results/$2/ledger.tsv"
+  git -C "$d" add -A
+  git -C "$d" commit -qm "report $2"
+  git -C "$d" push -q -f "$ORIGIN" "HEAD:refs/heads/claude/gate-results/${1:0:10}/$2"
+  git -C "$d" rev-parse HEAD
+}
+push_gate_report "$HEADC" shard-1-of-1 1/1 "$BASEC" >/dev/null
+
+# L-439: the base must have a published full record before anything else.
+STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+if [ $rc -eq 3 ] && has "the base $BASEC has no gate record" && has "run the full gate" && clean_clone; then
+  ok "build --base refuses a base with no published record (L-439)"
+else
+  bad "build --base, a base with no record"
+  show_io
+fi
+publish_raw "$BASEC" "$(good_json "$BASEC" '.scope = "gate"')"
+
+STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+if [ $rc -eq 3 ] && has "no report branches claude/gate-results/${BASEC:0:10}/*" && has "the base needs a full gate first" && clean_clone; then
+  ok "build --base refuses a base with no report branch"
+else
+  bad "build --base without the base's reports"
+  show_io
+fi
+
+BR1=$(push_gate_report "$BASEC" shard-1-of-2 1/2)
+push_gate_report "$BASEC" shard-2-of-2 2/2 >/dev/null
+: >"$T/log/testrunner.log"
+: >"$T/log/cipkgs.log"
+STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+C5=$(tr -d '\n' <"$T/out")
+if [ $rc -eq 0 ] && [[ $C5 =~ ^[0-9a-f]{40}$ ]] && [ -z "$(remote_tip "$HEADC")" ] && clean_clone &&
+  [ "$(git -C "$CLONE" show "$C5:record.json" | jq -r '.mode + " " + .base')" = "carried $BASEC" ]; then
+  ok "build --base builds a carried record, publishes nothing with --no-push and leaves no worktree"
+else
+  bad "build --base"
+  show_io
+fi
+mapfile -t trl <"$T/log/testrunner.log"
+if [ ${#trl[@]} -eq 3 ] && [[ ${trl[0]} == *"head=$HEADC args=gate --full --omit-scope distro --list-units --home "* ]] &&
+  [[ ${trl[1]} == *"head=$BASEC args=gate --full --omit-scope distro --list-units --home "* ]] &&
+  [[ ${trl[2]} == *"head=$HEADC args=gate --rerun-failed-from $BASEC --base-ledger "*"/shard-1-of-2/ledger.tsv --base-ledger "*"/shard-2-of-2/ledger.tsv --omit-scope distro --list-units --home "* ]] &&
+  [[ ${trl[1]} != *"cwd=$CLONE "* ]] && [[ ${trl[2]} != *"cwd=$CLONE "* ]]; then
+  ok "build --base lists the head's units, the base's units in a worktree of the base, and the must-run units from the base's ledgers"
+else
+  bad "the runner calls of build --base"
+  printf '  %s\n' "${trl[@]}"
+fi
+if [[ $(cat "$T/log/cipkgs.log") == *"head=$HEADC args=affected --carry $BASEC $HEADC"* ]] &&
+  [ "$(cat "$T/log/carry.seen")" = "base=$BASEC changed=2 ancestor=1 all=0 baserec=$BASEC" ] &&
+  grep -qx 'vet:no_obs' "$T/log/must-run.seen" && grep -qx 'go:internal/b' "$T/log/base-expected.seen" &&
+  [ "$(cd "$T/log/base-reports.copy" && echo *)" = "shard-1-of-2 shard-2-of-2" ] &&
+  [ "$(cat "$T/log/reports.seen")" = "shard-1-of-1" ]; then
+  ok "build --base hands the verifier the base, both listings, the base's reports and record, and the facts (ancestor, 2 changed files, not ALL; cipkgs affected --carry)"
+else
+  bad "the verifier inputs of build --base"
+  cat "$T/log/carry.seen" "$T/log/cipkgs.log" "$T/log/reports.seen" 2>&1 | sed 's/^/  /'
+fi
+rt=$(git -C "$CLONE" show "$C5:reports.txt")
+if grep -qF "$(printf 'branch\t%s\tclaude/gate-results/%s/shard-1-of-1\t' "$HEADC" "${HEADC:0:10}")" <<<"$rt" &&
+  grep -qF "$(printf 'branch\t%s\tclaude/gate-results/%s/shard-1-of-2\t%s' "$BASEC" "${BASEC:0:10}" "$BR1")" <<<"$rt" &&
+  has "gated=false" && has "check --any-scope"; then
+  ok "reports.txt names the head's and the base's report branches; check answers false, production accepts"
+else
+  bad "reports.txt of a carried record"
+  printf '%s\n' "$rt" | sed 's/^/  /'
+  show_io
+fi
+
+STUB_ALL=1 STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+if [ $rc -eq 0 ] && [ "$(cat "$T/log/carry.seen")" = "base=$BASEC changed=2 ancestor=1 all=1 baserec=$BASEC" ]; then
+  ok "build --base tells the verifier when the affected rule answers ALL (the verifier refuses)"
+else
+  bad "build --base with cipkgs ALL"
+  show_io
+fi
+
+publish_raw "$SIDEC" "$(good_json "$SIDEC" '.scope = "gate"')"
+STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$SIDEC"
+if [ $rc -eq 3 ] && has "the base $SIDEC is not an ancestor of $HEADC" && clean_clone; then
+  ok "build --base refuses a base that is not an ancestor, before the verifier"
+else
+  bad "build --base, not an ancestor"
+  show_io
+fi
+
+STUB_TR_CARRY_FAIL=1 STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+if [ $rc -eq 3 ] && has "listing the carried units of $HEADC from $BASEC failed" && has "answers ALL" && clean_clone; then
+  ok "build --base refuses when the runner refuses the carried listing, and says why"
+else
+  bad "build --base with a refusing runner"
+  show_io
+fi
+
+run "$CLONE" build "$HEADC" --base "$HEADC"
+r1=$rc
+run "$CLONE" build "$HEADC" --base "${BASEC:0:10}"
+r2=$rc
+if [ "$r1 $r2" = "2 2" ]; then ok "build --base of the commit itself or of a short sha exits 2"; else bad "build --base usage exits: $r1 $r2"; fi
+
 # ---------------------------------------------------------------- check
 
 why=""
@@ -583,6 +771,343 @@ case_record false "no units expected" '.units_expected = 0' "units_expected 0, w
 case_record false "units_expected missing" 'del(.units_expected)' "is not a number"
 case_record false "units_pass a string" '.units_pass = "600"' "is not a number"
 case_record false "a failing gate with --any-scope" '.verdict = "GATE FAIL"' 'verdict "GATE FAIL"' --any-scope
+CB=$(fake 777)
+case_record false "a carried record whose base has no record" ".mode = \"carried\" | .base = \"$CB\" | .units_carried = 590" "the base $CB has no gate record"
+case_record false "a carried record with no base" '.mode = "carried" | .units_carried = 590' "a carried record whose base null is not another full commit sha" --any-scope
+case_record false "a carried record from a short sha" '.mode = "carried" | .base = "abc"' 'a carried record whose base "abc"' --any-scope
+case_record false "a carried record of its own commit" '.mode = "carried" | .base = .sha' "is not another full commit sha" --any-scope
+case_record false "a carried record with a non-numeric count" ".mode = \"carried\" | .base = \"$CB\" | .units_carried = \"590\"" "units_carried is not a number" --any-scope
+case_record false "a full record naming a base" ".base = \"$CB\"" 'a "full" record names a base' --any-scope
+
+# L-439 (GATE-CARRY-1 as ruled): a carried record counts for GitHub's
+# question and release.sh's gated verdict like a full one, when its base
+# holds. A chain on branch kchain (after HEADC), each Kn a real commit:
+#   K1 full  K2 (tag v9.0.0)  K3 full  KG full, scope gate  K4 full, GATE FAIL
+#   K5 no record  K6 carried from K3 (tag v9.1.0, on itself)
+#   K7 carried from K6  K8 carried from K1  K9 from K4  K10 from K5
+#   K11 from KG  K12 from KS (KS a full child of K3 beside the chain)
+#   KG2 full, scope gate  K13 carried from KG2, scope gate
+kc() { # kc <name>: a commit on the seed's current branch; prints its sha
+  echo "$1" >"$SEED/k.txt"
+  git -C "$SEED" add -A
+  git -C "$SEED" commit -qm "$1"
+  git -C "$SEED" rev-parse HEAD
+}
+git -C "$SEED" checkout -q -b kchain "$HEADC"
+K1=$(kc k1)
+K2=$(kc k2)
+git -C "$SEED" tag -a v9.0.0 -m v9.0.0 "$K2"
+K3=$(kc k3)
+KG=$(kc kg)
+K4=$(kc k4)
+K5=$(kc k5)
+K6=$(kc k6)
+git -C "$SEED" tag v9.1.0 "$K6"
+K7=$(kc k7)
+K8=$(kc k8)
+K9=$(kc k9)
+K10=$(kc k10)
+K11=$(kc k11)
+K12=$(kc k12)
+KG2=$(kc kg2)
+K13=$(kc k13)
+git -C "$SEED" checkout -q -b kside "$K3"
+KS=$(kc ks)
+git -C "$SEED" push -q "$ORIGIN" kchain kside v9.0.0 v9.1.0
+git -C "$CLONE" fetch -q --no-tags origin kchain kside
+carried_json() { good_json "$1" ".mode = \"carried\" | .base = \"$2\" | .units_carried = 590${3:+ | $3}"; }
+publish_raw "$K1" "$(good_json "$K1")"
+publish_raw "$K3" "$(good_json "$K3")"
+publish_raw "$KG" "$(good_json "$KG" '.scope = "gate"')"
+publish_raw "$K4" "$(good_json "$K4" '.verdict = "GATE FAIL"')"
+publish_raw "$KS" "$(good_json "$KS")"
+publish_raw "$K6" "$(carried_json "$K6" "$K3")"
+publish_raw "$K7" "$(carried_json "$K7" "$K6")"
+publish_raw "$K8" "$(carried_json "$K8" "$K1")"
+publish_raw "$K9" "$(carried_json "$K9" "$K4")"
+publish_raw "$K10" "$(carried_json "$K10" "$K5")"
+publish_raw "$K11" "$(carried_json "$K11" "$KG")"
+publish_raw "$K12" "$(carried_json "$K12" "$KS")"
+publish_raw "$KG2" "$(good_json "$KG2" '.scope = "gate"')"
+publish_raw "$K13" "$(carried_json "$K13" "$KG2" '.scope = "gate"')"
+
+why="a gate carried from $K3 (590 units carried) passed $K6"
+expect_check true "a carried record from a full base after the last release (GitHub's question)" "$CLONE" "$K6"
+expect_check true "the same with --any-scope" "$CLONE" "$K6" --any-scope
+if ! git -C "$CLONE" for-each-ref --format='%(refname)' refs/gate-record-tmp/ | grep -q . &&
+  [ -z "$(git -C "$CLONE" tag -l 'v9.*')" ]; then
+  ok "check leaves no temporary tag refs and never writes the clone's own tags"
+else
+  bad "check left refs behind"
+  git -C "$CLONE" for-each-ref refs/gate-record-tmp/ refs/tags/ | sed 's/^/  /'
+fi
+git clone -q --depth=1 --no-tags "file://$ORIGIN" "$T/kshallow"
+expect_check true "the carried record from a shallow clone (deepened to check the base)" "$T/kshallow" "$K6"
+why="a carried chain is one level deep"
+expect_check false "carried from a carried record" "$CLONE" "$K7"
+expect_check false "carried from a carried record, --any-scope" "$CLONE" "$K7" --any-scope
+why="the release tag(s) v9.0.0 v9.1.0 are reachable from $K8 but not from the base $K1"
+expect_check false "a base before the last release tag" "$CLONE" "$K8"
+why='verdict "GATE FAIL"'
+expect_check false "a base whose full gate failed" "$CLONE" "$K9"
+why="the base $K5 has no gate record"
+expect_check false "a base with no record" "$CLONE" "$K10"
+why='scope "gate", want release'
+expect_check false "a base of another scope" "$CLONE" "$K11"
+why="the base $KS is not an ancestor of $K12"
+expect_check false "a base beside the commit" "$CLONE" "$K12"
+why='scope "gate", want release;'
+expect_check false "a gate-scope carried record (GitHub's question)" "$CLONE" "$K13"
+why="a gate carried from $KG2 (590 units carried) passed $K13 (scope gate"
+expect_check true "a gate-scope carried record from a gate-scope base with --any-scope" "$CLONE" "$K13" --any-scope
+
+# Review round 1, finding 1: a carried record's change may not touch the
+# gate's own tooling (gate-record.sh carry_frozen_re: tools/testrunner,
+# tools/gatedriver, scripts/ci, a go.mod or go.sum anywhere, go.work,
+# .golangci.yml), since the selection and the verifier run from that tree.
+# KB is a full release record after every tag; each KF* is a child of KB on
+# its own branch, carried from KB, touching one path.
+git -C "$SEED" checkout -q -b kfrozen "$K13"
+mkdir -p "$SEED/scripts/ci"
+echo moved >"$SEED/scripts/ci/moved.sh"
+KB=$(kc kb)
+fz() { # fz <name> <path> [rename-from]: a child of KB touching <path>; prints its sha
+  git -C "$SEED" checkout -q -B "kf-$1" "$KB"
+  mkdir -p "$SEED/$(dirname "$2")"
+  if [ -n "${3:-}" ]; then
+    git -C "$SEED" mv "$3" "$2"
+  else
+    echo "$1" >>"$SEED/$2"
+  fi
+  git -C "$SEED" add -A
+  git -C "$SEED" commit -qm "$1"
+  git -C "$SEED" rev-parse HEAD
+}
+KFTR=$(fz tr tools/testrunner/carrysel.go)
+KFGD=$(fz gd tools/gatedriver/reports/reports.go)
+KFCI=$(fz ci scripts/ci/gate-commands.tsv)
+KFMOD=$(fz mod go.mod)
+KFSUM=$(fz sum sdk/go/go.sum)
+KFLINT=$(fz lint .golangci.yml)
+KFREN=$(fz ren other/moved.sh scripts/ci/moved.sh)
+KFOK=$(fz ok docs/notes.md)
+git -C "$SEED" push -q "$ORIGIN" kfrozen kf-tr kf-gd kf-ci kf-mod kf-sum kf-lint kf-ren kf-ok
+git -C "$CLONE" fetch -q --no-tags origin kfrozen kf-tr kf-gd kf-ci kf-mod kf-sum kf-lint kf-ren kf-ok
+publish_raw "$KB" "$(good_json "$KB")"
+for s in "$KFTR" "$KFGD" "$KFCI" "$KFMOD" "$KFSUM" "$KFLINT" "$KFREN" "$KFOK"; do publish_raw "$s" "$(carried_json "$s" "$KB")"; done
+why="touches the gate's own tooling (tools/testrunner/carrysel.go)"
+expect_check false "a carried record whose change touches tools/testrunner" "$CLONE" "$KFTR"
+why="touches the gate's own tooling (tools/gatedriver/reports/reports.go)"
+expect_check false "a carried record whose change touches tools/gatedriver, --any-scope" "$CLONE" "$KFGD" --any-scope
+why="touches the gate's own tooling (scripts/ci/gate-commands.tsv)"
+expect_check false "a carried record whose change touches scripts/ci/gate-commands.tsv" "$CLONE" "$KFCI"
+why="touches the gate's own tooling (go.mod)"
+expect_check false "a carried record whose change touches go.mod" "$CLONE" "$KFMOD"
+why="touches the gate's own tooling (sdk/go/go.sum)"
+expect_check false "a carried record whose change touches a nested go.sum" "$CLONE" "$KFSUM"
+why="touches the gate's own tooling (.golangci.yml)"
+expect_check false "a carried record whose change touches .golangci.yml" "$CLONE" "$KFLINT"
+why="touches the gate's own tooling (scripts/ci/moved.sh)"
+expect_check false "a carried record whose change renames a file out of scripts/ci (the old path counts)" "$CLONE" "$KFREN"
+why="a gate carried from $KB (590 units carried) passed $KFOK"
+expect_check true "a carried record whose change touches none of the tooling" "$CLONE" "$KFOK"
+
+# build --base refuses the same change before any slow step.
+git -C "$SEED" checkout -q -B kf-build "$KG2"
+mkdir -p "$SEED/tools/gatedriver"
+echo b >>"$SEED/tools/gatedriver/main.go"
+git -C "$SEED" add -A
+git -C "$SEED" commit -qm kfbuild
+KFB=$(git -C "$SEED" rev-parse HEAD)
+git -C "$SEED" push -q "$ORIGIN" kf-build
+git -C "$CLONE" fetch -q --no-tags origin kf-build
+push_gate_report "$KFB" shard-1-of-1 1/1 "$KG2" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$KFB" --omit-scope distro --no-push --base "$KG2"
+if [ $rc -eq 3 ] && has "touches the gate's own tooling (tools/gatedriver/main.go)" && has "run the full gate" && clean_clone; then
+  ok "build --base refuses a change to the gate's own tooling (review round 1, finding 1)"
+else
+  bad "build --base, a change to tools/gatedriver"
+  show_io
+fi
+
+# Review round 1, finding 4: a tag list git cannot produce refuses; it is
+# never an empty list (an empty list of the commit's tags passes the rule).
+# A git wrapper fails every for-each-ref that names $FAIL_TAGS_OF.
+REAL_GIT=$(command -v git)
+mkdir -p "$T/gitwrap"
+cat >"$T/gitwrap/git" <<GW
+#!/usr/bin/env bash
+if [ "\${1:-}" = for-each-ref ] && [ -n "\${FAIL_TAGS_OF:-}" ]; then
+  for a in "\$@"; do
+    if [ "\$a" = "\$FAIL_TAGS_OF" ]; then
+      echo "fatal: simulated for-each-ref failure" >&2
+      exit 128
+    fi
+  done
+fi
+exec "$REAL_GIT" "\$@"
+GW
+chmod +x "$T/gitwrap/git"
+why="cannot list the release tags"
+PATH="$T/gitwrap:$PATH" FAIL_TAGS_OF=$K8 expect_check false "a carried record whose tag list cannot be read (a base before the last release)" "$CLONE" "$K8"
+PATH="$T/gitwrap:$PATH" FAIL_TAGS_OF=$K6 expect_check false "a carried record whose tag list cannot be read (a good base)" "$CLONE" "$K6"
+
+# Operator ruling L-445: a carried record may take a base whose full gate
+# completed with failures, through the base's completed record at
+# refs/gate-records-completed/<base>, when every failed unit ran again and
+# passed. A chain on branch kcomp (after every tag so far), each a real
+# commit:
+#   KC completed (fa, fb failed)  KCN completed, a not_run entry
+#   KCX "completed" of mode carried  KCI completed, short of expected
+#   KC1 from KC (base_failed fa fb)  KC2 from KC (base_failed fa only)
+#   KC3 from KC (fb env_known here)  KC4 from KCN  KC5 from KCX
+#   KC6 from KC claiming a passing base  KC7 from KM (no record at all)
+#   KC8 from KCI  KCT (tag v9.2.0)  KC9 from KC, after the tag
+#   KCF from KC on its own branch, touching scripts/ci
+git -C "$SEED" checkout -q -b kcomp "$KFOK"
+KC=$(kc kc)
+KCN=$(kc kcn)
+KCX=$(kc kcx)
+KCI=$(kc kci)
+KM=$(kc km)
+KC1=$(kc kc1)
+KC2=$(kc kc2)
+KC3=$(kc kc3)
+KC4=$(kc kc4)
+KC5=$(kc kc5)
+KC6=$(kc kc6)
+KC7=$(kc kc7)
+KC8=$(kc kc8)
+KCT=$(kc kct)
+git -C "$SEED" tag v9.2.0 "$KCT"
+KC9=$(kc kc9)
+git -C "$SEED" checkout -q -b kcomp-frozen "$KC1"
+mkdir -p "$SEED/scripts/ci"
+echo f >>"$SEED/scripts/ci/gate-shard.sh"
+git -C "$SEED" add -A
+git -C "$SEED" commit -qm kcf
+KCF=$(git -C "$SEED" rev-parse HEAD)
+git -C "$SEED" push -q "$ORIGIN" kcomp kcomp-frozen v9.2.0
+git -C "$CLONE" fetch -q --no-tags origin kcomp kcomp-frozen
+CNS=refs/gate-records-completed
+completed_json() { # completed_json <sha> [jq filter]: a completed record, fa and fb failed
+  good_json "$1" '.verdict = "GATE FAIL" | .images = [] | .units_failed = 2 | .units_expected = 604
+    | .failed = [{unit: "fa", result: "fail"}, {unit: "fb", result: "fail"}]'"${2:+ | $2}"
+}
+BF='.base_verdict = "GATE FAIL" | .base_failed = [{unit: "fa", base_result: "fail", head_result: "pass"}, {unit: "fb", base_result: "fail", head_result: "pass"}]'
+publish_raw "$KC" "$(completed_json "$KC")" "$CNS"
+publish_raw "$KCN" "$(completed_json "$KCN" '.failed[1].result = "not_run"')" "$CNS"
+publish_raw "$KCX" "$(completed_json "$KCX" ".mode = \"carried\" | .base = \"$KC\"")" "$CNS"
+publish_raw "$KCI" "$(completed_json "$KCI" '.units_expected = 700')" "$CNS"
+publish_raw "$KC1" "$(carried_json "$KC1" "$KC" "$BF")"
+publish_raw "$KC2" "$(carried_json "$KC2" "$KC" "$BF | .base_failed |= .[:1]")"
+publish_raw "$KC3" "$(carried_json "$KC3" "$KC" "$BF | .base_failed[1].head_result = \"env_known\"")"
+publish_raw "$KC4" "$(carried_json "$KC4" "$KCN" "$BF")"
+publish_raw "$KC5" "$(carried_json "$KC5" "$KCX" "$BF")"
+publish_raw "$KC6" "$(carried_json "$KC6" "$KC")"
+publish_raw "$KC7" "$(carried_json "$KC7" "$KM" "$BF")"
+publish_raw "$KC8" "$(carried_json "$KC8" "$KCI" "$BF")"
+publish_raw "$KC9" "$(carried_json "$KC9" "$KC" "$BF")"
+publish_raw "$KCF" "$(carried_json "$KCF" "$KC" "$BF")"
+# A completed record put where a passing one goes is refused by its verdict.
+publish_raw "$KCT" "$(completed_json "$KCT")"
+
+why="a gate carried from $KC (590 units carried; its full gate failed fa fb, each run again here and passed) passed $KC1"
+expect_check true "L-445: carried from a completed base, every failed unit run again and passed" "$CLONE" "$KC1"
+expect_check true "L-445: the same with --any-scope" "$CLONE" "$KC1" --any-scope
+why="the record's base_failed units are not the failed units of the base's completed record"
+expect_check false "L-445: a failed unit of the base missing from base_failed (not in the carried run)" "$CLONE" "$KC2"
+why='a base_failed entry is not {unit, base_result "fail", head_result "pass"}'
+expect_check false "L-445: a failed unit that did not pass here (env_known)" "$CLONE" "$KC3"
+why='a failed entry is not {unit, result "fail"} (a not_run or infra_failed unit means the gate did not complete)'
+expect_check false "L-445: a base whose gate did not complete (a not_run unit)" "$CLONE" "$KC4"
+why="a carried chain is one level deep"
+expect_check false "L-445: carried from a carried base" "$CLONE" "$KC5"
+why="the base $KC has no gate record (refs/gate-records/$KC"
+expect_check false "L-445: a completed base named as a passing one (fail closed)" "$CLONE" "$KC6"
+why="the base $KM has no completed record"
+expect_check false "L-445: base_verdict GATE FAIL with no completed record" "$CLONE" "$KC7"
+why="the gate did not complete"
+expect_check false "L-445: a completed record short of its expected units" "$CLONE" "$KC8"
+why="the release tag(s) v9.2.0 are reachable from $KC9 but not from the base $KC"
+expect_check false "L-445: a completed base before the last release tag" "$CLONE" "$KC9"
+why="touches the gate's own tooling (scripts/ci/gate-shard.sh)"
+expect_check false "L-445: a carried record from a completed base whose change touches scripts/ci" "$CLONE" "$KCF"
+why="no gate record for $KC"
+expect_check false "L-445: the completed commit itself has no passing record" "$CLONE" "$KC"
+why='verdict "GATE FAIL", want "GATE PASS"'
+expect_check false "L-445: a completed record at refs/gate-records is refused by its verdict" "$CLONE" "$KCT" --any-scope
+why='a passing record names failed units'
+case_record false "L-445: a passing record naming failed units" '.units_failed = 1 | .failed = [{unit: "fa", result: "fail"}]' "$why" --any-scope
+case_record false "L-445: a full record naming base_failed" "$BF" "names a base_verdict or base_failed" --any-scope
+case_record false "L-445: a base_failed unit with a trailing newline (as Go refuses it)" \
+  ".mode = \"carried\" | .base = \"$KC\" | .units_carried = 590 | $BF | .base_failed[0].unit = \"fa\\n\"" \
+  'a base_failed entry is not {unit' --any-scope
+
+# build --completed: the completed record goes to refs/gate-records-completed,
+# the verifier is told --completed and expects no host check; check of the
+# commit stays false; build --base takes it as the base when there is no
+# passing record.
+git -C "$SEED" checkout -q -b kcbuild "$KC1"
+KB1=$(kc kb1)
+KB2=$(kc kb2)
+git -C "$SEED" push -q "$ORIGIN" kcbuild
+git -C "$CLONE" fetch -q --no-tags origin kcbuild
+push_gate_report "$KB1" shard-1-of-2 1/2 >/dev/null
+push_gate_report "$KB1" shard-2-of-2 2/2 >/dev/null
+rm -f "$T/log/completed.seen"
+run "$CLONE" build "$KB1" --completed
+KB1C=$(tr -d '\n' <"$T/out")
+if [ $rc -eq 0 ] && [ "$(git -C "$ORIGIN" rev-parse -q --verify "$CNS/$KB1")" = "$KB1C" ] && [ -z "$(remote_tip "$KB1")" ] &&
+  [ -f "$T/log/completed.seen" ] && [ ! -s "$T/log/host-checks.seen" ] && has "a completed record: check and production refuse it" &&
+  [ "$(git -C "$CLONE" show "$KB1C:record.json" | jq -r '.verdict + " " + (.failed | length | tostring)')" = "GATE FAIL 2" ] && clean_clone; then
+  ok "build --completed publishes a completed record at $CNS/<sha>, never at refs/gate-records (L-445)"
+else
+  bad "build --completed"
+  show_io
+fi
+why="no gate record for $KB1" expect_check false "check of a commit with only a completed record" "$CLONE" "$KB1"
+run "$CLONE" show "$KB1" --completed
+if [ $rc -eq 0 ] && [ "$(jq -r .verdict "$T/out")" = "GATE FAIL" ]; then ok "show --completed prints the completed record"; else bad "show --completed"; show_io; fi
+run "$CLONE" build "$KB1" --completed --base "$KC"
+r1=$rc
+run "$CLONE" build "$KB1" --completed --adopt-legacy
+if [ "$r1 $rc" = "2 2" ]; then ok "build --completed with --base or --adopt-legacy exits 2"; else bad "build --completed usage exits: $r1 $rc"; fi
+push_gate_report "$KB2" shard-1-of-1 1/1 "$KB1" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$KB2" --omit-scope distro --no-push --base "$KB1"
+if [ $rc -eq 3 ] && has "is not a completed gate of $KB1 of scope gate" && clean_clone; then
+  ok "build --base checks a completed base's scope like a passing one's"
+else
+  bad "build --base, a completed base of another scope"
+  show_io
+fi
+publish_raw "$KB1" "$(completed_json "$KB1" '.scope = "gate"')" "$CNS"
+STUB_SCOPE=gate run "$CLONE" build "$KB2" --omit-scope distro --no-push --base "$KB1"
+if [ $rc -eq 0 ] && has "the base $KB1 has a completed record, not a passing one (L-445): its failed unit(s) fa fb must run again here and pass" &&
+  [ "$(cat "$T/log/carry.seen")" = "base=$KB1 changed=1 ancestor=1 all=0 baserec=$KB1" ] && clean_clone; then
+  ok "build --base takes the base's completed record when it has no passing one, and hands it to the verifier (L-445)"
+else
+  bad "build --base from a completed base"
+  show_io
+  cat "$T/log/carry.seen" 2>&1 | sed 's/^/  /'
+fi
+
+# release.sh's gated verdict reads the same check (scripts/ci/release-record.sh).
+rr_out=$(
+  # shellcheck source=scripts/ci/release-record.sh
+  . "$REPO_ROOT/scripts/ci/release-record.sh"
+  RECORD_ROOT=$REPO_ROOT RECORD_GIT=$CLONE RECORD_SCRIPT=$SCRIPT
+  a=no b=no
+  if record_workflow_gated ci-private.yml "$K6"; then a=yes; fi
+  RECORD_CHECKED_SHA=""
+  if record_workflow_gated ci-private.yml "$K7"; then b=yes; fi
+  echo "$a $b $RECORD_REASON"
+)
+if [[ $rr_out == "yes no "*"a carried chain is one level deep"* ]]; then
+  ok "release.sh: ci-private.yml is gated on a carried record, and not on one carried from a carried record"
+else
+  bad "release.sh gated on carried records: $rr_out"
+fi
 
 i=$((i + 1))
 s=$(fake "$i")
@@ -602,6 +1127,12 @@ why="no full commit sha" expect_check false "no sha and no \$GITHUB_SHA" "$CLONE
 why="unexpected argument" expect_check false "two shas" "$CLONE" "$CAND" "$CAND"
 GATE_RECORD_MIN_UNITS=1000 why="600 passing units, fewer than 1000" expect_check false "a floor above the passing units" "$CLONE" "$CAND"
 GATE_RECORD_MIN_UNITS=abc why="is not a number" expect_check false "a floor that is not a number" "$CLONE" "$CAND"
+# Fable review of v1.47.0, finding 7: the 500-unit floor is lowered only by
+# the test scripts' switch, never by an environment variable alone.
+GATE_RECORD_MIN_UNITS=0 why="is below the 500-unit floor" expect_check false "a floor below 500 without the test switch" "$CLONE" "$CAND"
+GATE_RECORD_MIN_UNITS=499 why="is below the 500-unit floor" expect_check false "a floor of 499 without the test switch" "$CLONE" "$CAND"
+SBO_OPS_TEST=1 GATE_RECORD_MIN_UNITS=0 why="a full gate passed $CAND" expect_check true "a floor below 500 under the test switch" "$CLONE" "$CAND"
+GATE_RECORD_MIN_UNITS=500 why="a full gate passed $CAND" expect_check true "a floor of exactly 500" "$CLONE" "$CAND"
 why=""
 mkdir -p "$T/nojq"
 ln -s "$(command -v git)" "$T/nojq/git"

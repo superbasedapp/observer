@@ -79,6 +79,27 @@ func OwnedHookBlock(a Agent, content string, exists bool) (HookBlock, error) {
 // any change to an owned entry, its event or its matcher does). grouped is the Claude Code
 // {matcher, hooks:[...]} shape; otherwise the entries sit in the arrays.
 func ownedBlockLines(content string, grouped bool, commandKey string) []string {
+	return blockLines(content, grouped, func(entry *jnode) bool { return ownedEntry(entry, commandKey) })
+}
+
+// ownedCommandTexts returns the command text of every owned entry of a hooks
+// map, in file order (the same walk as ownedBlockLines).
+func ownedCommandTexts(content string, grouped bool, commandKey string) []string {
+	var out []string
+	blockLines(content, grouped, func(entry *jnode) bool {
+		if ownedEntry(entry, commandKey) {
+			if c, ok := entry.get(commandKey).stringValue(); ok {
+				out = append(out, c)
+			}
+		}
+		return false
+	})
+	return out
+}
+
+// blockLines returns the canonical line of every entry of a hooks map that
+// keep accepts (see ownedBlockLines for the line shape).
+func blockLines(content string, grouped bool, keep func(entry *jnode) bool) []string {
 	root, err := parseJSON(content)
 	if err != nil || root.kind != jObject {
 		return nil
@@ -89,7 +110,7 @@ func ownedBlockLines(content string, grouped bool, commandKey string) []string {
 	}
 	var lines []string
 	add := func(event, matcher string, entry *jnode) {
-		if entry.kind == jObject && ownedEntry(entry, commandKey) {
+		if entry.kind == jObject && keep(entry) {
 			lines = append(lines, jString(event).raw+"\t"+jString(matcher).raw+"\t"+strings.Join(strings.Fields(entry.encode()), " "))
 		}
 	}

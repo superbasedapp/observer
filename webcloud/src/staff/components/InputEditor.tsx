@@ -5,18 +5,24 @@
 // value it replaces, asks for a reason and a tick, and checks the passkey.
 // The value is built and checked by lib/envelope (the signed body's rules).
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button } from "@shared/primitives/Button";
+import { Callout } from "@shared/primitives/Callout";
 import { Input } from "@shared/primitives/Input";
 import { Select } from "@shared/primitives/Select";
 import { Textarea } from "@shared/primitives/Textarea";
-import { deleteAvailability, setAvailability } from "../api";
+import { deleteAvailability, getAssistantCatalog, setAvailability } from "../api";
+import { staffKeys, useStaff, useStaffQuery } from "../session";
 import {
-  ASSISTANT_AGENTS,
   ASSISTANT_DEFAULTS,
   ASSISTANT_EFFORTS,
   ASSISTANT_NUMBER_RULES,
+  assistantWorstCase,
+  harnessWarning,
+  hostCount,
+  providerWarning,
+  type AssistantCatalog,
   INFERENCE_STATES,
   KEY_RE,
   PLATFORM_KEY,
@@ -45,12 +51,41 @@ export const SECTION_LABEL: Record<Section, string> = {
   assistant: "setup assistant settings",
 };
 
+/** useAssistantCatalog reads the hosts' assistant catalog when the console
+ *  serves it (feature assistant_hosts); null otherwise, and the editor then
+ *  checks only the row's own rules (the server still checks the hosts). */
+export function useAssistantCatalog(on: boolean): AssistantCatalog | null {
+  const staff = useStaff();
+  const q = useStaffQuery(on && staff.feature("assistant_hosts") ? staffKeys.assistant : null, getAssistantCatalog);
+  return q.data ?? null;
+}
+
+/** MODEL_MATCHES bounds the model select: the price list is long, so staff
+ *  search it first. */
+const MODEL_MATCHES = 200;
+
 /** AssistantFields edits the one assistant draft: the kill switch, the
- *  effort, the agent and the R-FB-4 caps (the model is each host's config,
- *  never this row's). A blank field keeps each host's
- *  [platform.assistant] value (the R-FB-4 default unless a host set its own). */
-export function AssistantFields({ draft, onChange }: { draft: AssistantDraft; onChange: (d: AssistantDraft) => void }) {
+ *  provider, model, harness and effort, and the R-FB-4 caps. A blank field
+ *  keeps each host's [platform.assistant] value (the R-FB-4 default unless a
+ *  host set its own). Every choice is marked by the hosts' newest reports
+ *  (catalog); one no host can serve is disabled with the reason. */
+export function AssistantFields({ draft, onChange, catalog }: { draft: AssistantDraft; onChange: (d: AssistantDraft) => void; catalog?: AssistantCatalog | null }) {
   const keep = (v: string | number) => `keep the host's (default ${v})`;
+  const [search, setSearch] = useState("");
+  const fresh = catalog?.fresh_hosts ?? 0;
+  const harness = catalog?.harnesses.find((h) => h.id === draft.harness);
+  const provider = catalog?.providers.find((p) => p.id === draft.provider);
+  const efforts = harness && harness.efforts.length > 0 ? harness.efforts : [...ASSISTANT_EFFORTS];
+  const warning = harnessWarning(draft, catalog);
+  const disclosure = providerWarning(draft, catalog);
+  const models = useMemo(() => {
+    const all = catalog?.models ?? [];
+    const q = search.trim().toLowerCase();
+    const hits = (q === "" ? all : all.filter((m) => m.id.toLowerCase().includes(q))).slice(0, MODEL_MATCHES);
+    const chosen = all.find((m) => m.id === draft.model);
+    return chosen && !hits.includes(chosen) ? [chosen, ...hits] : hits;
+  }, [catalog, search, draft.model]);
+  const usableEverywhere = (usable: number) => fresh === 0 || usable >= fresh;
   return (
     <div className="flex flex-col gap-3">
       <Select
@@ -63,20 +98,85 @@ export function AssistantFields({ draft, onChange }: { draft: AssistantDraft; on
         ]}
         help="Switching it off stops answers on the platform's key only; an org's own model key keeps working. This row can never switch on an assistant a host's config left off."
       />
-      <div className="flex flex-wrap items-end gap-3">
-        <Select
-          label="Effort"
-          value={draft.effort}
-          onChange={(e) => onChange({ ...draft, effort: e.target.value })}
-          options={[{ value: "", label: keep(ASSISTANT_DEFAULTS.effort) }, ...ASSISTANT_EFFORTS.map((v) => ({ value: v, label: v }))]}
-        />
-        <Select
-          label="Default agent"
-          value={draft.default_agent}
-          onChange={(e) => onChange({ ...draft, default_agent: e.target.value })}
-          options={[{ value: "", label: keep(ASSISTANT_DEFAULTS.default_agent) }, ...ASSISTANT_AGENTS.map((v) => ({ value: v, label: v }))]}
-        />
-      </div>
+      {catalog ? (
+        <>
+          <div className="flex flex-wrap items-end gap-3">
+            <Select
+              label="Provider"
+              value={draft.provider}
+              onChange={(e) => onChange({ ...draft, provider: e.target.value })}
+              options={[
+                { value: "", label: keep(ASSISTANT_DEFAULTS.provider) },
+                ...catalog.providers.map((p) => ({
+                  value: p.id,
+                  label: `${p.label} (${hostCount(p.usable_hosts, fresh)})`,
+                  disabled: !usableEverywhere(p.usable_hosts) && p.id !== draft.provider,
+                })),
+              ]}
+              help={provider && !usableEverywhere(provider.usable_hosts) ? Object.entries(provider.reasons).map(([h, w]) => `${h}: ${w}`).join("; ") : undefined}
+            />
+            <Select
+              label="Harness"
+              value={draft.harness}
+              onChange={(e) => onChange({ ...draft, harness: e.target.value })}
+              options={[
+                { value: "", label: keep(ASSISTANT_DEFAULTS.harness) },
+                ...catalog.harnesses.map((h) => ({
+                  value: h.id,
+                  label: `${h.label} (${hostCount(h.usable_hosts, fresh)}${(h.providers ?? []).length > 0 ? `; calls ${(h.providers ?? []).join(", ")}` : h.provider_kinds.length > 0 ? `; speaks ${h.provider_kinds.join(", ")}` : ""})`,
+                  disabled: !usableEverywhere(h.usable_hosts) && h.id !== draft.harness,
+                })),
+              ]}
+              help={harness && !usableEverywhere(harness.usable_hosts) ? Object.entries(harness.reasons).map(([h, w]) => `${h}: ${w}`).join("; ") : undefined}
+            />
+            <Select
+              label="Effort"
+              value={draft.effort}
+              onChange={(e) => onChange({ ...draft, effort: e.target.value })}
+              options={[{ value: "", label: keep(ASSISTANT_DEFAULTS.effort) }, ...efforts.map((v) => ({ value: v, label: v }))]}
+            />
+          </div>
+          {disclosure !== "" && (
+            <Callout tone="warn" title={`About ${provider?.label ?? draft.provider}`}>
+              {disclosure} Saving still works.
+            </Callout>
+          )}
+          {warning !== "" && (
+            <Callout tone="warn" title={`About ${harness?.label ?? draft.harness}`}>
+              {warning} Saving still works.
+            </Callout>
+          )}
+          <div className="flex flex-wrap items-end gap-3">
+            <Input label="Search the price list" value={search} onChange={(e) => setSearch(e.target.value)} className="w-56" />
+            <Select
+              label="Model"
+              value={draft.model}
+              onChange={(e) => onChange({ ...draft, model: e.target.value })}
+              options={[
+                { value: "", label: keep(ASSISTANT_DEFAULTS.model) },
+                ...models.map((m) => ({
+                  value: m.id,
+                  label: m.usable
+                    ? `${m.id}: $${m.in_per_mtok}/$${m.out_per_mtok} per M tokens, worst case $${m.worst_case_usd.toFixed(4)}`
+                    : `${m.id}: ${m.reason ?? "cannot run"}`,
+                  disabled: !m.usable && m.id !== draft.model,
+                })),
+              ]}
+              help={`From the price list (feed v${catalog.pricing_feed_version}). A model with no price, or whose worst case passes the org daily cap, cannot be picked.`}
+            />
+          </div>
+        </>
+      ) : (
+        <div className="flex flex-wrap items-end gap-3">
+          <Select
+            label="Effort"
+            value={draft.effort}
+            onChange={(e) => onChange({ ...draft, effort: e.target.value })}
+            options={[{ value: "", label: keep(ASSISTANT_DEFAULTS.effort) }, ...ASSISTANT_EFFORTS.map((v) => ({ value: v, label: v }))]}
+          />
+          <p className="text-[11.5px] text-fg-3">The hosts&apos; reports are not available here, so provider, model and harness keep each host&apos;s config.</p>
+        </div>
+      )}
       <div className="flex flex-wrap items-end gap-3">
         {ASSISTANT_NUMBER_RULES.map((r) => (
           <Input
@@ -90,17 +190,22 @@ export function AssistantFields({ draft, onChange }: { draft: AssistantDraft; on
           />
         ))}
       </div>
-      <p className="text-[11.5px] text-fg-3">
-        Every call stays under 100K prompt tokens on every host; that bound is not a setting. The platform key lives on each host and is never part of this row.
+      <p className="text-[12px] text-fg-2" role="status">
+        {assistantWorstCase(draft, catalog)}
       </p>
       <p className="text-[11.5px] text-fg-3">
-        This editor checks one question&apos;s worst case against claude-haiku-5-5&apos;s prices and the 100K bound. A host configured with a
-        dearer model, or a lower dollars-per-org-per-day of its own, re-checks the row against its own settings and refuses one that cannot
-        run there: the assistant is then unavailable on that host (it fails closed), and the reason is only in that host&apos;s log.
+        Every call stays under 100K prompt tokens on every host; that bound is not a setting. Each provider&apos;s key is a file on each host
+        and is never part of this row: a provider is offered only where a host holds its key.
+      </p>
+      <p className="text-[11.5px] text-fg-3">
+        A host whose config sets a lower dollars-per-org-per-day re-checks the row against its own settings and refuses one that cannot run
+        there: the assistant is then unavailable on that host (it fails closed). A new provider and model pair is issued only after every
+        host has checked that the provider serves the model.
       </p>
     </div>
   );
 }
+
 
 /** OrgControlFields edits one org_controls draft. */
 export function OrgControlFields({ draft, onChange }: { draft: OrgControlDraft; onChange: (d: OrgControlDraft) => void }) {
@@ -222,6 +327,7 @@ export function InputEditorDialog(p: InputEditorProps) {
   const [org, setOrg] = useState<OrgControlDraft>(() => orgControlDraftFrom(p.inputKey, p.before));
   const [reach, setReach] = useState<ReachDraft>(() => reachDraftFrom(p.before));
   const [assistant, setAssistant] = useState<AssistantDraft>(() => assistantDraftFrom(p.before));
+  const catalog = useAssistantCatalog(p.open && p.section === "assistant");
   useEffect(() => {
     if (!p.open) return;
     setKey(p.section === "assistant" ? PLATFORM_KEY : p.inputKey);
@@ -234,7 +340,7 @@ export function InputEditorDialog(p: InputEditorProps) {
     p.section === "org_controls"
       ? buildOrgControl({ ...org, key: key.trim() })
       : p.section === "assistant"
-        ? buildAssistant(assistant)
+        ? buildAssistant(assistant, catalog)
         : buildReach(reach, p.section);
   const blocking = [...built.errors];
   if (p.section !== "org_controls" && p.section !== "assistant" && !KEY_RE.test(key.trim())) {
@@ -268,7 +374,7 @@ export function InputEditorDialog(p: InputEditorProps) {
           {p.section === "org_controls" ? (
             <OrgControlFields draft={org} onChange={setOrg} />
           ) : p.section === "assistant" ? (
-            <AssistantFields draft={assistant} onChange={setAssistant} />
+            <AssistantFields draft={assistant} onChange={setAssistant} catalog={catalog} />
           ) : (
             <ReachFields draft={reach} onChange={setReach} />
           )}

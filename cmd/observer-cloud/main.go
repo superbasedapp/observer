@@ -806,6 +806,10 @@ func newServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			relayOn, relayHost, err := relayServeConfig(os.Getenv)
+			if err != nil {
+				return err
+			}
 			apiServer := api.New(api.Options{
 				Metrics:            metricsReg,
 				Store:              s,
@@ -828,6 +832,11 @@ func newServeCmd() *cobra.Command {
 				// The WorkOS browser sign-in leg. Dark unless SBCI_PORTAL_WORKOS=1
 				// AND both WorkOS credentials are present (portalWorkOSEnabled
 				// re-checks the credentials per request and 501s without them).
+				// Lane CCP-C: the sealed cloud-session relay. Dark unless
+				// SBCI_RELAY=1; SBCI_RELAY_HOST fences its put route to one name
+				// (relay.superbased.app).
+				RelayEnabled:        relayOn,
+				RelayHost:           relayHost,
 				PortalWorkOSEnabled: workosBrowserLeg,
 				WorkOSClientID:      workos.ClientID,
 				WorkOSAPIKey:        workos.APIKey,
@@ -923,6 +932,14 @@ func startServeSweepers(ctx context.Context, s *store.Store, log *slog.Logger) {
 					log.Warn("observer-cloud: export sweep failed", "err", err)
 				} else if n > 0 {
 					log.Debug("observer-cloud: swept expired export artifacts", "deleted", n)
+				}
+				// CCP-C: sealed relay frames the node never collected are
+				// deleted at their retention limit (cloudrelay.Retention); a
+				// collected frame is deleted at once by its ack.
+				if n, err := s.SweepExpiredRelayFrames(ctx, time.Now()); err != nil {
+					log.Warn("observer-cloud: relay frame sweep failed", "err", err)
+				} else if n > 0 {
+					log.Debug("observer-cloud: swept expired relay frames", "deleted", n)
 				}
 				// A2 (gap 1.13): checkout_intents grows unbounded without this —
 				// the method was shipped (Stream 5) but never wired.

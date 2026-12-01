@@ -100,6 +100,13 @@ var expectedClassification = map[string]string{
 	"/api/cloud/sync":           "L",
 	"/api/cloud/sync/state":     "L",
 	"/api/cloud/session/":       "V",
+	// The sealed cloud-session relay (lane CCP-C): each spawns the
+	// consent-gated `observer cloud relay` CLI; enable returns the put token
+	// once. Owner-loopback only.
+	"/api/cloud/relay":         "L",
+	"/api/cloud/relay/enable":  "L",
+	"/api/cloud/relay/disable": "L",
+	"/api/cloud/relay/pull":    "L",
 	// Cloud-session ship tokens (lane CA-B3): the ingest route is Public
 	// because a vendor sandbox holds no device session; the handler
 	// authenticates every request with a ship token and answers 404 while

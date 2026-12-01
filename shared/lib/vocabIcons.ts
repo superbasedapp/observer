@@ -182,6 +182,7 @@ export const VOCAB_ICONS = {
     assistant_proposal_executed: I.CircleCheck, assistant_proposal_failed: I.CircleX,
     assistant_proposal_invalid: I.FileWarning, assistant_proposal_stale: I.ClockAlert,
     assistant_proposal_expired: I.TimerOff, assistant_proposal_unknown: I.CircleHelp,
+    assistant_proposal_not_run: I.CircleX,
     assistant_read_people: I.Users, assistant_read_pending_members: I.UserPlus, assistant_read_team: I.Users,
     assistant_read_security: I.ScrollText, assistant_read_credentials: I.KeyRound, assistant_read_roles: I.UserCog,
     assistant_read_trace_content: I.Eye, assistant_item_attempt: I.Zap, assistant_item_outcome: I.ListChecks,

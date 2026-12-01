@@ -70,6 +70,9 @@ func (s *Server) canonicalHostRules() []hostRule {
 		// discovery document lives under the issuer path, so /oauth2 is the
 		// whole issuer surface.
 		{prefix: oidcissuer.IssuerPath, host: s.portalHost},
+		// Lane CCP-C: the sealed relay's put route lives on its own name, so
+		// a cloud environment's network secret for it reaches nothing else.
+		{prefix: "/relay", host: s.relayHost},
 	}
 }
 

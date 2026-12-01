@@ -104,6 +104,10 @@ var noBareUSDAllow = map[string]noBareUSDEntry{
 		"to build it under the token display."},
 	"internal/oneshot/render.go": {reason: "the one-shot usage report runs only on a machine with no observer " +
 		"state (never enrolled, so dollars) and `observer usage` is a covered row."},
+	"internal/platformassistant/choice.go": {reason: "WorstCaseWords is the superbased staff console's line for a " +
+		"platform assistant model choice (the staff provider/model picker, mirrored by webcloud's staff app): one " +
+		"question's worst case against the org daily dollar cap the staff set. A staff surface, where staff see " +
+		"dollars; no developer surface renders it."},
 	"internal/policy/budget_display.go": {reason: "the ONE owner of the dollar budget and session-spend templates; " +
 		"BudgetReasonWithoutDollars / CostConditionReasonWithoutDollars render the token view."},
 	"internal/remoteauth/argon2.go": {reason: "not money: the PHC string format ($argon2id$...)."},

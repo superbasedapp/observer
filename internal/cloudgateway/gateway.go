@@ -24,6 +24,10 @@ type Options struct {
 	// such as `status` and `logout` need no consent read) and makes every
 	// FEATURE send fail closed with ErrNoConsentSource.
 	Grants GrantStore
+	// Relay is the sealed cloud-session relay's consent source (relay.go).
+	// Nil makes every gated relay call fail closed with
+	// ErrNoRelayConsentSource.
+	Relay RelayConsentSource
 	// CredDir roots the credential store's file fallback (the observer dir).
 	// Ignored when Cred is supplied.
 	CredDir string

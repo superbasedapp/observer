@@ -33,6 +33,10 @@ import (
 // An event not listed here is always written. One row per event.
 var auditRowLimits = map[string]time.Duration{
 	"paddle_webhook_signature_invalid": 10 * time.Minute,
+	// An unknown relay put token is refused before the put rate (it names no
+	// inbox to meter), so without a limit every guessed token wrote a row
+	// (review round 1, finding 8). The relay put route sets the source.
+	"relay_token_invalid": 10 * time.Minute,
 }
 
 // auditLimiterMaxSources bounds the limiter's memory: past it, expired
@@ -44,7 +48,8 @@ const auditLimiterMaxSources = 4096
 const auditOverflowSource = "overflow"
 
 // auditSourceKey carries the request's audit source (a client IP) in the
-// context; only the webhook wrapper sets it (observePaddleWebhook).
+// context; the webhook wrapper (observePaddleWebhook) and the relay put
+// route (handleRelayPut) set it.
 type auditSourceKey struct{}
 
 func withAuditSource(ctx context.Context, source string) context.Context {

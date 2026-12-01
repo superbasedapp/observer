@@ -7,7 +7,7 @@ import {
   clientFamily,
   cleanModels,
   judgeLine,
-  judgeOffersOrg,
+  judgeRunningNotes,
   judgeSourceOf,
   keyEnvFor,
   laneCli,
@@ -135,13 +135,34 @@ test("the judge in effect: source words, sentence and the org offer", () => {
     const w = JUDGE_SOURCE_WORDS[s];
     assert.ok(w.label && !/_/.test(w.label), s);
   }
+  // The route's shape (admissionJudgeEffect): judge is a string.
   assert.equal(judgeSourceOf(null), "none");
-  assert.equal(judgeSourceOf({ judge: { source: "weird" } }), "none");
-  assert.equal(judgeSourceOf({ judge: { source: "org_relay" } }), "org_relay");
-  assert.match(judgeLine({ judge: { source: "machine", model: "qwen", base_url_host: "127.0.0.1:11434" } }), /qwen at 127\.0\.0\.1:11434/);
-  assert.match(judgeLine({ judge: { source: "org_relay" } }), /organization/);
+  assert.equal(judgeSourceOf({ judge: "weird" }), "none");
+  assert.equal(judgeSourceOf({ judge: "org" }), "org_relay");
+  assert.equal(judgeSourceOf({ judge: "machine" }), "machine");
+  assert.match(judgeLine({ judge: "machine", model: "qwen", endpoint: "127.0.0.1:11434" }), /qwen at 127\.0\.0\.1:11434/);
+  assert.match(judgeLine({ judge: "org" }), /organization/);
   assert.match(judgeLine({ judge: null }), /not judged/);
-  assert.equal(judgeOffersOrg({ judge: { source: "machine", enrolled: true, org_judge_available: true } }), true);
-  assert.equal(judgeOffersOrg({ judge: { source: "org_relay", enrolled: true, org_judge_available: true } }), false);
-  assert.equal(judgeOffersOrg({ judge: { source: "none", enrolled: false, org_judge_available: true } }), false);
+});
+
+test("the judge in effect follows the running judge, and names live problems", () => {
+  const run = { judge: "org", hosting: "org_relay", source: "org_managed_default", restart_pending: false, key_missing: false };
+  // A managed machine with no settings judges through its organization.
+  const managed = { judge: "none", running: run };
+  assert.equal(judgeSourceOf(managed), "org_relay");
+  assert.match(judgeLine(managed), /managed and has no judge of its own/);
+  // A saved judge waiting for a restart, whose key variable is unset.
+  const pending = {
+    judge: "machine",
+    model: "gpt-x",
+    running: { judge: "none", hosting: "off", source: "config", restart_pending: true, key_env: "MY_JUDGE_KEY", key_missing: true },
+    warnings: ["use_org_relay wins"],
+  };
+  assert.equal(judgeSourceOf(pending), "none");
+  const notes = judgeRunningNotes(pending);
+  assert.equal(notes.length, 3);
+  assert.match(notes[0], /apply when the daemon restarts/);
+  assert.match(notes[1], /MY_JUDGE_KEY, which is not set in the daemon's environment/);
+  assert.equal(notes[2], "use_org_relay wins");
+  assert.deepEqual(judgeRunningNotes({ judge: "machine" }), []);
 });

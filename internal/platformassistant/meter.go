@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	pc "github.com/marmutapp/superbased-observer/internal/platformcontract"
 	"github.com/marmutapp/superbased-observer/internal/reserve"
 )
 
@@ -15,7 +16,11 @@ import (
 // budget it may use. The turn runs with exactly these, or the worst case the
 // hold was sized for does not hold.
 type Terms struct {
+	// Provider is the preset id, Kind and BaseURL its wire kind and fixed
+	// endpoint (the harness gateway pins the endpoint to its own table).
+	Provider        string
 	Kind            string
+	BaseURL         string
 	Model           string
 	Effort          string
 	Agent           string
@@ -80,13 +85,14 @@ type (
 	// availability envelope's inference control on route RouteAssistant,
 	// for the org or every org): true means closed.
 	KillSwitch func(ctx context.Context, org string) (closed bool, err error)
-	// GatewayReady reports whether the harness gateway can serve a turn on
-	// the platform key of kind for model: it holds a usable key for that
-	// kind, the agent takes the platform credential, and a gateway that pins
-	// its model pins this one (its /healthz report). Not ready, or not
-	// known, means unavailable: no question is spent on a gateway that
-	// cannot answer.
-	GatewayReady func(ctx context.Context, kind, agent, model string) (ready bool, err error)
+	// GatewayReady reports whether the harness gateway can serve a turn
+	// under s on the platform key (ChoiceStatus over its /healthz report:
+	// the harness served, tenant-safe and taking the platform key, a usable
+	// key for the provider, the harness speaking the provider's wire and
+	// taking the effort). Not ready, or not known, means unavailable: no
+	// question is spent on a gateway that cannot answer. A not-ready answer
+	// carries its reason.
+	GatewayReady func(ctx context.Context, s Settings) (ready bool, reason pc.AssistantReason, err error)
 )
 
 // RouteAssistant is the inference route the staff kill switch names in the
@@ -187,12 +193,12 @@ func (m *Meter) Reserve(ctx context.Context, org string, w WorstCase) (Hold, err
 	if !a.Entitled {
 		return Hold{}, Refusal(CapNotEntitled)
 	}
-	ready, err := m.GatewayReady(ctx, s.Kind, s.DefaultAgent, s.Model)
+	ready, reason, err := m.GatewayReady(ctx, s)
 	if err != nil {
 		return Hold{}, gatewayDown(fmt.Errorf("platformassistant.Reserve: gateway: %w", err))
 	}
 	if !ready {
-		return Hold{}, gatewayDown(errors.New("platformassistant.Reserve: the harness gateway cannot serve the platform key for this kind, agent and model"))
+		return Hold{}, gatewayDown(fmt.Errorf("platformassistant.Reserve: the harness gateway cannot serve this choice: %s", Words(reason)))
 	}
 	rounds := w.rounds(s)
 	est := EstimateUSD(s, rounds)
@@ -210,7 +216,7 @@ func (m *Meter) Reserve(ctx context.Context, org string, w WorstCase) (Hold, err
 	return Hold{
 		ID: id, Org: org, EstimateUSD: est, price: s.Price,
 		Terms: Terms{
-			Kind: s.Kind, Model: s.Model, Effort: s.Effort, Agent: s.DefaultAgent,
+			Provider: s.Provider, Kind: s.Kind, BaseURL: s.BaseURL, Model: s.Model, Effort: s.Effort, Agent: s.DefaultAgent,
 			MaxOutputTokens: s.MaxOutputTokens, MaxPromptTokens: s.MaxPromptTokens, MaxRounds: rounds,
 			Timeout: s.TurnTimeout,
 		},

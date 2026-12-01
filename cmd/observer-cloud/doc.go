@@ -92,6 +92,15 @@
 //	SBCI_PORTAL_SECURE      1/0 to force the portal session-cookie Secure mode
 //	                        (default: derived from SBCI_PORTAL_BASE_URL's scheme —
 //	                        https ⇒ __Host-sbci Secure cookie, http ⇒ dev fallback)
+//	SBCI_RELAY=1            turn on the sealed cloud-session relay (lane CCP-C:
+//	                        /v1/relay/* for the owner's node, /relay/v1/frames
+//	                        for the plugin's flush). DARK BY DEFAULT: unset,
+//	                        every relay route is absent (404)
+//	SBCI_RELAY_HOST         the one host the relay's put route is served on
+//	                        (relay.superbased.app); REQUIRED with SBCI_RELAY=1:
+//	                        the server refuses to start without it (lane
+//	                        CCP-INT), and a relay put with no rate-limit
+//	                        backend is refused 503
 //	SBCI_PORTAL_WORKOS=1    activate the portal's WorkOS browser sign-in leg
 //	                        (/portal/auth/workos/*). DARK BY DEFAULT: unset, those
 //	                        routes answer an honest 501 and browser sign-in stays

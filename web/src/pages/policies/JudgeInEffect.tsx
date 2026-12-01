@@ -3,7 +3,13 @@ import { Callout, ChartShell, HelpTooltip, InlineLoading, Pill } from "@/compone
 import { GatedLink } from "@/components/GatedLink";
 import { useApi } from "@/lib/useApi";
 import { PLACES } from "@/lib/settingsPlaces";
-import { JUDGE_SOURCE_WORDS, judgeLine, judgeOffersOrg, judgeSourceOf, type JudgeInEffect as JudgeInEffectResult } from "@/lib/modelCalls";
+import {
+  JUDGE_SOURCE_WORDS,
+  judgeLine,
+  judgeRunningNotes,
+  judgeSourceOf,
+  type JudgeInEffect as JudgeInEffectResult,
+} from "@/lib/modelCalls";
 
 // JudgeInEffect answers "which judge decides my app's judged criteria?" on
 // the Policies > Guardrails tab (hosted AI gateway arc, plan section 4 item
@@ -34,7 +40,7 @@ export function JudgeInEffect() {
   if (!q.data) return null;
   const src = judgeSourceOf(q.data);
   const words = JUDGE_SOURCE_WORDS[src];
-  const j = q.data.judge;
+  const notes = judgeRunningNotes(q.data);
   return (
     <ChartShell
       title={
@@ -53,8 +59,11 @@ export function JudgeInEffect() {
       }
     >
       <p className="text-[12.5px] text-fg-2">{judgeLine(q.data)}</p>
-      {j?.provider && <p className="mt-1 text-[11.5px] text-fg-3">Provider: {j.provider}</p>}
-      {q.data.note && <p className="mt-1 text-[11.5px] text-fg-3">{q.data.note}</p>}
+      {notes.map((n) => (
+        <Callout key={n} title="Judge" className="mt-3">
+          {n}
+        </Callout>
+      ))}
       {src === "none" && (
         <Callout title="Judged criteria are not judged" className="mt-3">
           Set this machine&apos;s judge in the Judge card below, or relay checks to your organization in{" "}
@@ -62,14 +71,6 @@ export function JudgeInEffect() {
             {PLACES.observability_settings.label}
           </GatedLink>
           .
-        </Callout>
-      )}
-      {judgeOffersOrg(q.data) && (
-        <Callout title="Your organization has a judge" className="mt-3">
-          This machine can send its checks to it instead.{" "}
-          <GatedLink to={PLACES.observability_settings.href} className="text-accent hover:underline">
-            Use it in {PLACES.observability_settings.label}
-          </GatedLink>
         </Callout>
       )}
       <p className="mt-3 text-[11.5px] text-fg-3">

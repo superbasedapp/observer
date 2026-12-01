@@ -33,6 +33,13 @@ const (
 	// `/plugin install superbased@superbased`.
 	Marketplace = "superbased"
 
+	// MarketplaceRepo is the GitHub repository that IS the marketplace
+	// (scripts/assemble-plugins-repo.sh builds it): what an
+	// extraKnownMarketplaces github source and `/plugin marketplace add`
+	// name. The org cloud capture block (internal/cloudcapture) and the
+	// relay's "Add to Claude" steps name the same one.
+	MarketplaceRepo = "superbasedapp/plugins"
+
 	// Dir is the plugin's directory name inside the marketplace root.
 	// A marketplace entry's relative source resolves against that root
 	// and `../` is forbidden, so the plugin lives beneath it.

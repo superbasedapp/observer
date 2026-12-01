@@ -1,0 +1,21 @@
+{
+  "version": "v1.47.0",
+  "agent_version": "1.47.0",
+  "released": "2026-12-01",
+  "commit": "7816cacca021a063998f445d87dc690e7de01ed2",
+  "recorder": "tools/wirecompat",
+  "modes": [
+    {
+      "name": "metadata-only",
+      "pushes": [
+        "metadata-only.push-01.json"
+      ]
+    },
+    {
+      "name": "full-content",
+      "pushes": [
+        "full-content.push-01.json"
+      ]
+    }
+  ]
+}

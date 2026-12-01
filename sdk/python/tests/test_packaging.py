@@ -42,6 +42,17 @@ def test_every_instrument_target_has_an_extra():
         assert t.package in text.split("all = [", 1)[1].split("]", 1)[0], f"{t.name} missing from the all extra"
 
 
+def test_crewai_test_set_is_capped():
+    # The CrewAI conformance fixture records the agent span's input.value, a
+    # model_dump of the whole Agent that changes with CrewAI's Agent schema,
+    # so the scenario's environment caps CrewAI at the recorded release.
+    # The user-facing extras never name CrewAI itself.
+    block = pyproject().split("test-instrument-crewai = [", 1)[1].split("]", 1)[0]
+    assert re.search(r'"crewai>=[\d.]+,<[\d.]+;', block), block
+    for extra in ("crewai = [", "all = ["):
+        assert '"crewai>' not in pyproject().split(extra, 1)[1].split("]", 1)[0], extra
+
+
 def test_public_api_is_exported():
     for name in sb.__all__:
         assert hasattr(sb, name), name

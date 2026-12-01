@@ -6,15 +6,18 @@
 #   scripts/omit-tag-check.sh [--vet-only] [--run <regex>] [--list | --list-tests]
 #                              [--only <set>]
 #                              [--scope distro | --scope narrow --tags <a,b>]
-#                              [--batch <i>/<n>]
+#                              [--batch <i>/<n>] [--packages '<pkgs>']
 #
 # The tag set is read from the tree, never from a list in this script: every
 # sbo_omit_* tag named in a //go:build line, the one-release alias no_obs,
 # and the tag set of every stamped distro (sbo-components distros, then
 # sbo-components tags, which add the sbo_distro_* stamps). For each one:
 #
-#   go vet -tags <tags> ./...                 (every package, tests included:
-#                                              vet type-checks every test file)
+#   go vet -tags <tags> <differing packages>  (tests included: vet type-checks
+#                                              every test file; only the
+#                                              packages whose build the tags
+#                                              can change, see differing_pkgs,
+#                                              OMIT_TAG_VET_ALL=1 for ./...)
 #   go test -tags <tags> <tagged packages>    (editions only: the packages
 #                                              holding a file whose build
 #                                              line names a tag in the set;
@@ -36,6 +39,9 @@
 # the tags `cipkgs narrow` found in the diff's dependency closure; a listed
 # tag that is no set of this tree is ignored); --batch i/n keeps batch i (0-based) of an n-way
 # split balanced by measured time (scripts/ci/omit-tag-weights.tsv, LPT).
+# --packages '<./dir ...>' vets those packages instead of ./... (the gate's
+# narrowed vet unit: tools/testrunner vets only what a change reaches under
+# the set's tags); the default is ./... .
 # Each set prints as a log group; a failing set is named and the run goes on.
 # ci.yml runs --scope distro per push and the full list in 6 batches on a
 # dispatched full run and a tag push (D-609). On a small host use --vet-only or --run.
@@ -48,7 +54,7 @@
 # split so they spread over workers. Without either flag nothing changes.
 set -euo pipefail
 
-vet_only=0 run="" list=0 list_tests=0 only="" scope="" batch="" tags=""
+vet_only=0 run="" list=0 list_tests=0 only="" scope="" batch="" tags="" packages="./..."
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --vet-only) vet_only=1; shift ;;
@@ -65,8 +71,16 @@ while [[ $# -gt 0 ]]; do
     # measured seconds per set, so CI runs the full list in n jobs that each
     # share one warm build cache (D-609) and end at about the same time.
     --batch) batch="$2"; shift 2 ;;
+    --packages) packages="$2"; shift 2 ;;
     *) sed -n '2,/^set -euo pipefail$/{/^set /d;p}' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
   esac
+done
+
+read -r -a vet_pkgs <<<"$packages"
+[[ ${#vet_pkgs[@]} -gt 0 ]] || { echo "omit-tag-check: --packages is empty" >&2; exit 2; }
+for p in "${vet_pkgs[@]}"; do
+  [[ "$p" == "." || "$p" == "./..." || "$p" =~ ^\./[A-Za-z0-9_][A-Za-z0-9_./-]*$ ]] && [[ "$p" != *..* || "$p" == "./..." ]] ||
+    { echo "omit-tag-check: --packages: '$p' is not ., ./... or ./<dir>" >&2; exit 2; }
 done
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -181,6 +195,48 @@ tagged_pkgs() {
       done
 }
 
+# differing_pkgs <comma tags>: the packages (./<dir>) whose build under the
+# tags can differ from the default build: the ones holding a file whose
+# build line names one of the tags (tagged_pkgs) and every package whose
+# build or test closure under the tags imports one of them (go list -test
+# -tags, so a test variant's imports count). Every other package compiles
+# from the same files and the same dependencies as in the default build,
+# so `go vet` reports for it exactly what the default `go vet ./...`
+# reports (ci.yml's go vet step, the gate's govet:linux unit); vetting it
+# again under the tags repeats that result. A package the tags exclude
+# entirely is left out (go vet ./... leaves it out the same way); one that
+# go list cannot load cleanly is kept, so vet reports its error. Measured
+# 2026-12-01 (docs/audits/test-load-review-2026-12-01.md): a single set
+# reaches 1 to 209 of 1,273 packages, and vetting the rest was most of the
+# 359 gate unit-minutes the vet matrix took.
+differing_pkgs() {
+  local module root seeds
+  module="$(go list -m)"
+  root="$(go list -m -f '{{.Dir}}')"
+  seeds="$(tagged_pkgs "$1" | sed -e "s#^\./\.\$#${module}#" -e "s#^\./#${module}/#" | tr '\n' ' ')"
+  go list -e -tags "$1" -test \
+    -f '{{.Dir}}{{"\t"}}{{.ImportPath}}{{"\t"}}{{join .Deps " "}}{{"\t"}}{{if and .Error (not .GoFiles) (not .CgoFiles) (not .TestGoFiles) (not .XTestGoFiles)}}X{{else if or .Error .DepsErrors}}E{{end}}' \
+    ./... |
+    awk -F '\t' -v root="$root" -v seeds="$seeds" '
+      BEGIN { n = split(seeds, s, " "); for (i = 1; i <= n; i++) seed[s[i]] = 1 }
+      $1 == "" || $4 == "X" { next }
+      {
+        hit = ($4 == "E")
+        ip = $2; sub(/ \[.*$/, "", ip)
+        if (ip in seed) hit = 1
+        if (!hit) {
+          m = split($3, d, " ")
+          for (i = 1; i <= m && !hit; i++) {
+            dep = d[i]; sub(/ \[.*$/, "", dep)
+            if (dep in seed) hit = 1
+          }
+        }
+        if (!hit) next
+        rel = ($1 == root) ? "." : "./" substr($1, length(root) + 2)
+        if (!(rel in seen)) { seen[rel] = 1; print rel }
+      }'
+}
+
 # is_edition <set>: true for the editions npm-release publishes (the same
 # rule as --scope distro).
 is_edition() {
@@ -204,7 +260,22 @@ gh=0; [[ -n "${GITHUB_ACTIONS:-}" ]] && gh=1
 for set in "${sets[@]}"; do
   if [[ "$gh" -eq 1 ]]; then echo "::group::tags: $set"; else echo "== tags: $set"; fi
   ok=1
-  if ! go vet -tags "$set" ./...; then
+  pkgs_this=("${vet_pkgs[@]}")
+  if [[ "${vet_pkgs[*]}" == "./..." && "${OMIT_TAG_VET_ALL:-0}" != "1" ]]; then
+    # ./... under the set: only the packages the set can change (see
+    # differing_pkgs); OMIT_TAG_VET_ALL=1 vets every package instead.
+    # A listing that fails, or finds nothing (a set always names at least
+    # its own tagged package), falls back to every package: never a pass by
+    # omission.
+    if differing="$(differing_pkgs "$set")" && [[ -n "$differing" ]]; then
+      mapfile -t pkgs_this <<<"$differing"
+      echo "vet -tags $set: ${#pkgs_this[@]} package(s) whose build differs from the default build"
+    else
+      echo "omit-tag-check: could not narrow $set; vetting ./..." >&2
+      pkgs_this=("./...")
+    fi
+  fi
+  if ! go vet -tags "$set" "${pkgs_this[@]}"; then
     echo "FAIL vet -tags $set"; ok=0
   elif [[ "$vet_only" -eq 0 ]] && is_edition "$set"; then
     mapfile -t pkgs < <(tagged_pkgs "$set")

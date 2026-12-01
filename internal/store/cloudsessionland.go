@@ -83,7 +83,14 @@ func (s *Store) LandCloudSessionEnvelope(ctx context.Context, env orgcontract.Pu
 	}
 	cloudSessionLandMu.Lock()
 	defer cloudSessionLandMu.Unlock()
+	return s.landCloudSessionEnvelopeLocked(ctx, env, tokenID, true)
+}
 
+// landCloudSessionEnvelopeLocked is LandCloudSessionEnvelope's body, run with
+// cloudSessionLandMu held. lifetimeCap applies the ship token volume cap; the
+// sealed relay lands with its own daily cap instead (cloudrelay.go
+// LandRelayEnvelope, lane CCP-INT finding D2).
+func (s *Store) landCloudSessionEnvelopeLocked(ctx context.Context, env orgcontract.PushEnvelope, tokenID string, lifetimeCap bool) (CloudSessionLandResult, error) {
 	skippedSessions := map[string]int{}
 	skip := map[string]bool{}
 	for _, sid := range shiptoken.EnvelopeSessionIDs(env) {
@@ -98,14 +105,18 @@ func (s *Store) LandCloudSessionEnvelope(ctx context.Context, env orgcontract.Pu
 	}
 	env, skippedRows := shiptoken.WithoutSessions(env, skip)
 
-	used, err := s.cloudSessionTokenRowsUsed(ctx, tokenID)
-	if err != nil {
-		return CloudSessionLandResult{}, fmt.Errorf("store.LandCloudSessionEnvelope: %w", err)
-	}
-	batch := int64(len(env.Actions) + len(env.TokenUsage))
-	fits, remaining := shiptoken.NodeVolume(used, batch, cloudSessionRowCap)
-	if !fits {
-		return CloudSessionLandResult{}, ShipTokenVolumeExhaustedError{Batch: batch, Remaining: remaining, Cap: cloudSessionRowCap}
+	var remaining int64
+	if lifetimeCap {
+		used, err := s.cloudSessionTokenRowsUsed(ctx, tokenID)
+		if err != nil {
+			return CloudSessionLandResult{}, fmt.Errorf("store.LandCloudSessionEnvelope: %w", err)
+		}
+		batch := int64(len(env.Actions) + len(env.TokenUsage))
+		var fits bool
+		fits, remaining = shiptoken.NodeVolume(used, batch, cloudSessionRowCap)
+		if !fits {
+			return CloudSessionLandResult{}, ShipTokenVolumeExhaustedError{Batch: batch, Remaining: remaining, Cap: cloudSessionRowCap}
+		}
 	}
 
 	var lookupErr error
@@ -144,7 +155,9 @@ func (s *Store) LandCloudSessionEnvelope(ctx context.Context, env orgcontract.Pu
 	out := CloudSessionLandResult{
 		Ingest: res, Projects: plan.Projects, NotLanded: plan.NotLanded,
 		SkippedSessions: skippedSessions, SkippedRows: skippedRows,
-		RowsRemaining: remaining - int64(res.ActionsInserted+res.TokensInserted),
+	}
+	if lifetimeCap {
+		out.RowsRemaining = remaining - int64(res.ActionsInserted+res.TokensInserted)
 	}
 	if out.RowsRemaining < 0 {
 		out.RowsRemaining = 0

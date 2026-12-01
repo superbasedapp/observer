@@ -124,6 +124,7 @@ func newCloudCmd() *cobra.Command {
 		newCloudGradeCommitCmd(),
 		newCloudLogoutCmd(),
 		newCloudDeleteAccountCmd(),
+		newCloudRelayCmd(),
 	)
 	return cmd
 }
@@ -187,8 +188,12 @@ func cloudCredDir(cfg config.Config) string {
 // onTokenHealed (optional) is told when an expired API token was transparently
 // re-exchanged through the persisted sign-in, so a command can say so.
 func openCloudGateway(cfg config.Config, baseURL, devToken string, grants cloudgateway.GrantStore, onTokenHealed func()) (*cloudgateway.Gateway, error) {
+	// The relay's consent record lives in the same store as the grants
+	// (lane CCP-C); without it every gated relay call fails closed.
+	relay, _ := grants.(cloudgateway.RelayConsentSource)
 	gw, err := cloudgateway.Open(cloudgateway.Options{
 		Grants:         grants,
+		Relay:          relay,
 		CredDir:        cloudCredDir(cfg),
 		BaseURL:        baseURL,
 		DevToken:       strings.TrimSpace(devToken),

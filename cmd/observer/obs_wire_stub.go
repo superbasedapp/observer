@@ -12,6 +12,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/diag"
+	"github.com/marmutapp/superbased-observer/internal/govern"
 	otlpingest "github.com/marmutapp/superbased-observer/internal/ingest/otlp"
 	"github.com/marmutapp/superbased-observer/internal/planechoice"
 	"github.com/marmutapp/superbased-observer/internal/selfobs/emit"
@@ -75,6 +76,16 @@ func (h *obsAdmissionHandle) ClearOrgEgress() {}
 // admission runtime here, so every judge-requiring org policy correctly stays
 // capability_mismatch (fail-closed).
 func (h *obsAdmissionHandle) LiveCapabilities() []string { return nil }
+
+// BindJudgeRoute is a no-op in the no_obs build: there is no admission
+// service to route a judge for.
+func (h *obsAdmissionHandle) BindJudgeRoute(_ config.Config, _ func(context.Context) govern.Effective, _ orgJudgeRelayFunc) {
+}
+
+// JudgeRoute reports no route in the no_obs build.
+func (h *obsAdmissionHandle) JudgeRoute() (govern.JudgeRouteVerdict, string, bool) {
+	return govern.JudgeRouteVerdict{}, "off", false
+}
 
 // wireAdmission is a no-op in the no_obs build — admission lives inside the
 // observability subsystem, which is compiled out here. It returns a nil handle
@@ -216,6 +227,9 @@ type obsAdmissionStatusInfo struct {
 	Decisions24h  map[string]int
 	ChainRows     int
 	ChainOK       bool
+	// ChainChecked is true when this machine's local admission service
+	// was built, so this command read (or tried to read) the audit chain.
+	ChainChecked bool
 }
 
 type obsAdmissionTestResult struct {

@@ -43,6 +43,7 @@ export const staffKeys = {
   inputs: "staff:availability",
   doc: "staff:availability-doc",
   preview: "staff:availability-preview",
+  assistant: "staff:assistant",
   orgComponents: (orgId: string) => `staff:org-components:${orgId}`,
   teamAllowlist: (includeRemoved: boolean) => `staff:team-allowlist:${includeRemoved ? "all" : "active"}`,
 } as const;

@@ -22,6 +22,12 @@ func TestAssistantInputRules(t *testing.T) {
 		`{"enabled":false}`,
 		`{"questions_per_month":10,"org_daily_usd":0.25}`,
 		`{"effort":"high","default_agent":"pi","global_daily_usd":20,"turns_in_flight":1,"max_output_tokens":4096,"max_rounds":8}`,
+		// A priced model on an eligible provider, its worst case within the
+		// raised cap.
+		`{"provider":"anthropic","model":"claude-opus-5-5","harness":"pi","org_daily_usd":6,"global_daily_usd":50}`,
+		// The harness is checked for shape here; whether a host may run it
+		// is its gateway's report, checked by the staff API.
+		`{"harness":"codex"}`,
 	}
 	for _, v := range good {
 		if err := ValidateInput(SectionAssistant, PlatformKey, []byte(v)); err != nil {
@@ -29,14 +35,17 @@ func TestAssistantInputRules(t *testing.T) {
 		}
 	}
 	bad := []struct{ key, value string }{
-		{"00000000-0000-4000-8000-000000000001", `{"enabled":false}`}, // not platform-wide
-		{PlatformKey, `{"enabled":false,"api_key":"x"}`},              // unknown field: no credential ever
-		{PlatformKey, `{"model":"claude-opus-5-5"}`},                  // the model is not a staff setting
-		{PlatformKey, `{"max_rounds":64,"max_output_tokens":128000}`}, // one turn's worst case over the org daily cap
+		{"00000000-0000-4000-8000-000000000001", `{"enabled":false}`},    // not platform-wide
+		{PlatformKey, `{"enabled":false,"api_key":"x"}`},                 // unknown field: no credential ever
+		{PlatformKey, `{"model":"claude-opus-5-5"}`},                     // opus's worst case passes the default $0.50 org cap
+		{PlatformKey, `{"model":"no-such-model-xyz"}`},                   // a model the price list does not price
+		{PlatformKey, `{"provider":"local","model":"claude-haiku-5-5"}`}, // a loopback provider is never eligible
+		{PlatformKey, `{"provider":"anthropic"}`},                        // a provider without its model
+		{PlatformKey, `{"harness":"pi","default_agent":"codex"}`},        // two different harnesses
+		{PlatformKey, `{"max_rounds":64,"max_output_tokens":128000}`},    // one turn's worst case over the org daily cap
 		{PlatformKey, `{}`}, // carries no setting
 		{PlatformKey, `{"effort":"extreme"}`},
-		{PlatformKey, `{"default_agent":"codex"}`}, // an agent without the platform credential
-		{PlatformKey, `{"org_daily_usd":50}`},      // above the default global cap
+		{PlatformKey, `{"org_daily_usd":50}`}, // above the default global cap
 		{PlatformKey, `{"questions_per_month":-1}`},
 	}
 	for _, tc := range bad {

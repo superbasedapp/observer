@@ -5,8 +5,8 @@
       "name": "archive",
       "dir": "internal/archivestore/migrations",
       "head": 3,
-      "ref": "v1.45.0",
-      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
+      "ref": "v1.46.0",
+      "commit": "bdf2fead6355b8d8ce046c0f8cdc7658e9b89c5e",
       "steps": [
         {
           "file": "001_archive_codeintel.sql",
@@ -25,9 +25,9 @@
     {
       "name": "cloud",
       "dir": "internal/cloudserver/db/migrations",
-      "head": 159,
-      "ref": "v1.45.0",
-      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
+      "head": 161,
+      "ref": "v1.46.0",
+      "commit": "bdf2fead6355b8d8ce046c0f8cdc7658e9b89c5e",
       "steps": [
         {
           "file": "0001_roles.sql",
@@ -476,6 +476,14 @@
         {
           "file": "0159_connect_requests_sdk_key.sql",
           "blob": "173cf031ad0db195c0ba59d160ae49abde7d7ef1"
+        },
+        {
+          "file": "0160_availability_assistant_section.sql",
+          "blob": "b4cbcfbc256a851946dba76b0d9cb63bb202b792"
+        },
+        {
+          "file": "0161_availability_assistant_section_validate.sql",
+          "blob": "139a2cff2832222262148e34f201228294b4206f"
         }
       ]
     },
@@ -483,8 +491,8 @@
       "name": "edge-wal",
       "dir": "internal/edge/wal/migrations",
       "head": 1,
-      "ref": "v1.45.0",
-      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
+      "ref": "v1.46.0",
+      "commit": "bdf2fead6355b8d8ce046c0f8cdc7658e9b89c5e",
       "steps": [
         {
           "file": "001_edge_wal.sql",
@@ -496,8 +504,8 @@
       "name": "node",
       "dir": "internal/db/migrations",
       "head": 261,
-      "ref": "v1.45.0",
-      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
+      "ref": "v1.46.0",
+      "commit": "bdf2fead6355b8d8ce046c0f8cdc7658e9b89c5e",
       "steps": [
         {
           "file": "001_initial.sql",
@@ -1421,8 +1429,8 @@
       "name": "obs",
       "dir": "internal/obs/store/migrations",
       "head": 28,
-      "ref": "v1.45.0",
-      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
+      "ref": "v1.46.0",
+      "commit": "bdf2fead6355b8d8ce046c0f8cdc7658e9b89c5e",
       "steps": [
         {
           "file": "0001_init.sql",
@@ -1529,9 +1537,9 @@
     {
       "name": "org-pg",
       "dir": "internal/orgserver/db/pgmigrations",
-      "head": 643,
-      "ref": "v1.45.0",
-      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
+      "head": 652,
+      "ref": "v1.46.0",
+      "commit": "bdf2fead6355b8d8ce046c0f8cdc7658e9b89c5e",
       "steps": [
         {
           "file": "0001_baseline.sql",
@@ -2952,6 +2960,22 @@
         {
           "file": "0643_policy_admin_verdicts_key.sql",
           "blob": "66fa68054b582bbb9429aad43608330b60cc1338"
+        },
+        {
+          "file": "0648_platform_assistant.sql",
+          "blob": "7d51011a8a5695a030e58f4aa13c390a9ad90476"
+        },
+        {
+          "file": "0650_org_assistant_setup.sql",
+          "blob": "4080b8a8e7d1e81121f2e5e378690e645b18db8f"
+        },
+        {
+          "file": "0651_tenancy_policies.sql",
+          "blob": "46a9a86cb88f064b7aa53a840083db3b0a98f347"
+        },
+        {
+          "file": "0652_org_members_platform_email_verified.sql",
+          "blob": "50e516cc5734cfbdb1203f88e7d55d9648f4b19b"
         }
       ]
     },
@@ -2959,8 +2983,8 @@
       "name": "org-sqlite",
       "dir": "internal/orgserver/db/migrations",
       "head": 423,
-      "ref": "v1.45.0",
-      "commit": "a8f979339927fee162f9a4f6416bcd688a8f7230",
+      "ref": "v1.46.0",
+      "commit": "bdf2fead6355b8d8ce046c0f8cdc7658e9b89c5e",
       "steps": [
         {
           "file": "001_initial.sql",

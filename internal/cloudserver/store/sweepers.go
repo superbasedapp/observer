@@ -78,6 +78,10 @@ var sweepers = []sweeper{
 		site: "cmd/observer-cloud", cadence: "every minute",
 	},
 	{
+		method: "SweepExpiredRelayFrames", run: sweeperLoop, process: "serve",
+		site: "cmd/observer-cloud", cadence: "every minute (the sealed relay's 7-day retention, lane CCP-C)",
+	},
+	{
 		method: "SweepExpiredCheckoutIntents", run: sweeperLoop, process: "serve",
 		site: "cmd/observer-cloud", cadence: "every minute",
 	},

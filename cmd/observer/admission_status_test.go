@@ -18,8 +18,9 @@ func TestAdmissionStatusOffIsNotBroken(t *testing.T) {
 	}{
 		{"admission off (the svc is nil: mode off, chain unread)", false, obsAdmissionStatusInfo{Mode: "off"}, "not checked (admission is off)"},
 		{"enabled, policy did not compile", true, obsAdmissionStatusInfo{Mode: "off"}, "did not compile"},
-		{"enabled, chain intact", true, obsAdmissionStatusInfo{Mode: "observe", Enabled: true, ChainOK: true, ChainRows: 3}, "ok"},
-		{"enabled, chain diverged", true, obsAdmissionStatusInfo{Mode: "enforce", Enabled: true, ChainRows: 3}, "BROKEN"},
+		{"daemon enabled, local service off (chain unread)", true, obsAdmissionStatusInfo{Mode: "enforce", Enabled: true}, "local config, so this command read no chain"},
+		{"enabled, chain intact", true, obsAdmissionStatusInfo{Mode: "observe", Enabled: true, ChainOK: true, ChainRows: 3, ChainChecked: true}, "ok"},
+		{"enabled, chain diverged", true, obsAdmissionStatusInfo{Mode: "enforce", Enabled: true, ChainRows: 3, ChainChecked: true}, "BROKEN"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := admissionChainLabel(tc.enabled, tc.info)
@@ -31,7 +32,7 @@ func TestAdmissionStatusOffIsNotBroken(t *testing.T) {
 			}
 		})
 	}
-	if n := len(admissionChainLabels); n != 4 {
+	if n := len(admissionChainLabels); n != 5 {
 		t.Fatalf("admissionChainLabels has %d rows; add a case for every row", n)
 	}
 }

@@ -203,6 +203,9 @@ model-pricing/scripts/extract-cache/
 # OpenShell build working files (decision OB-012 on openshell/integration)
 !docs/plans/openshell/build/
 
+# Locally built observer-cloud binary (was tracked by mistake from d9dd1749dd to v1.46.0)
+/observer-cloud
+
 # Internal docs — kept locally on the private repo for development
 # context, untracked from the public repo. The dashboard's runtime
 # walkthrough asset under internal/intelligence/dashboard/static/ is
@@ -370,6 +373,7 @@ model-pricing/scripts/extract-cache/
 /scripts/ci/website-accuracy.sh
 /tests/invariant/website_accuracy_test.go
 /scripts/ci/model-pricing-pg.sh
+/tests/invariant/gate_carry_base_kinds_test.go
 # The org-plane half of the copilot harness walkthrough. Its Phase-1
 # sibling (examples/copilot-harness/README.md) stays public.
 /examples/copilot-harness/README-orgplane.md

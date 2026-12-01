@@ -2,6 +2,7 @@ package cloudsession
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -50,6 +51,30 @@ const (
 	// ReasonHookBlockUncommitted: the owned hook block is not committed at
 	// the repository's HEAD, so there is nothing to verify it against.
 	ReasonHookBlockUncommitted CoverageReason = "hook_block_uncommitted"
+	// ReasonPluginChanged: the superbased plugin's hooks file no longer
+	// matches the digest its release recorded, or the installed observer no
+	// longer matches the digest its install recorded (plugin.go); delivery
+	// is held.
+	ReasonPluginChanged CoverageReason = "plugin_changed"
+	// ReasonRelayUnavailable: the relay destination was chosen but this
+	// observer build carries no relay shipper (relay.go RelayShipper is
+	// nil).
+	ReasonRelayUnavailable CoverageReason = "relay_unavailable"
+	// ReasonDeferredToRepo: the repository's committed Rail S hooks capture
+	// this session and deliver to the plugin's own destination, so the
+	// plugin defers (plugin.go Defer). Recorded in the plugin rail's own
+	// coverage file, never over the repository's.
+	ReasonDeferredToRepo CoverageReason = "deferred_to_repo"
+	// ReasonPluginPinMissing: the plugin's pin file holds no release
+	// version or no sha512 pin for this architecture, so its launcher
+	// refused to install (once per pin file; it records this reason in the
+	// plugin data directory, since no observer is installed to record it).
+	ReasonPluginPinMissing CoverageReason = "plugin_pin_missing"
+	// ReasonRelayNotInPin: the relay destination is configured but the
+	// pinned observer release does not carry the relay shipper (its pin file
+	// lacks the relay capability), so the launcher refused to install it
+	// (recorded like ReasonPluginPinMissing).
+	ReasonRelayNotInPin CoverageReason = "relay_not_in_pin"
 )
 
 // reasonRow is one row of the reason table: the state a reason implies and
@@ -71,6 +96,13 @@ var reasons = []reasonRow{
 	{ReasonNotConfigured, CoverageNotEstablished, "Not established: the sandbox has no destination or ship token configured"},
 	{ReasonHookBlockChanged, CoveragePartialHistory, "Partial history: the committed cloud-session hook block changed during this session; delivery is held until it is restored"},
 	{ReasonHookBlockUncommitted, CoverageNotEstablished, "Not established: the cloud-session hooks are not committed at HEAD, so this session's capture cannot be verified"},
+	{ReasonPluginChanged, CoveragePartialHistory, "Partial history: the superbased plugin's hooks or its installed observer changed since they were verified; delivery is held until the plugin is reinstalled"},
+	{ReasonRelayUnavailable, CoverageNotEstablished, "Not established: this observer build cannot deliver to the relay (no relay shipper is built in)"},
+	// The deferral's own coverage IS the repository's (its flush ships this
+	// session to the same destination); the plugin rail's record says so.
+	{ReasonDeferredToRepo, CoverageVerified, "Deferred: the repository's committed cloud-session hooks capture this session and deliver it to %s, the plugin's own destination; the plugin does not deliver (the repository's coverage applies)"},
+	{ReasonPluginPinMissing, CoverageNotEstablished, "Not established: the superbased plugin's pin file has no release version or no npm sha512 pin for this machine, so nothing was installed (a release stamps the pins)"},
+	{ReasonRelayNotInPin, CoverageNotEstablished, "Not established: the pinned observer release cannot deliver to the relay, so the plugin installed nothing (update the plugin to a release that carries the relay)"},
 }
 
 func reasonFor(r CoverageReason) (reasonRow, bool) {
@@ -170,7 +202,7 @@ func (c Coverage) Message() string {
 	if host == "" {
 		host = "the destination"
 	}
-	if row.reason == ReasonNotConfigured || row.reason == ReasonHookBlockChanged || row.reason == ReasonHookBlockUncommitted {
+	if !strings.Contains(row.message, "%s") {
 		return row.message
 	}
 	return fmt.Sprintf(row.message, host)

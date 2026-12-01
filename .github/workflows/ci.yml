@@ -46,7 +46,8 @@
 #   gate record (L-139): when the plan job finds an unsigned gate record
 #       for exactly this commit at refs/gate-records/<sha> (built from the
 #       gate shard reports by `scripts/ci/gate-record.sh build`: scope
-#       release, GATE PASS, every expected unit green), every job
+#       release, GATE PASS, every expected unit green; mode full, or since
+#       L-439 carried from a base with its own full record), every job
 #       scripts/ci/gate-coverage.tsv lists skips here, so such a run is plan
 #       plus the macOS and Windows installer legs. Without one, or with any
 #       doubt about it (`scripts/ci/gate-record.sh check` answers
@@ -214,7 +215,9 @@ jobs:
       # Gate record (L-139): when an unsigned gate record for exactly this
       # commit is published at refs/gate-records/<sha> (built from the gate
       # shard reports by `scripts/ci/gate-record.sh build`: scope release,
-      # GATE PASS, every expected unit green), the jobs it covers
+      # GATE PASS, every expected unit green; mode full, or since L-439
+      # carried from a base with its own full record, the base checked and
+      # the shallow checkout deepened to check it), the jobs it covers
       # (scripts/ci/gate-coverage.tsv: frontend, go, lint, go-test, distros,
       # installer-linux, omit-tags, plugins-build-drift,
       # taxonomy-build-drift, sdk) are skipped here; plan and installer (the
@@ -1194,6 +1197,12 @@ jobs:
       # into the working tree and publishes nothing.
       - name: Verify plugins-repo assembly
         run: bash scripts/assemble-plugins-repo.sh --self-check
+      # Claude Code's own validator, strict (warnings fail), over the
+      # superbased plugin and its catalog: the plugin's cloud mode (lane
+      # CCP-A) added a launcher, an installer and flush hooks. Runs the
+      # pinned CLI through npx; it reads local files only.
+      - name: Validate the Claude Code plugin (strict)
+        run: bash scripts/validate-claude-plugin.sh
 
   # ----------------------------------------------------------------
   # Action-taxonomy drift gate. web/taxgen mirrors internal/tooltax —

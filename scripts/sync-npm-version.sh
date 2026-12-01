@@ -257,6 +257,23 @@ EOF
   echo "stamped plugins/claude-code/.claude-plugin/marketplace.json → $VERSION"
 fi
 
+# The Claude Code plugin's cloud-mode pin file (lane CCP-A): the release the
+# plugin installs in a Claude Code cloud session and the sha512 of its Linux
+# npm tarballs. It is NOT JSON and NOT generated, so it is outside the
+# version-bearing manifest list below. A new version invalidates the pins
+# (they are for another release's tarballs), so they are cleared here and
+# filled once the tarballs are packed: scripts/stamp-plugin-npm-pin.sh, run
+# by the npm-release `publish` job and by the operator before assembling the
+# public plugins tree (docs/release-runbook.md). The same version keeps its
+# pins, so re-running this script is harmless.
+PLUGIN_PIN="$REPO_ROOT/plugins/claude-code/superbased/cloud/pin.env"
+if [ -f "$PLUGIN_PIN" ]; then
+  pin_version="$(sed -n 's/^VERSION=//p' "$PLUGIN_PIN" | head -n 1)"
+  if [ "$pin_version" != "$VERSION" ]; then
+    "$REPO_ROOT/scripts/stamp-plugin-npm-pin.sh" "$VERSION" --clear --out "$PLUGIN_PIN"
+  fi
+fi
+
 # Phase 2/3 plugin surfaces. Same rules as the two above: FULL semver (a
 # Gemini extension version is only compared to detect a newer release, and
 # Codex's plugin spec requires strict semver — which a `-rc.1` pre-release

@@ -57,3 +57,7 @@ func runCloudAutoSyncFromConfig(ctx context.Context, out, _ io.Writer, configPat
 // runCloudAutoEnrichFromConfig is a no-op: there is no `observer cloud
 // consent` to spawn in this build.
 func runCloudAutoEnrichFromConfig(context.Context, io.Writer, io.Writer, string) {}
+
+// runCloudRelayPullFromConfig is a no-op: there is no `observer cloud relay
+// pull` to spawn in this build (lane CCP-C).
+func runCloudRelayPullFromConfig(context.Context, io.Writer, io.Writer, string) {}

@@ -1202,6 +1202,7 @@ func (s *Server) registerCacheAndCloudRoutes(reg routeRegFunc) {
 	// Cloud ACCOUNT actions (cloud_account.go): login / login/state / logout,
 	// all Local — they spawn `observer cloud <verb>` on THIS machine.
 	s.registerCloudAccountRoutes(reg)
+	s.registerCloudRelayRoutes(reg)
 	// Cloud-session ship tokens (cloudsession_ingest.go, lane CA-B3): the
 	// individual Rail S destination and its owner-local token management.
 	s.registerCloudSessionRoutes(reg)

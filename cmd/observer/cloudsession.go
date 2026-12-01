@@ -28,12 +28,12 @@ import (
 // the existing org push envelope through internal/cloudsessionnet, the
 // feature's only egress.
 
-// Environment variables the flush reads. Only names are documented; a token
-// value is never printed.
+// Environment variables the flush reads (internal/cloudsession env.go owns
+// every name). Only names are documented; a token value is never printed.
 const (
-	envCloudSessionURL       = "SBO_CLOUD_SESSION_URL"
-	envCloudSessionToken     = "SBO_CLOUD_SESSION_TOKEN"      //nolint:gosec // G101: env var NAME to read at run time, not a secret
-	envCloudSessionTokenFile = "SBO_CLOUD_SESSION_TOKEN_FILE" //nolint:gosec // G101: env var NAME to read at run time, not a secret
+	envCloudSessionURL       = cloudsession.EnvURL
+	envCloudSessionToken     = cloudsession.EnvToken
+	envCloudSessionTokenFile = cloudsession.EnvTokenFile
 )
 
 // Flush bounds.
@@ -58,7 +58,7 @@ func newCloudSessionCmd() *cobra.Command {
 			"no-op outside the vendor's cloud.",
 	}
 	cmd.AddCommand(newCloudSessionInitCmd(), newCloudSessionRemoveCmd(), newCloudSessionFlushCmd(), newCloudSessionStatusCmd(), newCloudSessionTokenCmd(),
-		newCloudSessionGateCmd(), newCloudSessionSetupCmd())
+		newCloudSessionGateCmd(), newCloudSessionSetupCmd(), newCloudSessionDeferCmd())
 	// Lane CA-C4: the customer-compute proxy (cloudsession_worker.go).
 	cmd.AddCommand(newCloudSessionWorkerCmd())
 	return cmd
@@ -511,19 +511,21 @@ func newCloudSessionStatusCmd() *cobra.Command {
 // cloudSessionFlushResult is what one flush did, printed on stderr so a
 // hook's stdout stays clean for the vendor.
 type cloudSessionFlushResult struct {
-	Skipped     string   `json:"skipped,omitempty"`
-	Agent       string   `json:"agent"`
-	Trigger     string   `json:"trigger,omitempty"`
-	Location    string   `json:"execution_location,omitempty"`
-	Destination string   `json:"destination,omitempty"`
-	Scanned     int      `json:"files_scanned"`
-	Envelopes   int      `json:"envelopes"`
-	Rows        int      `json:"rows"`
-	Bytes       int      `json:"bytes"`
-	Stamped     string   `json:"stamp"`
-	Pending     bool     `json:"pending,omitempty"`
-	Error       string   `json:"error,omitempty"`
-	Locations   []string `json:"locations,omitempty"`
+	Skipped     string `json:"skipped,omitempty"`
+	Agent       string `json:"agent"`
+	Trigger     string `json:"trigger,omitempty"`
+	Location    string `json:"execution_location,omitempty"`
+	Destination string `json:"destination,omitempty"`
+	Scanned     int    `json:"files_scanned"`
+	Envelopes   int    `json:"envelopes"`
+	Rows        int    `json:"rows"`
+	// Rail is the capture rail (placement) that ran this flush.
+	Rail      string   `json:"capture_rail,omitempty"`
+	Bytes     int      `json:"bytes"`
+	Stamped   string   `json:"stamp"`
+	Pending   bool     `json:"pending,omitempty"`
+	Error     string   `json:"error,omitempty"`
+	Locations []string `json:"locations,omitempty"`
 	// Guard is the self-modification guard's verdict (verified, changed,
 	// uncommitted); Held reports that it kept this flush from delivering.
 	Guard string `json:"hook_block,omitempty"`
@@ -533,14 +535,17 @@ type cloudSessionFlushResult struct {
 	Coverage        string `json:"coverage,omitempty"`
 	CoverageReason  string `json:"coverage_reason,omitempty"`
 	CoverageMessage string `json:"coverage_message,omitempty"`
+	// ClaimSource is where an org delivery found the claimed account email
+	// (cloudsession ClaimFrom*; empty when the destination takes none).
+	ClaimSource string `json:"claim_source,omitempty"`
 }
 
 func newCloudSessionFlushCmd() *cobra.Command {
 	var (
-		agent, trigger, destination, url, tokenFile, configPath, repo, share string
-		every                                                                int
-		timeout                                                              time.Duration
-		jsonOut, trustUncommitted                                            bool
+		agent, trigger, destination, url, tokenFile, configPath, repo, share, rail string
+		every                                                                      int
+		timeout                                                                    time.Duration
+		jsonOut, trustUncommitted                                                  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "flush",
@@ -553,7 +558,9 @@ func newCloudSessionFlushCmd() *cobra.Command {
 			"delivering it checks that the committed hook block is unchanged since\n" +
 			"the session started (the agent can rewrite its own hooks mid-session).\n" +
 			"The ship token comes from " + envCloudSessionToken + " or the file named by\n" +
-			envCloudSessionTokenFile + ".",
+			envCloudSessionTokenFile + ". With no --destination or --share it reads\n" +
+			cloudsession.EnvDestination + " and " + cloudsession.EnvShare + " (the superbased\n" +
+			"plugin's hooks pass neither); --rail plugin is how the plugin's hooks run it.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			res, err := runCloudSessionFlush(cmd.Context(), cloudSessionFlushOptions{
@@ -561,6 +568,7 @@ func newCloudSessionFlushCmd() *cobra.Command {
 				Share: cloudsession.SharePosture(share),
 				URL:   url, TokenFile: tokenFile, ConfigPath: configPath, Every: every, Timeout: timeout,
 				Repo: repo, TrustUncommittedHooks: trustUncommitted, Env: os.LookupEnv,
+				Rail: cloudsession.Placement(rail), RelayShip: shipToRelay,
 			})
 			if err != nil {
 				return err // cobra prints it; a hook shows it as a non-blocking error
@@ -578,9 +586,10 @@ func newCloudSessionFlushCmd() *cobra.Command {
 	cmd.Flags().StringVar(&agent, "agent", "", agentFlagHelp())
 	_ = cmd.MarkFlagRequired("agent")
 	cmd.Flags().StringVar(&trigger, "trigger", string(cloudsession.TriggerFinal), "start (SessionStart), prompt (UserPromptSubmit), periodic (every --every tool calls) or final (Stop/SessionEnd)")
-	cmd.Flags().StringVar(&destination, "destination", string(cloudsession.DestOrg), "org, node, or file (a local directory: tests, and a look at what would ship)")
+	cmd.Flags().StringVar(&destination, "destination", "", "org, node, relay, or file (a local directory: tests, and a look at what would ship); default "+cloudsession.EnvDestination+", then org")
 	cmd.Flags().StringVar(&url, "url", "", "destination base URL (or directory for file); default "+envCloudSessionURL)
-	cmd.Flags().StringVar(&share, "share", "", "what ships: "+string(cloudsession.ShareFullContent)+" or "+string(cloudsession.ShareMetadataOnly)+" (default: "+string(cloudsession.ShareFullContent)+" for node, "+string(cloudsession.ShareMetadataOnly)+" otherwise; init bakes it into the hooks)")
+	cmd.Flags().StringVar(&share, "share", "", "what ships: "+string(cloudsession.ShareFullContent)+" or "+string(cloudsession.ShareMetadataOnly)+" (default "+cloudsession.EnvShare+", then "+string(cloudsession.ShareFullContent)+" for node and "+string(cloudsession.ShareMetadataOnly)+" otherwise; init bakes it into the hooks)")
+	cmd.Flags().StringVar(&rail, "rail", string(cloudsession.PlacementRepo), "the capture rail that runs this flush: repo (hooks committed by `cloud-session init`) or plugin (the superbased Claude Code plugin)")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "file holding the ship token (default "+envCloudSessionTokenFile+", then "+envCloudSessionToken+")")
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to observer config.toml")
 	cmd.Flags().IntVar(&every, "every", 0, "periodic cadence in calls (default "+strconv.Itoa(cloudsession.DefaultFlushEvery)+")")
@@ -633,9 +642,18 @@ type cloudSessionFlushOptions struct {
 	Repo string
 	// TrustUncommittedHooks accepts an uncommitted hook block as baseline.
 	TrustUncommittedHooks bool
-	Env                   cloudsession.LookupEnv
+	// Rail is the capture rail (placement); "" is the repository.
+	Rail cloudsession.Placement
+	// RepoInstallDir overrides the repository placement's install
+	// directory the deferral reads (tests).
+	RepoInstallDir string
+	Env            cloudsession.LookupEnv
 	// HTTP overrides the delivery options (tests).
 	HTTP cloudsessionnet.HTTPOptions
+	// RelayShip is the relay destination's shipper, injected by the command
+	// (cloudsession_relay_ship.go) and by tests; nil leaves the relay
+	// unavailable (relay_unavailable).
+	RelayShip cloudsession.RelayShipFunc
 }
 
 // readShipToken resolves the ship token: --token-file, then
@@ -678,6 +696,13 @@ func runCloudSessionFlush(ctx context.Context, o cloudSessionFlushOptions) (clou
 	if o.Env == nil {
 		o.Env = func(string) (string, bool) { return "", false }
 	}
+	placement, err := cloudsession.PlacementFor(o.Rail)
+	if err != nil {
+		return res, err
+	}
+	res.Rail = string(placement.Placement)
+	o.Rail = placement.Placement
+	o.Destination, o.Share = resolveCloudSessionFlushDefaults(o.Destination, o.Share, o.Env)
 	det := cloudsession.Detect(agent, o.Env)
 	if !det.InCloud {
 		res.Skipped = "not in the " + agent.DisplayName + " cloud sandbox (no vendor marker)"
@@ -702,10 +727,23 @@ func runCloudSessionFlush(ctx context.Context, o cloudSessionFlushOptions) (clou
 	}
 	fl := &cloudSessionFlush{o: o, agent: agent, det: det, spec: spec, stateDir: stateDir, res: &res}
 
+	// A capture of the same session by another rail wins (no double
+	// capture): the plugin defers to a repository's committed Rail S hooks
+	// that deliver to its own destination, and records that it did.
+	if skip, reason, ok := cloudsession.Defer(cloudSessionDeferralInput(placement.Placement, cloudSessionRepoRoot(o.Repo), o.RepoInstallDir, agent, o.Destination, o.URL, o.Env)); ok {
+		res.Skipped = skip
+		recordCloudSessionRailCoverage(stateDir, &res, placement.Placement, reason, cloudSessionDestinationHost(o.Destination, o.URL, o.Env), det.VendorRef, spec.Trigger)
+		return res, nil
+	}
+
 	// The destination. Misconfiguration is recorded as coverage; only the
 	// trigger that reports misconfiguration fails the hook.
 	if err := fl.resolveDelivery(); err != nil {
-		recordCloudSessionCoverage(stateDir, &res, cloudsession.ReasonNotConfigured, "", det.VendorRef, spec.Trigger)
+		reason := cloudsession.ReasonNotConfigured
+		if errors.Is(err, cloudsession.ErrRelayUnavailable) {
+			reason = cloudsession.ReasonRelayUnavailable
+		}
+		recordCloudSessionCoverage(stateDir, &res, reason, fl.host, det.VendorRef, spec.Trigger)
 		if spec.ReportsMisconfig {
 			return res, err
 		}
@@ -727,7 +765,7 @@ func runCloudSessionFlush(ctx context.Context, o cloudSessionFlushOptions) (clou
 
 	// The self-modification guard: is the owned hook block the one the
 	// session started with?
-	guard, err := checkCloudSessionHooks(ctx, stateDir, cloudSessionRepoRoot(o.Repo), agent, det, spec, o.TrustUncommittedHooks)
+	guard, err := checkCloudSessionCapture(ctx, stateDir, cloudSessionRepoRoot(o.Repo), agent, det, spec, o.TrustUncommittedHooks, placement, o.Env)
 	if err != nil {
 		return res, err
 	}
@@ -763,6 +801,27 @@ type cloudSessionFlush struct {
 	res       *cloudSessionFlushResult
 	deliverer cloudsession.Deliverer
 	host      string
+}
+
+// resolveCloudSessionFlushDefaults fills a flush's destination and share
+// from the environment when no flag gave them (env.go): the superbased
+// plugin's hooks pass neither, and the org settings block (lane CCP-B) or the
+// relay settings (lane CCP-C) set the variables. With neither the
+// destination is org, as before.
+func resolveCloudSessionFlushDefaults(dest cloudsession.DestinationKind, share cloudsession.SharePosture, env cloudsession.LookupEnv) (cloudsession.DestinationKind, cloudsession.SharePosture) {
+	if dest == "" {
+		if v, _ := env(cloudsession.EnvDestination); strings.TrimSpace(v) != "" {
+			dest = cloudsession.DestinationKind(strings.TrimSpace(v))
+		} else {
+			dest = cloudsession.DestOrg
+		}
+	}
+	if share == "" {
+		if v, _ := env(cloudsession.EnvShare); strings.TrimSpace(v) != "" {
+			share = cloudsession.SharePosture(strings.TrimSpace(v))
+		}
+	}
+	return dest, share
 }
 
 // cloudSessionShareOptions is the push seam's share options for a flush
@@ -813,10 +872,7 @@ func openCloudSessionState(ctx context.Context, configPath string) (string, conf
 // resolveDelivery resolves the destination, the ship token and the
 // deliverer. Every error it returns is a misconfiguration.
 func (f *cloudSessionFlush) resolveDelivery() error {
-	target := f.o.URL
-	if target == "" {
-		target, _ = f.o.Env(envCloudSessionURL)
-	}
+	target := cloudsession.TargetFor(f.o.Destination, f.o.URL, f.o.Env)
 	dest, err := cloudsession.ResolveDestination(f.o.Destination, target)
 	if err != nil {
 		return err
@@ -825,6 +881,13 @@ func (f *cloudSessionFlush) resolveDelivery() error {
 		return err
 	}
 	f.res.Destination = string(dest.Kind)
+	f.host = dest.Host
+	if dest.Shipper == cloudsession.ShipRelay {
+		key, _ := f.o.Env(cloudsession.EnvRelayKey)
+		mac, _ := f.o.Env(cloudsession.EnvRelayMAC)
+		f.deliverer, err = cloudsession.NewRelayDeliverer(dest, cloudsession.RelayTarget{NodeKey: key, MAC: mac}, f.o.RelayShip)
+		return err
+	}
 	token := ""
 	if dest.NeedsToken {
 		if token, err = readShipToken(f.o.TokenFile, f.o.Env); err != nil {
@@ -835,6 +898,12 @@ func (f *cloudSessionFlush) resolveDelivery() error {
 	if httpOpts.AgentVersion == "" {
 		httpOpts.AgentVersion = version
 	}
+	httpOpts.CaptureRail = string(f.o.Rail)
+	if dest.SendsClaim {
+		place, _ := cloudsession.PlacementFor(f.o.Rail)
+		httpOpts.CaptureDelivery = place.Delivery
+		httpOpts.ClaimedEmail, f.res.ClaimSource = cloudsession.ClaimEmail(f.agent.Claim, f.o.Env, f.o.homeReader())
+	}
 	if f.deliverer, err = cloudsessionnet.New(dest, token, httpOpts); err != nil {
 		return err
 	}
@@ -842,6 +911,26 @@ func (f *cloudSessionFlush) resolveDelivery() error {
 		f.host = hd.Host()
 	}
 	return nil
+}
+
+// homeReader reads a file under the flush's home directory (HOME from the
+// flush's environment), for the claim column. A file over 4 MiB is not read.
+func (o cloudSessionFlushOptions) homeReader() func(string) ([]byte, error) {
+	return func(rel string) ([]byte, error) {
+		home, ok := o.Env("HOME")
+		if !ok || strings.TrimSpace(home) == "" {
+			return nil, errors.New("no HOME")
+		}
+		p := filepath.Join(home, rel)
+		st, err := os.Stat(p) //nolint:gosec // G703: a fixed name under HOME from the agent row
+		if err != nil {
+			return nil, err
+		}
+		if !st.Mode().IsRegular() || st.Size() > 4<<20 {
+			return nil, errors.New("not a small regular file")
+		}
+		return os.ReadFile(p) //nolint:gosec // G304: a fixed name under HOME from the agent row
+	}
 }
 
 // cadence advances the periodic counter and reports whether this call

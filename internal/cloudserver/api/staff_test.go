@@ -221,6 +221,7 @@ var staffSessionRoutePaths = []struct{ method, path string }{
 	{"POST", "/staff/api/availability/issue/00000000-0000-0000-0000-000000000000/cancel"},
 	{"GET", "/staff/api/orgs/00000000-0000-0000-0000-000000000000/components"},
 	{"PUT", "/staff/api/orgs/00000000-0000-0000-0000-000000000000/components/org.security"},
+	{"GET", "/staff/api/assistant"},
 }
 
 // customerRoutePaths samples the customer portal and device surfaces.

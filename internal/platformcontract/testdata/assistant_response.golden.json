@@ -1,0 +1,49 @@
+{
+  "envelope_version": 41,
+  "config_enabled": true,
+  "in_force": {
+    "enabled": true,
+    "provider": "anthropic",
+    "model": "claude-haiku-5-5",
+    "effort": "high",
+    "harness": "pi"
+  },
+  "in_force_usable": true,
+  "pricing_feed_version": 10,
+  "providers": [
+    {
+      "id": "anthropic",
+      "kind": "anthropic",
+      "usable": true
+    },
+    {
+      "id": "openrouter",
+      "kind": "openrouter",
+      "usable": false,
+      "reason": "no_key"
+    }
+  ],
+  "harnesses": [
+    {
+      "id": "pi",
+      "usable": true,
+      "provider_kinds": [
+        "openrouter",
+        "anthropic",
+        "openai_compatible"
+      ],
+      "efforts": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "codex",
+      "usable": false,
+      "reason": "not_served"
+    }
+  ]
+}

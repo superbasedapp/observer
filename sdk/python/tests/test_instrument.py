@@ -546,6 +546,28 @@ def test_capture_off_and_mask_apply_to_instrumentor_spans(mem):
     assert emb.attributes["embedding.embeddings.0.embedding.text"] == "[masked]"
 
 
+def test_capture_off_removes_the_crewai_agent_dump(mem):
+    # The CrewAI instrumentor writes the whole Agent (its model_dump) into the
+    # agent span's input.value, so the fields follow the app's CrewAI release.
+    # Whatever a release adds, that value and the crew's own text keys are
+    # content: capture_content=False drops them.
+    if not _instrument.available()["crewai"]:
+        pytest.skip("crewai instrumentor not installed")
+    sb.init(exporter=mem, capture_content=False)
+    assert sb.instrument(["crewai"])["crewai"] == _instrument.INSTRUMENTED
+    try:
+        scenario_crewai()
+    finally:
+        sb.uninstrument(["crewai"])
+    assert sb.flush(5)
+    spans = list(mem.get_finished_spans())
+    agent = next(s for s in spans if s.name == "Geographer._execute_core")
+    assert agent.attributes["graph.node.id"] == "Geographer"
+    for s in spans:
+        for k in ("input.value", "output.value", "crew_agents", "crew_tasks", "crew_inputs"):
+            assert k not in s.attributes, (s.name, k)
+
+
 # --- the API itself ----------------------------------------------------------------
 
 

@@ -185,12 +185,15 @@ type fileRenderer struct {
 	// self-modification guard's input, guard.go); nil for a format that
 	// holds no hooks.
 	block func(content string) []string
+	// commands returns the command text of every owned hook entry (the
+	// deferral's input, plugin.go); nil for a format that holds no hooks.
+	commands func(content string) []string
 }
 
 // renderers is THE renderer table.
 var renderers = []fileRenderer{
-	{format: FormatClaudeSettings, insert: insertClaudeSettings, remove: removeClaudeSettings, owned: holdsOwnerTag, block: claudeBlock},
-	{format: FormatCopilotHooks, insert: insertCopilotHooks, remove: removeCopilotHooks, owned: holdsOwnerTag, block: copilotBlock},
+	{format: FormatClaudeSettings, insert: insertClaudeSettings, remove: removeClaudeSettings, owned: holdsOwnerTag, block: claudeBlock, commands: claudeCommands},
+	{format: FormatCopilotHooks, insert: insertCopilotHooks, remove: removeCopilotHooks, owned: holdsOwnerTag, block: copilotBlock, commands: copilotCommands},
 	{format: FormatSetupScript, executable: true, insert: insertGenerated(func(_ Agent, o PlanOptions) string { return renderSetupScript(o) }), remove: removeGenerated, owned: isGenerated},
 	{format: FormatCopilotSetupSteps, insert: insertSetupSteps, remove: removeGenerated, owned: isGenerated},
 	{format: FormatPolicyFile, insert: insertPolicyFile, remove: removePolicyFile, owned: isPolicyFile},
@@ -199,6 +202,9 @@ var renderers = []fileRenderer{
 
 func claudeBlock(c string) []string  { return ownedBlockLines(c, true, "command") }
 func copilotBlock(c string) []string { return ownedBlockLines(c, false, "bash") }
+
+func claudeCommands(c string) []string  { return ownedCommandTexts(c, true, "command") }
+func copilotCommands(c string) []string { return ownedCommandTexts(c, false, "bash") }
 
 func holdsOwnerTag(content string) bool { return strings.Contains(content, OwnerTag) }
 
@@ -221,13 +227,7 @@ func validateInit(a Agent, opts PlanOptions) error {
 	if !a.Supported() {
 		return fmt.Errorf("cloudsession: %s is not supported yet: %s", a.DisplayName, a.Unsupported)
 	}
-	found := false
-	for _, r := range destinations {
-		if r.kind == opts.Destination && r.network {
-			found = true
-		}
-	}
-	if !found {
+	if !DestinationOffered(PlacementRepo, opts.Destination) {
 		return fmt.Errorf("cloudsession: --destination must be org or node for committed hooks, got %q", opts.Destination)
 	}
 	if opts.DestinationURL != "" {

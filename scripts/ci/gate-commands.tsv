@@ -60,7 +60,7 @@
 #   then make verify-webcloud-dist, which runs this script). shared/ has no
 #   suite of its own; the three apps import it, so a shared/ change runs all
 #   three.
-vet:{set}	omit-sets	*.go,go.mod,go.sum,scripts/omit-tag-check.sh,scripts/ci/omit-tag-weights.tsv	git-index	120	scripts/omit-tag-check.sh --vet-only --only '{set}'
+vet:{set}	omit-sets	*.go,go.mod,go.sum,scripts/omit-tag-check.sh,scripts/ci/omit-tag-weights.tsv	git-index	120	scripts/omit-tag-check.sh --vet-only --only '{set}' --packages '{packages}'
 lint:{shard}	packages:6	*.go,go.mod,go.sum,.golangci.yml	golangci-lint	1500	golangci-lint run {packages}
 web:web	-	web/,shared/,package.json,package-lock.json,scripts/uicopylint/,scripts/sync-web-embed.sh,internal/intelligence/dashboard/webapp/dist/	node,own-tree,git-index	480	cd web && npm ci && npm run typecheck && npm test && cd .. && node scripts/uicopylint/uicopylint.mjs web/src && cd web && npm run build && cd .. && scripts/sync-web-embed.sh web/dist internal/intelligence/dashboard/webapp/dist && { drift=$(git status --porcelain -- internal/intelligence/dashboard/webapp/dist); [ -z "$drift" ] || { echo "Committed webapp/dist drifted from web/dist. Run make web-build and commit the result."; echo "$drift" | head -40; exit 1; }; }
 web:web2	-	web2/,shared/,package.json,package-lock.json,scripts/uicopylint/,scripts/sync-web-embed.sh,internal/orgserver/dashboard/webapp/dist/	node,own-tree,git-index	480	cd web2 && npm ci && npm run typecheck && npm test && cd .. && node scripts/uicopylint/uicopylint.mjs web2/src && cd web2 && npm run build && cd .. && scripts/sync-web-embed.sh web2/dist internal/orgserver/dashboard/webapp/dist && { drift=$(git status --porcelain -- internal/orgserver/dashboard/webapp/dist); [ -z "$drift" ] || { echo "Committed orgserver webapp/dist drifted from web2/dist. Run make web-build-org and commit the result."; echo "$drift" | head -40; exit 1; }; }
@@ -87,11 +87,12 @@ structcheck	-	internal/,cmd/observer-org/,tools/structcheck/,tools/orgstateinv/	
 #   every ops script; test-roll.sh runs roll.sh's dry run and its promote, halt and inconclusive paths with stubbed
 #   ssh, curl and judge. The Go rules are the tools/gatedriver and internal/trainhalt Go units.
 opsgate	-	deploy/saas-ovh/ops/,deploy/saas-ovh/roll.sh,deploy/saas-ovh/test-roll.sh,tools/gatedriver/	-	60	bash deploy/saas-ovh/ops/test-ops.sh && bash deploy/saas-ovh/test-roll.sh
-# gate-record: the L-145 gate record script (scripts/ci/gate-record.sh: build, check, add-images, show),
-#   tested hermetically by test-gate-record.sh against a throwaway bare origin with stub runner and verifier
-#   scripts (no Go, no network). It needs git, jq and tar; a missing jq fails the unit here instead of
-#   the script's own SKIP, so a worker without jq never passes it silently.
-gate-record	-	scripts/ci/gate-record.sh,scripts/ci/test-gate-record.sh	-	30	command -v jq >/dev/null 2>&1 || { echo "gate-record: jq is not installed"; exit 1; }; bash scripts/ci/test-gate-record.sh
+# gate-record: the L-145 gate record script (scripts/ci/gate-record.sh: build, check, add-images, show)
+#   and the shard script (scripts/ci/gate-shard.sh: carried shards and --plan), tested hermetically by
+#   test-gate-record.sh and test-gate-shard.sh against throwaway bare origins with stub runner, verifier,
+#   cipkgs and go (no Go, no network). They need git, jq, tar and gzip; a missing jq fails the unit here
+#   instead of the scripts' own SKIP, so a worker without jq never passes it silently.
+gate-record	-	scripts/ci/gate-record.sh,scripts/ci/test-gate-record.sh,scripts/ci/gate-shard.sh,scripts/ci/test-gate-shard.sh	-	30	command -v jq >/dev/null 2>&1 || { echo "gate-record: jq is not installed"; exit 1; }; bash scripts/ci/test-gate-record.sh && bash scripts/ci/test-gate-shard.sh
 # drift: ci-private.yml's generated-file drift jobs that need only go, git and make
 #   (L-139: the v1.39.0 release found stale OpenAPI stubs and a stale track sitemap
 #   that no gate row had checked). The website accuracy check and
@@ -121,6 +122,14 @@ website-tests	-	website/	node	60	node --test --test-reporter=spec website/tools/
 #   is deployed by hand, never from CI. A schema change regenerates
 #   deploy/aggregate-collector/schema/, so the path covers tools/aggregateschemagen too.
 aggregate-collector	-	deploy/aggregate-collector/	node	30	cd deploy/aggregate-collector && node --test test/*.test.js
+# harness-gateway: the hosted assistant's harness sidecar suite (the release
+#   workflow's harness image job, npm-release.yml: npm ci, then npm test). It
+#   includes the e2e tests that drive the pinned claude-agent-sdk CLI, the
+#   codex CLI and the pi SDK through the platform meter (no @path expansion,
+#   no local command, the key never in a request), so a change to those pins
+#   (harness-gateway/package.json, package-lock.json) or to an adapter runs
+#   them. own-tree: npm ci and tsc write into the tree.
+harness-gateway	-	harness-gateway/	node,own-tree	300	cd harness-gateway && npm ci --no-audit --no-fund && npm test
 
 # sdk: the SDK matrix (plan W2-4 and principle 9, lane B4): sdk/python on
 #   every CPython its requires-python admits (3.9 to 3.13) and sdk/typescript

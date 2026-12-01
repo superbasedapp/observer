@@ -33,6 +33,13 @@
 //     to paste where the vendor keeps it elsewhere (mcp.go), and the setup
 //     script's post-install step that builds its database in the snapshot.
 //
+// Lane CCP-A adds a second placement (placement.go): the same commands
+// delivered by the superbased Claude Code plugin instead of committed
+// repository files. plugin.go renders the plugin's launcher and installer
+// (plugins/plugingen writes them), the plugin variant of the guard and the
+// deferral table; env.go owns every SBO_CLOUD_SESSION_* name; relay.go
+// declares the relay destination's seam, implemented by lane CCP-C.
+//
 // Every decision here is a table walked top-down: the agent table (Agents),
 // the cloud-marker table (each agent's Markers), the destination table
 // (Destinations) and the flush-trigger table (Triggers). Nothing branches on

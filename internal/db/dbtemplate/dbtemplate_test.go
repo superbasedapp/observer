@@ -161,10 +161,46 @@ func TestOpenRefusesTheLiveDatabaseBeforeCopying(t *testing.T) {
 // — it writes temp files and holds a whole database image in memory — and
 // nothing in the type system stops an import, because the API deliberately
 // avoids testing.TB.
+//
+// A package listed in testOnlyHelpers may import dbtemplate from its
+// non-test files, because it is itself test-only: the same walk proves that
+// no non-test file outside it imports the helper.
 func TestPackageIsTestOnly(t *testing.T) {
 	root := moduleRoot(t)
 	const self = "internal/db/dbtemplate"
+	targets := []string{self}
+	for dir := range testOnlyHelpers {
+		targets = append(targets, dir)
+	}
+	importers := nonTestImporters(t, root, targets)
 	var offenders []string
+	for _, rel := range importers[self] {
+		if !testOnlyHelpers[filepath.ToSlash(filepath.Dir(rel))] {
+			offenders = append(offenders, rel)
+		}
+	}
+	if len(offenders) > 0 {
+		t.Fatalf("dbtemplate is TEST-ONLY but is imported from non-test files: %v", offenders)
+	}
+	for dir := range testOnlyHelpers {
+		if got := importers[dir]; len(got) > 0 {
+			t.Errorf("%s imports dbtemplate, so it is TEST-ONLY too, but is imported from non-test files: %v", dir, got)
+		}
+	}
+}
+
+// testOnlyHelpers are the module-relative package directories allowed to
+// import dbtemplate from non-test files. Each is a test fixture package that
+// only _test.go files may import, which TestPackageIsTestOnly checks.
+var testOnlyHelpers = map[string]bool{
+	"internal/obs/store/storetest": true,
+}
+
+// nonTestImporters walks the module once and returns, for each import path
+// suffix in targets, the module-relative non-test .go files importing it.
+func nonTestImporters(t *testing.T, root string, targets []string) map[string][]string {
+	t.Helper()
+	out := map[string][]string{}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -184,9 +220,12 @@ func TestPackageIsTestOnly(t *testing.T) {
 			return nil // not our business to police unparseable files
 		}
 		for _, imp := range file.Imports {
-			if strings.HasSuffix(strings.Trim(imp.Path.Value, `"`), self) {
-				rel, _ := filepath.Rel(root, path)
-				offenders = append(offenders, rel)
+			p := strings.Trim(imp.Path.Value, `"`)
+			for _, target := range targets {
+				if p == target || strings.HasSuffix(p, "/"+target) {
+					rel, _ := filepath.Rel(root, path)
+					out[target] = append(out[target], rel)
+				}
 			}
 		}
 		return nil
@@ -194,9 +233,7 @@ func TestPackageIsTestOnly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("walk module: %v", err)
 	}
-	if len(offenders) > 0 {
-		t.Fatalf("dbtemplate is TEST-ONLY but is imported from non-test files: %v", offenders)
-	}
+	return out
 }
 
 func schemaFingerprint(t *testing.T, database *sql.DB) string {

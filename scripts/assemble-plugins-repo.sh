@@ -649,8 +649,42 @@ GITIGNORE
     refuse_symlinks "the assembled tree" "$out"
 
     stamp_versions "$out"
+    check_plugin_pin "$out"
     write_root_readme "$out"
     honesty_gate "$out"
+}
+
+# ---------------------------------------------------------------------
+# check_plugin_pin — the Claude Code plugin's cloud-mode pin file
+# (cloud/pin.env, lane CCP-A) names the observer release the plugin installs
+# in a Claude Code cloud session and the sha512 of its Linux npm tarballs.
+# It is NOT restamped here: a pin is the digest of one release's tarballs,
+# so a version restamp without new pins would make cloud mode refuse every
+# install. A release assembly therefore requires the committed pin file to
+# be for exactly this release with both pins filled
+# (scripts/stamp-plugin-npm-pin.sh, docs/release-runbook.md). --self-check
+# assembles a fixture version and only requires the file to be well formed.
+# ---------------------------------------------------------------------
+
+check_plugin_pin() {
+    local pin="$1/$CLAUDE_PLUGIN_DIR/cloud/pin.env" pv x64 arm64
+    [ -f "$pin" ] || die "the Claude Code plugin has no cloud/pin.env"
+    pv="$(sed -n 's/^VERSION=\([0-9A-Za-z.+-]*\)$/\1/p' "$pin" | head -n 1)"
+    x64="$(sed -n 's/^NPM_SHA512_X64=\([0-9a-f]*\)$/\1/p' "$pin" | head -n 1)"
+    arm64="$(sed -n 's/^NPM_SHA512_ARM64=\([0-9a-f]*\)$/\1/p' "$pin" | head -n 1)"
+    [ -n "$pv" ] || die "cloud/pin.env names no VERSION"
+    [ "$SELF_CHECK" -eq 1 ] && return 0
+    [ "$pv" = "$VERSION" ] \
+        || die "cloud/pin.env pins observer $pv, not $VERSION: run scripts/stamp-plugin-npm-pin.sh v$VERSION and commit it"
+    printf '%s' "$x64" | grep -Eqx '[0-9a-f]{128}' && printf '%s' "$arm64" | grep -Eqx '[0-9a-f]{128}' \
+        || die "cloud/pin.env has no sha512 pins for $VERSION: run scripts/stamp-plugin-npm-pin.sh v$VERSION (after npm pack or publish) and commit it"
+    # The pins must be the registry's own dist.integrity for this exact
+    # version (lane CCP-INT finding B4b): a pin stamped from other tarballs,
+    # or a version republished under the same number, is refused here, before
+    # the public tree carries it. One owner of the registry read: the stamp
+    # script's --verify mode.
+    "$REPO_ROOT/scripts/stamp-plugin-npm-pin.sh" "v$VERSION" --verify "$pin" \
+        || die "cloud/pin.env does not match the npm registry's dist.integrity for $VERSION (see above)"
 }
 
 # ---------------------------------------------------------------------

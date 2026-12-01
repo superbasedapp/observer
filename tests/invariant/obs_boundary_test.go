@@ -33,6 +33,12 @@ var allowedObsImporters = map[string]bool{
 	"../../cmd/observer/obs_wire_appbudget.go": true,
 	// Lane C8 (R-B15): sets openObsPrompts for `observer obs prompts`.
 	"../../cmd/observer/obs_wire_prompts.go": true,
+	// fix/judged-admission: the governance-driven admission judge route (a
+	// managed node with no judge judges through the org relay) binds an
+	// obs.JudgeBinding resolver onto the shared admission service; only
+	// obs_wire.go's handle and start.go's BindJudgeRoute call reach it, under
+	// obs_wire.go's build tags. Same wiring point.
+	"../../cmd/observer/obs_wire_judgeroute.go": true,
 	// 2026-09-02 (G1-JUDGED-ADM, design §4.6 "sharing the admission engine as
 	// a library"): the two AI-Gateway BINARIES adapt internal/obs/admission.
 	// Evaluate to internal/orgserver/planebadmit's injected Evaluator seam.

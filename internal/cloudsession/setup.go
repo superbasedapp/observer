@@ -91,10 +91,9 @@ func validateVendorKeys(keys []string) error {
 // (a Claude Code cloud session ignores a failed setup script, CA-A2) and the
 // committed hooks stay silent no-ops, because they test for the binary.
 func renderSetupScript(opts PlanOptions) string {
-	keys := strings.Join(opts.VendorKeys, " ")
 	src := opts.installSource()
-	var b strings.Builder
-	b.WriteString(`# Installs a pinned, verified SuperBased Observer for a cloud agent session
+	var head strings.Builder
+	head.WriteString(`# Installs a pinned, verified SuperBased Observer for a cloud agent session
 # (` + "`observer cloud-session --help`" + `). Run it from the agent's setup step; it is
 # idempotent, so a vendor snapshot that already holds the binary skips it.
 set -eu
@@ -105,16 +104,45 @@ PREFIX=` + shellQuote(opts.installDir()) + `
 `)
 	switch src {
 	case InstallRelease:
-		b.WriteString(`BASE_URL=` + shellQuote(opts.releaseBaseURL()) + `
+		head.WriteString(`BASE_URL=` + shellQuote(opts.releaseBaseURL()) + `
 `)
 	default:
-		b.WriteString(`REGISTRY=` + shellQuote(opts.npmRegistry()) + `
+		head.WriteString(`REGISTRY=` + shellQuote(opts.npmRegistry()) + `
 # sha512 of each platform package tarball: the registry's dist.integrity for
 # this version, read and pinned by ` + "`observer cloud-session init`" + `.
 NPM_SHA512_X64=` + shellQuote(npmPinHex(opts.NpmPins, "x64")) + `
 NPM_SHA512_ARM64=` + shellQuote(npmPinHex(opts.NpmPins, "arm64")) + `
 `)
 	}
+	return withOwnership("#!/bin/sh\n", renderSetupBody(opts, setupVariant{head: head.String()}))
+}
+
+// setupVariant is what a placement changes in the setup script: where the
+// pins come from (the head), checks that need say/skip, what the
+// already-installed test also requires, and a step after the install. The
+// zero value plus a head is the repository's script, byte for byte.
+type setupVariant struct {
+	head string
+	// checks run right after say/fail/skip are defined.
+	checks string
+	// installedAlso is ANDed into the already-installed test.
+	installedAlso string
+	// afterInstall runs inside install_binary after the move.
+	afterInstall string
+	// pinMissing replaces the npm source's "no pin for this architecture"
+	// line ("" keeps the repository's skip).
+	pinMissing string
+	// noPackageSig leaves out the npm source's check of a vendor signature
+	// shipped inside the package (the plugin pins dist.integrity only).
+	noPackageSig bool
+}
+
+// renderSetupBody renders the installer after its variable head.
+func renderSetupBody(opts PlanOptions, v setupVariant) string {
+	keys := strings.Join(opts.VendorKeys, " ")
+	src := opts.installSource()
+	var b strings.Builder
+	b.WriteString(v.head)
 	b.WriteString(`# Accepted vendor verification keys, newest first (internal/update/vendorkey.go).
 VENDOR_KEYS=` + shellQuote(keys) + `
 # RFC 8032 section 7.1 TEST 2 (the one-byte message 0x72): openssl must
@@ -126,9 +154,9 @@ RFC_SIG="kqAJqfDUyrhyDoILX2QlQKKye1QWUD+Ps3YiI+vbadoIWsHkPhWZbkWPNhPQ8R2MOHsurrQ
 say() { printf 'cloud-session setup: %s\n' "$*" >&2; }
 fail() { say "REFUSED: $*"; exit 1; }
 skip() { say "WARNING: $*; observer not installed, the cloud-session hooks stay inactive"; exit 0; }
-` + postInstallFunc(opts) + `
+` + v.checks + postInstallFunc(opts) + `
 # A release binary reports its tag without the leading v.
-if [ -x "$PREFIX/observer" ] && [ "$("$PREFIX/observer" --version 2>/dev/null | head -n 1)" = "observer version ${VERSION#v}" ]; then
+if [ -x "$PREFIX/observer" ]` + v.installedAlso + ` && [ "$("$PREFIX/observer" --version 2>/dev/null | head -n 1)" = "observer version ${VERSION#v}" ]; then
   say "observer $VERSION already installed at $PREFIX"
   ` + postInstallCall(opts) + `exit 0
 fi
@@ -176,7 +204,7 @@ install_binary() { # install_binary <extracted observer> <what was verified>
   mkdir -p "$PREFIX"
   mv -f "$1" "$PREFIX/observer.new"
   mv -f "$PREFIX/observer.new" "$PREFIX/observer"
-  say "installed observer $VERSION at $PREFIX ($2 verified)"
+` + v.afterInstall + `  say "installed observer $VERSION at $PREFIX ($2 verified)"
 }
 
 `)
@@ -201,11 +229,15 @@ tar -xzf "$work/$asset" -C "$work/x" observer || fail "$asset has no observer me
 install_binary "$work/x/observer" "sha256 and vendor signature"
 `)
 	default:
+		pinMissing := `[ -n "$want" ] || skip "no npm integrity pin for linux-$arch in this script (re-run init where the registry is reachable)"`
+		if v.pinMissing != "" {
+			pinMissing = v.pinMissing
+		}
 		b.WriteString(`case "$arch" in
   x64) want=$NPM_SHA512_X64 ;;
   arm64) want=$NPM_SHA512_ARM64 ;;
 esac
-[ -n "$want" ] || skip "no npm integrity pin for linux-$arch in this script (re-run init where the registry is reachable)"
+` + pinMissing + `
 command -v sha512sum >/dev/null 2>&1 || fail "sha512sum is missing"
 pkg="observer-linux-$arch"
 tgz="$REGISTRY/@superbased/$pkg/-/$pkg-${VERSION#v}.tgz"
@@ -216,20 +248,24 @@ got=$(sha512sum "$work/pkg.tgz" | awk '{ print $1 }')
 mkdir -p "$work/x"
 tar -xzf "$work/pkg.tgz" -C "$work/x" package/bin/observer || fail "$pkg has no bin/observer"
 what="npm dist.integrity (sha512)"
-# A vendor signature shipped inside the package is checked when present.
+`)
+		if !v.noPackageSig {
+			b.WriteString(`# A vendor signature shipped inside the package is checked when present.
 if tar -tzf "$work/pkg.tgz" | grep -qx 'package/bin/observer.sig'; then
   need_verifier
   tar -xzf "$work/pkg.tgz" -C "$work/x" package/bin/observer.sig || fail "cannot extract the vendor signature"
   vendor_verify "$work/x/package/bin/observer.sig" "$work/x/package/bin/observer" || fail "the vendor signature on bin/observer does not verify"
   what="$what and vendor signature"
 fi
-install_binary "$work/x/package/bin/observer" "$what"
+`)
+		}
+		b.WriteString(`install_binary "$work/x/package/bin/observer" "$what"
 `)
 	}
 	if opts.MCP {
 		b.WriteString("post_install\n")
 	}
-	return withOwnership("#!/bin/sh\n", b.String())
+	return b.String()
 }
 
 // setupArgs returns the `observer cloud-session setup` arguments the setup

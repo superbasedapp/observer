@@ -43,6 +43,16 @@ func InstallSources() []InstallSource { return []InstallSource{InstallNpm, Insta
 // DefaultNpmRegistry is the npm registry the setup script fetches from.
 const DefaultNpmRegistry = "https://registry.npmjs.org"
 
+// NpmRegistryHost is DefaultNpmRegistry's host, the one host the plugin's
+// installer reaches (plugin.json's network disclosure).
+func NpmRegistryHost() string {
+	u, err := url.Parse(DefaultNpmRegistry)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
 // npmScope and npmPlatformPrefix name the per-platform packages
 // (npm/observer-linux-<arch>/package.json).
 const (
@@ -139,12 +149,8 @@ func ParseNpmVersionMetadata(body []byte, registry, arch, tag string) (NpmPin, e
 
 // validateNpm checks the npm options of PlanOptions.
 func validateNpm(registry string, pins []NpmPin) error {
-	if registry != "" {
-		u, err := url.Parse(registry)
-		if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
-			strings.ContainsAny(registry, " \t\n'\"$`\\") {
-			return fmt.Errorf("cloudsession: --npm-registry must be a plain https URL")
-		}
+	if err := validateNpmRegistry(registry); err != nil {
+		return err
 	}
 	if len(pins) == 0 {
 		return fmt.Errorf("cloudsession: the npm install needs the pinned dist.integrity of at least one platform package (init reads it from the registry; offline, pass --npm-integrity x64=sha512-...)")
@@ -161,6 +167,19 @@ func validateNpm(registry string, pins []NpmPin) error {
 		if _, err := IntegritySHA512Hex(p.Integrity); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// validateNpmRegistry checks an npm registry override ("" is the default).
+func validateNpmRegistry(registry string) error {
+	if registry == "" {
+		return nil
+	}
+	u, err := url.Parse(registry)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		strings.ContainsAny(registry, " \t\n'\"$`\\") {
+		return fmt.Errorf("cloudsession: --npm-registry must be a plain https URL")
 	}
 	return nil
 }

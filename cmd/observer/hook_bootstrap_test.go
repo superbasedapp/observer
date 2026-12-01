@@ -89,28 +89,45 @@ func runBootstrap(t *testing.T, e *bootstrapEnv, maxRuntime time.Duration, resol
 	return h
 }
 
+// forEachCloudMarker runs body twice: once with the cloud session marker
+// (CLAUDE_CODE_REMOTE) unset, as on a laptop, and once with it set, as on
+// every Claude Code cloud box. The cloud hook rule's local-node read runs
+// inside the deadline and the panic guard, so the bootstrap answers are the
+// same either way.
+func forEachCloudMarker(t *testing.T, body func(t *testing.T)) {
+	t.Helper()
+	for _, tc := range []struct{ name, remote string }{{"local", ""}, {"cloud", "true"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CODE_REMOTE", tc.remote)
+			body(t)
+		})
+	}
+}
+
 // TestHookBootstrapTimeoutFailsClosed pins Sol A2-03 part 1: the watchdog is
 // armed before the posture is resolved, and the plan it sees for a wired
 // gate is already fail-closed, so a posture/config read that hangs past
 // the budget is answered with the block, never with an uninitialized
 // fail-open plan.
 func TestHookBootstrapTimeoutFailsClosed(t *testing.T) {
-	e := newBootstrapEnv(t)
-	h := runBootstrap(t, e, 300*time.Millisecond, func(string, string, integration.HookCap) bool {
-		e.holdUntilExit()
-		return true
+	forEachCloudMarker(t, func(t *testing.T) {
+		e := newBootstrapEnv(t)
+		h := runBootstrap(t, e, 300*time.Millisecond, func(string, string, integration.HookCap) bool {
+			e.holdUntilExit()
+			return true
+		})
+		exits, _ := e.recorded()
+		if len(exits) == 0 || exits[0] != 2 {
+			t.Fatalf("exits = %v, want a first exit 2 (the prompt gate block) while the posture was still resolving", exits)
+		}
+		if h.stdout.Len() != 0 {
+			t.Errorf("the exit-code dialect's block wrote stdout %q", h.stdout.String())
+		}
+		b, err := guardposture.Drain(guardposture.SpoolPath(e.cp), 0)
+		if err != nil || b == nil || len(b.Records) != 1 || b.Records[0].Kind != guardposture.KindTimeout {
+			t.Fatalf("spool = %+v (%v), want one timeout record", b, err)
+		}
 	})
-	exits, _ := e.recorded()
-	if len(exits) == 0 || exits[0] != 2 {
-		t.Fatalf("exits = %v, want a first exit 2 (the prompt gate block) while the posture was still resolving", exits)
-	}
-	if h.stdout.Len() != 0 {
-		t.Errorf("the exit-code dialect's block wrote stdout %q", h.stdout.String())
-	}
-	b, err := guardposture.Drain(guardposture.SpoolPath(e.cp), 0)
-	if err != nil || b == nil || len(b.Records) != 1 || b.Records[0].Kind != guardposture.KindTimeout {
-		t.Fatalf("spool = %+v (%v), want one timeout record", b, err)
-	}
 }
 
 // TestHookBootstrapDeadlineIsAbsolute pins Sol A2-03 part 2: the budget is
@@ -132,54 +149,61 @@ func TestHookBootstrapDeadlineIsAbsolute(t *testing.T) {
 	// End to end: a resolver that holds until the watchdog fires is
 	// answered at the budget measured from start. A watchdog armed only
 	// after the posture resolved would fire 30s (holdUntilExit's cap) plus
-	// the budget after start.
-	e2 := newBootstrapEnv(t)
-	runBootstrap(t, e2, budget, func(string, string, integration.HookCap) bool {
-		e2.holdUntilExit()
-		return true
+	// the budget after start. Both with and without the cloud session
+	// marker: the cloud rule's local-node read must not run ahead of it.
+	forEachCloudMarker(t, func(t *testing.T) {
+		e2 := newBootstrapEnv(t)
+		runBootstrap(t, e2, budget, func(string, string, integration.HookCap) bool {
+			e2.holdUntilExit()
+			return true
+		})
+		exits, at := e2.recorded()
+		if len(exits) == 0 || exits[0] != 2 {
+			t.Fatalf("exits = %v, want the block", exits)
+		}
+		if at[0] > budget+2*time.Second {
+			t.Errorf("the watchdog fired %v after start; the deadline is %v from start", at[0], budget)
+		}
 	})
-	exits, at := e2.recorded()
-	if len(exits) == 0 || exits[0] != 2 {
-		t.Fatalf("exits = %v, want the block", exits)
-	}
-	if at[0] > budget+2*time.Second {
-		t.Errorf("the watchdog fired %v after start; the deadline is %v from start", at[0], budget)
-	}
 }
 
 // TestHookBootstrapPanicFailsClosed: a panic while the plan is being
 // resolved is caught by the panic guard (installed first) and answered
 // with the provisional fail-closed plan.
 func TestHookBootstrapPanicFailsClosed(t *testing.T) {
-	e := newBootstrapEnv(t)
-	h := runBootstrap(t, e, 5*time.Second, func(string, string, integration.HookCap) bool {
-		panic("simulated posture read panic")
+	forEachCloudMarker(t, func(t *testing.T) {
+		e := newBootstrapEnv(t)
+		h := runBootstrap(t, e, 5*time.Second, func(string, string, integration.HookCap) bool {
+			panic("simulated posture read panic")
+		})
+		exits, _ := e.recorded()
+		if len(exits) != 1 || exits[0] != 2 {
+			t.Fatalf("exits = %v, want exactly [2]", exits)
+		}
+		if h.stdout.Len() != 0 {
+			t.Errorf("stdout = %q", h.stdout.String())
+		}
+		b, _ := guardposture.Drain(guardposture.SpoolPath(e.cp), 0)
+		if b == nil || len(b.Records) != 1 || b.Records[0].Kind != guardposture.KindCrash {
+			t.Fatalf("spool = %+v, want one crash record", b)
+		}
 	})
-	exits, _ := e.recorded()
-	if len(exits) != 1 || exits[0] != 2 {
-		t.Fatalf("exits = %v, want exactly [2]", exits)
-	}
-	if h.stdout.Len() != 0 {
-		t.Errorf("stdout = %q", h.stdout.String())
-	}
-	b, _ := guardposture.Drain(guardposture.SpoolPath(e.cp), 0)
-	if b == nil || len(b.Records) != 1 || b.Records[0].Kind != guardposture.KindCrash {
-		t.Fatalf("spool = %+v, want one crash record", b)
-	}
 }
 
 // TestHookBootstrapOpensWhenNotEnforced: the provisional plan only stays
 // closed while the posture is unknown; a not-enforced posture opens it and
 // the invocation is the ordinary allow.
 func TestHookBootstrapOpensWhenNotEnforced(t *testing.T) {
-	e := newBootstrapEnvMode(t, "observe", "")
-	runBootstrap(t, e, 2*time.Minute, func(string, string, integration.HookCap) bool { return false })
-	if currentHookPlan().FailClosed {
-		t.Error("a not-enforced posture left the plan closed")
-	}
-	if exits, _ := e.recorded(); len(exits) != 0 {
-		t.Errorf("exits = %v, want none (a clean allow)", exits)
-	}
+	forEachCloudMarker(t, func(t *testing.T) {
+		e := newBootstrapEnvMode(t, "observe", "")
+		runBootstrap(t, e, 2*time.Minute, func(string, string, integration.HookCap) bool { return false })
+		if currentHookPlan().FailClosed {
+			t.Error("a not-enforced posture left the plan closed")
+		}
+		if exits, _ := e.recorded(); len(exits) != 0 {
+			t.Errorf("exits = %v, want none (a clean allow)", exits)
+		}
+	})
 }
 
 // TestHookBootstrapNonEnforcingNodeFailsOpen pins T-381 (D-188's first-plan
@@ -189,21 +213,23 @@ func TestHookBootstrapOpensWhenNotEnforced(t *testing.T) {
 // record, never a block, even though the resolver would have said "closed"
 // had it finished.
 func TestHookBootstrapNonEnforcingNodeFailsOpen(t *testing.T) {
-	e := newBootstrapEnvMode(t, "observe", bootstrapPromptNotEnforced)
-	// The recorded exit does not end the test process, so the receiver may
-	// still write its own allow after it; only the first exit matters.
-	runBootstrap(t, e, 300*time.Millisecond, func(string, string, integration.HookCap) bool {
-		e.holdUntilExit()
-		return true
+	forEachCloudMarker(t, func(t *testing.T) {
+		e := newBootstrapEnvMode(t, "observe", bootstrapPromptNotEnforced)
+		// The recorded exit does not end the test process, so the receiver may
+		// still write its own allow after it; only the first exit matters.
+		runBootstrap(t, e, 300*time.Millisecond, func(string, string, integration.HookCap) bool {
+			e.holdUntilExit()
+			return true
+		})
+		exits, _ := e.recorded()
+		if len(exits) == 0 || exits[0] != 0 {
+			t.Fatalf("exits = %v, want a first exit 0 (fail open: this node does not enforce)", exits)
+		}
+		b, err := guardposture.Drain(guardposture.SpoolPath(e.cp), 0)
+		if err != nil || b == nil || len(b.Records) != 1 || b.Records[0].Kind != guardposture.KindTimeout || !b.Records[0].FailedOpen() {
+			t.Fatalf("spool = %+v (%v), want one fail_open timeout record", b, err)
+		}
 	})
-	exits, _ := e.recorded()
-	if len(exits) == 0 || exits[0] != 0 {
-		t.Fatalf("exits = %v, want a first exit 0 (fail open: this node does not enforce)", exits)
-	}
-	b, err := guardposture.Drain(guardposture.SpoolPath(e.cp), 0)
-	if err != nil || b == nil || len(b.Records) != 1 || b.Records[0].Kind != guardposture.KindTimeout || !b.Records[0].FailedOpen() {
-		t.Fatalf("spool = %+v (%v), want one fail_open timeout record", b, err)
-	}
 }
 
 // bootstrapPromptNotEnforced makes the prompt family not enforcing under an

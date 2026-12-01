@@ -18,7 +18,7 @@ import {
   type RequestOptionsJSON,
 } from "./lib/webauthn";
 import type { Capability } from "./lib/model";
-import type { Section } from "./lib/envelope";
+import type { AssistantCatalog, Section } from "./lib/envelope";
 import { normalizeOrgComponents, normalizePreview, type AvailabilityPreview, type OrgComponents } from "./lib/issue";
 
 import type { AllowlistEntry } from "./lib/allowlist";
@@ -242,6 +242,12 @@ export function listLog(f: LogFilter = {}) {
 /** getOptional reads a route a coordinating lane adds (behind a feature flag
  *  from GET /staff/api/features); the console renders its JSON generically. */
 export const getOptional = (path: string) => request<unknown>("GET", path);
+
+/** getAssistantCatalog reads the setup assistant's choices (GET
+ *  /staff/api/assistant, action availability.read, feature assistant_hosts):
+ *  the provider presets, the harness menu and the price list, each marked by
+ *  every pooled host's newest report, and the staged choice's problems. */
+export const getAssistantCatalog = () => request<AssistantCatalog>("GET", "/api/assistant");
 
 // ---- writes (each one: a fresh passkey assertion, CSRF, a reason, and a
 // staff_actions row written by the server in the same transaction) --------

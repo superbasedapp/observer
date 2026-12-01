@@ -55,17 +55,38 @@ export interface AppLaneInput {
 /** Where a lane's judge comes from (GET /api/obs/admission/judge). */
 export type JudgeSource = "machine" | "org_relay" | "none";
 
-/** GET /api/obs/admission/judge. */
+/** The judge kinds the route reports (cmd/observer admission_judge.go). */
+export type JudgeKind = "machine" | "org" | "none";
+
+/** The judge the daemon runs now (admissionJudgeRunning): its live hosting,
+ *  where it came from, a saved change waiting for a restart, and a key
+ *  variable missing from the daemon's environment (its name, never a key). */
+export interface JudgeRunning {
+  judge: JudgeKind | string;
+  hosting: string;
+  /** "config", or "org_managed_default" on a managed machine with no judge
+   *  settings, which judges through the organization's judge. */
+  source: string;
+  restart_pending: boolean;
+  key_env?: string;
+  key_missing: boolean;
+}
+
+/** GET /api/obs/admission/judge (admissionJudgeEffect). */
 export interface JudgeInEffect {
-  judge: {
-    source: JudgeSource | string;
-    provider?: string;
-    model?: string;
-    base_url_host?: string;
-    enrolled?: boolean;
-    org_judge_available?: boolean;
-  } | null;
-  note?: string;
+  admission_enabled?: boolean;
+  /** The judge the saved settings name. */
+  judge: JudgeKind | string | null;
+  hosting?: string;
+  model?: string;
+  /** The judge's host, never a path or a key. */
+  endpoint?: string;
+  source?: string;
+  enrolled?: boolean;
+  summary?: string;
+  warnings?: string[];
+  /** Present when the daemon serves the route: the judge running now. */
+  running?: JudgeRunning | null;
 }
 
 /** The client families a snippet can be written for. */
@@ -361,27 +382,47 @@ export const JUDGE_SOURCE_WORDS: Readonly<Record<JudgeSource, { label: string; t
   none: { label: "No judge", tone: "neutral" },
 };
 
-/** judgeSourceOf normalizes a source; an unknown value reads as none. */
+/** judgeSourceOf is where the judge in force comes from: the running judge
+ *  when the daemon reported one (a saved change may wait for a restart, and
+ *  a managed machine with no settings judges through its organization),
+ *  else the saved settings. An unknown value reads as none. Before, this read
+ *  `judge.source` while the route sends `judge` as a string, so the card
+ *  always said no judge (fix/judged-admission item 6). */
 export function judgeSourceOf(r: JudgeInEffect | null | undefined): JudgeSource {
-  const s = r?.judge?.source;
-  return s === "machine" || s === "org_relay" ? s : "none";
+  const k = r?.running?.judge ?? r?.judge;
+  if (k === "machine") return "machine";
+  if (k === "org") return "org_relay";
+  return "none";
 }
 
 /** judgeLine is the one sentence under the judge's name. */
 export function judgeLine(r: JudgeInEffect | null | undefined): string {
   const src = judgeSourceOf(r);
-  const j = r?.judge;
   if (src === "none") return "Judged criteria are not judged until a judge is set.";
-  const what = [j?.model, j?.base_url_host ? `at ${j.base_url_host}` : ""].filter(Boolean).join(" ");
   if (src === "org_relay") {
-    return what ? `Checks are sent to your organization, which judges with ${what}.` : "Checks are sent to your organization, which judges them.";
+    if (r?.running?.source === "org_managed_default") {
+      return "This machine is managed and has no judge of its own: checks are sent to your organization's judge.";
+    }
+    return "Checks are sent to your organization, which judges them.";
   }
+  const what = [r?.model, r?.endpoint ? `at ${r.endpoint}` : ""].filter(Boolean).join(" ");
   return what ? `Judged on this machine's settings: ${what}.` : "Judged with this machine's own judge settings.";
 }
 
-/** judgeOffersOrg reports whether the card should say the organization's
- *  judge is available (enrolled, the org has one, and it is not in use). */
-export function judgeOffersOrg(r: JudgeInEffect | null | undefined): boolean {
-  const j = r?.judge;
-  return judgeSourceOf(r) !== "org_relay" && j?.enrolled === true && j?.org_judge_available === true;
+/** judgeRunningNotes are the live problems the card names: saved settings
+ *  that wait for a restart, a key variable missing from the daemon's
+ *  environment (named, never a key), and the route's own warnings. */
+export function judgeRunningNotes(r: JudgeInEffect | null | undefined): string[] {
+  const out: string[] = [];
+  const run = r?.running;
+  if (run?.restart_pending) {
+    out.push("The saved judge settings apply when the daemon restarts. Until then it judges with the settings it started with.");
+  }
+  if (run?.key_missing && run.key_env) {
+    out.push(
+      `The judge reads its key from ${run.key_env}, which is not set in the daemon's environment, so every judge call fails. Set it where the daemon starts, then restart it.`,
+    );
+  }
+  for (const w of r?.warnings ?? []) out.push(w);
+  return out;
 }

@@ -157,3 +157,72 @@ func rowHasContent(row reflect.Value, fields []string) bool {
 func ContentAllowed(posture string, raw map[string]int) bool {
 	return len(raw) == 0 || posture == PostureFullContent
 }
+
+// StripRawContent returns env with every raw-content column of the
+// raw-content table emptied and every whole-content family removed, and how
+// many rows it touched per family (lane CCP-INT, finding C5: a cloud capture
+// batch for a member whose content posture is metadata only is stripped to
+// metadata, never refused). It never mutates env: every family it edits is
+// copied first. The hash columns stay, so the rows still join.
+func StripRawContent(env orgcontract.PushEnvelope) (orgcontract.PushEnvelope, map[string]int) {
+	stripped := map[string]int{}
+	out := env
+	v := reflect.ValueOf(&out).Elem()
+	t := v.Type()
+	for _, r := range contentRules {
+		if !r.whole && len(r.fields) == 0 {
+			continue
+		}
+		for i := 0; i < t.NumField(); i++ {
+			if jsonName(t.Field(i)) != r.family {
+				continue
+			}
+			fam := v.Field(i)
+			if fam.Kind() != reflect.Slice || fam.Len() == 0 {
+				continue
+			}
+			if r.whole {
+				stripped[r.family] = fam.Len()
+				fam.Set(reflect.Zero(fam.Type()))
+				continue
+			}
+			c := reflect.MakeSlice(fam.Type(), fam.Len(), fam.Len())
+			reflect.Copy(c, fam)
+			n := 0
+			for j := 0; j < c.Len(); j++ {
+				row := c.Index(j)
+				if row.Kind() != reflect.Struct || !rowHasContent(row, r.fields) {
+					continue
+				}
+				clearFields(row, r.fields)
+				n++
+			}
+			fam.Set(c)
+			if n > 0 {
+				stripped[r.family] = n
+			}
+		}
+	}
+	return out, stripped
+}
+
+// clearFields zeroes the named string, slice and map fields of row (a
+// settable struct value).
+func clearFields(row reflect.Value, fields []string) {
+	rt := row.Type()
+	for j := 0; j < rt.NumField(); j++ {
+		name := jsonName(rt.Field(j))
+		for _, f := range fields {
+			if f != name {
+				continue
+			}
+			fv := row.Field(j)
+			switch fv.Kind() {
+			case reflect.String, reflect.Slice, reflect.Map:
+				if fv.CanSet() {
+					fv.Set(reflect.Zero(fv.Type()))
+				}
+			}
+		}
+	}
+}

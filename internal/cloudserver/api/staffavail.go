@@ -117,6 +117,13 @@ func (s *Server) buildPreview(ctx context.Context, is staffIssueStore, cs staffC
 	default:
 		p.Body = &composed.Body
 		p.Changes = availcompose.Diff(f.prev, &composed.Body)
+		// A changed assistant choice is issued only when every fresh host can
+		// serve it and has confirmed the provider serves the model (Q3, Q4).
+		ap, err := s.assistantIssueProblems(ctx, f.prev, &composed.Body)
+		if err != nil {
+			return staffPreview{}, err
+		}
+		p.Problems = append(p.Problems, ap...)
 	}
 	st, err := is.StaffAvailabilityIssueState(ctx)
 	if err != nil {

@@ -27,6 +27,11 @@ const (
 	KindCloudSession Kind = "cloud_session"
 	// KindTelemetry is the OTel-direct telemetry token (sbotel_).
 	KindTelemetry Kind = "telemetry"
+	// KindCloudCapture is the org cloud capture token (sbocc_, capture.go):
+	// an admin-minted, org-owned, ingest-only credential any Rail S delivery
+	// shared by a whole organization ships with (the superbased Claude Code
+	// plugin's cloud mode first; operator ruling CCP-Q2, L-432).
+	KindCloudCapture Kind = "cloud_capture"
 )
 
 // TelemetryPrefix starts every telemetry token. It differs from Prefix so a
@@ -71,6 +76,11 @@ type KindRule struct {
 	// EnvironmentLabelRequired reports that the label is required (it names
 	// the cloud environment or the device).
 	EnvironmentLabelRequired bool
+	// OrgScoped reports that the kind belongs to the organization, not to a
+	// member: it is minted by an admin, MaxActive bounds the org's live
+	// tokens, and every session it lands is attributed by the identity the
+	// session claims (capture.go), never to the minter.
+	OrgScoped bool
 }
 
 // kindRules is THE kind table, one row per kind. TestKindTable pins every
@@ -85,6 +95,12 @@ var kindRules = []KindRule{
 		Kind: KindTelemetry, Prefix: TelemetryPrefix, IDPrefix: TelemetryIDPrefix,
 		DefaultLifetime: TelemetryDefaultLifetime, MinLifetime: TelemetryMinLifetime, MaxLifetime: TelemetryMaxLifetime,
 		LifetimeRowCap: false, RequiresNode: false, MaxActive: MaxActiveTelemetryPerMember, EnvironmentLabelRequired: true,
+	},
+	{
+		Kind: KindCloudCapture, Prefix: CapturePrefix, IDPrefix: CaptureIDPrefix,
+		DefaultLifetime: CaptureDefaultLifetime, MinLifetime: CaptureMinLifetime, MaxLifetime: CaptureMaxLifetime,
+		LifetimeRowCap: true, RequiresNode: false, MaxActive: MaxActiveCaptureTokens, EnvironmentLabelRequired: false,
+		OrgScoped: true,
 	},
 }
 

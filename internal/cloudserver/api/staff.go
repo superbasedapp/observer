@@ -214,6 +214,8 @@ var staffRoutes = []staffRoute{
 	{pattern: "POST /staff/api/availability/issue/{id}/cancel", action: staffauth.ActionIssueAvailability, handler: func(s *Server) http.HandlerFunc { return s.handleStaffAvailabilityIssueCancel }},
 	{pattern: "GET /staff/api/orgs/{id}/components", action: staffauth.ActionReadOrgs, handler: func(s *Server) http.HandlerFunc { return s.handleStaffOrgComponents }},
 	{pattern: "PUT /staff/api/orgs/{id}/components/{component}", action: staffauth.ActionWriteAvailability, handler: func(s *Server) http.HandlerFunc { return s.handleStaffOrgComponentSet }},
+	// The setup assistant's hosts read (staffassistant.go, cloud 0162).
+	{pattern: "GET /staff/api/assistant", action: staffauth.ActionReadAvailability, handler: func(s *Server) http.HandlerFunc { return s.handleStaffAssistant }},
 }
 
 // StaffHandler returns the staff process's handler: the staff route group,

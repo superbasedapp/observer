@@ -1319,6 +1319,12 @@ func newStartCmd() *cobra.Command {
 			// this handle is needed only for the durable-cache
 			// read/repair path. No-op when the org rail is disabled
 			// (orgClient nil) or the node has never enrolled.
+			//
+			// The admission judge route comes first, so the LKG load and the
+			// poller see the "judge" capability a managed node with no local
+			// judge gets from the organization's judge relay
+			// (govern.Effective.AdmissionJudgeRoute, obs_wire_judgeroute.go).
+			admissionHandle.BindJudgeRoute(cfgForLock, ngov.Effective, orgJudgeRelay)
 			if orgClient != nil {
 				if pcfg, pdb, pcleanup, perr := loadConfigAndDB(ctx, configPath); perr == nil {
 					loadPolicyResourceLKG(ctx, pcfg, orgClient, store.New(pdb), admissionHandle, gw, ngov, nf, newLogger(pcfg.Observer.LogLevel))
@@ -1588,6 +1594,14 @@ func newStartCmd() *cobra.Command {
 			// restart. Fail-soft + P1 like every sibling loop.
 			ng.Go("cloud-auto-enrich", func() error {
 				runCloudAutoEnrichFromConfig(gctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), configPath)
+				return nil
+			})
+			// The sealed cloud-session relay's pull lane (lane CCP-C): spawns
+			// `observer cloud relay pull --quiet` every cloudrelay.PullInterval
+			// while the owner has turned the relay on, nothing otherwise. The
+			// daemon links no cloud network package (cmd/observer/cloud_relay.go).
+			ng.Go("cloud-relay-pull", func() error {
+				runCloudRelayPullFromConfig(gctx, cmd.OutOrStdout(), cmd.ErrOrStderr(), configPath)
 				return nil
 			})
 			// The opt-in pricing-feed poller ([pricing.feed].enabled AND .auto),

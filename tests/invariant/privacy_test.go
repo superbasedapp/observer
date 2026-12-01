@@ -925,6 +925,18 @@ var forbiddenCacheTables = []string{
 	// paired orgserver migration. TestCloudSessionLinksPinnedOutOfPush is the
 	// seeded-value pin.
 	"cloud_session_links",
+	// Agent migration 262 (lane CCP-C, the sealed cloud-session relay): the
+	// node's relay consent record, its relay public key id and content-free
+	// pull counters. The private key and the sender MAC secret live in the
+	// node keystore, never a row. No org share key, no paired orgserver
+	// migration. cloud_relay_events (lane CCP-INT) is the audit record of
+	// refused and dropped relay frames: frame ids and fixed reasons only.
+	"cloud_relay_state",
+	"cloud_relay_events",
+	// cloud_relay_frames (review round 1, findings 5 and 6): the node's record
+	// of the relay frames it handled (random frame ids, sealing times,
+	// failed-landing counts), node-local like the rest of 262.
+	"cloud_relay_frames",
 	// file_changes (migration 103, Lines-of-Code tracking) is NODE-LOCAL BY
 	// TABLE NAME: orgpush.go must never reference it. Its grain is ONE ROW
 	// PER FILE — a file-level activity map of the developer's working tree,

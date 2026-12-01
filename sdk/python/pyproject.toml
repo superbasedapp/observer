@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "superbased-sdk"
-version = "0.2.0"
+version = "0.3.0"
 description = "superbased SDK: traces, scores, prompts and experiments for LLM apps and agents, over OpenTelemetry."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -97,10 +97,18 @@ test-instrument = [
   "pydantic-ai-slim>=2.24",
   "openai-agents>=0.11",
 ]
+# CrewAI is capped at the release the fixture was recorded against
+# (sdk/contract/fixtures/instrument/crewai.json): the CrewAI instrumentor
+# records the agent span's input.value as a model_dump of the whole Agent, so
+# a CrewAI release that adds an Agent field changes the recorded value (1.15.46
+# added state, agent_hidden_state, agent_readonly_state and
+# external_editable_state). Raise the cap and re-record the fixture together,
+# after reading the diff. Not a user-facing pin: the crewai extra installs
+# only the instrumentor, and CrewAI stays the app's own dependency.
 test-instrument-crewai = [
   "pytest>=7",
   "openinference-instrumentation-crewai>=1.1; python_version < '3.14'",
-  "crewai>=1.10.1; python_version < '3.14'",
+  "crewai>=1.10.1,<1.15.46; python_version < '3.14'",
 ]
 dev = ["pytest>=7", "mypy>=1.10"]
 

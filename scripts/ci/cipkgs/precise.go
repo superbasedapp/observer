@@ -38,6 +38,27 @@ import (
 // naming it or a directory above it (a walk from a computed root).
 // tests/invariant is the package that does that by design and always runs;
 // the full gate (--full, and every push in CI) remains the backstop.
+//
+// A carried gate record (`affected --carry`, review round 1 finding 3) has
+// no such backstop: the units its selection leaves out are believed from
+// the base's full gate. So the carry rule (carryRules) is the precise rule
+// with every doubt resolved toward more testing:
+//
+//   - a file of a reader tree (readerTreeRules: web, web2, webcloud,
+//     shared, docs; the unreadRules paths, docs/handovers and the like,
+//     still affect nothing) answers ALL: a full gate. Simpler and safer
+//     than trusting the path-literal scan for trees Go tests and command
+//     rows read by path;
+//   - an embedded dashboard bundle (webapp/dist) is an ordinary package
+//     file: it seeds the package that embeds it and everything importing
+//     that package, not a leaf;
+//   - every changed file, Go or not, has its path readers selected
+//     (fileReaders), not only a migrations directory (pathReaders): a test
+//     of another package may read a data file of this one by path.
+//
+// tools/testrunner applies the same fail-safe to the gate's command rows in
+// carry mode (any change inside a Go package runs every command row) and
+// to the leaf rule (narrow.go changedPackages).
 
 // leafRules: changed files inside a package whose effect stays in that
 // package (see 1 above). Patterns as fallbackRules.
@@ -146,18 +167,62 @@ func owningPkg(c string, pkgDirs map[string]bool) string {
 	}
 }
 
-// classifyPrecise is classify for --precise: preciseRules over every
-// changed file. all is true when the run must test everything.
-func classifyPrecise(changed []string, pkgDirs map[string]bool) (cs changeSet, all bool, why string) {
+// carryRules classify one changed file for `affected --carry`, in order:
+// preciseRules made fail-safe (see the comment at the top). Every file a
+// row does not send to ALL or to nothing also has its path readers
+// selected (classifyPrecise).
+var carryRules = []preciseRule{
+	preciseRules[0], // a shared input: test everything
+	preciseRules[1], // a path no Go test reads: nothing
+	{
+		"carry: a file of a tree tests read only by path (web, web2, webcloud, shared, docs): a full gate",
+		func(c, _ string) bool { return anyRule(readerTreeRules, c) },
+		func(*changeSet, string, string) bool { return true },
+	},
+	{
+		"carry: a test file: its package (and its path readers)",
+		func(c, pkg string) bool { return pkg != "" && strings.HasSuffix(c, "_test.go") },
+		func(cs *changeSet, _, pkg string) bool {
+			cs.leaf[pkg] = true
+			return false
+		},
+	},
+	{
+		"carry: any other file of a package, an embedded bundle included: the package and everything that imports it (and its path readers)",
+		func(_, pkg string) bool { return pkg != "" },
+		func(cs *changeSet, _, pkg string) bool {
+			cs.dirs[pkg] = true
+			return false
+		},
+	},
+	{
+		"carry: a file outside every package that a test may read: test everything",
+		func(string, string) bool { return true },
+		func(*changeSet, string, string) bool { return true },
+	},
+}
+
+// classifyPrecise is classify for --precise (preciseRules) and, with carry,
+// for --carry (carryRules, which also hands every changed file it does not
+// send to ALL or to nothing to fileReaders): the rules over every changed
+// file. all is true when the run must test everything.
+func classifyPrecise(changed []string, pkgDirs map[string]bool, carry bool) (cs changeSet, all bool, why string) {
 	cs = changeSet{dirs: map[string]bool{}, leaf: map[string]bool{}}
+	rules := preciseRules
+	if carry {
+		rules = carryRules
+	}
 	for _, c := range changed {
 		pkg := owningPkg(c, pkgDirs)
-		for _, r := range preciseRules {
+		for i, r := range rules {
 			if !r.match(c, pkg) {
 				continue
 			}
 			if r.apply(&cs, c, pkg) {
 				return changeSet{}, true, r.name + ": " + c
+			}
+			if carry && i > 1 { // rows 0 and 1: ALL, or a path no test reads
+				cs.read = append(cs.read, c)
 			}
 			break
 		}

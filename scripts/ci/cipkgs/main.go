@@ -38,6 +38,17 @@
 //	    (the web sources, docs) selects the packages whose test files name
 //	    it or a directory above it instead of ALL (precise.go).
 //
+//	go run ./scripts/ci/cipkgs affected --carry <base-sha> <head-sha>
+//	    The precise rule for a carried gate record (tools/testrunner
+//	    carrysel.go, scripts/ci/gate-record.sh build --base), where no full
+//	    gate backs the narrowed selection, so every doubt widens it or
+//	    answers ALL (precise.go carryRules): a file of a reader tree (web,
+//	    web2, webcloud, shared, docs other than the unread list) answers
+//	    ALL; an embedded dashboard bundle is a package file (its importers
+//	    are affected); and the path readers of every changed file are
+//	    selected, not only of a migrations directory. The diff is read with
+//	    --no-renames (a rename's old path counts too).
+//
 //	go run ./scripts/ci/cipkgs fresh
 //	    Module-relative paths of the packages that always run with -count=1,
 //	    even on a push where the others may replay a cached result: the
@@ -216,14 +227,22 @@ func run(args []string, out io.Writer) error {
 		}
 		return runNarrow(root, module, args[1], args[2], out)
 	case "affected":
-		precise := len(args) == 4 && args[1] == "--precise"
-		if precise {
+		mode := affectedPush
+		if len(args) == 4 {
+			switch args[1] {
+			case "--precise":
+				mode = affectedPrecise
+			case "--carry":
+				mode = affectedCarry
+			default:
+				return errors.New("usage: cipkgs affected [--precise|--carry] <base> <head>")
+			}
 			args = append([]string{args[0]}, args[2:]...)
 		}
 		if len(args) != 3 {
-			return errors.New("usage: cipkgs affected [--precise] <base> <head>")
+			return errors.New("usage: cipkgs affected [--precise|--carry] <base> <head>")
 		}
-		res, err := affected(root, module, args[1], args[2], precise)
+		res, err := affected(root, module, args[1], args[2], mode)
 		if err != nil {
 			return err
 		}
@@ -643,15 +662,33 @@ func classify(changed []string, pkgDirs map[string]bool) (dirs map[string]bool, 
 	return dirs, false, ""
 }
 
-// affected is the affected mode. precise selects classifyPrecise
-// (precise.go: `affected --precise`, the local gate rerun's rule); without
-// it the result is the push rule ci.yml runs, unchanged.
-func affected(root, module, base, head string, precise bool) ([]string, error) {
+// affectedMode is which rule affected applies.
+type affectedMode int
+
+const (
+	// affectedPush is the push rule ci.yml runs (classify).
+	affectedPush affectedMode = iota
+	// affectedPrecise is `affected --precise`, the local gate rerun's rule
+	// (precise.go preciseRules).
+	affectedPrecise
+	// affectedCarry is `affected --carry`, a carried gate record's rule
+	// (precise.go carryRules): no full gate backs it, so it fails safe.
+	affectedCarry
+)
+
+// affected is the affected mode: the push rule ci.yml runs, unchanged, or
+// precise.go's precise or carry rule (classifyPrecise).
+func affected(root, module, base, head string, mode affectedMode) ([]string, error) {
 	if base == "" || strings.Trim(base, "0") == "" {
 		fmt.Fprintln(os.Stderr, "cipkgs: no base commit; testing everything")
 		return []string{"ALL"}, nil
 	}
-	diff := exec.Command("git", "diff", "--name-only", base, head)
+	diffArgs := []string{"diff", "--name-only", base, head}
+	if mode == affectedCarry {
+		// A rename's old path is a change of the package that loses it.
+		diffArgs = []string{"diff", "--name-only", "--no-renames", base, head}
+	}
+	diff := exec.Command("git", diffArgs...)
 	diff.Dir = root
 	out, err := diff.Output()
 	if err != nil {
@@ -677,8 +714,8 @@ func affected(root, module, base, head string, precise bool) ([]string, error) {
 	var cs changeSet
 	var all bool
 	var why string
-	if precise {
-		cs, all, why = classifyPrecise(changed, pkgDirs)
+	if mode != affectedPush {
+		cs, all, why = classifyPrecise(changed, pkgDirs, mode == affectedCarry)
 		dirs = cs.dirs
 	} else {
 		dirs, all, why = classify(changed, pkgDirs)

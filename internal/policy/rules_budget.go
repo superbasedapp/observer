@@ -611,12 +611,17 @@ func subjectBaselineTokens(sc BudgetSubjectCap) int64 {
 func subjectLabel(sc BudgetSubjectCap) string { return sc.Window + " " + sc.ID }
 
 // baselineNote appends the one fact an operator cannot otherwise infer: the
-// number that crossed includes spend from their OTHER machines.
+// number that crossed includes spend the organization recorded for this
+// developer outside this machine. That baseline is the org's measurement,
+// which covers their OTHER machines and the cloud usage claimed to them
+// (orgcontract.BudgetPolicy SpentClaimedUSD / SpentClaimedTokens), so the
+// note names both (e2e v1.47.0 I-8: a cap crossed on claimed cloud usage
+// alone read as "other machines").
 func baselineNote(applied bool) string {
 	if !applied {
 		return ""
 	}
-	return " (including organization spend on this developer's other machines)"
+	return " (including spend the organization recorded for this developer outside this machine: their other machines and claimed cloud usage)"
 }
 
 // subjectBudgetRules assembles the eight rows behind the four subject IDs.

@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudsession"
+	"github.com/marmutapp/superbased-observer/internal/shiptoken"
 )
 
 func dest(t *testing.T, kind cloudsession.DestinationKind, target string) cloudsession.Destination {
@@ -278,5 +280,87 @@ func TestLoopbackRuleAgreesWithDelivery(t *testing.T) {
 				t.Errorf("%s: delivery refuses init's endpoint %s: %v", tc.host, d.Endpoint, err)
 			}
 		}
+	}
+}
+
+// TestCaptureRailHeader: the flush names its placement in
+// X-SBO-Capture-Rail (lane CCP-A), only a placement spelling is accepted,
+// and the relay destination is never sent as a plain HTTP POST.
+func TestCaptureRailHeader(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get(cloudsession.CaptureRailHeader))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	d, err := cloudsession.ResolveDestination(cloudsession.DestOrg, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rail := range []string{"plugin", "repo", ""} {
+		h, err := NewHTTP(d, "tok", HTTPOptions{CaptureRail: rail})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.Deliver(context.Background(), []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(got, ",") != "plugin,repo," {
+		t.Errorf("rail headers = %q", got)
+	}
+	if _, err := NewHTTP(d, "tok", HTTPOptions{CaptureRail: "laptop"}); err == nil {
+		t.Error("an unknown rail was accepted")
+	}
+	relay, err := cloudsession.ResolveDestination(cloudsession.DestRelay, "https://relay.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(relay, "", HTTPOptions{}); err == nil {
+		t.Error("the relay destination was handed to the HTTP deliverer")
+	}
+	if _, err := NewHTTP(relay, "", HTTPOptions{}); err == nil {
+		t.Error("NewHTTP accepted the relay destination")
+	}
+}
+
+// TestClaimAndDeliveryHeaders: an org delivery carries the claimed account
+// email and the capture delivery (CCP-INT contract A2); a malformed claim
+// sends no header rather than a forged-looking one, and an unknown delivery
+// is refused before any request.
+func TestClaimAndDeliveryHeaders(t *testing.T) {
+	type got struct{ claim, delivery string }
+	var seen []got
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, got{r.Header.Get(shiptoken.ClaimedEmailHeader), r.Header.Get(shiptoken.DeliveryHeader)})
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	d, err := cloudsession.ResolveDestination(cloudsession.DestOrg, srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []HTTPOptions{
+		{ClaimedEmail: " Dev@Example.TEST ", CaptureDelivery: shiptoken.DeliveryClaudePlugin},
+		{ClaimedEmail: "Eve <eve@example.test>"},
+		{},
+	} {
+		h, err := NewHTTP(d, "tok", o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.Deliver(context.Background(), []byte("{}")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []got{{"dev@example.test", "claude_plugin"}, {"", ""}, {"", ""}}
+	if fmt.Sprint(seen) != fmt.Sprint(want) {
+		t.Errorf("headers = %v, want %v", seen, want)
+	}
+	if _, err := NewHTTP(d, "tok", HTTPOptions{CaptureDelivery: "carrier_pigeon"}); err == nil {
+		t.Error("an unknown delivery was accepted")
+	}
+	if cloudsession.DeliveryClaudePlugin != shiptoken.DeliveryClaudePlugin {
+		t.Errorf("placement delivery %q != shiptoken %q", cloudsession.DeliveryClaudePlugin, shiptoken.DeliveryClaudePlugin)
 	}
 }

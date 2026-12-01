@@ -220,6 +220,9 @@ func Open(ctx context.Context, opts Options) (*sql.DB, error) {
 	if err := GuardLiveDB(opts.Path); err != nil {
 		return nil, err
 	}
+	// Test binaries only (SetTestFreshSeeder): a brand-new temp path may be
+	// seeded with the migrated template first. A no-op in production.
+	seedFreshForTest(opts.Path)
 	busy := opts.BusyTimeout
 	if busy <= 0 {
 		busy = 30 * time.Second

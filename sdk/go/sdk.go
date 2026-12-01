@@ -21,7 +21,7 @@ import (
 )
 
 // Version is this SDK's version (lockstep with the Python and TypeScript SDKs).
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 const (
 	tracerName = "superbased_sdk"

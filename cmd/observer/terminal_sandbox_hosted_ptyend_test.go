@@ -5,8 +5,11 @@ package main
 import (
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,7 +22,7 @@ import (
 
 func TestGuestPTYEndRecordSaysWhichSideEnded(t *testing.T) {
 	exit255 := exec.Command("sh", "-c", "exit 255").Run()
-	byHUP := exec.Command("sh", "-c", "kill -HUP $$").Run()
+	byHUP := runWithDefaultSIGHUP(t, exec.Command("sh", "-c", "kill -HUP $$"))
 	cases := []struct {
 		name    string
 		err     error
@@ -86,4 +89,18 @@ func TestHostedPTYEndKeepsTheHelpersStderrAndRecord(t *testing.T) {
 	if got := e.endRecord(); got != "the agent exited with code 3 on its own" {
 		t.Fatalf("record from the mux %q", got)
 	}
+}
+
+// runWithDefaultSIGHUP runs cmd with SIGHUP at its default disposition. A
+// runner started under nohup (or any parent that ignores SIGHUP) hands the
+// ignore down to every child, and a non-interactive sh cannot undo an
+// ignore it inherited, so `kill -HUP $$` would exit 0 instead of dying by
+// the signal (the v1.47.0 gate, shards 4 and 6). Notify installs a Go
+// handler for SIGHUP; a forked child resets handled signals to the default.
+func runWithDefaultSIGHUP(t *testing.T, cmd *exec.Cmd) error {
+	t.Helper()
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGHUP)
+	defer signal.Stop(ch)
+	return cmd.Run()
 }

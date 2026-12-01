@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudsession"
+	"github.com/marmutapp/superbased-observer/internal/shiptoken"
 )
 
 // Caps and defaults.
@@ -70,6 +71,9 @@ type HTTPDeliverer struct {
 	host      string
 	token     string
 	userAgent string
+	rail      string
+	claim     string
+	delivery  string
 	client    *http.Client
 }
 
@@ -84,6 +88,17 @@ type HTTPOptions struct {
 	// Proxy overrides the proxy selection of the default transport (tests;
 	// production reads HTTPS_PROXY / NO_PROXY like every other client).
 	Proxy func(*http.Request) (*url.URL, error)
+	// CaptureRail is sent as the X-SBO-Capture-Rail header (a placement
+	// spelling, internal/cloudsession placement.go); empty sends none.
+	CaptureRail string
+	// ClaimedEmail is sent as the X-SBO-Claimed-Email header (the account
+	// email the session claims, internal/shiptoken ClaimedEmailHeader). It
+	// is normalized with shiptoken.NormalizeClaim; anything that is not one
+	// plain address sends no header. It is a claim, never a credential.
+	ClaimedEmail string
+	// CaptureDelivery is sent as the X-SBO-Capture-Delivery header (a
+	// shiptoken delivery); empty sends none, an unknown value is refused.
+	CaptureDelivery string
 }
 
 // errConnectRefused is what the transport's CONNECT hook returns; Deliver
@@ -119,8 +134,14 @@ func newTransport(timeout time.Duration, proxy func(*http.Request) (*url.URL, er
 // NewHTTP returns a deliverer for a resolved network destination. token is
 // the ship token (CA-D8); it is required when the destination needs one.
 func NewHTTP(d cloudsession.Destination, token string, opts HTTPOptions) (*HTTPDeliverer, error) {
-	if !d.Network {
-		return nil, errors.New("cloudsessionnet.NewHTTP: not a network destination")
+	if !d.Network || (d.Shipper != "" && d.Shipper != cloudsession.ShipHTTP) {
+		return nil, errors.New("cloudsessionnet.NewHTTP: not an HTTP destination")
+	}
+	if _, err := cloudsession.PlacementFor(cloudsession.Placement(opts.CaptureRail)); err != nil && opts.CaptureRail != "" {
+		return nil, fmt.Errorf("cloudsessionnet.NewHTTP: %w", err)
+	}
+	if opts.CaptureDelivery != "" && !shiptoken.ValidDelivery(opts.CaptureDelivery) {
+		return nil, fmt.Errorf("cloudsessionnet.NewHTTP: unknown capture delivery %q", opts.CaptureDelivery)
 	}
 	if err := checkEndpoint(d.Endpoint); err != nil {
 		return nil, err
@@ -150,6 +171,9 @@ func NewHTTP(d cloudsession.Destination, token string, opts HTTPOptions) (*HTTPD
 		host:      u.Hostname(),
 		token:     token,
 		userAgent: ua,
+		rail:      opts.CaptureRail,
+		claim:     shiptoken.NormalizeClaim(opts.ClaimedEmail),
+		delivery:  opts.CaptureDelivery,
 		client: &http.Client{
 			Timeout:   timeout,
 			Transport: transport,
@@ -210,6 +234,15 @@ func (h *HTTPDeliverer) Deliver(ctx context.Context, envelope []byte) (cloudsess
 	req.Header.Set("User-Agent", h.userAgent)
 	if h.token != "" {
 		req.Header.Set("Authorization", "Bearer "+h.token)
+	}
+	if h.rail != "" {
+		req.Header.Set(cloudsession.CaptureRailHeader, h.rail)
+	}
+	if h.claim != "" {
+		req.Header.Set(shiptoken.ClaimedEmailHeader, h.claim)
+	}
+	if h.delivery != "" {
+		req.Header.Set(shiptoken.DeliveryHeader, h.delivery)
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
@@ -314,6 +347,9 @@ func (h *HTTPDeliverer) Host() string { return h.host }
 
 // New returns the deliverer for a resolved destination.
 func New(d cloudsession.Destination, token string, opts HTTPOptions) (cloudsession.Deliverer, error) {
+	if d.Shipper == cloudsession.ShipRelay {
+		return nil, errors.New("cloudsessionnet.New: the relay destination is delivered through cloudsession.RelayShipper")
+	}
 	if d.Network {
 		return NewHTTP(d, token, opts)
 	}

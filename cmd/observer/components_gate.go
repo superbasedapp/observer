@@ -76,6 +76,7 @@ var daemonLoopComponents = map[string][]string{
 	"codeintel":           {"codeintel"},
 	"cloud-auto-sync":     {"cloud.intelligence"},
 	"cloud-auto-enrich":   {"cloud.intelligence"},
+	"cloud-relay-pull":    {"cloud.intelligence"}, // lane CCP-C: spawns `observer cloud relay pull` while the relay is on
 	"pricing-auto-sync":   {"egress.pricing-feed"},
 	"attach-socket":       {"terminals"},
 	"tailnet-backend":     {"remote"},

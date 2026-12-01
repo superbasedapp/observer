@@ -54,6 +54,10 @@ var services = []ServiceInfo{
 		Service: "sbo-aigateway-admin-v1", Purpose: "Your organization admin API token for setting up its AI gateway from the command line", Owner: "/settings?section=enrolment",
 		Records: []string{"org-api-token"},
 	},
+	{
+		Service: "sbo-cloud-relay-v1", Purpose: "This computer's cloud-session relay key and sender check key", Owner: "/settings?section=cloud",
+		Records: []string{"relay-private-key", "relay-sender-mac"},
+	},
 }
 
 // Services returns a copy of the keychain service table, in display order.

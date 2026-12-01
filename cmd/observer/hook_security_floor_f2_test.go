@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -103,11 +104,33 @@ func TestCommitGateFloorSurvivesContextOverrun(t *testing.T) {
 				n.writePostureFor(t, n.root, func(f *secposture.File) { f.CommitGateFloor = c.writeTo })
 			}
 			orig := hookSecurityPostureRead
+			// The overrunning read outlives the hook (that is the point),
+			// and the hook can give up on it before the provider even
+			// reaches the read, so the restore (and every cleanup after
+			// it) first waits for the abandoned provider to enter the read
+			// and finish it: without the wait the cleanups race that
+			// goroutine, which -race reports once the hook's own database
+			// open is fast enough to finish first.
+			var overrun sync.WaitGroup
+			entered := make(chan struct{}, 1)
 			hookSecurityPostureRead = func(l secposture.Layout, root string, m secposture.ModuleSignal, now time.Time, v secposture.Versions) secposture.Reading {
+				overrun.Add(1)
+				defer overrun.Done()
+				select {
+				case entered <- struct{}{}:
+				default:
+				}
 				time.Sleep(hookSecurityReadLimit + 300*time.Millisecond)
 				return orig(l, root, m, now, v)
 			}
-			t.Cleanup(func() { hookSecurityPostureRead = orig })
+			t.Cleanup(func() {
+				select {
+				case <-entered:
+				case <-time.After(30 * time.Second):
+				}
+				overrun.Wait()
+				hookSecurityPostureRead = orig
+			})
 			out := drivePT39(t, n, "claude-code", "pre-tool", pt39Payload(t, claude, n.root, "git commit -m wip"))
 			if !strings.Contains(out, `"permissionDecision":"`+c.decision+`"`) {
 				t.Fatalf("stdout %q, want %s", out, c.decision)

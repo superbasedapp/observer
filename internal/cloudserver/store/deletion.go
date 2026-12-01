@@ -634,6 +634,11 @@ func deletionCompleteTx(ctx context.Context, tx pgx.Tx, accountID string, now ti
 		// already assembled before the request). Independent of the FK cluster
 		// (references only accounts), so order-free.
 		{"export_artifacts", `DELETE FROM export_artifacts WHERE account_id = $1::uuid`},
+		// The sealed cloud-session relay (0163, lane CCP-C): ciphertext waiting
+		// for the owner's node, then the inbox (frames reference inboxes).
+		// Independent of the FK cluster (both reference only accounts).
+		{"relay_frames", `DELETE FROM relay_frames WHERE account_id = $1::uuid`},
+		{"relay_inboxes", `DELETE FROM relay_inboxes WHERE account_id = $1::uuid`},
 		// Community contributions (W5). Tenant-owned; references only accounts +
 		// the community_metrics registry (both NO ACTION), so it is independent of
 		// the FK cluster and order-free. Deletion removes every contribution the

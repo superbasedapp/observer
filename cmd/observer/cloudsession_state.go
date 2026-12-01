@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudsession"
@@ -74,6 +78,39 @@ func recordCloudSessionCoverage(stateDir string, res *cloudSessionFlushResult, r
 	if stateDir != "" {
 		_ = writeCloudSessionJSON(cloudSessionCoveragePath(stateDir, res.Agent), c)
 	}
+}
+
+// cloudSessionRailCoveragePath is a non-repository rail's own coverage
+// record (the plugin's deferral): two rails capturing one VM share the
+// observer directory, so the plugin's "deferred" record must never
+// overwrite the repository rail's own coverage.
+func cloudSessionRailCoveragePath(stateDir, agent string, rail cloudsession.Placement) string {
+	return filepath.Join(stateDir, "coverage-"+agent+"-"+string(rail)+".json")
+}
+
+// recordCloudSessionRailCoverage is recordCloudSessionCoverage into the
+// rail's own record.
+func recordCloudSessionRailCoverage(stateDir string, res *cloudSessionFlushResult, rail cloudsession.Placement, reason cloudsession.CoverageReason, host, vendorRef string, trig cloudsession.Trigger) {
+	c, err := cloudsession.NewCoverage(reason, host, vendorRef, trig, time.Now())
+	if err != nil {
+		return
+	}
+	res.Coverage = string(c.State)
+	res.CoverageReason = string(c.Reason)
+	res.CoverageMessage = c.Message()
+	if stateDir != "" {
+		_ = writeCloudSessionJSON(cloudSessionRailCoveragePath(stateDir, res.Agent, rail), c)
+	}
+}
+
+// cloudSessionDestinationHost is the host a destination resolves to ("" when
+// it does not resolve).
+func cloudSessionDestinationHost(dest cloudsession.DestinationKind, url string, env cloudsession.LookupEnv) string {
+	d, err := cloudsession.ResolveDestination(dest, cloudsession.TargetFor(dest, url, env))
+	if err != nil {
+		return ""
+	}
+	return d.Host
 }
 
 // deliveryOutcome folds one delivery error into the outcome the coverage
@@ -164,4 +201,87 @@ func checkCloudSessionHooks(ctx context.Context, stateDir, root string, agent cl
 	}
 	v, reason := cloudsession.CheckHookBlock(base, current)
 	return cloudSessionGuard{Verdict: v, Reason: reason, Baseline: base, Current: current}, nil
+}
+
+// checkCloudSessionCapture runs the self-modification guard of the flush's
+// placement (internal/cloudsession placement table): the repository's hook
+// block against its HEAD baseline, or the superbased plugin's hooks file and
+// installed binary against the digests its release and its install recorded.
+func checkCloudSessionCapture(ctx context.Context, stateDir, root string, agent cloudsession.Agent, det cloudsession.Detection,
+	spec cloudsession.TriggerSpec, trustUncommitted bool, placement cloudsession.PlacementSpec, env cloudsession.LookupEnv,
+) (cloudSessionGuard, error) {
+	if placement.Baseline != cloudsession.BaselinePluginManifest {
+		return checkCloudSessionHooks(ctx, stateDir, root, agent, det, spec, trustUncommitted)
+	}
+	v, reason := cloudsession.CheckPlugin(readCloudSessionPluginIntegrity(env))
+	return cloudSessionGuard{Verdict: v, Reason: reason}, nil
+}
+
+// cloudSessionPluginRootEnv is the variable Claude Code sets to the
+// plugin's installed directory for its hooks.
+const cloudSessionPluginRootEnv = "CLAUDE_PLUGIN_ROOT"
+
+// readCloudSessionPluginIntegrity reads what the plugin guard compares: the
+// plugin's hooks file and the digest its release recorded, and this
+// binary's sha256 and the one its install recorded beside it. Anything
+// unreadable reads as absent, which the guard holds as changed.
+func readCloudSessionPluginIntegrity(env cloudsession.LookupEnv) cloudsession.PluginIntegrity {
+	var p cloudsession.PluginIntegrity
+	root, _ := env(cloudSessionPluginRootEnv)
+	root = strings.TrimSpace(root)
+	if root != "" {
+		p.RootKnown = true
+		if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cloudsession.PluginHooksDigestPath))); err == nil {
+			p.RecordedHooks = cloudsession.ParsePluginHooksDigest(string(b))
+		}
+		if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(cloudsession.PluginHooksPath))); err == nil {
+			p.CurrentHooks = cloudsession.PluginHooksBlock(string(b))
+		}
+	}
+	if exe, err := os.Executable(); err == nil {
+		if b, err := os.ReadFile(cloudsession.BinaryDigestPath(exe)); err == nil {
+			p.RecordedBinary = strings.TrimSpace(string(b))
+		}
+		if f, err := os.Open(exe); err == nil {
+			h := sha256.New()
+			if _, err := io.Copy(h, f); err == nil {
+				p.CurrentBinary = hex.EncodeToString(h.Sum(nil))
+			}
+			f.Close()
+		}
+	}
+	return p
+}
+
+// cloudSessionDeferralInput reads what the deferral table judges: whether
+// the repository commits the Rail S hook block (a real parse,
+// OwnedHookBlock), where its committed flush entries deliver
+// (RepoFlushDestinations, resolved with the same environment), this
+// flush's own destination, and whether the repository placement's install
+// holds observer as a regular file (the plugin's own MCP link there is a
+// symlink and does not count).
+func cloudSessionDeferralInput(p cloudsession.Placement, root, repoInstallDir string, agent cloudsession.Agent, dest cloudsession.DestinationKind, url string, env cloudsession.LookupEnv) cloudsession.DeferralInput {
+	in := cloudsession.DeferralInput{Placement: p}
+	if p == cloudsession.PlacementRepo {
+		return in // the table has no repository row; skip the reads
+	}
+	if d, err := cloudsession.ResolveDestination(dest, cloudsession.TargetFor(dest, url, env)); err == nil {
+		in.Destination = d
+	}
+	if f, ok := cloudsession.HookFile(agent); ok && root != "" {
+		if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(f.Path))); err == nil {
+			blk, _ := cloudsession.OwnedHookBlock(agent, string(b), true)
+			in.RepoBlockPresent = blk.Present
+			in.RepoDestinations = cloudsession.RepoFlushDestinations(agent, string(b), env)
+		}
+	}
+	if repoInstallDir == "" {
+		if repo, err := cloudsession.PlacementFor(cloudsession.PlacementRepo); err == nil {
+			repoInstallDir = repo.InstallDir
+		}
+	}
+	if fi, err := os.Lstat(filepath.Join(repoInstallDir, "observer")); err == nil {
+		in.RepoBinaryInstalled = fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0
+	}
+	return in
 }

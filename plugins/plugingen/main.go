@@ -83,6 +83,7 @@ import (
 	"strings"
 
 	"github.com/marmutapp/superbased-observer/internal/claudeplugin"
+	"github.com/marmutapp/superbased-observer/internal/cloudsession"
 	"github.com/marmutapp/superbased-observer/internal/hook"
 	"github.com/marmutapp/superbased-observer/internal/mcp"
 	"github.com/marmutapp/superbased-observer/internal/mcp/locate"
@@ -197,7 +198,19 @@ func generate(version string) ([]outFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	hooksJSON, err := renderHooksJSON(w.claudeCodeHooks)
+	pluginHooks, err := claudePluginHooks(w.claudeCodeHooks)
+	if err != nil {
+		return nil, err
+	}
+	hooksJSON, err := renderHooksJSON(pluginHooks)
+	if err != nil {
+		return nil, err
+	}
+	cloudFiles, err := claudeCloudFiles(hooksJSON)
+	if err != nil {
+		return nil, err
+	}
+	readme, err := pluginReadme(w)
 	if err != nil {
 		return nil, err
 	}
@@ -292,13 +305,14 @@ func generate(version string) ([]outFile, error) {
 	if err != nil {
 		return nil, err
 	}
+	coverage = append(coverage, cloudFiles...)
 
 	files := []outFile{
 		{Path: "claude-code/.claude-plugin/marketplace.json", Data: marketplaceJSON},
 		{Path: "claude-code/" + pluginDir + "/.claude-plugin/plugin.json", Data: pluginJSON},
 		{Path: "claude-code/" + pluginDir + "/.mcp.json", Data: mcpJSON},
 		{Path: "claude-code/" + pluginDir + "/hooks/hooks.json", Data: hooksJSON},
-		{Path: "claude-code/" + pluginDir + "/README.md", Data: []byte(pluginReadme(w))},
+		{Path: "claude-code/" + pluginDir + "/README.md", Data: []byte(readme)},
 		{Path: "cursor/deeplink.txt", Data: []byte(deeplink + "\n")},
 		{Path: "cursor/README.md", Data: []byte(cursorReadme(deeplink, w.cursorMCP))},
 		{Path: "gemini/gemini-extension.json", Data: geminiJSON},
@@ -829,6 +843,13 @@ type pluginManifest struct {
 	Repository  string   `json:"repository,omitempty"`
 	License     string   `json:"license,omitempty"`
 	Keywords    []string `json:"keywords,omitempty"`
+	// Network discloses the hosts the plugin reaches (not an allowlist).
+	Network *pluginNetwork `json:"network,omitempty"`
+}
+
+// pluginNetwork is plugin.json's "network" disclosure.
+type pluginNetwork struct {
+	Hosts []string `json:"hosts"`
 }
 
 // binaryPrereqSentence is THE prerequisite sentence. Every listing this
@@ -845,9 +866,15 @@ const installHint = "(npm i -g @superbased/observer, or pipx install superbased-
 
 // pluginDescription states the binary prerequisite plainly — the plan's
 // honesty rule for every published listing (§0).
+//
+// The Claude Code plugin also has a cloud mode (claudecloud.go), so the
+// description says plainly when it installs a binary: only in a Claude Code
+// cloud session, and only once a SuperBased destination is configured.
 const pluginDescription = "Token, cost and cache observability for Claude Code. " +
 	"Wires the SuperBased Observer MCP server plus its session/tool lifecycle hooks. " +
-	binaryPrereqSentence + " " + installHint + " — this plugin is wiring only and installs no binary."
+	binaryPrereqSentence + " " + installHint + " — on your machine this plugin is wiring only and installs no binary. " +
+	"In a Claude Code cloud session it captures the session for your organization or your relay, " +
+	"installing the pinned observer from npm only once a SuperBased destination is configured."
 
 func pluginKeywords() []string {
 	return []string{"cost", "cost-tracking", "mcp", "observability", "tokens", "usage"}
@@ -864,6 +891,11 @@ func renderPluginJSON(version string) ([]byte, error) {
 		Repository:  repository,
 		License:     license,
 		Keywords:    pluginKeywords(),
+		// Cloud mode's installer fetches the pinned observer from the npm
+		// registry (claudecloud.go). The destination host is the org's or
+		// the relay's, configured by whoever sets the destination, so it
+		// cannot be named here; the README says so.
+		Network: &pluginNetwork{Hosts: []string{cloudsession.NpmRegistryHost()}},
 	})
 }
 
@@ -1480,7 +1512,11 @@ func versionBearingHandWrittenPhrase() string {
 	return strings.Join(quoted, ", ")
 }
 
-func pluginReadme(w wiring) string {
+func pluginReadme(w wiring) (string, error) {
+	cloudEvents, err := cloudCaptureEventList()
+	if err != nil {
+		return "", err
+	}
 	var b strings.Builder
 	b.WriteString(generatedBanner)
 	b.WriteString(`
@@ -1488,9 +1524,10 @@ func pluginReadme(w wiring) string {
 
 Local-first token, cost and cache observability for Claude Code.
 
-**` + binaryPrereqSentence + `.** This plugin is
-wiring only — it declares an MCP server and lifecycle hooks that call
-` + "`observer`" + `; it does not download or bundle it.
+**` + binaryPrereqSentence + `.** On your machine this
+plugin is wiring only — it declares an MCP server and lifecycle hooks that call
+` + "`observer`" + `; it does not download or bundle it. (In a Claude Code cloud session
+it can install a pinned observer itself; see "Cloud sessions" below.)
 
 ` + "```bash" + `
 npm i -g @superbased/observer     # or: pipx install superbased-observer
@@ -1509,11 +1546,64 @@ observer start                    # run the local daemon
 | Component | What it declares |
 |---|---|
 | ` + "`.mcp.json`" + ` | The ` + "`" + mcp.ServerName + "`" + ` MCP server: ` + "`" + commandLine(w.claudeCodeMCP) + "`" + ` — on-demand project/session/cost queries from inside Claude Code. |
-| ` + "`hooks/hooks.json`" + ` | ` + fmt.Sprintf("%d", len(w.claudeCodeHooks)) + ` lifecycle hooks: ` + strings.Join(hookEventList(w.claudeCodeHooks), ", ") + `. Each runs ` + "`observer hook claude-code <event>`" + ` and records the event locally. |
+| ` + "`hooks/hooks.json`" + ` | ` + fmt.Sprintf("%d", len(w.claudeCodeHooks)) + ` lifecycle hooks: ` + strings.Join(hookEventList(w.claudeCodeHooks), ", ") + `. Each runs ` + "`observer hook claude-code <event>`" + ` from your PATH and records the event locally, exactly as before cloud mode (no shell wrapper, so Windows without Git Bash is unaffected). Cloud mode adds separate entries beside them that run the launcher below. |
+| ` + "`" + cloudsession.PluginLauncherPath + "`" + ` | The cloud launcher, run with ` + "`sh`" + ` by the cloud entries only. Outside a Claude Code cloud session it exits at once (on Windows without Git Bash those entries cannot start, a harmless non-blocking hook error); node and npm are never needed locally. |
+| ` + "`" + cloudsession.PluginSetupPath + "`" + `, ` + "`" + cloudsession.PluginPinPath + "`" + `, ` + "`" + cloudsession.PluginHooksDigestPath + "`" + ` | Cloud mode only: the installer, the pinned release and its npm sha512, and the digest of the hooks file the cloud flush checks before it ships anything. |
 
 Captured events are written to the local ` + "`~/.observer/observer.db`" + `; the hook
 commands themselves make no network calls. (Shipping anything off the machine
 is a separate, opt-in Teams/org configuration this plugin does not touch.)
+
+## Cloud sessions
+
+The same plugin captures Claude Code **cloud** sessions (claude.ai/code),
+when it reaches them through your account: synced from
+claude.ai/customize/plugins, or forced for an organization through Claude's
+server-managed settings. Inside a cloud session (` + "`CLAUDE_CODE_REMOTE=true`" + `) the
+plugin's cloud entries run the launcher in cloud mode (its local entries
+stand aside there):
+
+- **Silent by default.** Without a SuperBased destination it exits 0 at once:
+  no install, no network call. A pin file that cannot be installed (no pins
+  yet, or a release without the relay for the relay destination) is refused
+  once and recorded in ` + "`install-refused`" + ` in the plugin's data directory;
+  ` + "`install.log`" + ` there is bounded.
+- **With a destination** (the org settings block, or an individual's relay
+  settings) it installs the observer release this plugin version pins from the
+  npm registry into the plugin's data directory, refuses it unless its sha512
+  matches the pin, and runs the same commands a repository set up with
+  ` + "`observer cloud-session init`" + ` runs: ` + "`observer hook claude-code <event>`" + ` for
+  ` + cloudEvents + `, and ` + "`observer cloud-session flush`" + ` at session start, each
+  prompt, every ` + fmt.Sprintf("%d", cloudsession.DefaultFlushEvery) + ` tool calls and the end.
+- It defers to a repository whose committed cloud-session hooks already
+  capture the session to the same destination, so nothing is captured twice
+  (and records that it deferred).
+- Before shipping, the flush checks the hooks file and the installed binary
+  against the digests recorded at release and at install, and holds delivery
+  (` + "`plugin_changed`" + `) when either differs.
+- **Guard posture** (` + "`" + cloudsession.EnvGuard + "`" + `): ` + "`capture`" + `, the default, only
+  captures; the prompt guard and the PreToolUse gate make no decision and
+  never block. ` + "`guard`" + ` runs the same guard decisions as on your machine,
+  with the policy of the observer installed in the session: in a fresh cloud
+  session that is the built-in defaults, guard mode ` + "`observe`" + `, which records
+  risky tool calls without blocking them unless that observer's own
+  configuration says ` + "`enforce`" + `; its prompt guard still blocks a
+  secret-shaped prompt (it asks once). The organization's guard policy is not
+  delivered to cloud VMs yet.
+
+Project settings (` + "`.claude/settings.json`" + ` in the repository) can also set
+these variables. Server-managed settings win over project settings, so an
+organization's block cannot be overridden by a repository; a variable the
+block does not set (for example the relay's URL) can be. Claude Code does not
+tell a hook where a variable came from.
+
+The variables cloud mode reads (from the org's server-managed settings or the
+cloud environment, never typed into this plugin):
+
+` + cloudEnvTable() + `
+The destination host must be reachable from the cloud environment (Limited
+with the host under Allowed domains, or Full); the npm registry already is.
+Full reference: https://superbased.app/docs ("Cloud sessions").
 
 ## Don't double-wire
 
@@ -1554,7 +1644,7 @@ lockstep with the binary — see ` + "`.claude-plugin/plugin.json`" + `.
 - Source: https://github.com/superbasedapp/observer
 - License: ` + license + `
 `)
-	return b.String()
+	return b.String(), nil
 }
 
 func cursorReadme(deeplink string, entry mcpServer) string {

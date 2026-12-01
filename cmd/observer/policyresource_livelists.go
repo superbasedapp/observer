@@ -78,8 +78,13 @@ func statStamp(path string) policyFileStamp {
 // poller. path empty means a static view (tests, or a caller with no config
 // file): the lists the poller started with are used for its lifetime.
 type livePolicyLists struct {
-	path   string
-	caps   []string
+	path string
+	// caps is read on every cycle: the admission judge capability can
+	// change while the daemon runs (a managed grant arriving turns on the
+	// org judge relay route, obs_wire_judgeroute.go), and a capability read
+	// once at poller start would keep refusing judged policies until a
+	// restart. nil advertises nothing.
+	caps   func() []string
 	load   func(path string) (config.Config, error)
 	logger *slog.Logger
 
@@ -89,7 +94,7 @@ type livePolicyLists struct {
 	loadFail bool
 }
 
-func newLivePolicyLists(cfg config.Config, path string, liveCaps []string, logger *slog.Logger) *livePolicyLists {
+func newLivePolicyLists(cfg config.Config, path string, liveCaps func() []string, logger *slog.Logger) *livePolicyLists {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -104,9 +109,13 @@ func newLivePolicyLists(cfg config.Config, path string, liveCaps []string, logge
 // always fetches under the lists that write produced.
 func (l *livePolicyLists) options() orgclient.PolicyResourceOptions {
 	l.refresh()
+	var caps []string
+	if l.caps != nil {
+		caps = l.caps()
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return policyResourceOptionsFor(l.cfg, l.caps)
+	return policyResourceOptionsFor(l.cfg, caps)
 }
 
 // refresh reloads the lists when config.toml changed and reports whether the

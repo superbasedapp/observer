@@ -91,8 +91,12 @@ cmd_fetch() {
 }
 
 cmd_compiles() {
-  local distro="$1"
-  go run ./cmd/sbo-components ids --distro "$distro" | grep -qx "$MXC_COMPONENT"
+  local distro="$1" ids
+  # Capture the list first: piping it into grep -q under pipefail fails the
+  # pipeline with SIGPIPE when grep exits on the first match before go run
+  # has finished writing.
+  ids=$(go run ./cmd/sbo-components ids --distro "$distro") || return
+  grep -qx "$MXC_COMPONENT" <<<"$ids"
 }
 
 # json_escape quotes a string for the manifest.

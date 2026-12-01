@@ -95,6 +95,16 @@
           {
             "type": "command",
             "command": "observer hook claude-code post-tool"
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only hook claude-code post-tool",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only cloud-session flush --agent claude-code --trigger periodic --rail plugin",
+            "timeout": 60
           }
         ]
       }
@@ -106,6 +116,11 @@
           {
             "type": "command",
             "command": "observer hook claude-code post-tool-failure"
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only hook claude-code post-tool-failure",
+            "timeout": 30
           }
         ]
       }
@@ -128,6 +143,11 @@
           {
             "type": "command",
             "command": "observer hook claude-code pre-tool"
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-gate hook claude-code pre-tool",
+            "timeout": 30
           }
         ]
       }
@@ -139,6 +159,16 @@
           {
             "type": "command",
             "command": "observer hook claude-code session-end"
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only hook claude-code session-end",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only cloud-session flush --agent claude-code --trigger final --rail plugin",
+            "timeout": 60
           }
         ]
       }
@@ -150,6 +180,16 @@
           {
             "type": "command",
             "command": "observer hook claude-code session-start"
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only hook claude-code session-start",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only cloud-session flush --agent claude-code --trigger start --rail plugin",
+            "timeout": 60
           }
         ]
       }
@@ -172,6 +212,16 @@
           {
             "type": "command",
             "command": "observer hook claude-code stop"
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only hook claude-code stop",
+            "timeout": 60
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only cloud-session flush --agent claude-code --trigger final --rail plugin",
+            "timeout": 60
           }
         ]
       }
@@ -205,6 +255,11 @@
           {
             "type": "command",
             "command": "observer hook claude-code subagent-stop"
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only hook claude-code subagent-stop",
+            "timeout": 30
           }
         ]
       }
@@ -249,6 +304,16 @@
           {
             "type": "command",
             "command": "observer hook claude-code user-prompt-submit"
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only hook claude-code user-prompt-submit",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/observer.sh\" --cloud-only cloud-session flush --agent claude-code --trigger prompt --rail plugin",
+            "timeout": 30
           }
         ]
       }

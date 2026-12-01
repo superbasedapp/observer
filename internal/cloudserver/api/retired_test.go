@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudrelay"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/oidcissuer"
 )
 
@@ -321,6 +322,21 @@ func TestPersonalPlaneKeptRowsAreTheBriefs(t *testing.T) {
 	for _, p := range mustKeep {
 		if retiredPatterns[p] {
 			t.Errorf("%q must be kept", p)
+		}
+	}
+}
+
+// TestRelayPutPatternIsThePutPath pins relay.go's literal put pattern (kept
+// literal so the source scan above can read it) to cloudrelay.PutPath, the
+// path the plugin's flush posts to, and checks it stays outside the
+// classified families.
+func TestRelayPutPatternIsThePutPath(t *testing.T) {
+	if want := "POST " + cloudrelay.PutPath; relayPutPattern != want {
+		t.Fatalf("relayPutPattern = %q, want %q", relayPutPattern, want)
+	}
+	for _, prefix := range classifiedPrefixes {
+		if strings.Contains(relayPutPattern, prefix) {
+			t.Fatalf("relayPutPattern %q is in the %q family: classify it in personalPlaneRoutes", relayPutPattern, prefix)
 		}
 	}
 }

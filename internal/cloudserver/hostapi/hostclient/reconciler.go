@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/hostapi"
@@ -39,6 +40,10 @@ type ReconcilerConfig struct {
 	// UsageDays is how many receipt days each pull asks for (0:
 	// hostapi.DefaultUsageDays).
 	UsageDays int
+	// Assistant keeps each host's setup assistant report and its probe of
+	// the staged provider and model (nil: no assistant pull; staff model
+	// and harness control).
+	Assistant AssistantStore
 }
 
 // Reconciler compares every org with its host and pulls each host's usage.
@@ -50,6 +55,13 @@ type Reconciler struct {
 	page      int
 	usage     UsageStore
 	usageDays int
+	assistant AssistantStore
+
+	// assistantMu guards the previous assistant pass: the hosts it listed
+	// and when it began (the two-pass forget, pullAssistant).
+	assistantMu      sync.Mutex
+	assistantPrevIDs []string
+	assistantPrevAt  time.Time
 }
 
 // NewReconciler builds a Reconciler.
@@ -59,7 +71,7 @@ func NewReconciler(cfg ReconcilerConfig) (*Reconciler, error) {
 	}
 	r := &Reconciler{
 		store: cfg.Store, tr: cfg.Transport, hosts: cfg.Hosts, now: cfg.Now, page: cfg.Page,
-		usage: cfg.Usage, usageDays: cfg.UsageDays,
+		usage: cfg.Usage, usageDays: cfg.UsageDays, assistant: cfg.Assistant,
 	}
 	if r.now == nil {
 		r.now = time.Now
@@ -75,6 +87,9 @@ type ReconcileStats struct {
 	Orgs, Skipped, WithFindings, Corrections int
 	// Usage counts the pass's usage pull (zero when no UsageStore is set).
 	Usage UsageStats
+	// Assistant counts the pass's assistant pull (zero when no
+	// AssistantStore is set).
+	Assistant AssistantStats
 }
 
 // ReconcileOnce walks every org once, then pulls the usage of every host
@@ -108,6 +123,13 @@ func (r *Reconciler) ReconcileOnce(ctx context.Context) (ReconcileStats, error) 
 	if r.usage != nil && ctx.Err() == nil {
 		us, err := r.pullUsage(ctx, placed)
 		st.Usage = us
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if r.assistant != nil && ctx.Err() == nil {
+		as, err := r.pullAssistant(ctx)
+		st.Assistant = as
 		if err != nil {
 			errs = append(errs, err)
 		}

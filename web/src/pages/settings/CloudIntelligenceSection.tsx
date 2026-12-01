@@ -37,6 +37,7 @@ import type { CloudPlanView, CloudStatusWithDigestPlan } from "@/lib/cloud";
 import { markRestartPending, RESTART_HINT } from "@/lib/restartPending";
 import { cloudLoginPortError, cloudLoginPortShown } from "@/lib/cloudLoginPort";
 import { CloudLedgerCard } from "./CloudLedgerCard";
+import { CloudRelayCard } from "./CloudRelayCard";
 import type {
   CloudActionResponse,
   CloudConfigView,
@@ -160,6 +161,8 @@ export function CloudIntelligenceSection({
       />
 
       <CloudLedgerCard actionsAvailable={cloudPreviewAvailable(actionsAvailable, readOnly)} />
+
+      {!orgEnrolled && <CloudRelayCard signedIn={signedIn} actionsAvailable={write.writable} />}
 
       <details className="rounded-3 border border-line-2 bg-bg-2">
         <Summary className="px-4 py-2.5 text-small font-medium text-fg-2 hover:text-fg-1">

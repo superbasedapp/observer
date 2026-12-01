@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/availcompose"
@@ -120,6 +121,21 @@ func (s *Server) handleStaffAvailabilitySet(w http.ResponseWriter, r *http.Reque
 	if err := availcompose.CheckInputReach(string(in.Section), in.Key, in.Value, s.staff.compose); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_input", err.Error())
 		return
+	}
+	// The setup assistant's choice must be usable on every host with a fresh
+	// report (operator ruling Q4): a choice some host cannot serve would
+	// leave that host's members without the assistant, so it is never stored.
+	if string(in.Section) == availcompose.SectionAssistant {
+		problems, err := s.assistantSaveProblems(r.Context(), in.Value)
+		if err != nil {
+			s.log.Error("cloudserver/api: staff assistant hosts", "err", err)
+			writeErr(w, http.StatusInternalServerError, "internal", "could not read the hosts' assistant reports")
+			return
+		}
+		if len(problems) > 0 {
+			writeErr(w, http.StatusBadRequest, "invalid_input", strings.Join(problems, "; "))
+			return
+		}
 	}
 	if err := s.staff.db.SetAvailabilityInput(r.Context(), p.StaffID, in, reason, s.now(), s.staff.compose); err != nil {
 		if errors.Is(err, availcompose.ErrInvalidInput) {

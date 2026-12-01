@@ -137,6 +137,26 @@ const (
 	// DestFile writes each envelope to a local directory: tests, and a
 	// dry look at exactly what would ship.
 	DestFile DestinationKind = "file"
+	// DestRelay hands the envelope to the SuperBased relay through the
+	// RelayShipper seam (relay.go; lane CCP-C builds the relay, the seal
+	// and the seam's implementation). The individual's delivery from the
+	// superbased plugin, whose laptop node the cloud VM cannot reach.
+	DestRelay DestinationKind = "relay"
+)
+
+// Shipper is how an envelope reaches a destination: a capability column of
+// the destination table, so the flush dispatches on it and never on a
+// destination's name.
+type Shipper string
+
+// The shippers.
+const (
+	// ShipHTTP: an HTTPS POST through internal/cloudsessionnet.
+	ShipHTTP Shipper = "http"
+	// ShipFile: a file in a local directory, through internal/cloudsessionnet.
+	ShipFile Shipper = "file"
+	// ShipRelay: the RelayShipper seam (relay.go).
+	ShipRelay Shipper = "relay"
 )
 
 // destRule is one row of the destination table.
@@ -149,6 +169,29 @@ type destRule struct {
 	network bool
 	// needsToken: the destination requires a ship token (CA-D8).
 	needsToken bool
+	// shipper is how an envelope reaches it.
+	shipper Shipper
+	// sendsClaim: an org delivery names the account email the session
+	// claims and the capture delivery (X-SBO-Claimed-Email,
+	// X-SBO-Capture-Delivery; claim.go, placement.go).
+	sendsClaim bool
+	// urlEnv names the variable a flush reads the target from when no
+	// --url is given; defaultURL is the target when that is unset too ("" =
+	// a target is required).
+	urlEnv, defaultURL string
+	// placements are the placements whose hooks may deliver here (a manual
+	// flush may name any destination). The plugin's launcher wakes only for
+	// a destination offered to the plugin.
+	placements []Placement
+	// pluginEnv is what the plugin's cloud mode needs set before it wakes
+	// (installs observer, makes a network call): every group must have at
+	// least one of its variables set and non-empty. Read by the rendered
+	// launcher (plugin.go), so the rule has one owner.
+	pluginEnv [][]string
+	// pinCap is the capability the plugin's pinned observer release must
+	// name in its pin file's CAPS line before the launcher installs it for
+	// this destination ("" = none; PluginPinCaps).
+	pinCap string
 	// defaultShare is the share posture a flush to this destination takes
 	// when none is given (decision CA-D19): the user's own node receives
 	// full content by default (it is the owner's own data); the org and the
@@ -159,10 +202,36 @@ type destRule struct {
 }
 
 // destinations is THE destination table.
+//
+// The relay row's default share is metadata only: the relay is a hosted
+// place an individual's capture transits, so full content is opted into
+// (SBO_CLOUD_SESSION_SHARE=full_content) by the relay settings once the
+// envelope is sealed to the node's key (plan §6, lane CCP-C).
 var destinations = []destRule{
-	{kind: DestOrg, route: "/ingest/cloud-session/v1/batch", network: true, needsToken: true, defaultShare: ShareMetadataOnly},
-	{kind: DestNode, route: "/api/cloud-session/ingest", network: true, needsToken: true, defaultShare: ShareFullContent},
-	{kind: DestFile, defaultShare: ShareMetadataOnly},
+	{
+		kind: DestOrg, route: "/ingest/cloud-session/v1/batch", network: true, needsToken: true, shipper: ShipHTTP, defaultShare: ShareMetadataOnly,
+		urlEnv: EnvURL, sendsClaim: true,
+		placements: []Placement{PlacementRepo, PlacementPlugin},
+		pluginEnv:  [][]string{{EnvURL}, {EnvToken, EnvTokenFile}},
+	},
+	{
+		kind: DestNode, route: "/api/cloud-session/ingest", network: true, needsToken: true, shipper: ShipHTTP, defaultShare: ShareFullContent,
+		urlEnv:     EnvURL,
+		placements: []Placement{PlacementRepo},
+	},
+	{kind: DestFile, shipper: ShipFile, defaultShare: ShareMetadataOnly, urlEnv: EnvURL},
+	{
+		// The relay takes no token and no route; its origin has its own
+		// variable (never EnvURL) and a default, and it wakes the plugin
+		// only with the node key and the sender MAC set.
+		kind: DestRelay, network: true, shipper: ShipRelay, defaultShare: ShareMetadataOnly,
+		urlEnv: EnvRelayURL, defaultURL: DefaultRelayURL,
+		placements: []Placement{PlacementPlugin},
+		pluginEnv:  [][]string{{EnvRelayKey}, {EnvRelayMAC}},
+		// A release older than the injected relay shipper would install and
+		// then only record relay_unavailable: refuse it before the install.
+		pinCap: PinCapRelay,
+	},
 }
 
 // SharePosture is what a flush ships (decision CA-D19). The spellings are the
@@ -221,6 +290,13 @@ type Destination struct {
 	Network bool
 	// NeedsToken reports that a ship token is required.
 	NeedsToken bool
+	// Shipper is how an envelope reaches it (the flush dispatches on it).
+	Shipper Shipper
+	// Host is the host of a URL destination ("" for a directory).
+	Host string
+	// SendsClaim reports that the delivery names the session's claimed
+	// account email and its capture delivery (the org destination).
+	SendsClaim bool
 }
 
 // ResolveDestination turns a kind and its target (a base URL for a network
@@ -232,7 +308,7 @@ func ResolveDestination(kind DestinationKind, target string) (Destination, error
 		if r.kind != kind {
 			continue
 		}
-		d := Destination{Kind: kind, Network: r.network, NeedsToken: r.needsToken}
+		d := Destination{Kind: kind, Network: r.network, NeedsToken: r.needsToken, Shipper: r.shipper, SendsClaim: r.sendsClaim}
 		target = strings.TrimSpace(target)
 		if target == "" {
 			return Destination{}, fmt.Errorf("cloudsession: the %s destination needs a target (%s)", kind, targetHint(r))
@@ -259,6 +335,7 @@ func ResolveDestination(kind DestinationKind, target string) (Destination, error
 		}
 		u.Path = strings.TrimRight(u.Path, "/") + r.route
 		d.Endpoint = u.String()
+		d.Host = u.Hostname()
 		return d, nil
 	}
 	return Destination{}, fmt.Errorf("cloudsession: unknown destination %q (want one of %v)", kind, DestinationKinds())
@@ -266,9 +343,30 @@ func ResolveDestination(kind DestinationKind, target string) (Destination, error
 
 func targetHint(r destRule) string {
 	if r.network {
-		return "a base URL, from --url or SBO_CLOUD_SESSION_URL"
+		return "a base URL, from --url or " + r.urlEnv
 	}
-	return "a directory, from --url or SBO_CLOUD_SESSION_URL"
+	return "a directory, from --url or " + r.urlEnv
+}
+
+// TargetFor resolves a destination's target: the --url flag when given, else
+// the destination's own variable (EnvURL, or EnvRelayURL for the relay),
+// else its default ("" when it has none, which ResolveDestination refuses).
+func TargetFor(kind DestinationKind, flag string, env LookupEnv) string {
+	if v := strings.TrimSpace(flag); v != "" {
+		return v
+	}
+	for _, r := range destinations {
+		if r.kind != kind {
+			continue
+		}
+		if env != nil && r.urlEnv != "" {
+			if v, _ := env(r.urlEnv); strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
+		}
+		return r.defaultURL
+	}
+	return ""
 }
 
 // isLoopbackHost reports the name "localhost" or a loopback IP literal with

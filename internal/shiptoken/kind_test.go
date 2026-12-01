@@ -17,6 +17,7 @@ func TestKindTable(t *testing.T) {
 	}{
 		{KindCloudSession, "sbocs_", "cst_", 8 * time.Hour, 10 * time.Minute, 7 * 24 * time.Hour, true, true, 20},
 		{KindTelemetry, "sbotel_", "otk_", 90 * 24 * time.Hour, 24 * time.Hour, 365 * 24 * time.Hour, false, false, 10},
+		{KindCloudCapture, "sbocc_", "cct_", 30 * 24 * time.Hour, 24 * time.Hour, 90 * 24 * time.Hour, true, false, 2},
 	} {
 		t.Run(string(c.kind), func(t *testing.T) {
 			r, ok := RuleFor(c.kind)
@@ -29,8 +30,13 @@ func TestKindTable(t *testing.T) {
 			}
 		})
 	}
-	if len(KindRules()) != 2 {
-		t.Fatalf("kinds = %d, want 2", len(KindRules()))
+	if len(KindRules()) != 3 {
+		t.Fatalf("kinds = %d, want 3", len(KindRules()))
+	}
+	for _, r := range KindRules() {
+		if r.OrgScoped != (r.Kind == KindCloudCapture) {
+			t.Fatalf("kind %s OrgScoped = %t", r.Kind, r.OrgScoped)
+		}
 	}
 	if ValidKind("other") {
 		t.Fatal("unknown kind valid")

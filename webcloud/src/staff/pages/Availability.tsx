@@ -2,7 +2,8 @@
 // 18.3.5) - the org_controls kill switches (ingest pause or throttle per org;
 // inference admission and dispatch per org and platform-wide, by route), the
 // per-component reach, the release flags and the free setup assistant's
-// settings (its model, effort, agent, caps and kill switch) - next to the envelope the
+// settings (its provider, model, harness, effort, caps and kill switch, with
+// each pooled host's report of what it can serve) - next to the envelope the
 // control plane last signed from them. ops and admin change them; support
 // reads. Every change goes through ChangeDialog (reason, tick, passkey).
 // A change reaches the hosts only once ops or admin issue a new envelope
@@ -23,6 +24,7 @@ import { TableSkeleton } from "@shared/primitives/Skeleton";
 import { Table } from "@shared/primitives/Table";
 import { TabPanel, TabStrip } from "@shared/primitives/Tabs";
 import { getAvailabilityDocument, listAvailability, listOrgs, type AvailabilityInput, type SignedDoc } from "../api";
+import { AssistantHosts } from "../components/AssistantHosts";
 import { InputEditorDialog, RemoveInputDialog } from "../components/InputEditor";
 import { IssueCard } from "../components/IssueCard";
 import { PLATFORM_KEY, describeAssistant, describeOrgControl, describeReach, orgControlTone, type Section } from "../lib/envelope";
@@ -60,6 +62,7 @@ export function Availability() {
     invalidateStaff(staffKeys.inputs);
     invalidateStaff(staffKeys.doc);
     invalidateStaff(staffKeys.preview);
+    invalidateStaff(staffKeys.assistant);
   };
 
   return (
@@ -101,6 +104,11 @@ export function Availability() {
               onEdit={(r) => setEditing({ kind: "edit", section: t.id, key: r.key, before: r.value })}
               onRemove={(r) => setEditing({ kind: "remove", section: t.id, key: r.key, before: r.value })}
             />
+          )}
+          {t.id === "assistant" && staff.feature("assistant_hosts") && (
+            <div className="mt-5">
+              <AssistantHosts />
+            </div>
           )}
         </TabPanel>
       ))}

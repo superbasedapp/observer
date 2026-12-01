@@ -60,7 +60,7 @@ import java.util.function.Supplier;
  */
 public final class Superbased {
   /** The SDK version. */
-  public static final String VERSION = "0.2.0";
+  public static final String VERSION = "0.3.0";
 
   static final String TRACER_NAME = "superbased_sdk";
   static final String SDK_MARKER = "superbased-java";

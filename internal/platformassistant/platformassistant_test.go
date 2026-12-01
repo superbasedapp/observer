@@ -54,7 +54,9 @@ func TestSettingsRules(t *testing.T) {
 		mut  func(*Settings)
 		want string
 	}{
-		{"kind", func(s *Settings) { s.Kind = "openrouter" }, "kind"},
+		{"provider id", func(s *Settings) { s.Provider = "Open Router" }, "provider"},
+		{"no kind", func(s *Settings) { s.Kind = "" }, "provider"},
+		{"plain http endpoint", func(s *Settings) { s.BaseURL = "http://127.0.0.1:11434/v1" }, "provider"},
 		{"model", func(s *Settings) { s.Model = "Claude Haiku" }, "model"},
 		{"model without its price entry", func(s *Settings) { s.Model = "claude-opus-5-5" }, "price entry"},
 		{"no long-context rule", func(s *Settings) { s.Price.LongContextTokens = 0 }, "long-context"},
@@ -62,7 +64,7 @@ func TestSettingsRules(t *testing.T) {
 		{"turn timeout", func(s *Settings) { s.TurnTimeout = 10 * time.Minute }, "turn timeout"},
 		{"worst case over the org daily cap", func(s *Settings) { s.MaxRounds, s.MaxOutputTokens = 64, 128_000 }, "worst case"},
 		{"effort", func(s *Settings) { s.Effort = "extreme" }, "effort"},
-		{"agent", func(s *Settings) { s.DefaultAgent = "codex" }, "default agent"},
+		{"agent", func(s *Settings) { s.DefaultAgent = "claude code" }, "harness"},
 		{"questions", func(s *Settings) { s.QuestionsPerMonth = -1 }, "questions"},
 		{"org daily", func(s *Settings) { s.OrgDailyUSD = math.Inf(1) }, "org daily"},
 		{"global daily", func(s *Settings) { s.GlobalDailyUSD = -1 }, "global daily"},
@@ -177,6 +179,9 @@ func TestCloseRules(t *testing.T) {
 	}{
 		{name: "lost", u: nil, rule: CloseLost, outcome: reserve.OutcomeReconcile},
 		{name: "no model call", u: &Usage{}, rule: CloseNoModel, outcome: reserve.OutcomeRelease},
+		// A forwarded call whose usage never came keeps the whole worst case,
+		// even when the rest of the report would settle cheaper (review item 1).
+		{name: "an unmetered call", u: &Usage{Input: 10, Output: 1, Calls: 1, UnmeteredCalls: 1}, rule: CloseUnmetered, outcome: reserve.OutcomeReconcile},
 		{
 			name: "long context", u: &Usage{Input: 120_000, Output: 1_000, Calls: 1, MaxPrompt: 120_000}, rule: CloseSettle, outcome: reserve.OutcomeSettle,
 			actual: 5 * (120_000*0.10 + 1_000*0.50) / 1_000_000,
@@ -291,7 +296,7 @@ func testMeter(s Settings, a Allowance, now *time.Time) (*Meter, *memLedger, *bo
 		Settings:     func(context.Context) (Settings, error) { return s, nil },
 		Allowance:    func(context.Context, string) (Allowance, error) { return a, nil },
 		KillSwitch:   func(context.Context, string) (bool, error) { return closed, nil },
-		GatewayReady: func(context.Context, string, string, string) (bool, error) { return true, nil },
+		GatewayReady: func(context.Context, Settings) (bool, pc.AssistantReason, error) { return true, "", nil },
 		Ledger:       l,
 		Now:          func() time.Time { return *now },
 	}, l, &closed
@@ -459,7 +464,7 @@ func TestMeterSweepFreesTheSlot(t *testing.T) {
 // and a row that could never run on the defaults is refused.
 func TestOverrideFromAndCheckRow(t *testing.T) {
 	t.Parallel()
-	if OverrideFrom(nil) != nil || CheckRow(nil) != nil {
+	if _, err := CheckRow(nil, testCatalog()); OverrideFrom(nil) != nil || err != nil {
 		t.Fatal("no row is no override")
 	}
 	off, q, effort := false, int64(7), "medium"
@@ -468,12 +473,17 @@ func TestOverrideFromAndCheckRow(t *testing.T) {
 	if s.Enabled || s.QuestionsPerMonth != 7 || s.Effort != "medium" {
 		t.Fatalf("applied = %+v", s)
 	}
-	if err := CheckRow(row); err != nil {
+	if _, err := CheckRow(row, testCatalog()); err != nil {
 		t.Fatal(err)
 	}
-	agent := "codex"
-	if err := CheckRow(&pc.AssistantAvailability{DefaultAgent: &agent}); !errors.Is(err, ErrSettings) {
-		t.Fatalf("an agent without the platform credential: %v", err)
+	// The harness is checked for shape here; whether a host may run it is
+	// its gateway's report (ChoiceStatus).
+	agent, harnessName := "codex", "pi"
+	if got := OverrideFrom(&pc.AssistantAvailability{DefaultAgent: &agent}); *got.DefaultAgent != "codex" {
+		t.Fatalf("default_agent = %v", got.DefaultAgent)
+	}
+	if got := OverrideFrom(&pc.AssistantAvailability{DefaultAgent: &agent, Harness: &harnessName}); *got.DefaultAgent != "pi" {
+		t.Fatalf("harness wins: %v", got.DefaultAgent)
 	}
 	// The two effort vocabularies are one.
 	if !slices.Equal(KnownEfforts(), pc.AssistantEfforts()) {
@@ -499,9 +509,9 @@ func TestMeterGatewayNotReady(t *testing.T) {
 	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
 	m, l, _ := testMeter(enabled(), Allowance{Entitled: true, QuestionsPerMonth: 20}, &now)
 	var asked struct{ kind, agent, model string }
-	m.GatewayReady = func(_ context.Context, kind, agent, model string) (bool, error) {
-		asked.kind, asked.agent, asked.model = kind, agent, model
-		return false, nil
+	m.GatewayReady = func(_ context.Context, s Settings) (bool, pc.AssistantReason, error) {
+		asked.kind, asked.agent, asked.model = s.Kind, s.DefaultAgent, s.Model
+		return false, pc.ReasonNoKey, nil
 	}
 	if _, err := m.Reserve(context.Background(), "org-a", WorstCase{}); capOf(err) != CapUnavailable {
 		t.Fatalf("not ready: %v", err)

@@ -31,6 +31,8 @@ var deletionDisposition = map[string]string{
 	"account_result_cursors": "retain", // opaque result watermark, cascades with account tombstone
 	// Purged tenant data.
 	"export_artifacts":          "purge", // W6d: an assembled export is account data
+	"relay_frames":              "purge", // 0163 (CCP-C): sealed cloud-session frames waiting for the node
+	"relay_inboxes":             "purge", // 0163 (CCP-C): the account's relay inbox and put-token hash
 	"leaderboard_contributions": "purge", // W5: opt-out/deletion removes contributions
 	"paddle_subscriptions":      "purge", // W9: account subscription linkage
 	"checkout_intents":          "purge", // 0030: account-scoped single-use checkout nonce (ephemeral pre-checkout state)
@@ -185,6 +187,10 @@ var deletionDisposition = map[string]string{
 	// No account id, no email, no org's data.
 	"availability_issue_requests": "excluded",
 	"availability_deliveries":     "excluded",
+	// 0162: each pooled host's setup assistant report (host ids, provider,
+	// model and harness ids, closed reasons). No account id, no email, no
+	// org's data.
+	"assistant_host_reports": "excluded",
 	// Pre-auth anonymous (expire globally; auth_transactions ON DELETE CASCADE).
 	"exchange_nonces":   "excluded",
 	"auth_transactions": "excluded",

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"github.com/marmutapp/superbased-observer/internal/db"
 	"github.com/marmutapp/superbased-observer/internal/db/migrations"
@@ -82,7 +83,45 @@ func OpenSeeded(ctx context.Context, opts db.Options) (*sql.DB, bool, error) {
 // scratch" is stated in the code rather than inferred from which helper the
 // file happened to use.
 func OpenFresh(ctx context.Context, opts db.Options) (*sql.DB, error) {
+	// A test binary that installed SeedFresh as db's fresh-path seeder must
+	// still migrate this path from scratch: mark it so SeedFresh leaves it.
+	freshPaths.Store(opts.Path, true)
+	defer freshPaths.Delete(opts.Path)
 	return db.Open(ctx, opts)
+}
+
+// freshPaths are the paths an OpenFresh call is migrating from scratch, and
+// buildingPath the one buildTemplate is migrating: SeedFresh leaves both
+// alone (the second would otherwise wait on the template it is building).
+var (
+	freshPaths   sync.Map
+	buildingPath atomic.Pointer[string]
+)
+
+// SeedFresh writes the migrated template image at path when nothing at all
+// lives there yet (isFreshPath), and does nothing otherwise or when the
+// template is disabled or cannot be built (the caller then migrates as
+// before). It is the seeder a test binary installs with
+// db.SetTestFreshSeeder, so production code under test that opens its own
+// database (a CLI command, the daemon) starts from the template the way
+// Open does for a test's own fixture. OpenFresh's paths and the template
+// build are never seeded.
+func SeedFresh(path string) {
+	if !enabled || path == "" || path == ":memory:" {
+		return
+	}
+	if _, ok := freshPaths.Load(path); ok {
+		return
+	}
+	if b := buildingPath.Load(); b != nil && *b == path {
+		return
+	}
+	if !isFreshPath(path) {
+		return
+	}
+	if image, err := Bytes(); err == nil {
+		_ = writeFile(path, image)
+	}
 }
 
 var (
@@ -115,6 +154,8 @@ func Bytes() ([]byte, error) {
 // one self-contained file.
 func buildTemplate(path string) error {
 	ctx := context.Background()
+	buildingPath.Store(&path)
+	defer buildingPath.Store(nil)
 	database, err := db.Open(ctx, db.Options{Path: path})
 	if err != nil {
 		return fmt.Errorf("build template: %w", err)
@@ -160,32 +201,42 @@ func isFreshPath(path string) bool {
 	return true
 }
 
-// writeFile materialises the template image at path. O_EXCL, not O_TRUNC:
-// isFreshPath already said nothing is there, and if that changed underneath
-// us the correct outcome is to fall back to a full migration rather than to
-// clobber whatever appeared. A partially written file is removed, because the
-// caller's fallback ("open normally and pay for the migrations") is only
-// correct when there is no half-written database left for db.Open to find.
+// writeImage writes the image into the file writeFile creates. A variable
+// so TestConcurrentSeedAndOpenOfANewPath can slow the write down and hold
+// the race window open.
+var writeImage = func(f *os.File, image []byte) error {
+	_, err := f.Write(image)
+	return err
+}
+
+// writeFile materialises the template image at path, which only ever
+// appears complete: the image is written to a temporary sibling in the same
+// directory and hard-linked into place. A second opener racing on the same
+// brand-new path therefore finds either nothing or the whole image, never a
+// half-written file ("database disk image is malformed"). The link, like
+// O_EXCL, never replaces anything: isFreshPath already said nothing is
+// there, and if that changed underneath us (another opener won, or db.Open
+// created the file first) the result is os.ErrExist and the caller opens
+// whatever is there, rather than clobbering it. The temporary file is always
+// removed, so a failed write leaves nothing for db.Open to find.
 func writeFile(path string, image []byte) error {
-	if dir := filepath.Dir(path); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
 	}
-	out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	out, err := os.CreateTemp(dir, "."+filepath.Base(path)+".seed-*")
 	if err != nil {
 		return err
 	}
-	if _, err := out.Write(image); err != nil {
+	tmp := out.Name()
+	defer os.Remove(tmp)
+	if err := writeImage(out, image); err != nil {
 		out.Close()
-		os.Remove(path)
 		return err
 	}
-	// Close can fail at flush (ENOSPC, EIO); remove the destination on that
-	// path too.
+	// Close can fail at flush (ENOSPC, EIO).
 	if err := out.Close(); err != nil {
-		os.Remove(path)
 		return err
 	}
-	return nil
+	return os.Link(tmp, path)
 }

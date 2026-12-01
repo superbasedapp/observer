@@ -126,6 +126,16 @@ var personalPlaneRoutes = []personalPlaneRoute{
 	// Getting started v2: the connect flow (connect.go).
 	{"POST /v1/connect/requests", routeKept},
 	{"GET /v1/connect/requests/{id}", routeKept},
+	// The sealed cloud-session relay, node side (relay.go; CCP-C, ledger
+	// CCPLUG-3): the owner's device registers, reads, revokes, pulls and acks
+	// its inbox with its device credential. It is a live surface of its own,
+	// not a personal-plane job or result route, so it keeps serving once the
+	// plane retires. Dark unless SBCI_RELAY=1 (mountRelay registers nothing).
+	{"PUT /v1/relay/inbox", routeKept},
+	{"GET /v1/relay/inbox", routeKept},
+	{"DELETE /v1/relay/inbox", routeKept},
+	{"POST /v1/relay/pull", routeKept},
+	{"POST /v1/relay/ack", routeKept},
 
 	// --- portal: the personal plane (retired) ---
 	{"GET /portal/api/overview", routeRetired},

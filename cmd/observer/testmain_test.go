@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/marmutapp/superbased-observer/internal/db"
+	"github.com/marmutapp/superbased-observer/internal/db/dbtemplate"
 	"github.com/marmutapp/superbased-observer/internal/integration"
 	"github.com/marmutapp/superbased-observer/internal/platform/crossmount"
 	"github.com/marmutapp/superbased-observer/internal/testwriteguard"
@@ -71,6 +73,14 @@ func TestMain(m *testing.M) {
 	// ~/.observer spool a running daemon would drain: emissions land only
 	// in a spool under the temp dir.
 	hookActivityDepsFor = tempOnlyHookActivityDeps
+	// Every command under test that opens a node database on a brand-new
+	// temp path starts from the migrated template instead of replaying the
+	// whole migration chain (db.SetTestFreshSeeder; about 13 seconds a fresh
+	// path under -race, paid by hundreds of tests here and again in every
+	// edition run). Tests that must migrate from scratch use
+	// dbtemplate.OpenFresh, which the seeder leaves alone, and
+	// OBSERVER_DBTEST_SQLITE_TEMPLATE=0 turns it off for a run.
+	db.SetTestFreshSeeder(dbtemplate.SeedFresh)
 	// Fail the run when any config write was refused for landing outside
 	// t.TempDir() or under a real foreign-OS mount (incident 2026-10-20).
 	code := testwriteguard.Run(m)
