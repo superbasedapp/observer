@@ -133,6 +133,8 @@ def _m(**kw) -> tuple:
 CATALOG = [
     Example("openai/python", "openai", "openai", "python", ("openai",)),
     Example("openai/typescript", "openai", "openai", "typescript", ("openai",), _m(openai="openai")),
+    # A Next.js app (L-455): chatbot.ts builds and serves it, then drives its route handler.
+    Example("openai/nextjs", "openai", "openai", "typescript", ("openai",), _m(openai="openai")),
     Example("anthropic/python", "anthropic", "anthropic", "python", ("anthropic",)),
     Example("anthropic/typescript", "anthropic", "anthropic", "typescript", ("anthropic",),
             _m(anthropic="@anthropic-ai/sdk")),

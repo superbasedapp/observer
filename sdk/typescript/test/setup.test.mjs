@@ -464,6 +464,8 @@ test("the wire: the create body, the poll bearer, the redeem body and the file's
   assert.match(redeem.redeem_secret, /^[A-Za-z0-9_-]{43}$/);
   assert.equal(redeemHash(redeem.redeem_secret), create.redeem_hash, "the create carries the secret's hash");
   assert.equal(redeem.replaces_key_id, "");
+  // The key is bound to the app setup found (contract 2.1).
+  assert.equal(redeem.service, create.project_name);
   // The file: the fixture's lines, with the gateway the stub stands in for.
   const lines = FX.file.lines.map((l) => (l.startsWith("gateway_url=") ? `gateway_url=${r.json.find((e) => e.phase === "credential").gateway_url}` : l));
   assert.equal(r.fileText, lines.join("\n") + "\n");
@@ -778,7 +780,7 @@ test("no_r165: the setup sources never name the machine's credential routes or t
 
 test("setup imports Node built-ins and the pure SDK modules only; the runtime never imports setup", () => {
   const dir = join(pkgRoot, "src", "setup");
-  const allowed = new Set(["../targets.js", "../credfile.js", "../project.js", "../config.js"]);
+  const allowed = new Set(["../targets.js", "../credfile.js", "../project.js", "../config.js", "../seam.js"]);
   for (const f of readdirSync(dir)) {
     const src = readFileSync(join(dir, f), "utf8");
     for (const m of src.matchAll(/^import\s+(type\s+)?[^;]*?from\s+"([^"]+)"/gms)) {
@@ -788,7 +790,7 @@ test("setup imports Node built-ins and the pure SDK modules only; the runtime ne
     }
   }
   // The pure modules setup reads import nothing but Node built-ins and each other.
-  for (const f of ["targets.ts", "credfile.ts", "project.ts", "config.ts"]) {
+  for (const f of ["targets.ts", "credfile.ts", "project.ts", "config.ts", "seam.ts"]) {
     const src = readFileSync(join(pkgRoot, "src", f), "utf8");
     for (const m of src.matchAll(/^import\s+(type\s+)?[^;]*?from\s+"([^"]+)"/gms)) assert.ok(m[2].startsWith("node:") || m[2].startsWith("./"), `${f} imports ${m[2]}`);
   }
@@ -918,4 +920,29 @@ test("the bin: superbased-sdk setup --status runs from dist/setup/cli.js", { ski
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("the AI Apps seam lines: setup pins the minted org policy key and writes them after dashboard_url", { skip }, async () => {
+  const { redeemOutcome, seamLinesFor } = await import("../dist/esm/setup/device.js");
+  const seam = load("fixtures/setup/sdk-credential-file-seam.json");
+  const body = {
+    ...FX.redeem.responses.minted.body,
+    org_id: seam.expect.org_id,
+    org_policy_public_key: seam.org_policy_public_key,
+    service: seam.expect.service,
+    environment_id: seam.expect.environment_id,
+  };
+  body.gateway_url = seam.lines[1].slice("gateway_url=".length);
+  body.dashboard_url = seam.lines[3].slice("dashboard_url=".length);
+  body.expires_at = seam.lines.at(-1).slice("expires_at=".length);
+  body.credential = seam.lines[0];
+  const m = redeemOutcome(201, body);
+  assert.equal(m.kind, "minted");
+  assert.deepEqual(seamLinesFor(m), seam.seam_lines);
+  const text = credentialText({ key: m.key, gatewayUrl: m.gatewayUrl, destination: "online", dashboardUrl: m.dashboardUrl, expiresAt: m.expiresAt, seamLines: seamLinesFor(m) });
+  assert.equal(text, seam.lines.join("\n") + "\n");
+  // A server that hands over no key: no seam lines, the file as before.
+  assert.deepEqual(seamLinesFor(redeemOutcome(201, FX.redeem.responses.minted.body)), []);
+  // Nor without the app the key is bound to (an unbound key, finding L1a).
+  assert.deepEqual(seamLinesFor(redeemOutcome(201, { ...body, service: "" })), []);
 });

@@ -24,8 +24,8 @@ func TestNoForbiddenImports(t *testing.T) {
 			"github.com/marmutapp/superbased-observer/internal/db",
 		},
 		Custom: func(_, p string) string {
-			if strings.HasPrefix(p, "github.com/marmutapp/superbased-observer/") && !(p == "github.com/marmutapp/superbased-observer/internal/cloudpop" || p == "github.com/marmutapp/superbased-observer/internal/cloudcred" || p == "github.com/marmutapp/superbased-observer/internal/cloudcontract" || p == "github.com/marmutapp/superbased-observer/internal/cloudevidence" || p == "github.com/marmutapp/superbased-observer/internal/attachgrant") {
-				return "cloudclient allows only cloudpop/cloudcred/cloudcontract/cloudevidence/attachgrant"
+			if strings.HasPrefix(p, "github.com/marmutapp/superbased-observer/") && !(p == "github.com/marmutapp/superbased-observer/internal/cloudpop" || p == "github.com/marmutapp/superbased-observer/internal/cloudcred" || p == "github.com/marmutapp/superbased-observer/internal/cloudcontract" || p == "github.com/marmutapp/superbased-observer/internal/cloudevidence" || p == "github.com/marmutapp/superbased-observer/internal/attachgrant" || p == "github.com/marmutapp/superbased-observer/internal/cloudsignin") {
+				return "cloudclient allows only cloudpop/cloudcred/cloudcontract/cloudevidence/attachgrant/cloudsignin"
 			}
 			return ""
 		},

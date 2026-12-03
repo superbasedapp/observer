@@ -507,3 +507,7 @@ func obsAdmissionJudgeInEffect(cfg config.Config) admissionJudgeEffect {
 		Warnings:       []string{},
 	}
 }
+
+func newObsServedAppsReader(context.Context, *sql.DB, *obsAdmissionHandle) (func(context.Context) ([]planechoice.ServedApp, error), error) {
+	return nil, errors.New(obsNotCompiledMessage())
+}

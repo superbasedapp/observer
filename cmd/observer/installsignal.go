@@ -96,7 +96,7 @@ func extensionIDOf(name string) (string, bool) {
 func installSignalToolsFor(homeDir string) []string {
 	p := installSignalProbe{home: homeDir, readDir: os.ReadDir}
 	if homeDir == "" {
-		env := toolhost.NewEnv(toolhost.Options{})
+		env := toolhost.SharedEnv()
 		p.home = env.Home
 		p.resolves = func(spec integration.BinaryResolveSpec) bool {
 			switch toolresolve.Resolve(spec, env).Verdict {

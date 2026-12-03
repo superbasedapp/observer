@@ -81,3 +81,6 @@ func newUpdateCmd() *cobra.Command {
 // updateHandoverDoctorChecks adds no doctor row: there is no updater in this
 // build, so nothing hands over.
 func updateHandoverDoctorChecks(context.Context, config.Config, *sql.DB) []diag.Check { return nil }
+
+// orgStatusUpdateLines is empty in a build without the update rail.
+func orgStatusUpdateLines() []string { return nil }

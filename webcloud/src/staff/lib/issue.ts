@@ -41,6 +41,10 @@ export interface IssueRequest {
   state: IssueState | string;
   result_version?: number | null;
   error_class?: string;
+  /** error_detail says more about a failed request (cloud 0165): the
+   *  signer's refusal reason, both builds of an out-of-date signer, the last
+   *  error of a request that failed pass after pass. */
+  error_detail?: string;
   done_at?: string | null;
 }
 
@@ -162,6 +166,9 @@ const ERROR_CLASS_WORDS: [string, string][] = [
   ["nothing_to_issue", "there was nothing to issue"],
   ["invalid_inputs", "some inputs cannot be composed"],
   ["compose", "the inputs could not be composed"],
+  // Before "sign", which prefixes both (v1.48.0 fix 1).
+  ["signer_out_of_date", "signer out of date"],
+  ["sign_refused", "the signer refused the envelope"],
   ["sign", "signing failed"],
   ["verify", "the signed envelope did not verify"],
   ["store", "the envelope could not be stored"],
@@ -401,8 +408,14 @@ export function componentErrorText(code: string, fallback: string): string {
  *  was pending (POST /staff/api/availability/issue/{id}/cancel). */
 export const CANCELLED_CLASS = "cancelled";
 
-/** requestView is one issue request's outcome in words. */
-export function requestView(r: IssueRequest): { label: string; tone: Tone; text: string } {
+/** SIGNER_OUT_OF_DATE_DO is what to do about an out-of-date signer
+ *  (runbook section 5): the kit prints the one command. */
+export const SIGNER_OUT_OF_DATE_DO =
+  "Install the signer from the rolled image: cloud-app.sh signer-check prints the one sudo command. Then issue again.";
+
+/** requestView is one issue request's outcome in words; detail is the
+ *  request's error_detail (the signer's reason, both builds), when any. */
+export function requestView(r: IssueRequest): { label: string; tone: Tone; text: string; detail?: string } {
   if (r.state === "failed" && r.error_class === CANCELLED_CLASS) {
     return { label: "cancelled", tone: "neutral", text: "Cancelled by staff before the worker issued it. Nothing was signed or sent." };
   }
@@ -417,8 +430,14 @@ export function requestView(r: IssueRequest): { label: string; tone: Tone; text:
         tone: "warn",
         text: "Not issued: the inputs or the issued envelope changed after the review. Review again.",
       };
-    case "failed":
-      return { label: "failed", tone: "danger", text: `Failed: ${errorClassText(r.error_class) || "no reason recorded"}.` };
+    case "failed": {
+      const detail = (r.error_detail ?? "").trim() || undefined;
+      const words = errorClassText(r.error_class) || "no reason recorded";
+      if (r.error_class === "signer_out_of_date") {
+        return { label: "signer out of date", tone: "danger", text: `Failed: ${words}. ${SIGNER_OUT_OF_DATE_DO}`, detail };
+      }
+      return { label: "failed", tone: "danger", text: `Failed: ${words}.`, detail };
+    }
     default:
       return { label: String(r.state), tone: "neutral", text: `State ${r.state}.` };
   }

@@ -95,6 +95,17 @@ export type EnrolmentOverview = {
   leave_plan?: EnrolLeaveRoute[] | null;
   /** The structured unenrol's conferred -> retired table, in apply order (T-718). */
   leave_steps?: EnrolLeaveStep[] | null;
+  /** The org admission.input policy a leave copies locally without its
+   *  judged rules (apps seam contract 2.8); null when none is held. */
+  leave_admission?: EnrolLeaveAdmission | null;
+};
+
+/** What a leave does with the org's AI app policy (dashapi.EnrolLeaveAdmission). */
+export type EnrolLeaveAdmission = {
+  org: string;
+  version: number;
+  judged: string[];
+  managed: boolean;
 };
 
 /** One row of the structured unenrol plan (`observer unenroll --plan`). */

@@ -293,8 +293,10 @@ test("consume: a message-only admit approval presents the text", async () => {
 test("errors: not_found and bad_request reject like the other control calls", async () => {
   online();
   gw.reply({ error: "not_found", message: "app approvals are off for this organization", api_version: "v1" }, 404);
-  for (const p of [sb.requestApproval({ tool: "refund" }), sb.getApproval("apr_x"), sb.consumeApproval("apr_x", { tool: "refund" })]) {
-    await assert.rejects(p, (e) => e instanceof sb.ApprovalError && e.status === 404 && e.code === "not_found");
+  // Each call starts when it is awaited: three started at once could reject
+  // before the loop reaches them (an unhandled rejection, a timing flake).
+  for (const call of [() => sb.requestApproval({ tool: "refund" }), () => sb.getApproval("apr_x"), () => sb.consumeApproval("apr_x", { tool: "refund" })]) {
+    await assert.rejects(call(), (e) => e instanceof sb.ApprovalError && e.status === 404 && e.code === "not_found");
   }
   gw.reply({ error: "bad_request", message: "args has a duplicate member", api_version: "v1" }, 400);
   await assert.rejects(sb.requestApproval({ tool: "refund" }), (e) => e instanceof sb.ApprovalError && e.status === 400 && e.code === "bad_request");

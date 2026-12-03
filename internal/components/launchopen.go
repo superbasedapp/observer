@@ -31,6 +31,30 @@ var launchOpen = []string{
 	"org.aigateway",
 }
 
+// defaultOnForAll lists the launch-open ids that are on for EVERY pooled org
+// and are never narrowed to a named allow list (L-453, operator 2026-12-03:
+// "AI gateway should be default ON for all, not named alone"). For these an
+// envelope's named reach reads floor OR listed, which is the floor, so the
+// only per-org control is the except reach (a deny list) and the only
+// platform one is off. Floor-or-listed, not a refusal at verification: a
+// host that refused an envelope carrying the pre-roll beta named row would
+// keep the older envelope in force and freeze every later availability
+// change (the hazard a new reach has, HGW-26), while floor-or-listed is
+// accepted by every build and never offers more than the floor already
+// does. Every id here must be in launchOpen (TestDefaultOnForAllIsLaunchOpen).
+var defaultOnForAll = []string{"org.aigateway"}
+
+// DefaultOnForAll reports whether id is on for every pooled org and takes
+// only a deny list per org, never a named allow list.
+func DefaultOnForAll(id string) bool {
+	for _, x := range defaultOnForAll {
+		if x == id {
+			return true
+		}
+	}
+	return false
+}
+
 // LaunchOpen returns the launch-open ids, sorted.
 func LaunchOpen() []string {
 	out := append([]string(nil), launchOpen...)

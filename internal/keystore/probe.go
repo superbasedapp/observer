@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	keyring "github.com/zalando/go-keyring"
 )
 
 // probe.go is OpenReport: Open with the reason the OS keychain was not used
@@ -50,11 +48,11 @@ func KeychainProbe(service, probe string) error {
 	if !KeychainChosen(service) {
 		return ErrKeychainNotChosen
 	}
-	if err := keyring.Set(Namespace(service), probe, "1"); err != nil {
+	if err := krSet(Namespace(service), probe, "1"); err != nil {
 		return err
 	}
-	got, err := keyring.Get(Namespace(service), probe)
-	_ = keyring.Delete(Namespace(service), probe)
+	got, err := krGet(Namespace(service), probe)
+	_ = krDelete(Namespace(service), probe)
 	if err != nil {
 		return err
 	}

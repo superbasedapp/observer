@@ -8,8 +8,8 @@ import { useApi } from "@/lib/useApi";
 import { filterNavGroups, useGovernance, useGovernanceVisibility } from "@/lib/governance";
 import { hiddenNavIds, type GovernancePosture } from "@/lib/visibility";
 import { filterNavByComponents } from "@/lib/componentState";
-import { useInactiveNavIds } from "@/lib/useComponents";
-import { useAppsNavHidden, useObsRoutesUp } from "@/lib/useObsRoutesUp";
+import { useObsRoutesUp } from "@/lib/useObsRoutesUp";
+import { navHiddenIds } from "@/lib/appsSeam";
 import { APPS_START_NAV_ID, APPS_START_PATH, appsStartNavShown, withAppsStart } from "@/lib/planeaFirstRun";
 import { PRODUCT_NAMES } from "@shared/lib/productNames";
 import { fmtBytes, fmtCompact } from "@/lib/format";
@@ -63,15 +63,14 @@ export function Sidebar({
   // Filtering fails CLOSED until the posture is known (Sol A4-05): only the
   // floor pages are listed while /api/governance is pending or failing.
   const visibility = useGovernanceVisibility();
-  // Pages of components that are not active on this machine leave the nav
-  // too (modular packaging plan 7.3); a direct visit renders NotInstalled.
-  const inactiveNav = useInactiveNavIds();
-  // Messages shows only on an enrolled node (D-695): until the summary says
-  // so, or when it cannot be read, the item stays out of the nav.
+  // Pages of components that are not active on this machine, and the AI
+  // Apps pages while their routes do not answer, stay in the nav (apps seam
+  // contract 2.9, D8): a visit renders an empty state that says why and
+  // what to do (NotInstalled, the AI apps route guard), never a missing
+  // page. Messages shows only on an enrolled node (D-695): until the
+  // summary says so, or when it cannot be read, the item stays out.
   const messages = useMessagesSummary().data;
-  // Your apps shows only once app observability answers here (Plane A B5).
-  const appsHidden = useAppsNavHidden();
-  const navHidden = [...(showMessagesNav(messages) ? inactiveNav : [...inactiveNav, "messages"]), ...appsHidden];
+  const navHidden = navHiddenIds({ messagesShown: showMessagesNav(messages) });
   const governed = filterNavGroups(NAV_GROUPS, visibility.gov);
   const filtered = filterNavByComponents(governed, navHidden);
   // While the posture is pending or failing the nav fails closed (above);

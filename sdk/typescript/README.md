@@ -197,6 +197,66 @@ TypeError that says so (use the Python SDK).
 - The spans go through the SDK, so per-request attributes, sampling, masking
   and the destination apply to them. `uninstrument()` undoes it.
 
+## Next.js troubleshooting
+
+The SDK records a model call only when an instrumentation patched the
+provider client the app calls. Under Next.js three things can stop that, and
+each one used to leave only Next's own `fetch POST
+https://api.openai.com/v1/responses` span: no model, no tokens, model "-",
+"No model calls". The SDK now says so (a warning line at `init()` or at the
+first such call, `diagnostics().notes`, and
+`diagnostics().uninstrumentedModelCalls`), and the AI Apps trace view marks
+the span "not instrumented", unpriced, with no model or tokens invented. On the organization's AI Apps pages the mark comes from traces the organization's own gateway received (an app exporting to it); a trace a machine forwards through its obs push (`[org_client.share.obs]`) does not carry it, since the provider-call column is filled by the gateway feed only. The machine's own "Your AI apps" trace view shows it for those.
+
+1. **Next bundled the provider client.** A bundled `openai` is a copy the
+   instrumentation never patches, and it is never `require`d, so `init()`'s
+   auto step waits for it forever (`diagnostics().instrumented.openai` stays
+   `pending`). Keep the client, its instrumentation and the SDK as Node
+   modules:
+
+   ```js
+   // next.config.mjs
+   export default {
+     serverExternalPackages: ["openai", "@arizeai/openinference-instrumentation-openai", "@superbased/sdk"],
+   };
+   ```
+
+   (`@anthropic-ai/sdk` with `@arizeai/openinference-instrumentation-anthropic`
+   the same way.) Handing the module over also works, from the module that
+   builds the client: `instrument(["openai"], { modules: { openai: await
+   import("openai") } })`.
+
+2. **The instrumentation package is not installed.** It is an optional peer:
+   `npm i @arizeai/openinference-instrumentation-openai` (the table above
+   names each target's). `diagnostics().instrumented.openai` reads
+   `skipped: not_installed`.
+
+3. **`@vercel/otel` (or any provider the app registers).** With a provider of
+   its own the app owns the tracing, so `init()`'s `auto` setting instruments
+   nothing (`skipped: host_provider`). Name the targets after registering:
+
+   ```ts
+   // instrumentation.ts
+   import { registerOTel } from "@vercel/otel";
+
+   export async function register() {
+     registerOTel({ serviceName: "my-app", spanProcessors: ["auto"] });
+     if (process.env.NEXT_RUNTIME !== "nodejs") return;
+     const { init, instrument, spanProcessor } = await import("@superbased/sdk");
+     init({ serviceName: "my-app" });
+     instrument(["openai"]);
+   }
+   ```
+
+   With OTel JS 2.x, pass the SDK's processor to the provider you register
+   (`spanProcessors: [spanProcessor(), ...]`, see "An app that already uses
+   OpenTelemetry"); without `@vercel/otel`, `init()` in `instrumentation.ts`
+   registers its own provider and the auto step does the rest.
+
+Call `init()` from `instrumentation.ts` (`register()`, Node runtime only), not
+from a route module: it runs once per server. A worked example that runs
+under `next build` + `next start`: `examples/ai-apps/openai/nextjs`.
+
 ## Where your data goes: `destination`
 
 | Value | The SDK exports to |
@@ -442,6 +502,47 @@ if (!v.allowed) return v.reason;
 - Timeout 12 s, or what the server advertises. Inside a span the verdict is
   recorded on it (`sbo.admission.*`).
 
+## Where `admit()` checks: the admission route
+
+The admission route is its own setting, separate from where traces go:
+`admissionRoute`, else `SUPERBASED_ADMISSION_ROUTE`, else the SDK-held file's
+`admission_route=` line. Unset, a destination you named maps to it (`online`
+is `org`, `local` is `edge`, `both` is `both`); otherwise the route is `none`.
+
+| Route | `admit()` checks |
+|---|---|
+| `in-sdk` | in your process, against your organization's signed admission policy (pulled from the gateway, verified against the key `setup` pinned); token caps are held as short leases. A judged policy, one this SDK cannot run, a cap that needs the organization, or no pinned key: the organization's check |
+| `org` | your organization's gateway (`/v1/sdk/admit`) |
+| `edge` | this machine's Observer (`SUPERBASED_NODE_URL`, default `http://127.0.0.1:8081`) |
+| `both` | the organization first; when it has no policy (mode off), this machine |
+| `none` | nothing, and no network call: the verdict is allowed (denied with fail-closed), `degraded` is `route_not_configured` and the reason says to run `superbased-sdk setup` or set `SUPERBASED_ADMISSION_ROUTE` |
+
+An SDK never asks `127.0.0.1:8081` unless the route is `edge` or `both`. A
+value that is not a route, or an `in-sdk` / `org` route with no gateway and
+key, and `init()` throws with the next step. The route is logged once
+(`superbased: admission route in-sdk (sdk_file)`, then ` - policy v12` once a
+policy applies) and stamped on every verdict span (`sbo.admission.route`,
+`sbo.admission.route_source`, `sbo.admission.policy_version`).
+
+`setup` binds the key it mints to your app, and writes `admission_route=in-sdk`,
+the organization's key pin (`policy_key_pin=`), its id (`org_id=`) and the app
+the key is bound to (`service=`, and `environment_id=` outside the default
+environment) into the SDK-held file when your organization hands its policy
+key over; set `policyKeyPin`, `SUPERBASED_ORG_ID` and `SUPERBASED_BOUND_SERVICE`
+(with `SUPERBASED_BOUND_ENVIRONMENT_ID` when the key is bound to an
+environment) yourself for a key given by argument or environment. Without
+all three the policy is not pulled and every check goes to the organization,
+with a warning that names `superbased-sdk setup`. The policy's
+`applies_to.services` is matched against the bound app, not the app's own
+service name, and the highest policy version accepted is kept next to the
+SDK-held file (`sdk-credential.policy-floor`), so a restart never goes back to
+an older version. Pass `model`, `models`, `provider` and `tags` in `admit()`'s options so the
+policy's model and provider allow-lists and selectors can read them. Under
+`in-sdk` the SDK also reports its route and policy state to the organization
+(on a change, at most hourly) and draws each finished model call's tokens
+from its lease. See the
+[destination contract](https://superbased.app/docs/sdk#admission-route).
+
 ## An app that already uses OpenTelemetry
 
 - No provider registered: `init()` registers its own (`diagnostics().mode` is `owned`).
@@ -475,7 +576,9 @@ settings it replaces the exporters in place.
   `destinations`, `destinationProblems`, `pendingSpans`, `exportedSpans`,
   `failedExports`, `droppedSpans`, `sampledOutSpans`, `filteredSpans`,
   `shouldExportErrors`, `maskErrors`, `lastError`, `controlCalls`,
-  `controlFailures`, `planRefusal`.
+  `controlFailures`, `planRefusal`, `uninstrumentedModelCalls` (HTTP calls
+  to a model provider's API host that no model span enclosed, by provider;
+  see [Next.js troubleshooting](#nextjs-troubleshooting)) and `notes`.
 
 ## When the plan does not include AI Apps
 

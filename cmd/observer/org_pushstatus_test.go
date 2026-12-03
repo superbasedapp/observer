@@ -46,14 +46,29 @@ func TestNextAttempt(t *testing.T) {
 	if got := nextAttempt(true, nil, 900); !strings.Contains(got, "no push yet") {
 		t.Errorf("no-push = %q", got)
 	}
+	// The interval is a CEILING (review finding 7, 2026-12-02): the next
+	// attempt is "by" last+interval, and every line names the activity rule
+	// rather than promising a fixed gap.
 	lp := &store.PushLogEntry{PushedAt: "2026-06-25T10:00:00Z"}
-	if got := nextAttempt(true, lp, 900); got != "2026-06-25T10:15:00Z" {
-		t.Errorf("next from last+interval = %q, want 2026-06-25T10:15:00Z", got)
+	got := nextAttempt(true, lp, 900)
+	if !strings.HasPrefix(got, "by 2026-06-25T10:15:00Z at the latest") || !strings.Contains(got, "at most every 15s") {
+		t.Errorf("next from last+interval = %q, want the ceiling time named as a latest bound", got)
 	}
-	// unparseable timestamp → graceful fallback.
+	// The form org_push_log actually stores (SQLite datetime('now'), UTC):
+	// it used to fall through to the "~Ns after the last attempt" fallback.
+	sqlite := &store.PushLogEntry{PushedAt: "2026-06-25 10:00:00"}
+	if got := nextAttempt(true, sqlite, 900); !strings.HasPrefix(got, "by 2026-06-25T10:15:00Z at the latest") {
+		t.Errorf("next from a SQLite stamp = %q, want the ceiling time", got)
+	}
+	// unparseable timestamp → graceful fallback, still a bound, not a cadence.
 	bad := &store.PushLogEntry{PushedAt: "not-a-time"}
-	if got := nextAttempt(true, bad, 900); !strings.Contains(got, "after the last attempt") {
+	got = nextAttempt(true, bad, 900)
+	if !strings.Contains(got, "of the last attempt at the latest") || strings.Contains(got, "~") {
 		t.Errorf("bad-timestamp fallback = %q", got)
+	}
+	if line := pushIntervalLine(600); !strings.HasPrefix(line, "600s ceiling") ||
+		!strings.Contains(line, "3-10s after capture, at most every 15s") {
+		t.Errorf("push interval line = %q, want the ceiling and the activity rule", line)
 	}
 }
 

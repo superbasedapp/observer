@@ -121,6 +121,9 @@ type gatedGroup struct {
 	ng   namedGroup
 	snap componentstate.Snapshot
 	out  io.Writer
+	// appsOnly is app-only edge mode in force (appsonly.go): the loops it
+	// stops (appsOnlyStops) are not started, whatever the components say.
+	appsOnly bool
 
 	mu      sync.Mutex
 	skipped []string
@@ -130,11 +133,23 @@ func newGatedGroup(ng namedGroup, snap componentstate.Snapshot, out io.Writer) *
 	return &gatedGroup{ng: ng, snap: snap, out: out}
 }
 
+// allowed reports whether the named loop starts in this group.
+func (g *gatedGroup) allowed(name string) bool {
+	return !appsOnlySkips(g.appsOnly, name) && loopAllowed(g.snap, name)
+}
+
 // Go runs fn as the named loop when its components allow it. A name no
 // table classifies is not started (fail closed, lane OPTMOD): a loop must
 // say which component it serves before it can run, and
 // TestEveryDaemonLoopIsClassified keeps every call site classified.
 func (g *gatedGroup) Go(name string, fn func() error) {
+	if appsOnlySkips(g.appsOnly, name) {
+		g.mu.Lock()
+		g.skipped = append(g.skipped, name)
+		g.mu.Unlock()
+		fmt.Fprintf(g.out, "apps-only: %s not started (this machine runs AI Apps only; `observer apps on --full` starts coding-agent capture again)\n", name)
+		return
+	}
 	if !loopAllowed(g.snap, name) {
 		g.mu.Lock()
 		g.skipped = append(g.skipped, name)

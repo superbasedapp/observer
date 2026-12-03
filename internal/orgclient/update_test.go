@@ -311,6 +311,109 @@ func TestBlockedPostureIsRecordedNotIgnored(t *testing.T) {
 	}
 }
 
+// TestDeclinedManifestIsNotRefetchedPerPush pins review finding 2
+// (2026-12-02): a document the node declines never advances lastAccepted,
+// so every push acknowledgment still advertising it used to re-arm the
+// channel and cost a GET and a verification per cycle. Now the same
+// advertisement is answered from the decline memory; a new version, the
+// recheck interval, a changed document or a restart each check again.
+func TestDeclinedManifestIsNotRefetchedPerPush(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	keyID := base64.StdEncoding.EncodeToString(pub)
+	blocked := func(v int64, notes string) update.Manifest {
+		m := testManifest("v1.33.0", v)
+		m.Artifacts[0].UpstreamSig = "" // rule 9: blocked{unsigned_artifact}
+		m.Notes = notes
+		return m
+	}
+	var (
+		gets    int
+		serving = blocked(17, "first")
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		gets++
+		writeTestJSON(w, http.StatusOK, signedManifest(t, priv, keyID, serving))
+	}))
+	defer srv.Close()
+	s := newAgentStore(t)
+	enrol(t, s, srv.URL)
+	c := newTestClient(t, s, &memBearerStore{bearer: "b"})
+	c.agentVersion = "v1.32.0"
+	clock := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	c.updates.now = func() time.Time { return clock }
+	ctx := context.Background()
+	push := func(ack string) {
+		t.Helper()
+		c.noteUpdateNudge([]byte(ack))
+		c.FetchPendingUpdateManifests(ctx)
+	}
+
+	push(`{"update_versions":{"stable":17}}`)
+	if gets != 1 || c.UpdateStatus().State != update.StateBlocked {
+		t.Fatalf("first advertisement: gets=%d state=%q, want 1/blocked", gets, c.UpdateStatus().State)
+	}
+	for i := 0; i < 5; i++ {
+		push(`{"update_versions":{"stable":17}}`)
+	}
+	if gets != 1 {
+		t.Fatalf("the declined manifest was fetched %d times in all over 6 acks, want once", gets)
+	}
+
+	// The recheck interval passes: one more fetch (the node's policy or
+	// ceiling may have moved), then quiet again.
+	clock = clock.Add(updateDeclineRecheck)
+	push(`{"update_versions":{"stable":17}}`)
+	push(`{"update_versions":{"stable":17}}`)
+	if gets != 2 {
+		t.Fatalf("gets after the recheck interval = %d, want 2", gets)
+	}
+
+	// A new version is advertised: fetched at once, then quiet.
+	serving = blocked(18, "second")
+	push(`{"update_versions":{"stable":18}}`)
+	push(`{"update_versions":{"stable":18}}`)
+	if gets != 3 || c.UpdateStatus().Notes != "second" {
+		t.Fatalf("after a new version: gets=%d notes=%q, want 3/second", gets, c.UpdateStatus().Notes)
+	}
+
+	// A refetch that returns the SAME declined document (the 426 fallback,
+	// which sees no advertisement) costs the GET but not the verification. A
+	// verification restamps the decline with the clock, so the clock moves
+	// before each refetch and the stamp says which path ran.
+	declinedAt := func() time.Time {
+		c.updates.mu.Lock()
+		defer c.updates.mu.Unlock()
+		return c.updates.declined[update.ChannelStable].at
+	}
+	verifiedAt := declinedAt()
+	clock = clock.Add(time.Minute)
+	if changed, err := c.FetchOrgUpdateManifest(ctx, update.ChannelStable); err != nil || changed {
+		t.Fatalf("refetch of the declined document: changed=%v err=%v", changed, err)
+	}
+	if got := declinedAt(); !got.Equal(verifiedAt) {
+		t.Fatalf("the same declined document was verified again (declined at %v, want %v)", got, verifiedAt)
+	}
+	// A CHANGED document at the same version is verified.
+	serving = blocked(18, "republished")
+	clock = clock.Add(time.Minute)
+	if _, err := c.FetchOrgUpdateManifest(ctx, update.ChannelStable); err != nil {
+		t.Fatal(err)
+	}
+	if got := declinedAt(); !got.Equal(clock) {
+		t.Fatalf("a changed document at the declined version was not verified (declined at %v, want %v)", got, clock)
+	}
+
+	// A restart forgets the decline memory and checks once more.
+	before := gets
+	restarted := newTestClient(t, s, &memBearerStore{bearer: "b"})
+	restarted.agentVersion = "v1.32.0"
+	restarted.noteUpdateNudge([]byte(`{"update_versions":{"stable":18}}`))
+	restarted.FetchPendingUpdateManifests(ctx)
+	if gets != before+1 {
+		t.Fatalf("a restarted node did not re-check the declined manifest (gets %d, want %d)", gets, before+1)
+	}
+}
+
 // TestPushEnvelopeStaysByteIdenticalWithoutAPosture is acceptance criterion 4
 // at the wire level, in BOTH directions:
 //
@@ -524,9 +627,27 @@ func TestA426WithNoNudgeStillArmsTheChannel(t *testing.T) {
 	s := newAgentStore(t)
 	c := newTestClient(t, s, &memBearerStore{bearer: "b"})
 	ctx := context.Background()
-	c.markUpdateChannelPendingAfterRefusal(ctx)
+	c.markUpdateChannelPendingAfterRefusal(ctx, nil)
 	got := c.takePendingUpdateChannels()
 	if len(got) != 1 || got[0] != update.ChannelStable {
 		t.Fatalf("pending channels = %v, want [stable]", got)
+	}
+}
+
+// TestA426NudgeOwnsTheDecision: when the 426 body advertises the channel,
+// the nudge has already decided (here: the advertised document was declined)
+// and the old-server fallback does not re-arm it (review finding 2).
+func TestA426NudgeOwnsTheDecision(t *testing.T) {
+	s := newAgentStore(t)
+	c := newTestClient(t, s, &memBearerStore{bearer: "b"})
+	ctx := context.Background()
+	c.updates.declined = map[update.Channel]declinedManifest{
+		update.ChannelStable: {advertised: 31, version: 31, digest: "d", at: time.Now()},
+	}
+	body := []byte(`{"error":"agent_too_old","update_versions":{"stable":31}}`)
+	c.noteUpdateNudge(body)
+	c.markUpdateChannelPendingAfterRefusal(ctx, body)
+	if got := c.takePendingUpdateChannels(); len(got) != 0 {
+		t.Fatalf("pending channels = %v, want none for a declined, still-advertised document", got)
 	}
 }

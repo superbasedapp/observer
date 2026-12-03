@@ -37,6 +37,16 @@ var auditRowLimits = map[string]time.Duration{
 	// inbox to meter), so without a limit every guessed token wrote a row
 	// (review round 1, finding 8). The relay put route sets the source.
 	"relay_token_invalid": 10 * time.Minute,
+	// An unknown bearer on the sign-in renewal is refused before any
+	// per-device cap can meter it (it names no device): one row per source
+	// per window, every attempt still counted (renew.go sets the source).
+	"device_renew_token_unknown": 10 * time.Minute,
+	// A failed renewal proof is refused before the per-device cap and writes
+	// into the account the presented token names, so a holder of a leaked old
+	// token could otherwise fill that account's audit log (review L1).
+	"device_renew_pop_failed": 10 * time.Minute,
+	// A renewal with no bearer at all (a proxy stripping Authorization).
+	"device_renew_bearer_missing": 10 * time.Minute,
 }
 
 // auditLimiterMaxSources bounds the limiter's memory: past it, expired

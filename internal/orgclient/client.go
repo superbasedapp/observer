@@ -20,6 +20,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/integration"
 	"github.com/marmutapp/superbased-observer/internal/orgclient/gen"
 	"github.com/marmutapp/superbased-observer/internal/orgcontract"
+	"github.com/marmutapp/superbased-observer/internal/policyfresh"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
@@ -220,6 +221,9 @@ type Client struct {
 	// org_key subtree so identity transitions do not leave stale envelopes
 	// (Codex SF3). Empty = no filesystem cleanup (tests that never install).
 	policyResourceCacheDir string
+	// admissionLocalCopier writes the sign-out's local copy of the org
+	// admission policy (admission_local_copy, apps seam 2.8); nil = none.
+	admissionLocalCopier AdmissionLocalCopier
 
 	// policyResourceKick wakes PolicyResourcePollLoop for an immediate fetch
 	// cycle when a push acknowledgment reports a newer published policy
@@ -265,6 +269,12 @@ type Client struct {
 	// start.
 	policyVersMu       sync.Mutex
 	lastPolicyVersions map[string]int64
+	// policyKickFamilies, when set (by PolicyResourcePollLoopLive), names
+	// the families this node accepts: a version advance of any OTHER family
+	// does not kick an immediate fetch, because the fetch would only
+	// decline it again (daemon CPU lane, 2026-12-02). The periodic poll
+	// still fetches every family, declined ones included.
+	policyKickFamilies atomic.Pointer[func() []string]
 
 	// railPinDriftOnce keeps the "a fetch rail still holds the older key"
 	// notice to ONE line per process (orgSigningKey). The condition is
@@ -702,12 +712,22 @@ func (c *Client) runLoopKick(ctx context.Context, interval time.Duration, kick <
 	return c.runLoopKickFn(ctx, func() time.Duration { return interval }, kick, action)
 }
 
+// loopKickFloor is the shortest gap a kick may leave between two cycles of a
+// kicked loop (runLoopKickFn). It is the policy-version probe's hold gap
+// (policyfresh.DefaultHoldGap), the fastest rate at which the org can report
+// a change, so it caps a kick storm without delaying a real one. It must stay
+// well under the active-node pickup bound (T-474, 10 s): a floor as long as
+// the push loop's 15 s activity floor (pushsched.DefaultFloor) held a second
+// change published within 15 s of the first for the rest of that floor.
+const loopKickFloor = policyfresh.DefaultHoldGap
+
 // runLoopKickFn is runLoopKick with the interval re-read after every cycle,
 // so a live change (the push loop's governance ceiling) takes effect on the
 // next wait without restarting the loop.
 func (c *Client) runLoopKickFn(ctx context.Context, intervalFn func() time.Duration, kick <-chan struct{}, action func(context.Context) error) error {
 	retry := newLoopRetry()
 	sleep := intervalFn()
+	var last time.Time
 	for {
 		wake := kick
 		if retry.backingOff {
@@ -718,7 +738,19 @@ func (c *Client) runLoopKickFn(ctx context.Context, intervalFn func() time.Durat
 			return ctx.Err()
 		case <-time.After(sleep):
 		case <-wake:
+			// A kick shortens an idle wait but never below loopKickFloor
+			// after the previous cycle: a source that kicks on every push
+			// ack cannot run this loop faster than the floor (daemon CPU
+			// lane, 2026-12-02). Further kicks coalesce meanwhile.
+			if gap := loopKickFloor - time.Since(last); !last.IsZero() && gap > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(gap):
+				}
+			}
 		}
+		last = time.Now()
 		err := action(ctx)
 		var stop bool
 		sleep, stop, _ = retry.after(c, err, intervalFn())

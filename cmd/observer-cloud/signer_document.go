@@ -38,6 +38,8 @@ import (
 //	raise-floor after a database restore behind the version record, raise
 //	            the database's per-stream version floor to a copy of the
 //	            record (dry run by default; W16-D6; signer_document_floor.go)
+//	build       ask the running signer which build it runs and compare it
+//	            with this binary (v1.48.0 fix 1; signer_build.go)
 //
 // Environment (flags win):
 //
@@ -60,6 +62,12 @@ const (
 	defaultDocSignerSocket = "/run/observer-cloud-docsigner/signer.sock"
 	defaultDocSignerState  = "/var/lib/observer-cloud-docsigner/versions.json"
 )
+
+// envDocSignerSocket names the document signer's socket for its clients:
+// the host-API worker and `signer document build`. It lives here, beside the
+// default, because hostapiworker.go imports a private org-server package and
+// is not in the public tree, while signer_build.go is.
+const envDocSignerSocket = "SBCI_DOC_SIGNER_SOCKET"
 
 // docKeySource is one row of the key table: the purpose, its flag, its env
 // var, its systemd credential and whether it is required.
@@ -175,7 +183,8 @@ func newSignerDocumentCmd() *cobra.Command {
 		Use:   "document",
 		Short: "the control plane's document signer (entitlements, availability, host-API requests)",
 	}
-	cmd.AddCommand(newSignerDocumentServeCmd(), newSignerDocumentKeygenCmd(), newSignerDocumentPublicKeyCmd(), newSignerDocumentRaiseFloorCmd())
+	cmd.AddCommand(newSignerDocumentServeCmd(), newSignerDocumentKeygenCmd(), newSignerDocumentPublicKeyCmd(), newSignerDocumentRaiseFloorCmd(),
+		newSignerDocumentBuildCmd())
 	return cmd
 }
 
@@ -220,10 +229,12 @@ func newSignerDocumentServeCmd() *cobra.Command {
 			for _, k := range signer.PublicKeys() {
 				log.Info("signer document: holding key", "purpose", k.Purpose, "key_id", k.KeyID, "signing", k.Signing)
 			}
-			log.Info("signer document: serving", "socket", cfg.socket, "state", cfg.state, "allow_uid", cfg.allowUID)
+			build := selfBuild(log)
+			log.Info("signer document: serving", "socket", cfg.socket, "state", cfg.state, "allow_uid", cfg.allowUID,
+				"version", build.Version, "sha256", build.SHA256)
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			srv := &signerd.DocumentServer{Signer: signer, AllowUID: cfg.allowUID, Logger: log}
+			srv := &signerd.DocumentServer{Signer: signer, AllowUID: cfg.allowUID, Logger: log, Build: build}
 			return srv.Serve(ctx, ln)
 		},
 	}

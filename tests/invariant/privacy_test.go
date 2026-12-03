@@ -721,6 +721,9 @@ var forbiddenCacheTables = []string{
 	"obs_prompt_versions",
 	"obs_prompt_labels",
 	"obs_prompt_label_moves",
+	// The AI apps this machine served and each one's admission route
+	// (obs 0029, apps seam build contract 2.12): node-local.
+	"obs_app_route_state",
 
 	// Benchmarks Harness tables (migration 061,
 	// docs/plans/benchmarks-harness-plan-2026-07-11.md §3.3) are NODE-LOCAL:

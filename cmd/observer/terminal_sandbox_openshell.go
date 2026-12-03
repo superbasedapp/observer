@@ -110,6 +110,7 @@ var openShellDockerSpec = integration.BinaryResolveSpec{
 	Names:       integration.BinaryNames{Unix: []string{"docker"}},
 	WindowsNote: "the openshell row is native Linux only",
 	InstallNote: "the openshell row needs Docker Engine, installed by the user",
+	NoNpmProbe:  true,
 }
 
 // openShellEnvInherit is the environment the daemon side hands the CLI and

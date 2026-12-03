@@ -18,6 +18,16 @@ type ObserverConfig struct {
 	Process     ProcessConfig     `toml:"process"`
 	DB          DBConfig          `toml:"db"`
 
+	// AppsOnly runs this machine as an AI Apps edge only: at the next
+	// `observer start` hook auto-registration, the proxy and the watcher
+	// are not started and the coding-agent dashboard sections show an
+	// empty state; the obs receiver, admission, the AI Apps pages, the org
+	// push of AI Apps tiers and governance pulls keep running. Set by
+	// `observer apps on --app-only`, cleared by `observer apps on --full`.
+	// On a managed machine it is honoured only when the organization
+	// allows it (apps seam build contract 2.10). Default false.
+	AppsOnly bool `toml:"apps_only"`
+
 	// ConfigVersion is the schema-migration stamp written by the config
 	// auto-migration rail (internal/config/migrate). It records the
 	// highest migration step applied to this file so the migrator can

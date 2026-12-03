@@ -96,6 +96,7 @@ type appsRuntime struct {
 
 	traceMu     sync.Mutex
 	traceReader func(context.Context) (*planechoice.LatestTrace, error)
+	appsReader  func(context.Context) ([]planechoice.ServedApp, error)
 }
 
 // appsRuntimeOptions are newAppsRuntime's inputs.
@@ -564,6 +565,12 @@ func (a *appsRuntime) readStatus(ctx context.Context) planechoice.AppsStatus {
 		if a.on() {
 			st.Pending = a.pending(cfg)
 		}
+		st.AppsOnly.Set = cfg.Observer.AppsOnly
+		st.AppsOnly.Effective, st.AppsOnly.Refused = appsOnlyPosture(ctx, a.configPath, cfg)
+		if a.db != nil {
+			st.SignIn = appsSignInStatus(ctx, store.New(a.db))
+		}
+		st.AdmissionCopy = appsAdmissionCopy(cfg, st.SignIn.SignedIn)
 		if cfg.OrgClient.Enabled && a.db != nil {
 			if enr, eerr := store.New(a.db).LoadEnrolment(ctx); eerr == nil && enr != nil {
 				st.Consent.Enrolled = true
@@ -580,8 +587,61 @@ func (a *appsRuntime) readStatus(ctx context.Context) planechoice.AppsStatus {
 		if lt, terr := a.latestTrace(ctx); terr == nil {
 			st.LatestTrace = lt
 		}
+		if apps, aerr := a.servedApps(ctx); aerr == nil {
+			st.ServedApps = apps
+		}
 	}
 	return st
+}
+
+// servedApps reads the apps this machine served (apps seam 2.12) through
+// the obs-owned store, opened once (only called while AI Apps serves).
+func (a *appsRuntime) servedApps(ctx context.Context) ([]planechoice.ServedApp, error) {
+	a.traceMu.Lock()
+	if a.appsReader == nil {
+		r, err := newObsServedAppsReader(a.ctx, a.db, a.admission)
+		if err != nil {
+			a.traceMu.Unlock()
+			return nil, err
+		}
+		a.appsReader = r
+	}
+	read := a.appsReader
+	a.traceMu.Unlock()
+	return read(ctx)
+}
+
+// setAppsOnlyKey writes [observer] apps_only through the same checks
+// `observer config set` runs (the organization's pins included), under the
+// process-wide config lock. It takes effect at the next start.
+func setAppsOnlyKey(ctx context.Context, configPath string, on bool) error {
+	return config.WithConfigLock(func() error {
+		resolved, err := config.ResolveGlobalPath(configPath)
+		if err != nil {
+			return err
+		}
+		cfg, err := config.Load(config.LoadOptions{GlobalPath: resolved})
+		if err != nil {
+			return fmt.Errorf("load config: %w", err)
+		}
+		if on {
+			if why := appsOnlyWriteRefusal(ctx, resolved, cfg); why != "" {
+				return fmt.Errorf("%w: %s", errAppsKeyRefused, why)
+			}
+		}
+		if cfg.Observer.AppsOnly == on {
+			return nil
+		}
+		gov, err := configSetGovernance(ctx, cfg)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errAppsKeyRefused, err)
+		}
+		plan, err := planConfigSet(cfg, "observer.apps_only", fmt.Sprint(on), gov, true)
+		if err != nil {
+			return fmt.Errorf("%w: %w", errAppsKeyRefused, err)
+		}
+		return writeConfigSet(resolved, plan)
+	})
 }
 
 // latestTrace reads the newest trace through the obs-owned store, opened
@@ -706,6 +766,12 @@ type appsDashboardBinder interface {
 		disable func(context.Context) (string, error))
 }
 
+// appsOnlyDashboardBinder is the dashboard's apps_only writer setter (apps
+// seam 2.10).
+type appsOnlyDashboardBinder interface {
+	SetAppsOnly(fn func(context.Context, bool) error)
+}
+
 // bindAppsDashboard hands the runtime's three seams to the dashboard.
 func bindAppsDashboard(srv daemonDashboard, a *appsRuntime) {
 	b, ok := srv.(appsDashboardBinder)
@@ -716,6 +782,12 @@ func bindAppsDashboard(srv daemonDashboard, a *appsRuntime) {
 		rep, err := a.disable(ctx)
 		return rep.Message, err
 	})
+	if ob, ok := srv.(appsOnlyDashboardBinder); ok {
+		ob.SetAppsOnly(func(ctx context.Context, on bool) error {
+			defer a.invalidateStatus()
+			return setAppsOnlyKey(ctx, a.configPath, on)
+		})
+	}
 }
 
 // setSpawn registers the starter of a receiver goroutine the component gate

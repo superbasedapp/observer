@@ -1476,7 +1476,8 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 	budgetHit := false
 	// A fresh compose: no snapshot family's staged page or fingerprint from
 	// an earlier, unaccepted compose may be promoted by this batch's commit.
-	s.snap.beginCompose()
+	s.snap.beginCompose(budget)
+	defer s.snap.endCompose()
 
 	// fits reports whether a row of the given size may be added: always true
 	// for the first row (forward progress), otherwise only within budget —
@@ -2371,8 +2372,16 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 			batch.RoutingDevRows = fitSnapshot(s, budget, snapFamRoutingDev, rd)
 		}
 
-		if s.snapChanged(ctx, snapFamCodeintelDev) {
-			cd, err := s.SelectCodeintelDevRows(ctx)
+		// The per-developer codeintel wire is the codeintel_detail tier at
+		// per-project grain (org-parity W2.4), so it rides that tier's own
+		// consent as well as shipsRawContent() (it carries the raw project
+		// root): codeintel_detail is the EFFECTIVE value here, the node's
+		// opt-in or an org-raised extract.codeintel on a managed node
+		// (lowerShareOptions). With the tier off the aggregate is neither
+		// shipped nor read (operator ruling L-451, 2026-12-02; it replaces
+		// the 2026-08-24 ruling that shipped it on full_content alone).
+		if share.CodeintelDetail && s.snapChanged(ctx, snapFamCodeintelDev) {
+			cd, err := snapRows(ctx, s, snapFamCodeintelDev, s.SelectCodeintelDevRows)
 			if err != nil {
 				return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: codeintel dev: %w", err)
 			}
@@ -2457,7 +2466,7 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 	// project-hash × language file/symbol/edge STRUCTURE counts only — no
 	// symbol name, fqn, signature, or raw path.
 	if share.CodeintelDetail && s.snapChanged(ctx, snapFamCodeintelSummary) {
-		sums, err := s.SelectCodeintelSummaries(ctx)
+		sums, err := snapRows(ctx, s, snapFamCodeintelSummary, s.SelectCodeintelSummaries)
 		if err != nil {
 			return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: codeintel summaries: %w", err)
 		}

@@ -354,6 +354,60 @@ func TestLaunchOpen(t *testing.T) {
 	}
 }
 
+// TestDefaultOnForAllIsLaunchOpen: every default-on-for-all id is a
+// launch-open org row on the pooled floor, and the AI gateway is one (L-453).
+func TestDefaultOnForAllIsLaunchOpen(t *testing.T) {
+	t.Parallel()
+	open := toSet(launchOpen)
+	floor := toSet(PooledFloor(All()))
+	for _, id := range defaultOnForAll {
+		if !open[id] || !floor[id] {
+			t.Errorf("%s is default-on for all but not launch-open on the floor", id)
+		}
+	}
+	if !DefaultOnForAll("org.aigateway") || DefaultOnForAll("org.assistant") || DefaultOnForAll("org.security") {
+		t.Errorf("DefaultOnForAll: aigateway %v, assistant %v, security %v", DefaultOnForAll("org.aigateway"), DefaultOnForAll("org.assistant"), DefaultOnForAll("org.security"))
+	}
+}
+
+// TestNamedOnADefaultOnForAllRowIsTheFloor (L-453): a named row never narrows
+// a default-on-for-all component to an allow list (it reads floor OR listed),
+// while except and off still narrow it and named still narrows another floor
+// row (a staged rollout).
+func TestNamedOnADefaultOnForAllRowIsTheFloor(t *testing.T) {
+	t.Parallel()
+	offer := ReachSingle | ReachDedicated | ReachPooledOffer
+	rows := []Component{
+		{ID: "org.aigateway", Class: ClassServer, Stability: StabilityPreview, Reach: offer},
+		{ID: "org.assistant", Class: ClassServer, Stability: StabilityStable, Reach: offer | ReachPooled},
+		{ID: "org.security", Class: ClassServer, Stability: StabilityPreview, Reach: offer},
+	}
+	row := func(id string, r platformcontract.Reach, orgs ...string) platformcontract.ComponentAvailability {
+		return platformcontract.ComponentAvailability{Component: id, Reach: r, Orgs: orgs, Reason: "r", Author: "a"}
+	}
+	cases := []struct {
+		name string
+		row  platformcontract.ComponentAvailability
+		org  string
+		want []string
+	}{
+		{"named, another org: still the floor", row("org.aigateway", platformcontract.ReachNamed, "other"), "acme", []string{"org.aigateway", "org.assistant"}},
+		{"named, the org", row("org.aigateway", platformcontract.ReachNamed, "acme"), "acme", []string{"org.aigateway", "org.assistant"}},
+		{"except, the org: off for it", row("org.aigateway", platformcontract.ReachExcept, "acme"), "acme", []string{"org.assistant"}},
+		{"except, another org", row("org.aigateway", platformcontract.ReachExcept, "other"), "acme", []string{"org.aigateway", "org.assistant"}},
+		{"off: off for every org", row("org.aigateway", platformcontract.ReachOff), "acme", []string{"org.assistant"}},
+		{"named still narrows another floor row", row("org.assistant", platformcontract.ReachNamed, "other"), "acme", []string{"org.aigateway"}},
+		{"named still opens an off-floor row for its org only", row("org.security", platformcontract.ReachNamed, "other"), "acme", []string{"org.aigateway", "org.assistant"}},
+	}
+	for _, tc := range cases {
+		body := &platformcontract.AvailabilityBody{Components: []platformcontract.ComponentAvailability{tc.row}}
+		got := EvaluateAvailability(body, ShapePooled, Subject{Org: tc.org}, rows)
+		if !reflect.DeepEqual(append([]string(nil), got.Allow...), tc.want) {
+			t.Errorf("%s: allow = %v, want %v", tc.name, got.Allow, tc.want)
+		}
+	}
+}
+
 // TestEvaluateAvailability is one row per case of the pooled evaluation.
 func TestEvaluateAvailability(t *testing.T) {
 	t.Parallel()

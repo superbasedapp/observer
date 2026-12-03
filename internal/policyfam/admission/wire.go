@@ -37,6 +37,28 @@ type BodyV1 struct {
 	// last, like the fields above.
 	Order []string `json:"order,omitempty"`
 	Chain bool     `json:"chain,omitempty"`
+	// Allow and Rate (decision D1, apps seam build contract 2.5): the model
+	// and provider allow-lists and the per-instance rate; omitempty and
+	// last, like the fields above.
+	Allow *AllowBodyV1 `json:"allow,omitempty"`
+	Rate  *RateBodyV1  `json:"rate,omitempty"`
+}
+
+// AllowBodyV1 is the wire shape of a policy's allow-list (AllowList).
+type AllowBodyV1 struct {
+	Models    []string `json:"models,omitempty"`
+	Providers []string `json:"providers,omitempty"`
+}
+
+// RateBodyV1 is the wire shape of a policy's rate block.
+type RateBodyV1 struct {
+	PerInstance *InstanceRateBodyV1 `json:"per_instance,omitempty"`
+}
+
+// InstanceRateBodyV1 is the wire shape of rate.per_instance (InstanceRate).
+type InstanceRateBodyV1 struct {
+	Requests      int `json:"requests"`
+	WindowSeconds int `json:"window_seconds"`
 }
 
 // SelectorBodyV1 is the wire shape of a policy's applies_to selector.
@@ -98,6 +120,12 @@ func (b BodyV1) ToPolicyInput() PolicyInput {
 	if a := b.AppliesTo; a != nil {
 		in.AppliesTo = &Selector{Services: a.Services, Keys: a.Keys, Models: a.Models, Tags: a.Tags}
 	}
+	if a := b.Allow; a != nil {
+		in.Allow = &AllowList{Models: a.Models, Providers: a.Providers}
+	}
+	if r := b.Rate; r != nil && r.PerInstance != nil {
+		in.RatePerInstance = &InstanceRate{Requests: r.PerInstance.Requests, WindowSeconds: r.PerInstance.WindowSeconds}
+	}
 	for _, c := range b.Criteria {
 		in.Criteria = append(in.Criteria, CriterionInput{
 			ID:         c.ID,
@@ -141,6 +169,12 @@ func BodyV1FromPolicyInput(in PolicyInput) BodyV1 {
 	}
 	if a := in.AppliesTo; a != nil {
 		b.AppliesTo = &SelectorBodyV1{Services: a.Services, Keys: a.Keys, Models: a.Models, Tags: a.Tags}
+	}
+	if a := in.Allow; a != nil {
+		b.Allow = &AllowBodyV1{Models: a.Models, Providers: a.Providers}
+	}
+	if r := in.RatePerInstance; r != nil {
+		b.Rate = &RateBodyV1{PerInstance: &InstanceRateBodyV1{Requests: r.Requests, WindowSeconds: r.WindowSeconds}}
 	}
 	for _, c := range in.Criteria {
 		b.Criteria = append(b.Criteria, CriterionBodyV1{

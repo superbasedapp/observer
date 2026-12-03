@@ -1,5 +1,5 @@
 {
-  "_doc": "POST <target.server_url>/api/agent/sdk-credential/grant on the tenant host (section 13.6; internal/orgserver/sdkcred, lane L4). request.body is what setup sends; key_grant is internal/sdkkeygrant/testdata/vectors.json valid[0] (signed by that file's TEST-ONLY key) and redeem_secret is the secret whose hash it carries, so a tenant test that pins the vector key verifies this exact request. responses are what the host answers: minted is sdkcred.GrantRedeemed, which embeds orgcontract.SDKCredentialMinted (the member mint's own body, one owner) and adds dashboard_url and, only when the month's ingest allowance is already used, plan_refusal (the ingest gateway's own 429 body: error, message, quota and the plan detail, from gateway/planrefusal and the meter's decision). Tenant errors are {error: <code>, message: <text>}; key_grant_refused adds reason (a closed vocabulary: internal/sdkkeygrant's Reason values, plus wrong_org, redeem_mismatch, not_a_member, member_inactive). A replaces_key_id that is not this member's key is ignored, never an error (the member mint's named-key rule). Every answer carries Cache-Control: no-store.",
+  "_doc": "POST <target.server_url>/api/agent/sdk-credential/grant on the tenant host (section 13.6; internal/orgserver/sdkcred, lane L4). request.body is what setup sends (service is the app's service name setup detected, the one the hello carries: the key is bound to that app, ai-apps-seam contract 2.1, and the minted answer's service echoes it canonically); key_grant is internal/sdkkeygrant/testdata/vectors.json valid[0] (signed by that file's TEST-ONLY key) and redeem_secret is the secret whose hash it carries, so a tenant test that pins the vector key verifies this exact request. responses are what the host answers: minted is sdkcred.GrantRedeemed, which embeds orgcontract.SDKCredentialMinted (the member mint's own body, one owner) and adds dashboard_url and, only when the month's ingest allowance is already used, plan_refusal (the ingest gateway's own 429 body: error, message, quota and the plan detail, from gateway/planrefusal and the meter's decision). Tenant errors are {error: <code>, message: <text>}; key_grant_refused adds reason (a closed vocabulary: internal/sdkkeygrant's Reason values, plus wrong_org, redeem_mismatch, not_a_member, member_inactive). A replaces_key_id that is not this member's key is ignored, never an error (the member mint's named-key rule). Every answer carries Cache-Control: no-store.",
   "method": "POST",
   "url": "https://u-k7x2.superbased.app/api/agent/sdk-credential/grant",
   "request": {
@@ -11,14 +11,16 @@
       "key_grant": "sbsk1.eyJ2IjoxLCJraWQiOiJsYnV6TDZ5aklZN1FPUkhyVk9YeFJRQ1dmN3hRUjN3Y3RjWTlOclFseVI4Iiwib3JnX2lkIjoiMGI2ZjNkMmEtNmE1MS00YzFlLTlkMGYtNmYxYzJiN2U4YTkwIiwic2x1ZyI6InUtazd4MiIsImtpbmQiOiJwZXJzb25hbCIsImFjY291bnRfaWQiOiI5YTNlMWM1NS0yZjdiLTRkOGUtYjFhMC0zYzRkNWU2ZjdhOGIiLCJzdWIiOiJ1c2VyXzAxSkQ3RkFLRVNVQkpFQ1QiLCJyZXF1ZXN0X2lkIjoiNmYxYzhlMmQtNGIzYS00YzVkLThlOWYtMGExYjJjM2Q0ZTVmIiwicmVkZWVtX2hhc2giOiI0Z0NMbG92VGdmR3p3SzR1ckd1MHVzaFB0SjdTRjFhM0U2UVZCZkZiMUtzIiwiaWF0IjoxODAwMDAwMDAwLCJleHAiOjE4MDAwMDA2MDAsImp0aSI6IlZac05YbXlPZ3hJLS1XNDd4dkNoNmcifQ.LuylvJsPHYOPECoc6wb1pG0KMt93V0Smtm-4HwHiPK--zU5gxIIWpVZC7GbP3kAtZAblAXsAj_kgsSOBv7ZvDw",
       "redeem_secret": "fake-redeem-secret-for-tests-only-000000000",
       "machine_name": "studio-mac",
-      "replaces_key_id": ""
+      "replaces_key_id": "",
+      "service": "checkout"
     }
   },
   "request_rules": {
     "key_grant": "the poll's key_grant, verbatim",
     "redeem_secret": "the 43-character secret whose hash went to the create",
     "machine_name": "as at the create; recorded with the key so the member can tell keys apart",
-    "replaces_key_id": "\"\" or the key_id of the SDK-held file this run replaces (setup --online --replace); revoked only when it is this member's key"
+    "replaces_key_id": "\"\" or the key_id of the SDK-held file this run replaces (setup --online --replace); revoked only when it is this member's key",
+    "service": "the app's service name setup detected (the hello's service): the minted key is bound to that app (allowed_resources [service], ai-apps-seam contract 2.1); setup writes the answer's service and environment_id into the SDK-held file"
   },
   "responses": {
     "minted": {
@@ -48,7 +50,8 @@
         "minted_at": "2027-01-15T08:00:30Z",
         "expires_at": "2027-04-15T08:00:30Z",
         "capture_level": "full_redacted",
-        "replaced": 0
+        "replaced": 0,
+        "service": "checkout"
       }
     },
     "minted_month_used": {
@@ -79,6 +82,7 @@
         "expires_at": "2027-04-15T08:00:30Z",
         "capture_level": "full_redacted",
         "replaced": 0,
+        "service": "checkout",
         "plan_refusal": {
           "error": "planea_events_quota_exceeded",
           "message": "This organization has used this month's AI Apps allowance of its plan (Personal Free): 100,000 events. Dashboards and queries keep working.",
@@ -208,6 +212,7 @@
     "minted_at",
     "expires_at",
     "capture_level",
-    "replaced"
+    "replaced",
+    "service"
   ]
 }

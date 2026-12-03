@@ -37,4 +37,12 @@
 // per-tool facts (binary spellings, extra probe dirs, install hints) are
 // registry DATA on integration.BinaryResolveSpec — Resolve dispatches on
 // that capability shape, never on tool name (CLAUDE.md #3).
+//
+// The `npm prefix -g` probe (Env.NpmPrefix) is a Node process, on a WSL daemon
+// a Windows node.exe. It runs for every spec except one that declares
+// BinaryResolveSpec.NoNpmProbe (git, go, docker and the other binaries npm
+// never ships), and the production Env memoizes it: callers that resolve
+// often share toolresolve/host.SharedEnv, rebuilt every five minutes (and at
+// once when PATH, HOME or SHELL change), so the probe and the login-shell
+// capture run once per TTL per process.
 package toolresolve

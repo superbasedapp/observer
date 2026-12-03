@@ -39,6 +39,7 @@ import {
 import { _resetContextForTests, Scope } from "./context.js";
 import { discoverDestination, PendingProcessor, withDiscovered, withSdkFile, type SdkFileUse } from "./destination.js";
 import { readSdkCredentialFile, type SdkFileState } from "./credfile.js";
+import { checkAdmissionRouteTarget, configureAdmissionRoute, releaseLeases, resetAdmissionRoute } from "./admit.js";
 import { homedir } from "node:os";
 import { _resetGatewayForTests } from "./aigateway.js";
 import {
@@ -62,9 +63,12 @@ import { planRefusalStats, resetPlanRefusal, type PlanRefusalError } from "./pla
 import { resetRuntime, runtime, SDK_MARKER, TRACER_NAME, VERSION } from "./runtime.js";
 import { projectFacts, type ProjectFacts } from "./project.js";
 import { _resetFirstTraceForTests, firstTraceWritten } from "./firsttrace.js";
-import { _resetInstrumentForTests, autoInstrument, instrumentSetting, instrumentStatus, resolveInstrumentSetting, type InstrumentSetting } from "./instrument.js";
+import { _resetInstrumentForTests, autoInstrument, instrumentSetting, instrumentStatus, packageInstalled, resolveInstrumentSetting, type InstrumentSetting } from "./instrument.js";
+import { _resetMissedForTests, initNotes, missedStats, noteInit } from "./missedcalls.js";
 
 export { VERSION } from "./runtime.js";
+/** The AI Apps seam rules (admission route, policy verification, local checks, leases); see seam.ts. */
+export * as admissionSeam from "./seam.js";
 export {
   admit,
   Degraded,
@@ -267,6 +271,20 @@ export {
 } from "./instrument.js";
 
 export interface InitOptions extends SettingsInput {
+  /**
+   * Where admit() checks: `in-sdk`, `org`, `edge` or `both`. Env:
+   * SUPERBASED_ADMISSION_ROUTE, then the SDK-held file's admission_route
+   * line, then derived from an explicit destination; unconfigured is `none`
+   * (no check and no network call). An invalid value makes init throw.
+   */
+  admissionRoute?: string;
+  /**
+   * The organization's policy-key pin for in-sdk checks. Env: SUPERBASED_POLICY_KEY_PIN, then the
+   * SDK-held file. The organization id (SUPERBASED_ORG_ID) and the app the key is bound to
+   * (SUPERBASED_BOUND_SERVICE and SUPERBASED_BOUND_ENVIRONMENT_ID, else the file's service and
+   * environment_id lines) are needed too.
+   */
+  policyKeyPin?: string;
   /** Also print spans to stdout (debugging). Env: SUPERBASED_CONSOLE. */
   console?: boolean;
   /** A SpanExporter to use instead of OTLP/HTTP (tests, custom transport). Replaces every destination. */
@@ -556,9 +574,18 @@ function activate(
  * replaces the SDK's exporters in place, shutting the previous ones down.
  */
 export function init(opts: InitOptions = {}): Settings {
-  const { console: consoleOpt, exporter, tracerProvider, mask, shouldExport, instrument: instrumentOpt, ...input } = opts;
+  const { console: consoleOpt, exporter, tracerProvider, mask, shouldExport, instrument: instrumentOpt, admissionRoute, policyKeyPin, ...input } = opts;
   const env = (typeof process !== "undefined" ? process.env : {}) as Record<string, string | undefined>;
+  // Where admit() checks (ai-apps-seam 2.7): an invalid argument or env value
+  // fails init (no fallback); the rest resolves once the destination is known.
+  configureAdmissionRoute(admissionRoute, policyKeyPin, env);
   const s = resolveSettings(env, input, processProject());
+  // The SDK-held file is read once here: its admission_route line decides
+  // whether an explicit in-sdk / org route has a gateway before anything is
+  // set up (an init error, never a silent no-check).
+  const givenEarly = resolveDestinationChoice(opts.destination, env);
+  const file = sdkFileFor(givenEarly.choice, s, env);
+  checkAdmissionRouteTarget(admissionRoute, env, s, file);
   const instrumentChoice = resolveInstrumentSetting(instrumentOpt, env);
   const printSpans = consoleOpt ?? ["1", "true", "yes", "on"].includes((env.SUPERBASED_CONSOLE ?? "").toLowerCase());
   runtime.settings = s;
@@ -641,10 +668,22 @@ export function init(opts: InitOptions = {}): Settings {
   processor.shutdownTimeoutMs = s.shutdownTimeoutMs;
   const gen = ++initGeneration;
   state.instrument = instrumentChoice;
-  const given = resolveDestinationChoice(opts.destination, env);
-  const file = sdkFileFor(given.choice, s, env);
+  const given = givenEarly;
   const fileChoice: DestinationChoice | "" = !given.choice && file?.record?.destination ? file.record.destination : "";
   state.sdkFile = file;
+  runtime.sdkSeam = file?.record
+    ? {
+        admissionRoute: file.record.admissionRoute ?? "",
+        policyKeyPin: file.record.policyKeyPin ?? "",
+        orgId: file.record.orgId ?? "",
+        service: file.record.service ?? "",
+        environmentId: file.record.environmentId ?? "",
+      }
+    : null;
+  // The source of the destination the app chose (argument, env, sdk_file),
+  // which the legacy admission-route mapping reads even when an exporter
+  // replaces every destination (ai-apps-seam 2.7 rows 3-5).
+  runtime.destinationChoiceSource = givenEarly.choice ? givenEarly.source : fileChoice ? "sdk_file" : "";
   state.sdkFileUsed = false;
   state.sdkFileUse = file ? (file.present ? (file.record ? "unused" : "refused") : "absent") : "not_read";
   runtime.dashboardUrl = "";
@@ -715,6 +754,19 @@ export function init(opts: InitOptions = {}): Settings {
     state.notes = [...state.notes, auto.note];
     if (s.debug) console.info(`@superbased/sdk: ${auto.note}`);
   }
+  // A provider client the app installed that is not instrumented is loud
+  // (L-455): a warning when the miss is certain, logged once per process
+  // however often init() runs; one still waiting for its first load is a
+  // note. Both reach diagnostics().notes through initNotes(), which keeps
+  // them current and never duplicates one. The calls themselves are counted
+  // as they happen (missedcalls.ts).
+  for (const w of noteInit(auto.statuses, packageInstalled)) {
+    try {
+      console.warn(`${LOG_PREFIX}${w}`);
+    } catch {
+      // ignore
+    }
+  }
   installExitHook();
   return publicView(s);
 }
@@ -784,6 +836,8 @@ export async function flush(timeoutMs?: number): Promise<boolean> {
  * `init()` starts exporting again.
  */
 export async function shutdown(timeoutMs?: number): Promise<boolean> {
+  // Settle the app's token-budget slices at what was spent (ai-apps-seam 2.3).
+  await releaseLeases();
   const old = processor.swap(null, {});
   state.configKey = "";
   if (!old) return true;
@@ -874,6 +928,14 @@ export interface Diagnostics {
   /** setUsage calls whose inputTokens was below its cache parts, recorded as a net count (input + cache). */
   usageNetInputCorrected: number;
   /**
+   * HTTP calls to a model provider's API host (api.openai.com,
+   * api.anthropic.com, generativelanguage.googleapis.com, bedrock-runtime.*)
+   * that no model span enclosed, by provider: model calls the SDK did not
+   * record (no model, tokens or cost). Each provider's first one is also a
+   * warning line and a note with the fix (decision L-455).
+   */
+  uninstrumentedModelCalls: Record<string, number>;
+  /**
    * The last time the organization's plan refused AI Apps ingest (an export,
    * or any other call to the gateway), else null: its `message`, and
    * `upgradeUrl`, where the org's billing owner changes the plan. Export never
@@ -908,7 +970,7 @@ export function diagnostics(): Diagnostics {
     destinationProblems: [...state.problems],
     gatewayUrl: state.effective?.orgUrl ?? "",
     degraded: state.effective && runtime.destination ? (destinationProblems(state.effective, runtime.destination)[0] ?? "") : "",
-    notes: [...state.notes],
+    notes: [...state.notes, ...initNotes(), ...missedStats.notes],
     signedIn: state.signedIn,
     credentialSource: state.effective?.credentialSource ?? "",
     sdkFile: { path: state.sdkFile?.path ?? "", state: state.sdkFileUse, reason: state.sdkFile?.reason ?? "" },
@@ -938,6 +1000,7 @@ export function diagnostics(): Diagnostics {
     vendorTracing: { ...state.vendorTracing },
     vendorSpansDropped: policyStats.vendorSpansDropped,
     usageNetInputCorrected: policyStats.usageNetInputCorrected,
+    uninstrumentedModelCalls: { ...missedStats.calls },
     planRefusal: planRefusalStats.last,
     planRefusalAt: planRefusalStats.at,
   };
@@ -945,6 +1008,9 @@ export function diagnostics(): Diagnostics {
 
 /** Forget all SDK state (tests only). Does not touch the global provider. */
 export async function _resetForTests(): Promise<void> {
+  resetAdmissionRoute();
+  runtime.sdkSeam = null;
+  runtime.destinationChoiceSource = "";
   const old = processor.swap(null, {});
   if (old) await shutdownBounded(old, 1000);
   Object.assign(state, {
@@ -965,6 +1031,7 @@ export async function _resetForTests(): Promise<void> {
     sdkFileUse: "not_read",
   });
   _resetInstrumentForTests();
+  _resetMissedForTests();
   _resetFirstTraceForTests();
   projectCache = null;
   resetVendorTracingForTests();

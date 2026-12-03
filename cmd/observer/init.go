@@ -903,6 +903,16 @@ func wireAIClients(opts WireAIClientsOptions) (lines []string, claudeProxyHint, 
 	opts.SkipMCP = opts.SkipMCP || !gate.allow(&gateNotes, !opts.SkipMCP, "mcp", "integration.mcp-server")
 	opts.SkipProxy = opts.SkipProxy || !gate.allow(&gateNotes, !opts.SkipProxy, "proxy route", "integration.proxy-route")
 	opts.SkipExtension = opts.SkipExtension || !gate.allow(&gateNotes, !opts.SkipExtension && anyExtensionSupported(), "browser", "capture.browser")
+	// App-only edge mode (apps seam 2.10): no coding-agent hook or proxy
+	// route is written, with the reason and the way back.
+	if !opts.SkipHooks || !opts.SkipProxy {
+		if cfg, lerr := config.Load(config.LoadOptions{GlobalPath: opts.ConfigPath}); lerr == nil {
+			if why := appsOnlyInitRefusal(context.Background(), opts.ConfigPath, cfg); why != "" {
+				opts.SkipHooks, opts.SkipProxy = true, true
+				gateNotes.WriteString("hooks and proxy route skipped: " + why + "\n")
+			}
+		}
+	}
 	// U1 + U5 (FIX-UPGRADE): hooks and MCP entries invoke the one rendered
 	// command and --config argument `observer start` writes too
 	// (registration.go); the browser host below keeps the real binary.

@@ -3,6 +3,7 @@ endpoint + credential, advertised timeout, span stamping."""
 
 import json
 import os
+import re
 import time
 
 import pytest
@@ -125,20 +126,28 @@ def test_non_string_message_never_raises(stub):
 
 
 def test_org_endpoint_and_credential(stub, monkeypatch):
+    # The org route also sends the policy state report (contract 2.4) off
+    # the request path to the same server; it can land after the admit, so
+    # read the last request that is not one.
+    def last():
+        return [x for x in stub.requests if x["path"] != "/v1/sdk/policy/state"][-1]
+
     stub.reply(GOOD)
     sb.admit("hi", org_url=stub.url + "/", api_key="sk-1")
-    r = stub.requests[-1]
+    r = last()
     assert r["path"] == "/v1/sdk/admit"
     assert r["headers"]["Authorization"] == "Bearer sk-1"
+    # P7: the org admit carries this process's instance id.
+    assert re.fullmatch(r"[0-9a-f]{16}", r["body"]["instance_id"])
     monkeypatch.setenv("SUPERBASED_ORG_URL", stub.url)
     monkeypatch.setenv("SUPERBASED_API_KEY", "sk-env")
     sb.admit("hi", headers={"X-Extra": "1"})
-    r = stub.requests[-1]
+    r = last()
     assert r["path"] == "/v1/sdk/admit"
     assert r["headers"]["Authorization"] == "Bearer sk-env" and r["headers"]["X-Extra"] == "1"
     monkeypatch.setenv("SUPERBASED_ADMISSION_ENDPOINT", stub.url + "/node")
     sb.admit("hi")
-    assert stub.requests[-1]["path"] == "/node"
+    assert last()["path"] == "/node"
 
 
 def test_advertised_timeout_is_used(stub):

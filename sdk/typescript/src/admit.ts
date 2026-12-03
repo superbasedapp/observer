@@ -6,6 +6,8 @@
  * verdict that admits (fail open, the default) or denies (`failClosed`).
  */
 
+import { homedir } from "node:os";
+
 import { trace } from "@opentelemetry/api";
 
 import { envFlag, onlineUsable, resolveServiceName, type Env } from "./config.js";
@@ -13,7 +15,10 @@ import { getCurrentAttributes } from "./context.js";
 import { isLoopbackUrl } from "./destination.js";
 import { fetchBounded, startTimer, transportDetail, type RequestTimer } from "./http.js";
 import { notePlanRefusal, parsePlanRefusal, type PlanRefusalError } from "./planrefusal.js";
-import { destinationKnown, runtime } from "./runtime.js";
+import { destinationKnown, runtime, VERSION } from "./runtime.js";
+import * as seam from "./seam.js";
+import { sdkCredentialPath } from "./credfile.js";
+import { policyFloorPath } from "./policyfloor.js";
 
 /** Default admission-check endpoint: this machine's Observer API on the dashboard port. */
 export const DEFAULT_ADMISSION_ENDPOINT = "http://127.0.0.1:8081/api/obs/admission/check";
@@ -52,6 +57,8 @@ export const Degraded = {
    * the SDK then asks this machine; otherwise the verdict is degraded.
    */
   ADMISSION_OFF: "admission-off",
+  /** No admission route is set: no check was made and nothing was called. */
+  ROUTE_NOT_CONFIGURED: "route_not_configured",
 } as const;
 
 /** The result of an {@link admit} check. */
@@ -110,6 +117,11 @@ export interface Verdict {
 }
 
 export interface AdmitOptions {
+  /** The request subject a policy's selector and allow-lists read (ai-apps-seam C11); sent only when set. */
+  model?: string;
+  models?: string[];
+  provider?: string;
+  tags?: string[];
   /** The app's tenant. Defaults to the request scope's (`propagateAttributes`), then `init`'s. */
   tenant?: string;
   /** The app's end user. Defaults to the request scope's, then `init`'s. */
@@ -205,6 +217,7 @@ const FIXES: ReadonlyArray<[string, number, number, string, string]> = [
   [Degraded.TIMEOUT, 0, 999, "no answer within the timeout: raise timeoutMs, or check the server", ""],
   [Degraded.TRANSPORT, 0, 999, "nothing answered at this address: check the URL and that Observer is running", ""],
   [Degraded.BAD_RESPONSE, 0, 999, "the address did not answer like an admission check: check the URL", ""],
+  [Degraded.ROUTE_NOT_CONFIGURED, 0, 999, "no admission route is set, so nothing was checked: run superbased-sdk setup, or set SUPERBASED_ADMISSION_ROUTE (in-sdk, org, edge or both); see " + seam.DOCS_ROUTE, ""],
   [Degraded.ADMISSION_OFF, 0, 999, "your organization has no admission policy for AI Apps (mode off): ask an admin to turn admission on, or use destination both so this machine's policy applies", ""],
 ];
 
@@ -394,6 +407,12 @@ function stampSpan(v: Verdict): void {
     sp.setAttribute("sbo.admission.decision", v.decision);
     if (v.verdictId) sp.setAttribute("sbo.admission.verdict_id", v.verdictId);
     if (v.degraded) sp.setAttribute("sbo.admission.degraded", v.degraded);
+    const st = routeState;
+    if (st) {
+      sp.setAttribute(seam.ATTR_ROUTE, st.route);
+      sp.setAttribute(seam.ATTR_ROUTE_SOURCE, st.source);
+      sp.setAttribute(seam.ATTR_POLICY_VERSION, st.policy?.version ?? 0);
+    }
   } catch {
     // ignore
   }
@@ -461,7 +480,32 @@ export async function admit(message: string, opts: AdmitOptions = {}): Promise<V
   try {
     // The org or the machine is known only once discovery answered (review E-33).
     await destinationKnown();
-    const target = resolveTarget(opts, env);
+    const explicit = !!(opts.endpoint || opts.orgUrl || (env.SUPERBASED_ADMISSION_ENDPOINT ?? "").trim());
+    const st = currentRoute(env);
+    let target = resolveTarget(opts, env);
+    if (!explicit) {
+      announce(st);
+      if (st.route === "none" || (st.route === "org" && !st.gateway)) {
+        // No route (or an org route with no gateway): no check and no network
+        // call, never a silent 127.0.0.1:8081 fallback.
+        const why = st.route === "none" ? seam.ROUTE_NONE_REASON : seam.ROUTE_ORG_MISSING;
+        const v = degraded(Degraded.ROUTE_NOT_CONFIGURED, failClosed, started, 0, why);
+        v.reason = why;
+        noteDegraded(v, "");
+        stampSpan(v);
+        return v;
+      }
+      if (st.route === "in-sdk") {
+        const local = await inSdk(message, opts, env, started, st);
+        if (local) {
+          stampSpan(local);
+          return local;
+        }
+      }
+      if (st.route === "org") reportState(st);
+      if (st.route === "org" || st.route === "in-sdk") target = { url: st.gateway + SDK_ADMIT_PATH, sendKey: true, org: "named" };
+      else if (st.route === "edge") target = { url: machineAdmissionUrl(), sendKey: false, org: "" };
+    }
     url = target.url;
     // Identity: the argument, else the request scope (propagateAttributes),
     // else init's process-wide value (contract section 2), as in Python.
@@ -477,11 +521,19 @@ export async function admit(message: string, opts: AdmitOptions = {}): Promise<V
       service: serviceName(env),
       trace_id: opts.traceId ?? activeTraceId(),
       request_id: opts.requestId ?? "",
+      ...(opts.model ? { model: opts.model } : {}),
+      ...(opts.provider ? { provider: opts.provider } : {}),
+      ...(opts.models?.length ? { models: opts.models } : {}),
+      ...(opts.tags?.length ? { tags: opts.tags } : {}),
     };
-    // The app approval fields go to the org's admit route only, never to a
-    // machine (W3-APPROVALS); the fallback below sends the plain payload.
+    // The app approval fields and this process's instance id (the org
+    // check's rate.per_instance bucket, apps seam P7) go to the org's admit
+    // route only, never to a machine (W3-APPROVALS); the fallback below sends
+    // the plain payload.
     const payload = JSON.stringify(fields);
-    const first = isOrgAdmission(target) ? JSON.stringify({ ...fields, ...deferFields(opts) }) : payload;
+    const first = isOrgAdmission(target)
+      ? JSON.stringify({ ...fields, instance_id: seamInstance(), ...deferFields(opts) })
+      : payload;
     const key = opts.apiKey ?? (target.sendKey ? (runtime.settings?.apiKey || env.SUPERBASED_API_KEY || "") : "");
     let v = await post(url, key, first, opts, failClosed, started);
     if (target.org && !v.degraded && v.mode === "off") {
@@ -588,3 +640,318 @@ async function post(url: string, key: string, payload: string, opts: AdmitOption
     timer?.clear();
   }
 }
+
+
+// --- admission route (ai-apps-seam contract 2.2, 2.3, 2.7) -------------------------------
+
+interface RouteState {
+  route: seam.AdmissionRoute;
+  source: string;
+  gateway: string;
+  key: string;
+  policy: seam.PolicyClient | null;
+  bucket: seam.RateBucket;
+  lease: seam.LeaseClient | null;
+  pulledAt: number;
+  announced: boolean;
+  announcedVersion: number;
+  reportedSig: string;
+  reportedAt: number;
+}
+
+let routeConfig: { argument?: string; pin?: string } | null = null;
+let routeState: RouteState | null = null;
+const announcedLines = new Set<string>();
+const POLICY_REFRESH_MS = 60_000;
+let instanceId = "";
+
+/** Record init()'s route options; an invalid argument or env value throws (no fallback). */
+export function configureAdmissionRoute(argument: string | undefined, pin: string | undefined, env: Record<string, string | undefined>): void {
+  seam.resolveRoute(argument, env[seam.ENV_ROUTE], null, "", "default");
+  routeConfig = { argument, pin };
+  routeState = null;
+}
+
+/**
+ * An explicit in-sdk or org route needs the organization's gateway and an SDK
+ * key (the app's own, or the SDK-held file's): without them init throws
+ * (contract 2.7, "gateway URL missing -> init error"), as Python and Go do.
+ */
+export function checkAdmissionRouteTarget(
+  argument: string | undefined,
+  env: Record<string, string | undefined>,
+  s: { orgUrl: string; apiKey: string },
+  file: { record?: { gateway: string; key: string; admissionRoute?: string } | null } | null,
+): void {
+  const [route, source] = seam.resolveRoute(argument, env[seam.ENV_ROUTE], file?.record?.admissionRoute, "", "default");
+  const reachable = !!((s.orgUrl && s.apiKey) || (file?.record?.gateway && file.record.key));
+  if ((route === "in-sdk" || route === "org") && !reachable) {
+    throw new seam.RouteError(
+      `superbased: admission route ${route} (${source}) needs the organization's gateway and an SDK key: run superbased-sdk setup, or set SUPERBASED_ORG_URL and SUPERBASED_API_KEY; see ${seam.DOCS_ROUTE}`,
+    );
+  }
+  // A configured route is announced at init (contract 2.7); a derived one at
+  // the first admit(), so an app that never admits logs nothing new.
+  if (source === "default") return;
+  const line = seam.announceLine(route, source);
+  if (announcedLines.has(line)) return;
+  announcedLines.add(line);
+  try {
+    console.info(line);
+  } catch {
+    // ignore
+  }
+}
+
+export function resetAdmissionRoute(): void {
+  routeConfig = null;
+  routeState = null;
+  announcedLines.clear();
+}
+
+function log(line: string): void {
+  try {
+    console.warn(line);
+  } catch {
+    // ignore
+  }
+}
+
+/** The route for this init (resolved once the destination is known); before init, the environment's. */
+function currentRoute(env: Env): RouteState {
+  if (routeState) return routeState;
+  const s = runtime.settings;
+  const fileSeam = runtime.sdkSeam;
+  let route: seam.AdmissionRoute;
+  let source: string;
+  let gateway = "";
+  let key = "";
+  if (routeConfig && s) {
+    try {
+      // An exporter replaces every destination but the app's own choice still
+      // maps to a legacy route (rows 3-5); discovery ("machine") never does.
+      const dsrc = runtime.destinationSource === "exporter" ? runtime.destinationChoiceSource || "default" : runtime.destinationSource;
+      [route, source] = seam.resolveRoute(routeConfig.argument, env[seam.ENV_ROUTE], fileSeam?.admissionRoute, runtime.destination, dsrc);
+    } catch (e) {
+      log(String((e as Error).message));
+      [route, source] = ["none", "default"];
+    }
+    if (s.orgUrl && onlineUsable(s)) {
+      gateway = s.orgUrl;
+      key = s.apiKey;
+    }
+  } else {
+    const org = (env.SUPERBASED_ORG_URL ?? "").trim();
+    try {
+      [route, source] = seam.resolveRoute(null, env[seam.ENV_ROUTE], null, org ? "online" : "", org ? "inferred" : "default");
+    } catch {
+      [route, source] = ["none", "default"];
+    }
+    if (route === "in-sdk") route = "org";
+    gateway = org.replace(/\/+$/, "");
+    key = env.SUPERBASED_API_KEY ?? "";
+  }
+  const st: RouteState = { route, source, gateway, key, policy: null, bucket: new seam.RateBucket(), lease: null, pulledAt: 0, announced: false, announcedVersion: 0, reportedSig: "", reportedAt: 0 };
+  if (route === "in-sdk" && gateway) {
+    let pin = (routeConfig?.pin || env[seam.ENV_PIN] || fileSeam?.policyKeyPin || "").trim().toLowerCase();
+    const orgId = (env[seam.ENV_ORG_ID] || fileSeam?.orgId || "").trim();
+    // The bound app comes as a pair: the environment's, else the file's.
+    let service = fileSeam?.service ?? "";
+    let environmentId = fileSeam?.environmentId ?? "";
+    if ((env[seam.ENV_BOUND_SERVICE] ?? "").trim()) {
+      service = env[seam.ENV_BOUND_SERVICE] ?? "";
+      environmentId = env[seam.ENV_BOUND_ENVIRONMENT_ID] ?? "";
+    }
+    service = service.trim();
+    environmentId = environmentId.trim();
+    const warning = seam.seamCredentialWarning(pin, orgId, service);
+    if (warning) {
+      log(warning);
+      pin = "";
+    }
+    st.policy = new seam.PolicyClient(gateway, key, { pin, orgId, service, environmentId }, seamFetch, log, policyFloorPath(floorCredentialPath(env)));
+  } else if (route === "in-sdk") {
+    st.route = "org";
+  }
+  if (routeConfig && s) routeState = st;
+  return st;
+}
+
+/** The SDK-held credential file's path here, which the policy replay floor
+ *  sits next to ("" when the platform names none). */
+function floorCredentialPath(env: Env): string {
+  let home = "";
+  try {
+    home = homedir();
+  } catch {
+    // no home: only SUPERBASED_CREDENTIAL_FILE (or %LOCALAPPDATA%) can name it
+  }
+  return sdkCredentialPath({ platform: process.platform, env, home });
+}
+
+function announce(st: RouteState): void {
+  if (st.announced) return;
+  st.announced = true;
+  const line = seam.announceLine(st.route, st.source);
+  if (announcedLines.has(line)) return;
+  announcedLines.add(line);
+  try {
+    console.info(line);
+  } catch {
+    // ignore
+  }
+}
+
+const seamFetch: seam.SeamFetch = async (method, url, headers, body) => {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const r = await fetch(url, { method, headers, body, redirect: "manual", signal: ctrl.signal });
+    const h: Record<string, string> = {};
+    r.headers.forEach((v, k) => (h[k] = v));
+    return { status: r.status, headers: h, body: await r.text() };
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+function seamInstance(): string {
+  if (!instanceId) {
+    const b = new Uint8Array(8);
+    globalThis.crypto.getRandomValues(b);
+    instanceId = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  }
+  return instanceId;
+}
+
+/** The in-SDK check, or null when the request goes to the org check. */
+async function inSdk(message: string, opts: AdmitOptions, env: Env, started: number, st: RouteState): Promise<Verdict | null> {
+  const pol = st.policy;
+  if (!pol || !pol.pin) return null;
+  if (!st.pulledAt || Date.now() - st.pulledAt >= POLICY_REFRESH_MS) {
+    st.pulledAt = Date.now();
+    await pol.refresh();
+    if (pol.version && pol.version !== st.announcedVersion) {
+      st.announcedVersion = pol.version;
+      try {
+        console.info(seam.announceLine(st.route, st.source, pol.version));
+      } catch {
+        // ignore
+      }
+    }
+    reportState(st);
+  }
+  const acc = pol.accepted;
+  if (!acc || acc.judged || !acc.body) return null;
+  if (!st.lease) {
+    st.lease = new seam.LeaseClient(async (body) => {
+      try {
+        const r = await seamFetch("POST", st.gateway + "/v1/sdk/lease", { Authorization: "Bearer " + st.key, "Content-Type": "application/json", Accept: "application/json" }, JSON.stringify(body));
+        return r.status === 200 ? (JSON.parse(r.body) as seam.LeaseAnswer) : null;
+      } catch {
+        return null;
+      }
+    }, seamInstance());
+    await st.lease.acquire();
+  }
+  const [where, reason, leaseDegraded] = await st.lease.check();
+  if (where === "org") return null;
+  const base = degraded("", false, started);
+  if (where === "deny") return { ...base, allowed: false, decision: "deny", severity: "warn", criterion: "budget.lease", reason, mode: "enforce", degraded: "" };
+  const cur = getCurrentAttributes();
+  const r = seam.evaluate(acc.body, {
+    text: message == null ? "" : String(message),
+    // The applies_to subject is the verified bound service (finding M1),
+    // never the app's own service.name.
+    service: acc.service,
+    key_id: st.key.split(".")[0] ?? "",
+    model: opts.model ?? "",
+    models: opts.models ?? [],
+    provider: opts.provider ?? "",
+    tags: opts.tags ?? ((cur as Record<string, unknown>).tags as string[] | undefined) ?? [],
+  }, st.bucket);
+  return {
+    ...base,
+    allowed: r.allowed,
+    decision: r.decision,
+    severity: r.severity,
+    criterion: r.criterion,
+    reason: r.reason,
+    mode: r.mode,
+    degraded: r.degraded || leaseDegraded,
+    retryAfterMs: r.retryAfterMs,
+  };
+}
+
+// --- policy state report (contract 2.4) and the lease draw (2.3) -----------------------
+
+const STATE_REPORT_EVERY_MS = 3_600_000;
+
+/** The POST /v1/sdk/policy/state body (orgcontract.SDKPolicyStateReport). */
+export function stateReportBody(st: { route: string; source: string; policy: seam.PolicyClient | null }): Record<string, unknown> {
+  const pol = st.policy;
+  const body: Record<string, unknown> = {
+    family: "admission.input",
+    instance_id: seamInstance(),
+    route: st.route,
+    route_source: st.source,
+    applied_version: pol?.accepted?.version ?? 0,
+    status: pol ? pol.status : "none",
+    capabilities: [...seam.ADVERTISED],
+    sdk_lang: "typescript",
+    sdk_version: VERSION,
+  };
+  if (pol?.accepted) body.applied_digest = pol.accepted.digest;
+  if (pol && pol.rejectCode && pol.status !== "accepted" && pol.status !== "none") body.reject_code = pol.rejectCode;
+  if (pol && pol.missing.length) body.missing_capabilities = [...pol.missing];
+  return body;
+}
+
+/**
+ * Send the state report on a status or version change and at most once an
+ * hour otherwise, off the request path. Only with a gateway and a key (an
+ * edge or unconfigured route has no one to tell).
+ */
+function reportState(st: RouteState): void {
+  if (!st.gateway || !st.key) return;
+  const body = stateReportBody(st);
+  const sig = `${body.status}|${body.applied_version}|${body.reject_code ?? ""}`;
+  const now = Date.now();
+  if (sig === st.reportedSig && now - st.reportedAt < STATE_REPORT_EVERY_MS) return;
+  st.reportedSig = sig;
+  st.reportedAt = now;
+  void seamFetch(
+    "POST",
+    st.gateway + "/v1/sdk/policy/state",
+    { Authorization: "Bearer " + st.key, "Content-Type": "application/json", Accept: "application/json" },
+    JSON.stringify(body),
+  ).catch(() => {
+    // a report that cannot be sent is retried at the next change or hour
+  });
+}
+
+/**
+ * Draw a finished LLM span's tokens from the held slices: its
+ * gen_ai.usage.total_tokens, else input + output. Spans setUsage() and
+ * auto-instrumentation write both reach here.
+ */
+export function drawFromSpan(attrs: Record<string, unknown>): void {
+  const lease = routeState?.lease;
+  if (!lease || !lease.leases.length) return;
+  const n = (k: string) => (typeof attrs[k] === "number" ? (attrs[k] as number) : 0);
+  const total = typeof attrs["gen_ai.usage.total_tokens"] === "number" ? n("gen_ai.usage.total_tokens") : n("gen_ai.usage.input_tokens") + n("gen_ai.usage.output_tokens");
+  if (total > 0) lease.record(total);
+}
+
+/** Settle the held slices at what was spent (shutdown). */
+export async function releaseLeases(): Promise<void> {
+  const lease = routeState?.lease;
+  if (!lease) return;
+  try {
+    await lease.release();
+  } catch {
+    // the org reclaims an unreleased lease at its TTL
+  }
+}
+
+runtime.spanEndHook = drawFromSpan;

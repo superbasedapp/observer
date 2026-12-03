@@ -2533,8 +2533,21 @@ export type CloudSignInView = {
   // fields are then meaningless.
   known: boolean;
   error?: string;
-  // Derived headline: a WorkOS sign-in OR an API token is stored locally.
+  // Derived headline: a usable sign-in is stored locally (an expired one
+  // that cannot renew is not; see expired). RELAY-LT-1.
   signed_in: boolean;
+  // The derived sign-in (internal/cloudsignin): its kind ("workos",
+  // "browser_connect", "dev_token"; absent when unknown), whether it renews
+  // itself ("yes" / "no" / "unknown"), and the recorded token expiry.
+  sign_in_kind?: string;
+  renews?: string;
+  expires_at?: string;
+  // A credential is stored but it expired and cannot renew: show "Sign-in
+  // expired. Sign in again." with the reason and the recovery.
+  expired?: boolean;
+  expired_reason?: string;
+  expired_text?: string;
+  recovery?: string;
   api_token_present: boolean;
   workos_sign_in_present: boolean;
   credential_backend?: string;

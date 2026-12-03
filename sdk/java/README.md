@@ -203,6 +203,47 @@ plan detail when the plan is why.
 `sampleRate` (or `SUPERBASED_SAMPLE_RATE`, `OTEL_TRACES_SAMPLER[_ARG]`)
 samples by trace id with the same rule as the other SDKs.
 
+## Where `admit()` checks: the admission route
+
+The admission route is its own setting, separate from where traces go:
+`InitOptions.builder().admissionRoute(...)`, else `SUPERBASED_ADMISSION_ROUTE`, else the SDK-held file's
+`admission_route=` line. Unset, a destination you named maps to it (`online`
+is `org`, `local` is `edge`, `both` is `both`); otherwise the route is `none`.
+
+| Route | `admit()` checks |
+|---|---|
+| `in-sdk` | in your process, against your organization's signed admission policy (pulled from the gateway, verified against the key `setup` pinned); token caps are held as short leases. A judged policy, one this SDK cannot run, a cap that needs the organization, or no pinned key: the organization's check |
+| `org` | your organization's gateway (`/v1/sdk/admit`) |
+| `edge` | this machine's Observer (`SUPERBASED_NODE_URL`, default `http://127.0.0.1:8081`) |
+| `both` | the organization first; when it has no policy (mode off), this machine |
+| `none` | nothing, and no network call: the verdict is allowed (denied with fail-closed), `degraded` is `route_not_configured` and the reason says to run `superbased-sdk setup` or set `SUPERBASED_ADMISSION_ROUTE` |
+
+An SDK never asks `127.0.0.1:8081` unless the route is `edge` or `both`. A
+value that is not a route, or an `in-sdk` / `org` route with no gateway and
+key, and `init()` throws with the next step. The route is logged once
+(`superbased: admission route in-sdk (sdk_file)`, then ` - policy v12` once a
+policy applies) and stamped on every verdict span (`sbo.admission.route`,
+`sbo.admission.route_source`, `sbo.admission.policy_version`).
+
+`setup` binds the key it mints to your app, and writes `admission_route=in-sdk`,
+the organization's key pin (`policy_key_pin=`), its id (`org_id=`) and the app
+the key is bound to (`service=`, and `environment_id=` outside the default
+environment) into the SDK-held file when your organization hands its policy
+key over; set `policyKeyPin(...)`, `SUPERBASED_ORG_ID` and `SUPERBASED_BOUND_SERVICE`
+(with `SUPERBASED_BOUND_ENVIRONMENT_ID` when the key is bound to an
+environment) yourself for a key given by argument or environment. Without
+all three the policy is not pulled and every check goes to the organization,
+with a warning that names `superbased-sdk setup`. The policy's
+`applies_to.services` is matched against the bound app, not the app's own
+service name, and the highest policy version accepted is kept next to the
+SDK-held file (`sdk-credential.policy-floor`), so a restart never goes back to
+an older version. Pass `AdmitOptions.builder().model(...)`, `models`, `provider` and `tags` so the
+policy's model and provider allow-lists and selectors can read them. Under
+`in-sdk` the SDK also reports its route and policy state to the organization
+(on a change, at most hourly) and draws each finished model call's tokens
+from its lease. See the
+[destination contract](https://superbased.app/docs/sdk#admission-route).
+
 ## When the plan does not include AI Apps
 
 The organization's AI Apps gateway refuses ingest when its plan does not

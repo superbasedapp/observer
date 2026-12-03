@@ -5,6 +5,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -325,5 +326,56 @@ func TestSecurityPostureGateOutcomesAndTrustVerdicts(t *testing.T) {
 	if n, ok := orgcontract.NormalizeSecurityPosture(orgcontract.SecurityPostureRow{Day: day, ShareLevel: "posture", GateOutcomes: got.GateOutcomes, TrustVerdicts: got.TrustVerdicts, Reported: got.Reported}); !ok ||
 		len(n.GateOutcomes) != 4 || len(n.TrustVerdicts) != 2 || len(n.Reported) != 2 {
 		t.Errorf("normalized: %+v", n)
+	}
+}
+
+// TestSecurityPostureFactsDriverVersions pins the driver-version facts after
+// the correlated subquery was replaced by a per-driver CTE (daemon CPU lane,
+// 2026-12-02): each driver reports its version at its newest sighting inside
+// the scope, and a sighting outside the scope never decides it.
+func TestSecurityPostureFactsDriverVersions(t *testing.T) {
+	t.Parallel()
+	s, db := newTestStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 10, 20, 9, 0, 0, 0, time.UTC)
+	seed := []struct {
+		root, key, driver, version string
+		at                         time.Duration
+	}{
+		{"p1", "k1", "osv", "1.0", 0},
+		{"p1", "k2", "osv", "1.1", time.Hour},
+		{"p2", "k3", "osv", "2.0", 2 * time.Hour},
+		{"p1", "k4", "scalibr", "0.9", time.Hour},
+		{"p2", "k5", "", "", 3 * time.Hour},
+	}
+	for _, f := range seed {
+		if _, _, err := s.UpsertSecFinding(ctx, secFinding(f.root, f.key), t0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(ctx, `UPDATE sec_findings SET driver = ?, driver_version = ?, last_seen = ?
+			WHERE project_root_hash = ? AND local_key = ?`,
+			f.driver, f.version, t0.Add(f.at).Format(secTime), f.root, f.key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cases := []struct {
+		name  string
+		scope SecurityScope
+		want  []orgcontract.SecurityDriverVersion
+	}{
+		{"every project", SecurityScope{}, []orgcontract.SecurityDriverVersion{{Driver: "osv", Version: "2.0"}, {Driver: "scalibr", Version: "0.9"}}},
+		{"allow p1", SecurityScope{allow: map[string]bool{"p1": true}}, []orgcontract.SecurityDriverVersion{{Driver: "osv", Version: "1.1"}, {Driver: "scalibr", Version: "0.9"}}},
+		{"deny p1", SecurityScope{deny: map[string]bool{"p1": true}}, []orgcontract.SecurityDriverVersion{{Driver: "osv", Version: "2.0"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row, err := s.SecurityPostureFacts(ctx, t0.Format("2006-01-02"), t0, tc.scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(row.Drivers, tc.want) {
+				t.Fatalf("drivers = %+v, want %+v", row.Drivers, tc.want)
+			}
+		})
 	}
 }

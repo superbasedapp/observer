@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/marmutapp/superbased-observer/internal/cloudsignin"
 )
 
 // CloudIdentityBroker is the WorkOS seam. It yields a currently-valid WorkOS
@@ -49,3 +51,7 @@ func (b *StubBroker) AccessToken(ctx context.Context) (string, error) {
 	}
 	return b.Token, nil
 }
+
+// SignInKind reports that an exchange through the stub broker is a
+// --dev-token sign-in (cloudsignin): nothing renews it.
+func (b *StubBroker) SignInKind() cloudsignin.Kind { return cloudsignin.KindDevToken }

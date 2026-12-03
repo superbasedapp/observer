@@ -12,6 +12,7 @@ not arrive.
 |---|---|---|---|
 | [openai/python](openai/python) | Python | `instrument(["openai"])` | chat completions with a tool call, Responses API, streaming; optional AI gateway route (`gateway_exact` cost, app budgets) |
 | [openai/typescript](openai/typescript) | TypeScript | `instrument(["openai"])` | the same, with `gatewayFetch()` for the AI gateway |
+| [openai/nextjs](openai/nextjs) | TypeScript (Next.js) | `init()` in `instrumentation.ts`, `serverExternalPackages`, `instrument(["openai"])` | a route handler calling the Responses API under `next start`; fails when the SDK sees a model call it could not record |
 | [langgraph/python](langgraph/python) | Python | `instrument(["langgraph"])` | ReAct agent, one tool, checkpointer |
 | [langgraph/typescript](langgraph/typescript) | TypeScript | `instrument(["langgraph"])` | `createReactAgent`, one tool, `MemorySaver` |
 | [openai-agents/python](openai-agents/python) | Python | `instrument(["openai-agents"])` | function tool, session |

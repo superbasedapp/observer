@@ -284,27 +284,17 @@ func (s *Store) composeSecurity(ctx context.Context, batch *PushBatch, budget *e
 	raw := share.shipsRawContent()
 	s.secSalt.set(securityProbeSalt(lvl, raw, sc))
 	if p.Posture != nil && s.snapChanged(ctx, snapFamSecurityPosture) {
-		row, ok, err := p.Posture(ctx, time.Now().UTC().Format("2006-01-02"), sc)
-		if err != nil {
-			return fmt.Errorf("store.composeSecurity: posture: %w", err)
-		}
-		if ok {
-			row.OrgID, row.UserEmail, row.ShareLevel = orgID, userEmail, lvl.Level
-			if row, ok = orgcontract.NormalizeSecurityPosture(row); ok {
-				if err := orgcontract.StripSecurityRaw(&row, raw); err != nil {
-					return fmt.Errorf("store.composeSecurity: %w", err)
-				}
-				if orgcontract.GateSecuritySecrets(&row, secWireScan) {
-					batch.SecurityPosture = fitSnapshot(s, budget, snapFamSecurityPosture, []orgcontract.SecurityPostureRow{row})
-				}
-			}
+		if err := s.composeSecurityPosture(ctx, batch, budget, p, orgID, userEmail, lvl, raw, sc); err != nil {
+			return err
 		}
 	}
 	if lvl.Level != orgcontract.SecurityShareFindings {
 		return nil
 	}
 	if p.Findings != nil && s.snapChanged(ctx, snapFamSecurityFindings) {
-		rows, err := p.Findings(ctx, orgcontract.MaxSecurityRowsPerPush, sc)
+		rows, err := snapRows(ctx, s, snapFamSecurityFindings, func(ctx context.Context) ([]orgcontract.SecurityFindingRow, error) {
+			return p.Findings(ctx, orgcontract.MaxSecurityRowsPerPush, sc)
+		})
 		if err != nil {
 			return fmt.Errorf("store.composeSecurity: findings: %w", err)
 		}
@@ -353,6 +343,40 @@ func (s *Store) composeSecurity(ctx context.Context, batch *PushBatch, budget *e
 			out = append(out, n)
 		}
 		batch.AIChangeRecords = fitSnapshot(s, budget, snapFamSecurityChangeRecords, out)
+	}
+	return nil
+}
+
+// composeSecurityPosture reads the posture row (through the snapshot gate's
+// row cache: its aggregates are the push's costliest read, and the probe
+// carries the day, so a cached row never crosses midnight), normalizes it,
+// strips raw fields and runs the secret gate before it ships.
+func (s *Store) composeSecurityPosture(ctx context.Context, batch *PushBatch, budget *envelopeBudget, p SecurityOrgProviders, orgID, userEmail string, lvl SecurityShare, raw bool, sc SecurityScope) error {
+	day := time.Now().UTC().Format("2006-01-02")
+	got, err := snapRows(ctx, s, snapFamSecurityPosture, func(ctx context.Context) ([]orgcontract.SecurityPostureRow, error) {
+		row, ok, err := p.Posture(ctx, day, sc)
+		if err != nil || !ok {
+			return []orgcontract.SecurityPostureRow{}, err
+		}
+		return []orgcontract.SecurityPostureRow{row}, nil
+	})
+	if err != nil {
+		return fmt.Errorf("store.composeSecurity: posture: %w", err)
+	}
+	if len(got) != 1 {
+		return nil
+	}
+	row := got[0]
+	row.OrgID, row.UserEmail, row.ShareLevel = orgID, userEmail, lvl.Level
+	row, ok := orgcontract.NormalizeSecurityPosture(row)
+	if !ok {
+		return nil
+	}
+	if err := orgcontract.StripSecurityRaw(&row, raw); err != nil {
+		return fmt.Errorf("store.composeSecurity: %w", err)
+	}
+	if orgcontract.GateSecuritySecrets(&row, secWireScan) {
+		batch.SecurityPosture = fitSnapshot(s, budget, snapFamSecurityPosture, []orgcontract.SecurityPostureRow{row})
 	}
 	return nil
 }

@@ -32,7 +32,7 @@ func captureJudge(t *testing.T, j func(base string) Client, model string) map[st
 // max_completion_tokens, no temperature and a reasoning effort (the model
 // family's default, or the configured override); a chat model, a routed id
 // with a provider prefix and an explicit chat profile keep max_tokens and
-// temperature 0. One row per llmwire reasoningFamilies row that changes the
+// temperature 0 (a Claude judge sends none). One row per llmwire reasoningFamilies row that changes the
 // shape (the table itself is pinned by llmwire's TestResolveShape).
 func TestJudgeRequestProfile(t *testing.T) {
 	cases := []struct {
@@ -55,6 +55,11 @@ func TestJudgeRequestProfile(t *testing.T) {
 		{"explicit reasoning, unknown deployment", "reasoning", "", "my-azure-deploy", 0, "max_completion_tokens", false, "", 2048},
 		{"effort override", "", "low", "gpt-5-nano", 0, "max_completion_tokens", false, "low", 2048},
 		{"configured cap kept", "", "", "gpt-5-nano", 300, "max_completion_tokens", false, "minimal", 300},
+		// A Claude judge reached through an OpenAI-compatible endpoint keeps the
+		// chat shape (max_tokens, no raise) and sends no temperature.
+		{"claude judge auto", "", "", "claude-haiku-5-5", 0, "max_tokens", false, "", 512},
+		{"claude judge routed", "", "", "anthropic/claude-sonnet-4.5", 0, "max_tokens", false, "", 512},
+		{"claude judge explicit chat", "chat", "", "claude-opus-4-8", 0, "max_tokens", false, "", 512},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

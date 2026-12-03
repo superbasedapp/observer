@@ -14,6 +14,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/cloudclient"
 	"github.com/marmutapp/superbased-observer/internal/cloudcred"
+	"github.com/marmutapp/superbased-observer/internal/cloudsignin"
 )
 
 // Options configures a Gateway. Every dependency is explicit: this package
@@ -206,6 +207,27 @@ func (g *Gateway) WorkOSSignInPresent() bool {
 	_, err := g.cred.LoadWorkOSRefresh()
 	return err == nil
 }
+
+// SignInView derives this machine's sign-in state (internal/cloudsignin):
+// which kind of sign-in it is, whether it renews itself, when the token
+// expires, and whether it ended. Local facts only, no network call, and no
+// device key is created. `observer cloud status`, the dashboard's account
+// card and the relay's pull gate all read this one view.
+func (g *Gateway) SignInView() cloudsignin.View {
+	rec, ok := cloudclient.LoadSignInRecord(g.cred)
+	return cloudsignin.Derive(cloudsignin.Facts{
+		APITokenPresent:      g.APITokenPresent(),
+		WorkOSRefreshPresent: g.WorkOSSignInPresent(),
+		Record:               rec,
+		RecordPresent:        ok,
+		Now:                  g.now(),
+	})
+}
+
+// SignInEndedError is the network lane's "this sign-in cannot be renewed"
+// error (errors.Is(err, ErrSignInExpired) holds), re-exported so a caller can
+// read its kind and reason with errors.As without importing the lane.
+type SignInEndedError = cloudclient.SignInEndedError
 
 // ClearCredentials removes the stored device key, API token and WorkOS refresh
 // material. It is purely local: signing out of your own machine must work

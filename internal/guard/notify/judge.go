@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/modelsampling"
 )
 
 // LLM-judge review (guard spec §15.2): for ask/flag-class ambiguity —
@@ -68,14 +70,20 @@ func BuildJudgeRequest(endpoint, model, apiKey string, jc JudgeContext) (Request
 	if err != nil {
 		return Request{}, fmt.Errorf("notify.BuildJudgeRequest: context: %w", err)
 	}
-	body, err := json.Marshal(map[string]any{
+	payload := map[string]any{
 		"model": model,
 		"messages": []map[string]string{
 			{"role": "system", "content": judgeSystemPrompt},
 			{"role": "user", "content": string(user)},
 		},
-		"temperature": 0,
-	})
+	}
+	// temperature 0 keeps the verdicts repeatable, except for a model that
+	// refuses sampling parameters (a Claude model behind an OpenAI-compatible
+	// endpoint answers a temperature with a 400): it gets none.
+	if !modelsampling.Refused(model) {
+		payload["temperature"] = 0
+	}
+	body, err := json.Marshal(payload)
 	if err != nil {
 		return Request{}, fmt.Errorf("notify.BuildJudgeRequest: body: %w", err)
 	}

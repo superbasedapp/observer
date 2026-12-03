@@ -1413,6 +1413,13 @@ type BinaryResolveSpec struct {
 	// floor, since it is exact for the version on disk; this value is the
 	// fallback, and the only input for the guided install.
 	Runtime *RuntimeRequirement
+	// NoNpmProbe marks a binary npm never distributes (git, go, docker,
+	// systemctl): the resolver skips the `npm prefix -g` probe for it. That
+	// probe is a Node process (on a WSL daemon a Windows node.exe), and a
+	// spec resolved once per git call paid it on every call (daemon CPU
+	// lane, 2026-12-02). The zero value keeps the probe, so every tool row
+	// that may be npm-installed is unchanged.
+	NoNpmProbe bool
 }
 
 // RuntimeNode is the Node.js runtime in RuntimeRequirement.Runtime's closed

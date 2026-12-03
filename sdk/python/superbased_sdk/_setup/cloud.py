@@ -91,6 +91,15 @@ class Minted:
     expires_at: str
     plan_refusal: Optional[Dict[str, Any]] = None
     key: str = field(default="", repr=False, compare=False)
+    # The AI Apps seam (contract 2.2): the org the key belongs to and the
+    # organization's policy key from this authenticated answer ("" from a
+    # server that does not hand it over).
+    org_id: str = ""
+    org_policy_public_key: str = ""
+    # The app the key is bound to (contract 2.1), as the answer names it;
+    # "" for an unbound key (a server that does not bind).
+    service: str = ""
+    environment_id: str = ""
 
 
 def _str(v: Any) -> str:
@@ -204,11 +213,15 @@ class RedeemResult:
     response: Optional[_http.Response] = field(default=None, repr=False)
 
 
-def redeem_once(http: Http, server_url: str, grant: str, secret: str, machine_name: str, replaces_key_id: str = "", timeout: float = 20.0) -> RedeemResult:
+def redeem_once(
+    http: Http, server_url: str, grant: str, secret: str, machine_name: str, replaces_key_id: str = "", timeout: float = 20.0, service: str = ""
+) -> RedeemResult:
+    """Redeem the grant for a key bound to ``service`` (the app setup found;
+    contract 2.1)."""
     resp = http(
         "POST",
         _http.join(server_url, REDEEM_PATH),
-        body={"key_grant": grant, "redeem_secret": secret, "machine_name": machine_name, "replaces_key_id": replaces_key_id},
+        body={"key_grant": grant, "redeem_secret": secret, "machine_name": machine_name, "replaces_key_id": replaces_key_id, "service": service},
         timeout=timeout,
     )
     b = resp.body if isinstance(resp.body, dict) else {}
@@ -227,6 +240,10 @@ def redeem_once(http: Http, server_url: str, grant: str, secret: str, machine_na
             expires_at=_str(b.get("expires_at")),
             plan_refusal=refusal,
             key=key,
+            org_id=_str(b.get("org_id")),
+            org_policy_public_key=_str(b.get("org_policy_public_key")),
+            service=_str(b.get("service")).strip(),
+            environment_id=_str(b.get("environment_id")).strip(),
         )
     return RedeemResult(st, minted, resp)
 

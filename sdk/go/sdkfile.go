@@ -26,7 +26,15 @@ const (
 	credDestinationField = "destination"
 	credDashboardField   = "dashboard_url"
 	credExpiresField     = "expires_at"
-	credRecordLimit      = 4096
+	// The AI Apps seam lines (ai-apps-seam contract 2.2, 2.7).
+	credAdmissionRouteField = "admission_route"
+	credPolicyKeyPinField   = "policy_key_pin"
+	credOrgIDField          = "org_id"
+	// The app the key is bound to (contract 2.1): the signed policy
+	// binding's subject is sdk-app:<service>|<environment_id>.
+	credServiceField       = "service"
+	credEnvironmentIDField = "environment_id"
+	credRecordLimit        = 4096
 	// expiryWarnWindow is how long before expires_at the SDK starts warning.
 	expiryWarnWindow = 14 * 24 * time.Hour
 	// setupFix is the fix named when the SDK-held file is the problem.
@@ -115,9 +123,16 @@ type credRecord struct {
 	destLine     bool   // the file has a destination line (valid or not)
 	dashboardURL string // https base, "" when absent or unusable
 	expiresAt    time.Time
-	gatewayIssue string   // why a gateway_url line was ignored
-	ignored      []string // the names whose line was ignored, in file order
-	warnings     []string // why each was ignored
+	// admissionRoute, policyKeyPin, orgID, service and environmentID are the
+	// seam lines ("" absent).
+	admissionRoute string
+	policyKeyPin   string
+	orgID          string
+	service        string
+	environmentID  string
+	gatewayIssue   string   // why a gateway_url line was ignored
+	ignored        []string // the names whose line was ignored, in file order
+	warnings       []string // why each was ignored
 }
 
 // parseCredentialRecord parses a credential file's bytes: the first line is
@@ -174,6 +189,17 @@ func parseCredentialRecord(raw []byte) (credRecord, string, string) {
 			ignore(credDashboardField, fmt.Sprintf("the SDK credential file names a dashboard address that is not usable (%s); it is ignored", p))
 		} else {
 			rec.dashboardURL = strings.TrimRight(u, "/")
+		}
+	}
+	rec.admissionRoute = strings.ToLower(fields[credAdmissionRouteField])
+	rec.orgID = fields[credOrgIDField]
+	rec.service = fields[credServiceField]
+	rec.environmentID = fields[credEnvironmentIDField]
+	if pin := strings.ToLower(fields[credPolicyKeyPinField]); pin != "" {
+		if len(pin) == 64 && strings.Trim(pin, "0123456789abcdef") == "" {
+			rec.policyKeyPin = pin
+		} else {
+			ignore(credPolicyKeyPinField, "the SDK credential file's policy_key_pin is not a hex sha256; it is ignored (run superbased-sdk setup again)")
 		}
 	}
 	if e, ok := fields[credExpiresField]; ok {
@@ -460,4 +486,33 @@ func windowsFileProblem(f windowsFacts) (string, string) {
 		return "the SDK credential file is owned by another user; refused", reasonOwner
 	}
 	return "", ""
+}
+
+// seamCredentialLines are the AI Apps seam lines setup writes after
+// dashboard_url (fixtures/setup/sdk-credential-file-seam.json), in that
+// order, each only when set.
+func seamCredentialLines(admissionRoute, policyKeyPin, orgID, service, environmentID string) []string {
+	var out []string
+	fields := [][2]string{
+		{credPolicyKeyPinField, policyKeyPin},
+		{credOrgIDField, orgID},
+		{credServiceField, service},
+		{credEnvironmentIDField, environmentID},
+		{credAdmissionRouteField, admissionRoute},
+	}
+	for _, f := range fields {
+		if f[1] != "" {
+			out = append(out, f[0]+"="+f[1])
+		}
+	}
+	return out
+}
+
+// record is the file's parsed record when it was read and valid, else nil.
+func (r *sdkFileReader) record() *credRecord {
+	if !r.done || !r.h.ok {
+		return nil
+	}
+	rec := r.h.rec
+	return &rec
 }

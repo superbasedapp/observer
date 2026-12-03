@@ -100,6 +100,9 @@ func Init(ctx context.Context, opts Options) (*Settings, error) {
 		}
 	}
 	logPlanOnce(p)
+	if err := configureRoute(p, osEnv, opts.AdmissionRoute, opts.PolicyKeyPin); err != nil {
+		return nil, err
+	}
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -305,6 +308,8 @@ func boundOf(ctx context.Context) time.Duration {
 // an endpoint is down. A host provider the SDK attached to keeps running. A
 // later Init starts exporting again.
 func Shutdown(ctx context.Context) bool {
+	// Settle the app's token-budget slices at what was spent (ai-apps-seam 2.3).
+	releaseLeases()
 	mu.Lock()
 	proc := processor
 	if proc == nil {
@@ -1005,6 +1010,7 @@ func resetForTests() {
 	admitStats.reset()
 	resetPlanRefusal()
 	resetAdvertised()
+	resetRoute()
 	resetVendorForTests()
 	netInputWarned.Store(false)
 	firstTrace.reset()

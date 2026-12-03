@@ -273,6 +273,14 @@ func (d *enrolDashboard) Overview(ctx context.Context) (dashapi.EnrolmentOvervie
 	}
 	ov.UserEmail, ov.EnrolledAt = st.UserEmail, st.EnrolledAt
 	ov.Tenancy = rep.Tenancy
+	// Apps seam 2.8: the Leave dialog's admission warning.
+	if cp, cerr := b.client.AdmissionLocalCopyPreview(ctx); cerr == nil && cp != nil {
+		judged := cp.JudgedRemoved
+		if judged == nil {
+			judged = []string{}
+		}
+		ov.LeaveAdmission = &dashapi.EnrolLeaveAdmission{Org: cp.Org, Version: cp.Version, Judged: judged, Managed: cp.Managed}
+	}
 	if d.reconsent != nil && ov.Tenancy != orgcontract.TenancyManaged {
 		ov.Reconsent = d.reconsent()
 	}

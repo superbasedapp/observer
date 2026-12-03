@@ -37,7 +37,17 @@ import (
 //	-> {"v":1,"op":"sign_request","method":"PUT","target":"/platform/v1/...","nonce":"...","body_digest":"<hex>","timestamp":1700000000}
 //	<- {"v":1,"envelope":{"key_id":...,"timestamp":...,"nonce":...,"body_digest":...,"signature":...}}
 //
+//	-> {"v":1,"op":"build"}
+//	<- {"v":1,"build":{"version":"1.48.0","sha256":"<hex of the running executable>"}}
+//
 //	<- {"v":1,"error":"version_not_newer"|"refused"|"no_key"|"bad_request"|"peer_refused"|"internal"}
+//	<- {"v":1,"error":"refused","reason":"availability body: unknown field \"assistant\""}
+//
+// A refusal carries its reason (refusal.go): the shape of the decode or
+// Validate error, never document content or key material; the signer logs
+// it beside outcome=refused. The build op (build.go, v1.48.0) lets the
+// worker and the cloud kit see a signer left behind by a roll; a signer
+// before it answers bad_request.
 //
 // What the signer enforces, whoever asks: the kind's domain tag and scope
 // (platformcontract.DocumentSigningMessage), a body it can check (an
@@ -217,13 +227,13 @@ func (d *DocumentSigner) SignDocument(kind platformcontract.DocumentKind, scope 
 		}
 	}
 	if !found {
-		return SignedDocument{}, fmt.Errorf("signerd.SignDocument: kind %q: %w", kind, ErrDocumentRefused)
+		return SignedDocument{}, fmt.Errorf("signerd.SignDocument: %w", refused(fmt.Errorf("unknown kind %q", kind)))
 	}
 	if _, err := platformcontract.DocumentSigningMessage(kind, scope, version, body); err != nil {
-		return SignedDocument{}, fmt.Errorf("signerd.SignDocument: %w: %w", ErrDocumentRefused, err)
+		return SignedDocument{}, fmt.Errorf("signerd.SignDocument: %w", refused(err))
 	}
 	if err := row.checkBody(body); err != nil {
-		return SignedDocument{}, fmt.Errorf("signerd.SignDocument: %w: %w", ErrDocumentRefused, err)
+		return SignedDocument{}, fmt.Errorf("signerd.SignDocument: %w", refused(err))
 	}
 	keys := d.keys[row.purpose]
 	if len(keys) == 0 {
@@ -261,18 +271,18 @@ func (d *DocumentSigner) SignRequest(method, target, nonce, bodyDigest string, t
 		return platformcontract.Envelope{}, fmt.Errorf("signerd.SignRequest: %w", ErrNoKey)
 	}
 	if err := checkRequest(method, target, nonce, bodyDigest); err != nil {
-		return platformcontract.Envelope{}, fmt.Errorf("signerd.SignRequest: %w: %w", ErrDocumentRefused, err)
+		return platformcontract.Envelope{}, fmt.Errorf("signerd.SignRequest: %w", refused(err))
 	}
 	e := platformcontract.Envelope{
 		KeyID: platformcontract.DocumentKeyID(publicOf(keys[0])), Timestamp: timestamp,
 		Nonce: nonce, BodyDigest: bodyDigest,
 	}
 	if err := e.CheckFreshness(d.now()); err != nil {
-		return platformcontract.Envelope{}, fmt.Errorf("signerd.SignRequest: %w: %w", ErrDocumentRefused, err)
+		return platformcontract.Envelope{}, fmt.Errorf("signerd.SignRequest: %w", refused(err))
 	}
 	in, err := platformcontract.SigningInput(method, target, e)
 	if err != nil {
-		return platformcontract.Envelope{}, fmt.Errorf("signerd.SignRequest: %w: %w", ErrDocumentRefused, err)
+		return platformcontract.Envelope{}, fmt.Errorf("signerd.SignRequest: %w", refused(err))
 	}
 	e.Signature = b64std(ed25519.Sign(keys[0], in))
 	return e, nil
@@ -321,16 +331,22 @@ type docResponse struct {
 	KeyID     string                     `json:"key_id,omitempty"`
 	Envelope  *platformcontract.Envelope `json:"envelope,omitempty"`
 	Keys      []PublishedKey             `json:"keys,omitempty"`
+	Build     *Build                     `json:"build,omitempty"`
 	Error     string                     `json:"error,omitempty"`
+	// Reason says why a refused request was refused (RefusalReason; never
+	// document content). Absent from a signer before v1.48.0.
+	Reason string `json:"reason,omitempty"`
 }
 
-// docErrorCode maps a signer error to its wire code.
+// docErrorCode maps a signer error to its wire code. A refusal is tested
+// first: RefusedError unwraps to its cause, and a cause that wraps
+// another error of this table is still a refusal.
 func docErrorCode(err error) string {
 	switch {
-	case errors.Is(err, platformcontract.ErrVersionNotNewer):
-		return ErrVersionNotNewerCode
 	case errors.Is(err, ErrDocumentRefused):
 		return ErrRefusedCode
+	case errors.Is(err, platformcontract.ErrVersionNotNewer):
+		return ErrVersionNotNewerCode
 	case errors.Is(err, ErrNoKey):
 		return ErrNoKeyCode
 	default:
@@ -338,28 +354,43 @@ func docErrorCode(err error) string {
 	}
 }
 
+// docErrorResponse is the response to a failed request: its code and, for a
+// refusal, its reason.
+func docErrorResponse(err error) docResponse {
+	resp := docResponse{V: ProtocolVersion, Error: docErrorCode(err)}
+	var r *RefusedError
+	if errors.As(err, &r) {
+		resp.Reason = r.Reason
+	}
+	return resp
+}
+
 // docOp is one row of the document-signer operation table.
 type docOp struct {
 	name string
-	run  func(d *DocumentSigner, req docRequest) docResponse
+	run  func(s *DocumentServer, req docRequest) docResponse
 }
 
 func docOps() []docOp {
 	return []docOp{
-		{name: "keys", run: func(d *DocumentSigner, _ docRequest) docResponse {
-			return docResponse{V: ProtocolVersion, Keys: d.PublicKeys()}
+		{name: "keys", run: func(s *DocumentServer, _ docRequest) docResponse {
+			return docResponse{V: ProtocolVersion, Keys: s.Signer.PublicKeys()}
 		}},
-		{name: "sign_document", run: func(d *DocumentSigner, req docRequest) docResponse {
-			s, err := d.SignDocument(platformcontract.DocumentKind(req.Kind), req.Scope, req.Version, req.Body)
+		{name: "build", run: func(s *DocumentServer, _ docRequest) docResponse {
+			b := s.Build.checked()
+			return docResponse{V: ProtocolVersion, Build: &b}
+		}},
+		{name: "sign_document", run: func(s *DocumentServer, req docRequest) docResponse {
+			sd, err := s.Signer.SignDocument(platformcontract.DocumentKind(req.Kind), req.Scope, req.Version, req.Body)
 			if err != nil {
-				return docResponse{V: ProtocolVersion, Error: docErrorCode(err)}
+				return docErrorResponse(err)
 			}
-			return docResponse{V: ProtocolVersion, Signature: s.Signature, KeyID: s.KeyID}
+			return docResponse{V: ProtocolVersion, Signature: sd.Signature, KeyID: sd.KeyID}
 		}},
-		{name: "sign_request", run: func(d *DocumentSigner, req docRequest) docResponse {
-			e, err := d.SignRequest(req.Method, req.Target, req.Nonce, req.BodyDigest, req.Timestamp)
+		{name: "sign_request", run: func(s *DocumentServer, req docRequest) docResponse {
+			e, err := s.Signer.SignRequest(req.Method, req.Target, req.Nonce, req.BodyDigest, req.Timestamp)
 			if err != nil {
-				return docResponse{V: ProtocolVersion, Error: docErrorCode(err)}
+				return docErrorResponse(err)
 			}
 			return docResponse{V: ProtocolVersion, Envelope: &e}
 		}},
@@ -374,8 +405,12 @@ type DocumentServer struct {
 	AllowUID int
 	// PeerUID returns a connection's peer uid; nil means SO_PEERCRED.
 	PeerUID func(net.Conn) (int, error)
+	// Build is this signer's build, answered to {"op":"build"} (build.go;
+	// SelfBuild at start).
+	Build Build
 	// Logger receives one line per request (op, kind, scope, version, key
-	// id, outcome); never a body. nil means slog.Default().
+	// id, outcome, and a refusal's reason); never a body. nil means
+	// slog.Default().
 	Logger *slog.Logger
 	// Timeout bounds one connection; zero means five seconds.
 	Timeout time.Duration
@@ -432,7 +467,7 @@ func (s *DocumentServer) handle(conn net.Conn) {
 	if err == nil && req.V == ProtocolVersion {
 		for _, o := range docOps() {
 			if o.name == req.Op {
-				resp = o.run(s.Signer, req)
+				resp = o.run(s, req)
 				break
 			}
 		}
@@ -441,8 +476,14 @@ func (s *DocumentServer) handle(conn net.Conn) {
 	if outcome == "" {
 		outcome = "ok"
 	}
-	s.logger().Info("signerd: document signer request", "op", req.Op, "kind", req.Kind, "scope", req.Scope,
-		"version", req.Version, "key_id", resp.KeyID, "outcome", outcome)
+	attrs := []any{
+		"op", req.Op, "kind", req.Kind, "scope", req.Scope,
+		"version", req.Version, "key_id", resp.KeyID, "outcome", outcome,
+	}
+	if resp.Reason != "" {
+		attrs = append(attrs, "reason", resp.Reason)
+	}
+	s.logger().Info("signerd: document signer request", attrs...)
 	writeJSONLine(conn, resp)
 }
 
@@ -494,6 +535,23 @@ func (c *DocumentClient) PublicKeys(ctx context.Context) ([]PublishedKey, error)
 		return nil, err
 	}
 	return resp.Keys, nil
+}
+
+// Build asks the signer which build it runs. ErrBuildUnreported when the
+// signer answers the request as an unknown operation (it predates build
+// reporting).
+func (c *DocumentClient) Build(ctx context.Context) (Build, error) {
+	resp, err := c.call(ctx, docRequest{V: ProtocolVersion, Op: "build"})
+	if err != nil {
+		return Build{}, err
+	}
+	if resp.Error == ErrBadRequestCode {
+		return Build{}, ErrBuildUnreported
+	}
+	if resp.Build == nil {
+		return Build{}, errors.New("signerd.DocumentClient.Build: malformed response")
+	}
+	return resp.Build.checked(), nil
 }
 
 // SignDocument asks the signer to sign a document.
@@ -558,6 +616,13 @@ func (c *DocumentClient) call(ctx context.Context, req docRequest) (docResponse,
 	if err := json.Unmarshal(line, &resp); err != nil {
 		return docResponse{}, fmt.Errorf("signerd.DocumentClient: decode: %w", err)
 	}
+	if req.Op == "build" && resp.Error == ErrBadRequestCode {
+		// A signer before build reporting knows no such op; Build says so.
+		return resp, nil
+	}
+	if resp.Error == ErrRefusedCode {
+		return docResponse{}, fmt.Errorf("signerd.DocumentClient: %w", &RefusedError{Reason: CleanReason(resp.Reason)})
+	}
 	return resp, docClientError(resp.Error)
 }
 
@@ -582,5 +647,65 @@ func docClientError(code string) error {
 			return fmt.Errorf("signerd.DocumentClient: %w", r.err)
 		}
 	}
-	return fmt.Errorf("signerd.DocumentClient: signer answered %s", code)
+	return fmt.Errorf("signerd.DocumentClient: %w", &AnsweredError{Code: answeredCode(code)})
+}
+
+// AnsweredError is a document-signer answer with an error code the client
+// has no error of its own for (internal, bad_request, a code of a newer
+// signer). Code is the wire code cut to [a-z0-9_], at most 32 characters
+// ("unrecognized" when nothing is left).
+type AnsweredError struct {
+	Code string
+}
+
+// Error implements error.
+func (e *AnsweredError) Error() string { return "signer answered " + e.Code }
+
+// answeredCode is a wire error code made safe to keep: [a-z0-9_], at most
+// 32 characters.
+func answeredCode(code string) string {
+	var sb strings.Builder
+	for _, r := range code {
+		if sb.Len() >= 32 {
+			break
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' {
+			sb.WriteRune(r)
+		}
+	}
+	if sb.Len() == 0 {
+		return "unrecognized"
+	}
+	return sb.String()
+}
+
+// NoAnswerCode is ClientErrorCode's code for a failure that carries no
+// answer from the signer: unreachable, timed out, or a reply the client
+// could not read.
+const NoAnswerCode = "no_answer"
+
+// ClientErrorCode is the code of a DocumentClient failure, from a fixed
+// vocabulary: the signer's wire code when it answered one (refused,
+// version_not_newer, no_key, peer_refused, or an AnsweredError's code),
+// else NoAnswerCode. Never the error's text: a caller may store it.
+func ClientErrorCode(err error) string {
+	rows := []struct {
+		err  error
+		code string
+	}{
+		{ErrDocumentRefused, ErrRefusedCode},
+		{platformcontract.ErrVersionNotNewer, ErrVersionNotNewerCode},
+		{ErrNoKey, ErrNoKeyCode},
+		{ErrPeerRefused, ErrPeerRefusedCode},
+	}
+	for _, r := range rows {
+		if errors.Is(err, r.err) {
+			return r.code
+		}
+	}
+	var a *AnsweredError
+	if errors.As(err, &a) {
+		return a.Code
+	}
+	return NoAnswerCode
 }

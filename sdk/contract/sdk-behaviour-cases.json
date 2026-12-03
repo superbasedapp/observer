@@ -75,7 +75,7 @@
     ]
   },
   "admit_credential": {
-    "_doc": "Whether admit() sends Authorization (review R-C09, R-C33). via: endpoint (the argument), env_endpoint (SUPERBASED_ADMISSION_ENDPOINT), org_url (the argument), env_org_url (SUPERBASED_ORG_URL), machine (none of these, no init). host: loopback (127.0.0.1) or remote (an https host). key: argument (api_key), env (SUPERBASED_API_KEY) or init (init() was given api_key, destination local, no env key: review E-76, Python used to drop it for an explicit org_url). The configured key rides only to an org URL or a remote endpoint; only an explicit api_key goes to a loopback endpoint. Tests capture the request at the transport; nothing is dialled.",
+    "_doc": "Whether admit() sends Authorization (review R-C09, R-C33). via: endpoint (the argument), env_endpoint (SUPERBASED_ADMISSION_ENDPOINT), org_url (the argument), env_org_url (SUPERBASED_ORG_URL), machine (none of these, no init, SUPERBASED_ADMISSION_ROUTE=edge: with no route admit() makes no call at all, ai-apps-seam contract 2.7). host: loopback (127.0.0.1) or remote (an https host). key: argument (api_key), env (SUPERBASED_API_KEY) or init (init() was given api_key, destination local, no env key: review E-76, Python used to drop it for an explicit org_url). The configured key rides only to an org URL or a remote endpoint; only an explicit api_key goes to a loopback endpoint. Tests capture the request at the transport; nothing is dialled.",
     "cases": [
       {"via": "endpoint", "host": "loopback", "key": "env", "want_key": false},
       {"via": "endpoint", "host": "loopback", "key": "argument", "want_key": true},

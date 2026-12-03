@@ -3,6 +3,8 @@ package llmwire
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/modelsampling"
 )
 
 // Request profiles: how a chat-completions request is shaped on the wire. The
@@ -12,6 +14,12 @@ import (
 // provider or a model name (CLAUDE.md rule 3). This file is the one owner of
 // the model-family table; internal/judgeclient (the node's judges) and
 // internal/orgserver/llmprovider (the org server's providers) both read it.
+//
+// Sampling is a second, independent capability of the model: a model that
+// refuses temperature (an Anthropic Claude model reached through Anthropic's
+// OpenAI-compatible endpoint, OpenRouter, Bedrock or an Azure deployment)
+// gets a shape with TemperatureOff whatever the profile, from the
+// internal/modelsampling table (ResolveShape).
 const (
 	// ProfileAuto resolves the profile from the model id (the default).
 	ProfileAuto = "auto"
@@ -93,7 +101,8 @@ type Shape struct {
 	Profile string
 	// MaxTokensParam is the wire field the reply cap is sent as.
 	MaxTokensParam string
-	// TemperatureOff drops any temperature the caller set.
+	// TemperatureOff drops any temperature the caller set: on the reasoning
+	// profile, and for a model that refuses sampling parameters (Claude).
 	TemperatureOff bool
 	// MinReplyTokens is the smallest reply cap the shape needs (0 = none).
 	MinReplyTokens int
@@ -105,8 +114,21 @@ type Shape struct {
 // override) against a model id into the wire shape. An unknown profile is
 // treated as auto. The effort override is used only on the reasoning
 // profile; an explicit reasoning profile takes no family default effort (the
-// model may be one that refuses reasoning_effort). Pure.
+// model may be one that refuses reasoning_effort). A model that refuses
+// sampling parameters (modelsampling.Refused: Claude) gets
+// TemperatureOff on the chat profile too, an explicit one included, because
+// that is a fact about the model and not a choice of request shape. Pure.
 func ResolveShape(profile, effort, model string) Shape {
+	s := resolveProfileShape(profile, effort, model)
+	if modelsampling.Refused(model) {
+		s.TemperatureOff = true
+	}
+	return s
+}
+
+// resolveProfileShape is the profile half of ResolveShape: the reply-cap
+// field, minimum and reasoning effort the profile and the family table give.
+func resolveProfileShape(profile, effort, model string) Shape {
 	p, ok := NormalizeProfile(profile)
 	if !ok {
 		p = ProfileAuto

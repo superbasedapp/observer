@@ -541,6 +541,9 @@ final class Export {
 
     @Override
     public void onEnd(ReadableSpan span) {
+      // The app's token budget leases draw every finished LLM span's tokens,
+      // exported or not (ai-apps-seam 2.3).
+      AdmitRoute.drawFromSpan(span);
       SpanProcessor d = delegate;
       if (d == null) {
         return;

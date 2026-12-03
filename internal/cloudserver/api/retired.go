@@ -113,6 +113,7 @@ var personalPlaneRoutes = []personalPlaneRoute{
 	// --- device: kept ---
 	{"GET /v1/auth/nonce", routeKept},
 	{"POST /v1/auth/exchange", routeKept},
+	{"POST /v1/auth/renew", routeKept},
 	{"GET /v1/devices", routeKept},
 	{"DELETE /v1/devices/{id}", routeKept},
 	{"GET /v1/consents", routeKept},

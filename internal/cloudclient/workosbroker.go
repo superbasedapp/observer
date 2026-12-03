@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudcred"
+	"github.com/marmutapp/superbased-observer/internal/cloudsignin"
 )
 
 // WorkOS User Management (AuthKit) endpoints. The token exchange uses PKCE with
@@ -279,3 +280,7 @@ func accessTokenExpiry(token string, now time.Time) time.Time {
 	}
 	return time.Unix(claims.Exp, 0)
 }
+
+// SignInKind reports that an exchange through this broker is a WorkOS
+// sign-in (cloudsignin): its persisted refresh material renews it.
+func (b *WorkOSBroker) SignInKind() cloudsignin.Kind { return cloudsignin.KindWorkOS }

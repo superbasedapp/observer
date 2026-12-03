@@ -36,6 +36,10 @@ const (
 // (every OS but Linux): the signer refuses to start there.
 var ErrPeerCredUnsupported = errors.New("signerd: peer credentials (SO_PEERCRED) are supported on Linux only")
 
+// errBadRequest is the signer's bad_request answer: a request it does not
+// understand (an op a signer of an older build does not know).
+var errBadRequest = errors.New("signerd: the signer answered bad_request")
+
 // ErrPeerRefused is what the client sees when the signer refused its uid.
 var ErrPeerRefused = errors.New("signerd: the signer refused this process's uid")
 
@@ -55,6 +59,7 @@ type response struct {
 	V     int        `json:"v"`
 	JWT   string     `json:"jwt,omitempty"`
 	Keys  []keyEntry `json:"keys,omitempty"`
+	Build *Build     `json:"build,omitempty"`
 	Error string     `json:"error,omitempty"`
 }
 
@@ -67,6 +72,9 @@ type Server struct {
 	// PeerUID returns a connection's peer uid; nil means PeerCredUID
 	// (SO_PEERCRED). Tests on systems without it inject one.
 	PeerUID func(net.Conn) (int, error)
+	// Build is this signer's build, answered to {"op":"build"} (build.go;
+	// SelfBuild at start).
+	Build Build
 	// Logger receives one line per request (op, kid, org, jti, outcome);
 	// never claims beyond those, never a token. nil means slog.Default().
 	Logger *slog.Logger
@@ -91,6 +99,10 @@ var ops = []op{
 			out = append(out, keyEntry{KID: k.KID, JWK: k.JWK})
 		}
 		return response{V: ProtocolVersion, Keys: out}
+	}},
+	{name: "build", run: func(_ context.Context, s *Server, _ request) response {
+		b := s.Build.checked()
+		return response{V: ProtocolVersion, Build: &b}
 	}},
 	{name: "sign", run: func(ctx context.Context, s *Server, req request) response {
 		if req.Claims == nil || req.KID == "" {
@@ -247,6 +259,23 @@ func (c *Client) Sign(ctx context.Context, kid string, claims oidcissuer.Claims)
 	return resp.JWT, nil
 }
 
+// Build asks the signer which build it runs. ErrBuildUnreported when the
+// signer answers the request as an unknown operation (it predates build
+// reporting).
+func (c *Client) Build(ctx context.Context) (Build, error) {
+	resp, err := c.call(ctx, request{V: ProtocolVersion, Op: "build"})
+	if errors.Is(err, errBadRequest) {
+		return Build{}, ErrBuildUnreported
+	}
+	if err != nil {
+		return Build{}, err
+	}
+	if resp.Build == nil {
+		return Build{}, errors.New("signerd.Client.Build: malformed response")
+	}
+	return resp.Build.checked(), nil
+}
+
 // PublicKeys implements oidcissuer.Signer.
 func (c *Client) PublicKeys(ctx context.Context) ([]oidcissuer.PublicKey, error) {
 	resp, err := c.call(ctx, request{V: ProtocolVersion, Op: "keys"})
@@ -302,6 +331,8 @@ func (c *Client) call(ctx context.Context, req request) (response, error) {
 		return response{}, fmt.Errorf("signerd.Client: %w", oidcissuer.ErrClaimsRefused)
 	case ErrPeerRefusedCode:
 		return response{}, ErrPeerRefused
+	case ErrBadRequestCode:
+		return response{}, fmt.Errorf("signerd.Client: %w", errBadRequest)
 	default:
 		return response{}, fmt.Errorf("signerd.Client: signer answered %s", resp.Error)
 	}

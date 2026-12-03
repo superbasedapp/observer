@@ -72,6 +72,9 @@ type plan struct {
 	// base, known only when the machine answered discovery.
 	onlineDashboard string
 	localDashboard  string
+	// sdkHeld is the SDK-held file's record when it was read and valid
+	// (its AI Apps seam lines); nil otherwise.
+	sdkHeld *credRecord
 }
 
 func (p *plan) onlineHeaders() map[string]string {
@@ -441,6 +444,7 @@ func resolvePlan(s Settings, env envFunc, ex explicitInputs) *plan {
 		sdkFile:         held.info(keySource),
 		onlineDashboard: onlineDashboard,
 		localDashboard:  localDashboard,
+		sdkHeld:         held.record(),
 	}
 }
 

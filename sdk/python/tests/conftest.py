@@ -129,6 +129,16 @@ class Stub:
     def paths(self, method=None):
         return [r["path"].split("?", 1)[0] for r in self.requests if method is None or r["method"] == method]
 
+    def last(self, path, method="POST"):
+        """The last ``method path`` request (query string ignored). Use it,
+        never ``requests[-1]``, after an admit on the org route: that admit
+        sends the background POST /v1/sdk/policy/state report, which may land
+        after the request a test means to read."""
+        for r in reversed(self.requests):
+            if r["method"] == method and r["path"].split("?", 1)[0] == path:
+                return r
+        raise AssertionError("no %s %s request in %s" % (method, path, self.paths()))
+
     def close(self):
         self.server.shutdown()
         self.server.server_close()

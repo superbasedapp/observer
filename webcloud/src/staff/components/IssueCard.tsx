@@ -167,6 +167,7 @@ function RequestLine({
         Requested by {actorLabel(r.requested_by, self)} {relativeTime(r.requested_at, now)}
         {r.done_at ? `, finished ${relativeTime(r.done_at, now)}` : ""}
       </div>
+      {v.detail && <div className="whitespace-pre-wrap font-mono text-[11px] text-fg-2">{v.detail}</div>}
       {r.reason && <div className="whitespace-pre-wrap text-[11.5px] text-fg-2">Reason: {r.reason}</div>}
     </div>
   );

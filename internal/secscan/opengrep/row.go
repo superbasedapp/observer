@@ -28,14 +28,16 @@ const (
 // shim (the runner's resolver excludes the command-wrapping shims), never a
 // bare PATH lookup by the runner.
 var Spec = integration.BinaryResolveSpec{
-	Names: integration.BinaryNames{Unix: []string{"opengrep"}, Windows: []string{"opengrep.exe"}},
+	Names:      integration.BinaryNames{Unix: []string{"opengrep"}, Windows: []string{"opengrep.exe"}},
+	NoNpmProbe: true,
 }
 
 // GitSpec is the git Opengrep runs (git ls-files in a full scan, the
 // baseline in a diff scope); its directory is the only one on Opengrep's
 // PATH.
 var GitSpec = integration.BinaryResolveSpec{
-	Names: integration.BinaryNames{Unix: []string{"git"}, Windows: []string{"git.exe"}},
+	Names:      integration.BinaryNames{Unix: []string{"git"}, Windows: []string{"git.exe"}},
+	NoNpmProbe: true,
 }
 
 // Jobs bounds -j. The children cap scales with it (JSP-8: 33 opengrep-core

@@ -179,11 +179,14 @@ func TestToggleTableDefaultOn(t *testing.T) {
 		{"except, on, remove one", exceptAB, orgB, true, true, exceptA, ""},
 		{"except, on, the last: the row goes", exceptA, orgA, true, true, "", ""},
 		{"except, on, not listed", exceptA, orgB, true, false, exceptA, ""},
-		{"named (a beta allow list), on, add", namedA, orgB, true, true, namedAB, ""},
-		{"named, off, remove one", namedAB, orgB, false, true, namedA, ""},
-		{"named, off, the last: off, never the floor", namedA, orgA, false, true, `{"reach":"off"}`, ""},
-		{"named, off, not listed", namedA, orgB, false, false, namedA, ""},
-		{"off, on", `{"reach":"off"}`, orgA, true, true, namedA, ""},
+		// L-453: a named row (the pre-roll beta list) reads as the floor, so
+		// every org is already on, and off for one org replaces it with a
+		// deny list; never a named allow list.
+		{"named (the beta list), on, not listed: already on", namedA, orgB, true, false, namedA, ""},
+		{"named, on, listed: already on", namedAB, orgA, true, false, namedAB, ""},
+		{"named, off, listed: deny", namedAB, orgB, false, true, `{"reach":"except","orgs":["` + orgB + `"]}`, ""},
+		{"named, off, not listed: deny", namedA, orgB, false, true, `{"reach":"except","orgs":["` + orgB + `"]}`, ""},
+		{"off, on: refused, never one org alone", `{"reach":"off"}`, orgA, true, false, "", "never opened to one org alone"},
 		{"off, off", `{"reach":"off"}`, orgA, false, false, `{"reach":"off"}`, ""},
 		{"cohort, off", `{"reach":"cohort","cohort":"ring-1"}`, orgA, false, false, "", "cohort"},
 	}
@@ -229,6 +232,58 @@ func TestToggleTableDefaultOn(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestFloorOrgComponentsAreDefaultOnForAll (L-453): every per-org component
+// on the launch floor is one a host reads a named row of as the floor, so
+// the toggle table's deny-only floor rows and the host's evaluation agree.
+func TestFloorOrgComponentsAreDefaultOnForAll(t *testing.T) {
+	t.Parallel()
+	for _, c := range OrgComponents() {
+		if c.DefaultOn != components.DefaultOnForAll(c.ID) {
+			t.Errorf("%s: on the floor %v, default-on for all %v", c.ID, c.DefaultOn, components.DefaultOnForAll(c.ID))
+		}
+	}
+}
+
+// TestToggleNeverNamesAFloorComponent (L-453): for every stored reach, org
+// and wanted state, toggling a component on the launch floor never writes a
+// named allow list, with the except reach on or off.
+func TestToggleNeverNamesAFloorComponent(t *testing.T) {
+	t.Parallel()
+	stored := []string{
+		"",
+		`{"reach":"stage-default"}`, `{"reach":"off"}`,
+		`{"reach":"named","orgs":["` + orgA + `"]}`,
+		`{"reach":"named","orgs":["` + orgB + `","` + orgA + `"]}`,
+		`{"reach":"except","orgs":["` + orgA + `"]}`,
+		`{"reach":"except","orgs":["` + orgB + `","` + orgA + `"]}`,
+	}
+	for _, c := range OrgComponents() {
+		if !c.DefaultOn {
+			continue
+		}
+		for _, cur := range stored {
+			var current []byte
+			if cur != "" {
+				current = []byte(cur)
+			}
+			for _, org := range []string{orgA, orgB} {
+				for _, on := range []bool{true, false} {
+					for _, except := range []bool{true, false} {
+						got, err := ToggleWith(c.ID, current, org, on, Options{ExceptReach: except})
+						if err != nil || !got.Changed || got.Value == nil {
+							continue
+						}
+						var v reachValue
+						if derr := decodeStrict(got.Value, &v); derr != nil || v.Reach == pc.ReachNamed || v.Reach == pc.ReachOff {
+							t.Errorf("%s from %s, org %s on=%v except=%v wrote %s", c.ID, cur, org, on, except, got.Value)
+						}
+					}
+				}
+			}
+		}
 	}
 }
 

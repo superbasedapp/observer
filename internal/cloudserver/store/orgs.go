@@ -166,7 +166,7 @@ var reservedOrgSlugs = map[string]bool{
 	"demo": true, "dev": true, "docs": true, "help": true, "id": true,
 	"login": true, "mail": true, "mcp": true, "oauth": true, "oauth2": true,
 	"observer": true, "oidc": true, "org": true, "platform": true, "portal": true,
-	"prod": true, "root": true, "security": true, "signin": true, "signup": true,
+	"prod": true, "relay": true, "root": true, "security": true, "signin": true, "signup": true,
 	"sso": true, "staff": true, "staging": true, "static": true, "status": true,
 	"superbased": true, "support": true, "system": true, "test": true, "www": true,
 }

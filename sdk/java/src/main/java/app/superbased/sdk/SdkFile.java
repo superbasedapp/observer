@@ -46,6 +46,14 @@ final class SdkFile {
   static final String NAME = "sdk-credential";
   static final int LIMIT = 4096;
   static final Duration EXPIRY_WARNING = Duration.ofDays(14);
+  /** The AI Apps seam lines setup writes after dashboard_url (fixtures/setup/sdk-credential-file-seam.json). */
+  static final String ADMISSION_ROUTE_FIELD = "admission_route";
+  static final String POLICY_KEY_PIN_FIELD = "policy_key_pin";
+  static final String ORG_ID_FIELD = "org_id";
+  /** The app the key is bound to (contract 2.1): the signed policy binding's subject. */
+  static final String SERVICE_FIELD = "service";
+
+  static final String ENVIRONMENT_ID_FIELD = "environment_id";
 
   /** The destination source (rung 3) and the credential source (record 3) the file gives. */
   static final String SOURCE = "sdk_file";
@@ -137,6 +145,12 @@ final class SdkFile {
     Instant expiresAt;
     String expiresRaw = "";
     String gatewayIssue = "";
+    /** The AI Apps seam lines (ai-apps-seam contract 2.2, 2.7); "" when absent. */
+    String admissionRoute = "";
+    String policyKeyPin = "";
+    String orgId = "";
+    String service = "";
+    String environmentId = "";
     /** The names whose line was ignored, in file order. */
     final List<String> ignored = new ArrayList<>();
     /** Why each was ignored. */
@@ -248,6 +262,20 @@ final class SdkFile {
         r.dashboardUrl = Http.stripRight(u, '/');
       } else {
         r.ignore("dashboard_url", "the SDK credential file names a dashboard address that is not usable (" + p + "); it is ignored");
+      }
+    }
+    r.admissionRoute = fields.getOrDefault(ADMISSION_ROUTE_FIELD, "").toLowerCase(Locale.ROOT);
+    r.orgId = fields.getOrDefault(ORG_ID_FIELD, "");
+    r.service = fields.getOrDefault(SERVICE_FIELD, "").strip();
+    r.environmentId = fields.getOrDefault(ENVIRONMENT_ID_FIELD, "").strip();
+    String pin = fields.getOrDefault(POLICY_KEY_PIN_FIELD, "").toLowerCase(Locale.ROOT);
+    if (!pin.isEmpty()) {
+      if (pin.matches("[0-9a-f]{64}")) {
+        r.policyKeyPin = pin;
+      } else {
+        r.ignore(
+            POLICY_KEY_PIN_FIELD,
+            "the SDK credential file's policy_key_pin is not a hex sha256; it is ignored (run superbased-sdk setup again)");
       }
     }
     if (fields.containsKey("expires_at")) {

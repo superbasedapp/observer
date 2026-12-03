@@ -1021,21 +1021,19 @@ func TestAuthedTokenSelfHeal(t *testing.T) {
 			wantExchanges: 0, wantAuthed: 1, wantToken: "tok-0", wantLastBear: "tok-0",
 		},
 		{
-			name:          "refresh fails: honest login error, no retry, no exchange reaches the server",
+			name:          "no WorkOS identity: the device-key renewal is tried (an older cloud has none), no retry, no exchange reaches the server",
 			script:        []func(http.ResponseWriter){respondTokenRejected, respondResultsOK},
 			broker:        &StubBroker{Err: ErrNoIdentity},
 			wantErr:       ErrSignInExpired,
 			wantFail:      true,
-			wantAPIErr:    true,
 			wantExchanges: 0, wantAuthed: 1, wantToken: "tok-0", wantLastBear: "tok-0",
 		},
 		{
-			name:          "no broker configured: honest login error, no retry",
+			name:          "no broker configured: the device-key renewal is tried, no retry",
 			script:        []func(http.ResponseWriter){respondTokenRejected, respondResultsOK},
 			broker:        nil,
 			wantErr:       ErrSignInExpired,
 			wantFail:      true,
-			wantAPIErr:    true,
 			wantExchanges: 0, wantAuthed: 1, wantToken: "tok-0", wantLastBear: "tok-0",
 		},
 	}
@@ -1065,7 +1063,16 @@ func TestAuthedTokenSelfHeal(t *testing.T) {
 					t.Errorf("the surfaced error must still carry the 401 APIError, got %v", err)
 				}
 			}
-			if errors.Is(err, ErrSignInExpired) && !strings.Contains(err.Error(), "observer cloud login") {
+			// An expired sign-in names its recovery: `observer cloud login` for a
+			// WorkOS sign-in, never for one that ended on the device-key path
+			// (RELAY-LT-1).
+			var ended *SignInEndedError
+			switch {
+			case errors.As(err, &ended):
+				if strings.Contains(err.Error(), "cloud login") || !strings.Contains(err.Error(), "observer connect") {
+					t.Errorf("a device-key sign-in end must point at observer connect, got %q", err)
+				}
+			case errors.Is(err, ErrSignInExpired) && !strings.Contains(err.Error(), "observer cloud login"):
 				t.Errorf("an expired sign-in must tell the user to log in again, got %q", err)
 			}
 			_, exchanges, authed := hs.counts()

@@ -6,7 +6,8 @@ import type { ConnectFlow } from "@/lib/useConnectFlow";
 
 // ConnectProgressBlock shows the connect flow in plain words (Getting
 // started v2): "Waiting for approval in your browser... code KTRW-4821",
-// with the approval page link for when the browser blocked the new tab,
+// with the "Open approval page" button for when no tab opened by itself
+// (lib/approvalTab.ts: a tab opens only with the approval address in it),
 // the code-entry address for a machine with no browser, and Stop. After
 // the flow ends it shows how it ended, and the start or cancel request's
 // own error (a refusal) when there is one. Renders nothing while idle.

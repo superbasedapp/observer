@@ -343,6 +343,10 @@ class BehaviourCasesTest extends SdkTestBase {
       case "env_org_url":
         Env.set("SUPERBASED_ORG_URL", host);
         break;
+      case "machine":
+        // With no route admit() makes no call (ai-apps-seam 2.7): the edge route is named.
+        Env.set("SUPERBASED_ADMISSION_ROUTE", "edge");
+        break;
       default:
         break;
     }

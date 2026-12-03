@@ -63,6 +63,14 @@ var auditEvents = []string{
 	"deletion_requested",
 	"device_logout",
 	"device_personal_org_ensured",
+	"device_renew_bearer_missing",
+	"device_renew_pop_failed",
+	"device_renew_rate_limited",
+	"device_renew_replay",
+	"device_renew_token_unknown",
+	"device_renew_unavailable",
+	"device_token_renewed",
+	"device_token_renewed_repeat",
 	"exchange_account_suspended",
 	"exchange_bad_signature",
 	"exchange_device_approval_required",
@@ -167,6 +175,7 @@ var auditEvents = []string{
 // first, so a narrower family wins; an exact name above always wins.
 var auditFamilies = []string{
 	"community_contribution_stored_grant_",
+	"device_renew_refused_",
 	"result_correction_replayed_",
 	"result_correction_applied_",
 	"portal_step_up_granted_",

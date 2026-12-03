@@ -311,7 +311,7 @@ func TestUnresolvedRegistrationsAreOutsideTheFamilies(t *testing.T) {
 // routes never retire.
 func TestPersonalPlaneKeptRowsAreTheBriefs(t *testing.T) {
 	mustKeep := []string{
-		"GET /v1/auth/nonce", "POST /v1/auth/exchange", "GET /v1/devices", "DELETE /v1/devices/{id}",
+		"GET /v1/auth/nonce", "POST /v1/auth/exchange", "POST /v1/auth/renew", "GET /v1/devices", "DELETE /v1/devices/{id}",
 		"GET /v1/consents", "PUT /v1/consents", "POST /v1/logout", "POST /v1/deletion-requests",
 		"POST /v1/export", "GET /v1/exports/{id}", "GET /v1/orgs", "POST /v1/orgs/personal:ensure",
 		"GET /portal/api/sessions/browser", "POST /portal/api/sessions/browser/revoke-all",

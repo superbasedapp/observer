@@ -15,7 +15,7 @@ import threading
 import time
 from typing import Any, Dict, Mapping, Optional, Tuple
 
-from . import _http, _planrefusal
+from . import _http, _planrefusal, _seam
 
 DEFAULT_ADMISSION_ENDPOINT = "http://127.0.0.1:8081/api/obs/admission/check"
 SDK_ADMIT_PATH = "/v1/sdk/admit"
@@ -205,6 +205,7 @@ _FIXES: Tuple[Tuple[str, int, int, str, str], ...] = (
     (TIMEOUT, 0, 999, "no answer within the timeout: raise timeout=, or check the server", ""),
     (TRANSPORT, 0, 999, "nothing answered at this address: check the URL and that Observer is running", ""),
     (BAD_RESPONSE, 0, 999, "the address did not answer like an admission check: check the URL", ""),
+    (_seam.ROUTE_NOT_CONFIGURED, 0, 999, "no admission route is set, so nothing was checked: run superbased-sdk setup, or set SUPERBASED_ADMISSION_ROUTE (in-sdk, org, edge or both); see " + _seam.DOCS_ROUTE, ""),
     (ADMISSION_OFF, 0, 999, "your organization has no admission policy for AI Apps (mode off): ask an admin to turn admission on, or use destination both so this machine's policy applies", ""),
 )
 
@@ -438,6 +439,10 @@ def _stamp_span(v: Verdict) -> None:
             sp.set_attribute("sbo.admission.verdict_id", v.verdict_id)
         if v.degraded:
             sp.set_attribute("sbo.admission.degraded", v.degraded)
+        st = route_state()
+        sp.set_attribute(_seam.ATTR_ROUTE, st.route)
+        sp.set_attribute(_seam.ATTR_ROUTE_SOURCE, st.source)
+        sp.set_attribute(_seam.ATTR_POLICY_VERSION, st.policy.version if st.policy is not None else 0)
     except Exception:  # noqa: BLE001
         pass
 
@@ -461,6 +466,10 @@ def admit(
     run_id: Optional[str] = None,
     reviewer: Optional[str] = None,
     defer: bool = False,
+    model: Optional[str] = None,
+    models: Optional[Any] = None,
+    provider: Optional[str] = None,
+    tags: Optional[Any] = None,
 ) -> Verdict:
     """Check an incoming user message against the app's admission policy
     BEFORE running the agent, and get an allow/flag/ask/deny verdict::
@@ -516,6 +525,10 @@ def admit(
             fail_closed=closed,
             started=started,
             defer_fields=_defer_fields(tool, args, run_id, reviewer, defer),
+            model=model,
+            models=models,
+            provider=provider,
+            tags=tags,
         )
     except Exception as exc:  # noqa: BLE001 - the last line of defence: never raise into the host
         v = _degraded(BAD_RESPONSE, fail_closed=closed, error=f"{type(exc).__name__}: {exc}", started=started)
@@ -582,7 +595,38 @@ def _machine_admission_url() -> str:
 def _admit(message: Any, *, started: float, **kw: Any) -> Verdict:
     env = os.environ
     fail_closed = bool(kw["fail_closed"])  # resolved by admit()
+    explicit = bool(kw["endpoint"] or kw["org_url"] or (env.get("SUPERBASED_ADMISSION_ENDPOINT") or "").strip())
+    st = route_state()
+    if not explicit:
+        _announce(st)
+        if st.route == _seam.NONE:
+            # No route configured: no check and no network call (never a
+            # silent 127.0.0.1:8081 fallback).
+            v = _degraded(_seam.ROUTE_NOT_CONFIGURED, fail_closed=fail_closed, error=_seam.ROUTE_NONE_REASON, started=started)
+            v.reason = _seam.ROUTE_NONE_REASON
+            note_degraded(v, "")
+            _stamp_span(v)
+            return v
+        if st.route == _seam.IN_SDK:
+            local = _in_sdk(message, kw, env, fail_closed, started, st)
+            if local is not None:
+                _stamp_span(local)
+                return local
     url, origin, init_key = _resolve_url(kw["endpoint"], kw["org_url"], env)
+    if not explicit and st.route in (_seam.ORG, _seam.IN_SDK) and st.gateway:
+        url, origin = st.gateway + SDK_ADMIT_PATH, ORG
+        if st.route == _seam.ORG:
+            report_state(st)
+    elif not explicit and st.route == _seam.ORG:
+        # A legacy online destination with no gateway or key: no check and no
+        # call to this machine (never a silent fallback).
+        v = _degraded(_seam.ROUTE_NOT_CONFIGURED, fail_closed=fail_closed, error=_seam.ROUTE_ORG_MISSING, started=started)
+        v.reason = _seam.ROUTE_ORG_MISSING
+        note_degraded(v, "")
+        _stamp_span(v)
+        return v
+    elif not explicit and st.route == _seam.EDGE:
+        url, origin, init_key = _machine_admission_url(), MACHINE, ""
 
     # Identity: the argument, else the request scope (propagate_attributes),
     # else init()'s process-wide value (contract section 2).
@@ -599,12 +643,22 @@ def _admit(message: Any, *, started: float, **kw: Any) -> Verdict:
         "trace_id": kw["trace_id"] or _current_trace_id(),
         "request_id": kw["request_id"] or "",
     }
-    # The app approval fields go to the org's admit route only, never to a
-    # machine (W3-APPROVALS); the fallback below sends the plain payload.
+    # The request subject the policy's selector and allow-lists read (C11):
+    # sent only when the caller set it.
+    for name in ("model", "provider"):
+        if kw.get(name):
+            fields[name] = str(kw[name])
+    for name in ("models", "tags"):
+        if kw.get(name):
+            fields[name] = [str(x) for x in kw[name]]
+    # The app approval fields and this process's instance id (the org
+    # check's rate.per_instance bucket, apps seam P7) go to the org's admit
+    # route only, never to a machine (W3-APPROVALS); the fallback below sends
+    # the plain payload.
     payload = json.dumps(fields).encode("utf-8")
     first = payload
-    if _is_org_admission(url, origin) and kw["defer_fields"]:
-        first = json.dumps(dict(fields, **kw["defer_fields"])).encode("utf-8")
+    if _is_org_admission(url, origin):
+        first = json.dumps(dict(fields, instance_id=_instance_id(), **(kw["defer_fields"] or {}))).encode("utf-8")
 
     v = _post(url, origin, init_key, first, kw, env, fail_closed, started)
     if origin in (ORG, PLAN_ORG) and not v.degraded and v.mode == "off":
@@ -705,3 +759,268 @@ def _post(url: str, origin: str, init_key: str, payload: bytes, kw: Mapping[str,
     v = Verdict(data)
     v.http_status = status
     return v
+
+
+# --- admission route (contract ai-apps-seam 2.2, 2.3, 2.7) -------------------------
+
+
+class RouteState:
+    """The route resolved at init (or from the environment before init),
+    plus the in-SDK policy and lease clients."""
+
+    def __init__(self, route: str, source: str, gateway: str = "", key: str = "", policy: Optional[_seam.PolicyClient] = None) -> None:
+        self.route = route
+        self.source = source
+        self.gateway = gateway
+        self._key = key
+        self.policy = policy
+        self.bucket = _seam.RateBucket()
+        self.lease: Optional[_seam.LeaseClient] = None
+        self.pulled_at = 0.0
+        self.announced_version = 0
+        self.announced = False
+        self.reported_sig = ""
+        self.reported_at = 0.0
+        self.lock = threading.Lock()
+
+
+_ROUTE: Optional[RouteState] = None
+POLICY_REFRESH_SECONDS = 60.0
+
+
+def _log_line(line: str) -> None:
+    LOG.warning(line)
+
+
+def configure_route(plan: Any, env: Mapping[str, str], argument: Optional[str], pin_argument: Optional[str] = None) -> RouteState:
+    """Resolve and announce the admission route for ``plan`` (init())."""
+    global _ROUTE
+    route, source = _seam.resolve_route(argument, env.get(_seam.ENV_ROUTE), plan.sdk_route, plan.destination, plan.source)
+    gateway = plan.gateway_url if plan.online_ready else ""
+    if route in (_seam.IN_SDK, _seam.ORG) and not gateway and source != _seam.SRC_LEGACY:
+        raise ValueError(
+            f"superbased: admission route {route} needs the organization's gateway and an SDK key: run "
+            "superbased-sdk setup, or set SUPERBASED_ORG_URL and SUPERBASED_API_KEY; see " + _seam.DOCS_ROUTE
+        )
+    policy = None
+    if route == _seam.IN_SDK:
+        pin = (pin_argument or env.get(_seam.ENV_PIN) or plan.policy_key_pin or "").strip().lower()
+        org_id = (env.get(_seam.ENV_ORG_ID) or plan.org_id or "").strip()
+        # The bound app comes as a pair: the environment's, else the file's.
+        service = getattr(plan, "bound_service", "") or ""
+        environment_id = getattr(plan, "bound_environment_id", "") or ""
+        if (env.get(_seam.ENV_BOUND_SERVICE) or "").strip():
+            service, environment_id = env[_seam.ENV_BOUND_SERVICE], env.get(_seam.ENV_BOUND_ENVIRONMENT_ID) or ""
+        service, environment_id = service.strip(), environment_id.strip()
+        warning = _seam.seam_credential_warning(pin, org_id, service)
+        if warning:
+            _log_line(warning)
+            pin = ""
+        policy = _seam.PolicyClient(
+            gateway, plan._key, pin, org_id, _fetch, log=_log_line,
+            service=service, environment_id=environment_id,
+            # Next to the SDK-held credential file this plan read (or would).
+            floor_path=_seam.policy_floor_path(str(dict(getattr(plan, "sdk_file", ()) or ()).get("path") or "")),
+        )
+    _ROUTE = RouteState(route, source, gateway, plan._key, policy)
+    # A configured route is announced at init; a derived one (legacy
+    # destination, or none) at the first admit(), so an app that never
+    # admits logs nothing new.
+    if source in (_seam.SRC_ARGUMENT, _seam.SRC_ENV, _seam.SRC_SDK_FILE):
+        _announce(_ROUTE)
+    return _ROUTE
+
+
+def _announce(st: "RouteState") -> None:
+    if not st.announced:
+        st.announced = True
+        LOG.info(_seam.announce_line(st.route, st.source))
+
+
+def route_state() -> RouteState:
+    """The configured route; before init(), the environment's (else none)."""
+    if _ROUTE is not None:
+        return _ROUTE
+    # SUPERBASED_ORG_URL alone is the legacy inferred online destination.
+    org_env = (os.environ.get("SUPERBASED_ORG_URL") or "").strip()
+    try:
+        route, source = _seam.resolve_route(None, os.environ.get(_seam.ENV_ROUTE), None, "online" if org_env else "", "inferred" if org_env else _seam.SRC_DEFAULT)
+    except _seam.RouteError:
+        route, source = _seam.NONE, _seam.SRC_DEFAULT
+    if route in (_seam.IN_SDK, _seam.ORG):
+        org = (os.environ.get("SUPERBASED_ORG_URL") or "").strip().rstrip("/")
+        return RouteState(route if route == _seam.ORG else _seam.ORG, source, org, os.environ.get("SUPERBASED_API_KEY") or "")
+    return RouteState(route, source)
+
+
+def reset_route_for_tests() -> None:
+    global _ROUTE
+    _ROUTE = None
+
+
+def _fetch(method: str, url: str, headers: Mapping[str, str], body: Optional[bytes]) -> Tuple[int, Mapping[str, str], bytes]:
+    import urllib.error
+    import urllib.request
+
+    req = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
+    try:
+        with _http._opener(_http.is_loopback_url(url)).open(req, timeout=5.0) as resp:
+            return getattr(resp, "status", 200), dict(resp.headers.items()), resp.read(1 << 20)
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers.items()) if exc.headers else {}, b""
+
+
+def _instance_id() -> str:
+    global _INSTANCE
+    if not _INSTANCE:
+        _INSTANCE = os.urandom(8).hex()
+    return _INSTANCE
+
+
+_INSTANCE = ""
+
+
+def _lease_post(st: RouteState) -> Any:
+    def post(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        try:
+            status, _, raw = _fetch(
+                "POST", st.gateway + "/v1/sdk/lease",
+                {"Authorization": "Bearer " + st._key, "Content-Type": "application/json", "Accept": "application/json"},
+                json.dumps(body).encode("utf-8"),
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        if status != 200:
+            return None
+        try:
+            d = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            return None
+        return d if isinstance(d, dict) else None
+
+    return post
+
+
+def _in_sdk(message: Any, kw: Mapping[str, Any], env: Mapping[str, str], fail_closed: bool, started: float, st: RouteState) -> Optional[Verdict]:
+    """The in-SDK check, or None when the request goes to the org check
+    (judged or refused policy, no pin, nothing applied, a strict cap)."""
+    pol = st.policy
+    if pol is None or not pol.pin:
+        return None
+    now = time.monotonic()
+    if now - st.pulled_at >= POLICY_REFRESH_SECONDS or st.pulled_at == 0.0:
+        st.pulled_at = now
+        pol.refresh()
+        if pol.version and pol.version != st.announced_version:
+            st.announced_version = pol.version
+            LOG.info(_seam.announce_line(st.route, st.source, pol.version))
+        report_state(st)
+    acc = pol.accepted
+    if acc is None or acc.get("judged"):
+        return None
+    if st.lease is None:
+        st.lease = _seam.LeaseClient(_lease_post(st), _instance_id())
+        st.lease.acquire()
+    where, reason, degraded = st.lease.check()
+    if where == "org":
+        return None
+    if where == "deny":
+        return Verdict(None, allowed=False, decision="deny", severity="warn", criterion="budget.lease", reason=reason, mode="enforce", latency_ms=int((time.monotonic() - started) * 1000))
+    scope = _scope_values()
+    req = {
+        "text": "" if message is None else str(message),
+        # The applies_to subject is the verified bound service (finding M1),
+        # never the app's own service.name.
+        "service": acc.get("service") or "",
+        "key_id": (st._key.partition(".")[0] if st._key else ""),
+        "model": kw.get("model") or "",
+        "models": list(kw.get("models") or []),
+        "provider": kw.get("provider") or "",
+        "tags": list(kw.get("tags") or scope.get("tags") or []),
+    }
+    r = _seam.evaluate(acc["body"], req, st.bucket)
+    v = Verdict(
+        None,
+        allowed=r["allowed"],
+        decision=r["decision"],
+        severity=r["severity"],
+        criterion=r["criterion"],
+        reason=r["reason"],
+        mode=r["mode"],
+        degraded=r["degraded"] or degraded,
+        retry_after_ms=r["retry_after_ms"],
+        latency_ms=int((time.monotonic() - started) * 1000),
+    )
+    return v
+
+
+# --- policy state report (contract 2.4) and the lease draw (2.3) ------------------
+
+STATE_REPORT_EVERY_SECONDS = 3600.0
+
+
+def state_report_body(st: RouteState) -> Dict[str, Any]:
+    """The POST /v1/sdk/policy/state body for ``st`` (status none off in-sdk)."""
+    from . import __version__
+
+    if st.policy is not None:
+        return st.policy.state_report(_instance_id(), st.route, st.source, "python", __version__)
+    return {
+        "family": "admission.input", "instance_id": _instance_id(), "route": st.route, "route_source": st.source,
+        "applied_version": 0, "status": "none", "capabilities": list(_seam.ADVERTISED),
+        "sdk_lang": "python", "sdk_version": __version__,
+    }
+
+
+def report_state(st: RouteState) -> None:
+    """Send the state report on a status or version change and at most once
+    an hour otherwise, off the request path. Only with a gateway and a key
+    (an edge or unconfigured route has no one to tell)."""
+    if not st.gateway or not st._key:
+        return
+    body = state_report_body(st)
+    sig = "%s|%s|%s" % (body.get("status"), body.get("applied_version"), body.get("reject_code", ""))
+    now = time.monotonic()
+    with st.lock:
+        if sig == st.reported_sig and st.reported_at and now - st.reported_at < STATE_REPORT_EVERY_SECONDS:
+            return
+        st.reported_sig, st.reported_at = sig, now
+    raw = json.dumps(body).encode("utf-8")
+    fetch = _fetch
+
+    def send() -> None:
+        try:
+            fetch("POST", st.gateway + "/v1/sdk/policy/state",
+                  {"Authorization": "Bearer " + st._key, "Content-Type": "application/json", "Accept": "application/json"}, raw)
+        except Exception:  # noqa: BLE001 - retried at the next change or hour
+            pass
+
+    threading.Thread(target=send, name="superbased-policy-state", daemon=True).start()
+
+
+def draw_from_span(span: Any) -> None:
+    """Draw a finished LLM span's tokens from the held slices: its
+    gen_ai.usage.total_tokens, else input + output. Spans set_usage() and
+    auto-instrumentation write both reach here."""
+    st = _ROUTE
+    if st is None or st.lease is None or not st.lease.leases:
+        return
+    try:
+        attrs = getattr(span, "attributes", None) or {}
+        total = attrs.get("gen_ai.usage.total_tokens")
+        if total is None:
+            total = int(attrs.get("gen_ai.usage.input_tokens") or 0) + int(attrs.get("gen_ai.usage.output_tokens") or 0)
+        if int(total) > 0:
+            st.lease.record(int(total))
+    except Exception:  # noqa: BLE001 - a draw never breaks export
+        pass
+
+
+def release_leases() -> None:
+    """Settle the held slices at what was spent (shutdown)."""
+    st = _ROUTE
+    if st is not None and st.lease is not None:
+        try:
+            st.lease.release()
+        except Exception:  # noqa: BLE001 - the org reclaims it at its TTL
+            pass

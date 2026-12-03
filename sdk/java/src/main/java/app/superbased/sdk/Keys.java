@@ -110,6 +110,12 @@ public final class Keys {
   public static final String ADMISSION_DECISION = "sbo.admission.decision";
   public static final String ADMISSION_VERDICT_ID = "sbo.admission.verdict_id";
   public static final String ADMISSION_DEGRADED = "sbo.admission.degraded";
+  /** The admission route a verdict came from (ai-apps-seam contract 2.7). */
+  public static final String ADMISSION_ROUTE = "sbo.admission.route";
+  /** Where that route was set: argument, env, sdk_file, legacy_destination or default. */
+  public static final String ADMISSION_ROUTE_SOURCE = "sbo.admission.route_source";
+  /** The in-SDK policy version applied (0 when none). */
+  public static final String ADMISSION_POLICY_VERSION = "sbo.admission.policy_version";
   public static final String PROMPT_NAME = "sbo.prompt.name";
   public static final String PROMPT_VERSION = "sbo.prompt.version";
   public static final String PROMPT_LABEL = "sbo.prompt.label";

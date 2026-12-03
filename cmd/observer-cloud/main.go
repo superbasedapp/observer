@@ -810,6 +810,12 @@ func newServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The browser-connected sign-in renewal's idle limit and incident
+			// switch (SBCI_DEVICE_RENEW_IDLE; CLOUD-RENEW-1).
+			renewIdle, renewOff, err := renewServeConfig(os.Getenv)
+			if err != nil {
+				return err
+			}
 			apiServer := api.New(api.Options{
 				Metrics:            metricsReg,
 				Store:              s,
@@ -837,6 +843,8 @@ func newServeCmd() *cobra.Command {
 				// (relay.superbased.app).
 				RelayEnabled:        relayOn,
 				RelayHost:           relayHost,
+				DeviceRenewIdle:     renewIdle,
+				DeviceRenewOff:      renewOff,
 				PortalWorkOSEnabled: workosBrowserLeg,
 				WorkOSClientID:      workos.ClientID,
 				WorkOSAPIKey:        workos.APIKey,

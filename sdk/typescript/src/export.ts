@@ -14,6 +14,7 @@ import { K } from "./attrs.js";
 import { normalizeTags, scopeAttributes } from "./context.js";
 import { noteExported, noteRefused } from "./firsttrace.js";
 import { notePlanRefusal, parsePlanRefusal, planRefusalStats } from "./planrefusal.js";
+import { watchEnd, watchStart } from "./missedcalls.js";
 import { runtime } from "./runtime.js";
 import { applyPolicy, policyStats, type ExportPolicy } from "./policy.js";
 
@@ -269,6 +270,8 @@ export class SwitchableProcessor implements SpanProcessor {
   onStart(span: Span, ctx: Context): void {
     const d = this.delegate;
     if (!d) return;
+    // A provider call no model span encloses is warned about at its end (L-455).
+    watchStart(span);
     try {
       const svc = (span as unknown as { resource?: { attributes?: Record<string, unknown> } }).resource?.attributes?.["service.name"];
       if (typeof svc === "string") runtime.resourceService = svc;
@@ -289,8 +292,16 @@ export class SwitchableProcessor implements SpanProcessor {
   }
 
   onEnd(span: ReadableSpan): void {
+    // The app's token budget leases draw every finished LLM span's tokens,
+    // exported or not (ai-apps-seam 2.3).
+    try {
+      runtime.spanEndHook?.(span.attributes as Record<string, unknown>);
+    } catch {
+      // a draw never breaks export
+    }
     const d = this.delegate;
     if (!d) return;
+    watchEnd(span);
     let out: ReadableSpan | null = span;
     try {
       out = applyPolicy(span, this.policy);

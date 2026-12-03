@@ -126,6 +126,67 @@ func NewEnv(opts Options) toolresolve.Env {
 	return env
 }
 
+// sharedEnvTTL is how long SharedEnv keeps one Env: its login-shell PATH
+// capture and its `npm prefix -g` probe are paid once per TTL for the whole
+// process, and a tool installed into a new prefix is still seen within it
+// without a daemon restart.
+const sharedEnvTTL = 5 * time.Minute
+
+// sharedEnvKey is the process environment a shared Env was built under: the
+// variables NewEnv reads into the Env itself (PATH into ProcessPath, the home
+// into Home and the shim exclusion, SHELL into the login capture). When any
+// of them changes, the cached Env describes a different process environment,
+// so SharedEnv rebuilds rather than keep resolving against the old one (a
+// test's t.Setenv("PATH"), a caller that edits PATH in-process).
+type sharedEnvKey struct {
+	path, home, userProfile, shell string
+}
+
+// currentSharedEnvKey reads the variables sharedEnvKey names: four getenv
+// reads, cheap enough for every SharedEnv call.
+func currentSharedEnvKey() sharedEnvKey {
+	return sharedEnvKey{
+		path:        os.Getenv("PATH"),
+		home:        os.Getenv("HOME"),
+		userProfile: os.Getenv("USERPROFILE"),
+		shell:       os.Getenv("SHELL"),
+	}
+}
+
+// sharedEnv is SharedEnv's state.
+var sharedEnv struct {
+	mu    sync.Mutex
+	env   toolresolve.Env
+	built time.Time
+	key   sharedEnvKey
+	ok    bool
+}
+
+// sharedEnvNow is SharedEnv's clock (tests).
+var sharedEnvNow = time.Now
+
+// newSharedEnv builds SharedEnv's Env (tests count it).
+var newSharedEnv = func() toolresolve.Env { return NewEnv(Options{}) }
+
+// SharedEnv is the process-wide default Env (NewEnv(Options{})), rebuilt
+// after sharedEnvTTL, and at once whenever PATH, HOME, USERPROFILE or SHELL
+// differ from the values it was built under. Every caller that would
+// otherwise build a default Env per use (a runner per git call, a probe per
+// dashboard snapshot) shares it, so the login-shell capture and the npm
+// probe run once per TTL rather than once per call (daemon CPU lane,
+// 2026-12-02: the opengrep git helper built a runner, and so an Env and a
+// Windows node.exe, for every git call).
+func SharedEnv() toolresolve.Env {
+	key := currentSharedEnvKey()
+	sharedEnv.mu.Lock()
+	defer sharedEnv.mu.Unlock()
+	now := sharedEnvNow()
+	if !sharedEnv.ok || sharedEnv.key != key || now.Sub(sharedEnv.built) >= sharedEnvTTL || now.Before(sharedEnv.built) {
+		sharedEnv.env, sharedEnv.built, sharedEnv.key, sharedEnv.ok = newSharedEnv(), now, key, true
+	}
+	return sharedEnv.env
+}
+
 // shimExcludeDirs is every command-wrapping shim dir a resolution must skip:
 // the native one, and on a WSL daemon each Windows home's own (the WSL bridge
 // target writes <windows home>\.observer\shims, reached here over the drive

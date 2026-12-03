@@ -23,7 +23,8 @@ import (
 // Spec is how osv-scanner is found: a separately installed binary, never a
 // shim, never a bare PATH lookup by the runner.
 var Spec = integration.BinaryResolveSpec{
-	Names: integration.BinaryNames{Unix: []string{"osv-scanner"}, Windows: []string{"osv-scanner.exe"}},
+	Names:      integration.BinaryNames{Unix: []string{"osv-scanner"}, Windows: []string{"osv-scanner.exe"}},
+	NoNpmProbe: true,
 }
 
 // Limits are osv-scanner's caps (JSP-8: 1 GB without call analysis, 0.6 GB

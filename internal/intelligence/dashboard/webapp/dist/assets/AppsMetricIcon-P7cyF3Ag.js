@@ -1,0 +1,6 @@
+import{j as a}from"./vendor-react-BT-Z05uK.js";import{gL as e,dr as r,fd as o,eQ as t,f2 as n,b$ as i,cw as p,em as c,c4 as m}from"./index-Br5KCzx6.js";import{L as d}from"./list-DHcojxtL.js";/**
+ * @license lucide-react v0.469.0 - ISC
+ *
+ * This source code is licensed under the ISC license.
+ * See the LICENSE file in the root directory of this source tree.
+ */const u=e("BookCopy",[["path",{d:"M2 16V4a2 2 0 0 1 2-2h11",key:"spzkk5"}],["path",{d:"M22 18H11a2 2 0 1 0 0 4h10.5a.5.5 0 0 0 .5-.5v-15a.5.5 0 0 0-.5-.5H11a2 2 0 0 0-2 2v12",key:"1wz07i"}],["path",{d:"M5 14H4a2 2 0 1 0 0 4h1",key:"16gqf9"}]]),f={traces:c,spans:p,duration:i,errorRate:n,latency:t,endUsers:o,runs:r,items:d,datasets:u};function l({metric:s}){return a.jsx(m,{icon:f[s],size:"sm"})}export{l as A};

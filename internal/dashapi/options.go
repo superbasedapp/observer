@@ -443,6 +443,11 @@ type Options struct {
 	// wrapping" card (GET /api/shell-wrap/status, POST /api/shell-wrap/apply
 	// and /disable). Nil is the honest not-wired state (501).
 	ShellWrap ShellWrapService
+	// PolicyFamilies, when non-nil, serves the Settings > Organization
+	// "Policy families" control (GET /api/org/policy-families, POST
+	// /api/org/policy-families/decide), the dashboard twin of `observer org
+	// policy`. Nil is the honest not-wired state (501).
+	PolicyFamilies PolicyFamiliesService
 	// WindowsHomes, when non-nil, serves the Connected tools Windows-home
 	// control (GET /api/setup/windows-homes, POST /api/setup/windows-homes/
 	// apply, T-421 item 4). Nil is the honest not-wired state (501).

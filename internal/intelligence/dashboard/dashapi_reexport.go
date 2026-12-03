@@ -464,6 +464,21 @@ type ShareHistoryReport = dashapi.ShareHistoryReport
 // ShellWrapService re-exports dashapi.ShellWrapService.
 type ShellWrapService = dashapi.ShellWrapService
 
+// PolicyFamiliesService re-exports dashapi.PolicyFamiliesService.
+type PolicyFamiliesService = dashapi.PolicyFamiliesService
+
+// PolicyFamiliesStatus re-exports dashapi.PolicyFamiliesStatus.
+type PolicyFamiliesStatus = dashapi.PolicyFamiliesStatus
+
+// PolicyFamilyRow re-exports dashapi.PolicyFamilyRow.
+type PolicyFamilyRow = dashapi.PolicyFamilyRow
+
+// PolicyFamilyRequest re-exports dashapi.PolicyFamilyRequest.
+type PolicyFamilyRequest = dashapi.PolicyFamilyRequest
+
+// PolicyFamilyResult re-exports dashapi.PolicyFamilyResult.
+type PolicyFamilyResult = dashapi.PolicyFamilyResult
+
 // SpawnAuditKind re-exports dashapi.SpawnAuditKind.
 var SpawnAuditKind = dashapi.SpawnAuditKind
 

@@ -34,6 +34,10 @@ const SDK_OWNED = new Set([
   "sbo.admission.decision",
   "sbo.admission.verdict_id",
   "sbo.admission.degraded",
+  // The admission route stamp (ai-apps-seam contract 2.7).
+  "sbo.admission.route",
+  "sbo.admission.route_source",
+  "sbo.admission.policy_version",
   "sbo.experiment.run_id",
   "sbo.experiment.item_id",
   // The setup hello span (sdk-api-surface.md section 17).

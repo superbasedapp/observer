@@ -27,6 +27,7 @@ import {
   redeemGrant,
   redeemHash,
   revokeKey,
+  seamLinesFor,
   type Clock,
   type Stop,
 } from "./device.js";
@@ -395,14 +396,15 @@ async function deviceSignIn(args: SetupArgs, out: Reporter, deps: Deps, cloudUrl
   if (got.kind === "stop") return stopWith(out, got);
   out.secret(got.grant);
   out.say(`Approved for ${got.target.displayName || got.target.slug}. Setting up the key...`);
-  const minted = await redeemGrant(deps.http, got.target.serverUrl, got.grant, secret, machine, args.replace ? (held.record?.keyId ?? "") : "", deps.clock);
+  // The key is bound to the app setup found (contract 2.1).
+  const minted = await redeemGrant(deps.http, got.target.serverUrl, got.grant, secret, machine, args.replace ? (held.record?.keyId ?? "") : "", deps.clock, service);
   if (minted.kind === "stop") return stopWith(out, minted);
   out.secret(minted.key);
   let warn = "";
   try {
     warn = writeCredentialFile(
       held.path,
-      { key: minted.key, gatewayUrl: minted.gatewayUrl, destination, dashboardUrl: minted.dashboardUrl, expiresAt: minted.expiresAt },
+      { key: minted.key, gatewayUrl: minted.gatewayUrl, destination, dashboardUrl: minted.dashboardUrl, expiresAt: minted.expiresAt, seamLines: seamLinesFor(minted) },
       deps.write,
     );
   } catch (err) {

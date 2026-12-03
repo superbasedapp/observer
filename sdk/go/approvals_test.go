@@ -155,6 +155,10 @@ func TestApprovalDefer202IsAVerdict(t *testing.T) {
 			t.Errorf("body %s = %#v, want %#v", k, r.Body[k], want)
 		}
 	}
+	// P7: the org admit carries this process's instance id.
+	if id, _ := r.Body["instance_id"].(string); id != seamInstanceID() || len(id) != 16 {
+		t.Errorf("instance_id = %#v, want this process's 16-hex id", r.Body["instance_id"])
+	}
 }
 
 func TestApprovalParkUnavailableIsTheAsk(t *testing.T) {

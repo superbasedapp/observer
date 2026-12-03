@@ -65,6 +65,9 @@ type connectPolled struct {
 		DeviceID   string `json:"device_id"`
 		Thumbprint string `json:"thumbprint"`
 		ExpiresAt  string `json:"expires_at"`
+		// The renewal terms (renew.go; renew_test.go).
+		Renewable        bool  `json:"renewable"`
+		RenewIdleSeconds int64 `json:"renew_idle_seconds"`
 	} `json:"sign_in"`
 	AttachGrant string `json:"attach_grant"`
 }

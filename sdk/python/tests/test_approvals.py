@@ -155,11 +155,11 @@ def test_request_approval_defaults_the_service_to_admits(stub):
     _online(stub)
     stub.reply({"allowed": True, "decision": "allow", "mode": "enforce"})
     sb.admit("hi")
-    service = stub.requests[-1]["body"]["service"]
+    service = stub.last("/v1/sdk/admit")["body"]["service"]
     assert service
     stub.reply({"id": "apr_3", "status": "pending"}, status=202)
     sb.request_approval("refund", trace_id="0af7651916cd43dd8448eb211c80319c")
-    assert stub.requests[-1]["body"] == {"tool": "refund", "service": service, "trace_id": "0af7651916cd43dd8448eb211c80319c"}
+    assert stub.last("/v1/sdk/approvals")["body"] == {"tool": "refund", "service": service, "trace_id": "0af7651916cd43dd8448eb211c80319c"}
 
 
 def test_tool_and_id_are_checked_before_any_call(stub):

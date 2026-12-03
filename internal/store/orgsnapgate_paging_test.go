@@ -605,7 +605,7 @@ func TestOrgPushOversizedReportSurvivesAPushNow(t *testing.T) {
 	now := time.Now().UTC()
 	for i := 0; i < 10; i++ {
 		now = now.Add(30 * time.Second)
-		s.snap.beginCompose()
+		s.snap.beginCompose(nil)
 		_, ok := pagingTick(t, s, now, 1000, rows, server, true)
 		s.persistOrgPushOversized(ctx)
 		if !ok {
@@ -631,7 +631,7 @@ func TestOrgPushOversizedReportSurvivesAPushNow(t *testing.T) {
 	// A push-now in another process: a fresh gate whose compose stops before
 	// the oversized row (the last one) because the small rows fill the page.
 	s2 := New(s.db)
-	s2.snap.beginCompose()
+	s2.snap.beginCompose(nil)
 	pagingTick(t, s2, now, 1000, rows, map[string]pagingRow{}, false)
 	s2.persistOrgPushOversized(ctx)
 	if got := report("after push-now"); len(got) != 1 {
@@ -644,7 +644,7 @@ func TestOrgPushOversizedReportSurvivesAPushNow(t *testing.T) {
 	}
 	for i := 0; i < 3; i++ {
 		now = now.Add(2 * time.Hour)
-		s.snap.beginCompose()
+		s.snap.beginCompose(nil)
 		pagingTick(t, s, now, 1000, rows, server, true)
 		s.persistOrgPushOversized(ctx)
 	}
@@ -654,7 +654,7 @@ func TestOrgPushOversizedReportSurvivesAPushNow(t *testing.T) {
 
 	// The row goes away: a complete compose without it clears the report.
 	now = now.Add(2 * time.Hour)
-	s.snap.beginCompose()
+	s.snap.beginCompose(nil)
 	pagingTick(t, s, now, 1000, rows[:10], server, true)
 	s.persistOrgPushOversized(ctx)
 	if got := report("after the row left"); len(got) != 0 {

@@ -1,0 +1,165 @@
+{
+  "_doc": "The SDK capability table (docs/plans/ai-apps-seam-build-contract-2026-12-02.md 2.5, C12), GENERATED from internal/policyfam/admission/sdkcaps.go by go run ./tools/sdkverdictgen. An SDK computes a body's required tokens by walking rows (each matching row adds its token; result sorted, deduplicated). Tokens in sdk_v1_runs run in-process; routes_to_org tokens send the request to the org check (never a refusal); any other required token refuses the body (status capability_mismatch, missing_capabilities set; sdk.admission.unknown refuses with reject code unknown_field). When vocabulary: see tools/sdkverdictgen/gen CapRow. These tokens are derived, never signed.",
+  "tokens": [
+    "admission.allowlist_rate",
+    "judge",
+    "sdk.admission.denied_topics",
+    "sdk.admission.external",
+    "sdk.admission.jailbreak",
+    "sdk.admission.normalize",
+    "sdk.admission.order",
+    "sdk.admission.pii",
+    "sdk.admission.prefilter_regex",
+    "sdk.admission.secrets",
+    "sdk.admission.tool_results",
+    "sdk.admission.unknown",
+    "sdk.admission.v1"
+  ],
+  "sdk_v1_runs": [
+    "admission.allowlist_rate",
+    "sdk.admission.v1"
+  ],
+  "routes_to_org": [
+    "judge"
+  ],
+  "known_criterion_types": [
+    "custom",
+    "denied_topics",
+    "external",
+    "jailbreak",
+    "pii",
+    "secrets",
+    "valid_use_case"
+  ],
+  "rows": [
+    {
+      "name": "base",
+      "token": "sdk.admission.v1",
+      "when": "always"
+    },
+    {
+      "name": "allowlist_rate",
+      "token": "admission.allowlist_rate",
+      "when": "field_set",
+      "fields": [
+        "allow",
+        "rate"
+      ]
+    },
+    {
+      "name": "judged criterion",
+      "token": "judge",
+      "when": "criterion_type",
+      "types": [
+        "valid_use_case",
+        "custom"
+      ]
+    },
+    {
+      "name": "secret_remote_judge",
+      "token": "judge",
+      "when": "secret_remote_judge_on"
+    },
+    {
+      "name": "judge fields",
+      "token": "judge",
+      "when": "criterion_field_set",
+      "fields": [
+        "fail_mode",
+        "timeout_ms"
+      ]
+    },
+    {
+      "name": "denied_topics",
+      "token": "sdk.admission.denied_topics",
+      "when": "criterion_type",
+      "types": [
+        "denied_topics"
+      ]
+    },
+    {
+      "name": "jailbreak",
+      "token": "sdk.admission.jailbreak",
+      "when": "criterion_type",
+      "types": [
+        "jailbreak"
+      ]
+    },
+    {
+      "name": "heuristics",
+      "token": "sdk.admission.jailbreak",
+      "when": "field_set",
+      "fields": [
+        "heuristics"
+      ]
+    },
+    {
+      "name": "pii",
+      "token": "sdk.admission.pii",
+      "when": "criterion_type",
+      "types": [
+        "pii"
+      ]
+    },
+    {
+      "name": "secrets",
+      "token": "sdk.admission.secrets",
+      "when": "criterion_type",
+      "types": [
+        "secrets"
+      ]
+    },
+    {
+      "name": "detector fields elsewhere",
+      "token": "sdk.admission.unknown",
+      "when": "detector_fields_on_other_type"
+    },
+    {
+      "name": "external",
+      "token": "sdk.admission.external",
+      "when": "criterion_type",
+      "types": [
+        "external"
+      ]
+    },
+    {
+      "name": "prefilter regex",
+      "token": "sdk.admission.prefilter_regex",
+      "when": "prefilter_field_set",
+      "fields": [
+        "allow",
+        "deny"
+      ]
+    },
+    {
+      "name": "normalize",
+      "token": "sdk.admission.normalize",
+      "when": "field_set",
+      "fields": [
+        "normalize"
+      ]
+    },
+    {
+      "name": "scan_tool_results",
+      "token": "sdk.admission.tool_results",
+      "when": "field_set",
+      "fields": [
+        "scan_tool_results"
+      ]
+    },
+    {
+      "name": "order",
+      "token": "sdk.admission.order",
+      "when": "field_set",
+      "fields": [
+        "order",
+        "chain"
+      ]
+    },
+    {
+      "name": "unknown criterion type",
+      "token": "sdk.admission.unknown",
+      "when": "criterion_type_unknown"
+    }
+  ]
+}

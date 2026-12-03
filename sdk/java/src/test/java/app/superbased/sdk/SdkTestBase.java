@@ -52,14 +52,20 @@ abstract class SdkTestBase {
     Env.set("SUPERBASED_DISCOVER", "0");
     // Never the developer's own SDK-held key file, and no project name from
     // the test runner's jar.
-    Env.set(SdkFile.ENV_CREDENTIAL_FILE, Path.of(System.getProperty("java.io.tmpdir"), "superbased-test-no-sdk-credential-" + System.nanoTime()).toString());
+    noCredentialFile = Path.of(System.getProperty("java.io.tmpdir"), "superbased-test-no-sdk-credential-" + System.nanoTime()).toString();
+    Env.set(SdkFile.ENV_CREDENTIAL_FILE, noCredentialFile);
     ServiceName.project = () -> "";
     Util.LOG.addHandler(handler);
     Util.LOG.setUseParentHandlers(false);
   }
 
+  /** The credential path this test points SUPERBASED_CREDENTIAL_FILE at (never a file). */
+  String noCredentialFile = "";
+
   @AfterEach
-  void cleanAfter() {
+  void cleanAfter() throws IOException {
+    // An in-sdk test leaves a policy replay floor beside the credential path.
+    Files.deleteIfExists(Path.of(PolicyFloor.path(noCredentialFile)));
     Util.LOG.removeHandler(handler);
     Util.LOG.setUseParentHandlers(true);
     Superbased.resetForTests();

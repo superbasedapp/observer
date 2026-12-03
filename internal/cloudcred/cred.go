@@ -22,6 +22,7 @@ const (
 	recWorkOSRefresh = "workos-refresh"     // WorkOS rotating refresh material (string)
 	recDeviceKey     = "device-signing-key" // base64(std) of the Ed25519 private key
 	recAPIToken      = "sbo-api-token"      //nolint:gosec // G101: credential-store RECORD NAME (a keychain key), not a credential value
+	recSignIn        = "sign-in-record"     // the NON-SECRET sign-in record (internal/cloudsignin), host-scoped
 	recProbe         = "__sbo_cloud_probe__"
 )
 
@@ -34,6 +35,7 @@ const (
 var scopedRecords = map[string]bool{
 	recAPIToken:      true,
 	recWorkOSRefresh: true,
+	recSignIn:        true,
 	recDeviceKey:     false,
 }
 
@@ -392,7 +394,7 @@ func (s *keychainStore) clearLocked() error {
 	}
 	recs := []string{recDeviceKey, recWorkOSRefresh, recAPIToken}
 	if s.host != "" {
-		recs = append(recs, recordName(recWorkOSRefresh, s.host), recordName(recAPIToken, s.host))
+		recs = append(recs, recordName(recWorkOSRefresh, s.host), recordName(recAPIToken, s.host), recordName(recSignIn, s.host))
 	}
 	var errs []error
 	for _, rec := range recs {

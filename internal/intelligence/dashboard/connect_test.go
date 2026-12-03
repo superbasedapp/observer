@@ -58,6 +58,11 @@ func TestConnectStatusRoute(t *testing.T) {
 		{"signed out", dashapi.NewCloudAccountSeams(func() (dashapi.CloudSignInState, error) {
 			return dashapi.CloudSignInState{}, nil
 		}, nil, nil), frontdoor.IdentitySignedOut, "Local only"},
+		// RELAY-LT-1: a stored sign-in that expired and cannot renew is signed
+		// out, so the connect flow offers to sign in again.
+		{"expired", dashapi.NewCloudAccountSeams(func() (dashapi.CloudSignInState, error) {
+			return dashapi.CloudSignInState{APITokenPresent: true, State: "expired", Kind: "browser_connect", Ended: "machine_disconnected"}, nil
+		}, nil, nil), frontdoor.IdentitySignedOut, "Local only"},
 	} {
 		seen = nil
 		rec := get(newConnectServer(t, Options{ConnectStatus: seam, CloudAccount: tc.cloud}))

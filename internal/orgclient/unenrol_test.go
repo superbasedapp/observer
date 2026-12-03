@@ -40,7 +40,7 @@ func leaveServer(t *testing.T, status int) (*httptest.Server, *atomic.Int32) {
 // names is gone. A row added without a check fails here.
 func TestUnenrolStepTable(t *testing.T) {
 	wantOrder := []string{
-		"generation_fence", "enrolment_grant", "org_budget", "org_documents",
+		"generation_fence", "enrolment_grant", "admission_local_copy", "org_budget", "org_documents",
 		"governance", "org_notice", "credentials", "enrolment",
 	}
 	plan := UnenrolPlan()
@@ -108,6 +108,14 @@ func TestUnenrolStepTable(t *testing.T) {
 		"enrolment_grant": func(t *testing.T) {
 			if _, ok, err := s.LoadEnrolmentGrant(ctx, orgKey); err != nil || ok {
 				t.Errorf("grant survived: ok=%v err=%v", ok, err)
+			}
+		},
+		"admission_local_copy": func(t *testing.T) {
+			// No org admission policy is held here: skipped, never failed.
+			for _, r := range res.Steps {
+				if r.ID == "admission_local_copy" && (r.Ran || r.Err != "" || !strings.HasPrefix(r.Detail, "skipped:")) {
+					t.Errorf("admission_local_copy step = %+v, want skipped", r)
+				}
 			}
 		},
 		"org_budget": func(t *testing.T) {

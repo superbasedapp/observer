@@ -115,7 +115,16 @@ var envReachRules = []envReachRule{
 	{platformcontract.ReachStageDefault, func(_ platformcontract.ComponentAvailability, _ Component, _ Subject, _ map[string]bool, floor bool) bool {
 		return floor
 	}},
-	{platformcontract.ReachNamed, func(e platformcontract.ComponentAvailability, c Component, subj Subject, _ map[string]bool, _ bool) bool {
+	// Named is an allow list. For a component in the default-on-for-all
+	// list (DefaultOnForAll: org.aigateway, L-453) on the floor it reads
+	// floor OR listed, which is the floor: such a component is narrowed per
+	// org only with except (the deny list), or everywhere with off. Other
+	// floor rows keep the named narrowing staff use for a staged rollout or
+	// an incident (an assistant "internal first", a vendor poller).
+	{platformcontract.ReachNamed, func(e platformcontract.ComponentAvailability, c Component, subj Subject, _ map[string]bool, floor bool) bool {
+		if floor && DefaultOnForAll(c.ID) {
+			return true
+		}
 		return c.Reach.Has(ReachPooledOffer) && containsID(e.Orgs, subj.Org)
 	}},
 	{platformcontract.ReachCohort, func(e platformcontract.ComponentAvailability, c Component, _ Subject, cohorts map[string]bool, _ bool) bool {

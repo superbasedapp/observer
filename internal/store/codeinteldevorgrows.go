@@ -125,6 +125,22 @@ func (s *Store) SelectCodeintelDevRows(ctx context.Context) ([]orgcontract.Codei
 // This is finding F1's wire — the Cartesian recompute that dominated the first
 // pprof profile — so skipping it on an unchanged index is the second-largest
 // saving the gate makes.
+//
+// WHY THE ROW CACHE (snapRows) CANNOT HIT WHILE AN INDEXER IS WRITING, and
+// why no cheaper content-equivalent probe exists (review finding 3,
+// 2026-12-02). The indexer saves a file only when its content changed
+// (internal/codeintel/index: the mtime fast path, then the content hash),
+// and CodeIntelSaveFile stamps that file's indexed_at with the save time.
+// MAX(indexed_at) is the dev row's LastIndexed, so every save CHANGES the
+// codeintel_dev aggregate itself: there is no reindex under which that wire
+// is unchanged, and a probe that ignored the save would ship a stale
+// LastIndexed. For codeintel_summary (counts only) a save that reproduces
+// the same counts does leave the aggregate unchanged, but the only probe
+// that could tell is the per-file node and edge COUNT over the child
+// tables, which is the aggregate's own cost; codeintel_files holds no
+// per-file counts and no index generation to key on. So the probe moves on
+// every real save and the cache serves the case it was built for: an idle
+// index under failed pushes, open pages or a full envelope.
 func (s *Store) probeCodeintel(ctx context.Context) (string, error) {
 	return s.snapProbeScalar(ctx, `
 		SELECT 'cf' || (SELECT COALESCE(MAX(id), 0) || '/' || COUNT(*) || '/' || COALESCE(MAX(indexed_at), 0)

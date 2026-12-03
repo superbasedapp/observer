@@ -43,6 +43,18 @@ GATEWAY_FIELD = "gateway_url"
 DESTINATION_FIELD = "destination"
 DASHBOARD_FIELD = "dashboard_url"
 EXPIRES_FIELD = "expires_at"
+# The AI Apps seam lines (contract ai-apps-seam-build-contract 2.2, 2.7):
+# where admit() checks, the organization's policy-key pin (hex sha256 of the
+# raw Ed25519 key from the authenticated mint answer; never pinned from a
+# pull) and the organization id the signed policy binds.
+ADMISSION_ROUTE_FIELD = "admission_route"
+POLICY_KEY_PIN_FIELD = "policy_key_pin"
+ORG_ID_FIELD = "org_id"
+# The app the key is bound to (contract 2.1): the signed policy binding's
+# subject is sdk-app:<service>|<environment_id>, and an in-SDK check's
+# applies_to.services is matched against this service.
+SERVICE_FIELD = "service"
+ENVIRONMENT_ID_FIELD = "environment_id"
 # The order setup writes the fields in (fixtures/setup/sdk-credential-file.json).
 FIELDS = (GATEWAY_FIELD, DESTINATION_FIELD, DASHBOARD_FIELD, EXPIRES_FIELD)
 DESTINATIONS = ("online", "both")
@@ -173,6 +185,11 @@ class Record:
     destination: str = ""
     dashboard_url: str = ""
     expires_at: str = ""
+    admission_route: str = ""
+    policy_key_pin: str = ""
+    org_id: str = ""
+    service: str = ""
+    environment_id: str = ""
     error: str = ""
     warnings: Tuple[str, ...] = ()
     ignored: Tuple[str, ...] = ()  # the field lines read but not used (a bad value)
@@ -276,9 +293,19 @@ def record_from(path: str, key: str, fields: Mapping[str, str]) -> Record:
         warnings.append(f"{path} names an expires_at that is not an RFC 3339 time ({expires!r}); ignored")
         ignored.append(EXPIRES_FIELD)
         expires = ""
+    pin = fields.get(POLICY_KEY_PIN_FIELD, "").strip().lower()
+    if pin and not re.fullmatch(r"[0-9a-f]{64}", pin):
+        warnings.append(f"{path} names a policy_key_pin that is not a hex sha256 ({pin!r}); ignored (run superbased-sdk setup again)")
+        ignored.append(POLICY_KEY_PIN_FIELD)
+        pin = ""
     return Record(
         path=path,
         state=VALID,
+        admission_route=fields.get(ADMISSION_ROUTE_FIELD, "").strip().lower(),
+        policy_key_pin=pin,
+        org_id=fields.get(ORG_ID_FIELD, "").strip(),
+        service=fields.get(SERVICE_FIELD, "").strip(),
+        environment_id=fields.get(ENVIRONMENT_ID_FIELD, "").strip(),
         key_id=key.partition(".")[0],
         gateway_url=gateway.rstrip("/"),
         destination=dest,
@@ -431,3 +458,21 @@ def _windows_owner_is_user(file_path: str) -> Optional[bool]:
         return _winsec.owner_is_current_user(file_path)
     except Exception:  # noqa: BLE001
         return None
+
+
+def seam_lines(admission_route: str, policy_key_pin: str, org_id: str, service: str = "", environment_id: str = "") -> List[str]:
+    """The AI Apps seam lines setup writes after ``dashboard_url`` (contract
+    ai-apps-seam-build-contract 2.1/2.2/2.7; fixture
+    fixtures/setup/sdk-credential-file-seam.json), in that order, each only
+    when set."""
+    out: List[str] = []
+    for name, value in (
+        (POLICY_KEY_PIN_FIELD, policy_key_pin),
+        (ORG_ID_FIELD, org_id),
+        (SERVICE_FIELD, service),
+        (ENVIRONMENT_ID_FIELD, environment_id),
+        (ADMISSION_ROUTE_FIELD, admission_route),
+    ):
+        if value:
+            out.append(f"{name}={value}")
+    return out

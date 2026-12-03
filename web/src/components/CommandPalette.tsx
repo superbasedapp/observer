@@ -8,8 +8,7 @@ import { showMessagesNav } from "@/lib/adminMessages";
 import { NODE_TAB_ROUTES, nodeTabJumps } from "@/lib/pageTabRoutes";
 import { useGovernance, useGovernanceVisibility } from "@/lib/governance";
 import { hiddenNavIds, onlineJumpsFor, withoutHiddenPaths } from "@/lib/visibility";
-import { useInactiveNavIds } from "@/lib/useComponents";
-import { useAppsNavHidden } from "@/lib/useObsRoutesUp";
+import { navHiddenIds } from "@/lib/appsSeam";
 import { hiddenTabIds, withoutHiddenTabPaths } from "@/lib/tabVisibility";
 import { useTour } from "@/components/tour/TourProvider";
 import { openFirstRun } from "@/lib/firstRun";
@@ -162,16 +161,15 @@ export function CommandPalette({
   // Pages (and page tabs) hidden on this machine are not offered as jumps.
   // Fails closed until the posture is known (Sol A4-05).
   const gov = useGovernanceVisibility();
-  // A page hidden by governance or owned by an inactive component is not
-  // offered (modular packaging plan 7.3).
-  const inactiveNav = useInactiveNavIds();
-  // Messages is offered only on an enrolled node (D-695), like the nav.
+  // A page hidden by governance is not offered. A page of an inactive
+  // component, and the AI Apps pages while their routes do not answer, are
+  // offered like the nav offers them (apps seam contract 2.9): the page
+  // says why it is empty and what to do. Messages is offered only on an
+  // enrolled node (D-695), like the nav.
   const messagesShown = showMessagesNav(useMessagesSummary().data);
-  // Your apps is offered once app observability answers here, like the nav.
-  const appsHidden = useAppsNavHidden();
   const hiddenPages = useMemo(
-    () => [...hiddenNavIds(gov.gov), ...inactiveNav, ...(messagesShown ? [] : ["messages"]), ...appsHidden],
-    [gov.gov, inactiveNav, messagesShown, appsHidden],
+    () => [...hiddenNavIds(gov.gov), ...navHiddenIds({ messagesShown })],
+    [gov.gov, messagesShown],
   );
   const hiddenTabs = hiddenTabIds(gov.gov);
   // The real posture's online block (absent until the daemon answered), for

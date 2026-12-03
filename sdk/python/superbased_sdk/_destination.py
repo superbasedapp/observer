@@ -79,6 +79,14 @@ class Plan:
     # plan used it (``used``, ``unused``, ``refused``, ``absent`` or
     # ``not_read``).
     sdk_file: Tuple[Tuple[str, Any], ...] = ()
+    # The AI Apps seam lines of the SDK-held file (admission_route,
+    # policy_key_pin, org_id, and the bound app: service, environment_id),
+    # "" when absent or the file was not read.
+    sdk_route: str = ""
+    policy_key_pin: str = ""
+    org_id: str = ""
+    bound_service: str = ""
+    bound_environment_id: str = ""
     # The online credential. Never logged, never in diagnostics, never sent to
     # the machine or to any host but gateway_url.
     _key: str = field(default="", repr=False, compare=False)
@@ -463,6 +471,11 @@ def resolve(
         credential_source=key_source,
         dashboard_url=dashboard if key else "",
         sdk_file=tuple(sorted(sdk_facts.items())),
+        sdk_route=held[0].admission_route if held and held[0].state == _credfile.VALID else "",
+        policy_key_pin=held[0].policy_key_pin if held and held[0].state == _credfile.VALID else "",
+        org_id=held[0].org_id if held and held[0].state == _credfile.VALID else "",
+        bound_service=held[0].service if held and held[0].state == _credfile.VALID else "",
+        bound_environment_id=held[0].environment_id if held and held[0].state == _credfile.VALID else "",
         _key=key,
     )
 

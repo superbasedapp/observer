@@ -12,6 +12,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/diag"
+	"github.com/marmutapp/superbased-observer/internal/pushsched"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
@@ -131,7 +132,7 @@ func newOrgPushStatusCmd() *cobra.Command {
 			}
 
 			interval := configuredPushInterval(b.cfg.OrgClient)
-			fmt.Fprintf(out, "Push interval:     %ds\n", interval)
+			fmt.Fprintf(out, "Push interval:     %s\n", pushIntervalLine(interval))
 
 			cur, err := b.store.LoadPushCursor(cmd.Context())
 			if err != nil {
@@ -191,9 +192,28 @@ func newOrgPushStatusCmd() *cobra.Command {
 	return cmd
 }
 
-// nextAttempt estimates the next push time from the last push + interval.
-// Honest about the unknowns: "n/a" when the loop isn't running, and a
-// "within Ns of daemon start" hint when no push has happened yet.
+// activityPushNote is how the push loop treats new activity
+// (internal/pushsched): it pushes a few seconds after new rows are captured,
+// never sooner than the floor after the previous push. push_interval_seconds
+// is only the ceiling (docs/teams-operations.md "push_interval_seconds is the
+// ceiling, not the cadence"), so every cadence line says so.
+func activityPushNote() string {
+	return fmt.Sprintf("new activity pushes %d-%ds after capture, at most every %ds",
+		int(pushsched.DefaultQuiet/time.Second), int(pushsched.DefaultMaxWait/time.Second),
+		int(pushsched.DefaultFloor/time.Second))
+}
+
+// pushIntervalLine renders the configured interval as what it is: the
+// ceiling an idle node pushes within, not the cadence of an active one.
+func pushIntervalLine(intervalSec int) string {
+	return fmt.Sprintf("%ds ceiling (an idle node pushes at least this often; %s)", intervalSec, activityPushNote())
+}
+
+// nextAttempt is the latest the next push runs: the last push plus the
+// ceiling. New activity pushes sooner (activityPushNote), so the line says
+// "by", never a fixed "~Ns after". Honest about the unknowns: "n/a" when the
+// loop isn't running, and a "within Ns of daemon start" hint when no push
+// has happened yet.
 func nextAttempt(running bool, lastPush *store.PushLogEntry, intervalSec int) string {
 	if !running {
 		return "n/a - auto-push loop not running"
@@ -201,9 +221,15 @@ func nextAttempt(running bool, lastPush *store.PushLogEntry, intervalSec int) st
 	if lastPush == nil {
 		return fmt.Sprintf("within %ds of daemon start (no push yet)", intervalSec)
 	}
+	// org_push_log stamps with SQLite datetime('now') (UTC, no zone, the
+	// form pushStampLocal reads); RFC 3339 is accepted too.
 	t, err := time.Parse(time.RFC3339, lastPush.PushedAt)
 	if err != nil {
-		return fmt.Sprintf("~%ds after the last attempt", intervalSec)
+		t, err = time.ParseInLocation("2006-01-02 15:04:05", lastPush.PushedAt, time.UTC)
 	}
-	return t.Add(time.Duration(intervalSec) * time.Second).UTC().Format(time.RFC3339)
+	if err != nil {
+		return fmt.Sprintf("within %ds of the last attempt at the latest (%s)", intervalSec, activityPushNote())
+	}
+	return fmt.Sprintf("by %s at the latest (%s)",
+		t.Add(time.Duration(intervalSec)*time.Second).UTC().Format(time.RFC3339), activityPushNote())
 }

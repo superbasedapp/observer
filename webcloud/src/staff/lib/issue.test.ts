@@ -192,12 +192,29 @@ test("a request's outcome in words", () => {
   assert.match(requestView({ ...REQ, state: "stale" }).text, /Review again/);
   assert.equal(requestView({ ...REQ, state: "failed", error_class: "sign:timeout" }).text, "Failed: signing failed (sign:timeout).");
   assert.equal(requestView({ ...REQ, state: "failed" }).text, "Failed: no reason recorded.");
+  assert.equal(requestView({ ...REQ, state: "failed", error_class: "sign" }).detail, undefined);
   assert.equal(requestView({ ...REQ, state: "odd" }).tone, "neutral");
   const cancelled = requestView({ ...REQ, state: "failed", error_class: "cancelled" });
   assert.equal(cancelled.label, "cancelled");
   assert.equal(cancelled.tone, "neutral");
   assert.match(cancelled.text, /Cancelled by staff/);
   assert.equal(errorClassText("cancelled"), "cancelled by staff (cancelled)");
+});
+
+test("a stale signer reads as out of date with both builds, never as signing failed (v1.48.0 fix 1)", () => {
+  const detail = "signer build 1.47.0 (f0ffb9ba0f12), worker build 1.48.0 (3f2a9c000000); refused: availability body: unknown field assistant";
+  const v = requestView({ ...REQ, state: "failed", error_class: "signer_out_of_date", error_detail: detail });
+  assert.equal(v.label, "signer out of date");
+  assert.equal(v.tone, "danger");
+  assert.match(v.text, /^Failed: signer out of date \(signer_out_of_date\)\. Install the signer from the rolled image/);
+  assert.doesNotMatch(v.text, /signing failed/);
+  assert.equal(v.detail, detail);
+  const refused = requestView({ ...REQ, state: "failed", error_class: "sign_refused", error_detail: "refused: invalid components.x.reach: unknown value" });
+  assert.equal(refused.text, "Failed: the signer refused the envelope (sign_refused).");
+  assert.equal(refused.detail, "refused: invalid components.x.reach: unknown value");
+  assert.equal(errorClassText("signer_out_of_date"), "signer out of date (signer_out_of_date)");
+  assert.equal(errorClassText("sign_refused"), "the signer refused the envelope (sign_refused)");
+  assert.equal(errorClassText("signer:unavailable"), "signing failed (signer:unavailable)");
 });
 
 test("withdrawing a request: ops and admin, only while it is pending", () => {

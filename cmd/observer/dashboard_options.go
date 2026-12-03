@@ -254,6 +254,9 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		// Command wrapping (backlog item 7): the one shim / start-up-file
 		// applier, behind the Settings -> Terminal card.
 		ShellWrap: newShellWrapService(d.ResolvedConfigPath, dashResolveEnv),
+		// Policy families (`observer org policy` from Settings >
+		// Organization): the same status / decide functions the CLI runs.
+		PolicyFamilies: newPolicyFamiliesService(d.ResolvedConfigPath, store.New(database)),
 		// Windows-home init (T-421 item 4): `observer init --windows-*-home`
 		// behind Connected tools, WSL only.
 		WindowsHomes: newWindowsHomeService(d.ResolvedConfigPath, cfg.Proxy.Port),

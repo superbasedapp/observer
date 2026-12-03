@@ -118,6 +118,17 @@ type Options struct {
 	// NodeURL is this machine's dashboard API (SUPERBASED_NODE_URL, default
 	// http://127.0.0.1:8081). Only a loopback address is asked.
 	NodeURL string
+	// AdmissionRoute is where Admit checks: in-sdk, org, edge or both
+	// (SUPERBASED_ADMISSION_ROUTE, else the SDK-held file's admission_route
+	// line, else derived from an explicit destination; unconfigured is none:
+	// no check and no network call). An invalid value fails Init.
+	AdmissionRoute string
+	// PolicyKeyPin is the organization's policy-key pin for in-sdk checks
+	// (SUPERBASED_POLICY_KEY_PIN, else the SDK-held file's policy_key_pin).
+	// The organization id (SUPERBASED_ORG_ID) and the app the key is bound to
+	// (SUPERBASED_BOUND_SERVICE and SUPERBASED_BOUND_ENVIRONMENT_ID, else the
+	// file's service and environment_id lines) are needed too.
+	PolicyKeyPin string
 	// Discover asks the machine for its default (SUPERBASED_DISCOVER, default on).
 	Discover *bool
 	// APITimeout bounds score, prompt, dataset, experiment and trace-cost calls

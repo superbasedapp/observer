@@ -41,11 +41,13 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optio
 from . import _config, _destination, _export, _firsttrace, _pipeline, _planrefusal, _vendor
 from . import _keys
 from . import _instrument
+from . import _missedcalls
 from ._instrument import instrument, uninstrument
 from ._cost import async_get_trace_cost, get_trace_cost
 # The customer governance API (AI gateway wave 2, lane W2-BUDSCOPE).
 from ._quota import CustomerAPIDisabledError, QuotaError, get_quota, get_usage_ledger
 from . import _gatewayid
+from . import _admit
 from ._gatewayid import GatewayAuth, async_gateway_event_hooks, gateway_event_hooks, gateway_headers, stamp_gateway_request_id
 from ._aigateway import (
     GatewayBudget,
@@ -376,6 +378,8 @@ def init(
     instrument: Any = None,
     exporter: Any = None,
     tracer_provider: Any = None,
+    admission_route: Optional[str] = None,
+    policy_key_pin: Optional[str] = None,
 ) -> Settings:
     """Configure tracing to export to SuperBased over OTLP/HTTP. Idempotent.
 
@@ -506,6 +510,11 @@ def init(
         if bad:
             plan = dataclasses.replace(plan, warnings=plan.warnings + (bad,))
     _destination.log_once(plan)
+    # Where admit() checks (contract ai-apps-seam 2.7): resolved once, never
+    # changed in-process; an invalid value fails init (no fallback).
+    from . import _admit as _admit_mod
+
+    _admit_mod.configure_route(plan, env, admission_route, policy_key_pin)
     # The first-trace line's bases (plan 3.8): the machine's own dashboard
     # when it answered discovery, the organization's when known.
     _firsttrace.configure(
@@ -558,7 +567,7 @@ def init(
         else:
             idempotent = False
     if idempotent:
-        _instrument.auto_instrument(auto, mode, provider_now)
+        _missedcalls.note_init(_instrument.auto_instrument(auto, mode, provider_now))
         return settings
     with _lock:
 
@@ -601,8 +610,9 @@ def init(
         _TRACER = _PROVIDER.get_tracer(TRACER_NAME, __version__)
         mode, provider_now = _MODE, _PROVIDER
     # Outside the lock: a framework already imported is instrumented here,
-    # which imports its instrumentor.
-    _instrument.auto_instrument(auto, mode, provider_now)
+    # which imports its instrumentor. A provider client the app installed
+    # that is not instrumented is loud (L-455).
+    _missedcalls.note_init(_instrument.auto_instrument(auto, mode, provider_now))
     return settings
 
 
@@ -765,6 +775,8 @@ def shutdown(timeout: Optional[float] = None) -> bool:
     ``init()`` starts exporting again."""
     global _CONFIG_KEY
     _gatewayid.uninstall()
+    # Settle the app's token-budget slices at what was spent (ai-apps-seam 2.3).
+    _admit.release_leases()
     with _lock:
         proc = _PROCESSOR
         if proc is None:
@@ -817,7 +829,14 @@ def diagnostics() -> Dict[str, Any]:
     off: ``instrument([...])`` records the calls) or ``kept`` (the app set
     its switch, e.g. ``ANTHROPIC_OPEN_TELEMETRY=true``);
     ``vendor_spans_dropped`` counts spans from such a library dropped at
-    export (a client built before init())."""
+    export (a client built before init()). ``uninstrumented_model_calls``
+    counts, per provider, HTTP calls to a model provider's API host
+    (``api.openai.com``, ``api.anthropic.com``,
+    ``generativelanguage.googleapis.com``, ``bedrock-runtime.*``) that no
+    model span enclosed: model calls the SDK did not record (no model,
+    tokens or cost); ``instrument_notes`` says why, with the fix, for those
+    and for an installed provider client init() could not instrument (each
+    also logged once as a warning; decision L-455)."""
     out = _export.snapshot()
     out.update(_pipeline.COUNTERS.snapshot())
     from . import _admit
@@ -831,6 +850,7 @@ def diagnostics() -> Dict[str, Any]:
     out["vendor_tracing"] = dict(_VENDOR_TRACING)
     out["instrument"] = _instrument.setting_value()
     out["instrumented"] = _instrument.report()
+    out.update(_missedcalls.snapshot())
     out["first_trace_link"] = _firsttrace.printed_link()
     out["service_name"] = _SETTINGS.service_name if _SETTINGS is not None else ""
     out["service_name_source"] = _SETTINGS.service_name_source if _SETTINGS is not None else ""
@@ -1443,6 +1463,7 @@ def _reset_for_tests() -> None:
         from . import _admit
 
         _admit.STATS.reset()
+        _admit.reset_route_for_tests()
         _planrefusal.LAST.reset()
         _firsttrace.STATE.reset()
         with _export._LAST_ANSWER_LOCK:
@@ -1450,6 +1471,7 @@ def _reset_for_tests() -> None:
         _pipeline.COUNTERS.reset()
         _vendor._reset_for_tests()
         _instrument._reset_for_tests()
+        _missedcalls._reset_for_tests()
         _VENDOR_TRACING.clear()
         _NET_INPUT_WARNED.clear()
         _SAMPLER.set(1.0, True)

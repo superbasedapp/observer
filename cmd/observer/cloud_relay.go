@@ -171,7 +171,7 @@ func buildCloudRelayStatus(ctx context.Context, e *cloudRelayEnv) (cloudRelaySta
 	if err != nil {
 		return cloudRelayStatusView{}, err
 	}
-	on, reason := cloudrelay.PullAllowed(cloudRelayPullState(st, key, keyOK, mac, e.gw.APITokenPresent()))
+	on, reason := cloudrelay.PullAllowed(cloudRelayPullState(st, key, keyOK, mac, e.gw.SignInView().SignedIn()))
 	v := cloudRelayStatusView{
 		On: on, Reason: reason, ConsentVersion: st.Consent.Version, CurrentConsent: cloudrelay.ConsentVersion,
 		ConsentTitle: cloudrelay.ConsentTitle, ConsentPoints: cloudrelay.ConsentPoints,
@@ -515,7 +515,7 @@ func newCloudRelayPullCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if ok, reason := cloudrelay.PullAllowed(cloudRelayPullState(st, key, keyOK, mac, e.gw.APITokenPresent())); !ok {
+			if ok, reason := cloudrelay.PullAllowed(cloudRelayPullState(st, key, keyOK, mac, e.gw.SignInView().SignedIn())); !ok {
 				if asJSON {
 					return json.NewEncoder(w).Encode(map[string]any{"ok": false, "skipped": reason})
 				}

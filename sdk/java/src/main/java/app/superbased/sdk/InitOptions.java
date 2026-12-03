@@ -56,6 +56,8 @@ public final class InitOptions {
   final SpanExporter exporter;
   final Map<String, SpanExporter> exporters;
   final SdkTracerProvider tracerProvider;
+  final String admissionRoute;
+  final String policyKeyPin;
 
   private InitOptions(Builder b) {
     endpoint = b.endpoint;
@@ -87,6 +89,8 @@ public final class InitOptions {
     exporter = b.exporter;
     exporters = b.exporters == null ? null : Map.copyOf(b.exporters);
     tracerProvider = b.tracerProvider;
+    admissionRoute = b.admissionRoute;
+    policyKeyPin = b.policyKeyPin;
   }
 
   /** Every option unset: the environment and the defaults decide. */
@@ -129,8 +133,36 @@ public final class InitOptions {
     private SpanExporter exporter;
     private Map<String, SpanExporter> exporters;
     private SdkTracerProvider tracerProvider;
+    private String admissionRoute;
+    private String policyKeyPin;
 
     private Builder() {}
+
+    /**
+     * Where {@code admit()} checks: {@code in-sdk}, {@code org}, {@code edge} or
+     * {@code both} ({@code SUPERBASED_ADMISSION_ROUTE}, else the SDK-held file's
+     * {@code admission_route} line, else derived from an explicit destination;
+     * unconfigured is {@code none}: no check and no network call). An invalid
+     * value makes init throw.
+     */
+    public Builder admissionRoute(String v) {
+      admissionRoute = v;
+      return this;
+    }
+
+    /**
+     * The organization's policy-key pin (hex sha256 of its policy key) for
+     * {@code in-sdk} checks ({@code SUPERBASED_POLICY_KEY_PIN}, else the
+     * SDK-held file's {@code policy_key_pin}). The organization id
+     * ({@code SUPERBASED_ORG_ID}) and the app the key is bound to
+     * ({@code SUPERBASED_BOUND_SERVICE} and
+     * {@code SUPERBASED_BOUND_ENVIRONMENT_ID}, else the file's {@code service}
+     * and {@code environment_id} lines) are needed too.
+     */
+    public Builder policyKeyPin(String v) {
+      policyKeyPin = v;
+      return this;
+    }
 
     /** The local destination's OTLP/HTTP traces URL ({@code SUPERBASED_OTLP_ENDPOINT}). */
     public Builder endpoint(String v) {

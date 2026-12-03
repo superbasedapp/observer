@@ -122,10 +122,20 @@ func (s *Store) SecurityPostureFacts(ctx context.Context, day string, now time.T
 		return out, fmt.Errorf("store.SecurityPostureFacts: projects: %w", err)
 	}
 	drw, drargs := scope.where("f.project_root_hash")
+	// Each driver's version at its newest sighting. The newest sighting is
+	// computed ONCE per driver (the CTE) and joined back: the correlated
+	// MAX(last_seen) subquery this replaces re-scanned sec_findings for every
+	// row (no index leads on driver), O(n^2) on a large finding table and the
+	// push's costliest read on a live node (daemon CPU lane, 2026-12-02). A
+	// tie at the newest sighting keeps the highest version string.
 	//nolint:gosec // G202: the scope fragment is built from constants; its values are bound.
-	rows, err = s.db.QueryContext(ctx, `SELECT driver, driver_version FROM sec_findings f
-		WHERE driver <> ''`+drw+` AND last_seen = (SELECT MAX(last_seen) FROM sec_findings g WHERE g.driver = f.driver`+gw+`)
-		GROUP BY driver ORDER BY driver`, append(drargs, gargs...)...)
+	rows, err = s.db.QueryContext(ctx, `WITH newest AS (
+			SELECT g.driver AS driver, MAX(g.last_seen) AS last_seen FROM sec_findings g
+			WHERE g.driver <> ''`+gw+` GROUP BY g.driver)
+		SELECT f.driver, MAX(f.driver_version) FROM sec_findings f
+		JOIN newest n ON n.driver = f.driver AND n.last_seen = f.last_seen
+		WHERE f.driver <> ''`+drw+`
+		GROUP BY f.driver ORDER BY f.driver`, append(gargs, drargs...)...)
 	if err != nil {
 		return out, fmt.Errorf("store.SecurityPostureFacts: drivers: %w", err)
 	}

@@ -69,6 +69,11 @@ type StoredGrantDocument struct {
 	// must store it too, or the stored row stops verifying.
 	InitialComponents *InitialComponentSet `json:"initial_components,omitempty"`
 
+	// OwnerManaged is the grant's signed OwnerManaged statement. Only an
+	// enrolment grant can carry it: a replacement never signs it, so a
+	// replacement row that states it does not verify (VerifyStoredGrant).
+	OwnerManaged bool `json:"owner_managed,omitempty"`
+
 	// Signature is the base64url Ed25519 signature stored with the row.
 	Signature string `json:"signature"`
 
@@ -105,6 +110,12 @@ var ErrStoredGrantUncheckable = errors.New("orgcontract: no org distribution key
 func VerifyStoredGrant(d StoredGrantDocument, pub ed25519.PublicKey) error {
 	if len(pub) != ed25519.PublicKeySize {
 		return ErrStoredGrantUncheckable
+	}
+	// A replacement's signing message has no owner_managed field, so its
+	// signature would verify whatever the row says about it: a replacement
+	// row that states it is refused here rather than trusted.
+	if d.OwnerManaged && d.ReplacementGeneration > 0 {
+		return errStoredGrantDoesNotVerify
 	}
 	if d.InitialProof != nil {
 		return verifyKeptInitialSet(d, pub)
@@ -286,5 +297,6 @@ func StoredGrantSigningMessage(d StoredGrantDocument) []byte {
 		ConsentMode:       d.ConsentMode,
 		ConsentActor:      d.ConsentActor,
 		InitialComponents: d.InitialComponents,
+		OwnerManaged:      d.OwnerManaged,
 	})
 }

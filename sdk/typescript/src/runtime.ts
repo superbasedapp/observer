@@ -39,6 +39,12 @@ export interface Runtime {
    * before it picks a target (review E-33), as Python resolves at init.
    */
   ready: Promise<void>;
+  /** The SDK-held file's AI Apps seam lines as the last init read them (null when not read). */
+  sdkSeam: { admissionRoute: string; policyKeyPin: string; orgId: string; service: string; environmentId: string } | null;
+  /** Where the app's own destination choice came from (argument, env, sdk_file; "" when none). */
+  destinationChoiceSource: string;
+  /** Called with every finished span before export (the admission lease draw, ai-apps-seam 2.3). */
+  spanEndHook: ((attributes: Record<string, unknown>) => void) | null;
 }
 
 export const runtime: Runtime = {
@@ -53,6 +59,9 @@ export const runtime: Runtime = {
   provider: null,
   resourceService: "",
   ready: Promise.resolve(),
+  sdkSeam: null,
+  destinationChoiceSource: "",
+  spanEndHook: null,
 };
 
 /** Wait until the destination is known (see {@link Runtime.ready}). */

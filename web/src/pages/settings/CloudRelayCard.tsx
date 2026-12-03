@@ -16,7 +16,7 @@ import {
   type CloudRelayStatus,
 } from "@/lib/cloudRelay";
 
-// CloudRelayCard - Settings > Cloud Intelligence > "Claude Code cloud
+// CloudRelayCard - Settings > Account (AI summaries) > "Claude Code cloud
 // sessions" (lane CCP-C; docs/cloud-sessions.md "Individual delivery through
 // the sealed relay"). The individual's "Add to Claude" step and the relay's
 // consent screen.

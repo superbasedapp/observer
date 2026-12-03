@@ -1,0 +1,28 @@
+{
+  "name": "superbased-example-openai-nextjs",
+  "private": true,
+  "type": "module",
+  "description": "Next.js route handler calling the OpenAI Responses API (TypeScript)",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "next build",
+    "serve": "next start",
+    "start": "node chatbot.ts",
+    "verify": "python3 ../../verify.py run.json --llm-spans 2"
+  },
+  "dependencies": {
+    "@arizeai/openinference-instrumentation-openai": "4.6.0",
+    "@superbased/sdk": "file:../../../../sdk/typescript",
+    "next": "16.4.6",
+    "openai": "7.62.0",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "@types/react": "19.2.7",
+    "typescript": "5.9.3"
+  }
+}

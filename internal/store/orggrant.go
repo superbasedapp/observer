@@ -87,6 +87,14 @@ type EnrolmentGrant struct {
 	// StoredGrantDocument.InitialProof, MODPKG-17 (1)). It rides in the same
 	// column as the set. Written only by ReplaceEnrolmentGrant.
 	InitialComponentsProof *orgcontract.StoredGrantDocument
+	// OwnerManaged is the grant's SIGNED statement that its organization is
+	// the developer's own (orgcontract.EnrolmentGrant.OwnerManaged, agent
+	// migration 263). It is bound into the enrolment grant's signature, so
+	// it is written with the grant and re-verified with it; a replacement
+	// never carries it (ReplaceEnrolmentGrant writes false). The
+	// policy-family owner class reads only this copy, and only when the row
+	// re-verifies (POLICY-OWNER-1).
+	OwnerManaged bool
 }
 
 // encodeInitialComponents renders the nullable column value (the set plus a
@@ -125,6 +133,7 @@ func grantDocument(g EnrolmentGrant) *orgcontract.StoredGrantDocument {
 		ConsentMode:           g.ConsentMode,
 		ConsentActor:          g.ConsentActor,
 		InitialComponents:     g.InitialComponents,
+		OwnerManaged:          g.OwnerManaged,
 		Signature:             g.Signature,
 		ReplacementGeneration: g.ReplacementGeneration,
 	}
@@ -166,8 +175,8 @@ func (s *Store) WriteEnrolmentGrant(ctx context.Context, g EnrolmentGrant) error
 		  (org_key, generation, org_id, org_name, org_server_url, key_pin_sha256,
 		   authority_json, consent_mode, consent_actor, granted_at, expires_at,
 		   signed_expires_at, last_renewed_at, signature, receipt_hash,
-		   replacement_generation, initial_components_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   replacement_generation, initial_components_json, owner_managed)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(org_key) DO UPDATE SET
 		   generation     = excluded.generation,
 		   org_id         = excluded.org_id,
@@ -192,12 +201,14 @@ func (s *Store) WriteEnrolmentGrant(ctx context.Context, g EnrolmentGrant) error
 		   -- grant, with no replacements yet accepted against it.
 		   replacement_generation = excluded.replacement_generation,
 		   -- A new enrolment's grant carries its own set (or none).
-		   initial_components_json = excluded.initial_components_json`,
+		   initial_components_json = excluded.initial_components_json,
+		   -- and its own signed owner statement (or none).
+		   owner_managed = excluded.owner_managed`,
 		g.OrgKey, g.Generation, g.OrgID, g.OrgName, g.OrgServerURL, g.KeyPinSHA256,
 		string(raw), g.ConsentMode, g.ConsentActor,
 		formatGrantTime(g.GrantedAt), formatGrantTime(g.ExpiresAt),
 		formatGrantTime(signedExpiry), formatGrantTime(g.LastRenewedAt),
-		g.Signature, g.ReceiptHash, g.ReplacementGeneration, initial)
+		g.Signature, g.ReceiptHash, g.ReplacementGeneration, initial, boolInt(g.OwnerManaged))
 	if err != nil {
 		return fmt.Errorf("store.WriteEnrolmentGrant: %w", err)
 	}
@@ -217,18 +228,20 @@ func loadEnrolmentGrant(ctx context.Context, q querier, orgKey string) (Enrolmen
 		grantedAt, expiry            string
 		signedExpiry, lastRenewedRaw string
 		initial                      sql.NullString
+		ownerManaged                 int64
 	)
 	g.OrgKey = orgKey
 	err := q.QueryRowContext(ctx, `
 		SELECT generation, org_id, org_name, org_server_url, key_pin_sha256,
 		       authority_json, consent_mode, consent_actor, granted_at, expires_at,
 		       signed_expires_at, last_renewed_at, signature, receipt_hash,
-		       replacement_generation, initial_components_json
+		       replacement_generation, initial_components_json, owner_managed
 		  FROM org_enrolment_grant WHERE org_key = ?`, orgKey).
 		Scan(&g.Generation, &g.OrgID, &g.OrgName, &g.OrgServerURL, &g.KeyPinSHA256,
 			&authority, &g.ConsentMode, &g.ConsentActor, &grantedAt, &expiry,
 			&signedExpiry, &lastRenewedRaw, &g.Signature, &g.ReceiptHash,
-			&g.ReplacementGeneration, &initial)
+			&g.ReplacementGeneration, &initial, &ownerManaged)
+	g.OwnerManaged = ownerManaged != 0
 	g.InitialComponents, g.InitialComponentsProof = decodeInitialComponents(initial)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EnrolmentGrant{}, false, nil
@@ -375,8 +388,8 @@ func (s *Store) ReplaceEnrolmentGrant(ctx context.Context, g EnrolmentGrant) (ap
 		  (org_key, generation, org_id, org_name, org_server_url, key_pin_sha256,
 		   authority_json, consent_mode, consent_actor, granted_at, expires_at,
 		   signed_expires_at, last_renewed_at, signature, receipt_hash,
-		   replacement_generation, initial_components_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		   replacement_generation, initial_components_json, owner_managed)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT(org_key) DO UPDATE SET
 		   -- generation (the P0-5 enrolment-identity fence) is intentionally
 		   -- absent from this SET list: a replacement supersedes authority
@@ -398,7 +411,11 @@ func (s *Store) ReplaceEnrolmentGrant(ctx context.Context, g EnrolmentGrant) (ap
 		   replacement_generation = excluded.replacement_generation,
 		   -- The replacement's own signed set (T-707), or the kept set with
 		   -- its proof, both resolved above inside this transaction.
-		   initial_components_json = excluded.initial_components_json`,
+		   initial_components_json = excluded.initial_components_json,
+		   -- A replacement never signs owner_managed (POLICY-OWNER-1), so the
+		   -- replaced row states none: the node reads as a team, the safe
+		   -- direction, until it re-enrols.
+		   owner_managed = 0`,
 		g.OrgKey, g.Generation, g.OrgID, g.OrgName, g.OrgServerURL, g.KeyPinSHA256,
 		string(raw), g.ConsentMode, g.ConsentActor,
 		formatGrantTime(g.GrantedAt), formatGrantTime(g.ExpiresAt),

@@ -59,3 +59,38 @@ func ProviderDisclosureFor(id string) (ProviderDisclosure, bool) {
 	}
 	return ProviderDisclosure{}, false
 }
+
+// HostFact is the company behind an AI gateway upstream host that no
+// platform provider preset covers (the hosted AI gateway's data-flow
+// notice, internal/orgserver/aigwnotice, lists it by company, not by host
+// pattern).
+type HostFact struct {
+	// Host is the host pattern exactly as the hosted gateway's pooled
+	// allow-list writes it (aigateway.PooledProviders).
+	Host string
+	// Name is the company.
+	Name string
+	// Service is the API, in words.
+	Service string
+	// Location is the country the company is based in.
+	Location string
+}
+
+// hostFacts is the table, one row per pooled host no preset names. It is
+// apart from providerDisclosures because that table holds exactly the
+// platform assistant's presets (TestDisclosureCoversEveryPlatformProvider),
+// and the setup assistant never calls these hosts. The company names and
+// countries are the companies' own public statements.
+var hostFacts = []HostFact{
+	{Host: "*.openai.azure.com", Name: "Microsoft Corporation", Service: "the Azure OpenAI Service, on your organization's own Azure resource", Location: "United States"},
+}
+
+// HostFactFor is the table's row for one pooled host pattern.
+func HostFactFor(host string) (HostFact, bool) {
+	for _, h := range hostFacts {
+		if h.Host == host {
+			return h, true
+		}
+	}
+	return HostFact{}, false
+}

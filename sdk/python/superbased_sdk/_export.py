@@ -344,6 +344,10 @@ class SwitchableProcessor:
         d, stamp = self._delegate, self._stamp
         if d is None:
             return
+        from . import _missedcalls
+
+        # A provider call no model span encloses is warned about at its end (L-455).
+        _missedcalls.watch_start(span)
         try:
             from . import _context, _keys
 
@@ -369,9 +373,17 @@ class SwitchableProcessor:
         return None
 
     def on_end(self, span: Any) -> None:
+        # The app's token budget leases draw every finished LLM span's
+        # tokens, exported or not (ai-apps-seam 2.3).
+        from . import _admit
+
+        _admit.draw_from_span(span)
         d = self._delegate
         if d is None:
             return
+        from . import _missedcalls
+
+        _missedcalls.watch_end(span)
         if ENRICHERS:
             span = enrich(span)
         p = self.pipeline

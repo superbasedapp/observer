@@ -34,7 +34,7 @@ import traceback
 import unicodedata
 import webbrowser
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .. import _config, _credfile, _destination, _http
 from . import cloud, detect, hello, local, store
@@ -499,10 +499,11 @@ class _Run:
         self.out.event("approve", state="approved", dashboard=target.slug, kind=target.kind)
 
         replaces = self.held.key_id if self.a.replace and self.held.state == _credfile.VALID else ""
-        rr = cloud.redeem_once(self.d.http, target.server_url, pr.grant, secret, body["machine_name"], replaces)
+        # The key is bound to the app setup found (contract 2.1).
+        rr = cloud.redeem_once(self.d.http, target.server_url, pr.grant, secret, body["machine_name"], replaces, service=project_name)
         if rr.step.action == P.WAIT:  # a 429 (or no answer) is retried once, after Retry-After
             self.d.clock.sleep(cloud.retry_after(rr.response, 2.0) if rr.response is not None else 2.0)
-            rr = cloud.redeem_once(self.d.http, target.server_url, pr.grant, secret, body["machine_name"], replaces)
+            rr = cloud.redeem_once(self.d.http, target.server_url, pr.grant, secret, body["machine_name"], replaces, service=project_name)
             if rr.step.action == P.WAIT:
                 raise _Stop("rate_limited", "The organization is busy (rate limited); run setup again in a minute. No SDK key was stored.", P.EXIT_ENVIRONMENT)
         if rr.minted is None:
@@ -514,7 +515,10 @@ class _Run:
         if problem:
             raise _Stop("bad_gateway_url", f"The organization answered a gateway address setup cannot use ({problem}); no key was stored.", P.EXIT_ENVIRONMENT)
         dashboard = minted.dashboard_url if minted.dashboard_url and not _credfile.dashboard_problem(minted.dashboard_url) else ""
-        rec = store.write(self.held_path, store.lines(minted.key, minted.gateway_url, dest, dashboard, minted.expires_at))
+        rec = store.write(
+            self.held_path,
+            store.lines(minted.key, minted.gateway_url, dest, dashboard, minted.expires_at, seam_lines_for(minted)),
+        )
         self.held = rec
         self.dashboard = dashboard
         expiry = f" It expires {minted.expires_at};" if minted.expires_at else ""
@@ -730,3 +734,18 @@ def _install(cmd: Sequence[str], cwd: str) -> Tuple[int, str]:
     except (OSError, subprocess.SubprocessError) as exc:
         return 127, f"{type(exc).__name__}: {exc}"
     return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def seam_lines_for(minted: cloud.Minted) -> List[str]:
+    """The AI Apps seam lines for a minted key (contract 2.1, 2.2, 2.7):
+    with the organization's policy key, the org id and the bound app in the
+    authenticated answer, its pin, the org id, the service and environment
+    id the key is bound to, and admission_route=in-sdk; without any of them,
+    none, so the file reads as it always did (an online destination already
+    means the org check)."""
+    from .. import _seam
+
+    pin = _seam.pin_for(minted.org_policy_public_key)
+    if not pin or not minted.org_id or not minted.service:
+        return []
+    return _credfile.seam_lines(_seam.IN_SDK, pin, minted.org_id, minted.service, minted.environment_id)

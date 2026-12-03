@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -50,16 +52,22 @@ var (
 
 // AvailabilityIssueRequest is one issue request.
 type AvailabilityIssueRequest struct {
-	RequestID     string     `json:"request_id"`
-	RequestedBy   string     `json:"requested_by"`
-	Reason        string     `json:"reason"`
-	InputsDigest  string     `json:"inputs_digest"`
-	BaseVersion   int64      `json:"base_version"`
-	State         string     `json:"state"`
-	ResultVersion int64      `json:"result_version,omitempty"`
-	ErrorClass    string     `json:"error_class,omitempty"`
-	RequestedAt   time.Time  `json:"requested_at"`
-	DoneAt        *time.Time `json:"done_at,omitempty"`
+	RequestID     string `json:"request_id"`
+	RequestedBy   string `json:"requested_by"`
+	Reason        string `json:"reason"`
+	InputsDigest  string `json:"inputs_digest"`
+	BaseVersion   int64  `json:"base_version"`
+	State         string `json:"state"`
+	ResultVersion int64  `json:"result_version,omitempty"`
+	ErrorClass    string `json:"error_class,omitempty"`
+	// ErrorDetail says more about a failed request for the console (cloud
+	// 0165): the signer's refusal reason, both builds of an out-of-date
+	// signer, the last error of a request that failed pass after pass.
+	// Never document content (the signer builds its reason from the error's
+	// shape, signerd.RefusalReason).
+	ErrorDetail string     `json:"error_detail,omitempty"`
+	RequestedAt time.Time  `json:"requested_at"`
+	DoneAt      *time.Time `json:"done_at,omitempty"`
 }
 
 // AvailabilityDelivery is one host's delivery state.
@@ -92,12 +100,12 @@ type AvailabilityIssueInput struct {
 }
 
 const issueRequestColumns = `request_id::text, requested_by, reason, inputs_digest, base_version, state,
-	coalesce(result_version, 0), coalesce(error_class, ''), requested_at, done_at`
+	coalesce(result_version, 0), coalesce(error_class, ''), coalesce(error_detail, ''), requested_at, done_at`
 
 func scanIssueRequest(row pgx.Row) (AvailabilityIssueRequest, error) {
 	var r AvailabilityIssueRequest
 	err := row.Scan(&r.RequestID, &r.RequestedBy, &r.Reason, &r.InputsDigest, &r.BaseVersion, &r.State,
-		&r.ResultVersion, &r.ErrorClass, &r.RequestedAt, &r.DoneAt)
+		&r.ResultVersion, &r.ErrorClass, &r.ErrorDetail, &r.RequestedAt, &r.DoneAt)
 	return r, err
 }
 
@@ -315,9 +323,41 @@ func (s *Store) AvailabilityInputsForIssue(ctx context.Context) ([]AvailabilityI
 // goes through IssueAvailabilityDocument, with its document).
 var finishStates = []string{IssueStateStale, IssueStateFailed}
 
+// MaxIssueErrorDetail bounds availability_issue_requests.error_detail
+// (cloud 0165), in characters.
+const MaxIssueErrorDetail = 500
+
+// cleanIssueDetail is a detail as stored: printable characters only (a
+// control character or a newline becomes a space), runs of spaces folded,
+// at most MaxIssueErrorDetail characters.
+func cleanIssueDetail(s string) string {
+	var sb strings.Builder
+	n, space := 0, false
+	for _, r := range s {
+		if n >= MaxIssueErrorDetail {
+			break
+		}
+		if !unicode.IsPrint(r) {
+			r = ' '
+		}
+		if r == ' ' {
+			if space || n == 0 {
+				continue
+			}
+			space = true
+		} else {
+			space = false
+		}
+		sb.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(sb.String())
+}
+
 // FinishAvailabilityIssue moves a pending request to stale or failed with an
-// error class (worker). ErrIssueNotPending when it is no longer pending.
-func (s *Store) FinishAvailabilityIssue(ctx context.Context, requestID, state, errorClass string, now time.Time) error {
+// error class and an optional detail (worker; cleanIssueDetail, empty
+// stores NULL). ErrIssueNotPending when it is no longer pending.
+func (s *Store) FinishAvailabilityIssue(ctx context.Context, requestID, state, errorClass, errorDetail string, now time.Time) error {
 	okState := false
 	for _, st := range finishStates {
 		okState = okState || st == state
@@ -326,10 +366,14 @@ func (s *Store) FinishAvailabilityIssue(ctx context.Context, requestID, state, e
 		return fmt.Errorf("cloudserver/store.FinishAvailabilityIssue: %w", ErrIssueInvalid)
 	}
 	err := s.WithSystem(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var detail *string
+		if d := cleanIssueDetail(errorDetail); d != "" {
+			detail = &d
+		}
 		tag, err := tx.Exec(ctx,
-			`UPDATE availability_issue_requests SET state = $2, error_class = $3, done_at = $4
+			`UPDATE availability_issue_requests SET state = $2, error_class = $3, error_detail = $5, done_at = $4
 			  WHERE request_id = $1::uuid AND state = 'pending'`,
-			requestID, state, errorClass, nowOr(now).UTC())
+			requestID, state, errorClass, nowOr(now).UTC(), detail)
 		if err != nil {
 			return err
 		}

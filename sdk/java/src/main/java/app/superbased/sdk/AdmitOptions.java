@@ -3,6 +3,7 @@ package app.superbased.sdk;
 import java.time.Duration;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -29,6 +30,12 @@ public final class AdmitOptions {
   final String runId;
   final String reviewer;
   final boolean defer;
+  // The request subject a policy's applies_to selector and allow-lists read
+  // (ai-apps-seam C11); sent only when set.
+  final String model;
+  final List<String> models;
+  final String provider;
+  final List<String> tags;
 
   private AdmitOptions(Builder b) {
     tenant = b.tenant;
@@ -47,6 +54,28 @@ public final class AdmitOptions {
     runId = b.runId;
     reviewer = b.reviewer;
     defer = b.defer;
+    model = b.model == null ? "" : b.model;
+    models = b.models == null ? List.of() : List.copyOf(b.models);
+    provider = b.provider == null ? "" : b.provider;
+    tags = b.tags == null ? List.of() : List.copyOf(b.tags);
+  }
+
+  /** The request subject fields admit sends: only those set. */
+  Map<String, Object> subjectFields() {
+    Map<String, Object> out = new LinkedHashMap<>();
+    if (!model.isEmpty()) {
+      out.put("model", model);
+    }
+    if (!provider.isEmpty()) {
+      out.put("provider", provider);
+    }
+    if (!models.isEmpty()) {
+      out.put("models", models);
+    }
+    if (!tags.isEmpty()) {
+      out.put("tags", tags);
+    }
+    return out;
   }
 
   /** The app approval fields admit sends to the organization's admit route: only those set. */
@@ -96,6 +125,10 @@ public final class AdmitOptions {
     private String runId;
     private String reviewer;
     private boolean defer;
+    private String model;
+    private List<String> models;
+    private String provider;
+    private List<String> tags;
 
     private Builder() {}
 
@@ -194,6 +227,30 @@ public final class AdmitOptions {
      */
     public Builder defer(boolean v) {
       defer = v;
+      return this;
+    }
+
+    /** The model the request will call; a policy's {@code allow.models} and {@code applies_to.models} read it. */
+    public Builder model(String v) {
+      model = v;
+      return this;
+    }
+
+    /** Fallback models the request may call; any one may satisfy {@code allow.models}. */
+    public Builder models(List<String> v) {
+      models = v;
+      return this;
+    }
+
+    /** The model provider (e.g. {@code openai}); a policy's {@code allow.providers} reads it. */
+    public Builder provider(String v) {
+      provider = v;
+      return this;
+    }
+
+    /** The request's tags; a policy's {@code applies_to.tags} reads them. */
+    public Builder tags(List<String> v) {
+      tags = v;
       return this;
     }
 

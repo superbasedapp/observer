@@ -141,7 +141,7 @@ async function probeFails() {
   });
 }
 
-test("the AI apps probe is sticky: one blip keeps the group, three failures drop it", async () => {
+test("the AI apps probe is sticky, and the group stays in the nav when the routes stop answering (apps seam 2.9)", async () => {
   await apiCache.fetch(GOVERNANCE, async () => ({
     active: false,
     state: "no_grant",
@@ -171,9 +171,12 @@ test("the AI apps probe is sticky: one blip keeps the group, three failures drop
   await probeFails();
   assert.match(render(<Probe />), /data-up="false"/, "the third failure in a row");
   commit();
+  // Apps seam contract 2.9 (D8): the routes not answering no longer hides
+  // the pages; each one renders the first-run empty state with Turn on
+  // (the AI apps route guard, lib/planeaFirstRun.ts "first_run").
   const off = render(<Sidebar />);
-  assert.doesNotMatch(off, /App sessions/, "three failures drop the group");
-  assert.match(off, /href="\/apps"/, "the AI Apps stand-in takes its place");
+  assert.match(off, /App sessions/, "three failures keep the group: the pages show the first-run empty state");
+  assert.equal((off.match(/href="\/apps\/traces"/g) ?? []).length, 1, "no stand-in doubles the group");
 
   await apiCache.fetch(PROBE, async () => ({ enabled: true }));
   commit();

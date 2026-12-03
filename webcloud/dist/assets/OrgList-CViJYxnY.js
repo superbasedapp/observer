@@ -1,0 +1,1 @@
+import{dl as i,ab as o,ay as n,d6 as r}from"./index-Dnc4n1fZ.js";function e({org:s}){var a;const t=i(s);return o.jsx(n,{variant:t.tone,icon:((a=s.provisioning)==null?void 0:a.stage)==="waitlisted"?r:void 0,children:t.label})}export{e as O};

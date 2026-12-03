@@ -379,6 +379,18 @@ type ObservabilityAdmissionConfig struct {
 	// ids), models or tags. Every list empty (the default) applies it to
 	// every request (AI gateway wave 1, L-209 ruling 5).
 	AppliesTo AdmissionSelectorConfig `toml:"applies_to"`
+	// Allow limits which models and providers an app may call (decision D1,
+	// apps seam build contract 2.5). Every list empty (the default) allows
+	// any model and provider.
+	Allow AdmissionAllowConfig `toml:"allow"`
+	// Rate limits how many requests one running app instance may send in a
+	// window (decision D1). Zero (the default) sets no limit.
+	Rate AdmissionRateConfig `toml:"rate"`
+	// CopiedFrom records that this policy started as a copy of an
+	// organization's policy when this machine signed out (apps seam 2.8). It
+	// is written by the sign-out and cleared when the policy is edited here;
+	// it never changes what the policy checks.
+	CopiedFrom AdmissionCopiedFromConfig `toml:"copied_from"`
 	// Output is the node's admission.output policy: criteria checked on the
 	// model's OUTPUT on a local app lane (/up/<id>), before it is released
 	// to the app (AI gateway wave 2, lane W2-GUARD-WIRE). Evaluated only
@@ -482,6 +494,50 @@ type AdmissionSelectorConfig struct {
 // IsZero reports whether no list is set (the policy applies to everything).
 func (s AdmissionSelectorConfig) IsZero() bool {
 	return len(s.Services) == 0 && len(s.Keys) == 0 && len(s.Models) == 0 && len(s.Tags) == 0
+}
+
+// AdmissionAllowConfig is [observability.admission.allow]: the model and
+// provider allow-lists (decision D1). A non-empty list means the request's
+// model (provider) must match one entry, case-insensitive, an entry ending
+// in "*" matching every value that starts with the rest.
+type AdmissionAllowConfig struct {
+	// Models are the models an app may call. Empty allows any model.
+	Models []string `toml:"models"`
+	// Providers are the providers an app may call. Empty allows any provider.
+	Providers []string `toml:"providers"`
+}
+
+// IsZero reports whether no allow-list is set.
+func (a AdmissionAllowConfig) IsZero() bool { return len(a.Models) == 0 && len(a.Providers) == 0 }
+
+// AdmissionRateConfig is [observability.admission.rate].
+type AdmissionRateConfig struct {
+	// PerInstance is the request limit of one running app instance.
+	PerInstance AdmissionInstanceRateConfig `toml:"per_instance"`
+}
+
+// AdmissionInstanceRateConfig is [observability.admission.rate.per_instance]:
+// at most Requests requests per WindowSeconds from one running app instance.
+// Not a global rate.
+type AdmissionInstanceRateConfig struct {
+	// Requests is how many requests one app instance may send per window.
+	// 0 sets no limit.
+	Requests int `toml:"requests"`
+	// WindowSeconds is the window length in seconds (at most one day).
+	WindowSeconds int `toml:"window_seconds"`
+}
+
+// AdmissionCopiedFromConfig is [observability.admission.copied_from]: the
+// organization policy this local policy was copied from at sign-out.
+type AdmissionCopiedFromConfig struct {
+	// Org is the organization's name.
+	Org string `toml:"org"`
+	// Version is the organization's policy version that was copied.
+	Version int64 `toml:"version"`
+	// JudgedRemoved lists the judged criteria the copy left out.
+	JudgedRemoved []string `toml:"judged_removed"`
+	// CopiedAt is when the copy was made (RFC 3339).
+	CopiedAt string `toml:"copied_at"`
 }
 
 // AdmissionOutputConfig is [observability.admission.output]: the node's own

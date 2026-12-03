@@ -53,14 +53,15 @@ func (c *Client) SignRequest(req *http.Request, body []byte) error {
 	return nil
 }
 
-// HealToken re-exchanges the API token once through the persisted sign-in
-// (the sendAuthed self-heal), after the server answered a relay request with
+// HealToken heals the API token once (the sendAuthed self-heal: the persisted
+// WorkOS sign-in, else the device-key renewal of a browser-connected sign-in),
+// after the server answered a relay request with
 // the bearer-rejected 401. A failed heal latches for the client's lifetime.
 func (c *Client) HealToken(ctx context.Context) error {
 	if err := c.healLatched(); err != nil {
 		return err
 	}
-	return c.healToken(ctx, errors.New("the relay refused the bearer"))
+	return c.healToken(ctx, errors.New("the relay refused the bearer"), "")
 }
 
 // TokenRejectedCode is the server's error code for a bearer it will not

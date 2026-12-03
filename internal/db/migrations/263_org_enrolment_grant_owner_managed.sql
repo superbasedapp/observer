@@ -1,0 +1,27 @@
+-- 263: org_enrolment_grant keeps the grant's SIGNED owner_managed statement
+-- (POLICY-OWNER-1, docs/policy-families.md).
+--
+-- An organization of one (its only admin and its only developer are the same
+-- person) accepts the policy families it publishes on the owner's machine
+-- without asking. Until this step that rested on org_enrolment.owner_managed
+-- (migration 261), which the enrol response and every push write and nothing
+-- signs. The org server now signs the fact into the enrolment grant
+-- (orgcontract.EnrolmentGrant.OwnerManaged, offered only to a node that
+-- advertises grant.owner_managed.v1), and the node stores it here with the
+-- signature that covers it, so every read re-verifies it like the authority
+-- list:
+--
+--   owner_managed  1 when the stored grant's signature states that the
+--                  organization is the developer's own, 0 otherwise (a team
+--                  grant, a grant from an older server, or a replacement,
+--                  which never signs the field)
+--
+-- Written by store.WriteEnrolmentGrant from the verified grant; a grant
+-- replacement writes 0. Additive only: existing rows read 0, so every machine
+-- enrolled before this step is a team for the policy-family decision until
+-- it re-enrols (it is asked, never raised silently).
+--
+-- NODE-LOCAL: org_enrolment_grant never crosses the push wire (the privacy
+-- sentinel already lists it).
+
+ALTER TABLE org_enrolment_grant ADD COLUMN owner_managed INTEGER NOT NULL DEFAULT 0;

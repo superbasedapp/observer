@@ -318,6 +318,9 @@ func (p *switchableProcessor) OnStart(ctx context.Context, s sdktrace.ReadWriteS
 }
 
 func (p *switchableProcessor) OnEnd(s sdktrace.ReadOnlySpan) {
+	// The app's token budget leases draw every finished LLM span's tokens,
+	// exported or not (ai-apps-seam 2.3).
+	drawFromSpan(s.Attributes())
 	p.mu.RLock()
 	d, pipe := p.delegate, p.pipe
 	p.mu.RUnlock()

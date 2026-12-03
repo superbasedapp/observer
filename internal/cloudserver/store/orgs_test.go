@@ -48,6 +48,7 @@ func TestValidateOrgSlug(t *testing.T) {
 		{"reserved www", "www", store.OrgTeam, store.ErrOrgSlugReserved},
 		{"reserved demo", "demo", store.OrgTeam, store.ErrOrgSlugReserved},
 		{"reserved staff", "staff", store.OrgTeam, store.ErrOrgSlugReserved},
+		{"reserved relay", "relay", store.OrgTeam, store.ErrOrgSlugReserved},
 		{"reserved superbased", "superbased", store.OrgTeam, store.ErrOrgSlugReserved},
 		{"reserved prefix is not reserved", "www-acme", store.OrgTeam, nil},
 	}

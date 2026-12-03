@@ -193,25 +193,25 @@ var ErrKeyringNotFound = keyring.ErrNotFound
 
 // KeyringSet stores value under (Namespace(service), record).
 func KeyringSet(service, record, value string) error {
-	return keyring.Set(Namespace(service), record, value)
+	return krSet(Namespace(service), record, value)
 }
 
 // KeyringGet reads (Namespace(service), record); ErrKeyringNotFound when
 // absent.
 func KeyringGet(service, record string) (string, error) {
-	return keyring.Get(Namespace(service), record)
+	return krGet(Namespace(service), record)
 }
 
 // KeyringDelete removes (Namespace(service), record); absence is
 // ErrKeyringNotFound.
 func KeyringDelete(service, record string) error {
-	return keyring.Delete(Namespace(service), record)
+	return krDelete(Namespace(service), record)
 }
 
 // KeyringDeleteAll removes every record of Namespace(service): every entry
 // of the service in this Observer home and none of another home's.
 func KeyringDeleteAll(service string) error {
-	err := keyring.DeleteAll(Namespace(service))
+	err := krDeleteAll(Namespace(service))
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
@@ -230,7 +230,7 @@ func RemoveHomeEntries(services []string) ([]string, error) {
 			continue
 		}
 		ns := Namespace(svc)
-		if err := keyring.DeleteAll(ns); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		if err := krDeleteAll(ns); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 			errs = append(errs, err)
 			continue
 		}

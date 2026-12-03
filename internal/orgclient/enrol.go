@@ -338,8 +338,10 @@ func newEnrolRequest(token string, pub ed25519.PublicKey, attach AttachCredentia
 		AgentPublicKey: base64.RawURLEncoding.EncodeToString(pub),
 		// This node verifies, stores (agent migration 159) and re-verifies a
 		// grant carrying a signed initial component set, so the server may
-		// shape one for it (orgcontract.GrantForNode, modular packaging P4).
-		Capabilities: []string{orgcontract.EnrolCapabilityInitialComponents},
+		// shape one for it (orgcontract.GrantForNode, modular packaging P4);
+		// and likewise a grant carrying the signed owner_managed statement
+		// (agent migration 263, POLICY-OWNER-1).
+		Capabilities: []string{orgcontract.EnrolCapabilityInitialComponents, orgcontract.EnrolCapabilityOwnerManaged},
 	}
 	if attach.Grant == "" {
 		return req, nil
@@ -519,9 +521,12 @@ type GrantOffer struct {
 	// from Tenancy exactly as it did before P6c.
 	ConsentMode  string
 	ConsentActor string
-	// OwnerManaged is EnrollResponse.OwnerManaged: the organization asking
-	// is the developer's own (a personal organization, managed by its
-	// owner). It only changes the consent screen's words.
+	// OwnerManaged is the organization asking being the developer's own (a
+	// personal organization, managed by its owner): the signed copy in
+	// Grant.OwnerManaged when the grant carries it, else the unsigned
+	// EnrollResponse.OwnerManaged. It only changes the consent screen's
+	// words and the share default; what the policy-family decision reads is
+	// Grant.OwnerManaged alone, stored with the grant (POLICY-OWNER-1).
 	OwnerManaged bool
 }
 
@@ -590,7 +595,7 @@ func (c *Client) evaluateGrantOffer(er *orgcontract.EnrollResponse, orgURL, orgK
 		Tenancy:      er.Tenancy,
 		ConsentMode:  consentMode,
 		ConsentActor: consentActor,
-		OwnerManaged: er.OwnerManaged,
+		OwnerManaged: g.OwnerManaged || er.OwnerManaged,
 	}
 }
 

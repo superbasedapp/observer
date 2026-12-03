@@ -95,6 +95,9 @@ func (c *Client) PolicyResourcePollLoopLive(ctx context.Context, opts func() Pol
 	if opts == nil {
 		opts = func() PolicyResourceOptions { return PolicyResourceOptions{} }
 	}
+	accepted := func() []string { return opts().AcceptFamilies }
+	c.policyKickFamilies.Store(&accepted)
+	defer c.policyKickFamilies.Store(nil)
 	cycle := func(ctx context.Context) error {
 		var notEnrolled, authFailed bool
 		cycleOpts := opts()

@@ -464,18 +464,12 @@ func TestPushPayloadStripsCodeintelWhenNotOptedIn(t *testing.T) {
 			if len(batch.CodeintelSummaries) != 0 {
 				t.Errorf("codeintel aggregate shipped under %s (codeintel_detail OFF) — the tier must be orthogonal and opt-in", tc.name)
 			}
-			if tc.share.FullContent {
-				// Enterprise (org-parity W2.4): full_content legitimately
-				// ships the per-dev codeintel wire, which carries the RAW
-				// project root (operator ruling 2026-08-24) — scope the
-				// leak scan past it. Symbol names still NEVER cross on any
-				// wire, so secSymbol stays in the unscoped scan below.
-				if len(batch.CodeintelDevRows) == 0 {
-					t.Error("full_content shipped no codeintel dev rows — the W2.4 enterprise wire failed to flip")
-				}
-				batch.CodeintelDevRows = nil
-			} else if len(batch.CodeintelDevRows) != 0 {
-				t.Errorf("codeintel dev rows shipped under %s (metadata-only) — must ride shipsRawContent only", tc.name)
+			// The per-dev codeintel wire (org-parity W2.4) is the same tier at
+			// per-project grain: with codeintel_detail OFF it never ships,
+			// not even under full_content (operator ruling L-451, 2026-12-02,
+			// replacing the 2026-08-24 full_content-alone ruling).
+			if len(batch.CodeintelDevRows) != 0 {
+				t.Errorf("codeintel dev rows shipped under %s (codeintel_detail OFF) — the per-dev wire rides the codeintel tier", tc.name)
 			}
 			raw, err := json.Marshal(batch)
 			if err != nil {
@@ -485,6 +479,43 @@ func TestPushPayloadStripsCodeintelWhenNotOptedIn(t *testing.T) {
 				t.Errorf("codeintel identity leaked under %s without codeintel_detail", tc.name)
 			}
 		})
+	}
+}
+
+// TestPushPayloadCarriesCodeintelDevWithTierAndRawContent: with the codeintel
+// tier on AND raw content (an enterprise node: full_content, or an org-raised
+// extract.codeintel beside the enterprise grant), the per-dev wire ships and
+// carries the RAW project root (operator ruling 2026-08-24). Symbol names
+// still never cross on any wire.
+func TestPushPayloadCarriesCodeintelDevWithTierAndRawContent(t *testing.T) {
+	ctx := context.Background()
+	database, err := dbtemplate.Open(ctx, db.Options{Path: filepath.Join(t.TempDir(), "agent.db")})
+	if err != nil {
+		t.Fatalf("db.Open: %v", err)
+	}
+	defer func() { _ = database.Close() }()
+	st := store.New(database)
+	seed(ctx, t, st)
+	const (
+		secProject = "SENTINEL_CODEINTEL_PROJECT_pangram_zz"
+		secSymbol  = "SENTINEL_CODEINTEL_SYMBOL_pangram_zz"
+	)
+	seedCodeintel(ctx, t, database, secProject, secSymbol)
+
+	batch, err := st.SelectUnpushedSince(ctx, store.PushCursor{}, 1<<20, "org-1", "dev@acme.example",
+		store.ShareOptions{FullContent: true, CodeintelDetail: true}, store.ScopeOptions{})
+	if err != nil {
+		t.Fatalf("SelectUnpushedSince: %v", err)
+	}
+	if len(batch.CodeintelDevRows) == 0 {
+		t.Fatal("full_content + codeintel_detail shipped no codeintel dev rows — the W2.4 enterprise wire failed to flip")
+	}
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatalf("marshal batch: %v", err)
+	}
+	if bytes.Contains(raw, []byte(secSymbol)) {
+		t.Error("symbol name leaked into the codeintel wires — only structure counts may ship")
 	}
 }
 

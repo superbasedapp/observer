@@ -116,7 +116,7 @@ func (s *fileStore) Clear() error {
 func (s *fileStore) clearLocked() error {
 	recs := []string{recDeviceKey, recWorkOSRefresh, recAPIToken}
 	if s.host != "" {
-		recs = append(recs, recordName(recWorkOSRefresh, s.host), recordName(recAPIToken, s.host))
+		recs = append(recs, recordName(recWorkOSRefresh, s.host), recordName(recAPIToken, s.host), recordName(recSignIn, s.host))
 	} else {
 		// A host-less Clear (`observer cloud logout` with no base URL resolvable)
 		// is the full local wipe: every host's scoped record goes too. The

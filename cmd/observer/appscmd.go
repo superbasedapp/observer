@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/firstrunstate"
 	"github.com/marmutapp/superbased-observer/internal/planechoice"
 	"github.com/marmutapp/superbased-observer/internal/service"
+	"github.com/marmutapp/superbased-observer/internal/store"
 	sdkcatalog "github.com/marmutapp/superbased-observer/shared/lib"
 )
 
@@ -111,6 +113,24 @@ type appsOnOptions struct {
 	// recorded as the installer's, nothing is opened and no installed
 	// service is started (the installer starts Observer itself).
 	installer bool
+	// appOnly / full set [observer] apps_only (apps seam 2.10): app-only
+	// runs AI Apps only on this machine, full captures coding agents again.
+	// Both take effect at the next start of the daemon.
+	appOnly bool
+	full    bool
+}
+
+// appsOnlyWant is the apps_only value the flags ask for (nil: unchanged).
+func (o appsOnOptions) appsOnlyWant() *bool {
+	switch {
+	case o.appOnly:
+		v := true
+		return &v
+	case o.full:
+		v := false
+		return &v
+	}
+	return nil
 }
 
 func newAppsOnCmd() *cobra.Command {
@@ -122,14 +142,25 @@ func newAppsOnCmd() *cobra.Command {
 			"daemon, starts the trace receiver at once (no restart). With no daemon it\n" +
 			"writes the config and says how to start one; it never starts a daemon\n" +
 			"itself, except a background service that is already installed.\n" +
-			"If the receiver's port (4318 or 4317) is taken it fails with the fix.",
+			"If the receiver's port (4318 or 4317) is taken it fails with the fix.\n\n" +
+			"--app-only runs AI Apps only on this machine: at the next start the daemon\n" +
+			"registers no coding-agent hooks and starts neither the proxy on :8820 nor\n" +
+			"the watcher. --full captures coding agents again. On a machine your\n" +
+			"organization manages, --app-only needs the organization's permission.",
 		Args: cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error { return runAppsOn(cmd, o) },
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if o.appOnly && o.full {
+				return errors.New("--app-only and --full cannot be used together")
+			}
+			return runAppsOn(cmd, o)
+		},
 	}
 	c.Flags().StringVar(&o.configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
 	c.Flags().BoolVarP(&o.yes, "yes", "y", false, "Do not ask; turn AI Apps on")
 	c.Flags().BoolVar(&o.noOpen, "no-open", false, "Do not open the dashboard in a browser")
 	c.Flags().BoolVar(&o.installer, "installer", false, "Run by the installer (records the installer's intent; opens and starts nothing)")
+	c.Flags().BoolVar(&o.appOnly, "app-only", false, "Run AI Apps only on this machine (no coding-agent hooks, proxy or watcher from the next start)")
+	c.Flags().BoolVar(&o.full, "full", false, "Capture coding agents again (clears --app-only from the next start)")
 	_ = c.Flags().MarkHidden("installer")
 	return c
 }
@@ -175,6 +206,13 @@ type appsStatusBody struct {
 	Consent      planechoice.Consent        `json:"consent"`
 	Pending      []string                   `json:"pending_next_start,omitempty"`
 	ConfirmToken string                     `json:"confirm_token,omitempty"`
+	// Apps seam 2.10 / 2.12 / 2.8 (apps_enable.go firstRunApps).
+	AppsOnly          bool                       `json:"apps_only"`
+	AppsOnlyEffective bool                       `json:"apps_only_effective"`
+	AppsOnlyRefused   string                     `json:"apps_only_refused"`
+	ServedApps        []planechoice.ServedApp    `json:"served_apps"`
+	SignIn            planechoice.SignInStatus   `json:"sign_in"`
+	AdmissionCopy     *planechoice.AdmissionCopy `json:"admission_copy"`
 }
 
 // appsCLIDaemon is the running daemon this CLI hands AI Apps work to.
@@ -250,10 +288,15 @@ func (d *appsCLIDaemon) status(ctx context.Context) (appsStatusBody, appsDaemonA
 
 // post sends a confirmed POST to an /api/apps route and returns the status
 // and body.
-func (d *appsCLIDaemon) post(ctx context.Context, path, token string, timeout time.Duration) (int, []byte, appsDaemonAnswer, error) {
+func (d *appsCLIDaemon) post(ctx context.Context, path, token string, timeout time.Duration, appsOnly *bool) (int, []byte, appsDaemonAnswer, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.t.Base+path, bytes.NewReader([]byte(`{"source":"cli"}`)))
+	payload := map[string]any{"source": "cli"}
+	if appsOnly != nil {
+		payload["apps_only"] = *appsOnly
+	}
+	reqBody, _ := json.Marshal(payload) //nolint:errchkjson // a map of a string and a bool always encodes
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.t.Base+path, bytes.NewReader(reqBody))
 	if err != nil {
 		return 0, nil, appsAnswerGone, err
 	}
@@ -281,10 +324,13 @@ func (d *appsCLIDaemon) post(ctx context.Context, path, token string, timeout ti
 }
 
 // enable is POST /api/apps/enable: the one enable seam.
-func (d *appsCLIDaemon) enable(ctx context.Context, token string) (planechoice.EnableReport, appsDaemonAnswer, error) {
-	code, body, ans, err := d.post(ctx, "/api/apps/enable", token, appsEnableTimeout)
+func (d *appsCLIDaemon) enable(ctx context.Context, token string, appsOnly *bool) (planechoice.EnableReport, appsDaemonAnswer, error) {
+	code, body, ans, err := d.post(ctx, "/api/apps/enable", token, appsEnableTimeout, appsOnly)
 	if err != nil || ans != appsAnswerOK {
 		return planechoice.EnableReport{}, ans, err
+	}
+	if appsOnly != nil && code == http.StatusConflict {
+		return planechoice.EnableReport{}, appsAnswerOK, appsOnlyCLIRefusal(strings.TrimSpace(string(body)))
 	}
 	var rep planechoice.EnableReport
 	if jerr := json.Unmarshal(body, &rep); jerr != nil || rep.Outcome == "" {
@@ -408,7 +454,7 @@ func appsOnWithDaemon(cmd *cobra.Command, o appsOnOptions, d *appsCLIDaemon, st 
 		return appsRefusal{*rep}
 	}
 	dashURL := d.t.Base + "/apps"
-	if st.On && st.Receiver.State == planechoice.ReceiverListening {
+	if st.On && st.Receiver.State == planechoice.ReceiverListening && o.appsOnlyWant() == nil {
 		fmt.Fprintf(out, "AI Apps is already on.  Dashboard: %s\n", dashURL)
 		fmt.Fprintf(out, "Receiver: listening on %s\n", receiverLine(st.Receiver.HTTPAddr, st.Consent))
 		printAppsNextSteps(out)
@@ -419,6 +465,7 @@ func appsOnWithDaemon(cmd *cobra.Command, o appsOnOptions, d *appsCLIDaemon, st 
 		return fmt.Errorf("load config: %w", err)
 	}
 	printAppsPreview(out, st.Component == planechoice.ComponentActive, cfg.Ingest.OTel.HTTPAddr, st.Consent)
+	printAppsOnlyPreview(out, o.appsOnlyWant())
 	ok, err := appsConfirm(cmd, o.yes)
 	if err != nil {
 		return err
@@ -428,7 +475,7 @@ func appsOnWithDaemon(cmd *cobra.Command, o appsOnOptions, d *appsCLIDaemon, st 
 		return nil
 	}
 	fmt.Fprintln(out, "Turning AI Apps on in the running daemon (waits for the receiver to listen)...")
-	rep, ans, err := d.enable(cmd.Context(), st.ConfirmToken)
+	rep, ans, err := d.enable(cmd.Context(), st.ConfirmToken, o.appsOnlyWant())
 	if err != nil {
 		return err
 	}
@@ -445,8 +492,41 @@ func appsOnWithDaemon(cmd *cobra.Command, o appsOnOptions, d *appsCLIDaemon, st 
 	if !rep.OK {
 		return appsRefusal{rep}
 	}
+	// A daemon older than apps seam 2.10 ignores apps_only: set the key here
+	// (it takes effect at the next start either way).
+	if want := o.appsOnlyWant(); want != nil && !slices.Contains(rep.Pending, appsPendingAppsOnly) {
+		if err := setAppsOnlyKey(cmd.Context(), o.configPath, *want); err != nil {
+			return appsOnlyCLIRefusal(err.Error())
+		}
+		rep.Pending = append(rep.Pending, appsPendingAppsOnly)
+	}
 	appsPrintOn(cmd, o, dashURL, rep.Receiver.HTTPAddr, st.Consent, rep.Pending)
 	return nil
+}
+
+// appsPendingAppsOnly is the pending_next_start name of an apps_only
+// change: the dashboard's AppsPendingAppsOnly (internal/intelligence/
+// dashboard apps_enable.go), repeated here because this file is in every
+// edition and the dashboard is not (TestAppsPendingAppsOnlyMatchesDashboard).
+const appsPendingAppsOnly = "apps-only mode"
+
+// printAppsOnlyPreview adds the apps_only change to the preview.
+func printAppsOnlyPreview(out io.Writer, want *bool) {
+	switch {
+	case want == nil:
+	case *want:
+		fmt.Fprintln(out, "  - runs AI Apps only on this machine from the next start: no coding-agent hooks,")
+		fmt.Fprintln(out, "    no proxy on :8820 and no watcher (`observer apps on --full` captures them again)")
+	default:
+		fmt.Fprintln(out, "  - captures coding agents again from the next start")
+	}
+}
+
+// appsOnlyCLIRefusal is a refused apps_only change, with the guidance (D8).
+func appsOnlyCLIRefusal(msg string) error {
+	msg = strings.TrimPrefix(msg, "AI Apps only was not changed: ")
+	msg = strings.TrimPrefix(msg, errAppsKeyRefused.Error()+": ")
+	return fmt.Errorf("AI Apps only was not changed: %s", msg)
 }
 
 // appsPrintOn is the success block (plan 3.5).
@@ -462,9 +542,22 @@ func appsPrintOn(cmd *cobra.Command, o appsOnOptions, dashURL, httpAddr string, 
 	if len(pending) > 0 {
 		fmt.Fprintf(out, "Starts at the next start of the daemon: %s.\n", strings.Join(pending, ", "))
 	}
+	printAppsOnlyDone(out, o.appsOnlyWant())
 	printAppsNextSteps(out)
 	if open {
 		appsOpenBrowser(dashURL)
+	}
+}
+
+// printAppsOnlyDone says what the apps_only change does and when.
+func printAppsOnlyDone(out io.Writer, want *bool) {
+	switch {
+	case want == nil:
+	case *want:
+		fmt.Fprintln(out, "Mode: app-only from the next start of the daemon (restart: observer service restart).")
+		fmt.Fprintln(out, "Coding-agent hooks, the proxy and the watcher stop then; `observer apps on --full` captures coding agents again.")
+	default:
+		fmt.Fprintln(out, "Mode: full capture from the next start of the daemon (restart: observer service restart).")
 	}
 }
 
@@ -537,6 +630,7 @@ func appsOnWriteConfig(cmd *cobra.Command, o appsOnOptions, local localAppsFacts
 	httpAddr := local.cfg.Ingest.OTel.HTTPAddr
 	if !asked {
 		printAppsPreview(out, local.component == planechoice.ComponentActive, httpAddr, local.consent)
+		printAppsOnlyPreview(out, o.appsOnlyWant())
 		ok, err := appsConfirm(cmd, o.yes)
 		if err != nil {
 			return err
@@ -546,9 +640,15 @@ func appsOnWriteConfig(cmd *cobra.Command, o appsOnOptions, local localAppsFacts
 			return nil
 		}
 	}
+	if want := o.appsOnlyWant(); want != nil {
+		if err := setAppsOnlyKey(ctx, o.configPath, *want); err != nil {
+			return appsOnlyCLIRefusal(err.Error())
+		}
+	}
 	if rep := writeAppsConfig(ctx, o.configPath, local.component); rep != nil {
 		return appsRefusal{*rep}
 	}
+	printAppsOnlyDone(out, o.appsOnlyWant())
 	src := planechoice.SourceAppsOn
 	if o.installer {
 		src = planechoice.SourceInstaller
@@ -732,7 +832,7 @@ func runAppsOff(cmd *cobra.Command, configPath string) error {
 			return err
 		}
 		if ans == appsAnswerOK {
-			code, body, ans2, perr := d.post(cmd.Context(), "/api/apps/disable", st.ConfirmToken, appsDaemonTimeout)
+			code, body, ans2, perr := d.post(cmd.Context(), "/api/apps/disable", st.ConfirmToken, appsDaemonTimeout, nil)
 			if perr != nil {
 				return perr
 			}
@@ -805,8 +905,16 @@ func appsStatusFacts(cmd *cobra.Command, configPath string) (appsStatusBody, boo
 	st := appsStatusBody{
 		InBuild: appsInBuild(), Component: local.component,
 		ConfiguredOn: local.cfg.Observability.Enabled, Consent: local.consent,
-		Receiver: planechoice.Receiver{State: planechoice.ReceiverNotRunning},
+		Receiver:   planechoice.Receiver{State: planechoice.ReceiverNotRunning},
+		AppsOnly:   local.cfg.Observer.AppsOnly,
+		ServedApps: []planechoice.ServedApp{},
 	}
+	st.AppsOnlyEffective, st.AppsOnlyRefused = appsOnlyPosture(cmd.Context(), configPath, local.cfg)
+	if _, database, cleanup, derr := loadConfigAndDBNoCreate(cmd.Context(), configPath); derr == nil {
+		st.SignIn = appsSignInStatus(cmd.Context(), store.New(database))
+		cleanup()
+	}
+	st.AdmissionCopy = appsAdmissionCopy(local.cfg, st.SignIn.SignedIn)
 	if rec, ok, rerr := loadOTLPReceiverStatus(local.cfg); rerr == nil && ok {
 		st.Receiver = planechoice.Receiver{
 			State: planechoice.ReceiverState(rec.State), GRPCAddr: rec.GRPCAddr,
@@ -864,5 +972,45 @@ func appsStatusLines(st appsStatusBody, running bool) []string {
 	if len(st.Pending) > 0 {
 		l = append(l, "Next start  "+strings.Join(st.Pending, ", "))
 	}
+	l = append(l, appsModeLines(st)...)
+	l = append(l, appsServedLines(st.ServedApps)...)
 	return l
+}
+
+// appsModeLines are the app-only mode lines (apps seam 2.10).
+func appsModeLines(st appsStatusBody) []string {
+	switch {
+	case st.AppsOnlyEffective:
+		return []string{"mode: app-only (no coding-agent hooks, proxy or watcher; `observer apps on --full` captures them again)"}
+	case st.AppsOnly && st.AppsOnlyRefused != "":
+		return []string{"mode: full (app-only refused: " + appsOnlyRefusedGuidance(st.AppsOnlyRefused) + ")"}
+	}
+	return []string{"mode: full"}
+}
+
+// appsServedLines are one line per AI app this machine served and its
+// admission route (apps seam 2.12).
+func appsServedLines(apps []planechoice.ServedApp) []string {
+	if len(apps) == 0 {
+		return nil
+	}
+	out := []string{"Apps served"}
+	for _, a := range apps {
+		name := a.Service
+		if a.Environment != "" {
+			name += " (" + a.Environment + ")"
+		}
+		line := fmt.Sprintf("  %s  route %s (%s)  policy v%d", name, a.Route, a.RouteSource, a.PolicyVersion)
+		if a.Stale {
+			line += fmt.Sprintf(", the organization published v%d", a.OrgPublishedVersion)
+		}
+		if a.SDKLang != "" {
+			line += "  " + strings.TrimSpace(a.SDKLang+" "+a.SDKVersion)
+		}
+		if a.LastSeenAt != "" {
+			line += "  last seen " + a.LastSeenAt
+		}
+		out = append(out, line)
+	}
+	return out
 }

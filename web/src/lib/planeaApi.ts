@@ -85,6 +85,10 @@ export interface AppSpanRow {
   request_id: string;
   status_message?: string;
   error_type?: string;
+  /** The provider an HTTP client span called, from its host (L-455). */
+  provider_call?: string;
+  /** That provider again when no model span covers the call. */
+  uninstrumented_model_call?: string;
 }
 
 export interface AppContentRow {

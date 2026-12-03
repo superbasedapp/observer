@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -378,9 +379,37 @@ func reconcileManagedPolicyAtStart(ctx context.Context, configPath string, errOu
 	}
 	defer cleanup()
 	now := time.Now()
-	facts, ok, err := loadManagedPolicyFacts(ctx, store.New(database), now)
+	st := store.New(database)
+	// An enrolment that ended while the daemon was down (a tombstone, a
+	// re-enrolment) gives back the families its automatic accepts wrote
+	// (org_policy_families.go), before anything reads the lists.
+	if released, rerr := releaseStalePolicyFamilies(ctx, st, cfgPath, policyFamilyRecordPath(cfg), now); rerr != nil {
+		fmt.Fprintf(errOut, "WARN policy families: %v (nothing is accepted automatically; `%s` sets an unreadable record aside)\n", rerr, policyFamilyRepairCommand)
+	} else if len(released) > 0 {
+		fmt.Fprintf(errOut, "policy families: removed %s from [org_client.policy] in %s (the enrolment that accepted them automatically has ended)\n",
+			quotedTomlStringList(released), cfgPath)
+		if reloaded, lerr := config.Load(config.LoadOptions{GlobalPath: configPath}); lerr == nil {
+			cfg = reloaded
+		}
+	}
+	facts, ok, err := loadManagedPolicyFacts(ctx, st, now)
 	if err != nil || !ok {
 		return
+	}
+	// A family the operator declined for this enrolment, or for this
+	// organization before a re-enrolment (`observer org policy decline`,
+	// org_policy_families.go), is never backfilled. A record that cannot be
+	// read fails closed: nothing is backfilled.
+	declined, derr := declinedPolicyFamilies(ctx, st, cfg)
+	if derr != nil {
+		fmt.Fprintf(errOut, "WARN managed policy families: not backfilled: %v\n", derr)
+		return
+	}
+	if len(declined) > 0 {
+		facts.Governed = slices.DeleteFunc(slices.Clone(facts.Governed), func(f string) bool { return slices.Contains(declined, f) })
+		if len(facts.Governed) == 0 {
+			return
+		}
 	}
 	recordPath := filepath.Join(filepath.Dir(cfg.Observer.DBPath), managedFamiliesRecordName)
 	res, err := backfillManagedPolicyFamilies(cfgPath, recordPath, facts, cfg.OrgClient.Policy, now)

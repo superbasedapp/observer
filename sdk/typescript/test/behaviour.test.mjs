@@ -230,6 +230,7 @@ test("admit_credential", { skip }, async () => {
     else if (c.via === "env_endpoint") process.env.SUPERBASED_ADMISSION_ENDPOINT = host + "/check";
     else if (c.via === "org_url") opts.orgUrl = host;
     else if (c.via === "env_org_url") process.env.SUPERBASED_ORG_URL = host;
+    else if (c.via === "machine") process.env.SUPERBASED_ADMISSION_ROUTE = "edge";
     const calls = await captured(() => sb.admit("hi", opts));
     assert.equal("authorization" in calls.at(-1).headers, c.want_key, JSON.stringify(c));
   }

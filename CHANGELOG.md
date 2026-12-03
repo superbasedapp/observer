@@ -4,6 +4,221 @@ All notable changes to SuperBased Observer are documented here.
 
 ## [Unreleased]
 
+## [1.48.0] - 2026-12-02
+
+Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
+Marketplace and Open VSX). Everything below is new since 1.47.0.
+
+The headline is the AI Apps governance seam. An organization's `admission.input` policy now
+reaches the apps its developers build wherever they run: the SDKs pull a signed copy of the
+policy bound to the app's own SDK key and run what they can in process, the machine's edge check
+and the org check run the rest, and the AI gateway's app gate applies the same rules. The policy
+gains three fields every one of those places enforces: `allow.models`, `allow.providers` and
+`rate.per_instance`.
+
+The release also:
+- stops sending `temperature`, `top_p` and `top_k` to Claude models on every wire, which the newest
+  Anthropic models refuse with a 400;
+- lets a browser-connected machine renew its cloud sign-in instead of stopping an hour after it
+  connected;
+- makes an organization of one accept the policy families it publishes on its owner's machine;
+- adds a hosted update publisher for hosted organizations (off by default);
+- cuts the node daemon's CPU use in the org push loop, the landing scan and tool resolution;
+- turns the hosted AI gateway on by default for every entitled organization, with a data-flow
+  notice an admin confirms before the first upstream is added;
+- marks a model call an app made that no SDK instrumented as "model call seen, not instrumented"
+  in the trace view, instead of a trace that shows no model calls;
+- checks the hosted cloud's signers at every roll and names an out-of-date signer on the staff
+  console;
+- builds every binary and image with Go 1.27.4.
+
+Like 1.37.x to 1.47.0 it needs macOS 13 Ventura or later: a Mac on macOS 12 stays on v1.36.0.
+
+Price snapshot: 2026-09-17 (aws us-east-1, azure eastus2, gcp us-central1)
+
+### Upgrade notes
+
+- **Org servers run PostgreSQL migrations 0665, 0666, 0667, 0669 and 0670** (0668 is not used).
+  **0669 is a contract step**, so plan the roll for it.
+  - 0665 (expand) adds `sdk_app_acceptance`: which policy version each SDK process accepted, by
+    app. No content. Rows not reported for 7 days drop out of reads and are deleted after 30.
+  - 0666 (expand) adds `sdk_binding_settings`, the organization's SDK key binding mode (`warn` or
+    `require`).
+  - 0667 (expand) adds `gw_cap_lease_policy.max_sdk_holders` with a constant default of 0, so
+    every existing cap leases nothing to SDKs, as before. No row is rewritten.
+  - 0669 (contract, generated) re-runs the tenancy installer so the two new tables get their
+    tenant policies, created inert. Labelled contract because it replaces a function and
+    revokes.
+  - 0670 (expand) adds the nullable `obs_spans.provider_call`: the model provider an HTTP client
+    span called when no model span covers it. Never a model, tokens or a cost; written by the
+    AI Apps ingest gateway only.
+  - The org SQLite lineage stays frozen: no server process opens a SQLite org database.
+- **The node runs migration 263**: `org_enrolment_grant.owner_managed`, the signed statement
+  that the organization is the developer's own. Existing rows read 0, so a machine enrolled before
+  it is treated as a team for policy-family decisions until it re-enrols. Node-local; it never
+  enters the org push.
+- **The machine's AI Apps store runs migrations 0029 and 0030**: 0029 adds `obs_app_route_state`,
+  the apps this machine served and each one's admission route; 0030 adds the nullable
+  `obs_spans.provider_call` behind the "model call seen, not instrumented" hint. Node-local.
+- **The hosted cloud runs migrations 0164 and 0165** (both expand): 0164 adds
+  `api_tokens.renewable`, `renewed_at` and `renewed_to`, for the browser-connected sign-in
+  renewal; 0165 adds `availability_issue_requests.error_detail`, why an availability issue
+  request failed (a fixed failure code, the signer's refusal reason or both signer builds, never
+  document content). Self-hosted org servers do not use the cloud database.
+- **Upgrade the hosted cloud's signers at the roll.** The cloud kit now compares the document and
+  OIDC signers' builds with the image's at the end of `cloud-app.sh up` (and in `platform-check`)
+  and prints the one `install-signers.sh upgrade` command to run when they differ. Until a signer
+  is upgraded, availability issue requests fail as "signer out of date" instead of signing.
+- **The hosted AI gateway is on for every entitled organization once the pooled hosts run
+  1.48.0.** A `named` availability row for the gateway now reads as the platform default (on for
+  every entitled organization), and the gateway takes per-organization deny lists only ("Turn off
+  for this org"). The OVH cloud kit's `SBCI_OVH_AVAILABILITY_EXCEPT_REACH` now defaults to `on`,
+  so every pooled host must run 1.48.0 before the kit deploys. Nothing forwards for an
+  organization until an admin confirms the data-flow notice and adds an upstream with the
+  organization's own provider key. Follow `docs/aigateway-runbook.md` "The v1.48.0 roll".
+- **SDK key binding defaults by the organization's age.** An organization created before
+  2026-12-02 defaults to `warn` (an SDK key not bound to an app still admits, and is counted and
+  flagged); one created on or after it defaults to `require` (an unbound key is refused on admit,
+  on the policy pull and on the lease). An admin changes it on Settings > Apps & SDKs.
+- **`allow` and `rate` need machines on 1.48.0.** A machine older than 1.48.0 is not served an
+  `admission.input` body that uses them and keeps its previous document.
+- **The SDKs stay at 0.3.0, so this release publishes no new SDK.** The SDK half of the seam
+  (policy pull, in-SDK checks, the policy state report, leases, `instance_id` on the org check and
+  setup's new credential lines), the TypeScript and Python warnings for model calls the SDK did
+  not instrument, and their Go-exact Ed25519 policy signature check are in source for the next
+  SDK release.
+- **The hosted update publisher is off.** It runs only on a pooled (hosted) org server with
+  `[hosted_updates]` enabled, which the OVH kit writes from `SBO_HOSTED_UPDATES` (off by default).
+  Self-hosted org servers are unchanged.
+- **Per-developer code intelligence rows ship only under the code intelligence detail tier.**
+  `full_content` alone no longer reads or ships them; the node's own opt-in or an
+  organization-raised `extract.codeintel` does.
+
+### Added
+
+- **The AI Apps governance seam.** See `docs/deployment-models.md` and `docs/observability.md`.
+  - **A signed policy for each app.** `GET /v1/sdk/policy` serves the organization's newest
+    published `admission.input`, bound to the app the SDK key is bound to and signed with the
+    organization's policy key. The SDK verifies it against the binding it holds from setup and
+    never lowers the version it accepted. `POST /v1/sdk/policy/state` records which version each
+    SDK process accepted.
+  - **An admission route per app**: `in-sdk` (the SDK runs the checks it can and sends judged
+    ones to the organization), `edge` (the machine's check), `org`, or both. `superbased-sdk setup`
+    writes the policy pin, the organization id and the `in-sdk` route when the organization hands
+    over its policy key. Every SDK warns once when it keeps an older accepted policy because it
+    cannot run a newer one.
+  - **SDK key binding.** Settings > Apps & SDKs shows the binding mode, how many keys are unbound
+    and the unbound checks of the last 7 days, with a Bind to app action. The AI apps Policies
+    admission tab gains an App acceptance card.
+  - **Every refusal says why, what to do next and where.** Refused and unavailable seam states on
+    `/v1/sdk/admit`, the AI gateway's 403, the SDKs and both dashboards carry the same next step and
+    link.
+- **Three admission policy fields**: `allow.models`, `allow.providers` and `rate.per_instance`.
+  Every model a call may run on must be on the allow-list, and the per-instance rate is drawn only
+  by a request nothing else refused. The org check, the machine's edge check, the SDKs and the AI
+  gateway's app gate all enforce them; at the gateway every planned attempt's upstream, fallbacks
+  included, must be allowed, and a `custom` upstream is refused when `allow.providers` is set. The
+  web2 policy form and the machine's admission editor
+  (`[observability.admission.allow]`, `[observability.admission.rate.per_instance]`) carry them.
+- **App-only mode on a machine.** `observer apps on --app-only` (or "Run AI Apps only on this
+  machine" on the dashboard) runs AI Apps without the coding-agent hooks, proxy and watcher. A
+  managed machine whose organization does not allow it is refused, with the reason.
+- **Served apps.** `observer apps status` and the dashboard list the apps this machine served and
+  each one's admission route and policy version.
+- **Leaving an organization keeps a local admission policy.** On sign-out the machine copies the
+  last accepted org `admission.input` into `[observability.admission]`, without judged criteria
+  or remote judge secrets, and records where it came from. The Leave dialog warns which judged
+  rules stop.
+- **Policy families for an organization of one.** A personal organization's own published
+  policies are accepted, with enforcement, on its owner's machine without a hand edit of
+  `config.toml`. A team machine is asked once at `observer org enroll` (or
+  `--accept-policy-families`). `observer org policy list | accept | decline | repair` and Settings
+  > Enrolment > Policy families manage the decisions. web2's Fleet state drawer and Admission
+  acceptance card explain "diverged" with the exact remedy. See `docs/policy-families.md`.
+- **A personal organization's default grant carries its own enforcement** (`enforce.admission`,
+  `enforce.egress`, `enforce.routing`), so the owner's enforce policies run instead of installing
+  inert. A team's default offer is unchanged; existing machines get it at their next enrolment.
+- **Browser-connected cloud sign-in renews itself.** A machine connected with `observer connect`
+  or Connect this machine renews its sign-in through its device key (`POST /v1/auth/renew`)
+  instead of failing every cloud call an hour later. It stops renewing when the machine is
+  disconnected in the portal, the account is suspended or closed, it was signed out, or it was idle
+  past 30 days. `observer cloud status` and Settings > Account name the sign-in kind, whether it
+  renews and when it expires, and an ended sign-in shows "Sign-in expired" with the way back.
+- **Hosted update publisher** (off by default). A hosted organization's machines can now
+  self-update: the pooled worker verifies each stable release once, then publishes it to each
+  organization signed with its own key, always for an organization of one and for a team only
+  when `update.hosted.team_auto_publish` is on. It never publishes below what the organization
+  publishes, past a staged ring or a version the organization withdrew. `observer org status`
+  prints one line when a newer manifest is held. See `docs/enterprise-updates.md` "Hosted
+  organizations".
+- **A data-flow notice before the hosted AI gateway forwards.** The AI Gateway page shows an admin
+  what the gateway does with the organization's calls (prompts and responses pass through
+  superbased to the provider), the providers its calls can go to and the data-processing and
+  acceptable-use links. On the hosted service an admin confirms it before the first upstream is
+  added (until then a new upstream is refused with `409 ai_gateway_notice_required`), and the
+  confirmation is recorded in the audit log.
+- **"Model call seen, not instrumented."** When an app's trace has an HTTP call to a model
+  provider (OpenAI, Anthropic, Gemini, Bedrock) that no model span covers, the trace view on the
+  machine and in the AI apps area marks it, with a banner on the trace, instead of reading "No
+  model calls". The call stays unpriced: no model, tokens or cost is guessed. On the org server
+  the hint covers traces that arrive through the AI Apps ingest gateway. In source for the next SDK
+  release, the TypeScript and Python SDKs also warn at `init()` when an installed provider client
+  could not be instrumented and once per provider when such a call happens, and report the count
+  in their diagnostics. The TypeScript SDK README gains a Next.js troubleshooting section, with a
+  Next.js and OpenAI Responses example under `examples/ai-apps/openai/nextjs`.
+- **The hosted cloud's signers report their build and why they refuse.** The document and OIDC
+  signers answer with their version and binary digest, and a refusal says which field it refused
+  and why (never the document's content). The staff console shows "signer out of date" with both
+  builds and the fix, or the signer's refusal reason, instead of "signing failed (sign)".
+
+### Changed
+
+- **No sampling parameters for Claude models.** The org LLM provider's Anthropic wire, the AI
+  gateway's translation to an Anthropic target, and every OpenAI-shaped wire that reaches a Claude
+  model id (routed, Bedrock and Vertex ids included) no longer send `temperature`, `top_p` or
+  `top_k`. A translation that used to be refused for them now succeeds. Other providers keep their
+  request.
+- **The sealed relay's tenant slug is reserved.** No organization can take the slug `relay`.
+- **The node daemon uses less CPU.** The org push reuses each family's last snapshot read until
+  its data changes and keeps a 15-second floor between cycles; a policy or update advertisement the
+  node declines no longer re-arms a fetch; the landing scan caches git answers against the refs it
+  asked about; and tool resolution skips the npm probe for system tools and shares one resolve
+  environment. `observer org push-status` states the interval as a ceiling.
+- **The hosted AI gateway is on by default for every organization** and takes deny lists only,
+  never a named allow list. See Upgrade notes.
+- **Go 1.27.4 for every build and image.** The org, MCP gateway, cloud, edge, gateway, node and
+  devnode images and the model-pricing images build on `golang:1.27.4` pinned by digest, the side
+  modules follow `go.mod`'s toolchain, and the release gate's test workers take their Go version
+  from the tested commit's `go.mod`.
+- **Policy signatures are checked the same way on every runtime** (in source for the next SDK
+  release). The TypeScript and Python SDKs verify the organization's Ed25519 policy signature with
+  a pure verifier that follows Go's `crypto/ed25519` rules, instead of `node:crypto` or the
+  optional `cryptography` package, whose verdicts on edge-case encodings depend on the Node or
+  OpenSSL build.
+
+### Fixed
+
+- **A provider Test on a newer Claude model failed with a 400** ("`temperature` is deprecated for
+  this model"). See Changed.
+- **On a hosted (pooled) org server, every LLM-judged SDK admission criterion failed** in
+  milliseconds as "not enforced (judge failed)": the judge read the organization's provider
+  outside its tenant transaction. Judges and alert channel secrets are now read in the
+  organization's own scope, and creating or deleting an obs alert with a Slack or PagerDuty secret
+  works there.
+- **An organization of one's own admission policy showed "diverged"** on its owner's machine. See
+  Added.
+- **Connect this machine opened a blank tab** that never reached the approval page. It now opens
+  one tab with the approval address, or none, with an Open approval page button.
+- **The web2 admission policy form dropped `allow` and `rate`** when it re-published a body.
+- **An SDK with no lease answer decided in-SDK requests without the organization's app caps.**
+  Until a lease is granted, every request goes to the org check.
+- **Issuing availability on the hosted cloud failed with "signing failed (sign)"** when the
+  installed document signer was older than the worker: it refused the newer availability body and
+  nothing said why. See Added and Upgrade notes.
+- **The TypeScript SDK's policy signature check failed on Node 24** (in source for the next SDK
+  release): `node:crypto` refused encodings Go's verifier accepts. See Changed.
+- **A Next.js app's OpenAI Responses calls showed as a trace with no model calls.** See Added.
+
 ## [1.47.0] - 2026-12-01
 
 Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code

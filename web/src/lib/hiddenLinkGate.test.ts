@@ -54,6 +54,10 @@ const ALLOWED: Record<string, { why: string; caller?: string }> = {
   "lib/codeSecurity.ts": { why: "pure approve address", caller: "pages/codesecurity/FindingDrawer.tsx" },
   "lib/guardRecipes.ts": { why: "pure recipe input address", caller: "pages/security/RecipesCard.tsx" },
   "lib/planeaFirstRun.ts": { why: "pure AI Apps home address (E-71)", caller: "components/apps/AppsStart.tsx" },
+  "lib/unavailableGuidance.ts": {
+    why: "pure D8 copy table (apps seam 2.9); every link renders through GuidanceLink, which gates",
+    caller: "components/GuidanceNotice.tsx",
+  },
 };
 
 const SKIP_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;

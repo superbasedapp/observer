@@ -121,6 +121,9 @@ public final class Superbased {
       }
     }
     Destination.logOnce(p);
+    // Where admit() checks (ai-apps-seam 2.7): an invalid route, or an
+    // in-sdk / org route with no gateway, fails init (no fallback).
+    AdmitRoute.configure(p, env, o.admissionRoute, o.policyKeyPin);
     synchronized (LOCK) {
       vendorTracing = Map.copyOf(Vendor.apply());
       settings = s;
@@ -350,6 +353,8 @@ public final class Superbased {
    * later init() starts exporting again.
    */
   public static boolean shutdown(Duration timeout) {
+    // Settle the app's token-budget slices at what was spent (ai-apps-seam 2.3).
+    AdmitRoute.release();
     SpanProcessor old;
     synchronized (LOCK) {
       Export.SwitchableProcessor proc = processor;
@@ -831,6 +836,7 @@ public final class Superbased {
     Prompts.CACHE.clear();
     Export.STATS.reset();
     Admit.resetForTests();
+    AdmitRoute.resetForTests();
     PlanRefusalException.resetForTests();
     Pipeline.COUNTERS.reset();
     FirstTrace.resetForTests();

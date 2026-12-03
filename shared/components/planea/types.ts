@@ -72,6 +72,10 @@ export interface PlaneASpan {
   /** Exact minus reported; null/absent unless the source is exact. */
   cost_delta_usd?: number | null;
   gateway_request_id?: string;
+  /** The provider of a model call this HTTP span made that no
+   *  instrumentation recorded (decision L-455), else absent: the view shows
+   *  "model call seen, not instrumented", unpriced, with no model or tokens. */
+  uninstrumented_model_call?: string;
 }
 
 /** The trace header line's fields. `email` (who pushed it) exists only on

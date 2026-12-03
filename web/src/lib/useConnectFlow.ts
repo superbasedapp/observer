@@ -18,6 +18,7 @@ import {
   type ConnectProgress,
 } from "@/lib/getStarted";
 import { CONNECT_STATUS_PATH, type ConnectStatus } from "@/lib/connect";
+import { armApprovalTab, disarmApprovalTab, maybeOpenApproval, openApprovalPage } from "@/lib/approvalTab";
 import type { EnrolmentStatus } from "@/lib/types";
 
 // useConnectFlow is the one client of the daemon's connect flow
@@ -27,12 +28,12 @@ import type { EnrolmentStatus } from "@/lib/types";
 // them (fast while a flow runs, slow otherwise, so a flow started in one
 // place shows in the others).
 //
-// Opening the approval page: a browser only lets a page open a tab inside
-// the click itself, but the approval address arrives a second or two later
-// on a progress read. So the click opens an empty tab at once and the hook
-// points it at the approval page when the address arrives (and closes it
-// if the flow ends first). If the browser blocked even that, the panel's
-// "Open approval page" link is the way through.
+// Opening the approval page (lib/approvalTab.ts): no tab opens until the
+// approval address is known, so at most one tab opens and it is always the
+// approval page. The click arms the page; when the address arrives on a
+// progress read the hook opens it while the browser still counts the click
+// as a gesture, else the panel's "Open approval page" button does (RELAY-LT-1:
+// the old empty tab opened inside the click stayed blank).
 
 /** The finished flow every reader was already told about (one refresh each). */
 let announcedFinish = "";
@@ -55,32 +56,13 @@ function announceFinish(p: ConnectProgress | null): void {
 /** This page has seen a flow in flight. */
 let sawActive = false;
 
-/** The tab opened inside the click, waiting for the approval address. */
-let pendingTab: Window | null = null;
-
-function openPendingTab(): void {
-  try {
-    pendingTab = window.open("about:blank", "_blank");
-    if (pendingTab) pendingTab.opener = null;
-  } catch {
-    pendingTab = null;
-  }
-}
-
-function settlePendingTab(p: ConnectProgress | null): void {
-  if (!pendingTab) return;
-  const url = safeOpenURL(p?.approve_url);
-  try {
-    if (url) {
-      pendingTab.location.href = url;
-      pendingTab = null;
-    } else if (connectFinished(p) || p?.state === "idle") {
-      pendingTab.close();
-      pendingTab = null;
-    }
-  } catch {
-    pendingTab = null;
-  }
+/** settleApprovalTab opens the approval page once its address is known, or
+ *  forgets the click when the flow ended without one. */
+function settleApprovalTab(p: ConnectProgress | null): void {
+  // Only a flow in flight names the address to open: a finished flow's
+  // progress may still carry its old one.
+  if (connectActive(p) && maybeOpenApproval(safeOpenURL(p?.approve_url))) return;
+  if (connectFinished(p) || p?.state === "idle") disarmApprovalTab();
 }
 
 export type ConnectFlow = {
@@ -118,7 +100,7 @@ export function useConnectFlow(): ConnectFlow {
   }, [active]);
 
   useEffect(() => {
-    settlePendingTab(p);
+    settleApprovalTab(p);
     if (connectActive(p)) sawActive = true;
     announceFinish(p);
   }, [p]);
@@ -129,14 +111,14 @@ export function useConnectFlow(): ConnectFlow {
     async (team = "") => {
       setError(null);
       setBusy(true);
-      openPendingTab();
+      armApprovalTab();
       try {
         const st = await fetchJSON<ConnectProgress>(CONNECT_START_PATH, undefined, connectStartInit(team, await localConfirmHeaders()));
-        settlePendingTab(st);
+        settleApprovalTab(st);
         setFast(true);
         reload();
       } catch (e) {
-        settlePendingTab({ state: "error", running: false });
+        settleApprovalTab({ state: "error", running: false });
         setError(apiReason(e));
       } finally {
         setBusy(false);
@@ -148,14 +130,14 @@ export function useConnectFlow(): ConnectFlow {
   const reconsent = useCallback(async () => {
     setError(null);
     setBusy(true);
-    openPendingTab();
+    armApprovalTab();
     try {
       const st = await fetchJSON<ConnectProgress>(CONNECT_START_PATH, undefined, connectReconsentInit(await localConfirmHeaders()));
-      settlePendingTab(st);
+      settleApprovalTab(st);
       setFast(true);
       reload();
     } catch (e) {
-      settlePendingTab({ state: "error", running: false });
+      settleApprovalTab({ state: "error", running: false });
       setError(apiReason(e));
     } finally {
       setBusy(false);
@@ -176,8 +158,7 @@ export function useConnectFlow(): ConnectFlow {
   }, [reload]);
 
   const openApproval = useCallback(() => {
-    const url = safeOpenURL(p?.approve_url);
-    if (url) window.open(url, "_blank", "noopener,noreferrer");
+    openApprovalPage(safeOpenURL(p?.approve_url));
   }, [p?.approve_url]);
 
   return { progress: p, active, available, busy, error, start, reconsent, cancel, openApproval, reload };

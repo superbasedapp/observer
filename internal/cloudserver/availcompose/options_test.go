@@ -95,8 +95,10 @@ func TestToggleRefusesExceptWhileOff(t *testing.T) {
 		{"except, on, remove one: the list shrinks", exceptAB, orgB, true, false, exceptA},
 		{"except, off, another org: refused (grows the list)", exceptAB, "11111111-2222-4333-8444-555555555555", false, true, ""},
 		{"except, on, the last: the row goes", exceptA, orgA, true, false, ""},
-		{"named, off, the last: off", namedA, orgA, false, false, `{"reach":"off"}`},
-		{"off, on: named", `{"reach":"off"}`, orgA, true, false, namedA},
+		// L-453: off for one org on a default-on component is always a deny
+		// list, so with the switch off it is refused, never a named list.
+		{"named, off: refused (a deny list)", namedA, orgA, false, true, ""},
+		{"named, on: the floor, nothing to do", namedA, orgA, true, false, namedA},
 		{"no row, on: nothing to do", "", orgA, true, false, ""},
 	}
 	for _, c := range cases {

@@ -195,6 +195,8 @@ def test_admit_credential(i, monkeypatch):
         kw["org_url"] = host
     elif via == "env_org_url":
         monkeypatch.setenv("SUPERBASED_ORG_URL", host)
+    elif via == "machine":
+        monkeypatch.setenv("SUPERBASED_ADMISSION_ROUTE", "edge")
     sb.admit("hi", **kw)
     call = cap.calls[-1]
     assert ("authorization" in call["headers"]) is case["want_key"], call

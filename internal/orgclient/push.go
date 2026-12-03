@@ -276,7 +276,7 @@ func (c *Client) PushOnce(ctx context.Context) (PushResult, error) {
 		// can fix the condition was gated behind the push the condition
 		// refuses.
 		c.noteUpdateNudge(resp.Body)
-		c.markUpdateChannelPendingAfterRefusal(ctx)
+		c.markUpdateChannelPendingAfterRefusal(ctx, resp.Body)
 		_ = c.store.RecordPush(ctx, int64(batch.RowCount()), int64(len(wire)), "failed", msg)
 		return PushResult{}, fmt.Errorf("orgclient.PushOnce: %w: %s", ErrAgentTooOld, msg)
 	default:

@@ -61,6 +61,7 @@ import {
   leavePlanGroups,
   type EnrolLeaveRoute,
   type EnrolLeaveStep,
+  type EnrolLeaveAdmission,
   type Tone,
   UNSENT_ROWS,
   reconsentPrompt,
@@ -68,6 +69,8 @@ import {
 import { useConnectFlow } from "@/lib/useConnectFlow";
 import { connectLine } from "@/lib/getStarted";
 import { MetricIcon } from "@/components/MetricIcon";
+import { PolicyFamiliesCard } from "./PolicyFamiliesCard";
+import { LeaveAdmissionWarning } from "@/components/LeaveAdmissionWarning";
 import {
   eligibleNow,
   shareHistoryCrossEnrolmentWarning,
@@ -879,6 +882,7 @@ function EnrolledView({
         orgLabel={orgDisplayLabel(ov.org_display)}
         plan={ov.leave_plan}
         steps={ov.leave_steps}
+        admission={ov.leave_admission}
         busy={busy === "leave"}
         error={leaveOpen ? err : null}
         unsent={leaveUnsent}
@@ -931,6 +935,7 @@ function EnrolledView({
       <ShareHistoryCard ov={ov} post={post} onPoll={onPoll} onPushNow={() => void pushNow()} pushing={busy === "push"} />
       <ResyncCard post={post} onDone={onChanged} />
       <GrantPanel governed={ov.governed} />
+      <PolicyFamiliesCard />
       <InviteTeammate />
       <RawPayloadDrawer open={payloadOpen} onClose={() => setPayloadOpen(false)} />
     </div>
@@ -1575,11 +1580,12 @@ function Clip({ children }: { children: React.ReactNode }) {
 // will change, including which AI tool proxy settings are removed (only the
 // ones this machine's enrolment wrote) and which are kept, in the same words
 // `observer unenroll` prints.
-function LeaveDialog({
+export function LeaveDialog({
   open,
   orgLabel,
   plan,
   steps,
+  admission,
   busy,
   error,
   unsent,
@@ -1591,6 +1597,8 @@ function LeaveDialog({
   orgLabel: string;
   plan?: EnrolLeaveRoute[] | null;
   steps?: EnrolLeaveStep[] | null;
+  /** The org AI app policy a leave copies locally (apps seam 2.8). */
+  admission?: EnrolLeaveAdmission | null;
   busy: boolean;
   error: string | null;
   // unsent is an unsent_rows refusal's message (R3-78): the dialog then
@@ -1625,6 +1633,7 @@ function LeaveDialog({
           shared stays with the team. Agent sessions keep working at every step, and this machine ends as a
           standalone machine with all of its local data and settings.
         </p>
+        <LeaveAdmissionWarning admission={admission} orgLabel={orgLabel} />
         {steps && steps.length > 0 && (
           <section aria-label="What leaving retires" className="space-y-2">
             <div className="text-[10px] font-semibold uppercase tracking-[0.06em] text-fg-3">

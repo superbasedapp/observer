@@ -1,6 +1,8 @@
 // Package providerfacts holds the facts the setup assistant's sub-processor
 // disclosure names for each platform provider preset: the company, the API
 // and where the company is based, and each provider's disclosure version.
+// It also names the company behind each hosted AI gateway upstream host that
+// no preset covers (HostFactFor), for the gateway's data-flow notice.
 //
 // assistantsetup owns it and builds the member-facing disclosure from it
 // (DisclosureFor). It is a separate pure package (no SQL, no network) so the

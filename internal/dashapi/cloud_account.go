@@ -28,6 +28,21 @@ type CloudSignInState struct {
 	// else [cloud].workos_client_id) - without one there is nothing a Sign-in
 	// could open a browser to, so the page shows the honest inline error.
 	ClientIDConfigured bool
+	// The derived sign-in (internal/cloudsignin, RELAY-LT-1), all strings so
+	// this package stays free of the cloud lanes. State is "signed_out",
+	// "signed_in" or "expired" ("" from a probe that predates it: the
+	// presence fields then decide). Kind is "workos", "browser_connect",
+	// "dev_token" or "" (unknown); Renews is "yes", "no" or "unknown";
+	// ExpiresAt is the token's recorded expiry (zero when unknown); Ended is
+	// why an expired sign-in ended (cloudsignin.Ended), EndedText the same in
+	// words, and Recovery how to sign in again.
+	State     string
+	Kind      string
+	Renews    string
+	ExpiresAt time.Time
+	Ended     string
+	EndedText string
+	Recovery  string
 }
 
 // CloudSignInProbe reports the local sign-in state. Injected by cmd/observer.
@@ -146,13 +161,26 @@ type CloudSignInView struct {
 	// presence fields are then meaningless and the UI says "unknown".
 	Known bool   `json:"known"`
 	Error string `json:"error,omitempty"`
-	// SignedIn is the derived headline: a WorkOS sign-in OR an API token is
-	// stored on this device.
+	// SignedIn is the derived headline: a usable sign-in is stored on this
+	// device (an expired one that cannot renew is not; see Expired). A probe
+	// without the derived state falls back to "a WorkOS sign-in OR an API
+	// token is stored".
 	SignedIn            bool   `json:"signed_in"`
 	APITokenPresent     bool   `json:"api_token_present"`
 	WorkOSSignInPresent bool   `json:"workos_sign_in_present"`
 	CredentialBackend   string `json:"credential_backend,omitempty"`
 	ClientIDConfigured  bool   `json:"client_id_configured"`
+	// The derived sign-in (CloudSignInState; RELAY-LT-1). Expired is true when
+	// a credential is stored but it expired and cannot renew: the page then
+	// says "Sign-in expired. Sign in again." instead of "Signed in", and
+	// SignedIn is false so the sign-in action is offered.
+	Kind          string `json:"sign_in_kind,omitempty"`
+	Renews        string `json:"renews,omitempty"`
+	ExpiresAt     string `json:"expires_at,omitempty"`
+	Expired       bool   `json:"expired"`
+	ExpiredReason string `json:"expired_reason,omitempty"`
+	ExpiredText   string `json:"expired_text,omitempty"`
+	Recovery      string `json:"recovery,omitempty"`
 	// LoginRunning mirrors /api/cloud/login/state so the status poll alone can
 	// drive the "Signing in…" pill.
 	LoginRunning bool `json:"login_running"`
@@ -219,6 +247,15 @@ func (c *CloudAccountSeams) SignInView() *CloudSignInView {
 	v.APITokenPresent = st.APITokenPresent
 	v.WorkOSSignInPresent = st.WorkOSSignInPresent
 	v.SignedIn = st.APITokenPresent || st.WorkOSSignInPresent
+	if st.State != "" {
+		v.SignedIn = st.State == "signed_in"
+		v.Expired = st.State == "expired"
+	}
+	v.Kind, v.Renews = st.Kind, st.Renews
+	v.ExpiresAt = CloudRFC3339(st.ExpiresAt)
+	if v.Expired {
+		v.ExpiredReason, v.ExpiredText, v.Recovery = st.Ended, st.EndedText, st.Recovery
+	}
 	v.CredentialBackend = st.CredentialBackend
 	v.ClientIDConfigured = st.ClientIDConfigured
 	return v

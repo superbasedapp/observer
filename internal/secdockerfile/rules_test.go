@@ -178,11 +178,11 @@ func TestTruncatedRun(t *testing.T) {
 
 // TestRepositoryDockerfiles is the golden corpus: the FROM and ARG lines of
 // this repository's own Dockerfiles (trimmed copies, so the test stays
-// hermetic). Expected: S-751 on the nine FROM lines without a digest, and
+// hermetic). Expected: S-751 on the six FROM lines without a digest, and
 // nothing else. deploy/sandbox-image/Dockerfile's FROM ${BASE} resolves to
 // its global ARG's digest-pinned default, so it is checked and clean.
 func TestRepositoryDockerfiles(t *testing.T) {
-	const goPinned = "golang:1.27.3@sha256:2920bb124f1a2e12a1d39f0cab756ae0068441ee1da7655dec7f5e374944095b"
+	const goPinned = "golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5"
 	const dlPinned = "gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab"
 	files := map[string]string{
 		"Dockerfile.observer-cloud":          "FROM --platform=$BUILDPLATFORM " + goPinned + " AS build\nARG TARGETOS TARGETARCH\nARG VERSION=dev\nFROM " + dlPinned,
@@ -190,9 +190,9 @@ func TestRepositoryDockerfiles(t *testing.T) {
 		"Dockerfile.observer-org":            "FROM --platform=$BUILDPLATFORM node:22-bookworm-slim@sha256:c3de60bf2f9dd0ac6370e6117950ff62d6e339527e7472301c9c78a017978392 AS web2\nFROM --platform=$BUILDPLATFORM " + goPinned + " AS build\nARG IMAGE=full\nFROM " + dlPinned,
 		"Dockerfile.observer-postgres":       "FROM postgres:16.15-bookworm\nARG VERSION=dev",
 		"deploy/observer-devnode/Dockerfile": "FROM --platform=$BUILDPLATFORM " + goPinned + " AS build\nFROM debian:bookworm-slim@sha256:7c7b2c966bc9ee8cedfeef67e0e279108992c77681fa595db4a9d65c06ccc587",
-		"deploy/observer-edge/Dockerfile":    "FROM --platform=$BUILDPLATFORM golang:1.27.3 AS build\nFROM gcr.io/distroless/static-debian12:nonroot",
-		"deploy/observer-gateway/Dockerfile": "FROM --platform=$BUILDPLATFORM golang:1.27.3 AS build\nFROM gcr.io/distroless/static-debian12:nonroot",
-		"deploy/observer-node/Dockerfile":    "FROM --platform=$BUILDPLATFORM golang:1.27.3 AS build\nFROM debian:bookworm-slim\nARG OPENCODE_VERSION=1.18.18",
+		"deploy/observer-edge/Dockerfile":    "FROM --platform=$BUILDPLATFORM " + goPinned + " AS build\nFROM gcr.io/distroless/static-debian12:nonroot",
+		"deploy/observer-gateway/Dockerfile": "FROM --platform=$BUILDPLATFORM " + goPinned + " AS build\nFROM gcr.io/distroless/static-debian12:nonroot",
+		"deploy/observer-node/Dockerfile":    "FROM --platform=$BUILDPLATFORM " + goPinned + " AS build\nFROM debian:bookworm-slim\nARG OPENCODE_VERSION=1.18.18",
 		"deploy/sandbox-image/Dockerfile":    "# syntax=docker/dockerfile:1.7\n#\n# Inputs\nARG BASE=debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2078bea43f78efe3f8\n\nFROM ${BASE} AS image\nARG DEBIAN_SNAPSHOT\nRUN set -eu; \\\n    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \\\n        $(grep -v '^#' /tmp/observer-packages.txt | grep -v '^$'); \\\n    apt-get clean\nFROM scratch AS packages\nCOPY --from=image /x /x",
 		"harness-gateway/Dockerfile":         "FROM --platform=$BUILDPLATFORM node:22-alpine AS build\nFROM node:22-alpine\nARG VERSION=dev",
 	}
@@ -209,8 +209,8 @@ func TestRepositoryDockerfiles(t *testing.T) {
 			}
 		}
 	}
-	if s751 != 9 || other != 0 || unchecked != 0 {
-		t.Fatalf("S-751 %d (want 9), other %d, unchecked %d", s751, other, unchecked)
+	if s751 != 6 || other != 0 || unchecked != 0 {
+		t.Fatalf("S-751 %d (want 6), other %d, unchecked %d", s751, other, unchecked)
 	}
 }
 

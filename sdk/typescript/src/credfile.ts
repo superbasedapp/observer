@@ -78,6 +78,13 @@ export interface CredentialRecord {
   dashboardUrl: string;
   /** RFC 3339 ("" when absent or refused). */
   expiresAt: string;
+  /** The AI Apps seam lines (ai-apps-seam contract 2.2, 2.7); "" when absent. */
+  admissionRoute?: string;
+  policyKeyPin?: string;
+  orgId?: string;
+  /** The app the key is bound to (contract 2.1): the signed policy binding's subject. */
+  service?: string;
+  environmentId?: string;
 }
 
 /** Why a file was refused (credential-file-cases.json `reasons`, a closed vocabulary). */
@@ -187,6 +194,15 @@ export function parseCredentialText(raw: string, path: string): CredentialRead {
     const problem = dashboardProblem(values.dashboard_url);
     if (problem) drop("dashboard_url", `the dashboard address is not usable (${problem})`);
     else rec.dashboardUrl = trimSlash(values.dashboard_url);
+  }
+  if (values.admission_route) rec.admissionRoute = values.admission_route.trim().toLowerCase();
+  if (values.org_id) rec.orgId = values.org_id.trim();
+  if (values.service) rec.service = values.service.trim();
+  if (values.environment_id) rec.environmentId = values.environment_id.trim();
+  if ("policy_key_pin" in values) {
+    const pin = values.policy_key_pin.trim().toLowerCase();
+    if (/^[0-9a-f]{64}$/.test(pin)) rec.policyKeyPin = pin;
+    else if (pin) drop("policy_key_pin", "the policy_key_pin is not a hex sha256 (run superbased-sdk setup again)");
   }
   if ("expires_at" in values) {
     if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(values.expires_at) && !Number.isNaN(Date.parse(values.expires_at))) {

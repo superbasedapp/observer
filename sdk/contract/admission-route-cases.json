@@ -1,0 +1,436 @@
+{
+  "_doc": "admission_route resolution (docs/plans/ai-apps-seam-build-contract-2026-12-02.md 2.7), walked top-down and identical in Python, TypeScript, Go and Java. admission_route comes from the init argument, then SUPERBASED_ADMISSION_ROUTE, then the SDK-held file's admission_route= line (each trimmed and lowercased; blank = unset). A set value must be in routes, else init fails (no fallback). Unset: destination online (sources argument/env/sdk_file/inferred) -> org, local (argument/env/sdk_file) -> edge, both (argument/env/sdk_file) -> both, all with route_source legacy_destination; anything else (machine discovery, default) -> none/default: no admission check is made and no network call happens (never 127.0.0.1:8081). A route never changes after init. announce gives the exact init log line and the stale-policy warning; examples are rendered.",
+  "routes": [
+    "in-sdk",
+    "org",
+    "edge",
+    "both"
+  ],
+  "route_none": "none",
+  "route_sources": [
+    "argument",
+    "env",
+    "sdk_file",
+    "legacy_destination",
+    "default"
+  ],
+  "env": "SUPERBASED_ADMISSION_ROUTE",
+  "sdk_file_field": "admission_route",
+  "announce": {
+    "init": "superbased: admission route {route} ({route_source})",
+    "policy_suffix": " - policy v{version}",
+    "stale": "superbased: admission policy v{applied} applied, the organization published v{published}",
+    "examples": [
+      {
+        "route": "in-sdk",
+        "route_source": "sdk_file",
+        "version": 0,
+        "line": "superbased: admission route in-sdk (sdk_file)"
+      },
+      {
+        "route": "in-sdk",
+        "route_source": "argument",
+        "version": 12,
+        "line": "superbased: admission route in-sdk (argument) - policy v12"
+      },
+      {
+        "route": "none",
+        "route_source": "default",
+        "version": 0,
+        "line": "superbased: admission route none (default)"
+      }
+    ],
+    "stale_example": {
+      "applied": 11,
+      "published": 12,
+      "line": "superbased: admission policy v11 applied, the organization published v12"
+    }
+  },
+  "route_none_verdict": {
+    "allowed_when_fail_open": true,
+    "degraded": "route_not_configured",
+    "reason": "admission is not configured: run superbased-sdk setup or set SUPERBASED_ADMISSION_ROUTE"
+  },
+  "span_attributes": [
+    "sbo.admission.route",
+    "sbo.admission.route_source",
+    "sbo.admission.policy_version"
+  ],
+  "cases": [
+    {
+      "id": "argument-in-sdk",
+      "admission_route": {
+        "argument": "in-sdk",
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "argument",
+      "expect": {
+        "route": "in-sdk",
+        "route_source": "argument"
+      }
+    },
+    {
+      "id": "argument-org",
+      "admission_route": {
+        "argument": "org",
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "argument",
+      "expect": {
+        "route": "org",
+        "route_source": "argument"
+      }
+    },
+    {
+      "id": "argument-edge",
+      "admission_route": {
+        "argument": "edge",
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "argument",
+      "expect": {
+        "route": "edge",
+        "route_source": "argument"
+      }
+    },
+    {
+      "id": "argument-both",
+      "admission_route": {
+        "argument": "both",
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "argument",
+      "expect": {
+        "route": "both",
+        "route_source": "argument"
+      }
+    },
+    {
+      "id": "env",
+      "admission_route": {
+        "argument": null,
+        "env": "org",
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "route": "org",
+        "route_source": "env"
+      }
+    },
+    {
+      "id": "sdk-file",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": "in-sdk"
+      },
+      "destination": "online",
+      "destination_source": "sdk_file",
+      "expect": {
+        "route": "in-sdk",
+        "route_source": "sdk_file"
+      }
+    },
+    {
+      "id": "argument-beats-env",
+      "admission_route": {
+        "argument": "edge",
+        "env": "org",
+        "sdk_file": "in-sdk"
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "route": "edge",
+        "route_source": "argument"
+      }
+    },
+    {
+      "id": "env-beats-sdk-file",
+      "admission_route": {
+        "argument": null,
+        "env": "org",
+        "sdk_file": "in-sdk"
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "route": "org",
+        "route_source": "env"
+      }
+    },
+    {
+      "id": "value-trimmed-lowercased",
+      "admission_route": {
+        "argument": "  IN-SDK ",
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "route": "in-sdk",
+        "route_source": "argument"
+      }
+    },
+    {
+      "id": "blank-argument-is-unset",
+      "admission_route": {
+        "argument": "  ",
+        "env": "edge",
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "route": "edge",
+        "route_source": "env"
+      }
+    },
+    {
+      "id": "invalid-argument",
+      "admission_route": {
+        "argument": "local",
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "invalid-env",
+      "admission_route": {
+        "argument": null,
+        "env": "anywhere",
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "invalid-sdk-file",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": "none"
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "error": true
+      }
+    },
+    {
+      "id": "legacy-online-argument",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "argument",
+      "expect": {
+        "route": "org",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-online-env",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "env",
+      "expect": {
+        "route": "org",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-online-sdk_file",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "sdk_file",
+      "expect": {
+        "route": "org",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-online-inferred",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "inferred",
+      "expect": {
+        "route": "org",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-local-argument",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "argument",
+      "expect": {
+        "route": "edge",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-both-argument",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "both",
+      "destination_source": "argument",
+      "expect": {
+        "route": "both",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-local-env",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "env",
+      "expect": {
+        "route": "edge",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-both-env",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "both",
+      "destination_source": "env",
+      "expect": {
+        "route": "both",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-local-sdk_file",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "sdk_file",
+      "expect": {
+        "route": "edge",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "legacy-both-sdk_file",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "both",
+      "destination_source": "sdk_file",
+      "expect": {
+        "route": "both",
+        "route_source": "legacy_destination"
+      }
+    },
+    {
+      "id": "machine-discovery-online",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "machine",
+      "expect": {
+        "route": "none",
+        "route_source": "default"
+      }
+    },
+    {
+      "id": "machine-discovery-local",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "machine",
+      "expect": {
+        "route": "none",
+        "route_source": "default"
+      }
+    },
+    {
+      "id": "default-local",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "local",
+      "destination_source": "default",
+      "expect": {
+        "route": "none",
+        "route_source": "default"
+      }
+    },
+    {
+      "id": "default-online",
+      "admission_route": {
+        "argument": null,
+        "env": null,
+        "sdk_file": null
+      },
+      "destination": "online",
+      "destination_source": "default",
+      "expect": {
+        "route": "none",
+        "route_source": "default"
+      }
+    }
+  ]
+}

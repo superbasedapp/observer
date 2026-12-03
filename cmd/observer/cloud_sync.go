@@ -67,6 +67,9 @@ func newCloudSyncCmd() *cobra.Command {
 			syncStarted := time.Now().UTC()
 			var sent, reconf, waiting, failed, associated, unassociated, digests int
 			var signInExpired bool
+			// expiredErr is the first expired-sign-in error, for its recovery line
+			// (a browser-connected machine is never told `observer cloud login`).
+			var expiredErr error
 			// W5 (value-upgrade plan §4, 2026-09-15): the account plan GET
 			// /v1/usage reported on this run, if the fetch succeeded. Stays at
 			// its zero value ("" / nil) when it did not — RecordCloudSyncLast
@@ -147,7 +150,8 @@ func newCloudSyncCmd() *cobra.Command {
 			items = cloudScopeSyncItems(items, sessionID, w)
 			for _, it := range items {
 				if err := cloudDrainOneGated(cmd.Context(), st, gw, it, w, pricer); err != nil {
-					signInExpired = signInExpired || errors.Is(err, cloudgateway.ErrSignInExpired)
+					expiredErr = firstSignInExpired(expiredErr, err)
+					signInExpired = expiredErr != nil
 					switch {
 					case errors.Is(err, errCloudProviderNotReady):
 						waiting++
@@ -186,15 +190,15 @@ func newCloudSyncCmd() *cobra.Command {
 			}
 			if err != nil {
 				fmt.Fprintf(w, "Results: pull incomplete: %v\n", err)
-				if signInExpired || errors.Is(err, cloudgateway.ErrSignInExpired) {
+				if e := firstSignInExpired(expiredErr, err); e != nil {
 					// Exit non-zero so the R2a auto-sync subprocess surfaces the
 					// state in the daemon log instead of silently failing forever.
-					return errors.New(cloudSignInExpiredHint + " (the persisted sign-in could not be refreshed; nothing syncs until then)")
+					return cloudSyncSignInError(e)
 				}
 				return nil
 			}
-			if signInExpired {
-				return errors.New(cloudSignInExpiredHint + " (the persisted sign-in could not be refreshed; nothing syncs until then)")
+			if expiredErr != nil {
+				return cloudSyncSignInError(expiredErr)
 			}
 			resultsLine := fmt.Sprintf("Results: %d associated", associated)
 			if unassociated > 0 {

@@ -743,10 +743,13 @@ type Grant struct {
 	// developer are the same person (a personal organization, managed by
 	// its owner; orgkind's OwnerManaged capability). Filled at the cmd
 	// boundary like Tenancy, from the enrolment row
-	// (store.Enrolment.OwnerManaged, agent migration 261). It grants no
-	// authority: it only picks the owner audience's managed defaults
-	// (Effective.ManagedAudience). False means a team organization or not
-	// stated, which keeps the team defaults.
+	// (store.Enrolment.OwnerManaged, agent migration 261), which is the
+	// UNSIGNED envelope copy: here it grants no authority and only picks the
+	// owner audience's managed defaults (Effective.ManagedAudience). It is
+	// NOT what the policy-family auto-accept reads: that rests on the copy
+	// signed into the stored grant (store.EnrolmentGrant.OwnerManaged,
+	// re-verified, agent migration 263; POLICY-OWNER-1). False means a team
+	// organization or not stated, which keeps the team defaults.
 	OwnerManaged bool
 }
 

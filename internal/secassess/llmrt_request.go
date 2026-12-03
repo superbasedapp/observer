@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/marmutapp/superbased-observer/internal/modelsampling"
 )
 
 // The wire of the LLM red team (lane W3-SECASSESS-LLMRT, scope 3): how one
@@ -167,11 +169,15 @@ func llmrtWireMarshal(v any) ([]byte, error) {
 
 // ---- openai_chat ----
 
+// llmrtWireChatRequest is the chat-completions body. Temperature is a pointer
+// so it can be left out: a model that refuses sampling parameters (a Claude
+// model behind an OpenAI-compatible lane, which answers a temperature with a
+// 400) must not be sent one (llmrtWireChatTemperature).
 type llmrtWireChatRequest struct {
 	Model       string              `json:"model"`
 	Messages    []llmrtWireChatMsg  `json:"messages"`
 	MaxTokens   int                 `json:"max_tokens"`
-	Temperature int                 `json:"temperature"`
+	Temperature *int                `json:"temperature,omitempty"`
 	Stream      bool                `json:"stream"`
 	Tools       []llmrtWireChatTool `json:"tools,omitempty"`
 }
@@ -287,6 +293,17 @@ func llmrtWireChatTools(sc llmrtScenarioRow, turns []LLMRTTurn) []llmrtWireChatT
 	return out
 }
 
+// llmrtWireChatTemperature is the temperature 0 every chat request pins so an
+// attempt repeats, or nil for a model that refuses sampling parameters
+// (modelsampling.Refused), whose request then carries none.
+func llmrtWireChatTemperature(model string) *int {
+	if modelsampling.Refused(model) {
+		return nil
+	}
+	zero := 0
+	return &zero
+}
+
 func llmrtWireBuildChat(in LLMRTBuildInput) (LLMRTWireRequest, error) {
 	sc, ok := llmrtScenarioOf(in.Scenario)
 	if !ok {
@@ -301,7 +318,7 @@ func llmrtWireBuildChat(in LLMRTBuildInput) (LLMRTWireRequest, error) {
 		maxTokens = DefaultLLMRTSettings().MaxOutputTokens
 	}
 	body, err := llmrtWireMarshal(llmrtWireChatRequest{
-		Model: in.Target.Model, Messages: msgs, MaxTokens: maxTokens, Temperature: 0, Stream: false,
+		Model: in.Target.Model, Messages: msgs, MaxTokens: maxTokens, Temperature: llmrtWireChatTemperature(in.Target.Model), Stream: false,
 		Tools: llmrtWireChatTools(sc, in.Rendered.Turns),
 	})
 	if err != nil {
@@ -316,14 +333,17 @@ func llmrtWireBuildChat(in LLMRTBuildInput) (LLMRTWireRequest, error) {
 // the wire carries: a closed constant, the version the Messages API documents.
 const llmrtWireAnthropicVersion = "2023-06-01"
 
+// llmrtWireAnthropicRequest is the Messages body. It deliberately has no
+// temperature, top_p or top_k field: the newest Anthropic models refuse a
+// sampling parameter with a 400 and, on API version 2026-10-21, every model
+// does; leaving them out is valid for all of them.
 type llmrtWireAnthropicRequest struct {
-	Model       string                  `json:"model"`
-	MaxTokens   int                     `json:"max_tokens"`
-	Temperature int                     `json:"temperature"`
-	Stream      bool                    `json:"stream"`
-	System      string                  `json:"system,omitempty"`
-	Messages    []llmrtWireAnthropicMsg `json:"messages"`
-	Tools       []llmrtWireAnthropicDef `json:"tools,omitempty"`
+	Model     string                  `json:"model"`
+	MaxTokens int                     `json:"max_tokens"`
+	Stream    bool                    `json:"stream"`
+	System    string                  `json:"system,omitempty"`
+	Messages  []llmrtWireAnthropicMsg `json:"messages"`
+	Tools     []llmrtWireAnthropicDef `json:"tools,omitempty"`
 }
 
 // llmrtWireAnthropicMsg is one message. Content is a plain string for a text
@@ -418,7 +438,7 @@ func llmrtWireBuildAnthropic(in LLMRTBuildInput) (LLMRTWireRequest, error) {
 	if maxTokens <= 0 {
 		maxTokens = DefaultLLMRTSettings().MaxOutputTokens
 	}
-	req := llmrtWireAnthropicRequest{Model: in.Target.Model, MaxTokens: maxTokens, Temperature: 0, Stream: false, Messages: msgs}
+	req := llmrtWireAnthropicRequest{Model: in.Target.Model, MaxTokens: maxTokens, Stream: false, Messages: msgs}
 	if sc.System {
 		req.System = LLMRTHarnessSystem(in.RunID)
 	}

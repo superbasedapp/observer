@@ -90,6 +90,8 @@ final class Destination {
     String onlineDashboard = "";
     /** The machine's dashboard base, known only when the machine answered discovery. */
     String localDashboard = "";
+    /** The SDK-held file's record when it was read and valid (its AI Apps seam lines); null otherwise. */
+    SdkFile.Record sdkHeld;
 
     Map<String, String> onlineHeaders() {
       return key.isEmpty() ? Map.of() : Map.of("Authorization", "Bearer " + key);
@@ -605,6 +607,7 @@ final class Destination {
     p.sdkFile = held.info(keySource);
     p.onlineDashboard = onlineDashboard;
     p.localDashboard = localDashboard;
+    p.sdkHeld = held.done && held.held.ok ? held.held.record : null;
     return p;
   }
 

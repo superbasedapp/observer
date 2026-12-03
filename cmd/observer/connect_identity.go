@@ -19,6 +19,14 @@ func connectIdentityState(configPath string) frontdoor.Identity {
 	if err != nil {
 		return frontdoor.IdentityUnknown
 	}
+	// An expired sign-in that cannot renew is not signed in (RELAY-LT-1): the
+	// connect flow then signs this machine in again.
+	if st.State != "" {
+		if st.State == "signed_in" {
+			return frontdoor.IdentitySignedIn
+		}
+		return frontdoor.IdentitySignedOut
+	}
 	if st.APITokenPresent || st.WorkOSSignInPresent {
 		return frontdoor.IdentitySignedIn
 	}

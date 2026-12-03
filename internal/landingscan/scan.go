@@ -35,6 +35,7 @@ const (
 	smallOutput               = 64 << 10
 	logOutput                 = 1 << 20
 	fingerprintCacheCap       = 20000
+	predicateCacheCap         = 20000
 	defaultBranchCandidates   = "main,master"
 	preferredEvidenceRemotes  = "upstream,origin"
 	gitExitFalse              = 1
@@ -123,7 +124,33 @@ type Step struct {
 	mu    sync.Mutex
 	memo  map[int64]passMemo
 	fpMem map[string]fpEntry
+	// predMem caches git predicate answers (ancestry, remote reachability,
+	// the merge a commit landed through) keyed on the state of the refs
+	// they were asked against, so a commit is re-evaluated only when its
+	// evidence moved (daemon CPU lane, 2026-12-02: the same ~20 commits
+	// cost ~84 git calls every pass on a slow mount). Negative answers are
+	// cached too: under an unchanged tip they cannot change.
+	predMem map[predKey]predVal
 }
+
+// predKey is one cached predicate: what was asked (kind), where (dir), about
+// which commit, against which ref, and that ref's state when asked (its tip
+// sha, or a digest of the ref set a reachability check ranges over). A moved
+// ref is a different key, so a stale answer is never read.
+type predKey struct{ kind, dir, sha, ref, state string }
+
+// predVal is a cached answer: the predicate, and for landedVia the merge.
+type predVal struct {
+	v   bool
+	via delivery.DefaultCommit
+}
+
+// The predicate kinds.
+const (
+	predAncestor  = "ancestor"
+	predReachable = "reachable"
+	predLandedVia = "landed_via"
+)
 
 // passMemo is what the throttle compares.
 type passMemo struct {
@@ -168,7 +195,7 @@ func New(o Options) *Step {
 	if o.Logger == nil {
 		o.Logger = slog.New(slog.DiscardHandler)
 	}
-	return &Step{opts: o, memo: map[int64]passMemo{}, fpMem: map[string]fpEntry{}}
+	return &Step{opts: o, memo: map[int64]passMemo{}, fpMem: map[string]fpEntry{}, predMem: map[predKey]predVal{}}
 }
 
 // errNoGit marks a git call that did not produce output.
@@ -210,6 +237,11 @@ func (s *Step) Run(ctx context.Context, t Target) (Result, error) {
 		res.Skipped = true
 		return res, nil
 	}
+	// The pass is remembered when it STARTS: a pass that fails part way (a
+	// git call timing out on a slow mount) is not retried on the next scan
+	// tick, only once HEAD or FETCH_HEAD moves or PollInterval elapses
+	// (daemon CPU lane, 2026-12-02).
+	s.remember(t, fetchHead, now)
 
 	remotes, err := s.readRemotes(ctx, t, fetchHead, now)
 	if err != nil {
@@ -396,6 +428,9 @@ type evidence struct {
 	// used for branch ranges and reachability, which need the user's objects.
 	userRef string
 	mirror  bool
+	// tip is ref's commit sha when known ("" disables predicate caching
+	// against it).
+	tip string
 }
 
 // chooseEvidence picks the evidence remote (upstream, then origin, then the
@@ -427,6 +462,7 @@ func (s *Step) chooseEvidence(ctx context.Context, t Target, remotes []delivery.
 		ev.branch = pick.DefaultBranch
 		ev.ref = remoteTrackingRefPrefix + pick.Name + "/" + pick.DefaultBranch
 		ev.userRef = ev.ref
+		ev.tip = pick.DefaultRefSHA
 	}
 	if s.opts.Mirrors == nil {
 		return ev
@@ -444,13 +480,13 @@ func (s *Step) chooseEvidence(ctx context.Context, t Target, remotes []delivery.
 			if m.Status != "ok" || m.Path == "" || m.URL == "" || m.URL != r.URL {
 				continue
 			}
-			branch := s.mirrorDefaultBranch(ctx, m)
+			branch, tip := s.mirrorDefaultBranch(ctx, m)
 			if branch == "" {
 				continue
 			}
 			return evidence{
 				source: delivery.SourceMirror, dir: m.Path, ref: mirrorBranchRefPrefix + branch,
-				branch: branch, userRef: ev.userRef, mirror: true,
+				branch: branch, userRef: ev.userRef, mirror: true, tip: tip,
 			}
 		}
 	}
@@ -459,24 +495,25 @@ func (s *Step) chooseEvidence(ctx context.Context, t Target, remotes []delivery.
 
 // mirrorDefaultBranch is the mirror's default branch: the one deliverynet
 // recorded, else the bare clone's own HEAD, verified to resolve to a commit
-// in the mirror. "" when neither resolves.
-func (s *Step) mirrorDefaultBranch(ctx context.Context, m delivery.Mirror) string {
+// in the mirror, with its tip sha. "" when neither resolves.
+func (s *Step) mirrorDefaultBranch(ctx context.Context, m delivery.Mirror) (string, string) {
 	branch := m.DefaultBranch
 	if branch == "" {
 		out, _, err := s.git(ctx, m.Path, smallOutput, "symbolic-ref", "--quiet", "HEAD")
 		if err != nil {
-			return ""
+			return "", ""
 		}
 		branch = strings.TrimPrefix(strings.TrimSpace(string(out)), mirrorBranchRefPrefix)
 	}
 	if branch == "" || strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "refs/") {
-		return ""
+		return "", ""
 	}
 	out, _, err := s.git(ctx, m.Path, smallOutput, "rev-parse", "--verify", "--quiet", mirrorBranchRefPrefix+branch+"^{commit}")
-	if err != nil || !isSHA(strings.TrimSpace(string(out))) {
-		return ""
+	tip := strings.TrimSpace(string(out))
+	if err != nil || !isSHA(tip) {
+		return "", ""
 	}
-	return branch
+	return branch, tip
 }
 
 // fingerprintPending computes the fingerprint of commits still pending,
@@ -554,7 +591,7 @@ func (s *Step) defaultEvidence(ctx context.Context, ev evidence, unlanded []deli
 			break
 		}
 		checks++
-		if v, ok := s.boolGit(ctx, ev.dir, "merge-base", "--is-ancestor", c.SHA, ev.ref); ok {
+		if v, ok := s.isAncestor(ctx, ev, c.SHA); ok {
 			d.Ancestor[c.SHA] = v
 		}
 	}
@@ -568,7 +605,7 @@ func (s *Step) defaultEvidence(ctx context.Context, ev evidence, unlanded []deli
 			continue
 		}
 		checks++
-		if v, ok := s.boolGit(ctx, ev.dir, "merge-base", "--is-ancestor", l.LandingSHA, ev.ref); ok {
+		if v, ok := s.isAncestor(ctx, ev, l.LandingSHA); ok {
 			d.Ancestor[l.LandingSHA] = v
 		}
 	}
@@ -656,24 +693,94 @@ func (s *Step) cacheFP(sha string, e fpEntry) {
 	s.fpMem[sha] = e
 }
 
+// cachedPred reads one cached predicate answer.
+func (s *Step) cachedPred(k predKey) (predVal, bool) {
+	if k.state == "" {
+		return predVal{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.predMem[k]
+	return v, ok
+}
+
+// cachePred records one predicate answer (only under a known ref state).
+func (s *Step) cachePred(k predKey, v predVal) {
+	if k.state == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.predMem) >= predicateCacheCap {
+		s.predMem = map[predKey]predVal{}
+	}
+	s.predMem[k] = v
+}
+
+// target is what an ancestry question about the default branch is asked
+// against, and the cache state that answer is keyed on. With the tip known
+// (a full sha), git is asked about THAT commit rather than the ref name: the
+// ref can move between the tip read and the git call, and an answer about
+// the moved ref stored under the old tip would be read back as the old tip's
+// (review finding 5, 2026-12-02). Without a tip the ref name is asked and
+// nothing is cached.
+func (ev evidence) target() (rev, state string) {
+	if isSHA(ev.tip) {
+		return ev.tip, ev.tip
+	}
+	return ev.ref, ""
+}
+
+// isAncestor answers `merge-base --is-ancestor sha <tip>`, from the cache
+// when the ref's tip has not moved since it was last asked. An unknown
+// answer (git did not run to an exit) is never cached.
+func (s *Step) isAncestor(ctx context.Context, ev evidence, sha string) (bool, bool) {
+	rev, state := ev.target()
+	k := predKey{kind: predAncestor, dir: ev.dir, sha: sha, ref: ev.ref, state: state}
+	if v, ok := s.cachedPred(k); ok {
+		return v.v, true
+	}
+	v, ok := s.boolGit(ctx, ev.dir, "merge-base", "--is-ancestor", sha, rev)
+	if ok {
+		s.cachePred(k, predVal{v: v})
+	}
+	return v, ok
+}
+
 // landedVia finds the merge commit that brought sha onto the default branch:
-// the oldest merge on the ancestry path sha..ref.
+// the oldest merge on the ancestry path sha..<tip>, from the cache while the
+// ref's tip has not moved.
 func (s *Step) landedVia(ctx context.Context, ev evidence, sha string) (delivery.DefaultCommit, bool) {
+	_, state := ev.target()
+	k := predKey{kind: predLandedVia, dir: ev.dir, sha: sha, ref: ev.ref, state: state}
+	if v, ok := s.cachedPred(k); ok {
+		return v.via, v.v
+	}
+	dc, ok, known := s.landedViaGit(ctx, ev, sha)
+	if known {
+		s.cachePred(k, predVal{v: ok, via: dc})
+	}
+	return dc, ok
+}
+
+// landedViaGit is landedVia's git call; known is false when git failed.
+func (s *Step) landedViaGit(ctx context.Context, ev evidence, sha string) (delivery.DefaultCommit, bool, bool) {
+	rev, _ := ev.target()
 	out, _, err := s.git(ctx, ev.dir, smallOutput, "log", "--ancestry-path", "--merges",
-		"--format=%H"+"%x1f"+"%P"+"%x1f"+"%ct"+"%x1f"+"%s", sha+".."+ev.ref)
+		"--format=%H"+"%x1f"+"%P"+"%x1f"+"%ct"+"%x1f"+"%s", sha+".."+rev)
 	if err != nil {
-		return delivery.DefaultCommit{}, false
+		return delivery.DefaultCommit{}, false, false
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 	parts := strings.SplitN(lines[len(lines)-1], fieldSep, 4)
 	if len(parts) != 4 || !isSHA(parts[0]) {
-		return delivery.DefaultCommit{}, false
+		return delivery.DefaultCommit{}, false, true
 	}
 	dc := delivery.DefaultCommit{SHA: parts[0], Parents: len(strings.Fields(parts[1])), Subject: parts[3]}
 	if secs, err := strconv.ParseInt(parts[2], 10, 64); err == nil {
 		dc.CommittedAt = time.Unix(secs, 0).UTC()
 	}
-	return dc, true
+	return dc, true, true
 }
 
 // remoteReachable answers rule L6: is each unlanded commit on any
@@ -681,25 +788,58 @@ func (s *Step) landedVia(ctx context.Context, ev evidence, sha string) (delivery
 // branch of the mirror)?
 func (s *Step) remoteReachable(ctx context.Context, t Target, ev evidence, unlanded []delivery.Commit) map[string]bool {
 	out := map[string]bool{}
+	if len(unlanded) == 0 {
+		return out
+	}
+	// One listing per ref set per pass: the answers below are cached under
+	// its digest, so a commit is asked again only when a ref moved.
+	userState := s.refsState(ctx, t.RootPath, remoteTrackingRefPrefix)
+	var mirrorState string
+	if ev.mirror {
+		mirrorState = s.refsState(ctx, ev.dir, mirrorBranchRefPrefix)
+	}
 	for i, c := range unlanded {
 		if i >= s.opts.MaxRemoteChecks {
 			break
 		}
-		if s.containedIn(ctx, t.RootPath, c.SHA, remoteTrackingRefPrefix) {
+		if s.containedIn(ctx, t.RootPath, c.SHA, remoteTrackingRefPrefix, userState) {
 			out[c.SHA] = true
 			continue
 		}
-		if ev.mirror && s.containedIn(ctx, ev.dir, c.SHA, mirrorBranchRefPrefix) {
+		if ev.mirror && s.containedIn(ctx, ev.dir, c.SHA, mirrorBranchRefPrefix, mirrorState) {
 			out[c.SHA] = true
 		}
 	}
 	return out
 }
 
-func (s *Step) containedIn(ctx context.Context, dir, sha, refPrefix string) bool {
+// refsState is a digest of every ref under refPrefix in dir and the commit
+// each names ("" when the listing fails, which disables caching).
+func (s *Step) refsState(ctx context.Context, dir, refPrefix string) string {
+	out, overflow, err := s.git(ctx, dir, logOutput, "for-each-ref", "--format=%(objectname) %(refname)", refPrefix)
+	if err != nil || overflow {
+		return ""
+	}
+	sum := sha256.Sum256(out)
+	return hex.EncodeToString(sum[:])
+}
+
+// containedIn reports whether sha is on any ref under refPrefix, from the
+// cache while the ref set's state is unchanged. A failed call answers false
+// and is not cached.
+func (s *Step) containedIn(ctx context.Context, dir, sha, refPrefix, state string) bool {
+	k := predKey{kind: predReachable, dir: dir, sha: sha, ref: refPrefix, state: state}
+	if v, ok := s.cachedPred(k); ok {
+		return v.v
+	}
 	out, _, err := s.git(ctx, dir, smallOutput, "for-each-ref", "--count=1", "--format=%(refname)",
 		"--contains", sha, refPrefix)
-	return err == nil && strings.TrimSpace(string(out)) != ""
+	if err != nil {
+		return false
+	}
+	v := strings.TrimSpace(string(out)) != ""
+	s.cachePred(k, predVal{v: v})
+	return v
 }
 
 // branchTips records each local branch that holds an unlanded AI commit,

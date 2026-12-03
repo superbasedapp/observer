@@ -97,11 +97,13 @@ var wave2AgentVersionRows = []agentVersionRow{
 	{"chain", Wave2AgentVersion, func(b BodyV1) bool { return b.Chain }},
 }
 
-// allAgentVersionRows is every version-table row, wave 1 first.
+// allAgentVersionRows is every version-table row, wave 1 first, then wave
+// 2, then the apps-seam D1 rows (allowrate.go).
 func allAgentVersionRows() []agentVersionRow {
-	out := make([]agentVersionRow, 0, len(agentVersionRows)+len(wave2AgentVersionRows))
+	out := make([]agentVersionRow, 0, len(agentVersionRows)+len(wave2AgentVersionRows)+len(allowlistRateAgentVersionRows))
 	out = append(out, agentVersionRows...)
-	return append(out, wave2AgentVersionRows...)
+	out = append(out, wave2AgentVersionRows...)
+	return append(out, allowlistRateAgentVersionRows...)
 }
 
 // RequiredAgentVersion returns the lowest agent version that decodes and

@@ -295,8 +295,9 @@ func loginOnlyDirs(merged []pathEntry) []string {
 // the per-tool ABSOLUTE and EnvRoot dirs (walked verbatim / rooted at an
 // environment variable instead of HOME, the latter skipped when the variable is
 // unset), then — off Windows — the absolute table, then the injected
-// `npm prefix -g` dir. Glob segments are expanded newest-first. A failing npm
-// probe appends an honest Note and is otherwise ignored.
+// `npm prefix -g` dir (unless the spec says npm never ships the binary,
+// BinaryResolveSpec.NoNpmProbe). Glob segments are expanded newest-first. A
+// failing npm probe appends an honest Note and is otherwise ignored.
 func nativeProbeDirs(spec integration.BinaryResolveSpec, env Env, notes *[]string) []string {
 	var dirs []string
 	if env.Home != "" {
@@ -332,7 +333,7 @@ func nativeProbeDirs(spec integration.BinaryResolveSpec, env Env, notes *[]strin
 	// the operator's own npm prefix is evidence for EVERY tool, so the probe
 	// runs unconditionally when the Env supplies it. On Windows npm lays the
 	// shim trio directly in the prefix dir; elsewhere it uses <prefix>/bin.
-	if env.NpmPrefix != nil {
+	if env.NpmPrefix != nil && !spec.NoNpmProbe {
 		prefix, err := env.NpmPrefix()
 		switch {
 		case err != nil:

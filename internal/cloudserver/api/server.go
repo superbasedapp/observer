@@ -36,6 +36,16 @@ type Options struct {
 	ClockSkew time.Duration
 	NonceTTL  time.Duration
 	TokenTTL  time.Duration
+	// DeviceRenewIdle is the browser-connected sign-in renewal's idle limit
+	// (POST /v1/auth/renew, renew.go; SBCI_DEVICE_RENEW_IDLE): a token that
+	// expired longer ago than this is not renewed. Zero means
+	// connectflow.DefaultRenewIdle (30 days).
+	DeviceRenewIdle time.Duration
+	// DeviceRenewOff turns renewal off (SBCI_DEVICE_RENEW_IDLE=off): the
+	// route answers 503 renewal_unavailable and connect deliveries stop
+	// advertising renewal. The incident switch; machines keep their tokens
+	// until they expire.
+	DeviceRenewOff bool
 	// ExternalBaseURL is the absolute externally-visible origin (scheme +
 	// host[:port], no trailing slash or path) this server is reachable at.
 	// It is the ONLY source for htu reconstruction — the request path is
@@ -338,6 +348,8 @@ type Server struct {
 	clockSkew          time.Duration
 	nonceTTL           time.Duration
 	tokenTTL           time.Duration
+	renewIdle          time.Duration
+	renewOff           bool
 	externalBaseURL    string
 	portalBaseURL      string
 	portalSecureCookie bool
@@ -418,6 +430,7 @@ func New(o Options) *Server {
 	s := &Server{
 		store: o.Store, queue: o.Queue, verifier: o.Verifier, pop: o.PoP,
 		now: o.Now, log: o.Logger, clockSkew: o.ClockSkew, nonceTTL: o.NonceTTL, tokenTTL: o.TokenTTL,
+		renewIdle: o.DeviceRenewIdle, renewOff: o.DeviceRenewOff,
 		externalBaseURL:    strings.TrimRight(o.ExternalBaseURL, "/"),
 		portalBaseURL:      strings.TrimRight(strings.TrimSpace(o.PortalBaseURL), "/"),
 		portalSecureCookie: o.PortalSecureCookie,
@@ -566,6 +579,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.Handle("GET /v1/auth/nonce", s.rateLimitIP(http.HandlerFunc(s.handleNonce)))
 	mux.Handle("POST /v1/auth/exchange", s.rateLimitIP(http.HandlerFunc(s.handleExchange)))
+	// The browser-connected sign-in's renewal (renew.go): the stored token plus
+	// a device-key proof, so it authenticates itself rather than through
+	// authenticate (which refuses the expired token it exists to renew).
+	mux.Handle("POST /v1/auth/renew", s.rateLimitIP(http.HandlerFunc(s.handleRenew)))
 
 	// Device-authenticated (Bearer + PoP + jti replay).
 	mux.Handle("GET /v1/devices", s.authenticate(http.HandlerFunc(s.handleListDevices)))

@@ -466,6 +466,8 @@ def test_online_end_to_end(world, monkeypatch):
     assert cloud.redeem_hash(redeem["body"]["redeem_secret"]) == create["body"]["redeem_hash"]
     assert redeem["body"]["key_grant"] == world.poll["responses"]["approved_with_grant"]["body"]["key_grant"]
     assert redeem["body"]["replaces_key_id"] == ""
+    # The key is bound to the app setup found (contract 2.1).
+    assert redeem["body"]["service"] == create["body"]["project_name"]
     polls = [r for r in world.cloud.requests if r["method"] == "GET"]
     assert all(r["headers"].get("Authorization") == "Bearer " + world.fakes["device_code"] for r in polls)
     # The key file: the fixture's lines, with this stub as the gateway.
@@ -1154,3 +1156,30 @@ def test_a_refused_file_gets_a_new_key(world):
     assert code == 0, out + err
     assert [r for r in world.cloud.requests if r["method"] == "POST"]
     assert oct(os.stat(world.cred).st_mode & 0o777) == "0o600"
+
+
+def test_online_setup_writes_the_seam_lines_from_the_mint_answer(world):
+    # A server that hands over the organization's policy key (ai-apps-seam
+    # 2.2): setup pins it, records the org and sets admission_route=in-sdk,
+    # in the order sdk-credential-file-seam.json gives.
+    seam = fixture("sdk-credential-file-seam")
+    minted = copy.deepcopy(world.redeem["responses"]["minted"])
+    minted["body"]["org_id"] = seam["expect"]["org_id"]
+    minted["body"]["org_policy_public_key"] = seam["org_policy_public_key"]
+    minted["body"]["service"] = seam["expect"]["service"]
+    minted["body"]["environment_id"] = seam["expect"]["environment_id"]
+    world.redeem["responses"]["minted_seam"] = minted
+    world.redeem_answer = "minted_seam"
+    code, out, err = run(["--json"])
+    assert code == P.EXIT_DONE, out + err
+    want = list(seam["lines"])
+    want[1] = "gateway_url=" + world.org.url
+    assert world.cred.read_text().splitlines() == want
+    # Without a key in the answer the file is unchanged (no seam lines).
+    world.redeem_answer = "minted"
+    assert cli.seam_lines_for(cloud.Minted("k", "g", "", "", org_id="org-1")) == []
+    # Nor without the app the key is bound to (an unbound key, finding L1a).
+    assert cli.seam_lines_for(cloud.Minted("k", "g", "", "", org_id="org-1", org_policy_public_key=seam["org_policy_public_key"])) == []
+    # The redeem asked for a key bound to the app setup found.
+    redeems = [r for r in world.org.requests if r["path"] == "/api/agent/sdk-credential/grant"]
+    assert redeems and all(r["body"]["service"] == "support-bot" for r in redeems)

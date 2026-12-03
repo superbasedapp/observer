@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"io"
 	"strconv"
+	"time"
 
 	"github.com/spf13/cobra"
 
-	"github.com/marmutapp/superbased-observer/internal/cloudgateway"
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -85,12 +85,16 @@ func newCloudStatusCmd() *cobra.Command {
 			}
 			fmt.Fprintf(w, "  device key:          %s\n", presentOrNot(gw.DeviceKeyPresent()))
 			fmt.Fprintf(w, "  API token:           %s\n", presentOrNot(gw.APITokenPresent()))
-			// The API token is short-lived (server TTL); the persisted WorkOS
-			// sign-in is what an expired token is re-exchanged through. Whether
-			// that self-heal is POSSIBLE is knowable locally; whether the token
-			// is expired right now is not (it carries no expiry) — status never
-			// makes a network call to find out, so it says exactly that much.
-			fmt.Fprintf(w, "  sign-in (WorkOS):    %s\n", cloudSignInLine(gw))
+			// The API token is short-lived (server TTL). Which kind of sign-in
+			// stored it, whether it renews itself (the WorkOS re-exchange, or a
+			// browser-connected machine's device-key renewal) and when it
+			// expires are all recorded locally at sign-in (internal/cloudsignin;
+			// RELAY-LT-1). Status never makes a network call, so a sign-in the
+			// cloud would now refuse reads as signed in until a cloud call finds
+			// out and records why.
+			for _, line := range cloudSignInStatusLines(gw.SignInView(), time.Now()) {
+				fmt.Fprintln(w, line)
+			}
 
 			// Content-free outbox summary: how many items are awaiting a send.
 			_, database, cleanup, dberr := loadConfigAndDB(cmd.Context(), configPath)
@@ -250,19 +254,8 @@ func presentOrNot(present bool) string {
 	return "not present"
 }
 
-// cloudSignInExpiredHint is the one user-facing recovery line for an expired
-// sign-in: the API token was rejected and the self-heal could not refresh it.
+// cloudSignInExpiredHint is the recovery line for an expired WorkOS sign-in:
+// the API token was rejected and the WorkOS refresh failed. A sign-in that
+// ended on the device-key path carries its own reason and recovery
+// (cloudSignInEndedHint; RELAY-LT-1).
 const cloudSignInExpiredHint = "sign-in expired - run `observer cloud login`"
-
-// cloudSignInLine states, without a network call, whether an expired API token
-// can self-heal on this device.
-func cloudSignInLine(gw *cloudgateway.Gateway) string {
-	switch {
-	case gw.WorkOSSignInPresent():
-		return "present - an expired API token is re-exchanged automatically on the next `observer cloud` call"
-	case gw.APITokenPresent():
-		return "not present (a --dev-token session stores none) - when the API token expires, run `observer cloud login`"
-	default:
-		return "not present - run `observer cloud login`"
-	}
-}

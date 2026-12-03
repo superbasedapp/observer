@@ -27,9 +27,13 @@ var planeAKeyExceptions = map[string]string{
 // isPlaneAKey is the Plane A scope of the parity rule: the observability
 // block (D18's [observability.sdk] included) and the aigateway block, this
 // machine's own choices for setting up the organization's AI gateway (lane
-// AIGW-D's [aigateway].mcp_tools, rendered in the MCP tools section).
+// AIGW-D's [aigateway].mcp_tools, rendered in the MCP tools section), plus
+// [observer].apps_only, the AI Apps seam's app-only switch (apps seam build
+// contract 2.10): it lives in the observer block but its one meaning is "run
+// this machine as an AI Apps edge", so it is held to the same parity
+// (L-459).
 func isPlaneAKey(l configschema.Leaf) bool {
-	return l.Block == "observability" || l.Block == "aigateway"
+	return l.Block == "observability" || l.Block == "aigateway" || l.Path == "observer.apps_only"
 }
 
 // webSettingsSections reads the node dashboard's SectionId union, the

@@ -12,6 +12,7 @@ func TestResolveShape(t *testing.T) {
 		return Shape{Profile: ProfileReasoning, MaxTokensParam: ParamMaxCompletionTokens, TemperatureOff: true, MinReplyTokens: ReasoningMinReplyTokens, ReasoningEffort: effort}
 	}
 	chat := Shape{Profile: ProfileChat, MaxTokensParam: ParamMaxTokens}
+	noSampling := Shape{Profile: ProfileChat, MaxTokensParam: ParamMaxTokens, TemperatureOff: true}
 	cases := []struct {
 		name, profile, effort, model string
 		want                         Shape
@@ -40,6 +41,14 @@ func TestResolveShape(t *testing.T) {
 		{"effort override", "", "low", "gpt-5-nano", reasoning("low")},
 		{"effort override ignored on chat", "chat", "high", "gpt-5-nano", chat},
 		{"unknown profile is auto", "turbo", "", "o3", reasoning("low")},
+		// A model that refuses sampling parameters (Claude, bare or routed)
+		// keeps the chat shape's reply cap and loses only the temperature, the
+		// explicit chat profile included; its reasoning-profile twin is unchanged.
+		{"claude bare", "", "", "claude-haiku-5-5", noSampling},
+		{"claude routed", "", "", "anthropic/claude-haiku-5-5", noSampling},
+		{"claude on bedrock", "", "", "us.anthropic.claude-sonnet-4-5-20250929-v1:0", noSampling},
+		{"claude with an explicit chat profile", "chat", "", "claude-opus-4-8", noSampling},
+		{"claude with an explicit reasoning profile", "reasoning", "", "claude-opus-4-8", reasoning("")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -87,6 +96,9 @@ func TestShapeApplyEncodes(t *testing.T) {
 		wantEffort, keepEff string
 	}{
 		{"chat", ResolveShape("", "", "gpt-4o-mini"), ParamMaxTokens, ParamMaxCompletionTokens, true, "", ""},
+		{"claude on a compat endpoint", ResolveShape("", "", "claude-haiku-5-5"), ParamMaxTokens, ParamMaxCompletionTokens, false, "", ""},
+		{"claude routed through openrouter", ResolveShape("", "", "anthropic/claude-sonnet-4.5"), ParamMaxTokens, ParamMaxCompletionTokens, false, "", ""},
+		{"claude with an explicit chat profile", ResolveShape("chat", "", "claude-sonnet-5-5"), ParamMaxTokens, ParamMaxCompletionTokens, false, "", ""},
 		{"reasoning", ResolveShape("", "", "gpt-5-nano"), ParamMaxCompletionTokens, ParamMaxTokens, false, "minimal", ""},
 		{"caller effort kept", ResolveShape("", "", "gpt-5-nano"), ParamMaxCompletionTokens, ParamMaxTokens, false, "high", "high"},
 	} {

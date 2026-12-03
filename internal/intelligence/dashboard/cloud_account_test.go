@@ -173,6 +173,34 @@ func TestCloudStatusSignInShape(t *testing.T) {
 			}
 		}
 	})
+	t.Run("an expired sign-in is not signed in (RELAY-LT-1)", func(t *testing.T) {
+		probe := &fakeCloudProbe{st: CloudSignInState{
+			APITokenPresent: true, State: "expired", Kind: "browser_connect", Renews: "no",
+			Ended: "machine_disconnected", EndedText: "this machine was disconnected from your superbased account",
+			Recovery: "sign in again with `observer connect`",
+		}}
+		srv := newCloudAccountTestServer(t, probe, &fakeCloudRunner{})
+		_, body := cloudDoJSON[CloudStatusResponse](t, srv.handleCloudStatus, http.MethodGet, "/api/cloud/status")
+		si := body.SignIn
+		if si == nil || si.SignedIn || !si.Expired || si.Kind != "browser_connect" || si.ExpiredReason != "machine_disconnected" ||
+			!strings.Contains(si.ExpiredText, "disconnected") || si.Recovery == "" {
+			t.Fatalf("sign_in = %+v", si)
+		}
+		raw, _ := json.Marshal(si)
+		for _, key := range []string{`"expired":true`, `"sign_in_kind"`, `"expired_reason"`, `"expired_text"`, `"recovery"`} {
+			if !strings.Contains(string(raw), key) {
+				t.Errorf("sign_in JSON lacks %s: %s", key, raw)
+			}
+		}
+	})
+	t.Run("a browser-connected sign-in that renews is signed in", func(t *testing.T) {
+		probe := &fakeCloudProbe{st: CloudSignInState{APITokenPresent: true, State: "signed_in", Kind: "browser_connect", Renews: "yes"}}
+		srv := newCloudAccountTestServer(t, probe, &fakeCloudRunner{})
+		_, body := cloudDoJSON[CloudStatusResponse](t, srv.handleCloudStatus, http.MethodGet, "/api/cloud/status")
+		if si := body.SignIn; si == nil || !si.SignedIn || si.Expired || si.Renews != "yes" || si.ExpiredReason != "" {
+			t.Fatalf("sign_in = %+v", si)
+		}
+	})
 	t.Run("probe error is honest", func(t *testing.T) {
 		probe := &fakeCloudProbe{err: errors.New("keychain locked")}
 		srv := newCloudAccountTestServer(t, probe, &fakeCloudRunner{})

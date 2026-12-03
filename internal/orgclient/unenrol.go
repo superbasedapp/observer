@@ -64,6 +64,10 @@ type UnenrolStepResult struct {
 	Ran bool
 	// Err is set when a best-effort step failed; the leave still completed.
 	Err string
+	// Detail is what the step did, when it says more than ran / failed
+	// (admission_local_copy names the version copied and the judged rules
+	// removed, or why it was skipped).
+	Detail string
 }
 
 // UnenrolResult is what Unenroll did.
@@ -85,6 +89,9 @@ type unenrolRun struct {
 	// enrolment generation (the leave notice names the machine of a
 	// managed node, switched ones included).
 	managed bool
+	// generation is the enrolment generation read before the fence bumps
+	// it: the policy-resource cache is keyed by it.
+	generation int64
 }
 
 type unenrolStep struct {
@@ -92,6 +99,9 @@ type unenrolStep struct {
 	// needsEnrolment skips the row when no enrolment row exists.
 	needsEnrolment bool
 	run            func(ctx context.Context, c *Client, r *unenrolRun) error
+	// report, when set, runs instead of run and also returns the row's
+	// detail and whether it was skipped (nothing to act on).
+	report func(ctx context.Context, c *Client, r *unenrolRun) (detail string, skipped bool, err error)
 }
 
 // leaveNoticeTimeout bounds the one network call a leave makes.
@@ -127,6 +137,22 @@ var unenrolSteps = []unenrolStep{
 			}
 			// An orphan grant is authority with no owner: clear unconditionally.
 			return c.store.DeleteAllEnrolmentGrants(ctx)
+		},
+	},
+	{
+		// Before the org layer is cleared (the governance row): the last
+		// accepted org admission.input body becomes the local policy, minus
+		// the judged rules a signed-out machine cannot run (apps seam 2.8).
+		// After the grant (spec 5.1: the grant goes before anything else);
+		// best effort, so it can never block the leave.
+		UnenrolStep: UnenrolStep{
+			ID: "admission_local_copy", Phase: "enforcement",
+			Conferred: "the organization's AI app admission policy (admission.input)",
+			Retired:   "copied into your local [observability.admission] policy at the organization's mode, without its judged rules (they need the organization's judge); skipped when no organization policy is held",
+		},
+		needsEnrolment: true,
+		report: func(ctx context.Context, c *Client, r *unenrolRun) (string, bool, error) {
+			return c.runAdmissionLocalCopy(ctx, r)
 		},
 	},
 	{
@@ -246,14 +272,22 @@ func (c *Client) UnenrollWithReport(ctx context.Context) (UnenrolResult, error) 
 	if enr != nil {
 		run.orgKey = OrgKey(enr.OrgServerURL, enr.OrgID)
 		run.managed, _ = NodeManagedFor(ctx, c.store, enr) //nolint:errcheck // a read error names no machine, as before
+		run.generation = enrolmentGenerationFor(ctx, c.store, run.orgKey)
 	}
 	for _, s := range unenrolSteps {
 		if s.needsEnrolment && enr == nil {
 			res.Steps = append(res.Steps, UnenrolStepResult{ID: s.ID})
 			continue
 		}
-		err := s.run(ctx, c, run)
 		row := UnenrolStepResult{ID: s.ID, Ran: true}
+		var err error
+		if s.report != nil {
+			var skipped bool
+			row.Detail, skipped, err = s.report(ctx, c, run)
+			row.Ran = !skipped
+		} else {
+			err = s.run(ctx, c, run)
+		}
 		if err != nil {
 			if s.Required {
 				return res, fmt.Errorf("orgclient.Unenroll: %s: %w", s.ID, err)

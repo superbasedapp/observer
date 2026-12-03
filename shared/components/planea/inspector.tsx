@@ -30,6 +30,7 @@ import { KindChip } from "./chips";
 import { usePlaneAMoney } from "./money";
 import { PlaneACostBreakdown, PlaneACostCell, PlaneATraceCostCell } from "./costCell";
 import { spanMadeModelCall } from "./costSource";
+import { MissedCallBanner, MissedCallChip, MissedCallNote, missedCallProvider } from "./missedCall";
 import type {
   PlaneAContentEntry,
   PlaneACostProvenance,
@@ -161,6 +162,8 @@ export function TraceInspectorView({
       </div>
 
       {stats}
+
+      <MissedCallBanner spans={data.spans} />
 
       <PathStrip rows={timeline.rows} sel={sel} setSel={setSel} isFlat={isFlat} />
 
@@ -485,6 +488,7 @@ function SpanNode({
 }) {
   const children = all.filter((s) => s.parent_span_id === span.span_id);
   const evalCount = evalsBySpan.get(span.span_id)?.length ?? 0;
+  const missed = missedCallProvider(span);
   return (
     <div>
       <button
@@ -498,13 +502,18 @@ function SpanNode({
         <KindChip kind={span.kind} />
         <StatusGlyph status={span.status} />
         <span className="min-w-0 flex-1 truncate">{span.name || "(unnamed)"}</span>
+        {missed && <MissedCallChip provider={missed} />}
         {evalCount > 0 && <Pill variant="neutral">{evalCount} eval{evalCount === 1 ? "" : "s"}</Pill>}
         <span className="shrink-0 text-fg-3">{compact(span.total_tokens)}</span>
         <span className="shrink-0 text-fg-3">
           {/* A span with no model and no tokens (an agent or tool span) made
               no model call: a dash, never "Unpriced" beside a priced child
               (U-10). */}
-          {!span.model && !span.total_tokens && span.cost_usd == null ? (
+          {missed ? (
+            // A model call no instrumentation recorded (L-455): unpriced,
+            // never a dash that says no call was made.
+            <span title="The call's model and tokens are unknown, so it is not priced">Unpriced</span>
+          ) : !span.model && !span.total_tokens && span.cost_usd == null ? (
             <span title="No model call on this span">-</span>
           ) : (
             <PlaneACostCell usd={span.cost_usd} tokens={span.total_tokens} source={span.cost_source} />
@@ -610,6 +619,7 @@ function SpanOverviewTab({ span }: { span: PlaneASpan }) {
         {span.model && (
           <DetailRow label="Model" value={span.model} node={<ModelId model={span.model} mono={false} />} />
         )}
+        {missedCallProvider(span) && <MissedCallNote provider={missedCallProvider(span)} />}
         {span.provider && (
           <DetailRow
             label="Provider"

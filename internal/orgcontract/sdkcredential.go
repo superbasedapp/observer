@@ -44,6 +44,11 @@ type SDKCredentialRequest struct {
 	// other machine's key by accident (review E-28, ruling D29). A mint
 	// ignores it.
 	All bool `json:"all,omitempty"`
+	// Service and EnvironmentID (apps seam, A0) ask a mint to bind the new
+	// key to this app ("" mints an unbound key, as before). A revoke
+	// ignores them.
+	Service       string `json:"service,omitempty"`
+	EnvironmentID string `json:"environment_id,omitempty"`
 }
 
 // SDKCredentialMinted is the 200 body of a mint. Credential is the compound
@@ -75,6 +80,13 @@ type SDKCredentialMinted struct {
 	// Replaced is how many earlier SDK keys of this member the mint revoked:
 	// the key the machine named, plus the oldest beyond the member's cap.
 	Replaced int `json:"replaced"`
+	// Service is the app the key is bound to (apps seam, A0); "" for an
+	// unbound key.
+	Service string `json:"service,omitempty"`
+	// OrgPolicyPublicKey is the org policy key (base64url Ed25519, the value
+	// of EnrollResponse.OrgPolicyPublicKey) an SDK pins to verify policy
+	// deliveries; "" from an org that predates the field.
+	OrgPolicyPublicKey string `json:"org_policy_public_key,omitempty"`
 }
 
 // SDKCredentialRevoked is the 200 body of a revoke.

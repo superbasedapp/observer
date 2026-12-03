@@ -59,7 +59,7 @@ func newSignerCmd() *cobra.Command {
 		Short: "the platform OIDC issuer's id_token signer",
 	}
 	oidc.AddCommand(newSignerOIDCServeCmd(), newSignerOIDCKeygenCmd(), newSignerOIDCPublicKeyCmd(),
-		newSignerOIDCPromoteCmd(), newSignerOIDCRetireCmd())
+		newSignerOIDCPromoteCmd(), newSignerOIDCRetireCmd(), newSignerOIDCBuildCmd())
 	cmd.AddCommand(oidc, newSignerDocumentCmd())
 	return cmd
 }
@@ -162,10 +162,12 @@ func newSignerOIDCServeCmd() *cobra.Command {
 			for _, p := range pubs {
 				log.Info("signer oidc: holding key", "kid", p.KID)
 			}
-			log.Info("signer oidc: serving", "socket", cfg.socket, "issuer", cfg.issuer, "allow_uid", cfg.allowUID)
+			build := selfBuild(log)
+			log.Info("signer oidc: serving", "socket", cfg.socket, "issuer", cfg.issuer, "allow_uid", cfg.allowUID,
+				"version", build.Version, "sha256", build.SHA256)
 			ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 			defer stop()
-			srv := &signerd.Server{Signer: signer, AllowUID: cfg.allowUID, Logger: log}
+			srv := &signerd.Server{Signer: signer, AllowUID: cfg.allowUID, Logger: log, Build: build}
 			return srv.Serve(ctx, ln)
 		},
 	}

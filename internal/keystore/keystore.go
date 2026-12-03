@@ -102,11 +102,11 @@ func KeychainUsable(service, probe string) bool {
 	if !KeychainChosen(service) {
 		return false
 	}
-	if err := keyring.Set(Namespace(service), probe, "1"); err != nil {
+	if err := krSet(Namespace(service), probe, "1"); err != nil {
 		return false
 	}
-	got, err := keyring.Get(Namespace(service), probe)
-	_ = keyring.Delete(Namespace(service), probe)
+	got, err := krGet(Namespace(service), probe)
+	_ = krDelete(Namespace(service), probe)
 	return err == nil && got == "1"
 }
 
@@ -156,7 +156,7 @@ func (s *keychainStore) Get(name string) (string, error) {
 	if err := checkName(name); err != nil {
 		return "", err
 	}
-	v, err := keyring.Get(Namespace(s.service), name)
+	v, err := krGet(Namespace(s.service), name)
 	if errors.Is(err, keyring.ErrNotFound) {
 		return "", ErrNotFound
 	}
@@ -173,7 +173,7 @@ func (s *keychainStore) Set(name, value string) error {
 	if len(value) > MaxValueBytes {
 		return ErrValueTooLarge
 	}
-	if err := keyring.Set(Namespace(s.service), name, value); err != nil {
+	if err := krSet(Namespace(s.service), name, value); err != nil {
 		return fmt.Errorf("keystore.Set: %w", err)
 	}
 	return nil
@@ -183,7 +183,7 @@ func (s *keychainStore) Delete(name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}
-	if err := keyring.Delete(Namespace(s.service), name); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+	if err := krDelete(Namespace(s.service), name); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return fmt.Errorf("keystore.Delete: %w", err)
 	}
 	return nil

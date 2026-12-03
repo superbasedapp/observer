@@ -129,6 +129,19 @@ type EnrolmentOverview struct {
 	// LeaveSteps is the structured unenrol's conferred -> retired table in
 	// apply order (T-718): the same rows `observer unenroll --plan` prints.
 	LeaveSteps []EnrolLeaveStep `json:"leave_steps,omitempty"`
+	// LeaveAdmission is what leaving does to the AI app admission policy
+	// (apps seam 2.8): the organization's policy version that becomes the
+	// local copy and the judged rules it leaves out. Null when this machine
+	// holds no organization admission policy.
+	LeaveAdmission *EnrolLeaveAdmission `json:"leave_admission"`
+}
+
+// EnrolLeaveAdmission is the Leave dialog's admission warning facts.
+type EnrolLeaveAdmission struct {
+	Org     string   `json:"org"`
+	Version int64    `json:"version"`
+	Judged  []string `json:"judged"`
+	Managed bool     `json:"managed"`
 }
 
 // EnrolLeaveStep is one row of the structured unenrol plan.

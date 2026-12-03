@@ -99,6 +99,19 @@ test("ops and admin can withdraw a pending request; support cannot; a finished o
   assert.match(h, /Last request[\s\S]*cancelled[\s\S]*Cancelled by staff before the worker issued it/);
 });
 
+test("a request a stale signer failed shows signer out of date with both builds (v1.48.0 fix 1)", () => {
+  const detail = "signer build 1.47.0 (f0ffb9ba0f12), worker build 1.48.0 (3f2a9c000000); refused: availability body: unknown field assistant";
+  const h = card({
+    preview: preview({
+      last_request: { request_id: "q", requested_by: "staff:me", reason: "offer", requested_at: "2026-11-23T09:00:00Z", base_version: 12, state: "failed", error_class: "signer_out_of_date", error_detail: detail, done_at: "2026-11-23T09:00:05Z" },
+    }),
+  });
+  assert.match(h, /Last request[\s\S]*signer out of date/);
+  assert.match(h, /cloud-app\.sh signer-check prints the one sudo command/);
+  assert.match(h, /signer build 1\.47\.0 \(f0ffb9ba0f12\), worker build 1\.48\.0 \(3f2a9c000000\); refused: availability body: unknown field assistant/);
+  assert.doesNotMatch(h, /signing failed/);
+});
+
 test("the withdraw dialog asks for a reason and the check like every change", () => {
   const h = html(
     <ChangeForm

@@ -249,6 +249,9 @@ func (s *Server) handleConnectPoll(w http.ResponseWriter, r *http.Request) {
 				Token: signIn.Token, AccountID: signIn.AccountID, DeviceID: signIn.DeviceID,
 				Thumbprint: signIn.Thumbprint, ExpiresAt: signIn.ExpiresAt.UTC().Format(time.RFC3339),
 			}
+			// A browser-connected machine renews through its device key
+			// (renew.go): tell it the terms.
+			s.renewTerms(out.SignIn)
 			// The attach grant follows sign_in's delivery rules exactly: it
 			// is only ever on a delivering poll.
 			if grant := s.connectAttachGrant(ctx, c, now); grant != "" {

@@ -509,7 +509,30 @@ func (c *Client) notePolicyVersions(vers map[string]int64) bool {
 	prev := c.lastPolicyVersions
 	c.lastPolicyVersions = copyVersions(vers)
 	c.policyVersMu.Unlock()
-	return len(policyfresh.Changed(prev, vers)) > 0
+	return c.policyKickWorthy(policyfresh.Changed(prev, vers))
+}
+
+// policyKickWorthy reports whether any advanced family is one this node
+// accepts. A version the node already saw never reaches here (Changed
+// compares against the last map), and a declined family's advance is
+// fetched by the periodic poll, never by a kick: the immediate fetch would
+// only decline it again. With no accept list installed (the poll loop is
+// not running) every advance kicks, as before.
+func (c *Client) policyKickWorthy(changed []string) bool {
+	if len(changed) == 0 {
+		return false
+	}
+	fn := c.policyKickFamilies.Load()
+	if fn == nil {
+		return true
+	}
+	accepted := (*fn)()
+	for _, fam := range changed {
+		if stringInSet(fam, accepted) {
+			return true
+		}
+	}
+	return false
 }
 
 func copyVersions(in map[string]int64) map[string]int64 {

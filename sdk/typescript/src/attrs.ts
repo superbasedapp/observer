@@ -80,6 +80,10 @@ export const K = {
   admissionDecision: "sbo.admission.decision",
   admissionVerdictId: "sbo.admission.verdict_id",
   admissionDegraded: "sbo.admission.degraded",
+  // Admission route stamp (ai-apps-seam contract 2.7).
+  admissionRoute: "sbo.admission.route",
+  admissionRouteSource: "sbo.admission.route_source",
+  admissionPolicyVersion: "sbo.admission.policy_version",
 } as const;
 
 /**

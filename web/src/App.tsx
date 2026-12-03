@@ -33,6 +33,9 @@ import { FilterBar } from "@/components/FilterBar";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { NotFoundPage } from "@/pages/NotFound";
 import { NotInstalled } from "@/components/NotInstalled";
+import { GuidanceCallout } from "@/components/GuidanceNotice";
+import { pageGuidance } from "@/lib/appsSeam";
+import { APPS_STATUS_PATH, type FirstRunApps } from "@/lib/firstRun";
 import { AppsStart } from "@/components/apps/AppsStart";
 import { APPS_HOME_PATH, appsRouteView, appsStartMode, isAppsPath, type AppsRouteView } from "@/lib/planeaFirstRun";
 import { useObsRoutesUp } from "@/lib/useObsRoutesUp";
@@ -51,7 +54,7 @@ import {
   StatCardSkeleton,
   TopProgress,
 } from "@shared/primitives";
-import { useApiActivity } from "@/lib/useApi";
+import { useApi, useApiActivity } from "@/lib/useApi";
 import { useRouteRider } from "@shared/lib/routeRider";
 import { NAV_ITEMS } from "@/lib/nav";
 import { reportToCostSearch } from "@/lib/nodePageTabs";
@@ -311,6 +314,18 @@ export default function App() {
   const routeComponent = componentForPath(pathname);
   const routeNotInstalled =
     !routeUnresolved && !routeHidden && !isComponentActive(compState.data?.view, routeComponent);
+  // App-only edge mode (apps seam contract 2.10): a coding page renders its
+  // history under a note that coding agents are not captured, and how to
+  // capture them again (2.9, D8). Read once from the apps status.
+  const appsOnly =
+    useApi<FirstRunApps, boolean>(APPS_STATUS_PATH, undefined, [], { select: (d) => !!d?.apps_only_effective }).data ??
+    false;
+  const routeNote = pageGuidance({
+    navId: routeNavId,
+    component: routeComponent ?? "",
+    componentState: "active",
+    appsOnly,
+  });
   // The AI apps route guard (L-266 item 1): /apps and every page under it,
   // opened the default way, resolve through one table, so /apps and a
   // direct /apps/traces load show the same page in every state. /apps
@@ -471,12 +486,19 @@ export default function App() {
                 <NotInstalled
                   component={routeComponent}
                   state={compState.data?.view.components.find((c) => c.id === routeComponent)?.state}
+                  navId={routeNavId}
+                  appsOnly={appsOnly}
                 />
               ) : (
                 /* D-6: the boundary sits below the shell so a crashing
                    page can't take the sidebar/topbar with it; keying on
                    pathname resets it when the user navigates away. */
                 <RouteErrorBoundary>
+                  {routeNote.kind === "note" && (
+                    <div className="px-4 pt-4 sm:px-6">
+                      <GuidanceCallout state={routeNote.state} />
+                    </div>
+                  )}
                   <AnimatedRoutes />
                 </RouteErrorBoundary>
               )}

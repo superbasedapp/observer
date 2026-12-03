@@ -13,6 +13,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/cloudcontract"
 	"github.com/marmutapp/superbased-observer/internal/cloudgateway"
+	"github.com/marmutapp/superbased-observer/internal/cloudsignin"
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 )
@@ -145,11 +146,19 @@ func probeCloudSignIn(configPath string) (dashapi.CloudSignInState, error) {
 	if err != nil {
 		return dashapi.CloudSignInState{}, err
 	}
+	v := gw.SignInView()
 	return dashapi.CloudSignInState{
 		APITokenPresent:     gw.APITokenPresent(),
 		WorkOSSignInPresent: gw.WorkOSSignInPresent(),
 		CredentialBackend:   gw.CredentialBackend(),
 		ClientIDConfigured:  resolveWorkOSClientID(cfg) != "",
+		State:               string(v.State),
+		Kind:                string(v.Kind),
+		Renews:              string(v.Renews),
+		ExpiresAt:           v.ExpiresAt,
+		Ended:               string(v.Ended),
+		EndedText:           v.Ended.Text(),
+		Recovery:            cloudsignin.Recovery(v.Kind),
 	}, nil
 }
 

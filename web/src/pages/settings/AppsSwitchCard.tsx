@@ -20,6 +20,9 @@ import {
   type FirstRunApps,
 } from "@/lib/firstRun";
 import { consentLines, enableResult, pendingLine, receiverAddress } from "@/lib/planeaFirstRun";
+import { APPS_ONLY_LABEL, APPS_ONLY_TIMING, appsOnlyState, appsOnlyStateLine } from "@/lib/appsSeam";
+import { GuidanceCallout } from "@/components/GuidanceNotice";
+import { ServedAppsList } from "@/components/apps/AppsSeamViews";
 
 type Status = FirstRunApps & { confirm_token?: string };
 
@@ -78,12 +81,14 @@ export function AppsSwitchCard({ readOnly = false }: { readOnly?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [line, setLine] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
 
-  const post = async (path: string) => {
+  // appsOnly, when set, rides the enable call (apps seam contract 2.10): the
+  // same one enable seam `observer apps on --app-only|--full` reaches.
+  const post = async (path: string, appsOnly?: boolean) => {
     setBusy(true);
     setLine(null);
     try {
       const token = st.data?.confirm_token || (await localConfirmHeaders())["X-Observer-Confirm"] || "";
-      const res = await fetch(path, { ...appsRequestInit(token), credentials: "same-origin" });
+      const res = await fetch(path, { ...appsRequestInit(token, appsOnly), credentials: "same-origin" });
       const text = await res.text();
       let body: { ok?: boolean; message?: string; fix?: string; pending_next_start?: string[] } | null = null;
       try {
@@ -93,6 +98,10 @@ export function AppsSwitchCard({ readOnly = false }: { readOnly?: boolean }) {
       }
       if (res.status === 404) {
         setLine({ tone: "danger", text: "This daemon cannot switch AI Apps in place: restart the daemon to finish." });
+      } else if (appsOnly !== undefined && !res.ok) {
+        // A refused apps_only change answers a text reason (409) or 501 on a
+        // daemon without the writer; the reason says what to do.
+        setLine({ tone: "danger", text: body?.message ?? text.trim() });
       } else {
         setLine(
           enableResult({
@@ -122,6 +131,7 @@ export function AppsSwitchCard({ readOnly = false }: { readOnly?: boolean }) {
         line={line}
         onEnable={() => void post(APPS_ENABLE_PATH)}
         onDisable={() => void post(APPS_DISABLE_PATH)}
+        onAppsOnly={(on) => void post(APPS_ENABLE_PATH, on)}
       />
     </Card>
   );
@@ -134,6 +144,7 @@ export function AppsSwitchView({
   line,
   onEnable,
   onDisable,
+  onAppsOnly,
 }: {
   apps: FirstRunApps | null | undefined;
   busy: boolean;
@@ -141,6 +152,9 @@ export function AppsSwitchView({
   line: { tone: "success" | "danger"; text: string } | null;
   onEnable: () => void;
   onDisable: () => void;
+  /** Sets [observer] apps_only through the enable call; absent hides the
+   *  switch (a surface that only turns AI Apps on and off). */
+  onAppsOnly?: (on: boolean) => void;
 }) {
   const state = appsSwitchState(apps);
   const pill = STATE_PILL[state];
@@ -203,11 +217,60 @@ export function AppsSwitchView({
           {waits}
         </p>
       )}
+      <ServedAppsList apps={apps?.served_apps} />
+      {onAppsOnly && state !== "unavailable" && (
+        <AppsOnlySwitch apps={apps} busy={busy} readOnly={readOnly} onChange={onAppsOnly} />
+      )}
       {line && (
         <p role="status" className={line.tone === "success" ? "text-success" : "text-danger"}>
           {line.text}
         </p>
       )}
+    </div>
+  );
+}
+
+/** AppsOnlySwitch is app-only edge mode's control (apps seam contract 2.10):
+ *  the dashboard peer of `observer apps on --app-only` / `--full`. Every
+ *  change takes effect at the next start; a managed machine whose
+ *  organization requires coding-agent capture shows why and what to do. */
+export function AppsOnlySwitch({
+  apps,
+  busy,
+  readOnly,
+  onChange,
+}: {
+  apps: FirstRunApps | null | undefined;
+  busy: boolean;
+  readOnly: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const state = appsOnlyState(apps);
+  const saved = !!apps?.apps_only;
+  return (
+    <div className="space-y-1.5 border-t border-line-2 pt-2" data-testid="settings-apps-only" data-state={state}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-semibold text-fg-1">{APPS_ONLY_LABEL}</span>
+        <Pill variant={state === "on" ? "success" : state === "refused" ? "warn" : "neutral"} case="none">
+          {saved ? "On" : "Off"}
+        </Pill>
+        <ConfirmButton
+          size="sm"
+          variant="secondary"
+          armedVariant="primary"
+          onConfirm={() => onChange(!saved)}
+          disabled={busy || readOnly}
+          loading={busy}
+          confirmLabel={saved ? "Capture coding agents again?" : "Run AI Apps only?"}
+          armedNote={APPS_ONLY_TIMING}
+        >
+          {saved ? "Capture coding agents again" : "Run AI Apps only"}
+        </ConfirmButton>
+      </div>
+      <p className="text-[11px] text-fg-3" data-testid="settings-apps-only-line">
+        {appsOnlyStateLine(state)} {APPS_ONLY_TIMING}
+      </p>
+      {state === "refused" && <GuidanceCallout state="apps_only_refused" tone="warn" detail={apps?.apps_only_refused} />}
     </div>
   );
 }

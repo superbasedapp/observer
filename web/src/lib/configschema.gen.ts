@@ -97,6 +97,7 @@ export type ConfigKeyPath =
   "observer.db.max_open_conns" |
   "observer.db.conn_max_idle_seconds" |
   "observer.db.integrity_check_max_gb" |
+  "observer.apps_only" |
   "observer.config_version" |
   "proxy.enabled" |
   "proxy.port" |
@@ -766,6 +767,14 @@ export type ConfigKeyPath =
   "observability.admission.applies_to.keys" |
   "observability.admission.applies_to.models" |
   "observability.admission.applies_to.tags" |
+  "observability.admission.allow.models" |
+  "observability.admission.allow.providers" |
+  "observability.admission.rate.per_instance.requests" |
+  "observability.admission.rate.per_instance.window_seconds" |
+  "observability.admission.copied_from.org" |
+  "observability.admission.copied_from.version" |
+  "observability.admission.copied_from.judged_removed" |
+  "observability.admission.copied_from.copied_at" |
   "observability.admission.output.mode" |
   "observability.admission.output.strict" |
   "observability.admission.output.applies_to.services" |

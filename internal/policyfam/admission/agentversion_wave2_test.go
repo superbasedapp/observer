@@ -63,7 +63,14 @@ func TestWave2FieldsHaveAgentVersionRows(t *testing.T) {
 	if len(keys) == 0 {
 		t.Fatal("no wave-2 wire keys found: the golden copy drifted")
 	}
+	d1 := map[string]bool{}
+	for _, r := range allowlistRateAgentVersionRows {
+		d1[r.name] = true
+	}
 	for _, k := range keys {
+		if d1[k] {
+			continue // a D1 key: TestAllowlistRateFieldsHaveAgentVersionRows covers it
+		}
 		if _, ok := rows[k]; !ok {
 			t.Errorf("wave-2 key %q has no row in wave2AgentVersionRows", k)
 		}

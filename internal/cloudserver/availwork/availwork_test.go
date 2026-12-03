@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,12 +73,12 @@ func (m *memStore) IssueAvailabilityDocument(_ context.Context, id string, doc p
 	return nil
 }
 
-func (m *memStore) FinishAvailabilityIssue(_ context.Context, id, state, class string, _ time.Time) error {
+func (m *memStore) FinishAvailabilityIssue(_ context.Context, id, state, class, detail string, _ time.Time) error {
 	if m.pending == nil || m.pending.RequestID != id {
 		return store.ErrIssueNotPending
 	}
 	r := *m.pending
-	r.State, r.ErrorClass = state, class
+	r.State, r.ErrorClass, r.ErrorDetail = state, class, detail
 	m.finished = append(m.finished, r)
 	m.pending = nil
 	return nil
@@ -291,6 +293,136 @@ func TestIssueSignerDownRetriesThenFails(t *testing.T) {
 	}
 	if out, _ := i.IssueOnce(context.Background()); out != OutcomeFailed || m.last().ErrorClass != ClassSign {
 		t.Fatalf("last pass = %s, request %+v; want failed/sign", out, m.last())
+	}
+	if want := "5 passes failed; the last: unclassified"; m.last().ErrorDetail != want {
+		t.Errorf("detail %q, want %q (a fixed code, never the error's text)", m.last().ErrorDetail, want)
+	}
+}
+
+// TestFailureCodeTable pins the codes a failed request's detail can carry
+// (v1.48.0 review, item 1): one row per rule, each a fixed word, never the
+// error's text (which may name a path, an address or a value).
+func TestFailureCodeTable(t *testing.T) {
+	t.Parallel()
+	secret := errors.New("dial unix /run/sbo/signer.sock: secret-ish detail")
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"store step", fmt.Errorf("availwork: inputs: %w: %w", errStoreStep, secret), "store"},
+		{"refusal", fmt.Errorf("availwork: sign: %w", &SignRefusedError{Reason: "x"}), "refused"},
+		{"deadline", fmt.Errorf("availwork: sign: %w", &SignFailedError{Code: "no_answer", Err: context.DeadlineExceeded}), "timeout"},
+		{"canceled", context.Canceled, "canceled"},
+		{"version_not_newer", fmt.Errorf("availwork: sign: %w", pc.ErrVersionNotNewer), "version_not_newer"},
+		{"signer code", fmt.Errorf("availwork: sign: %w", &SignFailedError{Code: "internal", Err: secret}), "internal"},
+		{"no answer", &SignFailedError{Code: "no_answer", Err: secret}, "no_answer"},
+		{"a code cut to the safe alphabet", &SignFailedError{Code: "No Key/../" + strings.Repeat("a", 40)}, "oey" + strings.Repeat("a", 29)},
+		{"an empty code", &SignFailedError{Code: "!!"}, "unclassified"},
+		{"anything else", secret, "unclassified"},
+	}
+	for _, tc := range cases {
+		if got := failureCode(tc.err); got != tc.want {
+			t.Errorf("%s: failureCode = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestIssueSignerFailureTable pins fix 1 (b, c; decision L-452): a signing
+// failure under a signer of another build fails the request at once as
+// signer_out_of_date with both builds (and the refusal's reason), a refusal
+// under the worker's own build fails it at once as sign_refused with the
+// reason, and an unreachable signer is retried as before (the build check
+// cannot run then either).
+func TestIssueSignerFailureTable(t *testing.T) {
+	t.Parallel()
+	stale := BuildCheck{Signer: "1.47.0 (f0ffb9ba0f12)", Worker: "1.48.0 (3f2a9c000000)"}
+	current := BuildCheck{Signer: "1.48.0 (3f2a9c000000)", Worker: "1.48.0 (3f2a9c000000)", Current: true}
+	refusal := &SignRefusedError{Reason: "availability body: unknown field assistant"}
+	cases := []struct {
+		name       string
+		signErr    error
+		build      BuildCheck
+		buildErr   error
+		wantOut    Outcome
+		wantClass  string
+		wantDetail string
+	}{
+		{
+			"stale signer refuses", refusal, stale, nil, OutcomeFailed, ClassSignerOutOfDate,
+			"signer build 1.47.0 (f0ffb9ba0f12), worker build 1.48.0 (3f2a9c000000); refused: availability body: unknown field assistant",
+		},
+		{
+			"stale signer, another failure", &SignFailedError{Code: "internal", Err: errors.New("signer answered internal")}, stale, nil, OutcomeFailed, ClassSignerOutOfDate,
+			"signer build 1.47.0 (f0ffb9ba0f12), worker build 1.48.0 (3f2a9c000000); signer out of date; signing failed: internal",
+		},
+		{
+			"stale signer, unreadable failure", errors.New("read unix /run/x: reset"), stale, nil, OutcomeFailed, ClassSignerOutOfDate,
+			"signer build 1.47.0 (f0ffb9ba0f12), worker build 1.48.0 (3f2a9c000000); signer out of date; signing failed: unclassified",
+		},
+		{
+			"current signer refuses", refusal, current, nil, OutcomeFailed, ClassSignRefused,
+			"refused: availability body: unknown field assistant",
+		},
+		{
+			"a refusal with no reason", &SignRefusedError{}, current, nil, OutcomeFailed, ClassSignRefused,
+			"refused (the signer gave no reason)",
+		},
+		{"current signer down", errors.New("dial unix: no such file"), current, nil, OutcomeRetry, "", ""},
+		{"build unknown, signer down", errors.New("dial unix: no such file"), BuildCheck{}, errors.New("dial unix: no such file"), OutcomeRetry, "", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			priv := newKey(t)
+			m := &memStore{inputs: inputRows()}
+			m.pending = request(m.inputs, 0)
+			checks := 0
+			i, err := NewIssuer(IssuerConfig{
+				Store: m, Signer: &keySigner{priv: priv, err: tc.signErr}, Keys: pub(priv), Now: func() time.Time { return now },
+				SignerBuild: func(context.Context) (BuildCheck, error) { checks++; return tc.build, tc.buildErr },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := i.IssueOnce(context.Background())
+			if out != tc.wantOut || err == nil {
+				t.Fatalf("IssueOnce = %s, %v; want %s with the error", out, err, tc.wantOut)
+			}
+			if checks != 1 {
+				t.Errorf("the signer's build was asked %d times, want once per pass", checks)
+			}
+			if tc.wantOut == OutcomeRetry {
+				if m.pending == nil {
+					t.Fatalf("a retried pass finished the request: %+v", m.last())
+				}
+				return
+			}
+			if r := m.last(); r.State != store.IssueStateFailed || r.ErrorClass != tc.wantClass || r.ErrorDetail != tc.wantDetail {
+				t.Errorf("request %s/%s %q, want failed/%s %q", r.State, r.ErrorClass, r.ErrorDetail, tc.wantClass, tc.wantDetail)
+			}
+		})
+	}
+}
+
+// TestIssueUnderAStaleSignerThatSigns: a signer of another build that still
+// signs the body issues; only a failure is reported as out of date.
+func TestIssueUnderAStaleSignerThatSigns(t *testing.T) {
+	t.Parallel()
+	priv := newKey(t)
+	m := &memStore{inputs: inputRows()}
+	m.pending = request(m.inputs, 0)
+	i, err := NewIssuer(IssuerConfig{
+		Store: m, Signer: &keySigner{priv: priv}, Keys: pub(priv), Now: func() time.Time { return now },
+		SignerBuild: func(context.Context) (BuildCheck, error) {
+			return BuildCheck{Signer: "1.47.0", Worker: "1.48.0"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := i.IssueOnce(context.Background()); out != OutcomeIssued || err != nil {
+		t.Fatalf("IssueOnce = %s, %v; want issued", out, err)
 	}
 }
 

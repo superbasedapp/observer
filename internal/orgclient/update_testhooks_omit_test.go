@@ -28,7 +28,7 @@ func updateRailPageCases(context.Context, *testing.T, *Client) []struct {
 func TestUpdateRailIsInertWithoutOrgUpdate(t *testing.T) {
 	c := &Client{}
 	c.noteUpdateNudge([]byte(`{"update_versions":{"stable":9}}`))
-	c.markUpdateChannelPendingAfterRefusal(context.Background())
+	c.markUpdateChannelPendingAfterRefusal(context.Background(), nil)
 	c.FetchPendingUpdateManifests(context.Background())
 	c.resetUpdateCache()
 	if c.AgentTooOld() != nil {

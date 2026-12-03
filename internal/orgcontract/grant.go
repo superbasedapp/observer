@@ -80,6 +80,19 @@ type EnrolmentGrant struct {
 	// advertise EnrolCapabilityInitialComponents (see GrantForNode). A
 	// present set with no ids means core only.
 	InitialComponents *InitialComponentSet `json:"initial_components,omitempty"`
+	// OwnerManaged is the organization's SIGNED statement that it is the
+	// developer's own: its only admin and its only developer are the same
+	// person (a personal organization, orgkind's OwnerManaged row). It is
+	// the one copy of that fact a node may act on: an organization of one
+	// accepts the policy families it publishes (internal/policyaccept,
+	// docs/policy-families.md), and that acceptance must never rest on the
+	// unsigned EnrollResponse.OwnerManaged / PushResponse.OwnerManaged
+	// envelope copies (POLICY-OWNER-1). Presence-versioned in the signing
+	// message (absent or false signs the pre-field bytes) and offered only
+	// to a node that advertised EnrolCapabilityOwnerManaged (GrantForNode),
+	// exactly like InitialComponents. A grant replacement never carries it,
+	// so a replaced grant reads as a team organization (the safe direction).
+	OwnerManaged bool `json:"owner_managed,omitempty"`
 	// Signature is base64url(Ed25519) over EnrolmentGrantSigningMessage.
 	Signature string `json:"signature"`
 }
@@ -106,6 +119,14 @@ type InitialComponentSet struct {
 // decides.
 const EnrolCapabilityInitialComponents = "grant.initial_components.v1"
 
+// EnrolCapabilityOwnerManaged is the EnrollRequest capability token a node
+// sends when it can verify, store and re-verify a grant that carries the
+// signed OwnerManaged statement. The reason it is a capability is the one
+// EnrolCapabilityInitialComponents gives: the field is bound into the signing
+// message, so a node that does not know it would fail to verify the grant and
+// enrol ungoverned.
+const EnrolCapabilityOwnerManaged = "grant.owner_managed.v1"
+
 // GrantForNode returns the grant shaped for the enrolling node's advertised
 // capabilities: fields the node cannot verify are removed. The org server
 // calls it BEFORE SignEnrolmentGrant, never after (a signature over the
@@ -113,6 +134,9 @@ const EnrolCapabilityInitialComponents = "grant.initial_components.v1"
 func GrantForNode(g EnrolmentGrant, nodeCapabilities []string) EnrolmentGrant {
 	if g.InitialComponents != nil && !hasCapability(nodeCapabilities, EnrolCapabilityInitialComponents) {
 		g.InitialComponents = nil
+	}
+	if g.OwnerManaged && !hasCapability(nodeCapabilities, EnrolCapabilityOwnerManaged) {
+		g.OwnerManaged = false
 	}
 	return g
 }
@@ -207,6 +231,14 @@ func EnrolmentGrantSigningMessage(g EnrolmentGrant) []byte {
 	// InitialComponents produces the pre-field bytes exactly (pinned by
 	// TestSigningMessageByteIdenticalWithoutInitialComponents).
 	writeInitialComponents(write, g.InitialComponents)
+	// Presence-versioned the same way: a grant that does not state
+	// OwnerManaged (every grant minted before the field, every team grant)
+	// produces the pre-field bytes exactly (pinned by
+	// TestSigningMessageByteIdenticalWithoutOwnerManaged).
+	if g.OwnerManaged {
+		write("owner_managed")
+		write("1")
+	}
 	return h.Sum(nil)
 }
 

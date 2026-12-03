@@ -292,6 +292,27 @@ type snapEntry struct {
 	// start until the next compose begins, so persistOrgPushOversized can
 	// fold it into the persisted report before or after the commit.
 	obs snapOversizeObservation
+	// rows caches what the family's loader returned on its last real read
+	// (snapRows), keyed on the probe fingerprint it was read under (rowsFP)
+	// and when (rowsAt). A later recompute whose probe still yields rowsFP
+	// reuses it instead of re-running the read: a family that recomputes
+	// without its source moving (never delivered yet, a failed push, an open
+	// page, a backlog that leaves it no room) costs a probe, not its full
+	// aggregate (daemon CPU lane, 2026-12-02). Not committed state: it only
+	// ever replaces a read that would have returned the same rows.
+	rows   any
+	rowsFP string
+	rowsAt time.Time
+	// tickReadAt is when the rows this tick composed were READ (the cached
+	// read's rowsAt, or the fresh read's clock), zero when the family did not
+	// go through snapRows. cycleReadAt is the oldest such read among the
+	// pages the server accepted in the current open cycle. commit() dates the
+	// committed fingerprint from the read rather than from the push, so the
+	// freshness floor runs from when the org's copy was read and a reused
+	// read can never reach the org more than one floor stale (review finding
+	// 4, 2026-12-02).
+	tickReadAt  time.Time
+	cycleReadAt time.Time
 }
 
 // snapTickOversize is one tick's oversized-row observation for a family.
@@ -309,6 +330,11 @@ type snapStaged struct {
 	d  snapRowKey
 }
 
+// snapMinRoomBytes is the least snapshot room in which a row could still be
+// placed: every snapshot row is a JSON object, and the smallest one ("{}")
+// is two bytes. Below it no recompute can ship anything, so changed() defers.
+const snapMinRoomBytes = 2
+
 // snapOversizedRemembered bounds each family's memory of reported oversized
 // rows; past it a row may be reported again, never looped on.
 const snapOversizedRemembered = 1024
@@ -325,6 +351,15 @@ type snapGate struct {
 	skipped     map[snapFamily]int64
 	recomputes  map[snapFamily]int64
 	oversized   map[snapFamily]int64
+	// deferred counts recomputes not started because the compose's snapshot
+	// budget was already spent (the cursor wires filled the envelope), and
+	// reads counts loader runs versus cached reuses (snapRows).
+	deferred  map[snapFamily]int64
+	rowReads  map[snapFamily]int64
+	rowReuses map[snapFamily]int64
+	// budget is the running compose's envelope budget (beginCompose), read
+	// by changed() to defer a recompute that could not place a single row.
+	budget *envelopeBudget
 }
 
 // newSnapGate returns a gate with the freshness floor set and no cadence
@@ -336,6 +371,9 @@ func newSnapGate() *snapGate {
 		skipped:    map[snapFamily]int64{},
 		recomputes: map[snapFamily]int64{},
 		oversized:  map[snapFamily]int64{},
+		deferred:   map[snapFamily]int64{},
+		rowReads:   map[snapFamily]int64{},
+		rowReuses:  map[snapFamily]int64{},
 	}
 }
 
@@ -388,7 +426,21 @@ func (g *snapGate) changed(ctx context.Context, s *Store, fam snapFamily, now ti
 	open := e.open
 	minInterval := g.minInterval
 	maxSkipAge := g.effectiveMaxSkipAgeLocked()
+	budget := g.budget
 	g.mu.Unlock()
+
+	// Lever 0 — no room. When the compose's snapshot budget is already spent
+	// (a backlog whose cursor rows fill the envelope), a recompute could not
+	// place one row: fitSnapshot would ship nothing and leave the family
+	// dirty, so the next tick would pay the whole read again, for nothing,
+	// on every drain cycle. Defer without touching the family's state: it is
+	// still owed and recomputes on the first compose with room.
+	if budget != nil && budget.remainingSnapshot() < snapMinRoomBytes {
+		g.mu.Lock()
+		g.deferred[fam]++
+		g.mu.Unlock()
+		return g.note(fam, false)
+	}
 
 	// Lever 1 — freshness floor. Also covers a clock that moved backwards
 	// (age < 0): rather than trust a negative age, recompute. An OPEN family
@@ -477,12 +529,33 @@ func (g *snapGate) commit(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, e := range g.entries {
+		// readAt is when the oldest rows the server now holds for this cycle
+		// were read: this tick's read, or an earlier page's when the cycle
+		// was already open. Zero for a family read outside snapRows, whose
+		// rows were read in this compose (now, for the floor's purposes).
+		readAt := e.tickReadAt
+		if e.open && !e.cycleReadAt.IsZero() && (readAt.IsZero() || e.cycleReadAt.Before(readAt)) {
+			readAt = e.cycleReadAt
+		}
 		if e.hasPending && e.committable {
-			e.committed, e.committedAt = e.pending, now
+			// The freshness floor runs from the read, not the push: a cached
+			// read reused across failed pushes is as old as its read, so the
+			// next floor-forced recompute comes one floor after THAT, and the
+			// org's copy is never more than one floor stale.
+			at := now
+			if !readAt.IsZero() && readAt.Before(now) {
+				at = readAt
+			}
+			e.committed, e.committedAt = e.pending, at
 		}
 		switch {
 		case e.ticked && e.complete:
 			e.accepted, e.open = nil, false
+			e.cycleReadAt = time.Time{}
+			// The delivered family's cached read is spent: the next recompute
+			// either sees a moved probe or is floor-forced, and either way
+			// must read again. Dropping it here makes that structural.
+			e.rows, e.rowsFP, e.rowsAt = nil, "", time.Time{}
 		case len(e.tick) > 0:
 			if e.accepted == nil {
 				e.accepted = make(map[string]snapRowKey, len(e.tick))
@@ -491,6 +564,7 @@ func (g *snapGate) commit(now time.Time) {
 				e.accepted[r.id] = r.d
 			}
 			e.open = true
+			e.cycleReadAt = readAt
 		}
 		// Clear the per-tick state either way: a fingerprint that was not
 		// committable this cycle must not be promoted by a later commit. The
@@ -498,23 +572,239 @@ func (g *snapGate) commit(now time.Time) {
 		// the report can be persisted before or after the commit.
 		e.pending, e.hasPending, e.committable = "", false, false
 		e.tick, e.seen, e.ticked, e.complete = nil, nil, false, false
+		e.tickReadAt = time.Time{}
 	}
 }
 
 // beginCompose discards every family's per-tick state at the start of a
 // compose, so a tick whose push failed (no commit) can never have its staged
 // rows or fingerprint promoted by a LATER push that did not carry them.
-func (g *snapGate) beginCompose() {
+func (g *snapGate) beginCompose(budget *envelopeBudget) {
 	if g == nil {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.budget = budget
 	for _, e := range g.entries {
 		e.pending, e.hasPending, e.committable = "", false, false
 		e.tick, e.seen, e.ticked, e.complete = nil, nil, false, false
 		e.obs = snapOversizeObservation{}
+		e.tickReadAt = time.Time{}
 	}
+}
+
+// endCompose forgets the compose's budget, so a probe outside a compose (a
+// test, a later caller) is never deferred against a stale one.
+func (g *snapGate) endCompose() {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	g.budget = nil
+	g.mu.Unlock()
+}
+
+// cachedRows returns fam's cached loader result when the family's pending
+// fingerprint for this tick (set by changed) is the one the cache was read
+// under and the cache is younger than the freshness floor, so a floor-forced
+// recompute always reads again.
+func (g *snapGate) cachedRows(fam snapFamily, now time.Time) (any, bool) {
+	if g == nil {
+		return nil, false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e := g.entryLocked(fam)
+	if !e.hasPending || e.rows == nil || e.rowsFP != e.pending {
+		return nil, false
+	}
+	if age := now.Sub(e.rowsAt); age < 0 || age >= g.effectiveMaxSkipAgeLocked() {
+		return nil, false
+	}
+	g.rowReuses[fam]++
+	e.tickReadAt = e.rowsAt
+	return e.rows, true
+}
+
+// storeRows records a loader result under this tick's pending fingerprint,
+// or drops the cache when the probe gave none (a failed probe is never a
+// key to reuse under).
+func (g *snapGate) storeRows(fam snapFamily, rows any, now time.Time) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	e := g.entryLocked(fam)
+	g.rowReads[fam]++
+	e.tickReadAt = now
+	if !e.hasPending {
+		e.rows, e.rowsFP, e.rowsAt = nil, "", time.Time{}
+		return
+	}
+	e.rows, e.rowsFP, e.rowsAt = rows, e.pending, now
+}
+
+// rowCounters returns copies of the loader-read, cached-reuse and deferred
+// tallies, keyed by family.
+func (g *snapGate) rowCounters() (reads, reuses, deferred map[string]int64) {
+	reads, reuses, deferred = map[string]int64{}, map[string]int64{}, map[string]int64{}
+	if g == nil {
+		return reads, reuses, deferred
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for fam, n := range g.rowReads {
+		reads[string(fam)] = n
+	}
+	for fam, n := range g.rowReuses {
+		reuses[string(fam)] = n
+	}
+	for fam, n := range g.deferred {
+		deferred[string(fam)] = n
+	}
+	return reads, reuses, deferred
+}
+
+// snapRows is the read of a family snapChanged just told to recompute: the
+// rows load returned on the family's last read when its probe has not moved
+// since (and the read is younger than the freshness floor), else load's. The
+// caller gets its own copy of the slice, so stamping identity onto it never
+// writes into the cache. Use it for an aggregate whose read is expensive;
+// the shape stays `if s.snapChanged(...) { rows, err := snapRows(...) }`.
+func snapRows[T any](ctx context.Context, s *Store, fam snapFamily, load func(context.Context) ([]T, error)) ([]T, error) {
+	return snapRowsAt(ctx, s, fam, load, time.Now().UTC())
+}
+
+// snapRowsAt is snapRows at an explicit clock (tests).
+func snapRowsAt[T any](ctx context.Context, s *Store, fam snapFamily, load func(context.Context) ([]T, error), now time.Time) ([]T, error) {
+	if v, ok := s.snap.cachedRows(fam, now); ok {
+		if rows, ok := v.([]T); ok {
+			return cloneSnapRows(rows), nil
+		}
+	}
+	rows, err := load(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.snap.storeRows(fam, cloneSnapRows(rows), now)
+	return rows, nil
+}
+
+// cloneSnapRows copies a row slice DEEPLY, keeping nil as nil and empty as
+// empty (at every level) so a cached read marshals exactly like a fresh one.
+// Deep, because callers do not only stamp top-level fields: StripSecurityRaw
+// zeroes raw-tagged fields inside nested slices (a posture row's []struct
+// counts) and normalizers may rewrite nested slices in place, and a shallow
+// copy shares those backing arrays with the cache (review finding 6,
+// 2026-12-02). A row type with no reference-typed field anywhere takes the
+// plain copy.
+func cloneSnapRows[T any](rows []T) []T {
+	if rows == nil {
+		return nil
+	}
+	out := append(make([]T, 0, len(rows)), rows...)
+	if !snapTypeHasRefs(reflect.TypeFor[T]()) {
+		return out
+	}
+	for i := range out {
+		v := reflect.ValueOf(&out[i]).Elem()
+		v.Set(deepCopySnapValue(v))
+	}
+	return out
+}
+
+// snapRefTypes memoizes snapTypeHasRefs per type.
+var snapRefTypes sync.Map // reflect.Type -> bool
+
+// snapTypeHasRefs reports whether a value of t can share memory with a copy
+// of itself: it is, or contains, a slice, map, pointer or interface.
+func snapTypeHasRefs(t reflect.Type) bool {
+	if v, ok := snapRefTypes.Load(t); ok {
+		return v.(bool)
+	}
+	has := snapTypeHasRefsWalk(t, map[reflect.Type]bool{})
+	snapRefTypes.Store(t, has)
+	return has
+}
+
+func snapTypeHasRefsWalk(t reflect.Type, seen map[reflect.Type]bool) bool {
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface:
+		return true
+	case reflect.Array:
+		return snapTypeHasRefsWalk(t.Elem(), seen)
+	case reflect.Struct:
+		for i := 0; i < t.NumField(); i++ {
+			if snapTypeHasRefsWalk(t.Field(i).Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// deepCopySnapValue returns a copy of v sharing no slice, map or pointer
+// target with it. Unexported struct fields cannot be set through reflection
+// and keep the struct copy's value (wire rows have none; time.Time's are
+// immutable). nil stays nil and empty stays empty.
+func deepCopySnapValue(v reflect.Value) reflect.Value {
+	switch v.Kind() {
+	case reflect.Slice:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(deepCopySnapValue(v.Index(i)))
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(v.Type()).Elem()
+		for i := 0; i < v.Len(); i++ {
+			out.Index(i).Set(deepCopySnapValue(v.Index(i)))
+		}
+		return out
+	case reflect.Map:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		iter := v.MapRange()
+		for iter.Next() {
+			out.SetMapIndex(iter.Key(), deepCopySnapValue(iter.Value()))
+		}
+		return out
+	case reflect.Pointer:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type().Elem())
+		out.Elem().Set(deepCopySnapValue(v.Elem()))
+		return out
+	case reflect.Interface:
+		if v.IsNil() {
+			return v
+		}
+		out := reflect.New(v.Type()).Elem()
+		out.Set(deepCopySnapValue(v.Elem()))
+		return out
+	case reflect.Struct:
+		out := reflect.New(v.Type()).Elem()
+		out.Set(v)
+		for i := 0; i < v.NumField(); i++ {
+			if f := out.Field(i); f.CanSet() {
+				f.Set(deepCopySnapValue(v.Field(i)))
+			}
+		}
+		return out
+	}
+	return v
 }
 
 // resolve returns the row's paging identity for this tick and whether the

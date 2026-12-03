@@ -990,7 +990,10 @@ func logLinkedFamilyConflicts(logger *slog.Logger) []string {
 // enrolment made while the daemon runs takes effect without a restart
 // (demo finding #23, policyresource_livelists.go). Empty keeps the lists cfg
 // carries for the poller's lifetime.
-func runPolicyResourcePoller(ctx context.Context, cfg config.Config, configPath string, oc *orgclient.Client, handle *obsAdmissionHandle, gw *gatewayProvidersHandle, ngov *nodeGovernanceHandle, nf *nodeFeaturesHandle, sink policyResourceOutcomeSink, logger *slog.Logger) {
+// observers, when given, see every poll result after the apply and the sink
+// (the policy-family auto-acceptor, org_policy_families.go); each must return
+// quickly and never fail the poll.
+func runPolicyResourcePoller(ctx context.Context, cfg config.Config, configPath string, oc *orgclient.Client, handle *obsAdmissionHandle, gw *gatewayProvidersHandle, ngov *nodeGovernanceHandle, nf *nodeFeaturesHandle, sink policyResourceOutcomeSink, logger *slog.Logger, observers ...func(context.Context, orgclient.PolicyResourcePollResult)) {
 	if oc == nil || (handle == nil && gw == nil && ngov == nil && nf == nil) {
 		return
 	}
@@ -1029,6 +1032,11 @@ func runPolicyResourcePoller(ctx context.Context, cfg config.Config, configPath 
 		if sink != nil {
 			if o, ok := orgclient.ClassifyPolicyResourceFetch(pr.Result, pr.Err); ok {
 				sink(pr.Family, o)
+			}
+		}
+		for _, obs := range observers {
+			if obs != nil {
+				obs(ctx, pr)
 			}
 		}
 	})

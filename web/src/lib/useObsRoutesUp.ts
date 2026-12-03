@@ -1,6 +1,5 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useApi } from "./useApi";
-import { APPS_NAV_IDS } from "./nav";
 import { isRouteConcealed } from "./concealedRoutes";
 import { isRouteInactive } from "./componentState";
 import { OBS_PROBE_INITIAL, obsProbeObserve, type ObsProbeRead, type ObsProbeState } from "./obsProbe";
@@ -81,9 +80,7 @@ export function useObsRoutesUp(): boolean | null {
   return view.up;
 }
 
-/** useAppsNavHidden lists the Your apps nav ids to leave out: all of them
- *  until the routes answer (a slow probe keeps them out rather than flash
- *  pages that would show the first-run card). */
-export function useAppsNavHidden(): readonly string[] {
-  return useObsRoutesUp() === true ? [] : APPS_NAV_IDS;
-}
+// The AI Apps nav ids are never left out because the routes do not answer
+// (apps seam contract 2.9, D8): the AI apps route guard renders the
+// first-run page with the Turn on action instead (lib/planeaFirstRun.ts
+// APPS_ROUTE_RULES "first_run"), so useAppsNavHidden is gone.

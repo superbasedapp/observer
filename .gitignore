@@ -347,6 +347,8 @@ model-pricing/scripts/extract-cache/
 /tools/gatedriver/
 # The hosted service's canary prober (imports the private org server).
 /tools/canaryprobe/
+# The AI Apps seam's SDK contract fixture generator (imports internal/obs).
+/tools/sdkverdictgen/
 # Private CI + release pipelines. ci.yml stays (it is the public
 # contributor gate); ci-private.yml holds the five jobs whose inputs are
 # private-only paths.
@@ -374,6 +376,9 @@ model-pricing/scripts/extract-cache/
 /tests/invariant/website_accuracy_test.go
 /scripts/ci/model-pricing-pg.sh
 /tests/invariant/gate_carry_base_kinds_test.go
+/tests/sdkcontract/admission_seam_test.go
+/tests/invariant/pooled_tenant_scope_test.go
+/tests/invariant/go_toolchain_pins_test.go
 # The org-plane half of the copilot harness walkthrough. Its Phase-1
 # sibling (examples/copilot-harness/README.md) stays public.
 /examples/copilot-harness/README-orgplane.md

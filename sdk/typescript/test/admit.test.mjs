@@ -117,6 +117,8 @@ test("org endpoint and credential", async () => {
   let r = stub.requests.at(-1);
   assert.equal(r.path, "/v1/sdk/admit");
   assert.equal(r.headers.authorization, "Bearer sk-1");
+  // P7: the org admit carries this process's instance id.
+  assert.match(r.body.instance_id, /^[0-9a-f]{16}$/);
   process.env.SUPERBASED_ORG_URL = stub.url;
   process.env.SUPERBASED_API_KEY = "sk-env";
   await sb.admit("hi", { headers: { "X-Extra": "1" } });

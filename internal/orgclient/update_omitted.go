@@ -18,7 +18,7 @@ func (c *Client) resetUpdateCache() { c.updates = updateCache{} }
 
 // markUpdateChannelPendingAfterRefusal arms nothing: there is no update to
 // fetch after a 426 in this build.
-func (c *Client) markUpdateChannelPendingAfterRefusal(context.Context) {}
+func (c *Client) markUpdateChannelPendingAfterRefusal(context.Context, []byte) {}
 
 // noteUpdateNudge ignores the push acknowledgment's update_versions map.
 func (c *Client) noteUpdateNudge([]byte) {}

@@ -22,6 +22,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/cloudcontract"
 	"github.com/marmutapp/superbased-observer/internal/cloudcred"
 	"github.com/marmutapp/superbased-observer/internal/cloudpop"
+	"github.com/marmutapp/superbased-observer/internal/cloudsignin"
 )
 
 // Header names on the device API wire.
@@ -47,7 +48,8 @@ var (
 	// loop on.
 	ErrCursorRegression = errors.New("cloudclient: results cursor did not advance monotonically")
 	// ErrSignInExpired means the stored API token was rejected AND the one-shot
-	// self-heal (re-exchange through the persisted WorkOS sign-in) could not
+	// self-heal (re-exchange through the persisted WorkOS sign-in, or the
+	// device-key renewal of a browser-connected sign-in, renew.go) could not
 	// mint a replacement — the refresh failed, or the fresh token was rejected
 	// too. The only recovery is a new sign-in. Every later authenticated call
 	// on this Client fails fast with the same error (no retry storm).
@@ -216,6 +218,11 @@ type exchangeResponse struct {
 	APIToken  string `json:"api_token"`
 	ExpiresAt string `json:"expires_at"`
 	DeviceID  string `json:"device_id"`
+	// Renewable and RenewIdleSeconds are the renewal terms a connect
+	// delivery carries (POST /v1/auth/renew; renew.go). An exchange answer,
+	// and a cloud released before renewal, leave them zero.
+	Renewable        bool  `json:"renewable,omitempty"`
+	RenewIdleSeconds int64 `json:"renew_idle_seconds,omitempty"`
 }
 
 // Exchange fetches a server nonce, obtains a WorkOS access token from the
@@ -278,6 +285,7 @@ func (c *Client) Exchange(ctx context.Context) error {
 	if err := c.cred.SaveAPIToken(xr.APIToken); err != nil {
 		return fmt.Errorf("cloudclient.Exchange: store token: %w", err)
 	}
+	c.recordSignIn(xr.APIToken, cloudsignin.Record{Kind: c.signInKind(), ExpiresAt: parseExpiry(xr.ExpiresAt)})
 	return nil
 }
 
@@ -807,11 +815,14 @@ func (c *Client) sendAuthed(ctx context.Context, preAttempt func() error, guard 
 	if err := c.healLatched(); err != nil {
 		return nil, err // the sign-in is known-expired: do not send, do not re-exchange
 	}
+	// The token this call sends, so the heal can tell "another process already
+	// renewed it" (the stored token changed) from "renew it now".
+	used, _ := c.cred.LoadAPIToken()
 	body, err := c.sendGuarded(ctx, preAttempt, guard, build)
 	if !tokenRejected(err) {
 		return body, err
 	}
-	if herr := c.healToken(ctx, err); herr != nil {
+	if herr := c.healToken(ctx, err, used); herr != nil {
 		return nil, herr
 	}
 	body, err = c.sendGuarded(ctx, preAttempt, guard, build)
@@ -823,28 +834,77 @@ func (c *Client) sendAuthed(ctx context.Context, preAttempt func() error, guard 
 	return body, err
 }
 
-// healToken performs the one-shot re-exchange behind sendAuthed. rejected is
-// the 401 that triggered it, carried in the error when the refresh fails so the
-// user sees both what the server said and what to do about it.
-func (c *Client) healToken(ctx context.Context, rejected error) error {
+// healToken performs the one-shot heal behind sendAuthed. rejected is the 401
+// that triggered it, carried in the error when a WorkOS refresh fails so the
+// user sees both what the server said and what to do about it; used is the
+// token the rejected call sent.
+//
+// The order (RELAY-LT-1):
+//
+//  1. The stored token already differs from used: a parallel `observer cloud`
+//     process (the daemon spawns several) healed it. Re-send, nothing else.
+//  2. The sign-in record says the sign-in ended (a renewal was definitively
+//     refused before): fail fast with that reason, sending nothing.
+//  3. A browser-connected record renews through the device key (Renew)
+//     only, never through left-over WorkOS material.
+//  4. Otherwise WorkOS first where it exists (re-exchange through the
+//     broker), else renew through the device key.
+func (c *Client) healToken(ctx context.Context, rejected error, used string) error {
 	c.healMu.Lock()
 	defer c.healMu.Unlock()
 	if c.healFailed != nil {
 		return c.healFailed
 	}
-	if c.broker == nil {
-		c.healFailed = fmt.Errorf("%w: the API token was rejected (%w) and no identity broker is configured, so the persisted sign-in cannot be refreshed", ErrSignInExpired, rejected)
+	if cur, err := c.cred.LoadAPIToken(); err == nil {
+		if used != "" && cur != used {
+			return nil
+		}
+		// A caller that could not say which token it sent (the relay) heals
+		// the one stored now.
+		used = cur
+	}
+	if rec, ok := c.SignInRecord(); ok && rec.Ended != cloudsignin.EndedNone {
+		c.healFailed = &SignInEndedError{Kind: rec.Kind, Reason: rec.Ended}
 		return c.healFailed
 	}
-	if err := c.Exchange(ctx); err != nil {
-		c.healFailed = fmt.Errorf("%w: the API token was rejected (%w) and refreshing the sign-in failed: %w", ErrSignInExpired, rejected, err)
+	how, err := c.refreshSignIn(ctx, rejected, used)
+	if err != nil {
+		c.healFailed = err
 		return c.healFailed
 	}
-	c.log.Info("cloudclient: expired API token re-exchanged through the persisted sign-in")
+	c.log.Info("cloudclient: expired API token healed", "how", how)
 	if c.onHealed != nil {
 		c.onHealed()
 	}
 	return nil
+}
+
+// refreshSignIn mints a fresh API token, dispatching on the recorded kind
+// (review M2): a browser-connected sign-in renews through the device key
+// only, never through WorkOS material left on the machine from an earlier
+// `observer cloud login` (which would fail stale, or quietly switch the
+// machine to that other sign-in). Any other machine re-exchanges through
+// the persisted WorkOS sign-in where there is one, else renews. It reports
+// how.
+func (c *Client) refreshSignIn(ctx context.Context, rejected error, used string) (string, error) {
+	if rec, ok := c.SignInRecord(); !ok || rec.Kind != cloudsignin.KindBrowserConnect {
+		if c.broker != nil {
+			err := c.Exchange(ctx)
+			if err == nil {
+				return "re-exchanged through the persisted sign-in", nil
+			}
+			if !errors.Is(err, ErrNoIdentity) {
+				return "", fmt.Errorf("%w: the API token was rejected (%w) and refreshing the sign-in failed: %w", ErrSignInExpired, rejected, err)
+			}
+		}
+	}
+	if err := c.renewSignIn(ctx, used); err != nil {
+		if errors.Is(err, ErrNotAuthenticated) {
+			return "", fmt.Errorf("%w: the API token was rejected (%w) and no API token is stored to renew", ErrSignInExpired, rejected)
+		}
+		return "", err
+	}
+	return "renewed through this machine's device key", nil
 }
 
 // healLatched returns the latched heal failure, if any.

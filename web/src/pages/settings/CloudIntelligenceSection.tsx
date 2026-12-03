@@ -199,17 +199,21 @@ export function CloudIntelligenceSection({
 
 // ---------- Cloud account (sign-in) ----------
 
-type AccountPhase = "signed_in" | "signed_out" | "signing_in" | "unknown";
+type AccountPhase = "signed_in" | "signed_out" | "expired" | "signing_in" | "unknown";
 
 function accountPhase(si: CloudSignInView | null, login: CloudLoginState | null): AccountPhase {
   if (login?.running || si?.login_running) return "signing_in";
   if (!si || !si.known) return "unknown";
+  if (si.expired) return "expired";
   return si.signed_in ? "signed_in" : "signed_out";
 }
 
 const PHASE_META: Record<AccountPhase, { label: string; variant: "success" | "neutral" | "info" | "warn" }> = {
   signed_in: { label: "Signed in", variant: "success" },
   signed_out: { label: "Not signed in", variant: "neutral" },
+  // RELAY-LT-1: a stored sign-in that expired and cannot renew is never
+  // "Signed in".
+  expired: { label: "Sign-in expired", variant: "warn" },
   signing_in: { label: "Signing in…", variant: "info" },
   unknown: { label: "Sign-in state unknown", variant: "warn" },
 };

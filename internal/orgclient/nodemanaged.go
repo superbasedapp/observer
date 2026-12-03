@@ -114,6 +114,7 @@ func StoredGrantIntegrityWith(row store.EnrolmentGrant, tenancy string, pub ed25
 		ReplacementGeneration: row.ReplacementGeneration,
 		InitialComponents:     row.InitialComponents,
 		InitialProof:          row.InitialComponentsProof,
+		OwnerManaged:          row.OwnerManaged,
 	}, tenancy, pub)
 }
 

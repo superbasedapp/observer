@@ -288,8 +288,37 @@ type PolicySpec struct {
 	// redact criterion left it (wave 2, gap row B15); false, today's
 	// behaviour, has every criterion read the request as sent.
 	Chain bool
-	Hash  string
+	// Allow is the app allow-list (decision D1, apps seam build contract
+	// 2.5): the models and providers a call may name. nil, or an empty
+	// list, applies no constraint, today's behaviour. Carried and hashed
+	// only when set; nothing evaluates it yet (the engine lanes do).
+	Allow *AllowList
+	// RatePerInstance is the per-running-process request rate (decision
+	// D1); nil applies no rate, today's behaviour. Carried and hashed only
+	// when set; nothing evaluates it yet.
+	RatePerInstance *InstanceRate
+	Hash            string
 }
+
+// AllowList is a policy's model and provider allow-list (decision D1). A
+// non-empty list means the call's model (provider) must match one entry,
+// case-insensitive, an entry ending in "*" matching every value that starts
+// with the rest; an empty list is no constraint.
+type AllowList struct {
+	Models    []string
+	Providers []string
+}
+
+// InstanceRate is a token bucket per running process (an SDK instance, an
+// edge process, or the org check per key and instance): Requests per
+// WindowSeconds. It is not a global rate.
+type InstanceRate struct {
+	Requests      int
+	WindowSeconds int
+}
+
+// MaxRateWindowSeconds bounds rate.per_instance.window_seconds (one day).
+const MaxRateWindowSeconds = 86400
 
 // Selector scopes a policy (PolicySpec.AppliesTo). Each list is an
 // allow-list of its dimension; how the lists combine is the detection
@@ -349,6 +378,10 @@ type PolicyInput struct {
 	// zero values are today's behaviour. See PolicySpec.
 	Order []string
 	Chain bool
+	// Allow and RatePerInstance (decision D1) are carried to PolicySpec
+	// unchanged; nil is today's behaviour. See PolicySpec.
+	Allow           *AllowList
+	RatePerInstance *InstanceRate
 }
 
 // CriterionInput is one uncompiled criterion.
@@ -404,6 +437,8 @@ func Compile(in PolicyInput) (PolicySpec, error) {
 		Heuristics:             heuristics,
 		Order:                  trimmedIDs(in.Order),
 		Chain:                  in.Chain,
+		Allow:                  cloneAllowList(in.Allow),
+		RatePerInstance:        cloneInstanceRate(in.RatePerInstance),
 	}
 
 	pf, err := compilePatterns("prefilter.allow", in.Prefilter.Allow)
@@ -462,6 +497,27 @@ func cloneSelector(s *Selector) *Selector {
 		Models:   append([]string(nil), s.Models...),
 		Tags:     append([]string(nil), s.Tags...),
 	}
+}
+
+// cloneAllowList copies an allow-list so a compiled spec never aliases the
+// input's lists; nil stays nil.
+func cloneAllowList(a *AllowList) *AllowList {
+	if a == nil {
+		return nil
+	}
+	return &AllowList{
+		Models:    append([]string(nil), a.Models...),
+		Providers: append([]string(nil), a.Providers...),
+	}
+}
+
+// cloneInstanceRate copies a rate; nil stays nil.
+func cloneInstanceRate(r *InstanceRate) *InstanceRate {
+	if r == nil {
+		return nil
+	}
+	c := *r
+	return &c
 }
 
 // NormalizeTopics lowercases each denied-topic phrase and strips an optional
@@ -588,6 +644,18 @@ func hashPolicy(in PolicyInput) string {
 	}
 	if in.Chain {
 		writeField("chain", "1")
+	}
+	// The D1 fields (apps seam): written only when set.
+	if a := in.Allow; a != nil {
+		for _, v := range a.Models {
+			writeField("allow_model", v)
+		}
+		for _, v := range a.Providers {
+			writeField("allow_provider", v)
+		}
+	}
+	if r := in.RatePerInstance; r != nil {
+		writeField("rate_per_instance", fmt.Sprintf("%d", r.Requests), fmt.Sprintf("%d", r.WindowSeconds))
 	}
 	crit := append([]CriterionInput(nil), in.Criteria...)
 	sort.Slice(crit, func(i, j int) bool { return crit[i].ID < crit[j].ID })

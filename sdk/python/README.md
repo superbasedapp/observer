@@ -191,6 +191,47 @@ decision (`admission-unavailable`, `client-timeout`, `client-transport`,
 `client-http-error`, `client-bad-response`). Inside a span the verdict is
 recorded on it (`sbo.admission.*`).
 
+## Where `admit()` checks: the admission route
+
+The admission route is its own setting, separate from where traces go:
+`admission_route=`, else `SUPERBASED_ADMISSION_ROUTE`, else the SDK-held file's
+`admission_route=` line. Unset, a destination you named maps to it (`online`
+is `org`, `local` is `edge`, `both` is `both`); otherwise the route is `none`.
+
+| Route | `admit()` checks |
+|---|---|
+| `in-sdk` | in your process, against your organization's signed admission policy (pulled from the gateway, verified against the key `setup` pinned); token caps are held as short leases. A judged policy, one this SDK cannot run, a cap that needs the organization, or no pinned key: the organization's check |
+| `org` | your organization's gateway (`/v1/sdk/admit`) |
+| `edge` | this machine's Observer (`SUPERBASED_NODE_URL`, default `http://127.0.0.1:8081`) |
+| `both` | the organization first; when it has no policy (mode off), this machine |
+| `none` | nothing, and no network call: the verdict is allowed (denied with fail-closed), `degraded` is `route_not_configured` and the reason says to run `superbased-sdk setup` or set `SUPERBASED_ADMISSION_ROUTE` |
+
+An SDK never asks `127.0.0.1:8081` unless the route is `edge` or `both`. A
+value that is not a route, or an `in-sdk` / `org` route with no gateway and
+key, and `init()` raises with the next step. The route is logged once
+(`superbased: admission route in-sdk (sdk_file)`, then ` - policy v12` once a
+policy applies) and stamped on every verdict span (`sbo.admission.route`,
+`sbo.admission.route_source`, `sbo.admission.policy_version`).
+
+`setup` binds the key it mints to your app, and writes `admission_route=in-sdk`,
+the organization's key pin (`policy_key_pin=`), its id (`org_id=`) and the app
+the key is bound to (`service=`, and `environment_id=` outside the default
+environment) into the SDK-held file when your organization hands its policy
+key over; set `policy_key_pin=`, `SUPERBASED_ORG_ID` and `SUPERBASED_BOUND_SERVICE`
+(with `SUPERBASED_BOUND_ENVIRONMENT_ID` when the key is bound to an
+environment) yourself for a key given by argument or environment. Without
+all three the policy is not pulled and every check goes to the organization,
+with a warning that names `superbased-sdk setup`. The policy's
+`applies_to.services` is matched against the bound app, not the app's own
+service name, and the highest policy version accepted is kept next to the
+SDK-held file (`sdk-credential.policy-floor`), so a restart never goes back to
+an older version. Pass `model=`, `models=`, `provider=` and `tags=` on `admit()` so the
+policy's model and provider allow-lists and selectors can read them. Under
+`in-sdk` the SDK also reports its route and policy state to the organization
+(on a change, at most hourly) and draws each finished model call's tokens
+from its lease. See the
+[destination contract](https://superbased.app/docs/sdk#admission-route).
+
 ## Model calls through the AI gateway
 
 The AI gateway is the proxy your app's model calls go through: it prices each
@@ -258,6 +299,27 @@ except sb.PlanRefusalError as e:
 
 `sb.parse_plan_refusal(status, body, headers)` reads a refusal from any HTTP
 answer, and returns None for anything else.
+
+## When a model call is not recorded
+
+The SDK records a model call only through the instrumentor that patched the
+provider client the app calls. When that cannot happen it says so instead of
+leaving a bare HTTP span: a provider client the app has installed (`openai`,
+`anthropic`, `google.genai`) whose target ends up `skipped: not_installed`
+(install the extra, `pip install "superbased-sdk[openai]"`), `skipped:
+host_provider` (the app registered its own provider: call
+`sb.instrument(["openai"])` after it) or `error: ...` is one WARNING on the
+`superbased_sdk` logger at `init()` and a line in
+`sb.diagnostics()["instrument_notes"]`. While the app runs, an HTTP client
+span (httpx, requests, aiohttp instrumentation) to a model provider's API
+host (`api.openai.com`, `api.anthropic.com`,
+`generativelanguage.googleapis.com`, `bedrock-runtime.<region>.amazonaws.com`)
+whose parent spans reach the root with no model span on the way is counted in
+`sb.diagnostics()["uninstrumented_model_calls"]` and logged once per provider
+with the fix (a parent the SDK cannot see, such as a remote one, is never
+counted; a CHAIN span that carries a model name is no model span). The SDK
+never records such a call itself or guesses its model or tokens; the AI Apps
+trace view marks the span "not instrumented", unpriced. On the organization's AI Apps pages the mark comes from traces the organization's own gateway received (an app exporting to it); a trace a machine forwards through its obs push (`[org_client.share.obs]`) does not carry it, since the provider-call column is filled by the gateway feed only. The machine's own "Your AI apps" trace view shows it for those.
 
 ## An app that already uses OpenTelemetry
 

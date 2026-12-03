@@ -391,6 +391,13 @@ func (s *Store) DeliverConnectSignIn(ctx context.Context, requestID, label strin
 			requestID, hashSecret(rawToken)); e != nil {
 			return fmt.Errorf("record delivery: %w", e)
 		}
+		// A browser-connected machine has no WorkOS material: its token is
+		// the start of a renewable chain (POST /v1/auth/renew, renew.go).
+		if _, e := tx.Exec(ctx,
+			`UPDATE api_tokens SET renewable = true WHERE account_id = $1::uuid AND token_hash = $2`,
+			c.AccountID, hashSecret(rawToken)); e != nil {
+			return fmt.Errorf("mark renewable: %w", e)
+		}
 		out.Deliveries++
 		res = &r
 		return nil

@@ -152,6 +152,7 @@ var degradedFixes = []struct {
 	{DegradedTimeout, 0, 999, "no answer within the timeout: raise Timeout, or check the server", false, true},
 	{DegradedTransport, 0, 999, "nothing answered at this address: check the URL and that Observer is running", false, true},
 	{DegradedBadResponse, 0, 999, "the address did not answer like an admission check: check the URL", false, true},
+	{DegradedRouteNotConfigured, 0, 999, "no admission route is set, so nothing was checked: run superbased-sdk setup, or set SUPERBASED_ADMISSION_ROUTE (in-sdk, org, edge or both); see " + docsRoute, false, true},
 	{DegradedAdmissionOff, 0, 999, "your organization has no admission policy for AI Apps (mode off): ask an admin to turn admission on, or use destination both so this machine's policy applies", false, true},
 }
 
@@ -353,6 +354,14 @@ type AdmitOptions struct {
 	// an ApprovalID to wait on (WaitForApproval) and redeem
 	// (ConsumeApproval).
 	Defer bool
+
+	// Model, Models, Provider and Tags are the request subject a policy's
+	// applies_to selector and allow-lists read (ai-apps-seam C11); sent
+	// only when set.
+	Model    string
+	Models   []string
+	Provider string
+	Tags     []string
 }
 
 // deferFields are the app approval fields Admit sends to the org's admit
@@ -477,7 +486,13 @@ func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	rawURL, origin, initKey := resolveAdmitURL(o.Endpoint, o.OrgURL, env)
+	explicit := o.Endpoint != "" || o.OrgURL != "" || strings.TrimSpace(env.get("SUPERBASED_ADMISSION_ENDPOINT")) != ""
+	st := currentRoute(env)
+	defer func() { stampRoute(ctx, st) }()
+	if early, ok := st.decideEarly(ctx, message, o, explicit, failClosed, started); ok {
+		return early
+	}
+	rawURL, origin, initKey := st.target(o, env, explicit)
 
 	scope := currentScope(ctx).public()
 	base := CurrentSettings()
@@ -506,12 +521,27 @@ func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 		"trace_id":   traceID,
 		"request_id": o.RequestID,
 	}
+	if o.Model != "" {
+		fields["model"] = o.Model
+	}
+	if o.Provider != "" {
+		fields["provider"] = o.Provider
+	}
+	if len(o.Models) > 0 {
+		fields["models"] = o.Models
+	}
+	if len(o.Tags) > 0 {
+		fields["tags"] = o.Tags
+	}
 	payload, _ := marshalCompact(fields)
-	// The app approval fields go to the org's admit route only, never to a
-	// machine (W3-APPROVALS); the fallback below sends the plain payload.
+	// The app approval fields and this process's instance id (the org
+	// check's rate.per_instance bucket, apps seam P7) go to the org's admit
+	// route only, never to a machine (W3-APPROVALS); the fallback below sends
+	// the plain payload.
 	first := payload
-	if extra := o.deferFields(); len(extra) > 0 && isOrgAdmission(rawURL, origin) {
-		for k, val := range extra {
+	if isOrgAdmission(rawURL, origin) {
+		fields["instance_id"] = seamInstanceID()
+		for k, val := range o.deferFields() {
 			fields[k] = val
 		}
 		b, err := marshalCompact(fields)
@@ -544,6 +574,19 @@ func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 	}
 	stampVerdict(ctx, v)
 	return v
+}
+
+// stampRoute records the admission route on the current span.
+func stampRoute(ctx context.Context, st *routeState) {
+	sp := trace.SpanFromContext(ctx)
+	if !sp.IsRecording() || st == nil {
+		return
+	}
+	var ver int64
+	if st.policy != nil {
+		ver = st.policy.version()
+	}
+	sp.SetAttributes(attribute.String(keyAdmissionRoute, st.route), attribute.String(keyAdmissionRouteSource, st.source), attribute.Int64(keyAdmissionPolicyVersion, ver))
 }
 
 func stampVerdict(ctx context.Context, v Verdict) {
@@ -651,4 +694,57 @@ func admitPost(ctx context.Context, rawURL, origin, initKey string, payload []by
 	v := verdictFrom(data)
 	v.HTTPStatus = resp.StatusCode
 	return v
+}
+
+// decideEarly answers admit() before any network check when the route says
+// so: no route (no check, no call, never a silent 127.0.0.1:8081 fallback),
+// an org route with no gateway, or an in-SDK verdict. ok=false: the check
+// goes to the route's target.
+func (st *routeState) decideEarly(ctx context.Context, message string, o AdmitOptions, explicit, failClosed bool, started time.Time) (Verdict, bool) {
+	if explicit {
+		return Verdict{}, false
+	}
+	st.announce()
+	why := ""
+	switch {
+	case st.route == RouteNone:
+		why = routeNoneReason
+	case st.route == RouteOrg && st.gateway == "":
+		why = routeOrgMissing
+	case st.route == RouteInSDK:
+		if lv, ok := st.inSDK(ctx, message, o, started); ok {
+			stampVerdict(ctx, lv)
+			return lv, true
+		}
+		return Verdict{}, false
+	default:
+		if st.route == RouteOrg {
+			st.reportState(ctx)
+		}
+		return Verdict{}, false
+	}
+	v := degradedVerdict(DegradedRouteNotConfigured, failClosed, 0, why, started)
+	v.Reason = why
+	noteDegraded(v, "")
+	stampVerdict(ctx, v)
+	return v, true
+}
+
+// target is where a check that was not decided early goes: an explicit
+// address as resolveAdmitURL resolves it, else the route's target.
+func (st *routeState) target(o AdmitOptions, env envFunc, explicit bool) (rawURL, origin, initKey string) {
+	rawURL, origin, initKey = resolveAdmitURL(o.Endpoint, o.OrgURL, env)
+	if explicit {
+		return rawURL, origin, initKey
+	}
+	switch st.route {
+	case RouteOrg, RouteInSDK:
+		rawURL, origin = st.gateway+sdkAdmitPath, originOrg
+		if initKey == "" {
+			initKey = st.key
+		}
+	case RouteEdge:
+		rawURL, origin, initKey = machineAdmissionURL(), originMachine, ""
+	}
+	return rawURL, origin, initKey
 }

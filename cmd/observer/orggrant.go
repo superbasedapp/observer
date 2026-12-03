@@ -242,6 +242,10 @@ func storeGrantOffer(ctx context.Context, st *store.Store, offer *orgclient.Gran
 		SignedExpiresAt: parseRFC3339OrZero(offer.Grant.ExpiresAt),
 		Signature:       offer.Grant.Signature,
 		ReceiptHash:     offer.ReceiptHash,
+		// The grant's SIGNED owner statement (POLICY-OWNER-1): stored with
+		// the signature that covers it, so every read re-verifies it. The
+		// envelope's unsigned copy (offer.OwnerManaged) is never stored here.
+		OwnerManaged: offer.Grant.OwnerManaged,
 		// The signed initial component set (modular packaging P4): stored
 		// with the grant because it is bound into the signature, and read by
 		// every process that resolves component state.

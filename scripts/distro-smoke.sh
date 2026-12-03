@@ -10,7 +10,15 @@
 # Linux only (it needs unprivileged user namespaces). Inside the namespace
 # /tmp is a fresh tmpfs, HOME is a directory under it, /mnt/c (WSL's view of
 # the Windows drive) is hidden when present, and only loopback exists.
+#
+# Needs: bash, Go, and util-linux's unshare. Nothing else: the harness's
+# TestMain (tests/distro/loopback_linux_test.go) brings lo up itself, so
+# iproute2's `ip` is not required (L-459).
 set -euo pipefail
+
+for need in unshare go; do
+  command -v "$need" >/dev/null || { echo "distro-smoke: needs $need on PATH" >&2; exit 2; }
+done
 
 bin="${1:-}"
 if [[ -z "$bin" || ! -x "$bin" ]]; then
@@ -33,7 +41,6 @@ bin="$1"; repo="$2"
 export GOMODCACHE="$3" GOCACHE="$4" GOPROXY=off
 mount -t tmpfs none /tmp
 if [[ -d /mnt/c ]]; then mount -t tmpfs none /mnt/c; fi
-ip link set lo up
 export HOME=/tmp/distro-smoke-home
 mkdir -p "$HOME"
 cd "$repo"

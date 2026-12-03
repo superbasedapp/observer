@@ -626,8 +626,11 @@ type PushResponse struct {
 	// that enrolled before it stored the fact (agent migration 261), or
 	// whose organization's answer changed, records the current one
 	// (store.SetEnrolmentOwnerManaged, bound to the enrolment's org id). It
-	// grants no authority: on a managed enrolment it only picks the owner
-	// audience of the managed-default visibility table (finding F12). A
+	// is UNSIGNED: on a managed enrolment it picks the owner audience of the
+	// managed-default visibility table (finding F12), and it can LOWER the
+	// policy-family owner class (an explicit false makes the node a team).
+	// It can never raise it: the owner auto-accept also needs the signed
+	// EnrolmentGrant.OwnerManaged (POLICY-OWNER-1). A
 	// POINTER so an explicit false can clear the node's record while an
 	// absent key (an older server, or a push whose org-kind read failed)
 	// changes nothing. omitempty on both sides of the compat invariant: an

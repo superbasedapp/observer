@@ -19,6 +19,7 @@
 import { createHash, randomBytes } from "node:crypto";
 
 import { gatewayProblem, dashboardProblem } from "../credfile.js";
+import { seamCredentialLines } from "../seam.js";
 import { obj, retryAfterSeconds, secureOrLoopback, str, type HttpFn } from "./net.js";
 
 /** The production cloud (`--cloud-url` / SUPERBASED_CLOUD_URL replace it). */
@@ -208,6 +209,12 @@ export interface Minted {
   expiresAt: string;
   /** The month's allowance is already used: the refusal body (null when not). */
   planRefusal: Record<string, unknown> | null;
+  /** The AI Apps seam (contract 2.2): the key's org and the organization's policy key ("" when the server does not hand it over). */
+  orgId: string;
+  orgPolicyPublicKey: string;
+  /** The app the key is bound to (contract 2.1), as the answer names it; "" for an unbound key. */
+  service: string;
+  environmentId: string;
 }
 
 /** key_grant_refused reasons that mean "you may not have a key here" (exit 3); the rest mean "run setup again" (exit 2). */
@@ -233,6 +240,10 @@ export function redeemOutcome(status: number, body: unknown, retryAfter = ""): M
       dashboardUrl: dashboardUrl && !dashboardProblem(dashboardUrl) ? dashboardUrl : "",
       expiresAt: str(b, "expires_at"),
       planRefusal: pr !== null && typeof pr === "object" && !Array.isArray(pr) ? (pr as Record<string, unknown>) : null,
+      orgId: str(b, "org_id"),
+      orgPolicyPublicKey: str(b, "org_policy_public_key"),
+      service: str(b, "service").trim(),
+      environmentId: str(b, "environment_id").trim(),
     };
   }
   if (status === 429) return { kind: "retry", delayMs: retryAfterSeconds(retryAfter, 30) * 1000 };
@@ -304,12 +315,14 @@ export async function redeemGrant(
   machine: string,
   replacesKeyId: string,
   clock: Clock,
+  service = "",
 ): Promise<Minted | Stop> {
   for (let attempt = 0; attempt < 2; attempt++) {
     const a = await http({
       method: "POST",
       url: serverUrl.replace(/\/+$/, "") + REDEEM_PATH,
-      body: { key_grant: grant, redeem_secret: redeemSecret, machine_name: machine, replaces_key_id: replacesKeyId },
+      // service binds the key to the app setup found (contract 2.1).
+      body: { key_grant: grant, redeem_secret: redeemSecret, machine_name: machine, replaces_key_id: replacesKeyId, service },
     });
     const o = redeemOutcome(a.status, a.body, a.retryAfter);
     if (o.kind !== "retry") return o;
@@ -328,4 +341,20 @@ export async function revokeKey(http: HttpFn, gatewayUrl: string, key: string): 
   } catch (err) {
     return { revoked: false, detail: err instanceof Error ? err.message : "no answer" };
   }
+}
+
+/**
+ * The AI Apps seam lines for a minted key (contract 2.1, 2.2, 2.7): with the
+ * organization's policy key, the org id and the bound app in the
+ * authenticated answer, its pin, the org id, the service and environment id
+ * the key is bound to, and admission_route=in-sdk; without any of them, none,
+ * so the file reads as it always did (an online destination already means
+ * the org check).
+ */
+export function seamLinesFor(m: { orgId: string; orgPolicyPublicKey: string; service?: string; environmentId?: string }): string[] {
+  const raw = Buffer.from((m.orgPolicyPublicKey ?? "").trim().replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  const service = (m.service ?? "").trim();
+  const env = (m.environmentId ?? "").trim();
+  if (raw.length !== 32 || !m.orgId || /[^ -~]/.test(m.orgId) || !service || /[^ -~]/.test(service) || /[^ -~]/.test(env)) return [];
+  return seamCredentialLines("in-sdk", createHash("sha256").update(raw).digest("hex"), m.orgId, service, env);
 }

@@ -87,12 +87,16 @@ type EnrollResponse struct {
 	// OwnerManaged is true when this organization's only admin and its only
 	// developer are the same person (a personal organization, managed by its
 	// owner since the 2026-11-19 ruling: orgkind's OwnerManaged row
-	// capability). It grants NOTHING: the authority is in the signed Grant,
-	// honoured only under managed tenancy as for any team. It changes only
-	// the words on the consent screen, so the owner reads that the
-	// organization asking is their own. omitempty on both sides of the
-	// compat invariant: an older server never sends it (the screen keeps its
-	// team wording) and an older agent ignores it.
+	// capability). This envelope copy is UNSIGNED (authenticated-TLS trust,
+	// like OrgName), so it decides nothing that widens what the node runs:
+	// it words the consent screen, picks the share default, and seeds the
+	// enrolment row's display / audience copy. The policy-family
+	// auto-accept of an organization of one reads ONLY the copy signed into
+	// Grant.OwnerManaged and re-verified from the store (POLICY-OWNER-1),
+	// and an unsigned false here (or on a push) can only lower that to a
+	// team. omitempty on both sides of the compat invariant: an older server
+	// never sends it (the screen keeps its team wording) and an older agent
+	// ignores it.
 	OwnerManaged bool `json:"owner_managed,omitempty"`
 
 	// SDKKeys says whether a member's own machine can get the member's SDK

@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/orgclient"
+	policyfamadmission "github.com/marmutapp/superbased-observer/internal/policyfam/admission"
 )
 
 // admission_persist.go implements the write-through persistence seam for the
@@ -44,6 +46,28 @@ type admissionEditorPolicy struct {
 	// Absent (an editor that does not send it) keeps the on-disk
 	// [observability.admission.output] block untouched.
 	Output *nodeOutputBody `json:"output,omitempty"`
+	// Allow and Rate are the decision-D1 allow-lists and per-instance rate
+	// in the org family's wire shape (apps seam build contract 2.5).
+	Allow *policyfamadmission.AllowBodyV1 `json:"allow,omitempty"`
+	Rate  *policyfamadmission.RateBodyV1  `json:"rate,omitempty"`
+}
+
+// configAllow maps an editor allow block onto its config block.
+func configAllow(a *policyfamadmission.AllowBodyV1) config.AdmissionAllowConfig {
+	if a == nil {
+		return config.AdmissionAllowConfig{}
+	}
+	return config.AdmissionAllowConfig{Models: a.Models, Providers: a.Providers}
+}
+
+// configRate maps an editor rate block onto its config block.
+func configRate(r *policyfamadmission.RateBodyV1) config.AdmissionRateConfig {
+	if r == nil || r.PerInstance == nil {
+		return config.AdmissionRateConfig{}
+	}
+	return config.AdmissionRateConfig{PerInstance: config.AdmissionInstanceRateConfig{
+		Requests: r.PerInstance.Requests, WindowSeconds: r.PerInstance.WindowSeconds,
+	}}
 }
 
 // admissionEditorSelector mirrors httpapi.admissionSelectorDTO (applies_to).
@@ -229,6 +253,16 @@ func applyAdmissionEditorPolicy(cfg config.Config, p admissionEditorPolicy) conf
 	ac.Normalize = p.Normalize
 	ac.ScanToolResults = p.ScanToolResults
 	ac.AppliesTo = configSelector(p.AppliesTo)
+	// Absent (an editor that predates them) keeps the on-disk values;
+	// present, even empty, replaces them.
+	if p.Allow != nil {
+		ac.Allow = configAllow(p.Allow)
+	}
+	if p.Rate != nil {
+		ac.Rate = configRate(p.Rate)
+	}
+	// A policy edited here is no longer the copy made at sign-out.
+	ac.CopiedFrom = config.AdmissionCopiedFromConfig{}
 	if p.Output != nil {
 		ac.Output = nodeOutputConfigFromBody(*p.Output)
 	}
@@ -254,4 +288,41 @@ func applyAdmissionEditorPolicy(cfg config.Config, p admissionEditorPolicy) conf
 		})
 	}
 	return cfg
+}
+
+// admissionLocalCopyWriter is the sign-out's config-writer seam (apps seam
+// build contract 2.8, orgclient admission_local_copy): it writes the
+// organization's policy, already stripped of its judged rules, as the
+// [observability.admission] policy through the same lock, overlay and
+// writer as the policy editor (applyAdmissionEditorPolicy, config.WriteToml)
+// and records where it came from in [observability.admission.copied_from].
+func admissionLocalCopyWriter(configPath string) orgclient.AdmissionLocalCopier {
+	return func(_ context.Context, cp orgclient.AdmissionLocalCopy) error {
+		raw, err := json.Marshal(cp.Body)
+		if err != nil {
+			return fmt.Errorf("admissionLocalCopyWriter: encode policy: %w", err)
+		}
+		var p admissionEditorPolicy
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return fmt.Errorf("admissionLocalCopyWriter: decode policy: %w", err)
+		}
+		return config.WithConfigLock(func() error {
+			path, err := resolveAdmissionConfigPath(configPath)
+			if err != nil {
+				return fmt.Errorf("admissionLocalCopyWriter: resolve config path: %w", err)
+			}
+			cfg, err := loadConfigForSetup(path)
+			if err != nil {
+				return fmt.Errorf("admissionLocalCopyWriter: load config: %w", err)
+			}
+			cfg = applyAdmissionEditorPolicy(cfg, p)
+			cfg.Observability.Admission.CopiedFrom = config.AdmissionCopiedFromConfig{
+				Org: cp.Org, Version: cp.Version, JudgedRemoved: cp.JudgedRemoved, CopiedAt: orgclient.CopiedAt(),
+			}
+			if err := config.WriteToml(path, cfg); err != nil {
+				return fmt.Errorf("admissionLocalCopyWriter: write config: %w", err)
+			}
+			return nil
+		})
+	}
 }

@@ -1501,6 +1501,10 @@ func (s *Server) registerEnrolmentRoutes(reg routeRegFunc) {
 	reg("/api/enrolment/share-history", CapabilityLocal, SectionSettings.WithSettings("enrolment"), s.handleEnrolmentShareHistory)
 	reg("/api/enrolment/resync", CapabilityLocal, SectionSettings.WithSettings("enrolment"), s.handleEnrolmentResync)
 	reg("/api/enrolment/leave", CapabilityLocal, SectionSettings.WithSettings("enrolment"), s.handleEnrolmentLeave)
+	// Policy families: `observer org policy` from the dashboard
+	// (policyfamilies.go). Owner-local; the GET mints the confirm token.
+	reg("/api/enrolment/policy-families", CapabilityLocal, SectionSettings.WithSettings("enrolment"), s.handlePolicyFamilies)
+	reg("/api/enrolment/policy-families/decide", CapabilityLocal, SectionSettings.WithSettings("enrolment"), s.handlePolicyFamiliesDecide)
 }
 
 // registerRemoteRoutes registers remote access, the terminal workspace layout

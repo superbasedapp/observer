@@ -558,6 +558,10 @@ type unenrolReport struct {
 	// StepWarns are best-effort steps of the structured unenrol that failed;
 	// the leave still completed.
 	StepWarns []string
+	// AdmissionCopy is what the admission_local_copy step did (apps seam
+	// 2.8): the version copied and the judged rules removed; "" when it was
+	// skipped.
+	AdmissionCopy string
 	// ConfigEdit / ConfigWarn describe the [org_client] enabled = false edit
 	// (T-728); ConfigWarn is set when it could not be made.
 	ConfigEdit orgClientCfgEdit
@@ -566,6 +570,12 @@ type unenrolReport struct {
 	// unsent with --drop-unsent (R3-78); DropRequested is that choice.
 	Drain         orgclient.DrainReport
 	DropRequested bool
+	// PolicyFamiliesReleased lists the families this machine accepted
+	// automatically for the enrolment that ended (owner_auto, team_once),
+	// removed from [org_client.policy]; PolicyFamiliesWarn is set when
+	// that could not be done.
+	PolicyFamiliesReleased []string
+	PolicyFamiliesWarn     string
 }
 
 // unenrolLocalSteps are the rows of the conferred -> retired table that this
@@ -737,6 +747,9 @@ func performUnenrol(ctx context.Context, b orgBundle, configPath string, dropUns
 		if s.Err != "" {
 			rep.StepWarns = append(rep.StepWarns, fmt.Sprintf("%s: %s", s.ID, s.Err))
 		}
+		if s.ID == "admission_local_copy" && s.Ran && s.Err == "" {
+			rep.AdmissionCopy = s.Detail
+		}
 	}
 	// Symmetric cleanup for the proxy routes the enrolment's --wire-clients
 	// step wrote (Claude Code's ANTHROPIC_BASE_URL, Codex's provider, ...):
@@ -766,6 +779,18 @@ func performUnenrol(ctx context.Context, b orgBundle, configPath string, dropUns
 		if eerr != nil {
 			rep.ConfigWarn = fmt.Sprintf("[org_client] enabled was not set to false in %s (%v); set it yourself.", p, eerr)
 		}
+		// The policy families this machine accepted automatically for the
+		// enrolment that just ended go with it (org_policy_families.go), the
+		// same AFTER-the-walk rule as the routes. A family the operator
+		// accepted, or listed before, is kept. Best-effort.
+		if cfgErr == nil {
+			released, ferr := releasePolicyFamiliesAfterLeave(p, cfg, time.Now())
+			rep.PolicyFamiliesReleased = released
+			if ferr != nil {
+				rep.PolicyFamiliesWarn = fmt.Sprintf("the policy families accepted automatically for this organization were not removed (%v); "+
+					"run `observer org policy list` and decline them yourself.", ferr)
+			}
+		}
 	}
 	return rep, nil
 }
@@ -789,6 +814,9 @@ func printUnenrolReport(out io.Writer, rep unenrolReport) {
 	fmt.Fprintln(out, "Any organization governance of this dashboard has been removed; your own settings apply again.")
 	fmt.Fprintln(out, "Settings the organization pinned (guard.mode, guard.budget.hard, ...) return to your own values when the daemon next restarts; the budget fail_closed posture follows at once.")
 	fmt.Fprintln(out, "Data already shared with the organization stays with the organization.")
+	if rep.AdmissionCopy != "" {
+		fmt.Fprintln(out, "AI Apps: "+rep.AdmissionCopy+". Review it on the Policies page or with `observer obs admission status`.")
+	}
 	for _, r := range rep.Routes {
 		switch {
 		case r.Error != "":
@@ -819,6 +847,13 @@ func printUnenrolReport(out io.Writer, rep unenrolReport) {
 		fmt.Fprintf(out, "Warning: %s\n", rep.ConfigWarn)
 	case rep.ConfigEdit.Wrote:
 		fmt.Fprintf(out, "Set [org_client] enabled = false in %s (one line; comments and every other setting kept). Re-enrolling turns it back on.\n", rep.ConfigEdit.Path)
+	}
+	if len(rep.PolicyFamiliesReleased) > 0 {
+		fmt.Fprintf(out, "Removed the policy families this machine accepted automatically for the organization from [org_client.policy]: %s.\n",
+			strings.Join(rep.PolicyFamiliesReleased, ", "))
+	}
+	if rep.PolicyFamiliesWarn != "" {
+		fmt.Fprintf(out, "Warning: %s\n", rep.PolicyFamiliesWarn)
 	}
 	fmt.Fprintln(out, "Kept this machine's machine key: it identifies the machine to an organization and grants nothing without the org credentials removed above.")
 	if rep.OrgNotified {

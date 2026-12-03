@@ -512,6 +512,9 @@ test("control calls made before discovery answers wait for it (E-33)", async () 
         ? { body: discovery({ destination: "online", signed_in: true, online: {} }) }
         : undefined;
     online.handler = (r) => (r.path.endsWith("/scores") ? { body: { accepted: [{ index: 0, id: "sc_1" }], rejected: [] } } : { body: { allowed: true, decision: "allow" } });
+    // Discovery never sets an admission route (ai-apps-seam 2.7 row 6): the
+    // org route is named so admit() has a target once discovery answers.
+    process.env.SUPERBASED_ADMISSION_ROUTE = "org";
     sb.init({ nodeUrl: machine.url, apiKey: "k", orgUrl: online.url });
     // Called at once, in the first few ms: before the machine answered.
     const [res, verdict] = await sb.withSpan("req", () =>
@@ -549,7 +552,12 @@ test("discovery survives an app that blocks the event loop right after init (liv
     assert.equal(await sb.ready(), "local");
     const d = sb.diagnostics();
     assert.deepEqual(d.destinations.map((x) => x.endpoint), ["http://127.0.0.1:14318/v1/traces"]);
-    assert.deepEqual(d.notes, []);
+    // No discovery note. (A provider client this test environment has
+    // installed but not loaded is an instrument note, L-455: not this test's.)
+    assert.deepEqual(
+      d.notes.filter((n) => !n.includes(" is not instrumented yet ")),
+      [],
+    );
     // A machine that is really slow still times out, within twice the budget.
     await sb._resetForTests();
     process.env.SUPERBASED_DESTINATION = "local";

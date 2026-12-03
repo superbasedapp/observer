@@ -175,7 +175,54 @@ export type FirstRunApps = {
   latest_trace: AppsLatestTrace | null;
   consent: AppsConsent;
   pending_next_start?: string[];
+  /** [observer] apps_only as saved (apps seam 2.10); absent on an older
+   *  daemon, read as false. */
+  apps_only?: boolean;
+  /** App-only edge mode is in force on this machine. */
+  apps_only_effective?: boolean;
+  /** Why a saved apps_only is not honoured ("" = not refused). */
+  apps_only_refused?: string;
+  /** The AI apps this machine served and each one's admission route (apps
+   *  seam 2.12). */
+  served_apps?: ServedApp[];
+  /** The machine's sign-in state (apps seam 2.8). */
+  sign_in?: AppsSignIn | null;
+  /** The org policy a sign-out copied locally, until it is edited. */
+  admission_copy?: AdmissionCopy | null;
 };
+
+/** One AI app this machine served (planechoice.ServedApp). */
+export type ServedApp = {
+  service: string;
+  environment: string;
+  route: string;
+  route_source: string;
+  policy_version: number;
+  org_published_version: number;
+  stale: boolean;
+  sdk_lang: string;
+  sdk_version: string;
+  last_seen_at: string;
+};
+
+/** The machine's sign-in state (govern.SignIn). */
+export type AppsSignIn = {
+  signed_in: boolean;
+  managed: boolean;
+  org_name: string;
+  dashboard_url: string;
+};
+
+/** The org policy a sign-out copied into [observability.admission]. */
+export type AdmissionCopy = {
+  org: string;
+  version: number;
+  judged_removed: string[];
+  copied_at: string;
+};
+
+/** The pending_next_start name of an apps_only change. */
+export const APPS_PENDING_APPS_ONLY = "apps-only mode";
 
 /** POST /api/apps/enable's answer (planechoice.EnableReport). */
 export type AppsEnableReport = {
@@ -204,11 +251,11 @@ export function focusRequestInit(focus: PlaneChoice, confirmToken: string): Requ
 }
 
 /** appsRequestInit is the enable / disable POST from the dashboard. */
-export function appsRequestInit(confirmToken: string): RequestInit {
+export function appsRequestInit(confirmToken: string, appsOnly?: boolean): RequestInit {
   return {
     method: "POST",
     headers: { "Content-Type": "application/json", "X-Observer-Confirm": confirmToken },
-    body: JSON.stringify({ source: "dashboard" }),
+    body: JSON.stringify(appsOnly === undefined ? { source: "dashboard" } : { source: "dashboard", apps_only: appsOnly }),
   };
 }
 

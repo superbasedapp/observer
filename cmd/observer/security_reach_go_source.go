@@ -61,7 +61,8 @@ const reachSourceCompiled = true
 // goToolSpec is how the Go toolchain is found: the developer's own install,
 // never a shim.
 var goToolSpec = integration.BinaryResolveSpec{
-	Names: integration.BinaryNames{Unix: []string{"go"}, Windows: []string{"go.exe"}},
+	Names:      integration.BinaryNames{Unix: []string{"go"}, Windows: []string{"go.exe"}},
+	NoNpmProbe: true,
 }
 
 // reachSourceCDirs are the C compiler's usual directories put on the run's

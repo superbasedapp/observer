@@ -355,14 +355,25 @@ def test_admit_follows_the_destination(stub, monkeypatch):
     stub.reply({"allowed": True})
     sb.init(destination="online", org_url=stub.url, api_key="ik.k", exporter=InMemorySpanExporter())
     sb.admit("hi")
-    r = stub.requests[-1]
-    assert r["path"] == "/v1/sdk/admit" and r["headers"]["Authorization"] == "Bearer ik.k"
+    # On the org route admit() also sends the policy state report (contract
+    # 2.4) from a background thread, off the request path, so it can land
+    # before or after the admit POST: find each request by path.
+    admits = [r for r in stub.requests if r["path"] == "/v1/sdk/admit"]
+    assert len(admits) == 1 and admits[0]["headers"]["Authorization"] == "Bearer ik.k"
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not any(r["path"] == "/v1/sdk/policy/state" for r in stub.requests):
+        time.sleep(0.01)
+    reports = [r for r in stub.requests if r["path"] == "/v1/sdk/policy/state"]
+    assert len(reports) == 1 and reports[0]["body"]["route"] == "org"
 
 
 def test_admit_local_never_gets_the_credential(machine, monkeypatch):
     machine.reply({"allowed": True})
     machine.route("GET", "/api/sdk/destination", body=discovery_body("local"))
     monkeypatch.setenv("SUPERBASED_API_KEY", "ik.k")
+    # Discovery never sets an admission route (ai-apps-seam 2.7): the edge
+    # route is named here.
+    monkeypatch.setenv("SUPERBASED_ADMISSION_ROUTE", "edge")
     body = discovery_body("local")
     body["local"]["admission_url"] = machine.url + "/api/obs/admission/check"
     machine.route("GET", "/api/sdk/destination", body=body)

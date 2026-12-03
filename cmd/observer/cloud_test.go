@@ -1343,7 +1343,7 @@ func TestCloudStatusReportsSignInPresenceWithoutNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "sign-in (WorkOS):    not present - run `observer cloud login`") {
+	if !strings.Contains(out, "sign-in:             not signed in - sign in with `observer connect` (or `observer cloud login`)") {
 		t.Errorf("fresh node must say there is no sign-in and name the recovery:\n%s", out)
 	}
 
@@ -1363,7 +1363,8 @@ func TestCloudStatusReportsSignInPresenceWithoutNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("status: %v\n%s", err, out)
 	}
-	if !strings.Contains(out, "sign-in (WorkOS):    present - an expired API token is re-exchanged automatically") {
+	if !strings.Contains(out, "sign-in:             WorkOS (observer cloud login)") ||
+		!strings.Contains(out, "renews itself:       yes - an expired API token is re-exchanged automatically through the persisted WorkOS sign-in") {
 		t.Errorf("a persisted sign-in must be reported as self-heal capable:\n%s", out)
 	}
 }

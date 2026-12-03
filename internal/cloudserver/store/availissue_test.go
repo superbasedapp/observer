@@ -183,24 +183,31 @@ func TestAvailabilityIssueRoundTrip(t *testing.T) {
 	if err := w.IssueAvailabilityDocument(ctx, req2.RequestID, stale, req2.RequestedBy, now); !errors.Is(err, pc.ErrVersionNotNewer) {
 		t.Fatalf("equal version = %v", err)
 	}
-	if err := w.FinishAvailabilityIssue(ctx, req2.RequestID, store.IssueStateStale, "nothing_to_issue", later); err != nil {
+	if err := w.FinishAvailabilityIssue(ctx, req2.RequestID, store.IssueStateStale, "nothing_to_issue", "line one\nline\ttwo", later); err != nil {
 		t.Fatalf("FinishAvailabilityIssue: %v", err)
 	}
-	if err := w.FinishAvailabilityIssue(ctx, req2.RequestID, store.IssueStateFailed, "sign", now); !errors.Is(err, store.ErrIssueNotPending) {
+	if err := w.FinishAvailabilityIssue(ctx, req2.RequestID, store.IssueStateFailed, "sign", "", now); !errors.Is(err, store.ErrIssueNotPending) {
 		t.Fatalf("finishing twice = %v", err)
 	}
-	if err := w.FinishAvailabilityIssue(ctx, req2.RequestID, store.IssueStateIssued, "x", now); !errors.Is(err, store.ErrIssueInvalid) {
+	if err := w.FinishAvailabilityIssue(ctx, req2.RequestID, store.IssueStateIssued, "x", "", now); !errors.Is(err, store.ErrIssueInvalid) {
 		t.Fatalf("finish as issued = %v, want ErrIssueInvalid", err)
 	}
 	st, _ = s.StaffAvailabilityIssueState(ctx)
 	if st.Last == nil || st.Last.RequestID != req2.RequestID || st.Last.State != store.IssueStateStale || st.Last.ErrorClass != "nothing_to_issue" {
 		t.Fatalf("last request = %+v", st.Last)
 	}
+	// The detail (cloud 0165) is stored cleaned: control characters folded.
+	if st.Last.ErrorDetail != "line one line two" {
+		t.Errorf("error_detail %q, want the cleaned detail", st.Last.ErrorDetail)
+	}
 
 	// The roles cannot step outside their part (staff UPDATE: see
 	// TestCancelAvailabilityIssue).
 	if err := asRole(t, pool, "sbci_staff", `UPDATE availability_issue_requests SET result_version = 1`); err == nil || !strings.Contains(err.Error(), "permission denied") {
 		t.Errorf("staff UPDATE of a result version = %v, want permission denied", err)
+	}
+	if err := asRole(t, pool, "sbci_staff", `UPDATE availability_issue_requests SET error_detail = 'x'`); err == nil || !strings.Contains(err.Error(), "permission denied") {
+		t.Errorf("staff UPDATE of an error detail = %v, want permission denied", err)
 	}
 	if err := asRole(t, pool, "sbci_worker", `INSERT INTO availability_issue_requests (request_id, requested_by, reason, inputs_digest, base_version, requested_at)
 		VALUES (gen_random_uuid(), 'staff:x', 'r', repeat('a', 64), 0, now())`); err == nil || !strings.Contains(err.Error(), "permission denied") {

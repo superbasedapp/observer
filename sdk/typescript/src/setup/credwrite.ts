@@ -24,12 +24,15 @@ export interface HeldRecord {
   destination: "online" | "both";
   dashboardUrl: string;
   expiresAt: string;
+  /** The AI Apps seam lines written after dashboard_url (fixture sdk-credential-file-seam.json); none when absent. */
+  seamLines?: string[];
 }
 
 /** The file's bytes: the key line, then name=value lines, one newline at the end. Pure. */
 export function credentialText(r: HeldRecord): string {
   const lines = [r.key, `gateway_url=${r.gatewayUrl}`, `destination=${r.destination}`];
   if (r.dashboardUrl) lines.push(`dashboard_url=${r.dashboardUrl}`);
+  lines.push(...(r.seamLines ?? []));
   if (r.expiresAt) lines.push(`expires_at=${r.expiresAt}`);
   for (const l of lines) if (/[\r\n]/.test(l) || /[^ -~]/.test(l)) throw new Error("setup: a credential line is not one printable ASCII line; nothing was written");
   return lines.join("\n") + "\n";

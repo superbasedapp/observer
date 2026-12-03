@@ -13,6 +13,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/attachgrant"
 	"github.com/marmutapp/superbased-observer/internal/cloudpop"
+	"github.com/marmutapp/superbased-observer/internal/cloudsignin"
 )
 
 // connect.go is the node half of the connect request (Getting started v2,
@@ -271,9 +272,28 @@ func (c *Client) PollConnectRequest(ctx context.Context, requestID string) (Conn
 		if err := c.cred.SaveAPIToken(tok); err != nil {
 			return ConnectStatus{}, fmt.Errorf("cloudclient.PollConnectRequest: store token: %w", err)
 		}
+		c.recordSignIn(tok, w.signInRecord())
+		// This machine is now browser-connected: WorkOS material left from an
+		// earlier `observer cloud login` must not renew it (review M2).
+		c.clearWorkOSRefresh()
 		out.SignedIn = true
 	}
 	return out, nil
+}
+
+// signInRecord is the record a delivered sign-in leaves (renew.go): a
+// browser-connected sign-in, with the expiry and renewal terms sign_in
+// carries (a cloud released before renewal sends none: not renewable).
+func (w connectPollWire) signInRecord() cloudsignin.Record {
+	r := cloudsignin.Record{Kind: cloudsignin.KindBrowserConnect}
+	if w.SignIn != nil && strings.TrimSpace(w.SignIn.APIToken) != "" {
+		r.ExpiresAt = parseExpiry(w.SignIn.ExpiresAt)
+		r.Renewable = w.SignIn.Renewable
+		r.RenewIdleSeconds = w.SignIn.RenewIdleSeconds
+		return r
+	}
+	r.ExpiresAt = parseExpiry(w.ExpiresAt)
+	return r
 }
 
 // validateConnectRequest checks a create answer: a usable request id, a

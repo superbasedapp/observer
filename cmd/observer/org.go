@@ -347,6 +347,9 @@ func buildOrgBundleWith(ctx context.Context, configPath string, quietWhenNotEnro
 	}
 	client := orgclient.New(cfg.OrgClient, st, bs, version, nil, logger)
 	client.SetPolicyResourceCacheDir(policyResourceCacheDir(cfg))
+	// Apps seam 2.8: the sign-out copies the org's admission policy into
+	// this machine's config through the one admission config writer.
+	client.SetAdmissionLocalCopier(admissionLocalCopyWriter(configPath))
 	// T-656: the machine key that proves this machine on the grant and budget
 	// rails, kept beside the enrolment secret.
 	client.SetMachineKeyStore(orgclient.OpenMachineKeyStore(cfg.OrgClient.KeychainID, filepath.Dir(cfg.Observer.DBPath)))
@@ -421,10 +424,13 @@ func newEnrollCmdWith(deps enrolCmdDeps) *cobra.Command {
 		writeBlock       bool
 		wireClients      bool
 		acceptGovernance bool
-		acceptIntel      bool
-		tokenFile        string
-		dropUnsent       bool
-		attachGrantFile  string
+		// acceptPolicyFamilies answers a team organization's one policy-
+		// family question yes without a prompt (askPolicyFamiliesAtEnrol).
+		acceptPolicyFamilies bool
+		acceptIntel          bool
+		tokenFile            string
+		dropUnsent           bool
+		attachGrantFile      string
 	)
 	cmd := &cobra.Command{
 		Use:   "enroll [<org-url> <token>]",
@@ -606,6 +612,15 @@ the machine, enrolling with any other server is refused.`,
 			} else if !enabled {
 				fmt.Fprintln(out, "\nNote: [org_client] enabled = false - set it to true and restart `observer start` to begin pushing.")
 			}
+			// Policy families (org_policy_cmd.go): an organization of one is
+			// told its policy is accepted automatically; a team is asked
+			// once, the way the grant above was.
+			if cfgPath, perr := config.ResolveGlobalPath(configPath); perr == nil {
+				askPolicyFamiliesAtEnrol(cmd, policyFamilyEnv{
+					CfgPath: cfgPath, Cfg: b.cfg, Store: b.store,
+					DaemonRunning: daemonRunningOn(b.cfg.Observer.DBPath),
+				}, gOut, acceptPolicyFamilies)
+			}
 			// Cloud Intelligence parity (design 3.7 step 2): when the org
 			// makes the individual-tenancy opt-in a condition of membership,
 			// show its terms now and ask. Declining leaves the machine
@@ -625,6 +640,8 @@ the machine, enrolling with any other server is refused.`,
 	cmd.Flags().BoolVar(&wireClients, "wire-clients", true, "auto-register hooks + MCP + proxy routing for every detected AI client (use --wire-clients=false to skip)")
 	cmd.Flags().BoolVar(&acceptGovernance, "accept-governance", false,
 		"accept an organization governance grant without an interactive prompt (scripted rollout; see `observer org grant show` for what was granted)")
+	cmd.Flags().BoolVar(&acceptPolicyFamilies, "accept-policy-families", false,
+		"in a team organization, accept with enforcement every policy family it publishes without an interactive prompt (see `observer org policy list`)")
 	cmd.Flags().BoolVar(&acceptIntel, "accept-intel-consent", false,
 		"accept the organization's Cloud Intelligence terms without an interactive prompt when it requires them (the terms are still printed; see `observer intel status`)")
 	cmd.Flags().BoolVar(&dropUnsent, "drop-unsent", false,
@@ -1491,6 +1508,7 @@ func newOrgCmd() *cobra.Command {
 		newOrgResyncCmd(),
 		newOrgEmitManagedSettingsCmd(),
 		newOrgGrantCmd(),
+		newOrgPolicyCmd(),
 		newOrgRequestCmd(),
 		newOrgRequestsCmd(),
 		enroll,
@@ -1528,6 +1546,13 @@ func newOrgStatusCmd() *cobra.Command {
 				return err
 			}
 			printOrgStatus(cmd.OutOrStdout(), rep)
+			// UPD-13: a newer release the organization published, and how
+			// this install gets it (local state only, fail-soft).
+			if rep.State.Enrolled {
+				for _, l := range orgStatusUpdateLines() {
+					fmt.Fprintln(cmd.OutOrStdout(), l)
+				}
+			}
 			// U-26: point at the SDK key when AI Apps is on and none is held.
 			if hint := sdkKeyHintLines(sdkKeyHintFactsFor(b.cfg, rep.State.Enrolled, "")); len(hint) > 0 {
 				for _, l := range hint {
@@ -1550,6 +1575,19 @@ func newOrgStatusCmd() *cobra.Command {
 			// Lane SEC-E: the security floors and managed pull on this node.
 			for _, l := range securityOrgStatusLines(cmd.Context(), configPath, b.cfg, b.store) {
 				fmt.Fprintln(cmd.OutOrStdout(), l)
+			}
+			// The policy families this machine accepts, and the exact
+			// remedy for a published one it does not (org_policy_cmd.go).
+			if cfgPath, perr := config.ResolveGlobalPath(configPath); perr == nil {
+				env := policyFamilyEnv{CfgPath: cfgPath, Cfg: b.cfg, Store: b.store, DaemonRunning: daemonRunningOn(b.cfg.Observer.DBPath)}
+				if st, serr := buildPolicyFamiliesStatus(cmd.Context(), env); serr == nil {
+					if lines := orgStatusPolicyLines(st); len(lines) > 0 {
+						fmt.Fprintln(cmd.OutOrStdout())
+						for _, l := range lines {
+							fmt.Fprintln(cmd.OutOrStdout(), l)
+						}
+					}
+				}
 			}
 			return nil
 		},

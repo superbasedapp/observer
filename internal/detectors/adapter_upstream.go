@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/modelsampling"
 )
 
 // adapter_upstream.go holds the rows that call a guard model the
@@ -39,7 +41,7 @@ type chatRequest struct {
 	Model          string            `json:"model"`
 	Messages       []chatMessage     `json:"messages"`
 	MaxTokens      int               `json:"max_tokens"`
-	Temperature    float64           `json:"temperature"`
+	Temperature    *float64          `json:"temperature,omitempty"`
 	ResponseFormat map[string]string `json:"response_format,omitempty"`
 }
 
@@ -129,7 +131,7 @@ var rowLlamaGuard = Adapter{
 
 func buildLlamaGuard(c Config, in Input) ([]Request, error) {
 	return buildChat(KindLlamaGuard, in, func(seg string) chatRequest {
-		return chatRequest{Model: c.Model, Messages: []chatMessage{{Role: "user", Content: seg}}, MaxTokens: 48, Temperature: 0}
+		return chatRequest{Model: c.Model, Messages: []chatMessage{{Role: "user", Content: seg}}, MaxTokens: 48, Temperature: pinnedTemperature(c.Model)}
 	})
 }
 
@@ -212,7 +214,7 @@ var rowPromptGuard = Adapter{
 
 func buildPromptGuard(c Config, in Input) ([]Request, error) {
 	return buildChat(KindPromptGuard, in, func(seg string) chatRequest {
-		return chatRequest{Model: c.Model, Messages: []chatMessage{{Role: "user", Content: seg}}, MaxTokens: 8, Temperature: 0}
+		return chatRequest{Model: c.Model, Messages: []chatMessage{{Role: "user", Content: seg}}, MaxTokens: 8, Temperature: pinnedTemperature(c.Model)}
 	})
 }
 
@@ -283,7 +285,7 @@ func buildUpstreamPHI(c Config, in Input) ([]Request, error) {
 			Model:          c.Model,
 			Messages:       []chatMessage{{Role: "system", Content: upstreamPHIPrompt}, {Role: "user", Content: seg}},
 			MaxTokens:      1024,
-			Temperature:    0,
+			Temperature:    pinnedTemperature(c.Model),
 			ResponseFormat: map[string]string{"type": "json_object"},
 		}
 	})
@@ -341,4 +343,17 @@ func parseUpstreamPHI(_ Config, req Request, status int, body []byte) (Verdict, 
 		v.Findings = append(v.Findings, f)
 	}
 	return v, nil
+}
+
+// pinnedTemperature is the zero temperature a guard model's classification
+// call pins so its verdicts repeat, or nil for a model that refuses sampling
+// parameters (a Claude model served behind an OpenAI-compatible upstream,
+// which answers a temperature with a 400): the field is then left out and
+// the model's default applies. Every other model keeps temperature 0.
+func pinnedTemperature(model string) *float64 {
+	if modelsampling.Refused(model) {
+		return nil
+	}
+	zero := 0.0
+	return &zero
 }

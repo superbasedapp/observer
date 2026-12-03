@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"sync"
 
 	"github.com/marmutapp/superbased-observer/internal/extrun"
 	"github.com/marmutapp/superbased-observer/internal/integration"
@@ -24,8 +23,10 @@ type Options struct {
 	Isolation extrun.IsolationProvider
 	// Executor overrides the default executor.
 	Executor *Executor
-	// ResolveEnv overrides the toolresolve environment. nil builds one with
-	// toolresolve/host.NewEnv on first use (shim exclusion on).
+	// ResolveEnv overrides the toolresolve environment. nil uses the
+	// process-wide toolresolve/host.SharedEnv (shim exclusion on), so a
+	// runner built per call does not pay a login-shell capture and an npm
+	// probe per call.
 	ResolveEnv func() toolresolve.Env
 }
 
@@ -33,7 +34,7 @@ type Options struct {
 func NewRunner(opts Options) *extrun.Runner {
 	envFn := opts.ResolveEnv
 	if envFn == nil {
-		envFn = sync.OnceValue(func() toolresolve.Env { return trhost.NewEnv(trhost.Options{}) })
+		envFn = trhost.SharedEnv
 	}
 	ex := opts.Executor
 	if ex == nil {

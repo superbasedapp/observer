@@ -32,7 +32,7 @@ func LintFor(in PolicyInput, ctx LintContext) []Issue {
 	var issues []Issue
 	seen := map[string]bool{}
 
-	if len(in.Criteria) == 0 && len(in.Prefilter.Allow) == 0 && len(in.Prefilter.Deny) == 0 {
+	if len(in.Criteria) == 0 && len(in.Prefilter.Allow) == 0 && len(in.Prefilter.Deny) == 0 && in.Allow == nil && in.RatePerInstance == nil {
 		issues = append(issues, Issue{Message: "policy has no criteria and no prefilter rules — it admits everything", Fatal: false})
 	}
 
@@ -97,6 +97,7 @@ func LintFor(in PolicyInput, ctx LintContext) []Issue {
 	}
 	issues = append(issues, lintVocab(in, ctx)...)
 	issues = append(issues, lintInputOrder(in)...)
+	issues = append(issues, lintAllowRate(in)...)
 	if ctx.Distributed {
 		if v := RequiredAgentVersion(BodyV1FromPolicyInput(in)); v != "" {
 			issues = append(issues, Issue{Message: fmt.Sprintf("needs agent >= %s: an older node is not served this policy and keeps its previous one", v)})
@@ -117,6 +118,9 @@ func PublishProblem(raw []byte, maxBytes int64) error {
 	body, err := DecodeBody(raw, maxBytes)
 	if err != nil {
 		return err
+	}
+	if body.Rate != nil && body.Rate.PerInstance == nil {
+		return fmt.Errorf("policyfam/admission: rate has no per_instance")
 	}
 	return FatalIssue(LintFor(body.ToPolicyInput(), LintContext{GatewayEnforced: true, Distributed: true}))
 }

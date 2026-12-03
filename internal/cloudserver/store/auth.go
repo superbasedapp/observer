@@ -309,7 +309,9 @@ func (s *Store) RevokeDevice(ctx context.Context, accountID, deviceID string, no
 // identified by the token id IntrospectToken already resolved. It is the
 // device-initiated sign-out primitive behind POST /v1/logout (plan §3 W1,
 // D17): the device gives up its own bearer without touching the device
-// registration, so the same device can log in again later.
+// registration, so the same device can log in again later. Every live token
+// of a renewable (browser-connected) chain on the same device is revoked
+// with it, so a sign-out is never undone by renewal (CLOUD-RENEW-1).
 //
 // It is IDEMPOTENT by design: an already-revoked (or unknown) row matches zero
 // rows and returns nil rather than ErrNotFound, so a repeated logout is a
@@ -336,6 +338,20 @@ func (s *Store) RevokeAPIToken(ctx context.Context, accountID, tokenID string, n
 				return errTokenIDMalformed
 			}
 			return fmt.Errorf("revoke api token: %w", e)
+		}
+		// A sign-out ends the machine's renewable sign-in, not just the one
+		// token: every live token of a renewable chain on this device
+		// (CLOUD-RENEW-1, a connect-delivered token from before cloud 0164
+		// included) is revoked with it, so no other copy of the chain can
+		// renew past the sign-out.
+		if _, e := tx.Exec(ctx,
+			`UPDATE api_tokens t SET revoked_at = $3
+			  WHERE t.account_id = $1::uuid AND t.revoked_at IS NULL
+			    AND t.device_id = (SELECT device_id FROM api_tokens
+			                        WHERE account_id = $1::uuid AND id = $2::uuid)
+			    AND (t.renewable OR EXISTS (SELECT 1 FROM connect_requests cr WHERE cr.delivered_token = t.id))`,
+			accountID, tokenID, now); e != nil {
+			return fmt.Errorf("revoke renewable chain: %w", e)
 		}
 		return nil
 	})

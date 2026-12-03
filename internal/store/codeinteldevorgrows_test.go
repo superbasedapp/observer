@@ -181,9 +181,10 @@ func TestSelectCodeintelDevRows_ProjectRootHashMatchesSessionWire(t *testing.T) 
 		t.Fatalf("seed codeintel_files: %v", err)
 	}
 
-	// FullContent: the per-dev codeintel wire rides shipsRawContent().
+	// FullContent + CodeintelDetail: the per-dev codeintel wire rides
+	// shipsRawContent() AND the codeintel_detail tier.
 	batch, err := s.SelectUnpushedSince(ctx, PushCursor{}, 1<<20, "org-1", "dev@acme.example",
-		ShareOptions{FullContent: true}, ScopeOptions{})
+		ShareOptions{FullContent: true, CodeintelDetail: true}, ScopeOptions{})
 	if err != nil {
 		t.Fatalf("SelectUnpushedSince: %v", err)
 	}

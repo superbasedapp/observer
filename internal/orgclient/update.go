@@ -11,7 +11,9 @@ package orgclient
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +44,8 @@ func (c *Client) resetUpdateCache() {
 	defer c.updates.mu.Unlock()
 	c.updates.lastAccepted = nil
 	c.updates.pending = nil
+	c.updates.nudged = nil
+	c.updates.declined = nil
 	c.updates.keyID = ""
 	c.updates.manifest, c.updates.artifact = update.Manifest{}, update.Artifact{}
 	c.updates.state, c.updates.reason = update.StateIdle, ""
@@ -63,10 +67,22 @@ func (c *Client) resetUpdateCache() {
 // The server's own half (update_versions on the 426 body) is the better
 // signal; this is the half that works even against a server too old to send
 // it.
-func (c *Client) markUpdateChannelPendingAfterRefusal(ctx context.Context) {
+//
+// When the 426 body DID carry update_versions for the channel, the nudge
+// (noteUpdateNudge, called first) has already decided, including not to
+// re-fetch a document this node declined, so the fallback stands aside.
+func (c *Client) markUpdateChannelPendingAfterRefusal(ctx context.Context, body []byte) {
 	ch := update.ChannelStable
 	if row, err := c.store.LoadUpdateState(ctx); err == nil && update.KnownChannel(row.Channel) {
 		ch = row.Channel
+	}
+	var ack struct {
+		UpdateVersions map[string]int64 `json:"update_versions"`
+	}
+	if json.Unmarshal(body, &ack) == nil {
+		if _, advertised := ack.UpdateVersions[string(ch)]; advertised {
+			return
+		}
 	}
 	c.updates.mu.Lock()
 	defer c.updates.mu.Unlock()
@@ -118,6 +134,102 @@ type updateCache struct {
 	// vendorKeys verifies the v2 release index; nil uses the keys compiled
 	// into this binary (update.VendorPublicKeys). Tests set throwaway keys.
 	vendorKeys []ed25519.PublicKey
+	// nudged is the last version each channel's nudge advertised (the one a
+	// pending fetch answers). declined remembers, per channel, the last
+	// document this node fetched and DECLINED (a verification rule refused
+	// it): which advertised version led to it, the version it named, its
+	// digest and when it was verified. A declined document never advances
+	// lastAccepted, so without this memory every push acknowledgment still
+	// advertising it re-armed the channel and every cycle paid a GET and a
+	// full verification for the same refusal (review finding 2, 2026-12-02).
+	// Bounded by construction: one entry per channel of a closed vocabulary.
+	// In memory only, so a restart re-checks once.
+	nudged   map[update.Channel]int64
+	declined map[update.Channel]declinedManifest
+	// now is the decline memory's clock (nil: time.Now; tests set it).
+	now func() time.Time
+}
+
+// updateDeclineRecheck is how long a declined document is trusted to stay
+// declined while the server keeps advertising it. Most refusals are facts
+// of the document (a bad signature, an expired or replayed manifest), but
+// the distro rules also read this node's policy target and ceiling, which
+// can change without the document changing; after this long the document is
+// fetched and verified once more.
+const updateDeclineRecheck = time.Hour
+
+// declinedManifest is one channel's declined document (updateCache.declined).
+type declinedManifest struct {
+	// advertised is the nudge version the server last advertised for this
+	// document (0 when the fetch was not nudged, e.g. the 426 fallback).
+	advertised int64
+	// version is the manifest_version the document named (0 when a rule
+	// refused it before the manifest could be read).
+	version int64
+	// digest identifies the document and the node context it was judged in
+	// (updateDocDigest).
+	digest string
+	// at is when it was verified and declined.
+	at time.Time
+}
+
+// updateNowLocked is the decline memory's clock. Callers hold c.updates.mu.
+func (c *Client) updateNowLocked() time.Time {
+	if c.updates.now != nil {
+		return c.updates.now()
+	}
+	return time.Now()
+}
+
+// declineHoldsLocked reports whether ch's declined document still answers
+// an advertisement of version v: the server advertises the same version the
+// decline was for (the nudge's or the document's own) and the recheck
+// interval has not passed. Callers hold c.updates.mu.
+func (c *Client) declineHoldsLocked(ch update.Channel, v int64) bool {
+	d, ok := c.updates.declined[ch]
+	if !ok || (v != d.advertised && v != d.version) {
+		return false
+	}
+	age := c.updateNowLocked().Sub(d.at)
+	return age >= 0 && age < updateDeclineRecheck
+}
+
+// updateDocDigest identifies a fetched document together with the node
+// context it is verified in: the signed manifest bytes, their hash, key and
+// signature, the v2 release index and its signature, and the distro context
+// the distro rules read. Equal digests mean the same verification would run
+// on the same inputs (within the recheck interval for the time rules).
+func updateDocDigest(env update.Envelope, index, indexSig string, dc update.DistroContext) string {
+	h := sha256.New()
+	for _, part := range []string{
+		"sbo-update-doc-v1", env.ManifestB64, env.ManifestHash, env.KeyID, env.Signature,
+		index, indexSig, fmt.Sprintf("%+v", dc),
+	} {
+		_, _ = io.WriteString(h, part)
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// declinedSameDoc reports whether digest is ch's declined document, still
+// inside the recheck interval: the fetch then stops before verification and
+// records the advertisement it answered, so the next nudge naming the same
+// version does not re-arm the channel.
+func (c *Client) declinedSameDoc(ch update.Channel, digest string) bool {
+	c.updates.mu.Lock()
+	defer c.updates.mu.Unlock()
+	d, ok := c.updates.declined[ch]
+	if !ok || d.digest != digest {
+		return false
+	}
+	if age := c.updateNowLocked().Sub(d.at); age < 0 || age >= updateDeclineRecheck {
+		return false
+	}
+	if v := c.updates.nudged[ch]; v > 0 {
+		d.advertised = v
+		c.updates.declined[ch] = d
+	}
+	return true
 }
 
 // SetUpdateDistroSource makes this client distro-aware: fn returns the
@@ -251,6 +363,10 @@ func (c *Client) FetchOrgUpdateManifest(ctx context.Context, channel update.Chan
 	if err := c.checkOrgKeyIdentity(ctx, updateRail, env.KeyID); err != nil {
 		return false, fmt.Errorf("orgclient.FetchOrgUpdateManifest: %w", err)
 	}
+	digest := updateDocDigest(env, "", "", dc)
+	if c.declinedSameDoc(channel, digest) {
+		return false, nil // the document this node already declined
+	}
 	pinned, lastAccepted, err := c.updatePins(ctx, channel, env.KeyID)
 	if err != nil {
 		return false, err
@@ -270,10 +386,7 @@ func (c *Client) FetchOrgUpdateManifest(ctx context.Context, channel update.Chan
 		// new-node / old-server rule to this v1 document.
 		Distro: dc,
 	})
-	if verr != nil {
-		return c.recordUpdateOutcome(ctx, channel, env, res, verr)
-	}
-	return c.recordUpdateOutcome(ctx, channel, env, res, nil)
+	return c.recordUpdateOutcome(ctx, channel, env, digest, res, verr)
 }
 
 // fetchOrgUpdateManifestV2 is the distro-aware fetch: the v2 document and the
@@ -309,6 +422,10 @@ func (c *Client) fetchOrgUpdateManifestV2(ctx context.Context, serverURL, bearer
 	if err := c.checkOrgKeyIdentity(ctx, updateRail, env.KeyID); err != nil {
 		return false, true, fmt.Errorf("orgclient.FetchOrgUpdateManifest: %w", err)
 	}
+	digest := updateDocDigest(env.Envelope, env.ReleaseIndexB64, env.ReleaseIndexSig, dc)
+	if c.declinedSameDoc(channel, digest) {
+		return false, true, nil // the document this node already declined
+	}
 	pinned, lastAccepted, err := c.updatePins(ctx, channel, env.KeyID)
 	if err != nil {
 		return false, true, err
@@ -327,7 +444,7 @@ func (c *Client) fetchOrgUpdateManifestV2(ctx context.Context, serverURL, bearer
 		VendorKeys: vendorKeys,
 		Distro:     dc,
 	})
-	changed, err = c.recordUpdateOutcome(ctx, channel, env.Envelope, res, verr)
+	changed, err = c.recordUpdateOutcome(ctx, channel, env.Envelope, digest, res, verr)
 	return changed, true, err
 }
 
@@ -386,12 +503,25 @@ func (c *Client) updatePins(ctx context.Context, channel update.Channel, offered
 // (blocked{...} / stale_manifest) and those ARE recorded, because they are
 // facts the org board must show: "this fleet needs MDM" and "this fleet is
 // unfreshened" are answers, not errors.
-func (c *Client) recordUpdateOutcome(ctx context.Context, channel update.Channel, env update.Envelope, res update.VerifyResult, verr error) (bool, error) {
+//
+// Either kind of refusal is remembered as the channel's declined document
+// (digest is updateDocDigest of what was verified), so the same
+// advertisement does not fetch and verify it again; an acceptance forgets it.
+func (c *Client) recordUpdateOutcome(ctx context.Context, channel update.Channel, env update.Envelope, digest string, res update.VerifyResult, verr error) (bool, error) {
 	c.updates.mu.Lock()
 	if c.updates.lastAccepted == nil {
 		c.updates.lastAccepted = map[string]int64{}
 	}
 	if verr != nil {
+		if c.updates.declined == nil {
+			c.updates.declined = map[update.Channel]declinedManifest{}
+		}
+		c.updates.declined[channel] = declinedManifest{
+			advertised: c.updates.nudged[channel],
+			version:    res.Manifest.ManifestVersion,
+			digest:     digest,
+			at:         c.updateNowLocked(),
+		}
 		if res.State == update.StateIdle {
 			// Fail-OPEN: unreadable, unverifiable or unknown-schema documents
 			// change nothing. Logged at debug, not warn — an operator has
@@ -419,6 +549,7 @@ func (c *Client) recordUpdateOutcome(ctx context.Context, channel update.Channel
 	if c.updates.keyID == "" {
 		c.updates.keyID = env.KeyID
 	}
+	delete(c.updates.declined, channel)
 	if prev := c.updates.lastAccepted[string(channel)]; prev >= res.Manifest.ManifestVersion {
 		c.updates.mu.Unlock()
 		return false, nil // already current
@@ -562,10 +693,21 @@ func (c *Client) noteUpdateNudge(body []byte) {
 		if v <= c.updates.lastAccepted[name] {
 			continue
 		}
+		// The server still advertises the document this node declined: the
+		// same fetch would end in the same refusal, so it is not re-armed
+		// until the advertised version moves (or the recheck interval
+		// passes).
+		if c.declineHoldsLocked(ch, v) {
+			continue
+		}
 		if c.updates.pending == nil {
 			c.updates.pending = map[update.Channel]struct{}{}
 		}
 		c.updates.pending[ch] = struct{}{}
+		if c.updates.nudged == nil {
+			c.updates.nudged = map[update.Channel]int64{}
+		}
+		c.updates.nudged[ch] = v
 	}
 }
 

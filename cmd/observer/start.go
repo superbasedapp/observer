@@ -304,6 +304,19 @@ func newStartCmd() *cobra.Command {
 				autoRegister = cfgForLock.Observer.Hooks.AutoRegister
 				promptLaneEnabled = cfgForLock.Guard.Prompt.Enabled && cfgForLock.Guard.Prompt.HookLane
 			}
+			// App-only edge mode (apps seam 2.10): no hooks, proxy or
+			// watcher; refused on a managed machine the org did not allow.
+			appsOnlyOn := false
+			if lockErr == nil {
+				var refused string
+				appsOnlyOn, refused = appsOnlyPosture(ctx, configPath, cfgForLock)
+				if refused != "" {
+					fmt.Fprintf(cmd.ErrOrStderr(), "apps_only ignored: %s\n", refused)
+				}
+			}
+			if appsOnlySkips(appsOnlyOn, appsOnlyHooks) {
+				autoRegister = false
+			}
 			if autoRegister {
 				autoRegisterHooks(cmd.OutOrStdout(), cmd.ErrOrStderr(), configPath, promptLaneEnabled)
 			}
@@ -1344,6 +1357,7 @@ func newStartCmd() *cobra.Command {
 			// Every loop is gated by its component (components_gate.go:
 			// daemonLoopComponents); with no [components] block all start.
 			ng := newGatedGroup(namedGroup{g: g, t: stopTracker}, comps, cmd.ErrOrStderr())
+			ng.appsOnly = appsOnlyOn
 			go func() {
 				<-gctx.Done()
 				stopTracker.AdvanceStage(shutdown.StageRunning, shutdown.StageComponents)
@@ -1405,7 +1419,7 @@ func newStartCmd() *cobra.Command {
 				}
 				return nil
 			})
-			if !loopAllowed(comps, "proxy") {
+			if !ng.allowed("proxy") {
 				// No proxy runs in this image: a handed-over socket would
 				// queue connections nobody accepts, so it is closed and a
 				// client fails at once instead of waiting.
@@ -1785,6 +1799,9 @@ func newStartCmd() *cobra.Command {
 					reportFn = func(c context.Context) { orgClient.ReportManagedIntegrity(c) }
 				}
 				hm := newHookMaintenance(cfgForLock, lockErr == nil, configPath, cmd.OutOrStdout(), cmd.ErrOrStderr(), managedFn, reportFn)
+				if appsOnlySkips(appsOnlyOn, appsOnlyHooks) {
+					hm.autoRegister = false
+				}
 				// Lane P1: on a managed node whose organization governs an
 				// enforcement point in the API proxy, the same loop keeps the
 				// routable AI tools routed through this proxy (written once the
@@ -2015,7 +2032,20 @@ func newStartCmd() *cobra.Command {
 					if !ok {
 						return nil
 					}
-					runPolicyResourcePoller(gctx, pcfg, resolvedPolicyConfigPath(configPath), orgClient, admissionHandle, gw, ngov, nf, policyResourceSink, newLogger(pcfg.Observer.LogLevel))
+					plog := newLogger(pcfg.Observer.LogLevel)
+					// The policy-family auto-acceptor (org of one, or a team
+					// that answered yes once; org_policy_families.go): it
+					// records what the organization publishes and writes an
+					// accepted family through config.PatchFile, which the
+					// poller's live lists pick up without a restart. Its own
+					// DB handle, like every sibling loop; without one it is
+					// simply not wired.
+					var accept func(context.Context, orgclient.PolicyResourcePollResult)
+					if _, adb, acleanup, aerr := loadConfigAndDB(gctx, configPath); aerr == nil {
+						defer acleanup()
+						accept = newPolicyFamilyAutoAcceptor(pcfg, resolvedPolicyConfigPath(configPath), store.New(adb), orgClient.KickPolicyResourcePoll, plog).observe
+					}
+					runPolicyResourcePoller(gctx, pcfg, resolvedPolicyConfigPath(configPath), orgClient, admissionHandle, gw, ngov, nf, policyResourceSink, plog, accept)
 					return nil
 				})
 				// Grant renewal (§4). P1 like every sibling loop: it never

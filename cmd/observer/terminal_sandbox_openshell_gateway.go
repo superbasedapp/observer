@@ -65,11 +65,13 @@ var (
 		Names:       integration.BinaryNames{Unix: []string{"systemd-run"}},
 		WindowsNote: "the openshell row is native Linux only",
 		InstallNote: "managed gateway mode runs the private gateway as a transient systemd user unit",
+		NoNpmProbe:  true,
 	}
 	openShellSystemctlSpec = integration.BinaryResolveSpec{
 		Names:       integration.BinaryNames{Unix: []string{"systemctl"}},
 		WindowsNote: "the openshell row is native Linux only",
 		InstallNote: "managed gateway mode asks the systemd user manager for the private gateway unit's state",
+		NoNpmProbe:  true,
 	}
 )
 

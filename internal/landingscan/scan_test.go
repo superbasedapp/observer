@@ -221,7 +221,7 @@ func TestRunUsesTheMirrorForDefaultEvidence(t *testing.T) {
 		{prefix: "symbolic-ref", code: 1},
 		{prefix: "rev-parse --verify --quiet refs/remotes/origin/main^{commit}", out: shaD + "\n"},
 		{prefix: "rev-parse --verify --quiet refs/heads/trunk^{commit}", out: shaD + "\n"},
-		{prefix: "merge-base --is-ancestor " + shaA + " refs/heads/trunk", out: ""},
+		{prefix: "merge-base --is-ancestor " + shaA + " " + shaD, out: ""},
 		{prefix: "log --ancestry-path", out: ""},
 		{prefix: "log --format", out: ""},
 	}}

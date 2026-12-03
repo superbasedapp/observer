@@ -23,7 +23,7 @@ export const ADMISSION_OFF_TEXT = "Admission checks are off on this machine. Tur
 // matching row wins. The page never shows an API error's own text (U-13).
 export const POLICY_ERROR_TEXT: ReadonlyArray<{ match: (status: number) => boolean; text: string }> = [
   { match: (s) => s === 404, text: ADMISSION_OFF_TEXT },
-  { match: (s) => s === 409, text: "Your organization's policy is in force on this machine, so a local change is not applied." },
+  { match: (s) => s === 409, text: "Your organization's policy is in force on this machine, so a local change is not applied: modify it online, or sign out (Settings > Account) to modify it locally." },
   { match: (s) => s === 401 || s === 403, text: "This view cannot change policies. Open the dashboard on the machine itself." },
   { match: (s) => s >= 500, text: "The daemon could not apply the change. Try again; if it repeats, check Settings > Health." },
 ];

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 )
 
@@ -28,5 +29,11 @@ func logf(level slog.Level, format string, args ...any) {
 	if l == nil {
 		l = slog.Default()
 	}
-	l.Log(context.Background(), level, "superbased: "+fmt.Sprintf(format, args...))
+	msg := fmt.Sprintf(format, args...)
+	// A line that already names the SDK (the admission route announcement,
+	// whose text is fixed by the seam contract) is not prefixed twice.
+	if !strings.HasPrefix(msg, "superbased: ") {
+		msg = "superbased: " + msg
+	}
+	l.Log(context.Background(), level, msg)
 }

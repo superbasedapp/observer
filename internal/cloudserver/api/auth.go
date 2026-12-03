@@ -64,6 +64,10 @@ type exchangeResponse struct {
 	DeviceID   string `json:"device_id"`
 	Thumbprint string `json:"thumbprint"`
 	ExpiresAt  string `json:"expires_at"`
+	// Renewable and RenewIdleSeconds are the renewal terms (renew.go): set on
+	// a connect delivery and a renewal answer, never on an exchange.
+	Renewable        bool  `json:"renewable,omitempty"`
+	RenewIdleSeconds int64 `json:"renew_idle_seconds,omitempty"`
 }
 
 // handleExchange validates the broker token + the device's proof of possession

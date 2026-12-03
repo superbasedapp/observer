@@ -9,8 +9,18 @@ import { apiReason, fetchJSON } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
 import { SHARE_LEVELS, shareLevelOf, signInStep, type Account } from "@/lib/getStarted";
 import { useAccount, useConnectFlow, type ConnectFlow } from "@/lib/useConnectFlow";
-import { apiErrorCode, apiErrorMessage, UNSENT_ROWS, type LeaveReport, type ManageResponse } from "@/lib/enrolment";
+import {
+  apiErrorCode,
+  apiErrorMessage,
+  UNSENT_ROWS,
+  type EnrolLeaveAdmission,
+  type LeaveReport,
+  type ManageResponse,
+} from "@/lib/enrolment";
+import { LeaveAdmissionWarning } from "@/components/LeaveAdmissionWarning";
+import { leaveAdmissionLines } from "@/lib/appsSeam";
 import type { CloudLogoutResponse, CloudStatusResponse } from "@/lib/types";
+import { signInExpiry } from "@/lib/cloudSignIn";
 import { EnrolmentSection } from "./EnrolmentSection";
 import { CloudIntelligenceSection } from "./CloudIntelligenceSection";
 
@@ -63,6 +73,7 @@ export function AccountSection({
             flow={flow}
             managed={managed}
             shareRule={ov?.share_mode}
+            leaveAdmission={ov?.leave_admission}
             confirmToken={manage.data?.confirm_token ?? ""}
             onChanged={() => {
               manage.reload();
@@ -112,6 +123,7 @@ function AccountCard({
   flow,
   managed,
   shareRule,
+  leaveAdmission,
   confirmToken,
   onChanged,
 }: {
@@ -119,6 +131,8 @@ function AccountCard({
   flow: ConnectFlow;
   managed: boolean;
   shareRule?: string;
+  /** The org AI app policy a disconnect copies locally (apps seam 2.8). */
+  leaveAdmission?: EnrolLeaveAdmission | null;
   confirmToken: string;
   onChanged: () => void;
 }) {
@@ -126,13 +140,21 @@ function AccountCard({
   const step = signInStep(account, false);
   const cloud = useApi<CloudStatusResponse>("/api/cloud/status", undefined, [], { refreshMs: 30000 });
   const signOutAvailable = !!cloud.data?.sign_in?.actions_available && !!cloud.data.sign_in.signed_in;
+  // RELAY-LT-1: a stored sign-in that expired and cannot renew itself is
+  // never shown as signed in.
+  const expiry = signInExpiry(cloud.data?.sign_in);
 
   return (
     <div className="divide-y divide-line-1">
       <div className={ROW}>
         <span className={KEY}>Signed in as</span>
         <span className={VAL}>
-          {account.signedIn ? (
+          {expiry ? (
+            <span className="flex flex-col gap-0.5" data-testid="sign-in-expired">
+              <span className="font-medium text-warn">{expiry.headline}</span>
+              <span className="text-[10.5px] text-fg-3">{expiry.reason}</span>
+            </span>
+          ) : account.signedIn ? (
             <span className="flex flex-wrap items-center gap-2">
               <span>{account.email || "Your superbased account"}</span>
               {signOutAvailable && !account.connected && <SignOut onChanged={onChanged} />}
@@ -198,6 +220,7 @@ function AccountCard({
             name={account.displayName}
             managed={managed}
             locked={account.locked}
+            admission={leaveAdmission}
             confirmToken={confirmToken}
             onChanged={onChanged}
           />
@@ -208,7 +231,7 @@ function AccountCard({
         ) : (
           !flow.active && (
             <Button variant="primary" iconLeft={UserRound} onClick={() => void flow.start()} loading={flow.busy}>
-              {step.kind === "connect" ? "Connect this machine" : "Sign in and connect this machine"}
+              {expiry ? "Sign in again" : step.kind === "connect" ? "Connect this machine" : "Sign in and connect this machine"}
             </Button>
           )
         )}
@@ -244,12 +267,14 @@ function Disconnect({
   name,
   managed,
   locked,
+  admission,
   confirmToken,
   onChanged,
 }: {
   name: string;
   managed: boolean;
   locked: boolean;
+  admission?: EnrolLeaveAdmission | null;
   confirmToken: string;
   onChanged: () => void;
 }) {
@@ -289,14 +314,16 @@ function Disconnect({
         disabled={!confirmToken}
         title={confirmToken ? undefined : "Open the dashboard on this machine to disconnect it"}
         confirmLabel="Disconnect?"
-        armedNote={
+        armedNote={[
           managed
             ? `${name} manages this machine. Disconnecting stops sending to it and removes what it set here. What was already sent stays with ${name}.`
-            : `Stops sending this machine's activity to ${name}. What was already sent stays there, and everything keeps working here.`
-        }
+            : `Stops sending this machine's activity to ${name}. What was already sent stays there, and everything keeps working here.`,
+          ...leaveAdmissionLines(admission, name),
+        ].join(" ")}
       >
         Disconnect
       </ConfirmButton>
+      <LeaveAdmissionWarning admission={admission} orgLabel={name} />
       {unsent && (
         <div role="alert" className="space-y-1.5 rounded-2 border border-warn/40 bg-warn-soft px-3 py-2 text-[11.5px] text-fg-1">
           <p>{unsent}</p>

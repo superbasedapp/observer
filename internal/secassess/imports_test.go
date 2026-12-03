@@ -20,7 +20,12 @@ func TestPackageImports_Pure(t *testing.T) {
 		},
 		ForbiddenPrefixes: []string{"github.com/marmutapp/superbased-observer/"},
 		// The CVSS 4.0 scorer is a pure subpackage of this one (W7.1).
-		Except: []string{"github.com/marmutapp/superbased-observer/internal/secassess/cvss4"},
+		Except: []string{
+			"github.com/marmutapp/superbased-observer/internal/secassess/cvss4",
+			// The model-id table (stdlib only, itself import-pinned) that says
+			// which models refuse sampling parameters.
+			"github.com/marmutapp/superbased-observer/internal/modelsampling",
+		},
 		Reason: "secassess decides and renders; secassesssvc reads and writes",
 	})
 }

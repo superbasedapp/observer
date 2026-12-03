@@ -113,7 +113,13 @@ func checkStoredGrantIntegrity(ctx context.Context, database *sql.DB) (grantInte
 	var initialJSON sql.NullString
 	_ = database.QueryRowContext(ctx, `SELECT initial_components_json FROM org_enrolment_grant ORDER BY generation DESC LIMIT 1`).Scan(&initialJSON) //nolint:errcheck // absent = none
 	initialSet, initialProof := decodeInitialComponentSet(initialJSON)
+	// The signed owner statement (agent migration 263) is part of the
+	// enrolment grant's signing message too; an absent column (an older
+	// database) reads as none.
+	var ownerManaged int64
+	_ = database.QueryRowContext(ctx, `SELECT owner_managed FROM org_enrolment_grant ORDER BY generation DESC LIMIT 1`).Scan(&ownerManaged) //nolint:errcheck // absent = none
 	doc := orgcontract.StoredGrantDocument{
+		OwnerManaged:          ownerManaged != 0,
 		InitialComponents:     initialSet,
 		InitialProof:          initialProof,
 		OrgID:                 orgID,

@@ -57,6 +57,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { MetricIcon } from "@/components/MetricIcon";
+import { PolicySignInLine, ServedAppsList } from "@/components/apps/AppsSeamViews";
+import { APPS_STATUS_PATH, type FirstRunApps } from "@/lib/firstRun";
 import { PLACES } from "@/lib/settingsPlaces";
 
 // Policies page (Plane-A admission + egress policy AUTHORING) - the write
@@ -179,6 +181,9 @@ export function PoliciesPage() {
   // them on instead of controls that would only answer "not enabled".
   const card = admissionCard(admission.data ?? undefined);
   const admissionOff = card !== "none";
+  // Who sets the AI app policy on this machine (apps seam contract 2.8) and
+  // the apps served here with their admission route (2.12).
+  const appsStatus = useApi<FirstRunApps>(APPS_STATUS_PATH);
 
   return (
     <div className="space-y-6 p-4 sm:p-6">
@@ -187,6 +192,8 @@ export function PoliciesPage() {
         title="App policies"
         sub="Admission checks and routing rules for your AI apps' end-user traffic. Kept on this machine."
       />
+
+      <PolicySignInLine signIn={appsStatus.data?.sign_in} copy={appsStatus.data?.admission_copy} />
 
       {obsOff ? (
         <ObsDisabled needs={["observability", "admission"]}>
@@ -219,6 +226,7 @@ export function PoliciesPage() {
           {tab === "routing" && <RoutingTab onApplied={() => egress.reload()} />}
           {tab === "test" && (admissionOff ? <AdmissionOffNote what="test requests against the policy" /> : <TestTab />)}
           {tab === "activity" && <ActivityTab />}
+          {tab === "overview" && <ServedAppsList apps={appsStatus.data?.served_apps} />}
         </>
       )}
     </div>

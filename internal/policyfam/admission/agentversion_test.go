@@ -117,6 +117,9 @@ func TestRequiredAgentVersionHasARowPerWaveOneUse(t *testing.T) {
 	for _, r := range wave2AgentVersionRows {
 		wave2[r.name] = true
 	}
+	for _, r := range allowlistRateAgentVersionRows {
+		wave2[r.name] = true // a D1 key: TestAllowlistRateFieldsHaveAgentVersionRows covers it
+	}
 	for _, k := range newKeys {
 		if wave2[k] {
 			continue // a wave-2 key: TestWave2FieldsHaveAgentVersionRows covers it

@@ -361,6 +361,8 @@ func runAdmitCredential(t *testing.T) {
 			o.OrgURL = host
 		case "env_org_url":
 			t.Setenv("SUPERBASED_ORG_URL", host)
+		case "machine":
+			t.Setenv("SUPERBASED_ADMISSION_ROUTE", "edge")
 		}
 		Admit(context.Background(), "hi", o)
 		call := cap.last()

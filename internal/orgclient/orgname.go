@@ -44,7 +44,10 @@ func (c *Client) noteOrgName(ctx context.Context, resp *orgcontract.PushResponse
 // (orgcontract.PushResponse.OwnerManaged; finding F12). A machine that
 // enrolled before the node stored the fact (agent migration 261) heals here,
 // and the daemon's next governance refresh picks the matching managed
-// defaults (govern.Grant.OwnerManaged).
+// defaults (govern.Grant.OwnerManaged). This copy is unsigned: for the
+// policy-family decision it can only lower an owner to a team, never raise
+// one (the owner class also needs the grant's signed owner_managed,
+// POLICY-OWNER-1).
 //
 // Best-effort like noteOrgName: an absent value (an older server, or a push
 // whose org-kind read failed) changes nothing, an unchanged one writes

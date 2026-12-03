@@ -132,6 +132,9 @@ class ApprovalsTest extends SdkTestBase {
       for (Map.Entry<String, Object> e : obj(section("admit_request").get("body_fields")).entrySet()) {
         assertEquals(e.getValue(), r.json().get(e.getKey()), "body " + e.getKey());
       }
+      // P7: the org admit carries this process's instance id.
+      assertEquals(AdmitRoute.instanceId(), r.json().get("instance_id"));
+      assertTrue(((String) r.json().get("instance_id")).matches("[0-9a-f]{16}"));
     }
   }
 

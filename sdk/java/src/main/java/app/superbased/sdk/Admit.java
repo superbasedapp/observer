@@ -76,6 +76,14 @@ public final class Admit {
     {TRANSPORT, 0, 999, "nothing answered at this address: check the URL and that Observer is running", ""},
     {BAD_RESPONSE, 0, 999, "the address did not answer like an admission check: check the URL", ""},
     {
+      Seam.ROUTE_NOT_CONFIGURED,
+      0,
+      999,
+      "no admission route is set, so nothing was checked: run superbased-sdk setup, or set SUPERBASED_ADMISSION_ROUTE (in-sdk, org, edge or both); see "
+          + Seam.DOCS_ROUTE,
+      ""
+    },
+    {
       ADMISSION_OFF,
       0,
       999,
@@ -356,10 +364,66 @@ public final class Admit {
 
   private static Verdict run(String message, AdmitOptions o, boolean failClosed, long started) {
     Map<String, String> env = Env.snapshot();
+    AdmitRoute st = AdmitRoute.current(env);
+    try {
+      return routed(message, o, failClosed, started, env, st);
+    } finally {
+      AdmitRoute.stamp(st);
+    }
+  }
+
+  /** A verdict for an unconfigured route: no check and no network call. */
+  private static Verdict notConfigured(String why, boolean failClosed, long started) {
+    Verdict v = degraded(Seam.ROUTE_NOT_CONFIGURED, failClosed, 0, why, started);
+    v.reason = why;
+    noteDegraded(v, "");
+    stampSpan(v);
+    return v;
+  }
+
+  private static Verdict routed(
+      String message, AdmitOptions o, boolean failClosed, long started, Map<String, String> env, AdmitRoute st) {
+    boolean explicit =
+        (o.endpoint != null && !o.endpoint.isEmpty())
+            || (o.orgUrl != null && !o.orgUrl.isEmpty())
+            || !Util.first(env.get("SUPERBASED_ADMISSION_ENDPOINT")).strip().isEmpty();
+    if (!explicit) {
+      st.announce();
+      if (st.route.equals(Seam.NONE)) {
+        // No route configured: never a silent 127.0.0.1:8081 fallback.
+        return notConfigured(Seam.ROUTE_NONE_REASON, failClosed, started);
+      }
+      if (st.route.equals(Seam.ORG) && st.gateway.isEmpty()) {
+        return notConfigured(Seam.ROUTE_ORG_MISSING, failClosed, started);
+      }
+      if (st.route.equals(Seam.ORG)) {
+        st.reportState(false);
+      }
+      if (st.route.equals(Seam.IN_SDK)) {
+        Verdict local = st.inSdk(message, o, env, started);
+        if (local != null) {
+          stampSpan(local);
+          return local;
+        }
+      }
+    }
     String[] r = resolveUrl(o.endpoint, o.orgUrl, env);
     String url = r[0];
     String origin = r[1];
     String initKey = r[2];
+    if (!explicit) {
+      if (st.route.equals(Seam.ORG) || st.route.equals(Seam.IN_SDK)) {
+        url = st.gateway + SDK_ADMIT_PATH;
+        origin = ORG;
+        if (initKey.isEmpty()) {
+          initKey = st.key;
+        }
+      } else if (st.route.equals(Seam.EDGE)) {
+        url = machineAdmissionUrl();
+        origin = MACHINE;
+        initKey = "";
+      }
+    }
 
     // Identity: the argument, else the request scope, else init()'s (contract section 2).
     Map<String, Object> scope = AttributeContext.current(null).publicView();
@@ -372,13 +436,17 @@ public final class Admit {
     payload.put("service", serviceName(env));
     payload.put("trace_id", firstNonEmpty(o.traceId, AttributeContext.currentTraceId()));
     payload.put("request_id", firstNonEmpty(o.requestId));
+    payload.putAll(o.subjectFields());
     byte[] body = Json.write(payload).getBytes(StandardCharsets.UTF_8);
-    // The app approval fields go to the org's admit route only, never to a
-    // machine (W3-APPROVALS); the fallback below sends the plain payload.
+    // The app approval fields and this process's instance id (the org
+    // check's rate.per_instance bucket, apps seam P7) go to the org's admit
+    // route only, never to a machine (W3-APPROVALS); the fallback below sends
+    // the plain payload.
     byte[] first = body;
     Map<String, Object> extra = o.deferFields();
-    if (!extra.isEmpty() && isOrgAdmission(url, origin)) {
+    if (isOrgAdmission(url, origin)) {
       Map<String, Object> withDefer = new LinkedHashMap<>(payload);
+      withDefer.put("instance_id", AdmitRoute.instanceId());
       withDefer.putAll(extra);
       first = Json.write(withDefer).getBytes(StandardCharsets.UTF_8);
     }

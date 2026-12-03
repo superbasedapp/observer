@@ -40,7 +40,14 @@
 //	-> {"v":1,"op":"sign","kid":"<kid>","claims":{"iss":...,"aud":...,...}}
 //	<- {"v":1,"jwt":"<compact RS256 JWS>"}
 //
+//	-> {"v":1,"op":"build"}
+//	<- {"v":1,"build":{"version":"1.48.0","sha256":"<hex of the running executable>"}}
+//
 //	<- {"v":1,"error":"claims_refused"|"bad_request"|"peer_refused"|"internal"}
+//
+// Both signers answer the build op (build.go, v1.48.0): the worker and the
+// cloud kit compare it with their own build, so a signer a roll left behind
+// is reported as out of date rather than failing as "signing failed".
 //
 // The request is decoded with unknown fields refused (in the claims too), so
 // a claim outside oidcissuer.Claims cannot be signed. The signer applies

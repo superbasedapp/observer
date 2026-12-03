@@ -63,6 +63,11 @@ type RateLimitConfig struct {
 	ConnectPollPerWindow   int
 	ConnectCodePerWindow   int
 	ConnectCodeIPPerWindow int
+	// RenewPerWindow caps sign-in renewals (POST /v1/auth/renew, renew.go)
+	// per DEVICE per hour (renewWindow). A machine renews about once an hour,
+	// plus a few parallel Observer processes racing the same expiry; its own
+	// bucket so the interactive per-device budget never starves it.
+	RenewPerWindow int
 }
 
 // RateLimiter is the shared, atomic counter contract used by the HTTP policy.
@@ -104,6 +109,9 @@ const (
 	connectCreateWindow = 10 * time.Minute
 	connectPollWindow   = time.Minute
 	connectCodeWindow   = 15 * time.Minute
+
+	defaultRateRenew = 30
+	renewWindow      = time.Hour
 )
 
 // RateLimitConfigFromEnv builds a RateLimitConfig from SBCI_RATELIMIT_*, using
@@ -120,6 +128,7 @@ const (
 //	SBCI_RATELIMIT_CONNECT_POLL    connect polls per request per minute; default 40
 //	SBCI_RATELIMIT_CONNECT_CODE    code entries per account per 15 minutes; default 10
 //	SBCI_RATELIMIT_CONNECT_CODE_IP code entries per IP per 15 minutes; default 20
+//	SBCI_RATELIMIT_RENEW           sign-in renewals per device per hour; default 30
 func RateLimitConfigFromEnv() RateLimitConfig {
 	cfg := RateLimitConfig{
 		Window:              defaultRateWindow,
@@ -133,6 +142,7 @@ func RateLimitConfigFromEnv() RateLimitConfig {
 		ConnectPollPerWindow:   defaultRateConnectPoll,
 		ConnectCodePerWindow:   defaultRateConnectCode,
 		ConnectCodeIPPerWindow: defaultRateConnectCodeIP,
+		RenewPerWindow:         defaultRateRenew,
 	}
 	if v := os.Getenv("SBCI_RATELIMIT_WINDOW"); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
@@ -148,6 +158,7 @@ func RateLimitConfigFromEnv() RateLimitConfig {
 	cfg.ConnectPollPerWindow = envIntDefault("SBCI_RATELIMIT_CONNECT_POLL", cfg.ConnectPollPerWindow)
 	cfg.ConnectCodePerWindow = envIntDefault("SBCI_RATELIMIT_CONNECT_CODE", cfg.ConnectCodePerWindow)
 	cfg.ConnectCodeIPPerWindow = envIntDefault("SBCI_RATELIMIT_CONNECT_CODE_IP", cfg.ConnectCodeIPPerWindow)
+	cfg.RenewPerWindow = envIntDefault("SBCI_RATELIMIT_RENEW", cfg.RenewPerWindow)
 	return cfg
 }
 
@@ -316,6 +327,8 @@ type rateLimiters struct {
 	connectPoll   *rateLimitDimension
 	connectCode   *rateLimitDimension
 	connectCodeIP *rateLimitDimension
+	// renew is the sign-in renewal's per-device bucket (RateLimitConfig.RenewPerWindow).
+	renew *rateLimitDimension
 }
 
 func newRateLimitersWithBackend(cfg RateLimitConfig, backend RateLimiter) *rateLimiters {
@@ -334,6 +347,7 @@ func newRateLimitersWithBackend(cfg RateLimitConfig, backend RateLimiter) *rateL
 		connectPoll:   &rateLimitDimension{backend: backend, bucket: "connect_poll", limit: cfg.ConnectPollPerWindow, window: connectPollWindow},
 		connectCode:   &rateLimitDimension{backend: backend, bucket: "connect_code", limit: cfg.ConnectCodePerWindow, window: connectCodeWindow},
 		connectCodeIP: &rateLimitDimension{backend: backend, bucket: "connect_code_ip", limit: cfg.ConnectCodeIPPerWindow, window: connectCodeWindow},
+		renew:         &rateLimitDimension{backend: backend, bucket: "renew", limit: cfg.RenewPerWindow, window: renewWindow},
 	}
 }
 

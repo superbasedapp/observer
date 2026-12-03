@@ -46,11 +46,13 @@ def windows_write_decision(security_set: bool, owner_is_user: Optional[bool], pa
     return f"cannot secure {path}; " + ELEVATED_HINT
 
 
-def lines(key: str, gateway_url: str, destination: str, dashboard_url: str, expires_at: str) -> List[str]:
-    """The file's lines in setup's order (fixtures/setup/sdk-credential-file.json)."""
+def lines(key: str, gateway_url: str, destination: str, dashboard_url: str, expires_at: str, seam: Sequence[str] = ()) -> List[str]:
+    """The file's lines in setup's order (fixtures/setup/sdk-credential-file.json;
+    the AI Apps seam lines after dashboard_url, sdk-credential-file-seam.json)."""
     out = [key, f"{_credfile.GATEWAY_FIELD}={gateway_url}", f"{_credfile.DESTINATION_FIELD}={destination}"]
     if dashboard_url:
         out.append(f"{_credfile.DASHBOARD_FIELD}={dashboard_url}")
+    out.extend(seam)
     if expires_at:
         out.append(f"{_credfile.EXPIRES_FIELD}={expires_at}")
     return out

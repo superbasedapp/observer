@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/marmutapp/superbased-observer/internal/firstrunstate"
@@ -33,6 +34,9 @@ type appsSeams struct {
 	status  func(context.Context) planechoice.AppsStatus
 	enable  func(context.Context) planechoice.EnableReport
 	disable func(context.Context) (string, error)
+	// appsOnly writes [observer] apps_only (apps seam 2.10); nil when the
+	// daemon has no writer (the request then answers 501 for apps_only).
+	appsOnly func(context.Context, bool) error
 }
 
 // SetApps installs the daemon's AI Apps seams. Called once, after New and
@@ -45,6 +49,18 @@ func (s *Server) SetApps(status func(context.Context) planechoice.AppsStatus,
 		return
 	}
 	s.apps.Store(&appsSeams{status: status, enable: enable, disable: disable})
+}
+
+// SetAppsOnly installs the daemon's apps_only writer (apps seam 2.10). Called
+// after SetApps; a nil fn or no seams leaves it unset.
+func (s *Server) SetAppsOnly(fn func(context.Context, bool) error) {
+	cur := s.apps.Load()
+	if cur == nil || fn == nil {
+		return
+	}
+	next := *cur
+	next.appsOnly = fn
+	s.apps.Store(&next)
 }
 
 // firstRunApps is the apps block of /api/firstrun and GET /api/apps/status.
@@ -69,6 +85,22 @@ type firstRunApps struct {
 	// Pending names configured AI Apps features that start only with the
 	// daemon (admission, alerts, organization share tiers).
 	Pending []string `json:"pending_next_start,omitempty"`
+	// AppsOnly is [observer] apps_only as saved; AppsOnlyEffective whether it
+	// is in force; AppsOnlyRefused why a set value is not honoured (a managed
+	// machine whose organization requires coding-agent capture; apps seam
+	// 2.10).
+	AppsOnly          bool   `json:"apps_only"`
+	AppsOnlyEffective bool   `json:"apps_only_effective"`
+	AppsOnlyRefused   string `json:"apps_only_refused"`
+	// ServedApps are the AI apps this machine served and each one's
+	// admission route (apps seam 2.12). Never null.
+	ServedApps []planechoice.ServedApp `json:"served_apps"`
+	// SignIn is the machine's organization sign-in (apps seam 2.8): the
+	// Policies page words who sets the AI app policy from it.
+	SignIn planechoice.SignInStatus `json:"sign_in"`
+	// AdmissionCopy is set while the local admission policy is the copy a
+	// sign-out made of the organization's policy; null otherwise.
+	AdmissionCopy *planechoice.AdmissionCopy `json:"admission_copy"`
 }
 
 // firstRunPlane is the plane block of /api/firstrun: the decided track and
@@ -92,20 +124,28 @@ func (s *Server) appsBlock(ctx context.Context) firstRunApps {
 	seams := s.apps.Load()
 	if seams == nil {
 		return firstRunApps{
-			Component: planechoice.ComponentUnknown,
-			Available: planechoice.AppsAvailable(planechoice.ComponentUnknown),
-			Receiver:  planechoice.Receiver{State: planechoice.ReceiverUnknown},
-			Consent:   planechoice.BuildConsent(planechoice.ConsentFacts{}),
+			Component:  planechoice.ComponentUnknown,
+			Available:  planechoice.AppsAvailable(planechoice.ComponentUnknown),
+			Receiver:   planechoice.Receiver{State: planechoice.ReceiverUnknown},
+			Consent:    planechoice.BuildConsent(planechoice.ConsentFacts{}),
+			ServedApps: []planechoice.ServedApp{},
 		}
 	}
 	st := seams.status(ctx)
+	served := st.ServedApps
+	if served == nil {
+		served = []planechoice.ServedApp{}
+	}
 	return firstRunApps{
 		InBuild: st.InBuild, Component: st.Component,
 		Available: planechoice.AppsAvailable(st.Component),
 		On:        st.On, ConfiguredOn: st.ConfiguredOn, HotEnable: st.HotEnable,
 		Receiver: st.Receiver, LatestTrace: st.LatestTrace,
-		Consent: planechoice.BuildConsent(st.Consent),
-		Pending: st.Pending,
+		Consent:  planechoice.BuildConsent(st.Consent),
+		Pending:  st.Pending,
+		AppsOnly: st.AppsOnly.Set, AppsOnlyEffective: st.AppsOnly.Effective, AppsOnlyRefused: st.AppsOnly.Refused,
+		ServedApps: served,
+		SignIn:     st.SignIn, AdmissionCopy: st.AdmissionCopy,
 	}
 }
 
@@ -147,7 +187,14 @@ func (s *Server) handleAppsStatus(w http.ResponseWriter, r *http.Request) {
 // audit row only; it never changes what enable does.
 type appsEnableRequest struct {
 	Source string `json:"source"`
+	// AppsOnly, when present, sets [observer] apps_only before the enable
+	// (apps seam 2.10): true runs AI Apps only on this machine, false
+	// captures coding agents again. It takes effect at the next start.
+	AppsOnly *bool `json:"apps_only,omitempty"`
 }
+
+// AppsPendingAppsOnly is the pending_next_start name of an apps_only change.
+const AppsPendingAppsOnly = "apps-only mode"
 
 // appsEnableSources is the closed caller table. "sdk-setup" is the SDK's
 // `setup` command (SDK quickstart plan 3.7): on a terminal it shows the
@@ -202,7 +249,25 @@ func (s *Server) handleAppsEnable(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "AI Apps cannot be turned on from this process; run `observer apps on` against the running daemon, or restart `observer start` to finish", http.StatusNotImplemented)
 		return
 	}
+	if req.AppsOnly != nil {
+		if seams.appsOnly == nil {
+			http.Error(w, "this daemon cannot set AI Apps only; run `observer apps on --app-only` and restart `observer start`", http.StatusNotImplemented)
+			return
+		}
+		// Audit before effect (review L5): the request is recorded before
+		// the writer runs, so a change is never made without its row; a
+		// refusal then records its outcome.
+		s.recordManageAudit(r, "apps_only", "source="+req.Source+" apps_only="+strconv.FormatBool(*req.AppsOnly)+" requested")
+		if err := seams.appsOnly(r.Context(), *req.AppsOnly); err != nil {
+			s.recordManageAudit(r, "apps_only", "source="+req.Source+" refused")
+			http.Error(w, "AI Apps only was not changed: "+err.Error(), http.StatusConflict)
+			return
+		}
+	}
 	rep := seams.enable(r.Context())
+	if req.AppsOnly != nil {
+		rep.Pending = append(rep.Pending, AppsPendingAppsOnly)
+	}
 	// The enable may have added the obs component through its own service:
 	// drop the route guard's cached snapshot so the AI Apps routes answer
 	// at once, not after the cache's few seconds (POLISH-F2 F2-1).
