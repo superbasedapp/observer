@@ -5,8 +5,8 @@
       "name": "archive",
       "dir": "internal/archivestore/migrations",
       "head": 3,
-      "ref": "v1.47.0",
-      "commit": "a0af3f7fe6e30c1fcf9cffedadbb7f87097592cc",
+      "ref": "v1.48.0",
+      "commit": "bb7d437437b99f6872159a088a18c7eacffcd59b",
       "steps": [
         {
           "file": "001_archive_codeintel.sql",
@@ -25,9 +25,9 @@
     {
       "name": "cloud",
       "dir": "internal/cloudserver/db/migrations",
-      "head": 163,
-      "ref": "v1.47.0",
-      "commit": "a0af3f7fe6e30c1fcf9cffedadbb7f87097592cc",
+      "head": 165,
+      "ref": "v1.48.0",
+      "commit": "bb7d437437b99f6872159a088a18c7eacffcd59b",
       "steps": [
         {
           "file": "0001_roles.sql",
@@ -492,6 +492,14 @@
         {
           "file": "0163_cloud_session_relay.sql",
           "blob": "4c3eff2d2d0bb91b2e63433a339f0dc987874f59"
+        },
+        {
+          "file": "0164_api_tokens_renewal.sql",
+          "blob": "5056eb91800dd4edae9f3e408b7ff9013131f448"
+        },
+        {
+          "file": "0165_availability_issue_error_detail.sql",
+          "blob": "6fcfe0ad917ae593ad06400a0a8cee3f2ce4db2e"
         }
       ]
     },
@@ -499,8 +507,8 @@
       "name": "edge-wal",
       "dir": "internal/edge/wal/migrations",
       "head": 1,
-      "ref": "v1.47.0",
-      "commit": "a0af3f7fe6e30c1fcf9cffedadbb7f87097592cc",
+      "ref": "v1.48.0",
+      "commit": "bb7d437437b99f6872159a088a18c7eacffcd59b",
       "steps": [
         {
           "file": "001_edge_wal.sql",
@@ -511,9 +519,9 @@
     {
       "name": "node",
       "dir": "internal/db/migrations",
-      "head": 262,
-      "ref": "v1.47.0",
-      "commit": "a0af3f7fe6e30c1fcf9cffedadbb7f87097592cc",
+      "head": 263,
+      "ref": "v1.48.0",
+      "commit": "bb7d437437b99f6872159a088a18c7eacffcd59b",
       "steps": [
         {
           "file": "001_initial.sql",
@@ -1434,15 +1442,19 @@
         {
           "file": "262_cloud_relay_state.sql",
           "blob": "52a89a1810702b64ed6d7779d86ffd20c153a921"
+        },
+        {
+          "file": "263_org_enrolment_grant_owner_managed.sql",
+          "blob": "82b381c3fcdcf1cb44f949f02259b1496fff3290"
         }
       ]
     },
     {
       "name": "obs",
       "dir": "internal/obs/store/migrations",
-      "head": 28,
-      "ref": "v1.47.0",
-      "commit": "a0af3f7fe6e30c1fcf9cffedadbb7f87097592cc",
+      "head": 30,
+      "ref": "v1.48.0",
+      "commit": "bb7d437437b99f6872159a088a18c7eacffcd59b",
       "steps": [
         {
           "file": "0001_init.sql",
@@ -1543,15 +1555,23 @@
         {
           "file": "0028_trace_arrival_seq.sql",
           "blob": "d5b7be1379747598ecc15b771c75e05706bbd8a7"
+        },
+        {
+          "file": "0029_app_route_state.sql",
+          "blob": "2ad67a85e81c6a757ec2d33a07ca1234b8d4c1e6"
+        },
+        {
+          "file": "0030_obs_spans_provider_call.sql",
+          "blob": "235a3d93328a127c703dc4ac506b512ae56468db"
         }
       ]
     },
     {
       "name": "org-pg",
       "dir": "internal/orgserver/db/pgmigrations",
-      "head": 664,
-      "ref": "v1.47.0",
-      "commit": "a0af3f7fe6e30c1fcf9cffedadbb7f87097592cc",
+      "head": 671,
+      "ref": "v1.48.0",
+      "commit": "bb7d437437b99f6872159a088a18c7eacffcd59b",
       "steps": [
         {
           "file": "0001_baseline.sql",
@@ -3036,6 +3056,30 @@
         {
           "file": "0664_org_api_token_parent_idx.sql",
           "blob": "a9520c69c7beaf3acf0968104282bdab31cdd6d7"
+        },
+        {
+          "file": "0665_sdk_app_acceptance.sql",
+          "blob": "bd1646b39845054a908c6c42b138221372955225"
+        },
+        {
+          "file": "0666_sdk_binding_settings.sql",
+          "blob": "54af112714167e2b882105939c5c81167efbfb2f"
+        },
+        {
+          "file": "0667_gw_cap_lease_sdk_holders.sql",
+          "blob": "938c9765b9db5bdf2a577abc83b2fbea0c1bc967"
+        },
+        {
+          "file": "0669_tenancy_policies.sql",
+          "blob": "9365919cde053d6e5c16ef237948e81d562339a3"
+        },
+        {
+          "file": "0670_obs_spans_provider_call.sql",
+          "blob": "0a97fda5a96edb43fbb84736acf02abe89c81dbb"
+        },
+        {
+          "file": "0671_gw_cap_lease_sdk_holders_validate.sql",
+          "blob": "b621e529cb8b1af64a0b917c6e6d11ccac454b97"
         }
       ]
     },
@@ -3043,8 +3087,8 @@
       "name": "org-sqlite",
       "dir": "internal/orgserver/db/migrations",
       "head": 423,
-      "ref": "v1.47.0",
-      "commit": "a0af3f7fe6e30c1fcf9cffedadbb7f87097592cc",
+      "ref": "v1.48.0",
+      "commit": "bb7d437437b99f6872159a088a18c7eacffcd59b",
       "steps": [
         {
           "file": "001_initial.sql",

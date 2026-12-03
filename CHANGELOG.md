@@ -4,6 +4,34 @@ All notable changes to SuperBased Observer are documented here.
 
 ## [Unreleased]
 
+## [1.48.1] - 2026-12-03
+
+Patch release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
+Marketplace and Open VSX). It fixes an org server split into roles, as superbased's hosted service
+runs: an AI Apps `admit()` check that used an LLM judge never reached the judge and was let
+through by the policy's fail-open setting. Nothing changes on a developer's machine. Like 1.37.x
+to 1.48.0 it needs macOS 13 Ventura or later: a Mac on macOS 12 stays on v1.36.0.
+
+Price snapshot: 2026-09-17 (aws us-east-1, azure eastus2, gcp us-central1)
+
+### Upgrade notes
+
+- No database migration on the org server or the node, and no change to the node's push.
+- **A hosted (pooled) org server role that opens stored secrets now refuses to start without its
+  key.** The collector and the worker need the tenant key files they already read; a role set up
+  without them stops at boot and says why, instead of serving checks that cannot open a key.
+
+### Fixed
+
+- Hosted organizations: AI Apps SDK `admit()` checks that use an LLM judge work again. On a server
+  split into roles, the role that answers the SDK could not unlock the organization's stored judge
+  key, so every judged check failed within milliseconds and the policy's fail-open setting let the
+  request through. Every role that opens stored keys now holds the key it needs, a server set up
+  without one refuses to start, and a failing judge is logged once a minute per organization.
+- On a server split into roles, the collector now also accepts OpenTelemetry sent straight to
+  `/ingest/otel/*` (it answered 404), sends the push backpressure hint and applies the consent
+  deadline where it can, and the worker's consumer alerts and quarantine counts work again.
+
 ## [1.48.0] - 2026-12-02
 
 Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
