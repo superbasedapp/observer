@@ -12,7 +12,7 @@
       "source": "./superbased",
       "displayName": "SuperBased Observer",
       "description": "Token, cost and cache observability for Claude Code. Wires the SuperBased Observer MCP server plus its session/tool lifecycle hooks. Requires the `observer` binary already on your PATH (npm i -g @superbased/observer, or pipx install superbased-observer) — on your machine this plugin is wiring only and installs no binary. In a Claude Code cloud session it captures the session for your organization or your relay, installing the pinned observer from npm only once a SuperBased destination is configured.",
-      "version": "1.48.1",
+      "version": "1.49.0",
       "author": {
         "name": "Santosh Kathira",
         "email": "contact@superbased.app",

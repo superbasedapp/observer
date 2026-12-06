@@ -11,9 +11,12 @@
  * Links (pure, {@link traceLink}): the local leg links this machine's
  * dashboard, `<node_url>/apps/traces?trace=<id>`, when the local exporter
  * sends to the machine (not to a collector the app named); the online leg
- * links `<dashboard_url>/trajectories?trace=<id>`, where the dashboard base
- * comes from the SDK-held file or the machine's discovery answer. No base
- * known: no line.
+ * links the AI apps Explorer's canonical link,
+ * `<dashboard_url>/trajectories?trace=<id>&service=<service>&model_calls=any`
+ * (the root span's `service.name`, left out when empty; every trace shown,
+ * since a first trace need not have made a model call; setup's hello link
+ * adds only `from=connect`), where the dashboard base comes from the
+ * SDK-held file or the machine's discovery answer. No base known: no line.
  */
 
 import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
@@ -37,11 +40,14 @@ export function linkAllowed(isTTY: boolean, env: Record<string, string | undefin
   return !OFF.includes((env[FIRST_TRACE_ENV] ?? "").trim().toLowerCase());
 }
 
-/** The link for one leg ("" when no base is known). Pure. */
-export function traceLink(leg: "local" | "online", traceId: string, nodeUrl: string, dashboardUrl: string): string {
-  const id = encodeURIComponent(traceId);
-  if (leg === "local") return nodeUrl ? `${nodeUrl.replace(/\/+$/, "")}/apps/traces?trace=${id}` : "";
-  return dashboardUrl ? `${dashboardUrl.replace(/\/+$/, "")}/trajectories?trace=${id}` : "";
+/** The link for one leg ("" when no base is known). Online it is the Explorer's canonical link (web2 explorerUrl.ts): trace, the app's service when known, model_calls=any, in that order. Pure. */
+export function traceLink(leg: "local" | "online", traceId: string, nodeUrl: string, dashboardUrl: string, service = ""): string {
+  if (leg === "local") return nodeUrl ? `${nodeUrl.replace(/\/+$/, "")}/apps/traces?trace=${encodeURIComponent(traceId)}` : "";
+  if (!dashboardUrl) return "";
+  const q = new URLSearchParams({ trace: traceId });
+  if (service) q.set("service", service);
+  q.set("model_calls", "any");
+  return `${dashboardUrl.replace(/\/+$/, "")}/trajectories?${q.toString()}`;
 }
 
 /** The line for a refused first trace: the server's message as sent, then the upgrade link when there is one. Pure. */
@@ -70,21 +76,32 @@ const processSink: Sink = {
 let sink: Sink = processSink;
 let done = false;
 let written = "";
-/** Under `both`: per trace, the outcome of each leg so far. */
-const legs = new Map<string, { local?: boolean; online?: boolean }>();
+/** Under `both`: per trace, the outcome of each leg so far (and the root span's service). */
+const legs = new Map<string, { local?: boolean; online?: boolean; service?: string }>();
 
-/** The trace id of the first root span in a batch ("" when none is a root). */
-export function rootTraceId(spans: readonly ReadableSpan[]): string {
+/** The first root span in a batch (undefined when none is a root). */
+function rootSpan(spans: readonly ReadableSpan[]): ReadableSpan | undefined {
   for (const s of spans) {
     const parent = (s as unknown as { parentSpanContext?: { spanId?: string }; parentSpanId?: string }).parentSpanContext?.spanId ??
       (s as unknown as { parentSpanId?: string }).parentSpanId;
-    if (!parent) return s.spanContext().traceId;
+    if (!parent) return s;
   }
-  return "";
+  return undefined;
+}
+
+/** The trace id of the first root span in a batch ("" when none is a root). */
+export function rootTraceId(spans: readonly ReadableSpan[]): string {
+  return rootSpan(spans)?.spanContext().traceId ?? "";
+}
+
+/** The service.name of the first root span's resource in a batch ("" when none). */
+export function rootServiceName(spans: readonly ReadableSpan[]): string {
+  const v = (rootSpan(spans) as unknown as { resource?: { attributes?: Record<string, unknown> } } | undefined)?.resource?.attributes?.["service.name"];
+  return typeof v === "string" ? v.trim() : "";
 }
 
 /** The link for a leg as this process is configured ("" when none can be built). */
-function linkFor(leg: "local" | "online", traceId: string): string {
+function linkFor(leg: "local" | "online", traceId: string, service = ""): string {
   const s = runtime.settings;
   if (!s) return "";
   if (leg === "local") {
@@ -92,7 +109,7 @@ function linkFor(leg: "local" | "online", traceId: string): string {
     if (localEndpointNamed(s, runtime.destination)) return "";
     return traceLink("local", traceId, s.nodeUrl, "");
   }
-  return traceLink("online", traceId, "", runtime.dashboardUrl);
+  return traceLink("online", traceId, "", runtime.dashboardUrl, service);
 }
 
 function write(line: string): void {
@@ -107,8 +124,8 @@ function write(line: string): void {
  * wins when its base is known and the online export succeeded; else the
  * local link (section 16).
  */
-function decide(traceId: string, got: { local?: boolean; online?: boolean }): void {
-  const online = linkFor("online", traceId);
+function decide(traceId: string, got: { local?: boolean; online?: boolean; service?: string }): void {
+  const online = linkFor("online", traceId, got.service ?? "");
   const local = linkFor("local", traceId);
   if (runtime.destination === "both") {
     if (got.online && online) return write(FIRST_TRACE_PREFIX + online);
@@ -131,7 +148,8 @@ export function noteExported(spans: readonly ReadableSpan[], leg: "local" | "onl
       done = true; // the conditions hold for the process; nothing to retry
       return;
     }
-    const got = { ...(legs.get(id) ?? {}), [leg]: ok };
+    const prev = legs.get(id);
+    const got = { ...(prev ?? { service: rootServiceName(spans) }), [leg]: ok };
     legs.set(id, got);
     if (legs.size > 64) legs.delete(legs.keys().next().value as string);
     decide(id, got);

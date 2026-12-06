@@ -61,10 +61,23 @@ def refusal_lines(code: str, message: str, upgrade_url: str = "", resets_at: str
     return out
 
 
-def link(destination: str, base: str, trace_id: str) -> str:
+def link(destination: str, base: str, trace_id: str, service: str = "") -> str:
+    """The hello's link. Online (v1.49.0 lane sdk, CV3-3): AI Apps > Explorer
+    on the trace, filtered to the app's service, with the traces that made no
+    model call shown (the hello makes none) and the setup arrival card; the
+    parameters (trace, service, model_calls=any, from=connect) are agreed with
+    the dashboard and the TypeScript SDK (hello.ts onlineHelloLink)."""
     if not base:
         return ""
-    return base.rstrip("/") + (LOCAL_LINK if destination == "local" else ONLINE_LINK) + trace_id
+    if destination == "local":
+        return base.rstrip("/") + LOCAL_LINK + trace_id
+    from urllib.parse import urlencode
+
+    q = {"trace": trace_id}
+    if service:
+        q["service"] = service
+    q.update(model_calls="any", **{"from": "connect"})
+    return base.rstrip("/") + "/trajectories?" + urlencode(q)
 
 
 @dataclass

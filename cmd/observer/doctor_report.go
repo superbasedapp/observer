@@ -63,6 +63,9 @@ func buildDoctorReport(ctx context.Context, in doctorReportInput) (diag.Report, 
 			// not accepted them, so a stuck push is visible.
 			retentionPushHoldCheck(ctx, cfg, database),
 			otlpIngressPostureCheck(cfg),
+			// v1.49 r6 D-1: how attached files are read, and the child's
+			// start-up check.
+			fileExtractionDoctorCheck(),
 			// W0-4 (F06, F25): is Plane A in this build, and did the
 			// daemon's OTLP receiver actually bind its ports?
 			obsBuildDoctorCheck(cfg),

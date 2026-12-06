@@ -1029,7 +1029,7 @@ class BehaviourCasesTest extends SdkTestBase {
     FirstTrace.Tracker tr = new FirstTrace.Tracker();
     java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
     java.io.PrintStream ps = new java.io.PrintStream(buf, true, StandardCharsets.UTF_8);
-    FirstTrace.Bases bases = FirstTrace.Bases.of(p);
+    FirstTrace.Bases bases = FirstTrace.Bases.of(p).withService(c.get("service") == null ? "" : (String) c.get("service"));
     for (Object o : (List<Object>) c.get("exports")) {
       Map<String, Object> x = map(o);
       String id = (String) x.get("trace_id");

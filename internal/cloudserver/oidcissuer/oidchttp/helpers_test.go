@@ -28,6 +28,10 @@ const (
 	accountHeader = "X-Test-Account"
 	// authTimeHeader stands in for the session's authentication time.
 	authTimeHeader = "X-Test-Auth-Time"
+	// ordinaryHeader marks the session's sign-in as an ORDINARY one (no
+	// forced authentication recorded); absent, the session's time is also its
+	// forced-authentication time, as after the portal's forced sign-in.
+	ordinaryHeader = "X-Test-Ordinary"
 )
 
 type issuerServer struct {
@@ -99,7 +103,11 @@ func (is *issuerServer) session(r *http.Request) oidcissuer.Session {
 			at = time.Unix(n, 0).UTC()
 		}
 	}
-	return oidcissuer.Session{AccountID: acct, AuthTime: at}
+	sess := oidcissuer.Session{AccountID: acct, AuthTime: at, ForcedAuthTime: at}
+	if r.Header.Get(ordinaryHeader) != "" {
+		sess.ForcedAuthTime = time.Time{}
+	}
+	return sess
 }
 
 func quietLogger() *slog.Logger {

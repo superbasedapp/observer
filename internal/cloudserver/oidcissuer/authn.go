@@ -14,15 +14,30 @@ import (
 // whether that sign-in must be a FRESH primary authentication), or must
 // answer login_required. One rule table, walked top-down.
 //
-// The session's authentication time is when the portal session was
-// established by a FRESH primary authentication: an AuthKit sign-in the
-// portal sent prompt=login and max_age=0 (so AuthKit was told not to answer
-// it from its own session), or the dev-auth stub's login. It is never the time
-// a code or token is minted, and never the time an ordinary AuthKit sign-in
-// completed, which AuthKit may have answered silently from its own session:
-// such a session's authentication time is unknown (zero). An unknown time is
-// not an error. The token then carries no auth_time (OIDC Core 2 requires it
-// only when max_age was sent), and any request for freshness (prompt=login,
+// The session carries two times (cloud migrations 0083 and 0166). AuthTime is
+// when the person last actively authenticated for the portal session
+// (browser_sessions.signed_in_at): AuthKit's own `auth_time` claim when its
+// access token carried a believable one, otherwise the store's fallback rules
+// over AuthKit's session id (store.signInTimeRules: a forced leg that
+// re-authenticated is the callback instant, a silent reuse of a session the
+// account already brought keeps that session's time, and no session id or one
+// never seen before is unknown); a completed portal step-up moves it. It is NOT simply "when the callback
+// completed": AuthKit answers an ordinary sign-in silently from its own
+// session, and that must not restart a relying party's window. It is signed
+// as auth_time and max_age is checked against it, so a recent sign-in counts
+// as fresh for a relying party's window (the v1.49.0 fix: an organization's
+// dashboard asked for a fresh sign-in on the first privileged save after every
+// ordinary sign-in because this time was unknown). ForcedAuthTime is when a
+// FRESH primary authentication established it: an AuthKit sign-in the portal
+// sent prompt=login and max_age=0 (so AuthKit was told not to answer it from
+// its own session) whose token does not say it answered from its session
+// anyway (store.forcedLegRules), or the dev-auth stub's login. When AuthKit
+// does answer a forced leg from its session, the portal does not resume the
+// authorize request at all (it would demand the forced sign-in again,
+// forever): the browser lands on the console's reauth_not_performed notice. A demand for a fresh sign-in (prompt=login, max_age=0) is
+// satisfied ONLY by ForcedAuthTime. Neither is ever the time a code or token
+// is minted. An unknown AuthTime is not an error. The token then carries no
+// auth_time (OIDC Core 2 requires it only when max_age was sent), and any request for freshness (prompt=login,
 // or any max_age) sends the browser to a fresh sign-in first. Reusing the
 // session to issue another token does not move the time.
 //
@@ -82,11 +97,21 @@ type Session struct {
 	// AccountID is the portal session's account; "" when the browser holds
 	// no portal session.
 	AccountID string
-	// AuthTime is when the person authenticated to establish that session
-	// (a fresh primary sign-in). Zero when it is not known: the token then
+	// AuthTime is when the person last actively authenticated for the
+	// session (browser_sessions.signed_in_at, cloud migration 0166: AuthKit's
+	// auth_time claim, else store.signInTimeRules over AuthKit's session id;
+	// moved by a portal step-up). Zero when it is not known: the token then
 	// carries no auth_time, and a request asking for freshness (prompt=login
-	// or max_age) is sent to a fresh sign-in.
+	// or max_age) is sent to a fresh sign-in. It is what the token signs and
+	// what max_age is checked against.
 	AuthTime time.Time
+	// ForcedAuthTime is when a FORCED primary authentication established the
+	// session (the portal sent AuthKit prompt=login and max_age=0, or the
+	// dev-auth login); zero for an ordinary sign-in. Only it satisfies a
+	// fresh sign-in this issuer demanded (ReauthParam): an ordinary sign-in
+	// AuthKit may have answered from its own session never stands in for
+	// one, however recent.
+	ForcedAuthTime time.Time
 	// AMR is what the session can truthfully say about how the person
 	// authenticated (RFC 8176 values); nil when nothing is known. The portal
 	// sets it when the session completed its passkey second factor (C2,
@@ -211,8 +236,11 @@ const (
 type authnFacts struct {
 	// SignedIn: the browser holds a portal session.
 	SignedIn bool
-	// AuthTime is the session's authentication time (zero: unknown).
+	// AuthTime is the session's sign-in time (zero: unknown).
 	AuthTime time.Time
+	// ForcedAuthTime is the session's forced-authentication time (zero:
+	// none).
+	ForcedAuthTime time.Time
 	// PromptNone and PromptLogin: the request's prompt carries the value.
 	PromptNone, PromptLogin bool
 	// MaxAge is the request's max_age; HasMaxAge whether it sent one.
@@ -224,9 +252,12 @@ type authnFacts struct {
 	Now time.Time
 }
 
-// reauthDone: the fresh sign-in this request demanded has happened.
+// reauthDone: the fresh sign-in this request demanded has happened. Only a
+// FORCED authentication counts: since every sign-in records its time (cloud
+// 0166), a browser that dropped reauth=1 on its way to AuthKit would otherwise
+// come back with a recent, silently answered sign-in and pass.
 func (f authnFacts) reauthDone() bool {
-	return !f.ReauthAt.IsZero() && !f.AuthTime.IsZero() && !f.AuthTime.Before(f.ReauthAt.Add(-ReauthSkew))
+	return !f.ReauthAt.IsZero() && !f.ForcedAuthTime.IsZero() && !f.ForcedAuthTime.Before(f.ReauthAt.Add(-ReauthSkew))
 }
 
 // stale: the request sent max_age, and the session cannot show an
@@ -310,13 +341,14 @@ func decideAuthn(f authnFacts) (authnDecision, string) {
 func factsFor(r AuthorizeRequest, s Session, now time.Time) authnFacts {
 	maxAge, has, _ := parseMaxAge(r.MaxAge)
 	return authnFacts{
-		SignedIn:    s.AccountID != "",
-		AuthTime:    s.AuthTime,
-		PromptNone:  hasPrompt(r.Prompt, PromptNone),
-		PromptLogin: hasPrompt(r.Prompt, PromptLogin),
-		MaxAge:      maxAge,
-		HasMaxAge:   has,
-		ReauthAt:    parseReauthAt(r.ReauthAt, now),
-		Now:         now,
+		SignedIn:       s.AccountID != "",
+		AuthTime:       s.AuthTime,
+		ForcedAuthTime: s.ForcedAuthTime,
+		PromptNone:     hasPrompt(r.Prompt, PromptNone),
+		PromptLogin:    hasPrompt(r.Prompt, PromptLogin),
+		MaxAge:         maxAge,
+		HasMaxAge:      has,
+		ReauthAt:       parseReauthAt(r.ReauthAt, now),
+		Now:            now,
 	}
 }

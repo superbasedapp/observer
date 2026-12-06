@@ -1,0 +1,37 @@
+{
+  "_comment": "POST /v1/sdk/admit with attached files (v1.49 lane files; r3 files nit 6). The request's files[] and the response's files_read / unaccounted labels, and the whoami limits an SDK reads before attaching. Labels are closed and carry no content. Pinned against internal/orgserver/sdkapi by tests/sdkcontract/admit_files_contract_test.go. The SDK helpers do not send files yet (OP-7); a client may send this shape over HTTP today.",
+  "request": {
+    "text": "Summarise the attached contract.",
+    "user": "alice",
+    "service": "support-bot",
+    "files": [
+      {"filename": "contract.pdf", "media_type": "application/pdf", "data": "<standard base64 of the file's bytes>"},
+      {"filename": "scan.png", "media_type": "image/png", "data": "<standard base64 of the file's bytes>"}
+    ]
+  },
+  "response_body": {
+    "allowed": false,
+    "decision": "deny",
+    "severity": "high",
+    "criterion": "admission_unaccounted",
+    "mode": "enforce",
+    "judge_used": false,
+    "latency_ms": 0,
+    "recommended_client_timeout_ms": 10000,
+    "api_version": "v1",
+    "files_read": ["file:partial:application/pdf:images"],
+    "unaccounted": ["block:file:application/pdf:partial:images", "block:file:image/png"]
+  },
+  "limits": {
+    "admit_max_body_bytes": 262144,
+    "admit_max_body_bytes_files": 16777216,
+    "admit_max_files": 32
+  },
+  "rules": [
+    "With files attached, the body may be up to admit_max_body_bytes_files; text and args together stay within admit_max_body_bytes (413 too_large otherwise).",
+    "More than admit_max_files files is refused (413).",
+    "files_read names each file read in whole (file:read:<media>) or in part (file:partial:<media>:<reason>).",
+    "unaccounted names content the check could not read: block:file:<media>[:<status>[:<reason>]]. A file read in part appears in both lists.",
+    "Under enforce, unaccounted content refuses the request unless the organization set unaccounted content to observe."
+  ]
+}

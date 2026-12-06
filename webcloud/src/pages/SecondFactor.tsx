@@ -18,6 +18,7 @@ import {
   redeemRecoveryCode,
   type MFAStatus,
 } from "../api";
+import { signOutDestination } from "../lib/signInModel";
 import { RecoveryCodes } from "../components/security/RecoveryCodes";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { createPasskey, passkeyErrorText, passkeysSupported, safeNext, usePasskey } from "../lib/webauthn";
@@ -119,10 +120,11 @@ export function SecondFactor() {
   }
 
   async function onSignOut() {
+    let logoutUrl: string | null = null;
     try {
-      await logout();
+      logoutUrl = await logout();
     } finally {
-      window.location.assign("/portal/");
+      window.location.assign(signOutDestination(logoutUrl));
     }
   }
 

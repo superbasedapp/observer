@@ -47,7 +47,11 @@
 #     from --omit-scope, which the person running build asserts for those
 #     runs; verdict GATE FAIL when a unit's latest row of <sha> is not green;
 #     host class wsl when env.txt, or with no env.txt summary.md, mentions
-#     WSL, else cloud). reports.txt names each adopted branch and its commit.
+#     WSL, else cloud; modes from the "gate modes:" line of the branch's
+#     testrunner log (any file beside the ledger, gate.log or gate.log.gz by
+#     convention), which must hold exactly one: a branch without it, or
+#     with two, is refused, since the verifier checks every testrunner
+#     report of the commit ran the same switches). reports.txt names each adopted branch and its commit.
 #     A failed row that a later row of another report passed (a rerun-<name>
 #     report of the failed units) is accepted and listed in reports.txt
 #     (gatedriver reports, rule 4).
@@ -66,7 +70,8 @@
 #     of B (no carried report: a second fix carries from the same B with the
 #     cumulative diff), every must-run unit is green at <sha> and every other
 #     expected unit green at B, and refuses the carried form outright when
-#     the affected rule answers ALL or the diff has more than 300 files (run
+#     the affected rule answers ALL or the diff has more than 300 files, a
+#     generated bundle (webapp/dist, webcloud/dist) counted once (run
 #     the full gate). Before any of that it refuses a base that fails the
 #     base rule check also asks (operator ruling L-439): B's published
 #     record a complete passing gate of mode full and of this scope (never a
@@ -79,8 +84,17 @@
 #     rows are the ones that record's ledger_digest names. The affected rule
 #     is asked as `cipkgs affected --carry` (precise.go's fail-safe carry
 #     rules). ledger.snapshot.tsv keeps each row's real commit;
-#     reports.txt names B's and <sha>'s report branches. A <sha> older than
+#     reports.txt names B's and <sha>'s report branches, and lists the
+#     skip record: each unit of the full listing the carried selection
+#     left out, with its reason (testrunner gate --list-skipped). A <sha> older than
 #     carried gates needs --runner <a testrunner built from a newer checkout>.
+#     Host checks carry too, when the change cannot reach them (v1.49.0):
+#     the builder hands gatedriver the diff's paths (--changed-paths), and a
+#     host check whose reads column (scripts/ci/gate-host-checks.tsv at
+#     <sha>) declares what it reads, none of it matched by a changed path,
+#     takes its green row from B's host report; one that declares nothing
+#     (-), is matched, or has no green row at B needs a host report of
+#     <sha> (gate-shard.sh --host-only --base B runs exactly those).
 #     Operator ruling L-445 lets B's full gate have failed: when B has no
 #     passing record but has a completed one (see --completed), the base rule
 #     takes that instead, and the carried record must run every unit that
@@ -92,7 +106,8 @@
 #     full gate's reports (never carried shards) must cover every expected
 #     unit with pass, env_known or fail, at least one fail and no not_run or
 #     infra_failed (a unit a later rerun report passed counts as passed).
-#     No host check is expected of it (host checks are never carried); a
+#     No host check is expected of it (its host checks never carry: a
+#     completed record's base rows are not a passing gate's); a
 #     host report of <sha> that is there is merged like any other, so a
 #     failed host check is one of its failed units (and, never in a later
 #     commit's testrunner listing, refuses any carry from it) and a not_run
@@ -128,6 +143,9 @@
 #     deepened to check it. --any-scope also accepts scope gate, the release
 #     pipeline's question before it adds the image ids: production accepts
 #     either scope. Needs only git and jq. <sha> defaults to $GITHUB_SHA.
+#     On a true answer it also prints the record's modes (reports.txt: the
+#     testrunner switch state every report ran with, and a carried record's
+#     base_modes; build refuses reports of one commit that disagree).
 #
 #   add-images <sha> <name>=<id>[@<ref>] ... [--source ops-vm-build]
 #              [--gatedriver <gatedriver>]
@@ -145,6 +163,16 @@
 #   show <sha> [--completed]
 #     Prints the published record.json (--completed: the completed record at
 #     refs/gate-records-completed/<sha>).
+#
+#   base-check <sha> <base> [--omit-scope all|distro]
+#     The base rule build --base applies (L-439, L-445), asked before any
+#     shard runs: prints "ok" (exit 0) when <base> can be the base of a
+#     carried record of <sha> (its published record a full record of its
+#     scope, passing or completed; an ancestor; no gate tooling changed
+#     since; at or after the latest release tag), else the reason (exit 1).
+#     gate-shard.sh --plan asks it of each candidate it picks a base from,
+#     so it never plans from a carried, failed or other-scope record that
+#     build would refuse (v1.49.0 round 3, S4).
 #
 # Exit codes: 0 done; 2 usage; 3 refused (nothing published); anything else
 # is the failing command's own.
@@ -488,6 +516,13 @@ cmd_check() {
     why=$(base_verdict "$sha" "$(jq -r '.base' "$tmp/record.json")" "$(jq -r '.scope' "$tmp/record.json")" "$min" "$tmp" "$check_tns" "$kind" "$tmp/record.json")
     [ "$why" = ok ] || answer false "the carried gate record of $sha does not hold: ${why:-its base could not be checked}; every job runs here"
   fi
+  # The switch state the record's reports ran with (reports.txt "modes" and,
+  # carried, "base_modes"; gatedriver reports refused reports that
+  # disagreed; GATE-SPEED-1, v1.49.0 round 3 B3). A record built before
+  # them says unrecorded.
+  local modes
+  modes=$(git show "$ref:reports.txt" 2>/dev/null | awk -F '\t' '$1 == "modes" || $1 == "base_modes" { printf "%s%s %s", (n++ ? "; " : ""), $1, $2 }')
+  echo "$prog: modes: ${modes:-unrecorded}" >&2
   answer true "$(jq -r '(if .mode == "carried" then "a gate carried from \(.base) (\(.units_carried // 0) units carried" + (if (.base_failed // []) | length > 0 then "; its full gate failed \(.base_failed | map(.unit) | join(" ")), each run again here and passed" else "" end) + ")" else "a full gate" end) + " passed \(.sha) (scope \(.scope), \(.units_pass) pass + \(.units_env_known // 0) env_known of \(.units_expected) expected units; \(.driver // "?"), \(.gated_at // "?")"' "$tmp/record.json"); the jobs in scripts/ci/gate-coverage.tsv are skipped"
 }
 
@@ -598,13 +633,39 @@ split_cmd() {
 
 # ---------------------------------------------------------------- build
 
-# adopt_legacy <ref> <branch> <leaf> <sha> <scope> <dest>: writes the report
-# directory <dest> from a report branch of the layout before gate-shard.sh
-# (gate-results/<dir>/ledger.tsv, no report.json): the ledger unchanged,
-# summary.md and env.txt when present, and report.json derived from them
-# (contract 9.2). Prints the directory it read. Dies on anything else.
+# legacy_modes <ref> <dir>: the testrunner's switch state ("race=...
+# omit_vet=... build_path=... db_clone=..."; units.Modes) from the "gate
+# modes:" lines of every file in <dir> of a report branch but its ledger
+# (the rerun's log, plain or .gz), one distinct value per line. Prints
+# nothing when no file has one.
+legacy_modes() {
+  local ref=$1 dir=$2 p
+  git ls-tree -r --name-only "$ref" "$dir/" 2>/dev/null | while IFS= read -r p; do
+    case $p in
+      */ledger.tsv) continue ;;
+      *.gz) git cat-file blob "$ref:$p" | gzip -dc 2>/dev/null || true ;;
+      *) git cat-file blob "$ref:$p" ;;
+    esac
+  done | { grep -aoE 'gate modes: race=[a-z]+ omit_vet=[a-z]+ build_path=[a-z]+ db_clone=[a-z]+' || true; } |
+    sed 's/^gate modes: //' | sort -u
+}
+
+# adopt_legacy <ref> <branch> <leaf> <sha> <scope> <dest> <modes>: writes the
+# report directory <dest> from a report branch of the layout before
+# gate-shard.sh (gate-results/<dir>/ledger.tsv, no report.json): the ledger
+# unchanged, summary.md and env.txt when present, and report.json derived
+# from them (contract 9.2). report.json carries the run's modes (the "gate
+# modes:" line the testrunner logs, read from the branch's log by
+# legacy_modes), so gatedriver reports can check them against the shards
+# gate-shard.sh built (ModesAgree; v1.49.0 round 4, S-a: a flaky unit's
+# rerun report beside recorded shards had none and was refused). <modes> is
+# "required" for a report of the commit being recorded (a new record: no
+# modes line, or two different ones, is refused, and so is a rerun of host
+# checks only, which gate-shard.sh --host-only --only reruns) or "optional"
+# for a base's legacy rerun report (v1.48.x reports predate the line).
+# Prints the directory it read. Dies on anything else.
 adopt_legacy() {
-  local ref=$1 branch=$2 leaf=$3 sha=$4 scope=$5 dest=$6
+  local ref=$1 branch=$2 leaf=$3 sha=$4 scope=$5 dest=$6 want_modes=${7:?adopt_legacy: required or optional}
   local dirs=() d shard rscope host_class=cloud f
   mapfile -t dirs < <(git ls-tree --name-only "$ref" gate-results/ 2>/dev/null)
   [ ${#dirs[@]} -eq 1 ] || die "report branch $branch: --adopt-legacy wants exactly one directory under gate-results/, found ${#dirs[@]}"
@@ -633,6 +694,18 @@ adopt_legacy() {
   local rows="$tmp/adopt.rows"
   awk -F '\t' -v s="$sha" '!/^#/ && NF == 8 && $2 == s' "$dest/ledger.tsv" >"$rows"
   [ -s "$rows" ] || die "report branch $branch: $d/ledger.tsv has no row of $sha"
+  local modes nmodes
+  modes=$(legacy_modes "$ref" "$d")
+  nmodes=$(printf '%s' "$modes" | awk 'NF { n++ } END { print n + 0 }')
+  [ "$nmodes" -le 1 ] ||
+    die "report branch $branch: $d/ holds $nmodes different 'gate modes:' lines ($(printf '%s' "$modes" | paste -sd '|' -)): one report is one run of one set of switches"
+  if [ "$want_modes" = required ]; then
+    if ! awk -F '\t' '$1 !~ /^host:/ { u = 1 } END { exit !u }' "$rows"; then
+      die "report branch $branch: every row is a host check; rerun host checks with gate-shard.sh --host-only --only <checks>, which writes a host report, not --adopt-legacy"
+    fi
+    [ "$nmodes" -eq 1 ] ||
+      die "report branch $branch: no 'gate modes: race=... omit_vet=... build_path=... db_clone=...' line in any file of $d/, so the run's switches are unknown and the record could mix switch states unseen; push the rerun's whole testrunner log beside its ledger (go run ./tools/testrunner gate ... 2>&1 | tee $d/gate.log, docs/release-runbook.md)"
+  fi
   local units runs verdict started finished
   units=$(awk -F '\t' '!seen[$1]++ { n++ } END { print n + 0 }' "$rows")
   runs=$(awk -F '\t' '$7 != "" && !seen[$7]++ { print $7 }' "$rows" | jq -R . | jq -s .)
@@ -641,11 +714,38 @@ adopt_legacy() {
   finished=$(cut -f6 "$rows" | sort | tail -1)
   jq -n --arg sha "$sha" --arg shard "$shard" --arg scope "$rscope" --arg omit "$scope" --arg hc "$host_class" \
     --arg verdict "$verdict" --argjson runs "$runs" --argjson units "$units" --arg st "$started" --arg fin "$finished" \
+    --arg modes "$modes" \
     '{version: 1, purpose: "sbo-gate-shard-report-v1", sha: $sha, shard: $shard, scope: $scope,
       omit_scope: $omit, host_class: $hc, verdict: $verdict, runs: $runs, units: $units,
-      host_checks: [], started_at: $st, finished_at: $fin}' >"$dest/report.json" ||
+      host_checks: [], started_at: $st, finished_at: $fin}
+      + (if $modes == "" then {} else {modes: $modes} end)' >"$dest/report.json" ||
     die "cannot derive report.json for $branch"
   echo "$d"
+}
+
+# legacy_rerun_of <ref> <leaf> <base>: whether a base report branch with no
+# report.json is a legacy rerun report of the base (v1.48.2; gate-shard.sh
+# legacy_rerun is the same rule): a rerun-<name> branch holding exactly the
+# directory gate-results/<leaf>/ with a ledger.tsv of 8-field rows, every
+# one of the base (at least one). Prints "host" when every row is a host
+# check (not a base ledger for the runner, as a host report is not), else
+# "units"; prints the reason and fails otherwise.
+legacy_rerun_of() {
+  local ref=$1 leaf=$2 b=$3 dirs
+  [[ $leaf =~ ^rerun-[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "not a rerun-<name> report"; return 1; }
+  dirs=$(git ls-tree --name-only "$ref" gate-results/ 2>/dev/null)
+  [ "$dirs" = "gate-results/$leaf" ] || { echo "want exactly gate-results/$leaf/ in the layout before gate-shard.sh, found: ${dirs//$'\n'/ }"; return 1; }
+  git cat-file -e "$ref:gate-results/$leaf/ledger.tsv" 2>/dev/null || { echo "no ledger.tsv"; return 1; }
+  git show "$ref:gate-results/$leaf/ledger.tsv" | awk -F '\t' -v b="$b" '
+    /^#/ || NF == 0 { next }
+    NF != 8 { bad = "a row of " NF " fields, want 8"; exit }
+    $2 != b { bad = "a row of " $2; exit }
+    { n++; if ($1 !~ /^host:/) units++ }
+    END {
+      if (bad != "") { print bad; exit 1 }
+      if (n == 0) { print "no row of the base"; exit 1 }
+      print (units > 0 ? "units" : "host")
+    }'
 }
 
 # carry_inputs <sha> <base> <omit scope>: everything gatedriver reports
@@ -679,6 +779,9 @@ carry_inputs() {
   if git merge-base --is-ancestor "$base" "$sha"; then anc=(--base-is-ancestor); fi
   names=$(git diff --name-only --no-renames -z "$base" "$sha" | tr '\0' '\n') || die "cannot read the diff $base..$sha"
   changed=$(printf '%s\n' "$names" | awk 'NF { n++ } END { print n + 0 }')
+  # The diff's paths, for the host-check carry rule (gatedriver reports
+  # --changed-paths; the reads column of gate-host-checks.tsv).
+  printf '%s\n' "$names" | awk 'NF' >"$tmp/changed-paths.txt"
 
   git fetch --quiet --no-tags "$remote" "+refs/heads/claude/gate-results/$base10/*:$ns/base/*" ||
     die "cannot fetch the base's report branches claude/gate-results/$base10/* from $remote"
@@ -690,8 +793,21 @@ carry_inputs() {
   for ref in "${brefs[@]}"; do
     leaf=${ref##*/}
     [[ $leaf =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "base report branch $leaf: not a report name"
-    git cat-file -e "$ref:gate-results/$leaf/report.json" 2>/dev/null ||
-      die "base report branch claude/gate-results/$base10/$leaf has no gate-results/$leaf/report.json (a shard report of contract 9.2)"
+    if ! git cat-file -e "$ref:gate-results/$leaf/report.json" 2>/dev/null; then
+      # A legacy rerun report of the base (v1.48.2): adopted as build
+      # --adopt-legacy adopted it into the base's record, so the merge of
+      # the base's reports is the one its record was built from.
+      local lwhy
+      lwhy=$(legacy_rerun_of "$ref" "$leaf" "$base") ||
+        die "base report branch claude/gate-results/$base10/$leaf has no gate-results/$leaf/report.json (a shard report of contract 9.2), and is no legacy rerun report of the base: $lwhy"
+      adopt_legacy "$ref" "claude/gate-results/$base10/$leaf" "$leaf" "$base" "$scope" "$tmp/base-reports/$leaf" optional >/dev/null || exit 3
+      branches+=("$(printf 'base\tclaude/gate-results/%s/%s\t%s' "$base10" "$leaf" "$(git rev-parse "$ref^{commit}")")")
+      note "base report branch $leaf: a legacy rerun report of $base10 (no report.json, $lwhy rows), adopted"
+      if [ "$lwhy" = units ]; then
+        ledgers+=(--base-ledger "$tmp/base-reports/$leaf/ledger.tsv")
+      fi
+      continue
+    fi
     git archive --format=tar "$ref" "gate-results/$leaf" | tar -x -C "$tmp/bx" ||
       die "cannot extract gate-results/$leaf from claude/gate-results/$base10/$leaf"
     mv "$tmp/bx/gate-results/$leaf" "$tmp/base-reports/$leaf"
@@ -709,8 +825,27 @@ carry_inputs() {
   (cd "$bwt" && "${trcmd[@]}" gate --full --omit-scope "$scope" --list-units --home "$home") >"$tmp/base-expected.txt" ||
     die "listing the units of the base $base failed (${trcmd[*]} gate --list-units)"
   home=$(mktemp -d "$tmp/trhome.XXXXXX")
-  (cd "$wt" && "${trcmd[@]}" gate --rerun-failed-from "$base" ${ledgers[@]+"${ledgers[@]}"} --omit-scope "$scope" --list-units --home "$home") >"$tmp/must-run.txt" ||
+  # The skip record: the units the carried selection leaves out, each with
+  # its reason (gate --list-skipped), appended to reports.txt below. A
+  # runner older than the flag lists no skip record.
+  # The help text is captured whole before it is searched: `gate -h | grep
+  # -q` under pipefail let grep's early exit SIGPIPE the runner (141) and
+  # read as "no flag", which silently dropped the skip record (v1.49.0
+  # round 3, S3).
+  local skip=() trhelp
+  trhelp=$(cd "$wt" && "${trcmd[@]}" gate -h 2>&1) || true
+  case "$trhelp" in
+    *-list-skipped*) skip=(--list-skipped "$tmp/skipped.tsv") ;;
+    *) note "the runner has no gate --list-skipped (older than the skip record): reports.txt lists no skipped units" ;;
+  esac
+  rm -f "$tmp/skipped.tsv"
+  (cd "$wt" && "${trcmd[@]}" gate --rerun-failed-from "$base" ${ledgers[@]+"${ledgers[@]}"} --omit-scope "$scope" --list-units --home "$home" ${skip[@]+"${skip[@]}"}) >"$tmp/must-run.txt" ||
     die "listing the carried units of $sha from $base failed (${trcmd[*]} gate --rerun-failed-from --base-ledger --list-units; refused above, or a runner older than carried gates: --runner <a testrunner built from a newer checkout>)"
+  # A runner that takes the flag always writes the record (its "# skipped"
+  # header at least): none means it was lost.
+  if [ ${#skip[@]} -gt 0 ] && ! grep -q '^# skipped' "$tmp/skipped.tsv" 2>/dev/null; then
+    die "the runner takes gate --list-skipped but wrote no skip record ($tmp/skipped.tsv): the carried record would not say what it left out"
+  fi
   local aff all=()
   # affected --carry: the precise rule with carry mode's fail-safe rules
   # (scripts/ci/cipkgs/precise.go carryRules).
@@ -722,7 +857,8 @@ carry_inputs() {
   [ -s "$tmp/base-record.json" ] || die "the base's record was not fetched ($tmp/base-record.json)"
   carry_args=(--base "$base" --base-expected "$tmp/base-expected.txt" --base-reports "$tmp/base-reports"
     --base-record "$tmp/base-record.json"
-    --must-run "$tmp/must-run.txt" --changed-files "$changed" ${anc[@]+"${anc[@]}"} ${all[@]+"${all[@]}"})
+    --must-run "$tmp/must-run.txt" --changed-files "$changed" --changed-paths "$tmp/changed-paths.txt"
+    ${anc[@]+"${anc[@]}"} ${all[@]+"${all[@]}"})
 }
 
 cmd_build() {
@@ -819,7 +955,7 @@ cmd_build() {
     if ! git cat-file -e "$ref:gate-results/$leaf/report.json" 2>/dev/null; then
       [ "$adopt" = true ] ||
         die "report branch $branch has no gate-results/$leaf/report.json; it is not a shard report of contract 9.2 (a branch of the layout before gate-shard.sh needs --adopt-legacy)"
-      from=$(adopt_legacy "$ref" "$branch" "$leaf" "$sha" "$scope" "$tmp/reports/$leaf") || exit 3
+      from=$(adopt_legacy "$ref" "$branch" "$leaf" "$sha" "$scope" "$tmp/reports/$leaf" required) || exit 3
       adopted+=("$(printf '# adopted\t%s\t%s\t%s' "$leaf" "$(git rev-parse "$ref^{commit}")" "$from")")
       note "adopted $branch ($from, $(jq -r '"shard \(.shard), \(.units) units, \(.verdict)"' "$tmp/reports/$leaf/report.json"))"
       continue
@@ -841,8 +977,8 @@ cmd_build() {
 
   local hc="$wt/scripts/ci/gate-host-checks.tsv"
   if [ "$completed" = true ]; then
-    # A completed record is only ever a carried record's base, and host
-    # checks are never carried (L-445).
+    # A completed record is only ever a carried record's base (L-445), and a
+    # carried record runs every host check it has no passing base row of.
     hc="$tmp/no-host-checks.tsv"
     : >"$hc"
     note "--completed: a completed record (verdict GATE FAIL) at $rec_ns/$sha; no host check is expected"
@@ -884,6 +1020,13 @@ cmd_build() {
       printf '# branch\tcommit\treport branch\tbranch commit (the head'"'"'s carried shards, and the base'"'"'s full gate the carried units come from)\n'
       printf '%s\n' "${branches[@]}"
     } | awk -F '\t' -v h="$sha" -v b="$base" 'NR == 1 { print; next } { print "branch\t" ($1 == "head" ? h : b) "\t" $2 "\t" $3 }' >>"$tmp/out/reports.txt"
+    # Which units the carried selection skipped, and why (testrunner gate
+    # --list-skipped in this tree): the "# skipped" header, then one
+    # skipped<TAB>unit<TAB>reason line each.
+    if [ -s "$tmp/skipped.tsv" ]; then
+      cat "$tmp/skipped.tsv" >>"$tmp/out/reports.txt"
+      note "skip record: $(grep -c '^skipped' "$tmp/skipped.tsv" || true) unit(s) of the full listing left out, each with its reason, in reports.txt"
+    fi
   fi
 
   local commit
@@ -1021,10 +1164,35 @@ cmd_show() {
   git show "$ref:record.json" || die "the record of $1 has no record.json"
 }
 
+cmd_base_check() {
+  local sha="" base="" scope=release
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --omit-scope)
+        case ${2:-} in all) scope=release ;; distro) scope=gate ;; *) usage ;; esac
+        shift 2
+        ;;
+      *)
+        if [ -z "$sha" ]; then sha=$1; elif [ -z "$base" ]; then base=$1; else usage; fi
+        shift
+        ;;
+    esac
+  done
+  is_sha "$sha" && is_sha "$base" || usage
+  [ "$sha" != "$base" ] || { echo "the base is the commit itself"; exit 1; }
+  setup
+  local min why
+  min=$(min_units) || { echo "$min"; exit 1; }
+  why=$(base_verdict "$sha" "$base" "$scope" "$min" "$tmp" "$ns/tags" any)
+  echo "${why:-the base could not be checked}"
+  [ "$why" = ok ]
+}
+
 verb=${1:-}
 if [ $# -gt 0 ]; then shift; fi
 case $verb in
   check) cmd_check "$@" ;;
+  base-check) cmd_base_check "$@" ;;
   build) cmd_build "$@" ;;
   add-images) cmd_add_images "$@" ;;
   show) cmd_show "$@" ;;

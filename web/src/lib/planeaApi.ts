@@ -89,6 +89,13 @@ export interface AppSpanRow {
   provider_call?: string;
   /** That provider again when no model span covers the call. */
   uninstrumented_model_call?: string;
+  /** The span's instrumentation scope (`next.js`, `ai`, ...). */
+  scope_name?: string;
+  /** Which fix fits the uninstrumented call (vercel_ai_sdk | nodejs |
+   *  python | generic), beside uninstrumented_model_call. */
+  uninstrumented_hint?: string;
+  /** A Vercel AI SDK call recorded with no model under it. */
+  ai_sdk_no_model?: boolean;
 }
 
 export interface AppContentRow {

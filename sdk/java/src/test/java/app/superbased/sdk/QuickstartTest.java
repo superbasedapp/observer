@@ -464,13 +464,23 @@ class QuickstartTest extends SdkTestBase {
   }
 
   @Test
+  void the_online_link_is_the_explorer_canonical_link() {
+    String t = "4bf92f3577b34da6a3ce929d0e0e4736";
+    assertEquals(
+        "https://o/trajectories?trace=" + t + "&service=support+bot%26eu&model_calls=any",
+        FirstTrace.link("online", "https://o/", "support bot&eu", t));
+    assertEquals("https://o/trajectories?trace=" + t + "&model_calls=any", FirstTrace.link("online", "https://o", "", t));
+    assertEquals("http://l/apps/traces?trace=" + t, FirstTrace.link("local", "http://l", "svc", t));
+  }
+
+  @Test
   void the_tracker_under_both() {
     String a = "4bf92f3577b34da6a3ce929d0e0e4736";
     String b = "0af7651916cd43dd8448eb211c80319c";
     FirstTrace.Bases both = new FirstTrace.Bases("http://127.0.0.1:8081", "https://o", true);
     String[][] want = {
       {"online fails first, then local succeeds", "http://127.0.0.1:8081/apps/traces?trace=" + a},
-      {"local waits, online succeeds later", "https://o/trajectories?trace=" + a},
+      {"local waits, online succeeds later", "https://o/trajectories?trace=" + a + "&model_calls=any"},
       {"the first local success is kept", "http://127.0.0.1:8081/apps/traces?trace=" + a},
       {"a gate that says no ends it for good", ""},
     };
@@ -508,7 +518,7 @@ class QuickstartTest extends SdkTestBase {
     FirstTrace.terminal = () -> terminal;
     ByteArrayOutputStream buf = new ByteArrayOutputStream();
     FirstTrace.out = new PrintStream(buf, true, StandardCharsets.UTF_8);
-    Superbased.init(InitOptions.builder().exporter(InMemorySpanExporter.create()).build());
+    Superbased.init(InitOptions.builder().exporter(InMemorySpanExporter.create()).serviceName("first-trace-app").build());
     for (int i = 0; i < roots; i++) {
       try (SbSpan root = Superbased.span("root").start()) {
         if (i == 0) {
@@ -535,7 +545,7 @@ class QuickstartTest extends SdkTestBase {
     Env.set("CI", null);
     String[] id = new String[1];
     List<String> lines = firstTraceRun(dir, true, 3, id);
-    String link = "https://u-k7x2.superbased.app/trajectories?trace=" + id[0];
+    String link = "https://u-k7x2.superbased.app/trajectories?trace=" + id[0] + "&service=first-trace-app&model_calls=any";
     assertEquals(List.of(FirstTrace.PREFIX + link), lines);
     assertEquals(link, Superbased.diagnostics().get("first_trace_link"));
     assertFalse(logs.stream().anyMatch(l -> l.contains("first trace")), "the line went to the logger");

@@ -1,0 +1,33 @@
+{
+  "_doc": "setup's error codes (the --json document's error.code) and their exits, one vocabulary for the Python and the TypeScript setup (v1.49.0 round 3, lane sdk: the two had drifted into different names for the same stop). Both SDKs' SETUP_ERROR_CODES equal this table (sdk/typescript/test/setup.test.mjs, sdk/python/tests/test_setup.py). A code an SDK has no path to is still in its table: the table is what a script reading --json may see. The device sign-in also passes the cloud's or the organization's own code through (plan_required, not_a_member and the like); a stop that names no code of its own is device_flow. Exits: 1 unexpected, 2 a person decides or must act, 3 refused, 4 environment or usage.",
+  "since": "v1.49.0",
+  "error_codes": {
+    "usage": { "exit": 4, "means": "an unknown flag, two destination flags, a bad --team, a non-loopback --node-url" },
+    "self_hosted": { "exit": 4, "means": "--org-url names a self-hosted organization (use an admin-issued key)" },
+    "no_supported_language": { "exit": 4, "means": "no project in this SDK's language here (the message names the other language's command)" },
+    "package_manager_missing": { "exit": 4, "means": "the project's package manager is not on PATH" },
+    "install_failed": { "exit": 4, "means": "the package manager failed (run the printed command yourself)" },
+    "cloud_url": { "exit": 4, "means": "the cloud address is not usable (it must be https)" },
+    "no_credential_path": { "exit": 4, "means": "no place for the SDK key file (set SUPERBASED_CREDENTIAL_FILE)" },
+    "write_failed": { "exit": 4, "means": "the SDK key file could not be written" },
+    "bad_server_url": { "exit": 4, "means": "the cloud named an organization address setup cannot use" },
+    "bad_gateway_url": { "exit": 4, "means": "the organization named a gateway address setup cannot use" },
+    "rate_limited": { "exit": 4, "means": "the organization is limiting requests (run setup again in a minute)" },
+    "observer_not_answering": { "exit": 4, "means": "this computer's Observer did not answer (its AI Apps status)" },
+    "enable_failed": { "exit": 4, "means": "turning AI Apps on failed" },
+    "declined": { "exit": 2, "means": "a person said no (to turning AI Apps on, or in the browser)" },
+    "waiting_for_enable": { "exit": 2, "means": "AI Apps is still off on this computer" },
+    "local_not_running": { "exit": 4, "means": "--local, but Observer is not running (start it)" },
+    "local_no_observer": { "exit": 4, "means": "--local, but Observer is not installed" },
+    "observer_not_running": { "exit": 4, "means": "no destination flag, Observer not running and no terminal to ask" },
+    "observer_not_running_declined": { "exit": 2, "means": "no destination flag, Observer not running, and the online dashboard declined" },
+    "hello_failed": { "exit": 4, "means": "the hello trace could not be sent" },
+    "arrival": { "exit": 4, "means": "the hello trace was refused on arrival (the message says why)" },
+    "unauthorized": { "exit": 3, "means": "the organization did not accept the SDK key" },
+    "plan_refusal": { "exit": 3, "means": "the plan or the month's allowance refused the traces" },
+    "expired": { "exit": 2, "means": "the sign-in request expired before it was approved" },
+    "device_flow": { "exit": 4, "means": "the device sign-in failed without a code of its own" },
+    "interrupted": { "exit": 2, "means": "stopped (Ctrl-C)" },
+    "unexpected": { "exit": 1, "means": "anything else (the message says what)" }
+  }
+}

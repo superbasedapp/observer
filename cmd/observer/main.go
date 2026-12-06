@@ -19,10 +19,12 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/db"
+	"github.com/marmutapp/superbased-observer/internal/docextractproc"
 	extrunhost "github.com/marmutapp/superbased-observer/internal/extrun/host"
 	"github.com/marmutapp/superbased-observer/internal/freshness"
 	"github.com/marmutapp/superbased-observer/internal/identity"
 	"github.com/marmutapp/superbased-observer/internal/platform/crossmount"
+	"github.com/marmutapp/superbased-observer/internal/promptturn"
 	"github.com/marmutapp/superbased-observer/internal/store"
 	"github.com/marmutapp/superbased-observer/internal/watcher"
 )
@@ -45,6 +47,14 @@ func main() {
 	if code, ok := extrunhost.TrampolineDispatch(os.Args); ok {
 		os.Exit(code)
 	}
+	// The file-extraction child (internal/docextractproc): this binary run
+	// to read one attached file under its own resource limits. It runs
+	// before any other start-up work and never reaches cobra.
+	if code, ok := docextractproc.Dispatch(os.Args); ok {
+		os.Exit(code)
+	}
+	// The node proxy has one tenant, so it gets every file-read slot.
+	installFileExtraction(promptturn.MaxConcurrentFileReads)
 	// L-168 (ii): the proxy socket a restarting daemon handed over arrives
 	// without close-on-exec; claim it before this process can start any
 	// child, so none inherits it (proxy_handover.go).

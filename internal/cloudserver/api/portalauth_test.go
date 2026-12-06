@@ -11,10 +11,12 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/api"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/cloudtestpg"
@@ -44,10 +46,34 @@ func (fakeWorkOSVerifier) Verify(_ context.Context, raw string) (identity.Identi
 		return identity.Identity{}, identity.ErrInvalidToken
 	}
 	sub := strings.TrimPrefix(raw, prefix)
+	// The AuthKit session id (the access token's sid claim), so sign-out can
+	// end it (PORTAL-LOGOUT-1) and the sign-in time can tell a new AuthKit
+	// session from a silent reuse (STEPUP-3). "wtok:<subject>~<sid>" names it
+	// ("~" alone: no sid); otherwise it is "session_<subject>".
+	// A "^<unix seconds>" tail names the token's auth_time claim
+	// (newCodeWithAuthTime; RV2-AU-1); without it the token carries none.
+	// "^!" names a token whose auth_time the real verifier would not believe
+	// (identity.Identity.AuthTimeImplausible: dropped to zero; r4 S3).
+	var authTime time.Time
+	implausible := false
+	if strings.HasSuffix(sub, "^!") {
+		sub, implausible = strings.TrimSuffix(sub, "^!"), true
+	}
+	if i := strings.IndexByte(sub, '^'); i >= 0 {
+		sec, err := strconv.ParseInt(sub[i+1:], 10, 64)
+		if err != nil {
+			return identity.Identity{}, identity.ErrInvalidToken
+		}
+		sub, authTime = sub[:i], time.Unix(sec, 0).UTC()
+	}
+	sid := "session_" + sub
+	if i := strings.IndexByte(sub, '~'); i >= 0 {
+		sub, sid = sub[:i], sub[i+1:]
+	}
 	if sub == "" {
 		return identity.Identity{}, identity.ErrInvalidToken
 	}
-	return identity.Identity{Provider: "workos", Subject: sub}, nil
+	return identity.Identity{Provider: "workos", Subject: sub, SessionID: sid, AuthTime: authTime, AuthTimeImplausible: implausible}, nil
 }
 
 // fakeWorkOS is a stand-in AuthKit token endpoint. Codes are SINGLE-USE (WorkOS
@@ -116,8 +142,15 @@ func newFakeWorkOS(t *testing.T, secret string) *fakeWorkOS {
 		// The code encodes the subject: "code-<subject>[@<nonce>]". The optional
 		// @nonce suffix makes a code unique per exchange (WorkOS codes are
 		// single-use) without changing which user it authenticates.
+		// A "~<sid>" suffix on the subject names the AuthKit session id the
+		// token carries (newCodeWithSession); it rides into the access token
+		// and is cut off everything else.
 		subject := strings.TrimPrefix(code, "code-")
 		if i := strings.IndexByte(subject, '@'); i >= 0 {
+			subject = subject[:i]
+		}
+		tokenSubject := subject
+		if i := strings.IndexByte(subject, '~'); i >= 0 {
 			subject = subject[:i]
 		}
 		// The authenticate response carries the USER object alongside the token —
@@ -128,7 +161,7 @@ func newFakeWorkOS(t *testing.T, secret string) *fakeWorkOS {
 		verifiedField := f.emailVerifiedField
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"access_token":"wtok:` + subject + `",` +
+		_, _ = w.Write([]byte(`{"access_token":"wtok:` + tokenSubject + `",` +
 			`"user":{"id":"user_` + subject + `","email":"` + subject + `@example.test",` +
 			`"first_name":"Ada","last_name":"Lovelace"` + verifiedField + `}}`))
 	}))
@@ -142,6 +175,25 @@ var codeCounter atomic.Int64
 // deliberately replay a code reuse the returned string.
 func newCode(subject string) string {
 	return fmt.Sprintf("code-%s@%d", subject, codeCounter.Add(1))
+}
+
+// newCodeWithSession is newCode whose access token carries AuthKit session id
+// sid ("" for a token with no sid). The same sid on two codes is AuthKit
+// answering the second sign-in from the session the first one opened.
+func newCodeWithSession(subject, sid string) string {
+	return fmt.Sprintf("code-%s~%s@%d", subject, sid, codeCounter.Add(1))
+}
+
+// newCodeWithAuthTime is newCodeWithSession whose access token also carries
+// the auth_time claim at (RV2-AU-1).
+func newCodeWithAuthTime(subject, sid string, at time.Time) string {
+	return fmt.Sprintf("code-%s~%s^%d@%d", subject, sid, at.Unix(), codeCounter.Add(1))
+}
+
+// newCodeWithImplausibleAuthTime is newCodeWithSession whose access token
+// carried an auth_time the verifier did not believe (r4 S3).
+func newCodeWithImplausibleAuthTime(subject, sid string) string {
+	return fmt.Sprintf("code-%s~%s^!@%d", subject, sid, codeCounter.Add(1))
 }
 
 func (f *fakeWorkOS) verifier() string {
@@ -171,15 +223,34 @@ func newWorkOSHarness(t *testing.T, enabled bool) *workosHarness {
 // injected, for tests that assert what the server logs.
 func newWorkOSHarnessWithLogger(t *testing.T, enabled bool, logger *slog.Logger) *workosHarness {
 	t.Helper()
+	return newWorkOSHarnessOpts(t, enabled, logger, nil)
+}
+
+// newWorkOSHarnessAt is newWorkOSHarness on the server clock now.
+func newWorkOSHarnessAt(t *testing.T, now func() time.Time) *workosHarness {
+	t.Helper()
+	return newWorkOSHarnessOpts(t, true, nil, now)
+}
+
+func newWorkOSHarnessOpts(t *testing.T, enabled bool, logger *slog.Logger, now func() time.Time, more ...func(*api.Options)) *workosHarness {
+	t.Helper()
 	fake := newFakeWorkOS(t, testWorkOSSecret)
 	h := newHarnessWith(t, harnessSetup{opts: func(o *api.Options) {
 		o.Verifier = fakeWorkOSVerifier{}
 		o.Logger = logger
+		if now != nil {
+			o.Now = now
+		}
 		o.PortalWorkOSEnabled = enabled
 		o.WorkOSClientID = "client_test"
 		o.WorkOSAPIKey = testWorkOSSecret
 		o.WorkOSAuthorizeURL = fake.srv.URL + "/authorize"
 		o.WorkOSTokenURL = fake.srv.URL + "/token"
+		// Applied last, so a test can replace any default above (the
+		// verifier included).
+		for _, m := range more {
+			m(o)
+		}
 	}})
 	return &workosHarness{harness: h, workos: fake}
 }

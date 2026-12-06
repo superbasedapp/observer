@@ -249,8 +249,8 @@ test("destination_sdk_file", { skip: skip || (!unix && "the refused case uses un
 
 // --- first_trace_link ---------------------------------------------------------
 
-function fakeRoot(traceId) {
-  return { spanContext: () => ({ traceId, spanId: "00f067aa0ba902b7" }) };
+function fakeRoot(traceId, service) {
+  return { spanContext: () => ({ traceId, spanId: "00f067aa0ba902b7" }), resource: { attributes: service ? { "service.name": service } : {} } };
 }
 
 test("first_trace_link", { skip }, async () => {
@@ -266,7 +266,7 @@ test("first_trace_link", { skip }, async () => {
     // SDK-held file's or discovery's dashboard_url; none under record 1.
     runtime.dashboardUrl = c.record === "sdk_file" || c.record === "machine" ? (c.dashboard_url ?? "") : "";
     for (const e of c.exports) {
-      const span = [fakeRoot(e.trace_id)];
+      const span = [fakeRoot(e.trace_id, c.service ?? "")];
       if (e.local) noteExported(span, "local", e.local === "ok");
       if (e.online === "ok" || e.online === "failed") noteExported(span, "online", e.online === "ok");
       else if (e.online) {

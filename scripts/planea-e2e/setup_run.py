@@ -9,7 +9,9 @@ person the approval line `setup` prints, and checks what the plan promises
 3.5 and 3.8):
 
 - setup exits 0 with a `done` phase whose `trace_url` is the organization's
-  `/trajectories?trace=<32 hex>`;
+  canonical Explorer link, `/trajectories?trace=<32 hex>[&service=<service>]
+  &model_calls=any&from=connect` (v1.49.0: setup's hello link, agreed with
+  the dashboard; sdk-api-surface.md section 16);
 - the key file exists, is a regular file readable by this user alone, in a
   folder only this user can open (Windows: present, ownership not checked);
 - no line setup printed, no `--json` object and nothing the app printed holds
@@ -79,8 +81,13 @@ SECRET_FIELDS = frozenset({"key", "api_key", "secret", "device_code", "redeem_se
 AI_GATEWAY_WORDS = re.compile(r"ai[ _-]?gateway|SUPERBASED_AI_GATEWAY|gateway_endpoint|gatewayEndpoint|/ai/", re.I)
 
 # The link setup prints when the trace arrived: the organization's dashboard,
-# its trajectories page, one trace id (plan 2.1, 3.8).
-TRACE_URL = re.compile(r"^https://[a-z0-9][a-z0-9-]*\.superbased\.app/trajectories\?trace=[0-9a-f]{32}$")
+# its AI apps Explorer on one trace id (plan 2.1, 3.8), in the canonical form
+# (v1.49.0 round 4): the app's service when it has one (form-encoded),
+# model_calls=any (the hello makes no model call) and the arrival card's
+# from=connect, in that order (hello.py onlineHelloLink, hello.ts).
+TRACE_URL = re.compile(
+    r"^https://[a-z0-9][a-z0-9-]*\.superbased\.app/trajectories\?trace=[0-9a-f]{32}"
+    r"(?:&service=[A-Za-z0-9._~%+-]+)?&model_calls=any&from=connect$")
 
 # The line the SDK prints for a process's first trace (plan 3.8, ruling R12).
 FIRST_TRACE_LINE = re.compile(r"superbased: first trace from this process: (\S+)")

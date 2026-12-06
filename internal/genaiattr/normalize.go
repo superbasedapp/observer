@@ -34,16 +34,28 @@ var RouterModelPrefixes = map[string]bool{
 	"dashscope": true, "moonshot": true, "github": true,
 }
 
+// QualifiedOnlyModelNames are model names that mean nothing, or the wrong
+// thing, without the provider segment in front of them: a router's own
+// pseudo-models named after a price tier. "openrouter/free" is OpenRouter's
+// router over its free models; stripped to "free" it reads like a price on
+// every trace surface. NormalizeModel keeps the segment in front of one of
+// these (compared lower-cased).
+var QualifiedOnlyModelNames = map[string]bool{
+	"free": true, "paid": true, "premium": true,
+}
+
 // NormalizeModel strips every leading router provider segment
 // (RouterModelPrefixes) from a model name, so a model reached through a router
 // groups, filters and prices under the provider's own id. A name with no such
 // segment is returned unchanged; a name that is only a prefix ("openai/") is
-// returned unchanged too.
+// returned unchanged too; and a segment whose remainder is a name in
+// QualifiedOnlyModelNames is kept ("openrouter/free" stays as is).
 func NormalizeModel(raw string) string {
 	m := strings.TrimSpace(raw)
 	for {
 		head, rest, ok := strings.Cut(m, "/")
-		if !ok || rest == "" || !RouterModelPrefixes[strings.ToLower(head)] {
+		if !ok || rest == "" || !RouterModelPrefixes[strings.ToLower(head)] ||
+			QualifiedOnlyModelNames[strings.ToLower(rest)] {
 			return m
 		}
 		m = rest

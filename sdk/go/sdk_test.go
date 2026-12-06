@@ -232,8 +232,19 @@ func TestGatewayTransport(t *testing.T) {
 	}
 	resp.Body.Close()
 	sp.End()
-	if seen.Get(HeaderUser) != "kept" || seen.Get(HeaderService) != "bot" || !strings.HasPrefix(seen.Get(HeaderRequestID), "sdk-") {
+	// v1.49.0 lane app: off the machine's /up/<lane> app lane the key's
+	// binding names the service, so no X-Superbased-Service.
+	if seen.Get(HeaderUser) != "kept" || seen.Get(HeaderService) != "" || !strings.HasPrefix(seen.Get(HeaderRequestID), "sdk-") {
 		t.Fatalf("%v", seen)
+	}
+	req2, _ := http.NewRequestWithContext(ctx, "POST", srv.URL+"/up/cove/v1/chat/completions", nil)
+	resp2, err := (&http.Client{Transport: GatewayTransport(nil)}).Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if seen.Get(HeaderService) != "bot" {
+		t.Fatalf("machine app lane: service header = %q, want bot", seen.Get(HeaderService))
 	}
 	if lastSpanAttrs(t, mem)[keyRequestID] != "gw-1" {
 		t.Fatal("request_id not stamped")
@@ -274,5 +285,42 @@ func TestDiagnosticsNeverCarryTheKey(t *testing.T) {
 	d := GetDiagnostics()
 	if strings.Contains(strings.Join(append(d.Warnings, d.Degraded, d.LastError), " "), "secret") || d.CredentialSource != "argument" {
 		t.Fatalf("%+v", d)
+	}
+}
+
+// TestSendsServiceHeader: only the machine's loopback /up/<lane> app lane
+// takes the service from the request (v1.49.0 lane app).
+func TestSendsServiceHeader(t *testing.T) {
+	for url, want := range map[string]bool{
+		"http://127.0.0.1:8820/up/cove/v1":           true,
+		"http://localhost:8820/up/cove":              true,
+		"http://[::1]:8820/up/x/v1/chat/completions": true,
+		"http://127.0.0.1:8820/v1":                   false,
+		"https://org.example/ai/openai/v1":           false,
+		"https://org.example/up/cove/v1":             false,
+		"::not a url":                                false,
+	} {
+		if got := SendsServiceHeader(url); got != want {
+			t.Errorf("SendsServiceHeader(%q) = %v, want %v", url, got, want)
+		}
+	}
+}
+
+// r2-app review S5: GatewayHeaders (no URL) never carries
+// X-Superbased-Service, since the organization's AI gateway refuses a service
+// the key is not bound to; GatewayHeadersFor carries it on the machine's app
+// lane only.
+func TestGatewayHeadersSendTheServiceOnlyWithALaneURL(t *testing.T) {
+	setup(t)
+	memInit(t, Options{ServiceName: "bot"})
+	ctx := context.Background()
+	if v, ok := GatewayHeaders(ctx)[HeaderService]; ok {
+		t.Fatalf("GatewayHeaders: service header %q without a URL", v)
+	}
+	if v, ok := GatewayHeadersFor(ctx, "https://org.example/ai/openai/v1/chat/completions")[HeaderService]; ok {
+		t.Fatalf("org gateway: service header %q", v)
+	}
+	if got := GatewayHeadersFor(ctx, "http://127.0.0.1:8820/up/cove/v1/chat/completions")[HeaderService]; got != "bot" {
+		t.Fatalf("app lane: service header = %q, want bot", got)
 	}
 }

@@ -681,14 +681,21 @@ async function fetchSession(): Promise<SessionResult | null> {
 }
 
 /** logout ends the session server-side then clears the in-memory CSRF token
- * and tells other open tabs to sign out too. */
-export async function logout(): Promise<void> {
+ * and tells other open tabs to sign out too. It returns the identity
+ * provider's own sign-out URL when the server returned one (PORTAL-LOGOUT-1),
+ * else null; the caller sends the browser to
+ * signInModel.signOutDestination(it), so the provider's session ends too and
+ * another account can sign in. */
+export async function logout(): Promise<string | null> {
+  let logoutUrl: string | undefined;
   try {
-    await mutate<void>("/portal/auth/logout", "POST");
+    const res = await mutate<{ status?: string; logout_url?: string } | undefined>("/portal/auth/logout", "POST");
+    logoutUrl = res?.logout_url;
   } finally {
     clearCsrf();
     broadcastSignedOut();
   }
+  return logoutUrl ?? null;
 }
 
 export function getOverview(): Promise<Overview> {

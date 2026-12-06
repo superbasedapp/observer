@@ -28,6 +28,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/models"
 	"github.com/marmutapp/superbased-observer/internal/ownagent"
 	"github.com/marmutapp/superbased-observer/internal/procmodel"
+	"github.com/marmutapp/superbased-observer/internal/promptturn"
 	"github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 )
 
@@ -346,6 +347,11 @@ type Options struct {
 	// the end-user identity from (org-hosted-app model). Empty ⇒ no per-end-
 	// user identity is threaded from the proxy path.
 	AdmissionUserHeader string
+	// AdmissionSkipDocuments turns off reading the text of attached
+	// documents in the admission view ([observability.admission]
+	// read_files = false): they are then unaccounted content. The zero
+	// value reads them (operator ruling RU-5).
+	AdmissionSkipDocuments bool
 	// AppLanes hardens the /up/<id> hosted-app lanes as the machine's local
 	// app lane (applane.go, hosted AI gateway plan L7). The zero value keeps
 	// the pre-L7 behavior except the request-id and service header reads.
@@ -645,10 +651,14 @@ type Proxy struct {
 	egressReporter      EgressReporter
 	egressBreaker       *egressBreaker
 	admissionUserHeader string
-	appLanes            AppLaneOptions // the local app lane (Options.AppLanes)
-	cost                CostComputer
-	obsLog              ObserverLogSink
-	sessions            SessionResolver
+	// admissionFiles is the admission view's file settings: document
+	// reading on unless the options turned it off, and the process's
+	// content-digest cache of read files (r3 files S6).
+	admissionFiles promptturn.ViewOptions
+	appLanes       AppLaneOptions // the local app lane (Options.AppLanes)
+	cost           CostComputer
+	obsLog         ObserverLogSink
+	sessions       SessionResolver
 	// ownAgentSink / ownAgents: own-agent capture (ownagent.go). Both nil
 	// when Options.OwnAgentSessions is nil.
 	ownAgentSink OwnAgentSessionSink
@@ -946,6 +956,7 @@ func New(opts Options) (*Proxy, error) {
 		gatewayAlerter:      opts.GatewayFleetAlerter,
 		egressBreaker:       newEgressBreaker(),
 		admissionUserHeader: opts.AdmissionUserHeader,
+		admissionFiles:      admissionFileOptions(opts.AdmissionSkipDocuments),
 		appLanes:            opts.AppLanes,
 		cost:                opts.CostComputer,
 		obsLog:              opts.ObserverLog,

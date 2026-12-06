@@ -29,6 +29,15 @@ CONTRACT = os.environ.get("SUPERBASED_CONTRACT_DIR") or os.path.join(HERE, "..",
 FIXTURES = os.path.join(CONTRACT, "fixtures", "setup")
 
 
+
+def one_document(out: str) -> dict:
+    """setup --json's one document (v1.49.0, CV2-8): exactly one JSON line."""
+    lines = [x for x in out.splitlines() if x.strip()]
+    assert len(lines) == 1, lines
+    doc = json.loads(lines[0])
+    assert list(doc) == ["api_version", "command", "ok", "exit", "phases", "result", "error"], doc
+    return doc
+
 def fixture(name):
     path = os.path.join(FIXTURES, name + ".json")
     if not os.path.exists(path):
@@ -100,7 +109,9 @@ def test_destination_row_details():
     assert P.choose(F(answered=True, signed_in=True, apps_on=True)).machine_key
     stop = P.choose(F(flag="local"))
     assert (stop.stop, stop.exit_code) == (P.STOP_INSTALL_OBSERVER, P.EXIT_ENVIRONMENT)
-    assert P.after_ask_online("online").device_flow and P.after_ask_online("").exit_code == P.EXIT_ENVIRONMENT
+    # A "no" to the online dashboard waits for a person (start Observer), the
+    # TypeScript setup's exit too (sdk/contract/setup-error-codes.json).
+    assert P.after_ask_online("online").device_flow and P.after_ask_online("").exit_code == P.EXIT_WAITING
     assert P.choose(F()).device_flow and P.choose(F(answered=True, apps_on=False)).enable
     assert P.after_ask("both").device_flow and P.after_ask("local").destination == "local"
 
@@ -444,7 +455,7 @@ def test_online_end_to_end(world, monkeypatch):
     d = deps(install=lambda cmd, cwd: installs.append((cmd, cwd)) or (0, "ok"))
     code, out, err = run(["--json"], d)
     assert code == P.EXIT_DONE, out + err
-    events = [json.loads(line) for line in out.splitlines()]
+    events = one_document(out)["phases"]
     phases = [e["phase"] for e in events]
     assert phases[0] == "detect" and phases[-1] == "done"
     for p in ("destination", "install", "approve", "credential", "hello", "next"):
@@ -454,6 +465,8 @@ def test_online_end_to_end(world, monkeypatch):
     (cred,) = [e for e in events if e["phase"] == "credential"]
     assert cred["written"] is True and cred["path"] == str(world.cred)
     assert done["trace_url"].startswith("https://u-k7x2.superbased.app/trajectories?trace=")
+    # CV3-3: Explorer on the app's service, traces without a model call shown, the arrival card.
+    assert re.search(r"trajectories\?trace=[0-9a-f]{32}&service=[^&]+&model_calls=any&from=connect$", done["trace_url"]), done["trace_url"]
     # The install used the project's own tool with the detected extra.
     assert installs and installs[0][0][-1] == "superbased-sdk[openai]>=" + sb.__version__
     # The create body: the fixture's shape, the redeem hash of the secret the redeem sends.
@@ -500,7 +513,7 @@ def test_key_only_skips_python_detection_install_and_init_line(world, tmp_path, 
     d = deps(runner=lambda *a: called.append(a) or (0, "[]"), install=lambda cmd, cwd: called.append(cmd) or (0, ""))
     code, out, err = run(["--key-only", "--json"], d)
     assert code == 0, out + err
-    phases = [json.loads(line)["phase"] for line in out.splitlines()]
+    phases = [e["phase"] for e in one_document(out)["phases"]]
     assert "detect" not in phases and "install" not in phases and "next" not in phases
     assert "approve" in phases and "credential" in phases and "hello" in phases and phases[-1] == "done"
     assert called == []
@@ -622,7 +635,8 @@ def test_a_bad_flag_is_exit_4_not_waiting():
     assert code == P.EXIT_ENVIRONMENT == P.EXIT_USAGE and "--nope" in out
     code, out, err = run(["--local", "--online", "--json"])
     assert code == P.EXIT_ENVIRONMENT
-    assert json.loads(out.splitlines()[-1])["phase"] == "error"
+    doc = one_document(out)
+    assert doc["phases"][-1]["phase"] == "error" and doc["error"]["code"] == "usage" and doc["ok"] is False
 
 
 # --- this computer (3.7) ---------------------------------------------------------------------
@@ -868,7 +882,7 @@ def test_status_never_prints_the_key(world):
     sb._reset_for_tests()
     code, out, err = run(["--status", "--json"])
     assert code == 0
-    ev, done = [json.loads(line) for line in out.splitlines()]
+    ev, done = one_document(out)["phases"]
     assert done == {"phase": "done", "trace_url": "", "exit": 0}
     assert ev["phase"] == "status" and ev["sdk_file"]["state"] == "used" and ev["destination"] == "online"
     assert ev["credential_source"] == "sdk_file"
@@ -946,8 +960,7 @@ def test_secrecy_and_names(world, args, setup, caplog):
     hit = AI_GATEWAY.search(everything)
     assert not hit, everything[max(0, hit.start() - 200): hit.end() + 80]
     if "--json" in args:
-        for line in out.splitlines():
-            json.loads(line)
+        one_document(out)
 
 
 def test_an_exception_never_carries_a_secret(world, monkeypatch):
@@ -1012,12 +1025,13 @@ def test_output_folds_people_lines_only_after_the_guard():
     o.warn(LONG_HELP)
     o.warn(LONG_HELP, fold=False)
     o.event("hello", message=LONG_HELP)
+    o.finish("setup", 0)
     people = err.getvalue().splitlines()
     assert secret[5:] not in err.getvalue() and "[redacted]" in err.getvalue()
     assert all(len(x) <= 40 or len(x.split()) == 1 for x in people[: -1])
     assert people[-1] == LONG_HELP  # fold=False: as it is
-    (event,) = out.getvalue().splitlines()  # the JSON line is never folded
-    assert json.loads(event)["message"] == LONG_HELP
+    (event,) = out.getvalue().splitlines()  # the JSON document is never folded
+    assert json.loads(event)["phases"][0]["message"] == LONG_HELP
 
 
 def test_setup_sources_never_name_the_ai_gateway_or_the_machine_credential_route():
@@ -1183,3 +1197,73 @@ def test_online_setup_writes_the_seam_lines_from_the_mint_answer(world):
     # The redeem asked for a key bound to the app setup found.
     redeems = [r for r in world.org.requests if r["path"] == "/api/agent/sdk-credential/grant"]
     assert redeems and all(r["body"]["service"] == "support-bot" for r in redeems)
+
+
+# --- v1.49.0 lane sdk: --dry-run, scopes, --replace's warning, --help (CV2-8) ------------------
+
+
+def test_dry_run_json_sends_nothing_and_writes_one_document(world):
+    """--dry-run --json: no device flow, no key file, no hello; one document."""
+    installs = []
+    code, out, err = run(["--dry-run", "--json"], deps(install=lambda cmd, cwd: installs.append(cmd) or (0, "")))
+    assert code == P.EXIT_DONE, out + err
+    doc = one_document(out)
+    assert doc["ok"] is True and doc["error"] is None
+    assert doc["phases"][-1]["phase"] == "done" and doc["phases"][-1]["dry_run"] is True
+    assert not world.cloud.requests, "no device flow"
+    assert not [r for r in world.org.requests if r["path"] == "/v1/traces"], "no hello"
+    assert not world.cred.exists() and not installs
+
+
+def test_dry_run_with_status_is_a_usage_error():
+    code, out, _ = run(["--dry-run", "--status", "--json"])
+    assert code == P.EXIT_USAGE and one_document(out)["error"]["code"] == "usage"
+
+
+def test_the_minted_keys_scopes_are_printed(world):
+    code, out, err = run(["--online", "--no-browser"])
+    assert code == 0, out + err
+    assert "Its scopes: admit, sdk:read, sdk:write (" in out
+    code, out, err = run(["--online", "--replace", "--json"])
+    (cred,) = [e for e in one_document(out)["phases"] if e["phase"] == "credential"]
+    assert cred["scopes"] == ["admit", "sdk:read", "sdk:write"]
+
+
+def test_replace_warns_that_it_revokes_the_old_key(world):
+    assert run(["--online"])[0] == 0
+    sb._reset_for_tests()
+    world.polls = ["approved_with_grant"]
+    code, out, err = run(["--online", "--replace", "--json"])
+    assert code == 0, out + err
+    (ev,) = [e for e in one_document(out)["phases"] if e["phase"] == "replace"]
+    assert ev["revokes_key_id"] == "00000000000000000000000000000001"
+    code, out, err = run(["--online", "--replace", "--dry-run"])
+    assert "is revoked once the new key is made" in out + err
+
+
+def test_setup_help_documents_stdout_stderr_and_the_error_codes(capsys):
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["--help"])
+    text = capsys.readouterr().out
+    assert "--dry-run" in text and "REVOKED" in text
+    assert "exactly one JSON document" in text
+    for code in cli.SETUP_ERROR_CODES:
+        assert code in text, code
+
+
+def test_setup_error_codes_are_the_contracts():
+    # One vocabulary with the TypeScript setup (v1.49.0 round 3): the two had
+    # drifted into different names (file_write / write_failed, not_sent /
+    # hello_failed, start_observer / local_not_running, ...).
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "contract", "setup-error-codes.json")
+    with open(path, encoding="utf-8") as f:
+        contract = json.load(f)["error_codes"]
+    assert cli.SETUP_ERROR_CODES == {k: (v["exit"], v["means"]) for k, v in contract.items()}
+    assert (P.STOP_START_OBSERVER, P.STOP_INSTALL_OBSERVER, P.STOP_NOT_RUNNING, P.STOP_NOT_RUNNING_DECLINED) == (
+        "local_not_running",
+        "local_no_observer",
+        "observer_not_running",
+        "observer_not_running_declined",
+    )
+    for stop in (P.STOP_START_OBSERVER, P.STOP_INSTALL_OBSERVER, P.STOP_NOT_RUNNING, P.STOP_NOT_RUNNING_DECLINED):
+        assert stop in contract, stop

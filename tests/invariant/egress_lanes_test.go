@@ -538,6 +538,7 @@ var egressLanes = []egressLane{
 	{ID: "processobs", Pkg: "internal/processobs", Kind: egressAddress, Reaches: "endpoint formatting"},
 	{ID: "processbridge.setup", Pkg: "internal/processbridge/setup", Kind: egressAddress, Reaches: "endpoint parsing"},
 	{ID: "ingest.hostguard", Pkg: "internal/ingest/hostguard", Kind: egressAddress, Reaches: "Host header and peer address checks"},
+	{ID: "docextract", Pkg: "internal/docextract", Kind: egressAddress, Reaches: "golang.org/x/net/html as an HTML tokenizer for attached files (no link a document names is fetched; the file-extraction child links no dialing package, docextract_child_test.go; FILES-READ-1, FILES-PROC-1)", Pins: []string{"docextract_child_test.go"}},
 	// The InstaBox hosted row: its REST API and the terminal WebSocket on
 	// the same origin (no SSH, no vendor CLI).
 	{

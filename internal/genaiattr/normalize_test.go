@@ -21,6 +21,14 @@ func TestNormalizeModel(t *testing.T) {
 		{"anthropic.claude-3-5-sonnet", "anthropic.claude-3-5-sonnet"},
 		{"openai/", "openai/"},
 		{"", ""},
+		// A router pseudo-model named after a price tier keeps its
+		// provider segment (QualifiedOnlyModelNames).
+		{"openrouter/free", "openrouter/free"},
+		{"OpenRouter/Free", "OpenRouter/Free"},
+		{"litellm_proxy/openrouter/free", "openrouter/free"},
+		{"openrouter/premium", "openrouter/premium"},
+		{"openrouter/free-model-1", "free-model-1"},
+		{"free", "free"},
 	}
 	for _, c := range cases {
 		if got := NormalizeModel(c.in); got != c.want {

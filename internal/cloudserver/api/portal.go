@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -204,15 +205,68 @@ func (s *Server) handlePortalLogin(w http.ResponseWriter, r *http.Request) {
 
 // handlePortalLogout revokes the current session and clears the cookie. It runs
 // behind portalAuth (so CSRF is enforced), but always clears the cookie.
+//
+// Ending only our session is not a sign-out a person can see: WorkOS AuthKit
+// keeps its own session, so the next "Continue" signed the same person straight
+// back in and there was no way to switch account (PORTAL-LOGOUT-1). When the
+// sign-in recorded the AuthKit session id (cloud 0166), the response carries
+// logout_url, AuthKit's own sign-out, which ends that session and sends the
+// browser back to the console's signed-out page. The id is read BEFORE the row
+// is revoked (a revoked row is not found).
 func (s *Server) handlePortalLogout(w http.ResponseWriter, r *http.Request) {
 	p, _ := portalPrincipalFrom(r.Context())
+	providerSession := ""
+	if s.workOSBrowserReady() {
+		sid, err := s.store.BrowserSessionProviderSession(r.Context(), p.AccountID, p.SessionID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("cloudserver/api: portal logout provider session", "err", err)
+		}
+		providerSession = sid
+	}
 	if err := s.store.RevokeBrowserSession(r.Context(), p.AccountID, p.Raw, s.now()); err != nil {
 		s.log.Warn("cloudserver/api: portal logout revoke", "err", err)
 	}
 	s.audit(r.Context(), p.AccountID, "portal_logout")
 	s.clearSessionCookie(w)
-	writeJSON(w, http.StatusOK, map[string]string{"status": "signed_out"})
+	body := map[string]string{"status": "signed_out"}
+	if u := s.workOSLogoutURLFor(providerSession); u != "" {
+		body["logout_url"] = u
+	}
+	writeJSON(w, http.StatusOK, body)
 }
+
+// portalSignedOutPath is the console page AuthKit's sign-out returns to: the
+// signed-out entry with signed_out=1, which says "Signed out" and offers a
+// sign-in with a different account. It must be on the WorkOS environment's
+// sign-out redirect allow-list.
+const portalSignedOutPath = "/portal/?signed_out=1"
+
+// workOSLogoutURLFor builds AuthKit's sign-out URL for a recorded session id:
+// the logout endpoint beside the configured authorize endpoint (same scheme
+// and host, so a test or regional endpoint is followed), with session_id and
+// return_to. Empty when there is no session id or no portal base URL to come
+// back to.
+func (s *Server) workOSLogoutURLFor(sessionID string) string {
+	if sessionID == "" || s.portalBaseURL == "" {
+		return ""
+	}
+	u, err := url.Parse(s.workOSAuthorizeURL)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return ""
+	}
+	u.Path = workOSLogoutPath
+	u.RawPath = ""
+	u.Fragment = ""
+	q := url.Values{}
+	q.Set("session_id", sessionID)
+	q.Set("return_to", s.portalBaseURL+portalSignedOutPath)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+// workOSLogoutPath is AuthKit's session sign-out endpoint (GET, browser
+// navigation; it ends the AuthKit session and redirects to return_to).
+const workOSLogoutPath = "/user_management/sessions/logout"
 
 // portalAuth is the cookie-auth middleware: resolve the session cookie to an
 // account (fail-closed 401), then enforce the double-submit CSRF token on every

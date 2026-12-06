@@ -32,7 +32,17 @@ func serverRows() []Component {
 			// gw_audit chain and Agent Access's audit chain (internal/mcpgw/audit,
 			// lane W2-MCPARGS, M49), so it is core: an omit build of either
 			// component still links it for the other.
-			Packages: []string{"internal/hashchain"},
+			Packages: []string{
+				"internal/hashchain",
+				// The AI gateway's pure call-fact and receipt rules
+				// (gwreceipts: CallFactsOf, MergeCalls, the receipt document)
+				// and the call-facts seam (gwcallfacts) are core (v1.49.0
+				// gate fix, lane boundary): rollup, turnjoin, turnstore and
+				// sdktraceread serve without the gateway. gwcallfacts.Load
+				// answers no calls until org.aigateway's wiring registers
+				// gwadmin.LoadCallFacts.
+				"internal/orgserver/gwreceipts", "internal/orgserver/gwcallfacts",
+			},
 			DirectModules: []string{
 				"github.com/jackc/pgx/v5", "modernc.org/sqlite", "github.com/nats-io/nats-server/v2", "github.com/nats-io/nats.go",
 				"github.com/parquet-go/parquet-go", "github.com/BurntSushi/toml", "github.com/spf13/cobra", "github.com/google/uuid",
@@ -45,6 +55,9 @@ func serverRows() []Component {
 				// The neutral self-observability model (internal/selfobs/shape
 				// builds OTel attribute values) is core (D-436).
 				"go.opentelemetry.io/otel",
+				// internal/orgserver/sdkapps (the AI Apps app inventory) uses
+				// x/sync (v1.49.0 gate fix).
+				"golang.org/x/sync",
 			},
 			Surface: Surface{
 				Listeners: []Listener{{Proto: "tcp", Addr: ":8443", Auth: "SSO / local sign-in sessions", Trigger: TriggerAutomatic}},
@@ -235,10 +248,11 @@ func serverRows() []Component {
 				// core) imports it, so every org image links it (merge item
 				// M49's shared home; W2-MCPARGS moves internal/mcpgw/audit onto
 				// it).
-				// The per-call receipt core and its HTTP adapter (lane
-				// W2-AUDIT2): the admin receipt route and the SDK receipt
-				// reader.
-				"internal/orgserver/gwreceipts", "internal/orgserver/gwreceipts/receipthttp",
+				// The per-call receipt HTTP adapter (lane W2-AUDIT2): the
+				// admin receipt route and the SDK receipt reader. Its pure
+				// core internal/orgserver/gwreceipts is org.core (v1.49.0
+				// gate fix): the call-fact rules rollup and turnjoin read.
+				"internal/orgserver/gwreceipts/receipthttp",
 				// The routing core and its admin routes (lane W1-ROUTE).
 				"internal/aigateway/gwroute", "internal/orgserver/gwrouteadmin",
 				// The end-user identity core, its JWKS fetcher and hooks, the

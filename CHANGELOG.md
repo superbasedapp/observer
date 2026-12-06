@@ -4,6 +4,423 @@ All notable changes to SuperBased Observer are documented here.
 
 ## [Unreleased]
 
+## [1.49.0] - 2026-12-05
+
+Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
+Marketplace and Open VSX). Everything below is new since 1.48.1. It also carries the fixes for org
+servers split into roles that were prepared for a 1.48.2 patch and held back.
+
+The headline is that one turn of an AI app now reads as one thing. Input admission reads the
+documents a request attaches, by default. `admit()` and the AI gateway evaluate the same policy
+with the same baseline protections and record the same verdict. Output guardrails check the
+model's answer and record verdicts of their own. A soft-budget downgrade rule now really moves a
+call onto a cheaper model, and says why when it does not. The new Turn view shows one turn's
+trace, both checks, the gateway call and its cost together.
+
+The release also:
+- gives every new organization baseline protections (prompt injection, payment cards, secrets
+  and API keys, email and phone numbers) on the AI gateway's app path and in `admit()`;
+- lets an admin join an app's service names into one app, so its traces, gateway calls, verdicts
+  and budgets line up;
+- asks for a fresh sign-in on the org dashboard less often, before the form instead of after Save,
+  and in a small window that keeps what you typed;
+- labels the org dashboard's sidebar Coding agents / AI apps / AI gateway and adds an app
+  switcher, id search and time zones;
+- shows each Routes & fallback rule's last 24 hours and adds a routing dry run;
+- adds content-free `sdk:read` routes for an app's own traces and gateway calls, and turns the
+  customer quota API on by default for organizations with an app budget;
+- adds `whoami`, `doctor`, `traces`, `admit`, `cost`, `budget` and `prompts` to the SDKs' command
+  line, in SDK 0.4.0.
+
+Like 1.37.x to 1.48.1 it needs macOS 13 Ventura or later: a Mac on macOS 12 stays on v1.36.0.
+
+Price snapshot: 2026-09-17 (aws us-east-1, azure eastus2, gcp us-central1)
+
+### Upgrade notes
+
+- **Org servers run PostgreSQL migrations 0672 to 0676, 0678 to 0680, 0683, 0685, 0687, 0688 and
+  0696** (0677, 0681, 0682, 0684, 0686 and 0689 to 0695 are not used).
+  - 0672 (expand) adds four tables the roles of a split server share: unbound SDK admit counts
+    per hour, the worker's consumer meter, judge-call spend per provider and day, and the
+    self-observability credential. 0673 (contract, generated) re-runs the tenancy installer for
+    them.
+  - 0674 (expand) adds what a structural admission verdict could not read, the `admit()` verdict
+    a gateway verdict is paired with, and the organization's setting for content the check cannot
+    read.
+  - 0675 (expand) adds the verdict's direction (`input` or `output`). Every existing row reads
+    `input`.
+  - 0676 (expand) adds whether a model span reported its cache counters.
+  - 0678 (data) writes the one-time baseline notice for every organization that exists when it
+    runs, so an existing organization's admission does not change until an admin chooses.
+  - 0679 (expand) records whether an admission replay ran on one trace (the trace id is not
+    stored).
+  - 0680 (expand) adds the "Attached documents" setting (`file_reading`, default on).
+  - 0683 (data) keeps the customer quota API off for an organization whose admin turned it off
+    before v1.49.0, and writes one audit row for each organization it changes. It reads the audit
+    log once at migrate time, which adds a few seconds on a large one.
+  - 0685 (expand) adds the model the client asked for, and whether the model was unpriced, to
+    each gateway reservation.
+  - 0687 (expand) adds apps and their other service names. 0688 (contract, generated) re-runs the
+    tenancy installer for them.
+  - 0696 adds an index on `gw_audit` built `CONCURRENTLY` (see "Let 0696 finish" below).
+  - The org SQLite lineage stays frozen: no server process opens a SQLite org database.
+- **A full cutover, with no mixed window.** Once migrate has applied 0674 or a later step, a v1.48
+  org server refuses to start on that database, on every role and every deployment, pooled ones
+  included (`docs/admission-setup.md`, "Upgrading to v1.49.0"). The only mixed window is the v1.48
+  processes that were already running when migrate ran. **Rolling back below v1.49.0 is a restore
+  of the backup taken before migrate, not a binary swap.**
+- **Let 0696 finish before the AI gateway images roll.** It builds an index on `gw_audit`, the
+  largest gateway table. It blocks no writes, but takes as long as one index build. Until it
+  exists, looking up a call's events by request id scans the organization's rows (correct, only
+  slower). If the build fails, the runner says so; running migrate again is safe and drops an
+  invalid index an interrupted build left.
+- **Do not save AI gateway settings until every org-server replica runs v1.49.0.** A v1.48 replica
+  saves the customer quota API switch as on or off only, so a save it serves turns an explicit off
+  back into Auto. After any rollback and roll forward, re-check the organizations whose audit log
+  shows `customer_api=off` (`docs/aigateway-runbook.md`, "The v1.49.0 roll").
+- **Publish output guardrails only once every org-server and AI gateway process runs v1.49.0.** A
+  v1.48 process still running would store an answer's verdict as a request verdict. The server does
+  not check this for you.
+- **An `oidc.clock_skew` above 5 minutes in the org server's config file now stops the server from
+  starting**, when `oidc` is named in `auth.providers`. Run `observer-org upgrade preflight` with
+  the new image, or lower it to `5m`, before the roll. A value set from the dashboard is applied
+  as 5 minutes with a warning instead (`docs/teams-operations.md`, "Upgrading to v1.49.0").
+- **`[auth].step_up_max_age` is new: default 30 minutes, between 1 minute and 2 hours.** A value
+  outside that range, or one that does not parse, stops the server from starting.
+- **The customer quota API (`/v1/sdk/quota`, `/v1/sdk/usage-ledger`) is now on by default for an
+  organization that has an app budget.** AI Gateway > Settings sets it to Auto, On or Off. An
+  organization whose admin turned it off before v1.49.0 keeps it off.
+- **New organizations get baseline protections, in observe.** Prompt injection, payment cards,
+  secrets and API keys, and email and phone checks run on every app-key gateway call and every
+  `admit()`, before any judge, and write one hash-only verdict row each. An existing organization
+  gets a one-time notice instead and writes nothing until an admin turns them on (AI apps >
+  Policies > Input admission). Under enforce, `admit()` refuses a call a redact baseline would
+  rewrite (`admission_redaction_unavailable`), while the AI gateway redacts and forwards it.
+- **Attached documents are read by default.** The AI gateway, `admit()`, the machine's app lane and
+  the machine's proxy now read the text of PDF, Word, Excel, PowerPoint, OpenDocument, RTF, HTML,
+  EPUB and plain-text files and judge it like typed text.
+  - A document with pictures, embedded objects or text drawn as shapes is read in part. Under an
+    enforcing policy with "Content the check cannot read" on Refuse, it is refused. Set that to
+    Record only, or set AI apps > Policies > Gateway rules > "Attached documents" to "Don't read",
+    if your apps rely on attached documents passing as before.
+  - On the machine, `[observability.admission] read_files = false` turns it off. A managed machine
+    does not follow the organization's setting.
+  - Each file is read in a child process of the same binary (`observer`, `observer-org` or
+    `observer-aigateway`) with 512 MiB of memory, a CPU bound and no environment, killed at the
+    file's deadline. A process reads up to 8 files at once, at most 2 for one organization. **Size
+    org server and gateway containers for up to 4 GiB above their own use** in the worst case
+    (about 0.8 GiB for 8 small files); otherwise the kernel may stop the server instead of the
+    child.
+  - This is resource isolation, not a security sandbox: the child runs as the same user with the
+    same view of the filesystem.
+  - Each server checks the child at start and logs one error naming the cause if it fails. On a
+    host where the child cannot start (a tight process limit, `noexec`, or a seccomp profile that
+    blocks starting a process), every attached document is unaccounted, so refused under the
+    settings above. `observer doctor`, `observer-org doctor` and the gateway's `/healthz` show the
+    mode. `OBSERVER_FILE_EXTRACTION=in_process` reads in the server's own process instead (not
+    recommended: a hostile file can then cost the server itself).
+- **Downgrade rules now fire.** An organization with an enabled soft-budget downgrade rule onto a
+  cheaper group will see calls move, which they did not before. The audit row and the
+  `X-SBO-Downgraded` header say so. A rule onto a disabled group, or one with no provider, is
+  refused when it is saved (`target_unreachable`); existing rules are not re-checked.
+- **A model id ending in `:free`, or `openrouter/free`, is priced at $0 only on an OpenRouter
+  upstream.** Under a hard dollar cap such a call still needs a rate an admin quoted on the Pricing
+  page.
+- **A gateway request whose body asks the provider for its own model fallback (`models` or
+  `route`) is refused** with `400 model_fallback_not_supported`.
+- **Call receipts are version 2.** `observer-org audit verify-receipt` from v1.48.x cannot verify
+  them; verify with the v1.49.0 binary. Version 1 receipts still verify.
+- **AI apps error rate no longer counts calls the AI gateway refused,** including answers the
+  output guard blocked. They count in the new Refusal rate. Move an `error_rate` alert tuned to the
+  old level to `refusal_rate`. The `judge_unavailable_count` alert no longer counts enforced redact
+  checks, so its values can drop.
+- **`GET /api/org/gateway/calls`: `verdict_id` now names the request's verdict only.** The answer's
+  verdict is in the new `output_verdict_id`.
+- **SDK checks record a service name trimmed and in lower case** on PostgreSQL (`Checkout` is
+  recorded as `checkout`). A verdict filter or export that matched a mixed-case name should use the
+  lower-case one. `applies_to.services` matches in any case.
+- **A policy whose `applies_to.services` names another name of an app now applies under the app.**
+  List the app, not the other name. An app approval parked before the upgrade under the other name
+  is asked again, never admitted unasked. Changing a baseline also asks again for app approvals
+  that were approved but not yet used.
+- **With the SDK's default fail-open mode, a call can pass unchecked while the app registry cannot
+  be read.** Under a policy that names services and can block (enforce, or with the baselines on),
+  `admit()` then answers `503 admission_unavailable`, which a fail-open SDK admits. Budget caps on a
+  service, or on an end user of a service, are skipped while the registry cannot be read; a breached
+  end-user cap still refuses. Set the SDK's fail-closed option if those calls must not pass.
+- **The AI Apps usage meter is shared across replicas.** v1.48.1 enforced each organization's AI
+  Apps allowance per gateway replica, counted in memory and reset on restart. From v1.49.0 every
+  replica adds to one monthly total that survives restarts. It starts at 0 at the roll, so nothing
+  sent earlier this month counts, but an organization spread over several replicas can now reach a
+  cap sooner than before. It then gets typed 429 quota refusals (`planea_events_quota_exceeded` or
+  `planea_bytes_quota_exceeded`) until the next UTC month. `[aigateway]
+  spans_count_against_apps_allowance` (default false) makes the gateway's own spans count too.
+- **superbased's hosted service.**
+  - Run `sudo -E ./org-app.sh planea-usage` before the roll. It projects each organization's AI
+    Apps usage over this month and next, names the day it would reach its allowance and lists plan
+    documents not in force. It needs the rendered config.
+  - The cloud runs migrations 0166 and 0167 (both expand): a portal sign-in records when the
+    person last signed in and the sign-in service's own session. Roll the cloud server before, or
+    with, the org servers.
+  - Add `https://cloud.superbased.app/portal/?signed_out=1` to the sign-in service's allowed
+    sign-out redirects, or signing out of the console stops on the sign-in service's error page.
+  - The OVH org kit: `render` now writes `[playground]` and `[aigateway.metrics]`, and the other
+    verbs refuse until it has. `SBO_ORG_PRIVATE_BIND` must equal `SBO_METRICS_BIND`, or
+    `aigateway-check` fails. Install the gateway metrics token on the ops VM, then
+    `install-monitoring.sh ops --apply`.
+- **No node migration and no change to the node's push.**
+- **The SDKs (Python, TypeScript, Go, Java) and the feedback widget move to 0.4.0.** The
+  command-line verbs, `admitOutput()` / `admit_output()`, the setup changes and the other SDK items
+  below ship in 0.4.0.
+- **Known limitations**
+  - On macOS and the BSDs the kernel does not enforce the file-reading child's memory bound; the
+    Go memory limit and the deadline kill do. On Windows the child's start-up check passed live
+    through `observer doctor` (21 runs on Windows 11); a read launched by the background daemon has
+    not been run live there yet.
+  - On the SuperBased console, if the sign-in service's tokens carry no sign-in time, the first
+    privileged change after each new sign-in service session asks once for a fresh sign-in.
+  - A sign-in service clock more than 5 minutes off is not corrected for: fresh sign-ins from it
+    are not counted. Fix the clock.
+  - Output checks are not recorded for realtime (websocket) gateway sessions, and the standalone
+    `observer-aigateway` keeps no verdict log.
+  - An org server built without the AI gateway (the core image) shows no gateway calls in the Turn
+    view or the SDK trace read, even when a standalone `observer-aigateway` writes them to the same
+    database. The full image is unaffected.
+
+### Added
+
+- **AI gateway**
+  - **Output verdicts.** Every answer the AI gateway's output policy checks records an admission
+    verdict facing `output`. Verdicts gains a Requests / Responses filter and a Redacted decision,
+    and traces read "Response checked: allowed / redacted / blocked by <criterion>". Policies > AI
+    apps > Output guardrails (was "Output checks") adds "Also check responses" on input criteria,
+    a table of the hold modes, and Test the draft against a sample answer.
+  - **The Calls tab shows a call's facts**: requested and served model, upstream, downgrade, why a
+    downgrade was skipped, budget warning, reserved and settled cost, the trace, "would have gone
+    to" for a refused call, an unpriced pill, an outcome (served, refused, failed) and a legend for
+    the cost figures and for which store keeps what.
+  - **The admission 403 carries the verdict**: criterion, reason, verdict id, policy version and
+    the content types it could not read, with the same field names as `admit()`.
+  - **"Content the check cannot read"** (Refuse / Record only, default Refuse) and **"Attached
+    documents"** (Read / Don't read, default Read) in AI apps > Policies > Gateway rules.
+  - **The gateway reuses a clean `admit()` allow** from the last 30 seconds for the same
+    organization, policy, service and message instead of judging again, when the SDK API and the
+    gateway run in one process. It never reuses one when the policy has an external detector or the
+    key is not bound to a service. An app can name its verdict with the `X-Sbo-Admit-Verdict`
+    header.
+  - **Routes & fallback activity.** Each downgrade rule shows its last 24 hours: matched, moved and
+    skipped, why each skipped call kept its model, and when it last matched. An enabled rule with no
+    match says so. Aliases and groups show their calls.
+  - **Routes dry run.** Type a model, and optionally a lane, an app and spend over a soft cap, to
+    see each routing step, the downgrade's outcome and where the call would go. Read routes
+    `GET /api/org/ai-gateway/route-status` and `/route-dry-run`.
+  - **Routes members show the upstream's name and a price badge** (priced, list price, free by
+    declaration, or "unpriced: a downgrade onto it will skip"). An alias can match one model by
+    exact name, and a pattern that matches every model is flagged. Pricing search also finds list
+    prices for models your organization never quoted, with "Quote a rate".
+  - `X-SBO-Downgrade-Skipped` on the response and the budget warning on the span.
+- **AI Apps**
+  - **The Turn view.** One hosted app turn (trace, `admit()` and gateway verdicts, output check,
+    gateway call, model, cost reserved and settled), opened from the Explorer, the Calls tab or
+    Verdicts, and exported as JSON (`GET /api/org/obs/turns/{id}`). Offered to viewers who hold
+    `read:analytics` across the organization.
+  - **One app identity.** Settings > Apps & SDKs declares another service name part of an app,
+    suggests joins and can remove one. Traces, gateway calls, verdicts, budgets, admission policy
+    and approvals then treat the other name as the app. Nothing recorded is rewritten.
+  - **An app switcher** scopes the Explorer, Verdicts, Admission replay, the Calls tab and Virtual
+    keys to one app, kept in the URL.
+  - **A judge that cannot decide is an incident.** Verdicts, Analytics and the AI Apps overview
+    show a red count of checks let through or refused because the judge was unavailable, and a new
+    alert kind "Admission judge unavailable" watches it.
+  - **Refusal rate**, an Analytics tile and alert metric, with refused traces on the trend chart
+    and a "refused" status filter in the Explorer.
+  - **"Test a policy on this trace"** opens admission replay on a trace's checks.
+  - **Output check route** `POST /v1/sdk/admit/output` checks an app's final answer against the
+    output guardrails (allow, deny or redact).
+  - **`sdk:read` routes** `GET /v1/sdk/traces`, `/v1/sdk/traces/{id}` and `/v1/sdk/requests/{id}`:
+    an app lists and reads its own traces and AI gateway calls. Content-free, scoped to the key's
+    organization, workspace and services.
+  - **`POST /v1/sdk/admit` accepts a `files` list**, reads it as the gateway does and returns
+    `files_read` and `unaccounted`. Its body limit is 16 MiB when files are present.
+  - The Verdicts drawer says what a structural check could not read (for example "a PDF file
+    (application/pdf)"), which files were read and which only in part and why. Verdict rows show
+    the hashed end user from their trace.
+- **SDKs** (0.4.0)
+  - `superbased-sdk whoami`, `doctor`, `traces list|show|tail`, `admit` (including `--replay`),
+    `cost`, `budget` and `prompts`, each with `--json` and fixed exit codes, for TypeScript and
+    Python.
+  - `admitOutput()` / `admit_output()`, which withhold an answer over 512 KiB without a call
+    (`OUTPUT_CHECK_MAX_BODY_BYTES`). `admitVerdictHeaders` / `admit_verdict_headers` to name an
+    `admit()` verdict to the gateway. Go `GatewayHeadersFor(ctx, url)`.
+  - New docs pages "The SDK's command line" and "Which endpoint am I talking to?".
+- **Dashboards**
+  - The sidebar is labelled Coding agents / AI apps / AI gateway, and an organization with only AI
+    apps data sees AI apps first. "Where is my app?" points to the right page for apps-led or empty
+    organizations.
+  - Search opens an `sdk-…` request id, a trace id, a verdict id or a criterion id.
+  - The header clock and "as of" times name their time zone.
+  - The Explorer keeps service, environment and the model-call switch in the URL, shows an app's
+    traces without model calls by default, marks the setup hello trace and says "0 model traces,
+    N other traces".
+  - Budgets show settled, held now and remaining on every meter, and an app's downgrades applied
+    and skipped with the last skip's reason. Budgets moved to `/ai-apps/budgets` (the old address
+    redirects).
+  - The policy form edits the model and provider allow-lists and the per-instance rate. The judge
+    settings and the policy form link to each other.
+- **Machine:** span detail includes the instrumentation scope and the fix it points to.
+  `observer doctor` reports how attached files are read.
+
+### Changed
+
+- **Sign-in and step-up**
+  - A privileged change asks for a fresh sign-in only when yours is older than 30 minutes
+    (`[auth].step_up_max_age`), and it asks in a small window before the save, then finishes it. You
+    stay on the page and nothing you typed is lost. The sign-in settings ask before you fill them
+    in.
+  - Issuing or rotating an AI gateway key, prices, the price feed and re-pricing, publishing a
+    policy, the playground's settings, tests, previews, prompts and notices no longer ask.
+    Identity and sign-in settings, roles and grants (a member's workspace role included), relay
+    targets, a collector's remote configuration, break-glass, deletions, purges and exports still
+    do, and minting an org API token and transferring super-admin now do. Assistant approvals ask
+    exactly when the same change on its page would.
+  - On a hosted organization, a SuperBased sign-in counts as recent from the sign-in service's own
+    sign-in time, so a silently resumed session no longer counts as fresh and an ordinary recent
+    sign-in no longer asks again.
+  - The SuperBased console's sign-out also signs you out of the sign-in service, and the signed-out
+    pages offer "Sign in with a different account".
+- **AI gateway**
+  - A downgrade rule moves a call outside its own plan, decided inside the reservation with the
+    same checks as a direct call. Downgraded traffic spreads across the target group's members.
+  - A downgrade never refuses a call. If the move fails at the last moment, the call runs on its
+    own model, is held and capped on its own budgets and says why. A hard cap there that can no
+    longer hold it refuses it as `budget_exceeded`, like any other budget refusal.
+  - A call sent directly to an upstream by its path is not moved off it. A call that uses an alias
+    or an auto model on such a path still can be.
+  - Spend booked at a call's worst case ("Booked at most") is shown apart from spend settled at the
+    provider's count. On Budgets the open holds are "Held now"; "Reserved" means the hold placed
+    for one call, as on the Calls tab, and both pages define the terms the same way.
+  - The `model_unpriced` refusal names the model and says what to do, and comes before the judge
+    when it is certain.
+  - A call the output guard stopped counts as a refusal on the Calls tab and in per-key usage; its
+    cost stays in the key's spend.
+- **AI Apps**
+  - `admit()` and the AI gateway evaluate the same policy, baselines included, so the same text gets
+    the same verdict on both.
+  - Verdicts group by turn and show "SDK allowed / gateway denied"; "Every verdict" keeps the flat
+    log.
+  - The trace view's advice fits how the app calls the model: a Vercel AI SDK app is told to use
+    `instrument(["vercel-ai"])` or `experimental_telemetry`, a Python app to install the
+    `superbased-sdk` extra.
+  - AI apps and AI gateway pages no longer show the coding filters that do not apply to them.
+  - AI apps pages name the member who changed something, never a user id.
+- **SDKs** (0.4.0)
+  - `setup --json` writes one JSON document with `phases[]`, and its error codes are the same in
+    Python and TypeScript. `setup --dry-run` sends nothing. Setup prints the key's scopes, warns
+    that `--replace` revokes the old key, and reports an instrumentation hook or
+    `serverExternalPackages` entries already present.
+  - The first-trace link opens the Explorer on that trace, scoped to the app, with every trace
+    shown.
+  - `X-Superbased-Service` is sent only to the machine's app lane; to the organization's gateway
+    the key's binding is the service.
+  - `releaseTooLarge` / `release_too_large` no longer overrides `failClosed`.
+- **Hosted service:** the hosted AI gateway's prompt playground and response cache work on hosted
+  organizations.
+
+### Fixed
+
+- **AI gateway**
+  - A soft-budget downgrade to a cheaper group, such as an OpenRouter free group, never happened.
+  - An OpenRouter call was refused `403 model_unpriced` under a soft cap, with the raw error shown
+    to the end user. Models a provider declares free are priced at $0 on OpenRouter.
+  - The paid judge ran before the cheap pricing and budget checks.
+  - A Responses request replaying history with `item_reference` or `compaction` items was refused
+    as unaccounted while `admit()` allowed it.
+  - A long streamed reply that finished normally, or a Gemini stream whose finish came before large
+    grounding metadata, settled at its worst case as `usage_unknown`.
+  - An org with a default `*` model rate row never downgraded.
+  - A downgrade that did not happen spent a use of a model access grant or held the target's
+    recovery probe.
+  - Refused calls showed no model or provider in the trace list, and a refused model call read as
+    served in the trace tree.
+  - Calls reported zero cache counters they never received, and refused calls counted as LLM calls
+    on the Cache analysis page.
+  - Finding a call's own events failed under the en_US collation the managed databases use, so a
+    call refused and then served could read as refused.
+- **AI Apps admission**
+  - A gateway call and its `admit()` check were judged twice.
+  - `rate.per_instance` did not hold when unreadable content was set to Record only.
+  - A stored-history pointer between two user messages dropped the earlier message from the
+    check.
+  - With nothing published, a failed settings read could refuse a call, and a baseline on enforce
+    refused images, files and unknown request shapes.
+  - A published policy scoped to some apps switched the baselines off for the others.
+  - An output policy scoped to an app did not apply to calls naming the app's other name.
+  - Policies > Input admission: comma lists (Topics, tools, selectors) lost what you typed, and the
+    rate editor saved values the server refused to publish.
+  - An answer's block filled the request badges on the trace list and the Calls tab.
+  - Two gateway answers that reused one request id recorded one output verdict.
+  - An `admit()` call outside a scoped policy that was parked for review could not be redeemed.
+- **Attached files**
+  - Hostile PDFs, office files, RTF and HTML can no longer exhaust the reader's memory or time. Each
+    file draws from one meter of work and memory and is read in part (`bytes` or `time`) at its
+    bound; a read cut short is never cached.
+  - A document's pictures, embedded objects and drawn text were reported as read. HTML script and
+    style, office charts, diagrams and comments, and RTF headers, footers and annotations were not
+    read.
+  - A PDF or zip with leading bytes was not recognised, and a Markdown note quoting a PDF signature
+    was not read as text.
+  - One organization's uploads could take every file-reading slot on a shared gateway.
+  - On Windows a file read flashed a console window.
+  - The org server and the AI gateway start in about 60 ms instead of about 0.5 s and use 128 MiB
+    less memory at start.
+- **Org servers split into roles**
+  - SDK `admit()` did not run the organization's external detectors; it now does, and answers
+    `503 admission_unavailable` with retry advice when they cannot be prepared.
+  - Unbound SDK admit counts, the consumer meter, a judge provider's daily spend cap and the
+    self-observability credential were kept per process; every role now shares them.
+  - A capped judge call waited without bound on a slow spend ledger. A read that cannot finish in a
+    few seconds is now a judge error, and the policy's `on_judge_error` decides.
+  - A single-org collector did not open its own data store.
+  - Telemetry ingest health showed an empty queue when the consumer figures could not be read, or a
+    stopped consumer as healthy.
+  - A failing judge is logged once a minute per organization, with an error type and status only.
+- **Sign-in**
+  - Privileged writes were refused `reauth_required` minutes after a plain console sign-in.
+  - A step-up redirect lost the change in flight.
+  - Console sign-out could not switch to another account.
+  - A sign-in time far in the future counted as a fresh sign-in, on the console and on an
+    organization's own OIDC or SAML sign-in.
+  - A forced sign-in the sign-in service answered from its own session looped between the
+    organization, the console and the sign-in service. It now stops on the console with an
+    explanation.
+  - A sign-in service clock a few minutes fast or slow blocked fresh sign-ins on the console and
+    for organizations that sign in with a SuperBased account.
+  - A different account signing in through the "Confirm it's you" window had the original save
+    resent as that account; the dashboard now asks you to reload.
+  - A session ended during "Confirm it's you" answered with a server error.
+- **Dashboards**
+  - The Intelligence page failed to load setup templates on a hosted organization.
+  - The Overview opened on the empty Coding agents view for an organization with only AI apps.
+  - Router model ids such as `openrouter/free` were shortened to `free`.
+  - The online eval rule form's label overlapped Create rule, and Escape did not close the scorer
+    picker.
+  - The AI gateway runbook and SDK docs said a hosted organization has no AI gateway.
+- **Machine:** `openrouter/free` is priced at $0 like the other free models.
+
+### Security
+
+- **Attached files are read in a resource-limited child process** with an empty environment, at
+  most 8 open descriptors, no file writes and no core dumps, killed at the file's deadline. XML
+  entity declarations are refused and nothing a document links to is fetched.
+- **The SDK request read returns a call only through a trace in the key's own workspace,** checked
+  against the call's own app. It no longer returns traceless calls or calls from other workspaces.
+- **A request cannot pass a paid fallback through a free model id.** The provider fallback fields
+  are refused, and a self-named free id is free only on an upstream that declares free models.
+- **A Gemini stream's finish is read only from the candidate's `finishReason`,** so tool-call
+  arguments cannot fake it.
+- **A verdict record from another organization's gateway key or service account is refused for
+  good,** and a verdict id another key's chain holds is quarantined on its first delivery.
+
 ## [1.48.1] - 2026-12-03
 
 Patch release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code

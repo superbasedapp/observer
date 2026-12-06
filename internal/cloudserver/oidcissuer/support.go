@@ -193,7 +193,7 @@ func (a *SupportAuthorizer) Authorize(ctx context.Context, r AuthorizeRequest, s
 		}
 	}
 	now := a.now()
-	facts := factsFor(r, Session{AccountID: SupportSubject(s.StaffID), AuthTime: s.AssertedAt}, now)
+	facts := factsFor(r, Session{AccountID: SupportSubject(s.StaffID), AuthTime: s.AssertedAt, ForcedAuthTime: s.AssertedAt}, now)
 	switch d, rule := decideAuthn(facts); d {
 	case authnIssue:
 	case authnLoginRequired:

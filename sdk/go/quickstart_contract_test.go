@@ -427,6 +427,7 @@ func runFirstTraceLink(t *testing.T) {
 		Record       *string           `json:"record"`
 		DashboardURL *string           `json:"dashboard_url"`
 		NodeURL      string            `json:"node_url"`
+		Service      string            `json:"service"`
 		Exports      []struct {
 			TraceID string  `json:"trace_id"`
 			Local   *string `json:"local"`
@@ -447,16 +448,18 @@ func runFirstTraceLink(t *testing.T) {
 		tr := &firstTraceTracker{}
 		var out bytes.Buffer
 		allowed := func() bool { return firstTraceAllowed(c.TTY, mapEnv(c.Env)) }
+		bases := basesOf(p)
+		bases.service = c.Service
 		for _, x := range c.Exports {
 			if x.Local != nil {
-				tr.note(basesOf(p), DestinationLocal, x.TraceID, *x.Local == "ok", nil, allowed, &out)
+				tr.note(bases, DestinationLocal, x.TraceID, *x.Local == "ok", nil, allowed, &out)
 			}
 			if x.Online != nil {
 				var refusal *PlanRefusalError
 				if o := *x.Online; o != "ok" && o != "failed" {
 					refusal = refusalOf(t, o)
 				}
-				tr.note(basesOf(p), DestinationOnline, x.TraceID, *x.Online == "ok", refusal, allowed, &out)
+				tr.note(bases, DestinationOnline, x.TraceID, *x.Online == "ok", refusal, allowed, &out)
 			}
 		}
 		var lines []string

@@ -156,11 +156,140 @@ const SIGN_IN_ERROR_NOTICES: Readonly<Record<string, SignInErrorNotice>> = {
     title: "Sign-in was cancelled.",
     body: "Nothing was changed. You can sign in again when you are ready.",
   },
+  // A confirm-it's-you step finished after the console session it was for
+  // had ended (signed out in another tab, or revoked): nothing was changed.
+  session_ended: {
+    title: "Your session ended.",
+    body:
+      "You were signed out while confirming it's you, so nothing was changed. Sign in again, then try the change once more.",
+  },
+  // A sign-in that had to be a fresh one (a team's sign-in asked for it, or
+  // confirming it's you) that the sign-in service answered from the session
+  // it already had (r4 S1): the console stops here instead of going back to
+  // ask again, round after round. Signing out ends that session too, so the
+  // next try asks.
+  reauth_not_performed: {
+    title: `${PROVIDER_NAME} did not ask you to sign in again.`,
+    body:
+      `It signed you in from the session it already had, so this did not count as a fresh sign-in and nothing that needed one was changed. Sign out, which also signs you out of ${PROVIDER_NAME}, then sign in again and try once more.`,
+  },
+  // The same, when the console holds no session id for the sign-in service
+  // (it did not send one), so signing out here cannot end its session and
+  // the next try would be answered the same way (r5 nit): the way back is to
+  // end it in the browser.
+  reauth_not_performed_no_signout: {
+    title: `${PROVIDER_NAME} did not ask you to sign in again.`,
+    body:
+      `It signed you in from the session it already had, so this did not count as a fresh sign-in and nothing that needed one was changed. Signing out here cannot end that ${PROVIDER_NAME} session, so close every window of this browser (or clear its cookies for the sign-in page), then sign in again and try once more.`,
+  },
+  // Confirming it's you finished with an account other than the one signed
+  // in on this browser.
+  reauth_mismatch: {
+    title: "That was a different account.",
+    body:
+      "You confirmed it's you with an account other than the one signed in here, so nothing was changed. Try again with the account you are signed in with.",
+  },
 };
+
+/** SIGNED_IN_NOTICE_CODES are the codes the server sends a browser that is
+ * still signed in with (portalauth.go portalNoticePath): the console shows
+ * them in place of the home page, with a way to sign out. Every other code
+ * means the browser holds no session and the sign-in page shows it. */
+const SIGNED_IN_NOTICE_CODES: ReadonlySet<string> = new Set([
+  "reauth_not_performed",
+  "reauth_not_performed_no_signout",
+  "reauth_mismatch",
+]);
+
+/** SignedInNotice is a returned notice for a signed-in visitor: the notice,
+ * and whether signing out is the way forward (it is the first action). */
+export interface SignedInNotice extends SignInErrorNotice {
+  signOutFirst: boolean;
+}
+
+/** signedInNotice is the notice for a signed-in visitor's query string, or
+ * null when it carries none meant for one. */
+export function signedInNotice(search: string): SignedInNotice | null {
+  const code = new URLSearchParams(search).get(SIGN_IN_ERROR_PARAM);
+  if (!code || !SIGNED_IN_NOTICE_CODES.has(code)) return null;
+  const n = signInErrorNotice(search);
+  return n ? { ...n, signOutFirst: code === "reauth_not_performed" } : null;
+}
 
 /** signInErrorNotice is the notice for the page's query string, or null. */
 export function signInErrorNotice(search: string): SignInErrorNotice | null {
   const code = new URLSearchParams(search).get(SIGN_IN_ERROR_PARAM);
   if (!code || !Object.prototype.hasOwnProperty.call(SIGN_IN_ERROR_NOTICES, code)) return null;
   return SIGN_IN_ERROR_NOTICES[code];
+}
+
+/** SIGNED_OUT_PARAM is the query parameter the console's signed-out page
+ * carries (signed_out=1): where a sign-out lands, after AuthKit's own sign-out
+ * when the server returned one (internal/cloudserver/api/portal.go
+ * portalSignedOutPath, PORTAL-LOGOUT-1). */
+export const SIGNED_OUT_PARAM = "signed_out";
+
+/** SIGNED_OUT_PATH is the console's signed-out page: the sign-in entry with
+ * signed_out=1. The server's AuthKit sign-out returns to the same place. */
+export const SIGNED_OUT_PATH = `/portal/?${SIGNED_OUT_PARAM}=1`;
+
+/** signedOut says whether the page's query string is the signed-out page. */
+export function signedOut(search: string): boolean {
+  return new URLSearchParams(search).get(SIGNED_OUT_PARAM) === "1";
+}
+
+/** SIGNED_OUT_COPY is the signed-out page's copy: it says the sign-out
+ * happened, and offers to sign in again or as someone else. */
+export const SIGNED_OUT_COPY = {
+  title: "Signed out",
+  lead: "You have signed out of superbased in this browser.",
+  primary: "Continue",
+  switchAccount: "Sign in with a different account",
+} as const;
+
+/** switchAccountUrl is the server start link for "Sign in with a different
+ * account": a sign-in with reauth=1, which makes the provider ask who is
+ * signing in rather than reuse a session it still holds. */
+export function switchAccountUrl(returnTo: string | null): string {
+  const q = new URLSearchParams();
+  q.set("reauth", "1");
+  const back = safeReturnTo(returnTo);
+  if (back) q.set("return_to", back);
+  return `${WORKOS_START_PATH}?${q.toString()}`;
+}
+
+/** SignOutOutcome is what a sign-out from a notice came to: where the
+ * browser goes, or why it stays. */
+export type SignOutOutcome = { destination: string } | { error: string };
+
+/** signOutOutcome runs logout (api.logout) and says where the browser goes
+ * after it: signOutDestination of the provider's sign-out URL. When logout
+ * throws, the session may still be live and the provider's session was
+ * certainly not ended, so the browser does not go to the signed-out page,
+ * which would say it had signed out (r5 nit): the caller stays and shows the
+ * error, and signing out can be tried again. */
+export async function signOutOutcome(logout: () => Promise<string | null>): Promise<SignOutOutcome> {
+  try {
+    return { destination: signOutDestination(await logout()) };
+  } catch (e) {
+    const why = e instanceof Error && e.message ? e.message : "the request failed";
+    return { error: `Signing out did not finish (${why}), so you are still signed in. Try again.` };
+  }
+}
+
+/** signOutDestination is where the browser goes after the server ended the
+ * session: the provider's own sign-out (logout_url, which ends the provider's
+ * session too and comes back to SIGNED_OUT_PATH) when the server returned an
+ * https one, else the signed-out page directly. Anything else in logout_url
+ * is ignored, never followed. */
+export function signOutDestination(logoutUrl: string | null | undefined): string {
+  if (!logoutUrl) return SIGNED_OUT_PATH;
+  let u: URL;
+  try {
+    u = new URL(logoutUrl);
+  } catch {
+    return SIGNED_OUT_PATH;
+  }
+  if (u.protocol !== "https:" || u.username !== "" || u.password !== "") return SIGNED_OUT_PATH;
+  return u.toString();
 }

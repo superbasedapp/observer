@@ -194,7 +194,8 @@ test("openAIOptions: the gateway key, the identity headers and the upstream head
     assert.equal(req.path, "/v1/chat/completions");
     assert.equal(req.headers.authorization, "Bearer sbo-vk-test");
     assert.equal(req.headers["x-sbo-upstream"], "openai-eu");
-    assert.equal(req.headers["x-superbased-service"], "support-bot");
+    // The key's binding names the service (v1.49.0 lane app): no header to a gateway off the machine's app lane.
+    assert.equal(req.headers["x-superbased-service"], undefined);
     assert.equal(req.headers["x-superbased-user"], "u1");
     assert.match(req.headers["x-sbo-request-id"], /^sdk-/);
   } finally {
@@ -300,5 +301,16 @@ test("anthropicOptions with the Anthropic client; its error keeps the whole body
   } finally {
     delete process.env.ANTHROPIC_API_KEY;
     await stub.close();
+  }
+});
+
+// v1.49 (lane v149-admission-input): the header that pairs a gateway call
+// with its admit() verdict, only for an id of a verdict's form.
+test("admitVerdictHeaders names the admit() verdict, or nothing", () => {
+  assert.equal(sb.ADMIT_VERDICT_HEADER, "X-Sbo-Admit-Verdict");
+  assert.deepEqual(sb.admitVerdictHeaders({ verdictId: "adm_abc-1" }), { "X-Sbo-Admit-Verdict": "adm_abc-1" });
+  assert.deepEqual(sb.admitVerdictHeaders("adm_x"), { "X-Sbo-Admit-Verdict": "adm_x" });
+  for (const bad of [{ verdictId: "" }, { verdictId: "local-1" }, "adm_", "adm_a b", null, undefined, {}]) {
+    assert.deepEqual(sb.admitVerdictHeaders(bad), {}, JSON.stringify(bad));
   }
 });

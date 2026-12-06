@@ -1,5 +1,6 @@
-"""Setup's output: plain lines for people, or (``--json``) one JSON object
-per phase for agents, with the people lines on stderr.
+"""Setup's output: plain lines for people, or (``--json``) ONE JSON document
+on stdout for agents, every phase in its ``phases`` (v1.49.0; before it, one
+JSON object per phase), with the people lines on stderr.
 
 Every write passes the secret guard: a value registered with ``Secrets``
 (the SDK key, its secret half, the device code, the redeem secret, the key
@@ -124,6 +125,7 @@ class Output:
         self.stderr = stderr if stderr is not None else sys.stderr
         self.width = width
         self.events: List[dict] = []
+        self._finished = False
 
     def _write(self, stream: TextIO, text: str, fold: bool = False) -> None:
         try:
@@ -145,12 +147,37 @@ class Output:
         self._write(self.stderr, text, fold=fold)
 
     def event(self, phase: str, **fields: Any) -> None:
-        """One JSON object for this phase (written only under --json)."""
+        """One phase's object, kept for the --json document (``finish``)."""
         obj = {"phase": phase}
         obj.update({k: v for k, v in fields.items() if v is not None})
         self.events.append(obj)
-        if self.json_mode:
-            self._write(self.stdout, json.dumps(obj, separators=(",", ":"), ensure_ascii=False, default=str))
+
+    def finish(self, command: str, exit_code: int) -> None:
+        """Under --json, write the one document (v1.49.0 lane sdk, CV2-8):
+        ``{api_version, command, ok, exit, phases, result, error}``, the same
+        shape as the TypeScript SDK's. ``phases`` in the order they ran,
+        ``result`` the ``done`` phase's fields, ``error`` the ``error``
+        phase's; each null when absent. Written once."""
+        if not self.json_mode or self._finished:
+            return
+        self._finished = True
+
+        def pick(name: str) -> Optional[dict]:
+            for e in self.events:
+                if e.get("phase") == name:
+                    return {k: v for k, v in e.items() if k != "phase"}
+            return None
+
+        doc = {
+            "api_version": 1,
+            "command": command,
+            "ok": exit_code == 0,
+            "exit": exit_code,
+            "phases": self.events,
+            "result": pick("done"),
+            "error": pick("error"),
+        }
+        self._write(self.stdout, json.dumps(doc, separators=(",", ":"), ensure_ascii=False, default=str))
 
 
 class _LogHandler(logging.Handler):

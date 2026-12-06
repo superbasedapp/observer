@@ -413,17 +413,41 @@ SCENARIOS = {
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _ADDR = re.compile(r" at 0x[0-9a-f]+")  # an object repr's memory address (LlamaIndex prompt reprs)
+# langchain-core 1.9+ gives a message built without an id an AUTO id,
+# "lc_" + uuid4 (langchain_core.messages.base ensure_id / _is_auto_id), so a
+# serialized HumanMessage gains '"id": "lc_<id>"' that older releases never
+# wrote. It is a per-run value the app never set: dropped, so one fixture
+# holds on both. A run id ("lc_run-<id>-0", set by the model call) is not
+# an auto id and stays.
+_LC_AUTO_ID = re.compile(r', "id": "lc_<id>"(?=[,}])|"id": "lc_<id>", ')
 
 
 def _jsonable(v):
     """A JSON-ready attribute value with per-run ids (LangChain run ids in a
-    serialized message, CrewAI crew and task ids) replaced by <id> and object
-    addresses by 0x<addr>."""
+    serialized message, CrewAI crew and task ids) replaced by <id>, a
+    LangChain auto message id dropped and object addresses replaced by
+    0x<addr>."""
     if isinstance(v, tuple):
         return [_jsonable(x) for x in v]
     if isinstance(v, str):
-        return _ADDR.sub(" at 0x<addr>", _UUID.sub("<id>", v))
+        return _LC_AUTO_ID.sub("", _ADDR.sub(" at 0x<addr>", _UUID.sub("<id>", v)))
     return v
+
+
+@pytest.mark.parametrize(
+    "raw, want",
+    [
+        # langchain-core before 1.9: no auto id.
+        ('{"kwargs": {"content": "q", "type": "human"}}', '{"kwargs": {"content": "q", "type": "human"}}'),
+        # langchain-core 1.9+: the auto id, last or first.
+        ('{"kwargs": {"content": "q", "type": "human", "id": "lc_0b6c1f7e-3c5a-4f0e-9a43-2d1e7f9b8c11"}}', '{"kwargs": {"content": "q", "type": "human"}}'),
+        ('{"kwargs": {"id": "lc_0b6c1f7e-3c5a-4f0e-9a43-2d1e7f9b8c11", "content": "q"}}', '{"kwargs": {"content": "q"}}'),
+        # A run id is the model call's, not an auto id: kept (as <id>).
+        ('{"kwargs": {"type": "ai", "id": "lc_run--0b6c1f7e-3c5a-4f0e-9a43-2d1e7f9b8c11-0"}}', '{"kwargs": {"type": "ai", "id": "lc_run--<id>-0"}}'),
+    ],
+)
+def test_jsonable_drops_langchain_auto_ids(raw, want):
+    assert _jsonable(raw) == want
 
 
 def _run(target, mem):

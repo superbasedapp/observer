@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/cloudmetrics"
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/identity"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/oidcissuer"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/oidcissuer/oidchttp"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
@@ -362,10 +364,13 @@ func (s *Server) handleWorkOSStart(w http.ResponseWriter, r *http.Request) {
 	// reuse its own session. Always for a step-up; for a login, when the
 	// platform OIDC issuer asked for a fresh sign-in (reauth=1: its relying
 	// party sent prompt=login, or a max_age the portal session cannot show it
-	// meets). The transaction records it, and only a login whose transaction
-	// says so mints a portal session with an authentication time (the
-	// issuer's auth_time): the browser can drop reauth=1, but then the session
-	// it gets has none, and the issuer asks again.
+	// meets; or the console's "Sign in with a different account" after a
+	// sign-out). The transaction records it. A login records when the person
+	// last authenticated (signed_in_at, the issuer's auth_time; decided from
+	// AuthKit's session id, store.signInTimeRules), but only a login whose
+	// transaction says so records a FORCED authentication time, the one a
+	// prompt=login resume needs: the browser can drop reauth=1, but then the
+	// session it gets has none, and the issuer asks again.
 	// The sign-up choice (hosted sign-in fix, lane A): a closed enum, valid
 	// on a login only. A step-up re-authenticates someone already signed
 	// in, so asking it for the sign-up screen is refused rather than ignored.
@@ -607,8 +612,10 @@ type workOSUser struct {
 }
 
 // callbackRecoverable are the callback refusals a person fixes by signing in
-// again: the transaction this browser started is gone (expired, never set,
-// already used, or another tab's), or they cancelled at the provider. A
+// (or out) again: the transaction this browser started is gone (expired,
+// never set, already used, or another tab's), they cancelled at the provider,
+// or AuthKit did not do what a step-up asked. A browser gets the console's
+// notice for each (portalNoticePath), never a raw JSON error. A
 // sign-up whose verification took longer than the transaction hit these with
 // the account already created (L-142).
 var callbackRecoverable = map[string]bool{
@@ -617,6 +624,56 @@ var callbackRecoverable = map[string]bool{
 	"transaction_invalid": true,
 	"code_rejected":       true,
 	"provider_error":      true,
+	// The browser session a step-up was confirming ended (signed out
+	// elsewhere, revoked, expired) while the person was at the provider: the
+	// cookie is cleared, and signing in again is the way back (S3).
+	"session_ended": true,
+	// A forced leg AuthKit answered from its own session (its auth_time
+	// predates the leg, or is not believable): the person is still signed
+	// in; signing out of the sign-in service and trying again is the way
+	// back (r4 S1). The sign-in leg redirects here whatever the Accept; a
+	// refused step-up redirects a browser and answers an API caller 403.
+	signInErrorReauthNotPerformed: true,
+	// The same, when the browser session holds no AuthKit session id (the
+	// token carried none): the portal's sign-out cannot end AuthKit's
+	// session, so the notice does not offer it as the way back (r5 nit).
+	signInErrorReauthNotPerformedNoSignOut: true,
+	// A step-up confirmed with a different account than the one signed in
+	// on this browser: nothing was changed, the session is unchanged (r4
+	// nit: a browser refusal is a page, never raw JSON).
+	"reauth_mismatch": true,
+}
+
+// signInErrorReauthNotPerformed is the code for a forced AuthKit leg that did
+// not re-authenticate (store.forcedLegRules).
+const signInErrorReauthNotPerformed = "reauth_not_performed"
+
+// signInErrorReauthNotPerformedNoSignOut is signInErrorReauthNotPerformed
+// when the portal's sign-out cannot end the AuthKit session that answered (no
+// AuthKit session id recorded for the browser session, or a step-up answered
+// from another one; reauthNotPerformed): advising a
+// sign-out would not make the next forced leg ask.
+const signInErrorReauthNotPerformedNoSignOut = "reauth_not_performed_no_signout"
+
+// reauthNotPerformed is the refusal code, and the message for a non-browser
+// caller, for a forced AuthKit leg that did not re-authenticate, given the
+// AuthKit session id the portal's sign-out would end, when that is the
+// session AuthKit answered from (providerSession; "" none: nothing recorded,
+// or the step-up's token named another session, v1.49.0 r6 nit) and the leg
+// (cloudmetrics leg label, for the log). When the portal's sign-out can end
+// that session (workOSLogoutURLFor), signing out and trying again is the way
+// back. When it cannot, the sign-out would end only the portal session and AuthKit
+// would answer the next forced leg from its session again: the advice says so
+// and a content-free warning is logged (r5 nit; nothing from the token).
+func (s *Server) reauthNotPerformed(providerSession, leg string) (code, msg string) {
+	if s.workOSLogoutURLFor(providerSession) != "" {
+		return signInErrorReauthNotPerformed,
+			"the sign-in service did not ask you to sign in again, so this could not be confirmed; sign out of the sign-in service and try again"
+	}
+	s.log.Warn("cloudserver/api: a forced AuthKit leg was not re-authenticated and the portal's sign-out cannot end the AuthKit session that answered it",
+		"leg", leg)
+	return signInErrorReauthNotPerformedNoSignOut,
+		"the sign-in service did not ask you to sign in again, so this could not be confirmed; signing out here cannot end its session, so close this browser (or clear its cookies for the sign-in page), then sign in again and try once more"
 }
 
 // callbackRefuse answers a refused callback. A browser navigation (Accept
@@ -627,10 +684,18 @@ var callbackRecoverable = map[string]bool{
 // redirect starts no sign-in and carries only the fixed code.
 func callbackRefuse(w http.ResponseWriter, r *http.Request, status int, code, msg string) {
 	if callbackRecoverable[code] && acceptsHTML(r) {
-		http.Redirect(w, r, defaultPortalReturnTo+"?"+portalSignInErrorParam+"="+code, http.StatusSeeOther)
+		http.Redirect(w, r, portalNoticePath(code), http.StatusSeeOther)
 		return
 	}
 	writeErr(w, status, code, msg)
+}
+
+// portalNoticePath is the console page that explains a callback outcome:
+// /portal/ with the fixed code in portalSignInErrorParam. The console reads
+// it whether the browser is signed in (reauth_not_performed, reauth_mismatch:
+// a notice with a sign-out) or not (the sign-in page's notice).
+func portalNoticePath(code string) string {
+	return defaultPortalReturnTo + "?" + portalSignInErrorParam + "=" + code
 }
 
 // acceptsHTML reports whether the request is a browser navigation: its
@@ -766,11 +831,20 @@ func (s *Server) handleWorkOSCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Whether AuthKit's tokens carry auth_time is counted, never logged with
+	// the token or anything from it (RV2-AU-1): the lead confirms production
+	// tokens carry the claim from this counter alone.
+	leg := cloudmetrics.AuthTimeLegSignIn
 	if txn.Purpose == store.AuthPurposeStepUp {
-		s.completeStepUp(w, r, txn, id.Provider, id.Subject, returnTo, user)
+		leg = cloudmetrics.AuthTimeLegStepUp
+	}
+	s.metrics.PortalAuthTimeClaim(leg, id.AuthTimeClaim())
+
+	if txn.Purpose == store.AuthPurposeStepUp {
+		s.completeStepUp(w, r, txn, id, returnTo, user)
 		return
 	}
-	s.completeWorkOSLogin(w, r, id.Provider, id.Subject, returnTo, user, txn.ForceReauth)
+	s.completeWorkOSLogin(w, r, id, returnTo, user, txn.ForceReauth, txn.CreatedAt)
 }
 
 // completeWorkOSLogin mints a FRESH browser session (a new cookie value every
@@ -785,18 +859,47 @@ func (s *Server) handleWorkOSCallback(w http.ResponseWriter, r *http.Request) {
 // (before the cookie is set): the issuer signs that address, so a stale one
 // must not survive a sign-in that did not record the latest statement (A4).
 //
-// forced is the transaction's ForceReauth: the leg sent AuthKit prompt=login
-// and max_age=0, so the callback instant is a fresh authentication and the
-// session records it (store.WithFreshAuthentication, the platform OIDC
-// issuer's auth_time). An ordinary leg may have been answered from AuthKit's
-// own session, so its session records no authentication time. The same
-// contract caveat as completeStepUp applies: "fresh" holds to the extent
-// AuthKit honours those parameters.
-func (s *Server) completeWorkOSLogin(w http.ResponseWriter, r *http.Request, provider, subject, returnTo string, user workOSUser, forced bool) {
+// The session records when the person last authenticated (signed_in_at,
+// cloud 0166), which the platform OIDC issuer signs as auth_time and an
+// organization's step-up window counts from (v1.49.0, STEPUP-3). A completed
+// callback alone does not prove anyone typed anything: AuthKit answers an
+// ordinary leg silently from its own session when it has one. So the time is
+// AuthKit's own statement when the access token carries a believable one (its
+// `auth_time` claim, the most recent active authentication, which a refresh or
+// a silent reuse does not advance; clamped to now within the skew; RV2-AU-1,
+// S1). Only for a token without it does the store fall back to AuthKit's
+// session id (store.signInTimeRules): a session this account already brought
+// keeps the time it was recorded with, and no session id or one never seen
+// before is unknown (S4). forced is the transaction's ForceReauth: the leg
+// sent AuthKit prompt=login and max_age=0, so the callback instant is also a
+// FORCED authentication and the session records that too
+// (store.WithFreshAuthentication), which alone satisfies a fresh sign-in the
+// issuer demanded, unless the token's auth_time predates the leg (started,
+// the transaction's created_at) or is not believable (store.forcedLegRules,
+// S2b, r4 S3): AuthKit then did not re-authenticate, the session records no
+// forced time and an ordinary leg's sign-in time, the sign-in is audited
+// portal_login_forced_not_reauthenticated, and returnTo is NOT followed (it
+// would demand the forced sign-in again, an endless issuer/portal/AuthKit
+// loop; r4 S1): the browser lands on the console's reauth_not_performed
+// notice. An ordinary leg may have been answered from AuthKit's own session,
+// so it never stands in for a forced one.
+//
+// The token's session id (WorkOS `sid`) is recorded with the session, so the
+// portal's sign-out can end AuthKit's session as well (PORTAL-LOGOUT-1).
+func (s *Server) completeWorkOSLogin(w http.ResponseWriter, r *http.Request, id identity.Identity, returnTo string, user workOSUser, forced bool, started time.Time) {
 	ctx := r.Context()
-	opts := []store.PortalLoginOption{store.WithIdleTTL(s.portalSessionIdleTTL)}
+	provider, subject := id.Provider, id.Subject
+	opts := []store.PortalLoginOption{
+		store.WithIdleTTL(s.portalSessionIdleTTL),
+		store.WithProviderSession(id.SessionID),
+		store.WithProviderAuthTime(id.AuthTime),
+		store.WithProviderClockOffset(id.ProviderClockOffset),
+	}
+	if id.AuthTimeImplausible {
+		opts = append(opts, store.WithImplausibleProviderAuthTime())
+	}
 	if forced {
-		opts = append(opts, store.WithFreshAuthentication())
+		opts = append(opts, store.WithFreshAuthentication(), store.WithAuthenticationStarted(started))
 	}
 	sess, err := s.store.PortalLogin(ctx, provider, subject, s.portalSessionTTL, s.now(), opts...)
 	if errors.Is(err, store.ErrAccountSuspended) {
@@ -824,49 +927,145 @@ func (s *Server) completeWorkOSLogin(w http.ResponseWriter, r *http.Request, pro
 		return
 	}
 	s.rememberProfile(ctx, sess.AccountID, user.profile)
+	if sess.ForcedNotReauthenticated {
+		s.audit(ctx, sess.AccountID, "portal_login_forced_not_reauthenticated")
+	}
 	s.audit(ctx, sess.AccountID, "portal_login_ok")
 	s.setSessionCookie(w, sess.RawSession, sess.ExpiresAt)
 	s.ensurePersonalAfterSignIn(sess.AccountID)
+	if sess.ForcedNotReauthenticated {
+		// The forced leg did not do what it was for, so return_to is NOT
+		// followed (r4 S1). It is what asked for the forced sign-in (the
+		// platform issuer's resumed authorize request, or the console's
+		// "sign in with a different account"), and it would ask again: the
+		// session records no forced time, so the issuer demands another
+		// forced leg, which AuthKit answers from the same session, round
+		// after round, each round minting a session and audit rows. The
+		// person is signed in (an ordinary sign-in, truthfully recorded) and
+		// lands on the console, which says AuthKit did not ask them to sign
+		// in again and offers the sign-out that ends AuthKit's session too
+		// (PORTAL-LOGOUT-1); the next forced leg then asks.
+		code, _ := s.reauthNotPerformed(sess.ProviderSession, cloudmetrics.AuthTimeLegSignIn)
+		http.Redirect(w, r, portalNoticePath(code), http.StatusSeeOther)
+		return
+	}
 	http.Redirect(w, r, returnTo, http.StatusSeeOther)
 }
 
 // completeStepUp records the re-authentication as a one-use authorization, but
 // ONLY when the re-authenticated identity resolves to the very account the
-// transaction was bound to. Signing in as somebody else mid-flow is a 403, not a
-// step-up for the wrong account.
+// transaction was bound to, and only when the provider did re-authenticate.
+// Signing in as somebody else mid-flow is a 403, not a step-up for the wrong
+// account.
 //
-// On auth_time (the freshness claim this row makes, F2): it is the CALLBACK
-// INSTANT of an authorization leg that was started with `prompt=login` and
-// `max_age=0` (see workOSAuthorizeURLFor), i.e. of a provider authentication we
-// asked the provider to perform afresh rather than satisfy from an existing SSO
-// session. It is therefore a genuine "the human proved themselves just now"
-// timestamp, not merely "a redirect completed just now" — but only to the
-// extent the provider honours those parameters. That behaviour is contractual
-// (both are standard OIDC authorization parameters WorkOS documents), and
-// confirming it against the live provider is an explicit item in the operator's
-// attended verification window, not something this code can assert for itself:
-// the token this leg returns carries no auth_time claim to cross-check.
-func (s *Server) completeStepUp(w http.ResponseWriter, r *http.Request, txn store.AuthTransaction, provider, subject, returnTo string, user workOSUser) {
+// On auth_time (the freshness claim the authorization row makes, F2): the
+// leg was started with `prompt=login` and `max_age=0` (see
+// workOSAuthorizeURLFor), i.e. we asked the provider to authenticate afresh
+// rather than satisfy it from an existing SSO session. The access token's own
+// `auth_time` claim, when present, is the provider's statement of when it
+// last authenticated the person: one from before the leg started (the
+// transaction's created_at, less store.ProviderAuthTimeSkew and the provider
+// clock's lag behind ours, identity.Identity.ProviderClockOffset) says it answered
+// from its session despite the parameters, and one that is not believable
+// (identity.Identity.AuthTimeImplausible) shows no re-authentication either,
+// so nothing is granted and nothing moves (reauth_not_performed: a browser is
+// sent to the console's notice, an API caller gets the 403; audit
+// portal_step_up_not_reauthenticated; store.forcedLegRules, the org rail's
+// forced_auth_time_before_start and forced_implausible_auth_time, S2a, r4
+// S3). An absent claim still counts: whether AuthKit stamps it at all is
+// counted (RV2-AU-1), and refusing on its absence would refuse every step-up
+// if it does not (a residual until the release check shows it present).
+//
+// The completed step-up moves the browser session's sign-in time
+// (signed_in_at, what the platform OIDC issuer signs as auth_time): the
+// person has just authenticated (RV2-AU-6). It moves to the token's
+// auth_time when present (clamped to now), else to now, and never backwards.
+// The session is checked FIRST, before the account match and the auth_time
+// check, and moved before anything else is written: a session revoked while
+// the person was at AuthKit is session_ended whatever the token says (its
+// account or its auth_time; r4 and r5 nits), is refused
+// before anything is written for it (its profile and address included),
+// clears the cookie and sends a browser to the sign-in page (S3); an API
+// caller gets the 401. A different account confirming is reauth_mismatch,
+// a page for a browser too.
+func (s *Server) completeStepUp(w http.ResponseWriter, r *http.Request, txn store.AuthTransaction, id identity.Identity, returnTo string, user workOSUser) {
 	ctx := r.Context()
-	account, err := s.store.AccountForIdentity(ctx, provider, subject)
+	// The session first (r4 nit, r5 nit): one that ended while the person
+	// was at AuthKit is session_ended whatever the token says, so a revoked
+	// session is never told to sign out of the sign-in service and retry,
+	// nor to confirm with the account it was for: there is nothing left to
+	// confirm for. It is read before anything the token says (its account
+	// or its auth_time). Read only; RecordStepUpSignIn checks again under
+	// its row lock.
+	heldProviderSession, err := s.store.BrowserSessionProviderSession(ctx, txn.AccountID, txn.SessionID)
+	if errors.Is(err, store.ErrNotFound) {
+		s.stepUpSessionEnded(w, r, txn.AccountID)
+		return
+	}
+	if err != nil {
+		s.log.Error("cloudserver/api: read session before step-up", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "could not complete re-authentication")
+		return
+	}
+	account, err := s.store.AccountForIdentity(ctx, id.Provider, id.Subject)
 	if err != nil || account != txn.AccountID {
 		s.audit(ctx, txn.AccountID, "portal_step_up_account_mismatch")
-		writeErr(w, http.StatusForbidden, "reauth_mismatch",
+		callbackRefuse(w, r, http.StatusForbidden, "reauth_mismatch",
 			"the credential you re-authenticated with does not match the signed-in account")
 		return
 	}
-	// The re-authenticated identity has just been proven to resolve to THIS
-	// account (the mismatch branch above is the only other outcome), so the
-	// profile this exchange returned belongs to it. Refreshing it here is
-	// trivially safe and keeps a long-lived session's chip current.
-	s.rememberProfile(ctx, txn.AccountID, user.profile)
+	if ok, _ := store.ForcedLegReauthenticated(id.AuthTime, id.AuthTimeImplausible, id.ProviderClockOffset, txn.CreatedAt, s.now()); !ok {
+		s.audit(ctx, txn.AccountID, "portal_step_up_not_reauthenticated")
+		// The advice is about the AuthKit session that answered this leg
+		// silently: the token's own sid when it carries one (AuthKit may
+		// have answered from a session other than the one this browser
+		// session recorded), else the one recorded (v1.49.0 r6 nit). The
+		// portal's sign-out ends only the session it recorded
+		// (handlePortalLogout), so it is offered only when that is the one
+		// that answered; otherwise the advice is to close the browser.
+		answered := id.SessionID
+		if answered == "" {
+			answered = heldProviderSession
+		}
+		signOutEnds := ""
+		if answered == heldProviderSession {
+			signOutEnds = answered
+		}
+		code, msg := s.reauthNotPerformed(signOutEnds, cloudmetrics.AuthTimeLegStepUp)
+		callbackRefuse(w, r, http.StatusForbidden, code, msg)
+		return
+	}
+	// The forced leg may have made AuthKit open a new session for this
+	// browser. It is recorded on the browser session, and the one it
+	// replaces is kept with its own time (RV2-AU-3), so a later ordinary
+	// sign-in AuthKit answers silently from either inherits a sign-in time
+	// instead of passing for a typed one (STEPUP-3), and sign-out ends the
+	// session the browser holds now (PORTAL-LOGOUT-1). The session's sign-in
+	// time moves to this authentication (RV2-AU-6). A revoked session ends
+	// the step-up here, before anything else is written; any other failed
+	// write fails the step-up.
+	err = s.store.RecordStepUpSignIn(ctx, txn.AccountID, txn.SessionID, id.SessionID,
+		store.StepUpSignedInAt(id.AuthTime, id.ProviderClockOffset, s.now()))
+	if errors.Is(err, store.ErrNotFound) {
+		s.stepUpSessionEnded(w, r, txn.AccountID)
+		return
+	}
+	if err != nil {
+		s.log.Error("cloudserver/api: record sign-in after step-up", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "could not complete re-authentication")
+		return
+	}
 	// A step-up is a fresh provider sign-in too, so the provider's address
-	// statement is refreshed, and a failed write fails it (A4).
+	// statement is refreshed, and a failed write fails it (A4). The
+	// re-authenticated identity has been proven to resolve to THIS account
+	// and its session is live, so the profile this exchange returned is
+	// refreshed as well (keeping a long-lived session's chip current).
 	if err := s.rememberProviderEmail(ctx, txn.AccountID, user.email); err != nil {
 		s.log.Error("cloudserver/api: record provider email after step-up", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", "could not complete re-authentication")
 		return
 	}
+	s.rememberProfile(ctx, txn.AccountID, user.profile)
 	authz, err := s.store.CreateStepUpAuthorization(ctx, txn.AccountID, txn.SessionID, txn.Action, s.now())
 	if err != nil {
 		s.log.Error("cloudserver/api: create step-up authorization", "err", err)
@@ -875,6 +1074,17 @@ func (s *Server) completeStepUp(w http.ResponseWriter, r *http.Request, txn stor
 	}
 	s.audit(ctx, txn.AccountID, "portal_step_up_granted_"+txn.Action)
 	http.Redirect(w, r, appendQueryParam(returnTo, stepUpQueryParam, authz.ID), http.StatusSeeOther)
+}
+
+// stepUpSessionEnded answers a step-up whose browser session ended (signed
+// out elsewhere, revoked, expired) while the person was at AuthKit: audited,
+// the cookie cleared, a browser sent to the sign-in page (session_ended, S3),
+// an API caller 401. Nothing is written for the session.
+func (s *Server) stepUpSessionEnded(w http.ResponseWriter, r *http.Request, accountID string) {
+	s.audit(r.Context(), accountID, "portal_step_up_session_ended")
+	s.clearSessionCookie(w)
+	callbackRefuse(w, r, http.StatusUnauthorized, "session_ended",
+		"your session ended while you were re-authenticating; sign in again")
 }
 
 // appendQueryParam adds one query parameter to an already-validated same-origin

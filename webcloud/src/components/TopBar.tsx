@@ -12,8 +12,8 @@
 // asks for) stays reachable through the chip's themed tooltip, so the bar
 // carries the identity without spending a line of chrome on a UUID.
 
-import { useNavigate } from "react-router-dom";
 import { getAccountId, getProfile, logout } from "../api";
+import { signOutDestination } from "../lib/signInModel";
 import { clearConsentState } from "../consent";
 import { ThemeToggle } from "./ThemeToggle";
 import { BrandLockup } from "./BrandMark";
@@ -45,15 +45,18 @@ function accountChip(
 }
 
 export function TopBar() {
-  const navigate = useNavigate();
   const chip = accountChip(getAccountId(), getProfile());
 
+  // Sign-out ends our session, then sends the browser through the identity
+  // provider's own sign-out (when the server returned one) to the signed-out
+  // page, which offers a sign-in with a different account (PORTAL-LOGOUT-1).
   async function onSignOut() {
+    let logoutUrl: string | null = null;
     try {
-      await logout();
+      logoutUrl = await logout();
     } finally {
       clearConsentState();
-      navigate("/");
+      window.location.assign(signOutDestination(logoutUrl));
     }
   }
 

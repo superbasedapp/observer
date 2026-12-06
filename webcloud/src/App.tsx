@@ -13,9 +13,10 @@ import { TopBar } from "./components/TopBar";
 import { SignIn } from "./pages/SignIn";
 import { ConsentSetup } from "./pages/ConsentSetup";
 import { SecondFactor } from "./pages/SecondFactor";
+import { ReturnedNotice } from "./pages/ReturnedNotice";
 import { legacyView } from "./lib/personalModel";
 import { CONNECT_CODE_KEY, routerPath, safeReturnTo } from "./lib/connectModel";
-import { SIGN_UP_ROUTE } from "./lib/signInModel";
+import { SIGN_UP_ROUTE, signedInNotice } from "./lib/signInModel";
 // Signed-in pages load per route: a signed-out visitor (SignIn, eager above)
 // never downloads recharts or the dashboard pages, and each page's chunk is
 // fetched in parallel with its data. The shell shows a page-shaped skeleton
@@ -184,6 +185,13 @@ function RootRoute() {
   const { search } = useLocation();
   if (!hasCsrf()) {
     return <SignIn />;
+  }
+  // The sign-in callback sent a signed-in browser back with a notice (a
+  // forced sign-in the provider answered from its own session, r4 S1):
+  // say so, with a sign-out, instead of the home page.
+  const notice = signedInNotice(search);
+  if (notice) {
+    return <ReturnedNotice notice={notice} />;
   }
   const back = safeReturnTo(new URLSearchParams(search).get("return_to"));
   return <Navigate to={back ? routerPath(back) : "/home"} replace />;

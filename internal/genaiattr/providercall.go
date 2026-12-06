@@ -115,6 +115,9 @@ var modelKinds = map[string]bool{
 // modelKinds table): the one "model span" rule the read sides apply.
 func IsModelKind(kind string) bool { return modelKinds[kind] }
 
+// IsToolKind reports whether a canonical span kind is a tool call.
+func IsToolKind(kind string) bool { return kind == "tool" }
+
 // CallSpan is the slice of a stored span UninstrumentedProviderCalls reads.
 type CallSpan struct {
 	SpanID, ParentSpanID string
@@ -123,6 +126,15 @@ type CallSpan struct {
 	Model bool
 	// ProviderCall is the stored ProviderCall value ("" when none).
 	ProviderCall string
+	// The fields below feed the missed-call hint (missedhint.go); a caller
+	// that leaves them zero gets HintGeneric and no AI SDK finding.
+	// Name is the span name; Scope its instrumentation scope name.
+	Name, Scope string
+	// Language is the resource's telemetry.sdk.language, "" when unknown.
+	Language string
+	// Tool is true for a tool span (IsToolKind); HasModel for a span that
+	// carries a model name whatever its kind.
+	Tool, HasModel bool
 }
 
 // UninstrumentedProviderCalls returns, by span id, the provider of each

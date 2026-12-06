@@ -1312,6 +1312,10 @@ func TestTable_FreeSuffixGuard(t *testing.T) {
 		// check, so :Free / :FREE resolve identically.
 		"some-model:Free",
 		"another-model:FREE",
+		// OpenRouter's Free Models Router (lane v149-fix-gateway item 5:
+		// the node engine prices it at $0, never by a provider-prefix
+		// strip or a family row).
+		"openrouter/free",
 	} {
 		t.Run(model, func(t *testing.T) {
 			p, src, ok := tb.LookupWithSource(model)

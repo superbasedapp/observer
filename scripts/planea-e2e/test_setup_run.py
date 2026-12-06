@@ -68,7 +68,7 @@ FAKE_SETUP = textwrap.dedent(f'''
         say({{"phase": "next", "init_line": "import superbased_sdk; superbased_sdk.init()", "device_code": "x"}})
     else:
         say({{"phase": "next", "init_line": "import superbased_sdk; superbased_sdk.init()"}})
-    say({{"phase": "done", "trace_url": "https://u-k7x2.superbased.app/trajectories?trace=" + "ab" * 16}})
+    say({{"phase": "done", "trace_url": "https://u-k7x2.superbased.app/trajectories?trace=" + "ab" * 16 + "&service=shop&model_calls=any&from=connect"}})
 ''')
 
 
@@ -98,11 +98,16 @@ class PureTests(unittest.TestCase):
         self.assertEqual([c.ok for c in rows], [False, False, False])
 
     def test_trace_url(self):
-        good = "https://u-k7x2.superbased.app/trajectories?trace=" + "ab" * 16
-        self.assertTrue(sr.TRACE_URL.match(good))
-        for bad in ("http://u-k7x2.superbased.app/trajectories?trace=" + "ab" * 16,
-                    "https://evil.example/trajectories?trace=" + "ab" * 16,
-                    "https://u-k7x2.superbased.app/trajectories?trace=xyz"):
+        base = "https://u-k7x2.superbased.app/trajectories?trace=" + "ab" * 16
+        for good in (base + "&service=shop&model_calls=any&from=connect",
+                     base + "&service=my+shop%2Fv2&model_calls=any&from=connect",
+                     base + "&model_calls=any&from=connect"):
+            self.assertTrue(sr.TRACE_URL.match(good), good)
+        for bad in (base,  # the bare pre-v1.49.0 link
+                    "http://u-k7x2.superbased.app/trajectories?trace=" + "ab" * 16 + "&model_calls=any&from=connect",
+                    "https://evil.example/trajectories?trace=" + "ab" * 16 + "&model_calls=any&from=connect",
+                    "https://u-k7x2.superbased.app/trajectories?trace=xyz&model_calls=any&from=connect",
+                    base + "&model_calls=any&from=connect&next=https://evil.example"):
             self.assertFalse(sr.TRACE_URL.match(bad), bad)
 
     def test_credential_path_ladder(self):

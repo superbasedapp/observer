@@ -14,9 +14,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import os
+import re
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from .. import _http
 from . import plan as P
@@ -100,6 +101,10 @@ class Minted:
     # "" for an unbound key (a server that does not bind).
     service: str = ""
     environment_id: str = ""
+    # The key's scopes as the answer names them, and how many earlier keys
+    # the redeem revoked (v1.49.0 lane sdk, CV2-8: setup prints them).
+    scopes: List[str] = field(default_factory=list)
+    replaced: int = 0
 
 
 def _str(v: Any) -> str:
@@ -244,6 +249,10 @@ def redeem_once(
             org_policy_public_key=_str(b.get("org_policy_public_key")),
             service=_str(b.get("service")).strip(),
             environment_id=_str(b.get("environment_id")).strip(),
+            scopes=[x for x in (b.get("scopes") or []) if isinstance(x, str) and re.fullmatch(r"[a-z:]{1,32}", x)]
+            if isinstance(b.get("scopes"), list)
+            else [],
+            replaced=int(b["replaced"]) if isinstance(b.get("replaced"), int) and not isinstance(b.get("replaced"), bool) and b["replaced"] > 0 else 0,
         )
     return RedeemResult(st, minted, resp)
 

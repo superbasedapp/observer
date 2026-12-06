@@ -10,8 +10,11 @@ Only on a terminal (stderr is a TTY), only when ``CI`` is unset, empty,
 written to stderr directly: apps usually leave logging at WARNING.
 
 The base of a link: ``<node_url>/apps/traces?trace=<id>`` for this machine
-(when it answered discovery), ``<dashboard_url>/trajectories?trace=<id>``
-online (the SDK-held file's ``dashboard_url``, or discovery's
+(when it answered discovery), and online the Explorer's canonical link
+``<dashboard_url>/trajectories?trace=<id>&service=<service>&model_calls=any``
+(the root span's ``service.name``, left out when empty; every trace shown,
+since a first trace need not have made a model call; the same parameters as
+setup's hello link without its ``from=connect`` arrival card) (the SDK-held file's ``dashboard_url``, or discovery's
 ``online.dashboard_url`` with the machine's key; none with a key the app
 named). Under ``both`` the decision waits for every destination's outcome
 of that trace: the online link when the online export succeeded and its
@@ -30,7 +33,7 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 
 ENV = "SUPERBASED_FIRST_TRACE_LINK"
 LOCAL_PATH = "/apps/traces?trace="
-ONLINE_PATH = "/trajectories?trace="
+ONLINE_PATH = "/trajectories?"
 PREFIX = "superbased: first trace from this process: "
 REFUSED_PREFIX = "superbased: traces from this process were refused: "
 
@@ -55,13 +58,23 @@ def enabled(env: Mapping[str, str], stderr_tty: bool) -> bool:
     return True
 
 
-def link(destination: str, trace_id: str, bases: Mapping[str, str]) -> str:
+def link(destination: str, trace_id: str, bases: Mapping[str, str], service: str = "") -> str:
     """The trace's link on the destination's dashboard ("" when that
-    destination has no known base)."""
+    destination has no known base). Online it is the Explorer's canonical
+    link (web2 explorerUrl.ts): trace, the app's service when known, and
+    model_calls=any, in that order."""
     base = (bases.get(destination) or "").rstrip("/")
     if not base or not trace_id:
         return ""
-    return base + (LOCAL_PATH if destination == "local" else ONLINE_PATH) + trace_id
+    if destination == "local":
+        return base + LOCAL_PATH + trace_id
+    from urllib.parse import urlencode
+
+    q = {"trace": trace_id}
+    if service:
+        q["service"] = service
+    q["model_calls"] = "any"
+    return base + ONLINE_PATH + urlencode(q)
 
 
 def refusal_line(refusal: Mapping[str, Any]) -> str:
@@ -75,6 +88,7 @@ def decide(
     outcomes: Mapping[str, str],
     bases: Mapping[str, str],
     refusal: Optional[Mapping[str, Any]] = None,
+    service: str = "",
 ) -> Tuple[bool, str]:
     """(settled, line) for one trace once every destination reported:
     ``outcomes`` maps ``local`` / ``online`` to ``ok``, ``failed`` or
@@ -83,7 +97,7 @@ def decide(
     if REFUSED in outcomes.values() and refusal:
         return True, refusal_line(refusal)
     if outcomes.get("online") == OK and bases.get("online"):
-        return True, PREFIX + link("online", trace_id, bases)
+        return True, PREFIX + link("online", trace_id, bases, service)
     if outcomes.get("local") == OK and bases.get("local"):
         return True, PREFIX + link("local", trace_id, bases)
     if OK in outcomes.values():
@@ -103,6 +117,7 @@ class _State:
         self.legs: Tuple[str, ...] = ()
         self.pending: Dict[str, Dict[str, str]] = {}
         self.refusals: Dict[str, Dict[str, Any]] = {}
+        self.services: Dict[str, str] = {}
         self.line = ""
         self.link = ""
 
@@ -119,6 +134,7 @@ def configure(env: Mapping[str, str], bases: Mapping[str, str], legs: Sequence[s
         STATE.legs = tuple(legs)
         STATE.pending.clear()
         STATE.refusals.clear()
+        STATE.services.clear()
         STATE.on = enabled(env, tty) and bool(STATE.legs)
 
 
@@ -141,6 +157,20 @@ def root_trace_id(spans: Sequence[Any]) -> str:
     return ""
 
 
+def root_service(spans: Sequence[Any]) -> str:
+    """The ``service.name`` of the first local root span's resource, or ""."""
+    for sp in spans:
+        parent = getattr(sp, "parent", None)
+        if parent is None or getattr(parent, "is_remote", False):
+            res = getattr(sp, "resource", None)
+            attrs = getattr(res, "attributes", None) or {}
+            try:
+                return str(attrs.get("service.name") or "").strip()
+            except Exception:  # noqa: BLE001
+                return ""
+    return ""
+
+
 def on_export(destination: str, spans: Sequence[Any], ok: bool, refusal: Optional[Mapping[str, Any]] = None) -> None:
     """The exporter's seam: called after each export of a batch to one
     destination. Never raises."""
@@ -158,13 +188,19 @@ def on_export(destination: str, spans: Sequence[Any], ok: bool, refusal: Optiona
             outcomes[destination] = OK if ok else (REFUSED if refusal else FAILED)
             if refusal:
                 STATE.refusals[tid] = dict(refusal)
+            if tid not in STATE.services:
+                STATE.services[tid] = root_service(spans)
             if not set(STATE.legs) <= set(outcomes):
                 while len(STATE.pending) > MAX_PENDING:
-                    STATE.pending.pop(next(iter(STATE.pending)))
+                    gone = next(iter(STATE.pending))
+                    STATE.pending.pop(gone)
+                    STATE.refusals.pop(gone, None)
+                    STATE.services.pop(gone, None)
                 return
-            settled, line = decide(tid, outcomes, STATE.bases, STATE.refusals.get(tid))
+            settled, line = decide(tid, outcomes, STATE.bases, STATE.refusals.get(tid), STATE.services.get(tid, ""))
             STATE.pending.pop(tid, None)
             STATE.refusals.pop(tid, None)
+            STATE.services.pop(tid, None)
             if not settled:
                 return
             STATE.done = True

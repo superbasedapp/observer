@@ -1,5 +1,7 @@
 package orgcontract
 
+import "strings"
+
 // --- Org-tier observability wire shapes (obs-org-tier plan §3) -------------
 //
 // All four tiers are AGGREGATE-or-STRUCTURE-or-GATED-CONTENT; none carries a
@@ -272,6 +274,26 @@ type ObsAdmissionRow struct {
 	// it only on an org verdict record and ignores it on a node push.
 	// Additive: an older record omits it.
 	Service string `json:"service,omitempty"`
+	// CriterionDetail is what a structural criterion found (the
+	// admission_unaccounted labels), comma-joined closed-vocabulary labels
+	// (JoinCriterionDetail), on an AI gateway verdict record; ingest stores
+	// it only on an org verdict record, bounded to the closed form (lane
+	// v149-admission-input, server pg 0674). Additive: an older record
+	// omits it, and a row without it hashes exactly as before.
+	CriterionDetail string `json:"criterion_detail,omitempty"`
+	// LinkedVerdictID is the SDK admit verdict an AI gateway verdict is
+	// paired with (the one it reused, or the one the app named); an id, no
+	// content. Same rules as CriterionDetail.
+	LinkedVerdictID string `json:"linked_verdict_id,omitempty"`
+	// Direction is which way the judged text faced on an org verdict record
+	// (v1.49.0 output guard lane, server 0675): "" or "input" for the request
+	// the app sent (every verdict before the lane), "output" for the answer
+	// the model sent back (the AI gateway's response guard, POST
+	// /v1/sdk/admit/output). A closed vocabulary, never content. Ingest
+	// stores it only on an org verdict record (a node push is always input)
+	// and chains it only when it is "output", so every input row's hash is
+	// unchanged. Additive: an older record omits it.
+	Direction string `json:"direction,omitempty"`
 
 	// --- Content-bearing (PII / prose) — ship ONLY under shipsRawContent() ---
 	// Tenant is the hosted-app tenant identifier.
@@ -380,4 +402,26 @@ type ObsEvalItemRow struct {
 type ObsEvalItemBatch struct {
 	Items  []ObsEvalItemRow `json:"items"`
 	Cursor ObsCursor        `json:"cursor"`
+}
+
+// JoinCriterionDetail is the wire and stored form of a verdict's detail
+// labels: comma-joined in the order given ("" for none). A label never holds
+// a comma (promptturn.DetailLabels' closed vocabulary).
+func JoinCriterionDetail(labels []string) string { return strings.Join(labels, ",") }
+
+// ValidLinkedVerdictID reports whether s has an admission verdict id's form,
+// the one form a row's LinkedVerdictID may hold: "adm_" and 1 to 64
+// characters of [A-Za-z0-9_-]. It is the one owner of that form: the AI
+// gateway's app gate (appadmit.ValidLinkedVerdictID) and the verdict store
+// (ingest.VerdictLink) both ask it (v1.49 review).
+func ValidLinkedVerdictID(s string) bool {
+	if len(s) < 5 || len(s) > 68 || !strings.HasPrefix(s, "adm_") {
+		return false
+	}
+	for _, c := range s[4:] {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
 }

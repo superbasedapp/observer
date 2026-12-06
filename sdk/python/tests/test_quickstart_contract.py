@@ -250,11 +250,17 @@ class _Ctx:
         self.trace_id = int(tid, 16)
 
 
+class _Res:
+    def __init__(self, service):
+        self.attributes = {"service.name": service} if service else {}
+
+
 class _Span:
     parent = None
 
-    def __init__(self, tid):
+    def __init__(self, tid, service=""):
         self.context = _Ctx(tid)
+        self.resource = _Res(service)
 
 
 def _refusal_case(name):
@@ -283,7 +289,7 @@ def test_first_trace_link(case, capsys):
                 rc = _refusal_case(outcome)
                 r = _planrefusal.parse_plan_refusal(rc["status"], rc["body"], rc["headers"])
                 refusal = {"message": r.message, "upgrade_url": r.upgrade_url}
-            _firsttrace.on_export(leg, [_Span(ex["trace_id"])], ok, refusal)
+            _firsttrace.on_export(leg, [_Span(ex["trace_id"], case.get("service", ""))], ok, refusal)
     got = [ln for ln in capsys.readouterr().err.splitlines() if ln.startswith("superbased: ")]
     assert got == case["want"]["lines"]
 
@@ -571,7 +577,9 @@ def test_next_steps(case):
     out = io.StringIO()
     run = cli._Run(cli.parser().parse_args(["--json"]), {}, cli.Deps(), cli.Output(cli.Secrets(), json_mode=True, stdout=out, stderr=io.StringIO()), cli.Secrets())
     run.next_steps(detect.Detection(language="python", entries=(case["entry"],)))
-    (ev,) = [json.loads(line) for line in out.getvalue().splitlines()]
+    run.out.finish("setup", 0)
+    (doc,) = [json.loads(line) for line in out.getvalue().splitlines()]
+    (ev,) = doc["phases"]
     assert ev["phase"] == "next"
     assert ev["init_line"] == case["want"]["init_line"]
     assert case["want"]["where"] in ev["where"]
@@ -674,11 +682,13 @@ def test_key_only_runs_destination_credential_and_hello(world):
     code, out, err = _run(["--key-only", "--json"])
     assert code == P.EXIT_DONE, out + err
     phases = []
-    for line in out.splitlines():
-        ph = json.loads(line)["phase"]
+    (line,) = out.splitlines()  # --json: one document (v1.49.0)
+    doc = json.loads(line)
+    for ev in doc["phases"]:
+        ph = ev["phase"]
         if ph not in phases:
             phases.append(ph)
     it = iter(phases)
     assert all(p in it for p in want), (want, phases)  # in order
     assert "hello" in phases and not {"detect", "install", "next"} & set(phases)
-    assert "trajectories?trace=" in json.loads(out.splitlines()[-1])["trace_url"]
+    assert "trajectories?trace=" in doc["result"]["trace_url"]

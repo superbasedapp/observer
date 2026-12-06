@@ -14422,6 +14422,23 @@
       "help": "Extends detection to tool-result content. Default false."
     },
     {
+      "path": "observability.admission.read_files",
+      "field_path": "Observability.Admission.ReadFiles",
+      "kind": "bool",
+      "go_type": "bool",
+      "owner": "github.com/marmutapp/superbased-observer/internal/config.ObservabilityAdmissionConfig",
+      "field": "ReadFiles",
+      "block": "observability",
+      "table": "observability.admission",
+      "tier": "plain",
+      "restart": "restart",
+      "section": "observability",
+      "prominence": "primary",
+      "secret": false,
+      "doc": "ReadFiles is whether admission reads the text of documents a request\nattaches (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, HTML, EPUB)\non this machine's proxy and app lanes, as the organization's AI\ngateway does (operator ruling RU-5: on by default, seeded true by\nDefault, the partial-merge rule, so an [observability.admission]\nblock that does not name it still reads). True reads them; false\nleaves them unread content, which the admission mode then decides\n(refused under enforce). Plain-text kinds (text, Markdown, CSV, JSON,\ncode) are read either way. Read at daemon start.",
+      "help": "Whether admission reads the text of documents a request attaches (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, HTML, EPUB) on this machine's proxy and app lanes, as the organization's AI gateway does. True reads them; false leaves them unread content, which the admission mode then decides (refused under enforce). Plain-text kinds (text, Markdown, CSV, JSON, code) are read either way. Read at daemon start."
+    },
+    {
       "path": "observability.admission.applies_to.services",
       "field_path": "Observability.Admission.AppliesTo.Services",
       "kind": "string_list",

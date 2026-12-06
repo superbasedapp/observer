@@ -9,6 +9,7 @@
 // label heuristic twice, with different word lists.
 import { FlaskConical, Tags, TriangleAlert } from "lucide-react";
 import type { VocabDef } from "./vocabDef.ts";
+import { RESPONSE_CHECK_OUTCOMES, type ResponseCheckChipValue } from "./admissionMark.ts";
 
 /** A gateway capture policy's level (web2 lib/api.ts GatewayCaptureLevel). */
 export type GatewayCaptureLevel = "metadata_only" | "classified_safe" | "full_redacted";
@@ -34,6 +35,19 @@ export const TRACE_STATUS: VocabDef<"ok" | "error"> = {
   entries: {
     ok: { tone: "success" },
     error: { tone: "danger" },
+  },
+};
+
+// TRACE_ROW_STATUS: the status a trace ROW draws (shared/lib/admissionMark.ts
+// traceRowStatus): the stored ok / error plus "blocked", an answer the
+// output guardrails blocked (RV2-OUT-1). Not a span or filter vocabulary:
+// obs_traces.status never holds "blocked", so TRACE_STATUS stays the filter.
+export const TRACE_ROW_STATUS: VocabDef<"ok" | "error" | "blocked"> = {
+  vocab: "traceStatus",
+  entries: {
+    ok: { tone: "success" },
+    error: { tone: "danger" },
+    blocked: { tone: "danger", label: "blocked", hint: "The output guardrails blocked this trace's answer" },
   },
 };
 
@@ -86,8 +100,23 @@ export const ADMISSION_DECISION: VocabDef<"allow" | "flag" | "ask" | "would_bloc
   },
 };
 
+// RESPONSE_CHECK: the check of a trace's answer by the output guardrails
+// (v1.49.0). An allowed answer draws no pill; would_block is an observe-mode
+// deny (released). Its tones and labels are RESPONSE_CHECK_OUTCOMES'
+// (shared/lib/admissionMark.ts), the one owner of the answer check's words.
+export const RESPONSE_CHECK: VocabDef<ResponseCheckChipValue> = {
+  vocab: "responseCheck",
+  entries: Object.fromEntries(
+    (Object.keys(RESPONSE_CHECK_OUTCOMES) as ResponseCheckChipValue[]).map((k) => [
+      k,
+      { tone: RESPONSE_CHECK_OUTCOMES[k].tone, label: RESPONSE_CHECK_OUTCOMES[k].label },
+    ]),
+  ) as Record<ResponseCheckChipValue, { tone: "warn" | "danger"; label: string }>,
+};
+
 // ADMISSION_DEGRADED: a verdict's degraded code. The GENUINE fail-open
-// codes read unmistakably as "not enforced" (danger), so a fail-open ALLOW
+// codes read unmistakably as "allowed because the judge was unavailable"
+// (danger; v1.49 round 2, CV3-39, was "not enforced"), so a fail-open ALLOW
 // never passes for a clean one; any other code (a benign short-circuit or
 // cache marker) is `other`, warn, labelled by its raw code. Mirrors the
 // node's admission.IsDegraded classification.
@@ -95,13 +124,23 @@ export const ADMISSION_DEGRADED: VocabDef<"timeout-failopen" | "judge-error" | "
   vocab: "admissionMode",
   icons: { other: TriangleAlert },
   entries: {
-    "timeout-failopen": { tone: "danger", label: "not enforced (judge failed)", glyph: "degraded" },
-    "judge-error": { tone: "danger", label: "not enforced (judge refused the request)", glyph: "degraded" },
-    "judge-verdict-invalid": { tone: "danger", label: "judge verdict unreadable", glyph: "degraded" },
-    "no-judge": { tone: "danger", label: "not enforced (no judge)", glyph: "degraded" },
+    "timeout-failopen": { tone: "danger", label: "allowed because the judge was unavailable (timed out)", glyph: "degraded" },
+    "judge-error": { tone: "danger", label: "allowed because the judge was unavailable (it refused the request)", glyph: "degraded" },
+    "judge-verdict-invalid": { tone: "danger", label: "allowed because the judge's verdict was unreadable", glyph: "degraded" },
+    "no-judge": { tone: "danger", label: "allowed because no judge is configured", glyph: "degraded" },
     other: { tone: "warn" },
   },
 };
+
+// JUDGE_FAILURE_CODES: the degraded codes of a verdict the judge could not
+// decide, derived from ADMISSION_DEGRADED's keys (every key but "other"), so
+// the web has one list. The Go side is rollup.JudgeFailureCodes; the httpapi
+// vocabulary test pins ADMISSION_DEGRADED's keys to admission.IsDegraded,
+// and a rollup test pins JudgeFailureCodes to the same predicate (v1.49
+// round 3, r2 admission review S6).
+export const JUDGE_FAILURE_CODES: ReadonlySet<string> = new Set(
+  Object.keys(ADMISSION_DEGRADED.entries).filter((k) => k !== "other"),
+);
 
 // ADMISSION_DEGRADED_BLOCKED_LABEL: a genuine judge-failure code's chip on a
 // verdict that BLOCKED its call (the criterion fails closed). The

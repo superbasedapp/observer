@@ -14,6 +14,7 @@ import { Icon } from "./Icon";
 import { Spinner } from "./Spinner";
 import { chipIdHint } from "../lib/chipId";
 import { STABLE_SCROLL_Y } from "../lib/scroll";
+import { consumePopoverEscape } from "../lib/overlayEscape";
 
 // EntityMultiPicker — a type-to-filter combobox for picking SEVERAL entities
 // by id, rendering each pick as a removable chip: label on top, the id as a
@@ -288,10 +289,7 @@ export function EntityMultiPicker({
       // An open list owns Escape: close it and mark the key handled so an
       // enclosing SlideOver / Modal stays open (shared/lib/overlayEscape.ts).
       // A closed picker leaves Escape to the overlay.
-      if (!open) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setOpen(false);
+      if (consumePopoverEscape(e, open)) setOpen(false);
     } else if (e.key === "Backspace" && clearable && query === "" && value.length > 0) {
       // Backspace on an empty input removes the last chip — the standard
       // tag-input affordance, so a mis-pick is one keystroke to undo.
@@ -306,7 +304,19 @@ export function EntityMultiPicker({
 
   let lastGroup: string | undefined;
   return (
-    <div ref={rootRef} className={clsx("relative", className)}>
+    <div
+      ref={rootRef}
+      className={clsx("relative", className)}
+      // Escape closes an open list wherever focus is inside the picker: a
+      // clicked row is a button that takes focus, so the input's own
+      // handler (onKey) never sees the key (EX-8). The input's handler stops
+      // the key first when it has focus, so this runs once.
+      onKeyDown={(e) => {
+        if (!consumePopoverEscape(e, open)) return;
+        setOpen(false);
+        inputRef.current?.focus();
+      }}
+    >
       <div
         onClick={() => {
           if (!disabled) {

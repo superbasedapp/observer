@@ -9,12 +9,15 @@ import { routerPath, safeReturnTo } from "../lib/connectModel";
 import {
   AUTO_START_SECONDS,
   COUNTDOWN_ACTIONS,
+  SIGNED_OUT_COPY,
   SIGN_IN_COPY,
   autoStarts,
   countdownText,
   otherVariant,
   signInErrorNotice,
+  signedOut,
   startUrl,
+  switchAccountUrl,
   type SignInVariant,
 } from "../lib/signInModel";
 import { Pill } from "@shared/primitives/Pill";
@@ -133,6 +136,9 @@ export function SignIn({ variant = "sign-in" }: { variant?: SignInVariant }) {
   // A sign-in the server sent back here because it could not finish
   // (signInModel.signInErrorNotice, L-142).
   const returned = signInErrorNotice(window.location.search);
+  // The page a sign-out lands on (signed_out=1, PORTAL-LOGOUT-1): it says so
+  // and offers a sign-in with a different account.
+  const afterSignOut = variant === "sign-in" && signedOut(window.location.search);
   const other = otherVariant(variant);
   const navigate = useNavigate();
   const [mode, setMode] = useState<SignInMode>("loading");
@@ -181,6 +187,13 @@ export function SignIn({ variant = "sign-in" }: { variant?: SignInVariant }) {
   function startHosted(v: SignInVariant) {
     setRedirecting(true);
     window.location.assign(startUrl(v, returnToHere()));
+  }
+
+  // "Sign in with a different account": a sign-in the provider must answer
+  // by asking who is signing in (reauth=1), never from a session it holds.
+  function startSwitchAccount() {
+    setRedirecting(true);
+    window.location.assign(switchAccountUrl(returnToHere()));
   }
 
   // The create-an-account entry leaves by itself after a countdown that
@@ -243,9 +256,9 @@ export function SignIn({ variant = "sign-in" }: { variant?: SignInVariant }) {
 
   return (
     <AuthShell
-      title={text.title}
+      title={afterSignOut ? SIGNED_OUT_COPY.title : text.title}
       step="portal"
-      intro={<p>{text.lead}</p>}
+      intro={<p>{afterSignOut ? SIGNED_OUT_COPY.lead : text.lead}</p>}
     >
       <div className="flex flex-col gap-3">
         {mode === "loading" && (
@@ -325,8 +338,18 @@ export function SignIn({ variant = "sign-in" }: { variant?: SignInVariant }) {
               loading={redirecting}
               onClick={() => startHosted(variant)}
             >
-              {redirecting ? text.busy : text.primary}
+              {redirecting ? text.busy : afterSignOut ? SIGNED_OUT_COPY.primary : text.primary}
             </Button>
+            {afterSignOut && (
+              <Button
+                variant="secondary"
+                className={SIGN_IN_BUTTON}
+                disabled={redirecting}
+                onClick={startSwitchAccount}
+              >
+                {SIGNED_OUT_COPY.switchAccount}
+              </Button>
+            )}
             <div className="flex flex-col items-center gap-1.5 pt-1">
               <span className="text-[11.5px] text-fg-3">{text.otherPrompt}</span>
               <Button

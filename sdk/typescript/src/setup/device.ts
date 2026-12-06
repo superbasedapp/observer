@@ -180,7 +180,8 @@ export function pollOutcome(status: number, body: unknown, retryAfter: string, i
       const t = target(b.target);
       const grant = str(b, "key_grant");
       if (!grant || !t.ready || !t.serverUrl) return { kind: "wait", delayMs: every, note: "Approved. Waiting for your dashboard to be ready..." };
-      if (!grant.startsWith("sbsk1.") || gatewayProblem(t.serverUrl)) return stop(EXIT.environment, "", "The cloud named a dashboard address setup cannot use; nothing was redeemed.");
+      if (!grant.startsWith("sbsk1.")) return stop(EXIT.environment, "", "The cloud's answer did not carry a usable key grant; nothing was redeemed.");
+      if (gatewayProblem(t.serverUrl)) return stop(EXIT.environment, "bad_server_url", "The cloud named a dashboard address setup cannot use; nothing was redeemed.");
       return { kind: "grant", grant, target: t };
     }
     if (st === "declined") return stop(EXIT.person, "declined", "The sign-in request was declined in the browser; run setup again to start over.");
@@ -215,6 +216,10 @@ export interface Minted {
   /** The app the key is bound to (contract 2.1), as the answer names it; "" for an unbound key. */
   service: string;
   environmentId: string;
+  /** The key's scopes as the answer names them (v1.49.0, CV2-8: setup prints them); [] when absent. */
+  scopes: string[];
+  /** How many earlier keys the redeem revoked (--replace); 0 when absent. */
+  replaced: number;
 }
 
 /** key_grant_refused reasons that mean "you may not have a key here" (exit 3); the rest mean "run setup again" (exit 2). */
@@ -228,9 +233,10 @@ export function redeemOutcome(status: number, body: unknown, retryAfter = ""): M
     const keyId = str(b, "key_id");
     const gatewayUrl = str(b, "gateway_url").replace(/\/+$/, "");
     const dashboardUrl = str(b, "dashboard_url").replace(/\/+$/, "");
-    if (!/^[^\s.]+\.\S+$/.test(key) || key.length > 1024 || /[^ -~]/.test(key) || gatewayProblem(gatewayUrl)) {
+    if (!/^[^\s.]+\.\S+$/.test(key) || key.length > 1024 || /[^ -~]/.test(key)) {
       return stop(EXIT.environment, "", "The organization's answer did not carry a usable SDK key; nothing was written.");
     }
+    if (gatewayProblem(gatewayUrl)) return stop(EXIT.environment, "bad_gateway_url", "The organization answered a gateway address setup cannot use; nothing was written.");
     const pr = b.plan_refusal;
     return {
       kind: "minted",
@@ -244,6 +250,8 @@ export function redeemOutcome(status: number, body: unknown, retryAfter = ""): M
       orgPolicyPublicKey: str(b, "org_policy_public_key"),
       service: str(b, "service").trim(),
       environmentId: str(b, "environment_id").trim(),
+      scopes: Array.isArray(b.scopes) ? (b.scopes as unknown[]).filter((x): x is string => typeof x === "string" && /^[a-z:]{1,32}$/.test(x)) : [],
+      replaced: typeof b.replaced === "number" && b.replaced > 0 ? Math.floor(b.replaced) : 0,
     };
   }
   if (status === 429) return { kind: "retry", delayMs: retryAfterSeconds(retryAfter, 30) * 1000 };

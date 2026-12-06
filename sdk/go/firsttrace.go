@@ -3,10 +3,12 @@ package superbased
 import (
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
 
+	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
 
@@ -33,6 +35,8 @@ const (
 	firstTraceRefusedPrefix = "superbased: traces from this process were refused: "
 	localTracePath          = "/apps/traces?trace="
 	onlineTracePath         = "/trajectories?trace="
+	onlineServiceParam      = "&service="
+	onlineAllTraces         = "&model_calls=any"
 )
 
 var (
@@ -65,14 +69,22 @@ func firstTraceAllowed(terminal bool, env envFunc) bool {
 	return true
 }
 
-// firstTraceLink is the dashboard link to traceID for a destination.
-func firstTraceLink(dest, base, traceID string) string {
+// firstTraceLink is the dashboard link to traceID for a destination. Online
+// it is the Explorer's canonical link (web2 src/lib/explorerUrl.ts, the
+// setup hello link's parameters without its from=connect arrival card):
+// the trace, the app's service when known, and model_calls=any (a first
+// trace need not have made a model call), in that order.
+func firstTraceLink(dest, base, service, traceID string) string {
 	base = strings.TrimRight(base, "/")
 	switch {
 	case base == "" || traceID == "":
 		return ""
 	case dest == DestinationOnline:
-		return base + onlineTracePath + traceID
+		link := base + onlineTracePath + url.QueryEscape(traceID)
+		if service != "" {
+			link += onlineServiceParam + url.QueryEscape(service)
+		}
+		return link + onlineAllTraces
 	case dest == DestinationLocal:
 		return base + localTracePath + traceID
 	}
@@ -94,9 +106,11 @@ func firstTraceRefusalLine(r *PlanRefusalError) string {
 // discovery; online is the organization's dashboard when the plan exports
 // online under record 2 or 3 (none under record 1). waitOnline: under both
 // with an online base, a local success waits for the online verdict.
+// service is the root span's service.name, for the online link.
 type firstTraceBases struct {
 	local, online string
 	waitOnline    bool
+	service       string
 }
 
 func basesOf(p *plan) firstTraceBases {
@@ -137,7 +151,7 @@ func (t *firstTraceTracker) step(b firstTraceBases, dest, traceID string, ok boo
 		case refusal != nil:
 			return firstTraceRefusalLine(refusal), ""
 		case ok && b.online != "":
-			link := firstTraceLink(DestinationOnline, b.online, traceID)
+			link := firstTraceLink(DestinationOnline, b.online, b.service, traceID)
 			return firstTracePrefix + link, link
 		case ok:
 			t.onlineFailed = false
@@ -150,7 +164,7 @@ func (t *firstTraceTracker) step(b firstTraceBases, dest, traceID string, ok boo
 		if !ok || b.local == "" {
 			return "", ""
 		}
-		link := firstTraceLink(DestinationLocal, b.local, traceID)
+		link := firstTraceLink(DestinationLocal, b.local, "", traceID)
 		if b.waitOnline && !t.onlineFailed {
 			if t.pendingLocal == "" {
 				t.pendingLocal = link
@@ -191,15 +205,36 @@ func (t *firstTraceTracker) reset() {
 	t.mu.Unlock()
 }
 
-// firstRootTraceID is the trace id of the first local root span in spans
-// (no parent, or a parent from another process), "" when there is none.
-func firstRootTraceID(spans []sdktrace.ReadOnlySpan) string {
+// firstRoot is the first local root span in spans (no parent, or a parent
+// from another process), nil when there is none.
+func firstRoot(spans []sdktrace.ReadOnlySpan) sdktrace.ReadOnlySpan {
 	for _, s := range spans {
 		if parent := s.Parent(); !parent.IsValid() || parent.IsRemote() {
-			return s.SpanContext().TraceID().String()
+			return s
 		}
 	}
+	return nil
+}
+
+// firstRootTraceID is the trace id of the first local root span in spans,
+// "" when there is none.
+func firstRootTraceID(spans []sdktrace.ReadOnlySpan) string {
+	if r := firstRoot(spans); r != nil {
+		return r.SpanContext().TraceID().String()
+	}
 	return ""
+}
+
+// spanServiceName is the service.name of a span's resource, "" when unset.
+func spanServiceName(s sdktrace.ReadOnlySpan) string {
+	if s == nil || s.Resource() == nil {
+		return ""
+	}
+	v, ok := s.Resource().Set().Value(attribute.Key(keyServiceName))
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(v.AsString())
 }
 
 // noteFirstTrace is the exporter's one call: an export to dest of spans
@@ -211,10 +246,12 @@ func noteFirstTrace(dest string, spans []sdktrace.ReadOnlySpan, ok bool, refusal
 	if done {
 		return
 	}
-	traceID := firstRootTraceID(spans)
-	if traceID == "" {
+	root := firstRoot(spans)
+	if root == nil {
 		return
 	}
-	firstTrace.note(basesOf(activePlan()), dest, traceID, ok, refusal,
+	b := basesOf(activePlan())
+	b.service = spanServiceName(root)
+	firstTrace.note(b, dest, root.SpanContext().TraceID().String(), ok, refusal,
 		func() bool { return firstTraceAllowed(stderrIsTerminal(), osEnv) }, firstTraceOut)
 }

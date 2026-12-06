@@ -469,6 +469,60 @@ export interface NextSteps {
   externalPackages: string[];
   /** Lines for making the traces richer (never the AI gateway). */
   richer: string[];
+  /** Next.js: what the project already has (v1.49.0, CV2-8); null when setup did not look. */
+  existing: NextExisting | null;
+}
+
+/** What a Next.js project already has of the two steps (v1.49.0 lane sdk, CV2-8). */
+export interface NextExisting {
+  /** The instrumentation hook already in the project ("" when none). */
+  hook: string;
+  /** Whether that hook already loads the SDK. */
+  hookHasSdk: boolean;
+  /** The next.config file ("" when none). */
+  config: string;
+  /** Whether the config already has a serverExternalPackages list. */
+  hasExternal: boolean;
+  /** The packages setup wants there that the list already names. */
+  externalPresent: string[];
+}
+
+/** Where Next.js looks for the instrumentation hook, src/ first (it wins when both exist). */
+export const NEXT_HOOK_FILES: readonly string[] = [
+  "src/instrumentation.ts",
+  "src/instrumentation.js",
+  "src/instrumentation.mjs",
+  "instrumentation.ts",
+  "instrumentation.js",
+  "instrumentation.mjs",
+];
+
+/** The next.config files, in Next.js's order. */
+export const NEXT_CONFIG_FILES: readonly string[] = ["next.config.ts", "next.config.mjs", "next.config.js", "next.config.cjs"];
+
+/**
+ * What the project already has (pure: `read` returns a file's text, or null
+ * when it is absent). A package counts as listed when the config names
+ * serverExternalPackages and quotes the package's name.
+ */
+export function nextExisting(read: (path: string) => string | null, externalPackages: readonly string[]): NextExisting {
+  const out: NextExisting = { hook: "", hookHasSdk: false, config: "", hasExternal: false, externalPresent: [] };
+  for (const f of NEXT_HOOK_FILES) {
+    const text = read(f);
+    if (text === null) continue;
+    out.hook = f;
+    out.hookHasSdk = text.includes("@superbased/sdk");
+    break;
+  }
+  for (const f of NEXT_CONFIG_FILES) {
+    const text = read(f);
+    if (text === null) continue;
+    out.config = f;
+    out.hasExternal = text.includes("serverExternalPackages");
+    if (out.hasExternal) out.externalPresent = externalPackages.filter((p) => text.includes(`"${p}"`) || text.includes(`'${p}'`) || text.includes(`\`${p}\``));
+    break;
+  }
+  return out;
 }
 
 export const INIT_LINE_CJS = 'require("@superbased/sdk").init()';
@@ -500,12 +554,15 @@ export function withRegisterFlag(script: string): string {
 }
 
 /** The next steps for a detected project (pure). */
-export function nextSteps(d: Detected): NextSteps {
-  const out: NextSteps = { kind: "cjs", initLine: "", where: "", startScript: "", nodeOptions: "", file: null, externalPackages: [], richer: [...RICHER] };
+export function nextSteps(d: Detected, read?: (path: string) => string | null): NextSteps {
+  const out: NextSteps = { kind: "cjs", initLine: "", where: "", startScript: "", nodeOptions: "", file: null, externalPackages: [], richer: [...RICHER], existing: null };
   if (d.next) {
     out.kind = "next";
-    out.file = { path: d.entries.some((e) => e.startsWith("src/")) ? "src/instrumentation.ts" : "instrumentation.ts", content: NEXT_INSTRUMENTATION };
     out.externalPackages = ["@superbased/sdk", ...d.targets.map((t) => packageOf(TARGET_INFO.find((x) => x.name === t)!.library))];
+    out.existing = read ? nextExisting(read, out.externalPackages) : null;
+    // An existing hook is the one to edit: Next.js loads only one.
+    const path = out.existing?.hook || (d.entries.some((e) => e.startsWith("src/")) ? "src/instrumentation.ts" : "instrumentation.ts");
+    out.file = { path, content: NEXT_INSTRUMENTATION };
     return out;
   }
   if (d.moduleType === "esm") {

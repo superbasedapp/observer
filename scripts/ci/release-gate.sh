@@ -17,6 +17,14 @@
 # The narrowed run tested what the diff since the base can affect
 # (cipkgs narrow / affected; anything it cannot see through ran full).
 #
+# The local gate's affected-set rule (cipkgs affected --carry, the command
+# rows' declared reads in gate-commands.tsv, the vet-set narrowing; the
+# v1.49 gate-speed lane) is not this file's: a carried gate record is
+# judged by scripts/ci/gate-record.sh check, whose verifier
+# (tools/gatedriver/reports) recomputes the carry refusal from the record's
+# own facts. Nothing here reads a gate record, so the gate-speed rules need
+# no change in this file.
+#
 # Inputs (set by the caller):
 #   GATE_REPO     owner/name of the private repository (gh --repo)
 #   GATE_GIT      the clone whose history and tags are read

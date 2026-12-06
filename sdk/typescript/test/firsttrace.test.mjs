@@ -47,7 +47,8 @@ test("the gate: a terminal, CI unset, the opt-out not set", () => {
 
 test("link shapes: local and online, nothing without a base", () => {
   assert.equal(sb.traceLink("local", "abc", "http://127.0.0.1:8081", ""), "http://127.0.0.1:8081/apps/traces?trace=abc");
-  assert.equal(sb.traceLink("online", "abc", "", "https://u-k7x2.superbased.app/"), "https://u-k7x2.superbased.app/trajectories?trace=abc");
+  assert.equal(sb.traceLink("online", "abc", "", "https://u-k7x2.superbased.app/"), "https://u-k7x2.superbased.app/trajectories?trace=abc&model_calls=any");
+  assert.equal(sb.traceLink("online", "abc", "", "https://u-k7x2.superbased.app", "support bot"), "https://u-k7x2.superbased.app/trajectories?trace=abc&service=support+bot&model_calls=any");
   assert.equal(sb.traceLink("online", "abc", "http://127.0.0.1:8081", ""), "");
   assert.equal(sb.traceLink("local", "abc", "", "https://x"), "");
 });
@@ -104,14 +105,14 @@ test("online through the SDK-held file: the dashboard's trajectories link", { sk
     writeFileSync(f, `ik_1.s\ngateway_url=${gw.url}\ndestination=online\ndashboard_url=https://u-k7x2.superbased.app\n`);
     chmodSync(f, 0o600);
     process.env.SUPERBASED_CREDENTIAL_FILE = f;
-    sb.init({ nodeUrl: await deadUrl(), instrument: "off" });
+    sb.init({ nodeUrl: await deadUrl(), instrument: "off", serviceName: "first-trace-app" });
     await sb.ready();
     let tid = "";
     await sb.withSpan("root", () => {
       tid = sb.getCurrentTraceId();
     });
     await sb.flush(3000);
-    assert.deepEqual(lines, [`superbased: first trace from this process: https://u-k7x2.superbased.app/trajectories?trace=${tid}`]);
+    assert.deepEqual(lines, [`superbased: first trace from this process: https://u-k7x2.superbased.app/trajectories?trace=${tid}&service=first-trace-app&model_calls=any`]);
   } finally {
     await gw.close();
     rmSync(dir, { recursive: true, force: true });

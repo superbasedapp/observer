@@ -26,6 +26,7 @@ func TestAuthnRulesOneCasePerRow(t *testing.T) {
 		{"no-session", authnFacts{Now: now}, authnSignIn},
 		{"reauth-done", func() authnFacts {
 			f := session(5 * time.Second)
+			f.ForcedAuthTime = f.AuthTime
 			f.PromptLogin, f.HasMaxAge, f.ReauthAt = true, true, now.Add(-30*time.Second)
 			return f
 		}(), authnIssue},
@@ -69,6 +70,7 @@ func TestAuthnDecisions(t *testing.T) {
 		account                  string
 		authAge                  time.Duration // session authenticated this long ago
 		unknownAuthTime          bool
+		forced                   bool // the session's sign-in was a forced one (ForcedAuthTime set)
 		want                     authnDecision
 	}{
 		{name: "no session, nothing asked", want: authnSignIn},
@@ -97,23 +99,33 @@ func TestAuthnDecisions(t *testing.T) {
 		},
 		{
 			name: "resumed after the demanded sign-in", account: "a", prompt: "login", maxAge: "0",
-			reauthAt: marker(-20 * time.Second), authAge: 5 * time.Second, want: authnIssue,
+			reauthAt: marker(-20 * time.Second), authAge: 5 * time.Second, forced: true, want: authnIssue,
+		},
+		// STEPUP-3: every sign-in records its time now, so a recent ordinary
+		// sign-in counts for max_age (the org's step-up window) but is never
+		// the forced sign-in a prompt=login resume demanded: AuthKit may have
+		// answered it from its own session.
+		{name: "ordinary recent sign-in satisfies the step-up max_age", account: "a", maxAge: "1800", authAge: 10 * time.Minute, want: authnIssue},
+		{name: "ordinary sign-in older than the step-up max_age", account: "a", maxAge: "1800", authAge: 31 * time.Minute, want: authnFreshSignIn},
+		{
+			name: "resumed after an ordinary sign-in is not the demanded one", account: "a", prompt: "login", maxAge: "0",
+			reauthAt: marker(-20 * time.Second), authAge: 5 * time.Second, want: authnFreshSignIn,
 		},
 		{
 			name: "resumed, but the session predates the demand", account: "a", prompt: "login", maxAge: "0",
-			reauthAt: marker(-20 * time.Second), authAge: 20*time.Second + ReauthSkew + time.Second, want: authnFreshSignIn,
+			reauthAt: marker(-20 * time.Second), authAge: 20*time.Second + ReauthSkew + time.Second, forced: true, want: authnFreshSignIn,
 		},
 		{
 			name: "resumed within the skew before the demand", account: "a", prompt: "login",
-			reauthAt: marker(-20 * time.Second), authAge: 20*time.Second + ReauthSkew - time.Second, want: authnIssue,
+			reauthAt: marker(-20 * time.Second), authAge: 20*time.Second + ReauthSkew - time.Second, forced: true, want: authnIssue,
 		},
 		{
 			name: "marker older than the window is ignored", account: "a", prompt: "login",
-			reauthAt: marker(-ReauthWindow - time.Second), authAge: ReauthWindow, want: authnFreshSignIn,
+			reauthAt: marker(-ReauthWindow - time.Second), authAge: ReauthWindow, forced: true, want: authnFreshSignIn,
 		},
 		{
 			name: "marker from the future is ignored", account: "a", prompt: "login",
-			reauthAt: marker(ReauthSkew + time.Minute), authAge: time.Second, want: authnFreshSignIn,
+			reauthAt: marker(ReauthSkew + time.Minute), authAge: time.Second, forced: true, want: authnFreshSignIn,
 		},
 		{name: "garbage marker is ignored", account: "a", prompt: "login", reauthAt: "yesterday", want: authnFreshSignIn},
 	}
@@ -121,6 +133,9 @@ func TestAuthnDecisions(t *testing.T) {
 		s := Session{AccountID: tc.account}
 		if tc.account != "" && !tc.unknownAuthTime {
 			s.AuthTime = now.Add(-tc.authAge)
+			if tc.forced {
+				s.ForcedAuthTime = s.AuthTime
+			}
 		}
 		r := validAuthorize()
 		r.Prompt, r.MaxAge, r.ReauthAt = tc.prompt, tc.maxAge, tc.reauthAt

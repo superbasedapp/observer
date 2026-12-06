@@ -81,14 +81,9 @@ export function modelSeriesColors(ids: ReadonlyArray<string>): string[] {
   });
 }
 
-// shortModel — trim provider/vendor prefix that the proxy stores
-// verbatim ("anthropic/claude-opus-4-7" → "claude-opus-4-7") so
-// model strings fit common column widths.
-export function shortModel(id: string | null | undefined): string {
-  if (!id) return "";
-  const i = id.lastIndexOf("/");
-  return i >= 0 ? id.slice(i + 1) : id;
-}
+// shortModel lives in ./modelShort (dependency-free, so a node test can load
+// it); re-exported here so every importer keeps its path.
+export { SELF_NAMESPACED_ROUTERS, shortModel } from "./modelShort";
 
 // formatModelId — shared model-id display hygiene (V14/WS1.2; moved from
 // web2/src/lib/models.ts). A raw model id from the wire can be a leading-`~`

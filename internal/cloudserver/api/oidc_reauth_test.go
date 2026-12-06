@@ -177,26 +177,47 @@ func wantForcedStart(t *testing.T, loc *url.URL) {
 	}
 }
 
-// TestOIDCStepUpThroughThePortal: an ordinary AuthKit sign-in gives a portal
-// session whose authentication time is not known; a plain sign-in from it gets
-// an id_token without auth_time; a step-up (prompt=login, max_age=0) is sent
-// to a FORCED AuthKit sign-in, and the token issued after it carries that
-// sign-in's time. A browser that drops reauth=1 from the start gets a session
-// that still cannot answer the step-up.
+// TestOIDCStepUpThroughThePortal: an ordinary AuthKit sign-in carrying
+// AuthKit's auth_time gives a portal session that records that time (cloud 0166, STEPUP-3); a
+// plain sign-in from it gets an id_token whose auth_time is that time, so an
+// org's step-up window counts from it; a step-up (prompt=login, max_age=0) is
+// still sent to a FORCED AuthKit sign-in, and the token issued after it
+// carries that sign-in's time. A browser that drops reauth=1 from the start
+// gets a session that still cannot answer the step-up.
 func TestOIDCStepUpThroughThePortal(t *testing.T) {
 	p := newOIDCPortal(t)
 	const subject = "oidc-olive"
-	hc, _, account := p.signIn(t, subject)
+	// The ordinary sign-in carries AuthKit's auth_time: since S4 an unseen
+	// AuthKit session without it records no sign-in time (asked once).
+	hc := newBrowser(t)
+	state0, resp0 := p.startFlow(t, hc, "")
+	if resp0.StatusCode != http.StatusFound {
+		t.Fatalf("start = %d %s", resp0.StatusCode, readAll(resp0))
+	}
+	if cb0 := p.callback(t, hc, newCodeWithAuthTime(subject, "session_olive", time.Now()), state0); cb0.StatusCode != http.StatusSeeOther {
+		t.Fatalf("callback = %d %s", cb0.StatusCode, readAll(cb0))
+	}
+	account, _ := p.bootstrap(t, hc)
 	p.issuer.SetMember(account, reauthOrg, oidcissuer.Member{
 		IsMember: true, AccountStatus: "active", OrgStatus: "active",
 		RailEnabled: true, Sub: "user_olive", Email: "olive@example.com", EmailVerified: true,
 	})
 
-	// 1. A plain sign-in from the ordinary session: issued, no auth_time.
+	// 1. A plain sign-in from the ordinary session: issued, with the portal
+	// sign-in's time as auth_time (before 0166 it carried none, and every
+	// org step-up right after signing in was refused sign_in_too_old).
+	signedInBy := time.Now().Unix() + 1
 	q, verifier := p.rpRequest(nil)
 	c := p.redeem(t, p.follow(t, hc, oidcissuer.AuthorizePath+"?"+q.Encode()), verifier)
-	if c.AuthTime != 0 || c.Sub != "user_olive" {
-		t.Fatalf("plain sign-in claims = %+v, want sub user_olive and no auth_time", c)
+	if c.Sub != "user_olive" || c.AuthTime == 0 || c.AuthTime > signedInBy || c.AuthTime < signedInBy-120 {
+		t.Fatalf("plain sign-in claims = %+v, want sub user_olive and auth_time the portal sign-in", c)
+	}
+
+	// 1b. A max_age the ordinary sign-in meets (an org's 30-minute step-up
+	// window) is answered from it, without another sign-in.
+	q, verifier = p.rpRequest(url.Values{"max_age": {"1800"}})
+	if c = p.redeem(t, p.follow(t, hc, oidcissuer.AuthorizePath+"?"+q.Encode()), verifier); c.AuthTime == 0 {
+		t.Fatalf("max_age=1800 claims = %+v, want auth_time the portal sign-in", c)
 	}
 
 	// 2. A step-up from the same session: no code, a forced AuthKit start.
@@ -206,8 +227,8 @@ func TestOIDCStepUpThroughThePortal(t *testing.T) {
 	wantForcedStart(t, start)
 
 	// 3. The browser drops reauth=1: AuthKit is not forced, the new session
-	// records no authentication time, and the resumed request is demanded
-	// again rather than issued.
+	// records no FORCED authentication time, and the resumed request is
+	// demanded again rather than issued.
 	stripped := start.Query()
 	stripped.Del("reauth")
 	state, resp := p.startFlow(t, hc, "?"+stripped.Encode())
@@ -234,5 +255,80 @@ func TestOIDCStepUpThroughThePortal(t *testing.T) {
 	c = p.redeem(t, p.follow(t, hc, cb.Header.Get("Location")), verifier)
 	if c.AuthTime < demanded.Unix() || c.AuthTime > time.Now().Unix()+1 {
 		t.Fatalf("step-up auth_time = %d, want the forced sign-in (at or after %d)", c.AuthTime, demanded.Unix())
+	}
+}
+
+// TestForcedSignInAnsweredFromAuthKitsSessionDoesNotLoop (r4 S1): an org asks
+// the platform issuer for a fresh sign-in (prompt=login, max_age=0), the
+// issuer sends the browser to a FORCED AuthKit leg, and AuthKit answers it
+// from its own session anyway (its token's auth_time predates the leg). The
+// portal session records no forced time, so the resumed authorize request
+// would demand the forced sign-in again, forever: a new portal session and
+// audit rows each round. The callback must therefore not follow return_to
+// back into the issuer: it lands on the console with reauth_not_performed,
+// which tells the person to sign out of the sign-in service. A forced leg
+// AuthKit does answer by asking afresh still resumes and issues.
+func TestForcedSignInAnsweredFromAuthKitsSessionDoesNotLoop(t *testing.T) {
+	p := newOIDCPortal(t)
+	const subject = "oidc-lola"
+	hc := newBrowser(t)
+	state0, resp0 := p.startFlow(t, hc, "")
+	if resp0.StatusCode != http.StatusFound {
+		t.Fatalf("start = %d %s", resp0.StatusCode, readAll(resp0))
+	}
+	old := time.Now().Add(-3 * time.Hour)
+	if cb0 := p.callback(t, hc, newCodeWithAuthTime(subject, "session_lola", old), state0); cb0.StatusCode != http.StatusSeeOther {
+		t.Fatalf("callback = %d %s", cb0.StatusCode, readAll(cb0))
+	}
+	account, _ := p.bootstrap(t, hc)
+	p.issuer.SetMember(account, reauthOrg, oidcissuer.Member{
+		IsMember: true, AccountStatus: "active", OrgStatus: "active",
+		RailEnabled: true, Sub: "user_lola", Email: "lola@example.com", EmailVerified: true,
+	})
+
+	q, verifier := p.rpRequest(url.Values{"prompt": {"login"}, "max_age": {"0"}})
+	start := p.follow(t, hc, oidcissuer.AuthorizePath+"?"+q.Encode())
+	wantForcedStart(t, start)
+
+	// AuthKit answers the forced leg from its session: the same sid and the
+	// same old auth_time. Before the fix the callback went back to the
+	// issuer, which demanded the forced sign-in again, round after round.
+	state, resp := p.startFlow(t, hc, "?"+start.RawQuery)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("forced start = %d %s", resp.StatusCode, readAll(resp))
+	}
+	cb := p.callback(t, hc, newCodeWithAuthTime(subject, "session_lola", old), state)
+	if cb.StatusCode != http.StatusSeeOther {
+		t.Fatalf("callback = %d %s", cb.StatusCode, readAll(cb))
+	}
+	loc := cb.Header.Get("Location")
+	if strings.HasPrefix(loc, oidcissuer.AuthorizePath) {
+		t.Fatalf("a forced leg AuthKit did not re-authenticate went back to the issuer (%s): the issuer/portal/AuthKit loop", loc)
+	}
+	if loc != "/portal/?signin_error=reauth_not_performed" {
+		t.Fatalf("callback Location = %q, want the console with reauth_not_performed", loc)
+	}
+	if n := securityAuditCount(t, p.workosHarness, "portal_login_forced_not_reauthenticated"); n != 1 {
+		t.Fatalf("portal_login_forced_not_reauthenticated audits = %d, want 1", n)
+	}
+
+	// After signing out of the sign-in service, AuthKit asks afresh: the
+	// same forced leg resumes the authorize request and issues a token whose
+	// auth_time is that sign-in.
+	demanded := time.Now().Add(-time.Second)
+	state, resp = p.startFlow(t, hc, "?"+start.RawQuery)
+	if resp.StatusCode != http.StatusFound {
+		t.Fatalf("forced start = %d %s", resp.StatusCode, readAll(resp))
+	}
+	cb = p.callback(t, hc, newCodeWithAuthTime(subject, "session_lola_2", time.Now()), state)
+	if cb.StatusCode != http.StatusSeeOther {
+		t.Fatalf("callback = %d %s", cb.StatusCode, readAll(cb))
+	}
+	if loc := cb.Header.Get("Location"); !strings.HasPrefix(loc, oidcissuer.AuthorizePath+"?") {
+		t.Fatalf("a re-authenticated forced leg went to %q, want the resumed authorize request", loc)
+	}
+	c := p.redeem(t, p.follow(t, hc, cb.Header.Get("Location")), verifier)
+	if c.AuthTime < demanded.Unix() || c.AuthTime > time.Now().Unix()+1 {
+		t.Fatalf("auth_time = %d, want the fresh forced sign-in (at or after %d)", c.AuthTime, demanded.Unix())
 	}
 }

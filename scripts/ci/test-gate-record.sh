@@ -105,6 +105,16 @@ cat >"$T/bin/testrunner" <<'EOF'
 #!/usr/bin/env bash
 # stub testrunner: gate --full --omit-scope <s> --list-units --home <dir>
 set -euo pipefail
+if [ "$1 ${2:-}" = "gate -h" ]; then
+  # The flag probe (not logged): a runner with the skip record names
+  # -list-skipped (STUB_SKIP=1), an older one does not.
+  echo "Usage of gate:" >&2
+  [ "${STUB_SKIP:-}" = 1 ] && echo "  -list-skipped string" >&2
+  # A long help after the flag: a reader that stops at the first match
+  # (grep -q in a pipe) makes this write fail with SIGPIPE.
+  if [ "${STUB_HELP_BIG:-}" = 1 ]; then head -c 2000000 /dev/zero | tr '\0' 'x' >&2; echo >&2; fi
+  exit 0
+fi
 echo "cwd=$(pwd) head=$(git rev-parse HEAD) args=$*" >>"$STUB_LOG/testrunner.log"
 if [ "${STUB_TR_FAIL:-}" = 1 ]; then
   echo "flag provided but not defined: -list-units" >&2
@@ -115,6 +125,9 @@ if [ "$1 $2" = "gate --rerun-failed-from" ]; then
   prev=""
   for a in "$@"; do
     if [ "$prev" = --base-ledger ] && [ ! -f "$a" ]; then echo "stub testrunner: no ledger $a" >&2; exit 2; fi
+    if [ "$prev" = --list-skipped ] && [ "${STUB_SKIP_NOWRITE:-}" != 1 ]; then
+      printf '# skipped\tunit\treason (a carried gate: the unit'"'"'s green result at the base is carried)\nskipped\tgo:internal/a\tgreen at base; the change reaches no package of its test closure\n' >"$a"
+    fi
     prev=$a
   done
   if [ "${STUB_TR_CARRY_FAIL:-}" = 1 ]; then
@@ -178,7 +191,7 @@ case $verb in
       cp -r "${f[base-reports]}" "$STUB_LOG/base-reports.copy"
       cp "${f[base-expected]}" "$STUB_LOG/base-expected.seen"
       cp "${f[must-run]}" "$STUB_LOG/must-run.seen"
-      printf 'base=%s changed=%s ancestor=%s all=%s baserec=%s\n' "${f[base]}" "${f[changed-files]}" "${f[base-is-ancestor]:-0}" "${f[affected-all]:-0}" "$(jq -r .sha "${f[base-record]}")" >"$STUB_LOG/carry.seen"
+      printf 'base=%s changed=%s paths=%s ancestor=%s all=%s baserec=%s\n' "${f[base]}" "${f[changed-files]}" "$(grep -c . "${f[changed-paths]}")" "${f[base-is-ancestor]:-0}" "${f[affected-all]:-0}" "$(jq -r .sha "${f[base-record]}")" >"$STUB_LOG/carry.seen"
     fi
     mkdir -p "${f[out-dir]}"
     jq -n --arg sha "${f[sha]}" --arg driver "${f[driver]}" --arg scope "${STUB_SCOPE:-release}" --arg base "${f[base]:-}" '{
@@ -194,6 +207,7 @@ case $verb in
     fi
     printf 'unit\tcommit\tresult\n' >"${f[out-dir]}/ledger.snapshot.tsv"
     paste -sd' ' "$STUB_LOG/reports.seen" >"${f[out-dir]}/reports.txt"
+    printf 'modes\trace=module omit_vet=goflags build_path=auto db_clone=auto\n' >>"${f[out-dir]}/reports.txt"
     ;;
   add-images)
     if [ "${STUB_RACE:-}" = 1 ]; then
@@ -466,6 +480,11 @@ git -C "$SEED" commit -q --allow-empty -m three
 CAND3=$(git -C "$SEED" rev-parse HEAD)
 git -C "$SEED" push -q "$ORIGIN" HEAD:refs/heads/three
 git -C "$CLONE" fetch -q origin three
+# DEF_MODES is the accepted default switch state, the "gate modes:" line a
+# testrunner logs (units.Modes).
+DEF_MODES='race=module omit_vet=goflags build_path=auto db_clone=auto'
+# push_legacy's gate.log is the testrunner's log, with its modes line;
+# LEGACY_LOG replaces the whole text, LEGACY_GZ=1 pushes it as gate.log.gz.
 push_legacy() { # push_legacy <sha> <branch name> <dir> <ledger file> [env text] [summary text]
   local d="$T/leg-$1-$2"
   rm -rf "$d"
@@ -474,7 +493,12 @@ push_legacy() { # push_legacy <sha> <branch name> <dir> <ledger file> [env text]
   cp "$4" "$d/gate-results/$3/ledger.tsv"
   if [ -n "${5:-}" ]; then printf '%s\n' "$5" >"$d/gate-results/$3/env.txt"; fi
   printf '%s\n' "${6:-summary}" >"$d/gate-results/$3/summary.md"
-  echo log >"$d/gate-results/$3/gate.log"
+  if [ "${LEGACY_LOG+set}" = set ]; then
+    printf '%s\n' "$LEGACY_LOG" >"$d/gate-results/$3/gate.log"
+  else
+    printf '06:09:18 gate modes: %s\nlog\n' "$DEF_MODES" >"$d/gate-results/$3/gate.log"
+  fi
+  if [ "${LEGACY_GZ:-}" = 1 ]; then gzip -n "$d/gate-results/$3/gate.log"; fi
   git -C "$d" add -A
   git -C "$d" commit -qm "legacy $2"
   git -C "$d" push -q -f "$ORIGIN" "HEAD:refs/heads/claude/gate-results/${1:0:10}/$2"
@@ -534,6 +558,12 @@ if cmp -s "$T/leg1.tsv" "$T/log/reports.copy/shard-1-of-2/ledger.tsv" && cmp -s 
 else
   bad "adopted ledger copy"
 fi
+if [ "$(rj rerun-b .modes)" = "\"$DEF_MODES\"" ] && [ "$(rj shard-1-of-2 .modes)" = "\"$DEF_MODES\"" ]; then
+  ok "the derived report.json carries the modes of the branch's testrunner log (round 4 S-a)"
+else
+  bad "derived report.json modes"
+  for n in shard-1-of-2 rerun-b; do jq -c . "$T/log/reports.copy/$n/report.json" 2>&1 | sed 's/^/  /'; done
+fi
 if [ $rc4 -eq 0 ] && git -C "$CLONE" show "$C4:reports.txt" | grep -qF "$(printf '# adopted\tshard-1-of-2\t%s\tgate-results/shard-1' "$L1")" &&
   git -C "$CLONE" show "$C4:reports.txt" | grep -qF "$(printf '# adopted\trerun-b\t%s\tgate-results/rerun-b' "$LR")"; then
   ok "reports.txt names each adopted branch, its commit and the directory read"
@@ -568,6 +598,119 @@ else
   show_io
 fi
 git -C "$ORIGIN" update-ref -d "refs/heads/claude/gate-results/${CAND3:0:10}/rerun-two"
+
+# 11c. v1.49.0 round 4, S-a: an adopted report of the commit being recorded
+# must say which switches its run had (the "gate modes:" line of its
+# testrunner log), or the verifier cannot check it against the shards
+# gate-shard.sh built; a rerun of host checks only is a host report's job.
+LEGACY_LOG='a log the rerun forgot to tee' push_legacy "$CAND3" rerun-b rerun-b "$T/legr.tsv" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$CAND3" --omit-scope distro --no-push --adopt-legacy
+if [ $rc -eq 3 ] && has "report branch claude/gate-results/${CAND3:0:10}/rerun-b: no 'gate modes:" && has "tee gate-results/rerun-b/gate.log" && clean_clone; then
+  ok "--adopt-legacy refuses a report of the commit whose log has no modes line"
+else
+  bad "--adopt-legacy without a modes line"
+  show_io
+fi
+LEGACY_LOG="$(printf 'gate modes: %s\ngate modes: %s' "$DEF_MODES" "${DEF_MODES/race=module/race=everything}")" \
+  push_legacy "$CAND3" rerun-b rerun-b "$T/legr.tsv" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$CAND3" --omit-scope distro --no-push --adopt-legacy
+if [ $rc -eq 3 ] && has "rerun-b: gate-results/rerun-b/ holds 2 different 'gate modes:' lines" && clean_clone; then
+  ok "--adopt-legacy refuses a report whose log holds two different modes"
+else
+  bad "--adopt-legacy with two modes"
+  show_io
+fi
+LEGACY_GZ=1 push_legacy "$CAND3" rerun-b rerun-b "$T/legr.tsv" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$CAND3" --omit-scope distro --no-push --adopt-legacy
+if [ $rc -eq 0 ] && [ "$(rj rerun-b .modes)" = "\"$DEF_MODES\"" ] && clean_clone; then
+  ok "--adopt-legacy reads the modes from a gzipped log (gate.log.gz)"
+else
+  bad "--adopt-legacy with gate.log.gz"
+  show_io
+fi
+{
+  echo "$hdr"
+  printf 'host:helm\t%s\tpass\t9.0\thost:wsl\t2026-11-21T01:10:00Z\thc-3\thost\n' "$CAND3"
+} >"$T/leghost.tsv"
+push_legacy "$CAND3" rerun-host-wsl rerun-host-wsl "$T/leghost.tsv" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$CAND3" --omit-scope distro --no-push --adopt-legacy
+if [ $rc -eq 3 ] && has "rerun-host-wsl: every row is a host check" && has "gate-shard.sh --host-only --only" && clean_clone; then
+  ok "--adopt-legacy refuses a rerun of host checks only (gate-shard.sh --host-only writes that report)"
+else
+  bad "--adopt-legacy with host rows only"
+  show_io
+fi
+git -C "$ORIGIN" update-ref -d "refs/heads/claude/gate-results/${CAND3:0:10}/rerun-host-wsl"
+push_legacy "$CAND3" rerun-b rerun-b "$T/legr.tsv" >/dev/null
+
+# 11d. The flaky-rerun path end to end with the REAL verifier (round 4,
+# S-a): two shards as gate-shard.sh writes them (report.json with modes), a
+# unit failed in one, and the rerun pushed as the runbook says (a legacy
+# rerun-<name> branch, its ledger and its tee'd log). The stub gatedriver
+# above checks nothing, so this one builds tools/gatedriver (or takes
+# $GATEDRIVER_BIN) and lowers only the unit floor. Without Go it is skipped,
+# loudly.
+gdreal="${GATEDRIVER_BIN:-}"
+if [ -z "$gdreal" ] && command -v go >/dev/null 2>&1; then
+  if (cd "$REPO_ROOT" && go build -o "$T/bin/gatedriver-real" ./tools/gatedriver) >"$T/gobuild.log" 2>&1; then
+    gdreal="$T/bin/gatedriver-real"
+  else
+    bad "building tools/gatedriver for the real-verifier case"
+    sed 's/^/  /' "$T/gobuild.log"
+  fi
+fi
+if [ -n "$gdreal" ]; then
+  printf '#!/usr/bin/env bash\nexec %q "$@" --min-units 2\n' "$gdreal" >"$T/bin/gd-real"
+  chmod +x "$T/bin/gd-real"
+  git -C "$SEED" commit -q --allow-empty -m five
+  CAND5=$(git -C "$SEED" rev-parse HEAD)
+  git -C "$SEED" push -q "$ORIGIN" HEAD:refs/heads/five
+  git -C "$CLONE" fetch -q origin five
+  real_shard() { # real_shard <name> <i/n> <verdict> <modes> <ledger rows...>
+    local d="$T/real-$1" n=$1 sh=$2 v=$3 m=$4
+    shift 4
+    rm -rf "$d"
+    git init -q "$d"
+    mkdir -p "$d/gate-results/$n"
+    { echo "$hdr"; printf '%s\n' "$@"; } >"$d/gate-results/$n/ledger.tsv"
+    jq -n --arg sha "$CAND5" --arg shard "$sh" --arg v "$v" --arg m "$m" --argjson units $# \
+      '{version: 1, purpose: "sbo-gate-shard-report-v1", sha: $sha, shard: $shard, scope: "gate",
+        omit_scope: "distro", host_class: "cloud", verdict: $v, runs: ["tr-20261121-060918-a819b7"], units: $units,
+        host_checks: [], started_at: "2026-11-21T06:06:46Z", finished_at: "2026-11-21T06:58:10Z", modes: $m}' \
+      >"$d/gate-results/$n/report.json"
+    echo summary >"$d/gate-results/$n/summary.md"
+    git -C "$d" add -A
+    git -C "$d" commit -qm "report $n"
+    git -C "$d" push -q -f "$ORIGIN" "HEAD:refs/heads/claude/gate-results/${CAND5:0:10}/$n"
+  }
+  rrow() { printf '%s\t%s\t%s\t1.0\tlocal\t2026-11-21T%s:00Z\t%s\tgate' "$1" "$CAND5" "$2" "$3" "${4:-tr-20261121-060918-a819b7}"; }
+  real_shard shard-1-of-2 1/2 "GATE FAIL" "$DEF_MODES" "$(rrow go:internal/a pass 06:30)" "$(rrow go:internal/b fail 06:40)"
+  real_shard shard-2-of-2 2/2 "GATE PASS" "$DEF_MODES" "$(rrow vet:no_obs pass 06:35)"
+  { echo "$hdr"; rrow go:internal/b pass 07:00 tr-20261121-070000-c0ffee; echo; } >"$T/real-rerun.tsv"
+  push_legacy "$CAND5" rerun-cloud rerun-cloud "$T/real-rerun.tsv" "Linux vm 6.18.44 x86_64" "rerun of go:internal/b" >/dev/null
+  STUB_SCOPE=gate run "$CLONE" build "$CAND5" --omit-scope distro --no-push --adopt-legacy --gatedriver "$T/bin/gd-real"
+  C5=$(tr -d '\n' <"$T/out")
+  if [ $rc -eq 0 ] && [[ $C5 =~ ^[0-9a-f]{40}$ ]] && clean_clone &&
+    [ "$(git -C "$CLONE" show "$C5:record.json" | jq -r '.verdict + " " + .sha')" = "GATE PASS $CAND5" ] &&
+    git -C "$CLONE" show "$C5:reports.txt" | grep -qF "$(printf 'modes\t%s' "$DEF_MODES")" &&
+    git -C "$CLONE" show "$C5:reports.txt" | grep -qF "$(printf '# adopted\trerun-cloud\t')"; then
+    ok "the real verifier builds a record from recorded shards and a flaky unit's adopted rerun report (round 4 S-a)"
+  else
+    bad "the flaky-rerun record with the real verifier"
+    show_io
+  fi
+  LEGACY_LOG="gate modes: ${DEF_MODES/race=module/race=everything}" \
+    push_legacy "$CAND5" rerun-cloud rerun-cloud "$T/real-rerun.tsv" "Linux vm 6.18.44 x86_64" >/dev/null
+  STUB_SCOPE=gate run "$CLONE" build "$CAND5" --omit-scope distro --no-push --adopt-legacy --gatedriver "$T/bin/gd-real"
+  if [ $rc -eq 3 ] && has 'report shard-1-of-2 ran with modes' && has "race=everything" && clean_clone; then
+    ok "the real verifier refuses a rerun that ran with other switches than its shards"
+  else
+    bad "the real verifier with a rerun of other modes"
+    show_io
+  fi
+else
+  echo "skip the real-verifier case: no go on PATH and no \$GATEDRIVER_BIN"
+fi
 
 # 12. Bad arguments are usage errors.
 run "$CLONE" build "${CAND:0:12}"
@@ -670,7 +813,7 @@ else
   printf '  %s\n' "${trl[@]}"
 fi
 if [[ $(cat "$T/log/cipkgs.log") == *"head=$HEADC args=affected --carry $BASEC $HEADC"* ]] &&
-  [ "$(cat "$T/log/carry.seen")" = "base=$BASEC changed=2 ancestor=1 all=0 baserec=$BASEC" ] &&
+  [ "$(cat "$T/log/carry.seen")" = "base=$BASEC changed=2 paths=2 ancestor=1 all=0 baserec=$BASEC" ] &&
   grep -qx 'vet:no_obs' "$T/log/must-run.seen" && grep -qx 'go:internal/b' "$T/log/base-expected.seen" &&
   [ "$(cd "$T/log/base-reports.copy" && echo *)" = "shard-1-of-2 shard-2-of-2" ] &&
   [ "$(cat "$T/log/reports.seen")" = "shard-1-of-1" ]; then
@@ -690,13 +833,120 @@ else
   show_io
 fi
 
+# The skip record: a runner with gate --list-skipped lists the units the
+# carried selection leaves out, and build appends them to reports.txt; an
+# older runner (above) leaves none.
+if ! grep -q '^skipped' <<<"$rt"; then
+  ok "an older runner without --list-skipped gives no skip record"
+else
+  bad "a skip record from a runner without --list-skipped"
+fi
+STUB_SKIP=1 STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+C5S=$(tr -d '\n' <"$T/out")
+if [ $rc -eq 0 ] && [[ $C5S =~ ^[0-9a-f]{40}$ ]] && clean_clone &&
+  git -C "$CLONE" show "$C5S:reports.txt" | grep -qF "$(printf '# skipped\tunit\treason')" &&
+  git -C "$CLONE" show "$C5S:reports.txt" | grep -qF "$(printf 'skipped\tgo:internal/a\tgreen at base;')" &&
+  has "skip record: 1 unit(s)"; then
+  ok "build --base records the skipped units and their reasons in reports.txt"
+else
+  bad "the skip record of a carried record"
+  git -C "$CLONE" show "$C5S:reports.txt" 2>&1 | sed 's/^/  /'
+  show_io
+fi
+
+# S3 (v1.49.0 round 3): a long help text after the flag must not lose the
+# skip record (the probe read it through grep -q under pipefail, and the
+# runner's SIGPIPE read as "no flag").
+STUB_SKIP=1 STUB_HELP_BIG=1 STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+C5B=$(tr -d '\n' <"$T/out")
+if [ $rc -eq 0 ] && [[ $C5B =~ ^[0-9a-f]{40}$ ]] && clean_clone &&
+  git -C "$CLONE" show "$C5B:reports.txt" | grep -qF "$(printf 'skipped\tgo:internal/a\tgreen at base;')"; then
+  ok "a long gate -h still finds --list-skipped: the skip record is kept"
+else
+  bad "the skip record with a long gate -h"
+  show_io
+fi
+# ...and a runner that takes the flag but writes no record is refused.
+STUB_SKIP=1 STUB_SKIP_NOWRITE=1 STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+if [ $rc -ne 0 ] && has "wrote no skip record" && clean_clone; then
+  ok "a runner that takes --list-skipped and writes no skip record is refused"
+else
+  bad "a lost skip record"
+  show_io
+fi
+
 STUB_ALL=1 STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
-if [ $rc -eq 0 ] && [ "$(cat "$T/log/carry.seen")" = "base=$BASEC changed=2 ancestor=1 all=1 baserec=$BASEC" ]; then
+if [ $rc -eq 0 ] && [ "$(cat "$T/log/carry.seen")" = "base=$BASEC changed=2 paths=2 ancestor=1 all=1 baserec=$BASEC" ]; then
   ok "build --base tells the verifier when the affected rule answers ALL (the verifier refuses)"
 else
   bad "build --base with cipkgs ALL"
   show_io
 fi
+
+# v1.48.2: a legacy rerun report of the base (the layout before
+# gate-shard.sh, no report.json; v1.48.0's rerun-shard-1-of-8) is adopted as
+# build --adopt-legacy adopted it into the base's record: its report.json is
+# derived, it is a base report and its ledger a base ledger. A legacy host
+# rerun (rerun-host-wsl) is a base report but no base ledger. Anything else
+# with no report.json is still refused.
+{
+  echo "$hdr"
+  printf 'go:internal/b\t%s\tpass\t2.5\tlocal\t2026-11-21T01:00:00Z\ttr-3\trun\n' "$BASEC"
+} >"$T/legbase.tsv"
+{
+  echo "$hdr"
+  printf 'host:teams-golden-path\t%s\tpass\t211.1\thost:wsl\t2026-11-21T01:10:00Z\thc-3\thost\n' "$BASEC"
+} >"$T/legbasehost.tsv"
+LBR=$(push_legacy "$BASEC" rerun-shard-1-of-2 rerun-shard-1-of-2 "$T/legbase.tsv" "" "rerun")
+push_legacy "$BASEC" rerun-host-wsl rerun-host-wsl "$T/legbasehost.tsv" "Linux box 6.6.87.2-microsoft-standard-WSL2" >/dev/null
+: >"$T/log/testrunner.log"
+STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+C6=$(tr -d '\n' <"$T/out")
+mapfile -t trl <"$T/log/testrunner.log"
+if [ $rc -eq 0 ] && [[ $C6 =~ ^[0-9a-f]{40}$ ]] && clean_clone &&
+  [ "$(cd "$T/log/base-reports.copy" && echo *)" = "rerun-host-wsl rerun-shard-1-of-2 shard-1-of-2 shard-2-of-2" ] &&
+  [ "$(jq -r '.sha + " " + .shard + " " + .omit_scope' "$T/log/base-reports.copy/rerun-shard-1-of-2/report.json")" = "$BASEC rerun distro" ] &&
+  cmp -s "$T/legbase.tsv" "$T/log/base-reports.copy/rerun-shard-1-of-2/ledger.tsv" &&
+  [[ ${trl[2]} == *"--base-ledger "*"/rerun-shard-1-of-2/ledger.tsv "* ]] && [[ ${trl[2]} != *rerun-host-wsl* ]] &&
+  has "base report branch rerun-shard-1-of-2: a legacy rerun report of ${BASEC:0:10} (no report.json, units rows), adopted" &&
+  git -C "$CLONE" show "$C6:reports.txt" | grep -qF "$(printf 'branch\t%s\tclaude/gate-results/%s/rerun-shard-1-of-2\t%s' "$BASEC" "${BASEC:0:10}" "$LBR")"; then
+  ok "build --base adopts a legacy rerun report of the base (a base report and ledger; a legacy host rerun is no base ledger)"
+else
+  bad "build --base with legacy rerun reports of the base"
+  printf '  %s\n' "${trl[@]}"
+  show_io
+fi
+{
+  echo "$hdr"
+  printf 'go:internal/b\t%s\tpass\t2.5\tlocal\t2026-11-21T01:00:00Z\ttr-3\trun\n' "$SIDEC"
+} >"$T/legbaseother.tsv"
+push_legacy "$BASEC" rerun-shard-1-of-2 rerun-shard-1-of-2 "$T/legbaseother.tsv" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+if [ $rc -eq 3 ] && has "is no legacy rerun report of the base: a row of $SIDEC" && clean_clone; then
+  ok "build --base refuses a legacy rerun report holding a row of another commit"
+else
+  bad "build --base, a legacy rerun report of another commit"
+  show_io
+fi
+push_legacy "$BASEC" rerun-shard-1-of-2 shard-1 "$T/legbase.tsv" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+if [ $rc -eq 3 ] && has "want exactly gate-results/rerun-shard-1-of-2/" && clean_clone; then
+  ok "build --base refuses a legacy rerun report whose directory is not its name"
+else
+  bad "build --base, a legacy rerun report in another directory"
+  show_io
+fi
+git -C "$ORIGIN" update-ref -d "refs/heads/claude/gate-results/${BASEC:0:10}/rerun-shard-1-of-2"
+push_legacy "$BASEC" shard-3-of-3 shard-3-of-3 "$T/legbase.tsv" >/dev/null
+STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$BASEC"
+if [ $rc -eq 3 ] && has "has no gate-results/shard-3-of-3/report.json" && has "not a rerun-<name> report" && clean_clone; then
+  ok "build --base refuses a base shard report with no report.json"
+else
+  bad "build --base, a shard report with no report.json"
+  show_io
+fi
+git -C "$ORIGIN" update-ref -d "refs/heads/claude/gate-results/${BASEC:0:10}/shard-3-of-3"
+git -C "$ORIGIN" update-ref -d "refs/heads/claude/gate-results/${BASEC:0:10}/rerun-host-wsl"
 
 publish_raw "$SIDEC" "$(good_json "$SIDEC" '.scope = "gate"')"
 STUB_SCOPE=gate run "$CLONE" build "$HEADC" --omit-scope distro --no-push --base "$SIDEC"
@@ -741,6 +991,12 @@ expect_check() { # expect_check <true|false> <name> <dir> <args...>; $why: the s
 
 why="a full gate passed $CAND (scope release, 600 pass + 2 env_known of 602 expected units"
 expect_check true "the published release record" "$CLONE" "$CAND"
+if grep -qF "gate-record: modes: modes race=module omit_vet=goflags build_path=auto db_clone=auto" "$T/err"; then
+  ok "check prints the record's modes (B3)"
+else
+  bad "check's modes line"
+  show_io
+fi
 git clone -q --depth=1 "file://$ORIGIN" "$T/shallow"
 expect_check true "the same record from a shallow clone" "$T/shallow" "$CAND"
 (cd "$CLONE" && GITHUB_SHA="$CAND" bash "$SCRIPT" check) >"$T/out" 2>"$T/err"
@@ -756,6 +1012,12 @@ case_record() { # case_record <want> <name> <jq filter on a good record> <stderr
   why=$4 expect_check "$1" "$2" "$CLONE" "$s" "${@:5}"
 }
 case_record true "a well-formed record (the fixture itself)" '.' "a full gate passed"
+if grep -qF "gate-record: modes: unrecorded" "$T/err"; then
+  ok "check says modes unrecorded for a record whose reports.txt names none"
+else
+  bad "check's modes line for a record without modes"
+  show_io
+fi
 case_record false "a record of another commit" ".sha = \"$(fake 999)\"" "it is the record of \"$(fake 999)\""
 case_record false "verdict GATE FAIL" '.verdict = "GATE FAIL"' 'verdict "GATE FAIL", want "GATE PASS"'
 case_record false "scope gate" '.scope = "gate"' 'scope "gate", want release;'
@@ -1084,7 +1346,7 @@ fi
 publish_raw "$KB1" "$(completed_json "$KB1" '.scope = "gate"')" "$CNS"
 STUB_SCOPE=gate run "$CLONE" build "$KB2" --omit-scope distro --no-push --base "$KB1"
 if [ $rc -eq 0 ] && has "the base $KB1 has a completed record, not a passing one (L-445): its failed unit(s) fa fb must run again here and pass" &&
-  [ "$(cat "$T/log/carry.seen")" = "base=$KB1 changed=1 ancestor=1 all=0 baserec=$KB1" ] && clean_clone; then
+  [ "$(cat "$T/log/carry.seen")" = "base=$KB1 changed=1 paths=1 ancestor=1 all=0 baserec=$KB1" ] && clean_clone; then
   ok "build --base takes the base's completed record when it has no passing one, and hands it to the verifier (L-445)"
 else
   bad "build --base from a completed base"

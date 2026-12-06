@@ -35,10 +35,48 @@ type Edit struct {
 // digest of the body it saw, and the edits. Its fmt and slog forms print
 // counts only (HGW-8).
 type Plan struct {
-	Shape      promptturn.Shape
-	Scope      promptturn.AdmissionScope
+	Shape promptturn.Shape
+	Scope promptturn.AdmissionScope
+	// View is the view's settings the gate judged under (whether attached
+	// documents were read): the re-derived view must be the same view.
+	View       promptturn.ViewOptions
 	BodyDigest [sha256.Size]byte
+	// ViewDigest is the digest of the view the edits were decided over
+	// (ViewDigest): Apply re-derives the view from the body and refuses
+	// when it is not the same view (a file the gate's request budget left
+	// unread may be read on the re-derivation, which runs under a fresh
+	// budget, and would shift every unit after it: r3 files). Zero skips
+	// the check.
+	ViewDigest [sha256.Size]byte
 	Edits      []Edit
+}
+
+// ViewDigest is the digest of an admission view's units, tool results and
+// file units: two views with the same digest index the same texts.
+func ViewDigest(v promptturn.Admission) [sha256.Size]byte {
+	h := sha256.New()
+	put := func(tag byte, s string) {
+		var n [9]byte
+		n[0] = tag
+		l := uint64(len(s))
+		for i := 1; i < 9; i++ {
+			n[i] = byte(l >> (8 * (i - 1)))
+		}
+		h.Write(n[:])
+		h.Write([]byte(s))
+	}
+	for _, u := range v.Units {
+		put('u', u)
+	}
+	for _, t := range v.ToolResults {
+		put('t', t)
+	}
+	for _, f := range v.FileUnits {
+		put('f', fmt.Sprint(f))
+	}
+	var out [sha256.Size]byte
+	copy(out[:], h.Sum(nil))
+	return out
 }
 
 // Digest is the body digest a Plan binds: Apply refuses a body that is not
@@ -84,6 +122,10 @@ var (
 	// values, a span crosses two of them, or the rewritten body's view is not
 	// the redacted view.
 	ErrUnmappable = errors.New("redactbody: the redaction could not be applied to the request body exactly")
+	// ErrInFile: an edit falls in a view text that carries text read from an
+	// attached file (Admission.FileUnits). A file's text is not a JSON
+	// string of the body, so it cannot be rewritten (v1.49 lane files).
+	ErrInFile = errors.New("redactbody: the redaction falls in text read from an attached file, which cannot be rewritten")
 )
 
 // maxAlignSteps bounds the search for the string values a view text is
@@ -100,7 +142,13 @@ func Apply(plan Plan, body []byte) ([]byte, error) {
 	if Digest(body) != plan.BodyDigest {
 		return nil, ErrBodyChanged
 	}
-	view := promptturn.AdmissionView(plan.Shape, body, plan.Scope)
+	view := promptturn.AdmissionViewWith(plan.Shape, body, plan.Scope, plan.View)
+	if plan.ViewDigest != ([sha256.Size]byte{}) && ViewDigest(view) != plan.ViewDigest {
+		return nil, ErrUnmappable
+	}
+	if EditsFile(plan.Edits, view) {
+		return nil, ErrInFile
+	}
 	targets, err := resolveTargets(plan.Edits, view)
 	if err != nil {
 		return nil, err
@@ -116,6 +164,22 @@ func Apply(plan Plan, body []byte) ([]byte, error) {
 		}
 	}
 	return nil, ErrUnmappable
+}
+
+// EditsFile reports an edit of a view unit that carries text read from an
+// attached file: such a plan cannot be applied (ErrInFile).
+func EditsFile(edits []Edit, view promptturn.Admission) bool {
+	for _, e := range edits {
+		if e.Tool {
+			continue
+		}
+		for _, u := range view.FileUnits {
+			if u == e.Index {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // target is one edited view text: its original and redacted forms.
@@ -280,7 +344,7 @@ func rewrite(body []byte, leaves []leaf, edits map[int][]Span) ([]byte, error) {
 // conversation scope judges tool results as units) may read as that unit's
 // redacted form.
 func verify(plan Plan, out []byte, before promptturn.Admission, targets []target) bool {
-	after := promptturn.AdmissionView(plan.Shape, out, plan.Scope)
+	after := promptturn.AdmissionViewWith(plan.Shape, out, plan.Scope, plan.View)
 	if !equalStrings(after.Unaccounted, before.Unaccounted) ||
 		len(after.Units) != len(before.Units) || len(after.ToolResults) != len(before.ToolResults) {
 		return false

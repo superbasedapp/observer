@@ -1,8 +1,11 @@
 package app.superbased.sdk;
 
+import io.opentelemetry.api.common.AttributeKey;
 import io.opentelemetry.api.trace.SpanContext;
 import io.opentelemetry.sdk.trace.data.SpanData;
 import java.io.PrintStream;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Locale;
 import java.util.Map;
@@ -28,6 +31,7 @@ final class FirstTrace {
   static final String REFUSED_PREFIX = "superbased: traces from this process were refused: ";
   static final String LOCAL_PATH = "/apps/traces?trace=";
   static final String ONLINE_PATH = "/trajectories?trace=";
+  static final AttributeKey<String> SERVICE_NAME = AttributeKey.stringKey("service.name");
 
   /** Whether stderr is a terminal (tests replace it). */
   static volatile BooleanSupplier terminal = FirstTrace::detectTerminal;
@@ -70,14 +74,24 @@ final class FirstTrace {
     return !(opt.equals("0") || opt.equals("false") || opt.equals("off"));
   }
 
-  /** The dashboard link to {@code traceId} for a destination ("" when none). Pure. */
-  static String link(String dest, String base, String traceId) {
+  /**
+   * The dashboard link to {@code traceId} for a destination ("" when none).
+   * Online it is the AI apps Explorer's canonical link (web2
+   * src/lib/explorerUrl.ts; setup's hello link adds only from=connect): the
+   * trace, the app's service when known, and model_calls=any (a first trace
+   * need not have made a model call), in that order. Pure.
+   */
+  static String link(String dest, String base, String service, String traceId) {
     String b = Http.stripRight(base == null ? "" : base, '/');
     if (b.isEmpty() || traceId == null || traceId.isEmpty()) {
       return "";
     }
     if (Destination.ONLINE.equals(dest)) {
-      return b + ONLINE_PATH + traceId;
+      String l = b + ONLINE_PATH + URLEncoder.encode(traceId, StandardCharsets.UTF_8);
+      if (service != null && !service.isEmpty()) {
+        l += "&service=" + URLEncoder.encode(service, StandardCharsets.UTF_8);
+      }
+      return l + "&model_calls=any";
     }
     if (Destination.LOCAL.equals(dest)) {
       return b + LOCAL_PATH + traceId;
@@ -97,17 +111,29 @@ final class FirstTrace {
    * plan exports locally and the machine answered discovery; online is the
    * organization's dashboard when the plan exports online under record 2 or
    * 3 (none under record 1). Under both with an online base, a local success
-   * waits for the online verdict.
+   * waits for the online verdict. service is the root span's service.name,
+   * for the online link.
    */
   static final class Bases {
     final String local;
     final String online;
     final boolean waitOnline;
+    final String service;
 
     Bases(String local, String online, boolean waitOnline) {
+      this(local, online, waitOnline, "");
+    }
+
+    Bases(String local, String online, boolean waitOnline, String service) {
       this.local = local == null ? "" : local;
       this.online = online == null ? "" : online;
       this.waitOnline = waitOnline;
+      this.service = service == null ? "" : service.strip();
+    }
+
+    /** These bases with the root span's service. */
+    Bases withService(String s) {
+      return new Bases(local, online, waitOnline, s);
     }
 
     static Bases of(Destination.Plan p) {
@@ -139,7 +165,7 @@ final class FirstTrace {
           return new String[] {refusalLine(refusal), ""};
         }
         if (ok && !b.online.isEmpty()) {
-          String l = link(Destination.ONLINE, b.online, traceId);
+          String l = link(Destination.ONLINE, b.online, b.service, traceId);
           return new String[] {PREFIX + l, l};
         }
         if (ok) {
@@ -156,7 +182,7 @@ final class FirstTrace {
         if (!ok || b.local.isEmpty()) {
           return none;
         }
-        String l = link(Destination.LOCAL, b.local, traceId);
+        String l = link(Destination.LOCAL, b.local, "", traceId);
         if (b.waitOnline && !onlineFailed) {
           if (pendingLocal.isEmpty()) {
             pendingLocal = l;
@@ -200,15 +226,30 @@ final class FirstTrace {
     }
   }
 
-  /** The trace id of the first local root span (no parent, or a remote one); "" when none. */
-  static String rootTraceId(Collection<SpanData> spans) {
+  /** The first local root span (no parent, or a remote one); null when none. */
+  static SpanData rootSpan(Collection<SpanData> spans) {
     for (SpanData s : spans) {
       SpanContext parent = s.getParentSpanContext();
       if (parent == null || !parent.isValid() || parent.isRemote()) {
-        return s.getTraceId();
+        return s;
       }
     }
-    return "";
+    return null;
+  }
+
+  /** The trace id of the first local root span; "" when none. */
+  static String rootTraceId(Collection<SpanData> spans) {
+    SpanData r = rootSpan(spans);
+    return r == null ? "" : r.getTraceId();
+  }
+
+  /** The service.name of a span's resource; "" when unset. */
+  static String serviceOf(SpanData s) {
+    if (s == null || s.getResource() == null) {
+      return "";
+    }
+    String v = s.getResource().getAttribute(SERVICE_NAME);
+    return v == null ? "" : v.strip();
   }
 
   /** The exporter's one call: an export to {@code dest} of {@code spans} finished. */
@@ -216,11 +257,11 @@ final class FirstTrace {
     if (TRACKER.done()) {
       return;
     }
-    String id = rootTraceId(spans);
-    if (id.isEmpty()) {
+    SpanData root = rootSpan(spans);
+    if (root == null) {
       return;
     }
-    TRACKER.note(Bases.of(Superbased.plan), dest, id, ok, refusal, () -> allowed(terminal.getAsBoolean(), Env.snapshot()), out);
+    TRACKER.note(Bases.of(Superbased.plan).withService(serviceOf(root)), dest, root.getTraceId(), ok, refusal, () -> allowed(terminal.getAsBoolean(), Env.snapshot()), out);
   }
 
   static void resetForTests() {

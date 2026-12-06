@@ -89,7 +89,11 @@ type AuthTransaction struct {
 	// ForceReauth is AuthTransactionInput.ForceReauth as recorded at start
 	// (false on a transaction minted before cloud migration 0083).
 	ForceReauth bool
-	ExpiresAt   time.Time
+	// CreatedAt is when the leg started (the caller's clock at
+	// CreateAuthTransaction). A forced leg whose provider auth_time predates
+	// it did not re-authenticate (ForcedLegReauthenticated).
+	CreatedAt time.Time
+	ExpiresAt time.Time
 }
 
 // CreateAuthTransaction mints a single-use pre-auth transaction row. It runs on
@@ -179,11 +183,11 @@ func (s *Store) ConsumeAuthTransaction(ctx context.Context, stateHash string, no
 			  WHERE state_hash = $1 AND consumed_at IS NULL AND expires_at > $2
 			  RETURNING txn_id::text, purpose, action, return_to,
 			            session_id::text, account_id::text, redirect_uri,
-			            nonce_hash, pkce_verifier_enc, expires_at, force_reauth`,
+			            nonce_hash, pkce_verifier_enc, created_at, expires_at, force_reauth`,
 			stateHash, now).Scan(
 			&out.ID, &out.Purpose, &action, &returnTo,
 			&sessionID, &accountID, &out.RedirectURI,
-			&out.NonceHash, &sealed, &out.ExpiresAt, &out.ForceReauth,
+			&out.NonceHash, &sealed, &out.CreatedAt, &out.ExpiresAt, &out.ForceReauth,
 		)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return ErrNotFound

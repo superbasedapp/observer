@@ -1,12 +1,7 @@
 package main
 
 import (
-	"bufio"
-	"os"
-	"path/filepath"
-	"regexp"
 	"sort"
-	"strings"
 	"testing"
 )
 
@@ -28,13 +23,10 @@ import (
 //
 // An entry that stops matching fails too, so the list cannot rot.
 
-// noBareUSDAdminPlanes are excluded wholesale: admin-facing planes, where
-// admins always see dollars (operator ruling 2026-10-02).
-var noBareUSDAdminPlanes = []string{
-	"internal/orgserver/", "internal/cloudserver/", "internal/mcpgw/", "internal/obs/", "internal/evalcore/",
-}
-
-var noBareUSDSite = regexp.MustCompile(`\$%[-+ #0-9.]*[fdgsv]|\$"\s*\+`)
+// The scan itself (which files format a dollar figure, the admin planes it
+// leaves out, the site pattern) lives in tests/sourcescan and writes the
+// record testdata/sourcescan/bare-usd-sites.tsv; this test classifies the
+// record's files (sourcescan_record_test.go says why it is split).
 
 type noBareUSDEntry struct {
 	cliRow string
@@ -121,73 +113,17 @@ const advisorProseReason = "advisor prose: every surface masks it under the toke
 	"page through maskDollarAmounts, the advise CLI through the costtext writer, MCP results at the tool-result " +
 	"seam, the session digest through MaskDollars)."
 
-func noBareUSDHits(t *testing.T, root string) []string {
-	t.Helper()
-	var hits []string
-	for _, dir := range []string{"cmd/observer", "internal"} {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(p string, d os.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			rel := filepath.ToSlash(strings.TrimPrefix(p, root+string(filepath.Separator)))
-			if d.IsDir() {
-				for _, plane := range noBareUSDAdminPlanes {
-					if rel+"/" == plane {
-						return filepath.SkipDir
-					}
-				}
-				return nil
-			}
-			if !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-				return nil
-			}
-			if dir == "cmd/observer" && strings.Contains(strings.TrimPrefix(rel, "cmd/observer/"), "/") {
-				return nil
-			}
-			if fileHasDollarSite(t, p) {
-				hits = append(hits, rel)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("walk %s: %v", dir, err)
-		}
-	}
-	sort.Strings(hits)
-	return hits
-}
-
-func fileHasDollarSite(t *testing.T, path string) bool {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 1<<20)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if strings.HasPrefix(line, "//") {
-			continue
-		}
-		if noBareUSDSite.MatchString(line) {
-			return true
-		}
-	}
-	return false
-}
-
 func TestNoBareUSDInDeveloperSurfaces(t *testing.T) {
-	root := filepath.Join("..", "..")
 	rows := map[string]bool{}
 	for _, r := range costReportCommands {
 		rows[r.path] = true
 	}
-	hits := noBareUSDHits(t, root)
+	// The scan runs in tests/sourcescan; its record says which files format
+	// a dollar figure and whether each carries the allow marker.
 	seen := map[string]bool{}
 	var unclassified []string
-	for _, rel := range hits {
+	for _, site := range scanRecord(t, "bare-usd-sites.tsv") {
+		rel, marker := site[0], site[1] == "marker"
 		seen[rel] = true
 		e, ok := noBareUSDAllow[rel]
 		if !ok {
@@ -203,14 +139,11 @@ func TestNoBareUSDInDeveloperSurfaces(t *testing.T) {
 		if len(e.reason) < 40 {
 			t.Errorf("%s needs a real reason", rel)
 		}
-		src, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(src), "no-bare-usd:allow") {
+		if !marker {
 			t.Errorf("%s is allow-listed but carries no no-bare-usd:allow marker at the site", rel)
 		}
 	}
+	sort.Strings(unclassified)
 	if len(unclassified) > 0 {
 		t.Errorf("these files format a dollar figure that may ignore the developer cost display (T-204). "+
 			"Render it through internal/costtext (or the dashboard's formatter seam), cover the command in "+
@@ -219,20 +152,6 @@ func TestNoBareUSDInDeveloperSurfaces(t *testing.T) {
 	for rel := range noBareUSDAllow {
 		if !seen[rel] {
 			t.Errorf("%s is allow-listed but no longer formats a dollar figure; remove the entry", rel)
-		}
-	}
-}
-
-// TestNoBareUSDPatternMatches pins the site pattern both ways.
-func TestNoBareUSDPatternMatches(t *testing.T) {
-	for _, s := range []string{`fmt.Sprintf("$%.2f", v)`, `"cost $%.4f"`, `return "$" + strconv.FormatFloat(v)`, `"-$%+.4f"`} {
-		if !noBareUSDSite.MatchString(s) {
-			t.Errorf("pattern misses %s", s)
-		}
-	}
-	for _, s := range []string{`"!#$%&'*+-.^_|~"`, `"$HOME/bin"`, `"echo \"$1\""`, `"%d tok"`} {
-		if noBareUSDSite.MatchString(s) {
-			t.Errorf("pattern over-matches %s", s)
 		}
 	}
 }

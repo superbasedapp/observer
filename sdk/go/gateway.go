@@ -3,6 +3,7 @@ package superbased
 import (
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -60,12 +61,23 @@ func appValue(v string) string {
 }
 
 // GatewayHeaders are the headers a request to the AI gateway should carry
-// now: X-Superbased-User (the request scope's end user, else Init's),
-// X-Superbased-Service (the service the app's spans carry, which app budget
-// caps bind on), a client-minted X-SBO-Request-Id and the traceparent of the
-// span in ctx (so the organization joins the call to that span even without
-// the request id). A value that is empty or not header-safe is left out.
+// now: X-Superbased-User (the request scope's end user, else Init's), a
+// client-minted X-SBO-Request-Id and the traceparent of the span in ctx (so
+// the organization joins the call to that span even without the request id).
+// A value that is empty or not header-safe is left out. It never carries
+// X-Superbased-Service: without the call's URL it cannot know the call goes
+// to the machine's local app lane, and the organization's AI gateway refuses
+// a service the key is not bound to (400 invalid_app_identity). Use
+// GatewayHeadersFor with the URL to get it on the lane.
 func GatewayHeaders(ctx context.Context) map[string]string {
+	return GatewayHeadersFor(ctx, "")
+}
+
+// GatewayHeadersFor is GatewayHeaders for a request to rawURL: it also
+// carries X-Superbased-Service (the service the app's spans carry, which app
+// budget caps bind on) when rawURL is the machine's local app lane
+// (SendsServiceHeader), and only then.
+func GatewayHeadersFor(ctx context.Context, rawURL string) map[string]string {
 	out := map[string]string{HeaderRequestID: "sdk-" + randomHex(16)}
 	user, _ := CurrentAttributes(ctx)["user"].(string)
 	if user == "" {
@@ -76,8 +88,10 @@ func GatewayHeaders(ctx context.Context) map[string]string {
 	if v := appValue(user); v != "" {
 		out[HeaderUser] = v
 	}
-	if v := appValue(admitServiceName()); v != "" {
-		out[HeaderService] = v
+	if rawURL != "" && SendsServiceHeader(rawURL) {
+		if v := appValue(admitServiceName()); v != "" {
+			out[HeaderService] = v
+		}
 	}
 	if tp := Traceparent(ctx); tp != "" {
 		out[HeaderTraceparent] = tp
@@ -90,7 +104,8 @@ type gatewayTransport struct{ base http.RoundTripper }
 
 // GatewayTransport wraps base (nil: http.DefaultTransport) for model calls
 // that go through the organization's AI gateway: it adds GatewayHeaders that
-// the request does not already carry, and stamps the answer's X-SBO-Request-Id
+// the request does not already carry (X-Superbased-Service only on the
+// machine's local app lane, SendsServiceHeader), and stamps the answer's X-SBO-Request-Id
 // as request_id on the span in the request's context. Use it as the
 // Transport of the http.Client your model SDK takes (for example the OpenAI
 // Go SDK's option.WithHTTPClient).
@@ -101,10 +116,29 @@ func GatewayTransport(base http.RoundTripper) http.RoundTripper {
 	return &gatewayTransport{base}
 }
 
+// SendsServiceHeader reports whether a request to rawURL goes to the
+// machine's local app lane (a loopback host, a /up/<lane> path), the one
+// gateway that takes the service from the request. The organization's AI
+// gateway takes it from the key's binding (an app key is bound to its app's
+// service), so GatewayTransport never sends X-Superbased-Service there: a
+// name the key is not bound to is refused (400 invalid_app_identity, naming
+// the bound service).
+func SendsServiceHeader(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	return isLoopbackURL(rawURL) && strings.HasPrefix(u.Path, "/up/")
+}
+
 func (g *gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := req.Context()
 	r := req.Clone(ctx)
-	for k, v := range GatewayHeaders(ctx) {
+	rawURL := ""
+	if r.URL != nil {
+		rawURL = r.URL.String()
+	}
+	for k, v := range GatewayHeadersFor(ctx, rawURL) {
 		if r.Header.Get(k) == "" {
 			r.Header.Set(k, v)
 		}

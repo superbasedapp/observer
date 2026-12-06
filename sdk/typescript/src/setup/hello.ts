@@ -40,6 +40,21 @@ export const SETUP_HELLO_ATTR = "sbo.setup.hello";
 export const ARRIVAL_WINDOW_MS = 60_000;
 export const ARRIVAL_EVERY_MS = 1000;
 
+/**
+ * The hello's link on the online dashboard (v1.49.0 lane sdk, CV3-3): AI
+ * Apps > Explorer opened on the trace, filtered to this app's service, with
+ * the traces that made no model call shown (the hello makes none), and the
+ * setup arrival card. The parameters, agreed with the dashboard (shell lane):
+ * trace, service, model_calls=any, from=connect.
+ */
+export function onlineHelloLink(dashboardUrl: string, traceId: string, service: string): string {
+  const q = new URLSearchParams({ trace: traceId });
+  if (service) q.set("service", service);
+  q.set("model_calls", "any");
+  q.set("from", "connect");
+  return `${dashboardUrl.replace(/\/+$/, "")}/trajectories?${q.toString()}`;
+}
+
 /** The hello span's name. */
 export function helloSpanName(service: string): string {
   return `superbased setup: hello from ${service}`;
@@ -166,7 +181,7 @@ async function helloThrough(rt: typeof Runtime, input: HelloInput, http: HttpFn)
   const id = encodeURIComponent(traceId);
   const localUrl = input.destination !== "online" ? `${nodeUrl}/apps/traces?trace=${id}` : "";
   const dash = d.dashboardUrl.replace(/\/+$/, "");
-  const onlineUrl = online && dash ? `${dash}/trajectories?trace=${id}` : "";
+  const onlineUrl = online && dash ? onlineHelloLink(dash, id, input.serviceName) : "";
   const arrival = async (h: HttpFn, clock: Clock) => {
     const until = clock.now() + ARRIVAL_WINDOW_MS;
     while (clock.now() < until) {

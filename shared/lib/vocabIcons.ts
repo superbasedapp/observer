@@ -323,7 +323,8 @@ export const VOCAB_ICONS = {
   oauthClient: { active: I.CircleCheck, pending: I.Hourglass, revoked: I.Ban, expired: I.TimerOff, disabled: I.CircleSlash },
   // Plane A (hosted-app observability)
   spanKind: { llm: I.Brain, tool: I.Wrench, agent: I.Bot, retriever: I.Search, chain: I.Link2, embedding: I.Layers, other: I.Circle },
-  traceStatus: { ok: I.Check, error: I.CircleX },
+  traceStatus: { ok: I.Check, error: I.CircleX, blocked: I.ShieldX },
+  responseCheck: { flag: I.Flag, redact: I.EyeOff, would_block: I.ShieldAlert, deny: I.Ban },
   traceSource: { sdk_otlp: I.Package, otlp_trace: I.Radio, proxy_turn: I.Route },
   scoreSource: {
     sdk: I.Package, feedback: I.ThumbsUp, otel: I.Radio, eval: I.FlaskConical, user: I.User,

@@ -38,14 +38,22 @@ and sets up where traces go:
 It then sends one hello span, waits for it to arrive, prints a link to it,
 and prints the one line to add to the app: `import superbased_sdk;
 superbased_sdk.init()`. It never edits your source files and never installs
-Observer. `--json` writes one JSON object per phase for agents; `--status`
-says what is configured; `--forget` revokes the stored key and removes its
-file; `--online --replace` gets a new key; `--key-only` only gets the key
-and sends the hello (for a Go or Java project, whose SDKs read the same file).
+Observer. `--json` writes one JSON document for agents (its `phases[]`,
+then the result or the `error.code`; `setup --help` lists the codes);
+`--dry-run` says what setup would do and sends nothing; `--status` says what
+is configured; `--forget` revokes the stored key and removes its file;
+`--online --replace` gets a new key and revokes the old one; `--key-only`
+only gets the key and sends the hello (for a Go or Java project, whose SDKs
+read the same file).
 Exit codes: 0 the trace arrived, 1 an unexpected error, 2 waiting for you
 (declined, expired, not clicked: run it again), 3 refused (the plan, the
 membership), 4 the environment (no supported project, the install failed,
 a self-hosted organization), 5 sent but not seen within 60 s.
+
+The same command reads from your organization with the key setup keeps:
+`whoami`, `doctor`, `traces list|show|tail`, `admit`, `cost`, `budget` and
+`prompts`, each with `--json` (`superbased-sdk --help`;
+[the SDK's command line](https://superbased.app/docs/sdk/cli)).
 
 ## Install
 
@@ -190,6 +198,68 @@ It never raises. When no decision can be obtained it admits by default; pass
 decision (`admission-unavailable`, `client-timeout`, `client-transport`,
 `client-http-error`, `client-bad-response`). Inside a span the verdict is
 recorded on it (`sbo.admission.*`).
+
+## Output guardrails: `admit_output()`
+
+`admit()` checks what the user sends; `admit_output()` checks what the model
+answers, before you show it. It sends the answer to your organization's
+`<org_url>/v1/sdk/admit/output`, which decides with the organization's output
+guardrails (its published `admission.output` policy, set on the dashboard's
+Policies > Admission > Output guardrails), the same engine and judge the AI
+gateway runs on answers it streams.
+
+```python
+answer = call_model(prompt)
+v = sb.admit_output(answer, model="gpt-5", session="s1")
+if not v.allowed:
+    return "Sorry, I can't share that answer."
+return v.redacted_text if v.decision == "redact" else answer
+```
+
+- Use it when your app calls the model provider itself. Model calls made
+  through the organization's AI gateway are checked there as they stream.
+- `decision` is `allow`, `flag`, `redact` (show `redacted_text`) or `deny`.
+  Under `observe` the organization records what it would decide and
+  `allowed` stays true. `mode == "off"`: no output guardrails are in force.
+- Goes to the organization only: `endpoint`, else `org_url`, else the org
+  `init()` sends traces to, else `SUPERBASED_ORG_URL`; the key is `api_key`,
+  `init()`'s, or `SUPERBASED_API_KEY`. With no organization nothing is called
+  and `degraded` is `route_not_configured`.
+- Never raises. With no decision it releases the answer, unless
+  `fail_closed=True` (`SUPERBASED_OUTPUT_FAIL_CLOSED=1`). `dry_run=True`
+  decides without recording. The verdict is recorded content free (the
+  answer's SHA-256) with direction `output`.
+- Text only. The route judges the answer's text: a criterion that targets
+  tool calls (`target: "tool_calls"`) never runs here, and one that targets
+  `both` judges the text alone. Tool calls are checked only on answers that
+  stream through the organization's AI gateway.
+- At most 512 KiB of request body (`sb.OUTPUT_CHECK_MAX_BODY_BYTES`), counted
+  in UTF-8 bytes: the answer, its JSON escaping and the identifiers. The SDK
+  measures the body before sending it and, over the cap, makes no call: the
+  answer is withheld, `degraded == "output-too-large"`
+  (`sb.OUTPUT_TOO_LARGE`), even when `fail_closed` is false, because an
+  answer too large to check is not shown unchecked. A server that answers
+  HTTP 413 gets the same result. `release_too_large=True`
+  (`SUPERBASED_OUTPUT_RELEASE_TOO_LARGE=1`) releases it instead, except under
+  `fail_closed`, which always wins. To check a longer answer, check it in
+  parts.
+- A proxy in front of the org server with a lower request body limit (an
+  ingress, a load balancer, a WAF) refuses or resets a smaller body before
+  the route reads it. The SDK sees a transport failure and releases the
+  answer unless `fail_closed` is true: ask your operator to allow at least
+  512 KiB on `/v1/sdk/admit/output`, or set `fail_closed`.
+- Against a server older than v1.49.0 (no output route) the check gets
+  HTTP 404: `degraded == "admission-unavailable"`, and the answer is
+  released unless `fail_closed`. Set `fail_closed` if an unchecked answer
+  must never be shown while servers are upgraded.
+- Streamed answers: check the whole text once the stream ends and hold the
+  stream until then for a guarantee; or check the text so far every N
+  characters with `dry_run=True`, stop on a deny, and check the full text
+  once more at the end (anything sent before a deny has been seen). A
+  `redact` is `allowed` but cannot rewrite what was already sent: per
+  chunk, stop on `not v.allowed or v.decision == "redact"`, and send
+  `v.redacted_text` only when nothing was sent yet; never release the
+  original on a redact. The TypeScript README shows both flows.
 
 ## Where `admit()` checks: the admission route
 

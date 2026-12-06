@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "superbased-sdk"
-version = "0.3.0"
+version = "0.4.0"
 description = "superbased SDK: traces, scores, prompts and experiments for LLM apps and agents, over OpenTelemetry."
 readme = "README.md"
 requires-python = ">=3.9"

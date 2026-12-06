@@ -763,6 +763,7 @@ export type ConfigKeyPath =
   "observability.admission.heuristics" |
   "observability.admission.normalize" |
   "observability.admission.scan_tool_results" |
+  "observability.admission.read_files" |
   "observability.admission.applies_to.services" |
   "observability.admission.applies_to.keys" |
   "observability.admission.applies_to.models" |

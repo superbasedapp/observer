@@ -11,7 +11,7 @@ import (
 // pinnedMaxVersion is the version pin (plan §6 CI-P3: "its own max-version pin
 // test from 0001"). Bump it deliberately, in the same change that adds a
 // migration, so a stray file cannot slip in.
-const pinnedMaxVersion = 165 // 0164: api_tokens renewal (CLOUD-RENEW-1); 0165: availability issue error_detail (v1.48.0 fix 1)
+const pinnedMaxVersion = 167 // 0166: portal sign-in time and provider session (STEPUP-3); 0167: earlier provider sessions (RV2-AU-3)
 
 func TestMaxEmbeddedVersionPin(t *testing.T) {
 	got, err := db.MaxEmbeddedVersion()

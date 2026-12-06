@@ -21,6 +21,10 @@ export interface ProductNames {
   /** Plane B on a machine's own dashboard: the coding agents the user runs
    *  (the node dashboard's plane crumb, L-266 item 1). */
   planeb_local: string;
+  /** The inference gateway that proxies model calls ([aigateway]), as a
+   *  navigation area label (the org dashboard's AI gateway area, CV3-1).
+   *  Never the AI Apps ingest gateway (planea_gateway in the JSON file). */
+  aigateway: string;
   /** The first-run question's options (decision 3): coding agents. */
   first_run_coding: string;
   /** The first-run question's options: the AI apps and agents you build. */
@@ -37,6 +41,7 @@ export const PRODUCT_NAMES: Readonly<ProductNames> = Object.freeze({
   planea_area: names.planea_area,
   planea_local: names.planea_local,
   planeb_local: names.planeb_local,
+  aigateway: names.aigateway,
   first_run_coding: names.first_run_coding,
   first_run_apps: names.first_run_apps,
   first_run_both: names.first_run_both,

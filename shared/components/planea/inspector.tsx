@@ -30,7 +30,16 @@ import { KindChip } from "./chips";
 import { usePlaneAMoney } from "./money";
 import { PlaneACostBreakdown, PlaneACostCell, PlaneATraceCostCell } from "./costCell";
 import { spanMadeModelCall } from "./costSource";
-import { MissedCallBanner, MissedCallChip, MissedCallNote, missedCallProvider } from "./missedCall";
+import {
+  AISDKNoModelChip,
+  AISDKNoModelNote,
+  MissedCallBanner,
+  MissedCallChip,
+  MissedCallNote,
+  aiSDKNoModel,
+  missedCallProvider,
+} from "./missedCall";
+import { GatewayRefusedChip, gatewayRefusalOf, gatewayRefusalSentence } from "./gatewayRefusal";
 import type {
   PlaneAContentEntry,
   PlaneACostProvenance,
@@ -489,6 +498,8 @@ function SpanNode({
   const children = all.filter((s) => s.parent_span_id === span.span_id);
   const evalCount = evalsBySpan.get(span.span_id)?.length ?? 0;
   const missed = missedCallProvider(span);
+  // CV3-11: a call the AI gateway refused reads refused, never served.
+  const refused = gatewayRefusalOf(span);
   return (
     <div>
       <button
@@ -500,16 +511,20 @@ function SpanNode({
         }`}
       >
         <KindChip kind={span.kind} />
-        <StatusGlyph status={span.status} />
+        {refused ? <LiveDot tone="warn" still label="Refused by the AI gateway" className="shrink-0" /> : <StatusGlyph status={span.status} />}
         <span className="min-w-0 flex-1 truncate">{span.name || "(unnamed)"}</span>
+        {refused && <GatewayRefusedChip code={refused} />}
         {missed && <MissedCallChip provider={missed} />}
+        {aiSDKNoModel(span) && <AISDKNoModelChip />}
         {evalCount > 0 && <Pill variant="neutral">{evalCount} eval{evalCount === 1 ? "" : "s"}</Pill>}
         <span className="shrink-0 text-fg-3">{compact(span.total_tokens)}</span>
         <span className="shrink-0 text-fg-3">
           {/* A span with no model and no tokens (an agent or tool span) made
               no model call: a dash, never "Unpriced" beside a priced child
               (U-10). */}
-          {missed ? (
+          {refused ? (
+            <span title="The AI gateway refused the call, so no provider charged it">Not charged</span>
+          ) : missed ? (
             // A model call no instrumentation recorded (L-455): unpriced,
             // never a dash that says no call was made.
             <span title="The call's model and tokens are unknown, so it is not priced">Unpriced</span>
@@ -612,6 +627,9 @@ function SpanOverviewTab({ span }: { span: PlaneASpan }) {
       <div>
         <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-fg-3">Overview</h4>
         <DetailRow label="Status" value={span.status} node={span.status ? <VocabPill of={TRACE_STATUS} value={span.status} /> : undefined} />
+        {gatewayRefusalOf(span) && (
+          <DetailRow label="AI gateway" value={gatewayRefusalSentence(gatewayRefusalOf(span))} node={<span className="text-warn">{gatewayRefusalSentence(gatewayRefusalOf(span))}</span>} />
+        )}
         <DetailRow label="Kind" value={span.kind} node={span.kind ? <KindChip kind={span.kind} /> : undefined} />
         <DetailRow label="Duration" value={ms(span.duration_ms)} />
         <DetailRow label="Started" value={dateTime(span.started_at)} />
@@ -619,7 +637,10 @@ function SpanOverviewTab({ span }: { span: PlaneASpan }) {
         {span.model && (
           <DetailRow label="Model" value={span.model} node={<ModelId model={span.model} mono={false} />} />
         )}
-        {missedCallProvider(span) && <MissedCallNote provider={missedCallProvider(span)} />}
+        {missedCallProvider(span) && (
+          <MissedCallNote provider={missedCallProvider(span)} hint={span.uninstrumented_hint} />
+        )}
+        {aiSDKNoModel(span) && <AISDKNoModelNote />}
         {span.provider && (
           <DetailRow
             label="Provider"

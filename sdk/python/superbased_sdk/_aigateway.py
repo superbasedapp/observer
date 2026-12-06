@@ -594,3 +594,29 @@ def gateway_refusal(source: Any) -> Optional[GatewayRefusalError]:
         return parse_gateway_refusal(status, body, getattr(resp, "headers", None))
     except Exception:  # noqa: BLE001
         return None
+
+
+# The request header that pairs an AI gateway call with the admit() verdict
+# that allowed the same turn (v1.49). The gateway stores the id on its own
+# verdict so the dashboard shows the two together; when the gateway runs in
+# the same process as the SDK API it may also reuse that allow instead of
+# judging the same text again. The header never admits anything by itself:
+# the gateway checks its own record of the verdict.
+ADMIT_VERDICT_HEADER = "X-Sbo-Admit-Verdict"
+
+_ADMIT_VERDICT_ID = re.compile(r"^adm_[A-Za-z0-9_-]{1,64}$")
+
+
+def admit_verdict_headers(verdict) -> dict:
+    """The per-request header for a call that follows an admit() verdict.
+
+    ``verdict`` is a Verdict (its ``verdict_id``) or an id. Returns
+    ``{"X-Sbo-Admit-Verdict": "adm_..."}``, or ``{}`` when there is no id of a
+    verdict's form (a dry run, a degraded local verdict)::
+
+        v = sb.admit(text)
+        if v.allowed:
+            client.chat.completions.create(**body, extra_headers=sb.admit_verdict_headers(v))
+    """
+    vid = verdict if isinstance(verdict, str) else getattr(verdict, "verdict_id", "") or ""
+    return {ADMIT_VERDICT_HEADER: vid} if isinstance(vid, str) and _ADMIT_VERDICT_ID.fullmatch(vid) else {}

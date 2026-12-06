@@ -443,16 +443,23 @@ func TestDestinationSDKFileCases(t *testing.T) {
 }
 
 // TestFirstTraceLinkCases: the link shapes of sdk-api-surface.md section 16,
-// and every plan refusal named exists in plan-refusal-cases.json.
+// and every plan refusal named exists in plan-refusal-cases.json. A local
+// line is <node_url>/apps/traces?trace=<id>; an online line is exactly the
+// AI apps Explorer's ONE canonical link (web2 src/lib/explorerUrl.ts
+// explorerTraceLink, which runs these same cases): <dashboard_url, trailing
+// slashes trimmed>/trajectories?trace=<id>[&service=<form-encoded
+// service>]&model_calls=any, the service left out when the case has none.
 func TestFirstTraceLinkCases(t *testing.T) {
 	refusals := planRefusalCaseNames(t)
-	linkRE := regexp.MustCompile(`^superbased: first trace from this process: (https?://[^/]+)/(apps/traces|trajectories)\?trace=[0-9a-f]{32}$`)
+	linkRE := regexp.MustCompile(`^superbased: first trace from this process: (https?://[^/]+)/(apps/traces|trajectories)\?trace=([0-9a-f]{32})(.*)$`)
+	online := 0
 	for _, raw := range loadQuickstart(t)["first_trace_link"].Cases {
 		var c struct {
 			Name        string              `json:"name"`
 			Destination string              `json:"destination"`
 			NodeURL     string              `json:"node_url"`
 			Dashboard   *string             `json:"dashboard_url"`
+			Service     string              `json:"service"`
 			Exports     []map[string]string `json:"exports"`
 			Want        struct {
 				Lines []string `json:"lines"`
@@ -480,14 +487,40 @@ func TestFirstTraceLinkCases(t *testing.T) {
 				t.Errorf("%s: line %q", c.Name, l)
 				continue
 			}
-			if m[2] == "apps/traces" && m[1] != c.NodeURL {
-				t.Errorf("%s: a local link not on node_url", c.Name)
-			}
-			if m[2] == "trajectories" && (c.Dashboard == nil || m[1] != *c.Dashboard) {
-				t.Errorf("%s: an online link not on the record's dashboard_url", c.Name)
+			switch m[2] {
+			case "apps/traces":
+				if m[1] != c.NodeURL {
+					t.Errorf("%s: a local link not on node_url", c.Name)
+				}
+				if m[4] != "" {
+					t.Errorf("%s: a local link with more than the trace: %q", c.Name, l)
+				}
+			case "trajectories":
+				online++
+				if c.Dashboard == nil {
+					t.Errorf("%s: an online link with no dashboard_url", c.Name)
+					continue
+				}
+				if want := canonicalExplorerTraceLink(*c.Dashboard, m[3], c.Service); m[1]+"/"+m[2]+"?trace="+m[3]+m[4] != want {
+					t.Errorf("%s: online link %q, want the Explorer's canonical link %q", c.Name, l, want)
+				}
 			}
 		}
 	}
+	if online == 0 {
+		t.Error("no online first-trace line: the cases no longer exercise the canonical link")
+	}
+}
+
+// canonicalExplorerTraceLink is the Explorer's canonical link to one trace
+// (web2 explorerTraceLink): trace, the service when known, model_calls=any,
+// in that order, each value form-encoded (a space is +, & is %26).
+func canonicalExplorerTraceLink(dashboard, trace, service string) string {
+	link := strings.TrimRight(dashboard, "/") + "/trajectories?trace=" + url.QueryEscape(trace)
+	if service != "" {
+		link += "&service=" + url.QueryEscape(service)
+	}
+	return link + "&model_calls=any"
 }
 
 func planRefusalCaseNames(t *testing.T) map[string]bool {

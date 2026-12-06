@@ -31,13 +31,21 @@
 #       dbtest, the advisory-lock leader, the live control-store dialect
 #       suite, the ingest apply/receipt path, the org CLI's live-PG tests,
 #       and the packages whose ForEachEngine "postgres" subtests declare no
-#       TwoWriters test, D-712 and T-861).
+#       TwoWriters test, D-712 and T-861, and the hosted org kit, whose
+#       pre-roll SQL test runs planea-usage.sql on a migrated database and
+#       lies outside the derive roots).
 #   live    <extended regexp>
 #       A test (or subtest) whose name matches is a live-PG test: in this
 #       suite it must run, so a skip of one is a failure, and a suite in
 #       which none ran fails too. "/postgres" is the ForEachEngine and
 #       controltest.Dialects subtest, LivePG the TestLivePG* tests,
-#       TwoWriters the concurrency suites.
+#       TwoWriters the concurrency suites, TestPlaneAUsageQueryRuns the
+#       hosted org kit's pre-roll SQL test (it runs planea-usage.sql with
+#       psql and skips without it, so a runner without psql fails here:
+#       the testrunner puts PostgreSQL 16's bin first on PATH, and
+#       org-postgres.yml installs the client). One row: both readers keep
+#       the last live row, so a second pattern is another alternative of
+#       this one, unanchored (the CI script greps "--- SKIP: <name>" lines).
 derive	func Test.*TwoWriters	internal/orgserver internal/aigateway
 derive	dbtest\.New[(P]	internal cmd tests
 derive	dbtest\.ForEachEngine	internal cmd tests
@@ -52,6 +60,7 @@ package	./internal/orgserver/fleetfindings/...
 package	./internal/orgserver/scim/...
 package	./internal/orgserver/dashboard/...
 package	./cmd/observer-org
+package	./deploy/saas-ovh/org-app
 # The cloud server's live suites (cloudtestpg / SBCI_TEST_PG_DSN; L-139). The
 # ops gate's bootstrap exports their DSN with SBCI_TEST_PG_REQUIRED=1, so they
 # run live there and fail rather than skip if the DSN is lost. GitHub runs
@@ -62,4 +71,4 @@ package	./internal/cloudserver/store/...
 package	./internal/cloudserver/jobs/...
 package	./internal/cloudserver/api/...
 package	./cmd/observer-cloud/...
-live	LivePG|/postgres|TwoWriters
+live	LivePG|/postgres|TwoWriters|TestPlaneAUsageQueryRuns

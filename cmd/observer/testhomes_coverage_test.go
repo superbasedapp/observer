@@ -1,38 +1,14 @@
 package main
 
 import (
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/agentconfig"
 )
-
-// homeScanDirs are the source trees (repo-relative) whose code resolves a
-// per-user config location: the hook, MCP and proxy-route writers, the
-// detectors and adapters that find installed tools, the agentconfig
-// catalogue and this command.
-var homeScanDirs = []string{
-	"cmd/observer",
-	"internal/adapter",
-	"internal/agentconfig",
-	"internal/hook",
-	"internal/integration",
-	"internal/mcp",
-	"internal/mcpregister",
-	"internal/proxyroute",
-	"internal/shellwrapsvc",
-	"internal/toolresolve",
-}
-
-// homeVarLiteral matches a Go string literal that is exactly a home-shaped
-// environment variable name (..._HOME, ..._DIR, ..._CONFIG, ..._CONFIG_DIR,
-// ..._DATA_DIR, ..._SETTINGS_PATH) or a Windows profile root.
-var homeVarLiteral = regexp.MustCompile(`"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*_(?:HOME|DIR|CONFIG|SETTINGS_PATH)|APPDATA|LOCALAPPDATA|USERPROFILE)"`)
 
 // TestToolHomeVarsCoverTheWriters fails when a writer, detector or the
 // agentconfig relocation table names a home variable that toolHomeVars
@@ -52,37 +28,12 @@ func TestToolHomeVarsCoverTheWriters(t *testing.T) {
 		}
 	}
 
+	// The source scan runs in tests/sourcescan (its HomeScanDirs and
+	// HomeVarLiteral); its record names each home-shaped variable and the
+	// first file that reads it.
 	found := map[string]string{} // name -> first file
-	root := filepath.Join("..", "..")
-	for _, dir := range homeScanDirs {
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if d.Name() == "testdata" || d.Name() == "node_modules" {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-				return nil
-			}
-			src, err := os.ReadFile(path) //nolint:gosec // repo source under the scan dirs
-			if err != nil {
-				return err
-			}
-			for _, m := range homeVarLiteral.FindAllStringSubmatch(string(src), -1) {
-				if _, ok := found[m[1]]; !ok {
-					rel, _ := filepath.Rel(root, path)
-					found[m[1]] = filepath.ToSlash(rel)
-				}
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("scan %s: %v", dir, err)
-		}
+	for _, row := range scanRecord(t, "home-vars.tsv") {
+		found[row[0]] = row[1]
 	}
 	for _, f := range agentconfig.Files() {
 		for _, r := range agentconfig.RelocationsFor(f.ID) {

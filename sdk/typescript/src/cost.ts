@@ -204,6 +204,33 @@ const GATEWAY_SERVICE_HEADER = "X-Superbased-Service";
 /** The gateway ignores a longer value (internal/aigateway/gwhttp maxAppIDLen). */
 const MAX_APP_ID_LEN = 512;
 
+/** The loopback hosts of the machine's own AI gateway lane (`http://127.0.0.1:8820/up/<lane>`). */
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+/**
+ * Whether a request goes to the machine's local app lane (a loopback host,
+ * a `/up/<lane>` path), the one gateway that takes the service from the
+ * request. The organization's AI gateway takes it from the key's binding:
+ * an app key is bound to its app's service, so the SDK never sends
+ * `X-Superbased-Service` there (a name the key is not bound to is refused,
+ * 400 `invalid_app_identity`, naming the bound service).
+ */
+export function sendsServiceHeader(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return LOOPBACK_HOSTS.has(u.hostname) && u.pathname.startsWith("/up/");
+  } catch {
+    return false;
+  }
+}
+
+/** The URL a fetch call is made to. */
+function requestURL(input: string | URL | Request): string {
+  if (typeof input === "string") return input;
+  if (input instanceof URL) return input.href;
+  return input.url;
+}
+
 /** Set an app identity header unless the request has one; skip an empty, too long or non-header-safe value. Never throws. */
 function setAppHeader(headers: Headers, name: string, value: string): void {
   const v = value.trim();
@@ -221,11 +248,13 @@ function setAppHeader(headers: Headers, name: string, value: string): void {
  * `X-SBO-Request-Id` when the request carries none, and stamps the id the
  * gateway answered with on the span that is active when the call is made
  * (an instrumentation's LLM span), so the span joins the gateway's exact
- * cost record. It also names the app's end user and service
- * (`X-Superbased-User`, `X-Superbased-Service`), which the gateway's app
- * budget caps reserve against, and sends the active span's `traceparent`: the per-request user (propagateAttributes /
- * identify, else init's user) and the service name admit() sends. A header
- * the request already carries is kept. Pass it only to a client pointed at
+ * cost record. It also names the app's end user (`X-Superbased-User`), which
+ * the gateway's app budget caps reserve against, and sends the active span's
+ * `traceparent`: the per-request user (propagateAttributes / identify, else
+ * init's user). The service comes from the gateway key's binding (an app key
+ * is bound to its app's service), so `X-Superbased-Service` (the service
+ * name admit() sends) goes only to the machine's local app lane
+ * (`sendsServiceHeader`). A header the request already carries is kept. Pass it only to a client pointed at
  * the gateway: the end user is PII, and the gateway never forwards these
  * headers upstream.
  */
@@ -236,7 +265,9 @@ export function gatewayFetch(base?: FetchLike): FetchLike {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     if (!headers.has(GATEWAY_REQUEST_ID_HEADER)) headers.set(GATEWAY_REQUEST_ID_HEADER, `sdk-${newId()}`);
     setAppHeader(headers, GATEWAY_USER_HEADER, getCurrentAttributes().user || runtime.settings?.user || "");
-    setAppHeader(headers, GATEWAY_SERVICE_HEADER, serviceName((typeof process !== "undefined" ? process.env : {}) as Env));
+    if (sendsServiceHeader(requestURL(input))) {
+      setAppHeader(headers, GATEWAY_SERVICE_HEADER, serviceName((typeof process !== "undefined" ? process.env : {}) as Env));
+    }
     // The span active when the call is made, so the organization joins the call to it even without the request id.
     if (!headers.has("traceparent")) {
       const tp = getTraceparent();

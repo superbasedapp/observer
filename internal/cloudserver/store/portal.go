@@ -37,6 +37,17 @@ type PortalSession struct {
 	RawSession   string
 	RawCSRFToken string
 	ExpiresAt    time.Time
+	// ForcedNotReauthenticated reports a forced sign-in
+	// (WithFreshAuthentication) whose provider auth_time predates the leg
+	// (WithAuthenticationStarted, forcedLegRules): the session was opened but
+	// records no authenticated_at, so it never satisfies a demand for a fresh
+	// sign-in. The caller audits it.
+	ForcedNotReauthenticated bool
+	// ProviderSession is the identity provider's session id the session
+	// recorded (WithProviderSession), "" when none was: the portal's
+	// sign-out can end the provider's session only when it is set
+	// (PORTAL-LOGOUT-1), so the caller words its advice by it.
+	ProviderSession string
 }
 
 // PortalLoginOption configures one PortalLogin or IntrospectBrowserSession
@@ -53,6 +64,102 @@ type portalSessionConfig struct {
 	// freshAuth: PortalLogin records now as the session's authenticated_at
 	// (WithFreshAuthentication).
 	freshAuth bool
+	// providerSession: the identity provider's session id for the sign-in
+	// (WithProviderSession).
+	providerSession string
+	// providerAuthTime: the identity provider's statement of the person's most
+	// recent active authentication (WithProviderAuthTime).
+	providerAuthTime time.Time
+	// started: when the forced leg began (WithAuthenticationStarted).
+	started time.Time
+	// providerAuthTimeImplausible: the token carried an auth_time the
+	// verifier did not believe (WithImplausibleProviderAuthTime).
+	providerAuthTimeImplausible bool
+	// providerClockOffset: how far the provider's clock read ahead of ours
+	// (WithProviderClockOffset).
+	providerClockOffset time.Duration
+}
+
+// WithProviderClockOffset records how far the identity provider's clock read
+// ahead of ours when it minted the sign-in's token
+// (identity.Identity.ProviderClockOffset; negative: behind). On a forced leg
+// (WithFreshAuthentication) a provider clock behind ours widens the
+// before-start bound by that lag, at most ProviderMaxClockOffset
+// (forcedLegRules forced_auth_time_before_start, v1.49.0 r5 SF1): a slow
+// provider clock otherwise stamps a fresh authentication before the leg
+// started and every forced sign-in reads as not re-authenticated. A forced
+// leg that passes records its sign-in time on our clock: the stated auth_time
+// plus that lag, clamped to now (signInTimeRules
+// forced_provider_auth_time_on_our_clock, v1.49.0 r6 A-1), so the platform
+// issuer's auth_time is not minutes before the organization's step-up began.
+// Pass only the offset of the token the callback just exchanged
+// (forcedSignedInAt).
+func WithProviderClockOffset(d time.Duration) PortalLoginOption {
+	return func(c *portalSessionConfig) { c.providerClockOffset = d }
+}
+
+// WithImplausibleProviderAuthTime records that the provider's token carried an
+// auth_time that was not believable (identity.Identity.AuthTimeImplausible: a
+// clock far off, or milliseconds read as seconds), which the verifier then
+// dropped. On a forced leg (WithFreshAuthentication) that is not a
+// re-authentication (forcedLegRules forced_implausible_auth_time, the org
+// rail's row of the same name; r4 S3): the session records no
+// authenticated_at, and its sign-in time is decided as for an ordinary leg.
+func WithImplausibleProviderAuthTime() PortalLoginOption {
+	return func(c *portalSessionConfig) { c.providerAuthTimeImplausible = true }
+}
+
+// WithAuthenticationStarted records when the sign-in leg began (the auth
+// transaction's created_at). On a forced leg (WithFreshAuthentication) a
+// provider auth_time from before it, less ProviderAuthTimeSkew (and the
+// provider clock's lag, WithProviderClockOffset), means the
+// provider answered from its own session despite prompt=login: the session
+// then records no authenticated_at (forcedLegRules, S2b). Zero (the dev-auth
+// login, which has no leg) checks nothing.
+func WithAuthenticationStarted(t time.Time) PortalLoginOption {
+	return func(c *portalSessionConfig) { c.started = t }
+}
+
+// WithProviderAuthTime records the identity provider's own statement of when
+// the person last actively authenticated (the WorkOS access token's
+// `auth_time`, which a refresh or a silent AuthKit reuse does not advance) as
+// the session's signed_in_at, clamped to the sign-in instant (RV2-AU-1,
+// signInTimeRules). A zero time records nothing: the sign-in time is then
+// decided from the provider session id, as before.
+func WithProviderAuthTime(t time.Time) PortalLoginOption {
+	return func(c *portalSessionConfig) { c.providerAuthTime = t }
+}
+
+// maxProviderSessionIDLen bounds a provider session id (cloud migration
+// 0166's CHECK).
+const maxProviderSessionIDLen = 128
+
+// WithProviderSession records the identity provider's own session id for the
+// sign-in opening this session (the WorkOS access token's `sid`), so the
+// portal's sign-out can end that session too and the next sign-in can be a
+// different person (cloud migration 0166, PORTAL-LOGOUT-1). An empty id, or
+// one outside 1 to 128 printable ASCII characters, records nothing: sign-out
+// then ends the portal session only, as it always did.
+func WithProviderSession(id string) PortalLoginOption {
+	return func(c *portalSessionConfig) {
+		if validProviderSessionID(id) {
+			c.providerSession = id
+		}
+	}
+}
+
+// validProviderSessionID reports whether id is a plausible provider session
+// id: 1 to 128 printable, non-space ASCII characters.
+func validProviderSessionID(id string) bool {
+	if id == "" || len(id) > maxProviderSessionIDLen {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] <= ' ' || id[i] > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 // WithFreshAuthentication tells PortalLogin that the sign-in opening this
@@ -63,9 +170,17 @@ type portalSessionConfig struct {
 // OIDC issuer signs as auth_time (BrowserSessionAuthTime).
 //
 // Without it authenticated_at stays NULL: an ordinary AuthKit sign-in may have
-// been answered silently from the provider's own session, so when the person
-// last authenticated is not known, and a session's created_at must never be
-// passed off as an authentication time.
+// been answered silently from the provider's own session, so it is not a
+// FORCED authentication and must never satisfy a demand for one. A sign-in
+// also records signed_in_at (cloud migration 0166), the time the person last
+// authenticated, which the issuer signs as auth_time and checks max_age
+// against (BrowserSessionAuthTimes). It is decided by signInTimeRules: the
+// provider's auth_time when the token carried one (WithProviderAuthTime);
+// otherwise a forced leg records now, a silent reuse of an AuthKit session the
+// account already brought inherits the earlier time, and a sign-in with no
+// AuthKit session id, or with one never seen before, records none. A forced
+// leg whose provider auth_time predates the leg (WithAuthenticationStarted)
+// records no authenticated_at (forcedLegRules).
 func WithFreshAuthentication() PortalLoginOption {
 	return func(c *portalSessionConfig) { c.freshAuth = true }
 }
@@ -133,27 +248,69 @@ func (s *Store) PortalLogin(ctx context.Context, provider, subject string, ttl t
 			return e
 		}
 		// authenticated_at is the caller's clock, not the database's: it is
-		// the platform OIDC issuer's auth_time (BrowserSessionAuthTime),
+		// the platform OIDC issuer's auth_time (BrowserSessionAuthTimes),
 		// compared against the clock the issuer runs on. NULL unless the
 		// sign-in was a fresh authentication (WithFreshAuthentication).
+		// signed_in_at is the same clock, decided by signInTimeRules: the
+		// provider's auth_time when the token carried it; otherwise a forced
+		// leg is now, a silent reuse of an AuthKit session this account
+		// already brought (as any session's current or earlier provider
+		// session) inherits the time it was recorded with, and no session id
+		// or an unseen one is unknown (STEPUP-3, S4).
+		// authenticated_at follows forcedLegRules: a forced leg whose
+		// provider auth_time predates it did not re-authenticate (S2b).
+		// A forced leg that did not re-authenticate is, for the sign-in
+		// time, an ordinary leg: it records no forced time, and the callback
+		// instant is not a sign-in it made (r4 S3).
 		var authenticatedAt *time.Time
+		forcedNotReauthenticated := false
 		if cfg.freshAuth {
-			t := now.UTC()
-			authenticatedAt = &t
+			if ok, _ := decideForcedLeg(forcedLegFacts{
+				providerAuthTime: cfg.providerAuthTime, implausible: cfg.providerAuthTimeImplausible,
+				providerClockOffset: cfg.providerClockOffset, started: cfg.started, now: now,
+			}); ok {
+				authenticatedAt = timePtr(now)
+			} else {
+				forcedNotReauthenticated = true
+			}
+		}
+		facts := signInFacts{
+			providerAuthTime:    boundProviderAuthTime(cfg.providerAuthTime, now),
+			forced:              cfg.freshAuth && !forcedNotReauthenticated,
+			providerSession:     cfg.providerSession,
+			providerClockOffset: cfg.providerClockOffset,
+			now:                 now,
+		}
+		if facts.providerAuthTime.IsZero() && !facts.forced && cfg.providerSession != "" {
+			var seen int
+			if e := tx.QueryRow(ctx, seenProviderSessionSQL,
+				accountID, cfg.providerSession).Scan(&seen, &facts.seenSignedIn); e != nil {
+				return fmt.Errorf("read provider session: %w", e)
+			}
+			facts.sessionSeen = seen > 0
+		}
+		signedInAt, _ := decideSignedInAt(facts)
+		var providerSession *string
+		if cfg.providerSession != "" {
+			providerSession = &cfg.providerSession
 		}
 		var expiresAt time.Time
 		if e := tx.QueryRow(ctx,
 			`INSERT INTO browser_sessions
-			   (account_id, session_hash, csrf_hash, expires_at, idle_expires_at, last_seen_at, authenticated_at)
-			 VALUES ($1::uuid, $2, $3, $4, $5, $6, $7) RETURNING expires_at`,
-			accountID, hashSecret(rawSession), hashSecret(rawCSRF), expiresAtWant, idleExpiresAt, now, authenticatedAt).Scan(&expiresAt); e != nil {
+			   (account_id, session_hash, csrf_hash, expires_at, idle_expires_at, last_seen_at,
+			    authenticated_at, signed_in_at, provider_session_id)
+			 VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING expires_at`,
+			accountID, hashSecret(rawSession), hashSecret(rawCSRF), expiresAtWant, idleExpiresAt, now,
+			authenticatedAt, signedInAt, providerSession).Scan(&expiresAt); e != nil {
 			return fmt.Errorf("insert browser session: %w", e)
 		}
 		out = PortalSession{
-			AccountID:    accountID,
-			RawSession:   rawSession,
-			RawCSRFToken: rawCSRF,
-			ExpiresAt:    expiresAt,
+			AccountID:                accountID,
+			RawSession:               rawSession,
+			RawCSRFToken:             rawCSRF,
+			ExpiresAt:                expiresAt,
+			ForcedNotReauthenticated: forcedNotReauthenticated,
+			ProviderSession:          cfg.providerSession,
 		}
 		return nil
 	})
@@ -162,6 +319,20 @@ func (s *Store) PortalLogin(ctx context.Context, provider, subject string, ttl t
 	}
 	return out, nil
 }
+
+// seenProviderSessionSQL counts the account's browser sessions (revoked ones
+// included) that recorded provider session $2, as their current one
+// (provider_session_id) or an earlier one a step-up replaced
+// (earlier_provider_sessions, cloud 0167), and returns the latest sign-in time
+// recorded with it. Run as the account (row-level security).
+const seenProviderSessionSQL = `SELECT count(*), max(t) FROM (
+	SELECT signed_in_at AS t FROM browser_sessions
+	 WHERE account_id = $1::uuid AND provider_session_id = $2
+	UNION ALL
+	SELECT (e->>'signed_in_at')::timestamptz FROM browser_sessions b,
+	       jsonb_array_elements(b.earlier_provider_sessions) e
+	 WHERE b.account_id = $1::uuid AND e->>'sid' = $2
+) seen`
 
 // ErrAccountSuspended indicates the identity resolved to an EXISTING account
 // whose status is not 'active'. Both identity entry points (the device exchange
@@ -351,39 +522,149 @@ func (s *Store) rollBrowserSessionIdle(ctx context.Context, accountID, rawSessio
 	})
 }
 
-// BrowserSessionAuthTime returns when the person authenticated to establish
-// the browser session sessionID of accountID: the session's authenticated_at,
-// which PortalLogin records only for a sign-in that was a fresh primary
-// authentication (WithFreshAuthentication: an AuthKit leg sent prompt=login
-// and max_age=0, or the dev-auth login), and nothing ever moves. Reusing the
-// session, rolling its idle boundary or rotating its CSRF secret does not
-// change it. It is the platform OIDC issuer's auth_time.
-//
-// The zero time with a nil error means the session exists but when the person
-// authenticated is not known (an ordinary AuthKit sign-in, which the provider
-// may have answered from its own session, or a session minted before cloud
-// migration 0083); the issuer then signs no auth_time and answers a request
-// for a fresh authentication with a forced sign-in. ErrNotFound when the
-// session is unknown or revoked. Read as the account (row-level security),
-// off the hot path: only the issuer's authorize endpoint asks.
-func (s *Store) BrowserSessionAuthTime(ctx context.Context, accountID, sessionID string) (time.Time, error) {
-	var at *time.Time
+// SessionAuthTimes are the two times a browser session can show the
+// platform OIDC issuer (cloud migrations 0083 and 0166).
+type SessionAuthTimes struct {
+	// SignedIn is when the person last authenticated for the sign-in that
+	// opened the session (signed_in_at, decided by signInTimeRules: the
+	// provider's auth_time when the token carried one; else the callback
+	// instant for a forced leg, the earlier time for a silent reuse of an
+	// AuthKit session the account already brought; for a session from
+	// before migration 0166, its authenticated_at), moved forward by a
+	// completed portal step-up (RecordStepUpSignIn). Zero when not known.
+	// The issuer signs it as auth_time and checks max_age against it.
+	SignedIn time.Time
+	// Forced is when a FORCED primary authentication opened the session
+	// (authenticated_at: an AuthKit leg sent prompt=login and max_age=0
+	// whose provider auth_time, if any, does not predate it, or the dev-auth
+	// login). Zero for an ordinary sign-in. Only it satisfies a demand for a
+	// fresh sign-in (prompt=login, max_age=0).
+	Forced time.Time
+}
+
+// BrowserSessionAuthTimes returns the sign-in times of the browser session
+// sessionID of accountID (SessionAuthTimes). Reusing the session, rolling its
+// idle boundary or rotating its CSRF secret never moves them; only a
+// completed portal step-up moves SignedIn, and only forward.
+// ErrNotFound when the session is unknown or revoked. Read as the account
+// (row-level security), off the hot path: only the issuer's authorize
+// endpoint asks.
+func (s *Store) BrowserSessionAuthTimes(ctx context.Context, accountID, sessionID string) (SessionAuthTimes, error) {
+	var signedIn, forced *time.Time
 	err := s.WithAccount(ctx, accountID, func(ctx context.Context, tx pgx.Tx) error {
 		return tx.QueryRow(ctx,
-			`SELECT authenticated_at FROM browser_sessions
+			`SELECT COALESCE(signed_in_at, authenticated_at), authenticated_at FROM browser_sessions
 			  WHERE account_id = $1::uuid AND id = $2::uuid AND revoked_at IS NULL`,
-			accountID, sessionID).Scan(&at)
+			accountID, sessionID).Scan(&signedIn, &forced)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return time.Time{}, ErrNotFound
+		return SessionAuthTimes{}, ErrNotFound
 	}
 	if err != nil {
-		return time.Time{}, fmt.Errorf("cloudserver/store.BrowserSessionAuthTime: %w", err)
+		return SessionAuthTimes{}, fmt.Errorf("cloudserver/store.BrowserSessionAuthTimes: %w", err)
 	}
-	if at == nil {
-		return time.Time{}, nil
+	var out SessionAuthTimes
+	if signedIn != nil {
+		out.SignedIn = signedIn.UTC()
 	}
-	return at.UTC(), nil
+	if forced != nil {
+		out.Forced = forced.UTC()
+	}
+	return out, nil
+}
+
+// RecordStepUpSignIn records a completed portal step-up (a forced AuthKit
+// leg) on the browser session sessionID of accountID:
+//
+//   - signed_in_at moves to signedInAt (the step-up's auth_time when the token
+//     carried it, clamped, else the callback instant; StepUpSignedInAt), since
+//     the person has just authenticated (RV2-AU-6), but never backwards: it
+//     keeps a later time already recorded (GREATEST). authenticated_at, the
+//     forced time of the sign-in that opened the session, does not move.
+//   - AuthKit's session id from the step-up becomes the current one, so the
+//     portal's sign-out ends the session the browser now holds
+//     (PORTAL-LOGOUT-1). The one it replaces is kept, with the sign-in time it
+//     was recorded with, in earlier_provider_sessions (cloud 0167, the newest
+//     8; RV2-AU-3), so a later ordinary sign-in AuthKit answers silently from
+//     EITHER session inherits a time instead of passing for a typed one
+//     (signInTimeRules).
+//
+// An invalid or empty provider session id leaves the session ids as they
+// are; the time still moves. ErrNotFound when the session is unknown, revoked
+// or another account's.
+func (s *Store) RecordStepUpSignIn(ctx context.Context, accountID, sessionID, providerSession string, signedInAt time.Time) error {
+	if signedInAt.IsZero() {
+		return fmt.Errorf("cloudserver/store.RecordStepUpSignIn: zero sign-in time")
+	}
+	if !validProviderSessionID(providerSession) {
+		providerSession = ""
+	}
+	err := s.WithAccount(ctx, accountID, func(ctx context.Context, tx pgx.Tx) error {
+		var (
+			current  *string
+			signedIn *time.Time
+			earlier  []byte
+		)
+		if e := tx.QueryRow(ctx,
+			`SELECT provider_session_id, signed_in_at, earlier_provider_sessions FROM browser_sessions
+			  WHERE account_id = $1::uuid AND id = $2::uuid AND revoked_at IS NULL
+			  FOR UPDATE`,
+			accountID, sessionID).Scan(&current, &signedIn, &earlier); e != nil {
+			return e
+		}
+		next, err := nextProviderSessions(current, signedIn, earlier, providerSession)
+		if err != nil {
+			return err
+		}
+		_, e := tx.Exec(ctx,
+			`UPDATE browser_sessions
+			    SET signed_in_at = GREATEST(signed_in_at, $3::timestamptz),
+			        provider_session_id = $4, earlier_provider_sessions = $5::jsonb
+			  WHERE account_id = $1::uuid AND id = $2::uuid AND revoked_at IS NULL`,
+			accountID, sessionID, signedInAt.UTC(), next.current, next.earlier)
+		return e
+	})
+	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUIDErr(err) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("cloudserver/store.RecordStepUpSignIn: %w", err)
+	}
+	return nil
+}
+
+// StepUpSignedInAt is the sign-in time a completed portal step-up records
+// (RecordStepUpSignIn): the provider's auth_time when the token carried it,
+// moved onto our clock by the provider clock's lag (providerClockOffset,
+// identity.Identity.ProviderClockOffset; v1.49.0 r6 A-1) and clamped to now,
+// else now. Pass the offset only from the callback's own code exchange (see
+// forcedSignedInAt).
+func StepUpSignedInAt(providerAuthTime time.Time, providerClockOffset time.Duration, now time.Time) time.Time {
+	return stepUpSignedInAt(providerAuthTime, providerClockOffset, now)
+}
+
+// BrowserSessionProviderSession returns the identity provider's session id
+// recorded for the browser session sessionID of accountID
+// (WithProviderSession), "" when none was. ErrNotFound when the session is
+// unknown or already revoked. The portal's sign-out reads it before revoking.
+func (s *Store) BrowserSessionProviderSession(ctx context.Context, accountID, sessionID string) (string, error) {
+	var sid *string
+	err := s.WithAccount(ctx, accountID, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx,
+			`SELECT provider_session_id FROM browser_sessions
+			  WHERE account_id = $1::uuid AND id = $2::uuid AND revoked_at IS NULL`,
+			accountID, sessionID).Scan(&sid)
+	})
+	if errors.Is(err, pgx.ErrNoRows) || isInvalidUUIDErr(err) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("cloudserver/store.BrowserSessionProviderSession: %w", err)
+	}
+	if sid == nil {
+		return "", nil
+	}
+	return *sid, nil
 }
 
 // RevokeBrowserSession revokes one session (logout). It is tenant-scoped to the

@@ -68,9 +68,9 @@ ASK = "ask"  # ask on the terminal: this computer only, or also online
 ASK_ONLINE = "ask_online"  # ask on the terminal: Observer is not running; set up online instead?
 
 # Stops (the run ends before the credential phase, with the exit code).
-STOP_START_OBSERVER = "start_observer"
-STOP_INSTALL_OBSERVER = "install_observer"
-STOP_NOT_RUNNING = "observer_not_running_no_terminal"
+STOP_START_OBSERVER = "local_not_running"
+STOP_INSTALL_OBSERVER = "local_no_observer"
+STOP_NOT_RUNNING = "observer_not_running"
 STOP_NOT_RUNNING_DECLINED = "observer_not_running_declined"
 
 # Notes (printed beside the plan).
@@ -272,7 +272,7 @@ def after_ask_online(answer: str) -> Choice:
     up online; anything else stops with how to start Observer."""
     if answer == ONLINE:
         return Choice("not_running_online", ONLINE, device_flow=True)
-    return Choice("not_running_declined", stop=STOP_NOT_RUNNING_DECLINED, exit_code=EXIT_ENVIRONMENT)
+    return Choice("not_running_declined", stop=STOP_NOT_RUNNING_DECLINED, exit_code=EXIT_WAITING)
 
 
 def stop_message(stop: str, windows: bool = False) -> str:

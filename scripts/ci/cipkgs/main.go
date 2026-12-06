@@ -35,19 +35,31 @@
 //	    ci.yml: a changed _test.go file or embedded dashboard bundle
 //	    (webapp/dist) selects its own package instead of everything that
 //	    imports it, and a changed file of a tree tests read only by path
-//	    (the web sources, docs) selects the packages whose test files name
-//	    it or a directory above it instead of ALL (precise.go).
+//	    (the reader trees: web, web2, webcloud, shared, docs, sdk) selects
+//	    the packages whose test files name it or a directory above it
+//	    instead of ALL (precise.go).
 //
 //	go run ./scripts/ci/cipkgs affected --carry <base-sha> <head-sha>
 //	    The precise rule for a carried gate record (tools/testrunner
 //	    carrysel.go, scripts/ci/gate-record.sh build --base), where no full
 //	    gate backs the narrowed selection, so every doubt widens it or
-//	    answers ALL (precise.go carryRules): a file of a reader tree (web,
-//	    web2, webcloud, shared, docs other than the unread list) answers
-//	    ALL; an embedded dashboard bundle is a package file (its importers
-//	    are affected); and the path readers of every changed file are
-//	    selected, not only of a migrations directory. The diff is read with
-//	    --no-renames (a rename's old path counts too).
+//	    answers ALL (precise.go carryRules). A shared input (go.mod, go.sum,
+//	    go.work, .golangci.yml, scripts/ci, tools/testrunner,
+//	    tools/gatedriver, ...) answers ALL, and so does a file of the web,
+//	    web2, webcloud or shared tree and any unclassified file outside
+//	    every package. A release-stamp or documentation file outside every
+//	    package (carryStampRules: CHANGELOG.md, PROGRESS.md, docs, website,
+//	    npm, pypi, plugins, charts, the vscode and browser-extension
+//	    manifests, harness-gateway's package files, testdata/wirecompat,
+//	    the shipped-migrations record; v1.48.2) selects its readers instead:
+//	    the packages any of whose Go files (tests or not) name it or a
+//	    directory above it, and the packages that walk a directory or glob
+//	    and name the tree's word (walkReaders). The sdk tree selects its
+//	    path readers (scannedCarryTreeRules, L-460); an embedded dashboard
+//	    bundle is a package file (its importers are affected); and the path
+//	    readers of every changed file are selected, not only of a
+//	    migrations directory. The diff is read with --no-renames (a rename's
+//	    old path counts too).
 //
 //	go run ./scripts/ci/cipkgs fresh
 //	    Module-relative paths of the packages that always run with -count=1,
@@ -260,6 +272,12 @@ func run(args []string, out io.Writer) error {
 type pkgInfo struct {
 	rel   string   // module-relative import path ("." for the root)
 	files []string // every Go file name in the directory (tests included)
+	// embeds: the module-relative paths of the files the package and its
+	// tests embed; embedsAll is set when a build-tag variant
+	// (IgnoredGoFiles) holds a go:embed directive go list did not resolve,
+	// so every file of the directory counts as embedded (stampInputs).
+	embeds    []string
+	embedsAll bool
 }
 
 func moduleRoot() (root, module string, err error) {
@@ -275,14 +293,17 @@ func moduleRoot() (root, module string, err error) {
 }
 
 type listed struct {
-	ImportPath     string
-	Dir            string
-	GoFiles        []string
-	TestGoFiles    []string
-	XTestGoFiles   []string
-	IgnoredGoFiles []string
-	Deps           []string
-	ForTest        string
+	ImportPath      string
+	Dir             string
+	GoFiles         []string
+	TestGoFiles     []string
+	XTestGoFiles    []string
+	IgnoredGoFiles  []string
+	EmbedFiles      []string
+	TestEmbedFiles  []string
+	XTestEmbedFiles []string
+	Deps            []string
+	ForTest         string
 }
 
 func goListJSON(root string, args ...string) ([]listed, error) {
@@ -321,7 +342,16 @@ func listPackages(root string) ([]pkgInfo, error) {
 		}
 		files := append(append(append([]string{}, l.GoFiles...), l.TestGoFiles...), l.XTestGoFiles...)
 		files = append(files, l.IgnoredGoFiles...) // build-tag variants count too
-		res = append(res, pkgInfo{rel: filepath.ToSlash(rel), files: files})
+		p := pkgInfo{rel: filepath.ToSlash(rel), files: files}
+		for _, e := range append(append(append([]string{}, l.EmbedFiles...), l.TestEmbedFiles...), l.XTestEmbedFiles...) {
+			p.embeds = append(p.embeds, path.Join(p.rel, filepath.ToSlash(e)))
+		}
+		for _, g := range l.IgnoredGoFiles {
+			if b, err := os.ReadFile(filepath.Join(l.Dir, g)); err != nil || bytes.Contains(b, []byte("go:embed")) {
+				p.embedsAll = true
+			}
+		}
+		res = append(res, p)
 	}
 	return res, nil
 }
@@ -714,8 +744,11 @@ func affected(root, module, base, head string, mode affectedMode) ([]string, err
 	var cs changeSet
 	var all bool
 	var why string
-	if mode != affectedPush {
-		cs, all, why = classifyPrecise(changed, pkgDirs, mode == affectedCarry)
+	if mode == affectedCarry {
+		cs, all, why = classifyCarry(changed, pkgDirs, stampNonInputs(changed, pkgs, pkgDirs))
+		dirs = cs.dirs
+	} else if mode == affectedPrecise {
+		cs, all, why = classifyPrecise(changed, pkgDirs, false)
 		dirs = cs.dirs
 	} else {
 		dirs, all, why = classify(changed, pkgDirs)
@@ -758,6 +791,28 @@ func affected(root, module, base, head string, mode affectedMode) ([]string, err
 			}
 		}
 	}
+	// Packages that build a changed package's importer by exec (go build
+	// ./cmd/observer in a test): the built binary's import closure is
+	// theirs. An embedded bundle (a leaf in --precise) changes the binary
+	// too.
+	binChanged := map[string]bool{}
+	for ip := range changedImports {
+		binChanged[ip] = true
+	}
+	for _, c := range changed {
+		if anyRule(leafReaderRules, c) {
+			if pkg := owningPkg(c, pkgDirs); pkg != "" {
+				binChanged[importPath(module, pkg)] = true
+			}
+		}
+	}
+	execRd, err := execBuildReaders(root, module, pkgs, pkgDirs, buildClosure(ls), binChanged)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range execRd {
+		hit[importPath(module, r)] = true
+	}
 	for _, a := range alwaysRun {
 		hit[importPath(module, a)] = true
 	}
@@ -769,11 +824,22 @@ func affected(root, module, base, head string, mode affectedMode) ([]string, err
 	for d := range cs.leaf {
 		hit[importPath(module, d)] = true
 	}
-	fileRd, err := fileReaders(root, pkgs, cs.read)
+	fileRd, err := fileReaders(root, pkgs, cs.read, false)
 	if err != nil {
 		return nil, err
 	}
-	for _, r := range fileRd {
+	// --carry: a release-stamp or documentation file's readers among every
+	// Go file, and the packages that may walk its root (precise.go
+	// carryStampRules).
+	stampRd, err := fileReaders(root, pkgs, cs.stamp, true)
+	if err != nil {
+		return nil, err
+	}
+	walkRd, err := walkReaders(root, pkgs, cs.stamp)
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range append(append(fileRd, stampRd...), walkRd...) {
 		hit[importPath(module, r)] = true
 	}
 	res := make([]string, 0, len(hit))

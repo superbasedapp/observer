@@ -17,7 +17,10 @@
 #                                              every test file; only the
 #                                              packages whose build the tags
 #                                              can change, see differing_pkgs,
-#                                              OMIT_TAG_VET_ALL=1 for ./...)
+#                                              OMIT_TAG_VET_ALL=1 for ./...;
+#                                              the tags go in GOFLAGS so one
+#                                              build cache vets each distinct
+#                                              package build once, vet_under)
 #   go test -tags <tags> <tagged packages>    (editions only: the packages
 #                                              holding a file whose build
 #                                              line names a tag in the set;
@@ -237,6 +240,60 @@ differing_pkgs() {
       }'
 }
 
+# vet_under <comma tags> <packages...>: go vet of the packages under the
+# tags, each distinct package build vetted once per build cache.
+#
+# The tags reach go through GOFLAGS, not as `go vet -tags <set>`. go vet
+# hashes every flag it forwards to the vet tool into the key of its result
+# cache, and -tags is one of them (the tool itself ignores it: "no effect
+# (deprecated)"). So `go vet -tags <set>` misses the cache once per set for
+# every package of the dependency closure, the standard library included:
+# about 1,960 dependency fact passes, 96 of a set's 130 CPU seconds
+# (measured 2026-12-04, docs/handovers/lanes/v149-gate-speed-2-handback.md).
+# From GOFLAGS go forwards one constant placeholder whatever the set, so
+# the key of a package is go's own: the vet tool, the package's build
+# action ID (the files compiled and their contents, the compiler flags,
+# the content of every dependency) and the facts of its dependencies. A
+# package whose inputs are the same under two sets, or under a set and the
+# default build, is vetted once and its result replayed after; a package
+# the set changes has another key and is vetted. The tags still choose the
+# files go loads and hands the tool. Nothing is keyed by hand here, so a
+# changed input can never replay a stale result, and a go that forwards the
+# real tags again only loses the reuse.
+#
+# The line after the vet says how much was replayed (go's
+# -debug-actiongraph, read with jq; without jq, or when go refuses the
+# flag, the vet runs without the count). OMIT_TAG_VET_FLAG=1 runs the old
+# `go vet -tags <set>`.
+vet_under() {
+  local set="$1"; shift
+  if [[ "${OMIT_TAG_VET_FLAG:-0}" == "1" ]]; then
+    go vet -tags "$set" "$@"
+    return
+  fi
+  local graph="" out="" rc=0
+  if command -v jq >/dev/null 2>&1; then
+    graph="$(mktemp "${TMPDIR:-/tmp}/omit-tag-vet.XXXXXX")"
+    out="$(mktemp "${TMPDIR:-/tmp}/omit-tag-vet.XXXXXX")"
+    if GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=$set" go vet -debug-actiongraph="$graph" "$@" >"$out" 2>&1; then
+      cat "$out" >&2
+      jq -r --arg set "$set" '
+        [.[] | select(.Mode == "vet")] as $v
+        | ($v | map(select(.VetxOnly != true))) as $roots
+        | ($v | map(select(.VetxOnly == true))) as $deps
+        | "vet -tags \($set): \($roots | map(select(.CmdReal != null)) | length) of \($roots | length) package build(s) vetted, the rest replayed (same inputs as an earlier vet in this build cache); \($deps | map(select(.CmdReal != null)) | length) of \($deps | length) dependency fact pass(es) run"
+      ' "$graph" 2>/dev/null || true
+      rm -f "$graph" "$out"
+      return 0
+    fi
+    # A failure, or a go that refuses the debug flag: run it again without
+    # the flag, so the verdict and the diagnostics are plain go vet's.
+    rm -f "$graph" "$out"
+  fi
+  GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=$set" go vet "$@" || rc=$?
+  return "$rc"
+}
+
 # is_edition <set>: true for the editions npm-release publishes (the same
 # rule as --scope distro).
 is_edition() {
@@ -275,7 +332,7 @@ for set in "${sets[@]}"; do
       pkgs_this=("./...")
     fi
   fi
-  if ! go vet -tags "$set" "${pkgs_this[@]}"; then
+  if ! vet_under "$set" "${pkgs_this[@]}"; then
     echo "FAIL vet -tags $set"; ok=0
   elif [[ "$vet_only" -eq 0 ]] && is_edition "$set"; then
     mapfile -t pkgs < <(tagged_pkgs "$set")

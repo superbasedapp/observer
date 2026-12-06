@@ -236,9 +236,15 @@ export function PromptLabelBar({ detail, actions }: { detail: PromptDetail; acti
   );
 }
 
+/** ActorName draws a stored author / actor id. The org dashboard passes one
+ *  that names the member (EX-7); without it the id is shown as recorded. */
+export type ActorName = (id: string) => ReactNode;
+
+const asRecorded: ActorName = (id) => id;
+
 /** PromptVersionList: every version, newest first, with its body, variables,
  *  labels and (when actions are given) the label moves onto it. */
-export function PromptVersionList({ detail, actions }: { detail: PromptDetail; actions?: PromptWriteActions }) {
+export function PromptVersionList({ detail, actions, actorName = asRecorded }: { detail: PromptDetail; actions?: PromptWriteActions; actorName?: ActorName }) {
   const [open, setOpen] = useState<number | null>(detail.versions[0]?.version ?? null);
   return (
     <div className="grid gap-2">
@@ -256,7 +262,7 @@ export function PromptVersionList({ detail, actions }: { detail: PromptDetail; a
               <span className="truncate text-[12px] text-fg-3">{v.commit_message}</span>
             </span>
             <span className="shrink-0 text-[11px] text-fg-3">
-              {v.created_by ? `${v.created_by} · ` : ""}
+              {v.created_by ? <>{actorName(v.created_by)} · </> : ""}
               {shortDate(v.created_at)}
             </span>
           </button>
@@ -286,7 +292,7 @@ export function PromptVersionList({ detail, actions }: { detail: PromptDetail; a
 }
 
 /** PromptHistoryList: every label move, newest first. */
-export function PromptHistoryList({ history }: { history: PromptMoveView[] }) {
+export function PromptHistoryList({ history, actorName = asRecorded }: { history: PromptMoveView[]; actorName?: ActorName }) {
   if (history.length === 0) return <p className="text-[12px] text-fg-3">No label has been set yet.</p>;
   return (
     <ul className="grid gap-1">
@@ -306,7 +312,7 @@ export function PromptHistoryList({ history }: { history: PromptMoveView[] }) {
           {m.rollout && <Pill variant="info">rollout</Pill>}
           {m.rollback && <Pill variant="warn">rollback</Pill>}
           <span className="text-fg-3">
-            {m.actor ? `${m.actor} · ` : ""}
+            {m.actor ? <>{actorName(m.actor)} · </> : ""}
             {shortDate(m.at)}
           </span>
         </li>

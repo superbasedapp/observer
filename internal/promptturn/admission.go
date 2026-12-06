@@ -58,6 +58,18 @@ type Admission struct {
 	// not consider them: a body of tool results alone is still one with no
 	// user content to judge.
 	ToolResults []string
+	// Files labels, sorted and distinct, the files the view read text from
+	// (v1.49 lane files, FILES-5): "file:read:<media>" for a full read,
+	// "file:partial:<media>:<reason>" for a read stopped at a bound (that
+	// file is also Unaccounted). Content-free, closed (DetailLabels).
+	Files []string
+	// FileUnits are the indexes into Units of the units that carry text
+	// read from a file. A redaction there cannot be applied: the gateway
+	// cannot rewrite a file (redactbody maps edits onto JSON strings only).
+	FileUnits []int
+	// FileReading is the setting the view was derived under, so a re-derive
+	// (redactbody) reads the body the same way.
+	FileReading FileReading
 }
 
 // Empty reports a view with nothing to judge and nothing unaccounted: a body
@@ -71,10 +83,16 @@ const (
 	UnaccountedTokens       = "input:tokens"
 )
 
-// AdmissionView builds the admission view of body as shape under scope. An
-// empty body has no user content. A body of an unknown shape, or one that is
-// not a JSON object, is entirely unaccounted.
+// AdmissionView builds the admission view of body as shape under scope with
+// the default options (every supported file read, operator ruling RU-5).
 func AdmissionView(shape Shape, body []byte, scope AdmissionScope) Admission {
+	return AdmissionViewWith(shape, body, scope, ViewOptions{})
+}
+
+// AdmissionViewWith builds the admission view of body as shape under scope
+// and opts. An empty body has no user content. A body of an unknown shape,
+// or one that is not a JSON object, is entirely unaccounted.
+func AdmissionViewWith(shape Shape, body []byte, scope AdmissionScope, opts ViewOptions) Admission {
 	if len(strings.TrimSpace(string(body))) == 0 {
 		return Admission{}
 	}
@@ -86,7 +104,7 @@ func AdmissionView(shape Shape, body []byte, scope AdmissionScope) Admission {
 	if json.Unmarshal(body, &top) != nil || top == nil {
 		return Admission{Unaccounted: []string{UnaccountedUnparsed}}
 	}
-	acc := newAccounting()
+	acc := newAccounting(opts)
 	// A top-level content field this shape does not read carries text no
 	// judge sees (a legacy completions prompt, a Responses stored prompt, a
 	// messages list on an input-shaped endpoint).
@@ -142,9 +160,10 @@ type (
 		Source  json.RawMessage `json:"source"`
 	}
 	admSource struct {
-		Type    string          `json:"type"`
-		Data    json.RawMessage `json:"data"`
-		Content json.RawMessage `json:"content"`
+		Type      string          `json:"type"`
+		MediaType string          `json:"media_type"`
+		Data      json.RawMessage `json:"data"`
+		Content   json.RawMessage `json:"content"`
 	}
 	admTypedText struct {
 		Type string `json:"type"`
@@ -166,6 +185,11 @@ const (
 	roleUser
 	roleModel
 	roleTool
+	// roleHistory is a provider history pointer (a Responses item_reference,
+	// a compaction item): stored conversation the body names without
+	// carrying it. resolveHistory decides, per scope, whether it is history
+	// (a turn boundary) or unreadable content of the turn being judged.
+	roleHistory
 )
 
 // admPartKind is what one part of a message is to admission.
@@ -175,12 +199,18 @@ const (
 	partText  admPartKind = iota // user-supplied text the judge reads
 	partTool                     // a tool result's text
 	partOther                    // user-supplied content no extractor reads
+	// partFile is an inline file, read (or not) only when its turn is
+	// judged (admission_files.go, fileReader.resolve).
+	partFile
 )
 
 type admPart struct {
 	kind admPartKind
 	text string // partText, partTool
 	name string // partOther: the unaccounted label
+	file *fileRef
+	// fromFile marks partText read from a file (Admission.FileUnits).
+	fromFile bool
 }
 
 type admMsg struct {
@@ -192,9 +222,12 @@ type admMsg struct {
 // malformed field) while the decoders run.
 type accounting struct {
 	global map[string]bool
+	files  *fileReader
 }
 
-func newAccounting() *accounting { return &accounting{global: map[string]bool{}} }
+func newAccounting(opts ViewOptions) *accounting {
+	return &accounting{global: map[string]bool{}, files: newFileReader(opts)}
+}
 
 func (a *accounting) unaccounted(name string) { a.global[name] = true }
 
@@ -204,13 +237,81 @@ func (a *accounting) view(msgs []admMsg, scope AdmissionScope) Admission {
 	for k := range a.global {
 		unacc[k] = true
 	}
+	msgs = resolveHistory(msgs, scope)
 	var units []string
+	var fileUnits []int
 	if scope == AdmissionConversation {
-		units = conversationUnits(msgs, unacc)
+		units, fileUnits = conversationUnits(msgs, unacc, a.files)
 	} else {
-		units = lastTurnUnits(msgs, unacc)
+		units, fileUnits = lastTurnUnits(msgs, unacc, a.files)
 	}
-	return Admission{Units: units, Unaccounted: sortedKeys(unacc), ToolResults: toolResultTexts(msgs)}
+	return Admission{
+		Units: units, Unaccounted: sortedKeys(unacc), ToolResults: toolResultTexts(msgs),
+		Files: a.files.labels(), FileUnits: fileUnits, FileReading: a.files.opts.Files,
+	}
+}
+
+// resolveHistory decides what each provider history pointer (roleHistory)
+// is under scope (lane v149-admission-input, item 1). A pointer names stored
+// conversation the provider replays, the same history previous_response_id
+// or a Gemini cachedContent names without being unaccounted, so:
+//
+//   - under AdmissionLastTurn, a pointer before the newest user message, or
+//     one a model item or tool result comes after (a referenced function
+//     call answered in this body), is history and is dropped: it is not
+//     content and it is not a turn boundary either. A pointer is never
+//     re-roled as a model message, because one between two user messages
+//     would then cut the earlier user message out of the judged turn
+//     (v1.49 review). Only a pointer after the newest user message with no
+//     model item or tool result after it is unaccounted, because it may
+//     itself be the newest user content;
+//   - under AdmissionConversation every pointer is unaccounted: the scope
+//     reads every user turn, and a pointer may be one.
+//
+// What this leaves unread: under last_turn, the content a dropped pointer
+// stands for is not judged, as the earlier turns sent in full are not
+// (docs/security.md ADMIT-HIST-1).
+func resolveHistory(msgs []admMsg, scope AdmissionScope) []admMsg {
+	has := false
+	for _, m := range msgs {
+		if m.role == roleHistory {
+			has = true
+			break
+		}
+	}
+	if !has {
+		return msgs
+	}
+	newestUser := -1
+	for i, m := range msgs {
+		if m.role == roleUser {
+			newestUser = i
+		}
+	}
+	out := make([]admMsg, 0, len(msgs))
+	for i, m := range msgs {
+		if m.role != roleHistory {
+			out = append(out, m)
+			continue
+		}
+		if scope == AdmissionLastTurn && (i < newestUser || modelTurnFollows(msgs, i)) {
+			continue
+		}
+		m.role = roleUser
+		out = append(out, m)
+	}
+	return out
+}
+
+// modelTurnFollows reports whether a model item or a tool result comes after
+// msgs[i].
+func modelTurnFollows(msgs []admMsg, i int) bool {
+	for _, m := range msgs[i+1:] {
+		if m.role == roleModel || m.role == roleTool {
+			return true
+		}
+	}
+	return false
 }
 
 // toolResultTexts is the text of every tool result in msgs, in body order,
@@ -231,7 +332,7 @@ func toolResultTexts(msgs []admMsg) []string {
 // model's last message. A run that carries tool results and no user text is a
 // tool-loop continuation, judged by the text of the user message that opened
 // the loop (the newest earlier one with text).
-func lastTurnUnits(msgs []admMsg, unacc map[string]bool) []string {
+func lastTurnUnits(msgs []admMsg, unacc map[string]bool, files *fileReader) ([]string, []int) {
 	lastModel := -1
 	for i := range msgs {
 		if msgs[i].role == roleModel {
@@ -239,11 +340,11 @@ func lastTurnUnits(msgs []admMsg, unacc map[string]bool) []string {
 		}
 	}
 	var text textJoiner
-	hasTool := false
+	hasTool, hasFile := false, false
 	for _, m := range msgs[lastModel+1:] {
 		switch m.role {
 		case roleUser:
-			addUserParts(&text, m, unacc)
+			hasFile = addUserParts(&text, m, unacc, files) || hasFile
 			for _, p := range m.parts {
 				if p.kind == partTool {
 					hasTool = true
@@ -254,10 +355,10 @@ func lastTurnUnits(msgs []admMsg, unacc map[string]bool) []string {
 		}
 	}
 	if t := text.String(); strings.TrimSpace(t) != "" {
-		return []string{t}
+		return []string{t}, fileUnitsOf(hasFile)
 	}
 	if !hasTool {
-		return nil
+		return nil, nil
 	}
 	for i := lastModel; i >= 0; i-- {
 		if msgs[i].role != roleUser {
@@ -265,28 +366,40 @@ func lastTurnUnits(msgs []admMsg, unacc map[string]bool) []string {
 		}
 		var opening textJoiner
 		found := map[string]bool{}
-		addUserParts(&opening, msgs[i], found)
+		fromFile := addUserParts(&opening, msgs[i], found, files)
 		if t := opening.String(); strings.TrimSpace(t) != "" {
 			for k := range found {
 				unacc[k] = true
 			}
-			return []string{t}
+			return []string{t}, fileUnitsOf(fromFile)
 		}
+	}
+	return nil, nil
+}
+
+// fileUnitsOf is the FileUnits of a one-unit view.
+func fileUnitsOf(fromFile bool) []int {
+	if fromFile {
+		return []int{0}
 	}
 	return nil
 }
 
 // conversationUnits is one unit per user message (its text parts joined) and
 // one per tool result, in body order.
-func conversationUnits(msgs []admMsg, unacc map[string]bool) []string {
+func conversationUnits(msgs []admMsg, unacc map[string]bool, files *fileReader) ([]string, []int) {
 	var units []string
+	var fileUnits []int
 	for _, m := range msgs {
 		if m.role != roleUser && m.role != roleTool {
 			continue
 		}
 		var text textJoiner
-		addUserParts(&text, m, unacc)
+		fromFile := addUserParts(&text, m, unacc, files)
 		if t := text.String(); strings.TrimSpace(t) != "" {
+			if fromFile {
+				fileUnits = append(fileUnits, len(units))
+			}
 			units = append(units, t)
 		}
 		for _, p := range m.parts {
@@ -295,29 +408,49 @@ func conversationUnits(msgs []admMsg, unacc map[string]bool) []string {
 			}
 		}
 	}
-	return units
+	return units, fileUnits
 }
 
-// addUserParts joins a message's text parts into j and notes its other parts.
-func addUserParts(j *textJoiner, m admMsg, unacc map[string]bool) {
-	for _, p := range m.parts {
+// addUserParts joins a message's text parts into j and notes its other
+// parts; an inline file is read here (files.resolve), so only the files of
+// judged turns are ever decoded. It reports whether text read from a file
+// joined j.
+func addUserParts(j *textJoiner, m admMsg, unacc map[string]bool, files *fileReader) bool {
+	fromFile := false
+	add := func(p admPart) {
 		switch p.kind {
 		case partText:
 			if strings.TrimSpace(p.text) != "" {
 				j.add(p.text)
+				fromFile = fromFile || p.fromFile
 			}
 		case partOther:
 			unacc[p.name] = true
 		}
 	}
+	for _, p := range m.parts {
+		if p.kind == partFile {
+			for _, fp := range files.resolve(p.file) {
+				add(fp)
+			}
+			continue
+		}
+		add(p)
+	}
+	return fromFile
 }
 
 // --- Anthropic Messages --------------------------------------------------------
 
 // anthropicPlumbing are block types a user message may replay that are the
 // model's own output, not user content (the node proxy's G1 exclusions).
+// mcp_tool_use (v1.49) is the model's call of a remote MCP tool through the
+// Messages API's MCP connector, server_tool_use's twin: the model wrote it,
+// so it is replayed history, never user text. Its result block
+// (mcp_tool_result) is not plumbing: the "_tool_result" suffix rule below
+// reads it as a tool result.
 var anthropicPlumbing = map[string]bool{
-	"thinking": true, "redacted_thinking": true, "tool_use": true, "server_tool_use": true,
+	"thinking": true, "redacted_thinking": true, "tool_use": true, "server_tool_use": true, "mcp_tool_use": true,
 }
 
 func decodeAnthropicAdmission(raw json.RawMessage, acc *accounting) []admMsg {
@@ -401,6 +534,10 @@ func anthropicDocumentParts(title, docContext string, source json.RawMessage) []
 		return append(parts, admPart{kind: partText, text: data})
 	case "content":
 		return append(parts, textBlockParts(src.Content, "block:document")...)
+	case "base64":
+		// A document's bytes (a PDF, a text file): read like any inline
+		// file (admission_files.go).
+		return append(parts, anthropicBase64Document(src.MediaType, src.Data))
 	default:
 		return append(parts, admPart{kind: partOther, name: "block:document:" + typeLabel(src.Type)})
 	}
@@ -477,17 +614,32 @@ func openAIUserParts(content json.RawMessage, textTypes map[string]bool) []admPa
 	if json.Unmarshal(content, &s) == nil {
 		return []admPart{{kind: partText, text: s}}
 	}
-	var blocks []admTypedText
-	if json.Unmarshal(content, &blocks) != nil {
+	var raws []json.RawMessage
+	if json.Unmarshal(content, &raws) != nil {
 		return []admPart{{kind: partOther, name: "field:content"}}
 	}
-	parts := make([]admPart, 0, len(blocks))
-	for _, b := range blocks {
-		if textTypes[b.Type] {
-			parts = append(parts, admPart{kind: partText, text: b.Text})
-			continue
+	parts := make([]admPart, 0, len(raws))
+	for _, raw := range raws {
+		var b admTypedText
+		if json.Unmarshal(raw, &b) != nil {
+			return []admPart{{kind: partOther, name: "field:content"}}
 		}
-		parts = append(parts, admPart{kind: partOther, name: "block:" + typeLabel(b.Type)})
+		switch {
+		case textTypes[b.Type]:
+			parts = append(parts, admPart{kind: partText, text: b.Text})
+		case b.Type == "input_file":
+			// Responses: the file's fields sit on the part itself.
+			parts = append(parts, filePart("block:input_file", fileFieldsOf(raw, "type")))
+		case b.Type == "file":
+			// Chat Completions: the file's fields sit under "file".
+			var obj map[string]json.RawMessage
+			_ = json.Unmarshal(raw, &obj)
+			f := fileFieldsOf(obj["file"])
+			f.extra = f.extra || hasKeyBeyond(obj, "type", "file")
+			parts = append(parts, filePart("block:file", f))
+		default:
+			parts = append(parts, admPart{kind: partOther, name: "block:" + typeLabel(b.Type)})
+		}
 	}
 	return parts
 }
@@ -503,11 +655,19 @@ type responsesItemRule struct {
 
 var responsesItemRules = []responsesItemRule{
 	{match: func(t string) bool { return t == "message" || t == "" }, role: roleUser}, // role decides below
+	// A pointer to stored conversation (resolveHistory decides what it is).
+	{match: func(t string) bool { return responsesHistoryTypes[t] }, role: roleHistory},
 	{match: func(t string) bool { return strings.HasSuffix(t, "_call_output") || t == "mcp_approval_response" }, role: roleTool},
 	{match: func(t string) bool {
 		return t == "reasoning" || strings.HasSuffix(t, "_call") || strings.HasPrefix(t, "mcp_")
 	}, role: roleModel},
 }
+
+// responsesHistoryTypes are the Responses input items that name stored
+// conversation without carrying it: an item_reference (any stored item, by
+// id) and a compaction item (the provider's own opaque summary of earlier
+// turns).
+var responsesHistoryTypes = map[string]bool{"item_reference": true, "compaction": true}
 
 func decodeResponsesAdmission(raw json.RawMessage, acc *accounting) []admMsg {
 	if !present(raw) {
@@ -544,6 +704,8 @@ func responsesMsg(ri ResponsesItem) admMsg {
 			return admMsg{role: roleTool, parts: []admPart{{kind: partTool, text: responsesOutputText(ri.Output)}}}
 		case roleModel:
 			return admMsg{role: roleModel}
+		case roleHistory:
+			return admMsg{role: roleHistory, parts: []admPart{{kind: partOther, name: "item:" + typeLabel(ri.Type)}}}
 		}
 		switch ri.Role {
 		case "user":
@@ -558,10 +720,9 @@ func responsesMsg(ri ResponsesItem) admMsg {
 	return unknownResponsesItem(ri)
 }
 
-// unknownResponsesItem is an item no rule names (an item_reference to stored
-// content, an unknown type, a message with no known role): it carries content
-// the view cannot see, so it counts as an unaccounted user item where it
-// stands.
+// unknownResponsesItem is an item no rule names (an unknown type, a message
+// with no known role): it carries content the view cannot see, so it counts
+// as an unaccounted user item where it stands.
 func unknownResponsesItem(ri ResponsesItem) admMsg {
 	name := "item:" + typeLabel(ri.Type)
 	if ri.Type == "message" || ri.Type == "" {
@@ -576,6 +737,14 @@ func unknownResponsesItem(ri ResponsesItem) admMsg {
 var geminiPartKinds = map[string]admPartKind{
 	"text":             partText,
 	"functionResponse": partTool,
+}
+
+// geminiFileParts read a Gemini file part: inline bytes (read when a text
+// type) or a file by URI (labelled by its media type), under either JSON
+// spelling.
+var geminiFileParts = map[string]func(string, json.RawMessage) admPart{
+	"inlineData": geminiBlobPart, "inline_data": geminiBlobPart,
+	"fileData": geminiFileDataPart, "file_data": geminiFileDataPart,
 }
 
 // geminiPartMetadata are part keys that carry no content.
@@ -624,6 +793,10 @@ func geminiParts(parts []map[string]json.RawMessage) []admPart {
 		sort.Strings(keys)
 		for _, k := range keys {
 			if geminiPartMetadata[k] {
+				continue
+			}
+			if read, ok := geminiFileParts[k]; ok {
+				out = append(out, read(k, p[k]))
 				continue
 			}
 			kind, known := geminiPartKinds[k]

@@ -146,8 +146,16 @@ func TestForcedSignInThenResume(t *testing.T) {
 			t.Fatalf("%+v: resumed on the old session = %+v, want another fresh sign-in", ask, again)
 		}
 
+		// An ORDINARY sign-in completed instead (the browser dropped the
+		// forced leg, and AuthKit answered from its own session): recent,
+		// but not the demanded sign-in, so never issued (STEPUP-3).
+		ordinary := oidcissuer.Session{AccountID: alice, AuthTime: w.clock.Now()}
+		if again := iss.Authorize(ctx, r, ordinary); again.Outcome != oidcissuer.OutcomeLogin || !again.FreshSignIn {
+			t.Fatalf("%+v: resumed on an ordinary sign-in = %+v, want another fresh sign-in", ask, again)
+		}
+
 		// The fresh sign-in completed: a new session authenticated now.
-		fresh := oidcissuer.Session{AccountID: alice, AuthTime: w.clock.Now()}
+		fresh := oidcissuer.Session{AccountID: alice, AuthTime: w.clock.Now(), ForcedAuthTime: w.clock.Now()}
 		code := codeFrom(t, p, iss.Authorize(ctx, r, fresh))
 		resp, err := iss.Token(ctx, p.token(code))
 		if err != nil {

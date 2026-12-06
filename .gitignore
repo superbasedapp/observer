@@ -206,6 +206,9 @@ model-pricing/scripts/extract-cache/
 # Locally built observer-cloud binary (was tracked by mistake from d9dd1749dd to v1.46.0)
 /observer-cloud
 
+# a stray go build of ./tools/testrunner at the repo root (v1.49.0 round 3)
+/testrunner
+
 # Internal docs — kept locally on the private repo for development
 # context, untracked from the public repo. The dashboard's runtime
 # walkthrough asset under internal/intelligence/dashboard/static/ is

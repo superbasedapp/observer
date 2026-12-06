@@ -133,3 +133,22 @@ test("rollUpParentCosts: an agent span carries its priced children's cost, never
   assert.equal(by.unpriced.cost_source, "", "a model call is never rolled up");
   assert.equal(by.llm2.cost_source, "proxy_exact");
 });
+
+test("inspectorData: the missed-call hint and the AI SDK no-model mark reach the inspector", () => {
+  const [a, b] = detail.spans;
+  const d = inspectorData({
+    ...detail,
+    spans: [
+      { ...a, scope_name: "ai", ai_sdk_no_model: true },
+      { ...b, kind: "chain", model: "", provider_call: "openai", uninstrumented_model_call: "openai", uninstrumented_hint: "vercel_ai_sdk" },
+    ],
+  });
+  assert.equal(d.spans[0].ai_sdk_no_model, true);
+  assert.equal(d.spans[0].uninstrumented_hint, undefined);
+  assert.equal(d.spans[1].uninstrumented_model_call, "openai");
+  assert.equal(d.spans[1].uninstrumented_hint, "vercel_ai_sdk");
+  // An older machine sends neither: nothing is made up.
+  const older = inspectorData(detail);
+  assert.equal(older.spans[1].uninstrumented_hint, undefined);
+  assert.equal(older.spans[0].ai_sdk_no_model, undefined);
+});

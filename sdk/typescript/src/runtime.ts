@@ -8,7 +8,7 @@ import { trace, type Tracer, type TracerProvider } from "@opentelemetry/api";
 
 import type { DestinationChoice, Settings } from "./config.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 export const TRACER_NAME = "@superbased/sdk";
 export const SDK_MARKER = "superbased-typescript";
 

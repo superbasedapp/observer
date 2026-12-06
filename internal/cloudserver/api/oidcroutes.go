@@ -45,13 +45,18 @@ func (s *Server) initOIDC(iss *oidcissuer.Issuer) {
 }
 
 // oidcSession is the issuer's view of the browser's portal session: the
-// account, and when the person authenticated to establish the session (its
-// authenticated_at, recorded only by a sign-in that was a fresh primary
-// authentication: a forced AuthKit leg or the dev-auth login), which the
-// issuer signs as auth_time and checks against prompt and max_age. A session
-// whose authentication time is not known carries a zero AuthTime: the issuer
-// signs no auth_time for it and answers any freshness request with a forced
-// sign-in. No session is a zero Session. ok is false only when a session
+// account, when the person last authenticated for the sign-in that
+// established it (signed_in_at, cloud 0166: a forced leg or a new AuthKit
+// session records the callback, a silent reuse of an AuthKit session the
+// account already brought keeps the earlier time, no AuthKit session id
+// records none; store.signInTimeRules), which the issuer signs as auth_time
+// and checks max_age against, and when a FORCED authentication established it
+// (authenticated_at: a forced AuthKit leg or the dev-auth login), which alone
+// satisfies a fresh sign-in the issuer demanded. A session whose sign-in time
+// is not known (one from before cloud 0083, or one opened with no AuthKit
+// session id) carries a zero AuthTime: the
+// issuer signs no auth_time for it and answers any freshness request with a
+// forced sign-in. No session is a zero Session. ok is false only when a session
 // exists but cannot be read (a store fault): the caller answers 503 rather
 // than letting the issuer treat the session as signed out.
 //
@@ -66,7 +71,7 @@ func (s *Server) oidcSession(r *http.Request) (oidcissuer.Session, bool) {
 	if !signedIn {
 		return oidcissuer.Session{}, true
 	}
-	at, err := s.store.BrowserSessionAuthTime(r.Context(), p.AccountID, p.SessionID)
+	times, err := s.store.BrowserSessionAuthTimes(r.Context(), p.AccountID, p.SessionID)
 	if errors.Is(err, store.ErrNotFound) {
 		// Revoked between the introspection and this read: signed out.
 		return oidcissuer.Session{}, true
@@ -83,7 +88,10 @@ func (s *Server) oidcSession(r *http.Request) (oidcissuer.Session, bool) {
 		s.log.Error("cloudserver/api: OIDC authorize: session second factor", "err", err)
 		return oidcissuer.Session{}, false
 	}
-	return oidcissuer.Session{AccountID: p.AccountID, AuthTime: at, AMR: sf.AMR, SecondFactorPending: sf.Pending()}, true
+	return oidcissuer.Session{
+		AccountID: p.AccountID, AuthTime: times.SignedIn, ForcedAuthTime: times.Forced,
+		AMR: sf.AMR, SecondFactorPending: sf.Pending(),
+	}, true
 }
 
 // mountOIDC registers the four issuer routes when an issuer is configured.

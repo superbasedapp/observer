@@ -124,6 +124,20 @@ func TestObsAdmissionWireShape(t *testing.T) {
 		// record (server-published, never set by a node, ignored on a node
 		// push); a name the admin chose, not content.
 		"Service": true,
+		// v1.49.0 output guard lane: which way the judged text faced (input
+		// or output), a closed vocabulary on an org verdict record.
+		"Direction": true,
+		// v1.49.0 admission input lane (server pg 0674), on an org verdict
+		// record only (a node's AdmissionForOrg never selects them and
+		// ingest's nodeAdmission drops them on a push). CriterionDetail is
+		// closed-vocabulary labels: every segment, the file ones included
+		// ("file:read:<media type>", "file:partial:<media>:<reason>"), is
+		// mapped onto promptturn.DetailLabels' vocabulary before it is
+		// stored (ingest.VerdictDetail), so it names a content TYPE, never a
+		// file name or request text. LinkedVerdictID is a verdict id of
+		// orgcontract.ValidLinkedVerdictID's form, like VerdictID. Neither is
+		// stripped in composeObsAdmission.
+		"CriterionDetail": true, "LinkedVerdictID": true,
 	}
 	// Gated: PII / prose — ship ONLY under shipsRawContent() (stripped in
 	// composeObsTiers otherwise).

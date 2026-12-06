@@ -4,11 +4,16 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/marmutapp/superbased-observer/internal/freemodel"
 )
 
-// Pricing is USD per 1M tokens for one model. Zero fields are treated as
-// "unknown" rather than "free" — Compute returns ok=false when the looked-up
-// pricing has zero Input AND zero Output.
+// Pricing is USD per 1M tokens for one model. A row that is present prices
+// the model, zeros included (Engine.Compute returns ok=true and $0 for an
+// all-zero row); only a model with no row is unknown (ok=false). Readers
+// that must tell a free model from a row whose rates were never filled (the
+// AI gateway's price book) take an all-zero row as a price only when
+// internal/freemodel says the id is free.
 //
 // CacheCreation is the 5-minute ephemeral cache-write rate (Anthropic's
 // default cache duration). CacheCreation1h is the 1-hour ephemeral tier.
@@ -401,7 +406,12 @@ func (t *Table) LookupWithSourceAt(model string, at time.Time) (Pricing, Pricing
 	// as "exact", not "unknown" or "approximate". An explicit table
 	// entry for `<model>:free` above still wins because the verbatim
 	// exact-match check ran first.
-	if strings.HasSuffix(strings.ToLower(model), ":free") {
+	//
+	// The rule is internal/freemodel's, shared with the AI gateway's price
+	// book so the two agree (lane v149-gw-budget): it also prices
+	// OpenRouter's "openrouter/free" router at $0, which before fell to the
+	// provider-prefix strip below and missed.
+	if freemodel.Declared(model) {
 		return Pricing{}, PricingSourceExact, true
 	}
 	stripped := stripDateSuffix(model)

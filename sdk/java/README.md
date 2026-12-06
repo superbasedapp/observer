@@ -30,7 +30,7 @@ mvn -q -f /path/to/sdk/java install -DskipTests
 <dependency>
   <groupId>app.superbased</groupId>
   <artifactId>superbased-sdk</artifactId>
-  <version>0.3.0</version>
+  <version>0.4.0</version>
 </dependency>
 ```
 
@@ -75,7 +75,8 @@ diagnostics says which (`argument`, `env`, `manifest` or `default`).
 
 On a terminal (not under `CI`), the first trace a process exports writes one
 line to stderr with its link on the dashboard: `superbased: first trace from
-this process: https://.../trajectories?trace=...` (the local dashboard's
+this process: https://.../trajectories?trace=...&service=...&model_calls=any`
+(the AI apps Explorer on that trace, every trace shown; the local dashboard's
 `/apps/traces?trace=...` when it went to this machine).
 `SUPERBASED_FIRST_TRACE_LINK=0` (or `false`, `off`) turns it off.
 

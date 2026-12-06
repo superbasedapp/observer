@@ -36,6 +36,17 @@ import (
 //   - `exp` is present and not passed, `iat`/`nbf` are sane (jwt validates);
 //   - `sub` (the user id) is non-empty.
 //
+// `auth_time`, when present, is read into Identity.AuthTime: the Unix time of
+// the person's most recent active authentication, which WorkOS does not
+// advance on a token refresh, on the verifier's clock. It never fails
+// validation: an absent, non-numeric or non-positive value leaves AuthTime
+// zero; the provider's clock offset is read from the token's own `iat`
+// (Identity.ProviderClockOffset), a lead taken off and a value still ahead of
+// the verifier's clock clamped to it (AuthTimeClamped); a value later than
+// `iat` by more than AuthTimeSkew, or ahead of the verifier's clock by more
+// than the lead plus AuthTimeSkew (never more than MaxAuthTimeSkew), leaves
+// AuthTime zero (AuthTimeImplausible).
+//
 // The JWKS is fetched lazily, cached, and re-fetched on a cache miss (unknown
 // kid ⇒ key rotation) and after a TTL, so key rotation is handled without a
 // restart. All JWKS state is behind a mutex.
@@ -176,8 +187,13 @@ func (v *WorkOSVerifier) Verify(ctx context.Context, rawToken string) (Identity,
 	if !now.Before(time.Unix(exp, 0)) {
 		return Identity{}, fmt.Errorf("%w: token expired", ErrInvalidToken)
 	}
-	// nbf, when present, must not be in the future.
-	if nbf, ok := numericClaim(claims, "nbf"); ok && now.Before(time.Unix(nbf, 0)) {
+	// nbf, when present, must not be further in the future than a provider
+	// clock running fast can put it: the same MaxProviderClockOffset the
+	// auth_time lead allows (v1.49.0 r6 nit). With no leeway a token from an
+	// AuthKit clock a few seconds fast that carries nbf (stamped at its iat)
+	// was refused outright, before the SF1 lead correction could read it.
+	// Compared in seconds, so a huge nbf cannot wrap through time.Unix.
+	if nbf, ok := numericClaim(claims, "nbf"); ok && nbf > now.Add(MaxProviderClockOffset).Unix() {
 		return Identity{}, fmt.Errorf("%w: token not yet valid", ErrInvalidToken)
 	}
 	// Issuer.
@@ -196,7 +212,84 @@ func (v *WorkOSVerifier) Verify(ctx context.Context, rawToken string) (Identity,
 	if email, ok := claims["email"].(string); ok {
 		id.Email = strings.TrimSpace(email)
 	}
+	if sid, ok := claims["sid"].(string); ok {
+		id.SessionID = strings.TrimSpace(sid)
+	}
+	id.AuthTime, id.AuthTimeClamped, id.AuthTimeImplausible, id.ProviderClockOffset = authTimeClaim(claims, now)
 	return id, nil
+}
+
+// authTimeClaim reads the `auth_time` claim (seconds since epoch) as a UTC
+// time on the verifier's clock, with the provider's clock offset it judged it
+// by. Zero when the claim is absent, not numeric or not positive.
+//
+// The provider's clock is read from the token's own `iat` (providerClockOffset):
+// a token is minted moments before it is verified, so iat minus now is how far
+// the provider's clock runs ahead of ours, bounded. A provider whose clock runs
+// fast stamps a fresh authentication ahead of our clock by that much, and it
+// is believed: the lead is taken off (on the verifier's clock the time is
+// auth_time less the lead) and what is still ahead of now is clamped to now
+// (clamped). Judging the claim against our clock alone read every forced
+// sign-in from a provider more than AuthTimeSkew fast as implausible, which
+// locked out every forced sign-in and step-up (v1.49.0 r5 SF1).
+//
+// Not believable (zero, implausible): a value later than the token's own iat
+// by more than AuthTimeSkew (a provider never stamps an authentication after
+// it minted the token), or ahead of now by more than the lead plus
+// AuthTimeSkew, and never more than MaxAuthTimeSkew whatever iat says.
+// Clamping it instead would read a clock far off, or a value in milliseconds,
+// as "just authenticated".
+//
+// A provider clock behind ours is NOT added here: that would read a sign-in
+// fresher than the provider stated, and iat minus now is also the token's age.
+// It is returned as a negative offset, which only a FORCED leg uses, and only
+// from the portal callback's own code exchange (a token minted moments ago):
+// it widens the leg's before-start check (store.ForcedLegReauthenticated) and,
+// once the leg passes, moves the recorded sign-in time onto our clock
+// (store.forcedSignedInAt, v1.49.0 r6 A-1).
+func authTimeClaim(claims jwt.MapClaims, now time.Time) (at time.Time, clamped, implausible bool, offset time.Duration) {
+	offset = providerClockOffset(claims, now)
+	sec, ok := numericClaim(claims, "auth_time")
+	if !ok || sec <= 0 {
+		return time.Time{}, false, false, offset
+	}
+	lead := max(offset, 0)
+	// A value past year 9999 (time.Unix overflow territory) is beyond any
+	// bound below; compare in seconds first so it cannot wrap.
+	if sec > now.Add(lead+AuthTimeSkew).Unix() {
+		return time.Time{}, false, true, offset
+	}
+	if iat, ok := numericClaim(claims, "iat"); ok && sec > iat+int64(AuthTimeSkew/time.Second) {
+		return time.Time{}, false, true, offset
+	}
+	stated := time.Unix(sec, 0).UTC()
+	at = stated.Add(-lead)
+	clamped = stated.After(now)
+	if at.After(now) {
+		at = now.UTC()
+	}
+	return at, clamped, false, offset
+}
+
+// providerClockOffset is how far the provider's clock read ahead of the
+// verifier's when it minted the token: the token's `iat` less now, bounded to
+// plus or minus MaxProviderClockOffset (a clock further off is not corrected
+// for: its statements fall outside the bounds and read as implausible). Zero
+// when the token carries no numeric iat. Negative: the provider's clock is
+// behind ours, or the token is that old.
+func providerClockOffset(claims jwt.MapClaims, now time.Time) time.Duration {
+	iat, ok := numericClaim(claims, "iat")
+	if !ok {
+		return 0
+	}
+	// Compare in seconds first: a huge iat must not wrap through time.Unix.
+	switch {
+	case iat > now.Add(MaxProviderClockOffset).Unix():
+		return MaxProviderClockOffset
+	case iat < now.Add(-MaxProviderClockOffset).Unix():
+		return -MaxProviderClockOffset
+	}
+	return min(max(time.Unix(iat, 0).Sub(now), -MaxProviderClockOffset), MaxProviderClockOffset)
 }
 
 // numericClaim reads a numeric JWT claim (seconds since epoch) as int64,

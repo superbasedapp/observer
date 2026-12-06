@@ -99,7 +99,8 @@ setup again). `GetDiagnostics()` shows `credential_source` and `sdk_file`
 
 On a terminal (not under `CI`), the first trace a process exports writes one
 line to stderr with its link on the dashboard: `superbased: first trace from
-this process: https://.../trajectories?trace=...` (the local dashboard's
+this process: https://.../trajectories?trace=...&service=...&model_calls=any`
+(the AI apps Explorer on that trace, every trace shown; the local dashboard's
 `/apps/traces?trace=...` when it went to this machine).
 `SUPERBASED_FIRST_TRACE_LINK=0` (or `false`, `off`) turns it off.
 
@@ -117,7 +118,7 @@ this process: https://.../trajectories?trace=...` (the local dashboard's
 | Experiments | `RunExperiment(ctx, ExperimentOptions)`, `GetDataset`, `ExperimentGate`; `*ExperimentError`, `*ExperimentGateFailed` |
 | Prompts | `GetPrompt(ctx, name, PromptOptions) (*Prompt, error)`, `Prompt.Compile` / `CompileText` / `CompileMessages`, `Prompt.Stamp`; `ErrPromptNotFound`, `ErrPromptFetch`, `*PromptCompileError` |
 | Cost | `GetTraceCost(ctx, traceID) (*TraceCost, error)`; `CostSourceLabels`, `IsExactCost` |
-| AI gateway | `GatewayBaseURL(provider, upstream)`, `ResolveGateway(provider, GatewayOptions) (GatewayEndpoint, error)`, `GatewayEndpoint.HTTPClient(base)`, `GatewayEndpoint.APIKey()`, `GatewayKey()`; `GatewayTransport(base)` (an `http.RoundTripper` that sends `X-Superbased-User`, `X-Superbased-Service`, `X-SBO-Request-Id` and `traceparent`, and stamps the answer's request id), `GatewayHeaders(ctx)`, `StampGatewayRequestID`; refusals `*GatewayRefusalError`, `ParseGatewayRefusal`, `GatewayRefusalFromResponse`; see below |
+| AI gateway | `GatewayBaseURL(provider, upstream)`, `ResolveGateway(provider, GatewayOptions) (GatewayEndpoint, error)`, `GatewayEndpoint.HTTPClient(base)`, `GatewayEndpoint.APIKey()`, `GatewayKey()`; `GatewayTransport(base)` (an `http.RoundTripper` that sends `X-Superbased-User`, `X-Superbased-Service` (on the machine's app lane only), `X-SBO-Request-Id` and `traceparent`, and stamps the answer's request id), `GatewayHeaders(ctx)` (never the service), `GatewayHeadersFor(ctx, url)`, `StampGatewayRequestID`; refusals `*GatewayRefusalError`, `ParseGatewayRefusal`, `GatewayRefusalFromResponse`; see below |
 | Plan refusals | `*PlanRefusalError` (`ErrPlanRequired`, `ErrAllowanceExceeded`), `ParsePlanRefusal`; see below |
 | Logging | `SetLogger(*slog.Logger)` (default `slog.Default()`) |
 

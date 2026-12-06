@@ -199,6 +199,33 @@ type SDKKeyBinding struct {
 	EnvironmentID string `json:"environment_id"`
 }
 
+// SDKWhoamiApp is the "app" block of GET /v1/sdk/whoami (v1.49.0 round 2,
+// lane app; tracker CV3-2): the one app the calling SDK ingest key acts for
+// and what that app can do, so a setup check can say "traces: yes,
+// gateway: no". An SDK ingest key sends traces and admit checks and cannot
+// call models; an AI Gateway virtual key calls models and cannot send
+// traces. Both are bound to the app's service.
+type SDKWhoamiApp struct {
+	// Service is the key's bound service ("" when the key is bound to no
+	// single app).
+	Service string `json:"service"`
+	// App is the app the service belongs to: Service, unless Service is an
+	// alias of a registered app (then the app's own service).
+	App string `json:"app"`
+	// Registered is true when App is a registered app (Settings > Apps &
+	// SDKs), false when it is only a name keys are bound to.
+	Registered bool `json:"registered"`
+	// CanSendTraces is whether this key may send traces (its signals allow
+	// traces). An SDK ingest key never calls models.
+	CanSendTraces bool `json:"can_send_traces"`
+	// GatewayKeys is the live AI Gateway virtual keys bound to the app or to
+	// one of its aliases: zero means the app cannot call models through the
+	// org's AI gateway yet (mint one on the app's page).
+	GatewayKeys int `json:"gateway_keys"`
+	// IngestKeys is the live SDK ingest keys bound to the app or an alias.
+	IngestKeys int `json:"ingest_keys"`
+}
+
 // SDK binding enforcement setting.
 const (
 	SDKBindingWarn    = "warn"    // default: unbound keys still admit, flagged

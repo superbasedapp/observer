@@ -67,6 +67,8 @@ export function inspectorData(d: AppTraceDetail, scores: readonly AppScore[] = [
       cost_delta_usd: c?.cost_delta_usd ?? null,
       request_id: s.request_id,
       ...(s.uninstrumented_model_call ? { uninstrumented_model_call: s.uninstrumented_model_call } : {}),
+      ...(s.uninstrumented_hint ? { uninstrumented_hint: s.uninstrumented_hint } : {}),
+      ...(s.ai_sdk_no_model ? { ai_sdk_no_model: true } : {}),
       ...(en ? { enrichment: en } : {}),
     };
   });

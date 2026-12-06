@@ -133,7 +133,19 @@ test("the recorded org and machine responses (sdk/contract/trace-cost-response.j
   }
 });
 
-test("C1: gatewayFetch names the end user and the service for the gateway's app budgets; a caller's headers win", async () => {
+test("sendsServiceHeader: only the machine's loopback /up/<lane> app lane takes the service from the request", () => {
+  for (const [url, want] of [
+    ["http://127.0.0.1:8820/up/cove/v1", true],
+    ["http://localhost:8820/up/cove", true],
+    ["http://[::1]:8820/up/x/v1/chat/completions", true],
+    ["http://127.0.0.1:8820/v1", false],
+    ["https://org.example/ai/openai/v1", false],
+    ["https://org.example/up/cove/v1", false],
+    ["not a url", false],
+  ]) assert.equal(sb.sendsServiceHeader(url), want, url);
+});
+
+test("C1: gatewayFetch names the end user (and, on the machine's app lane, the service) for the gateway's app budgets; a caller's headers win", async () => {
   const gw = await startStub();
   try {
     sb.init({ exporter: new InMemorySpanExporter(), serviceName: "checkout", user: "init-user" });
@@ -141,7 +153,9 @@ test("C1: gatewayFetch names the end user and the service for the gateway's app 
     const f = sb.gatewayFetch();
     await f(`${gw.url}/v1/chat/completions`, { method: "POST", body: "{}" });
     assert.equal(gw.requests[0].headers["x-superbased-user"], "init-user", "init's user");
-    assert.equal(gw.requests[0].headers["x-superbased-service"], "checkout");
+    // The org gateway takes the service from the key's binding (v1.49.0 lane app):
+    // no X-Superbased-Service off the machine's /up/<lane> app lane.
+    assert.equal(gw.requests[0].headers["x-superbased-service"], undefined);
     await sb.propagateAttributes({ user: "alice" }, () => f(`${gw.url}/v1/chat/completions`, { method: "POST", body: "{}" }));
     assert.equal(gw.requests[1].headers["x-superbased-user"], "alice", "the per-request user wins over init's");
     await f(`${gw.url}/v1/x`, { headers: { "X-Superbased-User": "set-by-app", "X-Superbased-Service": "svc-by-app" } });
@@ -151,7 +165,10 @@ test("C1: gatewayFetch names the end user and the service for the gateway's app 
     const resp = await sb.propagateAttributes({ user: "名前" }, () => f(`${gw.url}/v1/x`, {}));
     assert.equal(resp.status, 200);
     assert.equal(gw.requests[3].headers["x-superbased-user"], undefined);
-    assert.equal(gw.requests[3].headers["x-superbased-service"], "checkout");
+    assert.equal(gw.requests[3].headers["x-superbased-service"], undefined);
+    // The machine's local app lane (loopback, /up/<lane>) takes the service from the request.
+    await f(`${gw.url}/up/cove/v1/chat/completions`, { method: "POST", body: "{}" });
+    assert.equal(gw.requests[4].headers["x-superbased-service"], "checkout");
   } finally {
     await gw.close();
   }

@@ -1910,6 +1910,10 @@ func Default() Config {
 			// Node-local Plane A content storage is on by default
 			// (D8/D17): node-local data never leaves the machine.
 			StoreContent: true,
+			// Admission reads attached documents by default (operator
+			// ruling RU-5), the same partial-merge rule: a block that only
+			// sets `enabled = true` still reads them.
+			Admission: ObservabilityAdmissionConfig{ReadFiles: true},
 		},
 		// Guard (security & control layer, guard spec §16) is
 		// default-ON in OBSERVE mode (D2): local, deterministic,

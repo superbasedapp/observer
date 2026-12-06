@@ -1,6 +1,10 @@
 /**
- * setup's output: plain lines for people, or (`--json`) one JSON object per
- * phase on stdout for agents, with the people's lines on stderr.
+ * setup's output: plain lines for people, or (`--json`) ONE JSON document on
+ * stdout for agents, with the people's lines on stderr. The document
+ * (v1.49.0 lane sdk, CV2-8) is `{api_version, command: "setup", ok, exit,
+ * phases: [{phase, ...}], result, error}`: `phases` in the order they ran,
+ * `result` the `done` phase's fields, `error` the `error` phase's (its `code`
+ * from the table in args.ts SETUP_ERROR_CODES), each null when absent.
  *
  * Secrecy (plan 3.5, ledger SDKQS-4): the key, its secret half, the device
  * code, the redeem secret and the key grant are registered here as soon as
@@ -111,9 +115,27 @@ export class Reporter {
     this.stderr.write((fold ? foldText(text, foldWidth(this.stderr)) : text) + "\n");
   }
 
-  /** One phase's object (stdout under --json; nothing otherwise). */
+  /** The phases so far (--json), written by `finish` as one document. */
+  readonly phases: Record<string, unknown>[] = [];
+  private finished = false;
+
+  /** One phase's object (kept for the --json document; nothing otherwise). */
   event(phase: string, fields: Record<string, unknown> = {}): void {
     if (!this.json) return;
-    this.stdout.write(this.redact(JSON.stringify({ phase, ...fields })) + "\n");
+    this.phases.push({ phase, ...fields });
+  }
+
+  /** Under --json, write the one document (once; later calls do nothing). */
+  finish(command: string, exit: number): void {
+    if (!this.json || this.finished) return;
+    this.finished = true;
+    const pick = (name: string) => {
+      const p = this.phases.find((x) => x.phase === name);
+      if (!p) return null;
+      const { phase: _phase, ...rest } = p;
+      return rest;
+    };
+    const doc = { api_version: 1, command, ok: exit === 0, exit, phases: this.phases, result: pick("done"), error: pick("error") };
+    this.stdout.write(this.redact(JSON.stringify(doc)) + "\n");
   }
 }

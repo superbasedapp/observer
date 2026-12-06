@@ -13,10 +13,16 @@ the SDK key, the device code or the redeem secret (every write passes the
 source file (ruling R5), and never calls the machine's SDK credential
 routes or its key-minting and key-installing CLI verbs (R-165, SDKQS-8).
 
-``--json`` writes one JSON object per phase on stdout (``detect``,
-``destination``, ``install``, ``enable``, ``approve``, ``credential``,
-``hello``, ``next``), and every run ends with ``done`` (``trace_url``,
-``exit``) or ``error`` (``code``, ``message``, ``exit``).
+``--json`` writes ONE JSON document on stdout (v1.49.0 lane sdk, CV2-8;
+the TypeScript SDK's shape): ``{api_version, command, ok, exit, phases,
+result, error}``. ``phases`` lists ``detect``, ``destination``,
+``install``, ``enable``, ``approve``, ``credential``, ``hello``, ``next``
+as they ran, ending with ``done`` (``trace_url``, ``exit``) or ``error``
+(``code``, ``message``, ``exit``; the codes in ``SETUP_ERROR_CODES``).
+
+The read and check verbs (``whoami``, ``doctor``, ``traces``, ``admit``,
+``cost``, ``budget``, ``prompts``) live in ``verbs``; ``main`` hands them
+over.
 """
 
 from __future__ import annotations
@@ -46,6 +52,53 @@ KEYS_DOCS_URL = "https://superbased.app/docs/sdk/keys-and-scopes"
 INIT_LINE = "import superbased_sdk; superbased_sdk.init()"
 KEY_SENTENCE = "Traces need this SDK key, and nothing else."
 
+#: setup's error codes (the --json document's error.code; v1.49.0 lane sdk,
+#: CV2-8) and their exits: sdk/contract/setup-error-codes.json, the same table
+#: the TypeScript setup has. The device sign-in also passes the cloud's or the
+#: organization's own code through (plan_required, not_a_member, declined,
+#: expired and the like).
+SETUP_ERROR_CODES: Dict[str, Tuple[int, str]] = {
+    "usage": (4, "an unknown flag, two destination flags, a bad --team, a non-loopback --node-url"),
+    "self_hosted": (4, "--org-url names a self-hosted organization (use an admin-issued key)"),
+    "no_supported_language": (4, "no project in this SDK's language here (the message names the other language's command)"),
+    "package_manager_missing": (4, "the project's package manager is not on PATH"),
+    "install_failed": (4, "the package manager failed (run the printed command yourself)"),
+    "cloud_url": (4, "the cloud address is not usable (it must be https)"),
+    "no_credential_path": (4, "no place for the SDK key file (set SUPERBASED_CREDENTIAL_FILE)"),
+    "write_failed": (4, "the SDK key file could not be written"),
+    "bad_server_url": (4, "the cloud named an organization address setup cannot use"),
+    "bad_gateway_url": (4, "the organization named a gateway address setup cannot use"),
+    "rate_limited": (4, "the organization is limiting requests (run setup again in a minute)"),
+    "observer_not_answering": (4, "this computer's Observer did not answer (its AI Apps status)"),
+    "enable_failed": (4, "turning AI Apps on failed"),
+    "declined": (2, "a person said no (to turning AI Apps on, or in the browser)"),
+    "waiting_for_enable": (2, "AI Apps is still off on this computer"),
+    "local_not_running": (4, "--local, but Observer is not running (start it)"),
+    "local_no_observer": (4, "--local, but Observer is not installed"),
+    "observer_not_running": (4, "no destination flag, Observer not running and no terminal to ask"),
+    "observer_not_running_declined": (2, "no destination flag, Observer not running, and the online dashboard declined"),
+    "hello_failed": (4, "the hello trace could not be sent"),
+    "arrival": (4, "the hello trace was refused on arrival (the message says why)"),
+    "unauthorized": (3, "the organization did not accept the SDK key"),
+    "plan_refusal": (3, "the plan or the month's allowance refused the traces"),
+    "expired": (2, "the sign-in request expired before it was approved"),
+    "device_flow": (4, "the device sign-in failed without a code of its own"),
+    "interrupted": (2, "stopped (Ctrl-C)"),
+    "unexpected": (1, "anything else (the message says what)"),
+}
+
+SETUP_EPILOG = (
+    "Output: without --json, lines for people go to stdout and warnings to stderr. With --json, stdout carries "
+    "exactly one JSON document, {api_version, command, ok, exit, phases, result, error}, and every line for people "
+    "goes to stderr; phases lists what ran in order, error is {code, message, exit} or null.\n\n"
+    "Error codes (error.code):\n"
+    + "\n".join(f"  {c:<34}{e}  {m}" for c, (e, m) in SETUP_ERROR_CODES.items())
+    + "\n  and from the device sign-in: the cloud's or the organization's own code (plan_required, not_a_member, ...)\n\n"
+    "Exit codes: 0 done (--dry-run: planned); 1 unexpected; 2 waiting for a person; 3 refused; 4 environment or "
+    "usage; 5 sent, not seen in time.\n\n"
+    "The other verbs (whoami, doctor, traces, admit, cost, budget, prompts): superbased-sdk --help"
+)
+
 
 def _version() -> str:
     from .. import __version__
@@ -65,10 +118,12 @@ class _Parser(argparse.ArgumentParser):
 def parser() -> argparse.ArgumentParser:
     p = _Parser(
         prog="superbased-sdk setup",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=SETUP_EPILOG,
         description=(
             "Set up superbased tracing for this project: detect the model libraries, install the SDK, "
             "get an SDK key with one browser approval (online) or turn AI Apps on (this computer), "
-            "send one hello span and print a link to it."
+            "send one hello trace and print a link to it."
         ),
     )
     where = p.add_mutually_exclusive_group()
@@ -76,10 +131,15 @@ def parser() -> argparse.ArgumentParser:
     where.add_argument("--online", dest="flag", action="store_const", const=P.ONLINE, help="send traces to your online dashboard only")
     where.add_argument("--both", dest="flag", action="store_const", const=P.BOTH, help="send traces to this computer and your online dashboard")
     p.add_argument("--key-only", action="store_true", help="only get the SDK key (or check this computer) and send the hello: for Go and Java projects")
-    p.add_argument("--replace", action="store_true", help="with --online or --both: get a new SDK key even though one is stored (the old one is revoked)")
+    p.add_argument("--replace", action="store_true", help="with --online or --both: get a new SDK key even though one is stored; the old key is REVOKED once the new one is made")
     p.add_argument("--forget", action="store_true", help="revoke the stored SDK key and remove its file")
     p.add_argument("--status", action="store_true", help="say what is configured (never the key)")
-    p.add_argument("--json", action="store_true", help="one JSON object per phase on stdout (for agents); people lines go to stderr")
+    p.add_argument("--json", action="store_true", help="one JSON document on stdout (for agents, below); people lines go to stderr")
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="plan only: detect, choose where traces go, print the install command and the next steps; no key, no change to this computer, no hello",
+    )
     p.add_argument("--team", metavar="SLUG", default="", help="preselect this team's dashboard on the approval page")
     p.add_argument("--org-url", metavar="URL", default="", help="a self-hosted organization (setup gets keys for hosted ones only)")
     p.add_argument("--dir", "--project", dest="dir", metavar="PATH", default="", help="the project folder (default: the current folder)")
@@ -127,10 +187,18 @@ class Deps:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     """The console entry (``superbased-sdk``): ``superbased-sdk setup [flags]``."""
     args = list(sys.argv[1:] if argv is None else argv)
+    from .._cli import verbs
+
+    if args and verbs.is_verb(args):
+        return verbs.run_verb(args)
+    if args and args[0] in ("-h", "--help", "help"):
+        # The command's own help lists every verb; `setup --help` is setup's.
+        sys.stdout.write(verbs.VERB_USAGE + "\n")
+        return P.EXIT_DONE
     if args and args[0] == "setup":
         args = args[1:]
-    elif args and args[0] not in ("-h", "--help") and not args[0].startswith("-"):
-        sys.stderr.write(f"superbased-sdk: unknown command {args[0]!r}; the command is `superbased-sdk setup`\n")
+    elif args and not args[0].startswith("-"):
+        sys.stderr.write(f"superbased-sdk: unknown command {args[0]!r}; the commands: setup, " + ", ".join(verbs.FIRST_WORDS) + "\n")
         return P.EXIT_USAGE
     return run(args)
 
@@ -144,19 +212,25 @@ def run(argv: Sequence[str], *, env: Optional[Mapping[str, str]] = None, deps: O
     try:
         args = parser().parse_args(list(argv))
     except _UsageError as exc:
-        return _stop(out, "usage", f"superbased-sdk setup: {exc}", P.EXIT_USAGE)
+        code = _stop(out, "usage", f"superbased-sdk setup: {exc}", P.EXIT_USAGE)
+        out.finish("setup", code)
+        return code
     except SystemExit as exc:  # --help
         return int(exc.code or 0)
+    code = P.EXIT_UNEXPECTED
     with capture_sdk_logs(out):
         try:
-            return _Run(args, env, deps, out, secrets).go()
+            code = _Run(args, env, deps, out, secrets).go()
         except store.StoreError as exc:
-            return _stop(out, "file_write", str(exc), P.EXIT_ENVIRONMENT)
+            code = _stop(out, "write_failed", str(exc), P.EXIT_ENVIRONMENT)
         except KeyboardInterrupt:
-            return _stop(out, "interrupted", "stopped", P.EXIT_WAITING)
+            code = _stop(out, "interrupted", "stopped", P.EXIT_WAITING)
         except Exception as exc:  # noqa: BLE001 - a setup bug: exit 1, the stack on stderr only
             out.warn(traceback.format_exc(), fold=False)
-            return _stop(out, "unexpected", f"setup failed: {type(exc).__name__}: {exc}", P.EXIT_UNEXPECTED)
+            code = _stop(out, "unexpected", f"setup failed: {type(exc).__name__}: {exc}", P.EXIT_UNEXPECTED)
+        finally:
+            out.finish("setup", code)
+    return code
 
 
 def _stop(out: Output, code: str, message: str, exit_code: int) -> int:
@@ -217,6 +291,8 @@ class _Run:
 
     def _go(self) -> int:
         a = self.a
+        if a.dry_run and (a.status or a.forget):
+            raise _Stop("usage", "--dry-run goes with a setup run, not --forget or --status", P.EXIT_USAGE)
         if a.org_url:
             self.org_url()
         if a.status:
@@ -249,9 +325,28 @@ class _Run:
         self.out.say(f"Service name: {svc} (from the {_SOURCE_WORDS.get(svc_source, svc_source)}).")
 
         choice, dest, answered = self.destination()
+        if a.replace and choice.device_flow and self.held.state == _credfile.VALID and self.held.key_id:
+            # CV2-8: --replace revokes the key kept here once the new one is made.
+            self.out.warn(
+                f"--replace: the SDK key {self.held.key_id} kept here is revoked once the new key is made; "
+                "an app still using it stops sending."
+            )
+            self.out.event("replace", revokes_key_id=self.held.key_id, dry_run=bool(a.dry_run))
 
         if P.INSTALL in phases and det is not None:
             self.install(det)
+
+        if a.dry_run:
+            # --dry-run stops here: no key, no enable, no hello (nothing is sent).
+            if choice.device_flow:
+                self.out.say("Would get an SDK key with one browser approval.")
+            if choice.enable:
+                self.out.say("Would turn AI Apps on on this computer (it asks first).")
+            self.out.say("Would send one hello trace and print its link.")
+            if P.NEXT_STEPS in phases and det is not None:
+                self.next_steps(det)
+            self.out.event("done", dry_run=True, destination=dest, trace_url="", exit=P.EXIT_DONE)
+            return P.EXIT_DONE
 
         if choice.enable:
             self.enable()
@@ -328,7 +423,11 @@ class _Run:
             terminal=self.terminal,
         )
         choice = P.choose(facts)
-        if choice.destination == P.ASK:
+        if self.a.dry_run and choice.destination == P.ASK:
+            choice = P.after_ask(P.read_answer(P.ASK, ""))  # --dry-run asks nothing: the default answer
+        elif self.a.dry_run and choice.destination == P.ASK_ONLINE:
+            choice = P.after_ask_online(P.read_answer(P.ASK_ONLINE, ""))
+        elif choice.destination == P.ASK:
             raw = self.d.ask("AI Apps is on here. Send traces to this computer only, or also to your online dashboard? [local/both] (local): ")
             choice = P.after_ask(P.read_answer(P.ASK, raw))
         elif choice.destination == P.ASK_ONLINE:
@@ -363,8 +462,8 @@ class _Run:
     def install(self, det: detect.Detection) -> None:
         cmd = list(det.install)
         shown = shlex.join(cmd)
-        if self.a.no_install:
-            self.out.say(f"Install (not run, --no-install): {shown}")
+        if self.a.no_install or self.a.dry_run:
+            self.out.say(f"Install (not run, {'--dry-run' if self.a.dry_run else '--no-install'}): {shown}")
             self.out.event("install", command=cmd, ran=False)
             return
         if det.tool_missing:
@@ -384,7 +483,7 @@ class _Run:
     def enable(self) -> None:
         st = local.status(self.d.http, self.node_url)
         if not st.answered:
-            raise _Stop("enable_unavailable", "This computer's Observer did not answer its AI Apps status; is it a current version?", P.EXIT_ENVIRONMENT)
+            raise _Stop("observer_not_answering", "This computer's Observer did not answer its AI Apps status; is it a current version?", P.EXIT_ENVIRONMENT)
         if st.on:
             self.reread_machine()  # turned on since the destination phase read it off
             return
@@ -394,7 +493,7 @@ class _Run:
             raw = self.d.ask("Turn on AI Apps on this computer? [y/N] ")
             if raw.strip().lower() not in ("y", "yes"):
                 self.out.event("enable", state="declined")
-                raise _Stop("enable_declined", P.MESSAGES["enable_declined"], P.EXIT_WAITING)
+                raise _Stop("declined", P.MESSAGES["enable_declined"], P.EXIT_WAITING)
             r = local.enable(self.d.http, self.node_url, st.token)
             if not r.ok:
                 self.out.event("enable", state="failed")
@@ -406,7 +505,7 @@ class _Run:
         if not opened:
             self.out.event("enable", state="waiting", url=url)
             raise _Stop(
-                "enable_waiting",
+                "waiting_for_enable",
                 f"Turn on AI Apps on this computer: open {url} and click Turn on (or run `observer apps on`). Then run setup again.",
                 P.EXIT_WAITING,
             )
@@ -418,7 +517,7 @@ class _Run:
             if local.status(self.d.http, self.node_url).on:
                 self.turned_on("dashboard")
                 return
-        raise _Stop("enable_waiting", "AI Apps is still off. Turn it on (the page above, or `observer apps on`) and run setup again.", P.EXIT_WAITING)
+        raise _Stop("waiting_for_enable", "AI Apps is still off. Turn it on (the page above, or `observer apps on`) and run setup again.", P.EXIT_WAITING)
 
     def turned_on(self, by: str) -> None:
         """AI Apps is now on: say so, and read the machine again."""
@@ -441,7 +540,7 @@ class _Run:
         if problem:
             raise _Stop("cloud_url", f"The cloud address is not usable: {problem}", P.EXIT_ENVIRONMENT)
         if not self.held_path:
-            raise _Stop("no_key_path", self.held_problem or "there is no place for the SDK key on this computer", P.EXIT_ENVIRONMENT)
+            raise _Stop("no_credential_path", self.held_problem or "there is no place for the SDK key on this computer", P.EXIT_ENVIRONMENT)
         secret, rhash = cloud.redeem_pair()
         self.secrets.add(secret)
         body = {
@@ -526,11 +625,18 @@ class _Run:
             f"Stored the SDK key for this user in {self.held_path} (it is never printed).{expiry} "
             "revoke it on the dashboard, or with setup --forget."
         )
+        # CV2-8: what the key may do.
+        if minted.scopes:
+            self.out.say(f"Its scopes: {', '.join(minted.scopes)} ({'; '.join(_SCOPE_WORDS.get(x, x) for x in minted.scopes)}).")
+        if minted.replaced:
+            self.out.say("Revoked the key it replaces.")
         self.out.event(
             "credential",
             written=True,
             path=self.held_path,
             key_id=minted.key_id,
+            scopes=list(minted.scopes),
+            replaced=minted.replaced,
             gateway_url=minted.gateway_url,
             dashboard_url=dashboard,
             expires_at=minted.expires_at,
@@ -575,15 +681,15 @@ class _Run:
                 raise _Stop("unauthorized", "The organization did not accept the SDK key. Run setup --online --replace to get a new one.", P.EXIT_REFUSED)
             plan = sent.plan
             if plan is None or not plan.exporters:
-                raise _Stop("not_sent", "Nothing could be sent: " + (plan.degraded if plan is not None and plan.degraded else "no destination"), P.EXIT_ENVIRONMENT)
-            self.out.say(f"Sent a hello span (trace {sent.trace_id}). Waiting for it to arrive...")
+                raise _Stop("hello_failed", "Nothing could be sent: " + (plan.degraded if plan is not None and plan.degraded else "no destination"), P.EXIT_ENVIRONMENT)
+            self.out.say(f"Sent a hello trace ({sent.trace_id}); checking it arrived...")
             sides = hello.wait_for_arrival(
                 self.d.http, plan, sent.trace_id, sleep=self.d.clock.sleep, monotonic=self.d.clock.monotonic, wait=self.d.arrival_wait
             )
             bases = {P.LOCAL: plan.node_url, P.ONLINE: self.dashboard or plan.dashboard_url}
             code = P.EXIT_DONE
             for name, state in sides.items():
-                url = hello.link(name, bases.get(name, ""), sent.trace_id)
+                url = hello.link(name, bases.get(name, ""), sent.trace_id, svc)
                 if url:
                     links[name] = url
                 where = "this computer" if name == P.LOCAL else "your online dashboard"
@@ -705,6 +811,13 @@ _SOURCE_WORDS = {
     _config.NAME_MANIFEST: "project's pyproject.toml",
     _config.NAME_ENTRY_DIR: "project folder's name",
     _config.NAME_DEFAULT: "default; set SUPERBASED_SERVICE_NAME to name it",
+}
+
+_SCOPE_WORDS = {
+    "admit": "admit: ask the org's admission policy",
+    "sdk:read": "sdk:read: read traces, costs, prompts, budgets",
+    "sdk:write": "sdk:write: write scores and runs",
+    "sdk:eval": "sdk:eval: datasets and experiments",
 }
 
 _DEST_WORDS = {

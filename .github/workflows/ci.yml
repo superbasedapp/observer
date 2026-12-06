@@ -798,9 +798,12 @@ jobs:
   # server migration (42s to 18s for one orgdb.Open), and the server
   # suites open thousands of SQLite databases, so the largest server
   # packages crossed the 90m per-binary timeout. The -gcflags
-  # pattern below turns checkptr off ONLY for modernc.org/...: the race
-  # detector itself still instruments those packages, and every package of
-  # this module (and every other dependency) keeps checkptr.
+  # pattern (scripts/ci/go-test-run.sh, race_gcflags) turns checkptr off
+  # ONLY for modernc.org/...; every package of this module (and every
+  # other dependency) keeps checkptr. Since 2026-12-04 the same pattern
+  # also leaves modernc.org/... out of the race detector's instrumentation
+  # (docs/security.md GATE-SPEED-1: what that gives up and why);
+  # SBO_TESTRUNNER_RACE_SQLITE=1 puts it back.
   #
   # PostgreSQL (D-24, M3-0.6): dbtest.New opens PostgreSQL by default, and
   # every dbtest PostgreSQL fixture FAILS its test when

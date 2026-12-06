@@ -176,13 +176,40 @@ def _app_value(v: Any) -> str:
     return s
 
 
-def gateway_headers() -> Dict[str, str]:
+# The loopback hosts of the machine's own AI gateway lane
+# (http://127.0.0.1:8820/up/<lane>).
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def sends_service_header(url: Any) -> bool:
+    """Whether a request to ``url`` goes to the machine's local app lane (a
+    loopback host, a ``/up/<lane>`` path), the one gateway that takes the
+    service from the request. The organization's AI gateway takes it from
+    the key's binding (an app key is bound to its app's service), so the SDK
+    never sends ``X-Superbased-Service`` there: a name the key is not bound
+    to is refused (400 ``invalid_app_identity``, naming the bound service).
+    Never raises. (TS: ``sendsServiceHeader``.)"""
+    try:
+        from urllib.parse import urlsplit
+
+        u = urlsplit(str(url))
+        return (u.hostname or "") in _LOOPBACK_HOSTS and u.path.startswith("/up/")
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def gateway_headers(url: Any = None) -> Dict[str, str]:
     """The headers the org AI gateway reads a call's app identity from, for
     the request being made now: ``X-Superbased-User`` (the per-request user,
-    else ``init()``'s), ``X-Superbased-Service`` (the spans' ``service.name``),
-    a fresh ``X-SBO-Request-Id`` and the current span's ``traceparent``. A value that is empty, too long or not
-    printable ASCII is left out. For an HTTP client the hooks below do not
-    cover (pass them as per-request headers). Never raises. (TS: what
+    else ``init()``'s), a fresh ``X-SBO-Request-Id`` and the current span's
+    ``traceparent``; and ``X-Superbased-Service`` (the spans'
+    ``service.name``) only when ``url`` is the machine's local app lane
+    (``sends_service_header``). With no ``url`` it is left out: the org
+    gateway takes the service from the key's binding and refuses a name the
+    key is not bound to (400 invalid_app_identity), so a header set without
+    knowing where the call goes must not carry it. A value that is empty, too long or
+    not printable ASCII is left out. For an HTTP client the hooks below do
+    not cover (pass them as per-request headers). Never raises. (TS: what
     ``gatewayFetch()`` sends.)"""
     out: Dict[str, str] = {}
     try:
@@ -195,7 +222,7 @@ def gateway_headers() -> Dict[str, str]:
         if user:
             out[USER_HEADER] = user
         service = _app_value(_service_name(os.environ))
-        if service:
+        if service and url is not None and sends_service_header(url):
             out[SERVICE_HEADER] = service
         out[REQUEST_ID_HEADER] = "sdk-" + uuid.uuid4().hex
         # The span active during the call (an instrumentor's LLM span), so the
@@ -210,12 +237,12 @@ def gateway_headers() -> Dict[str, str]:
     return out
 
 
-def _add_missing(headers: Any) -> None:
+def _add_missing(headers: Any, url: Any = None) -> None:
     """Set each gateway header ``headers`` does not already carry
-    (case-insensitively). Never raises."""
+    (case-insensitively), for a request to ``url``. Never raises."""
     try:
         have = {str(k).lower() for k in headers.keys()}
-        for k, v in gateway_headers().items():
+        for k, v in gateway_headers(url).items():
             if k.lower() not in have:
                 headers[k] = v
     except Exception:  # noqa: BLE001
@@ -223,11 +250,11 @@ def _add_missing(headers: Any) -> None:
 
 
 def _httpx_request_hook(request: Any) -> None:
-    _add_missing(request.headers)
+    _add_missing(request.headers, getattr(request, "url", None))
 
 
 async def _httpx_async_request_hook(request: Any) -> None:
-    _add_missing(request.headers)
+    _add_missing(request.headers, getattr(request, "url", None))
 
 
 def gateway_event_hooks() -> Dict[str, List[Callable[..., Any]]]:
@@ -266,5 +293,5 @@ class GatewayAuth:
     def __call__(self, request: Any) -> Any:
         if self.inner is not None:
             request = self.inner(request)
-        _add_missing(request.headers)
+        _add_missing(request.headers, getattr(request, "url", None))
         return request

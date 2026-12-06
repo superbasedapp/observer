@@ -22,3 +22,23 @@ export interface OverlayKeyFacts {
 export function overlayClosesOn(e: OverlayKeyFacts): boolean {
   return e.key === "Escape" && !e.defaultPrevented;
 }
+
+/** The parts of a keydown an inner popover's Escape rule touches. */
+export interface PopoverKeyEvent {
+  key: string;
+  preventDefault(): void;
+  stopPropagation(): void;
+}
+
+/** consumePopoverEscape is the inner-popover half of the rule: an Escape
+ *  while the popover is open is the popover's (preventDefault +
+ *  stopPropagation, so the enclosing overlay stays open) and the caller
+ *  closes it; a closed popover, or another key, is left alone. Returns
+ *  whether the key was consumed. EntityMultiPicker's input and root both use
+ *  it, so an Escape from a focused row (EX-8) is handled the same way. */
+export function consumePopoverEscape(e: PopoverKeyEvent, open: boolean): boolean {
+  if (e.key !== "Escape" || !open) return false;
+  e.preventDefault();
+  e.stopPropagation();
+  return true;
+}

@@ -565,3 +565,30 @@ export function gatewayRefusal(err: unknown): GatewayRefusalError | null {
     return null;
   }
 }
+
+/**
+ * The request header that pairs an AI gateway call with the `admit()`
+ * verdict that allowed the same turn (v1.49). The gateway stores the id on
+ * its own verdict, so the dashboard shows the two together; when the gateway
+ * runs in the same process as the SDK API it may also reuse that allow
+ * instead of judging the same text again. The header never admits anything
+ * by itself: the gateway checks its own record of the verdict.
+ */
+export const ADMIT_VERDICT_HEADER = "X-Sbo-Admit-Verdict";
+
+const ADMIT_VERDICT_ID = /^adm_[A-Za-z0-9_-]{1,64}$/;
+
+/**
+ * admitVerdictHeaders is the per-request header for a call that follows an
+ * `admit()` verdict: `{ "X-Sbo-Admit-Verdict": "adm_..." }`, or `{}` when the
+ * verdict has no id of that form (a dry run, a degraded local verdict).
+ *
+ * ```ts
+ * const v = await admit(text);
+ * if (v.allowed) await openai.chat.completions.create(body, { headers: admitVerdictHeaders(v) });
+ * ```
+ */
+export function admitVerdictHeaders(verdict: { verdictId?: string } | string | null | undefined): Record<string, string> {
+  const id = typeof verdict === "string" ? verdict : verdict?.verdictId ?? "";
+  return ADMIT_VERDICT_ID.test(id) ? { [ADMIT_VERDICT_HEADER]: id } : {};
+}

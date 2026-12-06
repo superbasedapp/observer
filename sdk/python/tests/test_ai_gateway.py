@@ -189,7 +189,8 @@ def test_openai_client_through_the_gateway(monkeypatch, stub):
     assert req["path"] == "/v1/chat/completions"
     assert h["authorization"] == "Bearer sbo-vk-test"
     assert h["x-sbo-upstream"] == "openai-eu"
-    assert h["x-superbased-service"] == "support-bot" and h["x-superbased-user"] == "u1"
+    # v1.49.0 lane app: the key's binding names the service at the org gateway
+    assert "x-superbased-service" not in h and h["x-superbased-user"] == "u1"
     assert h["x-sbo-request-id"].startswith("sdk-")
 
 
@@ -282,3 +283,17 @@ def test_anthropic_client_through_the_gateway(monkeypatch, stub):
     assert req["path"] == "/v1/messages"
     assert h.get("x-api-key") == "sbo-vk-test" or h.get("authorization") == "Bearer sbo-vk-test"
     assert "sk-ant-must-not-leak" not in json.dumps(h)
+
+
+def test_admit_verdict_headers():
+    # v1.49 (lane v149-admission-input): pairs a gateway call with its
+    # admit() verdict, only for an id of a verdict's form.
+    assert sb.ADMIT_VERDICT_HEADER == "X-Sbo-Admit-Verdict"
+
+    class V:
+        verdict_id = "adm_abc-1"
+
+    assert sb.admit_verdict_headers(V()) == {"X-Sbo-Admit-Verdict": "adm_abc-1"}
+    assert sb.admit_verdict_headers("adm_x") == {"X-Sbo-Admit-Verdict": "adm_x"}
+    for bad in ["", "local-1", "adm_", "adm_a b", "adm_" + "a" * 65, None, object(), 5]:
+        assert sb.admit_verdict_headers(bad) == {}

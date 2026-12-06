@@ -1,0 +1,1255 @@
+{
+  "_doc": "The read and check verbs of the superbased-sdk command (v1.49.0 lane sdk, tracker rows CV1-1, CV2-12, CV2-19, CV2-20). Python (python -m superbased_sdk / superbased-sdk) and TypeScript (npx @superbased/sdk / superbased-sdk) run the same verbs with the same flags and print the same JSON document; both test suites run every case below against a stub serving `http` (a request is matched on its method and path, the query string included when the stub's key has one, and every stubbed request must be made). setup stays the installer (setup-cases.json). The key is never printed: only its public key id. Every verb reads the org's hosted SDK API with the key in SUPERBASED_API_KEY and the address in SUPERBASED_ORG_URL, else the SDK key file setup wrote; --org-url names the address.",
+  "since": "v1.49.0",
+  "sdks": [
+    "python",
+    "typescript"
+  ],
+  "envelope": {
+    "_doc": "--json writes exactly one JSON document on stdout (traces tail: one document per trace, one per line, then the closing document). Without --json, lines for people go to stdout and a failure's lines to stderr.",
+    "keys": [
+      "api_version",
+      "command",
+      "ok",
+      "exit",
+      "result",
+      "error"
+    ],
+    "api_version": 1,
+    "error_keys": [
+      "code",
+      "message",
+      "next",
+      "link"
+    ]
+  },
+  "verbs": {
+    "whoami": {
+      "args": [],
+      "flags": [
+        "--json",
+        "--org-url"
+      ]
+    },
+    "doctor": {
+      "args": [],
+      "flags": [
+        "--json",
+        "--org-url",
+        "--node-url"
+      ]
+    },
+    "traces list": {
+      "args": [],
+      "flags": [
+        "--json",
+        "--org-url",
+        "--service",
+        "--since",
+        "--until",
+        "--has-model",
+        "--decision",
+        "--q",
+        "--limit",
+        "--cursor"
+      ]
+    },
+    "traces show": {
+      "args": [
+        "id"
+      ],
+      "flags": [
+        "--json",
+        "--org-url"
+      ]
+    },
+    "traces tail": {
+      "args": [],
+      "flags": [
+        "--json",
+        "--org-url",
+        "--service",
+        "--has-model",
+        "--decision",
+        "--interval",
+        "--count"
+      ]
+    },
+    "admit": {
+      "args": [
+        "text"
+      ],
+      "flags": [
+        "--json",
+        "--org-url",
+        "--replay",
+        "--service",
+        "--dry-run"
+      ]
+    },
+    "cost": {
+      "args": [
+        "trace_id"
+      ],
+      "flags": [
+        "--json",
+        "--org-url"
+      ]
+    },
+    "budget": {
+      "args": [],
+      "flags": [
+        "--json",
+        "--org-url",
+        "--customer",
+        "--end-user"
+      ]
+    },
+    "prompts": {
+      "args": [],
+      "flags": [
+        "--json",
+        "--org-url",
+        "--limit",
+        "--after"
+      ]
+    }
+  },
+  "exit_codes": {
+    "0": "done (admit: the org allowed the text; an observe-mode deny or ask is allowed, recorded and not enforced)",
+    "1": "not found or a bad request the org refused (400, 404)",
+    "2": "admit: ask, not allowed (a person decides)",
+    "3": "refused: the key is unknown or lacks the scope (401, 403); admit: deny, not allowed",
+    "4": "environment or usage: an unknown verb or flag, no key, no org address, the org not answering, rate limited, unavailable, the org's server older than the verb's route (not_supported); admit --replay with no stored input"
+  },
+  "error_codes": {
+    "usage": {
+      "exit": 4,
+      "means": "an unknown verb or flag, a missing argument, a flag value out of range"
+    },
+    "no_key": {
+      "exit": 4,
+      "means": "no SUPERBASED_API_KEY and no usable SDK key file (run setup --online)"
+    },
+    "no_org_url": {
+      "exit": 4,
+      "means": "a key but no org address (set SUPERBASED_ORG_URL or pass --org-url)"
+    },
+    "bad_org_url": {
+      "exit": 4,
+      "means": "the org address is not https (loopback may be http)"
+    },
+    "unreachable": {
+      "exit": 4,
+      "means": "the org did not answer"
+    },
+    "rate_limited": {
+      "exit": 4,
+      "means": "429; try again after Retry-After"
+    },
+    "unavailable": {
+      "exit": 4,
+      "means": "503 or another 5xx"
+    },
+    "unauthorized": {
+      "exit": 3,
+      "means": "401: the org does not know this key (revoked or expired)"
+    },
+    "insufficient_scope": {
+      "exit": 3,
+      "means": "403: the key lacks the route's scope (required_scope names it)"
+    },
+    "service_mismatch": {
+      "exit": 3,
+      "means": "403: the key is bound to another service"
+    },
+    "customer_api_disabled": {
+      "exit": 4,
+      "means": "404: the customer governance API is off for this org; next and link say how to turn it on"
+    },
+    "not_supported": {
+      "exit": 4,
+      "means": "the org's server does not have the verb's route (it answered 404 \"no SDK control API route ...\"): it predates v1.49; doctor reports the checks that need it as skip"
+    },
+    "not_found": {
+      "exit": 1,
+      "means": "404: no such trace, request or prompt in this key's org and workspace"
+    },
+    "bad_request": {
+      "exit": 1,
+      "means": "400: the org refused a parameter"
+    },
+    "replay_unavailable": {
+      "exit": 4,
+      "means": "admit --replay: the SDK API stores no input (content-free); replay on the dashboard"
+    },
+    "denied": {
+      "exit": 3,
+      "means": "admit: the org's policy denied the text"
+    },
+    "ask": {
+      "exit": 2,
+      "means": "admit: the org's policy wants a person to decide"
+    },
+    "checks_failed": {
+      "exit": 4,
+      "means": "doctor: a check failed (the checks say which and what to do)"
+    },
+    "unexpected": {
+      "exit": 1,
+      "means": "anything else (the message says what)"
+    }
+  },
+  "cases": [
+    {
+      "name": "whoami shows the key id, scopes, services and where it points, never the key",
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/whoami": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "org_id": "org-a",
+            "workspace_id": "ws-a",
+            "credential_id": "cred-a",
+            "key_id": "kid123",
+            "services": [
+              "cove"
+            ],
+            "scopes": [
+              "admit",
+              "sdk:read"
+            ],
+            "signals": []
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "key_id": "kid123",
+        "org_id": "org-a",
+        "workspace_id": "ws-a",
+        "scopes": [
+          "admit",
+          "sdk:read"
+        ],
+        "services": [
+          "cove"
+        ],
+        "org_url": "https://acme.superbased.app",
+        "key_source": "env",
+        "expires_at": ""
+      }
+    },
+    {
+      "name": "no key anywhere",
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "env": {},
+      "http": {},
+      "exit": 4,
+      "error": "no_key"
+    },
+    {
+      "name": "a key without an org address",
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret"
+      },
+      "http": {},
+      "exit": 4,
+      "error": "no_org_url"
+    },
+    {
+      "name": "an unknown key",
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/whoami": {
+          "status": 401,
+          "body": {
+            "error": "unauthorized",
+            "message": "the credential is not valid"
+          }
+        }
+      },
+      "exit": 3,
+      "error": "unauthorized"
+    },
+    {
+      "name": "traces list passes the filters through",
+      "argv": [
+        "traces",
+        "list",
+        "--json",
+        "--service",
+        "cove",
+        "--has-model",
+        "any",
+        "--since",
+        "24h",
+        "--limit",
+        "5"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces?service=cove&since=24h&has_model=any&limit=5": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "traces": [
+              {
+                "trace_id": "11111111111111111111111111111111",
+                "service": "cove",
+                "started_at": "2026-12-04T10:00:00Z",
+                "has_model": false
+              }
+            ],
+            "total": 1,
+            "next_cursor": "",
+            "model_calls_hidden": 0
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "total": 1,
+        "next_cursor": ""
+      }
+    },
+    {
+      "name": "traces list refused for a key without sdk:read",
+      "argv": [
+        "traces",
+        "list",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces": {
+          "status": 403,
+          "body": {
+            "error": "insufficient_scope",
+            "message": "this route needs the sdk:read scope",
+            "required_scope": "sdk:read"
+          }
+        }
+      },
+      "exit": 3,
+      "error": "insufficient_scope"
+    },
+    {
+      "name": "traces show by an SDK request id",
+      "argv": [
+        "traces",
+        "show",
+        "sdk-0123456789abcdef",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces/sdk-0123456789abcdef": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "trace": {
+              "trace_id": "11111111111111111111111111111111",
+              "service": "cove"
+            },
+            "spans": [],
+            "verdicts": [],
+            "scores": [],
+            "requests": []
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "trace": {
+          "trace_id": "11111111111111111111111111111111",
+          "service": "cove"
+        }
+      }
+    },
+    {
+      "name": "an unknown trace",
+      "argv": [
+        "traces",
+        "show",
+        "22222222222222222222222222222222",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces/22222222222222222222222222222222": {
+          "status": 404,
+          "body": {
+            "error": "not_found",
+            "message": "no such trace"
+          }
+        }
+      },
+      "exit": 1,
+      "error": "not_found"
+    },
+    {
+      "name": "cost of a trace",
+      "argv": [
+        "cost",
+        "11111111111111111111111111111111",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces/11111111111111111111111111111111/cost": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "trace_id": "11111111111111111111111111111111",
+            "total_usd": 0.0012,
+            "source": "gateway_exact"
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "trace_id": "11111111111111111111111111111111",
+        "total_usd": 0.0012
+      }
+    },
+    {
+      "name": "admit asks the org about a text",
+      "argv": [
+        "admit",
+        "--json",
+        "hello there"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "POST /v1/sdk/admit": {
+          "status": 200,
+          "body": {
+            "allowed": true,
+            "decision": "allow",
+            "mode": "enforce",
+            "criterion": "",
+            "reason": "",
+            "verdict_id": "adm_1"
+          }
+        }
+      },
+      "request_bodies": {
+        "POST /v1/sdk/admit": {
+          "text": "hello there",
+          "dry_run": false
+        }
+      },
+      "exit": 0,
+      "result": {
+        "decision": "allow",
+        "allowed": true
+      }
+    },
+    {
+      "name": "admit exits 3 on deny",
+      "argv": [
+        "admit",
+        "--json",
+        "--dry-run",
+        "the secret plan"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "POST /v1/sdk/admit": {
+          "status": 200,
+          "body": {
+            "allowed": false,
+            "decision": "deny",
+            "mode": "enforce",
+            "criterion": "AD-100",
+            "reason": "denied topic"
+          }
+        }
+      },
+      "request_bodies": {
+        "POST /v1/sdk/admit": {
+          "text": "the secret plan",
+          "dry_run": true
+        }
+      },
+      "exit": 3,
+      "error": "denied",
+      "result": {
+        "decision": "deny",
+        "criterion": "AD-100"
+      }
+    },
+    {
+      "name": "admit --replay says the input is not stored",
+      "argv": [
+        "admit",
+        "--json",
+        "--replay",
+        "11111111111111111111111111111111"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {},
+      "exit": 4,
+      "error": "replay_unavailable"
+    },
+    {
+      "name": "budget shows the last gateway call's reservation and skip reason",
+      "argv": [
+        "budget",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/requests/11111111111111111111111111111111": {
+          "status": 200,
+          "body": {
+            "request_id": "sdk-0123456789abcdef",
+            "trace_id": "11111111111111111111111111111111",
+            "reserved_usd": 0.05,
+            "settled_usd": 0.001,
+            "settled": true,
+            "budget_warning": "service/cove",
+            "downgrade_skipped": "no_cheaper_model"
+          }
+        },
+        "GET /v1/sdk/traces?has_model=true&limit=5": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "traces": [
+              {
+                "trace_id": "11111111111111111111111111111111",
+                "service": "cove",
+                "has_model": true
+              }
+            ],
+            "total": 1
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "last_call": {
+          "request_id": "sdk-0123456789abcdef",
+          "reserved_usd": 0.05,
+          "settled_usd": 0.001,
+          "settled": true,
+          "budget_warning": "service/cove",
+          "skip_reason": "no_cheaper_model"
+        },
+        "windows": []
+      }
+    },
+    {
+      "name": "budget for a customer while the customer API is off says how to turn it on",
+      "argv": [
+        "budget",
+        "--json",
+        "--customer",
+        "acme"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/quota?customer=acme": {
+          "status": 404,
+          "body": {
+            "error": "customer_api_disabled",
+            "message": "the customer governance API is off (no_budgets)",
+            "next": "add an app budget, or turn the customer API on",
+            "link": "/ai-gateway?tab=settings"
+          }
+        },
+        "GET /v1/sdk/traces?has_model=true&limit=5": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "traces": [],
+            "total": 0
+          }
+        }
+      },
+      "exit": 4,
+      "error": "customer_api_disabled"
+    },
+    {
+      "name": "no prompts",
+      "argv": [
+        "prompts",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/prompts": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "prompts": [],
+            "next_after": ""
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "count": 0,
+        "prompts": []
+      },
+      "stdout_without_json": "0 prompts"
+    },
+    {
+      "name": "an unknown verb",
+      "argv": [
+        "trace",
+        "--json"
+      ],
+      "env": {},
+      "http": {},
+      "exit": 4,
+      "error": "usage"
+    },
+    {
+      "name": "an unknown flag",
+      "argv": [
+        "whoami",
+        "--json",
+        "--bogus"
+      ],
+      "env": {},
+      "http": {},
+      "exit": 4,
+      "error": "usage"
+    },
+    {
+      "name": "an http org address is refused before the key is sent",
+      "argv": [
+        "whoami",
+        "--json",
+        "--org-url",
+        "http://acme.example.com"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret"
+      },
+      "http": {},
+      "exit": 4,
+      "error": "bad_org_url"
+    },
+    {
+      "name": "traces list with --has-model false says the traces WITH a model call are hidden",
+      "argv": [
+        "traces",
+        "list",
+        "--json",
+        "--has-model",
+        "false"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces?has_model=false": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "traces": [
+              {
+                "trace_id": "11111111111111111111111111111111",
+                "service": "cove",
+                "started_at": "2026-12-04T10:00:00Z",
+                "has_model": false
+              }
+            ],
+            "total": 1,
+            "next_cursor": "",
+            "model_calls_hidden": 3
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "total": 1,
+        "model_calls_hidden": 3
+      },
+      "stdout_without_json": "3 traces with a model call are hidden"
+    },
+    {
+      "name": "traces list with --has-model true says the traces WITHOUT a model call are hidden",
+      "argv": [
+        "traces",
+        "list",
+        "--json",
+        "--has-model",
+        "true"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces?has_model=true": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "traces": [
+              {
+                "trace_id": "11111111111111111111111111111111",
+                "service": "cove",
+                "started_at": "2026-12-04T10:00:00Z",
+                "has_model": true
+              }
+            ],
+            "total": 1,
+            "next_cursor": "",
+            "model_calls_hidden": 1
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "total": 1,
+        "model_calls_hidden": 1
+      },
+      "stdout_without_json": "1 trace without a model call is hidden"
+    },
+    {
+      "name": "a v1.48 org server has no trace API: not_supported, never no such trace",
+      "argv": [
+        "traces",
+        "list",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces": {
+          "status": 404,
+          "body": {
+            "error": "not_found",
+            "message": "no SDK control API route /v1/sdk/traces"
+          }
+        }
+      },
+      "exit": 4,
+      "error": "not_supported"
+    },
+    {
+      "name": "whoami against a server that does not report the key's services",
+      "argv": [
+        "whoami",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/whoami": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "org_id": "org-a",
+            "workspace_id": "ws-a",
+            "credential_id": "cred-a",
+            "scopes": [
+              "admit"
+            ],
+            "signals": [
+              "traces"
+            ]
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "key_id": "kid123",
+        "services": null
+      },
+      "stdout_without_json": "services: not reported by this server"
+    },
+    {
+      "name": "admit in observe mode: a deny the org allowed exits 0 and says it is not enforced",
+      "argv": [
+        "admit",
+        "--json",
+        "the secret plan"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "POST /v1/sdk/admit": {
+          "status": 200,
+          "body": {
+            "allowed": true,
+            "decision": "deny",
+            "mode": "observe",
+            "criterion": "AD-100",
+            "reason": "denied topic"
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "decision": "deny",
+        "allowed": true,
+        "mode": "observe"
+      },
+      "stdout_without_json": "mode: observe; allowed"
+    },
+    {
+      "name": "admit exits 2 on an ask the org did not allow",
+      "argv": [
+        "admit",
+        "--json",
+        "wire the money"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "POST /v1/sdk/admit": {
+          "status": 200,
+          "body": {
+            "allowed": false,
+            "decision": "ask",
+            "mode": "enforce",
+            "criterion": "AD-200",
+            "reason": "a person decides"
+          }
+        }
+      },
+      "exit": 2,
+      "error": "ask",
+      "result": {
+        "decision": "ask",
+        "allowed": false
+      }
+    },
+    {
+      "name": "admit exits 3 when the org refused the text and named no decision (only an ask exits 2; a refusal is never read as allowed)",
+      "argv": [
+        "admit",
+        "--json",
+        "the text"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "POST /v1/sdk/admit": {
+          "status": 200,
+          "body": {
+            "allowed": false,
+            "decision": "",
+            "mode": "enforce",
+            "criterion": "",
+            "reason": ""
+          }
+        }
+      },
+      "exit": 3,
+      "error": "denied",
+      "result": {
+        "decision": "",
+        "allowed": false
+      },
+      "stdout_without_json": "mode: enforce; refused"
+    },
+    {
+      "name": "admit exits 3 when the org refused the text with a decision this CLI does not know",
+      "argv": [
+        "admit",
+        "--json",
+        "the text"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "POST /v1/sdk/admit": {
+          "status": 200,
+          "body": {
+            "allowed": false,
+            "decision": "quarantine",
+            "mode": "enforce",
+            "criterion": "AD-300",
+            "reason": "held"
+          }
+        }
+      },
+      "exit": 3,
+      "error": "denied",
+      "result": {
+        "decision": "quarantine",
+        "allowed": false
+      },
+      "stdout_without_json": "quarantine (AD-300): held"
+    },
+    {
+      "name": "budget walks the newest model traces to the newest one with an AI gateway call",
+      "argv": [
+        "budget",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces?has_model=true&limit=5": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "traces": [
+              {
+                "trace_id": "22222222222222222222222222222222",
+                "service": "cove",
+                "started_at": "2026-12-04T10:00:00Z",
+                "has_model": true
+              },
+              {
+                "trace_id": "11111111111111111111111111111111",
+                "service": "cove",
+                "started_at": "2026-12-04T10:00:00Z",
+                "has_model": true
+              }
+            ],
+            "total": 2
+          }
+        },
+        "GET /v1/sdk/requests/22222222222222222222222222222222": {
+          "status": 404,
+          "body": {
+            "error": "not_found",
+            "message": "no AI gateway call in this trace"
+          }
+        },
+        "GET /v1/sdk/requests/11111111111111111111111111111111": {
+          "status": 200,
+          "body": {
+            "request_id": "sdk-0123456789abcdef",
+            "trace_id": "11111111111111111111111111111111",
+            "reserved_usd": 0.05,
+            "settled_usd": 0.001,
+            "settled": true,
+            "budget_warning": "",
+            "downgrade_skipped": ""
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "last_call": {
+          "request_id": "sdk-0123456789abcdef"
+        }
+      }
+    },
+    {
+      "name": "budget with model traces but no AI gateway call says what it looked at",
+      "argv": [
+        "budget",
+        "--json"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/traces?has_model=true&limit=5": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "traces": [
+              {
+                "trace_id": "11111111111111111111111111111111",
+                "service": "cove",
+                "started_at": "2026-12-04T10:00:00Z",
+                "has_model": true
+              }
+            ],
+            "total": 1
+          }
+        },
+        "GET /v1/sdk/requests/11111111111111111111111111111111": {
+          "status": 404,
+          "body": {
+            "error": "not_found",
+            "message": "no AI gateway call in this trace"
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "last_call": null
+      },
+      "stdout_without_json": "none of the 1 newest model trace went through the AI gateway"
+    },
+    {
+      "name": "prompts --after asks for the next page",
+      "argv": [
+        "prompts",
+        "--json",
+        "--limit",
+        "2",
+        "--after",
+        "greeting"
+      ],
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+      },
+      "http": {
+        "GET /v1/sdk/prompts?limit=2&after=greeting": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "prompts": [
+              {
+                "name": "summary"
+              }
+            ],
+            "next_after": "summary"
+          }
+        }
+      },
+      "exit": 0,
+      "result": {
+        "count": 1
+      },
+      "stdout_without_json": "more: --after summary"
+    }
+  ],
+  "doctor": {
+    "_doc": "doctor prints one screen and never a secret: each check is {id, status: ok|warn|fail|skip, detail, next?, link?}. The ids, in order. last_export is the newest trace the org received for this key's workspace in 7 days (the SDK keeps no export log across processes); last_verdict the newest admission verdict among the newest 50 traces. ingest is whoami's app.can_send_traces (doctor sends no export of its own: an empty one would count on the org's ingest meters). Against a server before v1.49 (whoami without app, the trace API answering not_supported) ingest, last_export and last_verdict are skip, never fail; customer_api reads v1.48's own quota route, off by default there (warn, customer_api_disabled) unless an admin turned it on (ok). doctor exits 0 unless a check failed (then 4, or 3 when the org refused the key). details_contain: a check's detail must contain the text (both suites check it).",
+    "checks": [
+      "destination",
+      "key",
+      "gateway_key",
+      "org",
+      "ingest",
+      "last_export",
+      "last_verdict",
+      "customer_api",
+      "observer"
+    ],
+    "case": {
+      "env": {
+        "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+        "SUPERBASED_ORG_URL": "https://acme.superbased.app",
+        "SUPERBASED_AI_GATEWAY_KEY": "gwk.gatewaysecretsecret"
+      },
+      "http": {
+        "GET /v1/sdk/whoami": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "org_id": "org-a",
+            "workspace_id": "ws-a",
+            "key_id": "kid123",
+            "services": [],
+            "scopes": [
+              "sdk:read"
+            ],
+            "signals": [],
+            "app": {
+              "can_send_traces": true
+            }
+          }
+        },
+        "GET /v1/sdk/traces?since=7d&limit=50": {
+          "status": 200,
+          "body": {
+            "api_version": "1",
+            "traces": [
+              {
+                "trace_id": "11111111111111111111111111111111",
+                "service": "cove",
+                "started_at": "2026-12-04T10:00:00Z",
+                "admission": {
+                  "decision": "flag",
+                  "criterion_id": "pii"
+                }
+              }
+            ],
+            "total": 1
+          }
+        },
+        "GET /v1/sdk/quota?customer=superbased-doctor": {
+          "status": 404,
+          "body": {
+            "error": "customer_api_disabled",
+            "message": "the customer governance API is off (turned_off)",
+            "next": "an admin turned it off",
+            "link": "/ai-gateway?tab=settings"
+          }
+        }
+      },
+      "exit": 0,
+      "statuses": {
+        "destination": "ok",
+        "key": "ok",
+        "gateway_key": "ok",
+        "org": "ok",
+        "ingest": "ok",
+        "last_export": "ok",
+        "last_verdict": "ok",
+        "customer_api": "warn",
+        "observer": "skip"
+      },
+      "never_in_output": [
+        "secretsecretsecret",
+        "gatewaysecretsecret"
+      ],
+      "details_contain": {
+        "ingest": "this key may send traces (whoami: can_send_traces)"
+      }
+    },
+    "more_cases": [
+      {
+        "name": "a v1.48 org server: the trace API checks are skip; its customer governance API (off by default there) warns",
+        "_doc": "Modelled on v1.48.1's routes: whoami answers without key_id, services or app (it has environment_id, service_account_id, credential_id and limits); there is no trace API (404 with the unknown-route message), but GET /v1/sdk/quota exists and answers 404 customer_api_disabled, the D-15 default off, with no next or link.",
+        "env": {
+          "SUPERBASED_API_KEY": "kid123.secretsecretsecret",
+          "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+        },
+        "http": {
+          "GET /v1/sdk/whoami": {
+            "status": 200,
+            "body": {
+              "api_version": "1",
+              "org_id": "org-a",
+              "workspace_id": "ws-a",
+              "environment_id": "env-a",
+              "service_account_id": "sa-a",
+              "credential_id": "cred-a",
+              "scopes": [
+                "sdk:read"
+              ],
+              "signals": [
+                "traces"
+              ],
+              "limits": {
+                "max_body_bytes": 4194304,
+                "admit_max_body_bytes": 65536,
+                "admit_recommended_client_timeout_ms": 1500
+              }
+            }
+          },
+          "GET /v1/sdk/traces?since=7d&limit=50": {
+            "status": 404,
+            "body": {
+              "error": "not_found",
+              "message": "no SDK control API route /v1/sdk/traces"
+            }
+          },
+          "GET /v1/sdk/quota?customer=superbased-doctor": {
+            "status": 404,
+            "body": {
+              "error": "customer_api_disabled",
+              "message": "the customer governance API is off for this organization"
+            }
+          }
+        },
+        "exit": 0,
+        "statuses": {
+          "destination": "ok",
+          "key": "ok",
+          "gateway_key": "skip",
+          "org": "ok",
+          "ingest": "skip",
+          "last_export": "skip",
+          "last_verdict": "skip",
+          "customer_api": "warn",
+          "observer": "skip"
+        },
+        "details_contain": {
+          "ingest": "not reported by this server",
+          "customer_api": "the customer governance API is off for this organization"
+        }
+      },
+      {
+        "name": "an AI gateway key in SUPERBASED_API_KEY fails the key check",
+        "env": {
+          "SUPERBASED_API_KEY": "sbo-vk-abc.gatewaysecretsecret",
+          "SUPERBASED_ORG_URL": "https://acme.superbased.app"
+        },
+        "http": {
+          "GET /v1/sdk/whoami": {
+            "status": 401,
+            "body": {
+              "error": "unauthorized",
+              "message": "unknown key"
+            }
+          }
+        },
+        "exit": 3,
+        "statuses_subset": {
+          "key": "fail",
+          "org": "fail"
+        }
+      }
+    ]
+  }
+}

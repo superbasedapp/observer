@@ -1,0 +1,16 @@
+{
+  "_comment": "Cases for freemodel.Declared and freemodel.Named, read by freemodel_test.go and by web2/src/lib/pricingRates.test.ts (freeNamed copies Named): a rule changed on one side fails the other side's test.",
+  "cases": [
+    {"id": "meta-llama/llama-3.3-70b-instruct:free", "declared": true, "named": true},
+    {"id": "DeepSeek/DeepSeek-V4-Flash:FREE", "declared": true, "named": true},
+    {"id": "openrouter/free", "declared": true, "named": true},
+    {"id": " openrouter/free ", "declared": true, "named": true},
+    {"id": "hy3-free", "declared": false, "named": true},
+    {"id": "kilo-auto/free", "declared": false, "named": true},
+    {"id": "gpt-5-nano", "declared": false, "named": false},
+    {"id": "openrouter/auto", "declared": false, "named": false},
+    {"id": "freebuff-1", "declared": false, "named": false},
+    {"id": "free", "declared": false, "named": false},
+    {"id": "", "declared": false, "named": false}
+  ]
+}

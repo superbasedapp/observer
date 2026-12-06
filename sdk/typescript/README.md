@@ -25,9 +25,16 @@ with your package manager, sets up where traces go (your online dashboard
 after one approval in the browser, or this computer's Observer), sends one
 hello trace, prints its link, and prints the one line to add. Online, the
 SDK key is kept in a file only your user account can read; it is never
-printed. `--json` gives one JSON object per step for coding agents;
-`--status`, `--forget` and `--online --replace` manage the key; Go and Java
-apps use `--key-only`. `npx @superbased/sdk setup --help` lists the rest.
+printed. `--json` writes one JSON document (its `phases[]`, then the
+result or the `error.code`) for coding agents; `--dry-run` says what setup
+would do and sends nothing; `--status`, `--forget` and `--online --replace`
+(which revokes the old key) manage the key; Go and Java apps use
+`--key-only`. `npx @superbased/sdk setup --help` lists the rest.
+
+The same command reads from your organization with the key setup keeps:
+`whoami`, `doctor`, `traces list|show|tail`, `admit`, `cost`, `budget` and
+`prompts`, each with `--json` (`npx @superbased/sdk --help`;
+[the SDK's command line](https://superbased.app/docs/sdk/cli)).
 
 Or by hand:
 
@@ -200,7 +207,7 @@ TypeError that says so (use the Python SDK).
 ## Next.js troubleshooting
 
 The SDK records a model call only when an instrumentation patched the
-provider client the app calls. Under Next.js three things can stop that, and
+provider client the app calls. Under Next.js four things can stop that, and
 each one used to leave only Next's own `fetch POST
 https://api.openai.com/v1/responses` span: no model, no tokens, model "-",
 "No model calls". The SDK now says so (a warning line at `init()` or at the
@@ -252,6 +259,13 @@ the span "not instrumented", unpriced, with no model or tokens invented. On the 
    (`spanProcessors: [spanProcessor(), ...]`, see "An app that already uses
    OpenTelemetry"); without `@vercel/otel`, `init()` in `instrumentation.ts`
    registers its own provider and the auto step does the rest.
+
+4. **The app calls the model through the Vercel AI SDK.** Patching `openai`
+   does not record an AI SDK call: register the AI SDK's telemetry with
+   `instrument(["vercel-ai"])` (AI SDK v7, `@ai-sdk/otel`), or turn it on
+   for the call with `experimental_telemetry: { isEnabled: true }`. The
+   trace view leads with this advice when the trace carries an AI SDK span
+   (scope `ai`), and marks an AI SDK span that recorded no model.
 
 Call `init()` from `instrumentation.ts` (`register()`, Node runtime only), not
 from a route module: it runs once per server. A worked example that runs
@@ -501,6 +515,111 @@ if (!v.allowed) return v.reason;
   `client-http-error`, `client-bad-response`.
 - Timeout 12 s, or what the server advertises. Inside a span the verdict is
   recorded on it (`sbo.admission.*`).
+
+## Output guardrails: `admitOutput()`
+
+`admit()` checks what the user sends; `admitOutput()` checks what the model
+answers, before you show it. It sends the answer to your organization's
+`<orgUrl>/v1/sdk/admit/output`, which decides with the organization's output
+guardrails (its published `admission.output` policy, set on the dashboard's
+Policies > Admission > Output guardrails), the same engine and judge the AI
+gateway runs on answers it streams.
+
+```ts
+import { admitOutput } from "@superbased/sdk";
+
+const answer = await callModel(prompt);
+const v = await admitOutput(answer, { model: "gpt-5", session: "s1" });
+if (!v.allowed) return "Sorry, I can't share that answer.";
+return v.decision === "redact" ? v.redactedText : answer;
+```
+
+- Use it when your app calls the model provider itself. Model calls made
+  through the organization's AI gateway are checked there as they stream;
+  they need no second check.
+- `decision` is `allow`, `flag`, `redact` (show `redactedText`) or `deny`.
+  Under `observe` the organization records what it would decide and
+  `allowed` stays true. `mode: "off"` means no output guardrails are in force.
+- Goes to the organization only: `endpoint`, else `orgUrl`, else the org
+  `init()` sends traces to, else `SUPERBASED_ORG_URL`; the key is `apiKey`,
+  `init()`'s, or `SUPERBASED_API_KEY`. With no organization nothing is called
+  and `degraded` is `route_not_configured`.
+- Never rejects. With no decision it releases the answer, unless
+  `failClosed: true` (`SUPERBASED_OUTPUT_FAIL_CLOSED=1`). `dryRun: true`
+  decides without recording. The verdict is recorded content free (the
+  answer's SHA-256, never the text) with direction `output`, and appears on
+  the dashboard's Verdicts page under "Responses".
+- Text only. The route judges the answer's text: a criterion that targets
+  tool calls (`target: "tool_calls"`) never runs here, and one that targets
+  `both` judges the text alone. Tool calls are checked only on answers that
+  stream through the organization's AI gateway.
+- At most 512 KiB of request body (`OUTPUT_CHECK_MAX_BODY_BYTES`), counted in
+  UTF-8 bytes: the answer, its JSON escaping and the identifiers. The SDK
+  measures the body before sending it and, over the cap, makes no call: the
+  answer is withheld, `degraded: "output-too-large"` (`OUTPUT_TOO_LARGE`),
+  even when `failClosed` is false, because an answer too large to check is
+  not shown unchecked. A server that answers HTTP 413 gets the same result.
+  `releaseTooLarge: true` (`SUPERBASED_OUTPUT_RELEASE_TOO_LARGE=1`) releases
+  it instead, except under `failClosed`, which always wins. To check a
+  longer answer, check it in parts.
+- A proxy in front of the org server with a lower request body limit (an
+  ingress, a load balancer, a WAF) refuses or resets a smaller body before
+  the route reads it. The SDK sees a transport failure and releases the
+  answer unless `failClosed` is true: ask your operator to allow at least
+  512 KiB on `/v1/sdk/admit/output`, or set `failClosed`.
+- Against a server older than v1.49.0 (no output route) the check gets
+  HTTP 404: `degraded: "admission-unavailable"`, and the answer is released
+  unless `failClosed`. Set `failClosed` if an unchecked answer must never be
+  shown while servers are upgraded.
+
+### Streaming (Vercel AI SDK)
+
+With a streamed answer you choose between latency and a leak guarantee, as
+the gateway's hold modes do:
+
+- **Whole answer (no leak).** Buffer the stream, check the full text, then
+  send it. The user waits for the whole answer.
+
+  ```ts
+  import { streamText } from "ai";
+
+  const result = streamText({ model, prompt });
+  const text = await result.text;          // the whole answer, once the stream ends
+  const v = await admitOutput(text, { model: "gpt-5" });
+  return v.allowed ? (v.decision === "redact" ? v.redactedText : text) : "Sorry, I can't share that answer.";
+  ```
+
+- **Per chunk (faster, may leak a little).** Forward chunks as they arrive
+  and check the text so far every N characters (or at sentence ends); stop
+  the stream on a deny. Whatever was sent before the deny has been seen, so
+  hold back the last N characters if a partial leak matters. Check the full
+  text once more at the end: a criterion can need the whole answer. A
+  `redact` is `allowed` but cannot rewrite what was already sent: per chunk,
+  treat it as a deny (`v.decision === "redact"`), or send `redactedText`
+  when nothing was sent yet. Never release the original on a redact.
+
+  ```ts
+  const result = streamText({ model, prompt });
+  let sent = "", held = "";
+  const HOLD = 200;
+  // Withhold on a deny, and on a redact: the redacted part may be in `held`.
+  const withhold = (v) => !v.allowed || v.decision === "redact";
+  for await (const chunk of result.textStream) {
+    held += chunk;
+    if (held.length < HOLD) continue;
+    const v = await admitOutput(sent + held, { model: "gpt-5", dryRun: true });
+    if (withhold(v)) { res.write("\n[answer withheld]"); return res.end(); }
+    res.write(held); sent += held; held = "";
+  }
+  const v = await admitOutput(sent + held, { model: "gpt-5" });
+  if (!withhold(v)) res.end(held);
+  else if (v.allowed && sent === "") res.end(v.redactedText); // nothing sent yet: the redacted answer
+  else res.end("\n[answer withheld]");
+  ```
+
+  Intermediate checks use `dryRun: true` so only the final verdict is
+  recorded. Each check is a round trip and may consult the judge: keep N
+  large enough that the checks keep up with the stream.
 
 ## Where `admit()` checks: the admission route
 

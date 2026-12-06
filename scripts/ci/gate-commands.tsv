@@ -24,9 +24,20 @@
 #                          (go-test-weights.tsv) longest first; {packages}
 #                          in the command is the shard's ./dir list, {shard}
 #                          in the name is i/N, and each gets weight/N
-#   when      on an affected gate the row runs when a changed file matches
-#             one entry: *.ext (suffix), dir/ (prefix) or an exact path;
-#             always on --full
+#   when      what the row reads: on an affected or carried gate the row
+#             runs when a changed file matches one entry: *.ext (suffix),
+#             dir/ (prefix), an exact path, or go:<pattern> (go:./tools/x,
+#             go:./...): the named main-module packages' directories and
+#             every build input (embedded files included) of their closure,
+#             plus go.mod and go.sum, resolved in the head's tree
+#             (tools/testrunner/goreads; one that does not resolve matches
+#             every change). A row whose command runs module Go code names
+#             it with go: entries; *.go alone does not cover a package, whose
+#             embedded files and import closure are not .go changes (v1.49.0
+#             round 4, S-b; keep *.go beside them for a build of another
+#             GOOS or tag set). units.TestRepoCommandRowsDeclareReads
+#             checks every row against its command, Make recipes and
+#             scripts. Always on --full
 #   tools     - or a comma list: a tool pinned in gate-tools.tsv and
 #             allowed by units.GateTools (node, golangci-lint, the SDK
 #             runtimes nodeNN and python3.N, shellcheck, jdk17, maven),
@@ -60,8 +71,8 @@
 #   then make verify-webcloud-dist, which runs this script). shared/ has no
 #   suite of its own; the three apps import it, so a shared/ change runs all
 #   three.
-vet:{set}	omit-sets	*.go,go.mod,go.sum,scripts/omit-tag-check.sh,scripts/ci/omit-tag-weights.tsv	git-index	120	scripts/omit-tag-check.sh --vet-only --only '{set}' --packages '{packages}'
-lint:{shard}	packages:6	*.go,go.mod,go.sum,.golangci.yml	golangci-lint	1500	golangci-lint run {packages}
+vet:{set}	omit-sets	*.go,go.mod,go.sum,scripts/omit-tag-check.sh,scripts/ci/omit-tag-weights.tsv,go:./...	git-index	120	scripts/omit-tag-check.sh --vet-only --only '{set}' --packages '{packages}'
+lint:{shard}	packages:6	*.go,go.mod,go.sum,.golangci.yml,go:./...	golangci-lint	1500	golangci-lint run {packages}
 web:web	-	web/,shared/,package.json,package-lock.json,scripts/uicopylint/,scripts/sync-web-embed.sh,internal/intelligence/dashboard/webapp/dist/	node,own-tree,git-index	480	cd web && npm ci && npm run typecheck && npm test && cd .. && node scripts/uicopylint/uicopylint.mjs web/src && cd web && npm run build && cd .. && scripts/sync-web-embed.sh web/dist internal/intelligence/dashboard/webapp/dist && { drift=$(git status --porcelain -- internal/intelligence/dashboard/webapp/dist); [ -z "$drift" ] || { echo "Committed webapp/dist drifted from web/dist. Run make web-build and commit the result."; echo "$drift" | head -40; exit 1; }; }
 web:web2	-	web2/,shared/,package.json,package-lock.json,scripts/uicopylint/,scripts/sync-web-embed.sh,internal/orgserver/dashboard/webapp/dist/	node,own-tree,git-index	480	cd web2 && npm ci && npm run typecheck && npm test && cd .. && node scripts/uicopylint/uicopylint.mjs web2/src && cd web2 && npm run build && cd .. && scripts/sync-web-embed.sh web2/dist internal/orgserver/dashboard/webapp/dist && { drift=$(git status --porcelain -- internal/orgserver/dashboard/webapp/dist); [ -z "$drift" ] || { echo "Committed orgserver webapp/dist drifted from web2/dist. Run make web-build-org and commit the result."; echo "$drift" | head -40; exit 1; }; }
 web:webcloud	-	webcloud/,shared/,package.json,package-lock.json,scripts/verify-webcloud-dist.sh	node,own-tree	240	cd webcloud && npm ci && cd .. && scripts/verify-webcloud-dist.sh
@@ -70,29 +81,29 @@ web:webcloud	-	webcloud/,shared/,package.json,package-lock.json,scripts/verify-w
 #   Advisory here too until R1: it flips to --enforce at R1, when the M0.8
 #   rules land in CLAUDE.md and M3a ships the non-transactional step class
 #   (G2a).
-migcheck	-	internal/orgserver/db/pgmigrations/,internal/cloudserver/db/migrations/,internal/migcheck/,tools/migcheck/,internal/migplan/shipped/,tests/invariant/testdata/shipped-migrations.json	-	30	go run ./tools/migcheck --advisory
+migcheck	-	internal/orgserver/db/pgmigrations/,internal/cloudserver/db/migrations/,internal/migcheck/,tools/migcheck/,internal/migplan/shipped/,tests/invariant/testdata/shipped-migrations.json,go:./tools/migcheck	-	30	go run ./tools/migcheck --advisory
 # orgstateinv: the org server's process-wide state against tools/orgstateinv/allowlist.tsv
 #   (plan 07 M2.1). Its test reads the tree from disk, so cipkgs does not select it
 #   on an org-server change; this row does.
-orgstateinv	-	internal/orgserver/,cmd/observer-org/,tools/orgstateinv/	-	30	go run ./tools/orgstateinv
+orgstateinv	-	internal/orgserver/,cmd/observer-org/,tools/orgstateinv/,go:./tools/orgstateinv	-	30	go run ./tools/orgstateinv
 # structcheck: the managed-SaaS structural rules (plan 07 M3-0.8; tools/structcheck/doc.go
 #   lists them): tenancy classes, new-table org_id, raw advisory locks, package state,
 #   root files, imports_test pins and lease_gen are enforced; RLS policies, ON CONFLICT
 #   targets and plan-name literals are advisory until M3b.1, M3a.4 and internal/entitlements.
 #   S9 reads every package directory under internal/, hence the broad when.
-structcheck	-	internal/,cmd/observer-org/,tools/structcheck/,tools/orgstateinv/	-	30	go run ./tools/structcheck
+structcheck	-	internal/,cmd/observer-org/,tools/structcheck/,tools/orgstateinv/,go:./tools/structcheck	-	30	go run ./tools/structcheck
 # opsgate: the Track E gate driver, the nightly and the train (plan 07 M11.2a, M11.2b, M11.3, M11.4; deploy/saas-ovh/ops,
 #   deploy/saas-ovh/roll.sh). test-ops.sh runs nightly.sh against a throwaway git history with a built gatedriver, a
 #   stubbed systemctl and a fake bisect runner (a seeded failure is named), and bash -n (shellcheck when installed) on
 #   every ops script; test-roll.sh runs roll.sh's dry run and its promote, halt and inconclusive paths with stubbed
 #   ssh, curl and judge. The Go rules are the tools/gatedriver and internal/trainhalt Go units.
-opsgate	-	deploy/saas-ovh/ops/,deploy/saas-ovh/roll.sh,deploy/saas-ovh/test-roll.sh,tools/gatedriver/	-	60	bash deploy/saas-ovh/ops/test-ops.sh && bash deploy/saas-ovh/test-roll.sh
+opsgate	-	deploy/saas-ovh/ops/,deploy/saas-ovh/roll.sh,deploy/saas-ovh/test-roll.sh,tools/gatedriver/,*.go,go.mod,go.sum,internal/orgserver/db/pgmigrations/,go:./tools/gatedriver,go:./tools/testrunner	-	60	bash deploy/saas-ovh/ops/test-ops.sh && bash deploy/saas-ovh/test-roll.sh
 # gate-record: the L-145 gate record script (scripts/ci/gate-record.sh: build, check, add-images, show)
 #   and the shard script (scripts/ci/gate-shard.sh: carried shards and --plan), tested hermetically by
 #   test-gate-record.sh and test-gate-shard.sh against throwaway bare origins with stub runner, verifier,
 #   cipkgs and go (no Go, no network). They need git, jq, tar and gzip; a missing jq fails the unit here
 #   instead of the scripts' own SKIP, so a worker without jq never passes it silently.
-gate-record	-	scripts/ci/gate-record.sh,scripts/ci/test-gate-record.sh,scripts/ci/gate-shard.sh,scripts/ci/test-gate-shard.sh	-	30	command -v jq >/dev/null 2>&1 || { echo "gate-record: jq is not installed"; exit 1; }; bash scripts/ci/test-gate-record.sh && bash scripts/ci/test-gate-shard.sh
+gate-record	-	scripts/ci/gate-record.sh,scripts/ci/test-gate-record.sh,scripts/ci/gate-shard.sh,scripts/ci/test-gate-shard.sh,*.go,go.mod,go.sum,charts/observer-org/,deploy/observer-org/docker-compose.yaml,sdk/go/go.sum,docs/component-state.md,tools/testrunner/,scripts/ci/,go:./tools/gatedriver,go:./tools/testrunner,go:./cmd/observer,go:./cmd/observer-org	-	30	command -v jq >/dev/null 2>&1 || { echo "gate-record: jq is not installed"; exit 1; }; bash scripts/ci/test-gate-record.sh && bash scripts/ci/test-gate-shard.sh
 # drift: ci-private.yml's generated-file drift jobs that need only go, git and make
 #   (L-139: the v1.39.0 release found stale OpenAPI stubs and a stale track sitemap
 #   that no gate row had checked). The website accuracy check and
@@ -105,13 +116,13 @@ gate-record	-	scripts/ci/gate-record.sh,scripts/ci/test-gate-record.sh,scripts/c
 #   shared/lib/productNames.json are in `when` because gen publishes the first
 #   (nav.toml [roots] sdk) and expands @@name@@ tokens from the second. git-index: the
 #   scripts start with git rev-parse --show-toplevel.
-drift	-	docs/openapi/,internal/orgserver/,internal/orgclient/,internal/integration/,internal/guard/,tools/guardcoveragegen/,tools/adapterparitygen/,website/,web/,CHANGELOG.md,Makefile,Makefile.private,scripts/verify-website-build.sh,scripts/verify-docs-build.sh,scripts/w8-claim-inventory.sh,docs/sdk/,shared/lib/productNames.json	git-index	300	make verify-openapi verify-website-build verify-docs-build verify-w8-claims verify-adapter-parity-doc verify-guard-coverage-ts
+drift	-	docs/openapi/,docs/adapter-parity.md,docs/adapter-settings-reference.md,internal/orgserver/,internal/orgclient/,internal/integration/,internal/guard/,tools/guardcoveragegen/,tools/adapterparitygen/,website/,web/,CHANGELOG.md,Makefile,Makefile.private,scripts/verify-website-build.sh,scripts/verify-docs-build.sh,scripts/w8-claim-inventory.sh,docs/sdk/,shared/lib/productNames.json,go:./internal/orgserver/dashboard/seamgen,go:./internal/orgserver/openapispec/openapibundle,go:./tools/adapterparitygen,go:./tools/guardcoveragegen	git-index	300	make verify-openapi verify-website-build verify-docs-build verify-w8-claims verify-adapter-parity-doc verify-guard-coverage-ts
 # drift:docs-index: the dated doc index step of ci-private.yml's adapter-parity-doc
 #   job (make verify-docs-index: docs/{plans,audits,handovers}/INDEX.md against a
 #   fresh render of tools/docsindexgen). Its own unit, not part of drift, so a
 #   change that touches only a dated doc runs this check alone. git-index: the
 #   generator lists the folders with git ls-files.
-drift:docs-index	-	docs/plans/,docs/audits/,docs/handovers/,tools/docsindexgen/,Makefile.private	git-index	15	make verify-docs-index
+drift:docs-index	-	docs/plans/,docs/audits/,docs/handovers/,tools/docsindexgen/,Makefile.private,go:./tools/docsindexgen	git-index	15	make verify-docs-index
 # website-tests: ci-private.yml's website worker tests.
 website-tests	-	website/	node	60	node --test --test-reporter=spec website/tools/test/*.test.mjs
 # aggregate-collector: the hosted aggregate collector's Worker tests
@@ -173,7 +184,7 @@ sdk:widget-node-24	-	sdk/widget/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	nod
 sdk:go	-	sdk/go/,sdk/contract/,scripts/ci/sdk.sh	-	120	bash scripts/ci/sdk.sh go
 sdk:install-strings	-	scripts/sdk-install-strings.py,scripts/test_sdk_install_strings.py,shared/lib/sdkCatalog.json,shared/lib/sdkCatalog.ts,docs/sdk/,sdk/python/README.md,sdk/typescript/README.md,sdk/widget/README.md,sdk/go/README.md,sdk/java/README.md,web/src/lib/planeaFirstRun.ts,web2/src/,webcloud/src/,examples/ai-apps/,website/pages-src/	python3.12	30	python3 -m unittest scripts/test_sdk_install_strings.py
 sdk:pack	-	sdk/,scripts/ci/sdk.sh,.github/workflows/npm-release.yml	python3.12,node22	120	bash scripts/ci/sdk.sh pack "${TMPDIR:-/tmp}/sdk-pack"
-sdk:e2e	-	sdk/,tests/sdke2e/,scripts/ci/sdk.sh,internal/obs/,internal/ingest/otlp/,internal/genaiattr/,internal/otelident/,internal/intelligence/cost/,internal/orgserver/gateway/,internal/orgserver/consumers/otlpapplier/,internal/orgserver/obstracestore/,internal/orgserver/sdkapi/,cmd/observer/obs_wire.go,cmd/observer/start.go,go.mod,go.sum	python3.12,node22	900	go run ./tests/sdke2e
+sdk:e2e	-	sdk/,tests/sdke2e/,scripts/ci/sdk.sh,internal/obs/,internal/ingest/otlp/,internal/genaiattr/,internal/otelident/,internal/intelligence/cost/,internal/orgserver/gateway/,internal/orgserver/consumers/otlpapplier/,internal/orgserver/obstracestore/,internal/orgserver/sdkapi/,cmd/observer/obs_wire.go,cmd/observer/start.go,go.mod,go.sum,go:./tests/sdke2e,go:./cmd/observer,go:./cmd/observer-org	python3.12,node22	900	go run ./tests/sdke2e
 
 # planea-e2e:unit: the AI Apps live e2e runner's unit tests (review P-36): the
 #   runner's pure parts and its safety checks (no provider contacted in a dry
@@ -200,11 +211,11 @@ planea-e2e:unit	-	scripts/planea-e2e/,examples/ai-apps/	python3.12	30	python3 -m
 #   toolchain tests run in the gate's tests/invariant unit (the runner does
 #   not set SBO_SKIP_TOOLCHAIN_TESTS). copylint reads Go, docs, website copy
 #   and the workflows, hence its when.
-govet:linux	-	*.go,go.mod,go.sum	-	300	go vet ./...
-govet:windows	-	*.go,go.mod,go.sum	-	360	GOOS=windows GOARCH=amd64 go vet ./...
-copylint	-	*.go,*.md,*.ts,*.tsx,go.mod,docs/,website/,deploy/,.github/workflows/,scripts/copylint/	-	60	go run ./scripts/copylint
-build:observer	-	*.go,go.mod,go.sum,internal/intelligence/dashboard/webapp/dist/	-	240	o="$(mktemp -d "${TMPDIR:-/tmp}/build.XXXXXX")" && trap 'rm -rf "$o"' EXIT && go build -trimpath -o "$o/observer" ./cmd/observer && GOOS=windows GOARCH=amd64 go build -trimpath -o "$o/antigravity-bridge.exe" ./cmd/antigravity-bridge && ls -l "$o"
-build:windows	-	*.go,go.mod,go.sum	-	480	GOOS=windows GOARCH=amd64 go build ./...
+govet:linux	-	*.go,go.mod,go.sum,go:./...	-	300	go vet ./...
+govet:windows	-	*.go,go.mod,go.sum,go:./...	-	360	GOOS=windows GOARCH=amd64 go vet ./...
+copylint	-	*.go,*.md,*.ts,*.tsx,go.mod,docs/,website/,deploy/,charts/,harness-gateway/,.github/workflows/,scripts/copylint/,go:./scripts/copylint	-	60	go run ./scripts/copylint
+build:observer	-	*.go,go.mod,go.sum,internal/intelligence/dashboard/webapp/dist/,go:./cmd/observer,go:./cmd/antigravity-bridge	-	240	o="$(mktemp -d "${TMPDIR:-/tmp}/build.XXXXXX")" && trap 'rm -rf "$o"' EXIT && go build -trimpath -o "$o/observer" ./cmd/observer && GOOS=windows GOARCH=amd64 go build -trimpath -o "$o/antigravity-bridge.exe" ./cmd/antigravity-bridge && ls -l "$o"
+build:windows	-	*.go,go.mod,go.sum,go:./...	-	480	GOOS=windows GOARCH=amd64 go build ./...
 # distro:*: ci.yml's distros job, one unit per matrix leg: build + proof +
 #   SBOM (scripts/build-distro.sh <d> --proof, with --out under $TMPDIR in
 #   place of bin/distro; distro-smoke.sh refuses a binary under /tmp, and a
@@ -214,10 +225,10 @@ build:windows	-	*.go,go.mod,go.sum	-	480	GOOS=windows GOARCH=amd64 go build ./..
 #   WSL and the cloud boxes have; the job's apparmor sysctl is the GitHub
 #   runner's). The full leg skips on a tree without cmd/observer/obs_wire.go
 #   (the public snapshot), as the job does.
-distro:minimal	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh	-	330	o="$(mktemp -d "${TMPDIR:-/var/tmp}/distro.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh minimal --proof --out "$o" && scripts/distro-smoke.sh "$o/observer-minimal-$(go env GOOS)-$(go env GOARCH)"
-distro:developer	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh	-	330	o="$(mktemp -d "${TMPDIR:-/var/tmp}/distro.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh developer --proof --out "$o" && scripts/distro-smoke.sh "$o/observer-developer-$(go env GOOS)-$(go env GOARCH)"
-distro:managed	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh	-	330	o="$(mktemp -d "${TMPDIR:-/var/tmp}/distro.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh managed --proof --out "$o" && scripts/distro-smoke.sh "$o/observer-managed-$(go env GOOS)-$(go env GOARCH)"
-distro:full	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh	-	360	if [ ! -f cmd/observer/obs_wire.go ]; then echo "distro full skipped, this tree has no cmd/observer/obs_wire.go (the public snapshot)"; exit 0; fi; o="$(mktemp -d "${TMPDIR:-/var/tmp}/distro.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh full --proof --out "$o" && scripts/distro-smoke.sh "$o/observer-full-$(go env GOOS)-$(go env GOARCH)"
+distro:minimal	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh,go:./cmd/observer,go:./cmd/observer-org,go:./cmd/sbo-components,go:./tests/distro,go:./web/compgen	-	330	o="$(mktemp -d "${TMPDIR:-/var/tmp}/distro.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh minimal --proof --out "$o" && scripts/distro-smoke.sh "$o/observer-minimal-$(go env GOOS)-$(go env GOARCH)"
+distro:developer	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh,go:./cmd/observer,go:./cmd/observer-org,go:./cmd/sbo-components,go:./tests/distro,go:./web/compgen	-	330	o="$(mktemp -d "${TMPDIR:-/var/tmp}/distro.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh developer --proof --out "$o" && scripts/distro-smoke.sh "$o/observer-developer-$(go env GOOS)-$(go env GOARCH)"
+distro:managed	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh,go:./cmd/observer,go:./cmd/observer-org,go:./cmd/sbo-components,go:./tests/distro,go:./web/compgen	-	330	o="$(mktemp -d "${TMPDIR:-/var/tmp}/distro.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh managed --proof --out "$o" && scripts/distro-smoke.sh "$o/observer-managed-$(go env GOOS)-$(go env GOARCH)"
+distro:full	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh,go:./cmd/observer,go:./cmd/observer-org,go:./cmd/sbo-components,go:./tests/distro,go:./web/compgen	-	360	if [ ! -f cmd/observer/obs_wire.go ]; then echo "distro full skipped, this tree has no cmd/observer/obs_wire.go (the public snapshot)"; exit 0; fi; o="$(mktemp -d "${TMPDIR:-/var/tmp}/distro.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh full --proof --out "$o" && scripts/distro-smoke.sh "$o/observer-full-$(go env GOOS)-$(go env GOARCH)"
 # installer:linux: ci.yml's installer job, Linux leg (the macOS and Windows
 #   legs stay on GitHub): shellcheck (pinned, gate-tools.tsv), the
 #   mxc-files.sh offline checks, then scripts/test-install.sh against a
@@ -228,13 +239,13 @@ distro:full	-	*.go,go.mod,go.sum,scripts/build-distro.sh,scripts/distro-smoke.sh
 #   already on PATH (a WSL box sees the Windows PATH, often with an npm
 #   install of observer; the GitHub runner has none), so the test runs with
 #   every PATH directory holding an observer left out.
-installer:linux	-	scripts/install.sh,scripts/test-install.sh,scripts/connect.sh,scripts/mxc-files.sh,scripts/test-mxc-files.sh,scripts/vendorsign/,internal/update/,scripts/ci/gate-tools.tsv	shellcheck,node	150	shellcheck scripts/install.sh scripts/test-install.sh && bash scripts/test-mxc-files.sh && vs="$(mktemp -d "${TMPDIR:-/tmp}/vendorsign.XXXXXX")" && trap 'rm -rf "$vs"' EXIT && go build -o "$vs/vendorsign" ./scripts/vendorsign && clean_path="$(printf '%s' "$PATH" | tr : '\n' | while IFS= read -r d; do if [ -n "$d" ] && [ ! -e "$d/observer" ]; then printf '%s:' "$d"; fi; done)" && PATH="${clean_path%:}" VENDORSIGN_BIN="$vs/vendorsign" bash scripts/test-install.sh
+installer:linux	-	scripts/install.sh,scripts/test-install.sh,scripts/connect.sh,scripts/mxc-files.sh,scripts/test-mxc-files.sh,scripts/vendorsign/,internal/update/,scripts/ci/gate-tools.tsv,go:./scripts/vendorsign,go:./cmd/observer,go:./cmd/antigravity-bridge	shellcheck,node	150	shellcheck scripts/install.sh scripts/test-install.sh && bash scripts/test-mxc-files.sh && vs="$(mktemp -d "${TMPDIR:-/tmp}/vendorsign.XXXXXX")" && trap 'rm -rf "$vs"' EXIT && go build -o "$vs/vendorsign" ./scripts/vendorsign && clean_path="$(printf '%s' "$PATH" | tr : '\n' | while IFS= read -r d; do if [ -n "$d" ] && [ ! -e "$d/observer" ]; then printf '%s:' "$d"; fi; done)" && PATH="${clean_path%:}" VENDORSIGN_BIN="$vs/vendorsign" bash scripts/test-install.sh
 # drift:plugins: ci.yml's plugins-build-drift job (web's npm ci, then make
 #   verify-plugins-build, then the plugins-repo assembly self-check).
 #   plugingen runs the real observer init registrars (about 150 packages
 #   of this module), so any Go change triggers it. own-tree: npm ci writes
 #   node_modules into the tree.
-drift:plugins	-	*.go,go.mod,go.sum,plugins/,scripts/verify-plugins-build.sh,scripts/assemble-plugins-repo.sh,web/package.json,package.json,package-lock.json,Makefile	node,own-tree	360	cd web && npm ci && cd .. && make verify-plugins-build && bash scripts/assemble-plugins-repo.sh --self-check
+drift:plugins	-	*.go,go.mod,go.sum,plugins/,npm/observer/package.json,scripts/verify-plugins-build.sh,scripts/assemble-plugins-repo.sh,web/package.json,package.json,package-lock.json,Makefile,go:./plugins/plugingen	node,own-tree	360	cd web && npm ci && cd .. && make verify-plugins-build && bash scripts/assemble-plugins-repo.sh --self-check
 # drift:taxonomy: ci.yml's taxonomy-build-drift job (web's npm ci, then its
 #   seven make verify-* steps in order, one make stopping at the first
 #   failure as the job stops at its first failed step); its webcloud step is
@@ -265,5 +276,5 @@ model-pricing-pg	-	model-pricing/go.mod,model-pricing/go.sum,model-pricing/inter
 # image:full, image:core: ci-private.yml's org-image-proof job, one unit per
 #   matrix leg (scripts/build-distro.sh --image <i> --proof: build, proof,
 #   SBOM), with --out under $TMPDIR in place of bin/distro.
-image:full	-	*.go,go.mod,go.sum,scripts/build-distro.sh	-	420	o="$(mktemp -d "${TMPDIR:-/tmp}/image.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh --image full --proof --out "$o"
-image:core	-	*.go,go.mod,go.sum,scripts/build-distro.sh	-	360	o="$(mktemp -d "${TMPDIR:-/tmp}/image.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh --image core --proof --out "$o"
+image:full	-	*.go,go.mod,go.sum,scripts/build-distro.sh,go:./cmd/observer,go:./cmd/observer-org,go:./cmd/sbo-components,go:./web/compgen	-	420	o="$(mktemp -d "${TMPDIR:-/tmp}/image.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh --image full --proof --out "$o"
+image:core	-	*.go,go.mod,go.sum,scripts/build-distro.sh,go:./cmd/observer,go:./cmd/observer-org,go:./cmd/sbo-components,go:./web/compgen	-	360	o="$(mktemp -d "${TMPDIR:-/tmp}/image.XXXXXX")" && trap 'rm -rf "$o"' EXIT && scripts/build-distro.sh --image core --proof --out "$o"

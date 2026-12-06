@@ -8,13 +8,20 @@ import {
   AUTO_START_SECONDS,
   COUNTDOWN_ACTIONS,
   PROVIDER_NAME,
+  SIGNED_OUT_COPY,
+  SIGNED_OUT_PATH,
   SIGN_IN_COPY,
   WORKOS_START_PATH,
   autoStarts,
   countdownText,
   otherVariant,
   signInErrorNotice,
+  signOutDestination,
+  signOutOutcome,
+  signedInNotice,
+  signedOut,
   startUrl,
+  switchAccountUrl,
   type SignInVariant,
 } from "./signInModel.ts";
 
@@ -85,8 +92,99 @@ test("a code the callback sends back explains itself; anything else shows nothin
     assert.match(n?.body ?? "", /your account is ready|it is ready/);
   }
   assert.equal(signInErrorNotice("?signin_error=provider_error")?.title, "Sign-in was cancelled.");
+  // S3: a step-up on a session that ended meanwhile lands here.
+  assert.equal(signInErrorNotice("?signin_error=session_ended")?.title, "Your session ended.");
+  assert.match(signInErrorNotice("?signin_error=session_ended")?.body ?? "", /nothing was changed/);
   assert.equal(signInErrorNotice(""), null);
   assert.equal(signInErrorNotice("?signin_error=internal"), null);
   assert.equal(signInErrorNotice("?signin_error=toString"), null);
   assert.equal(signInErrorNotice("?return_to=%2Fportal%2Fx"), null);
+});
+
+// --- sign-out (PORTAL-LOGOUT-1) ---------------------------------------------
+
+test("signedOut reads signed_out=1 only", () => {
+  assert.equal(signedOut("?signed_out=1"), true);
+  assert.equal(signedOut("?signed_out=0"), false);
+  assert.equal(signedOut(""), false);
+  assert.equal(signedOut("?signin_error=state_mismatch"), false);
+});
+
+test("switching account starts a sign-in with reauth=1", () => {
+  assert.equal(switchAccountUrl(null), `${WORKOS_START_PATH}?reauth=1`);
+  assert.equal(switchAccountUrl("/portal/orgs/new"), `${WORKOS_START_PATH}?reauth=1&return_to=%2Fportal%2Forgs%2Fnew`);
+  assert.equal(switchAccountUrl("https://evil.example/"), `${WORKOS_START_PATH}?reauth=1`);
+});
+
+// [logout_url, want]
+const SIGN_OUT_CASES: Array<[string | null | undefined, string]> = [
+  [
+    "https://api.workos.com/user_management/sessions/logout?session_id=session_1&return_to=https%3A%2F%2Fcloud.superbased.app%2Fportal%2F%3Fsigned_out%3D1",
+    "https://api.workos.com/user_management/sessions/logout?session_id=session_1&return_to=https%3A%2F%2Fcloud.superbased.app%2Fportal%2F%3Fsigned_out%3D1",
+  ],
+  [undefined, SIGNED_OUT_PATH],
+  [null, SIGNED_OUT_PATH],
+  ["", SIGNED_OUT_PATH],
+  ["javascript:alert(1)", SIGNED_OUT_PATH],
+  ["http://api.workos.com/user_management/sessions/logout", SIGNED_OUT_PATH],
+  ["https://user:pass@api.workos.com/x", SIGNED_OUT_PATH],
+  ["/relative", SIGNED_OUT_PATH],
+];
+for (const [logoutUrl, want] of SIGN_OUT_CASES) {
+  test(`signOutDestination(${String(logoutUrl)})`, () => {
+    assert.equal(signOutDestination(logoutUrl), want);
+  });
+}
+
+test("the signed-out page offers a different account", () => {
+  assert.equal(SIGNED_OUT_COPY.title, "Signed out");
+  assert.match(SIGNED_OUT_COPY.switchAccount, /different account/);
+});
+
+test("a forced sign-in the provider did not ask for, and a different account, explain themselves (r4 S1)", () => {
+  const n = signInErrorNotice("?signin_error=reauth_not_performed");
+  assert.match(n?.title ?? "", new RegExp(`${PROVIDER_NAME} did not ask you to sign in again`));
+  assert.match(n?.body ?? "", /Sign out/);
+  assert.match(n?.body ?? "", new RegExp(`signs you out of ${PROVIDER_NAME}`));
+  assert.equal(signInErrorNotice("?signin_error=reauth_mismatch")?.title, "That was a different account.");
+  assert.match(signInErrorNotice("?signin_error=reauth_mismatch")?.body ?? "", /nothing was changed/);
+});
+
+test("only the codes a signed-in browser is sent back with are signed-in notices", () => {
+  const n = signedInNotice("?signin_error=reauth_not_performed");
+  assert.ok(n);
+  assert.equal(n.signOutFirst, true);
+  assert.equal(n.title, signInErrorNotice("?signin_error=reauth_not_performed")?.title);
+  assert.equal(signedInNotice("?signin_error=reauth_mismatch")?.signOutFirst, false);
+  for (const code of ["session_ended", "transaction_missing", "provider_error", "internal", "toString"]) {
+    assert.equal(signedInNotice(`?signin_error=${code}`), null, code);
+  }
+  assert.equal(signedInNotice(""), null);
+});
+
+test("a forced leg the console cannot sign out of does not promise the sign-out ends it (r5 nit)", () => {
+  const n = signedInNotice("?signin_error=reauth_not_performed_no_signout");
+  assert.ok(n);
+  // The sign-out cannot end the provider's session, so it is not the first
+  // action, and the copy does not say it signs you out of the provider.
+  assert.equal(n.signOutFirst, false);
+  assert.match(n.title, new RegExp(`${PROVIDER_NAME} did not ask you to sign in again`));
+  assert.doesNotMatch(n.body, new RegExp(`signs you out of ${PROVIDER_NAME}`));
+  assert.match(n.body, /cannot end that/);
+  assert.match(n.body, /close every window of this browser/);
+});
+
+test("a sign-out from a notice that failed stays, and one that worked leaves (r5 nit)", async () => {
+  assert.deepEqual(await signOutOutcome(async () => null), { destination: SIGNED_OUT_PATH });
+  assert.deepEqual(await signOutOutcome(async () => "https://auth.example/logout?session_id=s"), {
+    destination: "https://auth.example/logout?session_id=s",
+  });
+  // Before the fix a failed sign-out still went to the signed-out page,
+  // which says it signed out, with the provider's session untouched.
+  const failed = await signOutOutcome(async () => {
+    throw new Error("network down");
+  });
+  assert.ok("error" in failed);
+  assert.match(failed.error, /network down/);
+  assert.match(failed.error, /still signed in/);
 });

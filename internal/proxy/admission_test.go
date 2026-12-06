@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/models"
+	"github.com/marmutapp/superbased-observer/internal/promptturn"
 )
 
 // TestAdmissionViewNode is the node half of finding H1 (L-180): the proxy's
@@ -64,9 +66,9 @@ func TestAdmissionViewNode(t *testing.T) {
 			want: "the doc",
 		},
 		{
-			name: "anthropic pdf document is unaccounted", provider: models.ProviderAnthropic,
+			name: "anthropic pdf document that does not decode is unaccounted", provider: models.ProviderAnthropic,
 			body: `{"messages":[{"role":"user","content":[{"type":"document","source":{"type":"base64","media_type":"application/pdf","data":"x"}},{"type":"text","text":"summarise"}]}]}`,
-			want: "summarise", wantUnacc: []string{"block:document:base64"},
+			want: "summarise", wantUnacc: []string{"block:document:base64:application/pdf:malformed"},
 		},
 		{
 			name: "anthropic image-only turn is unaccounted, not skipped", provider: models.ProviderAnthropic,
@@ -103,7 +105,7 @@ func TestAdmissionViewNode(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			v := admissionView(tt.provider, []byte(tt.body))
+			v := admissionView(tt.provider, []byte(tt.body), promptturn.ViewOptions{})
 			got := ""
 			if len(v.Units) > 0 {
 				got = v.Units[0]
@@ -112,6 +114,29 @@ func TestAdmissionViewNode(t *testing.T) {
 				t.Errorf("admissionView = %q, %q; want %q, %q", got, v.Unaccounted, tt.want, tt.wantUnacc)
 			}
 		})
+	}
+}
+
+// TestAdmissionFileOptions (r3 files S6): the node reads an attached
+// document by default, and [observability.admission] read_files = false
+// (AdmissionSkipDocuments) leaves it unaccounted, as the org gateway's
+// file_reading = off does; plain text is read either way.
+func TestAdmissionFileOptions(t *testing.T) {
+	html := base64.StdEncoding.EncodeToString([]byte("<p>the plan</p>"))
+	text := base64.StdEncoding.EncodeToString([]byte("notes"))
+	body := `{"input":[{"role":"user","content":[{"type":"input_file","filename":"a.html","file_data":"data:text/html;base64,` + html +
+		`"},{"type":"input_file","filename":"n.txt","file_data":"data:text/plain;base64,` + text + `"}]}]}`
+	on := admissionView(models.ProviderOpenAI, []byte(body), admissionFileOptions(false))
+	if len(on.Units) == 0 || !strings.Contains(on.Units[0], "the plan") || len(on.Unaccounted) != 0 {
+		t.Fatalf("default: units %q unaccounted %q, want the document read", on.Units, on.Unaccounted)
+	}
+	off := admissionView(models.ProviderOpenAI, []byte(body), admissionFileOptions(true))
+	if len(off.Units) == 0 || strings.Contains(off.Units[0], "the plan") || !strings.Contains(off.Units[0], "notes") ||
+		!slices.Equal(off.Unaccounted, []string{"block:input_file:text/html:off"}) {
+		t.Fatalf("read_files off: units %q unaccounted %q", off.Units, off.Unaccounted)
+	}
+	if admissionFileOptions(false).Cache == nil {
+		t.Fatal("no file cache on the node's view")
 	}
 }
 

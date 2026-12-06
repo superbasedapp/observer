@@ -34,7 +34,7 @@ def test_gate(env, tty, want):
 
 
 L = "http://127.0.0.1:8081/apps/traces?trace=" + TID
-O = "https://u-k7x2.superbased.app/trajectories?trace=" + TID
+O = "https://u-k7x2.superbased.app/trajectories?trace=" + TID + "&model_calls=any"
 
 
 @pytest.mark.parametrize(
@@ -52,6 +52,13 @@ O = "https://u-k7x2.superbased.app/trajectories?trace=" + TID
 )
 def test_decide(outcomes, bases, want):
     assert FT.decide(TID, outcomes, bases) == want
+
+
+def test_online_link_is_the_explorer_canonical_link():
+    assert FT.link("online", TID, BASES, "support bot") == (
+        "https://u-k7x2.superbased.app/trajectories?trace=" + TID + "&service=support+bot&model_calls=any"
+    )
+    assert FT.link("local", TID, BASES, "support bot") == L
 
 
 def test_refusal_replaces_the_link():
@@ -136,11 +143,12 @@ def held_file(tmp_path, monkeypatch, gateway, dashboard="https://u-k7x2.superbas
 def test_online_link_from_the_sdk_file(tty, stub, tmp_path, monkeypatch, capsys):
     stub.route("POST", "/v1/traces", body={})
     held_file(tmp_path, monkeypatch, stub.url)
-    sb.init()
+    sb.init(service_name="first-trace-app")
     with sb.span("x") as sp:
         tid = format(sp.get_span_context().trace_id, "032x")
     assert sb.flush(5)
-    assert lines(capsys) == [FT.PREFIX + "https://u-k7x2.superbased.app/trajectories?trace=" + tid]
+    want = "https://u-k7x2.superbased.app/trajectories?trace=" + tid + "&service=first-trace-app&model_calls=any"
+    assert lines(capsys) == [FT.PREFIX + want]
 
 
 def test_online_refusal_in_place_of_the_link(tty, stub, tmp_path, monkeypatch, capsys):

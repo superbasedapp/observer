@@ -32,8 +32,13 @@
 # and the variable set, so those suites share one build instead of each
 # running go build ./cmd/observer. Each suite logs the path and mtime.
 #
-# -gcflags turns checkptr off for modernc.org/... only (D-604); the race
-# detector still instruments it.
+# -gcflags (race_gcflags) is for modernc.org/... only, the pure-Go SQLite:
+# checkptr off (D-604) and the race detector's instrumentation off. Every
+# package of this module, the standard library and every other dependency
+# stays instrumented. It is the same value tools/testrunner gives a -race
+# unit (units.RaceGcflags, which says what detection it gives up and what
+# it buys; docs/security.md GATE-SPEED-1). SBO_TESTRUNNER_RACE_SQLITE=1
+# instruments the engine too, as before 2026-12-04.
 set -euo pipefail
 export LC_ALL=C
 
@@ -43,6 +48,10 @@ repo_root="$(cd "${script_dir}/../.." && pwd)"
 cd "${repo_root}"
 
 module="$(go list -m)"
+race_gcflags='modernc.org/...=-d=checkptr=0 -race=false'
+if [[ "${SBO_TESTRUNNER_RACE_SQLITE:-0}" == "1" ]]; then
+  race_gcflags='modernc.org/...=-d=checkptr=0'
+fi
 read -r -a pkgs <<<"$("${script_dir}/go-test-shards.sh" list "${index}" "${count}")"
 if [[ ${#pkgs[@]} -eq 0 ]]; then
   echo "::notice::shard ${index} of ${count} has no packages"
@@ -132,7 +141,7 @@ run_split_units() {
     if [[ "${pkg}" == "${module}" ]]; then rel="."; else rel="${pkg#"${module}"/}"; fi
     flag="$(go run ./scripts/ci/cipkgs split "${rel}" "${i}" "${k}")" || { echo "::error::cipkgs split ${rel} ${i} ${k} failed"; urc=1; continue; }
     args=(-timeout 90m)
-    if [[ -n "${race_want[$pkg]:-}" ]]; then args+=(-race -gcflags='modernc.org/...=-d=checkptr=0'); fi
+    if [[ -n "${race_want[$pkg]:-}" ]]; then args+=(-race -gcflags="${race_gcflags}"); fi
     if [[ "${replay}" -eq 0 || -n "${fresh_want[$pkg]:-}" ]]; then args+=(-count=1); fi
     [[ -n "${flag}" ]] && args+=("${flag}")
     echo "split unit ${u}: go test ${args[*]:0:4} ... (${#flag}-byte selector)"
@@ -152,10 +161,10 @@ if [[ ${#split_units[@]} -gt 0 ]]; then
   split_pid=$!
 fi
 if [[ ${#race_fresh[@]} -gt 0 ]]; then
-  go test -race -count=1 -gcflags='modernc.org/...=-d=checkptr=0' -timeout 90m "${race_fresh[@]}" || rc=1
+  go test -race -count=1 -gcflags="${race_gcflags}" -timeout 90m "${race_fresh[@]}" || rc=1
 fi
 if [[ ${#race_replay[@]} -gt 0 ]]; then
-  go test -race -gcflags='modernc.org/...=-d=checkptr=0' -timeout 90m "${race_replay[@]}" || rc=1
+  go test -race -gcflags="${race_gcflags}" -timeout 90m "${race_replay[@]}" || rc=1
 fi
 if [[ ${#plain_fresh[@]} -gt 0 ]]; then
   go test -count=1 -timeout 90m "${plain_fresh[@]}" || rc=1

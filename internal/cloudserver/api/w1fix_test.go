@@ -291,9 +291,11 @@ func TestLoginReauthStartForcesFreshAuthKitSignIn(t *testing.T) {
 				t.Fatalf("start%s: authorize URL malformed: %v", tc.query, q)
 			}
 
-			// The callback: only the forced leg's session records when the
-			// person authenticated.
-			cb := h.callback(t, hc, newCode(fmt.Sprintf("reauth-rita-%d", i)), state)
+			// The callback, with no AuthKit session id: nothing but the
+			// forced leg tells a typed sign-in from one AuthKit answered
+			// from its own session, so only the forced leg's session
+			// records when the person authenticated (STEPUP-3).
+			cb := h.callback(t, hc, newCodeWithSession(fmt.Sprintf("reauth-rita-%d", i), ""), state)
 			if cb.StatusCode != http.StatusSeeOther {
 				t.Fatalf("callback status=%d body=%s", cb.StatusCode, readAll(cb))
 			}
@@ -306,15 +308,21 @@ func TestLoginReauthStartForcesFreshAuthKitSignIn(t *testing.T) {
 			if err != nil || !bp.Valid {
 				t.Fatalf("introspect: valid=%v err=%v", bp.Valid, err)
 			}
-			at, err := h.store.BrowserSessionAuthTime(ctx, bp.AccountID, bp.SessionID)
+			times, err := h.store.BrowserSessionAuthTimes(ctx, bp.AccountID, bp.SessionID)
 			if err != nil {
-				t.Fatalf("BrowserSessionAuthTime: %v", err)
+				t.Fatalf("BrowserSessionAuthTimes: %v", err)
 			}
-			if tc.forced && (at.IsZero() || time.Since(at) > time.Minute) {
-				t.Fatalf("forced sign-in recorded authentication time %v, want about now", at)
+			if tc.forced && (times.SignedIn.IsZero() || time.Since(times.SignedIn) > time.Minute) {
+				t.Fatalf("forced sign-in recorded signed-in time %v, want about now", times.SignedIn)
 			}
-			if !tc.forced && !at.IsZero() {
-				t.Fatalf("ordinary sign-in recorded authentication time %v; AuthKit may have answered it from its own session", at)
+			if tc.forced && (times.Forced.IsZero() || time.Since(times.Forced) > time.Minute) {
+				t.Fatalf("forced sign-in recorded authentication time %v, want about now", times.Forced)
+			}
+			if !tc.forced && !times.SignedIn.IsZero() {
+				t.Fatalf("ordinary sign-in recorded signed-in time %v; AuthKit may have answered it from its own session", times.SignedIn)
+			}
+			if !tc.forced && !times.Forced.IsZero() {
+				t.Fatalf("ordinary sign-in recorded a forced authentication time %v; AuthKit may have answered it from its own session", times.Forced)
 			}
 			if loc := cb.Header.Get("Location"); tc.query != "" && strings.Contains(tc.query, "return_to") && loc != resume {
 				t.Fatalf("callback Location=%q, want the issuer's authorize request %q", loc, resume)

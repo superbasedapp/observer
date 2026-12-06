@@ -81,6 +81,15 @@ export {
 } from "./admit.js";
 import { admitStats, resetAdmitStats } from "./admit.js";
 export {
+  admitOutput,
+  OUTPUT_CHECK_MAX_BODY_BYTES,
+  OUTPUT_TOO_LARGE,
+  parseOutputVerdict,
+  SDK_ADMIT_OUTPUT_PATH,
+  type AdmitOutputOptions,
+  type OutputVerdict,
+} from "./admitoutput.js";
+export {
   DEFAULT_DISCOVER_TIMEOUT_MS,
   DEFAULT_ENDPOINT,
   DEFAULT_EXPORT_TIMEOUT_MS,
@@ -177,6 +186,8 @@ export {
   GatewayNotConfiguredError,
   GatewayRefusalError,
   anthropicOptions,
+  ADMIT_VERDICT_HEADER,
+  admitVerdictHeaders,
   gatewayBaseUrl,
   gatewayClientKey,
   gatewayEndpoint,

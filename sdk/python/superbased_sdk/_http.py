@@ -149,6 +149,12 @@ def _opener(loopback: bool) -> Any:
 # a control answer is bounded at 32 MiB.
 ADMIT_BODY_CAP = 1 << 20
 CONTROL_BODY_CAP = 32 << 20
+# The output check's verdict carries the redacted answer: up to the route's
+# 512 KiB request cap of text, which JSON escaping can grow several times
+# (a \u escape is six bytes per character). A body cut at ADMIT_BODY_CAP
+# fails to parse, and a bad response releases the answer under the default
+# fail-open, so this route reads up to 8 MiB.
+OUTPUT_BODY_CAP = 8 << 20
 
 
 def read_bounded(resp: Any, deadline: float, cap: int) -> bytes:

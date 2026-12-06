@@ -30,11 +30,14 @@ const (
 	MetricDeletionBlocked      = "sbci_deletion_blocked_total"
 	MetricDeletionBlockedOpen  = "sbci_deletion_blocked_open"
 	MetricDeletionOpenReadOK   = "sbci_deletion_blocked_open_read_ok"
+	MetricPortalAuthTimeClaims = "sbci_portal_auth_time_claims_total"
 	metricLabelEvent           = "event"
 	metricLabelResult          = "result"
 	metricLabelReason          = "reason"
 	metricLabelPriceKnown      = "price_known"
 	metricLabelKind            = "kind"
+	metricLabelLeg             = "leg"
+	metricLabelClaim           = "claim"
 	metricTypeCounter          = "counter"
 	metricTypeGauge            = "gauge"
 	deletionOpenReadUnknownVal = -1
@@ -51,6 +54,7 @@ var metrics = []metricInfo{
 	{MetricAuditRowsSuppressed, "Audit rows not written because an identical row from the same source was written inside the event's window (counted in sbci_audit_events_total and carried on the next written row).", metricTypeCounter, ProcessAPI},
 	{MetricWebhookDeliveries, "Paddle webhook deliveries by result (accepted, refused, failed) and closed reason.", metricTypeCounter, ProcessAPI},
 	{MetricBindingRefused, "Paddle subscription bindings refused, by closed reason and whether the price is one this deployment sells.", metricTypeCounter, ProcessAPI},
+	{MetricPortalAuthTimeClaims, "Verified AuthKit sign-ins and step-ups by whether the access token carried auth_time (present, clamped: ahead of our clock within a minute, implausible: further ahead or after the token was minted, read as absent, absent). Carries no token, subject or time.", metricTypeCounter, ProcessAPI},
 	{MetricDeletionBlocked, "Org deletions and account follow-ups the deletion driver blocked, by kind and closed reason.", metricTypeCounter, ProcessWorker},
 	{MetricDeletionBlockedOpen, "Deletion requests currently blocked, by kind (refreshed every driver pass).", metricTypeGauge, ProcessWorker},
 	{MetricDeletionOpenReadOK, "1 when the last blocked-deletion count read succeeded, 0 when it failed, -1 before the first read.", metricTypeGauge, ProcessWorker},
@@ -97,6 +101,11 @@ func New(p Process) *Registry {
 		for _, reason := range bindingRefusalReasons {
 			for _, known := range []string{"false", "true"} {
 				add(MetricBindingRefused, metricLabelReason, reason, metricLabelPriceKnown, known)
+			}
+		}
+		for _, leg := range authTimeLegs {
+			for _, claim := range authTimeClaims {
+				add(MetricPortalAuthTimeClaims, metricLabelLeg, leg, metricLabelClaim, claim)
 			}
 		}
 	case ProcessWorker:
@@ -154,6 +163,31 @@ func (r *Registry) WebhookDelivery(result, reason string) {
 // BindingRefused counts one refused Paddle binding.
 func (r *Registry) BindingRefused(reason string, priceKnown bool) {
 	r.inc(MetricBindingRefused, metricLabelReason, BindingRefusalLabel(reason), metricLabelPriceKnown, strconv.FormatBool(priceKnown))
+}
+
+// The closed label values of MetricPortalAuthTimeClaims.
+const (
+	AuthTimeLegSignIn = "sign_in"
+	AuthTimeLegStepUp = "step_up"
+)
+
+var (
+	authTimeLegs   = []string{AuthTimeLegSignIn, AuthTimeLegStepUp}
+	authTimeClaims = []string{"present", "clamped", "implausible", "absent"}
+)
+
+// PortalAuthTimeClaim counts one verified AuthKit token by leg (sign_in,
+// step_up) and what it said about auth_time (present, clamped, implausible,
+// absent; the identity package's AuthTimeClaim labels). A value outside the
+// closed sets is counted as "other", so a caller can never mint a series.
+func (r *Registry) PortalAuthTimeClaim(leg, claim string) {
+	if !slices.Contains(authTimeLegs, leg) {
+		leg = Other
+	}
+	if !slices.Contains(authTimeClaims, claim) {
+		claim = Other
+	}
+	r.inc(MetricPortalAuthTimeClaims, metricLabelLeg, leg, metricLabelClaim, claim)
 }
 
 // DeletionBlocked counts one request the deletion driver blocked.

@@ -76,6 +76,16 @@ export interface PlaneASpan {
    *  instrumentation recorded (decision L-455), else absent: the view shows
    *  "model call seen, not instrumented", unpriced, with no model or tokens. */
   uninstrumented_model_call?: string;
+  /** Which fix fits that call (internal/genaiattr MissedCallHint:
+   *  vercel_ai_sdk | nodejs | python | generic); absent from an older server,
+   *  which reads as generic. */
+  uninstrumented_hint?: string;
+  /** A Vercel AI SDK call recorded with no model under it
+   *  (genaiattr.UnrecordedAISDKCalls). */
+  ai_sdk_no_model?: boolean;
+  /** The refusal code of a call the AI gateway refused that this span
+   *  stands for (CV3-11, org only): the tree shows it refused, not served. */
+  gateway_refusal?: string;
 }
 
 /** The trace header line's fields. `email` (who pushed it) exists only on

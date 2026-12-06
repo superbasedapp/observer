@@ -97,6 +97,11 @@ func nodeHeadRows() []Component {
 				// internal/termchart (the `observer chart` renderer, P-228
 				// phase 1a): colour per call and locale-independent widths.
 				"github.com/fatih/color", "github.com/mattn/go-runewidth",
+				// internal/docextract (the text extractor the prompt
+				// admission's attached-file check runs, through
+				// internal/promptturn) tokenizes HTML with x/net/html: a
+				// parser, no network (v1.49.0 gate fix).
+				"golang.org/x/net",
 			},
 			Surface: Surface{
 				FilesWritten: []string{

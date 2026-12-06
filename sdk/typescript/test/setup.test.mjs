@@ -26,6 +26,15 @@ import { deadUrl, reset, startStub } from "./helpers.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const pkgRoot = join(here, "..");
 const contractDir = process.env.SUPERBASED_CONTRACT_DIR || join(here, "..", "..", "contract");
+/** setup --json's one document (v1.49.0, CV2-8): exactly one JSON line on stdout. */
+function oneDocument(text) {
+  const lines = text.split("\n").filter(Boolean);
+  assert.equal(lines.length, 1, `one JSON document on stdout, got ${lines.length} lines`);
+  const doc = JSON.parse(lines[0]);
+  assert.deepEqual(Object.keys(doc), ["api_version", "command", "ok", "exit", "phases", "result", "error"]);
+  return doc;
+}
+
 const load = (f) => (existsSync(join(contractDir, f)) ? JSON.parse(readFileSync(join(contractDir, f), "utf8")) : null);
 const CASES = load("setup-cases.json");
 const FX = CASES
@@ -244,7 +253,9 @@ async function runScenario(sc) {
     thrown,
     stdout: out.text(),
     stderr: err.text(),
-    json: (sc.flags ?? []).includes("--json") ? out.text().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [],
+    // --json (v1.49.0, CV2-8): exactly one document on stdout; its phases[] are what these tests read.
+    json: (sc.flags ?? []).includes("--json") ? oneDocument(out.text()).phases : [],
+    doc: (sc.flags ?? []).includes("--json") ? oneDocument(out.text()) : null,
     logs,
     asks,
     opened,
@@ -478,7 +489,8 @@ test("the wire: the create body, the poll bearer, the redeem body and the file's
   assert.equal(r.json.find((e) => e.phase === "credential").written, true);
   const done = r.json.at(-1);
   assert.equal(done.exit, 0);
-  assert.match(done.trace_url, /^https:\/\/u-k7x2\.superbased\.app\/trajectories\?trace=[0-9a-f]{32}$/);
+  // CV3-3: Explorer on the trace, this app's service, traces without a model call shown, the arrival card.
+  assert.match(done.trace_url, /^https:\/\/u-k7x2\.superbased\.app\/trajectories\?trace=[0-9a-f]{32}&service=[a-z0-9-]+&model_calls=any&from=connect$/);
   assert.deepEqual(r.installs, [["npm", "install", "@superbased/sdk@^0.2.0", "@arizeai/openinference-instrumentation-openai"]]);
   assert.deepEqual(r.opened, [FX.create.responses.created.body.approve_url]);
   // The hello span: its name, the SDK-owned key, and no content.
@@ -657,13 +669,14 @@ test("AA-14: the reporter folds people lines after the guard, never a JSON line"
   rep.warn(LONG_HELP);
   rep.warn(LONG_HELP, false);
   rep.event("hello", { message: LONG_HELP });
+  rep.finish("setup", 0);
   const people = err.text().split("\n").filter(Boolean);
   assert.ok(!err.text().includes("FAKE-sdk-key-secret") && err.text().includes("[redacted]"));
   assert.ok(people.slice(0, -1).every((l) => l.length <= 40 || l.trim().split(/\s+/).length === 1), people.join("\n"));
   assert.equal(people.at(-1), LONG_HELP, "fold false: as it is");
   const events = out.text().split("\n").filter(Boolean);
-  assert.equal(events.length, 1, "the JSON line is never folded");
-  assert.equal(JSON.parse(events[0]).message, LONG_HELP);
+  assert.equal(events.length, 1, "the JSON document is never folded");
+  assert.equal(JSON.parse(events[0]).phases[0].message, LONG_HELP);
 });
 
 // --- hello, idempotence, forget, status ---------------------------------------
@@ -741,6 +754,7 @@ test("the redactor: a registered secret and its secret half never pass", async (
   rep.secret("00000000000000000000000000000001.FAKE-sdk-key-secret");
   rep.say("x 00000000000000000000000000000001.FAKE-sdk-key-secret y");
   rep.event("e", { v: "FAKE-sdk-key-secret" });
+  rep.finish("setup", 0);
   assert.ok(!out.text().includes("FAKE-sdk-key-secret"));
   assert.equal(rep.redactions, 2);
 });
@@ -912,7 +926,7 @@ test("the bin: superbased-sdk setup --status runs from dist/setup/cli.js", { ski
     env.SUPERBASED_NODE_URL = "http://127.0.0.1:9";
     const r = spawnSync(join(pkgRoot, "dist", "setup", "cli.js"), ["setup", "--status", "--json"], { encoding: "utf8", env, cwd: dir });
     assert.equal(r.status, 0, r.stderr);
-    const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
+    const lines = oneDocument(r.stdout).phases;
     assert.deepEqual(lines.map((l) => l.phase), ["status", "done"]);
     assert.equal(lines[0].present, false);
     const pkg = JSON.parse(readFileSync(join(pkgRoot, "package.json"), "utf8"));
@@ -945,4 +959,73 @@ test("the AI Apps seam lines: setup pins the minted org policy key and writes th
   assert.deepEqual(seamLinesFor(redeemOutcome(201, FX.redeem.responses.minted.body)), []);
   // Nor without the app the key is bound to (an unbound key, finding L1a).
   assert.deepEqual(seamLinesFor(redeemOutcome(201, { ...body, service: "" })), []);
+});
+
+// --- v1.49.0 lane sdk (CV2-8, CV3-3) -------------------------------------------
+
+test("--dry-run --json: plans, prints the install and next steps, sends nothing", { skip: !unix && "unix" }, async () => {
+  const r = await runScenario({ flags: ["--online", "--dry-run", "--json"], machine: null });
+  assert.equal(r.exit, 0, r.stderr);
+  assert.deepEqual(r.json.map((e) => e.phase), ["detect", "destination", "install", "next", "done"]);
+  assert.equal(r.doc.ok, true);
+  assert.equal(r.doc.result.dry_run, true);
+  assert.equal(r.doc.error, null);
+  assert.equal(r.helloSent, false, "no hello");
+  assert.equal(r.createBodies.length, 0, "no sign-in request");
+  assert.equal(r.installs.length, 0, "nothing installed");
+  assert.equal(r.fileWritten, false, "no key file");
+  assert.match(r.stderr, /Install: npm install/);
+});
+
+test("--json: an error is the document's error, its code in the table", { skip: !unix && "unix" }, async () => {
+  const { SETUP_ERROR_CODES, DEVICE_CODES } = await import("../dist/esm/setup/args.js");
+  const r = await runScenario({ flags: ["--online", "--json", "--no-install"], machine: null, redeem: "not_a_member" });
+  assert.equal(r.doc.ok, false);
+  assert.equal(r.doc.exit, r.exit);
+  assert.ok(r.doc.error && r.doc.error.code, JSON.stringify(r.doc));
+  assert.ok(r.doc.error.code in SETUP_ERROR_CODES || DEVICE_CODES.includes(r.doc.error.code), r.doc.error.code);
+  const u = await runScenario({ flags: ["--json", "--bogus"], machine: null });
+  assert.equal(u.doc.error.code, "usage");
+  assert.equal(SETUP_ERROR_CODES.usage.exit, u.exit);
+});
+
+test("setup's error codes are the contract's (one vocabulary with the Python setup)", async () => {
+  const { SETUP_ERROR_CODES } = await import("../dist/esm/setup/args.js");
+  const contract = JSON.parse(readFileSync(new URL("../../contract/setup-error-codes.json", import.meta.url), "utf8"));
+  assert.deepEqual(SETUP_ERROR_CODES, contract.error_codes);
+  const { DESTINATION_ROWS } = await import("../dist/esm/setup/plan.js");
+  // Every plan row that can stop (no destination) is a code in the table.
+  for (const id of ["local_not_running", "local_no_observer", "observer_not_running"]) {
+    assert.ok(DESTINATION_ROWS.some((r) => r.id === id), id);
+    assert.ok(id in contract.error_codes, id);
+  }
+});
+
+test("setup prints the new key's scopes", { skip: !unix && "unix" }, async () => {
+  const r = await runScenario({ flags: ["--online", "--no-install", "--json"], machine: null });
+  assert.equal(r.exit, 0, r.stderr);
+  assert.match(r.stderr, /Its scopes: admit, sdk:read, sdk:write/);
+  assert.deepEqual(r.json.find((e) => e.phase === "credential").scopes, ["admit", "sdk:read", "sdk:write"]);
+});
+
+test("--replace warns that the kept key is revoked", { skip: !unix && "unix" }, async () => {
+  const r = await runScenario({ flags: ["--online", "--replace", "--no-install", "--json"], machine: null, sdkFile: "valid" });
+  assert.match(r.stderr, /--replace: the SDK key 00000000000000000000000000000002 kept here is revoked once the new key is made/);
+  assert.equal(r.json.find((e) => e.phase === "replace").revokes_key_id, "00000000000000000000000000000002");
+});
+
+test("Next.js: an existing instrumentation hook and serverExternalPackages are 'already present'", { skip: !unix && "unix" }, async () => {
+  const files = {
+    "package.json": JSON.stringify({ name: "web", dependencies: { next: "^15", openai: "^5" } }),
+    "src/instrumentation.ts": 'export async function register() { await import("@superbased/sdk/register"); }\n',
+    "next.config.mjs": 'export default { serverExternalPackages: ["@superbased/sdk", "openai"] };\n',
+  };
+  const r = await runScenario({ flags: ["--online", "--dry-run"], machine: null, files });
+  assert.equal(r.exit, 0, r.stderr);
+  assert.match(r.stdout, /src\/instrumentation\.ts already present: it loads @superbased\/sdk/);
+  assert.match(r.stdout, /serverExternalPackages already present in next\.config\.mjs/);
+  assert.doesNotMatch(r.stdout, /Add src\/instrumentation\.ts/);
+  const bare = await runScenario({ flags: ["--online", "--dry-run"], machine: null, files: { "package.json": files["package.json"], "instrumentation.ts": "export function register() {}\n", "next.config.js": "module.exports = { serverExternalPackages: ['openai'] };\n" } });
+  assert.match(bare.stdout, /instrumentation\.ts already present: add this to its register\(\)/);
+  assert.match(bare.stdout, /already present in next\.config\.js: add \["@superbased\/sdk"\]/);
 });

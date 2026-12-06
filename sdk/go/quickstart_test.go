@@ -109,7 +109,7 @@ func TestFirstTraceTrackerOrder(t *testing.T) {
 		{"both: local waits, online succeeds later for the same trace", func(tr *firstTraceTracker, out *bytes.Buffer) {
 			tr.note(both, DestinationLocal, a, true, nil, yes, out)
 			tr.note(both, DestinationOnline, a, true, nil, yes, out)
-		}, "https://o/trajectories?trace=" + a},
+		}, "https://o/trajectories?trace=" + a + "&model_calls=any"},
 		{"both: the first local success is the one kept", func(tr *firstTraceTracker, out *bytes.Buffer) {
 			tr.note(both, DestinationLocal, a, true, nil, yes, out)
 			tr.note(both, DestinationLocal, b, true, nil, yes, out)
@@ -196,7 +196,7 @@ func TestFirstTraceLineThroughExports(t *testing.T) {
 			stderrIsTerminal, firstTraceOut = func() bool { return c.terminal }, out
 			t.Cleanup(func() { stderrIsTerminal, firstTraceOut = prevTerm, prevOut })
 			t.Setenv(EnvCredentialFile, heldFile(t, heldBody("gateway_url="+fakeHeldGW, "destination=online", "dashboard_url=https://u-k7x2.superbased.app"), 0o600))
-			if _, err := Init(context.Background(), Options{Exporter: c.exp()}); err != nil {
+			if _, err := Init(context.Background(), Options{Exporter: c.exp(), ServiceName: "first-trace-app"}); err != nil {
 				t.Fatal(err)
 			}
 			var first string
@@ -217,7 +217,7 @@ func TestFirstTraceLineThroughExports(t *testing.T) {
 					t.Fatalf("lines %q", lines)
 				}
 			case "link":
-				link := "https://u-k7x2.superbased.app/trajectories?trace=" + first
+				link := "https://u-k7x2.superbased.app/trajectories?trace=" + first + "&service=first-trace-app&model_calls=any"
 				if len(lines) != 1 || lines[0] != firstTracePrefix+link || GetDiagnostics().FirstTraceLink != link {
 					t.Fatalf("lines %q, diagnostics %q", lines, GetDiagnostics().FirstTraceLink)
 				}

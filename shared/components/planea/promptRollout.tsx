@@ -6,7 +6,7 @@ import { Input } from "../../primitives/Input";
 import { Select } from "../../primitives/Select";
 import { Pill } from "../../primitives/Pill";
 import { shortDate } from "../../lib/displayFormat";
-import { PROMPT_LABELS, type PromptDetail, type PromptLabel, type PromptProposal } from "./prompts";
+import { PROMPT_LABELS, type ActorName, type PromptDetail, type PromptLabel, type PromptProposal } from "./prompts";
 
 // promptRollout - the pure W5-3 prompt views (lane C8; contract
 // docs/plans/plane-a-sdk-buildout/contracts/prompts.md section 9): the
@@ -272,8 +272,11 @@ export function PromptProposalList({
   proposals,
   actions,
   showName,
+  actorName = (id) => id,
 }: {
   proposals: PromptProposal[];
+  /** Names a stored member id (the org dashboard's member names, EX-7). */
+  actorName?: ActorName;
   actions?: PromptProposalActions;
   /** Show each proposal's prompt name (the org-wide list). */
   showName?: boolean;
@@ -289,12 +292,12 @@ export function PromptProposalList({
             {showName && <span className="font-medium text-fg-1">{p.name}</span>}
             <span className="text-fg-1">{p.summary}</span>
             <span className="text-fg-3">
-              by {p.proposed_by || "unknown"} · {shortDate(p.proposed_at)}
+              by {p.proposed_by ? actorName(p.proposed_by) : "unknown"} · {shortDate(p.proposed_at)}
             </span>
             {p.note && <span className="text-fg-2">“{p.note}”</span>}
             {p.decided_by && (
               <span className="text-fg-3">
-                {p.status} by {p.decided_by}
+                {p.status} by {actorName(p.decided_by)}
               </span>
             )}
             {actions && p.status === "pending" && (

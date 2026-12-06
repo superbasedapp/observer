@@ -48,12 +48,14 @@ from ._cost import async_get_trace_cost, get_trace_cost
 from ._quota import CustomerAPIDisabledError, QuotaError, get_quota, get_usage_ledger
 from . import _gatewayid
 from . import _admit
-from ._gatewayid import GatewayAuth, async_gateway_event_hooks, gateway_event_hooks, gateway_headers, stamp_gateway_request_id
+from ._gatewayid import GatewayAuth, async_gateway_event_hooks, gateway_event_hooks, gateway_headers, sends_service_header, stamp_gateway_request_id
 from ._aigateway import (
+    ADMIT_VERDICT_HEADER,
     GatewayBudget,
     GatewayEndpoint,
     GatewayNotConfigured,
     GatewayRefusalError,
+    admit_verdict_headers,
     anthropic_client,
     gateway_base_url,
     gateway_endpoint,
@@ -117,6 +119,7 @@ from ._admit import (
     Verdict,
     admit,
 )
+from ._admit_output import OUTPUT_CHECK_MAX_BODY_BYTES, OUTPUT_TOO_LARGE, SDK_ADMIT_OUTPUT_PATH, OutputVerdict, admit_output
 # W2-RUN: runs, usage limits, tool guards and pre-send token counting.
 from ._run_limits import (
     RunProblemError,
@@ -141,7 +144,7 @@ from ._approvals import (
     wait_for_approval,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
     "init",
@@ -181,6 +184,7 @@ __all__ = [
     "async_get_trace_cost",
     "stamp_gateway_request_id",
     "gateway_headers",
+    "sends_service_header",
     "gateway_event_hooks",
     "async_gateway_event_hooks",
     "GatewayAuth",
@@ -195,6 +199,8 @@ __all__ = [
     "GatewayBudget",
     "parse_gateway_refusal",
     "gateway_refusal",
+    "ADMIT_VERDICT_HEADER",
+    "admit_verdict_headers",
     "Prompt",
     "PromptError",
     "PromptNotFound",
@@ -218,6 +224,11 @@ __all__ = [
     "extract",
     "continue_trace",
     "admit",
+    "admit_output",
+    "OutputVerdict",
+    "SDK_ADMIT_OUTPUT_PATH",
+    "OUTPUT_CHECK_MAX_BODY_BYTES",
+    "OUTPUT_TOO_LARGE",
     "Verdict",
     "flush",
     "shutdown",

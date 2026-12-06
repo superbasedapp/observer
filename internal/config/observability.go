@@ -375,6 +375,16 @@ type ObservabilityAdmissionConfig struct {
 	// ScanToolResults extends detection to tool-result content (AI gateway
 	// wave 1, L-209 ruling 5). Default false.
 	ScanToolResults bool `toml:"scan_tool_results"`
+	// ReadFiles is whether admission reads the text of documents a request
+	// attaches (PDF, Word, Excel, PowerPoint, OpenDocument, RTF, HTML, EPUB)
+	// on this machine's proxy and app lanes, as the organization's AI
+	// gateway does (operator ruling RU-5: on by default, seeded true by
+	// Default, the partial-merge rule, so an [observability.admission]
+	// block that does not name it still reads). True reads them; false
+	// leaves them unread content, which the admission mode then decides
+	// (refused under enforce). Plain-text kinds (text, Markdown, CSV, JSON,
+	// code) are read either way. Read at daemon start.
+	ReadFiles bool `toml:"read_files"`
 	// AppliesTo scopes the policy to services, keys (on the node: app lane
 	// ids), models or tags. Every list empty (the default) applies it to
 	// every request (AI gateway wave 1, L-209 ruling 5).
@@ -425,6 +435,12 @@ type ObservabilityAdmissionConfig struct {
 	// the admission `user` field → obs_traces.user; spend is summed from
 	// obs_spans.cost_usd). Off by default.
 	Budget AdmissionBudgetConfig `toml:"budget"`
+}
+
+// ReadsFiles reports whether admission reads attached documents (the
+// default, seeded by Default; read_files = false turns it off).
+func (c ObservabilityAdmissionConfig) ReadsFiles() bool {
+	return c.ReadFiles
 }
 
 // AdmissionBudgetConfig is the per-end-user spend guardrail evaluated at the

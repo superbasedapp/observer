@@ -214,7 +214,7 @@ func (p *Proxy) admit(ctx context.Context, provider string, body []byte, userID,
 	if p.admitter == nil {
 		return AdmitResult{}, false
 	}
-	view := admissionView(provider, body)
+	view := admissionView(provider, body, p.admissionFiles)
 	if view.Empty() {
 		// No user content at all (a request with no user turn): nothing to
 		// judge, never gated. A tool-result-only turn does not land here:
@@ -249,11 +249,24 @@ func (p *Proxy) admit(ctx context.Context, provider string, body []byte, userID,
 }
 
 // admissionView is the hosted-app admission view of a request body: the
-// shared rule (promptturn.AdmissionView, the one owner; the AI gateway's app
-// gate calls it too) over the provider lane's wire shape, reading the newest
-// user turn.
-func admissionView(provider string, body []byte) promptturn.Admission {
-	return promptturn.AdmissionView(promptturn.ShapeFor(provider, body), body, promptturn.AdmissionLastTurn)
+// shared rule (promptturn.AdmissionViewWith, the one owner; the AI gateway's
+// app gate calls it too) over the provider lane's wire shape, reading the
+// newest user turn under the node's file settings.
+func admissionView(provider string, body []byte, opts promptturn.ViewOptions) promptturn.Admission {
+	return promptturn.AdmissionViewWith(promptturn.ShapeFor(provider, body), body, promptturn.AdmissionLastTurn, opts)
+}
+
+// admissionFileOptions is the node's admission view settings: attached
+// documents read unless skip (read_files = false, then they are unaccounted
+// as the org gateway's file_reading = off leaves them), and one cache of
+// read files for the process, so a chat re-sending the same attachment
+// every turn is parsed once (r3 files S6).
+func admissionFileOptions(skip bool) promptturn.ViewOptions {
+	opts := promptturn.ViewOptions{Cache: promptturn.NewFileCache(0, 0)}
+	if skip {
+		opts.Files = promptturn.FilesTextOnly
+	}
+	return opts
 }
 
 // finalizeAdmission persists a deferred admission verdict through the seam,
