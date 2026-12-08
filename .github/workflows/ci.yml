@@ -211,7 +211,7 @@ jobs:
       sdk: ${{ steps.plan.outputs.sdk }}
       gated: ${{ steps.record.outputs.gated }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
       # Gate record (L-139): when an unsigned gate record for exactly this
       # commit is published at refs/gate-records/<sha> (built from the gate
       # shard reports by `scripts/ci/gate-record.sh build`: scope release,
@@ -397,7 +397,7 @@ jobs:
           fi
           echo "tier=$tier full=$full packages=$(grep -c . plan/affected.txt) race_packages=$(grep -c . plan/race.txt) shards=$count"
           { echo "run=true"; echo "full=$full"; echo "tier=$tier"; echo "shards=$shards"; echo "shard_count=$count"; echo "omit=$omit"; } >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: test-plan
           path: plan/
@@ -418,9 +418,9 @@ jobs:
     if: needs.plan.outputs.run == 'true' && !startsWith(github.ref, 'refs/tags/') && needs.plan.outputs.gated != 'true'
     runs-on: ${{ vars.SBO_CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -513,7 +513,7 @@ jobs:
           wait
           df -h /
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
       - uses: ./.github/actions/go-cache
         id: go
@@ -612,7 +612,7 @@ jobs:
 
       - name: save go cache (full runs only, D-612)
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ steps.go.outputs.gocache }}
@@ -652,7 +652,7 @@ jobs:
     runs-on: ${{ vars.SBO_CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
       # Its own cache family. golangci-lint type-checks every package from
       # source (go/packages with syntax), so the go job's 7.6 GB build cache
@@ -677,7 +677,7 @@ jobs:
 
       - name: restore lint cache
         id: lintcache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cache/golangci-lint-ci
           key: golangci-lint-ci-v2.14.0-${{ runner.os }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ github.sha }}
@@ -721,7 +721,7 @@ jobs:
       # next run restores the newest caches.
       - name: save lint go cache
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ steps.go.outputs.gocache }}
@@ -730,7 +730,7 @@ jobs:
 
       - name: save lint cache
         if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.lintcache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: ~/.cache/golangci-lint-ci
           key: golangci-lint-ci-v2.14.0-${{ runner.os }}-${{ hashFiles('go.sum', '.golangci.yml') }}-${{ github.sha }}
@@ -860,7 +860,7 @@ jobs:
       SBO_SKIP_TOOLCHAIN_TESTS: '1'
       SBO_SKIP_LATENCY_TESTS: '1'
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
       - uses: ./.github/actions/go-cache
         id: go
@@ -871,7 +871,7 @@ jobs:
           # 10 GB cache budget.
           family: go-test
 
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v8
         with:
           name: test-plan
           path: plan
@@ -892,7 +892,7 @@ jobs:
       # restores.
       - name: save go cache (full run, shard 0 only)
         if: ${{ !cancelled() && matrix.shard == 0 && github.event_name == 'workflow_dispatch' && needs.plan.outputs.tier == 'full' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ steps.go.outputs.gocache }}
@@ -922,7 +922,7 @@ jobs:
       matrix:
         distro: [minimal, developer, managed, full]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
       # One cache family for the four editions, saved by the full leg only
       # (lane CICD round 3, 2026-11-03). Four per-edition families wrote
@@ -966,7 +966,7 @@ jobs:
       # other three restore; they save nothing (see the restore above).
       - name: save go cache (full runs only, D-612; the full leg only)
         if: ${{ !cancelled() && matrix.distro == 'full' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ steps.go.outputs.gocache }}
@@ -993,9 +993,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
           cache: false # the restore collides with the go.mod toolchain download (D-612)
@@ -1037,9 +1037,9 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.longpaths true
 
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
           cache: false # the restore collides with the go.mod toolchain download (D-612)
@@ -1125,7 +1125,7 @@ jobs:
       OBSERVER_CONTROL_STORE_DSN: postgres://observer@localhost:5432/observer_org?sslmode=disable
       OBSERVER_DATA_STORE_DSN: postgres://observer@localhost:5432/observer_org?sslmode=disable
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
       # One cache family for every batch: build tags only change which files
       # a package selects, so the untagged packages compile identically.
       - uses: ./.github/actions/go-cache
@@ -1141,7 +1141,7 @@ jobs:
       # every tag set, the per-push job only the distro sets.
       - name: save go cache (full run, batch 0 only)
         if: ${{ !cancelled() && matrix.name == 'batch 0/6' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.go.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v6
         with:
           path: |
             ${{ steps.go.outputs.gocache }}
@@ -1175,12 +1175,12 @@ jobs:
     if: needs.plan.outputs.run == 'true' && !startsWith(github.ref, 'refs/tags/') && needs.plan.outputs.gated != 'true'
     runs-on: ${{ vars.SBO_CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
           cache: false # the restore collides with the go.mod toolchain download (D-612)
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -1234,12 +1234,12 @@ jobs:
     if: needs.plan.outputs.run == 'true' && !startsWith(github.ref, 'refs/tags/') && needs.plan.outputs.gated != 'true'
     runs-on: ${{ vars.SBO_CI_LINUX_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-go@v7
         with:
           go-version-file: 'go.mod'
           cache: false # the restore collides with the go.mod toolchain download (D-612)
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7.1.0
         with:
           node-version: '22'
           cache: 'npm'
@@ -1301,22 +1301,22 @@ jobs:
           - { unit: java-17, java: '17', mode: java }
           - { unit: go, mode: go }
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
       - if: matrix.mode == 'python'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python }}
       - if: matrix.mode == 'go'
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: sdk/go/go.mod
           cache-dependency-path: sdk/go/go.sum
       - if: matrix.mode == 'node'
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7.1.0
         with:
           node-version: ${{ matrix.node }}
       - if: matrix.mode == 'java'
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
