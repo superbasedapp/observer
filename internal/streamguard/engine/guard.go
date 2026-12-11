@@ -36,7 +36,14 @@ type guard struct {
 	// guard's bound and checking stopped (the rest is passed as it comes).
 	stopped bool
 	closing bool
-	aborted *Verdict
+	// holdLead: a holding mode keeps the response's lead (the framing
+	// events before any content, such as response.created or
+	// message_start, and so the relay's status) until the first
+	// content-bearing event may go out (leadHeld). leadOut is set once that
+	// event was released.
+	holdLead bool
+	leadOut  bool
+	aborted  *Verdict
 	// last is the latest non-pass decision (a redaction, or a failed-open
 	// check), reported on the verdict.
 	last     Decision
@@ -116,6 +123,10 @@ type held struct {
 	// checkText is what an undecoded event is checked with: its decoded
 	// strings, then each of its paths' running text (undecodedRuns).
 	checkText string
+	// says is set for an undecoded event that says something: a string that
+	// can carry model text (a hosted tool call's item or a bare marker event
+	// does not), for the lead rule (carriesContent).
+	says bool
 }
 
 // span is one delta's place in an event, for re-encoding.
@@ -266,6 +277,7 @@ func (g *guard) apply(ev wire.Event) {
 		g.undecoded++
 		if !g.rule.passThrough {
 			h.checkText = g.undecodedCheckText(ev)
+			h.says = undecodedSays(ev)
 		}
 	}
 	for _, d := range ev.Deltas {
@@ -545,18 +557,32 @@ func (g *guard) checkWholeText(ctx context.Context) (Decision, error) {
 }
 
 // release walks the queue from its head and releases every event it may,
-// stopping at the first it may not (so order is kept, C8).
+// stopping at the first it may not (so order is kept, C8). Under holdLead,
+// until the first content-bearing event may go out (and before Close), a run
+// of releasable events that carries no content stays held: a response whose
+// first content part is blocked has then released nothing, so the relay can
+// still refuse it (C2, E2E-14).
 func (g *guard) release(ctx context.Context) ([]byte, Decision, error) {
-	var out []byte
-	for len(g.queue) > 0 {
-		h := g.queue[0]
-		ok, d, err := g.releasable(ctx, h)
+	n := 0
+	for n < len(g.queue) {
+		ok, d, err := g.releasable(ctx, g.queue[n])
 		if err != nil || d.Action == ActionAbort {
 			return nil, d, err
 		}
 		if !ok {
 			break
 		}
+		n++
+	}
+	if g.holdLead && !g.leadOut && !g.closing {
+		if !carriesContent(g.queue[:n]) {
+			return nil, Decision{Action: ActionPass}, nil
+		}
+		g.leadOut = true
+	}
+	var out []byte
+	for i := 0; i < n; i++ {
+		h := g.queue[0]
 		b, err := g.encode(h)
 		if err != nil {
 			return nil, Decision{Action: ActionAbort, Criterion: CriterionRedactNotEncodable, Reason: err.Error()}, nil
@@ -567,6 +593,43 @@ func (g *guard) release(ctx context.Context) ([]byte, Decision, error) {
 		g.heldBytes -= int64(len(h.ev.Raw))
 	}
 	return out, Decision{Action: ActionPass}, nil
+}
+
+// carriesContent reports whether a run of releasable events carries content
+// that passed a check: a decoded content event naming a tool call, or prose
+// with text (the run holds every event from the stream's start, so a part's
+// length after an event is text in the run), or an undecoded event that says
+// something (its own text passed, C7). Framing alone (a stream's preamble)
+// does not, and neither does a content event with no text yet: an empty
+// content_block_start or content_part.added, a chat chunk naming the role, an
+// empty leading thinking block.
+func carriesContent(run []*held) bool {
+	for _, h := range run {
+		switch h.ev.Class {
+		case wire.ClassContent:
+			for _, s := range h.spans {
+				if !s.ref.Type.TextLike() || h.ends[s.ref] > 0 {
+					return true
+				}
+			}
+		case wire.ClassUndecoded:
+			if h.says {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// undecodedSays reports whether an undecoded event says something: raw
+// bytes with no data, or a string that can carry model text
+// (wire.HasModelText): ids, types, statuses, a message's phase and a hosted
+// tool call's own arguments do not, an unknown text field does (C7).
+func undecodedSays(ev wire.Event) bool {
+	if len(ev.Data) == 0 {
+		return len(ev.Raw) > 0
+	}
+	return wire.HasModelText(ev.Data)
 }
 
 // releasable reports whether the event at the head of the queue may go out.

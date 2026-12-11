@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
-	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/agentconfig"
 	"github.com/marmutapp/superbased-observer/internal/artifactstate"
@@ -194,12 +193,6 @@ type Options struct {
 	// Settings page's GET /api/config + PUT /api/config/pricing
 	// endpoints. Empty disables the Settings save path (read-only).
 	ConfigPath string
-	// AggregateShareStatus reads the community aggregate-sharing switch and
-	// its consent receipt for the You page. It is filled by cmd/observer only
-	// in a build that carries the egress.aggregate-share component, so the
-	// dashboard never imports that component's packages; nil means the
-	// component is not in this build.
-	AggregateShareStatus func(ctx context.Context) (AggregateShareStatus, error)
 	// RecognizesSessionFile, when non-nil, filters parse_cursors rows
 	// in /api/health/watcher: paths NOT recognised by any current
 	// adapter are tagged orphan_unmatched and excluded from the
@@ -863,6 +856,13 @@ type Options struct {
 	// cmd/observer/security_assess_llmrt_wire.go. Nil reads as "this machine
 	// cannot run an LLM red team".
 	LLMRT *LLMRT
+
+	// Box, when non-nil, is the box assessment's seam (internal/dashapi/box.go): the
+	// machine's facts about the sandbox rows that can run it and the function that
+	// runs a planned, person-confirmed assessment in a box. Injected by cmd/observer
+	// (security_assess_box_wire.go). Nil reads as "this machine cannot run a box
+	// assessment".
+	Box *Box
 }
 
 // RuleRelaxationFact is Options.RuleRelaxation's answer for one rule: the
@@ -935,23 +935,6 @@ type BinaryInstall struct {
 // compiles without it (pinned equal by TestInitiatorVocabularyMatches in
 // cmd/observer).
 const InitiatorHumanDashboard = "human_dashboard"
-
-// AggregateShareStatus is the community aggregate-sharing posture the You
-// page shows: the [aggregate_share] switch, the consent check result and the
-// current receipt's date, author and schema. Plain values, so the dashboard
-// needs no import of the component that owns them.
-type AggregateShareStatus struct {
-	// Enabled is [aggregate_share].enabled (default off).
-	Enabled bool
-	// Status is the consent check: valid, disabled, missing, or a changed
-	// schema, endpoint or registry that suspends sharing until re-consent.
-	Status string
-	// ConsentedAt, Actor and SchemaVersion describe the current receipt;
-	// zero when there is none.
-	ConsentedAt   time.Time
-	Actor         string
-	SchemaVersion int
-}
 
 // SDKSeams is the cmd-injected SDK key holder (internal/sdkcredsvc through
 // the orgclient lane), so the dashboard never dials the org itself.

@@ -27,7 +27,7 @@ func hostedConnectRig(t *testing.T) (http.HandlerFunc, *fakeHostedKeys, string) 
 		t.Fatal(err)
 	}
 	var h http.HandlerFunc
-	for _, rt := range hostedDashboardRoutes(cfgPath) {
+	for _, rt := range hostedDashboardRoutes(cfgPath, nil) {
 		if rt.Pattern == "POST /api/terminal/sandbox/hosted/connect" {
 			if rt.Capability.String() != "local" {
 				t.Fatalf("connect route is %s, want local", rt.Capability)

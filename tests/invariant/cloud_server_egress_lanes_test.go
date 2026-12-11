@@ -72,6 +72,12 @@ var cloudEgressLanes = []cloudEgressLane{
 		Gate:     "SBCI_HOSTAPI_HOSTS_FILE (unset: off) plus the document signer's host-API key",
 	},
 	{
+		ID: "cloud.centralbilling", Pkg: "internal/cloudserver/centralbilling", Kind: egressRemote,
+		Reaches:  "SandHold's billing service client API at SBCI_CENTRAL_BILLING_URL (requests signed with the app's Ed25519 key; entitlements verified against the service's public key): the sign-up record a new account's first sign-in queues, and `observer-cloud central-billing check`",
+		Triggers: []cloudEgressTrigger{cloudTrigSignIn, cloudTrigOperator},
+		Gate:     "SBCI_CENTRAL_BILLING_URL (unset: off, the default); a sign-up send runs in the background and never blocks or fails a sign-in",
+	},
+	{
 		ID: "cloud.anthropic", Pkg: "internal/cloudserver/anthropic", Kind: egressRemote,
 		Reaches:  "the Anthropic Messages API for session enrichment and project digests",
 		Triggers: []cloudEgressTrigger{cloudTrigJob, cloudTrigOperator},
@@ -252,7 +258,14 @@ func TestCloudServerEgressLanesDeclared(t *testing.T) {
 
 func TestCloudServerEgressLanesNotStale(t *testing.T) {
 	toolchainTest(t)
+	root := repoRoot(t)
 	for _, l := range cloudEgressLanes {
+		if inPublicTree(root) && !dirExists(root, l.Pkg) {
+			// The public tree strips the package (release.sh
+			// PRIVATE_ONLY_PATHS: the central billing client, PUB-3); the
+			// private tree, whose closure links it, checks the row.
+			continue
+		}
 		var present, networked bool
 		for _, goos := range egressGOOS {
 			info, ok := cloudServerClosure(t, goos)[l.Pkg]

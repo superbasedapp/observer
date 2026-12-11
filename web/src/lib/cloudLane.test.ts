@@ -4,10 +4,12 @@ import {
   accountCoverage,
   costCoverageLabel,
   groupCloudTwins,
+  isOffMachine,
   laneShown,
   laneSplit,
   ledgerProvenance,
   ledgerValue,
+  offMachineLead,
   offMachineSessions,
   spendSplit,
   tokenCoverageLabel,
@@ -114,6 +116,15 @@ test("off-machine sessions count cloud and worker only", () => {
   assert.equal(offMachineSessions(undefined), 0);
   assert.equal(offMachineSessions({ local: 4, unknown: 2 }), 0);
   assert.equal(offMachineSessions({ vendor_cloud: 2, customer_worker: 1, local: 9 }), 3);
+  assert.equal(offMachineSessions({ hosted_sandbox: 2, local: 9 }), 2);
+  assert.equal(offMachineLead({ vendor_cloud: 1, hosted_sandbox: 2 }), "vendor_cloud");
+  assert.equal(offMachineLead({ customer_worker: 1, hosted_sandbox: 2 }), "customer_worker");
+  assert.equal(offMachineLead({ hosted_sandbox: 2 }), "hosted_sandbox");
+});
+
+test("every place but this machine and unknown is off-machine", () => {
+  for (const l of ["vendor_cloud", "customer_worker", "hosted_sandbox"]) assert.equal(isOffMachine(l), true, l);
+  for (const l of ["local", "unknown", "", undefined]) assert.equal(isOffMachine(l), false, String(l));
 });
 
 // ---------- Spend split (lane CA-C1): the B5 screenshot case ----------

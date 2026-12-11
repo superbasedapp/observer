@@ -1,0 +1,18 @@
+{
+  "name": "portal-handoff",
+  "about": "A signed-in tool (an org member's access token with its DPoP proof, or an API key) asks for a portal sign-in link for its member: url opens the portal signed in, once, within expiresIn seconds; next (optional) is the portal page it lands on, client names the tool in the org's activity; role is the session it opens: a key opens the portal as a member (only the one-hour admin key of sandhold login --admin, or an admin-scope access token, opens it as admin) and note then says how to reach the admin pages. Only on a node that serves the portal.",
+  "method": "POST",
+  "path": "/v1/portal/handoff",
+  "request": {
+    "client": "Observer",
+    "next": "/sandboxes"
+  },
+  "status": 201,
+  "response": {
+    "expiresAt": "<time>",
+    "expiresIn": 60,
+    "note": "a key opens the portal as a member; for the admin pages, sign in to the portal with your passkey, or run sandhold login --admin and open the portal again",
+    "role": "member",
+    "url": "https://node.example:48000/app/#/handoff?code=<handoff-code>"
+  }
+}

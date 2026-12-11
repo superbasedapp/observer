@@ -47,15 +47,18 @@ func checkRemoteBind(addr string, rc dashapi.RemoteController) error {
 // withInstallSignals wires the install-signal probe (installsignal.go) the
 // Claude Code setup snapshot reads (WINNODE2 16b), unless the caller set
 // one.
-func withInstallSignals(opts dashapi.Options) dashapi.Options {
+//
+// extra (fork) runs after the defaults: the standalone dashboard adds its
+// read-only org client there, keeping one call shape for both dashboards.
+func withInstallSignals(opts dashapi.Options, extra ...func(*dashapi.Options)) dashapi.Options {
 	if opts.InstallSignalTools == nil {
 		opts.InstallSignalTools = func() []string { return installSignalToolsFor("") }
 	}
 	if opts.WorkspaceGitInit == nil {
 		opts.WorkspaceGitInit = workspaceGitInit
 	}
-	if opts.AggregateShareStatus == nil {
-		opts.AggregateShareStatus = aggregateShareStatusFor(opts.ConfigPath, opts.DB)
+	for _, f := range extra {
+		f(&opts)
 	}
 	return opts
 }

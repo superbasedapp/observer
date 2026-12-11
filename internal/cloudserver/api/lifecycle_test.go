@@ -68,6 +68,7 @@ func (h *harness) loginBroker(t *testing.T, brokerToken string) *testClient {
 		"device_label":        "test",
 		"nonce":               nb.Nonce,
 		"signature":           base64.RawURLEncoding.EncodeToString(sig),
+		"accept":              api.SignupAccept(),
 	})
 	resp, err = c.http.Post(c.base+"/v1/auth/exchange", "application/json", bytes.NewReader(body))
 	if err != nil {

@@ -68,6 +68,7 @@ func gateRows() []gateRow {
 		{id: CapabilityAIGateway, gate: GatePlan, why: card + ": the AI gateway is Business; the hosted AI gateway (L-172, decision 4 of L-174) adds a capped allowance to Personal Free and Personal Pro (v3)"},
 		{id: "org.agentaccess", gate: GatePlan, why: dflt},
 		{id: "org.openshell", gate: GatePlan, why: dflt},
+		{id: "org.sandbox.sandhold", gate: GateIncluded, why: "SandHold sandbox nodes (v1.49.1 lane SH-P3): every plan includes it; on a pooled host staff switch it per org through the availability envelope (preview reach, off by default)"},
 		{id: "org.sandbox", gate: GateIncluded, why: "the managed sandbox settings and their pull (wave 17 lane pooled-sandbox): every plan includes it; staff switch it per org through the availability envelope"},
 		{id: "org.security", gate: GatePlan, why: card + ": Team includes guardrails"},
 		{id: "org.security.relay", gate: GatePlan, why: dflt},

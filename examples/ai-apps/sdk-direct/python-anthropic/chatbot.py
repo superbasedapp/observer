@@ -89,7 +89,9 @@ def main() -> int:
                 tid = sb.get_current_trace_id()
                 trace_ids.append(tid)
                 sb.set_input(root, text)
-                v = sb.admit(text)
+                # Name the model the turn runs on: a policy with allow.models
+                # refuses a check that names none.
+                v = sb.admit(text, model=MODEL, provider="anthropic")
                 verdicts.append({"turn": i, "decision": v.decision, "allowed": v.allowed, "mode": v.mode,
                                  "degraded": v.degraded, "judge_used": v.judge_used})
                 if not v.allowed:

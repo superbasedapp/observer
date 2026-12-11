@@ -37,6 +37,10 @@ type PortalSession struct {
 	RawSession   string
 	RawCSRFToken string
 	ExpiresAt    time.Time
+	// Created is true when this sign-in created the account (a first
+	// sign-in of the identity): only then is a sign-up record written
+	// (WithSignup).
+	Created bool
 	// ForcedNotReauthenticated reports a forced sign-in
 	// (WithFreshAuthentication) whose provider auth_time predates the leg
 	// (WithAuthenticationStarted, forcedLegRules): the session was opened but
@@ -64,6 +68,10 @@ type portalSessionConfig struct {
 	// freshAuth: PortalLogin records now as the session's authenticated_at
 	// (WithFreshAuthentication).
 	freshAuth bool
+	// signup is what a NEW account records (WithSignup); requireSignup
+	// refuses to create an account without one (RequireSignupAcceptance).
+	signup        *SignupRecord
+	requireSignup bool
 	// providerSession: the identity provider's session id for the sign-in
 	// (WithProviderSession).
 	providerSession string
@@ -243,9 +251,16 @@ func (s *Store) PortalLogin(ctx context.Context, provider, subject string, ttl t
 		if _, e := tx.Exec(ctx, s.appRole.setLocalRoleSQL()); e != nil {
 			return fmt.Errorf("set role: %w", e)
 		}
-		accountID, e := s.resolveOrCreateAccountTx(ctx, tx, provider, subject)
+		accountID, created, e := s.resolveOrCreateAccountTx(ctx, tx, provider, subject)
 		if e != nil {
 			return e
+		}
+		if created {
+			// A first sign-in: the account exists only if this transaction
+			// commits, so a refusal here leaves nothing behind (signup.go).
+			if e := recordSignupTx(ctx, tx, accountID, cfg.signup, cfg.requireSignup, now); e != nil {
+				return e
+			}
 		}
 		// authenticated_at is the caller's clock, not the database's: it is
 		// the platform OIDC issuer's auth_time (BrowserSessionAuthTimes),
@@ -309,6 +324,7 @@ func (s *Store) PortalLogin(ctx context.Context, provider, subject string, ttl t
 			RawSession:               rawSession,
 			RawCSRFToken:             rawCSRF,
 			ExpiresAt:                expiresAt,
+			Created:                  created,
 			ForcedNotReauthenticated: forcedNotReauthenticated,
 			ProviderSession:          cfg.providerSession,
 		}
@@ -358,8 +374,10 @@ var ErrAccountSuspended = errors.New("cloudserver/store: account is suspended")
 // The caller must already have run SET LOCAL ROLE (the store's application
 // role) — resolveOrCreateAccountTx is always invoked from within a WithAccount /
 // WithSystem-style transaction that has set it.
-func (s *Store) resolveOrCreateAccountTx(ctx context.Context, tx pgx.Tx, provider, subject string) (string, error) {
-	var accountID, linkID string
+//
+// created reports that this call created the account.
+func (s *Store) resolveOrCreateAccountTx(ctx context.Context, tx pgx.Tx, provider, subject string) (accountID string, created bool, err error) {
+	var linkID string
 	e := tx.QueryRow(ctx,
 		`SELECT account_id::text, link_id::text FROM sbci_find_identity_link($1, $2)`,
 		provider, subject).Scan(&accountID, &linkID)
@@ -367,21 +385,22 @@ func (s *Store) resolveOrCreateAccountTx(ctx context.Context, tx pgx.Tx, provide
 	case errors.Is(e, pgx.ErrNoRows):
 		if e2 := tx.QueryRow(ctx,
 			`INSERT INTO accounts DEFAULT VALUES RETURNING account_id::text`).Scan(&accountID); e2 != nil {
-			return "", fmt.Errorf("create account: %w", e2)
+			return "", false, fmt.Errorf("create account: %w", e2)
 		}
 		if e2 := s.SetAccountContext(ctx, tx, accountID); e2 != nil {
-			return "", fmt.Errorf("set tenant: %w", e2)
+			return "", false, fmt.Errorf("set tenant: %w", e2)
 		}
 		if _, e2 := tx.Exec(ctx,
 			`INSERT INTO identity_links (account_id, provider, subject) VALUES ($1::uuid, $2, $3)`,
 			accountID, provider, subject); e2 != nil {
-			return "", fmt.Errorf("create identity link: %w", e2)
+			return "", false, fmt.Errorf("create identity link: %w", e2)
 		}
 		if e2 := seedEntitlementsTx(ctx, tx, accountID); e2 != nil {
-			return "", e2
+			return "", false, e2
 		}
+		created = true
 	case e != nil:
-		return "", fmt.Errorf("find identity link: %w", e)
+		return "", false, fmt.Errorf("find identity link: %w", e)
 	default:
 		// accounts is a SYSTEM table (no RLS) that sbci_app may SELECT directly,
 		// so the status gate needs no definer function. It runs BEFORE tenant
@@ -389,16 +408,16 @@ func (s *Store) resolveOrCreateAccountTx(ctx context.Context, tx pgx.Tx, provide
 		var status string
 		if e2 := tx.QueryRow(ctx,
 			`SELECT status FROM accounts WHERE account_id = $1::uuid`, accountID).Scan(&status); e2 != nil {
-			return "", fmt.Errorf("read account status: %w", e2)
+			return "", false, fmt.Errorf("read account status: %w", e2)
 		}
 		if status != accountStatusActive {
-			return "", ErrAccountSuspended
+			return "", false, ErrAccountSuspended
 		}
 		if e2 := s.SetAccountContext(ctx, tx, accountID); e2 != nil {
-			return "", fmt.Errorf("set tenant: %w", e2)
+			return "", false, fmt.Errorf("set tenant: %w", e2)
 		}
 	}
-	return accountID, nil
+	return accountID, created, nil
 }
 
 // accountStatusActive is the one accounts.status value that permits minting a

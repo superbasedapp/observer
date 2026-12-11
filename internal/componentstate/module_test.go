@@ -283,14 +283,30 @@ func TestRemovingAModuleWithChildrenKeepsItAndSaysSo(t *testing.T) {
 	}
 }
 
-// sandboxModuleAndDrivers is the sandbox module root and every driver child
-// the catalog names (terminals.sandbox.*), so a removal test does not go
-// stale when a driver row is added.
+// sandboxModuleAndDrivers is the sandbox module root, every driver child the
+// catalog names (terminals.sandbox.*) and every node row that requires one of
+// them (apps.sandbox), walked to a fixed point: a row left active that
+// requires the root keeps it active, so a removal test does not go stale when
+// a driver or a dependent row is added.
 func sandboxModuleAndDrivers() []string {
 	out := []string{"terminals.sandbox"}
-	for _, c := range components.ForBinary(components.BinaryNode) {
-		if strings.HasPrefix(c.ID, "terminals.sandbox.") {
-			out = append(out, c.ID)
+	in := map[string]bool{"terminals.sandbox": true}
+	rows := components.ForBinary(components.BinaryNode)
+	for grew := true; grew; {
+		grew = false
+		for _, c := range rows {
+			if in[c.ID] {
+				continue
+			}
+			take := strings.HasPrefix(c.ID, "terminals.sandbox.")
+			for _, r := range c.Requires {
+				take = take || in[r]
+			}
+			if take {
+				in[c.ID] = true
+				out = append(out, c.ID)
+				grew = true
+			}
 		}
 	}
 	return out

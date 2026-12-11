@@ -614,7 +614,7 @@ def admit_verdict_headers(verdict) -> dict:
     ``{"X-Sbo-Admit-Verdict": "adm_..."}``, or ``{}`` when there is no id of a
     verdict's form (a dry run, a degraded local verdict)::
 
-        v = sb.admit(text)
+        v = sb.admit(text, model=body["model"])
         if v.allowed:
             client.chat.completions.create(**body, extra_headers=sb.admit_verdict_headers(v))
     """

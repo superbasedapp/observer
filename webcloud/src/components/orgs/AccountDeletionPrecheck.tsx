@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { Callout } from "@shared/primitives/Callout";
 import type { AccountDeletionBlocker, AccountDeletionPrecheck, OrgRef } from "../../api";
-import { accountBlockerView } from "../../lib/deletionModel";
+import { accountBlockerView, finalChargeLine } from "../../lib/deletionModel";
 
 // AccountDeletionPrecheck - what the account deletion would hit, read before
 // the step-up (plan 07 M6.9, GET /portal/api/account/deletion-precheck): the
@@ -55,6 +55,11 @@ export function AccountDeletionPrecheckPanel({ precheck }: { precheck: AccountDe
         <p className="text-[12px] leading-snug text-fg-2" data-testid="deletion-personal-org">
           Deleted with your account: your personal dashboard{" "}
           <strong className="text-fg-1">{orgName(personal)}</strong> and its data.
+        </p>
+      )}
+      {precheck.credits_final_cents !== undefined && (
+        <p className="text-[12px] leading-snug text-fg-2" data-testid="deletion-credits-final">
+          {finalChargeLine(precheck.credits_final_cents)}
         </p>
       )}
       {memberships.length > 0 && (

@@ -186,7 +186,7 @@ printed here without asking. On a managed machine nothing is asked.`,
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
-	cmd.Flags().StringVar(&digest, "digest", "", "Send only if the evidence still has this upload digest (from `observer intel preview`)")
+	cmd.Flags().StringVar(&digest, "digest", "", "Send only if the evidence still has this upload digest (from 'observer intel preview')")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Send the bytes printed without prompting")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the result as JSON")
 	return cmd

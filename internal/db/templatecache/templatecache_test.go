@@ -81,6 +81,12 @@ func TestKeyChangesWithEveryInput(t *testing.T) {
 		{name: "other driver", spec: Spec{Lineage: "agent", Driver: "github.com/jackc/pgx/v5", Dialect: "sqlite", Migrations: base.Migrations}},
 		{name: "other dialect", spec: Spec{Lineage: "agent", Driver: base.Driver, Dialect: "postgres", Migrations: base.Migrations}},
 		{name: "name and body boundary", spec: SQLite("agent", lineage(map[string]string{"001_a.sqlCREATE TABLE a (x);": "", "002_b.sql": "CREATE TABLE b (x);"}))},
+		// A fork-owned track joins the key: a changed fork step is a new
+		// template. A nil track keys like none.
+		{name: "nil track", spec: withTracks(base, nil), same: true},
+		{name: "fork track", spec: withTracks(base, lineage(map[string]string{"F001_a.sql": "CREATE TABLE f (x);"}))},
+		{name: "changed fork step", spec: withTracks(base, lineage(map[string]string{"F001_a.sql": "CREATE TABLE f (y);"}))},
+		{name: "fork step moved into the lineage", spec: SQLite("agent", lineage(map[string]string{"001_a.sql": "CREATE TABLE a (x);", "002_b.sql": "CREATE TABLE b (x);", "F001_a.sql": "CREATE TABLE f (x);"}))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			key, err := Key(tc.spec)
@@ -96,6 +102,30 @@ func TestKeyChangesWithEveryInput(t *testing.T) {
 		if _, err := Key(bad); err == nil {
 			t.Errorf("Key(%q) accepted an invalid spec", bad.Lineage)
 		}
+	}
+}
+
+// withTracks is spec with tracks as its fork-owned tracks.
+func withTracks(spec Spec, tracks ...fs.FS) Spec {
+	spec.Tracks = tracks
+	return spec
+}
+
+// TestKeyTellsForkTracksApart: two specs that differ only in a fork track's
+// step have different keys (a stale template is never served after a fork
+// step changes).
+func TestKeyTellsForkTracksApart(t *testing.T) {
+	base := SQLite("agent", lineage(map[string]string{"001_a.sql": "CREATE TABLE a (x);"}))
+	a, err := Key(withTracks(base, lineage(map[string]string{"F001_a.sql": "SELECT 1;"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Key(withTracks(base, lineage(map[string]string{"F001_a.sql": "SELECT 2;"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatal("two fork tracks with different steps share a key")
 	}
 }
 

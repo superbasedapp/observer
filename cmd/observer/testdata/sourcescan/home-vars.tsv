@@ -54,6 +54,7 @@ OBSERVER_OPENSHELL_SOCK_DIR	cmd/observer/terminal_sandbox_openshell.go
 OBSERVER_SANDBOX_BOX_DIR	cmd/observer/terminal_sandbox_mxc.go
 OBSERVER_SANDBOX_SOCK_DIR	cmd/observer/terminal_sandbox_landlock_gate_linux.go
 OBSERVER_UPDATE_STATE_DIR	cmd/observer/update.go
+OPENCODE_CONFIG	cmd/observer/opencode_zen.go
 OPENCODE_CONFIG_DIR	internal/agentconfig/paths.go
 PI_CODING_AGENT_DIR	internal/agentconfig/relocate.go
 PRIME_AGENT_CODING_AGENT_DIR	internal/agentconfig/relocate_homes.go

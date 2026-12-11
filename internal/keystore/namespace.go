@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -216,6 +217,49 @@ func KeyringDeleteAll(service string) error {
 		return nil
 	}
 	return err
+}
+
+// AdoptUnsuffixed copies each record of service that a build before the home
+// namespacing stored under the unsuffixed name into Namespace(service), so a
+// home other than the account's own does not lose its entries on upgrade
+// (2026-11-02: every SandHold test node, each with its own keychain_id,
+// reported "not enrolled" after the namespacing landed). It returns the
+// records it copied. A record already present under the namespaced name is
+// left alone, nothing is ever deleted, and the account's own home (no tag)
+// is a no-op.
+//
+// The caller decides the service is this home's own: an unsuffixed entry of
+// a name every home shares by default belongs to the account's home, and
+// adopting it would undo what Namespace keeps apart.
+func AdoptUnsuffixed(service string, records []string) ([]string, error) {
+	ns := Namespace(service)
+	if ns == service {
+		return nil, nil
+	}
+	var adopted []string
+	var errs []error
+	for _, rec := range records {
+		if _, err := keyring.Get(ns, rec); err == nil {
+			continue
+		} else if !errors.Is(err, keyring.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("keystore.AdoptUnsuffixed: %s: %w", rec, err))
+			continue
+		}
+		v, err := keyring.Get(service, rec)
+		if errors.Is(err, keyring.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("keystore.AdoptUnsuffixed: %s: %w", rec, err))
+			continue
+		}
+		if err := keyring.Set(ns, rec, v); err != nil {
+			errs = append(errs, fmt.Errorf("keystore.AdoptUnsuffixed: %s: %w", rec, err))
+			continue
+		}
+		adopted = append(adopted, rec)
+	}
+	return adopted, errors.Join(errs...)
 }
 
 // RemoveHomeEntries deletes every keychain entry of each service in this

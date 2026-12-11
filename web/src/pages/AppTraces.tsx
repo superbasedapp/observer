@@ -29,6 +29,7 @@ import { navIcon } from "@/lib/nav";
 import type { AppExplorerGroups, AppTraceRow, AppTracesResult } from "@/lib/planeaApi";
 import { APPS_HEADER_CLASS, AppsGate, ReadState, WindowPicker, useAppsWindow } from "@/components/apps/AppsChrome";
 import { AppTraceInspector } from "@/components/apps/AppTraceInspector";
+import { EXPLORER_FIELD, ExplorerGroupTraces, SpanConventions } from "@/components/apps/ExplorerGroupTraces";
 import { AdmissionMarkPill } from "@/components/apps/AdmissionMarkPill";
 import { SdkSnippet } from "@/components/apps/AppsFirstRunCard";
 import { SavedViewsBar } from "@shared/components/planea/savedViews";
@@ -116,6 +117,9 @@ export function AppTracesPage() {
   const session = sp.get("session_id") ?? "";
   const search = sp.get("q") ?? "";
   const groupBy = sp.get("by") ?? "";
+  // The group of an explorer-only field (environment, release, model, tag)
+  // whose traces are open under the group table.
+  const groupKey = sp.get("grp");
   const page = Math.max(1, Number(sp.get("page")) || 1);
   const live = sp.get("live") === "1";
   const modelCalls = modelCallsFromParam(sp.get(MODEL_CALLS_PARAM));
@@ -229,7 +233,20 @@ export function AppTracesPage() {
               onChange={(v: ModelCallsView) => set(MODEL_CALLS_PARAM, modelCallsUrlValue(v))}
             />
             <span className="mx-1 hidden h-4 w-px bg-line-2 sm:block" aria-hidden />
-            <ComboChip label="Group by" icon={<Icon icon={Group} size={11} />} value={groupBy} onChange={(v) => set("by", v)} options={GROUP_BY} popoverWidth={220} />
+            <ComboChip
+              label="Group by"
+              icon={<Icon icon={Group} size={11} />}
+              value={groupBy}
+              onChange={(v) => {
+                const next = new URLSearchParams(sp);
+                if (v) next.set("by", v);
+                else next.delete("by");
+                for (const k of ["grp", "page"]) next.delete(k);
+                setSp(next, { replace: true });
+              }}
+              options={GROUP_BY}
+              popoverWidth={220}
+            />
             <Toggle on={live} onChange={(on) => set("live", on ? "1" : "")} label="Live" />
           </div>
           <ActiveFilterChips chips={chips} onClearAll={clearAll} />
@@ -272,7 +289,9 @@ export function AppTracesPage() {
                     for (const k of ["by", "page", "view"]) next.delete(k);
                     setSp(next, { replace: true });
                   }
-                : undefined
+                : EXPLORER_FIELD[groupBy]
+                  ? (key) => set("grp", key)
+                  : undefined
             }
           />
         ) : (
@@ -288,6 +307,23 @@ export function AppTracesPage() {
             onOpen={(id) => set("trace", id)}
           />
         )}
+        {!live && groupBy && groupKey !== null && EXPLORER_FIELD[groupBy] && (
+          <ExplorerGroupTraces
+            by={groupBy}
+            groupKey={groupKey}
+            filters={{
+              days,
+              ...(status ? { status } : {}),
+              ...(endUser ? { user: endUser } : {}),
+              ...(service ? { service } : {}),
+              ...(search ? { q: search } : {}),
+              [MODEL_CALLS_PARAM]: modelCalls,
+            }}
+            onOpen={(id) => set("trace", id)}
+            onClose={() => set("grp", "")}
+          />
+        )}
+        <SpanConventions />
       </AppsGate>
       <AppTraceInspector traceId={sp.get("trace")} onClose={() => set("trace", "")} />
     </div>

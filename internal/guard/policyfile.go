@@ -7,11 +7,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/guardfallback"
+	"github.com/marmutapp/superbased-observer/internal/ipclass"
 	"github.com/marmutapp/superbased-observer/internal/orgcontract"
 	"github.com/marmutapp/superbased-observer/internal/policy"
 )
@@ -941,10 +944,14 @@ func compileEvConds(m *tomlMatchers) (conds []evCond, kinds []policy.EventKind, 
 		return nil, nil, fmt.Errorf("access %q not in {read, write}", m.Access)
 	}
 	if m.URLDomain != "" {
-		dom := strings.ToLower(m.URLDomain)
+		dom, err := urlDomainKey(m.URLDomain)
+		if err != nil {
+			return nil, nil, err
+		}
+		shown := strings.ToLower(m.URLDomain)
 		addEv(func(ctx *policy.MatchContext) (bool, string) {
 			if hostMatchesDomain(ctx.Event.Target, dom) {
-				return true, "URL host under " + dom
+				return true, "URL host under " + shown
 			}
 			return false, ""
 		}, policy.KindToolCall, policy.KindAPIRequest)
@@ -1116,28 +1123,84 @@ func gitSubcommandWord(pos []string) string {
 	return ""
 }
 
-// hostMatchesDomain reports whether the target's URL host equals dom
-// or is a subdomain of it. Non-URL targets never match.
+// hostMatchesDomain reports whether a host the target's URL names equals
+// dom or is a subdomain of it. Non-URL targets never match. The URL is
+// read as any client may read it (policy.URLHosts, NETRULE-2):
+// `https:/pastebin.com/x` and `https:\\pastebin.com\x` reach
+// pastebin.com through a WHATWG fetch, and the host after the LAST `@`
+// is the host. Any reading matching is a match for every decision: a
+// deny, ask or flag rule fires on it, and an allow verdict never outranks
+// another rule's (policy's stricter), so a wider allow match changes no
+// outcome.
+//
+// dom is a urlDomainKey. One that is an IP literal matches a host that
+// dials the same address, however either is spelled: `[fd00:ec2::254]`
+// and `fd00:ec2::254` are one domain, and policy.URLHosts drops a URL's
+// brackets (NETRULE-2 round 8).
 func hostMatchesDomain(target, dom string) bool {
-	t := strings.ToLower(strings.TrimSpace(target))
-	i := strings.Index(t, "://")
-	if i < 0 {
-		return false
-	}
-	host := t[i+3:]
-	for _, cut := range []string{"/", "?", "#"} {
-		if j := strings.Index(host, cut); j >= 0 {
-			host = host[:j]
+	domIP, isIP := ipclass.ParseHostIP(dom)
+	for _, host := range policy.URLHosts(strings.TrimSpace(target)) {
+		host = strings.TrimSuffix(host, ".")
+		if isIP {
+			if ip, ok := ipclass.ParseHostIP(host); ok && ip.Equal(domIP) {
+				return true
+			}
+			continue
+		}
+		if host == dom || strings.HasSuffix(host, "."+dom) {
+			return true
 		}
 	}
-	if j := strings.Index(host, "@"); j >= 0 {
-		host = host[j+1:]
+	return false
+}
+
+// urlDomainKey is a url_domain value as hostMatchesDomain compares it:
+// lower case, surrounding space, an IPv6 literal's brackets and a trailing
+// FQDN dot dropped. A value that names no host, or is not in a form a host
+// read from a URL can equal (urlDomainForm: a scheme, a port, a path, a
+// wildcard, a percent escape, an empty label), is a load error, never a
+// rule that matches nothing (round 9, NIT-1).
+func urlDomainKey(raw string) (string, error) {
+	d := strings.ToLower(strings.TrimSpace(raw))
+	if len(d) >= 2 && d[0] == '[' && d[len(d)-1] == ']' {
+		d = d[1 : len(d)-1]
 	}
-	if j := strings.LastIndex(host, ":"); j >= 0 && !strings.Contains(host[j:], "]") {
-		host = host[:j]
+	d = strings.TrimSuffix(d, ".")
+	if d == "" {
+		return "", fmt.Errorf("match.url_domain %q names no host", raw)
 	}
-	host = strings.TrimSuffix(host, ".")
-	return host == dom || strings.HasSuffix(host, "."+dom)
+	if !urlDomainForm(d) {
+		return "", fmt.Errorf("match.url_domain %q is not a host the rule can match: write a bare host name (pastebin.com, which also matches its subdomains) or an IP literal (169.254.169.254, fd00:ec2::254), with no scheme, port, path, wildcard or percent escape", raw)
+	}
+	return d, nil
+}
+
+// urlDomainForm reports the two forms a url_domain may take once
+// urlDomainKey has cleaned it: an IP literal (ipclass.ParseHostIP: an
+// IPv6 address, or an IPv4 address in any radix inet_aton reads; with no
+// zone id or brackets), or a host name of non-empty dot-separated labels,
+// each of letters, digits, '-' and '_' (a non-ASCII letter or digit too:
+// an IDN name as written).
+func urlDomainForm(d string) bool {
+	if !strings.ContainsAny(d, "%[]") {
+		if _, ok := ipclass.ParseHostIP(d); ok {
+			return true
+		}
+	}
+	for _, l := range strings.Split(d, ".") {
+		if l == "" {
+			return false
+		}
+		for _, r := range l {
+			switch {
+			case r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			case r >= utf8.RuneSelf && (unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsMark(r)):
+			default:
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // appendKinds appends kinds not already present.

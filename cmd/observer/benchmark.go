@@ -208,7 +208,7 @@ func newBenchmarkRunCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&confirmSpend, "confirm-spend", false, "Actually run (spends real API budget); omit for a dry run")
 	cmd.Flags().BoolVar(&allowUnpriced, "allow-unpriced", false, "Permit spending on a config whose model has no billed history to estimate cost from (default: refuse rather than show a false $0.00)")
 	cmd.Flags().BoolVar(&keepWorkspaces, "keep-workspaces", false, "Retain every per-attempt workspace for inspection (failed attempts are always retained)")
-	cmd.Flags().BoolVar(&ephemeralDaemon, "ephemeral-daemon", false, "Stand up a throwaway isolated observer daemon (temp DB, free port) for this run instead of using your real ~/.observer daemon. Auto-engaged for a claude-code spec when no --config is given, so first-run just works. When the run finishes, its results (the run, its attempts, their sessions and billed api_turns) are copied into this node's database so `observer benchmark report` and the dashboard keep them.")
+	cmd.Flags().BoolVar(&ephemeralDaemon, "ephemeral-daemon", false, "Stand up a throwaway isolated observer daemon (temp DB, free port) for this run instead of using your real ~/.observer daemon. Auto-engaged for a claude-code spec when no --config is given, so first-run just works. When the run finishes, its results (the run, its attempts, their sessions and billed api_turns) are copied into this node's database so 'observer benchmark report' and the dashboard keep them.")
 	cmd.Flags().BoolVar(&isolateIfNeeded, "isolate-if-needed", false, "Use the isolated daemon of --ephemeral-daemon only when the spec has a harness that needs one (claude-code), even when --config is given. The dashboard's spend run passes it.")
 	return cmd
 }

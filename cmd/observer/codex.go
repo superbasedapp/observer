@@ -119,7 +119,7 @@ func newCodexCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
 	cmd.Flags().StringVar(&proxyURL, "proxy", "", "Override the observer proxy URL (default: http://127.0.0.1:<cfg.proxy.port>)")
-	cmd.Flags().StringVar(&codexPath, "codex-path", "", "Path to the codex binary (default: resolve `codex` on PATH)")
+	cmd.Flags().StringVar(&codexPath, "codex-path", "", "Path to the codex binary (default: resolve 'codex' on PATH)")
 	cmd.Flags().BoolVar(&exclusive, "exclusive", false,
 		"Terminate detected shared codex app-servers (e.g., VS Code Codex extension) before exec. Operator-hostile but bounded - see https://superbased.app/docs/setup/codex.")
 	cmd.Flags().BoolVar(&noAppServerCheck, "no-app-server-check", false,
@@ -139,18 +139,18 @@ func newCodexCmd() *cobra.Command {
 	// its provider directly and its turns are not captured through the proxy.
 	// The attach client forwards it to the inner launcher as the escape hatch.
 	cmd.Flags().BoolVar(&noProxyRoute, "no-proxy-route", false,
-		"Do NOT route codex through the observer proxy: skip the `-c openai_base_url` override and launch codex with your normal config. Turns are NOT captured. Also the argv escape hatch the attach client forwards for [terminal.attach].route_proxy=false / --no-proxy.")
+		"Do NOT route codex through the observer proxy: skip the '-c openai_base_url' override and launch codex with your normal config. Turns are NOT captured. Also the argv escape hatch the attach client forwards for [terminal.attach].route_proxy=false / --no-proxy.")
 	// --attach / --no-proxy are registered ONLY when codex declares an Attach
 	// capability (session-attach design §2.3; capability dispatch, not a
 	// tool-name branch — CLAUDE.md #3). runCodexLauncher hard-errors at runtime
 	// if --attach is set without the capability.
 	if capCodex, _ := integration.For("codex"); capCodex.Attach != nil {
 		cmd.Flags().BoolVar(&attach, "attach", false,
-			"Attach mode: have the running observer daemon own this session's PTY so the dashboard can view and drive the SAME live session (session-attach). Your terminal stays interactive; detaching leaves the codex child running under the daemon, and Ctrl-C still reaches codex. Requires `observer start`. Attach is the DEFAULT for an interactive `observer codex` when the daemon is reachable ([terminal.attach].default_on); this flag FORCES it. See https://superbased.app/docs/guides/terminals.")
+			"Attach mode: have the running observer daemon own this session's PTY so the dashboard can view and drive the SAME live session (session-attach). Your terminal stays interactive; detaching leaves the codex child running under the daemon, and Ctrl-C still reaches codex. Requires 'observer start'. Attach is the DEFAULT for an interactive 'observer codex' when the daemon is reachable ([terminal.attach].default_on); this flag FORCES it. See https://superbased.app/docs/guides/terminals.")
 		cmd.Flags().BoolVar(&noAttach, "no-attach", false,
 			"Opt out of attach for this launch: exec codex as a normal child of your shell (the bare launcher) even when attach would otherwise be the default. Use it to bypass the daemon-owned PTY for one run without changing [terminal.attach].default_on. Composes with --resume and --continue-from.")
 		cmd.Flags().BoolVar(&noProxy, "no-proxy", false,
-			"With --attach: escape hatch for [terminal.attach].route_proxy. Forwards --no-proxy-route to the daemon-spawned inner launcher so it skips the `-c openai_base_url` override and the attached codex session is NOT routed through the observer proxy (turns are not captured).")
+			"With --attach: escape hatch for [terminal.attach].route_proxy. Forwards --no-proxy-route to the daemon-spawned inner launcher so it skips the '-c openai_base_url' override and the attached codex session is NOT routed through the observer proxy (turns are not captured).")
 	}
 	// --resume is registered ONLY when codex declares a grounded native
 	// ResumeNative contract (session-attach design Phase 3; capability dispatch,
@@ -160,7 +160,7 @@ func newCodexCmd() *cobra.Command {
 	// combinable with --attach (the daemon owns the resumed PTY).
 	if capCodex, _ := integration.For("codex"); capCodex.Resume.Kind == integration.ResumeNative {
 		cmd.Flags().StringVar(&resume, "resume", "",
-			"Resume a CLOSED codex session by its id: launches `codex resume <id>`, reattaching the tool's REAL prior session - NOT a distilled fork. Composes with proxy routing (`codex -c openai_base_url=… resume <id>`). Mutually exclusive with --continue-from/--carry/--from-message/--from-time. Combine with --attach to resume into a daemon-owned session the dashboard can join. See https://superbased.app/docs/guides/terminals.")
+			"Resume a CLOSED codex session by its id: launches 'codex resume <id>', reattaching the tool's REAL prior session - NOT a distilled fork. Composes with proxy routing ('codex -c openai_base_url=… resume <id>'). Mutually exclusive with --continue-from/--carry/--from-message/--from-time. Combine with --attach to resume into a daemon-owned session the dashboard can join. See https://superbased.app/docs/guides/terminals.")
 	}
 	return cmd
 }

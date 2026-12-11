@@ -28,6 +28,9 @@ func TestModelOfferedMatchesThePicker(t *testing.T) {
 		{"claude-code", "made-up-model", false},
 		{"no-such-tool", "opus", false},
 		{"codex", "o3", true},
+		// A fresh machine (no history) offers OpenCode Zen's free models.
+		{"opencode", "opencode/big-pickle", true},
+		{"opencode", "opencode/not-a-zen-model", false},
 	}
 	for _, tc := range cases {
 		got := dashapi.ModelOffered(context.Background(), recent, tc.tool, tc.model)
@@ -45,5 +48,21 @@ func TestModelOfferedMatchesThePicker(t *testing.T) {
 	}
 	if dashapi.ModelOffered(context.Background(), nil, "claude-code", "opus") {
 		t.Error("no history seam offers a model; the picker offers none")
+	}
+}
+
+// TestLaunchModelsFreeNote: the OpenCode picker marks the free Zen models
+// and carries the sentence about how Observer carries them.
+func TestLaunchModelsFreeNote(t *testing.T) {
+	recent := func(context.Context, string) ([]store.RecentToolModel, error) { return nil, nil }
+	_, picker := modelSuggestionsFor(context.Background(), recent, "opencode")
+	free := 0
+	for _, s := range picker {
+		if s.Source == "free" {
+			free++
+		}
+	}
+	if free == 0 {
+		t.Fatalf("no free models offered: %+v", picker)
 	}
 }

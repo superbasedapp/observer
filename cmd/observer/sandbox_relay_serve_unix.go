@@ -6,6 +6,7 @@ import (
 	"context"
 	"net"
 	"path/filepath"
+	"sync"
 
 	"github.com/marmutapp/superbased-observer/internal/sandbox"
 	"github.com/marmutapp/superbased-observer/internal/sandboxrelayd"
@@ -16,8 +17,9 @@ import (
 // (bound read-only in the box), and serves relay.sock with the forwarder,
 // peer credentials checked (sandboxrelayd.PeerSameUser: SO_PEERCRED on
 // Linux, LOCAL_PEERCRED on macOS). The returned stop removes the run
-// record. The bwrap helper (sandbox_helpers_linux.go), the re-adopt helper
-// and the macOS helper (terminal_sandbox_macdriver_darwin.go) share it.
+// record, unless sandboxRelayKeptRuns names it. The bwrap helper
+// (sandbox_helpers_linux.go), the re-adopt helper and the macOS helper
+// (terminal_sandbox_macdriver_darwin.go) share it.
 func serveRelay(ctx context.Context, h sandbox.HostArgs) (func(), error) {
 	rec, err := sandboxrelayd.ReadRun(h.ObserverDir, h.RelayRun)
 	if err != nil {
@@ -56,7 +58,16 @@ func serveRelay(ctx context.Context, h sandbox.HostArgs) (func(), error) {
 	go func() { _ = fw.Serve(ctx, ln) }()
 	return func() {
 		_ = ln.Close()
-		_ = sandboxrelayd.RemoveRun(h.ObserverDir, h.RelayRun)
+		if _, kept := sandboxRelayKeptRuns.Load(h.RelayRun); !kept {
+			_ = sandboxrelayd.RemoveRun(h.ObserverDir, h.RelayRun)
+		}
 		unhold()
 	}, nil
 }
+
+// sandboxRelayKeptRuns names the runs whose relay record outlives this
+// process's services: a hosted run held for re-attach (its box and agent
+// keep running) keeps the record, path classes included, so the adopter
+// re-keys it instead of building one without them (reattach review, item
+// 2). The dead-run hold keeps it past the daemon's prune.
+var sandboxRelayKeptRuns sync.Map

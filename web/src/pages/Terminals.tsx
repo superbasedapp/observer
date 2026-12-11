@@ -1,11 +1,15 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { placeLink } from "@/lib/settingsPlaces";
 import { NeedsSettingNotice } from "@/components/NeedsSettingNotice";
-import { SANDBOX_REFUSALS_CARD, SANDBOX_SETTINGS_CARD } from "@/lib/components.gen";
+import { SANDBOX_REFUSALS_CARD, SANDBOX_SETTINGS_CARD, SANDBOXES_TAB } from "@/lib/components.gen";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { LayoutGrid, SlidersHorizontal, Swords, type LucideIcon } from "lucide-react";
+import { StopRunButton } from "@/components/StopRunButton";
+import { ManagedWorkspacesCard } from "@/components/ManagedWorkspacesCard";
+import { Boxes, LayoutGrid, SlidersHorizontal, Swords, type LucideIcon } from "lucide-react";
 import { useUrlTab } from "@/lib/useUrlTab";
 import { usePageTabs } from "@/lib/governance";
+import { useComponentState } from "@/lib/useComponents";
+import { SANDBOXES_TAB_COMPONENT, sandboxesTabShape, withoutHiddenSandboxesTab } from "@/lib/sandboxesTab";
 import {
   TERMINALS_TABS,
   defaultTab,
@@ -163,6 +167,7 @@ async function putPolicy(
 const TERMINALS_TAB_ICONS: Record<TerminalsTab, LucideIcon> = {
   workspace: LayoutGrid,
   settings: SlidersHorizontal,
+  sandboxes: Boxes,
   arena: Swords,
 };
 const TERMINALS_TAB_DEFS: TabDef<TerminalsTab>[] = TERMINALS_TABS.ids.map((id) => ({
@@ -177,6 +182,8 @@ const TERMINALS_TAB_SUBS: Record<TerminalsTab, string> = {
     "Run one prompt against several agent harnesses in isolated worktrees, compare judged scorecards, keep the winner.",
   settings:
     "Launch policy, live agent status, and run history for the embedded terminal. Launch policy is an owner-local setting - it only saves from this machine.",
+  sandboxes:
+    "Where a sandboxed run can go, the SandHold node's advice and what its use costs (your usage credits, or your organization's account when you connected through it), app sandbox tokens, and the recent sandboxed runs. Owner-local: read only on this machine.",
 };
 
 export function TerminalsPage() {
@@ -204,7 +211,18 @@ export function TerminalsPage() {
   // "Add to grid" always lands on the grid, even if this page was left on
   // the Settings tab.
   // The tabs the organization left visible on this machine (T-132).
-  const pageTabs = usePageTabs("terminals", TERMINALS_TABS);
+  const govTabs = usePageTabs("terminals", TERMINALS_TABS);
+  // The Sandboxes tab leaves the strip when this build has no sandbox
+  // module, and shows one turn-it-on notice while the module is off
+  // (lib/sandboxesTab sandboxesTabShape).
+  const componentState = useComponentState();
+  const sandboxesShape = sandboxesTabShape({
+    compiledIn: SANDBOXES_TAB != null,
+    state: componentState.data?.view?.components.find((c) => c.id === SANDBOXES_TAB_COMPONENT)?.state,
+    known: !!componentState.data?.view,
+    failed: !!componentState.error && !componentState.data,
+  });
+  const pageTabs = useMemo(() => withoutHiddenSandboxesTab(govTabs, sandboxesShape), [govTabs, sandboxesShape]);
   const [urlTab, setTab] = useUrlTab(pageTabs.ids, defaultTab(pageTabs));
   const location = useLocation();
   const navigate = useNavigate();
@@ -436,6 +454,18 @@ export function TerminalsPage() {
       <TabPanel id="arena" active={tab} idPrefix="terminals">
         <ArenaTab />
       </TabPanel>
+
+      {/* Terminals > Sandboxes (lane SANDHOLD-P5-TAB): a compgen feature
+          row, null in a build without the Sandboxes and VMs module, which
+          then has no such tab. Mounted only while shown, so its reads and
+          the plan's refresh run only then, and only with the module on. */}
+      {tab === "sandboxes" && SANDBOXES_TAB && (
+        <div id={panelDomId("terminals", "sandboxes")} role="tabpanel" aria-labelledby={tabDomId("terminals", "sandboxes")}>
+          <Suspense fallback={null}>
+            <SANDBOXES_TAB shape={sandboxesShape} />
+          </Suspense>
+        </div>
+      )}
 
       <TabPanel id="settings" active={tab} idPrefix="terminals" className="space-y-6">
         <>
@@ -877,7 +907,10 @@ export function TerminalsPage() {
                   <td className="py-1 pr-2">{r.kind}</td>
                   <td className="py-1 pr-2">
                     {r.running ? (
-                      <Pill variant="success">running</Pill>
+                      <span className="inline-flex items-center gap-1">
+                        <Pill variant="success">running</Pill>
+                        <StopRunButton runId={r.run_id} onStopped={() => runs.reload()} />
+                      </span>
                     ) : r.exit_code === 0 || r.exit_code === undefined ? (
                       <span className="text-fg-3">exited</span>
                     ) : (
@@ -908,6 +941,8 @@ export function TerminalsPage() {
           )}
         </div>
       </ChartShell>
+
+      <ManagedWorkspacesCard />
 
       {/* Refused connections (OpenShell lane N5): the sandbox egress refusal
           audit, a compgen feature row: null in a build without the

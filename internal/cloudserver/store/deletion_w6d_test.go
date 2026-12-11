@@ -100,6 +100,7 @@ var deletionDisposition = map[string]string{
 	"sbci_rate_limit_counters":     "excluded",
 	"workos_events":                "excluded",
 	"sbci_migrations":              "excluded",
+	"sbci_fork_migrations":         "excluded", // private fork: the fork-owned track's ledger (internal/cloudserver/db/forktrack.go)
 	"sbci_tenant_context_keys":     "excluded", // M3b.2: the tenant-context MAC key pads (0066), no account linkage
 	"community_metrics":            "excluded", // W5: fixed versioned metric registry, not account data
 	"community_band_snapshots":     "excluded", // W5: aggregate-only delayed bands, no account linkage
@@ -180,8 +181,11 @@ var deletionDisposition = map[string]string{
 	"staff_enrolments":           "excluded",
 	"staff_ceremonies":           "excluded",
 	"staff_sessions":             "excluded",
-	"staff_actions":              "excluded", // append-only; an org id in it is opaque and survives the org
-	"availability_inputs":        "excluded",
+	// Fork step F003 (L3): staff device logins (staff ids, a credential id,
+	// the asking address); staff are platform operators, not accounts.
+	"staff_device_grants": "excluded",
+	"staff_actions":       "excluded", // append-only; an org id in it is opaque and survives the org
+	"availability_inputs": "excluded",
 	// M6.3 (0154): availability issue requests (a staff id, a reason, a
 	// digest, versions) and per-host delivery state (host ids, versions).
 	// No account id, no email, no org's data.
@@ -191,9 +195,48 @@ var deletionDisposition = map[string]string{
 	// model and harness ids, closed reasons). No account id, no email, no
 	// org's data.
 	"assistant_host_reports": "excluded",
+	// Usage credits (0168, CREDITS-1..8; docs/credits-billing.md). A wallet
+	// is keyed by a contract (client, org) pair and keeps no email or name;
+	// the ledger, closed months, charges, claims and acceptances are the
+	// billing and legal record, kept as the billing record the way
+	// org_usage_days is. A portal wallet's observer_account_id is SET NULL
+	// with the account row by the tombstone sweep.
+	"credit_wallets":           "retain",
+	"credit_wallet_identities": "purge", // acct:<uuid> -> wallet: the account's own linkage
+	"credit_wallet_refs":       "retain",
+	"credit_cap_changes":       "retain", // the wallet's cap history: the billing record
+	"credit_chargebacks":       "retain", // which payments were disputed: the billing record
+	"credit_ledger":            "retain",
+	"credit_usage_batches":     "excluded", // a client's batch numbers and body digests, no account linkage
+	"credit_usage":             "retain",
+	"credit_invoices":          "retain",
+	"credit_charges":           "retain",
+	"credit_cards":             "retain", // display facts and Paddle ids, the card-on-file record
+	"credit_card_claims":       "retain", // one verified month per card, fleet-wide: survives a deletion by design
+	"credit_sessions":          "retain",
+	"credit_events":            "excluded", // a node's feed: the org id is the node's opaque id
+	"credit_signups":           "retain",   // the legal acceptance record
+	"credit_signup_signals":    "excluded", // hashes, deleted at 90 days by CreditSweep
+	"credit_upstream_nonces":   "excluded", // replay refusal, swept after 10 minutes
+	"credit_mail_outbox":       "excluded", // address and text cleared once sent or suppressed
+	"credit_mail_suppressions": "excluded", // address hashes
+	"credit_paddle_events":     "excluded", // Paddle webhook idempotency (mirrors billing_events)
 	// Pre-auth anonymous (expire globally; auth_transactions ON DELETE CASCADE).
 	"exchange_nonces":   "excluded",
 	"auth_transactions": "excluded",
+	// 0160 pseudonymous telemetry lane: keyed by a device-derived install id, never
+	// an account; the install deletes its own rows via DELETE /v1/telemetry/me.
+	"telemetry_installs":   "excluded",
+	"telemetry_tokens":     "excluded",
+	"telemetry_pop_replay": "excluded",
+	"telemetry_batches":    "excluded",
+	"telemetry_events":     "excluded",
+	"telemetry_quarantine": "excluded",
+	// Fork track F002 (sign-up acceptance): the acceptance is a legal
+	// record (retained like consent_events); the queued billing record
+	// holds a network prefix and is purged.
+	"signup_acceptances":    "retain",
+	"signup_billing_outbox": "purge",
 }
 
 // TestDeletionMatrixCoversEveryTable is the matrix-maintenance guard (rev-4 F5):
@@ -256,6 +299,7 @@ func TestSbciApiHoldsDeleteGrantsOnPurgeTargets(t *testing.T) {
 // account_id of its own and is reached through the parent row it cascades
 // with (0150: a connect poll proof belongs to its connect request).
 var accountRowsViaParent = map[string]string{
+	"credit_wallet_identities": `SELECT count(*) FROM credit_wallet_identities WHERE identity_key = 'acct:' || $1::uuid::text`,
 	"connect_poll_replay": `SELECT count(*) FROM connect_poll_replay p
 		JOIN connect_requests r ON r.request_id = p.request_id
 		WHERE r.account_id=$1::uuid`,

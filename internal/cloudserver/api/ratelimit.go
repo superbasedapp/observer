@@ -51,6 +51,10 @@ type RateLimitConfig struct {
 	// other's budget. The shared per-device/per-account caps in the
 	// authenticate middleware still apply on top — this narrows, never widens.
 	StructuralPerWindow int
+	// TelemetryPerWindow caps pseudonymous telemetry calls per INSTALL (0042
+	// lane). The client batches every ~15 minutes, so the default is generous
+	// for a real install and tight for a flood.
+	TelemetryPerWindow int
 	// The connect flow's own buckets (connect.go, portal_connect.go;
 	// docs/plans/onboarding-v2-connect-flow.md section 8), each with its own
 	// window (connectRateWindows) rather than Window:
@@ -99,6 +103,7 @@ const (
 	// several devices' first syncs plus retries without ever throttling a normal
 	// node, while still bounding a runaway loop.
 	defaultRateStructural = 90
+	defaultRateTelemetry  = 30
 	rateLimitRetrySecMin  = 1
 
 	defaultRateConnectCreate = 10
@@ -124,6 +129,7 @@ const (
 //	SBCI_RATELIMIT_ACCOUNT  per-account cap (v1 + portal);       default 240; "0" disables
 //	SBCI_RATELIMIT_WEBHOOK  per-IP cap on the provider webhook;  default 60;  "0" disables
 //	SBCI_RATELIMIT_STRUCTURAL per-device cap on structural uploads; default 90; "0" disables
+//	SBCI_RATELIMIT_TELEMETRY  per-install cap on pseudonymous telemetry calls; default 30; "0" disables
 //	SBCI_RATELIMIT_CONNECT_CREATE  connect creates per IP per 10 minutes; default 10
 //	SBCI_RATELIMIT_CONNECT_POLL    connect polls per request per minute; default 40
 //	SBCI_RATELIMIT_CONNECT_CODE    code entries per account per 15 minutes; default 10
@@ -137,6 +143,7 @@ func RateLimitConfigFromEnv() RateLimitConfig {
 		AccountPerWindow:    defaultRateAccount,
 		WebhookPerWindow:    defaultRateWebhook,
 		StructuralPerWindow: defaultRateStructural,
+		TelemetryPerWindow:  defaultRateTelemetry,
 
 		ConnectCreatePerWindow: defaultRateConnectCreate,
 		ConnectPollPerWindow:   defaultRateConnectPoll,
@@ -154,6 +161,7 @@ func RateLimitConfigFromEnv() RateLimitConfig {
 	cfg.AccountPerWindow = envIntDefault("SBCI_RATELIMIT_ACCOUNT", cfg.AccountPerWindow)
 	cfg.WebhookPerWindow = envIntDefault("SBCI_RATELIMIT_WEBHOOK", cfg.WebhookPerWindow)
 	cfg.StructuralPerWindow = envIntDefault("SBCI_RATELIMIT_STRUCTURAL", cfg.StructuralPerWindow)
+	cfg.TelemetryPerWindow = envIntDefault("SBCI_RATELIMIT_TELEMETRY", cfg.TelemetryPerWindow)
 	cfg.ConnectCreatePerWindow = envIntDefault("SBCI_RATELIMIT_CONNECT_CREATE", cfg.ConnectCreatePerWindow)
 	cfg.ConnectPollPerWindow = envIntDefault("SBCI_RATELIMIT_CONNECT_POLL", cfg.ConnectPollPerWindow)
 	cfg.ConnectCodePerWindow = envIntDefault("SBCI_RATELIMIT_CONNECT_CODE", cfg.ConnectCodePerWindow)
@@ -322,6 +330,8 @@ type rateLimiters struct {
 	// structural shares the per-DEVICE key shape with `device` but deliberately
 	// not its budget (same reasoning as `webhook`).
 	structural *rateLimitDimension
+	// telemetry is keyed by the verified telemetry install id (0042 lane).
+	telemetry *rateLimitDimension
 	// The connect flow's buckets (RateLimitConfig.Connect*).
 	connectCreate *rateLimitDimension
 	connectPoll   *rateLimitDimension
@@ -342,6 +352,7 @@ func newRateLimitersWithBackend(cfg RateLimitConfig, backend RateLimiter) *rateL
 		account:    &rateLimitDimension{backend: backend, bucket: "account", limit: cfg.AccountPerWindow, window: window},
 		webhook:    &rateLimitDimension{backend: backend, bucket: "webhook", limit: cfg.WebhookPerWindow, window: window},
 		structural: &rateLimitDimension{backend: backend, bucket: "structural", limit: cfg.StructuralPerWindow, window: window},
+		telemetry:  &rateLimitDimension{backend: backend, bucket: "telemetry", limit: cfg.TelemetryPerWindow, window: window},
 
 		connectCreate: &rateLimitDimension{backend: backend, bucket: "connect_create", limit: cfg.ConnectCreatePerWindow, window: connectCreateWindow},
 		connectPoll:   &rateLimitDimension{backend: backend, bucket: "connect_poll", limit: cfg.ConnectPollPerWindow, window: connectPollWindow},

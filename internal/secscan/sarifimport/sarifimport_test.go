@@ -241,3 +241,23 @@ func TestImportCarriesRuleCWE(t *testing.T) {
 		}
 	}
 }
+
+// TestImportKeepAll: the file Observer wrote itself (the box assessment's findings
+// file) is mapped whole when the input says so: 1500 results give 1500 findings, none
+// reported as cut. Any other file keeps what it always kept, 1000, and says it was cut.
+func TestImportKeepAll(t *testing.T) {
+	t.Parallel()
+	var rs []string
+	for i := 0; i < 1500; i++ {
+		rs = append(rs, fmt.Sprintf(`{"ruleId":"G101","level":"error","message":{"text":"m"},"locations":[{"physicalLocation":{"artifactLocation":{"uri":"src/a%d.go"},"region":{"startLine":%d}}}]}`, i%11, i+1))
+	}
+	data := doc(strings.Join(rs, ","))
+	res, err := Import(Input{Data: data, Tool: "other", ProjectRoot: root, ProjectRootHash: "h"})
+	if err != nil || len(res.Findings) != 1000 || !res.Coverage.Truncated {
+		t.Fatalf("default: %d findings, truncated %v, err %v; want 1000 and truncated", len(res.Findings), res.Coverage.Truncated, err)
+	}
+	res, err = Import(Input{Data: data, Tool: "other", ProjectRoot: root, ProjectRootHash: "h", KeepAll: true})
+	if err != nil || len(res.Findings) != 1500 || res.Coverage.Truncated {
+		t.Fatalf("keep all: %d findings, truncated %v, err %v; want 1500 and not truncated", len(res.Findings), res.Coverage.Truncated, err)
+	}
+}

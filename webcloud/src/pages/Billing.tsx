@@ -17,6 +17,8 @@ import { routeIcon } from "../lib/nav";
 import { planDisplayName } from "../lib/labels";
 import { PlanComparison } from "../components/billing/PlanComparison";
 import { SubscriptionCard } from "../components/billing/SubscriptionCard";
+import { UsageCredits } from "../components/billing/UsageCredits";
+import { showUsageCredits } from "../lib/creditsModel";
 import {
   dateWithRelative,
   humanPlanLabel,
@@ -278,6 +280,11 @@ export function Billing() {
       )}
 
       <PlanComparison view={data} onConfirming={() => setConfirming(true)} />
+
+      {/* Usage credits (docs/credits-billing.md): metered usage, such as
+          SandHold sandboxes, on one balance; not mounted (and the credits
+          API not called) when the deployment does not run them. */}
+      {showUsageCredits(data) && <UsageCredits />}
 
       {data.has_subscription && sub && (
         <SubscriptionCard

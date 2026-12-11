@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/keystore"
 )
 
@@ -101,6 +102,7 @@ func openBearerStore(service, fallbackDir string, logger *slog.Logger, warn bool
 	}
 	storeDir := filepath.Join(fallbackDir, "org-bearer")
 	if keychainUsable(service) {
+		adoptPreNamespaceRecords(service, logger)
 		return &keychainStore{service: service, fallbackDir: fallbackDir}
 	}
 	if warn && keystore.KeychainChosen(service) && noticeFirst(fallbackDir, bearerNoticeKey(service), "keychain unavailable") {
@@ -129,6 +131,33 @@ type agentAccessKeyClearer interface {
 // default, KEYSTORE-LINUX-1) it is false without touching the keyring.
 func keychainUsable(service string) bool {
 	return keystore.KeychainUsable(service, recProbe)
+}
+
+// orgKeychainRecords is every record an org client keeps under its keychain
+// service.
+var orgKeychainRecords = []string{recBearer, recAgentKey, recVirtualKey, recAgentAccessKey, recMachineKey}
+
+// adoptPreNamespaceRecords carries a home's org records forward from the
+// unsuffixed keychain name an earlier build used to this home's namespaced
+// one (keystore.AdoptUnsuffixed), once the keychain has proved usable. Only a
+// keychain_id other than the default qualifies: the default name is shared
+// with the account's own home, whose entries another home must not take,
+// while a home-specific keychain_id (each SandHold test node has one) was
+// only ever written by that home. Failures are logged and the open carries
+// on; the read then reports the record absent as before.
+func adoptPreNamespaceRecords(service string, logger *slog.Logger) {
+	if service == "" || service == config.DefaultKeychainID {
+		return
+	}
+	adopted, err := keystore.AdoptUnsuffixed(service, orgKeychainRecords)
+	if len(adopted) > 0 {
+		logger.Info("org keychain: carried records forward to this home's keychain name",
+			"service", service, "namespaced", keystore.Namespace(service), "records", adopted)
+	}
+	if err != nil {
+		logger.Warn("org keychain: could not carry records forward to this home's keychain name",
+			"service", service, "err", err)
+	}
 }
 
 // --- keychain-backed store -------------------------------------------------

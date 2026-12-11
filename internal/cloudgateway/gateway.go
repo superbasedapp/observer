@@ -77,6 +77,9 @@ type Gateway struct {
 	clientOnce sync.Once
 	client     *cloudclient.Client
 	clientErr  error
+
+	// telemetry is the lazily built telemetry lane client (telemetry.go).
+	telemetry telemetryLaneState
 }
 
 // Open constructs a Gateway. It opens the credential store — scoped to the
@@ -299,6 +302,21 @@ func (g *Gateway) BootstrapExchange(ctx context.Context) error {
 	}
 	return c.Exchange(ctx)
 }
+
+// BootstrapExchangeAccepting is BootstrapExchange for a new account's first
+// sign-in: it carries the sign-up acceptance accept (a SignupRequired's
+// Accept, after the person accepted its documents).
+func (g *Gateway) BootstrapExchangeAccepting(ctx context.Context, accept string) error {
+	c, err := g.network()
+	if err != nil {
+		return err
+	}
+	return c.ExchangeAccepting(ctx, accept)
+}
+
+// SignupRequired is the network lane's refusal to create an account
+// without the documents accepted (errors.As target for cmd/observer).
+type SignupRequired = cloudclient.SignupRequiredError
 
 // BootstrapLogout revokes this device's API token server-side. Callers treat
 // every failure as non-blocking and clear local credentials regardless.

@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"os"
 	"os/user"
-	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/keystore"
 	"github.com/marmutapp/superbased-observer/internal/machineid"
@@ -113,47 +112,4 @@ func (s *Server) handleMeCredentials(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, meCredentialRow{Service: in.Service, Purpose: in.Purpose, Owner: in.Owner, Presence: p})
 	}
 	writeJSON(w, map[string]any{"checked": check, "services": rows})
-}
-
-// meAggregateResponse is GET /api/me/aggregate-share: the opt-in community
-// aggregate rail's switch and consent receipt, read-only. Withdrawing is not
-// served here.
-type meAggregateResponse struct {
-	// Available is false when this build does not carry the
-	// egress.aggregate-share component (Options.AggregateShareStatus nil).
-	Available bool `json:"available"`
-	// Enabled is [aggregate_share].enabled (default off).
-	Enabled bool `json:"enabled"`
-	// Status is the consent check: valid, disabled, missing, or a changed
-	// schema / endpoint / registry that suspends sharing until re-consent.
-	Status string `json:"status,omitempty"`
-	// ConsentedAt, Actor and SchemaVersion come from the current receipt;
-	// absent when no receipt exists.
-	ConsentedAt   string `json:"consented_at,omitempty"`
-	Actor         string `json:"actor,omitempty"`
-	SchemaVersion int    `json:"schema_version,omitempty"`
-}
-
-// handleMeAggregateShare serves GET /api/me/aggregate-share through the
-// AggregateShareStatus seam, so the dashboard imports no package of the
-// optional egress.aggregate-share component.
-func (s *Server) handleMeAggregateShare(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if s.opts.AggregateShareStatus == nil {
-		writeJSON(w, meAggregateResponse{})
-		return
-	}
-	st, err := s.opts.AggregateShareStatus(r.Context())
-	if err != nil {
-		writeErr(w, err)
-		return
-	}
-	resp := meAggregateResponse{Available: true, Enabled: st.Enabled, Status: st.Status, Actor: st.Actor, SchemaVersion: st.SchemaVersion}
-	if !st.ConsentedAt.IsZero() {
-		resp.ConsentedAt = st.ConsentedAt.UTC().Format(time.RFC3339)
-	}
-	writeJSON(w, resp)
 }

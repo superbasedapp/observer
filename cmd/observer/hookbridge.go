@@ -56,8 +56,8 @@ func newHookBridgeCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&e.Distro, "distro", "", "WSL distribution the daemon runs in")
 	cmd.Flags().StringVar(&e.Bin, "bin", "", "the observer binary inside the distribution")
-	cmd.Flags().StringVar(&e.Tool, "tool", "", "the `observer hook` tool argument")
-	cmd.Flags().StringVar(&e.Event, "event", "", "the `observer hook` event argument")
+	cmd.Flags().StringVar(&e.Tool, "tool", "", "the 'observer hook' tool argument")
+	cmd.Flags().StringVar(&e.Event, "event", "", "the 'observer hook' event argument")
 	cmd.Flags().StringVar(&e.Config, "config", "", "the observer config inside the distribution")
 	return cmd
 }

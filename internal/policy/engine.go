@@ -187,6 +187,13 @@ type Config struct {
 	// internal/integration, their one owner; nil leaves the row to
 	// `observer launch` alone, since this package never enumerates tools.
 	LaunchVerbs []string
+	// LaunchVerbAliases maps each alias in LaunchVerbs to its verb
+	// (`agy` to `antigravity-cli`), so an alias reads its verb's flags
+	// and main's sandboxed launch is read only after a verb's own name.
+	// The guard layer injects it from internal/integration
+	// (LaunchSpec.Aliases), its one owner (round 9 N2); nil reads every
+	// verb as its own.
+	LaunchVerbAliases map[string]string
 	// ProtectedPathClasses are the R-166 path classes an agent may not
 	// write ([guard.boundary].protected_path_classes; ProtectedPathClasses
 	// lists the vocabulary). Empty, the default, leaves R-166 inert.
@@ -495,6 +502,8 @@ var integrityFollowers = []struct {
 	{"R-161", "the agent could edit the in-repo project guard file"},
 	{"R-162", "the agent could turn the coding agent's hooks off, so nothing is judged"},
 	{"R-165", "the agent could remove the recipe, apply level none, disable the guard or grant itself the exception"},
+	{"R-115", "R-165's staff console rows until U149b: the agent could sign in to the staff console as the person"},
+	{"R-116", "R-165's org console rows until U149b: the agent could sign in to the org console as the member"},
 	{"R-167", "the agent could widen its own sandbox egress"},
 }
 
@@ -681,9 +690,13 @@ func (e *Engine) BudgetRuleProtected(ruleID string) bool {
 const SourceOrgBudget = "org_budget"
 
 // IsIntegrityRuleID reports whether id names one of the guard's own
-// INTEGRITY rules: R-160, R-161, R-162, R-165, R-167 and R-168. It is a small,
-// closed set:
+// INTEGRITY rules: R-115, R-116, R-160, R-161, R-162, R-165, R-167 and R-168.
+// It is a small, closed set:
 //
+//   - R-115 and R-116 (U149b) deny an agent signing in to the staff console
+//     and the org console as the person, and the stored console sessions.
+//     Their rows were R-165's until they took ids of their own (one id's
+//     rows live in one file), and they keep R-165's floor.
 //   - R-160 denies an agent modifying observer/guard/hook configuration,
 //     which INCLUDES the ~/.observer trusted per-project policy dir. It is
 //     the guard's own tamper-evidence, and the entire trusted-layer trust
@@ -722,11 +735,11 @@ const SourceOrgBudget = "org_budget"
 // enforce this floor at every below-org layer by ID without importing the
 // rule rows. Widening this set is a deliberate edit, never an accident.
 func IsIntegrityRuleID(id string) bool {
-	return id == "R-160" || id == "R-161" || id == "R-162" || id == "R-165" || id == "R-167" || id == "R-168" // R-168 is agentLaunchRuleID, written as a literal so the web2 mirror test reads it
+	return id == "R-115" || id == "R-116" || id == "R-160" || id == "R-161" || id == "R-162" || id == "R-165" || id == "R-167" || id == "R-168" // R-168 is agentLaunchRuleID, written as a literal so the web2 mirror test reads it
 }
 
 // protectedIntegrityRule reports whether THIS ROW is an integrity rule
-// (R-160/R-161/R-162/R-165/R-167/R-168). It is the row-taking companion to IsIntegrityRuleID
+// (R-115/R-116/R-160/R-161/R-162/R-165/R-167/R-168). It is the row-taking companion to IsIntegrityRuleID
 // used by New's disable filter and override loop as a hard backstop: a
 // below-org layer may never disable or weaken these, mirroring protectedBudgetRule
 // but with no runtime provenance — the protection is intrinsic to the ID.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -221,5 +222,34 @@ func TestRegistryValidation(t *testing.T) {
 		if r.Name != n || r.Category == "" || r.Confidence == "" {
 			t.Errorf("adapter %s is incomplete: %+v", n, r)
 		}
+	}
+}
+
+// TestAdaptKeepAll: the row's result cap (1000) and the decoder's (sarif.MaxResults) are
+// lifted by AdaptOptions.KeepAll and by nothing else. With the option every result of
+// the run is mapped and nothing is reported as cut; without it the cap is as it was.
+func TestAdaptKeepAll(t *testing.T) {
+	t.Parallel()
+	row, ok := Adapter("sarif-import")
+	if !ok {
+		t.Fatal("no sarif-import adapter row")
+	}
+	const n = sarif.MaxResults + 250
+	run := sarif.Run{Tool: sarif.Tool{Name: "x"}}
+	for i := 0; i < n; i++ {
+		run.Results = append(run.Results, sarif.Result{
+			RuleID: "r" + strconv.Itoa(i%7), Level: "warning", Message: "m",
+			Locations: []sarif.Location{{URI: "src/a" + strconv.Itoa(i%13) + ".go", StartLine: i + 1}},
+		})
+	}
+	opts := AdaptOptions{ProjectRoot: "/work/project", ProjectRootHash: "h", Scope: policy.FindingScopeManual, Engine: EngineIdentity{Name: "x"}}
+	fs, cov := Adapt(row, run, opts)
+	if len(fs) != row.MaxResults || !cov.Truncated {
+		t.Fatalf("default: %d findings, truncated %v; want %d and truncated", len(fs), cov.Truncated, row.MaxResults)
+	}
+	opts.KeepAll = true
+	fs, cov = Adapt(row, run, opts)
+	if len(fs) != n || cov.Truncated {
+		t.Fatalf("keep all: %d findings, truncated %v; want %d and not truncated", len(fs), cov.Truncated, n)
 	}
 }

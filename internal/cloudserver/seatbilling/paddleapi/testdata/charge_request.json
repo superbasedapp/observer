@@ -1,0 +1,1 @@
+{"effective_from":"immediately","items":[{"price":{"description":"superbased usage, 2026-11: pay-as-you-go past the credit","product_id":"pro_01jcusage00000000000000000","unit_price":{"amount":"2500","currency_code":"USD"},"tax_mode":"external","custom_data":{"credits_charge":"chg_aaaaaaaaaaaaaaaaaaaaaaaaaa"}},"quantity":1}],"on_payment_failure":"apply_change"}

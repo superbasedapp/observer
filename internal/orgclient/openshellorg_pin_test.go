@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	osorg "github.com/marmutapp/superbased-observer/internal/openshellorg"
+	"github.com/marmutapp/superbased-observer/internal/testsupport/publictree"
 )
 
 // TestOpenShellTypesMatchTheServer (fix round 1, A12): every answer and
@@ -19,6 +20,7 @@ import (
 // JSON keys as the server's own struct, read from the server's source (the
 // node never imports the server package).
 func TestOpenShellTypesMatchTheServer(t *testing.T) {
+	publictree.Skip(t, "internal/orgserver/openshellctl")
 	server := serverJSONKeys(t, filepath.Join("..", "orgserver", "openshellctl"))
 	pairs := []struct {
 		server string

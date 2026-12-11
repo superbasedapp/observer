@@ -84,7 +84,7 @@ and helps you control them.**
 | Provider-reported (not estimated) tokens | ✓ via local proxy | Partial (from logs) | Partial (from logs) | ✓ (SDK) | ✓ (proxy) | ✓ (proxy) |
 | Cache 5-min vs 1-hour write split | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | Reasoning + long-context surcharge accounting | ✓ | Partial | Partial | Partial | Partial | Partial |
-| Runs 100% local, no cloud required | ✓ | ✓ | ✓ (opt-in team-sync preview) | Self-host a stack | Self-host or SaaS | Self-host |
+| Runs on your machine, no cloud required | ✓ | ✓ | ✓ (opt-in team-sync preview) | Self-host a stack | Self-host or SaaS | Self-host |
 | Agent-queryable memory over your history (MCP) | ✓ | ✓ (usage MCP) | ✓ | ✓ (trace MCP) | ✗ | ✗ |
 | Cross-tool session handoff | ✓ | ✗ | ✗ | ✗ | ✗ | ✗ |
 | License | Apache-2.0 | MIT | MIT | MIT (core) | Apache-2.0 | MIT |
@@ -187,8 +187,13 @@ Click any session to open its detail view. Four of its tabs:
 
 ## Privacy
 
-SuperBased needs no account. Today the default install sends us no usage statistics, analytics or
-crash reports, and it never uploads your session content without your explicit consent. It stores
+SuperBased needs no account. On a machine not signed in to SuperBased Cloud, usage telemetry is on
+by default: after a one-time notice, it sends content-free counts, sizes and timings (never prompt or
+output text, code, file paths, project names or commands) to cloud.superbased.app about every 15
+minutes. A machine signed in to SuperBased Cloud sends it only after you consent; on such a machine the
+install id comes from the same device key as the sign-in, so the two can be connected. Turn it off with
+`observer telemetry consent off`, the switch in Settings, Account, or `OBSERVER_TELEMETRY=off`. It sends
+no crash reports, and it never uploads your session content without your explicit consent. It stores
 paths, commands and short excerpts, scrubs secrets before anything is written, and binds the proxy
 and dashboard to `127.0.0.1` by default. The proxy forwards your own requests, unchanged, to the
 provider you already use. By default it also makes a few small requests of its own that carry none

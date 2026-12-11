@@ -53,6 +53,18 @@ import (
 //
 // Both import guards remain robust to a cloud package not existing: a package
 // that does not exist appears in no dependency closure.
+//
+// # Usage telemetry rides the same seam under a different gate
+//
+// The gateway's telemetry lane (internal/cloudgateway/telemetry.go) is the one
+// feature on this seam that a cloud intelligence receipt does not gate: usage
+// telemetry is on by default on a machine not signed in to SuperBased Cloud,
+// once its notice was recorded, and a signed-in machine sends only with a
+// recorded consent. Its caller supplies that live decision and the lane
+// re-checks it before every send. So "no egress without a live grant" holds
+// for cloud intelligence, not for the node as a whole: telemetry_egress_test.go
+// pins the telemetry decision, its one owner and its call sites, and the
+// telemetry.rail row of egress_lanes_test.go describes what it reaches.
 
 // cloudNetworkPackages are the network/credential cloud packages the daemon
 // must never link. Matched as a package OR any subpackage.

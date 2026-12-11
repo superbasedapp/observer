@@ -94,6 +94,11 @@ var openShellLiteralFiles = []string{
 	// spelt exactly as mounted so TestEveryRouteHasAPooledRow matches it; it
 	// names routes, never the capability.
 	"internal/orgserver/pooledroutes/routes.go",
+	// The org console verbs' route table (lane L5, `observer org-console`):
+	// one row per console route, the OpenShell admin routes included, each
+	// spelt exactly as the server mounts it so TestOrgConsoleWebCLIParity
+	// matches it; it names routes, never the capability.
+	"cmd/observer/orgconsole_routes.go",
 	"internal/components/catalog_server.go",
 	// The grandfathered Reach set (plan 06 18.3.3): one key per catalog
 	// component id that existed at catalog version 4, the OpenShell rows

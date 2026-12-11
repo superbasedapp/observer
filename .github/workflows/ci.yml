@@ -1273,6 +1273,24 @@ jobs:
           make verify-webcloud-dist
 
   # ----------------------------------------------------------------
+  # Telemetry-contract golden gate (telemetry rail W1). The envelope /
+  # event schema / closed vocabularies / tier matrix are pinned by
+  # committed golden artifacts; this job regenerates them and byte-diffs.
+  # The SAME artifacts are pinned in observer_reporter (contract/golden/),
+  # so a contract edit that skips the mirror fails one of the two repos.
+  # ----------------------------------------------------------------
+  telemetry-contract-drift:
+    name: telemetry contract drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify telemetry contract goldens
+        run: make verify-telemetry-contract
+
+  # ----------------------------------------------------------------
   # SDK suites (review E-91): scripts/ci/sdk.sh, the one owner of the SDK
   # test commands (the ops gate's sdk:* units and npm-release.yml's
   # sdk_pack call it too), runs sdk/python's pytest and sdk/typescript's typecheck and npm

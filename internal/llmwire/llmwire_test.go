@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -103,6 +104,43 @@ func TestEncodeRequestSchema(t *testing.T) {
 	}
 }
 
+// chat_template_kwargs reaches the wire only when a caller set it: a hosted
+// OpenAI-compatible API that is not vLLM-style may reject the unknown field.
+func TestEncodeRequestChatTemplateKwargs(t *testing.T) {
+	t.Parallel()
+	base := Request{Model: "m", System: "s", MaxTokens: 10}
+	for name, kw := range map[string]map[string]any{"nil": nil, "empty": {}} {
+		raw, err := EncodeRequest(Request{Model: base.Model, System: base.System, MaxTokens: base.MaxTokens, ChatTemplateKwargs: kw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "chat_template_kwargs") {
+			t.Errorf("%s: an unset chat_template_kwargs reached the wire: %s", name, raw)
+		}
+	}
+	base.ChatTemplateKwargs = ThinkingOffKwargs()
+	raw, err := EncodeRequest(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Kwargs map[string]any `json:"chat_template_kwargs"`
+		Tokens int            `json:"max_tokens"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := got.Kwargs["enable_thinking"]; !ok || v != false || len(got.Kwargs) != 1 || got.Tokens != 10 {
+		t.Errorf("body %s", raw)
+	}
+	// The helper hands out a fresh map: a caller that edits it changes nobody else's.
+	a := ThinkingOffKwargs()
+	a["x"] = 1
+	if len(ThinkingOffKwargs()) != 1 {
+		t.Error("ThinkingOffKwargs shares its map")
+	}
+}
+
 func TestValidate(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -117,6 +155,8 @@ func TestValidate(t *testing.T) {
 		{"neg cap", Request{Model: "m", System: "s", MaxTokens: -1}, false},
 		{"bad param", Request{Model: "m", System: "s", MaxTokensParam: "n"}, false},
 		{"bad schema", Request{Model: "m", System: "s", Schema: json.RawMessage(`{`)}, false},
+		{"template kwargs", Request{Model: "m", System: "s", ChatTemplateKwargs: ThinkingOffKwargs()}, true},
+		{"empty template kwarg name", Request{Model: "m", System: "s", ChatTemplateKwargs: map[string]any{" ": false}}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

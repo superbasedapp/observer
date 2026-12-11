@@ -396,7 +396,11 @@ func validate(ids []string, catalogVersion int, source []byte) (Ceiling, []strin
 		}
 		seen[id] = true
 		c, ok := components.Get(id)
+		release, retired := components.Retired(id)
 		switch {
+		case !ok && retired:
+			notes = append(notes, fmt.Sprintf("%s: a component removed in %s; ignored", id, release))
+			continue
 		case !ok:
 			notes = append(notes, fmt.Sprintf("%s: not a component of this build's catalog; ignored", id))
 			continue

@@ -27,6 +27,7 @@ import { useDaemonRestart } from "@/lib/useDaemonRestart";
 import { RestartOverlay } from "@/components/RestartOverlay";
 import { AdmissionOffNote, restartErrorText } from "./AdmissionOff";
 import { JudgeInEffect } from "./JudgeInEffect";
+import { AdmissionChecksCard } from "./AdmissionChecksCard";
 import {
   type AdmissionCriterion,
   type AdmissionHeuristics,
@@ -151,6 +152,7 @@ export function GuardrailsTab({ onApplied, admissionOff }: { onApplied?: () => v
         </Callout>
       )}
       <JudgeInEffect />
+      <AdmissionChecksCard />
       <JudgeEditor configApi={configApi} saveAndRestart={saveAndRestart} />
       <BudgetEditor configApi={configApi} saveAndRestart={saveAndRestart} />
     </div>

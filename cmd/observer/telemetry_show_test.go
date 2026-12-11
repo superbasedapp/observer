@@ -1,0 +1,163 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/marmutapp/superbased-observer/internal/config"
+)
+
+// noTelemetryDaemon makes resolveDaemonHandoff find no daemon, so a test of
+// `telemetry show` never reads the dashboard of a daemon running on the test
+// machine.
+func noTelemetryDaemon(t *testing.T) {
+	t.Helper()
+	saved := resolveDaemonHandoff
+	t.Cleanup(func() { resolveDaemonHandoff = saved })
+	resolveDaemonHandoff = func(context.Context, string) daemonTarget {
+		return daemonTarget{Base: "http://127.0.0.1:1"}
+	}
+}
+
+// TestTelemetryShowReportsTheRunningDaemon is v1.49.1 node e2e F2: `observer
+// telemetry show` reports the running daemon's decision, read from its GET
+// /api/telemetry/settings through dashCall, and never says nothing is sent
+// on the strength of this shell's OBSERVER_TELEMETRY alone. A fake dashboard
+// stands in for the daemon; the shell's kill switch is this test process's.
+func TestTelemetryShowReportsTheRunningDaemon(t *testing.T) {
+	switchHome(t, "tier = \"baseline\"\nenabled = true\n")
+	saved := resolveDaemonHandoff
+	t.Cleanup(func() { resolveDaemonHandoff = saved })
+
+	var status int
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/telemetry/settings" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(srv.Close)
+
+	const daemonOn = `{"tier":"baseline","enabled":true,"active":true,"kill_switch":false,"rule":"on_by_default",` +
+		`"reason":"on by default (not signed in to SuperBased Cloud); turn it off with observer telemetry consent off",` +
+		`"endpoint":"https://telemetry.example.test","endpoint_source":"default","live":true}`
+	const daemonKilled = `{"tier":"baseline","enabled":true,"active":false,"kill_switch":true,"rule":"kill_switch",` +
+		`"reason":"off: the OBSERVER_TELEMETRY kill switch is set","endpoint":"https://telemetry.example.test",` +
+		`"endpoint_source":"default","live":true}`
+	const daemonConsentOff = `{"tier":"off","enabled":true,"active":false,"kill_switch":false,"rule":"tier_off",` +
+		`"reason":"off: the consent tier is off","endpoint":"https://telemetry.example.test","endpoint_source":"default","live":true}`
+
+	cases := []struct {
+		name      string
+		daemon    bool // a daemon serves this database
+		status    int
+		body      string
+		shellKill bool
+		want      []string
+		wantNot   []string
+	}{
+		{
+			name: "daemon on, shell kill switch set", daemon: true, status: 200, body: daemonOn, shellKill: true,
+			want: []string{
+				"state:         on by default",
+				"source:        the running daemon\n",
+				"endpoint:      https://telemetry.example.test (default)",
+				"note:          this shell sets OBSERVER_TELEMETRY, but the running daemon was started without it; restart the daemon with it set to stop sending",
+			},
+			wantNot: []string{"nothing is emitted or sent", "kill switch:", "Telemetry is off", "could not be read"},
+		},
+		{
+			name: "daemon off by its kill switch, shell unset", daemon: true, status: 200, body: daemonKilled,
+			want: []string{
+				"state:         off: the OBSERVER_TELEMETRY kill switch is set",
+				"source:        the running daemon\n",
+				"kill switch:   ENGAGED in the running daemon (it was started with OBSERVER_TELEMETRY set): nothing is emitted or sent",
+				"note:          the running daemon was started with OBSERVER_TELEMETRY set, but this shell does not set it",
+				"Telemetry is off: OBSERVER_TELEMETRY is set.",
+			},
+			wantNot: []string{"this shell sets", "could not be read"},
+		},
+		{
+			name: "daemon off by consent, shell kill switch set", daemon: true, status: 200, body: daemonConsentOff, shellKill: true,
+			want: []string{
+				"consent tier:  off",
+				"state:         off: the consent tier is off",
+				"note:          this shell sets OBSERVER_TELEMETRY, but the running daemon was started without it; it is not sending for the reason under state",
+				"Telemetry is off. `observer telemetry consent baseline`",
+			},
+			wantNot: []string{"nothing is emitted or sent", "kill switch:", "restart the daemon with it set", "OBSERVER_TELEMETRY is set."},
+		},
+		{
+			name: "daemon on, shell unset", daemon: true, status: 200, body: daemonOn,
+			want:    []string{"state:         on by default", "source:        the running daemon\n"},
+			wantNot: []string{"note:", "kill switch:", "Telemetry is off", "could not be read"},
+		},
+		{
+			name: "no daemon, shell kill switch set", shellKill: true,
+			want: []string{
+				"state:         off: the OBSERVER_TELEMETRY kill switch is set",
+				"source:        this shell (the running daemon's state could not be read)",
+				"kill switch:   set in this shell (OBSERVER_TELEMETRY): a daemon started from this shell sends nothing; a running daemon keeps the environment it was started with",
+				"The running daemon's telemetry state could not be read (no running Observer daemon serves this database",
+				"so this cannot say what is being sent.",
+			},
+			wantNot: []string{"nothing is emitted or sent", "ENGAGED", "Telemetry is off: OBSERVER_TELEMETRY", "source:        the running daemon\n"},
+		},
+		{
+			name: "a daemon without the route, shell kill switch set", daemon: true, status: 404, body: `{"error":"not found"}`, shellKill: true,
+			want: []string{
+				"source:        this shell (the running daemon's state could not be read)",
+				"could not be read (the daemon answered HTTP 404), so this cannot say what is being sent.",
+			},
+			wantNot: []string{"nothing is emitted or sent", "Telemetry is off: OBSERVER_TELEMETRY"},
+		},
+		{
+			name: "a daemon answer that is not the route's, shell unset", daemon: true, status: 200, body: `{"tier":"baseline"}`,
+			want:    []string{"could not be read (the daemon's answer carries no telemetry state)"},
+			wantNot: []string{"source:        the running daemon\n"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			status, body = tc.status, tc.body
+			use := tc.daemon
+			resolveDaemonHandoff = func(context.Context, string) daemonTarget {
+				if !use {
+					return daemonTarget{Base: "http://127.0.0.1:1"}
+				}
+				return daemonTarget{Base: srv.URL, Use: true, Listening: true}
+			}
+			kill := ""
+			if tc.shellKill {
+				kill = "off"
+			}
+			t.Setenv(config.KillSwitchEnv, kill)
+			cmd := newTelemetryShowCmd()
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs(nil)
+			if err := cmd.Execute(); err != nil {
+				t.Fatalf("show: %v", err)
+			}
+			got := out.String()
+			for _, w := range tc.want {
+				if !strings.Contains(got, w) {
+					t.Errorf("output lacks %q:\n%s", w, got)
+				}
+			}
+			for _, w := range tc.wantNot {
+				if strings.Contains(got, w) {
+					t.Errorf("output has %q:\n%s", w, got)
+				}
+			}
+		})
+	}
+}

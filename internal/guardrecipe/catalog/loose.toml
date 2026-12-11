@@ -48,3 +48,13 @@ note = "an agent turning a coding agent's hooks off"
 rule = "R-165"
 enforce = true
 note = "an agent approving its own guard exception"
+
+[[override]]
+rule = "R-115"
+enforce = true
+note = "an agent signing in to the staff console or reading its session"
+
+[[override]]
+rule = "R-116"
+enforce = true
+note = "an agent signing in to the org console or reading its session"

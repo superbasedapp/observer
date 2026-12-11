@@ -66,7 +66,17 @@ type ImportInput struct {
 	Selected bool
 	// Seam is the SARIF import; nil is a build without it.
 	Seam ImportFunc
-	Now  time.Time
+	// SeamUncapped is the SARIF import with every result cap lifted. A kind that
+	// keeps every result (secassess.Kind.KeepAllResults, the box assessment) is
+	// imported through it and never through Seam; nil is a seam that cannot lift
+	// the caps, and such a kind then answers unavailable rather than being
+	// imported with some of its results left out.
+	SeamUncapped ImportFunc
+	Now          time.Time
+	// Known are the dependency and infrastructure findings a scan on this machine
+	// already holds for the project; a box assessment's import leaves out its own
+	// finding of the same advisory or check in the same file (secassess.BoxDropKnown).
+	Known []secassess.BoxKnown
 	// Side is where the checked model is kept (a run under a model contract).
 	Side *SideData
 	// Derive are the settings the derivation of a model's findings runs under.
@@ -99,7 +109,11 @@ func RunImport(ctx context.Context, in ImportInput) (ImportRecord, error) {
 		}
 		return rec, ErrNoFindingsFile
 	}
-	if in.Seam == nil {
+	seam := in.Seam
+	if k, ok := secassess.KindByID(in.Run.Kind); ok && k.KeepAllResults {
+		seam = in.SeamUncapped
+	}
+	if seam == nil {
 		rec.Outcome, rec.Reason = string(secassess.ImportUnavailable), ReasonSeamUnavailable
 		return rec, nil
 	}
@@ -121,6 +135,17 @@ func RunImport(ctx context.Context, in ImportInput) (ImportRecord, error) {
 		rec.Outcome, rec.Reason = string(secassess.ImportFailed), ReasonUnreadable
 		return rec, nil
 	}
+	if secassess.ID(in.Run.Kind) == secassess.BoxAssessment {
+		var left []byte
+		left, rec.Known = secassess.BoxDropKnown(data, in.Known)
+		if left == nil && rec.Known > 0 {
+			// Every scanner finding of the run is already held: nothing is added, and that
+			// is an import that happened, not a failure.
+			rec.Outcome = string(secassess.ImportDone)
+			return rec, nil
+		}
+		data = left
+	}
 	prep, err := secassess.PrepareSARIF(data, secassess.ID(in.Run.Kind), in.Run.ID)
 	rec.Prepared, rec.PrepRefused, rec.Dropped, rec.Truncated = prep.Kept, prep.Refused, prep.Dropped, prep.Truncated
 	if err != nil {
@@ -137,7 +162,7 @@ func RunImport(ctx context.Context, in ImportInput) (ImportRecord, error) {
 		}
 		return rec, nil
 	}
-	counts, err := in.Seam(ctx, in.ProjectRoot, prep.Data)
+	counts, err := seam(ctx, in.ProjectRoot, prep.Data)
 	if err != nil {
 		rec.Outcome = string(secassess.ImportFailed)
 		if errors.Is(err, ErrInputRefused) {

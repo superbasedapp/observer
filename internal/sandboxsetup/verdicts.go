@@ -216,6 +216,27 @@ var verdictMap = []driverVerdicts{
 		},
 	},
 	{
+		// The SandHold row runs on the hosted core: its consent and custody
+		// verdicts are the shared ones, its sign-in is its own step. A
+		// region_unknown on this row is a node address Observer would not
+		// send a key to (the node is the person's connection, not a region),
+		// and credential_expired is its key's expiry.
+		Driver:   "sandhold",
+		Backends: []string{sandboxbackend.BackendSandHold},
+		Missing: []verdictMissing{
+			{"credential_missing", "sandhold-connect", ""},
+			{"credential_expired", "sandhold-connect", ""},
+			{"region_unknown", "sandhold-connect", ""},
+			{"custody_unsatisfiable", "hosted-custody", ""},
+			{"consent_required", "hosted-consent", ""},
+			{"consent_stale_version", "hosted-consent", ""},
+			{"consent_tampered", "hosted-consent", ""},
+		},
+		MissingPrefix: []verdictMissing{
+			{"consent_changed_", "hosted-consent", ""},
+		},
+	},
+	{
 		Driver:   "openshellorg",
 		Backends: []string{sandboxbackend.BackendOpenShellOrg},
 		Missing: []verdictMissing{

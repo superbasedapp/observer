@@ -277,7 +277,24 @@ func cookieNamed(resp *http.Response, name string) *http.Cookie {
 
 // startFlow performs GET /portal/auth/workos/start and returns the raw state
 // secret it minted (read out of the transaction cookie) plus the response.
+//
+// A login start carries the current sign-up acceptance (signup.go), as the
+// console's sign-up page sends it, so a test's new subject can create its
+// account; startFlowNoAccept starts without one.
 func (h *workosHarness) startFlow(t *testing.T, hc *http.Client, query string) (string, *http.Response) {
+	t.Helper()
+	if !strings.Contains(query, "purpose=step_up") && !strings.Contains(query, "accept=") {
+		sep := "?"
+		if strings.HasPrefix(query, "?") {
+			sep = "&"
+		}
+		query += sep + "accept=" + url.QueryEscape(api.SignupAccept())
+	}
+	return h.startFlowNoAccept(t, hc, query)
+}
+
+// startFlowNoAccept is startFlow with the query exactly as given.
+func (h *workosHarness) startFlowNoAccept(t *testing.T, hc *http.Client, query string) (string, *http.Response) {
 	t.Helper()
 	resp, err := hc.Get(h.srv.URL + "/portal/auth/workos/start" + query)
 	if err != nil {

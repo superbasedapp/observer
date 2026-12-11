@@ -5,6 +5,7 @@
 // without rendering the dialog.
 
 import {
+  consentChoosable,
   ISOLATION_AUTO,
   ISOLATION_NONE,
   offerNotes,
@@ -59,7 +60,7 @@ export function sandboxDisabledReason(tool: string, probe: SandboxAvailability |
   if (!probe) {
     return "Sandbox status unknown - this daemon may not support sandboxed terminals, or the probe request failed.";
   }
-  if (!probe.available && !betaRowChoosable(probe)) {
+  if (!probe.available && !betaRowChoosable(probe) && !consentRowChoosable(probe)) {
     // D-514: a build without terminals.sandbox cannot be switched on from
     // Terminals -> Settings, so the copy must name the build, not the switch.
     if (probe.verdict === "not_in_build" || /not in this build/i.test(probe.reason ?? "")) {
@@ -94,6 +95,16 @@ export function sandboxDisabledReason(tool: string, probe: SandboxAvailability |
 export function betaRowChoosable(probe: SandboxAvailability | null): boolean {
   if (!probe || probe.available || probe.verdict !== "beta_not_chosen") return false;
   return (probe.backends ?? []).some((b) => b.maturity !== "planned" && b.available && b.beta);
+}
+
+/**
+ * consentRowChoosable reports a host whose rows wait only on the person's
+ * agreement to what a hosted run sends (consent_required): the picker stays
+ * enabled so the row can be chosen and agreed to inline.
+ */
+export function consentRowChoosable(probe: SandboxAvailability | null): boolean {
+  if (!probe || probe.available) return false;
+  return (probe.backends ?? []).some((b) => b.maturity !== "planned" && consentChoosable(b));
 }
 
 /** The Isolation picker's props exactly as the New Terminal dialog renders them. */
@@ -155,6 +166,16 @@ export function sshSystemDisabledReason(enabled: boolean, profileCount: number):
   return null;
 }
 
+/**
+ * boxOnlyLaunch reports a sandboxed launch into a hosted row's box (SandHold
+ * and the cloud rows): the box installs its own copy of the agent, so this
+ * machine needs none (fresh-machine run 2026-12-02). A local row runs the
+ * host's own binary and is not one.
+ */
+export function boxOnlyLaunch(sandboxOn: boolean, controlDisabled: boolean, row: { location?: string } | undefined): boolean {
+  return sandboxOn && !controlDisabled && row?.location === "remote";
+}
+
 /** The sandbox part of POST /api/terminal/launch's body. */
 export type SandboxLaunchFields = {
   sandbox?: true;
@@ -163,7 +184,11 @@ export type SandboxLaunchFields = {
   workspace_remote?: string;
   /** Where a hosted row clones a clone-remote URL, when the launch chooses (SBXD-5). */
   workspace_clone_where?: string;
+  /** The isolation class asked of a row whose node offers several (SandHold). */
+  sandbox_isolation?: string;
   workspace_branch?: string;
+  /** The SandHold profile this launch starts from (decision 2026-12-01). */
+  sandbox_profile?: string;
   /** The dialog shows the inline sign-in step (lane BOXSIGNIN). */
   sign_in_ask?: true;
   /** The step's answer: copy the tool's sign-in into the box, or not. */
@@ -191,6 +216,10 @@ export function sandboxLaunchFields(input: {
   workspaceCloneWhere?: string;
   /** The inline sign-in step's answer for this launch (lane BOXSIGNIN). */
   signInSeed?: boolean;
+  /** The isolation class picked for a row whose node offers several (isolationTierOptions). */
+  sandboxIsolation?: string;
+  /** The SandHold profile picked for this launch ("" or absent: none sent). */
+  sandboxProfile?: string;
 }): SandboxLaunchFields {
   if (!input.sandboxOn) return {};
   const backend = launchBackend(input.isolationChoice);
@@ -206,7 +235,36 @@ export function sandboxLaunchFields(input: {
     ...(input.workspaceRemote.trim() ? { workspace_remote: input.workspaceRemote.trim() } : {}),
     ...(input.workspaceRemote.trim() && input.workspaceCloneWhere ? { workspace_clone_where: input.workspaceCloneWhere } : {}),
     ...(input.branchApplies && input.workspaceBranch.trim() ? { workspace_branch: input.workspaceBranch.trim() } : {}),
+    ...(input.sandboxIsolation ? { sandbox_isolation: input.sandboxIsolation } : {}),
+    ...(input.sandboxProfile ? { sandbox_profile: input.sandboxProfile } : {}),
   };
+}
+
+/** One choice of the New Terminal dialog's node isolation picker. */
+export type IsolationTierOption = { value: string; label: string; title: string };
+
+/**
+ * isolationTierOptions are the choices of the node isolation picker for a
+ * row whose node offers several isolations (the row's `tiers`): first the
+ * node's default for this machine (value "", which asks for the
+ * [terminal.sandbox].min_isolation floor), then one per isolation class the
+ * node offers, strongest last, labelled with the node's own tier title.
+ * A tier with no known class cannot be asked for and is left out. Empty
+ * when the row offers one isolation (or none is known), and the dialog then
+ * shows no picker. The daemon re-checks the class against the node and the
+ * floor and refuses one it cannot honour, never running with less.
+ */
+export function isolationTierOptions(row: { tiers?: { tier: string; title: string; class?: string; targets?: string[] }[] } | undefined): IsolationTierOption[] {
+  const seen = new Set<string>();
+  const options: IsolationTierOption[] = [];
+  for (const t of row?.tiers ?? []) {
+    if (!t.class || seen.has(t.class)) continue;
+    seen.add(t.class);
+    const where = t.targets?.length ? ` (on ${t.targets.join(", ")})` : "";
+    options.push({ value: t.class, label: t.title || t.tier, title: `Ask the node for ${t.title || t.tier}: isolation class ${t.class}${where}` });
+  }
+  if (options.length < 2) return [];
+  return [{ value: "", label: "Node default", title: "The node places the box at or above the Minimum isolation set under Sandbox isolation" }, ...options];
 }
 
 /**

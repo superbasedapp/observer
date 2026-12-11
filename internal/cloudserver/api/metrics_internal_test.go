@@ -22,12 +22,13 @@ import (
 // prefix ending in "_" (a cloudmetrics family). A new indirect call site
 // fails TestAuditEventsAreListed until it is added here.
 var indirectAuditSites = map[string][]string{
-	"handleSubmitJob":           {"plan_route_unavailable"},
-	"writePortalSession":        {"paddle_portal_session_created", "paddle_org_portal_session_created"},
-	"handleWorkOSStart":         {"portal_workos_start_"},
-	"handlePortalAssertFinish":  {"portal_passkey_assert_failed", "portal_passkey_counter_regressed"},
-	"handlePortalPasskeyRemove": {"portal_passkey_removed", "portal_passkey_removed_last"},
-	"resolveConnect":            {"connect_approved", "connect_not_now", "connect_declined"},
+	"handleSubmitJob":            {"plan_route_unavailable"},
+	"writePortalSession":         {"paddle_portal_session_created", "paddle_org_portal_session_created"},
+	"handleWorkOSStart":          {"portal_workos_start_"},
+	"handlePortalAssertFinish":   {"portal_passkey_assert_failed", "portal_passkey_counter_regressed"},
+	"handlePortalPasskeyRemove":  {"portal_passkey_removed", "portal_passkey_removed_last"},
+	"resolveConnect":             {"connect_approved", "connect_not_now", "connect_declined"},
+	"handlePortalCreditsSession": {"credits_session_card", "credits_session_topup"},
 }
 
 // TestAuditEventsAreListed walks every audit() call in the package and

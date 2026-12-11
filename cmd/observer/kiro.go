@@ -45,7 +45,7 @@ func newKiroCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:     "kiro [-- kiro-cli-args...]",
-		Aliases: []string{"kiro-cli"},
+		Aliases: launcherAliases("kiro"),
 		Short:   "Launch Kiro CLI (kiro-cli); with --continue-from, seed a handover via kiro-cli chat",
 		Long: "Wraps AWS's Kiro CLI (`kiro-cli`). Kiro talks to SigV4-signed AWS\n" +
 			"endpoints with no base-URL knob, so this launcher is NON-PROXIED -\n" +
@@ -156,8 +156,8 @@ func newKiroCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml); used to resolve the source session for --continue-from")
-	cmd.Flags().StringVar(&binPath, "kiro-cli-path", "", "Path to the kiro-cli binary (default: resolve `kiro-cli` on PATH)")
-	cmd.Flags().StringVar(&continueFrom, "continue-from", "", "Session id to continue from: distill a handover from that session and seed it via `kiro-cli chat \"<handover>\"` (delivery=inject_prompt, launched non-proxied). See observer handoff --help.")
+	cmd.Flags().StringVar(&binPath, "kiro-cli-path", "", "Path to the kiro-cli binary (default: resolve 'kiro-cli' on PATH)")
+	cmd.Flags().StringVar(&continueFrom, "continue-from", "", "Session id to continue from: distill a handover from that session and seed it via 'kiro-cli chat \"<handover>\"' (delivery=inject_prompt, launched non-proxied). See observer handoff --help.")
 	cmd.Flags().StringVar(&carry, "carry", "", "Carry mode for --continue-from: metadata|distilled|distilled_tail|full|full_cache (default from [handoff] config)")
 	cmd.Flags().IntVar(&fromMessage, "from-message", 0, "With --continue-from: fork after this 1-based transcript message (default: last message)")
 	cmd.Flags().StringVar(&fromTime, "from-time", "", "With --continue-from: fork after the last message at or before this RFC3339 time")

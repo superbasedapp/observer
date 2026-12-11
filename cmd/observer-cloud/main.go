@@ -65,9 +65,15 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(newServeCmd(), newWorkerCmd(), newMigrateCmd(), newGrantPlanCmd(), newProveCmd(), newKillSwitchCmd(), newSchemaCheckCmd(), newRestoreSuppressCmd(), newRouteCmd(),
 		newSignerCmd(), newOIDCCmd())
 	root.AddCommand(newStaffCmd())
+	if c := usageCredits.cmd(); c != nil {
+		root.AddCommand(c) // usage credits: operator verbs
+	}
 	root.AddCommand(newTierCmd())      // R-AI1: enrichment tiers (platform configuration)
 	root.AddCommand(newDeletionsCmd()) // M6.9 / M7a.1: deletion status, dry run, resume
 	root.AddCommand(newMigratePersonalCmd())
+	if c := centralBilling.cmd(); c != nil {
+		root.AddCommand(c) // T13 B1: SandHold billing client (flag, off by default)
+	}
 	return root
 }
 
@@ -732,6 +738,15 @@ func newServeCmd() *cobra.Command {
 			// Getting started v2: the one-step attach grant's signing key
 			// (SBCI_ATTACH_GRANT_KEY_FILE). Unset hands out no grant; a file
 			// that is set but unreadable or malformed refuses to start.
+			// T13: the SandHold billing client, off unless
+			// SBCI_CENTRAL_BILLING_URL is set (a set but broken config
+			// refuses to start; a build without central billing refuses it
+			// set). On, a new account's sign-up record is sent to it in the
+			// background; Paddle is unchanged either way.
+			signupSink, err := centralBilling.serve(os.Getenv, log)
+			if err != nil {
+				return err
+			}
 			attachGrantKey, err := loadAttachGrantKey(os.Getenv(envAttachGrantKeyFile))
 			if err != nil {
 				return err
@@ -816,16 +831,23 @@ func newServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// Usage credits (credits_hook.go): off unless SBCI_CREDITS=on.
+			creditsSvc, upstreamClients, err := usageCredits.serve(s, base, log)
+			if err != nil {
+				return err
+			}
 			apiServer := api.New(api.Options{
-				Metrics:            metricsReg,
-				Store:              s,
-				Queue:              jobs.NewPGQueue(s),
-				Verifier:           chooseVerifier(log),
-				Logger:             log,
-				ExternalBaseURL:    base,
-				PortalBaseURL:      portalBase,
-				PortalSecureCookie: secureCookie,
-				PortalSPA:          webcloud.Handler(),
+				Credits:                creditsSvc,
+				BillingUpstreamClients: upstreamClients,
+				Metrics:                metricsReg,
+				Store:                  s,
+				Queue:                  jobs.NewPGQueue(s),
+				Verifier:               chooseVerifier(log),
+				Logger:                 log,
+				ExternalBaseURL:        base,
+				PortalBaseURL:          portalBase,
+				PortalSecureCookie:     secureCookie,
+				PortalSPA:              webcloud.Handler(),
 				// FA6: the admission gate is wired at ENQUEUE too, not only at
 				// execution. It is fail-closed: with no provider key provisioned
 				// for the selected family (SBCI_ANTHROPIC_API_KEY[_FILE] or
@@ -902,6 +924,9 @@ func newServeCmd() *cobra.Command {
 				// The AI Apps SDK quickstart: signs the key grant an approved
 				// SDK key request carries; nil takes no SDK key requests.
 				SDKKeyGrantKey: sdkKeyGrantKey,
+				// T13: sign-up records to central billing; nil (the
+				// default) sends nothing and keeps no network prefix.
+				CentralBilling: signupSink,
 			})
 			// T-964: check once, off the start path, that the WorkOS client id and
 			// API key belong together (a key from another WorkOS environment made
@@ -971,6 +996,15 @@ func startServeSweepers(ctx context.Context, s *store.Store, log *slog.Logger) {
 			case <-ctx.Done():
 				return
 			case <-t.C:
+				// 0155 telemetry lane retention: tokens, replay rows, events (24
+				// months; deep-only 90 days), quarantine (30 days), idle installs.
+				if r, err := s.SweepTelemetry(ctx, time.Now()); err != nil {
+					log.Warn("observer-cloud: telemetry sweep failed", "err", err)
+				} else if r.Events+r.DeepEvents+r.Batches+r.Quarantine+r.IdleInstalls > 0 {
+					log.Info("observer-cloud: telemetry sweep",
+						"events", r.Events, "deep_events", r.DeepEvents, "batches", r.Batches,
+						"quarantine", r.Quarantine, "idle_installs", r.IdleInstalls)
+				}
 				if r, err := s.SweepRetention(ctx, time.Now()); err != nil {
 					log.Warn("observer-cloud: retention sweep failed", "err", err)
 				} else if r.ConsentPurged > 0 || r.AuditPurged > 0 || r.AccountsPurged > 0 {
@@ -1275,6 +1309,11 @@ func newWorkerCmd() *cobra.Command {
 			// SBCI_PADDLE_SEAT_SYNC is report or on.
 			if err := startWorkerSeatSyncFn(ctx, log, s, os.Getenv, os.ReadFile); err != nil {
 				return err
+			}
+			// Usage credits: the month close and the sweep (credits_hook.go). Off
+			// unless SBCI_CREDITS=on.
+			if err := usageCredits.worker(ctx, log, s); err != nil {
+				return fmt.Errorf("observer-cloud: usage credits: %w", err)
 			}
 			// FR-4 follow-up: the worker's optional /metrics listener
 			// (metrics.go; the deletion driver's counters). The worker has no

@@ -3,6 +3,8 @@ package nodecomponents
 import (
 	"strings"
 	"testing"
+
+	"github.com/marmutapp/superbased-observer/internal/components"
 )
 
 const testCap = 64 << 10
@@ -122,4 +124,67 @@ func checkErr(t *testing.T, mode string, err error, want string) {
 	if want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 		t.Errorf("%s: err = %v, want containing %q", mode, err, want)
 	}
+}
+
+// TestRetiredComponentIDIsToleratedByBothCompiles pins the v1.49.1
+// compatibility of retiring egress.aggregate-share (decisions log L-476): a
+// policy an org published while the component existed, naming it in any
+// list, still compiles on the strict publish path (the org server's lint,
+// re-publish, initial set and stranding estimate) and on the lenient node
+// accept path. The id is dropped into IgnoredIDs, matches nothing, and the
+// strict compile says why in a warning instead of refusing the body.
+func TestRetiredComponentIDIsToleratedByBothCompiles(t *testing.T) {
+	const id = "egress.aggregate-share"
+	if _, ok := components.Get(id); ok {
+		t.Fatalf("%s is a catalog row again; this pin assumes it is retired", id)
+	}
+	raw := `{"allow":["guard","egress.aggregate-share"],"require":["org.client"],"deny":[{"selector":"egress.aggregate-share"}]}`
+	for _, mode := range []struct {
+		name    string
+		compile func([]byte, int64) (PolicySpec, []byte, error)
+	}{{"strict", CompileBody}, {"lenient", CompileBodyLenient}} {
+		spec, canon, err := mode.compile([]byte(raw), testCap)
+		if err != nil {
+			t.Fatalf("%s: a policy naming the retired %s must compile: %v", mode.name, id, err)
+		}
+		if len(canon) == 0 {
+			t.Errorf("%s: no canonical bytes", mode.name)
+		}
+		if got := strings.Join(spec.IgnoredIDs, ","); got != "allow:"+id+",deny:"+id {
+			t.Errorf("%s: ignored = %q", mode.name, got)
+		}
+		warned := 0
+		for _, w := range spec.Warnings {
+			if strings.Contains(w, id) && strings.Contains(w, "v1.49.1") {
+				warned++
+			}
+		}
+		if warned != 2 {
+			t.Errorf("%s: want a removed-in-v1.49.1 warning per list, got %v", mode.name, spec.Warnings)
+		}
+		sets := spec.Sets("")
+		for _, list := range [][]string{sets.Allow, sets.Require, sets.Deny} {
+			for _, got := range list {
+				if got == id {
+					t.Errorf("%s: the retired id reached a set: %+v", mode.name, sets)
+				}
+			}
+		}
+		if !containsID(sets.Allow, "guard") || !containsID(sets.Require, "org.client") {
+			t.Errorf("%s: the other directives were lost: %+v", mode.name, sets)
+		}
+	}
+	// A typo stays a strict error: only retired ids are forgiven.
+	if _, _, err := CompileBody([]byte(`{"deny":[{"selector":"egress.aggregate-shares"}]}`), testCap); err == nil {
+		t.Error("strict compile forgave an id that was never a component")
+	}
+}
+
+func containsID(ids []string, want string) bool {
+	for _, id := range ids {
+		if id == want {
+			return true
+		}
+	}
+	return false
 }

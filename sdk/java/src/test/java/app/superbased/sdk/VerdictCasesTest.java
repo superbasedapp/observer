@@ -124,6 +124,34 @@ class VerdictCasesTest extends SdkTestBase {
   }
 
   @Test
+  void allow_model_no_model_has_its_own_reason() throws Exception {
+    // E2E-13: naming no model is refused with its own reason (pass the model
+    // to admit()), distinct from a model the list does not allow.
+    Seam.PolicyPlan p = Seam.planFor("{\"mode\":\"enforce\",\"allow\":{\"models\":[\"gpt-5-nano\"]}}", Seam.ADVERTISED);
+    Seam.RateBucket bucket = new Seam.RateBucket(() -> 1_800_000_000_000L);
+    Seam.Request none = new Seam.Request();
+    none.text = "hi";
+    none.model = " ";
+    none.models = List.of("");
+    Seam.Request off = new Seam.Request();
+    off.text = "hi";
+    off.model = "gpt-5";
+    Seam.Request on = new Seam.Request();
+    on.text = "hi";
+    on.model = "gpt-5-nano";
+    Seam.LocalVerdict vNone = Seam.evaluate(p.body, none, bucket);
+    Seam.LocalVerdict vOff = Seam.evaluate(p.body, off, bucket);
+    Seam.LocalVerdict vOn = Seam.evaluate(p.body, on, bucket);
+    assertEquals("allow.model", vNone.criterion);
+    assertEquals("allow.model", vOff.criterion);
+    assertFalse(vNone.allowed);
+    // The end user's reason names no developer step (the dashboard does).
+    assertTrue(vNone.reason.contains("named no model") && !vNone.reason.contains("admit()"), vNone.reason);
+    assertEquals("This model is not allowed for this app.", vOff.reason);
+    assertTrue(vOn.allowed);
+  }
+
+  @Test
   void route_cases_announce_lines_and_span_keys() throws Exception {
     Map<String, Object> f = loadContract("admission-route-cases.json");
     for (Object co : l(f.get("cases"))) {

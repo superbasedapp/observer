@@ -3,6 +3,8 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"text/tabwriter"
 
@@ -10,6 +12,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/codeintel"
 	"github.com/marmutapp/superbased-observer/internal/codeintel/surface"
+	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
@@ -28,11 +31,23 @@ func openCodeIntel(cmd *cobra.Command, configPath string) (*surface.Service, cod
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if !cfg.CodeIntel.Enabled {
-		fmt.Fprintln(cmd.ErrOrStderr(), "note: "+codeintel.DisabledNote+"; answering from any index left on disk, which is not being updated")
+	svc, eng, note := codeIntelSurfaceService(cfg, database)
+	if note != "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), "note: "+note)
 	}
-	eng := codeintel.NewEngine(store.New(database))
-	return surface.New(eng), eng, cleanup, nil
+	return svc, eng, cleanup, nil
+}
+
+// codeIntelSurfaceService builds the surface service and engine over
+// database, as the `codeintel` read verbs and their dashboard routes
+// (cliparity_routes_codequery.go) both do. note is non-empty when the module
+// is off: the answer then comes from whatever index is left on disk.
+func codeIntelSurfaceService(cfg config.Config, database *sql.DB) (svc *surface.Service, eng codeintel.Provider, note string) {
+	if !cfg.CodeIntel.Enabled {
+		note = codeintel.DisabledNote + "; answering from any index left on disk, which is not being updated"
+	}
+	eng = codeintel.NewEngine(store.New(database))
+	return surface.New(eng), eng, note
 }
 
 // printSymbols renders a SymbolMatch slice as a table.
@@ -88,7 +103,28 @@ func newCodeIntelSearchCmd() *cobra.Command {
 }
 
 // relationFn resolves the related symbols for an anchor node id.
-type relationFn func(svc *surface.Service, cmd *cobra.Command, nodeID, limit int64) ([]codeintel.SymbolMatch, error)
+type relationFn func(ctx context.Context, svc *surface.Service, nodeID, limit int64) ([]codeintel.SymbolMatch, error)
+
+// codeIntelRelated is `codeintel related` / `codeintel similar` (and their
+// dashboard routes): it finds symbol in the file abs and returns what rel
+// relates to it. found is false when the symbol is not in the index.
+func codeIntelRelated(ctx context.Context, svc *surface.Service, eng codeintel.Provider, abs, symbol string, limit int, rel relationFn) (out []codeintel.SymbolMatch, found bool, err error) {
+	matches, err := eng.FindSymbols(ctx, abs, symbol, "", "")
+	if err != nil || len(matches) == 0 {
+		return nil, false, nil
+	}
+	out, err = rel(ctx, svc, matches[0].ID, int64(limit))
+	return out, true, err
+}
+
+// codeIntelRelatedFn / codeIntelSimilarFn are the two relations.
+func codeIntelRelatedFn(ctx context.Context, svc *surface.Service, id, limit int64) ([]codeintel.SymbolMatch, error) {
+	return svc.SemanticNeighbors(ctx, id, int(limit))
+}
+
+func codeIntelSimilarFn(ctx context.Context, svc *surface.Service, id, limit int64) ([]codeintel.SymbolMatch, error) {
+	return svc.Similar(ctx, id, int(limit))
+}
 
 func newCodeIntelRelationCmd(use, short string, rel relationFn) *cobra.Command {
 	var (
@@ -109,12 +145,11 @@ func newCodeIntelRelationCmd(use, short string, rel relationFn) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			matches, err := eng.FindSymbols(cmd.Context(), abs, args[1], "", "")
-			if err != nil || len(matches) == 0 {
+			out, found, err := codeIntelRelated(cmd.Context(), svc, eng, abs, args[1], limit, rel)
+			if !found {
 				fmt.Fprintf(cmd.OutOrStdout(), "symbol %q not found in %s - index the project first?\n", args[1], abs)
 				return nil
 			}
-			out, err := rel(svc, cmd, matches[0].ID, int64(limit))
 			if err != nil {
 				return err
 			}

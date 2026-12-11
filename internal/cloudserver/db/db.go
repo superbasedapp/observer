@@ -278,6 +278,19 @@ func migrateEntries(ctx context.Context, pool *pgxpool.Pool, opt MigrateOptions,
 		_ = tx.Rollback(ctx)
 		return fmt.Errorf("cloudserver/db.Migrate: add sbci_migrations.label: %w", err)
 	}
+	// Private fork: the fork-owned track's ledger, and the one-time move of a
+	// pre-track build's 0160 into it (forktrack.go).
+	forkTrack := forkTrackFor(source)
+	if forkTrack != nil {
+		if err := bootstrapForkLedger(ctx, tx); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		if err := moveToForkTrack(ctx, tx); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("cloudserver/db.Migrate: commit bootstrap: %w", err)
 	}
@@ -295,7 +308,8 @@ func migrateEntries(ctx context.Context, pool *pgxpool.Pool, opt MigrateOptions,
 			return err
 		}
 	}
-	return nil
+	// Private fork: the fork-owned track runs after upstream's steps.
+	return applyForkTrack(ctx, begin, conn, forkTrack)
 }
 
 // recordedVersions reads every version the sbci_migrations ledger holds.

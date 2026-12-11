@@ -1,0 +1,1 @@
+import{j as e,f as s}from"./vendor-react-BT-Z05uK.js";import{is as o}from"./index-CYIuheWn.js";const a={node:t=>e.jsx("span",{children:o(t.usd,t.tokens)}),text:t=>o(t.usd,t.tokens)},i=s.createContext(a);function u(){return s.useContext(i)}function l({usd:t,tokens:n}){const r=u();return e.jsx(e.Fragment,{children:r.node(n===void 0?{usd:t}:{usd:t,tokens:n})})}export{l as P,u};

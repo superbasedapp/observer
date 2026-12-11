@@ -1,0 +1,37 @@
+{
+  "name": "profile-packages-need-network",
+  "about": "Packages are downloaded from deb.debian.org: a profile whose network does not reach it is refused with a code.",
+  "method": "PUT",
+  "path": "/v1/profiles/tools",
+  "request": {
+    "about": "Tools for CI",
+    "setup": {
+      "env": {
+        "MODE": "ci"
+      },
+      "init": "echo ready",
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org"
+        ]
+      },
+      "packages": [
+        "jq"
+      ],
+      "size": {
+        "cpu": "500m",
+        "disk": "2Gi",
+        "memory": "512Mi"
+      },
+      "workdir": "/workspace/app"
+    }
+  },
+  "status": 400,
+  "response": {
+    "code": "packages_need_network",
+    "error": "packages are downloaded from deb.debian.org, which this profile's network does not reach",
+    "fix": "add deb.debian.org to the network's allow list (your org's ceiling must include it)"
+  }
+}

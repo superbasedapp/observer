@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/marmutapp/superbased-observer/internal/applane"
+	"github.com/marmutapp/superbased-observer/internal/models"
+	"github.com/marmutapp/superbased-observer/internal/streamend"
 )
 
 // outputguard.go is the node's output guard on the local app lane (AI
@@ -29,8 +31,14 @@ import (
 //   - C1: in pass mode the status and headers go out at once; in any other
 //     mode they are withheld until the first non-empty release or Close.
 //   - C2: an abort before anything was released is a 403 output_blocked in
-//     the client's error dialect (appLaneRefusalBody); after a release the
-//     stream just ends.
+//     the client's error dialect (appLaneRefusalBody); after a release an
+//     event stream ends with its wire's own error event carrying the code
+//     (internal/streamend, the table the org gateway uses, E2E-14), which the
+//     provider SDKs raise, never the blocked text. A guarded event stream
+//     releases whole events only, so the error event never follows half an
+//     event. A holding guard sends no status until the first content passed
+//     it, so an upstream that thinks for long before its first content
+//     reaches the app as no first byte until then (the gateway's C1 note).
 //   - C3: in any mode but pass the upstream Content-Length is dropped; a
 //     non-streamed body in part_complete or buffer_all released whole at
 //     Close gets the length of the released body.
@@ -186,11 +194,21 @@ type outputRelay struct {
 
 	headersOut bool
 	released   int64
+	// wire is the event stream's wire (by the request path, else the lane's
+	// provider; "" for a response that is not an event stream or a wire with
+	// no error event). For such a stream only whole events are written: the
+	// bytes of an unfinished one wait in pending; torn is set once an event
+	// longer than maxPendingEvent had to go out unfinished.
+	wire    streamend.Wire
+	pending []byte
+	torn    bool
 	// aborted is set once the guard aborted (or a write failed): nothing
 	// more is released.
 	aborted bool
 	// blocked is set when the abort became a 403 before any release.
 	blocked bool
+	// writeFailed is set once a write to the client failed.
+	writeFailed bool
 	// criterion is the criterion of the guard's abort ("" none), and
 	// recorded is set once the response's output record went to the sink
 	// (tracker W2M-65 F3).
@@ -223,6 +241,9 @@ func (p *Proxy) openOutputGuard(w http.ResponseWriter, r *http.Request, meta Out
 		return nil, false
 	}
 	rl.guard, rl.mode = g, g.Mode()
+	if meta.Streaming {
+		rl.wire = laneStreamWire(meta)
+	}
 	if encodedBody(meta.ContentEncoding) {
 		// C4 (W2M-65 F5): no guard reads an encoded body, in any mode. Close
 		// sees an aborted context, so the guard drops what it holds.
@@ -307,8 +328,8 @@ func (rl *outputRelay) finish() {
 	if !rl.headersOut && !rl.stream && (rl.mode == OutputGuardPartComplete || rl.mode == OutputGuardBufferAll) {
 		rl.w.Header().Set("Content-Length", strconv.Itoa(len(release)))
 	}
-	if len(release) > 0 {
-		_ = rl.write(release)
+	if len(release) > 0 || len(rl.pending) > 0 {
+		_ = rl.release(release, true)
 	} else {
 		rl.writeHeaders()
 	}
@@ -372,14 +393,16 @@ func abortCriterion(v OutputGuardVerdict, err error) string {
 }
 
 // abortWith applies C2: a 403 refusal with code when nothing went out, else
-// the stream just ends. criterion is the abort's, kept for the output record
-// (the first abort's wins).
+// an event stream ends with its wire's error event (endStreamWithError).
+// criterion is the abort's, kept for the output record (the first abort's
+// wins).
 func (rl *outputRelay) abortWith(criterion, code, msg string) {
 	rl.aborted = true
 	if rl.criterion == "" {
 		rl.criterion = criterion
 	}
 	if rl.headersOut || rl.released > 0 {
+		rl.endStreamWithError(code)
 		return
 	}
 	rl.headersOut = true
@@ -416,11 +439,90 @@ func (rl *outputRelay) record() {
 	rl.p.recordAppLaneOutput(rl.r, rec)
 }
 
-// write releases b to the client (headers first when withheld), flushed.
-func (rl *outputRelay) write(b []byte) bool {
+// streamCutMessage is the message of the error event that ends a stream
+// whose rest was blocked after part of it was released.
+const streamCutMessage = "The rest of the response was blocked by this machine's output policy."
+
+// maxPendingEvent bounds the bytes of one unfinished event held back
+// (pending); a longer event goes out as it is and the stream is torn: a
+// later block ends it without an error event, which would not parse after
+// half an event.
+const maxPendingEvent = 1 << 20
+
+// laneProviderWires is the wire of a lane's event stream whose path names no
+// endpoint (streamend.WireForPath), by the lane's client family.
+var laneProviderWires = map[string]streamend.Wire{
+	models.ProviderOpenAI:    streamend.OpenAIChat,
+	models.ProviderAnthropic: streamend.AnthropicMessages,
+	models.ProviderGoogle:    streamend.GeminiGenerate,
+}
+
+// laneStreamWire is the wire of a lane's event stream: the lane does not
+// translate, so the request path names it, else the lane's provider.
+func laneStreamWire(meta OutputGuardMeta) streamend.Wire {
+	if w := streamend.WireForPath(meta.Endpoint); w != "" {
+		return w
+	}
+	return laneProviderWires[meta.Provider]
+}
+
+// endStreamWithError ends an event stream that already released part of
+// the response with its wire's error event carrying code (E2E-14). It writes
+// nothing for a response that is not an event stream, a wire with no error
+// event, a torn stream, or a client that already went away.
+func (rl *outputRelay) endStreamWithError(code string) {
+	if rl.wire == "" || rl.torn || rl.writeFailed {
+		return
+	}
+	ev, ok := streamend.Event(rl.wire, streamend.Error{
+		Status: http.StatusForbidden, Type: "permission_error", Code: code, Message: streamCutMessage,
+	})
+	if !ok {
+		return
+	}
+	rl.writeHeaders()
+	if _, err := rl.w.Write(ev); err != nil {
+		rl.writeFailed = true
+		return
+	}
+	if rl.flusher != nil {
+		rl.flusher.Flush()
+	}
+}
+
+// write releases b to the client.
+func (rl *outputRelay) write(b []byte) bool { return rl.release(b, false) }
+
+// release writes b. An event stream (wire set) writes whole events only: the
+// bytes after the last blank line wait in pending for the rest of their
+// event, so a block later never follows half an event (an abort or a cut
+// drops them). final, the upstream's end, writes what waits. An event longer
+// than maxPendingEvent goes out as it is (torn).
+func (rl *outputRelay) release(b []byte, final bool) bool {
+	if rl.wire == "" || rl.torn {
+		return rl.writeOut(b)
+	}
+	rl.pending = append(rl.pending, b...)
+	n := len(rl.pending)
+	if !final {
+		n = streamend.CompleteEvents(rl.pending)
+		if n == 0 && len(rl.pending) > maxPendingEvent {
+			n, rl.torn = len(rl.pending), true
+		}
+	}
+	if n == 0 {
+		return false
+	}
+	stop := rl.writeOut(rl.pending[:n])
+	rl.pending = append(rl.pending[:0], rl.pending[n:]...)
+	return stop
+}
+
+// writeOut writes b to the client (headers first when withheld), flushed.
+func (rl *outputRelay) writeOut(b []byte) bool {
 	rl.writeHeaders()
 	if _, err := rl.w.Write(b); err != nil { //nolint:gosec // G705: the upstream's response bytes relayed to the app under the upstream's own Content-Type, as the unguarded relay does
-		rl.aborted = true
+		rl.aborted, rl.writeFailed = true, true
 		rl.record()
 		return true
 	}

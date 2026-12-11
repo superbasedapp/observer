@@ -15,6 +15,8 @@ import {
   autoStarts,
   countdownText,
   otherVariant,
+  SIGNALS_TEXT,
+  acceptanceText,
   signInErrorNotice,
   signOutDestination,
   signOutOutcome,
@@ -99,6 +101,37 @@ test("a code the callback sends back explains itself; anything else shows nothin
   assert.equal(signInErrorNotice("?signin_error=internal"), null);
   assert.equal(signInErrorNotice("?signin_error=toString"), null);
   assert.equal(signInErrorNotice("?return_to=%2Fportal%2Fx"), null);
+});
+
+test("a sign-up start carries the accepted documents' list; a sign-in never does", () => {
+  const accept = "terms:2026-12-03,privacy:4";
+  assert.equal(
+    startUrl("sign-up", null, accept),
+    `${WORKOS_START_PATH}?screen_hint=sign-up&accept=terms%3A2026-12-03%2Cprivacy%3A4`,
+  );
+  assert.equal(startUrl("sign-in", null, accept), WORKOS_START_PATH);
+  assert.equal(startUrl("sign-up", null, null), `${WORKOS_START_PATH}?screen_hint=sign-up`);
+});
+
+test("the acceptance line names each document with its version", () => {
+  const docs = [
+    { doc: "terms", version: "2026-12-03", title: "Terms of Service", url: "https://superbased.app/terms" },
+    { doc: "privacy", version: "3", title: "Privacy Policy", url: "https://superbased.app/privacy" },
+  ];
+  assert.equal(
+    acceptanceText(docs),
+    "By creating an account you accept the Terms of Service (2026-12-03) and Privacy Policy (version 3).",
+  );
+  assert.equal(acceptanceText([]), "");
+  assert.match(SIGNALS_TEXT, /hashed network prefix/);
+  assert.match(SIGNALS_TEXT, /browser family/);
+  assert.match(SIGNALS_TEXT, /90 days/);
+  assert.match(SIGNALS_TEXT, /free-trial abuse/);
+});
+
+test("a sign-up refused for want of the acceptance explains the step", () => {
+  const n = signInErrorNotice("?signin_error=acceptance_required");
+  assert.match(n?.body ?? "", /Create an account/);
 });
 
 // --- sign-out (PORTAL-LOGOUT-1) ---------------------------------------------

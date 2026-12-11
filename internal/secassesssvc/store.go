@@ -58,6 +58,10 @@ type ImportRecord struct {
 	Prepared    int            `json:"prepared"`
 	PrepRefused map[string]int `json:"prep_refused,omitempty"`
 	Dropped     int            `json:"dropped,omitempty"`
+	// Known is how many of a box assessment's dependency and infrastructure findings were
+	// left out because a scan on this machine already holds the same finding (same
+	// advisory or check, same file; secassess.BoxDropKnown).
+	Known int `json:"known,omitempty"`
 	// What the SARIF import reported.
 	Findings    int            `json:"findings"`
 	New         int            `json:"new"`
@@ -205,6 +209,11 @@ type Run struct {
 	// an Observer-run job, which has no terminal, no tool and no sandbox. nil for
 	// every other run. Tool, Handle and Backend stay empty for such a run.
 	Runner *RunnerRecord `json:"runner,omitempty"`
+
+	// Box belongs to the box assessment: the record of the daemon's own job in a
+	// box on a sandbox row. nil for every other run. Tool, Handle and Backend stay
+	// empty for such a run.
+	Box *BoxRecord `json:"box,omitempty"`
 }
 
 // RunSets are the preset ids (the settings' own words) a model run was asked
@@ -577,6 +586,7 @@ func capRun(r Run) Run {
 	r.Objective = clip(r.Objective, secassess.MaxObjective*4) // characters in the bound, bytes in the clip
 	r.RetestOf, r.RetestFindings = clip(r.RetestOf, maxField), capRetestFindings(r.RetestFindings)
 	r.Runner = capRunner(r.Runner)
+	r.Box = capBox(r.Box)
 	// Start is never cut here: Record refuses a start choice over its bound
 	// (ErrStartTooLong), and a stored run was recorded under that check.
 	return r

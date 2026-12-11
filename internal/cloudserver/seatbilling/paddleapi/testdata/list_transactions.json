@@ -1,0 +1,23 @@
+{
+  "data": [
+    {
+      "id": "txn_01jcchargelisted0000000000",
+      "status": "completed",
+      "origin": "subscription_charge",
+      "currency_code": "USD",
+      "items": [
+        {"quantity": 1, "price": {"id": "pri_01jcnoncatalog000000000000", "custom_data": {"credits_charge": "chg_aaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+      ]
+    },
+    {
+      "id": "txn_01jcrenewal000000000000000",
+      "status": "completed",
+      "origin": "subscription_recurring",
+      "currency_code": "USD",
+      "items": [
+        {"quantity": 1, "price": {"id": "pri_01jcusage00000000000000000", "custom_data": null}}
+      ]
+    }
+  ],
+  "meta": {"request_id": "req_list", "pagination": {"per_page": 200, "has_more": false}}
+}

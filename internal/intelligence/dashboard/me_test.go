@@ -1,15 +1,12 @@
 package dashboard
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/orgclient"
 )
 
@@ -87,47 +84,20 @@ func TestMeRoutes(t *testing.T) {
 
 func toJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-// TestMeAggregateShare: without the component's seam the route says the
-// feature is not in this build; with it, the seam's values come back and a
-// missing receipt leaves consented_at out.
-func TestMeAggregateShare(t *testing.T) {
-	get := func(srv *Server) map[string]any {
-		t.Helper()
-		rec := httptest.NewRecorder()
-		srv.handleMeAggregateShare(rec, httptest.NewRequest("GET", "/api/me/aggregate-share", nil))
-		if rec.Code != 200 {
-			t.Fatalf("status %d: %s", rec.Code, rec.Body)
+// TestMeAggregateShareRouteRetired pins the v1.49.1 retirement of the
+// anonymous monthly totals (decisions log L-476): the You page's
+// /api/me/aggregate-share route is no longer registered, so no dashboard
+// build serves the rail's switch or consent receipt.
+func TestMeAggregateShareRouteRetired(t *testing.T) {
+	s := newRemoteTestServer(t, Options{})
+	_, capMap, _ := s.registerRoutes(nil)
+	if len(capMap) == 0 {
+		t.Fatal("no routes registered; the check would be vacuous")
+	}
+	for pattern := range capMap {
+		if strings.Contains(pattern, "aggregate-share") {
+			t.Errorf("route %q is registered; the aggregate rail was retired in v1.49.1", pattern)
 		}
-		var b map[string]any
-		if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil {
-			t.Fatal(err)
-		}
-		return b
-	}
-	if b := get(&Server{}); b["available"] != false {
-		t.Errorf("no seam: body = %v", b)
-	}
-	off := &Server{opts: Options{AggregateShareStatus: func(context.Context) (dashapi.AggregateShareStatus, error) {
-		return dashapi.AggregateShareStatus{Status: "disabled"}, nil
-	}}}
-	b := get(off)
-	if b["available"] != true || b["enabled"] != false || b["status"] != "disabled" {
-		t.Errorf("off: body = %v", b)
-	}
-	if _, ok := b["consented_at"]; ok {
-		t.Error("consented_at present without a receipt")
-	}
-	at := time.Date(2026, 11, 7, 8, 0, 0, 0, time.UTC)
-	on := &Server{opts: Options{AggregateShareStatus: func(context.Context) (dashapi.AggregateShareStatus, error) {
-		return dashapi.AggregateShareStatus{Enabled: true, Status: "valid", ConsentedAt: at, Actor: "cli", SchemaVersion: 1}, nil
-	}}}
-	if b := get(on); b["status"] != "valid" || b["consented_at"] != "2026-11-07T08:00:00Z" || b["actor"] != "cli" {
-		t.Errorf("on: body = %v", b)
-	}
-	rec := httptest.NewRecorder()
-	off.handleMeAggregateShare(rec, httptest.NewRequest("POST", "/api/me/aggregate-share", nil))
-	if rec.Code != 405 {
-		t.Errorf("POST status %d", rec.Code)
 	}
 }
 

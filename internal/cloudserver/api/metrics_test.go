@@ -68,8 +68,10 @@ type auditRow struct {
 func invalidSignatureRows(t *testing.T, h *harness) auditRow {
 	t.Helper()
 	var r auditRow
+	// COLLATE "C": byte order, so `{}` sorts after `{"...` on every database
+	// (an en_US collation ignores the punctuation and flips the two rows).
 	err := h.store.Pool().QueryRow(t.Context(),
-		`SELECT count(*), coalesce(string_agg(detail::text, '|' ORDER BY detail::text DESC), '')
+		`SELECT count(*), coalesce(string_agg(detail::text, '|' ORDER BY detail::text COLLATE "C" DESC), '')
 		   FROM security_audit_events WHERE event_type = 'paddle_webhook_signature_invalid'`).Scan(&r.n, &r.detail)
 	if err != nil {
 		t.Fatalf("count audit rows: %v", err)

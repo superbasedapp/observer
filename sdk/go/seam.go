@@ -556,7 +556,12 @@ func evaluateSeam(b *seamBody, r seamRequest, bucket *rateBucket) seamVerdict {
 				named++
 				ok = ok && allowMatch(a.Models, m)
 			}
-			if named == 0 || !ok {
+			if named == 0 {
+				// Its own reason (E2E-13), an end user's text: it names no
+				// developer step; the dashboard says to pass the model to admit().
+				return done(seamVerdict{Decision: "deny", Severity: "warn", Criterion: "allow.model", Reason: "This request named no model, and this app allows only listed models."})
+			}
+			if !ok {
 				return done(seamVerdict{Decision: "deny", Severity: "warn", Criterion: "allow.model", Reason: "This model is not allowed for this app."})
 			}
 		}

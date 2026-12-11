@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/adapter"
@@ -153,10 +154,32 @@ func (a *Adapter) relocatedProjectsRoot() string {
 // by this adapter. See adapter.UnderAnyWatchRoot for the full
 // background.
 func (a *Adapter) IsSessionFile(path string) bool {
+	return isSessionFileUnder(path, a.WatchPaths)
+}
+
+// SessionFileMatcher implements adapter.SessionFileMatcher: IsSessionFile
+// with WatchPaths resolved once for the pass. With a relocated config home
+// (CLAUDE_CONFIG_DIR) or an Xcode home, WatchPaths folds its roots by
+// identity (an os.Stat and an EvalSymlinks per root), so testing every
+// walked file through IsSessionFile repeated that per file; on DrvFs a
+// discovery walk took 27 to 68 seconds against 270 ms without the
+// relocation. The roots are resolved at the first .jsonl name, as
+// IsSessionFile resolves them only then.
+func (a *Adapter) SessionFileMatcher() func(path string) bool {
+	roots := sync.OnceValue(a.WatchPaths)
+	return func(path string) bool {
+		return isSessionFileUnder(path, roots)
+	}
+}
+
+// isSessionFileUnder is the one rule both IsSessionFile and
+// SessionFileMatcher apply: a .jsonl file under one of roots. roots is
+// only called for a name of that shape.
+func isSessionFileUnder(path string, roots func() []string) bool {
 	if filepath.Ext(path) != ".jsonl" {
 		return false
 	}
-	return adapter.UnderAnyWatchRoot(path, a.WatchPaths())
+	return adapter.UnderAnyWatchRoot(path, roots())
 }
 
 // nativeTools is the set of Claude Code tool names that map to native actions

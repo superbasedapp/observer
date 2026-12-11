@@ -266,3 +266,21 @@ test("admit fails open but says so: one warning per cause per minute, a counter,
     await stub.close();
   }
 });
+
+test("E2E-13: model and models reach the org check as given, and are absent when unset", async () => {
+  // allow.models judges exactly what admit() names: nothing is inferred
+  // from the app's model client, so a call that names no model sends none.
+  await sb.admit("hi", { orgUrl: stub.url, apiKey: "sk-1" });
+  let body = stub.requests.at(-1).body;
+  assert.equal("model" in body, false);
+  assert.equal("models" in body, false);
+  await sb.admit("hi", { orgUrl: stub.url, apiKey: "sk-1", model: "gpt-5-nano", models: ["gpt-5-mini"], provider: "openai" });
+  body = stub.requests.at(-1).body;
+  assert.equal(stub.requests.at(-1).path, "/v1/sdk/admit");
+  assert.equal(body.model, "gpt-5-nano");
+  assert.deepEqual(body.models, ["gpt-5-mini"]);
+  assert.equal(body.provider, "openai");
+  // The machine's check gets them too.
+  await sb.admit("hi", { endpoint: stub.url + "/check", model: "gpt-5-nano" });
+  assert.equal(stub.requests.at(-1).body.model, "gpt-5-nano");
+});

@@ -183,7 +183,7 @@ export const HELP_REGISTRY: HelpEntry[] = [
     category: "tab",
     title: "Privacy tab",
     oneLiner: "What the observer captures, what never leaves this machine, and the tools to verify both.",
-    detail: "Three panels: (1) the capture contract - what's stored locally (metadata, paths, capped excerpts), what's never stored (full file contents, full outputs, credentials), and the network posture (observer and watcher make no network calls; Teams push only after explicit enrolment), with this install's live scrubbing/retention flags; (2) the scrub tester - paste anything and see exactly what the secrets scrubber would redact, processed in memory only; (3) Teams sharing - enrolment status and a byte-for-byte view of the last payload actually sent, when enrolled.",
+    detail: "Three panels: (1) the capture contract - what's stored locally (metadata, paths, capped excerpts), what's never stored (full file contents, full outputs, credentials), and the network posture (prompts, code and files never leave the machine; content-free usage telemetry (counts, sizes and timings, about every 15 minutes, so you can see and compare your linked machines on the telemetry server; Settings, Account or `observer telemetry consent off` turns it off) and the price feed run by default and `observer privacy` lists every outbound call; Teams push only after explicit enrolment), with this install's live scrubbing/retention flags; (2) the scrub tester - paste anything and see exactly what the secrets scrubber would redact, processed in memory only; (3) Teams sharing - enrolment status and a byte-for-byte view of the last payload actually sent, when enrolled.",
     related: ["card.privacy_scrub_tester", "card.privacy_org_push", "glossary.settings_secrets", "glossary.settings_org_share"],
   },
   {
@@ -199,7 +199,7 @@ export const HELP_REGISTRY: HelpEntry[] = [
     category: "metric",
     title: "Capture map",
     oneLiner: "The capture contract: stored locally vs never stored vs network posture, with live install flags.",
-    detail: "The bullet lists state the invariants the codebase enforces: only paths, commands, and capped excerpts land in observer.db (never full file contents or full command outputs); secret-shaped strings are scrubbed before any row is written; the observer and watcher make no network calls. The pills show this install's live values - scrubbing on/off, extra pattern count, retention window - read fresh from config.toml.",
+    detail: "The bullet lists state the invariants the codebase enforces: only paths, commands, and capped excerpts land in observer.db (never full file contents or full command outputs); secret-shaped strings are scrubbed before any row is written; no captured content leaves the machine (usage telemetry, on by default, carries only counts, sizes and timings; `observer telemetry consent off` turns it off). The pills show this install's live values - scrubbing on/off, extra pattern count, retention window - read fresh from config.toml.",
     related: ["tab.privacy", "glossary.settings_secrets"],
   },
   {
@@ -215,7 +215,7 @@ export const HELP_REGISTRY: HelpEntry[] = [
     category: "metric",
     title: "Teams sharing",
     oneLiner: "Enrolment status plus the byte-for-byte payload view - see precisely what was last shared.",
-    detail: "When not enrolled, nothing is ever shared - the observer has no outbound channel. When enrolled, pushes carry hashed identifiers by default; raw content/path columns ship only when the node operator sets share.full_content locally (no org server can flip that remotely). The payload button fetches the exact JSON of the most recent push, byte-for-byte, so 'what left this machine' is verifiable rather than asserted.",
+    detail: "When not enrolled, nothing is shared with an org server (usage telemetry is a separate, content-free channel, on by default, that an org server cannot turn on or change - see the network posture). When enrolled, pushes carry hashed identifiers by default; raw content/path columns ship only when the node operator sets share.full_content locally (no org server can flip that remotely). The payload button fetches the exact JSON of the most recent push, byte-for-byte, so 'what left this machine' is verifiable rather than asserted.",
     related: ["tab.privacy", "glossary.settings_org_share"],
   },
   {
@@ -2177,6 +2177,14 @@ export const HELP_REGISTRY: HelpEntry[] = [
     related: ["card.code_security_assess", "card.code_security_assess_runs", "card.code_security_assess_limits"],
   },
   {
+    id: "card.code_security_assess_box",
+    category: "metric",
+    title: "Box assessment",
+    oneLiner: "A copy of your project is scanned in a box with no network on a remote sandbox you chose, and the findings come back to this machine. No agent and no terminal: superbased runs it, and a person starts it.",
+    detail: "Turn it on under Settings > Guard > Code security (it is off by default, and while it is off no box is made and no file leaves this machine). A run needs a sandbox that can make a box with no network, accept the copy, run the scanner and report the box's network and isolation back; the plan lists each sandbox it weighed and says why one cannot. The plan names who receives the copy, how many files and bytes it is, how many files are left out (secret files, keys, links and what your ignore rules and the upload rules exclude, and never the .git folder), and how long the box may live. Nothing is copied until you tick that the files leave this machine; an agent cannot start the run or give that consent, so an agent's launch is held for you on the Terminals page. After the box is made, its network and isolation are read back from the sandbox and judged by a fixed rule: a box with more network or weaker isolation than the plan asked for, or one the sandbox does not describe, is deleted before any file goes in. The steps are Code rules (Opengrep with superbased's signed rules, run inside the box on the copy) and Secrets in files (superbased's own detectors, run on this machine on the same files, sending nothing). The scanner reads your code and never runs it, and no model key, sign-in file or cloud credential goes into the box. A step whose program is not one of the builds superbased pins, whose self-test did not come back, or that could not read all the files is shown as unknown or not run, never as if it found nothing, and a scan that reports nothing does not show there is nothing. Findings are never capped: every one the scanner reports is in the report and the findings file, and Import puts them on the Findings tab tagged with the run. The box is deleted when the run ends, however it ends (a stop, an error, a daemon that stopped); a box the sandbox did not report deleted stays in the leftover list under Terminals > Settings > Hosted sandboxes, where you can delete it. The box's lifetime and the sandbox's daily box-minute limits are the ones set for hosted sandboxes, and a run those limits leave too little for is refused, not started short.",
+    related: ["card.code_security_assess", "card.code_security_assess_runs", "card.code_security_assess_limits"],
+  },
+  {
     id: "card.code_security_assess_scope",
     category: "metric",
     title: "Scope of a threat model",
@@ -2938,6 +2946,16 @@ export const HELP_REGISTRY: HelpEntry[] = [
     detail:
       "It is offered only on a machine your organization manages whose enrolment holds the sandboxed terminals authority, and only to the teams the organization allows. The step opens the sign-in in a setup terminal: it prints a page on your organization's dashboard and a short code; open the page, sign in, and type the code. The grant lasts what your organization sets (12 hours by default). Each run then gets a short-lived token; model traffic and hooks travel through this laptop, which must stay online for the run.",
     source: "https://superbased.app/docs/guides/terminals, section \"Sandboxed terminals (opt-in)\"; `observer sandbox status` lists what this machine can run",
+    related: ["glossary.terminals_sandbox_setup_hosted"],
+  },
+  {
+    id: "glossary.terminals_sandbox_setup_sandhold",
+    category: "glossary",
+    title: "Sandbox setup: a SandHold node",
+    oneLiner: "The SandHold row runs boxes on a SandHold node you connect this machine to; there is no default node, you name its address.",
+    detail:
+      "Connect from Terminals > Sandboxes (the SandHold card) or run `observer sandbox connect <node-url>`: it prints a page on the node and a short code; open the page, sign in, and type the code. Connecting and disconnecting are yours to do, never an agent's. In CI, SANDHOLD_URL with SANDHOLD_API_KEY is used instead and wins over a saved sign-in. The row is beta and used only when you list it in [terminal.sandbox].backends; a node that offers several isolations lets each New Terminal launch ask for one.",
+    source: "https://superbased.app/docs/guides/terminals, section \"Sandboxed terminals (opt-in)\"; `observer sandbox whoami` and `observer sandbox targets` show the connection",
     related: ["glossary.terminals_sandbox_setup_hosted"],
   },
   {

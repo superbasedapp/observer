@@ -29,6 +29,10 @@ var definerGrants = map[string][]string{
 	"sbci_community_cohort_size(text,text,integer,text)":                    {"sbci_aggregator"},
 	"sbci_community_windows()":                                              {"sbci_aggregator"},
 	"sbci_current_account()":                                                {"sbci_aggregator", "sbci_api", "sbci_app", "sbci_worker"},
+	"sbci_current_telemetry_install()":                                      {"sbci_api", "sbci_app"}, // F005 (B7): the telemetry tables' install context
+	"sbci_introspect_telemetry_token(text)":                                 {"sbci_api", "sbci_app"}, // F005 (B7): the ingest route's bearer lookup
+	"sbci_sweep_telemetry(timestamp with time zone)":                        {"sbci_api", "sbci_app"}, // F005 (B7): the serve sweeper's retention pass
+	"sbci_telemetry_installs_since(timestamp with time zone)":               {"sbci_api", "sbci_app"}, // F005 (B7): the first-sight install cap
 	"sbci_deletion_followup_check(uuid)":                                    {"sbci_app", "sbci_worker"},
 	"sbci_expire_org_usage_days(date)":                                      {"sbci_app", "sbci_worker"},
 	"sbci_find_identity_link(text,text)":                                    {"sbci_api", "sbci_app"},
@@ -63,6 +67,8 @@ var definerGrants = map[string][]string{
 	"sbci_slug_org(text)":                                                   {"sbci_api", "sbci_app"},
 	"sbci_staff_availability_doc()":                                         {"sbci_staff"},
 	"sbci_staff_org_deletion(uuid)":                                         {"sbci_staff"},
+	"sbci_staff_org_deletion_preview(uuid)":                                 {"sbci_staff"}, // F004 (T18.3b): the staff dry run's facts
+	"sbci_staff_resume_deletion(uuid,boolean,timestamp with time zone)":     {"sbci_staff"}, // F004 (T18.3b): the one resume transition
 	"sbci_staff_org_entitlements(uuid)":                                     {"sbci_staff"},
 	"sbci_staff_org_intents(uuid)":                                          {"sbci_staff"},
 	"sbci_staff_org_plan_grants(uuid)":                                      {"sbci_staff"},

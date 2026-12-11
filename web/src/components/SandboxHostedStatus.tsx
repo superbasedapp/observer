@@ -72,7 +72,7 @@ function minutesText(seconds: number): string {
   return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
 }
 
-export function SandboxHostedStatus({ selected }: { selected: string[] }) {
+export function SandboxHostedStatus({ selected, onOpenTerminal }: { selected: string[]; onOpenTerminal?: (handle: string, label: string) => void }) {
   const [workspace, setWorkspace] = useState("");
   const [repository, setRepository] = useState("");
   const query = workspace ? (repository ? { workspace, repository } : { workspace }) : undefined;
@@ -108,6 +108,29 @@ export function SandboxHostedStatus({ selected }: { selected: string[] }) {
     }
   }
 
+  // reattach opens `observer sandbox hosted adopt <run>` in a dashboard
+  // terminal: it re-attaches to the agent the box still holds, keeps the
+  // box alive while attached, and ends the run (transcripts and staged
+  // diff, then the delete) when the agent ends.
+  async function reattach(run: string) {
+    if (!onOpenTerminal || !status.data?.confirm_token) return;
+    setBusy("attach-" + run);
+    setErr(null);
+    try {
+      const res = await fetchJSON<{ handle: string }>("/api/terminal/sandbox/hosted/adopt", undefined, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Observer-Confirm": status.data.confirm_token },
+        body: JSON.stringify({ run }),
+      });
+      onOpenTerminal(res.handle, `sandbox hosted adopt ${run}`);
+      status.reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
   if (status.loading && !status.data) return <InlineLoading label="Reading hosted sandbox status" />;
   if (status.error && !status.data) return <ErrorState title="Hosted sandbox status is not available" error={status.error} />;
   return (
@@ -125,6 +148,7 @@ export function SandboxHostedStatus({ selected }: { selected: string[] }) {
       connectDraft={connectDraft}
       onConnectDraft={(provider, field, v) => setConnectDraft((cur) => ({ ...cur, [provider]: { ...(cur[provider] ?? {}), [field]: v } }))}
       connect={connect}
+      reattach={onOpenTerminal ? (run) => void reattach(run) : undefined}
     />
   );
 }
@@ -150,6 +174,8 @@ export type SandboxHostedStatusViewProps = {
   onConnectDraft?: (provider: string, field: string, value: string) => void;
   /** connect stores the typed credential; absent, no Connect form renders. */
   connect?: (provider: string) => void;
+  /** reattach opens an adoptable leftover's agent in a dashboard terminal; absent, no Re-attach button renders. */
+  reattach?: (run: string) => void;
 };
 
 /** credentialText is a provider's credential line: where it comes from, or
@@ -185,7 +211,7 @@ export function consentWording(providerName: string, repository: string, cloneWh
 }
 
 /** SandboxHostedStatusView renders one answer of GET /api/terminal/sandbox/hosted. */
-export function SandboxHostedStatusView({ data, selected, workspace, onWorkspace, repository = "", onRepository, rootOptions, busy, err, post, today: todayProp, connectDraft, onConnectDraft, connect }: SandboxHostedStatusViewProps) {
+export function SandboxHostedStatusView({ data, selected, workspace, onWorkspace, repository = "", onRepository, rootOptions, busy, err, post, today: todayProp, connectDraft, onConnectDraft, connect, reattach }: SandboxHostedStatusViewProps) {
   const setWorkspace = onWorkspace;
   const providers = (data?.providers ?? []).filter((p) => selected.includes(p.id));
   const cloneRepos = Array.from(new Set(providers.flatMap((p) => p.clone_repositories ?? [])));
@@ -195,22 +221,26 @@ export function SandboxHostedStatusView({ data, selected, workspace, onWorkspace
 
   return (
     <div className="space-y-3">
-      <div className="space-y-1">
-        <span id="sandbox-hosted-workspace" className="block font-medium text-fg-1">Project to review</span>
-        <ComboChip
-          label="Project to review"
-          labelledBy="sandbox-hosted-workspace"
-          hideTriggerLabel
-          fullWidth
-          value={workspace}
-          onChange={(v) => setWorkspace(v)}
-          options={[{ value: "", label: <span>Pick a project</span>, searchable: "" }, ...rootOptions.map((o) => ({ value: o.id, label: <span className="font-mono">{o.label}</span>, searchable: o.label }))]}
-          buttonValueRender={() => <span className="font-mono">{workspace || "Pick a project"}</span>}
-        />
-        <span className="block text-[11px] text-fg-3">
-          The consent screen below lists exactly what would leave this machine for that project. Nothing is uploaded until a launch.
-        </span>
-      </div>
+      {/* With no provider shown (SandHold alone: its card has the connect
+          and its launch the consent) there is no consent screen to review. */}
+      {providers.length > 0 && (
+        <div className="space-y-1">
+          <span id="sandbox-hosted-workspace" className="block font-medium text-fg-1">Project to review</span>
+          <ComboChip
+            label="Project to review"
+            labelledBy="sandbox-hosted-workspace"
+            hideTriggerLabel
+            fullWidth
+            value={workspace}
+            onChange={(v) => setWorkspace(v)}
+            options={[{ value: "", label: <span>Pick a project</span>, searchable: "" }, ...rootOptions.map((o) => ({ value: o.id, label: <span className="font-mono">{o.label}</span>, searchable: o.label }))]}
+            buttonValueRender={() => <span className="font-mono">{workspace || "Pick a project"}</span>}
+          />
+          <span className="block text-[11px] text-fg-3">
+            The consent screen below lists exactly what would leave this machine for that project. Nothing is uploaded until a launch.
+          </span>
+        </div>
+      )}
       {onRepository && cloneRepos.length > 0 && (
         <div className="space-y-1">
           <span id="sandbox-hosted-repository" className="block font-medium text-fg-1">Clone in the box instead (clone-remote)</span>
@@ -372,6 +402,17 @@ export function SandboxHostedStatusView({ data, selected, workspace, onWorkspace
                   {l.provider} <span className="font-mono">{l.vendor_id || "(create answer lost)"}</span>, {l.state.replace(/_/g, " ")}, started {minutesText(l.age_seconds)} ago
                   {l.expires_in_seconds > 0 ? `, stops by itself in ${minutesText(l.expires_in_seconds)}` : ", past its timeout"}
                 </span>
+                {l.adoptable && reattach && (
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    disabled={busy !== ""}
+                    onClick={() => reattach(l.run_id)}
+                    title="Opens a terminal on the agent this box still holds; the box is kept alive while attached, and when the agent ends its transcripts and staged diff are pulled before the box is deleted. The output from before is not replayed."
+                  >
+                    {busy === "attach-" + l.run_id ? "opening…" : "Re-attach in a terminal"}
+                  </Button>
+                )}
                 <ConfirmButton
                   variant="soft"
                   armedVariant="danger"

@@ -309,6 +309,24 @@ var rules = []rule{
 	{prefix: "pricing.feed", tier: TierSensitive, restart: RestartRequired, section: "pricing", prominence: ProminenceAdvanced},
 	{prefix: "pricing.feed.enabled", exact: true, prominence: ProminencePrimary},
 
+	// ---------------------------------------------------------------- telemetry
+	// Telemetry rail W2 client collector (telemetry-rail plan §D2, canonical
+	// in observer_reporter). The block is SENSITIVE as a whole: the consent
+	// tier IS egress consent, and tier/endpoint changes are the loosening
+	// direction. Binds at daemon start (the loop reads config once), so a
+	// change needs a restart. LOCAL-ONLY config: never distributed via the
+	// org policy registry. Renders under the existing "observability"
+	// Settings section (telemetry is observability data; the closed org-
+	// facing section vocabulary has no separate id for it).
+	{prefix: "telemetry", tier: TierSensitive, restart: RestartRequired, section: "observability"},
+	{prefix: "telemetry.tier", exact: true, tier: TierSensitive, enum: []string{"", "off", "baseline", "enrichment", "deep", "usage", "error"}, prominence: ProminencePrimary},
+	{prefix: "telemetry.enabled", exact: true, tier: TierSensitive, prominence: ProminencePrimary},
+	{prefix: "telemetry.endpoint", exact: true, tier: TierSensitive},
+	// install_token_file is a credential-holding file INDIRECTION: sensitive
+	// (never plain), not a T2 secret leaf — the secret is the file's CONTENT,
+	// managed by the telemetry verbs, not a config value.
+	{prefix: "telemetry.install_token_file", exact: true, tier: TierSensitive},
+
 	// --------------------------------------------------------------------- loc
 	// Lines-of-code tracking. The block holds only the editor-endpoint
 	// credential; it maps onto the intelligence Settings section because
@@ -455,6 +473,8 @@ var rules = []rule{
 	{prefix: "terminal.sandbox.hosted.diff_against", exact: true, enum: []string{"", "baseline", "head"}},
 	// Guard's hooks in a hosted box (lane HOOKS, SBXD-6): "" reads as auto.
 	{prefix: "terminal.sandbox.hosted.guard_hooks", exact: true, enum: []string{"", "auto", "on", "off"}},
+	// The hosted run's model route (SandHold phase 3): "" takes the custody's.
+	{prefix: "terminal.sandbox.hosted.model_route", exact: true, enum: []string{"", "gateway"}},
 	// The clone location (decision SBXD-5).
 	{prefix: "terminal.sandbox.hosted.clone_where", exact: true, enum: []string{"auto", "box", "home"}},
 	// The OpenShell row (lane O1A): sensitive like the rest of the sandbox
@@ -705,9 +725,6 @@ var rules = []rule{
 	{prefix: "selfobs.endpoint", exact: true, prominence: ProminencePrimary},
 	{prefix: "selfobs.secret", exact: true, tier: TierSecret, secret: true},
 	{prefix: "selfobs.token", exact: true, tier: TierSecret, secret: true},
-
-	// ---------------------------------------------------------- aggregate_share
-	{prefix: "aggregate_share", tier: TierSensitive, restart: RestartRequired, section: "otel"},
 
 	// ------------------------------------------------------------------ remote
 	// Network exposure — all of [remote] (§4.2).

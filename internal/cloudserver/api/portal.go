@@ -658,6 +658,8 @@ func (s *Server) handlePortalDeletionRequest(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		dr, err := s.store.CreateDeletionRequestWithStepUp(r.Context(), p.AccountID, p.SessionID, req.StepUpAuthorizationID, s.now())
+		// The deletion finishes even when the client has gone; so does its audit row.
+		r = r.WithContext(context.WithoutCancel(r.Context()))
 		if s.deletionRefused(w, r, p.AccountID, err) {
 			return
 		}
@@ -691,6 +693,8 @@ func (s *Server) handlePortalDeletionRequest(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	dr, err := s.store.CreateDeletionRequest(r.Context(), p.AccountID, s.now())
+	// The deletion finishes even when the client has gone; so does its audit row.
+	r = r.WithContext(context.WithoutCancel(r.Context()))
 	if s.deletionRefused(w, r, p.AccountID, err) {
 		return
 	}

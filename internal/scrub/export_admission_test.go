@@ -149,8 +149,8 @@ func TestFindSecretsMatchesScrubDetectors(t *testing.T) {
 
 func TestSecretTypesAndCategories(t *testing.T) {
 	types := SecretTypes()
-	if len(types) != 17 {
-		t.Fatalf("SecretTypes() has %d rows, want the 17 typed secret detectors: %v", len(types), types)
+	if len(types) != 18 {
+		t.Fatalf("SecretTypes() has %d rows, want the 18 typed secret detectors: %v", len(types), types)
 	}
 	for _, ty := range types {
 		if !IsSecretType(ty) {

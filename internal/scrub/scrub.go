@@ -171,6 +171,10 @@ var defaultPatterns = []pattern{
 		replace: TypedRedactedMarker("gcp_api_key"),
 	},
 	{
+		re:      regexp.MustCompile(`sbo-vk-[A-Za-z0-9]{16,}`),
+		replace: TypedRedactedMarker("superbased_gateway_key"),
+	},
+	{
 		re:      slackTokenRE,
 		replace: TypedRedactedMarker("slack_token"),
 	},

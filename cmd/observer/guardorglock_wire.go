@@ -143,6 +143,11 @@ func (c *governanceCopy) repair() []string {
 	exPath := sidecar.ExceptionsPath(c.path)
 	disk, err := os.ReadFile(exPath)
 	switch {
+	case len(c.exceptions) == 0 && err == nil && isSandboxPlaceholder(disk, exPath):
+		// A sandboxed terminal's host helper holds the missing file with
+		// this placeholder so the tool inside cannot create it, and removes
+		// it when the sandbox exits. It has no schema, so it lifts no pin;
+		// removing it would only raise a false tamper on every launch.
 	case len(c.exceptions) == 0 && err == nil:
 		if os.Remove(exPath) == nil {
 			out = append(out, "governance-exceptions.json appeared outside the daemon (no exception is in force); removed")

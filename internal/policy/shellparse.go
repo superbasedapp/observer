@@ -178,12 +178,33 @@ type Command struct {
 	// file`, `0< file`, `0<file`): the file the unit reads as its input,
 	// which R-126 judges as SQL for a database CLI (`mysql < x.sql`).
 	// Heredocs (`<<`, `<<-`), here-strings (`<<<`) and an input redirect
-	// of another descriptor (`3< file`) are not on it; their word is
-	// consumed and dropped as before.
+	// of another descriptor (`3< file`) are not on it; a heredoc's body is
+	// on Heredoc, a here-string's word on hereStrings, and the other
+	// descriptor's word is consumed and dropped as before.
 	InputRedirects []string
+	// hereStrings are the words of the unit's here-strings (`<<< word`),
+	// as the lexer left them (quotes removed, nothing expanded): standard
+	// input the HTTP body reader reads (HTTPie and xh take it as the
+	// request body; SELFAPPR-BODY-1). An unquoted command substitution is
+	// recorded as "". No other rule reads it.
+	hereStrings []string
 	// Heredoc is the concatenated heredoc body attached to the unit
 	// (`psql <<EOF ... EOF`), scanned by R-120.
 	Heredoc string
+	// stdinHeredoc is the part of Heredoc whose heredocs feed standard
+	// input (no descriptor written in front of `<<`, or 0): what HTTPie
+	// and xh read as the body. A heredoc on another descriptor (`3<<EOF`)
+	// is on Heredoc only.
+	stdinHeredoc string
+	// stdinHeredocs counts the heredocs on standard input: bash feeds the
+	// command the last of several, so more than one leaves the body
+	// unknown (SELFAPPR-BODY-1).
+	stdinHeredocs int
+	// stdinDup records that a redirect opens the unit's standard input
+	// from a descriptor (`<&3`, `<&-`, `0<&3`) or for reading and writing
+	// (`<>file`): input the guard cannot read. A lexer fact; only the HTTP
+	// body reader reads it (SELFAPPR-BODY-1).
+	stdinDup bool
 	// Env lists the NAME=value environment assignments that apply to
 	// this unit's command: POSIX prefix assignments (`HUSKY=0 git
 	// commit`) and the assignment operands of a stripped wrapper (`env
@@ -634,9 +655,21 @@ type unit struct {
 	qbr       [][]int
 	redirects []string
 	// inputs are the standard-input redirect sources (Command.InputRedirects).
-	inputs   []string
-	heredoc  string
-	pipeline bool
+	inputs []string
+	// herestrings are the words of the unit's here-strings (Command.hereStrings).
+	herestrings []string
+	heredoc     string
+	// stdinHeredoc is the part of heredoc that feeds standard input
+	// (Command.stdinHeredoc); stdinHeredocs counts those heredocs.
+	stdinHeredoc  string
+	stdinHeredocs int
+	// stdinDup: see Command.stdinDup.
+	stdinDup bool
+	// groupStdin records a redirect written after the group this unit
+	// ends (`(a; b) < file`): the lexer emits no unit for it, so it is
+	// recorded here for the step model (seqStep.stdin).
+	groupStdin bool
+	pipeline   bool
 	// sep is the list operator in front of the unit (`;` or start of
 	// line, `&&`, `||`, `|`); opens and closes count the subshell
 	// parentheses between the previous unit and this one. cwdtrack.go
@@ -653,6 +686,13 @@ type unit struct {
 	lost []int
 	// procSubIn / procSubSrc: see Command.procSubIn.
 	procSubIn, procSubSrc bool
+}
+
+// readsStdin reports whether the unit's own redirects give it a standard
+// input: an input redirect, a here-string, a heredoc on standard input, a
+// descriptor duplication or a process substitution.
+func (u *unit) readsStdin() bool {
+	return len(u.inputs) > 0 || len(u.herestrings) > 0 || u.stdinHeredocs > 0 || u.stdinDup || u.procSubIn
 }
 
 // parseDepth lexes raw under the dialect's rules and processes each
@@ -738,17 +778,17 @@ func parseDepth(raw string, dialect Dialect, st parseState) []Command {
 	var units []unit
 	switch dialect {
 	case DialectPowerShell:
-		text, bodies := raw, []string(nil)
+		text, bodies := raw, []heredocBody(nil)
 		if psInert {
 			// PowerShell would run none of this line; its body lines are
 			// heredoc data, attached to their unit as under POSIX.
-			text, bodies = extractHeredocs(raw)
+			text, bodies = extractHeredocBodies(raw)
 		}
 		units = buildUnits(lexLine(blankPSDefinitionParams(text), psLexSpec), bodies)
 	case DialectCmd:
 		units = buildUnits(lexLine(raw, cmdLexSpec), nil)
 	default:
-		clean, bodies := extractHeredocs(raw)
+		clean, bodies := extractHeredocBodies(raw)
 		units = buildUnits(lexLine(clean, posixLexSpec), bodies)
 	}
 	seq := &unitSeq{parent: st.cur, parentPos: st.curPos, dialect: dialect}
@@ -864,7 +904,10 @@ func appendSubstitutionUnits(out, sub []Command, depth int) []Command {
 // processUnit turns one lexed unit into a Command (plus any nested
 // Commands its payloads unwrap into) and appends them to out.
 func processUnit(u unit, dialect Dialect, st parseState, out *[]Command) {
-	words := stripLeadingKeywords(u.words, dialect)
+	words, defines := stripLeadingKeywords(u.words, dialect)
+	if defines && st.cur != nil {
+		st.cur.definesFunc = true
+	}
 	if len(words) == 0 {
 		return
 	}
@@ -899,7 +942,11 @@ func processUnit(u unit, dialect Dialect, st parseState, out *[]Command) {
 		Pipeline:         u.pipeline,
 		RedirectTargets:  u.redirects,
 		InputRedirects:   u.inputs,
+		hereStrings:      u.herestrings,
 		Heredoc:          u.heredoc,
+		stdinHeredoc:     u.stdinHeredoc,
+		stdinHeredocs:    u.stdinHeredocs,
+		stdinDup:         u.stdinDup,
 		Env:              unitEnv(u.words, len(stripped)),
 		seq:              st.cur,
 		seqPos:           st.curPos,
@@ -939,7 +986,8 @@ func argvLost(lost []int, words, n int) []int {
 // building the pass-2 M2-01 corpus). Only words that are followed by a
 // COMMAND are listed: `for`, `case`, `select` and `function` introduce a
 // name or a word list, and terminators (`fi`, `done`, `esac`, `}`) end a
-// unit without starting one, so neither kind is stripped. The cmd dialect
+// unit without starting one, so neither kind is stripped (a POSIX function
+// header is dropped whole instead, posixFuncDefHeader). The cmd dialect
 // is absent on purpose: its `if` and `for` take conditions and variables
 // before the command, and its parenthesised blocks already split into
 // units at the lexer.
@@ -949,21 +997,81 @@ var leadingKeywords = map[Dialect]map[string]bool{
 		"finally", "begin", "process", "end"),
 }
 
-// stripLeadingKeywords drops leading environment assignments and
-// leading reserved words (leadingKeywords) until the unit's real command
-// word is first, in any order (`if FOO=1 rm ...`, `! { rm ...`).
-func stripLeadingKeywords(words []string, dialect Dialect) []string {
+// stripLeadingKeywords drops leading environment assignments, leading
+// reserved words (leadingKeywords) and, in the POSIX dialect, function
+// definition headers (posixFuncDefHeader) until the unit's real command
+// word is first, in any order (`if FOO=1 rm ...`, `! { rm ...`, `f() { rm
+// ...`, `function f { g() { rm ...`). defines reports that a header was
+// dropped: the words left are the first command of the function's body,
+// read as if it ran, because the line can call the function.
+func stripLeadingKeywords(words []string, dialect Dialect) (rest []string, defines bool) {
 	kw := leadingKeywords[dialect]
+	posix := dialect == "" || dialect == DialectPosix
 	if dialect == "" {
 		kw = leadingKeywords[DialectPosix]
 	}
 	for {
 		words = stripAssignments(words)
-		if len(words) == 0 || !kw[strings.ToLower(words[0])] {
-			return words
+		if len(words) == 0 {
+			return words, defines
+		}
+		if n := posixFuncDefHeader(words); posix && n > 0 {
+			words, defines = words[n:], true
+			continue
+		}
+		if !kw[strings.ToLower(words[0])] {
+			return words, defines
 		}
 		words = words[1:]
 	}
+}
+
+// posixFuncDefHeader returns how many leading words of argv are a POSIX
+// function definition's header (the name with its `()`, the `function`
+// keyword, and an opening `{` or `(`), 0 when argv does not open one. The
+// words after it are the body's first command. The lexer makes the header
+// one word where bash spaces it (`f ( )` lexes as `f()`) and splits a
+// subshell body off it (`f()(cmd)` lexes as `f()`, `(`, `cmd`).
+func posixFuncDefHeader(argv []string) int {
+	if len(argv) == 0 {
+		return 0
+	}
+	i := 0
+	if argv[0] == "function" {
+		if len(argv) < 2 || !funcDefName(strings.TrimRight(strings.SplitN(argv[1], "(", 2)[0], "{")) {
+			return 0
+		}
+		i = 2
+		if i < len(argv) && (argv[i] == "()" || argv[i] == "(){") {
+			i++
+		}
+	} else {
+		name, rest, ok := strings.Cut(argv[0], "()")
+		if !ok || !funcDefName(name) || (rest != "" && rest != "{" && rest != "(") {
+			return 0
+		}
+		i = 1
+	}
+	if i < len(argv) && (argv[i] == "{" || argv[i] == "(") {
+		i++
+	}
+	return i
+}
+
+// funcDefName reports a name a function definition header can carry:
+// anything non-empty without a parenthesis. Bash defines and calls
+// functions named `a@b`, `a+b` or `a/b`; a name it refuses (`$x`, a quoted
+// name) only makes the guard read a body bash would not define, the safe
+// side.
+func funcDefName(s string) bool {
+	return s != "" && !strings.ContainsAny(s, "()")
+}
+
+// isFuncHeaderWord reports a word that is a whole function header, a name
+// and its `()` (posixFuncDefHeader's bare form, nothing glued after it).
+func isFuncHeaderWord(w string) bool {
+	name, ok := strings.CutSuffix(w, "()")
+	return ok && funcDefName(name)
 }
 
 // stripAssignments drops leading VAR=value environment assignments
@@ -980,7 +1088,8 @@ func stripAssignments(words []string) []string {
 // a unit's command word: the unit's words minus its argv, which is always a
 // suffix of them (argvLen words long). Leading keywords and wrapper words
 // are not assignments and are skipped, so prefix assignments and `env`
-// wrapper operands are both kept, in order.
+// wrapper operands are both kept, in order, each spelled NAME=value
+// (canonicalAssign).
 func unitEnv(words []string, argvLen int) []string {
 	if argvLen > len(words) {
 		return nil
@@ -988,26 +1097,102 @@ func unitEnv(words []string, argvLen int) []string {
 	var env []string
 	for _, w := range words[:len(words)-argvLen] {
 		if isEnvAssign(w) {
-			env = append(env, w)
+			env = append(env, canonicalAssign(w))
 		}
 	}
 	return env
 }
 
-// isEnvAssign reports whether w is an environment-assignment word
-// (NAME=value with a valid identifier name).
+// isEnvAssign reports whether w is an environment-assignment word:
+// NAME=value, NAME+=value or NAME[subscript]=value, with a valid
+// identifier name (splitEnvAssign).
 func isEnvAssign(w string) bool {
-	eq := strings.IndexByte(w, '=')
-	if eq <= 0 {
-		return false
+	_, _, _, ok := splitEnvAssign(w)
+	return ok
+}
+
+// splitEnvAssign splits an assignment word into its name and value, the
+// way bash reads an assignment word: an identifier, an optional subscript
+// in balanced brackets, an optional `+`, then `=`. NAME+=value (appends
+// true) appends value to NAME's current value. Before this the `+` of `+=`
+// failed the name check, so `X+=1 cmd` took the word `X+=1` as its command
+// and no command-keyed rule saw cmd, which bash runs with X in its
+// environment (v1.49.1 node e2e F1). A subscripted word (`X[0]=1`,
+// `X[a[1]]+=1`) is no valid prefix assignment to bash, which says so and
+// still runs the command after it, so it is an assignment here too and is
+// named by its bare NAME (an over-read: bash leaves NAME as it was). ok is
+// false for a word that is not an assignment: `X[a]b=1`, `X[0=1`, `1X=1`,
+// `a+b=1`.
+func splitEnvAssign(w string) (name, value string, appends, ok bool) {
+	i := 0
+	for i < len(w) && (w[i] == '_' || isASCIILetter(w[i]) || (i > 0 && w[i] >= '0' && w[i] <= '9')) {
+		i++
 	}
-	for i := 0; i < eq; i++ {
-		c := w[i]
-		if !(c == '_' || isASCIILetter(c) || (i > 0 && c >= '0' && c <= '9')) {
-			return false
+	if i == 0 {
+		return "", "", false, false
+	}
+	name = w[:i]
+	if i < len(w) && w[i] == '[' {
+		end := subscriptEnd(w, i)
+		if end < 0 {
+			return "", "", false, false
+		}
+		i = end + 1
+	}
+	if i < len(w) && w[i] == '+' {
+		appends = true
+		i++
+	}
+	if i >= len(w) || w[i] != '=' {
+		return "", "", false, false
+	}
+	return name, w[i+1:], appends, true
+}
+
+// subscriptEnd returns the index of the `]` that closes the `[` at
+// w[open], counting nested brackets as bash's subscript scan does
+// (`X[a[1]]=1`), or -1 when it is never closed.
+func subscriptEnd(w string, open int) int {
+	depth := 0
+	for j := open; j < len(w); j++ {
+		switch w[j] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return j
+			}
 		}
 	}
-	return true
+	return -1
+}
+
+// canonicalAssign spells an assignment word NAME=value, the shape every
+// reader of an assignment cuts at its first `=`: an append (NAME+=value)
+// becomes NAME=${NAME}value, the value the shell gives NAME, and a
+// subscripted word drops its subscript, so a reader sees the name NAME
+// (never `NAME+` or `NAME[0]`) and a value that reads the earlier one. Any
+// other word is returned as it is.
+func canonicalAssign(w string) string {
+	name, value, appends, ok := splitEnvAssign(w)
+	switch {
+	case !ok:
+		return w
+	case appends:
+		return name + "=${" + name + "}" + value
+	}
+	return name + "=" + value
+}
+
+// isWrapperAssign reports whether w is a VAR=value operand of a wrapper
+// that takes them (wrapperSpec.assignments): any word with an `=`. env(1)
+// puts every such word before the command into the environment, whatever
+// its name (`env 1X=2 cmd`, `env A-B=1 cmd`, even `env =x cmd` runs cmd),
+// so each is skipped to find the command. A bare prefix assignment still
+// needs a valid name (isEnvAssign): bash runs `1X=2` as the command.
+func isWrapperAssign(w string) bool {
+	return strings.IndexByte(w, '=') >= 0
 }
 
 // wrapperSpec describes how one wrapper command consumes its own
@@ -1034,7 +1219,8 @@ type wrapperSpec struct {
 	// or their command.
 	loginDash bool
 	// assignments marks wrappers that consume VAR=value operands
-	// ("env FOO=1 cmd").
+	// ("env FOO=1 cmd"): every word with an `=` before the command,
+	// whatever its name (isWrapperAssign).
 	assignments bool
 	// lineFlags are flags whose value is a SHELL LINE the wrapper runs
 	// (`flock FILE -c LINE`, `su -c LINE`, `script -c LINE`). A wrapper
@@ -1342,7 +1528,7 @@ func readWrapperArgs(rest []string, spec wrapperSpec) wrapperArgs {
 			default:
 				rest = rest[1:]
 			}
-		case spec.assignments && isEnvAssign(w):
+		case spec.assignments && isWrapperAssign(w):
 			rest = rest[1:]
 		case spec.leadingOperand && !tookOperand && (spec.operandIf == nil || spec.operandIf(w)):
 			tookOperand = true
@@ -1458,12 +1644,18 @@ func unwrapWrapperLine(cmd *Command, line string, st parseState) []Command {
 }
 
 // canonicalBase derives Command.Base from a command word: directory
-// prefix stripped, lowercased, known executable extensions stripped,
-// PowerShell aliases resolved within that dialect.
+// prefix and drive letter stripped, lowercased, known executable
+// extensions stripped, PowerShell aliases resolved within that dialect.
 func canonicalBase(word string, dialect Dialect) string {
 	b := word
 	if i := strings.LastIndexAny(b, `/\`); i >= 0 {
 		b = b[i+1:]
+	}
+	// A drive-relative path names the program after its drive letter:
+	// `C:observer.exe` runs observer.exe from drive C's current directory
+	// on Windows, and POSIX unquoting makes `C:\observer.exe` that word.
+	if len(b) > 2 && b[1] == ':' && (b[0] >= 'a' && b[0] <= 'z' || b[0] >= 'A' && b[0] <= 'Z') {
+		b = b[2:]
 	}
 	b = strings.ToLower(b)
 	hadExt := false
@@ -1548,7 +1740,11 @@ func analyzeNested(cmd *Command, st parseState) []Command {
 	case posixShellBases[cmd.Base]:
 		payload, ok := dashCPayload(cmd.Argv)
 		if !ok {
-			return nil
+			program := shellStdinProgram(cmd)
+			if program == "" {
+				return nil
+			}
+			return unwrapPayload(cmd, program, DialectPosix, "shell", st)
 		}
 		return unwrapPayload(cmd, payload, DialectPosix, "shell", st)
 	case cmd.Base == "eval":
@@ -1633,6 +1829,64 @@ func dashCPayload(argv []string) (string, bool) {
 	return "", false
 }
 
+// shellStdinProgram returns the program a POSIX shell with no -c program
+// and no script operand (shellReadsStdin) reads from standard input: the
+// body of a heredoc there (`sh <<EOF`, `bash << 'EOF'`, `sh <<\EOF`) or a
+// here-string's word (`bash <<< 'cmd'`), which are commands, not data. With
+// several, the shell reads the last; all are read (an over-read). "" when
+// the shell names a script or has neither.
+func shellStdinProgram(cmd *Command) string {
+	if (cmd.stdinHeredocs == 0 && len(cmd.hereStrings) == 0) || !shellReadsStdin(cmd.Argv) {
+		return ""
+	}
+	program := cmd.stdinHeredoc
+	for _, h := range cmd.hereStrings {
+		program += "\n" + h
+	}
+	if strings.TrimSpace(program) == "" {
+		return ""
+	}
+	return program
+}
+
+// shellReadsStdin reports a POSIX shell's arguments that name no script
+// file, so the shell reads its program from standard input and runs it:
+// only options before the first operand, an -s option (the operands after
+// it are the script's arguments), or a lone - or -- with nothing after it.
+// The option arguments of -o, -O, --rcfile and --init-file are skipped.
+// A shell told not to run what it reads (-n, -o noexec: a syntax check;
+// +n and +o noexec turn it back off) runs no program.
+func shellReadsStdin(argv []string) bool {
+	stdin, noexec := false, false
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		switch {
+		case t == "--" || t == "-":
+			return (stdin || i+1 == len(argv)) && !noexec
+		case t == "--rcfile" || t == "--init-file":
+			i++
+		case strings.HasPrefix(t, "--"):
+		case len(t) > 1 && (t[0] == '-' || t[0] == '+'):
+			on := t[0] == '-'
+			if strings.ContainsRune(t[1:], 'n') {
+				noexec = on
+			}
+			if strings.ContainsRune(t[1:], 's') {
+				stdin = true
+			}
+			for n := strings.Count(t[1:], "o") + strings.Count(t[1:], "O"); n > 0 && i+1 < len(argv); n-- {
+				i++
+				if argv[i] == "noexec" {
+					noexec = on
+				}
+			}
+		default:
+			return stdin && !noexec
+		}
+	}
+	return !noexec
+}
+
 // extractHeredocs scans a POSIX command line for heredoc
 // redirections (<<DELIM, <<-DELIM, quoted delimiters), removes each
 // body and its terminator line from the returned string, and replaces
@@ -1645,11 +1899,33 @@ func extractHeredocs(s string) (string, []string) {
 	return clean, bodies
 }
 
+// heredocBody is one heredoc buildUnits attaches to its unit: the body text
+// and whether it feeds standard input (no descriptor, or 0) rather than
+// another descriptor (`3<<EOF`), which the unit's program does not read as
+// its input.
+type heredocBody struct {
+	text  string
+	stdin bool
+}
+
+// extractHeredocBodies is extractHeredocs with each body's descriptor: the
+// form parseDepth hands buildUnits.
+func extractHeredocBodies(s string) (string, []heredocBody) {
+	clean, bodies, infos := scanHeredocs(s)
+	var out []heredocBody
+	for k, b := range bodies {
+		out = append(out, heredocBody{text: b, stdin: k < len(infos) && (infos[k].fd == "" || infos[k].fd == "0")})
+	}
+	return clean, out
+}
+
 // heredocInfo is one heredoc scanHeredocs found: where its `<<` operator
-// sits in the scanned text, whether its delimiter was quoted, and its body's
+// sits in the scanned text, the descriptor written in front of it ("" for
+// none, `3<<EOF` is "3"), whether its delimiter was quoted, and its body's
 // byte span (empty when the input carries no body).
 type heredocInfo struct {
 	op                 int
+	fd                 string
 	quoted             bool
 	bodyStart, bodyEnd int
 }
@@ -1665,7 +1941,8 @@ func scanHeredocs(s string) (string, []string, []heredocInfo) {
 	var bodies []string
 	var infos []heredocInfo
 	skips := map[int]int{} // newline index → resume index past the body
-	inS, inD := false, false
+	var arith map[int]int  // arithCloses, built at the first `((`
+	inS, inD, inA := false, false, false
 	i := 0
 	for i < len(s) {
 		c := s[i]
@@ -1681,6 +1958,8 @@ func scanHeredocs(s string) (string, []string, []heredocInfo) {
 				inS = false
 			}
 			i++
+		case inA:
+			i, inA = ansiCQuoteStep(&out, s, i)
 		case inD:
 			if c == '\\' && i+1 < len(s) {
 				out.WriteByte(c)
@@ -1693,6 +1972,8 @@ func scanHeredocs(s string) (string, []string, []heredocInfo) {
 				inD = false
 			}
 			i++
+		case c == '$' && dollarQuoteOpens(s, i):
+			i, inA = copyDollarQuote(&out, s, i)
 		case c == '\'':
 			inS = true
 			out.WriteByte(c)
@@ -1709,7 +1990,25 @@ func scanHeredocs(s string) (string, []string, []heredocInfo) {
 			} else {
 				i++
 			}
-		case c == '<' && i+1 < len(s) && s[i+1] == '<' && (i+2 >= len(s) || s[i+2] != '<'):
+		case c == '(' && i+1 < len(s) && s[i+1] == '(' && arithAt(&arith, s, i) > 0:
+			// Arithmetic (`((x <<= 1))`; `$((1<<2))` is gone before this
+			// pass): its `<<` is a shift, not a heredoc whose body would
+			// hide the lines after it.
+			e := arith[i]
+			out.WriteString(s[i:e])
+			i = e
+		case strings.HasPrefix(s[i:], "<<<"):
+			// A here-string, spaced or not (`<<<word`), is not a heredoc:
+			// copy the whole operator through so the lexer reads it as
+			// one. Reading on from its second '<' took `<<<EOF` for a
+			// heredoc and hid the lines after it, which the shell runs.
+			j := i
+			for j < len(s) && s[j] == '<' {
+				j++
+			}
+			out.WriteString(s[i:j])
+			i = j
+		case c == '<' && i+1 < len(s) && s[i+1] == '<':
 			adv, ok := scanHeredoc(s, i, &bodies, &infos, skips, &out)
 			if !ok {
 				out.WriteString("<<")
@@ -1734,47 +2033,224 @@ func scanHeredoc(s string, i int, bodies *[]string, infos *[]heredocInfo, skips 
 	if j < len(s) && s[j] == '-' {
 		j++
 	}
-	var q byte
-	if j < len(s) && (s[j] == '\'' || s[j] == '"') {
-		q = s[j]
+	for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
 		j++
 	}
-	st := j
-	for j < len(s) && isWordChar(s[j]) {
-		j++
-	}
-	delim := s[st:j]
-	if q != 0 {
-		if j < len(s) && s[j] == q {
-			j++
-		} else {
-			delim = ""
-		}
-	}
-	if delim == "" {
+	delim, j, quoted, ok := heredocWord(s, j)
+	if !ok {
 		return 0, false
 	}
 	marker := " \x00hd" + strconv.Itoa(len(*bodies)) + "\x00 "
+	fd := heredocFD(s, i)
 	nl := strings.IndexByte(s[j:], '\n')
 	if nl < 0 {
 		// Declared but no body present in this input.
 		*bodies = append(*bodies, "")
-		*infos = append(*infos, heredocInfo{op: i, quoted: q != 0})
+		*infos = append(*infos, heredocInfo{op: i, fd: fd, quoted: quoted})
+		dropHeredocFD(out, fd)
 		out.WriteString(marker)
 		return j, true
 	}
 	newlineAt := j + nl
-	if _, exists := skips[newlineAt]; exists {
-		// Second heredoc on one line — unsupported, treat literally.
-		return 0, false
-	}
 	bodyStart := newlineAt + 1
+	if to, exists := skips[newlineAt]; exists {
+		// A later heredoc on the same line: its body follows the
+		// previous one's, as in bash. Each is recorded, so a unit with
+		// two on standard input (which reads the last) has an unknown
+		// body (Command.stdinHeredocs).
+		bodyStart = to
+	}
 	bodyLen, total := findHeredocEnd(s[bodyStart:], delim)
 	*bodies = append(*bodies, s[bodyStart:bodyStart+bodyLen])
-	*infos = append(*infos, heredocInfo{op: i, quoted: q != 0, bodyStart: bodyStart, bodyEnd: bodyStart + bodyLen})
+	*infos = append(*infos, heredocInfo{op: i, fd: fd, quoted: quoted, bodyStart: bodyStart, bodyEnd: bodyStart + bodyLen})
 	skips[newlineAt] = bodyStart + total
+	dropHeredocFD(out, fd)
 	out.WriteString(marker)
 	return j, true
+}
+
+// arithAt returns the index past the `))` that closes the arithmetic `((`
+// at s[i], or -1 (arithCloses), building *closes on its first call.
+func arithAt(closes *map[int]int, s string, i int) int {
+	if *closes == nil {
+		*closes = arithCloses(s)
+	}
+	if e, ok := (*closes)[i]; ok {
+		return e
+	}
+	return -1
+}
+
+// arithCloses maps the index of each `((` in s that bash reads as
+// arithmetic to the index past the `))` that closes it. Bash
+// (parse_arith_cmd) reads the text after `((` up to the `)` that closes
+// the second `(` and takes the `((` as arithmetic only when the next
+// character is the `)` that closes the first: the two close together as
+// `))`. Otherwise it is two subshells, as in `((a); b)` and
+// `((cat <<A);(true))`, where the `)` before the last one closes `(true)`.
+// The parentheses must close on the same line with no quote, backquote or
+// backslash first. Bash reads a quoted `))` as text
+// (`(( ")) <<A " ))`), so a quote before the close leaves the `((` out:
+// the pass then reads the line the way it did before arithmetic was
+// recognised. One pass with a stack, so a long run of unclosed `((`
+// costs linear time.
+func arithCloses(s string) map[int]int {
+	out := map[int]int{}
+	var open []int
+	// lastOpen is the `(` the last `)` closed, and lastAt where that `)`
+	// is.
+	lastOpen, lastAt := -1, -1
+	for k := 0; k < len(s); k++ {
+		switch s[k] {
+		case '\n', '\'', '"', '`', '\\':
+			open = open[:0]
+		case '(':
+			open = append(open, k)
+		case ')':
+			if len(open) == 0 {
+				continue
+			}
+			i := open[len(open)-1]
+			open = open[:len(open)-1]
+			if lastAt == k-1 && lastOpen == i+1 {
+				out[i] = k + 1
+			}
+			lastOpen, lastAt = i, k
+		}
+	}
+	return out
+}
+
+// heredocWord reads the delimiter word of a heredoc at s[j] the way bash
+// does: the word runs to the first unquoted blank or metacharacter, and
+// quote removal over the whole word (single quotes, double quotes, a
+// backslash) gives the delimiter, so `<<EOF-1`, `<<'EOF'x` and `<<E"O"F`
+// end at the lines EOF-1, EOFx and EOF. Any quoting makes the heredoc
+// quoted (its body is not expanded). It returns the index past the word.
+// ok is false for an empty word, an unterminated quote and a word the
+// shell reads in a way the guard does not follow ($'...', $"...", $(...),
+// ${...}, a backtick, a line continuation): the caller then leaves the
+// `<<` to the lexer, which parses the lines after it and marks the unit's
+// input unknown. Ending the word at its first non-word character instead
+// took a delimiter bash never sees, and the body then ran to the end of
+// the input, hiding every later command from the guard.
+func heredocWord(s string, j int) (delim string, end int, quoted, ok bool) {
+	var b strings.Builder
+	for j < len(s) {
+		c := s[j]
+		switch {
+		case strings.IndexByte(" \t\n;&|()<>", c) >= 0:
+			if b.Len() == 0 {
+				return "", 0, false, false
+			}
+			return b.String(), j, quoted, true
+		case c == '`', c == '$' && j+1 < len(s) && strings.IndexByte("'\"({", s[j+1]) >= 0:
+			return "", 0, false, false
+		case c == '\'':
+			k := strings.IndexByte(s[j+1:], '\'')
+			if k < 0 || strings.IndexByte(s[j+1:j+1+k], '\n') >= 0 {
+				return "", 0, false, false
+			}
+			b.WriteString(s[j+1 : j+1+k])
+			j += k + 2
+			quoted = true
+		case c == '"':
+			k, closed := dquoteWordPart(s, j+1, &b)
+			if !closed {
+				return "", 0, false, false
+			}
+			j = k
+			quoted = true
+		case c == '\\':
+			if j+1 >= len(s) || s[j+1] == '\n' {
+				return "", 0, false, false
+			}
+			b.WriteByte(s[j+1])
+			j += 2
+			quoted = true
+		default:
+			b.WriteByte(c)
+			j++
+		}
+	}
+	if b.Len() == 0 {
+		return "", 0, false, false
+	}
+	return b.String(), j, quoted, true
+}
+
+// dquoteWordPart copies the double-quoted part of a heredoc delimiter word
+// that starts at s[j] (just past the opening quote) into b, with bash's
+// quote removal (a backslash before `"`, `\`, `$` or a backtick is dropped),
+// and returns the index past the closing quote. It reports false for an
+// unterminated quote, a newline, or an expansion the guard does not
+// follow (heredocWord).
+func dquoteWordPart(s string, j int, b *strings.Builder) (int, bool) {
+	for j < len(s) {
+		c := s[j]
+		switch {
+		case c == '"':
+			return j + 1, true
+		case c == '\n', c == '`', c == '$' && j+1 < len(s) && strings.IndexByte("({", s[j+1]) >= 0:
+			return 0, false
+		case c == '\\' && j+1 < len(s) && strings.IndexByte("\"\\$`", s[j+1]) >= 0:
+			b.WriteByte(s[j+1])
+			j += 2
+		default:
+			b.WriteByte(c)
+			j++
+		}
+	}
+	return 0, false
+}
+
+// heredocFD returns the descriptor written directly in front of the `<<` at
+// s[i]: digits (`3<<EOF`) or a bash variable name in braces (`{fd}<<EOF`,
+// a descriptor the shell allocates), each starting a word. "" when there is
+// none: the heredoc then feeds standard input.
+func heredocFD(s string, i int) string {
+	j := i
+	for j > 0 && s[j-1] >= '0' && s[j-1] <= '9' {
+		j--
+	}
+	if j == i && j > 0 && s[j-1] == '}' {
+		k := strings.LastIndexByte(s[:j-1], '{')
+		if k >= 0 && k < j-2 && isShellName(s[k+1:j-1]) {
+			j = k
+		}
+	}
+	if j == i || (j > 0 && !strings.ContainsRune(" \t\n;&|()<>", rune(s[j-1]))) {
+		return ""
+	}
+	return s[j:i]
+}
+
+// isShellName reports whether w is a shell variable name.
+func isShellName(w string) bool {
+	if w == "" || (w[0] >= '0' && w[0] <= '9') {
+		return false
+	}
+	for k := 0; k < len(w); k++ {
+		if !isWordChar(w[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+// dropHeredocFD removes a heredoc's descriptor (heredocFD), which the
+// scanner has already copied through, from the end of out: it is part of
+// the redirect, not a word of the command.
+func dropHeredocFD(out *strings.Builder, fd string) {
+	if fd == "" {
+		return
+	}
+	t := out.String()
+	if !strings.HasSuffix(t, fd) {
+		return
+	}
+	out.Reset()
+	out.WriteString(t[:len(t)-len(fd)])
 }
 
 // heredocShieldByte delimits the placeholder shieldQuotedHeredocBodies puts
@@ -1983,17 +2459,25 @@ type lexSpec struct {
 	// the escape char escapes INSIDE double quotes (POSIX: only
 	// \" \\ \$ \` — otherwise the backslash is literal).
 	dquoteEscapeSet string
+	// ansiC reads bash's `$'...'` (ANSI-C quoting, decoded) and `$"..."`
+	// (a double-quoted string) (ansic.go).
+	ansiC bool
 	// psSyntax enables three PowerShell token rules (PSRULES lane): a
 	// here-string (@'...'@, @"..."@) is one quoted word, a comment (# to
 	// the end of the line, <# ... #>) at the start of a token is not
 	// lexed, and an escape before a newline is a line continuation
 	// (whitespace), not an escaped newline character.
 	psSyntax bool
+	// funcHeaders lexes a POSIX function definition header as one word
+	// (posixFuncDefHeader): an empty `( )` after a word joins it (`f ( )`
+	// is `f()`), and a `(` right after a whole header word opens the
+	// subshell body instead of gluing it on (`f()(cmd)`).
+	funcHeaders bool
 }
 
 // Per-dialect lexer parameters.
 var (
-	posixLexSpec = lexSpec{escape: '\\', singleQuote: true, semiSep: true, dquoteEscapeSet: "\"\\$`"}
+	posixLexSpec = lexSpec{escape: '\\', singleQuote: true, semiSep: true, dquoteEscapeSet: "\"\\$`", ansiC: true, funcHeaders: true}
 	psLexSpec    = lexSpec{escape: '`', singleQuote: true, semiSep: true, stopParse: true, psSyntax: true}
 	cmdLexSpec   = lexSpec{escape: '^', singleQuote: false, semiSep: false}
 )
@@ -2004,8 +2488,9 @@ var (
 // carry their list semantics), "(" and ")" (unquoted parens, unit
 // separators), "|" (pipe), ">" (output redirect whose target is the
 // next word), ">fd" (fd-duplication redirect, no target word), "<"
-// (standard-input redirect whose source is the next word), "<drop" (a
-// "<<", "<<-" or "<<<" the heredoc pre-pass did not take, an input
+// (standard-input redirect whose source is the next word), "<herestr"
+// (a here-string, "<<<", whose word is the unit's standard input),
+// "<drop" (a "<<" or "<<-" the heredoc pre-pass did not take, an input
 // redirect of another descriptor, or the "<" of "<>": the next word is
 // dropped by buildUnits), and the zero-width opSubMark.
 func lexLine(s string, spec lexSpec) []ptoken {
@@ -2152,8 +2637,9 @@ func (lx *lexer) run() {
 			lx.i++
 		case lx.inD:
 			lx.scanDouble(c)
-		case spec.psSyntax && lx.psToken(c):
-			// consumed: a here-string (one quoted word) or a comment
+		case lx.dialectToken(c):
+			// consumed: a PowerShell here-string (one quoted word) or
+			// comment, or a POSIX `$'...'` / `$"`
 		case spec.singleQuote && c == '\'':
 			lx.inS, lx.has = true, true
 			lx.i++
@@ -2171,10 +2657,16 @@ func (lx *lexer) run() {
 		case c == '&':
 			lx.scanAmp()
 		case c == '|':
-			if lx.i+1 < len(s) && s[lx.i+1] == '|' {
+			switch {
+			case lx.i+1 < len(s) && s[lx.i+1] == '|':
 				lx.op("||")
 				lx.i += 2
-			} else {
+			case lx.i+1 < len(s) && s[lx.i+1] == '&':
+				// bash `|&` is `2>&1 |`: a pipe. Reading its '&' as a
+				// separator made the next command no later pipeline stage.
+				lx.op("|")
+				lx.i += 2
+			default:
 				lx.op("|")
 				lx.i++
 			}
@@ -2182,14 +2674,14 @@ func (lx *lexer) run() {
 			lx.scanRedirect()
 		case c == '<':
 			lx.scanInput()
-		case c == '(' && lx.cur.Len() == 0:
+		case c == '(' && lx.parenOpens():
 			// A subshell/group opener at word start acts as a unit
 			// separator; inside a word ("$(...)"), it is literal
 			// and handled by extractSubstitutions. It is its own
 			// operator so cwdtrack.go can scope a POSIX subshell's
 			// directory changes; buildUnits treats it as a separator.
-			lx.op("(")
-			lx.i++
+			// Function headers (funcHeaders) are read by scanOpenParen.
+			lx.scanOpenParen()
 		case c == ')' && !strings.Contains(lx.cur.String(), "("):
 			// A closer is a separator unless it closes a
 			// substitution opened within the current word
@@ -2202,6 +2694,100 @@ func (lx *lexer) run() {
 		}
 	}
 	lx.flush()
+}
+
+// parenOpens reports a '(' at lx.i that opens a subshell or group rather
+// than being part of a word: one at word start, or one right after a whole
+// function header word (funcHeaders): `f()(cmd)` opens the body as it does
+// after a blank, instead of gluing the body's first word onto the header.
+func (lx *lexer) parenOpens() bool {
+	if lx.cur.Len() == 0 {
+		return true
+	}
+	return lx.spec.funcHeaders && !lx.sub && isFuncHeaderWord(lx.cur.String())
+}
+
+// scanOpenParen handles a '(' parenOpens accepted. An empty `( )` right
+// after a word is that word's function header (bash reads a word and an
+// empty pair only as one), so the pair joins the word and `f ( )` lexes as
+// `f()` (funcHeaders, posixFuncDefHeader); any other '(' is the "("
+// operator.
+func (lx *lexer) scanOpenParen() {
+	if end := lx.headerParensEnd(); end > 0 {
+		lx.toks[len(lx.toks)-1].text += "()"
+		lx.i = end
+		return
+	}
+	lx.op("(")
+	lx.i++
+}
+
+// headerParensEnd returns the offset just past an empty `( )` pair that
+// opens at lx.i, right after a word (funcHeaders), and 0 when there is
+// none: the previous token is a non-empty word, nothing is pending, and
+// only blanks stand between the parentheses.
+func (lx *lexer) headerParensEnd() int {
+	if !lx.spec.funcHeaders || lx.has || len(lx.toks) == 0 {
+		return 0
+	}
+	if prev := lx.toks[len(lx.toks)-1]; prev.op || prev.text == "" {
+		return 0
+	}
+	j := lx.i + 1
+	for j < len(lx.src) && (lx.src[j] == ' ' || lx.src[j] == '\t') {
+		j++
+	}
+	if j >= len(lx.src) || lx.src[j] != ')' {
+		return 0
+	}
+	return j + 1
+}
+
+// dialectToken consumes a token only one dialect reads, at lx.i (byte c),
+// and reports whether it did: under psSyntax a here-string or a comment
+// (psToken), under ansiC a `$` run a quote follows (scanDollarQuote). When
+// it reports false nothing was consumed.
+func (lx *lexer) dialectToken(c byte) bool {
+	switch {
+	case lx.spec.psSyntax:
+		return lx.psToken(c)
+	case lx.spec.ansiC && c == '$' && dollarQuoteOpens(lx.src, lx.i):
+		lx.scanDollarQuote()
+		return true
+	}
+	return false
+}
+
+// scanDollarQuote reads a run of `$` that a quote follows (dollarQuote):
+// the `$` bytes that are text, then a `$'...'` string decoded into the
+// word or a `$"` that opens a double-quoted string.
+func (lx *lexer) scanDollarQuote() {
+	s := lx.src
+	n, kind, _ := dollarQuote(s, lx.i)
+	for k := 0; k < n; k++ {
+		lx.write('$')
+	}
+	lx.i += n
+	switch kind {
+	case '\'':
+		lx.has = true
+		lx.i = ansiCDecode(s, lx.i+2, lx.writeDecoded)
+	case '"':
+		lx.inD, lx.has = true, true
+		lx.i += 2
+	}
+}
+
+// writeDecoded appends one byte of a decoded `$'...'` string: literal
+// text, and a byte equal to subMarker is that byte, not a marker.
+func (lx *lexer) writeDecoded(c byte) {
+	if c != subMarker {
+		lx.writeLit(c)
+		return
+	}
+	lx.digit = false
+	lx.cur.WriteByte(c)
+	lx.has = true
 }
 
 // scanEscape handles the dialect's escape character outside quotes: the
@@ -2262,18 +2848,34 @@ func (lx *lexer) scanAmp() {
 	}
 }
 
+// redirFD takes a redirect's descriptor prefix off the pending word and
+// returns it: digits ("2>") or, in the POSIX dialect, a bash descriptor
+// variable in unquoted braces ("{fd}<&3", a descriptor the shell
+// allocates). Neither is a word of the command. "" when there is none.
+func (lx *lexer) redirFD() string {
+	w := lx.cur.String()
+	switch {
+	case w == "" || lx.sub:
+		return ""
+	case lx.digit:
+	case !lx.spec.psSyntax && lx.spec.singleQuote && len(w) > 2 && w[0] == '{' &&
+		w[len(w)-1] == '}' && len(lx.qbr) == 0 && isShellName(w[1:len(w)-1]):
+	default:
+		return ""
+	}
+	lx.cur.Reset()
+	lx.lits, lx.qbr = nil, nil
+	lx.has = false
+	lx.digit = false
+	return w
+}
+
 // scanRedirect handles '>': ">>", ">", and fd-duplication forms
-// (">&2"), dropping a pure-digit fd prefix ("2>") from the pending
-// word.
+// (">&2"), dropping a descriptor prefix ("2>", "{fd}>", redirFD) from the
+// pending word.
 func (lx *lexer) scanRedirect() {
 	s := lx.src
-	if lx.digit && lx.cur.Len() > 0 {
-		// "2>"-style fd prefix: the digits are not a word.
-		lx.cur.Reset()
-		lx.lits, lx.qbr = nil, nil
-		lx.has = false
-		lx.digit = false
-	}
+	lx.redirFD()
 	lx.i++
 	if lx.i < len(s) && s[lx.i] == '>' {
 		lx.i++
@@ -2291,45 +2893,106 @@ func (lx *lexer) scanRedirect() {
 
 // scanInput handles '<'. A standard-input redirect ("<", "0<", "0<file")
 // becomes "<", whose source buildUnits records on Command.InputRedirects; a
-// pure-digit fd prefix is not a word, as for '>'. Everything else that
-// starts with '<' becomes "<drop", whose next word is dropped exactly as
-// every '<' was before InputRedirects existed: "<<", "<<-" and "<<<" (a
-// heredoc introducer the POSIX pre-pass did not take, or a here-string),
-// an input redirect of another descriptor ("3< file"), and the "<" of "<>",
-// whose '>' is still scanned as the output redirect it always was.
+// descriptor prefix (redirFD) is not a word, as for '>'. Everything else
+// that starts with '<' becomes "<drop", whose next word is dropped exactly
+// as every '<' was before InputRedirects existed: "<<" and "<<-" (a heredoc
+// introducer the POSIX pre-pass did not take), an input redirect of
+// another descriptor ("3< file"), and the "<" of "<>", whose '>' is still
+// scanned as the output redirect it always was. A here-string ("<<<")
+// becomes "<herestr", whose word buildUnits records on Command.hereStrings.
+// An untaken heredoc on standard input also marks the unit's input
+// unknown (opStdinDup): bash reads the last of several, and the pre-pass
+// takes only the first heredoc of a line.
+//
+// A descriptor duplication ("<&3", "<&-", "<& 3") keeps its '&': it is part
+// of the operator, not a list separator (reading it as one split
+// `cmd <&3` into `cmd` and a command named `3`). Its operand is no word.
+// When a duplication or a "<>" opens standard input, the zero-width
+// opStdinDup token marks the unit: its input comes from a descriptor the
+// guard cannot follow (Command.stdinDup). Neither is on InputRedirects,
+// which R-126 reads as file paths.
 func (lx *lexer) scanInput() {
 	s := lx.src
-	fd := ""
-	if lx.digit && lx.cur.Len() > 0 {
-		fd = lx.cur.String()
-		lx.cur.Reset()
-		lx.lits, lx.qbr = nil, nil
-		lx.has = false
-		lx.digit = false
-	}
+	fd := lx.redirFD()
 	lx.i++
 	switch {
 	case lx.i < len(s) && s[lx.i] == '<':
+		n := 1
 		for lx.i < len(s) && s[lx.i] == '<' {
 			lx.i++
+			n++
+		}
+		if n == 3 && (fd == "" || fd == "0") {
+			// A here-string: its word is the unit's standard input
+			// (Command.hereStrings, SELFAPPR-BODY-1).
+			lx.op("<herestr")
+			return
+		}
+		if fd == "" || fd == "0" {
+			// A heredoc on standard input the pre-pass did not take (a
+			// second heredoc on the line, `<<''`, `<<\EOF`): bash feeds
+			// the command the LAST stdin redirect, whose body the reader
+			// does not have. The unit's input is unknown (stdinDup).
+			lx.op(opStdinDup)
 		}
 		lx.op("<drop")
-	case lx.i < len(s) && s[lx.i] == '>', fd != "" && fd != "0":
+	case lx.i < len(s) && s[lx.i] == '&':
+		lx.i++
+		if fd == "" || fd == "0" {
+			lx.op(opStdinDup)
+		}
+		start := lx.i
+		for lx.i < len(s) && s[lx.i] >= '0' && s[lx.i] <= '9' {
+			lx.i++
+		}
+		if lx.i < len(s) && s[lx.i] == '-' {
+			lx.i++
+		}
+		if lx.i == start {
+			// `<& word`: the descriptor is the next word.
+			lx.op("<drop")
+		}
+	case lx.i < len(s) && s[lx.i] == '>':
+		if fd == "" || fd == "0" {
+			lx.op(opStdinDup)
+		}
+		lx.op("<drop")
+	case fd != "" && fd != "0":
 		lx.op("<drop")
 	default:
 		lx.op("<")
 	}
 }
 
+// opStdinDup is the zero-width operator token scanInput emits for a
+// redirect that opens standard input from a descriptor ("<&3") or for
+// reading and writing ("<>file"). buildUnits sets unit.stdinDup on it.
+const opStdinDup = "\x01stdin"
+
+// addHeredoc appends a heredoc body to the unit (a substitution marker in
+// it sets hadSub and is dropped); a body on standard input (fd none or 0)
+// is also the unit's stdin heredoc.
+func (u *unit) addHeredoc(b heredocBody) {
+	body := b.text
+	if strings.IndexByte(body, subMarker) >= 0 {
+		u.hadSub = true
+		body = strings.ReplaceAll(body, string(rune(subMarker)), "")
+	}
+	u.heredoc += body
+	if b.stdin {
+		u.stdinHeredoc += body
+		u.stdinHeredocs++
+	}
+}
+
 // buildUnits groups lexer tokens into units, wiring redirect targets,
 // heredoc bodies and pipeline membership.
-func buildUnits(toks []ptoken, bodies []string) []unit {
+func buildUnits(toks []ptoken, bodies []heredocBody) []unit {
 	var units []unit
 	var cur unit
 	pipeNext := false
-	redirNext := false
-	dropNext := false
-	inNext := false
+	// pend is the redirect operand the next word fills.
+	var pend pendingOperands
 	// The list operator and parens seen since the last emitted unit
 	// belong to the NEXT unit; a flush that emits nothing keeps them.
 	nextSep, nextOpens, nextCloses := sepSeq, 0, 0
@@ -2347,21 +3010,28 @@ func buildUnits(toks []ptoken, bodies []string) []unit {
 			}
 			units = append(units, cur)
 			nextSep, nextOpens, nextCloses = sepSeq, 0, 0
+		} else if len(units) > 0 && cur.readsStdin() {
+			// A redirect with no command, after a group's `)` (`(cmd) <
+			// file`): it feeds the group, which ends with the unit
+			// before (unit.groupStdin).
+			units[len(units)-1].groupStdin = true
 		}
 		cur = unit{}
-		redirNext, dropNext, inNext = false, false, false
+		pend = pendingOperands{}
 	}
 	for _, t := range toks {
 		if t.op {
 			switch t.text {
 			case opSubMark:
 				cur.hadSub = true
+			case opStdinDup:
+				cur.stdinDup = true
 			case ";", "&&", "||":
 				flush()
 				pipeNext = false
 				nextSep = listSep(t.text)
 			case "(":
-				procSub := inNext
+				procSub := pend.in
 				if procSub {
 					// `cmd <(...)` / `cmd < <(...)`: cmd reads the
 					// process substitution that starts here.
@@ -2381,52 +3051,95 @@ func buildUnits(toks []ptoken, bodies []string) []unit {
 				pipeNext = true
 				nextSep = sepPipe
 			case ">":
-				redirNext = true
+				pend.redir = true
 			case ">fd":
 				// fd duplication — no target word follows.
 			case "<":
-				inNext = true
+				pend.in = true
 			case "<drop":
-				dropNext = true
+				pend.drop = true
+			case "<herestr":
+				pend.here = true
 			}
 			continue
 		}
 		if n, ok := heredocIndex(t.text); ok {
 			if n < len(bodies) {
-				body := bodies[n]
-				if strings.IndexByte(body, subMarker) >= 0 {
-					cur.hadSub = true
-					body = strings.ReplaceAll(body, string(rune(subMarker)), "")
-				}
-				cur.heredoc += body
+				cur.addHeredoc(bodies[n])
 			}
 			continue
 		}
-		if t.synth && (len(cur.words) == 0 || redirNext || dropNext || inNext) {
+		if t.synth && (len(cur.words) == 0 || pend.any()) {
 			// An unquoted substitution standing as the command word or
-			// as a redirect operand keeps its old reading: no word.
+			// as a redirect operand keeps its old reading: no word. A
+			// here-string that is one is recorded as an empty word (its
+			// text is unknown: no JSON value).
+			pend.takeSubstitution(&cur)
 			continue
 		}
-		switch {
-		case redirNext:
-			cur.redirects = append(cur.redirects, t.text)
-			redirNext = false
-		case dropNext:
-			dropNext = false // heredoc / here-string word, other-fd input source: dropped
-		case inNext:
-			cur.inputs = append(cur.inputs, t.text)
-			inNext = false
-		default:
-			if t.subWord {
-				cur.lost = append(cur.lost, len(cur.words))
-			}
-			cur.words = append(cur.words, t.text)
-			cur.lits = append(cur.lits, t.lit)
-			cur.qbr = append(cur.qbr, t.qbr)
+		if pend.take(&cur, t.text) {
+			continue
 		}
+		if t.subWord {
+			cur.lost = append(cur.lost, len(cur.words))
+		}
+		cur.words = append(cur.words, t.text)
+		cur.lits = append(cur.lits, t.lit)
+		cur.qbr = append(cur.qbr, t.qbr)
 	}
 	flush()
 	return units
+}
+
+// pendingOperands are the redirect operators buildUnits has seen whose
+// operand word has not come yet.
+type pendingOperands struct {
+	// redir is an output redirect (">"): its word is a target.
+	redir bool
+	// drop is a heredoc introducer the pre-pass did not take or another
+	// descriptor's input ("<drop"): its word is dropped.
+	drop bool
+	// in is a standard-input redirect ("<"): its word is a source.
+	in bool
+	// here is a here-string ("<herestr"): its word is standard input.
+	here bool
+}
+
+// any reports whether an operand is pending.
+func (p *pendingOperands) any() bool {
+	return p.redir || p.drop || p.in || p.here
+}
+
+// take files word as the operand of the first pending operator (output
+// target, dropped word, input source, here-string, in that order) and
+// reports whether one was pending.
+func (p *pendingOperands) take(u *unit, word string) bool {
+	switch {
+	case p.redir:
+		u.redirects = append(u.redirects, word)
+		p.redir = false
+	case p.drop:
+		p.drop = false // heredoc word, other-fd input source: dropped
+	case p.in:
+		u.inputs = append(u.inputs, word)
+		p.in = false
+	case p.here:
+		u.herestrings = append(u.herestrings, word)
+		p.here = false
+	default:
+		return false
+	}
+	return true
+}
+
+// takeSubstitution handles an unquoted command substitution in operand
+// position: a pending here-string records it as an empty word; any other
+// pending operator keeps waiting for the next word, as before.
+func (p *pendingOperands) takeSubstitution(u *unit) {
+	if p.here {
+		u.herestrings = append(u.herestrings, "")
+		p.here = false
+	}
 }
 
 // stripSubstitutions removes command substitutions — "$( ... )"
@@ -2486,7 +3199,7 @@ func stripSubstitutionsOpts(s string, o stripOpts) (string, []string, bool) {
 	if o.psParens {
 		args = &psArgScan{}
 	}
-	inS, inD := false, false
+	inS, inD, inA := false, false, false
 	for i := 0; i < len(s); {
 		c := s[i]
 		// argParen: the byte opens a PowerShell argument (NF-1, psArgScan).
@@ -2496,8 +3209,13 @@ func stripSubstitutionsOpts(s string, o stripOpts) (string, []string, bool) {
 			st.out.WriteByte(c)
 			inS = c != '\''
 			i++
+		case inA:
+			// Nothing in a `$'...'` string is a substitution.
+			i, inA = ansiCQuoteStep(&st.out, s, i)
 		case o.psEscape && !inD && c == '@':
 			i = st.hereString(i)
+		case st.opensDollarQuote(i, inD):
+			i, inA = copyDollarQuote(&st.out, s, i)
 		case c == '\'' && !inD && !o.noSingle:
 			inS = true
 			st.out.WriteByte(c)
@@ -2539,6 +3257,13 @@ type stripScan struct {
 	out      strings.Builder
 	subs     []string
 	tickSpan bool
+}
+
+// opensDollarQuote reports a POSIX `$` run at s[i] that a quote follows
+// (dollarQuoteOpens), outside double quotes; the dialects without
+// single-quoted strings or with PowerShell escapes have no `$'...'`.
+func (st *stripScan) opensDollarQuote(i int, inD bool) bool {
+	return !inD && !st.o.psEscape && !st.o.noSingle && st.s[i] == '$' && dollarQuoteOpens(st.s, i)
 }
 
 // mark leaves subMarker where a substitution was removed (stripOpts.mark).

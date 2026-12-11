@@ -125,6 +125,9 @@ func TestLaunchCLIRefusals(t *testing.T) {
 		{"usage before dialing", []string{"launch", "claude", "--project", "/r", "--branch", "main", "--json"}, launchExitUsage, "invalid_request"},
 		{"bad --wait", []string{"launch", "claude", "--project", "/r", "--detach", "--wait", "soon", "--json"}, launchExitUsage, "invalid_request"},
 		{"unknown backend", []string{"launch", "claude", "--project", "/r", "--sandbox", "e2b", "--detach", "--json"}, launchExitUnavailable, "sandbox_unavailable"},
+		{"--profile without sandhold", []string{"launch", "claude", "--project", "/r", "--sandbox", "auto", "--profile", "gpu", "--detach", "--json"}, launchExitUsage, "invalid_request"},
+		{"--profile unsandboxed", []string{"launch", "claude", "--project", "/r", "--profile", "gpu", "--json"}, launchExitUsage, "invalid_request"},
+		{"--wait session on a hosted box", []string{"launch", "opencode", "--project", "/r", "--sandbox", "sandhold", "--detach", "--wait", "session", "--json"}, launchExitUsage, "invalid_request"},
 		{"auto on a beta-only host", []string{"launch", "claude", "--project", "/r", "--sandbox", "auto", "--detach", "--json"}, launchExitUnavailable, "sandbox_unavailable"},
 	}
 	for _, tc := range cases {
@@ -201,6 +204,28 @@ func TestTerminalsCLI(t *testing.T) {
 	out, errb, code := runVerb(t, "terminals", "show", "missing-run")
 	if code != launchExitUnavailable || out != "" || !strings.Contains(errb, "no such run") {
 		t.Fatalf("show missing = %d %q %q", code, out, errb)
+	}
+}
+
+// TestTerminalsWaitSessionHostedBox: a session wait on a live hosted box run
+// is refused at once with the reason, not after the whole timeout; a wait
+// for its exit still waits.
+func TestTerminalsWaitSessionHostedBox(t *testing.T) {
+	requireTerminalsActive(t)
+	f := newFakeTermsvc()
+	f.snap = []dashapi.LaunchInfo{{
+		ID: "h-2", RunID: "run-bbbb-0002", Tool: "opencode", Kind: "fresh", CreatedAt: f.now, Sandboxed: true,
+		Isolation: &dashapi.LaunchIsolation{Class: "hw_vm", Backend: "sandhold"},
+	}}
+	serveFakeDaemon(t, f)
+	out, _, code := runVerb(t, "terminals", "wait", "h-2", "--for", "session", "--json")
+	var e launchErrorJSON
+	if code != launchExitUsage || json.Unmarshal([]byte(out), &e) != nil || e.Error.Code != "invalid_request" || !strings.Contains(e.Error.Message, "no session id while it runs") {
+		t.Fatalf("wait session = %d %q", code, out)
+	}
+	out, _, code = runVerb(t, "terminals", "wait", "h-2", "--for", "exit", "--timeout", "50ms", "--json")
+	if code != launchExitTimeout || !strings.Contains(out, `"timed_out": true`) {
+		t.Fatalf("wait exit = %d %q", code, out)
 	}
 }
 

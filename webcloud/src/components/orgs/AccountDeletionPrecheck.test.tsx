@@ -54,3 +54,16 @@ test("a clear precheck shows no blocker", () => {
   assert.doesNotMatch(out, /cannot be deleted yet/);
   assert.doesNotMatch(out, /href=/);
 });
+
+test("the usage-credits final charge is shown on the delete confirmation", () => {
+  const out = html(
+    <AccountDeletionPrecheckPanel
+      precheck={{ can_delete: true, blockers: [], personal_org: null, memberships_removed: [], credits_final_cents: 3000 }}
+    />,
+  );
+  assert.match(out, /final charge of \$30\.00/);
+  const none = html(
+    <AccountDeletionPrecheckPanel precheck={{ can_delete: true, blockers: [], personal_org: null, memberships_removed: [] }} />,
+  );
+  assert.doesNotMatch(none, /final charge/);
+});

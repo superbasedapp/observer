@@ -72,6 +72,7 @@ var NavTabs = []NavTabPage{
 	{Page: "terminals", Tabs: []NavTab{
 		{ID: "workspace", Label: "Workspace"},
 		{ID: "settings", Label: "Settings"},
+		{ID: "sandboxes", Label: "Sandboxes"},
 		{ID: "arena", Label: "Arena"},
 	}},
 	{Page: "remote", Tabs: []NavTab{

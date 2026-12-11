@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/integration"
 	"github.com/marmutapp/superbased-observer/internal/sandbox"
 	"github.com/marmutapp/superbased-observer/internal/sandboxremote"
 	vocab "github.com/marmutapp/superbased-observer/internal/sandboxvocab"
@@ -124,6 +127,11 @@ func hostedStoredVendorArg(id string) (sandboxremote.Vendor, error) {
 	if err == nil && v.MintedCredential {
 		return v, errHostedMinted(v)
 	}
+	if reg, ok := hostedVendorRegs[id]; err == nil && ok && reg.credential != nil {
+		// A row that keeps its own sign-in (SandHold) is connected and
+		// disconnected by its own commands, never through the shared store.
+		return v, fmt.Errorf("%s keeps its own sign-in: %s; `observer sandbox disconnect` revokes it", v.Name, hostedConnectHow(v))
+	}
 	return v, err
 }
 
@@ -181,7 +189,7 @@ func hostedConsentFor(ctx context.Context, cfg config.TerminalSandboxConfig, obs
 	if !hostedRow(v.ID).OffersTier(tier) {
 		return sandboxremote.ConsentScreen{}, fmt.Errorf("%s has no %s tier; set [terminal.sandbox].egress to internet, proxy_only or none", v.Name, tier)
 	}
-	d := &hostedDriver{cfg: cfg.Hosted, vendor: v, r: &sandboxRuntime{cfg: cfg, observerDir: observerDir}}
+	d := &hostedDriver{cfg: cfg.Hosted, vendor: v, r: &sandboxRuntime{cfg: cfg, observerDir: observerDir}, reg: hostedVendorRegs[v.ID], now: time.Now}
 	var m sandboxremote.Manifest
 	var del hostedDelivery
 	if cloneURL != "" {
@@ -200,11 +208,13 @@ func hostedConsentFor(ctx context.Context, cfg config.TerminalSandboxConfig, obs
 	f := sandboxremote.ConsentFacts{
 		Provider: v.ID, Endpoint: endpoint, Region: region, Custody: hostedConsentCustody(cfg.Hosted),
 		Tier: string(tier), Capture: capture, ScopeKey: m.ScopeKey, BoxBinary: hostedBoxBinaryLabel(pc),
-		MemoryImages: cfg.Hosted.MemoryImages, MaxRunMinutes: cfg.Hosted.MaxRunMinutes, DailyBoxMinutes: cfg.Hosted.DailyBoxMinutes,
+		MemoryImages:  cfg.Hosted.MemoryImages,
 		PrivateRanges: hostedPrivateRangesFact(v, cfg.Hosted, tier),
 	}
+	caps := d.spendCaps()
+	hostedApplyCapFacts(&f, caps)
 	f.InBoxKeys, f.ToolKeys, f.LoginSeed = hostedConsentKeyFactsNow(ctx, cfg.Hosted, hostedRowRefusesInBox(hostedRow(v.ID)))
-	scr := sandboxremote.BuildConsentScreen(v, f, m, v.EstimateCost(cfg.Hosted.MaxRunMinutes))
+	scr := sandboxremote.BuildConsentScreen(v, f, m, v.EstimateCost(caps.LifeMinutes))
 	hostedApplyOrgQuota(&scr, v, hostedVendorDailyQuota(v.ID, cfg.Hosted))
 	hostedApplyHookConsent(&scr, cfg.Hosted)
 	if cloneURL != "" {
@@ -238,7 +248,7 @@ func newSandboxHostedCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.AddCommand(newHostedConsentCmd(), newHostedConnectCmd(), newHostedDisconnectCmd(), newHostedLeftoversCmd(), newHostedDeleteCmd(), newHostedAdoptCmd(), newHostedStatusCmd())
+	cmd.AddCommand(newHostedConsentCmd(), newHostedConnectCmd(), newHostedDisconnectCmd(), newHostedLeftoversCmd(), newHostedDeleteCmd(), newHostedAdoptCmd(), newHostedStatusCmd(), newHostedRouteCmd())
 	return cmd
 }
 
@@ -266,6 +276,49 @@ func newHostedStatusCmd() *cobra.Command {
 	return cmd
 }
 
+// newHostedRouteCmd is `observer sandbox hosted route`: the model route a
+// launch of a tool on a row takes, and why the gateway route is or is not
+// available (SandHold phase 3). --ask-org asks the organization's server
+// for its answer over the enrolment (no box, no key).
+func newHostedRouteCmd() *cobra.Command {
+	var cfgPath, provider, tool string
+	var askOrg, asJSON bool
+	cmd := &cobra.Command{
+		Use:   "route",
+		Short: "Show a hosted launch's model route (relay, direct or gateway) and why the gateway route is unavailable",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := hostedCLIConfig(cmd.Context(), cfgPath)
+			if err != nil {
+				return err
+			}
+			obs, err := hostedObserverDir()
+			if err != nil {
+				return err
+			}
+			v, err := hostedVendorArg(provider)
+			if err != nil {
+				return err
+			}
+			if _, ok := integration.For(tool); !ok {
+				return fmt.Errorf("unknown tool %q", tool)
+			}
+			view := hostedRouteFor(cmd.Context(), cfg, obs, v, tool, askOrg)
+			if asJSON {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(view)
+			}
+			renderHostedRoute(cmd.OutOrStdout(), view)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&cfgPath, "config", "", "config file")
+	cmd.Flags().StringVar(&provider, "provider", sandboxremote.VendorSandHold, "hosted row")
+	cmd.Flags().StringVar(&tool, "tool", "claude-code", "agent tool")
+	cmd.Flags().BoolVar(&askOrg, "ask-org", false, "ask your organization's server whether the gateway route is on for you")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
+	return cmd
+}
+
 // renderHostedStatus prints the records still held and the kept diff
 // errors, newest last.
 func renderHostedStatus(out io.Writer, recs []sandboxremote.Record, diffErrs []sandboxremote.DiffErrorLine) {
@@ -276,6 +329,9 @@ func renderHostedStatus(out io.Writer, recs []sandboxremote.Record, diffErrs []s
 		for _, r := range recs {
 			if r.DiffError != "" {
 				fmt.Fprintf(out, "  %s (%s): changes not saved home: %s\n", r.RunID, r.Provider, r.DiffError)
+			}
+			if route := r.Extra[hostedRecordModelRoute]; route != "" {
+				fmt.Fprintf(out, "  %s (%s): model route %s (gateway key %s, revoked when the run ends)\n", r.RunID, r.Provider, route, r.Extra[hostedRecordGatewayKey])
 			}
 		}
 	}
@@ -324,7 +380,11 @@ func newHostedConsentCmd() *cobra.Command {
 				return err
 			}
 			if revoke {
-				return hostedRevokeConsent(obs, v.ID)
+				if err := hostedRevokeConsent(obs, v.ID); err != nil {
+					return err
+				}
+				hostedConsentTellDaemon(cmd.Context(), cmd.OutOrStdout(), cfgPath, v.ID)
+				return nil
 			}
 			cfg, err := hostedCLIConfig(cmd.Context(), cfgPath)
 			if err != nil {
@@ -366,7 +426,12 @@ func newHostedConsentCmd() *cobra.Command {
 					return errors.New("not agreed; nothing recorded")
 				}
 			}
-			return hostedSaveConsent(obs, sandboxremote.NewConsent(scr.Facts, time.Now().UTC().Format(time.RFC3339)))
+			if err := hostedSaveConsent(obs, sandboxremote.NewConsent(scr.Facts, time.Now().UTC().Format(time.RFC3339))); err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "Agreed for %s in %s.\n", v.Name, workspace)
+			hostedConsentTellDaemon(cmd.Context(), out, cfgPath, v.ID)
+			return nil
 		},
 	}
 	cmd.Flags().StringVar(&cfgPath, "config", "", "config file")
@@ -376,6 +441,22 @@ func newHostedConsentCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&yes, "yes", false, "agree without the prompt (after reading the screen)")
 	cmd.Flags().BoolVar(&revoke, "revoke", false, "remove the recorded agreement")
 	return cmd
+}
+
+// hostedConsentTellDaemon asks the running daemon to read the consent
+// record again now (the setup apply route drops its cached probe), so New
+// Terminal offers the row at once instead of after the probe's TTL (the
+// fresh-machine run 2026-12-02). It says something only when the daemon did
+// not confirm.
+func hostedConsentTellDaemon(ctx context.Context, out io.Writer, cfgPath, provider string) {
+	if note := sandboxLiveApplyNotes[hostedConsentApply(cfgPath)(ctx, provider)]; note != "" {
+		fmt.Fprintln(out, note)
+	}
+}
+
+// hostedConsentApply is the daemon apply a CLI consent uses (a seam for tests).
+var hostedConsentApply = func(cfgPath string) func(ctx context.Context, backend string) string {
+	return sandboxLiveApplyFor("cli", cfgPath)
 }
 
 func newHostedConnectCmd() *cobra.Command {
@@ -448,7 +529,7 @@ func newHostedLeftoversCmd() *cobra.Command {
 				return err
 			}
 			recs := hostedLoadRecords(obs)
-			list := sandboxremote.Leftovers(recs, hostedLiveRuns(recs), time.Now())
+			list := sandboxremote.Leftovers(recs, hostedLiveRuns(obs, recs), time.Now())
 			if len(list) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "no leftover hosted boxes")
 				return nil
@@ -456,6 +537,9 @@ func newHostedLeftoversCmd() *cobra.Command {
 			for _, l := range list {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s  %s  %s  box %s  age %s  stops by itself in %s  (%s)\n", l.RunID, l.Provider, l.State,
 					orText(l.VendorID, "-"), time.Duration(l.AgeSeconds)*time.Second, time.Duration(l.ExpiresInSeconds)*time.Second, l.Action)
+				if l.Adoptable {
+					fmt.Fprintf(cmd.OutOrStdout(), "    the box still holds its agent: re-attach with `observer sandbox hosted adopt %s`\n", l.RunID)
+				}
 			}
 			return nil
 		},
@@ -511,12 +595,27 @@ func hostedClientFor(observerDir string, rec sandboxremote.Record) (sandboxremot
 // hostedHelperPIDKey is the record's Extra key for the helper's local pid.
 const hostedHelperPIDKey = "helper_pid"
 
-// hostedLiveRuns are the runs whose helper still runs on this machine: they
-// are live in a terminal, not leftovers.
-func hostedLiveRuns(recs []sandboxremote.Record) map[string]bool {
+// hostedRunLiveChecks are the other owners of hosted records, each saying
+// whether one of its records is live (the SDK sandbox facility: an app's
+// box whose daemon still runs). A live record is not a leftover.
+var hostedRunLiveChecks []func(observerDir string, rec sandboxremote.Record) bool
+
+// hostedOwnerLive reports whether another owner holds rec live.
+func hostedOwnerLive(observerDir string, rec sandboxremote.Record) bool {
+	for _, live := range hostedRunLiveChecks {
+		if live(observerDir, rec) {
+			return true
+		}
+	}
+	return false
+}
+
+// hostedLiveRuns are the runs whose helper still runs on this machine (live
+// in a terminal) or whose other owner holds them live: not leftovers.
+func hostedLiveRuns(observerDir string, recs []sandboxremote.Record) map[string]bool {
 	live := map[string]bool{}
 	for _, r := range recs {
-		if hostedHelperAlive(r.Extra[hostedHelperPIDKey]) {
+		if hostedHelperAlive(r.Extra[hostedHelperPIDKey]) || hostedOwnerLive(observerDir, r) {
 			live[r.RunID] = true
 		}
 	}
@@ -526,7 +625,7 @@ func hostedLiveRuns(recs []sandboxremote.Record) map[string]bool {
 // hostedLeftoverList is the leftover list the panel and the CLI show.
 func hostedLeftoverList(observerDir string) []sandboxremote.Leftover {
 	recs := hostedLoadRecords(observerDir)
-	return sandboxremote.Leftovers(recs, hostedLiveRuns(recs), time.Now())
+	return sandboxremote.Leftovers(recs, hostedLiveRuns(observerDir, recs), time.Now())
 }
 
 // errHostedRunLive refuses a delete or adopt of a run still live in its
@@ -562,6 +661,11 @@ func hostedDeleteRun(ctx context.Context, observerDir, runID string, force bool,
 			fmt.Fprintf(out, "run %s: the helper's teardown deleted the box\n", runID)
 			return nil
 		}
+	} else if hostedOwnerLive(observerDir, rec) {
+		if !force {
+			return fmt.Errorf("run %s is an AI app's box the running Observer daemon still holds; it is deleted when the app stops it, when it expires or when the app's token is revoked, and `observer sandbox hosted delete --force %s` deletes it now (the app's next call to it fails)", runID, runID)
+		}
+		fmt.Fprintf(out, "--force: deleting run %s, an AI app's box the running daemon still holds; the app's next call to it fails\n", runID)
 	}
 	if v, _ := sandboxremote.VendorFor(rec.Provider); v.MintedCredential {
 		// The box is the organization's (held, or collected and deleted by
@@ -594,6 +698,8 @@ func hostedDeleteRun(ctx context.Context, observerDir, runID string, force bool,
 	if err := hostedRemoveRecord(observerDir, rec); err != nil {
 		return err
 	}
+	// A gateway-route run's key goes with its box (SandHold phase 3).
+	hostedGatewayRevokeLeftover(ctx, rec, out)
 	what := "no box carried the run's label"
 	if len(ids) > 0 {
 		what = fmt.Sprintf("deleted the %s box %s (confirmed by the provider)", rec.Provider, strings.Join(ids, ", "))
@@ -667,11 +773,6 @@ var hostedAdoptReopen = func(context.Context, string, sandboxremote.Record, sand
 	return func() {}, "the capture relay is not re-opened on this OS, so checked actions in the box stay blocked"
 }
 
-// hostedAdoptGuestPTY re-attaches a guest helper's kept PTY (Linux).
-var hostedAdoptGuestPTY = func(context.Context, string, sandboxremote.Record, sandboxremote.Vendor, sandboxremote.Client, sandboxremote.Credential, io.Reader, io.Writer) (int, error) {
-	return 1, errors.New("re-attaching a guest PTY needs Linux")
-}
-
 // hostedGuestReattachOn is the one read of a row's GuestReattach flag (a
 // variable so the dark path's tests can turn it on; every row holds it false
 // until REM-13 is checked live, SBX-UPD audit finding 2).
@@ -686,55 +787,127 @@ func hostedAdoptNotice(runID, vendor, relayNote string) string {
 
 // hostedAdopt re-attaches to a live run's agent whose helper is gone, on a
 // row that can: by the agent's recorded pid on a row with native reattach
-// (E2B), or through the guest helper's kept PTY on a guest PTY row (Modal,
-// Vercel; lane SBX-UPD). The capture relay is re-opened with new keys
-// first, the terminal is bridged to the agent, and the box is torn down
-// when the agent ends.
+// (E2B), or through the guest keeper's kept PTY (Modal and Vercel, lane
+// SBX-UPD; SandHold's detached keeper, KeeperByExec). The capture relay is
+// re-opened with new keys first, the terminal is bridged to the agent while
+// the box is kept alive, and the box is torn down, transcripts and staged
+// diff first, when the agent ends (hostedAdoptAndEnd). Before any provider
+// call the settings in force now are judged (hostedAdoptGate) and the run is
+// claimed for this process (hostedClaimAdopt), so a second adopt, and a
+// delete without --force, is refused while this one runs.
 func hostedAdopt(ctx context.Context, observerDir, runID string, in io.Reader, out io.Writer) error {
-	rec, err := hostedFindRecord(observerDir, runID)
+	rec, v, guest, err := hostedAdoptable(observerDir, runID)
 	if err != nil {
 		return err
 	}
-	if hostedHelperAlive(rec.Extra[hostedHelperPIDKey]) {
-		return errHostedRunLive(runID)
+	limits, err := hostedAdoptGate(ctx, observerDir, rec, v)
+	if err != nil {
+		return fmt.Errorf("run %s is not re-adopted: %w; it stays listed, and `observer sandbox hosted delete %s` ends it", runID, err, runID)
 	}
-	v, _ := sandboxremote.VendorFor(rec.Provider)
-	if v.MintedCredential {
-		return errHostedMinted(v)
+	rec, release, err := hostedClaimAdopt(observerDir, runID, os.Getpid())
+	if err != nil {
+		return err
 	}
+	defer release()
 	pid := rec.Extra["pty_pid"]
-	guest := hostedGuestReattachOn(v) && rec.Extra[sandboxremote.ExtraGuestAttach] == "1"
-	native := v.Reattach && pid != ""
-	if rec.VendorID == "" || (!guest && !native) {
-		return fmt.Errorf("run %s cannot be re-adopted (%s offers no reattach for it, or the run never started its agent); delete it instead", runID, v.Name)
-	}
 	c, cred, err := hostedClientFor(observerDir, rec)
 	if err != nil {
 		return err
 	}
+	// The run's credential record is extended before the relay re-opens:
+	// the re-opened services mint the relay token into that record, which a
+	// later extension would overwrite.
+	if f := hostedAdoptCredPrepare; f != nil {
+		f(observerDir, rec, limits)
+	}
 	stopRelay, relayNote := hostedAdoptReopen(ctx, observerDir, rec, v, c, cred, out)
 	defer stopRelay()
+	return hostedAdoptAndEnd(ctx, hostedAdoptment{
+		observerDir: observerDir, rec: rec, v: v, c: c, cred: cred, in: in, out: out,
+		guest: guest, pid: pid, relayNote: relayNote, stopRelay: stopRelay, limits: limits,
+	})
+}
+
+// hostedAdoptCredPrepare extends a re-adopted run's credential record for
+// its kept plan under the limits in force (nil where no credential lane is
+// built).
+var hostedAdoptCredPrepare func(observerDir string, rec sandboxremote.Record, limits hostedAdoptLimits)
+
+// hostedAdoptable is the one check of whether run runID can be re-adopted
+// now, before any provider call: its record, a helper that is gone, a row
+// this machine holds the key of, and a way back to the agent (the guest
+// keeper the record says holds it, on a row whose guest reattach is on, or
+// the agent's pid on a row with native reattach). guest says which. The
+// dashboard's "Re-attach in a terminal" asks it before it opens a terminal.
+func hostedAdoptable(observerDir, runID string) (sandboxremote.Record, sandboxremote.Vendor, bool, error) {
+	rec, err := hostedFindRecord(observerDir, runID)
+	if err != nil {
+		return rec, sandboxremote.Vendor{}, false, err
+	}
+	if hostedHelperAlive(rec.Extra[hostedHelperPIDKey]) || hostedOwnerLive(observerDir, rec) {
+		return rec, sandboxremote.Vendor{}, false, errHostedRunLive(runID)
+	}
+	v, _ := sandboxremote.VendorFor(rec.Provider)
+	if v.MintedCredential {
+		return rec, v, false, errHostedMinted(v)
+	}
+	guest := hostedGuestReattachOn(v) && rec.Extra[sandboxremote.ExtraGuestAttach] == "1"
+	native := v.Reattach && rec.Extra["pty_pid"] != ""
+	if rec.VendorID == "" || (!guest && !native) {
+		return rec, v, false, fmt.Errorf("run %s cannot be re-adopted (%s offers no reattach for it, or the run never started its agent); delete it instead", runID, v.Name)
+	}
 	if guest {
-		fmt.Fprint(out, hostedAdoptNotice(runID, v.Name, relayNote))
-		if _, err := hostedAdoptGuestPTY(ctx, observerDir, rec, v, c, cred, in, out); err != nil {
-			return errors.New(sandboxremote.Redact(err.Error(), cred.Secrets()))
+		if _, err := hostedReadKeeperKey(observerDir, runID); err != nil {
+			return rec, v, false, fmt.Errorf("the run's PTY keeper key: %w (a run started before the keeper key cannot be re-attached; delete it instead)", err)
 		}
-	} else {
-		p, err := c.Reattach(ctx, rec.VendorID, pid)
-		if err != nil {
-			return errors.New(sandboxremote.Redact(err.Error(), cred.Secrets()))
-		}
-		fmt.Fprint(out, hostedAdoptNotice(runID, v.Name, relayNote))
-		go func() { _, _ = io.Copy(p, in) }()
-		_, _ = io.Copy(out, p)
-		_, _ = p.Wait(ctx)
 	}
-	stopRelay()
-	if err := hostedDeleteConfirmed(context.WithoutCancel(ctx), c, rec.VendorID); err != nil {
-		return errors.New(sandboxremote.Redact(err.Error(), cred.Secrets()))
+	return rec, v, guest, nil
+}
+
+// hostedAdoptment is one re-adoption, its relay already re-opened.
+type hostedAdoptment struct {
+	observerDir string
+	rec         sandboxremote.Record
+	v           sandboxremote.Vendor
+	c           sandboxremote.Client
+	cred        sandboxremote.Credential
+	in          io.Reader
+	out         io.Writer
+	// guest: through the guest keeper's attach verb; else by the agent's
+	// pid (a row with native reattach).
+	guest     bool
+	pid       string
+	relayNote string
+	stopRelay func()
+	// limits are the limits in force at the re-adoption (hostedAdoptGate),
+	// applied over the kept plan's.
+	limits hostedAdoptLimits
+}
+
+// hostedAdoptAndEnd attaches the terminal and, once the agent's status
+// came back, ends the run. On Linux it is the run's own end
+// (terminal_sandbox_hosted_kept_linux.go: the keep-alive while attached,
+// then the transcripts and the staged diff before the delete); elsewhere
+// only the delete, as before.
+var hostedAdoptAndEnd = func(ctx context.Context, a hostedAdoptment) error {
+	if a.guest {
+		return errors.New("re-attaching a guest PTY needs Linux")
 	}
+	p, err := a.c.Reattach(ctx, a.rec.VendorID, a.pid)
+	if err != nil {
+		return errors.New(sandboxremote.Redact(err.Error(), a.cred.Secrets()))
+	}
+	fmt.Fprint(a.out, hostedAdoptNotice(a.rec.RunID, a.v.Name, a.relayNote))
+	go func() { _, _ = io.Copy(p, a.in) }()
+	_, _ = io.Copy(a.out, p)
+	_, _ = p.Wait(ctx)
+	a.stopRelay()
+	if err := hostedDeleteConfirmed(context.WithoutCancel(ctx), a.c, a.rec.VendorID); err != nil {
+		return errors.New(sandboxremote.Redact(err.Error(), a.cred.Secrets()))
+	}
+	rec := a.rec
 	rec.State = sandboxremote.StateGone
-	return hostedRemoveRecord(observerDir, rec)
+	return hostedRemoveRecord(a.observerDir, rec)
 }
 
 // ---- dashboard routes --------------------------------------------------------
@@ -791,6 +964,11 @@ type hostedProviderView struct {
 	// CloneRepositories are the repositories a clone-remote launch on this
 	// row may name (the picker of the clone consent, FX3 item 3).
 	CloneRepositories []string `json:"clone_repositories,omitempty"`
+	// ModelRoute is the route a launch of the asked tool takes on this row
+	// and why the gateway route is or is not available, from this machine's
+	// facts (SandHold phase 3; the organization's answer is read at the
+	// run's start). Only with ?tool=.
+	ModelRoute *hostedRouteView `json:"model_route,omitempty"`
 }
 
 // hostedDashboardRoutes are the Hosted sandboxes panel's routes. Every one
@@ -798,7 +976,12 @@ type hostedProviderView struct {
 // request names and lists its files and excluded credential-shaped paths),
 // so a paired remote viewer must not reach it; and every one answers 404
 // while no hosted driver is active (the SBX-P7 merge's audit finding 5).
-func hostedDashboardRoutes(configPath string) []dashapi.ExtraRoute {
+//
+// caller resolves who sent a request (the launch hold's attribution; nil in
+// a test or a build without it): the consent POST refuses one an AI agent's
+// process sent, since agreeing to what leaves this machine is the person's
+// decision (the guard's R-165 row refuses the same request before it is sent).
+func hostedDashboardRoutes(configPath string, caller hostedCaller) []dashapi.ExtraRoute {
 	load := func(ctx context.Context) (config.TerminalSandboxConfig, error) {
 		return hostedCLIConfig(ctx, configPath)
 	}
@@ -816,6 +999,9 @@ func hostedDashboardRoutes(configPath string) []dashapi.ExtraRoute {
 			hostedGetHandler(w, r, load)
 		})},
 		{Pattern: "POST /api/terminal/sandbox/hosted/consent", Capability: dashapi.CapabilityLocal, Handler: gate(func(w http.ResponseWriter, r *http.Request) {
+			if hostedConsentAgentRefused(w, r, caller) {
+				return
+			}
 			hostedConsentHandler(w, r, load)
 		})},
 		{Pattern: "POST /api/terminal/sandbox/hosted/leftovers/delete", Capability: dashapi.CapabilityLocal, Handler: gate(hostedLeftoverDeleteHandler)},
@@ -871,6 +1057,12 @@ func hostedGetHandler(w http.ResponseWriter, r *http.Request, load func(context.
 		pv := hostedProviderView{ID: id, Name: v.Name, Credential: hostedCredentialSource(obs, v), CredentialEnv: v.EnvCredential, Consent: hostedLoadConsent(obs, id), Unverified: v.Unverified, EndpointDocs: v.Docs}
 		if reg := hostedVendorRegs[id]; reg.cloneRepositories != nil {
 			pv.CloneRepositories = reg.cloneRepositories(cfg.Hosted)
+		}
+		if tool := strings.TrimSpace(r.URL.Query().Get("tool")); tool != "" {
+			if _, ok := integration.For(tool); ok {
+				rv := hostedRouteFor(r.Context(), cfg, obs, v, tool, false)
+				pv.ModelRoute = &rv
+			}
 		}
 		if workspace != "" && filepath.IsAbs(workspace) {
 			if scr, err := hostedConsentFor(r.Context(), cfg, obs, v, workspace, repository, cloneWhere); err != nil {
@@ -928,7 +1120,9 @@ func hostedConsentHandler(w http.ResponseWriter, r *http.Request, load func(cont
 	if body.Revoke {
 		if err := hostedRevokeConsent(obs, v.ID); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
 		}
+		dropSandboxProbeCache()
 		return
 	}
 	cfg, err := load(r.Context())
@@ -943,7 +1137,55 @@ func hostedConsentHandler(w http.ResponseWriter, r *http.Request, load func(cont
 	}
 	if err := hostedSaveConsent(obs, sandboxremote.NewConsent(scr.Facts, time.Now().UTC().Format(time.RFC3339))); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
 	}
+	// The probe reads the record again now, so New Terminal offers the row
+	// at once (the fresh-machine run 2026-12-02: a cached probe kept saying
+	// consent_required for a minute or two).
+	dropSandboxProbeCache()
+}
+
+// hostedCaller resolves who sent a dashboard request: the launch hold's
+// attribution (dashapi.InitiatorAgent for an AI agent's process).
+type hostedCaller func(ctx context.Context, client, server netip.AddrPort) (initiator, parentSession string)
+
+// hostedRequestEnds are a dashboard request's two TCP ends, unmapped.
+func hostedRequestEnds(r *http.Request) (client, server netip.AddrPort) {
+	client, _ = netip.ParseAddrPort(r.RemoteAddr)
+	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		if tcp, ok := a.(*net.TCPAddr); ok {
+			server = tcp.AddrPort()
+		} else {
+			server, _ = netip.ParseAddrPort(a.String())
+		}
+	}
+	unmap := func(ap netip.AddrPort) netip.AddrPort {
+		if !ap.IsValid() {
+			return ap
+		}
+		return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
+	}
+	return unmap(client), unmap(server)
+}
+
+// hostedConsentAgentRefused refuses a hosted consent an AI agent's process
+// sent: what leaves this machine is the person's call.
+func hostedConsentAgentRefused(w http.ResponseWriter, r *http.Request, caller hostedCaller) bool {
+	if caller == nil {
+		return false
+	}
+	client, server := hostedRequestEnds(r)
+	if who, _ := caller(r.Context(), client, server); who != dashapi.InitiatorAgent {
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error": "An AI agent asked to agree to what a sandbox sends from this machine. Only a person agrees to that.",
+		"fix":   "Press Agree in New Terminal or on Terminals > Sandboxes yourself.",
+		"code":  "agent_initiated",
+	})
+	return true
 }
 
 func hostedLeftoverDeleteHandler(w http.ResponseWriter, r *http.Request) {

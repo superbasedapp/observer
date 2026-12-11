@@ -569,12 +569,7 @@ func newSandboxContentStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			env := sandboxContentEnvFor(cfg, path)
-			for _, r := range orgclient.SandboxContentKinds {
-				line := sandboxContentStatusLine(env.store, env.trust, r.Kind)
-				if !env.active(r.Kind) {
-					line += " (not fetched: " + r.Component + " is not active)"
-				}
+			for _, line := range sandboxContentStatusLines(sandboxContentEnvFor(cfg, path)) {
 				fmt.Fprintln(cmd.OutOrStdout(), line)
 			}
 			return nil
@@ -594,32 +589,54 @@ func newSandboxContentFetchCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			env := sandboxContentEnvFor(cfg, path)
-			var errs []error
-			for _, r := range orgclient.SandboxContentKinds {
-				if kind != "" && string(r.Kind) != kind {
-					continue
-				}
-				out, err := env.fetch(cmd.Context(), r.Kind)
-				switch {
-				case err != nil:
-					errs = append(errs, err)
-				case out.Skipped != "":
-					fmt.Fprintf(cmd.OutOrStdout(), "%s: not fetched: %s\n", r.Kind, out.Skipped)
-				default:
-					fmt.Fprintf(cmd.OutOrStdout(), "%s: from %s\n", r.Kind, out.Source)
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), "  "+sandboxContentStatusLine(env.store, env.trust, r.Kind))
-			}
-			if kind != "" {
-				if _, ok := orgclient.LookupSandboxContentKind(content.Kind(kind)); !ok {
-					return fmt.Errorf("sandbox content fetch: unknown kind %q", kind)
-				}
-			}
-			return errors.Join(errs...)
+			return sandboxContentFetchKinds(cmd.Context(), sandboxContentEnvFor(cfg, path), kind, func(l string) { fmt.Fprintln(cmd.OutOrStdout(), l) })
 		},
 	}
 	cmd.Flags().StringVar(&cfgPath, "config", "", "path to config.toml")
 	cmd.Flags().StringVar(&kind, "kind", "", "fetch only this kind (sandbox.image or sandbox.native_files)")
 	return cmd
+}
+
+// sandboxContentStatusLines is `observer sandbox content status`: one line
+// per sandbox kind (the dashboard's Signed sandbox content card shows the
+// same lines).
+func sandboxContentStatusLines(env sandboxContentEnv) []string {
+	var lines []string
+	for _, r := range orgclient.SandboxContentKinds {
+		line := sandboxContentStatusLine(env.store, env.trust, r.Kind)
+		if !env.active(r.Kind) {
+			line += " (not fetched: " + r.Component + " is not active)"
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// sandboxContentFetchKinds is `observer sandbox content fetch [--kind K]`:
+// each kind (or kind alone) fetched from its one allowed source, a line per
+// outcome and its status line to emit. The dashboard's Fetch now button
+// runs it too.
+func sandboxContentFetchKinds(ctx context.Context, env sandboxContentEnv, kind string, emit func(string)) error {
+	var errs []error
+	for _, r := range orgclient.SandboxContentKinds {
+		if kind != "" && string(r.Kind) != kind {
+			continue
+		}
+		out, err := env.fetch(ctx, r.Kind)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+		case out.Skipped != "":
+			emit(fmt.Sprintf("%s: not fetched: %s", r.Kind, out.Skipped))
+		default:
+			emit(fmt.Sprintf("%s: from %s", r.Kind, out.Source))
+		}
+		emit("  " + sandboxContentStatusLine(env.store, env.trust, r.Kind))
+	}
+	if kind != "" {
+		if _, ok := orgclient.LookupSandboxContentKind(content.Kind(kind)); !ok {
+			return fmt.Errorf("sandbox content fetch: unknown kind %q", kind)
+		}
+	}
+	return errors.Join(errs...)
 }

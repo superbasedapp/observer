@@ -111,7 +111,7 @@ func TestBuildPromptCleansTheProjectName(t *testing.T) {
 func TestEveryLaunchableKindPrompts(t *testing.T) {
 	target, _ := ParseTarget("http://localhost:3000/")
 	for _, k := range Kinds() {
-		if !k.Launchable || k.Runner() { // a runner has no prompt (TestRunnerKindHasNoPrompt)
+		if !k.Launchable || k.DaemonRun() { // a runner has no prompt (TestRunnerKindHasNoPrompt)
 			continue
 		}
 		in := PromptInput{Kind: k.ID, RunID: testRun, ProjectName: "p"}

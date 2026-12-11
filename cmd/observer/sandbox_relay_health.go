@@ -82,6 +82,24 @@ func sandboxOOBSourceFor(wrapArgv []string) (io.ReadCloser, bool) {
 	return nil, false
 }
 
+// sandboxKillGraces give the launcher a driver's kill grace for its wrap
+// argv: how long the terminal's process group is given between SIGTERM and
+// SIGKILL when the terminal closes or the daemon stops (a hosted helper's
+// teardown pulls and deletes its billed box in that time). None matches
+// every wrap argv of a build without such a driver: the default 2 s.
+var sandboxKillGraces []func(wrapArgv []string) (time.Duration, bool)
+
+// sandboxKillGraceFor is the kill grace a driver declared for wrapArgv, or
+// zero (termsession's default).
+func sandboxKillGraceFor(wrapArgv []string) time.Duration {
+	for _, g := range sandboxKillGraces {
+		if d, ok := g(wrapArgv); ok {
+			return d
+		}
+	}
+	return 0
+}
+
 // relayHealthByRun is the live health of each sandboxed terminal run whose
 // capture was lowered, keyed by terminal run id (the run pill's source and
 // the floor sweep's; the stored row is the durable record). An entry goes

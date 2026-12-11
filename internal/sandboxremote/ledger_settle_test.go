@@ -41,3 +41,30 @@ func TestLedgerSettleReportsAndSettlePlanned(t *testing.T) {
 		t.Errorf("used %d, want 23", got)
 	}
 }
+
+// TestLedgerReserveSkipsSettled: a reservation made after its run settled
+// (an SDK app's extend racing the reap at the box's deadline) leaves the
+// settled minutes as they are; an open reservation is still raised.
+func TestLedgerReserveSkipsSettled(t *testing.T) {
+	var l Ledger
+	l.Reserve("sandhold", "2026-12-07", "a", 15)
+	l.Reserve("sandhold", "2026-12-07", "b", 15)
+	l.Settle("a", 4*time.Minute)
+	l.Reserve("sandhold", "2026-12-07", "a", 30)
+	l.Reserve("sandhold", "2026-12-07", "b", 30)
+	for _, e := range l.Entries {
+		switch e.RunID {
+		case "a":
+			if e.Minutes != 4 || !e.Settled {
+				t.Errorf("a settled entry was overwritten: %+v", e)
+			}
+		case "b":
+			if e.Minutes != 30 || e.Settled {
+				t.Errorf("an open reservation was not raised: %+v", e)
+			}
+		}
+	}
+	if len(l.Entries) != 2 {
+		t.Errorf("entries = %+v", l.Entries)
+	}
+}

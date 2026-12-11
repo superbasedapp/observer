@@ -257,10 +257,20 @@ func newRootCmdWith(deps usageDeps) *cobra.Command {
 	root.AddCommand(newPricingCmd())
 	root.AddCommand(newRepriceCmd())
 	root.AddCommand(newAgentConfigCmd())
+	// Telemetry rail (private fork, BR-10): consent, status, register.
+	root.AddCommand(newTelemetryCmd())
 	// Component catalog (components.go, modular packaging P0) plus the
 	// selection verbs status/select/add/remove/teardown/purge
 	// (components_manage.go, P1).
 	root.AddCommand(withComponentsManageVerbs(newComponentsCmd()))
+	// Web/CLI parity (T10): `observer api` and the named dashboard verbs
+	// (dashverbs.go); webparity_test.go fails when a dashboard route has none.
+	root.AddCommand(newAPICmd())
+	installDashVerbs(root)
+	// The org server's web console as verbs (T10b, orgconsole.go): a remote
+	// client signed in as the member; orgconsole_test.go fails when the
+	// server mounts a console route with no verb.
+	root.AddCommand(newOrgConsoleCmd())
 	// L2 gate on every verb an optional component owns (components_gate.go,
 	// modular packaging P1): an inactive component's verb refuses with its
 	// state and the fix, exit code 3. Inert with no [components] block.
@@ -314,7 +324,6 @@ func observerSubcommandsWith(deps usageDeps) []*cobra.Command {
 		newSummarizeCmd(),
 		newExportCmd(),
 		newReportCmd(),
-		newAggregateCmd(),
 		newBackfillCmd(),
 		newMCPAuditCmd(),
 		newMCPRelayCmd(),

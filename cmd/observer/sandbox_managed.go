@@ -494,6 +494,11 @@ var sandboxManagedFields = []sandboxManagedField{
 		dst.SignInSeedTools, dst.SignInSeedForbidden = nil, true
 		return true, ""
 	}},
+	// The org's SandHold node (SandHold phase 3): data only, narrowing only.
+	// It never adds sandhold to backends; it names the node an org
+	// connection reaches, raises the isolation floor, narrows the hosts a
+	// box may reach and lowers the lifetimes (sandbox_sandhold_managed.go).
+	{"terminal.sandbox.sandhold.org", sandboxManagedComposeSandHold},
 }
 
 // unionPaths is local then every managed entry local does not already list.
@@ -886,26 +891,44 @@ func cliEffectiveSandboxConfig(ctx context.Context, cfg config.Config, pins map[
 // cliEffectiveSandbox is cliEffectiveSandboxConfig plus the write binds the
 // in-force body set (sandboxManagedOrgBindsFor), for the CLI launch.
 func cliEffectiveSandbox(ctx context.Context, cfg config.Config, pins map[string]any) (config.TerminalSandboxConfig, sandboxOrgBinds) {
+	r := cliReadSandboxManaged(ctx, cfg, pins)
+	return r.sandbox, r.binds
+}
+
+// cliSandboxManagedRead is one CLI read of the stored managed sandbox
+// document: the effective block and write binds (cliEffectiveSandbox), and
+// the in-force body with the keys composition refused (body nil when none
+// is in force), for a verb that judges a body key itself.
+type cliSandboxManagedRead struct {
+	sandbox config.TerminalSandboxConfig
+	binds   sandboxOrgBinds
+	body    *orgcontract.SandboxManagedPolicyV1
+	refused []SandboxManagedRefusedKey
+}
+
+// cliReadSandboxManaged reads the stored document and composes it as the
+// daemon does (cliEffectiveSandbox).
+func cliReadSandboxManaged(ctx context.Context, cfg config.Config, pins map[string]any) cliSandboxManagedRead {
 	if !sandboxModuleActive(componentSnapshotForConfig(cfg)) {
-		return cfg.Terminal.Sandbox, sandboxOrgBinds{}
+		return cliSandboxManagedRead{sandbox: cfg.Terminal.Sandbox}
 	}
 	st, cleanup, err := openSandboxManagedStore(ctx, cfg)
 	if err != nil {
-		return cfg.Terminal.Sandbox, sandboxOrgBinds{}
+		return cliSandboxManagedRead{sandbox: cfg.Terminal.Sandbox}
 	}
 	defer cleanup()
 	out, facts := loadSandboxManagedFacts(ctx, cfg, st)
 	if decideSandboxRailState(facts) != sandboxRailInForce {
 		eff := cfg.Terminal.Sandbox
 		sandboxManagedNoteAuthority(&eff, facts.lacksAuthority)
-		return eff, sandboxOrgBinds{}
+		return cliSandboxManagedRead{sandbox: eff}
 	}
 	p, err := orgcontract.DecodeSandboxManagedPolicy(out.Body)
 	if err != nil {
-		return cfg.Terminal.Sandbox, sandboxOrgBinds{}
+		return cliSandboxManagedRead{sandbox: cfg.Terminal.Sandbox}
 	}
 	eff, refused := composeSandboxManaged(cfg.Terminal.Sandbox, p, sandboxManagedEnvFor(cfg, pins))
-	return eff, sandboxManagedOrgBindsFor(&p, refused)
+	return cliSandboxManagedRead{sandbox: eff, binds: sandboxManagedOrgBindsFor(&p, refused), body: &p, refused: refused}
 }
 
 // openSandboxManagedStore opens the node database read-side for a CLI read.

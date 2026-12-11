@@ -245,7 +245,7 @@ func newRemoteApproveExecuteCmd() *cobra.Command {
 				// The approval endpoint is a dashboard route (MP-L1M, D-514).
 				return errors.New("remote approve-execute needs the dashboard: " + note)
 			}
-			base := "http://" + strings.TrimSpace(addr)
+			base := "http://" + remoteDaemonDashboardAddr(cmd, addr)
 			token, cookie, err := fetchRemoteConfirmToken(cmd.Context(), base)
 			if err != nil {
 				return fmt.Errorf("fetch confirm token from %s (is the daemon running with [remote] configured?): %w", base, err)
@@ -262,10 +262,31 @@ func newRemoteApproveExecuteCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:8080", "Local dashboard address of the running daemon")
-	cmd.Flags().StringVar(&device, "device", "", "Target paired-device fingerprint (from `observer remote status`)")
+	cmd.Flags().StringVar(&addr, "addr", "", "Local dashboard address of the running daemon (default: OBSERVER_DASHBOARD_ADDR, then [dashboard].addr, then 127.0.0.1:8081)")
+	cmd.Flags().StringVar(&device, "device", "", "Target paired-device fingerprint (from 'observer remote status')")
 	cmd.Flags().StringVar(&handle, "handle", "", "Target terminal session handle")
 	return cmd
+}
+
+// remoteDaemonDashboardAddr is where `remote approve-execute` reaches the
+// running daemon's dashboard: --addr when given, otherwise the precedence
+// `observer start` binds with (OBSERVER_DASHBOARD_ADDR, then [dashboard].addr
+// from the --config file, then 127.0.0.1:8081). The flag used to default to
+// 127.0.0.1:8080 (the standalone `observer dashboard` port), which missed the
+// daemon's 8081.
+func remoteDaemonDashboardAddr(cmd *cobra.Command, flagAddr string) string {
+	if cmd.Flags().Changed("addr") {
+		return strings.TrimSpace(flagAddr)
+	}
+	configAddr := ""
+	cfgPath := ""
+	if f := cmd.Flags().Lookup("config"); f != nil {
+		cfgPath = f.Value.String()
+	}
+	if cfg, err := config.Load(config.LoadOptions{GlobalPath: cfgPath}); err == nil {
+		configAddr = cfg.Dashboard.Addr
+	}
+	return resolveDashboardAddr("", configAddr, "127.0.0.1:8081")
 }
 
 // fetchRemoteConfirmToken performs GET /api/remote/config against the local

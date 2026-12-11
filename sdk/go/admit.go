@@ -357,7 +357,8 @@ type AdmitOptions struct {
 
 	// Model, Models, Provider and Tags are the request subject a policy's
 	// applies_to selector and allow-lists read (ai-apps-seam C11); sent
-	// only when set.
+	// only when set. Pass Model as the model the call runs on: a policy with
+	// allow.models refuses a check that names none.
 	Model    string
 	Models   []string
 	Provider string

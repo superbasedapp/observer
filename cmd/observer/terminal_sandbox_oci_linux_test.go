@@ -660,7 +660,8 @@ func TestOCIInitPID1Contract(t *testing.T) {
 	}
 	_ = tty.Close()
 	out := &ociSyncBuf{}
-	go func() { _, _ = io.Copy(out, ptmx) }()
+	copied := make(chan struct{})
+	go func() { _, _ = io.Copy(out, ptmx); close(copied) }()
 	deadline := time.Now().Add(10 * time.Second)
 	for !strings.Contains(out.String(), "READY") {
 		if time.Now().After(deadline) {
@@ -705,8 +706,29 @@ func TestOCIInitPID1Contract(t *testing.T) {
 	} else if err != nil {
 		t.Fatal(err)
 	}
+	// Wait returns when the init exits, not when the copy has read what the
+	// agent wrote last: the trap's GOT_INT can still sit in the terminal's
+	// buffer (exit 42 with only "READY" read, gate c58dac5437 shard 6).
+	ociAwaitOutput(out, copied, "GOT_INT", 5*time.Second)
 	if code != 42 || !strings.Contains(out.String(), "GOT_INT") {
 		t.Fatalf("exit %d, output %q: Ctrl-C must reach the agent and its status be the init's", code, out.String())
+	}
+}
+
+// ociAwaitOutput waits until out holds want, the copy from the terminal
+// ends (everything written has been read), or timeout passes.
+func ociAwaitOutput(out *ociSyncBuf, copied <-chan struct{}, want string, timeout time.Duration) {
+	expire := time.After(timeout)
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for !strings.Contains(out.String(), want) {
+		select {
+		case <-copied:
+			return
+		case <-expire:
+			return
+		case <-tick.C:
+		}
 	}
 }
 

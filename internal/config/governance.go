@@ -412,6 +412,18 @@ var governanceEmptied = map[string]func(cfg *Config){
 	},
 }
 
+// governancePinMarks are the config marks a pin sets whenever it applies,
+// merged or emptied: a fact the launch reads ("this list is the
+// organization's"), never a value of its own. Never read from the file.
+var governancePinMarks = map[string]func(cfg *Config){
+	// A hosted row that applies a host list itself (SandHold) takes the
+	// machine's own list, but not an organization's: a box's list can grow
+	// after create, so an org-pinned list keeps the hosted refusal.
+	"terminal.sandbox.egress_allow_hosts": func(cfg *Config) {
+		cfg.Terminal.Sandbox.PinnedEgressHosts = true
+	},
+}
+
 // governanceEmptiedForces lists, per emptied key, the further keys its row
 // sets, so they report as applied (set by the organization) too.
 var governanceEmptiedForces = map[string][]string{
@@ -747,6 +759,9 @@ func applyGovernancePins(cfg *Config, pinned map[string]any, out *GovernanceOutc
 		merged, why := governanceMerge(row, fv, norm, cfg)
 		if why == errGovernanceEmptied {
 			governanceEmptied[key](cfg)
+			if mark := governancePinMarks[key]; mark != nil {
+				mark(cfg)
+			}
 			out.Applied = append(out.Applied, key)
 			out.Applied = append(out.Applied, governanceEmptiedForces[key]...)
 			continue
@@ -759,6 +774,9 @@ func applyGovernancePins(cfg *Config, pinned map[string]any, out *GovernanceOutc
 		if !setGovernanceField(fv, norm) {
 			out.skip(key, "the config field has an unexpected type")
 			continue
+		}
+		if mark := governancePinMarks[key]; mark != nil {
+			mark(cfg)
 		}
 		out.Applied = append(out.Applied, key)
 		out.Applied = append(out.Applied, applyGovernancePinFollowers(cfg, key)...)

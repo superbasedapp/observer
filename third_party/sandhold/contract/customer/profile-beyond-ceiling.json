@@ -1,0 +1,21 @@
+{
+  "name": "profile-beyond-ceiling",
+  "about": "A save is checked against the org's network ceiling (and isolation rule, limits and secrets).",
+  "method": "PUT",
+  "path": "/v1/profiles/wide",
+  "request": {
+    "setup": {
+      "network": {
+        "allow": [
+          "example.org"
+        ]
+      }
+    }
+  },
+  "status": 403,
+  "response": {
+    "code": "network_beyond_ceiling",
+    "error": "network targets not allowed for this organisation: example.org",
+    "fix": "leave those hosts out; your organisation may allow pypi.org, files.pythonhosted.org, registry.npmjs.org, github.com, *.github.com, deb.debian.org. The node's operator sets that list for your organisation: an org admin can ask them for more"
+  }
+}

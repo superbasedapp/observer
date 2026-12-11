@@ -12,6 +12,14 @@
 // through the existing owners, and one audit row). An Apply names the
 // preview's Fingerprint so a stale preview is refused rather than applied.
 //
+// One second writer of [components] exists by design: Use SandHold and its
+// undo (cmd/observer/sandbox_sandhold_use.go, ledger SANDHOLD-USE-2). They
+// hold the same cross-process settings-file lock (hook.LockSettingsFile)
+// this package holds, write only the [components] add / remove keys that
+// Service.Preview of adding terminals.sandbox.sandhold computes (as part of
+// one key edit plan with their three [terminal.sandbox] keys, never a
+// re-serialized file), and leave every other change of the selection here.
+//
 // Teardown never edits another product's file itself: it calls the existing
 // removers (internal/clientwire for hooks, MCP entries, proxy routes and
 // telemetry exporters; internal/browserhost for the native-messaging host),

@@ -302,11 +302,18 @@ func isGoTestBinary(bin string) bool {
 }
 
 // underTempRoot reports a binary under one of env's temp roots, or under a
-// Windows user temp directory however it is spelled.
+// Windows user temp directory however it is spelled. Only a rooted binary
+// has a location to compare: a bare name (`observer`, resolved through PATH
+// when the hook runs) or another relative path would otherwise be resolved
+// against this process's working directory, so a doctor run from a
+// directory under a temp root would call it stale.
 func underTempRoot(bin string, env staleEnv) bool {
 	low := strings.ToLower(bin)
 	if strings.Contains(low, "/appdata/local/temp/") || strings.Contains(low, "/windows/temp/") {
 		return true
+	}
+	if !rootedOnThisHost(bin) {
+		return false
 	}
 	for _, root := range env.tempRoots {
 		if root != "" && crossmount.PathUnder(filepath.ToSlash(root), bin) {
@@ -314,6 +321,15 @@ func underTempRoot(bin string, env staleEnv) bool {
 		}
 	}
 	return false
+}
+
+// rootedOnThisHost reports whether bin (slash-separated) names a location
+// independent of the working directory on this host: an absolute path, or
+// on Windows a path rooted at the current drive ("/tmp/..."). A drive-letter
+// path read on a POSIX host is not one: it cannot lie under a local temp
+// root, and filepath.Abs would join it to the working directory.
+func rootedOnThisHost(bin string) bool {
+	return strings.HasPrefix(bin, "/") || filepath.IsAbs(filepath.FromSlash(bin))
 }
 
 // defaultTempRoots are this machine's temp directories.

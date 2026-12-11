@@ -57,10 +57,11 @@ func init() {
 	gatesSandboxRouteFuncs = append(gatesSandboxRouteFuncs, readoptDashboardRoutes)
 	// Every prune of a dead helper's record asks this first (F-045), so the
 	// sweep below decides a re-adoptable run whichever sweep runs first.
-	sandboxrelayd.SetDeadRunHold(readoptHoldDeadRecord)
+	sandboxDeadRunHolds = append(sandboxDeadRunHolds, readoptHoldDeadRecord)
 }
 
-// readoptHoldDeadRecord is the dead-run hold (sandboxrelayd.SetDeadRunHold):
+// readoptHoldDeadRecord is the re-adoption's dead-run hold (one rule of
+// sandboxDeadRunHolds, sandboxrelayd.SetDeadRunHold):
 // a run whose helper is gone keeps its relay record and lock file while
 // sandboxadopt.HoldDeadRecord says the re-adoption sweep decides it. Before
 // it, the relay's start prune (a daemon restart) or its own sweep (a killed

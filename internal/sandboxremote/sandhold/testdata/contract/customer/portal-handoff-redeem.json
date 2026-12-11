@@ -1,0 +1,15 @@
+{
+  "name": "portal-handoff-redeem",
+  "about": "The portal page redeems the link's code (the browser's own request, same origin): a portal session for that member, and the page to land on.",
+  "method": "POST",
+  "path": "/app/api/signin/handoff",
+  "request": {
+    "code": "<handoff-code>"
+  },
+  "status": 200,
+  "response": {
+    "next": "/sandboxes",
+    "org": "Acme Robotics",
+    "user": "alice"
+  }
+}

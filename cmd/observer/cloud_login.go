@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -14,7 +16,9 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudgateway"
 	"github.com/marmutapp/superbased-observer/internal/config"
 )
 
@@ -22,9 +26,10 @@ import (
 
 func newCloudLoginCmd() *cobra.Command {
 	var (
-		configPath string
-		baseURL    string
-		devToken   string
+		configPath  string
+		baseURL     string
+		devToken    string
+		acceptTerms bool
 	)
 	cmd := &cobra.Command{
 		Use:   "login",
@@ -54,7 +59,7 @@ func newCloudLoginCmd() *cobra.Command {
 				}
 				// BOOTSTRAP lane: the device exchange IS the sign-in action, so it
 				// carries no consent grant (R2 disposition F10).
-				if err := gw.BootstrapExchange(cmd.Context()); err != nil {
+				if err := bootstrapExchangeWithTerms(cmd.Context(), w, cmd.InOrStdin(), gw, acceptTerms); err != nil {
 					return fmt.Errorf("exchange: %w", err)
 				}
 				fmt.Fprintln(w, "Signed in - device-bound API token stored. (dev token was not persisted)")
@@ -69,7 +74,7 @@ func newCloudLoginCmd() *cobra.Command {
 				fmt.Fprintf(w, "%s\n", cloudWorkOSClientIDMissingHint)
 				return nil
 			}
-			if err := runWorkOSLogin(cmd.Context(), w, cfg, baseURL, clientID); err != nil {
+			if err := runWorkOSLogin(cmd.Context(), w, cmd.InOrStdin(), cfg, baseURL, clientID, acceptTerms); err != nil {
 				return err
 			}
 			cloudResetResultCursor(cmd.Context(), w, configPath, resolveCloudBaseURL(baseURL, cfg), false)
@@ -79,7 +84,47 @@ func newCloudLoginCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
 	cmd.Flags().StringVar(&baseURL, "base-url", "", cloudBaseURLFlagUsage("Cloud base URL"))
 	cmd.Flags().StringVar(&devToken, "dev-token", "", "Dev access token for local testing (never stored)")
+	cmd.Flags().BoolVar(&acceptTerms, "accept-terms", false,
+		"Creating a new account: accept the Terms of Service and the Privacy Policy the cloud names (shown before sign-in completes)")
 	return cmd
+}
+
+// bootstrapExchangeWithTerms is the sign-in's device exchange. A new
+// account needs the Terms and the Privacy Policy accepted, as the browser
+// sign-up records them: when the cloud says so, the documents are shown and
+// accepted with --accept-terms, or by answering yes at a terminal; the
+// exchange is then made again carrying the acceptance. Without either,
+// nothing is created and the error says how.
+func bootstrapExchangeWithTerms(ctx context.Context, w io.Writer, in io.Reader, gw interface {
+	BootstrapExchange(context.Context) error
+	BootstrapExchangeAccepting(context.Context, string) error
+}, acceptTerms bool,
+) error {
+	err := gw.BootstrapExchange(ctx)
+	var sr *cloudgateway.SignupRequired
+	if !errors.As(err, &sr) {
+		return err
+	}
+	fmt.Fprintln(w, "No Observer Cloud account yet. Creating one means accepting:")
+	for _, d := range sr.Documents {
+		fmt.Fprintf(w, "  - %s (version %s): %s\n", d.Title, d.Version, d.URL)
+	}
+	if !acceptTerms {
+		f, ok := in.(*os.File)
+		if !ok || !term.IsTerminal(int(f.Fd())) { //nolint:gosec // G115: a descriptor number
+			return fmt.Errorf("no account was created: read the documents above, then run observer cloud login --accept-terms")
+		}
+		fmt.Fprint(w, "Do you accept them? [y/N] ")
+		line, _ := bufio.NewReader(in).ReadString('\n')
+		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
+			return fmt.Errorf("no account was created: the documents were not accepted")
+		}
+	}
+	if err := gw.BootstrapExchangeAccepting(ctx, sr.Accept); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "Accepted %s; your account is created.\n", sr.Accept)
+	return nil
 }
 
 // cloudWorkOSClientIDEnv names the WorkOS client id used for the node PKCE flow.
@@ -112,7 +157,7 @@ func resolveWorkOSClientID(cfg config.Config) string {
 // receives the authorization code, exchanges it (with the code verifier, NO
 // client secret) for tokens — persisting the refresh token — and then exchanges
 // a fresh WorkOS access token for the device-bound SuperBased API token.
-func runWorkOSLogin(ctx context.Context, w io.Writer, cfg config.Config, baseURL, clientID string) error {
+func runWorkOSLogin(ctx context.Context, w io.Writer, in io.Reader, cfg config.Config, baseURL, clientID string, acceptTerms bool) error {
 	// The whole flow is BOOTSTRAP-lane egress: the OAuth leg plus the device
 	// exchange, both authorized by the user having typed `observer cloud login`.
 	// It is composed through the gateway so cmd/observer holds no direct handle
@@ -219,7 +264,7 @@ func runWorkOSLogin(ctx context.Context, w io.Writer, cfg config.Config, baseURL
 	// device-bound SuperBased API token. The gateway resolved the production
 	// WorkOS broker at Open time from WORKOS_CLIENT_ID, which is the same id the
 	// authorize URL above was built with.
-	if err := gw.BootstrapExchange(ctx); err != nil {
+	if err := bootstrapExchangeWithTerms(ctx, w, in, gw, acceptTerms); err != nil {
 		return fmt.Errorf("exchange: %w", err)
 	}
 	fmt.Fprintln(w, "Signed in - device-bound API token stored.")

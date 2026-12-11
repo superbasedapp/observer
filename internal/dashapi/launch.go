@@ -235,6 +235,14 @@ type FreshLaunchSpec struct {
 	// clones a "clone-remote" URL (auto, box or home; decision SBXD-5),
 	// re-validated by the hosted driver; "" takes the config.
 	WorkspaceCloneWhere string
+	// SandboxProfile is the SandHold profile chosen for this launch
+	// (SandHold decision 2026-12-01); "" takes the configured default.
+	SandboxProfile string
+	// SandboxIsolation is the launch's choice of isolation class on a
+	// hosted row whose node offers several (for example container or
+	// microvm), re-validated by the hosted driver against the node's own
+	// tiers and the min_isolation floor; "" takes the floor.
+	SandboxIsolation string
 	// WorkspaceBranch is an optional branch to check out after clone/
 	// worktree. Ignored for "live".
 	WorkspaceBranch string
@@ -370,6 +378,9 @@ type SetupSpec struct {
 	Label string
 	Rows  uint16
 	Cols  uint16
+	// Exclusive refuses a second request of Label while its PTY is live
+	// (ErrLaunchSetupOpen) instead of returning the live handle.
+	Exclusive bool
 }
 
 // LaunchInfo is a running-session snapshot row (Phase 3 list).
@@ -458,7 +469,29 @@ type LaunchIsolation struct {
 	// sandboxvocab.SeccompRun vocabulary, tracker F-002); omitted when not
 	// recorded.
 	Seccomp string `json:"seccomp,omitempty"`
+	// Node is what the node that ran the box said it made (a SandHold
+	// node's isolation tier, network and target, in its own words); nil
+	// for a run whose backend does not report one.
+	Node *BoxWords `json:"node,omitempty"`
 }
+
+// BoxWords is what a node said it made for a run's box, in the node's own
+// words (a SandHold node: isolation shared, shielded, sealed or vault;
+// network none, limited or open; the target it runs on). Observer's own
+// class and network tier for such a run are the row's floor and the
+// launch's tier, not what the box got, so a surface that has these shows
+// them instead.
+type BoxWords struct {
+	Isolation string `json:"isolation,omitempty"`
+	Network   string `json:"network,omitempty"`
+	RunsOn    string `json:"runs_on,omitempty"`
+	// Pending says the node decides the box's isolation and has not said
+	// yet (the box is still being made, or it never was).
+	Pending bool `json:"pending,omitempty"`
+}
+
+// Known reports whether the node said which isolation the box got.
+func (w BoxWords) Known() bool { return w.Isolation != "" }
 
 // ErrLaunchTooMany signals the concurrent-session cap was hit (429).
 var ErrLaunchTooMany = errors.New("too many concurrent terminal sessions")
@@ -493,6 +526,10 @@ var ErrLaunchShellDisabled = errors.New("plain-shell launch is disabled (set [te
 // single-flight refusal (409). Prevents a POST-spam from spawning many
 // privileged PTYs.
 var ErrLaunchSetupInFlight = errors.New("a setup session of this kind is already starting")
+
+// ErrLaunchSetupOpen signals an exclusive setup session (SetupSpec.Exclusive)
+// of the same label is already open (409).
+var ErrLaunchSetupOpen = errors.New("a terminal for this is already open")
 
 // ErrLaunchSSHDisabled signals [terminal.ssh].enabled is off (403). An SSH
 // shell runs arbitrary commands on ANOTHER machine, so it is a conscious

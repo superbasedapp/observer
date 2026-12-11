@@ -741,18 +741,35 @@ type Preview struct {
 	BillingWired bool
 }
 
+// PreviewReader is what a dry run reads: the org and its open request. The
+// worker's store (OrgStore) is one; the staff console reads the same facts
+// through its own login (store.StaffOrgDeletionPreview), so both run DryRun.
+type PreviewReader interface {
+	OrgFacts(ctx context.Context, orgID string) (OrgFacts, error)
+	OpenOrgRequest(ctx context.Context, orgID string) (OrgRequest, bool, error)
+}
+
 // PreviewOrg reports what the driver would do with org now. It writes
 // nothing. lastSeatDay feeds the window (zero: no seat ever reported).
 func (dr *Driver) PreviewOrg(ctx context.Context, orgID string, lastSeatDay time.Time) (Preview, error) {
-	p := Preview{OrgID: orgID, BillingWired: dr.d.Billing != nil}
-	f, err := dr.d.Orgs.OrgFacts(ctx, orgID)
+	return DryRun(ctx, dr.d.Orgs, orgID, lastSeatDay, dr.d.Now(), dr.d.Billing != nil)
+}
+
+// DryRun is the dry run of one org's deletion (`observer-cloud deletions
+// dry-run` through Driver.PreviewOrg, and the staff console's Deletions
+// screen): the facts, the open request, the steps left and the cooling-off
+// window an owner request opened at now gets. It writes nothing.
+// billingWired is what the caller knows of the billing seam.
+func DryRun(ctx context.Context, rd PreviewReader, orgID string, lastSeatDay, now time.Time, billingWired bool) (Preview, error) {
+	p := Preview{OrgID: orgID, BillingWired: billingWired}
+	f, err := rd.OrgFacts(ctx, orgID)
 	if err != nil {
 		return p, fmt.Errorf("orgdeletion.PreviewOrg: %w", err)
 	}
 	p.Facts = f
 	p.WillCancelSubscription = f.Subscription.MayBill()
-	p.Window = CoolingOff(CoolingFacts{Origin: OriginOwner, LiveSubscription: f.Subscription.Live(), LastSeatDay: lastSeatDay, Now: dr.d.Now()})
-	r, ok, err := dr.d.Orgs.OpenOrgRequest(ctx, orgID)
+	p.Window = CoolingOff(CoolingFacts{Origin: OriginOwner, LiveSubscription: f.Subscription.Live(), LastSeatDay: lastSeatDay, Now: now})
+	r, ok, err := rd.OpenOrgRequest(ctx, orgID)
 	if err != nil {
 		return p, fmt.Errorf("orgdeletion.PreviewOrg: %w", err)
 	}

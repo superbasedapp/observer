@@ -242,7 +242,7 @@ func (s *Server) securityAssessFixLaunch(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if s.opts.LaunchManager == nil {
-		http.Error(w, "launch unavailable - this dashboard runs without the embedded-terminal launcher (run via `observer start`)", http.StatusServiceUnavailable)
+		http.Error(w, securityAssessNoLauncherWords("launch"), http.StatusServiceUnavailable)
 		return
 	}
 	var body securityAssessFixRequest

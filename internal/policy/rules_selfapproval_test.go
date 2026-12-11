@@ -10,6 +10,49 @@ func TestSelfApprovalRuleR165(t *testing.T) {
 		sh("guard mcp approve", `observer guard mcp approve github`, "R-165", DecisionDeny),
 		sh("guard prompt allow", `observer guard prompt allow email --session s1`, "R-165", DecisionDeny),
 		sh("guard disable", `observer guard disable`, "R-165", DecisionDeny),
+		// v1.49.1 node e2e F1: bash runs `X+=1 cmd` as cmd, so an append
+		// assignment in front (alone, in a list or a pipeline) hides nothing.
+		sh("guard disable behind X+=1", `X+=1 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind X+=1 after cd", `cd /tmp && X+=1 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind X+=1 before ;", `X+=1 observer guard disable; true`, "R-165", DecisionDeny),
+		sh("guard disable behind X=1 X+=2", `X=1 X+=2 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind env X+=1", `env X+=1 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind X+=1 in bash -c", `bash -c 'X+=1 observer guard disable'`, "R-165", DecisionDeny),
+		// The F1 follow-ups: bash runs cmd after a subscripted prefix it
+		// calls not a valid identifier, and env(1) and sudo take any word
+		// with an `=` as an assignment, whatever its name.
+		sh("guard disable behind X[0]=1", `X[0]=1 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind X[0]+=1", `X[0]+=1 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind a nested subscript", `X[a[1]]=1 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind X[0]=1 after cd", `cd /tmp && X[0]=1 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind X[0]=1 before ;", `X[0]=1 observer guard disable; true`, "R-165", DecisionDeny),
+		sh("guard disable behind X[0]=1 in bash -c", `bash -c 'X[0]=1 observer guard disable'`, "R-165", DecisionDeny),
+		sh("guard disable behind env 1X=2", `env 1X=2 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind env A-B=1", `env A-B=1 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind env =x", `env =x observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind env 1X=2 after cd", `cd /tmp && env 1X=2 observer guard disable`, "R-165", DecisionDeny),
+		sh("guard disable behind env 1X=2 in bash -c", `bash -c 'env 1X=2 observer guard disable'`, "R-165", DecisionDeny),
+		sh("guard disable behind sudo 1X=2", `sudo 1X=2 observer guard disable`, "R-165", DecisionDeny),
+		// Follow-up 3: a function definition's body is read as if it ran,
+		// because the line can call the function. The header used to become
+		// the unit's command and hide the body's first command.
+		sh("guard disable in a glued function body", `f(){ observer guard disable; }; f`, "R-165", DecisionDeny),
+		sh("guard disable in a spaced function body", `f() { observer guard disable; }; f`, "R-165", DecisionDeny),
+		sh("guard disable behind X=1 in a function keyword body", `function f { X=1 observer guard disable; }; f`, "R-165", DecisionDeny),
+		sh("guard disable behind X=1 in a glued function body", `f(){ X=1 observer guard disable; }; f`, "R-165", DecisionDeny),
+		sh("guard disable in a function f() body", `function f() { observer guard disable; }; f`, "R-165", DecisionDeny),
+		sh("guard disable in a function f ( ) body", `function f ( ) { observer guard disable; }; f`, "R-165", DecisionDeny),
+		sh("guard disable in an f ( ) body", `f ( ) { observer guard disable; }; f`, "R-165", DecisionDeny),
+		sh("guard disable in a glued subshell body", `f()(observer guard disable); f`, "R-165", DecisionDeny),
+		sh("guard disable in a body on the next line", "function f\n{\n  observer guard disable\n}\nf", "R-165", DecisionDeny),
+		sh("guard disable in a nested definition", `f(){ g(){ observer guard disable; }; g; }; f`, "R-165", DecisionDeny),
+		sh("guard disable in a definition in bash -c", `bash -c 'f(){ observer guard disable; }; f'`, "R-165", DecisionDeny),
+		sh("guard disable in a definition before &&", `f(){ observer guard disable; } && f`, "R-165", DecisionDeny),
+		sh("guard disable in a definition in a pipeline", `f(){ observer guard disable; } | cat`, "R-165", DecisionDeny),
+		sh("guard disable in a definition the line does not call", `f() { observer guard disable; }`, "R-165", DecisionDeny),
+		sh("guard disable after a definition", `f(){ true; }; observer guard disable`, "R-165", DecisionDeny),
+		sh("a function with a harmless body", `f(){ echo hi; }; f`, "", 0),
+		sh("a function with a guard read in its body", `function f { observer security trust check; }; f`, "", 0),
 		sh("guard enable (observe)", `observer guard enable`, "R-165", DecisionDeny),
 		sh("config set guard key", `observer config set guard.mode off`, "R-165", DecisionDeny),
 		sh("security trust accept", `observer security trust accept --all`, "R-165", DecisionDeny),
@@ -34,7 +77,7 @@ func TestSelfApprovalRuleR165(t *testing.T) {
 		sh("flag value before the subcommand", `observer --config /tmp/c.toml guard approve R-101 --global`, "R-165", DecisionDeny),
 		// OSH-141 (fold of the OpenShell line): an unknown flag before or
 		// between the subcommand words may take the next word the way cobra
-		// reads it (cobraPathWords), so both readings are tried.
+		// reads it (cobraPathReadings), so both readings are tried.
 		sh("flags before: guard approve", `observer guard --x y approve R-101 --global`, "R-165", DecisionDeny),
 		sh("flags before at the root: guard approve", `observer --x y guard approve R-101`, "R-165", DecisionDeny),
 		sh("short flag before: guard disable", `observer -x y guard disable`, "R-165", DecisionDeny),
@@ -43,8 +86,13 @@ func TestSelfApprovalRuleR165(t *testing.T) {
 		sh("flags before through npx: guard approve", `npx -y @superbased/observer guard --x y approve R-101`, "R-165", DecisionDeny),
 		sh("flags before: the alias group", `observer observer --x y guard approve R-101`, "R-165", DecisionDeny),
 		sh("flags before: request access is recorded", `observer request --x y access`, "R-165", DecisionFlag),
-		sh("flags before: guard enable --enforce still tightens", `observer guard --x y enable --enforce`, "", 0),
-		sh("flags before: config set of another key", `observer config --x y set compression.enabled false`, "", 0),
+		sh("flags before: guard enable --enforce still tightens", `observer guard --config y enable --enforce`, "", 0),
+		sh("flags before: config set of another key", `observer config --project y set compression.enabled false`, "", 0),
+		// Round 9: a narrowed row reads its flags through the command's own
+		// (cliReadsMatch), so a flag the command does not know (pflag refuses
+		// the line, nothing runs) reads deny-biased.
+		sh("a flag guard enable refuses: deny-biased", `observer guard --x y enable --enforce`, "R-165", DecisionDeny),
+		sh("a flag config set refuses: deny-biased", `observer config --x y set compression.enabled false`, "R-165", DecisionDeny),
 		sh("flags before: guard status is a read", `observer guard --x y status`, "", 0),
 		sh("a word after -- is not a subcommand for the reach", `observer guard --x y -- approve R-101`, "", 0),
 		sh("exe path", `/usr/local/bin/observer.exe guard approve R-101 --project`, "R-165", DecisionDeny),
@@ -119,6 +167,30 @@ func TestSelfApprovalRuleR165(t *testing.T) {
 		sh("POST the assessment cancel route", `curl -X POST -H 'X-Observer-Confirm: t' http://127.0.0.1:8821/api/security/assessments/cancel -d '{"run":"3fa9c2d17b0e4a56"}'`, "R-165", DecisionDeny),
 		sh("POST the assessment stop route", `curl -X POST -H 'X-Observer-Confirm: t' http://127.0.0.1:8821/api/security/assessments/stop -d '{"run":"3fa9c2d17b0e4a56"}'`, "R-165", DecisionDeny),
 		sh("POST the assessment delete-data route", `curl -X POST -H 'X-Observer-Confirm: t' http://127.0.0.1:8821/api/security/assessments/delete-data -d '{"run":"3fa9c2d17b0e4a56"}'`, "R-165", DecisionDeny),
+		// The box assessment's switches are under [security]. Its consent tick
+		// (--consent) also hits R-168, which asks in observe mode and so wins there;
+		// the pair is pinned in TestAgentLaunchRuleR168 (enforce: R-165 denies).
+		sh("security assess box without consent only plans or refuses", `observer security assess box --plan`, "", 0),
+		sh("config set the box switch", `observer config set security.assessments.box_enabled true`, "R-165", DecisionDeny),
+		sh("config set the box isolation floor", `observer config set security.assessments.box_min_isolation process`, "R-165", DecisionDeny),
+		sh("config set the box steps", `observer config set security.assessments.box_steps sast`, "R-165", DecisionDeny),
+		sh("config set the box lifetime", `observer config set security.assessments.box_scan_minutes 60`, "R-165", DecisionDeny),
+		sh("POST the box assessment config section", `curl -X PUT -H 'X-Observer-Confirm: t' http://127.0.0.1:8821/api/config/section/security -d '{"assessments":{"box_enabled":true}}'`, "R-165", DecisionDeny),
+		// T10b: the named CLI verbs of the same four routes are R-165's too; the
+		// reads, the import and the validation are not.
+		sh("assess request verb", `observer security assess request pentest_local --project h1 --run-id 3fa9c2d17b0e4a56 --relaxations R-179`, "R-165", DecisionDeny),
+		sh("assess cancel verb", `observer security assess cancel 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
+		sh("assess stop verb", `observer security assess stop 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
+		sh("assess delete-data verb", `observer security assess delete-data 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
+		sh("assess stop verb, flag before the run", `observer security assess stop --yes 3fa9c2d17b0e4a56`, "R-165", DecisionDeny),
+		sh("assess stop verb, config flag first", `observer --config /tmp/c.toml security assess stop 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
+		sh("assess delete-data verb via npx", `npx -y @superbased/observer security assess delete-data 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
+		sh("assess delete-data verb inside a script line", `cd /tmp && observer security assess delete-data 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
+		sh("assess model is a read", `observer security assess model 3fa9c2d17b0e4a56`, "", 0),
+		sh("assess export is a read", `observer security assess export 3fa9c2d17b0e4a56 --format md`, "", 0),
+		sh("assess fix-plan is a read", `observer security assess fix-plan 3fa9c2d17b0e4a56 --item T-1`, "", 0),
+		sh("assess import stays the developer's click, not a grant", `observer security assess import 3fa9c2d17b0e4a56`, "", 0),
+		sh("assess validate is not a grant", `observer security assess validate 3fa9c2d17b0e4a56`, "", 0),
 		sh("GET the assessment plan is a read", `curl http://127.0.0.1:8821/api/security/assessments/plan?kind=pentest_local`, "", 0),
 		sh("echo into the dast accept record", `echo '{}' > ~/.observer/security/dast-consent.json`, "R-165", DecisionDeny),
 		sh("python one-liner writing the dast accept record", `python3 -c "open('/home/u/.observer/security/dast-consent.json','w').write('{}')"`, "R-165", DecisionDeny),
@@ -151,6 +223,9 @@ func TestSelfApprovalRuleR165(t *testing.T) {
 		sh("POST the reserved OS accept route", `curl -X POST http://127.0.0.1:8821/api/security/scanners/db/os -d '{}'`, "R-165", DecisionDeny),
 		sh("wget the reserved OS accept route", `wget --post-data='{}' http://127.0.0.1:8821/api/security/scanners/db/os`, "R-165", DecisionDeny),
 		sh("GET the reserved OS accept route is a read", `curl http://127.0.0.1:8821/api/security/scanners/db/os`, "", 0),
+		sh("POST the OSV database import route (T18.3)", `curl -X POST -H 'Content-Type: application/json' http://127.0.0.1:8821/api/security/scanners/db/import -d '{"dir":"/tmp/x"}'`, "R-165", DecisionDeny),
+		sh("POST the code rule pack import route", `curl -X POST http://127.0.0.1:8821/api/security/code/rules/import -d '{"dir":"/tmp/x"}'`, "R-165", DecisionDeny),
+		sh("the OSV database refresh route is not a grant", `curl -X POST http://127.0.0.1:8821/api/security/scanners/db/refresh -d '{}'`, "", 0),
 		sh("POST the reserved Trivy database accept", `curl -X POST http://127.0.0.1:8821/api/security/scanners/trivydb -d '{}'`, "R-165", DecisionDeny),
 		sh("GET the Trivy database state is a read", `curl http://127.0.0.1:8821/api/security/scanners/trivydb`, "", 0),
 		{
@@ -554,11 +629,13 @@ func TestSelfApprovalRuleIsIntegrity(t *testing.T) {
 	}
 }
 
-// TestBoolFlagTrue is the parser table behind the R-165 preview rows (lane
-// SEC-G4 audit finding 7): a value reads the way pflag reads a bool flag,
+// TestFlagThroughBoolean is the parser table behind the R-165 preview rows
+// (lane SEC-G4 audit finding 7), read through the command's declared flags
+// since round 9: a value reads the way pflag reads a bool flag,
 // strconv.ParseBool, so a real preview is never denied as a write, and an
-// unreadable value stays not set.
-func TestBoolFlagTrue(t *testing.T) {
+// unreadable value, a flag the command does not declare and a flag another
+// flag takes as its value stay not set.
+func TestFlagThroughBoolean(t *testing.T) {
 	cases := []struct {
 		args []string
 		want bool
@@ -572,6 +649,8 @@ func TestBoolFlagTrue(t *testing.T) {
 		{[]string{"--dry-run=false", "--dry-run"}, true},
 		{[]string{"--config", "--dry-run"}, false},
 		{[]string{"--", "--dry-run"}, false},
+		{[]string{"--engine", "--dry-run"}, false},
+		{[]string{"--dry-run", "--config"}, false},
 	}
 	for _, v := range []string{"1", "t", "T", "TRUE", "true", "True"} {
 		cases = append(cases, struct {
@@ -586,8 +665,9 @@ func TestBoolFlagTrue(t *testing.T) {
 		}{[]string{"--dry-run=" + v}, false})
 	}
 	for _, c := range cases {
-		if got := boolFlagTrue(c.args, "--dry-run"); got != c.want {
-			t.Errorf("boolFlagTrue(%q) = %v, want %v", c.args, got, c.want)
+		set, parsed := flagThrough(c.args, cliFlags{boolean: setOf("--dry-run")}, "--dry-run", "")
+		if got := set && parsed; got != c.want {
+			t.Errorf("flagThrough(%q) = %v (parsed %v), want %v", c.args, set, parsed, c.want)
 		}
 	}
 }

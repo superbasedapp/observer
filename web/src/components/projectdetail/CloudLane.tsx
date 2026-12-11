@@ -6,6 +6,7 @@ import { dollarsShown, fmtCompact, fmtInt, fmtUSD } from "@/lib/format";
 import {
   accountCoverage,
   costCoverageLabel,
+  isOffMachine,
   laneShown,
   ledgerCoverageLabel,
   ledgerProvenance,
@@ -83,7 +84,7 @@ function SpendCell({ b }: { b: CloudLaneBucket }) {
 function LedgerCell({ b }: { b: CloudLaneBucket }) {
   const figures = b.ledger ?? [];
   if (figures.length === 0) {
-    return <span className="text-[11px] text-fg-4">{b.location === "vendor_cloud" || b.location === "customer_worker" ? "none reported" : "-"}</span>;
+    return <span className="text-[11px] text-fg-4">{isOffMachine(b.location) ? "none reported" : "-"}</span>;
   }
   return (
     <ul className="flex flex-col items-end gap-1">

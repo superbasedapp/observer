@@ -19,7 +19,10 @@ package policy
 // One subtree is left out on purpose (sensitiveKeysOwnedElsewhere): R-167
 // owns [terminal.sandbox] and denies the writes that loosen the sandbox
 // while letting a tightening through, which a blanket R-165 row would
-// override.
+// override. Its [terminal.sandbox.apps] table is not R-167's: it is a D19
+// family (settingsApprovalPrefixes). Nor are the three keys Use SandHold
+// writes (sandboxed launches on, Run in sandbox by default, the backend
+// order): sandboxPlacementKeys makes them R-165's at any value.
 var sensitiveConfigKeys = []string{
 	"browser.granularity_ceiling",
 	"browser.listener.allow_non_loopback",
@@ -130,6 +133,12 @@ var sensitiveConfigKeys = []string{
 	"selfobs.key_id",
 	"selfobs.routing_sample_n",
 	"selfobs.service_name",
+	"telemetry.batch_interval_seconds",
+	"telemetry.enabled",
+	"telemetry.endpoint",
+	"telemetry.install_token_file",
+	"telemetry.max_batch_bytes",
+	"telemetry.tier",
 	"terminal.attach.forward_auth_env",
 	"terminal.ssh.connect_timeout_seconds",
 	"terminal.ssh.enabled",

@@ -119,6 +119,25 @@ type Probe struct {
 	// make the row usable), for the dashboard's pin picker; nil when the
 	// row has no pin. Selection never reads it.
 	VersionPins []string
+	// Tiers are the isolations the row's node offers this machine, weakest
+	// first (the SandHold row: a remote node offering several tiers, whose
+	// registry class is only the floor Observer counts it as); nil for a
+	// row with one isolation, or a node this machine is not connected to.
+	// From local facts only. Selection reads it only for the person's own
+	// min_isolation request (S5), never for an org or machine floor.
+	Tiers []NodeTier
+}
+
+// NodeTier is one isolation a node offers: the node's tier word and title,
+// Observer's class for it ("" when the node's words name no known
+// isolation), the network words it can give and the targets that offer it.
+type NodeTier struct {
+	Tier     string
+	Title    string
+	Class    string
+	Networks []string
+	Targets  []string
+	Default  bool
 }
 
 // Floors are the org and machine-owner floors in force (section 8.1).
@@ -218,6 +237,17 @@ func (c candidate) floorClass() vocab.IsoClass {
 		return vocab.ClassNone
 	}
 	return c.row.Iso.Class
+}
+
+// NodeOffersClass reports whether a node offers a tier whose class is at or
+// above want (the node's own words, mapped to Observer's classes).
+func NodeOffersClass(tiers []NodeTier, want vocab.IsoClass) bool {
+	for _, t := range tiers {
+		if t.Class != "" && vocab.IsoClass(t.Class).Rank() >= want.Rank() {
+			return true
+		}
+	}
+	return false
 }
 
 func below(have, want vocab.IsoClass) bool {
@@ -339,6 +369,15 @@ var selectRules = []selectRule{
 		return "", ""
 	}},
 	{"S5", func(c candidate) (string, string) {
+		// A row whose node offers several isolations (the SandHold row's
+		// probe Tiers) meets the person's own request when the node offers
+		// a tier at or above it: the launch asks the node for that class
+		// and the wire client refuses, and deletes, a box the node reports
+		// with less. The org and machine floors (S6) still count only the
+		// row's own floor class, never the node's claim.
+		if c.in.Request.MinClass != "" && NodeOffersClass(c.probe.Tiers, c.in.Request.MinClass) {
+			return "", ""
+		}
 		if below(c.floorClass(), c.in.Request.MinClass) {
 			return VerdictBelowRequestedClass, "class " + string(c.floorClass()) + " is below the requested " + string(c.in.Request.MinClass)
 		}

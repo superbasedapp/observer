@@ -136,8 +136,17 @@ func securityAssessSubcommands() []*cobra.Command {
 			"`check` is the self-check a threat model, penetration test, red team or retest agent is told to run on its own assessment.json.",
 	}
 	assess.AddCommand(newSecurityAssessCheckCmd())
+	// The box assessment's verb is compiled in only with the hosted sandboxes (its
+	// file sets this in init); a build without them has no such verb.
+	if securityAssessBoxCmd != nil {
+		assess.AddCommand(securityAssessBoxCmd())
+	}
 	return []*cobra.Command{assess}
 }
+
+// securityAssessBoxCmd builds `observer security assess box`; nil in a build without
+// the hosted sandboxes.
+var securityAssessBoxCmd func() *cobra.Command
 
 func newSecurityAssessCheckCmd() *cobra.Command {
 	var project, runID string

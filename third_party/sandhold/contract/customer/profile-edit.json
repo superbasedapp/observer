@@ -1,0 +1,87 @@
+{
+  "name": "profile-edit",
+  "about": "An edit names the version it read in If-Match; the version moves on.",
+  "method": "PUT",
+  "path": "/v1/profiles/tools",
+  "headers": {
+    "If-Match": "\"1\""
+  },
+  "request": {
+    "about": "Tools for CI and docs",
+    "setup": {
+      "env": {
+        "MODE": "ci"
+      },
+      "init": "echo ready",
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ]
+      },
+      "packages": [
+        "jq"
+      ],
+      "size": {
+        "cpu": "500m",
+        "disk": "2Gi",
+        "memory": "512Mi"
+      },
+      "workdir": "/workspace/app"
+    }
+  },
+  "status": 200,
+  "response": {
+    "about": "Tools for CI and docs",
+    "command": "sandhold create --profile tools",
+    "createdAt": "<time>",
+    "etag": "\"2\"",
+    "mine": true,
+    "name": "tools",
+    "network": {
+      "allow": [
+        "github.com",
+        "pypi.org",
+        "deb.debian.org"
+      ],
+      "fromProfile": [
+        "github.com",
+        "pypi.org",
+        "deb.debian.org"
+      ],
+      "fromSecrets": {},
+      "mode": "limited"
+    },
+    "owner": "alice",
+    "scope": "personal",
+    "setup": {
+      "env": {
+        "MODE": "ci"
+      },
+      "init": "echo ready",
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ]
+      },
+      "packages": [
+        "jq"
+      ],
+      "size": {
+        "cpu": "500m",
+        "disk": "2Gi",
+        "memory": "512Mi"
+      },
+      "workdir": "/workspace/app"
+    },
+    "shared": false,
+    "updatedAt": "<time>",
+    "version": 2
+  },
+  "etag": "\"2\""
+}

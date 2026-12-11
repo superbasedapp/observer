@@ -100,6 +100,7 @@ func OpenAgentAccessKeyStoreIn(service, fallbackDir string, logger *slog.Logger)
 	}
 	if keychainUsable(service) {
 		st.keychain = true
+		adoptPreNamespaceRecords(service, logger)
 		if _, err := keystore.KeyringGet(service, recAgentAccessKey); errors.Is(err, keystore.ErrKeyringNotFound) && st.path != "" {
 			if _, statErr := os.Lstat(st.path); statErr == nil {
 				st.useFile = true // row 2: never silently rotate a file-held key

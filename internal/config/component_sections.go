@@ -119,6 +119,18 @@ var componentSections = []componentSection{
 		reset:     func(c *Config) { c.Terminal.Sandbox.OpenShell = Default().Terminal.Sandbox.OpenShell },
 	},
 	{
+		component: "terminals.sandbox.sandhold",
+		section:   "terminal.sandbox.sandhold",
+		validate:  func(c *Config) error { return validateTerminalSandboxSandHold(c.Terminal.Sandbox.SandHold) },
+		reset:     func(c *Config) { c.Terminal.Sandbox.SandHold = Default().Terminal.Sandbox.SandHold },
+	},
+	{
+		component: "apps.sandbox",
+		section:   "terminal.sandbox.apps",
+		validate:  func(c *Config) error { return validateTerminalSandboxApps(c.Terminal.Sandbox.Apps) },
+		reset:     func(c *Config) { c.Terminal.Sandbox.Apps = Default().Terminal.Sandbox.Apps },
+	},
+	{
 		component: "terminals.sandbox.vm",
 		section:   "terminal.sandbox.vm",
 		validate:  func(c *Config) error { return validateTerminalSandboxVM(c.Terminal.Sandbox.VM) },

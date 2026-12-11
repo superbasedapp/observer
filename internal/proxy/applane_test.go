@@ -54,9 +54,12 @@ func (g *fakeAppLaneGate) snapshot() ([]AppLaneReserve, []AppLaneClose) {
 // laneHarness is a proxy with one /up/hostedapp lane in front of an upstream
 // handler, counting upstream hits.
 type laneHarness struct {
-	ts    *httptest.Server
-	sink  *fakeSink
-	hits  *atomic.Int32
+	ts   *httptest.Server
+	sink *fakeSink
+	hits *atomic.Int32
+	// busy counts the proxy handlers still running: the turn and the lane's
+	// close are recorded after the last response byte, so post waits for 0.
+	busy  *atomic.Int32
 	close func()
 }
 
@@ -82,8 +85,13 @@ func newLaneHarness(t *testing.T, upstream http.HandlerFunc, mutate func(*Option
 	if err != nil {
 		t.Fatal(err)
 	}
-	ts := httptest.NewServer(p.Handler())
-	return laneHarness{ts: ts, sink: sink, hits: hits, close: func() { ts.Close(); up.Close() }}
+	busy, handler := &atomic.Int32{}, p.Handler()
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		busy.Add(1)
+		defer busy.Add(-1)
+		handler.ServeHTTP(w, r)
+	}))
+	return laneHarness{ts: ts, sink: sink, hits: hits, busy: busy, close: func() { ts.Close(); up.Close() }}
 }
 
 func (h laneHarness) post(t *testing.T, path, body string, headers map[string]string) (*http.Response, []byte) {
@@ -100,6 +108,9 @@ func (h laneHarness) post(t *testing.T, path, body string, headers map[string]st
 	}
 	b, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
+	for end := time.Now().Add(5 * time.Second); h.busy.Load() != 0 && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+	}
 	return resp, b
 }
 

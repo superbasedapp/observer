@@ -222,16 +222,23 @@ var decoderTable = []decoderEntry{
 			}, in)
 		},
 	},
-	// freebuff write_todos — ALSO a keyed snapshot, but a DIFFERENT item
-	// shape than gemini-cli's identically-named tool (§2.6 / §R2.2 item
-	// 13) — proof the table must key on (tool, name), never name alone.
+	// freebuff write_todos — ALSO a different item shape than
+	// gemini-cli's identically-named tool (§2.6 / §R2.2 item 13) —
+	// proof the table must key on (tool, name), never name alone.
+	// TWO live shapes are accepted: the fixture-era {"id","text",
+	// "status"} keyed snapshot AND the boolean {"task","completed"}
+	// shape that is 779/779 of all live rows (2026-09-30 corpus
+	// census). Content keys are tried in order, so "task" first
+	// serves the boolean shape and "text" preserves the old one;
+	// id stays best-effort for any keyed variant.
 	{
 		tool: models.ToolFreebuff, names: []string{"write_todos", "writetodos"}, kind: SnapshotKind,
 		decode: func(in, _ string) ([]TaskItem, bool) {
 			return decodeGenericSnapshot(snapshotShape{
-				containerKeys: []string{"todos"},
-				contentKeys:   []string{"text"},
-				idKey:         "id",
+				containerKeys:  []string{"todos"},
+				contentKeys:    []string{"task", "text"},
+				idKey:          "id",
+				boolStatusKeys: []string{"completed"},
 			}, in)
 		},
 	},

@@ -14,6 +14,7 @@ import { CloudRow } from "@/components/sessiondetail/CloudRow";
 import { OrgIntelCard } from "@/components/sessiondetail/OrgIntelCard";
 import { SessionQualityCard } from "@/components/sessiondetail/SessionQualityCard";
 import { PromptGuardLine } from "@/components/PromptGuardLine";
+import { SessionHoldButton } from "@/components/SessionHoldButton";
 import type { SessionDetail } from "@/lib/types";
 import { hasRecordedUsage } from "./shared";
 
@@ -32,6 +33,9 @@ import { hasRecordedUsage } from "./shared";
 export const OverviewTab = memo(function OverviewTab({ d }: { d: SessionDetail }) {
   return (
     <div className="space-y-5">
+      <div className="flex justify-end">
+        <SessionHoldButton sessionId={d.id} />
+      </div>
       <CloudRow key={d.id} sessionId={d.id} />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-3">
         <ActionBreakdownDonut rows={d.tool_breakdown} total={d.total_actions} />

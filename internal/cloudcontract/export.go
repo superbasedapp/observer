@@ -44,6 +44,10 @@ type AccountExport struct {
 	Sessions   []ExportSession       `json:"sessions"`
 	Jobs       []ExportJobSummary    `json:"jobs"`
 	Structural []ExportStructuralDay `json:"structural_days"`
+	// Credits are the usage-credits wallets the account owns (its own and
+	// those bound to its identity; docs/credits-billing.md): the billing
+	// record of each, in integer US cents.
+	Credits []ExportCreditWallet `json:"credits"`
 }
 
 // ExportDevice is a device SUMMARY (matrix: "devices: name+created summary").
@@ -183,6 +187,58 @@ type ExportStructuralDay struct {
 	VerificationCoverageBand string    `json:"verification_coverage_band"`
 	OutcomeEvidenceBand      string    `json:"outcome_evidence_band"`
 	ComputedAt               time.Time `json:"computed_at"`
+}
+
+// ExportCreditWallet is one usage-credits wallet: its settings, the card on
+// file's display facts (no Paddle id), the ledger, the closed months and the
+// charges. Amounts are integer US cents.
+type ExportCreditWallet struct {
+	WalletID  string               `json:"wallet_id"`
+	CapCents  int64                `json:"cap_cents"`
+	Held      bool                 `json:"held"`
+	Closed    bool                 `json:"closed"`
+	CreatedAt time.Time            `json:"created_at"`
+	Card      *ExportCreditCard    `json:"card,omitempty"`
+	Ledger    []ExportCreditEntry  `json:"ledger"`
+	Invoices  []ExportCreditMonth  `json:"invoices"`
+	Charges   []ExportCreditCharge `json:"charges"`
+}
+
+// ExportCreditCard is the card on file's display facts.
+type ExportCreditCard struct {
+	Brand   string    `json:"brand"`
+	Last4   string    `json:"last4"`
+	Exp     string    `json:"exp"`
+	SavedAt time.Time `json:"saved_at"`
+	Removed bool      `json:"removed"`
+}
+
+// ExportCreditEntry is one ledger row.
+type ExportCreditEntry struct {
+	Kind      string    `json:"kind"`
+	Product   string    `json:"product,omitempty"`
+	Cents     int64     `json:"cents"`
+	Period    string    `json:"period,omitempty"`
+	Note      string    `json:"note,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ExportCreditMonth is one closed month.
+type ExportCreditMonth struct {
+	Period             string `json:"period"`
+	UsageCents         int64  `json:"usage_cents"`
+	CreditAppliedCents int64  `json:"credit_applied_cents"`
+	BilledCents        int64  `json:"billed_cents"`
+	ForgivenCents      int64  `json:"forgiven_cents"`
+	Status             string `json:"status"`
+}
+
+// ExportCreditCharge is one charge to the card on file.
+type ExportCreditCharge struct {
+	Kind      string    `json:"kind"`
+	Cents     int64     `json:"cents"`
+	Status    string    `json:"status"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Bytes serializes the export to canonical, human-readable JSON (indented — a

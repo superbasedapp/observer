@@ -719,6 +719,10 @@ var billingCancelAnswers = map[store.BillingCancelReason]billingCancelAnswer{
 		status: http.StatusServiceUnavailable, code: "billing_cancel_failed", retryAfter: 60,
 		msg: "Your subscription could not be canceled at Paddle just now, so nothing was deleted. Try again in a minute.",
 	},
+	store.BillingCancelBusy: {
+		status: http.StatusServiceUnavailable, code: "billing_cancel_failed", retryAfter: 60,
+		msg: "A charge for your usage is still being taken at Paddle, so your account is not deleted yet. Try again in a minute to finish.",
+	},
 	store.BillingCancelChanged: {
 		status: http.StatusConflict, code: "billing_changed",
 		msg: "Your billing changed while your account was being deleted, so nothing was deleted. Try again.",

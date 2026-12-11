@@ -270,6 +270,11 @@ func (f *fakeE2B) serveEnvd(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(frame(flagEndStream, map[string]any{}))
 			return
 		}
+		if req.Process.Cmd == "noend" {
+			// A clean end of the stream with no process end event.
+			_, _ = w.Write(frame(flagEndStream, map[string]any{}))
+			return
+		}
 		if req.Process.Cmd == "true" {
 			_, _ = w.Write(frame(flagData, map[string]any{"event": map[string]any{"end": map[string]any{"exitCode": 0, "exited": true}}}))
 			_, _ = w.Write(frame(flagEndStream, map[string]any{}))

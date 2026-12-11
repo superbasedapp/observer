@@ -296,23 +296,42 @@ func newSecurityExceptionRequestCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fnd, found, err := store.New(database).SecFindingByID(cmd.Context(), args[0])
+			in, err := findingExceptionRequest(cmd.Context(), store.New(database), args[0], args[1])
 			cleanup()
 			if err != nil {
 				return err
 			}
-			if !found {
-				return fmt.Errorf("no finding %s on this machine", args[0])
-			}
-			ref := store.SecurityFindingRef(fnd.ID)
-			return sendTypedRequest(cmd, f, orgcontract.AccessRequestCreate{
-				RequestType: accessgrant.TypeFindingException, Message: args[1], Target: ref,
-				Payload: &orgcontract.AccessRequestPayload{RuleID: fnd.Rule.ID, Target: ref},
-			})
+			return sendTypedRequest(cmd, f, in)
 		},
 	}
 	f.bind(cmd)
 	return cmd
+}
+
+// errNoSuchFinding is findingExceptionRequest's refusal for an id this
+// machine does not hold.
+type errNoSuchFinding struct{ id string }
+
+func (e errNoSuchFinding) Error() string { return fmt.Sprintf("no finding %s on this machine", e.id) }
+
+// findingExceptionRequest builds the organization request of `security
+// exception request <finding-id> <why>`: a finding_exception naming the
+// finding's wire handle and rule, nothing more. The dashboard's finding
+// drawer reads the same request (GET /api/security/exceptions/request-draft)
+// and sends it through the Requests page's POST /api/requests.
+func findingExceptionRequest(ctx context.Context, st *store.Store, id, why string) (orgcontract.AccessRequestCreate, error) {
+	fnd, found, err := st.SecFindingByID(ctx, id)
+	if err != nil {
+		return orgcontract.AccessRequestCreate{}, err
+	}
+	if !found {
+		return orgcontract.AccessRequestCreate{}, errNoSuchFinding{id: id}
+	}
+	ref := store.SecurityFindingRef(fnd.ID)
+	return orgcontract.AccessRequestCreate{
+		RequestType: accessgrant.TypeFindingException, Message: why, Target: ref,
+		Payload: &orgcontract.AccessRequestPayload{RuleID: fnd.Rule.ID, Target: ref},
+	}, nil
 }
 
 func newSecurityExceptionAddCmd() *cobra.Command {

@@ -325,6 +325,9 @@ func TestCommandPrivateShapes(t *testing.T) {
 		{"GOENV=/tmp/e go get example.com/x", "", true, false, "go:example.com/x"},
 		{"export CARGO_HOME=/tmp/c && cargo add serde", "", true, false, "cargo:serde"},
 		{"export NPM_CONFIG_REGISTRY=https://x.example/ && npm i y", "", true, true, "npm:y"},
+		// v1.49.1 node e2e F1: an append (NAME+=value) names NAME.
+		{"CARGO_HOME+=/tmp/c cargo add serde", "", true, false, "cargo:serde"},
+		{"export NPM_CONFIG_REGISTRY+=https://x.example/ && npm i y", "", true, true, "npm:y"},
 		// NF-2: a substituted word (kept as an empty word) before the verb.
 		{"npm $(echo --silent) config set registry https://x.example/ && npm i y", "", true, true, "npm:y"},
 		{"pip $(echo -q) config set global.index-url https://x.example/simple && pip install y", "", true, true, "pypi:y"},

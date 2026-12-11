@@ -574,18 +574,38 @@ func newServiceLifecycleCmd(verb, short string) *cobra.Command {
 		Use:   verb,
 		Short: short,
 		RunE: func(_ *cobra.Command, _ []string) error {
-			if launchdAvailable() {
-				return runLaunchdLifecycle(verb, system, launchdDeps{})
-			}
-			if !systemdAvailable() {
-				return errNoSystemd
-			}
-			scope := resolveScope(system)
-			return runServiceCommand(service.Systemctl(scope, verb, service.UnitName))
+			return runServiceLifecycle(verb, system, runServiceCommand)
 		},
 	}
 	cmd.Flags().BoolVar(&system, "system", false, "Target the system unit instead of the --user unit")
 	return cmd
+}
+
+// runServiceLifecycle resolves `service <verb>` (status) for this machine's
+// service manager and hands the command to run: the terminal-attached
+// runServiceCommand for the verb, an output capture for Settings > Health's
+// service card (GET /api/service/status).
+func runServiceLifecycle(verb string, system bool, run func(service.Command) error) error {
+	if launchdAvailable() {
+		return runLaunchdLifecycle(verb, system, launchdDeps{run: run})
+	}
+	if !systemdAvailable() {
+		return errNoSystemd
+	}
+	return run(service.Systemctl(resolveScope(system), verb, service.UnitName))
+}
+
+// runServiceLogs resolves `service logs` (journalctl; the agent log file on
+// macOS) and hands the command to run, as runServiceLifecycle does (GET
+// /api/service/logs never follows).
+func runServiceLogs(system, follow bool, lines int, run func(service.Command) error) error {
+	if launchdAvailable() {
+		return runLaunchdLogs(system, follow, lines, launchdDeps{run: run})
+	}
+	if !systemdAvailable() {
+		return errNoSystemd
+	}
+	return run(service.Journalctl(resolveScope(system), follow, lines))
 }
 
 // newServiceStartStopCmd builds `observer service start` and `stop`, which
@@ -720,14 +740,7 @@ func newServiceLogsCmd() *cobra.Command {
 		Use:   "logs",
 		Short: "Show the observer service logs (journalctl; the agent log file on macOS)",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			if launchdAvailable() {
-				return runLaunchdLogs(system, follow, lines, launchdDeps{})
-			}
-			if !systemdAvailable() {
-				return errNoSystemd
-			}
-			scope := resolveScope(system)
-			return runServiceCommand(service.Journalctl(scope, follow, lines))
+			return runServiceLogs(system, follow, lines, runServiceCommand)
 		},
 	}
 	cmd.Flags().BoolVar(&system, "system", false, "Target the system unit instead of the --user unit")

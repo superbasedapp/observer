@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { mockAll, openOverview } from "./secassess-workflow-fixtures.ts";
-import { LLMRT_ID, mockLLMRT, newLLMRTWire, type LLMRTWire } from "./secassess-llmrt-fixtures.ts";
+import { LLMRT_ID, LLMRT_UNAVAILABLE_WORDS, mockLLMRT, newLLMRTWire, type LLMRTWire } from "./secassess-llmrt-fixtures.ts";
 import { readFileSync } from "node:fs";
 import { clearanceRegExp, parseClearanceList } from "../src/lib/secAssessBanned.ts";
 
@@ -112,6 +112,21 @@ test.describe("the card and the run rows", () => {
 });
 
 test.describe("the plan", () => {
+  test("a dashboard with no request sender says which dashboard to open and names no command, on the card and in the plan", async ({ page }) => {
+    const wire = newLLMRTWire();
+    wire.llmrtUnavailable = true;
+    await mount(page, wire);
+    // The card's kind row and the plan read the same sentence, which names the dashboard to open and no command (the copy rule of docs/app-design-system.md).
+    await expect(kindRow(page).getByTestId("assess-kind-disabled")).toHaveText(LLMRT_UNAVAILABLE_WORDS);
+    await openPlan(page);
+    const plan = page.getByTestId("assess-llmrt-plan");
+    await expect(plan).toContainText("Open the dashboard the Observer daemon serves.");
+    await expect(plan).not.toContainText(/observer start/i);
+    await expect(plan).not.toContainText(/start the daemon/i);
+    await expect(page.getByRole("button", { name: "Start the run" })).toBeDisabled();
+    await expect(page.getByTestId("assess-llmrt-reason")).toContainText("Open the dashboard the Observer daemon serves.");
+  });
+
   test("a plan with the kind off says so once, links the setting and offers no Start", async ({ page }) => {
     const wire = newLLMRTWire();
     wire.llmrtEnabled = false;

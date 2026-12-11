@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -833,5 +834,49 @@ func TestPaddleGoldenFixtureTransactionCompletedCarriesSubscriptionID(t *testing
 	}
 	if ev.SubscriptionID == ev.EventID {
 		t.Fatalf("SubscriptionID incorrectly decoded from the wrong field")
+	}
+}
+
+// stubCredits is a usage credits service with nothing owed.
+type stubCredits struct{ api.UsageCredits }
+
+func (stubCredits) FinalChargePreview(context.Context, string) (int64, error) { return 0, nil }
+
+// TestPortalBillingSaysWhetherCreditsRun: the billing view carries
+// usage_credits, so the page calls /portal/api/credits only when the
+// deployment runs usage credits.
+func TestPortalBillingSaysWhetherCreditsRun(t *testing.T) {
+	var out struct {
+		UsageCredits *bool `json:"usage_credits"`
+	}
+	h := newHarnessPaddleFull(t, nil)
+	decode(t, h.portalLogin(t, "billing-credits-off").get("/portal/api/billing"), &out)
+	if out.UsageCredits == nil || *out.UsageCredits {
+		t.Fatalf("usage_credits = %v with no credits service, want false", out.UsageCredits)
+	}
+	on := newHarnessPaddleFull(t, func(o *api.Options) { o.Credits = stubCredits{} })
+	out.UsageCredits = nil
+	decode(t, on.portalLogin(t, "billing-credits-on").get("/portal/api/billing"), &out)
+	if out.UsageCredits == nil || !*out.UsageCredits {
+		t.Fatalf("usage_credits = %v with a credits service, want true", out.UsageCredits)
+	}
+}
+
+// TestDeletionPrecheckShowsTheCreditsFinalCharge: the delete confirmation
+// carries the usage-credits final charge when the deployment runs usage
+// credits, and nothing when it does not.
+func TestDeletionPrecheckShowsTheCreditsFinalCharge(t *testing.T) {
+	var out struct {
+		CreditsFinalCents *int64 `json:"credits_final_cents"`
+	}
+	h := newHarnessPaddleFull(t, nil)
+	decode(t, h.portalLogin(t, "precheck-credits-off").get("/portal/api/account/deletion-precheck"), &out)
+	if out.CreditsFinalCents != nil {
+		t.Fatalf("credits_final_cents = %d with no credits service, want absent", *out.CreditsFinalCents)
+	}
+	on := newHarnessPaddleFull(t, func(o *api.Options) { o.Credits = stubCredits{} })
+	decode(t, on.portalLogin(t, "precheck-credits-on").get("/portal/api/account/deletion-precheck"), &out)
+	if out.CreditsFinalCents == nil || *out.CreditsFinalCents != 0 {
+		t.Fatalf("credits_final_cents = %v with a credits service and nothing owed, want 0", out.CreditsFinalCents)
 	}
 }

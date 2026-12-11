@@ -19,7 +19,8 @@ import (
 // It is a text check, deliberately cheap: it never builds a binary. The
 // known command words of each binary are the first word of every cobra
 // `Use: "<name> ..."` literal (plus `Aliases`) under that binary's cmd/
-// directory, and every `observer <verb>` / `observer-org <verb>` literal in
+// directory and of every dashVerbs row's Path (cmd/observer/dashverbs*.go),
+// and every `observer <verb>` / `observer-org <verb>` literal in
 // web/src and web2/src must name a verb its binary registers. Only the verb
 // is checked: a second word may be a subcommand or an argument, and telling
 // them apart would need the real command tree.
@@ -46,6 +47,15 @@ var cobraUseRE = regexp.MustCompile("Use:\\s*[\"`]([A-Za-z0-9][A-Za-z0-9_-]*)")
 
 // cobraAliasesRE captures the body of an `Aliases: []string{...}` literal.
 var cobraAliasesRE = regexp.MustCompile(`Aliases:\s*\[\]string\{([^}]*)\}`)
+
+// dashVerbPathRE captures the first word of a dashVerbs row's Path in
+// cmd/observer/dashverbs*.go (`{Path: "export-xlsx", ...}` or
+// `dashVerb{Path: "file state", ...}`, or a Path: line of its own):
+// installDashVerbs registers every row
+// on the root command, creating missing parents, so that word is a root
+// verb even though no `Use:` literal spells it (U149b: `observer file`,
+// `export-xlsx` and `codex-support` are dashVerbs rows).
+var dashVerbPathRE = regexp.MustCompile(`(?m)(?:dashVerb\{|^\s*\{?)Path:\s*"([A-Za-z0-9][A-Za-z0-9_-]*)`)
 
 // quotedWordRE pulls each quoted word out of an Aliases body.
 var quotedWordRE = regexp.MustCompile(`"([^"]+)"`)
@@ -75,6 +85,11 @@ func commandWordsFor(t *testing.T, root, dir string) map[string]bool {
 		src := string(data)
 		for _, m := range cobraUseRE.FindAllStringSubmatch(src, -1) {
 			words[m[1]] = true
+		}
+		if strings.HasPrefix(filepath.Base(path), "dashverbs") {
+			for _, m := range dashVerbPathRE.FindAllStringSubmatch(src, -1) {
+				words[m[1]] = true
+			}
 		}
 		for _, m := range cobraAliasesRE.FindAllStringSubmatch(src, -1) {
 			for _, w := range quotedWordRE.FindAllStringSubmatch(m[1], -1) {

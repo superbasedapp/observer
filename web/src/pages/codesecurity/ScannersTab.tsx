@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from "react";
+import { CodeRulePackCard } from "@/components/security/CodeRulePackCard";
 import { CustomScannersCard } from "@/components/security/CustomScannersCard";
+import { DatabaseToolsCard } from "@/components/security/DatabaseToolsCard";
 import { IaCInstallCard } from "@/components/security/IaCInstallCard";
 import { OpengrepScannerCard } from "@/components/security/OpengrepScannerCard";
 import { SARIFImportCard } from "@/components/security/SARIFImportCard";
@@ -9,6 +11,7 @@ import { useApi, type ApiState } from "@/lib/useApi";
 import { useComponentCatalog, useComponentState } from "@/lib/useComponents";
 import { DastCard } from "./DastCard";
 import { PackageChecksCard } from "./PackageChecksCard";
+import { PackageToolsCard } from "./PackageToolsCard";
 import { ScannerSwitches } from "./ScannerSwitches";
 
 // ScannersTab: the Code security page's Scanners tab (redesign plan section
@@ -77,14 +80,17 @@ export function ScannersTab({ status, onChanged }: { status: ApiState<SecuritySt
       </Section>
       <Section title="Package checks">
         <PackageChecksCard key={`deps-${epoch}`} />
+        <PackageToolsCard key={`deps-tools-${epoch}`} />
       </Section>
       {scannersActive && scanners.data ? (
         <Section title="Databases and images">
           <ScannersCard data={scanners.data} onChanged={scanners.reload} projects={projects} />
+          <DatabaseToolsCard data={scanners.data} onChanged={scanners.reload} />
         </Section>
       ) : null}
       <Section title="Code rules">
         <OpengrepScannerCard key={`opengrep-${epoch}`} />
+        <CodeRulePackCard key={`rulepack-${epoch}`} />
       </Section>
       <Section title="IaC scanners">
         <IaCInstallCard key={`iac-${epoch}`} onChanged={scanners.reload} />

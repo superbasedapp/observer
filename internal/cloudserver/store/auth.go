@@ -80,6 +80,12 @@ type ExchangeInput struct {
 	RawNonce  string
 	TokenTTL  time.Duration
 	Now       time.Time
+	// Signup is what a NEW account records (the CLI's --accept-terms);
+	// RequireSignup refuses to create one without it
+	// (ErrSignupAcceptanceRequired, nothing written). An existing
+	// account's exchange ignores both.
+	Signup        *SignupRecord
+	RequireSignup bool
 }
 
 // ExchangeResult is what the client receives: a short-lived device-bound token.
@@ -89,6 +95,8 @@ type ExchangeResult struct {
 	Thumbprint string
 	Token      string
 	ExpiresAt  time.Time
+	// Created is true when this exchange made the account.
+	Created bool
 }
 
 // ErrNonceInvalid indicates the nonce was unknown, expired, or already
@@ -140,9 +148,16 @@ func (s *Store) Exchange(ctx context.Context, in ExchangeInput) (ExchangeResult,
 		// 2) Resolve-or-create the account through the SHARED identity-bootstrap
 		// seam (the same one PortalLogin uses), which also establishes tenant
 		// context and refuses a suspended account with ErrAccountSuspended.
-		accountID, e := s.resolveOrCreateAccountTx(ctx, tx, in.Provider, in.Subject)
+		accountID, created, e := s.resolveOrCreateAccountTx(ctx, tx, in.Provider, in.Subject)
 		if e != nil {
 			return e
+		}
+		if created {
+			// A first sign-in from the CLI: like the browser's (PortalLogin),
+			// the account exists only with its acceptance (signup.go).
+			if e := recordSignupTx(ctx, tx, accountID, in.Signup, in.RequireSignup, now); e != nil {
+				return e
+			}
 		}
 
 		// 3) + 4) Register or reuse the device and mint its token: the one
@@ -152,6 +167,7 @@ func (s *Store) Exchange(ctx context.Context, in ExchangeInput) (ExchangeResult,
 			return e
 		}
 		res = r
+		res.Created = created
 		return nil
 	})
 	if err != nil {

@@ -13,7 +13,7 @@ import os
 import socket
 import threading
 import time
-from typing import Any, Dict, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from . import _http, _planrefusal, _seam
 
@@ -474,9 +474,12 @@ def admit(
     """Check an incoming user message against the app's admission policy
     BEFORE running the agent, and get an allow/flag/ask/deny verdict::
 
-        v = superbased_sdk.admit(user_message, user="alice", session="s1")
+        v = superbased_sdk.admit(user_message, model="gpt-5-nano", user="alice", session="s1")
         if not v.allowed:
             return v.reason  # or route to a human on `ask`
+
+    Pass ``model`` (and ``models``) as the model the app is about to call: a
+    policy with ``allow.models`` refuses a check that names none.
 
     Endpoint, first match: ``endpoint`` (a full URL); ``org_url`` +
     ``/v1/sdk/admit``; ``$SUPERBASED_ADMISSION_ENDPOINT``; the destination
@@ -534,6 +537,18 @@ def admit(
         v = _degraded(BAD_RESPONSE, fail_closed=closed, error=f"{type(exc).__name__}: {exc}", started=started)
         note_degraded(v, "")
         return v
+
+
+def _names(value: Any) -> List[str]:
+    """A ``models`` or ``tags`` argument as the list of names it means: a
+    single string is one name (``models="gpt-5-nano"``, never its
+    characters, finding E2E-13), None or empty is none, any other iterable
+    is its items as strings."""
+    if not value:
+        return []
+    if isinstance(value, (str, bytes)):
+        return [value.decode("utf-8", "replace") if isinstance(value, bytes) else value]
+    return [str(x) for x in value]
 
 
 def _defer_fields(tool: Optional[str], args: Optional[Mapping[str, Any]], run_id: Optional[str], reviewer: Optional[str], defer: bool) -> Dict[str, Any]:
@@ -649,8 +664,9 @@ def _admit(message: Any, *, started: float, **kw: Any) -> Verdict:
         if kw.get(name):
             fields[name] = str(kw[name])
     for name in ("models", "tags"):
-        if kw.get(name):
-            fields[name] = [str(x) for x in kw[name]]
+        names = _names(kw.get(name))
+        if names:
+            fields[name] = names
     # The app approval fields and this process's instance id (the org
     # check's rate.per_instance bucket, apps seam P7) go to the org's admit
     # route only, never to a machine (W3-APPROVALS); the fallback below sends
@@ -934,9 +950,9 @@ def _in_sdk(message: Any, kw: Mapping[str, Any], env: Mapping[str, str], fail_cl
         "service": acc.get("service") or "",
         "key_id": (st._key.partition(".")[0] if st._key else ""),
         "model": kw.get("model") or "",
-        "models": list(kw.get("models") or []),
+        "models": _names(kw.get("models")),
         "provider": kw.get("provider") or "",
-        "tags": list(kw.get("tags") or scope.get("tags") or []),
+        "tags": _names(kw.get("tags") or scope.get("tags")),
     }
     r = _seam.evaluate(acc["body"], req, st.bucket)
     v = Verdict(

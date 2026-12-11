@@ -367,7 +367,8 @@ func exportAssignments(cmd *Command) []envAssignment {
 		if !isEnvAssign(w) {
 			return
 		}
-		n, v, _ := strings.Cut(w, "=")
+		// An append (`export HOME+=/x`) names HOME, never `HOME+`.
+		n, v, _ := strings.Cut(canonicalAssign(w), "=")
 		out = append(out, envAssignment{name: n, value: v, how: how})
 	}
 	switch {

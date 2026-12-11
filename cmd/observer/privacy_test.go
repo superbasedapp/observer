@@ -275,8 +275,9 @@ func egressRowCompiled(name string) bool {
 
 // TestBuildPrivacyEgressDefault pins the egress table against the
 // zero-config default: the always-on listener rows (proxy forwarding, TLS
-// pre-warm — default prewarm_targets is non-empty) report active; every
-// opt-in feature, including the four new F2 rows, reports inactive.
+// pre-warm — default prewarm_targets is non-empty, the pricing feed, and
+// baseline usage telemetry since Step 5.7) report active; every opt-in
+// feature, including the four new F2 rows, reports inactive.
 func TestBuildPrivacyEgressDefault(t *testing.T) {
 	cfg := config.Default()
 	rows := buildPrivacyEgress(cfg)
@@ -287,7 +288,6 @@ func TestBuildPrivacyEgressDefault(t *testing.T) {
 		"dashboard update check":               false,
 		"org update manifest + artifact fetch": false,
 		"observer summarize":                   false,
-		"aggregate-share rail":                 false,
 		"OTel exporter":                        false,
 		"AI Apps (app observability)":          false,
 		"email / digest alerts":                false,
@@ -295,6 +295,8 @@ func TestBuildPrivacyEgressDefault(t *testing.T) {
 		"TLS pre-warm":                         true,
 		"pricing feed":                         true,
 		"routing upstream probe":               false,
+		"cloud intelligence":                   false,
+		"usage telemetry":                      true, // baseline on by default (Step 5.7)
 		"guard cloud webhooks":                 false,
 		"guard cloud LLM judge":                false,
 		"guard cloud reputation lookup":        false,
@@ -598,9 +600,10 @@ func TestBuildPrivacyEgressRollingSummarization(t *testing.T) {
 	}
 }
 
-// TestBuildPrivacyEgressArmedVsEffective pins F9: the Teams org-push and
-// aggregate-share rows' Gate text must name the out-of-band credential
-// this report cannot verify, and must say so explicitly.
+// TestBuildPrivacyEgressArmedVsEffective pins F9: the Teams org-push row's
+// Gate text must name the out-of-band credential this report cannot
+// verify, and must say so explicitly. (The aggregate-share row it also
+// pinned left with the aggregate rail in v1.49.1.)
 func TestBuildPrivacyEgressArmedVsEffective(t *testing.T) {
 	cfg := config.Default()
 	rows := buildPrivacyEgress(cfg)
@@ -611,14 +614,6 @@ func TestBuildPrivacyEgressArmedVsEffective(t *testing.T) {
 	}
 	if !strings.Contains(orgRow.Gate, "observer org status") {
 		t.Errorf("org push Gate does not point at `observer org status`: %q", orgRow.Gate)
-	}
-
-	aggRow := findEgressRow(t, rows, "aggregate-share rail")
-	if !strings.Contains(aggRow.Gate, "Active reflects only this config flag") {
-		t.Errorf("aggregate-share Gate missing the armed-vs-effective honesty clause: %q", aggRow.Gate)
-	}
-	if !strings.Contains(aggRow.Gate, "observer aggregate status") {
-		t.Errorf("aggregate-share Gate does not point at `observer aggregate status`: %q", aggRow.Gate)
 	}
 }
 
@@ -687,11 +682,6 @@ func TestBuildPrivacyEgressGatedRowsFlipActive(t *testing.T) {
 			alsoActive: []string{"org update manifest + artifact fetch"},
 		},
 		{
-			name:    "aggregate share enabled",
-			mutate:  func(c *config.Config) { c.AggregateShare.Enabled = true },
-			rowName: "aggregate-share rail",
-		},
-		{
 			name:    "otel exporter enabled",
 			mutate:  func(c *config.Config) { c.Exporter.OTel.Enabled = true },
 			rowName: "OTel exporter",
@@ -725,6 +715,7 @@ func TestBuildPrivacyEgressGatedRowsFlipActive(t *testing.T) {
 		"proxy forwarding": true,
 		"TLS pre-warm":     true,
 		"pricing feed":     true,
+		"usage telemetry":  true, // baseline on by default (Step 5.7)
 	}
 
 	for _, tt := range tests {
@@ -760,8 +751,10 @@ func TestBuildPrivacyReportSchemaAndDocsURL(t *testing.T) {
 	if len(report.Sockets) == 0 {
 		t.Errorf("Sockets is empty")
 	}
-	if len(report.Egress) != 17 {
-		t.Errorf("Egress len = %d, want 17", len(report.Egress))
+	// 16 on rel after the aggregate rail was retired (v1.49.1, L-476), plus
+	// the fork's two rows: cloud intelligence and usage telemetry.
+	if len(report.Egress) != 18 {
+		t.Errorf("Egress len = %d, want 18", len(report.Egress))
 	}
 }
 
@@ -835,14 +828,16 @@ func TestPrivacyCmdTextOutput(t *testing.T) {
 		"rolling conversation summarization",
 		"pricing feed",
 		"routing upstream probe",
-		"Three automatic calls run by default",
+		"Four automatic calls run by default",
 		"Every network lane",
 		"Package list downloads",
 		"Connect: personal dashboard or team",
 		"TLS pre-warm HEAD requests",
 		privacyDocsURL,
 	} {
-		if !strings.Contains(text, want) {
+		// The summary paragraph is word-wrapped; match a phrase across a
+		// line break too.
+		if !strings.Contains(text, want) && !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
 			t.Errorf("output missing %q\noutput:\n%s", want, text)
 		}
 	}

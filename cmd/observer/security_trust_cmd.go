@@ -346,17 +346,8 @@ func newSecurityTrustRevokeCmd() *cobra.Command {
 		Short: "Withdraw the accept of one command",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			s, err := openTrustCmd(cmd.Context(), configPath, dir)
-			if err != nil {
+			if _, err := securityTrustRevoke(cmd.Context(), configPath, dir, args[0]); err != nil {
 				return err
-			}
-			defer s.close()
-			ok, err := s.st.RevokeSecTrustAccept(cmd.Context(), s.rootHash, args[0])
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return fmt.Errorf("no accept of %s in %s", args[0], s.target.root)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "accept withdrawn: %s\n", args[0])
 			return nil
@@ -365,6 +356,33 @@ func newSecurityTrustRevokeCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "config file (default ~/.observer/config.toml)")
 	cmd.Flags().StringVar(&dir, "dir", "", "the repository directory (default: the working directory)")
 	return cmd
+}
+
+// noTrustAcceptError is securityTrustRevoke's answer when the repository
+// holds no accept of the digest.
+type noTrustAcceptError struct{ digest, root string }
+
+func (e *noTrustAcceptError) Error() string {
+	return fmt.Sprintf("no accept of %s in %s", e.digest, e.root)
+}
+
+// securityTrustRevoke is `security trust revoke` (and POST
+// /api/security/trust/revoke): withdraw the accept of one command digest in
+// the repository at dir. It returns the repository root.
+func securityTrustRevoke(ctx context.Context, configPath, dir, digest string) (string, error) {
+	s, err := openTrustCmd(ctx, configPath, dir)
+	if err != nil {
+		return "", err
+	}
+	defer s.close()
+	ok, err := s.st.RevokeSecTrustAccept(ctx, s.rootHash, digest)
+	if err != nil {
+		return s.target.root, err
+	}
+	if !ok {
+		return s.target.root, &noTrustAcceptError{digest: digest, root: s.target.root}
+	}
+	return s.target.root, nil
 }
 
 // securityTrustSubcommands are the trust verbs under `observer security`.

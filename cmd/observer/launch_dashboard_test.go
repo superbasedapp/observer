@@ -332,8 +332,8 @@ func TestDashboardOpenCodeInstallUsesOfficialLinuxInstaller(t *testing.T) {
 	if !ok {
 		t.Fatal("opencode Linux install plan missing")
 	}
-	if got.Display != "curl -fsSL https://opencode.ai/install | bash" {
-		t.Fatalf("opencode plan = %q, want official user installer", got.Display)
+	if got.Display != "curl -fsSL https://opencode.ai/v2/install | bash" {
+		t.Fatalf("opencode plan = %q, want the official OpenCode 2 user installer", got.Display)
 	}
 }
 

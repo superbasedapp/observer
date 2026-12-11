@@ -970,3 +970,27 @@ func TestTerminalSessionsIncludesFreshEnabled(t *testing.T) {
 		}
 	}
 }
+
+// TestTerminalLaunchModelsOpenCodeFree: on a machine with no OpenCode
+// history the picker still offers the free Zen models (Source "free") and
+// carries the note on how Observer carries them (no prompt checks on the
+// free route, keyed counted as paid).
+func TestTerminalLaunchModelsOpenCodeFree(t *testing.T) {
+	s := newLaunchTestServerWithRecentModels(t, &fakeLaunchManager{}, fakeRecentModels(nil))
+	rec := getTerminalLaunchModels(t, s.Handler(), "opencode")
+	var out terminalLaunchModelsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, m := range out.Models {
+		found = found || (m.Model == "opencode/big-pickle" && m.Source == "free")
+	}
+	if !found || len(out.Notes) != 1 || !strings.Contains(out.Notes[0], "cannot check prompts") || !strings.Contains(out.Notes[0], "paid") {
+		t.Fatalf("out = %+v", out)
+	}
+	rec = getTerminalLaunchModels(t, s.Handler(), "claude-code")
+	if strings.Contains(rec.Body.String(), `"notes"`) {
+		t.Fatalf("claude-code carries notes: %s", rec.Body.String())
+	}
+}

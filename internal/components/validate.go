@@ -27,6 +27,13 @@ func validateRows(rows []Component, arts []ArtifactComponent) []string {
 	add := func(format string, a ...any) { p = append(p, fmt.Sprintf(format, a...)) }
 
 	ids := validateIDs(add, rows, arts)
+	// A retired id (retired.go) never comes back as a live row: the
+	// readers that meet it in an old policy or ceiling call it retired.
+	for _, id := range RetiredIDs() {
+		if _, live := ids[id]; live {
+			add("%s: id is retired (removed in %s) and cannot be a catalog row again", id, retiredIDs[id])
+		}
+	}
 	// Package ownership is unique per binary (a package can serve the node
 	// obs component and the org selfobs component, never two node rows).
 	owner := map[ownKey]string{}

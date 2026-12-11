@@ -20,7 +20,7 @@ import type { Tone } from "../lib/tone";
 // option below is how a viewer finds those sessions on purpose.
 
 /** The closed execution-location vocabulary (models.Execution*). */
-export type ExecutionLocation = "local" | "vendor_cloud" | "customer_worker";
+export type ExecutionLocation = "local" | "vendor_cloud" | "customer_worker" | "hosted_sandbox";
 
 type ExecutionMeta = {
   /** Short pill text. */
@@ -50,14 +50,19 @@ const EXECUTION_META: Record<ExecutionLocation, ExecutionMeta> = {
     gloss: "The agent ran on compute your organization operates for the vendor (a self-hosted worker or runner).",
     tone: "accent",
   },
+  hosted_sandbox: {
+    label: "sandbox",
+    gloss: "The agent ran in a hosted sandbox box launched from this machine (a SandHold node, E2B, Modal, Vercel Sandbox or your organization's gateway), not on this machine.",
+    tone: "info",
+  },
 };
 
 /** The ordered vocabulary, for pickers and tests. */
-export const EXECUTION_LOCATIONS: readonly ExecutionLocation[] = ["local", "vendor_cloud", "customer_worker"];
+export const EXECUTION_LOCATIONS: readonly ExecutionLocation[] = ["local", "vendor_cloud", "customer_worker", "hosted_sandbox"];
 
 /** isExecutionLocation narrows an arbitrary string to the closed vocabulary. */
 export function isExecutionLocation(v: string | null | undefined): v is ExecutionLocation {
-  return v === "local" || v === "vendor_cloud" || v === "customer_worker";
+  return v === "local" || v === "vendor_cloud" || v === "customer_worker" || v === "hosted_sandbox";
 }
 
 /** executionLocationLabel is the short label for a location, "unknown" for anything else. */
@@ -81,6 +86,7 @@ export const EXECUTION_FILTER_OPTIONS: ReadonlyArray<{ value: ExecutionFilterVal
   { value: "local", label: "local - this machine" },
   { value: "vendor_cloud", label: "cloud - vendor sandbox" },
   { value: "customer_worker", label: "worker - your compute" },
+  { value: "hosted_sandbox", label: "sandbox - a hosted box" },
   { value: "unknown", label: "unknown - not recorded" },
 ];
 

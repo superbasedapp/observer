@@ -117,6 +117,10 @@ type LaunchSpec struct {
 	Remote    string `json:"remote,omitempty"`
 	Branch    string `json:"branch,omitempty"`
 	Model     string `json:"model,omitempty"`
+	// Profile is the SandHold sandbox profile for a --sandbox sandhold
+	// launch (the New Terminal picker's sandbox_profile); "" takes the
+	// configured default. Additive.
+	Profile string `json:"profile,omitempty"`
 	// AgentEnv and AgentEnvSession are the client's agent-session hint
 	// (lane cli-2): the client found an agent session's environment marker
 	// (procmodel.SessionTokenEnvKeys) in its own environment, and the
@@ -141,10 +145,19 @@ type RunInfo struct {
 	EndReason  string `json:"end_reason,omitempty"`
 	Sandboxed  bool   `json:"sandboxed"`
 	Backend    string `json:"backend,omitempty"`
-	Isolation  string `json:"isolation,omitempty"`
-	Capture    string `json:"capture,omitempty"`
-	LaunchedAt string `json:"launched_at,omitempty"`
-	EndedAt    string `json:"ended_at,omitempty"`
+	// Isolation is the isolation the run's box got. For a backend whose
+	// node says what it made (a SandHold node), it is the node's own tier
+	// word (shared, shielded, sealed, vault), with Network (none, limited,
+	// open) and RunsOn beside it; IsolationPending says the node has not
+	// said yet, and Isolation is then empty rather than a guess. For every
+	// other backend it is Observer's recorded isolation class.
+	Isolation        string `json:"isolation,omitempty"`
+	Network          string `json:"network,omitempty"`
+	RunsOn           string `json:"runs_on,omitempty"`
+	IsolationPending bool   `json:"isolation_pending,omitempty"`
+	Capture          string `json:"capture,omitempty"`
+	LaunchedAt       string `json:"launched_at,omitempty"`
+	EndedAt          string `json:"ended_at,omitempty"`
 	// Initiator is who started the run (lane cli-2, migration 220):
 	// human_dashboard, human_cli or agent; "" when not recorded.
 	Initiator string `json:"initiator,omitempty"`

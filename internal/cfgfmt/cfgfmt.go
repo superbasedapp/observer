@@ -116,6 +116,15 @@ type Options struct {
 	// ForbidReserialize makes an edit that cannot be done surgically fail
 	// with ErrNeedsReserialize instead of re-serializing the document.
 	ForbidReserialize bool
+	// StrictTables (TOML) refuses a surgical edit that would define a table
+	// twice in a way TOML 1.0 forbids but a lenient decoder still reads: a
+	// [header] for a table dotted keys define (TOMLDefinedTwice). The engine
+	// then tries its next spelling, a dotted key in place of a new
+	// [header].
+	StrictTables bool
+	// KeepCommentsAboveDeletedKeys (TOML) keeps the comment lines directly
+	// above a deleted key/value; by default they go with it.
+	KeepCommentsAboveDeletedKeys bool
 }
 
 // Limits the engines enforce on every input (hostile-input guard).

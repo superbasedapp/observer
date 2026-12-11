@@ -47,6 +47,7 @@ func TestAuthorizeTable(t *testing.T) {
 		{"ops issues the envelope when fresh", RoleOps, ActionIssueAvailability, fresh, Decision{Allowed: true}},
 		{"admin issues the envelope when fresh", RoleAdmin, ActionIssueAvailability, fresh, Decision{Allowed: true}},
 		{"issue refused when stale", RoleAdmin, ActionIssueAvailability, stale, Decision{Code: CodeReauthRequired}},
+		{"support approves its own device login", RoleSupport, ActionApproveDevice, stale, Decision{Allowed: true}},
 		{"unknown role", Role("root"), ActionReadSelf, fresh, Decision{Code: CodeForbiddenRole}},
 		{"unknown action", RoleAdmin, Action("orgs.delete"), fresh, Decision{Code: CodeUnknownAction}},
 	}
@@ -66,10 +67,15 @@ func TestEveryActionHasOneRule(t *testing.T) {
 	t.Parallel()
 	// A support sign-in is held to the mutation rule: it mints a credential
 	// for a tenant (design m6.0 4.9, the claim only with a fresh assertion).
-	mutations := map[Action]bool{ActionWriteAvailability: true, ActionSupportSignIn: true, ActionWriteTeamAllowlist: true, ActionIssueAvailability: true}
+	mutations := map[Action]bool{ActionWriteAvailability: true, ActionSupportSignIn: true, ActionWriteTeamAllowlist: true, ActionIssueAvailability: true, ActionResumeDeletion: true}
 	all := []Action{
 		ActionReadSelf, ActionSignOut, ActionReadLog, ActionReadAvailability, ActionWriteAvailability, ActionSupportSignIn,
 		ActionReadDeletions, ActionReadTeamAllowlist, ActionWriteTeamAllowlist, ActionReadOrgs, ActionIssueAvailability,
+		// Not in mutations: the approval's finish route verifies a new
+		// passkey assertion of its own (api/staffdevice.go).
+		ActionApproveDevice,
+		// The web twins of `staff credentials` and `deletions resume`.
+		ActionReadStaff, ActionResumeDeletion,
 	}
 	for _, a := range all {
 		n := 0

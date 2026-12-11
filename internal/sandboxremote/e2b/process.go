@@ -215,9 +215,11 @@ type process struct {
 	// stderr receives a non-PTY process's stderr (nil discards it).
 	stderr io.Writer
 
-	mu      sync.Mutex
-	pid     uint32
-	code    int
+	mu   sync.Mutex
+	pid  uint32
+	code int
+	// ended: the process's own end event came (its exit code is real).
+	ended   bool
 	err     error
 	started chan struct{}
 	done    chan struct{}
@@ -249,6 +251,16 @@ func (p *process) readEvents(r *bufio.Reader, out *io.PipeWriter, token string) 
 			p.mu.Unlock()
 			if es.Error != nil {
 				finish(code, fmt.Errorf("e2b: %s: %s", es.Error.Code, sandboxremote.Redact(es.Error.Message, []string{p.c.o.APIKey, token})))
+				return
+			}
+			p.mu.Lock()
+			ended := p.ended
+			p.mu.Unlock()
+			if !ended {
+				// A clean end of the stream is not the process's end: with
+				// no end event its exit code is unknown and it may still
+				// run, so this is never read as the agent's end.
+				finish(-1, errors.New("e2b: the process stream ended without the process's end event"))
 				return
 			}
 			finish(code, nil)
@@ -293,6 +305,7 @@ func (p *process) readEvents(r *bufio.Reader, out *io.PipeWriter, token string) 
 		case ev.Event.End != nil:
 			p.mu.Lock()
 			p.code = int(ev.Event.End.ExitCode)
+			p.ended = true
 			p.mu.Unlock()
 			select {
 			case <-p.started:

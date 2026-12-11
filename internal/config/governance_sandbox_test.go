@@ -99,6 +99,27 @@ func TestGovernanceSandboxPins(t *testing.T) {
 			want: []any{0, "terminal.sandbox.egress_allow_hosts"},
 		},
 		{
+			name:  "agent-run hosts: an applied pin marks the list as the organization's",
+			setup: func(c *Config) { c.Terminal.Sandbox.EgressAllowHosts = []string{"pypi.org", "registry.npmjs.org"} },
+			pins:  map[string]any{"terminal.sandbox.egress_allow_hosts": []any{"registry.npmjs.org"}},
+			check: func(c Config) any { return c.Terminal.Sandbox.PinnedEgressHosts },
+			want:  true,
+		},
+		{
+			name:  "agent-run hosts: an emptied pin marks it too",
+			setup: func(c *Config) { c.Terminal.Sandbox.EgressAllowHosts = []string{"pypi.org"} },
+			pins:  map[string]any{"terminal.sandbox.egress_allow_hosts": []any{"registry.npmjs.org"}},
+			check: func(c Config) any { return c.Terminal.Sandbox.PinnedEgressHosts },
+			want:  true,
+		},
+		{
+			name:  "agent-run hosts: no pin, no mark",
+			setup: func(c *Config) { c.Terminal.Sandbox.EgressAllowHosts = []string{"pypi.org"} },
+			pins:  map[string]any{"terminal.sandbox.mask_paths": []any{"/b"}},
+			check: func(c Config) any { return c.Terminal.Sandbox.PinnedEgressHosts },
+			want:  false,
+		},
+		{
 			name:  "masks are added",
 			setup: func(c *Config) { c.Terminal.Sandbox.MaskPaths = []string{"/a"} },
 			pins:  map[string]any{"terminal.sandbox.mask_paths": []any{"/b"}},

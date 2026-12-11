@@ -1,6 +1,7 @@
 import { useId, useMemo } from "react";
 import { TONE_COLOR, vocabTone } from "../../lib/vocabDef";
 import { SPAN_KIND } from "../../lib/obsVocab";
+import { activatesOnKey } from "../../lib/tableKeys";
 
 // AgentGraphSvg (promoted from web2/src/pages/obs/, B5-0; web2 keeps a
 // re-export shim) — shared, hand-rolled, dependency-free SVG renderer for the
@@ -63,7 +64,10 @@ export function AgentGraphSvg({
         height={layout.height}
         viewBox={`0 0 ${layout.width} ${layout.height}`}
         className="block"
-        role="img"
+        // role="img" makes every child presentational, which would hide the
+        // clickable node buttons from assistive tech: a graph whose nodes
+        // act is a group of buttons instead.
+        role={onNodeClick ? "group" : "img"}
         aria-label="Agent graph"
       >
         <defs>
@@ -160,6 +164,27 @@ export function AgentGraphSvg({
               key={n.id}
               transform={`translate(${n.x},${n.y})`}
               onClick={onNodeClick ? () => onNodeClick(n.id) : undefined}
+              // A clickable node is a keyboard button too: a tab stop that
+              // Enter / Space select, named by the node, with its selected
+              // state (shared/lib/tableKeys.ts activation rule).
+              role={onNodeClick ? "button" : undefined}
+              tabIndex={onNodeClick ? 0 : undefined}
+              aria-pressed={onNodeClick ? active : undefined}
+              aria-label={
+                onNodeClick
+                  ? `${n.name || n.kind || "span"}${n.sub ? `, ${n.sub}` : ""}, ${n.count} calls, ${n.errorCount} error${n.errorCount === 1 ? "" : "s"}`
+                  : undefined
+              }
+              onKeyDown={
+                onNodeClick
+                  ? (e) => {
+                      if (!activatesOnKey({ key: e.key, onSelf: e.target === e.currentTarget, repeat: e.repeat, modified: e.ctrlKey || e.metaKey || e.altKey })) return;
+                      e.preventDefault();
+                      onNodeClick(n.id);
+                    }
+                  : undefined
+              }
+              className={onNodeClick ? "focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" : undefined}
               style={{ cursor: onNodeClick ? "pointer" : "default" }}
             >
               <title>

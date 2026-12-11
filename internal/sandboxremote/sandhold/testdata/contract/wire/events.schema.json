@@ -1,0 +1,1909 @@
+{
+  "$defs": {
+    "api.exec": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "cmd": {
+          "type": "string"
+        },
+        "exit": {
+          "type": "integer"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "api.file.get": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "api.file.put": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "type": "object"
+    },
+    "api.network.changed": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "hosts": {
+          "type": "array"
+        },
+        "op": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "api.preview.issued": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "api.preview.revoked": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "api.pty.close": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "api.pty.open": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "cmd": {
+          "type": "string"
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "api.secrets.set": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "names": {
+          "type": "array"
+        }
+      },
+      "required": [
+        "names"
+      ],
+      "type": "object"
+    },
+    "api.timeout.changed": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "seconds": {
+          "type": "integer"
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "ask": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "ask": {
+          "type": "string"
+        },
+        "default": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array"
+        },
+        "question": {
+          "type": "string"
+        },
+        "timeoutSeconds": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "ask",
+        "question"
+      ],
+      "type": "object"
+    },
+    "ask.answered": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "argvHash": {
+          "type": "string"
+        },
+        "ask": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "timedOut": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "answer",
+        "ask"
+      ],
+      "type": "object"
+    },
+    "fs.changed": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "changes": {
+          "type": "array"
+        },
+        "dropped": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "changes"
+      ],
+      "type": "object"
+    },
+    "intent.begin": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "intent.end": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "net.connect": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "argvHash": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "allowed",
+        "host"
+      ],
+      "type": "object"
+    },
+    "net.dns": {
+      "additionalProperties": false,
+      "properties": {
+        "allowed": {
+          "type": "boolean"
+        },
+        "argvHash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "allowed",
+        "name"
+      ],
+      "type": "object"
+    },
+    "net.http_rule": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "verdict"
+      ],
+      "type": "object"
+    },
+    "net.listen": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "argvHash": {
+          "type": "string"
+        },
+        "comm": {
+          "type": "string"
+        },
+        "existing": {
+          "type": "boolean"
+        },
+        "op": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "proto": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "port"
+      ],
+      "type": "object"
+    },
+    "net.refused": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "comm": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "reason"
+      ],
+      "type": "object"
+    },
+    "notify": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "level": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "ops.break_glass": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "incident": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ops.grant.ended": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "grant": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "grant"
+      ],
+      "type": "object"
+    },
+    "ops.grant.started": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "grant": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "scope": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "grant",
+        "until"
+      ],
+      "type": "object"
+    },
+    "ops.read": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "breakGlass": {
+          "type": "string"
+        },
+        "grant": {
+          "type": "string"
+        },
+        "operator": {
+          "type": "string"
+        },
+        "what": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "operator",
+        "what"
+      ],
+      "type": "object"
+    },
+    "proc.exited": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "code": {
+          "type": "integer"
+        },
+        "comm": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": "integer"
+        },
+        "peakMemoryBytes": {
+          "type": "integer"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "signal": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid"
+      ],
+      "type": "object"
+    },
+    "proc.limit_hit": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "string"
+        },
+        "max": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "limit"
+      ],
+      "type": "object"
+    },
+    "proc.oom_killed": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "comm": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "limitBytes": {
+          "type": "integer"
+        },
+        "pid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "type": "object"
+    },
+    "proc.started": {
+      "additionalProperties": false,
+      "properties": {
+        "argv": {
+          "type": "string"
+        },
+        "argvHash": {
+          "type": "string"
+        },
+        "comm": {
+          "type": "string"
+        },
+        "exe": {
+          "type": "string"
+        },
+        "existing": {
+          "type": "boolean"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "ppid": {
+          "type": "integer"
+        },
+        "uid": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "pid"
+      ],
+      "type": "object"
+    },
+    "progress": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "percent": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "percent"
+      ],
+      "type": "object"
+    },
+    "res.idle": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "idleSeconds": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "idleSeconds"
+      ],
+      "type": "object"
+    },
+    "res.pressure": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "forSeconds": {
+          "type": "integer"
+        },
+        "pct": {
+          "type": "number"
+        },
+        "resource": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "pct",
+        "resource"
+      ],
+      "type": "object"
+    },
+    "res.sample": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "cpuCount": {
+          "type": "integer"
+        },
+        "cpuPct": {
+          "type": "number"
+        },
+        "diskBytes": {
+          "type": "integer"
+        },
+        "ioReadBytes": {
+          "type": "integer"
+        },
+        "ioWriteBytes": {
+          "type": "integer"
+        },
+        "memBytes": {
+          "type": "integer"
+        },
+        "memLimitBytes": {
+          "type": "integer"
+        },
+        "pids": {
+          "type": "integer"
+        },
+        "rxBytes": {
+          "type": "integer"
+        },
+        "txBytes": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "cpuPct",
+        "memBytes"
+      ],
+      "type": "object"
+    },
+    "sbx.created": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "image": {
+          "type": "string"
+        },
+        "via": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "image"
+      ],
+      "type": "object"
+    },
+    "sbx.ended": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "type": "object"
+    },
+    "sbx.expiring": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "endsAt": {
+          "type": "string"
+        },
+        "leadSeconds": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "endsAt",
+        "leadSeconds"
+      ],
+      "type": "object"
+    },
+    "sbx.paused": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "sbx.ready": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "isolation": {
+          "type": "string"
+        },
+        "ms": {
+          "type": "number"
+        },
+        "network": {
+          "type": "string"
+        },
+        "placed": {
+          "type": "string"
+        },
+        "runsOn": {
+          "type": "string"
+        },
+        "start": {
+          "type": "string"
+        },
+        "timeoutSeconds": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start"
+      ],
+      "type": "object"
+    },
+    "sbx.resumed": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [],
+      "type": "object"
+    },
+    "secret.placeholder_leak": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host"
+      ],
+      "type": "object"
+    },
+    "secret.swapped": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "host": {
+          "type": "string"
+        },
+        "in": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host"
+      ],
+      "type": "object"
+    },
+    "wire.dropped": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "types": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "count"
+      ],
+      "type": "object"
+    },
+    "wire.erased": {
+      "additionalProperties": false,
+      "properties": {
+        "argvHash": {
+          "type": "string"
+        },
+        "fromSeq": {
+          "type": "integer"
+        },
+        "toSeq": {
+          "type": "integer"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "fromSeq",
+        "toSeq"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://sandhold.dev/contract/wire/events.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.exec"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.exec"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.file.get"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.file.get"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.file.put"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.file.put"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.network.changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.network.changed"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.preview.issued"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.preview.issued"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.preview.revoked"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.preview.revoked"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.pty.close"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.pty.close"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.pty.open"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.pty.open"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.secrets.set"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.secrets.set"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "api.timeout.changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/api.timeout.changed"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ask"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/ask"
+          },
+          "observer": {
+            "enum": [
+              "sandbox:sdk",
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ask.answered"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/ask.answered"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "fs.changed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/fs.changed"
+          },
+          "observer": {
+            "enum": [
+              "sandbox:execd",
+              "sandbox:jaild"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "intent.begin"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/intent.begin"
+          },
+          "observer": {
+            "enum": [
+              "host:api",
+              "sandbox:sdk"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "intent.end"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/intent.end"
+          },
+          "observer": {
+            "enum": [
+              "host:api",
+              "sandbox:sdk"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "net.connect"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/net.connect"
+          },
+          "observer": {
+            "enum": [
+              "host:egress"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "net.dns"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/net.dns"
+          },
+          "observer": {
+            "enum": [
+              "host:egress"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "net.http_rule"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/net.http_rule"
+          },
+          "observer": {
+            "enum": [
+              "host:egress"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "net.listen"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/net.listen"
+          },
+          "observer": {
+            "enum": [
+              "sandbox:execd",
+              "sandbox:jaild"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "net.refused"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/net.refused"
+          },
+          "observer": {
+            "enum": [
+              "host:egress"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "notify"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/notify"
+          },
+          "observer": {
+            "enum": [
+              "sandbox:sdk",
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ops.break_glass"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/ops.break_glass"
+          },
+          "observer": {
+            "enum": [
+              "host:ops"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ops.grant.ended"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/ops.grant.ended"
+          },
+          "observer": {
+            "enum": [
+              "host:ops"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ops.grant.started"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/ops.grant.started"
+          },
+          "observer": {
+            "enum": [
+              "host:ops"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ops.read"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/ops.read"
+          },
+          "observer": {
+            "enum": [
+              "host:ops"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "proc.exited"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/proc.exited"
+          },
+          "observer": {
+            "enum": [
+              "sandbox:execd",
+              "sandbox:jaild",
+              "host:cgroup"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "proc.limit_hit"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/proc.limit_hit"
+          },
+          "observer": {
+            "enum": [
+              "host:cgroup"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "proc.oom_killed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/proc.oom_killed"
+          },
+          "observer": {
+            "enum": [
+              "host:cgroup",
+              "sandbox:execd"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "proc.started"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/proc.started"
+          },
+          "observer": {
+            "enum": [
+              "sandbox:execd",
+              "sandbox:jaild",
+              "host:cgroup"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "progress"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/progress"
+          },
+          "observer": {
+            "enum": [
+              "sandbox:sdk"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "res.idle"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/res.idle"
+          },
+          "observer": {
+            "enum": [
+              "host:cgroup"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "res.pressure"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/res.pressure"
+          },
+          "observer": {
+            "enum": [
+              "host:cgroup"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "res.sample"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/res.sample"
+          },
+          "observer": {
+            "enum": [
+              "host:cgroup"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "sbx.created"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/sbx.created"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "sbx.ended"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/sbx.ended"
+          },
+          "observer": {
+            "enum": [
+              "host:api",
+              "host:engine"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "sbx.expiring"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/sbx.expiring"
+          },
+          "observer": {
+            "enum": [
+              "host:engine"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "sbx.paused"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/sbx.paused"
+          },
+          "observer": {
+            "enum": [
+              "host:api",
+              "host:engine"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "sbx.ready"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/sbx.ready"
+          },
+          "observer": {
+            "enum": [
+              "host:api"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "sbx.resumed"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/sbx.resumed"
+          },
+          "observer": {
+            "enum": [
+              "host:api",
+              "host:engine"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "secret.placeholder_leak"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/secret.placeholder_leak"
+          },
+          "observer": {
+            "enum": [
+              "host:egress"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "secret.swapped"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/secret.swapped"
+          },
+          "observer": {
+            "enum": [
+              "host:egress"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "wire.dropped"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/wire.dropped"
+          },
+          "observer": {
+            "enum": [
+              "host:wire"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "wire.erased"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "data": {
+            "$ref": "#/$defs/wire.erased"
+          },
+          "observer": {
+            "enum": [
+              "host:wire"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "description": "An event must also match envelope.schema.json. Generated by control/internal/wire TestEventsSchemaFromCatalog; do not edit by hand.",
+  "properties": {
+    "type": {
+      "enum": [
+        "api.exec",
+        "api.file.get",
+        "api.file.put",
+        "api.network.changed",
+        "api.preview.issued",
+        "api.preview.revoked",
+        "api.pty.close",
+        "api.pty.open",
+        "api.secrets.set",
+        "api.timeout.changed",
+        "ask",
+        "ask.answered",
+        "fs.changed",
+        "intent.begin",
+        "intent.end",
+        "net.connect",
+        "net.dns",
+        "net.http_rule",
+        "net.listen",
+        "net.refused",
+        "notify",
+        "ops.break_glass",
+        "ops.grant.ended",
+        "ops.grant.started",
+        "ops.read",
+        "proc.exited",
+        "proc.limit_hit",
+        "proc.oom_killed",
+        "proc.started",
+        "progress",
+        "res.idle",
+        "res.pressure",
+        "res.sample",
+        "sbx.created",
+        "sbx.ended",
+        "sbx.expiring",
+        "sbx.paused",
+        "sbx.ready",
+        "sbx.resumed",
+        "secret.placeholder_leak",
+        "secret.swapped",
+        "wire.dropped",
+        "wire.erased"
+      ]
+    }
+  },
+  "required": [
+    "type",
+    "data",
+    "observer"
+  ],
+  "title": "SandHold Wire v1 event data by type (generated from types.json)",
+  "type": "object"
+}

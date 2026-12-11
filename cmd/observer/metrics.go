@@ -65,6 +65,6 @@ func newMetricsCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml")
 	cmd.Flags().IntVar(&port, "port", 9090, "Port to listen on (ignored if --addr is set)")
 	cmd.Flags().StringVar(&addr, "addr", "", "Listen address (e.g. 127.0.0.1:9090)")
-	cmd.Flags().IntVar(&window, "window-minutes", 5, "Cost rollup window in minutes (appears as the `window` label)")
+	cmd.Flags().IntVar(&window, "window-minutes", 5, "Cost rollup window in minutes (appears as the 'window' label)")
 	return cmd
 }

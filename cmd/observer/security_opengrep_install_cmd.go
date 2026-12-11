@@ -128,14 +128,20 @@ func newCodeRefreshCmd() *cobra.Command {
 				return err
 			}
 			defer e.cleanup()
-			rep := e.refreshCodeContent(cmd.Context())
-			w := cmd.OutOrStdout()
-			fmt.Fprintf(w, "source: %s\nrule pack: %s\nengine: %s\n", rep.Source, rep.Pack, rep.Engine)
-			fmt.Fprintf(w, "in use: %s %s (%s)\n", e.pack.Pack.Manifest.ID, e.pack.Pack.Version(), e.pack.Source)
-			if e.pack.Note != "" {
-				fmt.Fprintln(w, "note:", e.pack.Note)
-			}
-			return rep.Err
+			return writeCodeRefresh(cmd.Context(), cmd.OutOrStdout(), e)
 		},
 	}
+}
+
+// writeCodeRefresh is `security code refresh`: it fetches the signed rule
+// pack and engine pins now and writes what it did. The dashboard's POST
+// /api/security/code/refresh runs it as a job.
+func writeCodeRefresh(ctx context.Context, w io.Writer, e *codeEnv) error {
+	rep := e.refreshCodeContent(ctx)
+	fmt.Fprintf(w, "source: %s\nrule pack: %s\nengine: %s\n", rep.Source, rep.Pack, rep.Engine)
+	fmt.Fprintf(w, "in use: %s %s (%s)\n", e.pack.Pack.Manifest.ID, e.pack.Pack.Version(), e.pack.Source)
+	if e.pack.Note != "" {
+		fmt.Fprintln(w, "note:", e.pack.Note)
+	}
+	return rep.Err
 }

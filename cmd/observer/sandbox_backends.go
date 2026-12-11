@@ -389,10 +389,18 @@ func sandboxBackendListWith(cfg config.TerminalSandboxConfig, av sandbox.Availab
 			e.Hint = p.Hint
 			e.GatewayMode, e.Prerequisite = string(p.GatewayMode), p.Prerequisite
 			e.VersionPins = append([]string(nil), p.VersionPins...)
+			for _, t := range p.Tiers {
+				e.Tiers = append(e.Tiers, dashapi.SandboxBackendTier{
+					Tier: t.Tier, Title: t.Title, Class: t.Class, Default: t.Default,
+					Networks: append([]string(nil), t.Networks...), Targets: append([]string(nil), t.Targets...),
+				})
+			}
 		}
-		e.Disclosures = sandboxDisclosuresFor(row, vocab.GatewayMode(e.GatewayMode))
+		dp, probed := drivers[id]
+		e.Disclosures = sandboxDisclosuresSignedIn(row, vocab.GatewayMode(e.GatewayMode), sandboxProbeSignedIn(dp, probed))
 		hostedFillProbeRow(&e, row, cfg, tier)
 		e.Enabled = slices.Contains(listed, id)
+		e.First = len(listed) > 0 && listed[0] == id
 		in := sandboxSelectInputWith(cfg, av, sources, id, tier, drivers)
 		res := sandboxselect.Select(in)
 		if res.Chosen == nil && len(res.Drops) > 0 && res.Drops[0].Verdict == sandboxselect.VerdictDisabledByConfig {

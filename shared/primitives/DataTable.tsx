@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import clsx from "clsx";
 import {
   flexRender,
@@ -13,6 +13,7 @@ import {
 import { Icon } from "./Icon";
 import { InlineLoading, Spinner } from "./Spinner";
 import { Tooltip } from "./Tooltip";
+import { activatesOnKey, ariaSortFor, FOCUS_RING_INSET } from "../lib/tableKeys";
 import {
   ArrowDown,
   ArrowUp,
@@ -356,11 +357,25 @@ export function DataTable<T>({
                 const sorted = h.column.getIsSorted();
                 const right = h.column.columnDef.meta?.align === "right";
                 const pinLeft = isGroup ? undefined : pins.left.get(h.column.id);
+                const toggleSort = canSort ? h.column.getToggleSortingHandler() : undefined;
                 return (
                   <th
                     key={h.id}
                     colSpan={span}
                     scope={isGroup ? "colgroup" : undefined}
+                    // A sortable header is a tab stop that Enter / Space
+                    // sort, and says its sort state (lib/tableKeys.ts).
+                    aria-sort={canSort ? ariaSortFor(sorted) : undefined}
+                    tabIndex={canSort ? 0 : undefined}
+                    onKeyDown={
+                      toggleSort
+                        ? (e: KeyboardEvent<HTMLTableCellElement>) => {
+                            if (!activatesOnKey(keyFacts(e))) return;
+                            e.preventDefault();
+                            toggleSort(e);
+                          }
+                        : undefined
+                    }
                     className={clsx(
                       "group/th whitespace-nowrap bg-bg-2 py-head font-medium",
                       isGroup ? "px-cell text-center text-fg-2" : right ? "px-cell-num text-right" : "px-cell",
@@ -369,10 +384,10 @@ export function DataTable<T>({
                       // sticky too, so it sits above both other layers.
                       pinLeft != null && (stickyHeader ? "sticky z-20" : "sticky z-[2]"),
                       pinLeft != null && pinDivider && pins.last === h.column.id && PIN_DIVIDER,
-                      canSort && "cursor-pointer select-none hover:text-fg-1",
+                      canSort && ["cursor-pointer select-none hover:text-fg-1", FOCUS_RING_INSET],
                     )}
                     style={pinLeft != null ? { left: pinLeft } : undefined}
-                    onClick={canSort ? h.column.getToggleSortingHandler() : undefined}
+                    onClick={toggleSort}
                   >
                     <span className="inline-flex max-w-full items-center gap-0.5 align-middle">
                       {flexRender(h.column.columnDef.header, h.getContext())}
@@ -540,10 +555,23 @@ function DataTableRowImpl<T>({ row, striped, extraClass, onRowClick, pins, pinDi
         // the pointer cursor still marks a clickable row.
         "group border-b border-line-1 last:border-b-0 transition-colors hover:bg-bg-3",
         striped && "bg-bg-3/50",
-        onRowClick && "cursor-pointer",
+        onRowClick && ["cursor-pointer focus-visible:bg-bg-3", FOCUS_RING_INSET],
         extraClass,
       )}
       onClick={onRowClick ? () => onRowClick(row.original) : undefined}
+      // A clickable row is a tab stop that Enter / Space open, like a click;
+      // a key on a control inside the row stays that control's
+      // (lib/tableKeys.ts).
+      tabIndex={onRowClick ? 0 : undefined}
+      onKeyDown={
+        onRowClick
+          ? (e: KeyboardEvent<HTMLTableRowElement>) => {
+              if (!activatesOnKey(keyFacts(e))) return;
+              e.preventDefault();
+              onRowClick(row.original);
+            }
+          : undefined
+      }
     >
       {row.getVisibleCells().map((c) => {
         const pinLeft = pins.left.get(c.column.id);
@@ -578,6 +606,16 @@ function DataTableRowImpl<T>({ row, striped, extraClass, onRowClick, pins, pinDi
       })}
     </tr>
   );
+}
+
+// keyFacts reads the activation facts of a keydown on a row / header.
+function keyFacts(e: KeyboardEvent<HTMLElement>) {
+  return {
+    key: e.key,
+    onSelf: e.target === e.currentTarget,
+    repeat: e.repeat,
+    modified: e.ctrlKey || e.metaKey || e.altKey,
+  };
 }
 
 const DataTableRow = memo(DataTableRowImpl, sameRow) as <T>(

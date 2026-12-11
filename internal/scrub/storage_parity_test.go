@@ -11,16 +11,17 @@ import (
 // redact. Values are assembled from pieces so no literal in this file is
 // itself a credential-shaped string a repository secret scanner trips on.
 var storageParitySamples = map[string]string{
-	"github_pat":        "ghp_" + strings.Repeat("Ab1", 8),
-	"github_pat_fine":   "github_pat_11" + strings.Repeat("AbC1_", 6),
-	"gcp_api_key":       "AIza" + strings.Repeat("x", 35),
-	"slack_token":       "xoxb-" + "1234567890-abcdefghij",
-	"aws_access_key":    "AKIA" + "ABCDEFGHIJKLMNOP",
-	"api_key_prefixed":  "sk-" + strings.Repeat("q", 24),
-	"api_key_named":     "api_key" + strings.Repeat("Z", 24),
-	"bearer_token":      "Bearer " + "abcdefgh" + strings.Repeat("9", 8),
-	"jwt":               "eyJ" + strings.Repeat("h", 12) + ".eyJ" + strings.Repeat("p", 12) + "." + strings.Repeat("s", 12),
-	"private_key_block": "-----BEGIN " + "RSA PRIVATE KEY-----\n" + strings.Repeat("QUJD", 16) + "\n-----END " + "RSA PRIVATE KEY-----",
+	"github_pat":             "ghp_" + strings.Repeat("Ab1", 8),
+	"github_pat_fine":        "github_pat_11" + strings.Repeat("AbC1_", 6),
+	"gcp_api_key":            "AIza" + strings.Repeat("x", 35),
+	"superbased_gateway_key": "sbo-" + "vk-" + strings.Repeat("Q7", 26),
+	"slack_token":            "xoxb-" + "1234567890-abcdefghij",
+	"aws_access_key":         "AKIA" + "ABCDEFGHIJKLMNOP",
+	"api_key_prefixed":       "sk-" + strings.Repeat("q", 24),
+	"api_key_named":          "api_key" + strings.Repeat("Z", 24),
+	"bearer_token":           "Bearer " + "abcdefgh" + strings.Repeat("9", 8),
+	"jwt":                    "eyJ" + strings.Repeat("h", 12) + ".eyJ" + strings.Repeat("p", 12) + "." + strings.Repeat("s", 12),
+	"private_key_block":      "-----BEGIN " + "RSA PRIVATE KEY-----\n" + strings.Repeat("QUJD", 16) + "\n-----END " + "RSA PRIVATE KEY-----",
 }
 
 // storageParityExempt names every SECRET-class typed detector the storage

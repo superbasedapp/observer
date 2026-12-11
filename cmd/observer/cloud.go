@@ -125,7 +125,12 @@ func newCloudCmd() *cobra.Command {
 		newCloudLogoutCmd(),
 		newCloudDeleteAccountCmd(),
 		newCloudRelayCmd(),
+		newCloudUsageCmd(),
+		newCloudOrgsCmd(),
 	)
+	// The console's account pages (devices, org, billing, account, exports,
+	// machines) as verbs: cloud_account_verbs.go.
+	installCloudAccountVerbs(cmd)
 	return cmd
 }
 

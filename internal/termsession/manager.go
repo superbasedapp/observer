@@ -29,6 +29,10 @@ var (
 	// 409-shaped. Once the winner has registered, a subsequent same-label Create
 	// returns the LIVE handle (idempotent) instead of this error.
 	ErrSetupInFlight = errors.New("termsession: a setup session of this kind is already starting")
+	// ErrSetupOpen is returned by Create for a Spec.SetupExclusive setup
+	// session when one of its label is still live: the second request is
+	// refused (409-shaped) rather than handed the live handle.
+	ErrSetupOpen = errors.New("termsession: a setup session of this kind is already open")
 	// ErrNotFound is returned by Subscribe/AcquireWriter*/Close for an unknown
 	// handle.
 	ErrNotFound = errors.New("termsession: session not found")
@@ -1286,6 +1290,9 @@ func (m *Manager) Create(spec Spec) (string, error) {
 	if setupLabel != "" {
 		if h := m.liveSetupHandleLocked(setupLabel); h != "" {
 			m.mu.Unlock()
+			if spec.SetupExclusive {
+				return "", ErrSetupOpen
+			}
 			return h, nil // reuse the live privileged PTY of this kind
 		}
 		if m.setupPending[setupLabel] {

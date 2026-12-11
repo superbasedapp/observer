@@ -1,0 +1,4627 @@
+{
+  "kind": {
+    "box": true,
+    "files": [
+      "report.md",
+      "findings.sarif"
+    ],
+    "id": "box_assessment",
+    "launchable": true,
+    "mode": "Run by superbased, in a box",
+    "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+    "relaxable": false,
+    "sandbox": "na",
+    "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+    "target": "none",
+    "title": "Scan this code in a sandbox box"
+  },
+  "kind_off": {
+    "box": true,
+    "disabled": "The box assessment is off. Turn on \"Offer the box assessment\" in Settings > Guard > Code security to plan a run; with it off no box is created and no file leaves this machine.",
+    "disabled_code": "box_off",
+    "files": [
+      "report.md",
+      "findings.sarif"
+    ],
+    "id": "box_assessment",
+    "launchable": true,
+    "mode": "Run by superbased, in a box",
+    "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+    "relaxable": false,
+    "sandbox": "na",
+    "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+    "target": "none",
+    "title": "Scan this code in a sandbox box"
+  },
+  "runs": {
+    "canarymissing": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 41,
+            "reason": "engine_canary_missing",
+            "seconds": 7,
+            "status": "unknown",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "unknown: the program's own self-test did not come back, so its result is not counted; 120 files were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": false
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 1997,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "report_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "found3": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 3,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 41,
+            "findings": 3,
+            "seconds": 7,
+            "status": "found",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "3 reported; the program read 41 files, 120 were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": true
+      },
+      "has_data": true,
+      "id": "<id>",
+      "import": {
+        "at": "<time>",
+        "findings": 3,
+        "new": 3,
+        "outcome": "imported",
+        "prepared": 3,
+        "with_lineage": 0
+      },
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 2213,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "imported",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "found3of40": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 3,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 38,
+            "files_given": 40,
+            "findings": 3,
+            "seconds": 7,
+            "skipped": {
+              "binary": 2
+            },
+            "status": "found",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "3 reported in 38 of 40 files; 120 files were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": true
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 2210,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "findings_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "leftover": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": true,
+        "boxes_gone": false,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 41,
+            "seconds": 7,
+            "status": "none_reported",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "no findings reported; the program read 41 files, 120 were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": false
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 2080,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "report_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "many1500": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 48617,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 4,
+        "findings": 1500,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "engine": "fake-scan",
+            "files": 5,
+            "findings": 1500,
+            "status": "found",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "0",
+            "words": "1500 reported"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 4,
+            "files_given": 4,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 5,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": true
+      },
+      "has_data": true,
+      "id": "<id>",
+      "import": {
+        "at": "<time>",
+        "findings": 1500,
+        "new": 1500,
+        "outcome": "imported",
+        "prepared": 1500,
+        "with_lineage": 0
+      },
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 120709,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "imported",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "none38of40": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 38,
+            "files_given": 40,
+            "seconds": 7,
+            "skipped": {
+              "partially_parsed": 1,
+              "too_large": 1
+            },
+            "status": "none_reported",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "no findings reported in 38 of 40 files; 120 files were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": false
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 1951,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "report_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "none41": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 41,
+            "seconds": 7,
+            "status": "none_reported",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "no findings reported; the program read 41 files, 120 were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": false
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 1954,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "report_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "one1": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 37445,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 3,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 1,
+            "engine": "Opengrep",
+            "files": 1,
+            "status": "none_reported",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "no findings reported; the program read 1 file, 1 was copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 3,
+            "files_given": 3,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 3,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": false
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 1947,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "report_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "outcap": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "advice": "Plan a run on a smaller folder.",
+            "copied": 120,
+            "engine": "Opengrep",
+            "reason": "output_cap",
+            "seconds": 31,
+            "status": "unknown",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "unknown: the program printed more than 32 MiB, so none of its findings are listed here; 120 files were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": false
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 2032,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "report_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "posturerefused": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 0,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 0,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": false,
+          "code": "box_posture_network",
+          "isolation": "hw_vm",
+          "network": "open",
+          "reason": "The sandbox gave the box network open, wider than the none asked for."
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "reason": "posture_refused",
+            "status": "not_run",
+            "step": "sast",
+            "title": "Code rules",
+            "words": "not run: the box got more network or less isolation than asked, so it was deleted before any file went in"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_why": "posture_refused",
+        "stop_words": "the box got more network or less isolation than asked, so it was deleted before any file went in"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": false
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 2068,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "report_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "timeout": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "advice": "Plan a run on a smaller folder.",
+            "copied": 120,
+            "engine": "Opengrep",
+            "reason": "timeout",
+            "seconds": 900,
+            "status": "unknown",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "unknown: it did not finish in time; 120 files were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": false
+      },
+      "has_data": true,
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 1980,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "report_ready",
+      "tenancy": "unresolved",
+      "tool": ""
+    }
+  },
+  "reports": {
+    "found3": "# Box assessment: app\n\nRun `<run>`, started <time> UTC.\n\n## What this is\n\nObserver copied 120 files (38.4 KiB) of this project into a box on Fake Sandbox Co, a box whose network and isolation it read back before any file went in, and ran its own scanner there. No agent ran, and no model key, sign-in file or cloud credential went anywhere.\n\n## Result by step\n\n| Step | Where | Result |\n|---|---|---|\n| Code rules (Opengrep 1.12.1) | scan box | 3 reported; the program read 41 files, 120 were copied |\n| Secrets in files (Observer detectors) | this machine | no findings reported |\n\n## What this does not show\n\n- No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.\n- The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.\n- Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.\n- Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.\n- Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.\n- Files in a language the rules do not cover are copied but not looked at.\n- Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself.\n\n## Findings\n\n### Code rules\n\n- `python.eval-request-input` at `app.py:2` (error). eval of a request value\n- `python.eval-request-input` at `mod001.py:2` (error). eval of a request value\n- `python.eval-request-input` at `mod002.py:1` (warning). eval of a request value\n\n\n## Where it ran\n\n- The box was read back as network none and isolation Hardware virtual machine, which is what the run asked for, and only then were files copied into it.\n- The sandbox describes the box as: a micro VM with no network.\n\nEvery box this run made was deleted when it ended.\n",
+    "none41": "# Box assessment: app\n\nRun `<run>`, started <time> UTC.\n\n## What this is\n\nObserver copied 120 files (38.4 KiB) of this project into a box on Fake Sandbox Co, a box whose network and isolation it read back before any file went in, and ran its own scanner there. No agent ran, and no model key, sign-in file or cloud credential went anywhere.\n\n## Result by step\n\n| Step | Where | Result |\n|---|---|---|\n| Code rules (Opengrep 1.12.1) | scan box | no findings reported; the program read 41 files, 120 were copied |\n| Secrets in files (Observer detectors) | this machine | no findings reported |\n\n## What this does not show\n\n- No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.\n- The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.\n- Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.\n- Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.\n- Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.\n- Files in a language the rules do not cover are copied but not looked at.\n- Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself.\n\n\n## Where it ran\n\n- The box was read back as network none and isolation Hardware virtual machine, which is what the run asked for, and only then were files copied into it.\n- The sandbox describes the box as: a micro VM with no network.\n\nEvery box this run made was deleted when it ended.\n",
+    "outcap": "# Box assessment: app\n\nRun `<run>`, started <time> UTC.\n\n## What this is\n\nObserver copied 120 files (38.4 KiB) of this project into a box on Fake Sandbox Co, a box whose network and isolation it read back before any file went in, and ran its own scanner there. No agent ran, and no model key, sign-in file or cloud credential went anywhere.\n\n## Result by step\n\n| Step | Where | Result |\n|---|---|---|\n| Code rules (Opengrep 1.12.1) | scan box | unknown: the program printed more than 32 MiB, so none of its findings are listed here; 120 files were copied. Plan a run on a smaller folder. |\n| Secrets in files (Observer detectors) | this machine | no findings reported |\n\n## What this does not show\n\n- No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.\n- The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.\n- Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.\n- Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.\n- Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.\n- Files in a language the rules do not cover are copied but not looked at.\n- Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself.\n\n\n## Where it ran\n\n- The box was read back as network none and isolation Hardware virtual machine, which is what the run asked for, and only then were files copied into it.\n- The sandbox describes the box as: a micro VM with no network.\n\nEvery box this run made was deleted when it ended.\n",
+    "posturerefused": "# Box assessment: app\n\nRun `<run>`, started <time> UTC.\n\n**This run did not finish: the box got more network or less isolation than asked, so it was deleted before any file went in. The results below are partial; a step that did not run says so.**\n\n## What this is\n\nObserver ran its own detectors over this project's files on this machine; no file was copied into a box. No agent ran, and no model key, sign-in file or cloud credential went anywhere.\n\n## Result by step\n\n| Step | Where | Result |\n|---|---|---|\n| Code rules | scan box | not run: the box got more network or less isolation than asked, so it was deleted before any file went in |\n| Secrets in files (Observer detectors) | this machine | no findings reported |\n\n## What this does not show\n\n- No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.\n- The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.\n- Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.\n- Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.\n- Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.\n- Files in a language the rules do not cover are copied but not looked at.\n- Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself.\n\n\n## Where it ran\n\n- The box was read back as network open and isolation Hardware virtual machine. It was refused (The sandbox gave the box network open, wider than the none asked for.) and no file was copied into it.\n\nEvery box this run made was deleted when it ended.\n",
+    "timeout": "# Box assessment: app\n\nRun `<run>`, started <time> UTC.\n\n## What this is\n\nObserver copied 120 files (38.4 KiB) of this project into a box on Fake Sandbox Co, a box whose network and isolation it read back before any file went in, and ran its own scanner there. No agent ran, and no model key, sign-in file or cloud credential went anywhere.\n\n## Result by step\n\n| Step | Where | Result |\n|---|---|---|\n| Code rules (Opengrep 1.12.1) | scan box | unknown: it did not finish in time; 120 files were copied. Plan a run on a smaller folder. |\n| Secrets in files (Observer detectors) | this machine | no findings reported |\n\n## What this does not show\n\n- No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.\n- The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.\n- Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.\n- Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.\n- Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.\n- Files in a language the rules do not cover are copied but not looked at.\n- Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself.\n\n\n## Where it ran\n\n- The box was read back as network none and isolation Hardware virtual machine, which is what the run asked for, and only then were files copied into it.\n- The sandbox describes the box as: a micro VM with no network.\n\nEvery box this run made was deleted when it ended.\n"
+  },
+  "imports": {
+    "found3": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 3,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 41,
+            "findings": 3,
+            "seconds": 7,
+            "status": "found",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "3 reported; the program read 41 files, 120 were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": true
+      },
+      "has_data": true,
+      "id": "<id>",
+      "import": {
+        "at": "<time>",
+        "findings": 3,
+        "new": 3,
+        "outcome": "imported",
+        "prepared": 3,
+        "with_lineage": 0
+      },
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 2213,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "imported",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "many1500": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 48617,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 4,
+        "findings": 1500,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "engine": "fake-scan",
+            "files": 5,
+            "findings": 1500,
+            "status": "found",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "0",
+            "words": "1500 reported"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 4,
+            "files_given": 4,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 5,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": true,
+        "sarif": true
+      },
+      "has_data": true,
+      "id": "<id>",
+      "import": {
+        "at": "<time>",
+        "findings": 1500,
+        "new": 1500,
+        "outcome": "imported",
+        "prepared": 1500,
+        "with_lineage": 0
+      },
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 120709,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "imported",
+      "tenancy": "unresolved",
+      "tool": ""
+    }
+  },
+  "deleted": {
+    "found3": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 3,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 41,
+            "findings": 3,
+            "seconds": 7,
+            "status": "found",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "3 reported; the program read 41 files, 120 were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": false,
+        "sarif": false
+      },
+      "id": "<id>",
+      "import": {
+        "at": "<time>",
+        "findings": 3,
+        "new": 3,
+        "outcome": "imported",
+        "prepared": 3,
+        "with_lineage": 0
+      },
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 0,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "ended_empty",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "none41": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "copied": 120,
+            "engine": "Opengrep",
+            "files": 41,
+            "seconds": 7,
+            "status": "none_reported",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "no findings reported; the program read 41 files, 120 were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": false,
+        "sarif": false
+      },
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 0,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "ended_empty",
+      "tenancy": "unresolved",
+      "tool": ""
+    },
+    "outcap": {
+      "audit": "not_audited",
+      "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+      "audit_words": "Not audited for this kind of assessment",
+      "box": {
+        "box_leftover": false,
+        "boxes_gone": true,
+        "bytes": 39371,
+        "done": 2,
+        "ended_at": "<time>",
+        "excluded": 0,
+        "files": 120,
+        "findings": 0,
+        "live": false,
+        "minutes": 15,
+        "phase": "ended",
+        "planned": [
+          "sast",
+          "secrets"
+        ],
+        "posture": {
+          "accepted": true,
+          "described": "a micro VM with no network",
+          "isolation": "hw_vm",
+          "network": "none"
+        },
+        "provider": "Fake Sandbox Co",
+        "results": [
+          {
+            "advice": "Plan a run on a smaller folder.",
+            "copied": 120,
+            "engine": "Opengrep",
+            "reason": "output_cap",
+            "seconds": 31,
+            "status": "unknown",
+            "step": "sast",
+            "title": "Code rules",
+            "version": "1.12.1",
+            "words": "unknown: the program printed more than 32 MiB, so none of its findings are listed here; 120 files were copied"
+          },
+          {
+            "engine": "Observer detectors",
+            "files": 120,
+            "files_given": 120,
+            "status": "none_reported",
+            "step": "secrets",
+            "title": "Secrets in files",
+            "words": "no findings reported"
+          }
+        ],
+        "scanned": 120,
+        "source": "folder",
+        "started_at": "<time>",
+        "stop_words": "every selected step was tried"
+      },
+      "created_at": "<time>",
+      "ended_at": "<time>",
+      "files": {
+        "commands": false,
+        "model": false,
+        "report": false,
+        "sarif": false
+      },
+      "id": "<id>",
+      "kind": "box_assessment",
+      "kind_title": "Scan this code in a sandbox box",
+      "phase": "started",
+      "project_name": "app",
+      "project_root_hash": "<project>",
+      "report_bytes": 0,
+      "reported": true,
+      "sandboxed": false,
+      "seeded": false,
+      "state": "ended_empty",
+      "tenancy": "unresolved",
+      "tool": ""
+    }
+  },
+  "plans": {
+    "badsubdir": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [],
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": [],
+          "on": true,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "remote_clone_allowed": false,
+        "request": {
+          "steps": [
+            "sast",
+            "secrets"
+          ],
+          "subdir": "../x"
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [
+          {
+            "chosen": false,
+            "connected": true,
+            "eligible": true,
+            "id": "e2b",
+            "label": "Fake Sandbox Co",
+            "minutes": 15
+          },
+          {
+            "chosen": false,
+            "code": "box_sandbox_ineligible",
+            "connected": true,
+            "eligible": false,
+            "id": "zz-weak",
+            "label": "Weak Sandbox Co",
+            "minutes": 15,
+            "reason": "Weak Sandbox Co does not report the isolation a box really got, so it cannot be told that the box is as isolated as asked, and the box assessment will not run without that."
+          },
+          {
+            "chosen": false,
+            "code": "box_not_connected",
+            "connected": false,
+            "eligible": false,
+            "id": "zz-offline",
+            "label": "Offline Sandbox Co",
+            "minutes": 15,
+            "reason": "Offline Sandbox Co is not connected on this machine (Terminals > Settings > Hosted sandboxes)."
+          }
+        ],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": false,
+        "scope": "<scope>",
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": false,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": false,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 37445,
+          "excluded": 0,
+          "files": 3
+        }
+      },
+      "code": "box_bad_subdir",
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": false,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "reason": "The folder is not a folder inside this project.",
+      "rule": "B1",
+      "run_id": "<run>"
+    },
+    "default": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [
+          "a copy of the project app leaves this machine for the sandbox provider Fake Sandbox Co: 3 files, 36.6 KiB.",
+          "The copy is held by that provider, in a box that has no network and that your code never runs in; the scanner only reads the files.",
+          "The box's network and isolation are read back from the provider before any file goes in; a box that has more than was asked for is deleted and nothing is copied.",
+          "What the scanner finds is brought back and written to this project's run folder on this machine.",
+          "The box is deleted when the run ends, however it ends, and it may live at most 15 minutes; if the sandbox does not report a box deleted it is listed under leftovers.",
+          "The secrets step reads the same files on this machine and sends nothing."
+        ],
+        "daily_minutes": 200,
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": null,
+          "on": false,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "minutes": 15,
+        "provider": "Fake Sandbox Co",
+        "remote_clone_allowed": false,
+        "request": {
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [
+          {
+            "chosen": true,
+            "connected": true,
+            "eligible": true,
+            "id": "e2b",
+            "label": "Fake Sandbox Co",
+            "minutes": 15
+          }
+        ],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": true,
+        "scope": "<scope>",
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": true,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": true,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 37445,
+          "excluded": 0,
+          "files": 3
+        }
+      },
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": true,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "run_id": "<run>"
+    },
+    "nodir": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [],
+        "daily_minutes": 200,
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": [],
+          "on": true,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "provider": "Fake Sandbox Co",
+        "remote_clone_allowed": false,
+        "request": {
+          "steps": [
+            "sast",
+            "secrets"
+          ],
+          "subdir": "nodir"
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [
+          {
+            "chosen": true,
+            "connected": true,
+            "eligible": true,
+            "id": "e2b",
+            "label": "Fake Sandbox Co",
+            "minutes": 15
+          },
+          {
+            "chosen": false,
+            "code": "box_sandbox_ineligible",
+            "connected": true,
+            "eligible": false,
+            "id": "zz-weak",
+            "label": "Weak Sandbox Co",
+            "minutes": 15,
+            "reason": "Weak Sandbox Co does not report the isolation a box really got, so it cannot be told that the box is as isolated as asked, and the box assessment will not run without that."
+          },
+          {
+            "chosen": false,
+            "code": "box_not_connected",
+            "connected": false,
+            "eligible": false,
+            "id": "zz-offline",
+            "label": "Offline Sandbox Co",
+            "minutes": 15,
+            "reason": "Offline Sandbox Co is not connected on this machine (Terminals > Settings > Hosted sandboxes)."
+          }
+        ],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": false,
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": false,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": false,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 0,
+          "excluded": 0,
+          "files": 0,
+          "refused": "The upload rules refused this folder: that is not a folder inside the project: it must exist and stay under the project's root"
+        }
+      },
+      "code": "box_upload_refused",
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": false,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "reason": "The upload rules refused this folder: that is not a folder inside the project: it must exist and stay under the project's root",
+      "rule": "B5",
+      "run_id": "<run>"
+    },
+    "norows": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [],
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": [],
+          "on": true,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "remote_clone_allowed": false,
+        "request": {
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": false,
+        "scope": "<scope>",
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": false,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": false,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 37445,
+          "excluded": 0,
+          "files": 3
+        }
+      },
+      "code": "box_no_sandbox",
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": false,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "reason": "No sandbox that can run the box assessment is set up: connect a hosted sandbox row that can make a box with no network and report what it made (Terminals > Settings > Hosted sandboxes).",
+      "rule": "B2",
+      "run_id": "<run>"
+    },
+    "off": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [],
+        "enabled": false,
+        "extra_hosts": {
+          "allowed": [],
+          "on": true,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "",
+          "words": ""
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "remote_clone_allowed": false,
+        "request": {
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "",
+          "words": ""
+        },
+        "run_box": false,
+        "scan_box": false,
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": false,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": false,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 0,
+          "excluded": 0,
+          "files": 0
+        }
+      },
+      "code": "box_off",
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": false,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "reason": "The box assessment is off. Turn on \"Offer the box assessment\" in Settings > Guard > Code security to plan a run; with it off no box is created and no file leaves this machine.",
+      "rule": "B0",
+      "run_id": "<run>"
+    },
+    "offline": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [],
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": [],
+          "on": true,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "remote_clone_allowed": false,
+        "request": {
+          "sandbox": "zz-offline",
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [
+          {
+            "chosen": false,
+            "connected": true,
+            "eligible": true,
+            "id": "e2b",
+            "label": "Fake Sandbox Co",
+            "minutes": 15
+          },
+          {
+            "chosen": false,
+            "code": "box_sandbox_ineligible",
+            "connected": true,
+            "eligible": false,
+            "id": "zz-weak",
+            "label": "Weak Sandbox Co",
+            "minutes": 15,
+            "reason": "Weak Sandbox Co does not report the isolation a box really got, so it cannot be told that the box is as isolated as asked, and the box assessment will not run without that."
+          },
+          {
+            "chosen": false,
+            "code": "box_not_connected",
+            "connected": false,
+            "eligible": false,
+            "id": "zz-offline",
+            "label": "Offline Sandbox Co",
+            "minutes": 15,
+            "reason": "Offline Sandbox Co is not connected on this machine (Terminals > Settings > Hosted sandboxes)."
+          }
+        ],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": false,
+        "scope": "<scope>",
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": false,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": false,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 37445,
+          "excluded": 0,
+          "files": 3
+        }
+      },
+      "code": "box_not_connected",
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": false,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "reason": "Offline Sandbox Co is not connected on this machine (Terminals > Settings > Hosted sandboxes).",
+      "rule": "B2",
+      "run_id": "<run>"
+    },
+    "sastonly": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [
+          "a copy of the project app leaves this machine for the sandbox provider Fake Sandbox Co: 3 files, 36.6 KiB.",
+          "The copy is held by that provider, in a box that has no network and that your code never runs in; the scanner only reads the files.",
+          "The box's network and isolation are read back from the provider before any file goes in; a box that has more than was asked for is deleted and nothing is copied.",
+          "What the scanner finds is brought back and written to this project's run folder on this machine.",
+          "The box is deleted when the run ends, however it ends, and it may live at most 15 minutes; if the sandbox does not report a box deleted it is listed under leftovers."
+        ],
+        "daily_minutes": 200,
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": null,
+          "on": false,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "minutes": 15,
+        "provider": "Fake Sandbox Co",
+        "remote_clone_allowed": false,
+        "request": {
+          "steps": [
+            "sast"
+          ]
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [
+          {
+            "chosen": true,
+            "connected": true,
+            "eligible": true,
+            "id": "e2b",
+            "label": "Fake Sandbox Co",
+            "minutes": 15
+          },
+          {
+            "chosen": false,
+            "code": "box_sandbox_ineligible",
+            "connected": true,
+            "eligible": false,
+            "id": "zz-weak",
+            "label": "Weak Sandbox Co",
+            "minutes": 15,
+            "reason": "Weak Sandbox Co does not report the isolation a box really got, so it cannot be told that the box is as isolated as asked, and the box assessment will not run without that."
+          },
+          {
+            "chosen": false,
+            "code": "box_not_connected",
+            "connected": false,
+            "eligible": false,
+            "id": "zz-offline",
+            "label": "Offline Sandbox Co",
+            "minutes": 15,
+            "reason": "Offline Sandbox Co is not connected on this machine (Terminals > Settings > Hosted sandboxes)."
+          }
+        ],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": true,
+        "scope": "<scope>",
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": true,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": false,
+            "selected": false,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 37445,
+          "excluded": 0,
+          "files": 3
+        }
+      },
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": true,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "run_id": "<run>"
+    },
+    "several": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [
+          "a copy of the project app leaves this machine for the sandbox provider Fake Sandbox Co: 3 files, 36.6 KiB.",
+          "The copy is held by that provider, in a box that has no network and that your code never runs in; the scanner only reads the files.",
+          "The box's network and isolation are read back from the provider before any file goes in; a box that has more than was asked for is deleted and nothing is copied.",
+          "What the scanner finds is brought back and written to this project's run folder on this machine.",
+          "The box is deleted when the run ends, however it ends, and it may live at most 15 minutes; if the sandbox does not report a box deleted it is listed under leftovers.",
+          "The secrets step reads the same files on this machine and sends nothing."
+        ],
+        "daily_minutes": 200,
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": null,
+          "on": false,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "minutes": 15,
+        "provider": "Fake Sandbox Co",
+        "remote_clone_allowed": false,
+        "request": {
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [
+          {
+            "chosen": true,
+            "connected": true,
+            "eligible": true,
+            "id": "e2b",
+            "label": "Fake Sandbox Co",
+            "minutes": 15
+          },
+          {
+            "chosen": false,
+            "code": "box_sandbox_ineligible",
+            "connected": true,
+            "eligible": false,
+            "id": "zz-weak",
+            "label": "Weak Sandbox Co",
+            "minutes": 15,
+            "reason": "Weak Sandbox Co does not report the isolation a box really got, so it cannot be told that the box is as isolated as asked, and the box assessment will not run without that."
+          },
+          {
+            "chosen": false,
+            "code": "box_not_connected",
+            "connected": false,
+            "eligible": false,
+            "id": "zz-offline",
+            "label": "Offline Sandbox Co",
+            "minutes": 15,
+            "reason": "Offline Sandbox Co is not connected on this machine (Terminals > Settings > Hosted sandboxes)."
+          }
+        ],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": true,
+        "scope": "<scope>",
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": true,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": true,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 37445,
+          "excluded": 0,
+          "files": 3
+        }
+      },
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": true,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "run_id": "<run>"
+    },
+    "two": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [],
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": [],
+          "on": true,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "remote_clone_allowed": false,
+        "request": {
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [
+          {
+            "chosen": false,
+            "connected": true,
+            "eligible": true,
+            "id": "e2b",
+            "label": "Fake Sandbox Co",
+            "minutes": 15
+          },
+          {
+            "chosen": false,
+            "connected": true,
+            "eligible": true,
+            "id": "zz-two",
+            "label": "Second Sandbox Co",
+            "minutes": 15
+          }
+        ],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": false,
+        "scope": "<scope>",
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": false,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": false,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 37445,
+          "excluded": 0,
+          "files": 3
+        }
+      },
+      "code": "box_several_sandboxes",
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": false,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "reason": "More than one sandbox can run it (Fake Sandbox Co, Second Sandbox Co): choose one in the Sandbox field of the plan.",
+      "rule": "B2",
+      "run_id": "<run>"
+    },
+    "weak": {
+      "box": {
+        "available": true,
+        "can_offer_profiles": false,
+        "consent": [],
+        "enabled": true,
+        "extra_hosts": {
+          "allowed": [],
+          "on": true,
+          "words": ""
+        },
+        "fetch": {
+          "exists": false,
+          "known": false,
+          "name": "assess-fetch",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "fetch_box": false,
+        "limits": [
+          "No findings reported is not the same as no weakness: a scan finds what its rules and data describe, in the files it was given.",
+          "The scanner read the files and never ran them. Anything the project's code does only when it runs is not covered.",
+          "Dependencies, infrastructure code, tests, a scan of the running app and a model review are not part of this run.",
+          "Git history is not scanned. Only the files as they are now were copied and read, so a secret or a flaw that sits only in an earlier commit is not looked for.",
+          "Files left out of the copy are not scanned in the box: files the project's ignore rules name, links, files over the size limit and files that look like they hold secrets. The secrets step reads the secrets-shaped files on this machine, but not the others, and it skips a file over its own size limit and says how many.",
+          "Files in a language the rules do not cover are copied but not looked at.",
+          "Every finding is a flag with low confidence. None of them closes, approves or blocks anything by itself."
+        ],
+        "remote_clone_allowed": false,
+        "request": {
+          "sandbox": "zz-weak",
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "review": {
+          "limits": [
+            "A model wrote the review section. It can be wrong, can miss real weaknesses and can state things the files do not show; read each comment against the code.",
+            "The model saw only the files listed in that section, cut to a size limit. It ran nothing and saw no other file.",
+            "Its comments are opinions, not findings: they are not in findings.sarif, they are not imported as findings, and they close, approve or block nothing."
+          ],
+          "providers": [
+            {
+              "can_offer_profile": false,
+              "host": "integrate.api.nvidia.com",
+              "id": "nvidia",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for integrate.api.nvidia.com stands on the node.",
+              "models": [
+                {
+                  "id": "nvidia/nemotron-3-ultra-550b-a55b",
+                  "label": "Nemotron 3 Ultra"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+                  "label": "Nemotron 3.5 Super"
+                },
+                {
+                  "id": "nvidia/nemotron-3.5-lightning-30b-a3b",
+                  "label": "Nemotron 3.5 Lightning"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-nvidia",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "NVIDIA_API_KEY",
+              "title": "NVIDIA API catalog"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.mistral.ai",
+              "id": "mistral",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.mistral.ai stands on the node.",
+              "models": [
+                {
+                  "id": "mistral-large-latest",
+                  "label": "Mistral Large"
+                },
+                {
+                  "id": "mistral-small-latest",
+                  "label": "Mistral Small"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-mistral",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "MISTRAL_API_KEY",
+              "title": "Mistral"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "api.openai.com",
+              "id": "openai",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for api.openai.com stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openai",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENAI_API_KEY",
+              "title": "OpenAI"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "openrouter.ai",
+              "id": "openrouter",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for openrouter.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-openrouter",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENROUTER_API_KEY",
+              "title": "OpenRouter"
+            },
+            {
+              "can_offer_profile": false,
+              "host": "opencode.ai",
+              "id": "zen",
+              "key": "unread",
+              "key_words": "Add the model review step to read where the key for opencode.ai stands on the node.",
+              "models": [],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "assess-review-zen",
+                "words": "Not read: no step of this plan makes a box from it."
+              },
+              "secret": "OPENCODE_API_KEY",
+              "title": "OpenCode Zen (your key)"
+            },
+            {
+              "can_offer_profile": false,
+              "free": true,
+              "host": "opencode.ai",
+              "id": "zen-free",
+              "key": "unsupported",
+              "key_words": "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them.",
+              "models": [
+                {
+                  "id": "big-pickle",
+                  "label": "Big Pickle"
+                },
+                {
+                  "id": "nemotron-3.5-lightning-free",
+                  "label": "Nemotron 3.5 Lightning"
+                },
+                {
+                  "id": "deepseek-v4.1-flash-free",
+                  "label": "DeepSeek V4.1 Flash"
+                }
+              ],
+              "profile": {
+                "exists": false,
+                "known": false,
+                "name": "",
+                "words": ""
+              },
+              "title": "OpenCode Zen free models"
+            }
+          ],
+          "words": ""
+        },
+        "review_box": false,
+        "rows": [
+          {
+            "chosen": false,
+            "connected": true,
+            "eligible": true,
+            "id": "e2b",
+            "label": "Fake Sandbox Co",
+            "minutes": 15
+          },
+          {
+            "chosen": false,
+            "code": "box_sandbox_ineligible",
+            "connected": true,
+            "eligible": false,
+            "id": "zz-weak",
+            "label": "Weak Sandbox Co",
+            "minutes": 15,
+            "reason": "Weak Sandbox Co does not report the isolation a box really got, so it cannot be told that the box is as isolated as asked, and the box assessment will not run without that."
+          },
+          {
+            "chosen": false,
+            "code": "box_not_connected",
+            "connected": false,
+            "eligible": false,
+            "id": "zz-offline",
+            "label": "Offline Sandbox Co",
+            "minutes": 15,
+            "reason": "Offline Sandbox Co is not connected on this machine (Terminals > Settings > Hosted sandboxes)."
+          }
+        ],
+        "run": {
+          "exists": false,
+          "known": false,
+          "name": "assess-run",
+          "words": "Not read: no step of this plan makes a box from it."
+        },
+        "run_box": false,
+        "scan_box": false,
+        "scope": "<scope>",
+        "settings": {
+          "min_isolation": "hw_vm",
+          "scan_minutes": 15,
+          "steps": [
+            "sast",
+            "secrets"
+          ]
+        },
+        "steps": [
+          {
+            "engine": "Opengrep",
+            "id": "sast",
+            "runs": false,
+            "selected": true,
+            "title": "Code rules",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Opengrep reads the files with Observer's signed rules, in the box."
+          },
+          {
+            "engine": "osv-scanner",
+            "id": "sca",
+            "reason": "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how).",
+            "runs": false,
+            "selected": false,
+            "title": "Dependencies",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "osv-scanner matches the project's lock files against the vulnerability data this machine holds; the program and the data for the ecosystems the files need are sent to the box, which has no network, so nothing is fetched there."
+          },
+          {
+            "engine": "Trivy",
+            "id": "iac",
+            "reason": "Trivy's component is not selected on this machine (observer components status): add security.scan.trivy and security.code under [components].",
+            "runs": false,
+            "selected": false,
+            "title": "Infrastructure code",
+            "trust": "scan",
+            "where": "scan_box",
+            "words": "Trivy checks Dockerfiles, Kubernetes files and Terraform for weak settings, with the checks built into the program sent to the box, which has no network."
+          },
+          {
+            "id": "secrets",
+            "runs": false,
+            "selected": true,
+            "title": "Secrets in files",
+            "trust": "scan",
+            "where": "daemon",
+            "words": "Observer's own detectors look for keys and tokens in the same files, on this machine."
+          },
+          {
+            "id": "tests",
+            "runs": false,
+            "selected": false,
+            "title": "Tests",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The project's test command runs in a separate run box; what it prints is kept as evidence of what it printed, not as a result."
+          },
+          {
+            "engine": "nuclei",
+            "id": "dast",
+            "reason": "nuclei 3.11.1 is not installed on this machine (observer security assess box install-nuclei --zip FILE; the pinned release is https://github.com/projectdiscovery/nuclei/releases/download/v3.11.1/nuclei_3.11.1_linux_amd64.zip).",
+            "runs": false,
+            "selected": false,
+            "title": "App scan",
+            "trust": "observed",
+            "where": "run_box",
+            "words": "The app is started in the run box and scanned from inside it with pinned nuclei; the app never leaves the box."
+          },
+          {
+            "id": "review",
+            "runs": false,
+            "selected": false,
+            "title": "Model review",
+            "trust": "model",
+            "where": "review_box",
+            "words": "A model you choose reads a bounded selection of the files in a separate box, with its key bound to its host, and writes a review. It is the model's opinion, kept apart from the scanners' findings; the selected files go to the model's provider."
+          }
+        ],
+        "stop_words": [
+          "every selected step was tried",
+          "you stopped the run",
+          "the daemon stopped before the run was done",
+          "the box could not be made or used",
+          "the box got more network or less isolation than asked, so it was deleted before any file went in"
+        ],
+        "upload": {
+          "bytes": 37445,
+          "excluded": 0,
+          "files": 3
+        }
+      },
+      "code": "box_sandbox_ineligible",
+      "confirm_token": "<token>",
+      "kind": {
+        "box": true,
+        "files": [
+          "report.md",
+          "findings.sarif"
+        ],
+        "id": "box_assessment",
+        "launchable": true,
+        "mode": "Run by superbased, in a box",
+        "note": "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+        "relaxable": false,
+        "sandbox": "na",
+        "summary": "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+        "target": "none",
+        "title": "Scan this code in a sandbox box"
+      },
+      "ok": false,
+      "project": {
+        "name": "app",
+        "on_disk": true,
+        "project_root_hash": "<project>",
+        "root_path": "<root>"
+      },
+      "reason": "Weak Sandbox Co does not report the isolation a box really got, so it cannot be told that the box is as isolated as asked, and the box assessment will not run without that.",
+      "rule": "B2",
+      "run_id": "<run>"
+    }
+  },
+  "running": {
+    "audit": "not_audited",
+    "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+    "audit_words": "Not audited for this kind of assessment",
+    "box": {
+      "box_leftover": false,
+      "boxes_gone": false,
+      "bytes": 39371,
+      "current": "sast",
+      "done": 0,
+      "excluded": 0,
+      "files": 120,
+      "findings": 0,
+      "live": true,
+      "minutes": 15,
+      "phase": "running",
+      "planned": [
+        "sast",
+        "secrets"
+      ],
+      "posture": {
+        "accepted": true,
+        "described": "a micro VM with no network",
+        "isolation": "hw_vm",
+        "network": "none"
+      },
+      "provider": "Fake Sandbox Co",
+      "source": "folder",
+      "started_at": "<time>",
+      "stop_words": "every selected step was tried"
+    },
+    "can_stop": true,
+    "created_at": "<time>",
+    "files": {
+      "commands": false,
+      "model": false,
+      "report": false,
+      "sarif": false
+    },
+    "has_data": true,
+    "id": "<id>",
+    "kind": "box_assessment",
+    "kind_title": "Scan this code in a sandbox box",
+    "phase": "started",
+    "project_name": "app",
+    "project_root_hash": "<project>",
+    "report_bytes": 0,
+    "reported": true,
+    "sandboxed": false,
+    "seeded": false,
+    "state": "running",
+    "tenancy": "unresolved",
+    "tool": ""
+  },
+  "stopped_listed": {
+    "audit": "not_audited",
+    "audit_limits": "Files git ignores (.env, local databases, caches, node_modules) are not covered, and a change made by you in the same window is counted too. Changed and untracked files are compared by their content, up to 400 paths; a file that cannot be read in time, is a folder or is over 32 MiB is not compared, and the verdict then says so.",
+    "audit_words": "Not audited for this kind of assessment",
+    "box": {
+      "box_leftover": false,
+      "boxes_gone": true,
+      "bytes": 39371,
+      "done": 2,
+      "ended_at": "<time>",
+      "excluded": 0,
+      "files": 120,
+      "findings": 0,
+      "live": false,
+      "minutes": 15,
+      "phase": "ended",
+      "planned": [
+        "sast",
+        "secrets"
+      ],
+      "posture": {
+        "accepted": true,
+        "described": "a micro VM with no network",
+        "isolation": "hw_vm",
+        "network": "none"
+      },
+      "provider": "Fake Sandbox Co",
+      "results": [
+        {
+          "reason": "cancelled",
+          "status": "not_run",
+          "step": "sast",
+          "title": "Code rules",
+          "words": "not run: the run was stopped before it got here"
+        },
+        {
+          "reason": "cancelled",
+          "status": "not_run",
+          "step": "secrets",
+          "title": "Secrets in files",
+          "words": "not run: the run was stopped before it got here"
+        }
+      ],
+      "source": "folder",
+      "started_at": "<time>",
+      "stop_why": "cancelled",
+      "stop_words": "you stopped the run"
+    },
+    "created_at": "<time>",
+    "end_why": "stopped",
+    "ended_at": "<time>",
+    "files": {
+      "commands": false,
+      "model": false,
+      "report": true,
+      "sarif": false
+    },
+    "has_data": true,
+    "id": "<id>",
+    "kind": "box_assessment",
+    "kind_title": "Scan this code in a sandbox box",
+    "phase": "started",
+    "project_name": "app",
+    "project_root_hash": "<project>",
+    "report_bytes": 2059,
+    "reported": true,
+    "sandboxed": false,
+    "seeded": false,
+    "state": "report_ready",
+    "tenancy": "unresolved",
+    "tool": ""
+  }
+}

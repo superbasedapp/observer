@@ -414,7 +414,7 @@ func (s *Server) handleSecurityAssessStop(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if s.opts.LaunchManager == nil {
-		http.Error(w, "stop unavailable - this dashboard runs without the embedded-terminal launcher (run via `observer start`)", http.StatusServiceUnavailable)
+		http.Error(w, securityAssessNoLauncherWords("stop"), http.StatusServiceUnavailable)
 		return
 	}
 	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
@@ -466,7 +466,7 @@ func (s *Server) handleSecurityAssessDeleteData(w http.ResponseWriter, r *http.R
 		http.Error(w, "unknown run", http.StatusNotFound)
 		return
 	}
-	if !s.securityAssessLLMRTDeleteData(w, r.Context(), run) {
+	if !s.securityAssessLLMRTDeleteData(w, r.Context(), run) || !s.securityAssessBoxDeleteData(w, r.Context(), run) {
 		return
 	}
 	if err := runs.Side().Delete(run.ID); err != nil {

@@ -139,7 +139,7 @@ func newRemoteEnableCmd(configPath *string) *cobra.Command {
 	cmd.Flags().BoolVar(&useTailscale, "tailscale", false, "Arm tailnet-HTTPS remote access (the only supported mode in v1)")
 	cmd.Flags().BoolVar(&useLAN, "lan", false, "Not available yet - refuses")
 	cmd.Flags().BoolVar(&allowTerminal, "allow-terminal", false, "Also enable the execute-tier remote terminal (default off - separate opt-in)")
-	cmd.Flags().StringVar(&host, "host", "", "The tailnet HTTPS host (e.g. my-machine.tailnet.ts.net); auto-detected via `tailscale status` when omitted")
+	cmd.Flags().StringVar(&host, "host", "", "The tailnet HTTPS host (e.g. my-machine.tailnet.ts.net); auto-detected via 'tailscale status' when omitted")
 	return cmd
 }
 

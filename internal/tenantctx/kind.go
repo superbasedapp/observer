@@ -21,6 +21,15 @@ const (
 	// account id (a lower-case canonical UUID), the setting sbci.account_id,
 	// checked by sbci_current_account() (cloud migration 0067).
 	KindAccount Kind = 2
+	// KindTelemetryInstall is the cloud service's telemetry-install context:
+	// the subject is an install id ("inst-" and 12 lower-case hex digits, the
+	// id the telemetry lane derives from a device key), the setting
+	// sbci.telemetry_install, the database check
+	// sbci_current_telemetry_install() in the cloud fork-track step F005. A
+	// telemetry install has no account, so its rows cannot ride the account
+	// context; this kind gives them the same signed, per-transaction,
+	// missing-context-deny scoping.
+	KindTelemetryInstall Kind = 3
 )
 
 // MaxSubjectBytes is the longest subject a token may carry.
@@ -51,6 +60,10 @@ func kindSpecs() []kindSpec {
 		{
 			kind: KindAccount, name: "account", setting: "sbci.account_id", domain: "sbci-account-v1\n",
 			rules: append(commonSubjectRules(), subjectRule{name: "not a lower-case canonical UUID", bad: notCanonicalUUID}),
+		},
+		{
+			kind: KindTelemetryInstall, name: "telemetry_install", setting: "sbci.telemetry_install", domain: "sbci-telemetry-install-v1\n",
+			rules: append(commonSubjectRules(), subjectRule{name: "not a telemetry install id", bad: notTelemetryInstallID}),
 		},
 	}
 }
@@ -181,6 +194,29 @@ func IsCanonicalUUID(s string) bool {
 // notCanonicalUUID is the subject-rule form of IsCanonicalUUID (a rule
 // reports the bad case).
 func notCanonicalUUID(s string) bool { return !IsCanonicalUUID(s) }
+
+// telemetryInstallPrefix starts every telemetry install id.
+const telemetryInstallPrefix = "inst-"
+
+// IsTelemetryInstallID reports whether s is a telemetry install id: "inst-"
+// then exactly 12 lower-case hex digits (the cloud schema's CHECK on
+// telemetry_installs.install_id).
+func IsTelemetryInstallID(s string) bool {
+	hex, ok := strings.CutPrefix(s, telemetryInstallPrefix)
+	if !ok || len(hex) != 12 {
+		return false
+	}
+	for i := 0; i < len(hex); i++ {
+		c := hex[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// notTelemetryInstallID is the subject-rule form of IsTelemetryInstallID.
+func notTelemetryInstallID(s string) bool { return !IsTelemetryInstallID(s) }
 
 // CheckSubject returns nil when subject may be carried in a token of kind k,
 // else an error matching ErrInvalidContext that names the refusing rule.

@@ -21,6 +21,9 @@ type coreRuleCase struct {
 	current     string
 	wantRule    string
 	wantEnforce Decision
+	// disabled are rules turned off for the case (Config.Disabled), so a
+	// row checks a rule that another deny rule would outrank on the line.
+	disabled []string
 }
 
 // testGitAliases is the alias table the daemon would publish for the
@@ -68,7 +71,7 @@ func runCoreRuleCases(t *testing.T, cases []coreRuleCase, watched ...string) {
 				return testGitAliases, true
 			}
 			for _, mode := range []Mode{ModeObserve, ModeEnforce} {
-				e, err := New(Config{Mode: mode, Home: home, ReadFile: read, GitAliases: aliases})
+				e, err := New(Config{Mode: mode, Home: home, ReadFile: read, GitAliases: aliases, Disabled: tc.disabled})
 				if err != nil {
 					t.Fatalf("New: %v", err)
 				}
@@ -93,6 +96,12 @@ func runCoreRuleCases(t *testing.T, cases []coreRuleCase, watched ...string) {
 
 func sh(name, line string, rule string, d Decision) coreRuleCase {
 	return coreRuleCase{name: name, kind: KindShellExec, target: line, wantRule: rule, wantEnforce: d}
+}
+
+// without returns tc with the rules ids turned off (coreRuleCase.disabled).
+func without(tc coreRuleCase, ids ...string) coreRuleCase {
+	tc.disabled = append(tc.disabled, ids...)
+	return tc
 }
 
 func TestGitHookBypassRuleR112(t *testing.T) {

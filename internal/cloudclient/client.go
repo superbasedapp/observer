@@ -212,6 +212,47 @@ type exchangeRequest struct {
 	Nonce             string `json:"nonce"`
 	Signature         string `json:"signature"`
 	DeviceLabel       string `json:"device_label,omitempty"`
+	// Accept is the sign-up acceptance (the documents' list the server
+	// named in a SignupRequiredError); only a sign-in that creates the
+	// account needs it.
+	Accept string `json:"accept,omitempty"`
+}
+
+// SignupDocument is one document a new account accepts.
+type SignupDocument struct {
+	Doc     string `json:"doc"`
+	Version string `json:"version"`
+	Title   string `json:"title"`
+	URL     string `json:"url"`
+}
+
+// SignupRequiredError: the sign-in would create a new account, which needs
+// the documents accepted. Accept is the list to send back
+// (ExchangeAccepting) once the person accepted Documents.
+type SignupRequiredError struct {
+	Message   string
+	Accept    string
+	Documents []SignupDocument
+}
+
+func (e *SignupRequiredError) Error() string { return "cloudclient: " + e.Message }
+
+// signupRequired reads a 403 acceptance_required body (nil otherwise).
+func signupRequired(err error) *SignupRequiredError {
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.StatusCode != http.StatusForbidden {
+		return nil
+	}
+	var b struct {
+		Error           string           `json:"error"`
+		Code            string           `json:"code"`
+		SignupAccept    string           `json:"signup_accept"`
+		SignupDocuments []SignupDocument `json:"signup_documents"`
+	}
+	if json.Unmarshal([]byte(ae.Body), &b) != nil || b.Code != "acceptance_required" || b.SignupAccept == "" {
+		return nil
+	}
+	return &SignupRequiredError{Message: b.Error, Accept: b.SignupAccept, Documents: b.SignupDocuments}
 }
 
 type exchangeResponse struct {
@@ -230,7 +271,16 @@ type exchangeResponse struct {
 // short-lived device-bound SuperBased API token, which it stores via Cred. The
 // nonce GET retries transport errors; the exchange POST does not (the nonce is
 // single-use, so a fresh Exchange with a fresh nonce is the correct recovery).
-func (c *Client) Exchange(ctx context.Context) error {
+func (c *Client) Exchange(ctx context.Context) error { return c.exchange(ctx, "") }
+
+// ExchangeAccepting is Exchange carrying the sign-up acceptance accept (a
+// SignupRequiredError's Accept, after the person accepted its documents):
+// the first sign-in of a new account. An existing account ignores it.
+func (c *Client) ExchangeAccepting(ctx context.Context, accept string) error {
+	return c.exchange(ctx, accept)
+}
+
+func (c *Client) exchange(ctx context.Context, accept string) error {
 	if c.broker == nil {
 		return fmt.Errorf("cloudclient.Exchange: no identity broker configured")
 	}
@@ -262,6 +312,7 @@ func (c *Client) Exchange(ctx context.Context) error {
 		Nonce:             nr.Nonce,
 		Signature:         b64.EncodeToString(sig),
 		DeviceLabel:       c.deviceLabel,
+		Accept:            accept,
 	})
 	if err != nil {
 		return fmt.Errorf("cloudclient.Exchange: encode request: %w", err)
@@ -273,6 +324,9 @@ func (c *Client) Exchange(ctx context.Context) error {
 	req.Header.Set("Content-Type", "application/json")
 	raw, err := c.sendOnce(req)
 	if err != nil {
+		if sr := signupRequired(err); sr != nil {
+			return sr
+		}
 		return fmt.Errorf("cloudclient.Exchange: %w", err)
 	}
 	var xr exchangeResponse

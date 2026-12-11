@@ -1,0 +1,13 @@
+{
+  "name": "sandbox-create-starter-ended",
+  "about": "A Starter account whose grant is over (its days passed or its credit used) and that has no checked card: 402 starter_ended, with the page that adds a card (checked with a refundable charge, which starts the verified month while its window is open) in fix. Its sandboxes' files and exports still work.",
+  "method": "POST",
+  "path": "/v1/sandboxes",
+  "request": {},
+  "status": 402,
+  "response": {
+    "code": "starter_ended",
+    "error": "your Starter grant is over (its $0 of credit is used) and no card has passed the card check; new sandboxes are refused (running ones, their files and exports are not affected)",
+    "fix": "add a card at https://node.example:48000/app/#/billing (it is checked with a $1.00 charge that is refunded at once); that starts your verified month: up to $80 of use until <date>"
+  }
+}

@@ -497,14 +497,16 @@ const funcDefVia = "the line defines a function, whose body runs wherever it is 
 
 // lineDefinesFunction reports a shell line that defines a function: a
 // POSIX `name()` or `function name` header (glued to its body or not, in
-// the line's text or a nested shell's `-c` payload) or a PowerShell
+// the line's text or a nested shell's `-c` payload; the parser drops the
+// header and marks the line, unitSeq.definesFunc) or a PowerShell
 // `function` or `filter` definition (whose body units the parser marks).
 // Over-approximating: a false positive only reads the line's writes
 // unknown. Pure: text and parsed units only.
 func lineDefinesFunction(ev *Event, cmds []Command) bool {
 	for i := range cmds {
 		c := &cmds[i]
-		if len(c.defIn) > 0 || c.Base == "function" || c.Base == "filter" || posixFuncDefHeader(c.Argv) > 0 {
+		if len(c.defIn) > 0 || c.Base == "function" || c.Base == "filter" || posixFuncDefHeader(c.Argv) > 0 ||
+			(c.seq != nil && c.seq.definesFunc) {
 			return true
 		}
 		if posixShellBases[c.Base] {
@@ -520,36 +522,6 @@ func lineDefinesFunction(ev *Event, cmds []Command) bool {
 		}
 	}
 	return ev != nil && len(ev.Args) == 0 && normDialect(ev.Dialect) != DialectPowerShell && posixFuncHeaderIn(ev.Target)
-}
-
-// posixFuncDefHeader returns how many leading words of argv are a POSIX
-// function definition's header (the name with its `()`, the `function`
-// keyword, and an opening `{` or `(`), 0 when argv does not open one. The
-// words after it are the body's first command.
-func posixFuncDefHeader(argv []string) int {
-	if len(argv) == 0 {
-		return 0
-	}
-	i := 0
-	if argv[0] == "function" {
-		if len(argv) < 2 || !posixFuncName(strings.TrimRight(strings.SplitN(argv[1], "(", 2)[0], "{")) {
-			return 0
-		}
-		i = 2
-		if i < len(argv) && (argv[i] == "()" || argv[i] == "(){") {
-			i++
-		}
-	} else {
-		name, rest, ok := strings.Cut(argv[0], "()")
-		if !ok || !posixFuncName(name) || (rest != "" && rest != "{" && rest != "(") {
-			return 0
-		}
-		i = 1
-	}
-	if i < len(argv) && (argv[i] == "{" || argv[i] == "(") {
-		i++
-	}
-	return i
 }
 
 // posixFuncName reports a word that can name a shell function.

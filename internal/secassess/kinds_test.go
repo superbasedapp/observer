@@ -26,6 +26,7 @@ func TestKindTable(t *testing.T) {
 		{CSPMReadonly, "cspm", true, SandboxOptional, TargetNone, []string{FileReport, FileSARIF, FileCommands}, "Your cloud session", false},
 		{IASTInstrumentedTests, "iast", true, SandboxOptional, TargetNone, []string{FileReport, FileSARIF}, "Partial", false},
 		{LLMRedTeam, "llmrt", true, SandboxNA, TargetEndpoint, []string{FileReport, FileAssessment}, "Run by superbased", true},
+		{BoxAssessment, "box", true, SandboxNA, TargetNone, []string{FileReport, FileSARIF}, "Run by superbased, in a box", false},
 		{RASP, "rasp", false, SandboxNA, TargetNone, nil, "Not agent-shaped", false},
 	}
 	if got := len(Kinds()); got != len(cases) {
@@ -50,7 +51,7 @@ func TestKindTable(t *testing.T) {
 				t.Errorf("runner = %v, want %v", k.Runner(), tc.runner)
 			}
 			switch {
-			case tc.runner:
+			case tc.runner || k.Box():
 				// Observer runs it: it has a launch but no agent, so no prompt
 				// words, no terminal columns and no sandbox.
 				if k.Role != "" || len(k.Steps) != 0 || len(k.Method) != 0 || len(k.Headings) != 0 || len(k.StopWhen) != 0 {
@@ -188,7 +189,7 @@ func TestKindStepsOrMethod(t *testing.T) {
 	for _, k := range Kinds() {
 		t.Run(string(k.ID), func(t *testing.T) {
 			switch {
-			case !k.Launchable || k.Runner():
+			case !k.Launchable || k.DaemonRun():
 				// A kind with no launch, and a kind Observer runs itself (there is no
 				// prompt to carry them), have neither.
 				if len(k.Steps) != 0 || len(k.Method) != 0 {
@@ -222,7 +223,7 @@ func TestOtherRunsBoundary(t *testing.T) {
 	}
 	target, _ := ParseTarget("http://localhost:3000/")
 	for _, k := range Kinds() {
-		if !k.Launchable || k.Runner() {
+		if !k.Launchable || k.DaemonRun() {
 			// A kind Observer runs itself has no agent to be told (and no prompt:
 			// TestRunnerKindHasNoPrompt).
 			continue

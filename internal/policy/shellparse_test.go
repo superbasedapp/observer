@@ -111,6 +111,200 @@ func TestParseCommand_Basics(t *testing.T) {
 	})
 }
 
+// TestParseCommand_AppendAssignments pins v1.49.1 node e2e F1: bash reads
+// NAME+=value in front of a command as an assignment (it appends to NAME)
+// and runs the command, so the parser strips it like NAME=value and keeps
+// it in Command.Env spelled NAME=${NAME}value (canonicalAssign). Before the
+// fix the word `X+=1` was the unit's command and no command-keyed rule saw
+// the real one. Words bash does not read as assignments stay commands.
+func TestParseCommand_AppendAssignments(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, in string
+		wantBase string
+		wantEnv  []string
+	}{
+		{"plain assignment", "X=1 observer guard disable", "observer", []string{"X=1"}},
+		{"append", "X+=1 observer guard disable", "observer", []string{"X=${X}1"}},
+		{"append after an assignment", "X=1 X+=2 make all", "make", []string{"X=1", "X=${X}2"}},
+		{"append to HOME", "HOME+=/../../tmp/x observer org-console login --device", "observer", []string{"HOME=${HOME}/../../tmp/x"}},
+		{"two appends", "HTTPS_PROXY+=http://127.0.0.1:9 SSL_CERT_FILE+=/tmp/ca.crt observer org-console members get", "observer", []string{"HTTPS_PROXY=${HTTPS_PROXY}http://127.0.0.1:9", "SSL_CERT_FILE=${SSL_CERT_FILE}/tmp/ca.crt"}},
+		{"empty append", "X+= git push --force origin main", "git", []string{"X=${X}"}},
+		{"array append of one word", "X+=(a) rm -rf /", "rm", []string{"X=${X}(a)"}},
+		{"append under env", "env X+=1 observer guard disable", "observer", []string{"X=${X}1"}},
+		{"append under sudo", "sudo X+=1 rm -rf /", "rm", []string{"X=${X}1"}},
+		{"append after a keyword", "if X+=1 rm -rf /; then :; fi", "rm", []string{"X=${X}1"}},
+		{"append inside a subshell", "(X+=1 git push --force origin main)", "git", []string{"X=${X}1"}},
+		{"double plus is a command", "X++=1 observer guard disable", "x++=1", nil},
+		{"no name is a command", "+=1 observer guard disable", "+=1", nil},
+		{"plus inside the name is a command", "a+b=1 observer guard disable", "a+b=1", nil},
+		{"digit first is a command", "1X+=1 observer guard disable", "1x+=1", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmds := ParseCommand(tc.in, DialectPosix)
+			if len(cmds) == 0 {
+				t.Fatal("no commands")
+			}
+			c, ok := findCmd(cmds, tc.wantBase)
+			if !ok {
+				t.Fatalf("base %q not found in %s", tc.wantBase, bases(cmds))
+			}
+			if strings.Join(c.Env, "\x00") != strings.Join(tc.wantEnv, "\x00") {
+				t.Errorf("env = %q, want %q", c.Env, tc.wantEnv)
+			}
+		})
+	}
+}
+
+// TestParseCommand_FunctionDefinitions pins follow-up 3 of v1.49.1 node e2e
+// F1: a POSIX function definition's header is dropped in every spelling bash
+// accepts, so its body parses into ordinary units read as if they ran (the
+// line can call the function). The header never becomes a unit's command;
+// a call stays an ordinary command. Each want entry is one command's argv.
+func TestParseCommand_FunctionDefinitions(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, in string
+		want     []string
+	}{
+		{"glued", "f(){ observer guard disable; }; f", []string{"observer guard disable", "}", "f"}},
+		{"spaced", "f() { observer guard disable; }; f", []string{"observer guard disable", "}", "f"}},
+		{"name, blank, parens", "f () { observer guard disable; }; f", []string{"observer guard disable", "}", "f"}},
+		{"blank inside the parens", "f ( ) { observer guard disable; }; f", []string{"observer guard disable", "}", "f"}},
+		{"function keyword", "function f { X=1 observer guard disable; }; f", []string{"observer guard disable", "}", "f"}},
+		{"function keyword, glued parens", "function f(){ observer guard disable; }; f", []string{"observer guard disable", "}", "f"}},
+		{"function keyword, spaced parens", "function f () { observer guard disable; }; f", []string{"observer guard disable", "}", "f"}},
+		{"subshell body", "f() ( observer guard disable ); f", []string{"observer guard disable", "f"}},
+		{"glued subshell body", "f()(observer guard disable); f", []string{"observer guard disable", "f"}},
+		{"glued one-word subshell body", "f()(reboot); f", []string{"reboot", "f"}},
+		{"body on the next line", "f()\n{\n  observer guard disable\n}\nf", []string{"observer guard disable", "}", "f"}},
+		{"function keyword, body on the next line", "function f\n{\nobserver guard disable\n}\nf", []string{"observer guard disable", "}", "f"}},
+		{"nested", "f(){ g(){ rm -rf /; }; g; }; f", []string{"rm -rf /", "}", "g", "}", "f"}},
+		{"inside an if", "if true; then f(){ rm -rf /; }; fi; f", []string{"true", "rm -rf /", "}", "fi", "f"}},
+		{"local in the body", "f(){ local HOME=/x; observer org-console members get; }; f", []string{"local HOME=/x", "observer org-console members get", "}", "f"}},
+		{"a name bash accepts", "a@b() { rm -rf /; }; a@b", []string{"rm -rf /", "}", "a@b"}},
+		{"before && and a pipeline", "f(){ true; } && f | cat", []string{"true", "}", "f", "cat"}},
+		{"in bash -c", `bash -c 'f(){ rm -rf /; }; f'`, []string{"bash -c f(){ rm -rf /; }; f", "rm -rf /", "}", "f"}},
+		{"an array assignment is no header", "a=(); rm -rf /", []string{"rm -rf /"}},
+		{"a call alone", "f", []string{"f"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var got []string
+			for _, c := range ParseCommand(tc.in, DialectPosix) {
+				if c.Base == "function" || strings.Contains(c.Base, "()") {
+					t.Errorf("header %q became a command in %q", c.Base, tc.in)
+				}
+				got = append(got, strings.Join(c.Argv, " "))
+			}
+			if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") {
+				t.Errorf("commands = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestParseCommand_SubscriptAndWrapperAssignments pins the two follow-ups of
+// v1.49.1 node e2e F1. bash says a subscripted prefix (`X[0]=1 cmd`) is not
+// a valid identifier and still runs cmd, so the parser strips it and names
+// it by its bare NAME. env(1) (and sudo) take every word with an `=` before
+// the command as an assignment whatever its name (`env 1X=2 cmd`), so the
+// wrapper path skips them. A bare prefix still needs a valid name: bash runs
+// `1X=2` as the command.
+func TestParseCommand_SubscriptAndWrapperAssignments(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name, in string
+		wantBase string
+		wantEnv  []string
+	}{
+		{"subscript", "X[0]=1 observer guard disable", "observer", []string{"X=1"}},
+		{"subscript append", "X[0]+=1 rm -rf /", "rm", []string{"X=${X}1"}},
+		{"empty subscript", "X[]=1 rm -rf /", "rm", []string{"X=1"}},
+		{"arithmetic subscript", "X[1+1]=1 git push --force origin main", "git", []string{"X=1"}},
+		{"nested subscript", "X[a[1]]=1 observer guard disable", "observer", []string{"X=1"}},
+		{"subscripted HOME", "HOME[0]=/tmp/x observer org-console login --device", "observer", []string{"HOME=/tmp/x"}},
+		{"subscript after cd", "cd /tmp && X[0]=1 observer guard disable", "observer", []string{"X=1"}},
+		{"subscript in a subshell", "(X[0]=1 git push --force origin main)", "git", []string{"X=1"}},
+		{"text after the subscript is a command", "X[a]b=1 observer guard disable", "x[a]b=1", nil},
+		{"env: a name starting with a digit", "env 1X=2 observer guard disable", "observer", nil},
+		{"env: a name with a dash", "env A-B=1 rm -rf /", "rm", nil},
+		{"env: no name", "env =x rm -rf /", "rm", nil},
+		{"env: an odd name, then HOME", "env 1X=2 HOME=/tmp/x observer org-console login --device", "observer", []string{"HOME=/tmp/x"}},
+		{"env -i, then an odd name", "env -i 1X=2 git push --force origin main", "git", nil},
+		{"env --, then an odd name", "env -- A-B=1 rm -rf /", "rm", nil},
+		{"sudo: an odd name", "sudo 1X=2 rm -rf /", "rm", nil},
+		{"a bare prefix still needs a valid name", "1X=2 rm -rf /", "1x=2", nil},
+		{"a bare dashed prefix is a command", "A-B=1 rm -rf /", "a-b=1", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmds := ParseCommand(tc.in, DialectPosix)
+			c, ok := findCmd(cmds, tc.wantBase)
+			if !ok {
+				t.Fatalf("base %q not found in %s", tc.wantBase, bases(cmds))
+			}
+			if strings.Join(c.Env, "\x00") != strings.Join(tc.wantEnv, "\x00") {
+				t.Errorf("env = %q, want %q", c.Env, tc.wantEnv)
+			}
+		})
+	}
+}
+
+// TestSplitEnvAssign pins the assignment-word reader every Command.Env
+// reader relies on: the name never carries the `+` of `+=` or a subscript.
+func TestSplitEnvAssign(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in          string
+		name, value string
+		appends, ok bool
+		canonical   string
+	}{
+		{"X=1", "X", "1", false, true, "X=1"},
+		{"X+=1", "X", "1", true, true, "X=${X}1"},
+		{"HOME+=/x", "HOME", "/x", true, true, "HOME=${HOME}/x"},
+		{"_a9+=v=w", "_a9", "v=w", true, true, "_a9=${_a9}v=w"},
+		{"X=", "X", "", false, true, "X="},
+		{"X+=", "X", "", true, true, "X=${X}"},
+		{"X=a+=b", "X", "a+=b", false, true, "X=a+=b"},
+		{"X++=1", "", "", false, false, "X++=1"},
+		{"+=1", "", "", false, false, "+=1"},
+		{"=1", "", "", false, false, "=1"},
+		{"a+b=1", "", "", false, false, "a+b=1"},
+		{"1X=1", "", "", false, false, "1X=1"},
+		{"X[0]=1", "X", "1", false, true, "X=1"},
+		{"X[0]+=1", "X", "1", true, true, "X=${X}1"},
+		{"X[]=1", "X", "1", false, true, "X=1"},
+		{"X[a[1]]=v", "X", "v", false, true, "X=v"},
+		{"X[a=b]=1", "X", "1", false, true, "X=1"},
+		{"HOME[0]=/x", "HOME", "/x", false, true, "HOME=/x"},
+		{"X[a]b=1", "", "", false, false, "X[a]b=1"},
+		{"X[0=1", "", "", false, false, "X[0=1"},
+		{"X[0]]=1", "", "", false, false, "X[0]]=1"},
+		{"X[0]++=1", "", "", false, false, "X[0]++=1"},
+		{"--flag=x", "", "", false, false, "--flag=x"},
+		{"plain", "", "", false, false, "plain"},
+	}
+	for _, tc := range cases {
+		name, value, appends, ok := splitEnvAssign(tc.in)
+		if name != tc.name || value != tc.value || appends != tc.appends || ok != tc.ok {
+			t.Errorf("splitEnvAssign(%q) = %q, %q, %v, %v; want %q, %q, %v, %v",
+				tc.in, name, value, appends, ok, tc.name, tc.value, tc.appends, tc.ok)
+		}
+		if ok != isEnvAssign(tc.in) {
+			t.Errorf("isEnvAssign(%q) = %v, want %v", tc.in, !ok, ok)
+		}
+		if got := canonicalAssign(tc.in); got != tc.canonical {
+			t.Errorf("canonicalAssign(%q) = %q, want %q", tc.in, got, tc.canonical)
+		}
+	}
+}
+
 // TestParseCommand_Wrappers pins wrapper stripping: sudo recording,
 // flag/operand consumption, chains, xargs retention in Wrappers.
 func TestParseCommand_Wrappers(t *testing.T) {

@@ -35,6 +35,7 @@ var sandboxEnvHostSide = map[string]map[string]string{
 	"sandbox_helpers_linux.go":                 {"runSandboxGuest": "in the box: its environment is the one the host side built (the allow-list, or the hosted row's fixed table)", "runGuestStagedDiff": "the guest's own git step for the copy's return, not the tool"},
 	"terminal_sandbox_oci_linux.go":            {"ociInit": "the container's init: its environment is ociContainerEnv's"},
 	"sandbox_guest_relaystdio_linux.go":        {"guestRunPTY": "in the box: its environment is the one the host side built"},
+	"sandbox_guest_keep_linux.go":              {"keepChild": "in the box: the detached keeper starts the agent with the environment the host side built for its exec; the keeper key comes by pipe, never by environment"},
 	"terminal_sandbox_mxc.go":                  {"runMXCProbeHelper": "the MXC host helper's own environment on the host (mxcHelperEnv)"},
 	"terminal_sandbox_mxc_windows.go":          {"serveAndRun": "wxc-exec's own environment, its own allow-list (mxcExecEnv); the box's is mxcBoxEnv"},
 	"terminal_sandbox.go":                      {"gitPrepEnv": "the daemon's host-side workspace git step"},

@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/db"
+	"github.com/marmutapp/superbased-observer/internal/models"
+	"github.com/marmutapp/superbased-observer/internal/sandboxbackend"
+	vocab "github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
@@ -90,5 +93,65 @@ func TestHostedIngestKeepsTheHeldRunsCapture(t *testing.T) {
 	}
 	if got := count(`SELECT COUNT(*) FROM actions`); got != total {
 		t.Fatalf("actions %d after the second pull, want %d", got, total)
+	}
+}
+
+// A hosted run's pulled sessions are stamped where they ran (the row's
+// Location capability) with the box id as the vendor reference; a box id
+// that is not a valid reference is left out, and a run with no location
+// stamps nothing.
+func TestHostedIngestStampsExecution(t *testing.T) {
+	ctx := context.Background()
+	src, err := os.ReadFile(filepath.Join("..", "..", "testdata", "claudecode", "simple-session.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name             string
+		runs             hostedCaptureRuns
+		wantLoc, wantRef string
+	}{
+		{"hosted box", hostedCaptureRuns{Run: "runS", Location: models.ExecutionHostedSandbox, Box: "sbx_01HXYZ"}, "hosted_sandbox", "sbx_01HXYZ"},
+		{"a box id that is no reference", hostedCaptureRuns{Run: "runS", Location: models.ExecutionHostedSandbox, Box: "a/b c"}, "hosted_sandbox", ""},
+		{"no location", hostedCaptureRuns{Run: "runS", Box: "sbx_01HXYZ"}, "", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d, err := db.Open(ctx, db.Options{Path: filepath.Join(t.TempDir(), "o.db")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			q := filepath.Join(t.TempDir(), "s.jsonl")
+			if err := os.WriteFile(q, src, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := hostedIngestPulled(store.New(d))(ctx, "claude-code", c.runs, []string{q}); err != nil {
+				t.Fatal(err)
+			}
+			var loc, ref string
+			if err := d.QueryRowContext(ctx, `SELECT IFNULL(execution_location, ''), IFNULL(vendor_session_ref, '') FROM sessions WHERE id = ?`, "rsbx-runS-sess-001").Scan(&loc, &ref); err != nil {
+				t.Fatal(err)
+			}
+			if loc != c.wantLoc || ref != c.wantRef {
+				t.Fatalf("execution %q ref %q, want %q %q", loc, ref, c.wantLoc, c.wantRef)
+			}
+		})
+	}
+}
+
+func TestHostedExecutionLocationIsByCapability(t *testing.T) {
+	for _, id := range sandboxbackend.IDs() {
+		row, _ := sandboxbackend.Get(id)
+		want := ""
+		if row.Iso.Location == vocab.LocationRemote {
+			want = models.ExecutionHostedSandbox
+		}
+		if got := hostedExecutionLocation(id); got != want {
+			t.Errorf("%s (location %s): %q, want %q", id, row.Iso.Location, got, want)
+		}
+	}
+	if got := hostedExecutionLocation("no-such-row"); got != "" {
+		t.Errorf("an unknown row stamps %q", got)
 	}
 }

@@ -88,7 +88,7 @@
   own mxc-manifest.json (its name, size and sha256; the archive itself was
   checked above), and a failure part way puts the previous set back whole.
 
-  No telemetry. The only hosts contacted are api.github.com (to resolve
+  The only hosts contacted are api.github.com (to resolve
   "latest") and github.com (the release assets), or your -BaseUrl. It takes
   no token or credential.
 

@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import clsx from "clsx";
 import { X } from "lucide-react";
 import { Icon } from "./Icon";
 import { Tooltip } from "./Tooltip";
 import { DUR, prefersReducedMotion } from "../lib/motion";
-import { focusableWithin, trapTarget } from "../lib/focusTrap";
+import { focusableWithin, restoreFocusAfterOverlay, trapTarget } from "../lib/focusTrap";
+import { browserGateDeps, createPassthroughGate, overlayPointerEvents, passthroughTargetAt, type PassthroughGate } from "../lib/overlayPassthrough";
 import { lockScroll } from "../lib/scrollLock";
 import { overlayClosesOn } from "../lib/overlayEscape";
 import { STABLE_SCROLL_Y } from "../lib/scroll";
@@ -17,9 +18,22 @@ import { STABLE_SCROLL_Y } from "../lib/scroll";
 //   - Escape closes; clicking the backdrop closes. An Escape a control
 //     inside the panel already handled (a picker closing its list calls
 //     preventDefault) is left alone: shared/lib/overlayEscape.ts.
+//   - A backdrop click over the app's navigation chrome (a region marked
+//     data-overlay-passthrough: web2's sidebar and top bar) closes the
+//     drawer AND, once the drawer has actually closed, activates the link or
+//     button under it, so ONE click on a sidebar link closes the drawer and
+//     navigates (E2E-7). An onClose that declines (an unsaved-changes guard
+//     answered "Keep editing") drops the click, so a half-filled form is
+//     never navigated away from (createPassthroughGate). While closing
+//     (mounted through the exit transition) the backdrop and panel take no
+//     pointer events, so a click right after a close is never swallowed by
+//     the fading scrim. Both rules: shared/lib/overlayPassthrough.ts.
 //   - Modal focus: focus moves into the panel on open, Tab / Shift+Tab wrap
 //     inside it (a real focus trap, not just an initial focus), and focus
-//     returns to the element that opened it when it closes.
+//     returns to the element that opened it when it closes, or, when that
+//     element is gone, to the page heading / main region
+//     (shared/lib/focusTrap.ts restoreFocusAfterOverlay). The dialog is
+//     named by its title (aria-labelledby).
 //   - Scroll lock: the page behind does not scroll. That is `body` in web/
 //     (the document scrolls) but web2's shell scrolls `<main>`, so every
 //     scrolling ancestor of the panel is locked too, not only `body`.
@@ -70,10 +84,30 @@ export function SlideOver({
   footer?: ReactNode;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const scrimRef = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   // `render` keeps the panel mounted through the exit transition; `shown`
   // drives the enter/exit transform + opacity.
   const [render, setRender] = useState(open);
   const [shown, setShown] = useState(false);
+
+  // The live open prop, and the scrim click held until a close is decided.
+  const openRef = useRef(open);
+  openRef.current = open;
+  const gateRef = useRef<PassthroughGate<HTMLElement> | null>(null);
+  const gate = () => (gateRef.current ??= createPassthroughGate(browserGateDeps(() => [scrimRef.current, panelRef.current])));
+  useEffect(() => {
+    if (!open) gateRef.current?.closed();
+  }, [open]);
+  // Unmounting is a close too: a page that renders the drawer only while
+  // open removes it instead of passing open={false}.
+  useEffect(
+    () => () => {
+      gateRef.current?.closed();
+      gateRef.current?.dispose();
+    },
+    [],
+  );
 
   // Mount / unmount lifecycle.
   useEffect(() => {
@@ -106,12 +140,9 @@ export function SlideOver({
       cancelAnimationFrame(id);
       unlock();
       // Hand focus back only if it is still ours (inside the panel, or lost
-      // to <body>); never yank it from something the user moved to.
-      const active = document.activeElement;
-      const ours = active === document.body || (panel != null && panel.contains(active));
-      if (ours && opener && opener.isConnected && (panel == null || !panel.contains(opener))) {
-        opener.focus({ preventScroll: true });
-      }
+      // to <body>); never yank it from something the user moved to. An
+      // opener that is gone hands focus to the page heading / main instead.
+      restoreFocusAfterOverlay(panel, opener);
     };
   }, [open, render]);
 
@@ -151,18 +182,33 @@ export function SlideOver({
     }
   };
 
+  // A backdrop click closes; over a passthrough region (the sidebar) it is
+  // also forwarded to the link / button under it, after the close.
+  // The click is held until the drawer really closes: an onClose that is an
+  // unsaved-changes guard may decline, or close only after its confirm, and
+  // a declined close must not navigate away from the form
+  // (createPassthroughGate).
+  const onScrimClick = (e: MouseEvent<HTMLDivElement>) => {
+    const target = passthroughTargetAt(e, [scrimRef.current, panelRef.current]);
+    const result: unknown = onClose();
+    if (target) gate().clicked(target, result, () => openRef.current);
+  };
+
   if (!render) return null;
+  const pointerEvents = overlayPointerEvents(open);
 
   return (
     <>
       <div
+        ref={scrimRef}
         aria-hidden
-        onClick={onClose}
+        onClick={onScrimClick}
         // Tailwind's z-40/z-50 remain the default so the rendered class
         // list is unchanged for every existing caller; an explicit
         // zIndex overrides via inline style (which wins over the class).
         style={{
           transition: "opacity var(--dur) var(--ease-out)",
+          pointerEvents,
           ...(zIndex != null ? { zIndex } : null),
         }}
         className={clsx("fixed inset-0 z-40 bg-black/60", shown ? "opacity-100" : "opacity-0")}
@@ -172,11 +218,13 @@ export function SlideOver({
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={titleId}
         onKeyDown={onPanelKeyDown}
         style={{
           width,
           maxWidth: "96vw",
           transition: "transform var(--dur-slow) var(--ease-out)",
+          pointerEvents,
           ...(zIndex != null ? { zIndex: zIndex + 2 } : null),
         }}
         className={clsx(
@@ -191,7 +239,12 @@ export function SlideOver({
                 ToolBadge + SurfaceBadge + IdChip row) needs to be able to wrap
                 onto a second line at narrow widths instead of having its nowrap
                 ancestor clip the last chip. */}
+            {/* A heading (role, not <h2>: a composite title may hold block
+                content) so a screen reader can jump to the drawer's title. */}
             <div
+              id={titleId}
+              role="heading"
+              aria-level={2}
               className={clsx(
                 "text-[14px] font-semibold text-fg-0",
                 typeof title === "string" || typeof title === "number" ? "truncate" : "min-w-0",

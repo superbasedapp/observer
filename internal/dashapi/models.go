@@ -9,7 +9,7 @@ import (
 
 // ModelOffered reports whether model is one the New Terminal model picker
 // offers for tool: the tool's recent history (recentModels) plus its
-// registry Known list, for a terminal-launchable tool with a model
+// registry Known list and its free tier (Catalog.Free), for a terminal-launchable tool with a model
 // capability. It is the ONE membership rule the dashboard's launch route
 // and `observer launch --model` both apply (the dashboard drops an
 // unoffered model, the CLI refuses it). The dashboard's picker builds the
@@ -32,6 +32,12 @@ func ModelOffered(ctx context.Context, recentModels func(context.Context, string
 		}
 	}
 	for _, m := range c.Model.Known {
+		if m == model {
+			return true
+		}
+	}
+	// The tool's own free tier (ModelCatalog.Free), offered with no key.
+	for _, m := range c.Model.Catalog.Free {
 		if m == model {
 			return true
 		}

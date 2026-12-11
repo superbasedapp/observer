@@ -448,6 +448,20 @@ func classifyEnrolErr(orgURL string, err error) error {
 	}
 }
 
+// enrolCleanupNotes is the dashboard's rendering of the enrol cleanups'
+// lines (printEnrolCleanups is the CLI's).
+func enrolCleanupNotes(lines []enrolCleanupLine) []dashapi.EnrolNote {
+	var notes []dashapi.EnrolNote
+	for _, l := range lines {
+		level := "info"
+		if l.warn {
+			level = "warn"
+		}
+		notes = append(notes, dashapi.EnrolNote{Level: level, Text: plainDashes(l.text)})
+	}
+	return notes
+}
+
 // enrolWithToken is the dashboard's run of the CLI enrol sequence: probe,
 // exchange, managed machine bind, default [org_client] block, then the grant
 // (settled now when the organization's IdP approval already was the consent,
@@ -489,6 +503,9 @@ func (d *enrolDashboard) enrolWithToken(ctx context.Context, orgURL, token strin
 		}
 		out.Notes = append(out.Notes, dashapi.EnrolNote{Level: level, Text: plainDashes(text)})
 	}
+	// What the enrol cleanups did (a SandHold org connection made through
+	// the former organization removed), as the CLI prints it.
+	out.Notes = append(out.Notes, enrolCleanupNotes(seq.cleaned)...)
 	if managed {
 		out.Tenancy = orgcontract.TenancyManaged
 		if level, text := managedBindNote(seq.bindRes, seq.bindErr); level != "" {

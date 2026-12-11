@@ -13,7 +13,9 @@ import (
 )
 
 // Caps on the agent's SARIF file. The import's own decoder caps it again; the
-// result cap is the import's (a driver keeps at most 1000 results).
+// result cap is the import's (a driver keeps at most 1000 results). A kind whose
+// file Observer wrote itself (Kind.KeepAllResults, the box assessment) is held to
+// MaxSARIFBytes and the depth limit only: it has no run, result or kept-result cap.
 const (
 	MaxSARIFBytes   = 32 << 20
 	maxSARIFDepth   = 64
@@ -45,7 +47,8 @@ type Prepared struct {
 	Refused map[string]int
 	// Dropped counts results the parse could not read at all.
 	Dropped int
-	// Truncated: more usable results existed than MaxKeptResults.
+	// Truncated: more usable results existed than MaxKeptResults. It is never set
+	// for a kind that keeps every result (Kind.KeepAllResults).
 	Truncated bool
 }
 
@@ -425,7 +428,7 @@ func (p *preparer) addResult(raw json.RawMessage, run inRun) {
 		return
 	}
 	p.seen[fp] = true
-	if len(p.results) >= MaxKeptResults {
+	if !p.kind.KeepAllResults && len(p.results) >= MaxKeptResults {
 		p.out.Truncated = true
 		return
 	}
@@ -443,7 +446,8 @@ func (p *preparer) addResult(raw json.RawMessage, run inRun) {
 	})
 }
 
-// addRun reads one run's results, at most maxRunResults of them.
+// addRun reads one run's results, at most maxRunResults of them (every one, for
+// a kind that keeps every result).
 func (p *preparer) addRun(run inRun) {
 	p.runRules = map[string][]string{}
 	for _, r := range run.Tool.Driver.Rules {
@@ -452,7 +456,7 @@ func (p *preparer) addRun(run inRun) {
 		}
 	}
 	raws := run.Results
-	if len(raws) > maxRunResults {
+	if len(raws) > maxRunResults && !p.kind.KeepAllResults {
 		p.out.Dropped += len(raws) - maxRunResults
 		raws = raws[:maxRunResults]
 	}
@@ -495,6 +499,13 @@ var prepareChecks = []func(data []byte, k Kind, runID string) error{
 // a level, one project-relative location and a fingerprint. Everything else
 // in the agent's file, message text included, is dropped. Nothing here reads
 // a path or the network.
+//
+// A kind whose file Observer wrote itself (Kind.KeepAllResults, the box
+// assessment) keeps every usable result: no run cap, no per-run result cap and
+// no MaxKeptResults. What it still counts, never silently: results the parse
+// could not read (Dropped), results it refuses by closed reason (Refused,
+// duplicates included), and a prepared document over MaxSARIFBytes (the whole
+// file is then refused with ErrSARIFTooLarge).
 func PrepareSARIF(data []byte, kind ID, runID string) (Prepared, error) {
 	k, ok := KindByID(string(kind))
 	if !ok {
@@ -511,7 +522,7 @@ func PrepareSARIF(data []byte, kind ID, runID string) (Prepared, error) {
 	}
 	p := &preparer{kind: k, runID: runID, out: Prepared{Refused: map[string]int{}}, seen: map[string]bool{}, rules: map[string][]string{}}
 	runs := log.Runs
-	if len(runs) > maxSARIFRuns {
+	if len(runs) > maxSARIFRuns && !k.KeepAllResults {
 		runs = runs[:maxSARIFRuns]
 	}
 	for _, run := range runs {
@@ -529,6 +540,13 @@ func PrepareSARIF(data []byte, kind ID, runID string) (Prepared, error) {
 	b, err := json.Marshal(doc)
 	if err != nil {
 		return p.out, fmt.Errorf("secassess.PrepareSARIF: %w", err)
+	}
+	if len(b) > MaxSARIFBytes {
+		// The import decodes this document under the same size cap. Only a kind
+		// that keeps every result can get here (a capped kind's document is a
+		// small fraction of it), and it fails whole and says why, never keeps a
+		// part of the file.
+		return p.out, ErrSARIFTooLarge
 	}
 	p.out.Data, p.out.Kept = b, len(p.results)
 	return p.out, nil

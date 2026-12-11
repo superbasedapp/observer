@@ -577,27 +577,31 @@ func TestStampReadersFindTheKnownReaders(t *testing.T) {
 		srcLit  = "code literal"
 		walk    = "walk"
 	)
-	rows := []struct{ reader, file, how string }{
-		{"plugins/plugingen", "npm/observer/package.json", testLit},                     // version file of the generator
-		{"plugins/plugingen", "plugins/opencode/package.json", walk},                    // walks plugins/ against the generator
-		{"internal/orgserver/ingest", "testdata/wirecompat/v1.48.1/meta.json", testLit}, // wire-compat replay
-		{"tools/gatedriver", "testdata/wirecompat/v1.48.1/meta.json", testLit},          // wire-window over the envelopes
-		{"tools/wirecompat", "testdata/wirecompat/v1.48.1/meta.json", walk},             // the recorder
-		{"internal/migcheck", "tests/invariant/testdata/shipped-migrations.json", testLit},
-		{"tools/migcheck", "tests/invariant/testdata/shipped-migrations.json", testLit},
-		{"internal/migplan/shipped", "tests/invariant/testdata/shipped-migrations.json", srcLit},
-		{"internal/orgserver/deploybundle", "charts/observer-org/values.yaml", testLit},
-		{"deploy/catalog/render", "harness-gateway/package.json", walk},
-		{"tools/testrunner/units", "harness-gateway/package.json", testLit},
-		{"internal/browserhost", "browser-extension/manifest.json", walk},
-		{"tools/testrunner/srcarchive", "browser-extension/manifest.json", walk},
-		{"tools/docsindexgen", "docs/plans/managed-saas/07-lead-decisions-log.md", testLit},
-		{"tools/adapterparitygen", "docs/adapter-parity.md", testLit},
-		{"tools/toolcountgen", "website/tools/tool-count-manifest.json", testLit},
-		{"website/track-gen", "website/docs-src/nav.toml", srcLit},
-		{"tests/invariant", "CHANGELOG.md", walk},
-		{"tests/invariant", "vscode/package.json", walk},
-		{"tests/invariant", "pypi/observer/README.md", walk},
+	// privateFile names, for a reader package that ships on the public tree,
+	// the one file of it that does the reading when scripts/release.sh drops
+	// that file from the public tree (PRIVATE_ONLY_PATHS); there the row has
+	// no reader left to find.
+	rows := []struct{ reader, file, how, privateFile string }{
+		{"plugins/plugingen", "npm/observer/package.json", testLit, ""},                     // version file of the generator
+		{"plugins/plugingen", "plugins/opencode/package.json", walk, ""},                    // walks plugins/ against the generator
+		{"internal/orgserver/ingest", "testdata/wirecompat/v1.48.1/meta.json", testLit, ""}, // wire-compat replay
+		{"tools/gatedriver", "testdata/wirecompat/v1.48.1/meta.json", testLit, ""},          // wire-window over the envelopes
+		{"tools/wirecompat", "testdata/wirecompat/v1.48.1/meta.json", walk, ""},             // the recorder
+		{"internal/migcheck", "tests/invariant/testdata/shipped-migrations.json", testLit, ""},
+		{"tools/migcheck", "tests/invariant/testdata/shipped-migrations.json", testLit, ""},
+		{"internal/migplan/shipped", "tests/invariant/testdata/shipped-migrations.json", srcLit, ""},
+		{"internal/orgserver/deploybundle", "charts/observer-org/values.yaml", testLit, ""},
+		{"deploy/catalog/render", "harness-gateway/package.json", walk, ""},
+		{"tools/testrunner/units", "harness-gateway/package.json", testLit, ""},
+		{"internal/browserhost", "browser-extension/manifest.json", walk, ""},
+		{"tools/testrunner/srcarchive", "browser-extension/manifest.json", walk, ""},
+		{"tools/docsindexgen", "docs/plans/managed-saas/07-lead-decisions-log.md", testLit, ""},
+		{"tools/adapterparitygen", "docs/adapter-parity.md", testLit, ""},
+		{"tools/toolcountgen", "website/tools/tool-count-manifest.json", testLit, ""},
+		{"website/track-gen", "website/docs-src/nav.toml", srcLit, ""},
+		{"tests/invariant", "CHANGELOG.md", walk, "release_preflight_test.go"},
+		{"tests/invariant", "vscode/package.json", walk, ""},
+		{"tests/invariant", "pypi/observer/README.md", walk, ""},
 	}
 	root := filepath.Join("..", "..", "..")
 	public := publictree.In(root)
@@ -605,6 +609,11 @@ func TestStampReadersFindTheKnownReaders(t *testing.T) {
 		dir := filepath.Join(root, filepath.FromSlash(r.reader))
 		if _, err := os.Stat(dir); err != nil && public {
 			continue // a private-only reader
+		}
+		if r.privateFile != "" && public {
+			if _, err := os.Stat(filepath.Join(dir, r.privateFile)); err != nil {
+				continue // the reading file is private-only
+			}
 		}
 		ents, err := os.ReadDir(dir)
 		if err != nil {

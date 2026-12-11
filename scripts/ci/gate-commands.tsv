@@ -125,14 +125,6 @@ drift	-	docs/openapi/,docs/adapter-parity.md,docs/adapter-settings-reference.md,
 drift:docs-index	-	docs/plans/,docs/audits/,docs/handovers/,tools/docsindexgen/,Makefile.private,go:./tools/docsindexgen	git-index	15	make verify-docs-index
 # website-tests: ci-private.yml's website worker tests.
 website-tests	-	website/	node	60	node --test --test-reporter=spec website/tools/test/*.test.mjs
-# aggregate-collector: the hosted aggregate collector's Worker tests
-#   (deploy/aggregate-collector/README.md "Test it", its package.json test script):
-#   node:test over a node:sqlite D1 stand-in with the migrations applied. The tests
-#   import only Node built-ins and committed files, so no npm ci. node: the pinned
-#   Node 22 (node:sqlite needs 22.13+). No GitHub workflow runs them: the collector
-#   is deployed by hand, never from CI. A schema change regenerates
-#   deploy/aggregate-collector/schema/, so the path covers tools/aggregateschemagen too.
-aggregate-collector	-	deploy/aggregate-collector/	node	30	cd deploy/aggregate-collector && node --test test/*.test.js
 # harness-gateway: the hosted assistant's harness sidecar suite (the release
 #   workflow's harness image job, npm-release.yml: npm ci, then npm test). It
 #   includes the e2e tests that drive the pinned claude-agent-sdk CLI, the

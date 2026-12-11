@@ -91,15 +91,22 @@ func lintAllowRate(in PolicyInput) []Issue {
 }
 
 // Criterion ids and end-user reasons of the D1 checks (contract 2.5). The
-// reasons are what an app's user reads; each names the next step.
+// reasons are what an app's user reads; each names the next step. A call
+// that names no model and a call naming a model off the list share the
+// criterion allow.model but not the reason (finding E2E-13): the first is
+// fixed in the app's code (name the model; pass it to admit()), the second
+// in the policy or the model choice. The reason is an END USER's text, so it
+// names no developer step: the dashboard's verdict drawer tells the
+// developer to pass the model to admit() (web2 ALLOW_MODEL_UNNAMED).
 const (
 	CriterionAllowModel    = "allow.model"
 	CriterionAllowProvider = "allow.provider"
 	CriterionRateInstance  = "rate.instance"
 
-	ReasonAllowModel    = "This model is not allowed for this app."
-	ReasonAllowProvider = "This provider is not allowed for this app."
-	ReasonRateInstance  = "Too many requests from this app instance; retry shortly."
+	ReasonAllowModel        = "This model is not allowed for this app."
+	ReasonAllowModelUnnamed = "This request named no model, and this app allows only listed models."
+	ReasonAllowProvider     = "This provider is not allowed for this app."
+	ReasonRateInstance      = "Too many requests from this app instance; retry shortly."
 )
 
 // AllowEntryMatches reports whether one allow-list entry admits v:
@@ -131,7 +138,8 @@ func allowListAdmits(list []string, v string) bool {
 // model or provider is not allowed; an empty list is no constraint. Every
 // model the call may run on (model and each non-empty models entry) must be
 // allowed, and a call naming no model (no provider) is denied by a non-empty
-// list. Models are checked before providers.
+// list, a model list answering ReasonAllowModelUnnamed. Models are checked
+// before providers.
 func AllowListDenial(a *AllowList, model string, models []string, provider string) (criterion, reason string, denied bool) {
 	if a == nil {
 		return "", "", false
@@ -144,7 +152,7 @@ func AllowListDenial(a *AllowList, model string, models []string, provider strin
 			}
 		}
 		if len(all) == 0 {
-			return CriterionAllowModel, ReasonAllowModel, true
+			return CriterionAllowModel, ReasonAllowModelUnnamed, true
 		}
 		for _, m := range all {
 			if !allowListAdmits(a.Models, m) {

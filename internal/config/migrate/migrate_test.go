@@ -284,8 +284,8 @@ func TestApply_MatchesNestedIndentStyle(t *testing.T) {
 }
 
 func TestLatestVersion(t *testing.T) {
-	if LatestVersion() != 5 {
-		t.Errorf("LatestVersion = %d, want 5", LatestVersion())
+	if LatestVersion() != 6 {
+		t.Errorf("LatestVersion = %d, want 6", LatestVersion())
 	}
 }
 
@@ -546,8 +546,8 @@ func TestApply_Step5_StripsReemittedFlatObsKeys(t *testing.T) {
 		}
 	}
 	stamp, _ := m["observer"].(map[string]any)
-	if got := stamp["config_version"]; got != int64(5) {
-		t.Errorf("config_version = %v, want 5", got)
+	if got := stamp["config_version"]; got != int64(LatestVersion()) {
+		t.Errorf("config_version = %v, want %d", got, LatestVersion())
 	}
 	for _, c := range res.Changes {
 		if c.Kind == "rename" && c.Note != "dropped (target already set)" {
@@ -598,5 +598,100 @@ func TestApply_Step2ThenStep5_NoDoubleCount(t *testing.T) {
 	}
 	if seen != 1 {
 		t.Errorf("flat key reported %d times, want 1: %+v", seen, res.Changes)
+	}
+}
+
+// TestApply_Step6_StripsAggregateShare pins step 6 (the anonymous monthly
+// totals retired in v1.49.1, decisions log L-476): a file stamped at v5
+// that still carries the [aggregate_share] section a full re-marshal wrote
+// (Default() seeded its endpoint, so the section reached files that never
+// opted in) loses every key and the hollow table, keeps everything else,
+// and is stamped at the latest version.
+func TestApply_Step6_StripsAggregateShare(t *testing.T) {
+	in := "" +
+		"[observer]\n" +
+		"  config_version = 5\n" +
+		"\n" +
+		"[aggregate_share]\n" +
+		"  enabled = true\n" +
+		"  endpoint = \"https://aggregate.superbased.app/v1/submit\"\n" +
+		"  allow_custom_endpoint = false\n" +
+		"\n" +
+		"[remote]\n" +
+		"  enabled = false\n"
+	res, err := Apply(in)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !res.Migrated || res.Skipped {
+		t.Fatalf("want Migrated, got Migrated=%v Skipped=%v (%s)", res.Migrated, res.Skipped, res.SkipReason)
+	}
+	m := mustValidTOML(t, res.Text)
+	if strings.Contains(res.Text, "aggregate_share") || strings.Contains(res.Text, "aggregate.superbased.app") {
+		t.Errorf("[aggregate_share] survived step 6:\n%s", res.Text)
+	}
+	if _, ok := m["aggregate_share"]; ok {
+		t.Errorf("[aggregate_share] still decodes:\n%s", res.Text)
+	}
+	rem, _ := m["remote"].(map[string]any)
+	if rem["enabled"] != false {
+		t.Errorf("untouched [remote] lost: %#v", m)
+	}
+	obs, _ := m["observer"].(map[string]any)
+	if got := obs["config_version"]; got != int64(LatestVersion()) {
+		t.Errorf("config_version = %v, want %d", got, LatestVersion())
+	}
+	removed := 0
+	for _, c := range res.Changes {
+		if strings.HasPrefix(c.From, "aggregate_share.") {
+			if c.Kind != "remove" {
+				t.Errorf("%s: kind %q, want remove", c.From, c.Kind)
+			}
+			removed++
+		}
+	}
+	if removed != 3 {
+		t.Errorf("removed %d aggregate_share keys, want 3: %+v", removed, res.Changes)
+	}
+}
+
+// TestApply_Step6_DottedFormAndUnknownKey: the dotted form is stripped too,
+// and a key the rail never had (hand-added) is left alone, so the table it
+// sits in stays; the loader ignores it either way.
+func TestApply_Step6_DottedFormAndUnknownKey(t *testing.T) {
+	dotted := "aggregate_share.enabled = true\naggregate_share.endpoint = \"https://x.example/v1\"\n"
+	res, err := Apply(dotted)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if !res.Migrated || strings.Contains(res.Text, "aggregate_share") {
+		t.Errorf("dotted keys not stripped (Migrated=%v):\n%s", res.Migrated, res.Text)
+	}
+	mustValidTOML(t, res.Text)
+
+	unknown := "[aggregate_share]\nenabled = false\nnote = \"mine\"\n"
+	res, err = Apply(unknown)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if strings.Contains(res.Text, "enabled") {
+		t.Errorf("enabled survived:\n%s", res.Text)
+	}
+	if !strings.Contains(res.Text, "[aggregate_share]") || !strings.Contains(res.Text, `note = "mine"`) {
+		t.Errorf("a key step 6 does not own must stay, with its table:\n%s", res.Text)
+	}
+	mustValidTOML(t, res.Text)
+}
+
+// TestApply_Step6_CurrentFileUntouched: a v6 file is never rewritten, even
+// if someone typed the section back in; the loader ignores it.
+func TestApply_Step6_CurrentFileUntouched(t *testing.T) {
+	in := "[observer]\nconfig_version = 6\n\n[aggregate_share]\nenabled = true\n"
+	res, err := Apply(in)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if res.Migrated || res.Text != in {
+		t.Errorf("a current file must be left as is:\n%s", res.Text)
 	}
 }

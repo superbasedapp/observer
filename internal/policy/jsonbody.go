@@ -181,92 +181,42 @@ const (
 	bodyUndecodable
 )
 
-// curlBodyFlags are curl's options whose value is the request body (a
-// leading @ names a file for every one but --data-raw, which
-// bodyUnreadable already reports).
-var curlBodyFlags = []string{"-d", "--data", "--data-binary", "--data-ascii", "--data-raw", "--json"}
-
-// curlEncodedBodyFlags are curl's body options whose value curl rewrites
-// (URL-encoding, multipart): never one JSON value as typed.
-var curlEncodedBodyFlags = []string{"--data-urlencode", "-F", "--form", "--form-string"}
-
-// flagValueAt reads option f at args[i]: the separate form (`-d v`), the
-// embedded long form (`--data=v`) or an attached short value (`-dv`). n is
-// how many words it used, 0 when args[i] is not f.
-func flagValueAt(args []string, i int, f string) (string, int) {
-	a := args[i]
-	switch {
-	case a == f:
-		if i+1 < len(args) {
-			return args[i+1], 2
-		}
-		return "", 1
-	case strings.HasPrefix(f, "--") && strings.HasPrefix(a, f+"="):
-		return a[len(f)+1:], 1
-	case len(f) == 2 && len(a) > 2 && strings.HasPrefix(a, f):
-		return a[2:], 1
-	}
-	return "", 0
-}
-
 // requestBodyTexts returns the body texts an HTTP client unit sends, as
-// the lexer left them, and whether some part of the body cannot be read.
+// the lexer left them, and whether some part of the body cannot be read
+// (unreadableBodyRows, bodysource.go).
 func requestBodyTexts(cmd *Command) (texts []string, unreadable bool) {
 	if bodyUnreadable(cmd) {
 		return nil, true
 	}
-	args := cmd.Args()
+	return bodyTexts(cmd), false
+}
+
+// bodyTexts returns the body texts an HTTP client unit's command line
+// spells out, as the lexer left them, without asking whether the reader
+// can read the rest of its body (requestBodyTexts does; the expansion row
+// of unreadableBodyRows reads these).
+func bodyTexts(cmd *Command) (texts []string) {
 	switch cmd.Base {
 	case "curl":
-		for i := 0; i < len(args); i++ {
-			for _, f := range curlEncodedBodyFlags {
-				if _, n := flagValueAt(args, i, f); n > 0 {
-					unreadable = true
-				}
-			}
-			for _, f := range curlBodyFlags {
-				if v, n := flagValueAt(args, i, f); n > 0 {
-					texts = append(texts, v)
-					i += n - 1
-					break
-				}
-			}
-		}
+		texts = curlBodyTexts(cmd)
 	case "wget":
-		for i := 0; i < len(args); i++ {
-			for _, f := range []string{"--post-data", "--body-data"} {
-				if v, n := flagValueAt(args, i, f); n > 0 {
-					texts = append(texts, v)
-					i += n - 1
-					break
-				}
-			}
-		}
+		texts = wgetBodyTexts(cmd)
 	case "invoke-webrequest", "invoke-restmethod":
-		for i, a := range args {
-			name, inline, hasInline := strings.Cut(a, ":")
-			if !psParamMatches(name, "body", 2) {
-				continue
-			}
-			if hasInline {
-				texts = append(texts, inline)
-			} else if i+1 < len(args) {
-				texts = append(texts, args[i+1])
-			}
-		}
-	case "http", "https", "xh", "xhs":
-		// HTTPie's request items (field=value, field:=json) build a JSON
-		// body the matcher does not reassemble; a --raw body is read.
-		if v, ok := cmd.FlagValue("--raw"); ok {
+		if v, ok := psParamValue(cmd, "body"); ok {
 			texts = append(texts, v)
 		}
-		for _, p := range cmd.Positionals() {
-			if strings.Contains(p, "=") && !strings.Contains(p, "==") {
-				unreadable = true
-			}
+	case "http", "https", "xh", "xhs":
+		// Request items (field=value, field:=json) are unreadable rows; a
+		// --raw body and a single heredoc or here-string on standard
+		// input are read.
+		if v, ok := httpieRawBody(cmd); ok {
+			texts = append(texts, v)
+		}
+		if v, ok := httpieStdinBody(cmd); ok {
+			texts = append(texts, v)
 		}
 	}
-	return texts, unreadable
+	return texts
 }
 
 // requestJSONBody decodes the request body of an HTTP client unit: the
@@ -360,6 +310,13 @@ func jsonStringJudged(judge func(string) bool) func(*jsonNode) bool {
 // body, a duplicate that is not true, the key nested in another field or
 // spelled in a header, is false.
 func bodyTopLevelTrue(cmd *Command, key string) bool {
+	if bodyTextExpands(cmd) {
+		// The shell may turn the text into another body (`"$X"` or a
+		// substitution can add a later "dry_run": false, which the
+		// server's decoder keeps). The expansion row already makes such a
+		// body undecodable; this says it where the exemption is read.
+		return false
+	}
 	n, st := requestJSONBody(cmd)
 	if st != bodyDecoded {
 		return false

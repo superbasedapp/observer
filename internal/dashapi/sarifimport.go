@@ -27,4 +27,11 @@ type SARIFImport struct {
 	Tools    []SARIFImportTool
 	MaxBytes int
 	Import   func(ctx context.Context, root, tool string, data []byte) (any, error)
+	// ImportUncapped is Import with every result cap lifted: it records every
+	// result of a file Observer wrote itself (the box assessment's findings
+	// file, bounded only by MaxBytes). The upload route never calls it, so a
+	// file a person picked keeps the CLI's own caps; nil (a seam that cannot do
+	// it) makes the kinds that keep every result answer that the import is
+	// unavailable, never fall back to the capped Import.
+	ImportUncapped func(ctx context.Context, root, tool string, data []byte) (any, error)
 }

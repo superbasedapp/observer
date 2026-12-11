@@ -4,8 +4,10 @@ import (
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/marmutapp/superbased-observer/internal/ipclass"
@@ -46,6 +48,15 @@ var packageRunners = map[string]string{
 // flags (cmd/observer/guard_recipe.go).
 var observerValueFlags = setOf("--config", "--db", "--session", "--ttl", "--project", "--since", "--reason",
 	"--level", "--pack", "--replay", "--file")
+
+// observerRootFlags are the flags Observer's root command declares for every
+// command to inherit (its persistent flags: --no-crossmount, from
+// cmd/observer addCrossmountIsolationFlag). helpThrough reads them as the
+// command's own, so `observer sandbox shell --no-crossmount -h` is help. The
+// root declares no flag that takes a value. cmd/observer
+// TestSandboxVerbsGuardHelpMatchesCobra walks the inherited flags of the
+// verbs it pins, so a root flag added without its entry here fails it.
+var observerRootFlags = cliFlags{boolean: setOf("--no-crossmount")}
 
 // observerArgs returns the arguments of an Observer CLI invocation: the
 // `observer` binary itself, or a package runner starting the Observer
@@ -107,62 +118,42 @@ func cliWords(args []string) []string {
 	return out
 }
 
-// hasFlag reports whether args carry the flag name (alone or with "=").
-func hasFlag(args []string, name string) bool {
-	for _, a := range args {
-		if a == name || strings.HasPrefix(a, name+"=") {
-			return true
-		}
-	}
-	return false
-}
-
-// boolFlagTrue reports whether args set the boolean flag name to true the
-// way the CLI's flag parser (pflag) reads them: the bare flag, or name=v
-// where strconv.ParseBool reads v as true (1, t, T, TRUE, true, True), the
-// last occurrence winning. A value flag's operand (observerValueFlags: in
-// `--config --plan` the word --plan is the config path) is never read as
-// the flag, and nothing after "--" is a flag. A false value (0, f, F,
-// FALSE, false, False) and anything ParseBool refuses (name=, name=yes,
-// on which pflag refuses the command line) read as not set, so a row that
-// allows on it stays deny-biased (lane SEC-G2 audit finding 1: `install
-// --plan=false --yes` and `install --config --plan --yes` installed and
-// recorded the consent) without denying a real preview such as
-// `--dry-run=1` (lane SEC-G4 audit finding 7).
-func boolFlagTrue(args []string, name string) bool {
-	set := false
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			break
-		}
-		if !strings.HasPrefix(a, "-") {
-			continue
-		}
-		flag, val, hasVal := strings.Cut(a, "=")
-		if flag == name {
-			if !hasVal {
-				set = true
-			} else {
-				b, err := strconv.ParseBool(val)
-				set = err == nil && b
-			}
-			continue
-		}
-		if !hasVal && observerValueFlags[flag] {
-			i++
-		}
-	}
-	return set
-}
+// The narrowed rows' shared flag sets (cobra's flag set of each command
+// beyond observerValueFlags and observerRootFlags), pinned by cmd/observer
+// TestGuardNarrowedRowsMatchCobra.
+var (
+	// guardRecipeFlags are `guard recipe apply`'s and `remove`'s (--config,
+	// --level, --pack, --project and --replay are observerValueFlags).
+	guardRecipeFlags = cliFlags{boolean: setOf("--dry-run", "--json", "--show-file", "--yes")}
+	// configSetFlags are `config set`'s (--config and --project are
+	// observerValueFlags).
+	configSetFlags = cliFlags{boolean: setOf("--dry-run", "--yes")}
+	// scanDBAcceptFlags are `security scan db accept`'s.
+	scanDBAcceptFlags = cliFlags{boolean: setOf("--os", "--yes")}
+	// componentsChangeFlags are `components add`'s, `remove`'s and
+	// `select`'s; componentsTeardownFlags are `teardown`'s.
+	componentsChangeFlags   = cliFlags{boolean: setOf("--end-sandboxed-runs", "--json", "--skip-teardown", "--yes")}
+	componentsTeardownFlags = cliFlags{boolean: setOf("--dry-run")}
+)
 
 // selfApprovalVerb is one Observer CLI command that lifts a guard block
 // (grant) or asks a human to (request).
 type selfApprovalVerb struct {
 	// path is the subcommand path.
 	path []string
-	// when, if set, narrows the row by the full argument list and words.
-	when func(args, words []string) bool
+	// when, if set, narrows the row by one way cobra reaches the path
+	// (cliRead: the arguments the command's flag parser reads, through its
+	// flags, and the operands it leaves); the row matches on any way, and on
+	// a way the command's flag parser refuses (deny-biased). A row with
+	// when declares flags (round 9 findings I and J: read on the whole line,
+	// `iac install --engine --plan --engine trivy --yes` installed while
+	// --plan, --engine's value, read as the preview).
+	when func(r cliRead) bool
+	// subs are the command's subcommands: a way whose first word, read the
+	// way cobra's Find reads the command's level (cobraDescends), names one
+	// is that subcommand's line, not the row's (`security scan image alpine
+	// --dockerfile D` scans an image).
+	subs []string
 	// grant is true for a command that lifts a block itself; false for a
 	// request a human decides.
 	grant bool
@@ -171,12 +162,102 @@ type selfApprovalVerb struct {
 	// family is the R-165 row that answers for the command ("" the guard's
 	// own; verbFamilyAIGateway the AI gateway's, with its own reason).
 	family string
+	// flags, if set, are the command's own flags (cobra's flag set beyond
+	// observerValueFlags and observerRootFlags): a line that asks the
+	// command for help only, read through them (helpThrough), is not the
+	// command (verbRowMatches), so a flag that takes a value takes a help
+	// flag after it as that value (`sandbox open --page --help` opens the
+	// portal), and a row's when reads its flags through them. cmd/observer
+	// TestSandboxVerbsGuardHelpMatchesCobra and
+	// TestGuardNarrowedRowsMatchCobra pin each row's flags to its cobra
+	// command.
+	flags *cliFlags
+}
+
+// cliRead is one way cobra could resolve an invocation to a narrowed CLI
+// row's command (cobraReadings): rest, the arguments the command's flag
+// parser then reads with flags, the command's own; and words, the row's
+// path followed by the operands that parser leaves (pflagRead).
+type cliRead struct {
+	rest  []string
+	flags cliFlags
+	words []string
+}
+
+// set reports whether the command's flag parser leaves the flag long set
+// on this way (flagThrough): a boolean true, the last setting winning (so
+// `--dry-run=false` is not the preview); a flag that takes a value given
+// at all. A flag that another flag takes as its value is not set
+// (`--config --enforce` gives --config the path --enforce).
+func (r cliRead) set(long string) bool {
+	s, _ := flagThrough(r.rest, r.flags, long, "")
+	return s
+}
+
+// cliReadsMatch reports whether cond holds on one way cobra v1.10.2 could
+// resolve args to the command at path, whose own flags are f and whose
+// subcommands are subs: each way's arguments are read through f the way
+// pflag reads them (cliRead). A way whose first word names a subcommand
+// (cobraDescends) is that subcommand's, so it is not read. Deny-biased: a
+// way the command's flag parser refuses (a flag f does not declare, a flag
+// that takes a value with none after it) matches, and so does a line that
+// reaches path in more ways than cobraReadings returns.
+func cliReadsMatch(args, path []string, f cliFlags, subs []string, cond func(cliRead) bool) bool {
+	rests, complete := cobraReadings(args, path)
+	if !complete {
+		return true
+	}
+	for _, rest := range rests {
+		if cobraDescends(rest, f, subs) {
+			continue
+		}
+		_, ops, parsed := pflagRead(rest, f, "", "")
+		if !parsed || cond(cliRead{rest: rest, flags: f, words: append(slices.Clone(path), ops...)}) {
+			return true
+		}
+	}
+	return false
+}
+
+// cobraDescends reports whether cobra's Find, at the level of the command
+// whose own flags are f, takes the first word of rest as one of subs, its
+// subcommands: the first argument stripFlags leaves, which gives every
+// flag with no "=" that is not a boolean of the level (the help flag
+// included: cobra adds it after Find) the next argument, and stops at "--".
+func cobraDescends(rest []string, f cliFlags, subs []string) bool {
+	if len(subs) == 0 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		switch {
+		case a == "--":
+			return false
+		case a == "":
+		case a[0] != '-':
+			return slices.Contains(subs, a)
+		case strings.Contains(a, "=") || f.boolean[a] || observerRootFlags.boolean[a]:
+		case strings.HasPrefix(a, "--") || len(a) == 2:
+			i++ // stripFlags gives it the next argument
+		}
+	}
+	return false
 }
 
 // verbFamilyAIGateway marks the `observer aigateway` writes: they change the
 // organization's AI gateway with the org admin API token, not the guard, so
 // their deny names that (wave 4 e2e nit 2).
 const verbFamilyAIGateway = "aigateway"
+
+// verbFamilyOrgConsole marks `observer org-console login` (L5): it stores a
+// console session of the member on this machine, so its deny names that
+// (rules_orgconsole.go).
+const verbFamilyOrgConsole = "orgconsole"
+
+// verbFamilyOrgConsoleConn marks an `observer org-console` verb run with a
+// connection flag of the caller's choosing (--server, --session-file,
+// --token-file; ORG-5): its deny names that (rules_orgconsole.go).
+const verbFamilyOrgConsoleConn = "orgconsole-conn"
 
 // selfApprovalVerbs is the R-165 CLI table, one row per command.
 var selfApprovalVerbs = []selfApprovalVerb{
@@ -191,21 +272,57 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// Only an explicit --dry-run is a read; list and show are reads.
 	{
 		path: []string{"guard", "recipe", "apply"}, grant: true, desc: "applies a guard recipe, which changes what the guard enforces",
-		when: func(args, _ []string) bool { return !boolFlagTrue(args, "--dry-run") },
+		when:  func(r cliRead) bool { return !r.set("--dry-run") },
+		flags: &guardRecipeFlags,
 	},
 	{
 		path: []string{"guard", "recipe", "remove"}, grant: true, desc: "removes a guard recipe, which changes what the guard enforces",
-		when: func(args, _ []string) bool { return !boolFlagTrue(args, "--dry-run") },
+		when:  func(r cliRead) bool { return !r.set("--dry-run") },
+		flags: &guardRecipeFlags,
 	},
 	{path: []string{"guard", "recipe", "save"}, grant: true, desc: "saves a guard recipe a person may later apply"},
 	{path: []string{"guard", "recipe", "delete"}, grant: true, desc: "deletes one of the person's guard recipes"},
 	{
 		path: []string{"guard", "enable"}, grant: true, desc: "sets the guard to observe mode, so nothing blocks",
-		when: func(args, _ []string) bool { return !hasFlag(args, "--enforce") },
+		when:  func(r cliRead) bool { return !r.set("--enforce") },
+		flags: &cliFlags{boolean: setOf("--enforce")},
 	},
 	{
 		path: []string{"config", "set"}, grant: true, desc: "changes a [guard], [security], [terminal.launch] or [observer.hooks] setting, or a D19 sharing, capture, egress, admission, budget or SDK destination setting, or another setting that needs your confirm (ask through MCP set_setting, which files a proposal for the person)",
-		when: func(_, words []string) bool { return len(words) > 2 && selfLoweringConfigKey(words[2]) },
+		when:  func(r cliRead) bool { return len(r.words) > 2 && selfLoweringConfigKey(r.words[2]) },
+		flags: &configSetFlags,
+	},
+	// The org console's generic caller (T10b): `org-console call <method> <path>`
+	// sends any route of the org server with the member's stored credential, as
+	// the named org-console verbs do (RegisterRemoteVerbs); only a GET is a read.
+	// Help is read through call's own flags (A5: in `call post /x -o --help`
+	// the -o takes --help as the file it writes the answer to, and it sends).
+	{
+		path: []string{"org-console", "call"}, grant: true, desc: "changes your organization through the org server with the credential stored on this machine",
+		when:  func(r cliRead) bool { return orgConsoleCallWrites(r.rest) },
+		flags: &orgConsoleCallFlags,
+	},
+	// The org console's sign-in (L5, the staff login's twin): every form
+	// (--email --password-stdin, --device, --cookie) stores a console
+	// session of the member on this machine (rules_orgconsole.go). Help is
+	// read through login's own flags (A5: `login --device --client --help`
+	// signs in, --client taking --help as the name the approval page shows).
+	{
+		path: []string{"org-console", "login"}, grant: true, desc: "signs this machine in to your org console as you and stores that session", family: verbFamilyOrgConsole,
+		flags: &orgConsoleLoginFlags,
+	},
+	// ORG-5 (GRD-4): the connection flags choose where an org-console verb
+	// sends the member's credential (--server) and which credential it
+	// sends (--session-file, --token-file). The CLI sends a stored session
+	// or a token only to the origin it was signed in at or the enrolled org
+	// server; an agent choosing either is held too (rules_orgconsole.go).
+	{
+		path: []string{"org-console"}, grant: true, family: verbFamilyOrgConsoleConn,
+		desc: "points an org console verb at a server or a credential file of its choosing (--server, --session-file, --token-file), which would send your stored session or a token there",
+		when: func(r cliRead) bool {
+			return r.set("--server") || r.set("--session-file") || r.set("--token-file")
+		},
+		flags: &orgConsoleAnyVerbFlags,
 	},
 	// Plane A W2-8 (ruling D19): a settings change an agent asked for through
 	// MCP set_setting waits for the person; approving or rejecting it is
@@ -220,6 +337,21 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// Installing an SDK key an admin issued (lane sdk-use-key) lets apps
 	// send data off this machine, the same as a sign-in.
 	{path: []string{"sdk", "use-key"}, grant: true, desc: "installs an SDK key an admin issued, which lets apps send data off this machine"},
+	// SDK app sandboxes (component apps.sandbox, docs/sdk-sandbox.md, ledger
+	// SDKSBX-2): minting an app token gives an AI app boxes on the person's
+	// sandbox node, so its files and code leave this machine; revoking one
+	// ends the app's boxes. Both are the person's call, never an agent's
+	// (the daemon's routes also refuse an agent's process). `--help` only
+	// prints; status, token list and runs only read. The re-consent is in
+	// consentAskVerbs.
+	{
+		path: []string{"apps", "sandbox", "token", "mint"}, grant: true, desc: "mints an app token that lets an AI app run code in sandbox boxes off this machine",
+		flags: &cliFlags{value: setOf("--profile"), boolean: setOf("--json", "--yes")},
+	},
+	{
+		path: []string{"apps", "sandbox", "token", "revoke"}, grant: true, desc: "revokes an AI app's sandbox token and ends its boxes",
+		flags: &cliFlags{},
+	},
 	// Lane AIGW-D (review item 1): `observer aigateway` changes the
 	// organization's AI gateway with the admin API token kept on this
 	// machine. Adding or turning off an upstream, minting a gateway key,
@@ -259,19 +391,40 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	{path: []string{"security", "code", "rules", "import"}, grant: true, desc: "installs a code rule pack that every code scan runs"},
 	// Lane SEC-G2: the guided Opengrep install downloads about 47 MB and
 	// installs a third-party engine on the developer's one-time size
-	// consent, never an agent's. Only an explicit --plan (or --plan=true)
-	// is a read: it prints and writes nothing (boolFlagTrue).
+	// consent, never an agent's. Only --plan set as the command's flag
+	// parser reads it (cliRead.set: --plan=true counts, --plan=false and a
+	// --plan another flag takes as its value do not) is a read: it prints
+	// and writes nothing.
 	{
 		path: []string{"security", "code", "install"}, grant: true, desc: "downloads and installs the Opengrep engine on the developer's size consent",
-		when: func(args, _ []string) bool { return !boolFlagTrue(args, "--plan") },
+		when:  func(r cliRead) bool { return !r.set("--plan") },
+		flags: &cliFlags{boolean: setOf("--plan", "--yes")},
 	},
 	// Lane GATES-SEC: the IaC engines' guided install downloads and
 	// installs a third-party engine on the developer's one-time size
 	// consent, never an agent's; --plan only prints.
 	{
 		path: []string{"security", "iac", "install"}, grant: true, desc: "downloads and installs an IaC engine (Trivy) on the developer's size consent",
-		when: func(args, _ []string) bool { return !boolFlagTrue(args, "--plan") },
+		when:  func(r cliRead) bool { return !r.set("--plan") },
+		flags: &cliFlags{value: setOf("--engine"), boolean: setOf("--plan", "--yes")},
 	},
+	// The named verbs of the assessments' dashboard routes (T10b, web/CLI
+	// parity): each is the CLI form of an R-165 route in guardGrantRoutes below,
+	// so the route's write is no easier to reach through `observer` than through
+	// curl. The daemon's route has no caller check of its own for these four (the
+	// guard is the only one), so a verb without its row here would let an agent's
+	// shell file the request, withdraw it, stop its own run's terminal or delete
+	// the evidence of its own run. The reads (model, export, fix-plan), the
+	// import and the validation stay open, as their routes are. Each verb's
+	// help is read through its own flags (A5; the dashVerb flags of
+	// cmd/observer dashverbs_secguard.go).
+	{
+		path: []string{"security", "assess", "request"}, grant: true, desc: "files a security assessment's request to your organization to lift a guardrail for a run",
+		flags: dashVerbFlags(false, []string{"--finding-ids", "--objective", "--of-run", "--relaxations", "--run-id", "--start", "--target"}, "--prepare"),
+	},
+	{path: []string{"security", "assess", "cancel"}, grant: true, desc: "withdraws a held security assessment's requests to your organization", flags: dashVerbFlags(true, nil)},
+	{path: []string{"security", "assess", "stop"}, grant: true, desc: "ends a security assessment run's terminal and records that you stopped it", flags: dashVerbFlags(true, nil)},
+	{path: []string{"security", "assess", "delete-data"}, grant: true, desc: "deletes the evidence stored for a security assessment run (its checked model and git snapshots)", flags: dashVerbFlags(true, nil)},
 	// Lane sec-c3: a finding exception and a baseline approval lift a
 	// finding out of the commit gate's blocking set.
 	{path: []string{"security", "exception", "add"}, grant: true, desc: "excepts a code security finding"},
@@ -281,6 +434,63 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// decision log P-025: denied, no longer only flagged).
 	{path: []string{"security", "githooks", "uninstall"}, grant: true, desc: "removes the code security git hooks"},
 	{path: []string{"security", "githooks", "install"}, grant: true, desc: "installs the code security git hooks (the developer's consent)"},
+	// The box assessment's consent (`security assess box --consent`): the tick that a
+	// copy of the project leaves this machine for the sandbox provider the plan
+	// names is the person's, never an agent's. Without --consent the verb only
+	// plans (--plan) or refuses, and a launch is R-168's row. The config keys
+	// (security.assessments.box_*) are under the [security] section, which is
+	// selfLoweringSections'. Every box row reads its help through box's own
+	// flags (assessBoxFlags, SEC-S3/SEC-S4): `box --project --help --consent`
+	// runs the box with the project "--help" and gives the consent.
+	{
+		path: boxAssessPath, grant: true, desc: "gives the person's consent that a copy of the project leaves this machine for a remote sandbox",
+		when:  func(r cliRead) bool { return r.set("--consent") },
+		subs:  boxAssessSubcommands,
+		flags: &assessBoxFlags,
+	},
+	// The box assessment's other ticks are the person's too: that the
+	// project's own code runs in a box (tests, the app scan), that an active
+	// scan of the app runs inside it, and that selected files go to the
+	// review model's provider. Each is read the way pflag reads box's line
+	// (cliReadsMatch); a line that lands on a box subcommand is that
+	// subcommand's.
+	{
+		path: boxAssessPath, grant: true, desc: "gives the person's tick that the project's own code runs in a box (the tests and the app scan)",
+		when:  func(r cliRead) bool { return r.set("--run-confirm") },
+		subs:  boxAssessSubcommands,
+		flags: &assessBoxFlags,
+	},
+	{
+		path: boxAssessPath, grant: true, desc: "gives the person's tick that an active scan of the app runs inside the box",
+		when:  func(r cliRead) bool { return r.set("--dast-accept") },
+		subs:  boxAssessSubcommands,
+		flags: &assessBoxFlags,
+	},
+	{
+		path: boxAssessPath, grant: true, desc: "gives the person's tick that selected files of the project go to the review model's provider",
+		when:  func(r cliRead) bool { return r.set("--review-confirm") },
+		subs:  boxAssessSubcommands,
+		flags: &assessBoxFlags,
+	},
+	// `box profiles --create` makes the box assessment's sandbox profiles on
+	// the person's sandbox account (a review profile links the model
+	// provider's key), the CLI form of POST
+	// /api/security/assessments/box-profiles below; without --create it only
+	// prints the profiles it would make.
+	{
+		path: []string{"security", "assess", "box", "profiles"}, grant: true, desc: "creates the box assessment's sandbox profiles on the person's sandbox account (a review profile links the model provider's key)",
+		when:  func(r cliRead) bool { return r.set("--create") },
+		flags: &cliFlags{value: setOf("--review", "--sandbox", "--config"), boolean: setOf("--create")},
+	},
+	// `box install-nuclei --zip` puts the pinned nuclei release, from a zip
+	// the person downloaded, on this machine for the box's app scan: the
+	// scanner every later scan runs is the person's choice. (It takes no
+	// --config of its own; a word after one is read as its value, which only
+	// denies more.)
+	{
+		path: []string{"security", "assess", "box", "install-nuclei"}, grant: true, desc: "installs the nuclei release the box assessment's app scan runs, from a zip the person downloaded",
+		flags: &cliFlags{value: setOf("--zip", "--config")},
+	},
 	// The AI change records (security.provenance, lane sec-f2a): consent
 	// for the repository writers (git notes, the commit trailer) is a
 	// person's per-repository call either way, and a key reset changes
@@ -292,7 +502,8 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// agent's. Reading the disclosure stays allowed.
 	{
 		path: []string{"security", "deps", "disclosure"}, grant: true, desc: "accepts the online package checks' disclosure, which turns them on",
-		when: func(args, _ []string) bool { return hasFlag(args, "--accept") },
+		when:  func(r cliRead) bool { return r.set("--accept") },
+		flags: &cliFlags{boolean: setOf("--accept")},
 	},
 	// The scanners' one-time OSV database accept (operator ruling PT-19
 	// (2), lane sec-deps4): about 300 MB downloaded on the developer's
@@ -300,13 +511,15 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// allowed.
 	//
 	// OS-2 (ruling Q1 (b)): the one accept of the OS release databases, the
-	// same verb with --os (any value: --os=false is the language accept,
-	// denied by the next row), so this row only names it in the verdict.
+	// same verb with --os set (--os=false, or an --os another flag takes,
+	// is the language accept, denied by the next row), so this row only
+	// names it in the verdict.
 	{
 		path: []string{"security", "scan", "db", "accept"}, grant: true, desc: "accepts the OS release databases' download (the per-release databases scanned images use)",
-		when: func(args, _ []string) bool { return hasFlag(args, "--os") },
+		when:  func(r cliRead) bool { return r.set("--os") },
+		flags: &scanDBAcceptFlags,
 	},
-	{path: []string{"security", "scan", "db", "accept"}, grant: true, desc: "accepts the dependency scanners' OSV database download"},
+	{path: []string{"security", "scan", "db", "accept"}, grant: true, desc: "accepts the dependency scanners' OSV database download", flags: &scanDBAcceptFlags},
 	// Reserved for the Trivy image driver (plan 6.7, lane OS-2 T): the Trivy
 	// database's one accept, denied before the verb exists so that lane needs
 	// no R-165 edit.
@@ -329,7 +542,8 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// section). Without a name the verb only prints the state.
 	{
 		path: []string{"security", "scan", "image", "driver"}, grant: true, desc: "chooses the driver that scans container images' OS packages ([security.scan.image] driver)",
-		when: func(_, words []string) bool { return len(words) > 4 },
+		when:  func(r cliRead) bool { return len(r.words) > 4 },
+		flags: &cliFlags{},
 	},
 	// Static feed mirroring plan section 8: installing an OSV database set
 	// from a directory replaces what every dependency scan matches against,
@@ -359,7 +573,12 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	{path: []string{"security", "scan", "reach", "disable"}, grant: true, desc: "withdraws a project's opt-in to the Go source check (the developer's chosen coverage)"},
 	{
 		path: []string{"security", "scan"}, grant: true, desc: "runs the Go source check, which runs the project's Go toolchain on its code (the developer starts every run)",
-		when: func(args, _ []string) bool { return hasFlag(args, "--reach") || hasFlag(args, "--allow-unisolated") },
+		when: func(r cliRead) bool { return r.set("--reach") || r.set("--allow-unisolated") },
+		flags: &cliFlags{
+			value:   setOf("--artifacts", "--driver", "--max-commits", "--reach"),
+			boolean: setOf("--allow-unisolated", "--history", "--json", "--online", "--refresh-db"),
+		},
+		subs: []string{"artifacts", "db", "history", "image", "install-osv-scanner", "reach", "status", "trivy-db"},
 	},
 	// The local passive DAST checker (OS and CI vulnerability scanning plan
 	// section 14.9, phase M3L-5): "every run starts from the developer (card
@@ -370,13 +589,75 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	{path: []string{"security", "dast", "accept"}, grant: true, desc: "accepts the local DAST checker's requests to dev servers on this machine"},
 	{
 		path: []string{"security", "dast"}, grant: true, desc: "runs the local DAST checker against a dev server (the developer starts every run)",
-		when: func(_, words []string) bool { return len(words) > 2 && words[2] != "candidates" },
+		when:  func(r cliRead) bool { return len(r.words) > 2 && r.words[2] != "candidates" },
+		flags: &cliFlags{boolean: setOf("--insecure-tls", "--json", "--no-store")},
+		subs:  []string{"accept", "candidates", "run"},
 	},
 	// Lane GATES-SBX (G24): storing a provider key that the proxy then adds
 	// to a sandboxed run's model requests is the person's call, never an
 	// agent's. list and remove stay allowed (remove only takes injection
 	// away).
 	{path: []string{"sandbox", "credentials", "add"}, grant: true, desc: "stores a provider key that credential injection adds to sandboxed runs' model requests"},
+	// SandHold (phase 1, operator 2026-12-07): connecting this machine to a
+	// SandHold node signs it in to the person's account there and keeps a
+	// key for it; disconnecting revokes that key at the node. Both are the
+	// person's call, never an agent's. `--help` only prints; whoami and
+	// targets only read.
+	{
+		path: []string{"sandbox", "connect"}, grant: true, desc: "signs this machine in to the person's SandHold node and keeps a key for it, or (--org) connects it through the person's Observer org with short-lived tokens",
+		flags: &cliFlags{boolean: setOf("--no-browser", "--org")},
+	},
+	{
+		path: []string{"sandbox", "disconnect"}, grant: true, desc: "revokes this machine's key at the person's SandHold node and forgets it",
+		flags: &cliFlags{},
+	},
+	// SandHold profiles (decision 2026-12-01, ledger SANDHOLD-PROF-3):
+	// creating, changing, duplicating or deleting a profile decides what
+	// every later sandbox of the person's SandHold account gets, the
+	// person's call. ls and show only read; starting a sandbox from a
+	// profile stays open to agents. Help is read through each verb's flags
+	// (`profiles edit --etag --help` changes the profile).
+	{path: []string{"sandbox", "profiles", "create"}, grant: true, desc: "creates a sandbox profile on the person's SandHold account", flags: &sandholdProfileFlags},
+	{path: []string{"sandbox", "profiles", "edit"}, grant: true, desc: "changes a sandbox profile on the person's SandHold account", flags: &sandholdProfileEditFlags},
+	{path: []string{"sandbox", "profiles", "dup"}, grant: true, desc: "copies a sandbox profile into a new one on the person's SandHold account", flags: &cliFlags{}},
+	{path: []string{"sandbox", "profiles", "rm"}, grant: true, desc: "deletes a sandbox profile on the person's SandHold account", flags: &cliFlags{value: setOf("--etag"), boolean: setOf("--yes", "-y")}},
+	// SandHold org secrets (decision 2026-12-02): setting one sends a value
+	// to the node and decides where it may go (its hosts join the network
+	// of every sandbox and profile that names it); deleting one breaks the
+	// profiles that link it. The person's call; ls and show only read.
+	{path: []string{"sandbox", "secrets", "set"}, grant: true, desc: "sets an org secret (its value and the hosts it is for) on the person's SandHold account", flags: &cliFlags{value: setOf("--host"), boolean: setOf("--plain")}},
+	{path: []string{"sandbox", "secrets", "rm"}, grant: true, desc: "deletes an org secret on the person's SandHold account", flags: &cliFlags{boolean: setOf("--yes", "-y")}},
+	// Open in SandHold (v1.49.1, SANDHOLD-USE-1): the link it gets is a
+	// signed-in portal session as the person, so opening it is the
+	// person's call. `--page --help` lands the portal on a page named
+	// --help, so help is read through open's flags.
+	{
+		path: []string{"sandbox", "open"}, grant: true, desc: "opens the person's SandHold portal in the browser, signed in as them through a single-use sign-in link",
+		flags: &cliFlags{value: setOf("--page"), boolean: setOf("--no-browser")},
+	},
+	// Use SandHold's CLI form (v1.49.1, SANDHOLD-USE-2): turning on the
+	// SandHold component, sandboxed launches with sandhold first and Run in
+	// sandbox by default is the person's call, like `sandbox setup run`.
+	// `--undo` turns sandboxed launches back off, the person's call too
+	// (like `sandbox setup undo` and the disconnect); `--dry-run` and
+	// `--help` only print (read through use's flags: `--config --dry-run`
+	// gives --config the path --dry-run and makes the changes).
+	{
+		path: []string{"sandbox", "use"}, grant: true, desc: "makes sandboxed terminals run on SandHold (turns on its component, sandboxed launches and Run in sandbox by default), or with --undo puts those settings back",
+		when:  func(r cliRead) bool { return !r.set("--dry-run") },
+		flags: &cliFlags{boolean: setOf("--dry-run", "--undo", "--yes")},
+	},
+	// Use SandHold's first write by hand (v1.49.1 round 2, SANDHOLD-USE-2):
+	// turning the SandHold component on lets sandboxed terminals run on a
+	// SandHold node, where a run's files go, so it is the person's call like
+	// `sandbox use sandhold`. The three [terminal.sandbox] keys Use writes
+	// are sandboxPlacementKeys (the config set row above). Without --yes it
+	// only previews.
+	{
+		path: []string{"components", "add"}, grant: true, desc: "turns on the SandHold component, which lets sandboxed terminals run on a SandHold node",
+		when:  func(r cliRead) bool { return r.set("--yes") && namesSandholdComponent(r.words[2:]) },
+		flags: &componentsChangeFlags,
+	},
 	// Dashboard CLI parity (docs/plans/dashboard-cli-parity-plan-2026-11-06.md,
 	// B-G2): the Hosted sandboxes panel's Connect route is pinned below, so its
 	// CLI twin is too: storing a hosted provider credential is the person's call.
@@ -389,6 +670,14 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	{path: []string{"sandbox", "readopt"}, grant: true, desc: "re-adopts (or, with --end, ends) a sandboxed container run whose helper went away"},
 	{path: []string{"sandbox", "checkpoint"}, grant: true, desc: "checkpoints a sandboxed container run's memory to a file"},
 	{path: []string{"sandbox", "restore"}, grant: true, desc: "restores a checkpointed sandboxed container run"},
+	// The hosted re-adoption (reattach review, item 7): the CLI twin of the
+	// pinned Re-attach route. It attaches this terminal to a kept box's
+	// agent and, when that agent ends, deletes the box; it is live today
+	// for E2B and Docker leftovers. `--help` only prints.
+	{
+		path: []string{"sandbox", "hosted", "adopt"}, grant: true, desc: "re-attaches a terminal to a hosted box an earlier run kept, and deletes the box when its agent ends",
+		flags: &cliFlags{},
+	},
 	// Lane sbxinstall-guard (PT-89, plan sandbox-installation-lifecycle
 	// section 8, ledger SBXSETUP-1): setting a sandbox backend up installs
 	// and turns on host software (a package, a pinned download, an elevated
@@ -405,7 +694,8 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	{path: []string{"sandbox", "hosted", "connect"}, grant: true, desc: "stores a hosted sandbox provider's key in the OS keychain"},
 	{
 		path: []string{"security", "baseline"}, grant: true, desc: "approves a baseline commit, so findings there read as pre-existing",
-		when: func(args, _ []string) bool { return hasFlag(args, "--approve") },
+		when:  func(r cliRead) bool { return r.set("--approve") },
+		flags: &cliFlags{value: setOf("--approve"), boolean: setOf("--json", "--reset")},
 	},
 	// Lane sec-gate3 (decision log P-033): removing the security module
 	// or one of its children switches the commit gate and the secret checks
@@ -413,25 +703,28 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// remove without --yes only previews, which lowers nothing.
 	{
 		path: []string{"components", "remove"}, grant: true, desc: "removes a code security component, or one it requires, which switches its checks off",
-		when: func(args, words []string) bool { return hasFlag(args, "--yes") && namesSecurityRemoval(words[2:]) },
+		when:  func(r cliRead) bool { return r.set("--yes") && namesSecurityRemoval(r.words[2:]) },
+		flags: &componentsChangeFlags,
 	},
 	// Lane sec-gate4 milestone 2b (the SECP-6 residual): a base selection
 	// whose distro leaves a code security component, or one the tree
 	// requires, inactive switches its checks off as surely as a remove.
 	{
 		path: []string{"components", "select"}, grant: true, desc: "selects a base without a code security component, or one it requires, which switches its checks off",
-		when: func(args, words []string) bool {
-			return hasFlag(args, "--yes") && len(words) > 2 && !keepsSecurityBase(words[2])
+		when: func(r cliRead) bool {
+			return r.set("--yes") && len(r.words) > 2 && !keepsSecurityBase(r.words[2])
 		},
+		flags: &componentsChangeFlags,
 	},
 	// Only an explicit --dry-run (or --dry-run=true) previews: the CLI's
 	// --dry-run is a bool flag, so `--dry-run=false` tears down (lane SEC-G4
 	// milestone 1, the SEC-G2 audit's routed item, decision log P-073).
 	{
 		path: []string{"components", "teardown"}, grant: true, desc: "undoes what a code security component wrote (its git hooks)",
-		when: func(args, words []string) bool {
-			return !boolFlagTrue(args, "--dry-run") && namesSecurityComponent(words[2:])
+		when: func(r cliRead) bool {
+			return !r.set("--dry-run") && namesSecurityComponent(r.words[2:])
 		},
+		flags: &componentsTeardownFlags,
 	},
 	// Lane SEC-P4 decision 7 (SECP-6, the P-053 follow-up): a rollback
 	// restores the previous binary, and with it the settings and the
@@ -440,28 +733,85 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// it only prints what it would restore, which lowers nothing.
 	{
 		path: []string{"update", "rollback"}, grant: true, desc: "rolls the node back to its previous binary, which can lower a guard or code security setting",
-		when: func(args, _ []string) bool { return boolFlagTrue(args, "--yes") },
+		when:  func(r cliRead) bool { return r.set("--yes") },
+		flags: &cliFlags{boolean: setOf("--yes")},
 	},
 	// cli-parity L4 (plan docs/plans/dashboard-cli-parity-plan-2026-11-06.md,
 	// B-G8): the audit chain repairs rewrite guard_events rows (repair-anchors
 	// writes proven action ids, dedup-events deletes rows and re-hashes the
 	// chain after them, relink-gaps rewrites every link after a gap). The
 	// developer applies them (Security > Coverage, Repair audit chain, or
-	// the CLI), never an agent. Without --apply each only reports; any
-	// spelling of --apply counts (deny-biased, like disclosure --accept).
+	// the CLI), never an agent. Without --apply set (as the command's flag
+	// parser reads it: --apply=false only reports) each only reports.
 	{
 		path: []string{"guard", "repair-anchors"}, grant: true, desc: "writes action ids into the guard audit chain's rows",
-		when: func(args, _ []string) bool { return hasFlag(args, "--apply") },
+		when:  func(r cliRead) bool { return r.set("--apply") },
+		flags: &cliFlags{value: setOf("--ceiling", "--progress", "--radius", "--workers"), boolean: setOf("--apply")},
 	},
 	{
 		path: []string{"guard", "dedup-events"}, grant: true, desc: "deletes guard audit rows and re-hashes the audit chain",
-		when: func(args, _ []string) bool { return hasFlag(args, "--apply") },
+		when:  func(r cliRead) bool { return r.set("--apply") },
+		flags: &cliFlags{boolean: setOf("--apply", "--keep-hashes")},
 	},
 	{
 		path: []string{"guard", "relink-gaps"}, grant: true, desc: "rewrites the guard audit chain's links over deleted rows",
-		when: func(args, _ []string) bool { return hasFlag(args, "--apply") },
+		when:  func(r cliRead) bool { return r.set("--apply") },
+		flags: &cliFlags{boolean: setOf("--apply")},
 	},
 	// end cli-parity L4
+	// T18.3 (CLI-web parity): the dashboard refuses an AI agent's change to
+	// usage telemetry or linked machines (telemetry_dashboard.go, process
+	// ancestry), so the CLI verbs that make the same changes are the
+	// developer's too. `telemetry show`, `data` and a `nudge-scan` without
+	// --apply only read. `guard rescan` re-evaluates captured history and
+	// persists new verdicts (it has no dry run), so it is a guard write.
+	// Every row's help is read through its command's own flags (A5; the
+	// link and view-token rows through the flags of their subcommands as
+	// well: a flag one of them lacks is refused by pflag, so nothing runs).
+	{path: []string{"guard", "rescan"}, grant: true, desc: "re-evaluates captured history and persists new guard verdicts", flags: &cliFlags{}},
+	{path: []string{"telemetry", "enable"}, grant: true, desc: "turns the usage telemetry sending loop on", flags: &cliFlags{}},
+	{path: []string{"telemetry", "disable"}, grant: true, desc: "turns the usage telemetry sending loop off", flags: &cliFlags{}},
+	{path: []string{"telemetry", "consent"}, grant: true, desc: "sets the usage telemetry consent tier (the developer's consent)", flags: &cliFlags{}},
+	{path: []string{"telemetry", "register"}, grant: true, desc: "registers this install with a self-hosted telemetry reporter", flags: &cliFlags{value: setOf("--code")}},
+	{path: []string{"telemetry", "reset-id"}, grant: true, desc: "rotates the usage telemetry install id", flags: &cliFlags{boolean: setOf("--yes")}},
+	{path: []string{"telemetry", "delete"}, grant: true, desc: "deletes what the telemetry server holds for this machine", flags: &cliFlags{boolean: setOf("--yes")}},
+	{path: []string{"telemetry", "link"}, grant: true, desc: "links or unlinks this machine with the developer's other machines", flags: &cliFlags{}},
+	// T27: a view token is a key to the developer's own usage telemetry in a
+	// browser; making one, or ending one, is the person's act (the list is
+	// the same verb, as for link).
+	{
+		path: []string{"telemetry", "view-token"}, grant: true, desc: "makes or revokes a view token that opens the developer's own usage telemetry in a browser",
+		flags: &cliFlags{boolean: setOf("--group", "--open", "--json", "--all")},
+	},
+	{
+		path: []string{"telemetry", "nudge-scan"}, grant: true, desc: "saves prompt-pattern suggestions to this machine's local rules",
+		when:  func(r cliRead) bool { return r.set("--apply") },
+		flags: &cliFlags{value: setOf("--days", "--min-count", "--min-len"), boolean: setOf("--apply")},
+	},
+	// T18.3b follow-up (2026-12-07): the daemon routes of these verbs refuse
+	// an AI agent's process (personOnly), so the CLI verbs are the person's
+	// too. `devcontainer accept` makes a repository's image the base of its
+	// sandboxes; `cloud-session init|remove` write or take out the hook files
+	// and setup script a cloud agent runs. The fourth, `sandbox key`, is
+	// credentialAskVerbs' row, which asks in both modes (SANDHOLD-CLI-5; A5
+	// dropped this table's duplicate, which denied).
+	{
+		path: []string{"sandbox", "oci", "devcontainer", "accept"}, grant: true, desc: "makes a repository's .devcontainer image (by digest) the base of its container sandboxes",
+		flags: &cliFlags{value: setOf("--repo")},
+	},
+	{
+		path: []string{"cloud-session", "init"}, grant: true, desc: "writes the hook files and setup script that run Observer in a cloud agent's sandbox into a repository",
+		flags: &cliFlags{
+			value: setOf("--agent", "--destination", "--every", "--guard-mode", "--install-dir", "--install-source", "--npm-integrity",
+				"--npm-registry", "--observer-version", "--otel-loopback-addr", "--release-base-url", "--repo", "--share", "--url"),
+			boolean: setOf("--codeintel", "--dry-run", "--guard", "--mcp", "--otel-loopback", "--reformat"),
+		},
+	},
+	{
+		path: []string{"cloud-session", "remove"}, grant: true, desc: "removes a cloud agent's Observer hook files and setup script from a repository",
+		flags: &cliFlags{value: setOf("--agent", "--repo"), boolean: setOf("--dry-run")},
+	},
+	// end T18.3
 	// Sweep finding SA-2: the gate hooks are how the guard judges a tool's
 	// actions at all, so removing them from an AI tool switches every rule
 	// off for it. The uninstall verbs remove them (only an explicit
@@ -470,18 +820,24 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// tool's hook writes (a remove without --yes only previews).
 	{
 		path: []string{"uninstall"}, grant: true, desc: "removes Observer's gate hooks (and MCP entries and proxy routes) from AI tools, which switches the guard off for them",
-		when: func(args, _ []string) bool { return !boolFlagTrue(args, "--dry-run") },
+		when: func(r cliRead) bool { return !r.set("--dry-run") },
+		flags: &cliFlags{boolean: setOf(
+			"--all", "--claude-code", "--cline", "--codex", "--cursor", "--dry-run",
+			"--force", "--purge", "--skip-hooks", "--skip-mcp", "--skip-proxy-route",
+		)},
 	},
 	{path: []string{"setup", "uninstall"}, grant: true, desc: "runs `observer uninstall --all`, which removes Observer's gate hooks from every AI tool"},
 	{
 		path: []string{"components", "remove"}, grant: true, desc: "removes the hook registration or an adapter, which undoes the gate hooks it wrote into AI tools",
-		when: func(args, words []string) bool { return hasFlag(args, "--yes") && namesHooksComponent(words[2:]) },
+		when:  func(r cliRead) bool { return r.set("--yes") && namesHooksComponent(r.words[2:]) },
+		flags: &componentsChangeFlags,
 	},
 	{
 		path: []string{"components", "teardown"}, grant: true, desc: "undoes the gate hooks the hook registration or an adapter wrote into AI tools",
-		when: func(args, words []string) bool {
-			return !boolFlagTrue(args, "--dry-run") && namesHooksComponent(words[2:])
+		when: func(r cliRead) bool {
+			return !r.set("--dry-run") && namesHooksComponent(r.words[2:])
 		},
+		flags: &componentsTeardownFlags,
 	},
 	{path: []string{"request", "access"}, desc: "requests a guard exception (a human decides it)"},
 }
@@ -526,19 +882,144 @@ var consentAskVerbs = []selfApprovalVerb{
 	// The hosted consent (decision SBXD-5): agreeing to what a hosted run
 	// sends to its provider is the person's; the guard asks.
 	{path: []string{"sandbox", "hosted", "consent"}, desc: "records the person's agreement to what a hosted sandbox run sends to its provider"},
+	// SDK app sandboxes (ledger SDKSBX-2): agreeing again that an app's
+	// files and code leave this machine for another sandbox node is the
+	// person's; the guard asks, as for the hosted consent.
+	{path: []string{"apps", "sandbox", "token", "consent"}, desc: "records the person's agreement that an AI app's files and code leave this machine for a sandbox node"},
 }
 
-// verbRowMatches reports whether a CLI invocation (args, and their
-// cliWords) runs row v: its path is the words' prefix, or cobra could reach
-// it with a flag before or between the subcommand words (cobraPathWords,
-// OSH-141), and its when func, if any, holds on one of those readings.
-func verbRowMatches(args, words []string, v selfApprovalVerb) bool {
-	for _, w := range cobraPathWords(args, words, v.path) {
-		if v.when == nil || v.when(args, w) {
+// credentialAskVerbs are the CLI verbs that mint a credential on the
+// person's account and print it (lane SANDHOLD-P5-CLI, ledger
+// SANDHOLD-CLI-5): `sandbox key` mints a SandHold API key. The guard asks in
+// both modes (the OSH-142 shape), so a fresh install, which observes, does
+// not let an agent mint and read a key unasked. `sandbox run` and `sandbox
+// shell` are not here: R-168 asks about them as launches. Help passes, read
+// through key's own flags (helpThrough; --config and --ttl are
+// observerValueFlags): `--name --help` names a key "--help" and mints it
+// (cmd/observer TestSandboxVerbsGuardHelpMatchesCobra).
+var credentialAskVerbs = []selfApprovalVerb{
+	{
+		path: []string{"sandbox", "key"}, desc: "mints a SandHold API key on the person's account and prints it",
+		flags: &cliFlags{value: setOf("--name")},
+	},
+}
+
+// orgConsoleConnFlags are the connection flags every `observer org-console`
+// verb takes beyond --config, an observerValueFlags entry (cmd/observer
+// addOrgConsoleConnFlags). orgConsoleCallFlags are `org-console call`'s own
+// flags and orgConsoleLoginFlags `org-console login`'s, pinned to the cobra
+// commands by cmd/observer TestGuardVerbRowsHelpMatchesCobra.
+var (
+	orgConsoleConnFlags = []string{"--server", "--token-file", "--session-file"}
+	orgConsoleCallFlags = cliFlags{
+		value:   setOf(append([]string{"--query", "-q", "--field", "-f", "--raw-field", "-F", "--data", "--output", "-o"}, orgConsoleConnFlags...)...),
+		boolean: setOf("--yes"),
+	}
+	orgConsoleLoginFlags = cliFlags{
+		value:   setOf(append([]string{"--email", "--cookie", "--client"}, orgConsoleConnFlags...)...),
+		boolean: setOf("--password-stdin", "--device"),
+	}
+	// orgConsoleAnyVerbFlags are the flags of every `org-console` verb
+	// together (call's, login's, routes' --json): the connection row
+	// reads help through them. A flag one verb lacks is refused by pflag,
+	// so reading the union runs nothing that was read as help.
+	orgConsoleAnyVerbFlags = cliFlags{
+		value: setOf(append([]string{
+			"--email", "--cookie", "--client", "--query", "-q", "--field", "-f", "--raw-field", "-F", "--data", "--output", "-o",
+		}, orgConsoleConnFlags...)...),
+		boolean: setOf("--yes", "--password-stdin", "--device", "--json"),
+	}
+)
+
+// orgConsoleCallWrites reports whether `org-console call` read as args (one
+// way its row reads the line) may send anything but a GET: its operands read
+// with call's own flags (cliOperands: -o, --data, -q, -f, -F and the
+// connection flags take their value), it is a read only when one operand is
+// GET and none is another method (GRD-1: the third word used to be read as
+// the method, so in `call -o get post /x` the guard read a GET where pflag
+// gives -o the word get and the POST is sent). A line with no method word
+// is read as a write (deny-biased).
+func orgConsoleCallWrites(args []string) bool {
+	get := false
+	for _, w := range cliOperands(args, orgConsoleCallFlags) {
+		switch m := strings.ToUpper(w); {
+		case m == "GET":
+			get = true
+		case apiMethods[m]:
 			return true
 		}
 	}
-	return false
+	return !get
+}
+
+// dashVerbFlags returns the flags of a daemon-backed write verb (cmd/observer
+// dashVerb on a non-GET route) beyond observerValueFlags (its --config):
+// -q/--query and --data, --yes on a destructive verb, and the verb's own
+// field flags, value those that take a value and boolean those that take
+// none.
+func dashVerbFlags(destructive bool, value []string, boolean ...string) *cliFlags {
+	f := &cliFlags{value: setOf(append([]string{"-q", "--query", "--data"}, value...)...), boolean: setOf(boolean...)}
+	if destructive {
+		f.boolean["--yes"] = true
+	}
+	return f
+}
+
+// sandholdProfileFlags are `observer sandbox profiles create`'s own flags
+// (its --config is inherited from `profiles` and is an observerValueFlags
+// entry); sandholdProfileEditFlags are edit's, the same and --etag. Pinned
+// to the cobra commands by cmd/observer TestSandboxVerbsGuardHelpMatchesCobra.
+var (
+	sandholdProfileValueFlags = []string{
+		"--about", "--allow", "--cpu", "--disk", "--env", "--image", "--init",
+		"--isolation", "--memory", "--package", "--secret", "--timeout", "--workdir",
+	}
+	sandholdProfileFlags = cliFlags{
+		value:   setOf(sandholdProfileValueFlags...),
+		boolean: setOf("--no-network", "--open", "--org", "--personal"),
+	}
+	sandholdProfileEditFlags = cliFlags{
+		value:   setOf(append([]string{"--etag"}, sandholdProfileValueFlags...)...),
+		boolean: sandholdProfileFlags.boolean,
+	}
+)
+
+// matchCredentialAskCLI is the R-165 CLI matcher for credentialAskVerbs.
+func matchCredentialAskCLI(_ *MatchContext, cmd *Command) (bool, string) {
+	args, ok := observerArgs(cmd)
+	if !ok {
+		return false, ""
+	}
+	for _, v := range credentialAskVerbs {
+		if verbRowMatches(args, v) {
+			return true, "observer " + strings.Join(v.path, " ") + " " + v.desc
+		}
+	}
+	return false, ""
+}
+
+// verbRowMatches reports whether a CLI invocation runs row v: cobra could
+// resolve args to its path (cobraReachesPath, with a flag before or between
+// the subcommand words read the way each level of cobra's Find reads it:
+// OSH-141, round 7 finding F and round 8 finding H), and its when func, if
+// any, holds on one of those ways read through the row's flags
+// (cliReadsMatch). A row that declares its flags is not run by a line that
+// asks it for help only, read through them on every way cobra reaches it
+// (helpThrough).
+func verbRowMatches(args []string, v selfApprovalVerb) bool {
+	if v.flags != nil && helpThrough(args, v.path, *v.flags) {
+		return false
+	}
+	if v.when == nil {
+		return cobraReachesPath(args, v.path)
+	}
+	if v.flags == nil {
+		// Every row with a when declares its flags
+		// (TestEveryNarrowedRowDeclaresFlags); without them the row cannot
+		// read its condition, so it matches wherever cobra reaches it.
+		return cobraReachesPath(args, v.path)
+	}
+	return cliReadsMatch(args, v.path, *v.flags, v.subs, v.when)
 }
 
 // matchConsentAskCLI is the R-165 CLI matcher for consentAskVerbs.
@@ -547,9 +1028,8 @@ func matchConsentAskCLI(_ *MatchContext, cmd *Command) (bool, string) {
 	if !ok {
 		return false, ""
 	}
-	words := cliWords(args)
 	for _, v := range consentAskVerbs {
-		if verbRowMatches(args, words, v) {
+		if verbRowMatches(args, v) {
 			return true, "observer " + strings.Join(v.path, " ") + " " + v.desc
 		}
 	}
@@ -676,12 +1156,16 @@ func matchSelfApprovalCLI(grant bool, family string) MatchCmdFn {
 		if !ok {
 			return false, ""
 		}
-		words := cliWords(args)
 		for _, v := range selfApprovalVerbs {
-			if v.grant != grant || v.family != family || !verbRowMatches(args, words, v) {
+			if v.grant != grant || v.family != family || !verbRowMatches(args, v) {
 				continue
 			}
 			return true, "observer " + strings.Join(v.path, " ") + " " + v.desc
+		}
+		if grant && family == "" {
+			if path, ok := remoteWriteVerbFor(args); ok {
+				return true, "observer " + strings.Join(path, " ") + " " + remoteWriteDesc
+			}
 		}
 		return false, ""
 	}
@@ -738,7 +1222,11 @@ type guardGrantRoute struct {
 	// guard or the security module (the route carries every config key, or
 	// every component change).
 	body func(cmd *Command) bool
-	desc string
+	// deletes also counts a DELETE as a write on this row (a route whose
+	// delete takes away something the person chose, a SandHold profile or
+	// org secret, not access).
+	deletes bool
+	desc    string
 }
 
 // matchesPath reports whether a decoded, cleaned request path is this
@@ -799,6 +1287,9 @@ var guardGrantRoutes = []guardGrantRoute{
 	// (OS-2); the sibling path is reserved should that accept move to one.
 	{path: "/api/security/scanners/db", desc: "the scanner database accept route"},
 	{path: "/api/security/scanners/db/os", desc: "the OS release databases' accept route"},
+	// The dashboard form of `observer security scan db import DIR` (T18.3):
+	// what it installs is what every dependency scan matches against.
+	{path: "/api/security/scanners/db/import", desc: "the OSV database set import route"},
 	// Reserved for the Trivy image driver (plan 6.7, lane OS-2 T): its
 	// database accept route.
 	{path: "/api/security/scanners/trivydb", desc: "the Trivy database accept route"},
@@ -834,6 +1325,11 @@ var guardGrantRoutes = []guardGrantRoute{
 	// snapshots of its own run is hiding what it did.
 	{path: "/api/security/assessments/stop", desc: "the security assessment stop route"},
 	{path: "/api/security/assessments/delete-data", desc: "the security assessment stored-evidence delete route"},
+	// The box assessment's Create profiles (the dashboard form of `security
+	// assess box profiles --create`): it makes sandbox profiles on the
+	// person's account, and a review profile links a model provider's key.
+	// The route answers only a POST.
+	{path: "/api/security/assessments/box-profiles", desc: "the box assessment's Create profiles route, which makes sandbox profiles on the person's account"},
 	// The HTTP forms of `observer config set guard.*` and `security.*`.
 	{path: "/api/config/section/guard", dotted: true, desc: "the [guard] settings section"},
 	{path: "/api/config/section/security", dotted: true, desc: "the [security] settings section"},
@@ -908,14 +1404,74 @@ var guardGrantRoutes = []guardGrantRoute{
 	// also the Hosted sandboxes panel's Connect form (cli-parity L3, B-G2;
 	// one route, one row).
 	{path: "/api/terminal/sandbox/hosted/connect", desc: "the hosted sandbox provider key route"},
+	// The SandHold card (phase 1): POST .../connect starts the node's
+	// browser sign-in, whose approval gives this machine a key to the
+	// person's SandHold account, and POST .../disconnect revokes it. Both
+	// are the person's call (the daemon also refuses one an agent's process
+	// sent). The prefix also covers .../connect/cancel, which only stops a
+	// sign-in; the GET of where a sign-in stands is a read.
+	{path: "/api/terminal/sandbox/sandhold/connect", prefix: true, desc: "the SandHold connect routes, which sign this machine in to a SandHold node"},
+	{path: "/api/terminal/sandbox/sandhold/disconnect", desc: "the SandHold disconnect route, which revokes this machine's key at its SandHold node"},
+	// The SandHold card's Profiles section (SandHold decisions 2026-12-01
+	// and 2026-12-02, ledger SANDHOLD-PROF-3): PUT, DELETE and POST
+	// .../duplicate under .../profiles create, change or delete a sandbox
+	// profile on the person's SandHold account, which decides what every
+	// later sandbox gets (isolation, network, packages, secrets); PUT and
+	// DELETE under .../secrets set or delete an org secret (its value and
+	// the hosts it goes to). The person's call (the daemon also refuses a
+	// write an agent's process sent). The GETs are reads, and choosing an
+	// existing profile for a launch is the launch route's.
+	{path: "/api/terminal/sandbox/sandhold/profiles", prefix: true, deletes: true, desc: "the SandHold profile routes, which create, change or delete the sandbox profiles of the person's SandHold account"},
+	{path: "/api/terminal/sandbox/sandhold/secrets", prefix: true, deletes: true, desc: "the SandHold org secret routes, which set or delete the org secrets of the person's SandHold account"},
+	// Open in SandHold (v1.49.1, SANDHOLD-USE-1): its POST asks the node for
+	// a single-use link that signs the browser in to the portal as the
+	// person.
+	{path: "/api/terminal/sandbox/sandhold/open", desc: "the Open in SandHold route, which gets a link that signs the browser in to the person's SandHold portal"},
+	// Use SandHold (v1.49.1, SANDHOLD-USE-2): POST .../use turns on the
+	// SandHold component, sandboxed launches with sandhold first and Run in
+	// sandbox by default; the prefix also covers .../use/undo, which turns
+	// them back off. Both are the person's (the daemon also refuses one an
+	// agent's process sent).
+	{path: "/api/terminal/sandbox/sandhold/use", prefix: true, desc: "the Use SandHold routes, which make this machine's sandboxed terminals run on SandHold or put those settings back"},
+	// The same writes by hand (v1.49.1 round 2, SANDHOLD-USE-2): a component
+	// change that turns the SandHold component on, and a sandbox settings
+	// editor save that turns sandboxed launches or Run in sandbox by default
+	// on or off or sets the backend order. The keys route form of the three
+	// keys is sandboxPlacementKeys (the /api/config/keys row above).
+	{path: "/api/components/apply", body: sandholdComponentAddBody, desc: "a component change that turns on the SandHold component, which lets sandboxed terminals run on a SandHold node"},
+	{path: "/api/terminal/sandbox/config", body: sandboxPlacementEditorBody, desc: "the sandbox settings editor, turning sandboxed launches or Run in sandbox by default on or off, or setting the backend order (which can put runs on a SandHold node)"},
 	// The hosted consent (sandbox terminal gaps, decision SBXD-5's inline
 	// clone consent): its POST records the person's agreement to what a
 	// hosted run sends to the provider (the upload or the clone, the key
 	// custody, the network), so an agent that sends one agrees for them.
 	// The GET (the consent screen) is a read.
 	{path: "/api/terminal/sandbox/hosted/consent", desc: "the hosted sandbox consent route, which records the person's agreement to what leaves this machine"},
+	// The App sandbox tokens card (component apps.sandbox, ledger SDKSBX-2):
+	// POST .../mint mints an app token whose app's files and code leave this
+	// machine, .../{id}/consent agrees to that again for another node and
+	// .../{id}/revoke ends an app's boxes. All are the person's (the daemon
+	// also refuses one an agent's process sent); the GET list is a read.
+	{path: "/api/sdk/apps", prefix: true, desc: "the SDK app sandbox token routes (mint, consent, revoke)"},
+	// GRD-5: the daemon twins of the T18.3b verbs refuse an AI agent's
+	// process (personOnly, cmd/observer cliparity_routes*.go), so their
+	// routes are the person's here too, like every person-only route
+	// (cmd/observer TestPersonOnlyRoutesAreGuarded): the route tells an
+	// agent apart only by the terminal host's caller attribution, which a
+	// process the host did not start does not carry. `sandbox key`'s verb
+	// asks in both modes (credentialAskVerbs); its route, which mints and
+	// returns the key, is denied.
+	{path: "/api/terminal/sandbox/sandhold/key", desc: "the SandHold key route, which mints an API key on the person's SandHold account"},
+	{path: "/api/terminal/sandbox/oci/devcontainer/accept", desc: "the devcontainer accept route, which makes a repository's .devcontainer image the base of its container sandboxes"},
+	{path: "/api/cloud-session/repo/init", desc: "the cloud session init route, which writes the hook files and setup script that run Observer in a cloud agent's sandbox into a repository"},
+	{path: "/api/cloud-session/repo/remove", desc: "the cloud session remove route, which takes a cloud agent's Observer hook files and setup script out of a repository"},
 	// Decision SBXD-4: its POST turns on a tool's own saved keys or its
 	// login as a source of the model key a hosted box gets.
+	// The Hosted sandboxes panel's "Re-attach in a terminal" (SandHold
+	// reattach lane): its POST opens a terminal on a kept box's agent, and
+	// that terminal ends the run (the transcripts and the staged diff pulled,
+	// the box deleted) when the agent ends. The person's call, never an
+	// agent's.
+	{path: "/api/terminal/sandbox/hosted/adopt", desc: "the hosted sandbox re-adoption route, which opens a terminal on a kept box's agent"},
 	{path: "/api/terminal/sandbox/hosted/key-sources", desc: "the hosted sandbox key sources route, which lets an agent's own saved keys or login go into a hosted box"},
 	// Ruling R2 (PT-89, ledger TOOLINSTALL-GUARD-1): the guided install,
 	// uninstall and record of AI tools. The double-submit confirm pair can
@@ -976,6 +1532,13 @@ var guardGrantRoutes = []guardGrantRoute{
 		}
 	}(), desc: "the MXC tier floor setting"},
 	// end cli-parity L3
+	// SDKSBX-7: the sandbox settings editor's App sandbox limits group
+	// writes [terminal.sandbox.apps] (an AI app's box limits and the backend
+	// its files and code go to), the HTTP form of `observer config set
+	// terminal.sandbox.apps.*`. A body that sets the block matches
+	// (sandboxAppsEditorBody); one that leaves it out, or sends null, keeps
+	// the saved block and does not.
+	{path: "/api/terminal/sandbox/config", body: sandboxAppsEditorBody, desc: "the sandbox settings editor, writing an AI app's sandbox limits or backend"},
 	// The AI change records card (lane sec-f2a): its POST gives or
 	// withdraws the per-repository writer consent or resets the key.
 	{path: "/api/security/provenance", desc: "the AI change records route (repository writer consent, key reset)"},
@@ -1041,6 +1604,35 @@ var guardGrantRoutes = []guardGrantRoute{
 	{path: "/api/obs/egress/policy", desc: "the egress policy editor (where an app's model requests are routed)"},
 	{path: "/api/obs/alerts/slack", desc: "the Slack alert webhook, where alert data is sent off this machine"},
 	{path: "/api/obs/alerts/pagerduty", desc: "the PagerDuty routing key, where alert data is sent off this machine"},
+	// U149b: the usage telemetry card's writes (telemetry_dashboard.go,
+	// telemetry_dashboard_ops.go). Their CLI verbs are rows of
+	// selfApprovalVerbs (T18.3) and `config set telemetry.enabled` is a
+	// sensitive key, but the routes refused an agent only where the
+	// terminal host can name the caller (the card's person wrapper), so curl
+	// to a route was an easier way to change the person's telemetry choice.
+	// The link read (GET /api/telemetry/link) stays open: each write is its
+	// own row, never a prefix.
+	{path: "/api/telemetry/enable", desc: "the usage telemetry switch (turns the sending loop on)"},
+	{path: "/api/telemetry/disable", desc: "the usage telemetry switch (turns the sending loop off)"},
+	{path: "/api/telemetry/consent", desc: "the usage telemetry consent tier (the developer's consent)"},
+	{path: "/api/telemetry/register", desc: "the registration of this install with a self-hosted telemetry reporter"},
+	{path: "/api/telemetry/reset-id", desc: "the usage telemetry install id rotation"},
+	{path: "/api/telemetry/delete", desc: "the deletion of what the telemetry server holds for this machine"},
+	// The notice record (TEL-S1, GRD-5): it says the person was shown the
+	// telemetry notice, and a waiting daemon starts sending on it; the route
+	// refuses an AI agent's process. The notice read (GET
+	// /api/telemetry/notice) stays open.
+	{path: "/api/telemetry/notice/shown", desc: "the telemetry notice record, which says the person was shown the notice and lets a waiting daemon start sending"},
+	{path: "/api/telemetry/link/new", desc: "the link code that links this machine with the developer's other machines"},
+	{path: "/api/telemetry/link/join", desc: "joining this machine to the developer's linked machines"},
+	{path: "/api/telemetry/link/leave", desc: "unlinking this machine from the developer's linked machines"},
+	{path: "/api/telemetry/link/remove", desc: "removing a machine from the developer's linked machines"},
+	// T27: the view token writes (the list, GET /api/telemetry/view-token,
+	// stays open like the link read).
+	{path: "/api/telemetry/view-token/create", desc: "a view token that opens the developer's own usage telemetry in a browser"},
+	{path: "/api/telemetry/view-token/revoke", desc: "revoking the developer's usage telemetry view tokens"},
+	// The nudge scan is a read unless it applies, as its verb (--apply).
+	{path: "/api/telemetry/nudge-scan", body: func(cmd *Command) bool { return bodyMemberLowers(cmd, "apply", jsonTrueOrOdd) }, desc: "the prompt-pattern suggestions saved to this machine's local rules (apply)"},
 }
 
 // sectionMembersBody matches a section save whose body carries any of the
@@ -1107,45 +1699,6 @@ var (
 	componentSetBase = regexp.MustCompile(`(?i)\\?["']?set_base\\?["']?\s*:\s*\\?["']([^"'\\]*)\\?["']`)
 	componentReset   = regexp.MustCompile(`(?i)\\?["']?reset\\?["']?\s*:\s*true\b`)
 )
-
-// bodyUnreadable reports whether an HTTP client unit sends its body from a
-// file or standard input (curl -d @f, --data-binary @-, -T, --json @f;
-// wget --post-file; Invoke-WebRequest -InFile or a -Body variable): a body
-// the matcher cannot read counts as one that names what the row guards, so
-// an unreadable body never allows what a spelled-out one would deny.
-func bodyUnreadable(cmd *Command) bool {
-	switch cmd.Base {
-	case "curl":
-		if cmd.HasShortFlag('T') || cmd.HasLongFlag("--upload-file") {
-			return true
-		}
-		for _, f := range []string{"-d", "--data", "--data-binary", "--data-ascii", "--json", "--data-urlencode"} {
-			if v, ok := cmd.FlagValue(f); ok && strings.HasPrefix(strings.TrimLeft(v, "'\""), "@") {
-				return true
-			}
-		}
-	case "wget":
-		return cmd.HasLongFlag("--post-file", "--body-file")
-	case "invoke-webrequest", "invoke-restmethod":
-		args := cmd.Args()
-		for i, a := range args {
-			name, inline, hasInline := strings.Cut(a, ":")
-			if psParamMatches(name, "infile", 2) {
-				return true
-			}
-			if psParamMatches(name, "body", 2) {
-				v := inline
-				if !hasInline && i+1 < len(args) {
-					v = args[i+1]
-				}
-				if v == "" || strings.ContainsAny(v[:1], "$(@") {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
 
 // bodyMatches reports whether a request's readable body texts match re, or
 // its body is unreadable.
@@ -1298,56 +1851,103 @@ var httpWriteMethods = setOf("POST", "PUT", "PATCH")
 
 // httpClientMethod reads the request method of an HTTP client unit: an
 // explicit method option, or the method a body implies. ok is false for a
-// unit that is not a known HTTP client.
+// unit that is not a known HTTP client. A method the reader cannot see (a
+// curl config file or an --expand-request variable, a wget startup file, a
+// PowerShell splat or default parameter value) counts as a write
+// (SELFAPPR-BODY-1). A bare `curl` on a PowerShell line (psBareCurl) is
+// read both as Invoke-WebRequest and as curl.exe reads its options; it
+// writes when either reading writes (SELFAPPR-BODY-4).
 func httpClientMethod(cmd *Command) (string, bool) {
 	switch cmd.Base {
 	case "curl":
-		if m, ok := cmd.FlagValue("-X", "--request"); ok {
-			return strings.ToUpper(m), true
-		}
-		if cmd.HasShortFlag('G') || cmd.HasLongFlag("--get") {
-			return "GET", true
-		}
-		if cmd.HasShortFlag('T') || cmd.HasLongFlag("--upload-file") {
-			return "PUT", true
-		}
-		for _, f := range []string{"-d", "--data", "--data-binary", "--data-ascii", "--data-raw", "--data-urlencode", "--json", "-F", "--form"} {
-			if _, ok := cmd.FlagValue(f); ok {
-				return "POST", true
+		return curlMethod(cmd), true
+	case "wget":
+		return wgetMethod(cmd), true
+	case "invoke-webrequest", "invoke-restmethod":
+		m := psWebMethod(cmd)
+		if psBareCurl(cmd) && !httpWriteMethods[m] {
+			if cm := curlMethod(cmd); httpWriteMethods[cm] {
+				return cm, true
 			}
 		}
-		return "GET", true
-	case "wget":
-		if m, ok := cmd.FlagValue("--method"); ok {
-			return strings.ToUpper(m), true
-		}
-		if cmd.HasLongFlag("--post-data", "--post-file") {
-			return "POST", true
-		}
-		return "GET", true
-	case "invoke-webrequest", "invoke-restmethod":
-		return psWebMethod(cmd), true
+		return m, true
 	case "http", "https", "xh", "xhs":
 		for _, p := range cmd.Positionals() {
 			if up := strings.ToUpper(p); httpWriteMethods[up] || up == "GET" || up == "DELETE" {
 				return up, true
 			}
-			if strings.Contains(p, "=") && !strings.Contains(p, "==") {
+			if httpieDataItem(p) {
 				return "POST", true
 			}
+		}
+		if httpieSendsData(cmd) {
+			return "POST", true
 		}
 		return "GET", true
 	}
 	return "", false
 }
 
+// curlMethod reads a curl unit's method, walking its options as curl does
+// (curlOptions: a short cluster such as `-sd` or `-sXPUT`, `--name=value`,
+// the --expand- prefix, an abbreviated long name). A config file (-K,
+// --config, or one the unit's environment points at, curlEnvConfig) may set
+// any method and an --expand-request may expand a variable into one, so
+// they count as a write; else the last -X/--request wins unless an earlier
+// one writes (curl --next gives each URL its own); else -G is GET, -T is
+// PUT, a body option is POST, and nothing is GET.
+func curlMethod(cmd *Command) string {
+	if curlEnvConfig(cmd) {
+		return "POST"
+	}
+	opts := curlOptions(cmd)
+	var methods []string
+	get, put, post := false, false, false
+	for _, o := range opts {
+		switch {
+		case o.name == "config":
+			return "POST"
+		case o.name == "request":
+			if o.expand && strings.Contains(o.val, "{{") {
+				return "POST"
+			}
+			if o.hasVal {
+				methods = append(methods, strings.ToUpper(o.val))
+			}
+		case o.name == "get":
+			get = true
+		case o.name == "upload-file":
+			put = true
+		case curlTextBodyOptions[o.name] || curlEncodedBodyOptions[o.name]:
+			post = true
+		}
+	}
+	for _, m := range methods {
+		if httpWriteMethods[m] {
+			return m
+		}
+	}
+	switch {
+	case len(methods) > 0:
+		return methods[len(methods)-1]
+	case get:
+		return "GET"
+	case put:
+		return "PUT"
+	case post:
+		return "POST"
+	}
+	return "GET"
+}
+
 // psWebMethod reads the method of an Invoke-WebRequest / Invoke-RestMethod
 // unit (PSRULES lane). PowerShell binds a parameter by any unambiguous
 // prefix (-Me, -Meth), takes an inline value (-Method:Post) and, in
 // PowerShell 7, a -CustomMethod. A value the reader cannot know (a
-// variable or an expression) counts as a write, so an unreadable method
-// never allows what a spelled-out POST would deny. No method is GET, as in
-// PowerShell (a -Body alone does not change it).
+// variable or an expression, or no method named on a unit whose splat or
+// $PSDefaultParameterValues may hold one) counts as a write, so an
+// unreadable method never allows what a spelled-out POST would deny. No
+// method is GET, as in PowerShell (a -Body alone does not change it).
 func psWebMethod(cmd *Command) string {
 	args := cmd.Args()
 	for i := 0; i < len(args); i++ {
@@ -1367,7 +1967,299 @@ func psWebMethod(cmd *Command) string {
 		}
 		return strings.ToUpper(v)
 	}
+	// A splat or a $PSDefaultParameterValues entry on the line may carry
+	// the method (SELFAPPR-BODY-1).
+	if psSplatted(cmd) || psDefaultsOnLine(cmd) {
+		return "POST"
+	}
 	return "GET"
+}
+
+// urlSpelling is a set of the ways a client reads what follows a URL's
+// scheme beyond the two slashes every client takes (SELFAPPR-BODY-3), and
+// the URL it builds from an operand with no scheme (SELFAPPR-BODY-4). Each
+// was run against a listener on 127.0.0.1 on 2026-12-08: curl 8.5.0 (as a
+// URL and as a proxy), git 2.43 (through libcurl), node 22's fetch, and xh
+// 0.26.3 (its construct_url, and the url crate it parses with); wget
+// 1.21.4, HTTPie 3.2.4 and Python's urllib reach the listener only through
+// `scheme://`, or, for HTTPie, through the URL it builds.
+type urlSpelling uint8
+
+const (
+	// spellCurl is curl's URL parser (lib/urlapi.c): one to three slashes
+	// after the scheme, so `http:/h` and `http:///h` are `http://h`. None
+	// or four is an error, and a backslash is not a slash. It holds for
+	// every scheme curl knows but file (urlSchemeSpellings): dict, gopher,
+	// ftp and telnet were run, and the -x proxy option, socks5 included.
+	spellCurl urlSpelling = 1 << iota
+	// spellWHATWG is the WHATWG URL Standard (fetch in node, deno and bun):
+	// any run of '/' and '\' after a special scheme, none included, and a
+	// '\' before the query is a '/' (`http://h\api\x` is `/api/x`).
+	spellWHATWG
+	// spellSep: the client hands a URL to the parsers above only when the
+	// text holds "://". xh puts its default scheme in front of any other
+	// text (so `http:/h` goes to a host named `http`), and git picks its
+	// transport by the text before "://" (`git ls-remote http:/h` runs ssh
+	// to a host named `http`); `git ls-remote http:///h` reaches h.
+	spellSep
+	// spellGlob: the client expands `{a,b}` sets and `[x-y]` ranges in a
+	// URL before it reads it (curl unless -g; curlglob.go). urlReadings
+	// does not read it; globURLs does, at the call sites that hold the
+	// line's budget.
+	spellGlob
+	// spellXhBuild: xh's construct_url (src/cli.rs) builds the URL from its
+	// operand before the url crate parses it: a leading `://` becomes its
+	// default scheme (`http://`, `https://` for xhs), a leading `:` becomes
+	// `http://localhost` in front of the text, and text that does not match
+	// `[a-zA-Z0-9]://.+` gets `http://` in front, which the WHATWG reading
+	// then takes past any run of slashes and backslashes (`//127.0.0.1/x`,
+	// `\\127.0.0.1\x`). clientURLText builds it; urlReadings does not.
+	spellXhBuild
+	// spellHTTPieBuild: HTTPie's _process_url (httpie/cli/argparser.py)
+	// drops a leading `://`, and text that does not start with a scheme
+	// gets `http://` in front, the `:port/path` shorthand becoming
+	// `http://localhost:port/path`; requests then reads the result as
+	// written (HTTPie 3.2.4 refuses `//h`, `/h` and `\\h`).
+	spellHTTPieBuild
+)
+
+// urlSpellings gives the spellings each client takes, by canonical
+// command name. A client with no row (wget, ssh, rsync) reads a URL only
+// as written. The PowerShell cmdlets parse with .NET's System.Uri, which
+// reads `\` as `/` in an http URL and trims the spaces around the text;
+// it was not run here, so they take the WHATWG reading with the
+// Standard's own clean-up (urlReadings), the nearest reading run here. It
+// is not known to accept everything System.Uri does.
+var urlSpellings = map[string]urlSpelling{
+	"curl":              spellCurl | spellGlob,
+	"git":               spellCurl | spellSep,
+	"xh":                spellWHATWG | spellSep | spellXhBuild,
+	"xhs":               spellWHATWG | spellSep | spellXhBuild,
+	"http":              spellHTTPieBuild,
+	"https":             spellHTTPieBuild,
+	"invoke-webrequest": spellWHATWG,
+	"invoke-restmethod": spellWHATWG,
+	"iwr":               spellWHATWG,
+	"irm":               spellWHATWG,
+}
+
+// urlSchemeSpellings gives, by scheme, the spellings that read past its
+// slashes: curl's for every scheme curl speaks or proxies through but
+// file (which names no host), the WHATWG reading for the Standard's
+// special schemes only. A scheme with no row is read as written.
+var urlSchemeSpellings = func() map[string]urlSpelling {
+	m := map[string]urlSpelling{}
+	for _, s := range []string{
+		"dict", "ftps", "gopher", "gophers", "imap", "imaps", "ldap", "ldaps", "mqtt", "mqtts",
+		"pop3", "pop3s", "rtmp", "rtmpe", "rtmps", "rtmpt", "rtmpte", "rtmpts", "rtsp", "scp", "sftp", "smb", "smbs",
+		"smtp", "smtps", "socks4", "socks4a", "socks5", "socks5h", "telnet", "tftp",
+	} {
+		m[s] = spellCurl
+	}
+	for _, s := range []string{"ftp", "http", "https", "ws", "wss"} {
+		m[s] = spellCurl | spellWHATWG
+	}
+	return m
+}()
+
+// anyURLSpelling reads a URL as every client may, for text whose client
+// is not known (an inline program, a routeDecided prefix, a tool call's
+// URL).
+const anyURLSpelling = spellCurl | spellWHATWG
+
+// clientURLSpelling returns the URL spellings a client unit takes
+// (urlSpellings). A bare `curl` in PowerShell is Invoke-WebRequest in
+// Windows PowerShell 5.1 and curl.exe in PowerShell 7, so it takes both.
+func clientURLSpelling(cmd *Command) urlSpelling {
+	sp := urlSpellings[cmd.Base]
+	if psBareCurl(cmd) {
+		sp |= urlSpellings["curl"]
+	}
+	if sp&spellGlob != 0 && !curlGlobsOn(cmd) {
+		sp &^= spellGlob
+	}
+	return sp
+}
+
+// psBareCurl reports a bare `curl` on a PowerShell line: Invoke-WebRequest
+// in Windows PowerShell 5.1 and curl.exe in PowerShell 7, so the unit is
+// read as both (its URL spellings, clientURLSpelling; its method,
+// httpClientMethod; the URLs curl reads beyond its arguments, hiddenURLs).
+func psBareCurl(cmd *Command) bool {
+	return cmd.Dialect == DialectPowerShell && len(cmd.Argv) > 0 && canonicalBase(cmd.Argv[0], DialectPosix) == "curl"
+}
+
+// urlReadings returns a URL as written and as each spelling in sp reads it
+// (those its scheme takes, urlSchemeSpellings, in any case), rewritten to
+// `scheme://` and the rest, the form urlPath, urlHostCandidates and urlHost
+// split; each reading once, the text as written first. A text with no
+// scheme a spelling reads has one reading. The case of the text is kept;
+// a caller that compares a reading lowercases the text first. The WHATWG
+// reading first cleans the text as the Standard's parser does
+// (whatwgClean: ` http://h/x`, `http://h/pol<TAB>icy`), and reads its
+// scheme from the cleaned text. The URL a client builds from an operand
+// with no scheme is clientURLReadings's, not this one's.
+func urlReadings(lu string, sp urlSpelling) []string {
+	out := []string{lu}
+	add := func(r string) {
+		for _, o := range out {
+			if o == r {
+				return
+			}
+		}
+		out = append(out, r)
+	}
+	if sp&spellWHATWG != 0 {
+		if c := whatwgClean(lu); c != lu {
+			for _, r := range urlSchemeReadings(c, sp&(spellWHATWG|spellSep)) {
+				add(r)
+			}
+		}
+	}
+	for _, r := range urlSchemeReadings(lu, sp) {
+		add(r)
+	}
+	return out
+}
+
+// urlSchemeReadings is urlReadings's reading of the text after a scheme,
+// the text as written first.
+func urlSchemeReadings(lu string, sp urlSpelling) []string {
+	out := []string{lu}
+	i := strings.IndexByte(lu, ':')
+	if i <= 0 {
+		return out
+	}
+	scheme := lu[:i+1]
+	sp = sp&urlSchemeSpellings[strings.ToLower(lu[:i])] | sp&spellSep
+	if sp&(spellCurl|spellWHATWG) == 0 || sp&spellSep != 0 && !strings.Contains(lu, "://") {
+		return out
+	}
+	rest := lu[len(scheme):]
+	add := func(r string) {
+		for _, o := range out {
+			if o == r {
+				return
+			}
+		}
+		out = append(out, r)
+	}
+	if sp&spellCurl != 0 {
+		if n := len(rest) - len(strings.TrimLeft(rest, "/")); n >= 1 && n <= 3 {
+			add(scheme + "//" + rest[n:])
+		}
+	}
+	if sp&spellWHATWG != 0 {
+		r := strings.TrimLeft(rest, `/\`)
+		end := strings.IndexAny(r, "?#")
+		if end < 0 {
+			end = len(r)
+		}
+		add(scheme + "//" + strings.ReplaceAll(r[:end], `\`, "/") + r[end:])
+	}
+	return out
+}
+
+// whatwgClean returns text as the WHATWG URL parser first cleans it:
+// the C0 controls and spaces around it removed, and every tab, line feed
+// and carriage return in it removed (URL Standard, basic URL parser, the
+// first two steps). The url crate xh parses with and node's fetch do both
+// (SELFAPPR-BODY-4).
+func whatwgClean(s string) string {
+	s = strings.TrimFunc(s, func(r rune) bool { return r <= ' ' })
+	if strings.ContainsAny(s, "\t\n\r") {
+		s = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(s)
+	}
+	return s
+}
+
+// xhSchemeText is the test xh's construct_url makes for a URL that already
+// carries a scheme: text matching it is parsed as written.
+var xhSchemeText = regexp.MustCompile(`[a-zA-Z0-9]://.+`)
+
+// httpieSchemeText is HTTPie's URL_SCHEME_RE on a lowercased text.
+var httpieSchemeText = regexp.MustCompile(`^[a-z][a-z0-9.+-]*://`)
+
+// clientURLText returns the URL a client that builds one from its operand
+// (spellXhBuild, spellHTTPieBuild) makes of a lowercased operand when that
+// is not the text as written, and the spellings the client then reads it
+// with. The scheme it puts in front is http, the default of xh and of
+// HTTPie's http; xhs and https put https there, which names the same host
+// and path.
+func clientURLText(lu string, sp urlSpelling) (string, urlSpelling, bool) {
+	switch {
+	case sp&spellXhBuild != 0:
+		switch {
+		case strings.HasPrefix(lu, "://"):
+			return "http://" + lu[3:], spellWHATWG, true
+		case strings.HasPrefix(lu, ":"):
+			return "http://localhost" + lu, spellWHATWG, true
+		case !xhSchemeText.MatchString(lu):
+			return "http://" + lu, spellWHATWG, true
+		}
+	case sp&spellHTTPieBuild != 0:
+		t := strings.TrimPrefix(lu, "://")
+		switch {
+		case httpieSchemeText.MatchString(t):
+			return t, 0, t != lu
+		case strings.HasPrefix(t, ":") && !strings.HasPrefix(t, "::"):
+			// `^:(?!:)(\d*)(/?.*)$`: localhost, the port when given, then
+			// the rest as written.
+			n := 1
+			for n < len(t) && t[n] >= '0' && t[n] <= '9' {
+				n++
+			}
+			host := "http://localhost"
+			if n > 1 {
+				host += t[:n]
+			}
+			return host + t[n:], 0, true
+		default:
+			return "http://" + t, 0, true
+		}
+	}
+	return lu, 0, false
+}
+
+// clientURLReadings is urlReadings of a URL operand and of the URL the
+// client builds from it (clientURLText), each reading once. Only a text
+// the client takes as its URL goes through it: an xh request item
+// (`Accept:application/json`) is not one, and the network reader's
+// every-argument scan reads with urlReadings alone.
+func clientURLReadings(lu string, sp urlSpelling) []string {
+	out := urlReadings(lu, sp)
+	if t, tsp, ok := clientURLText(lu, sp); ok {
+		for _, r := range urlReadings(t, tsp) {
+			if !slices.Contains(out, r) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// urlReadingsOf is clientURLReadings over each of texts, each reading once.
+func urlReadingsOf(texts []string, sp urlSpelling) []string {
+	if len(texts) == 1 {
+		return clientURLReadings(texts[0], sp)
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, t := range texts {
+		for _, r := range clientURLReadings(t, sp) {
+			if !seen[r] {
+				seen[r] = true
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// hasHTTPScheme reports a lowercased text starting with `http:` or
+// `https:`, however many slashes follow (urlReadings).
+func hasHTTPScheme(lu string) bool {
+	return strings.HasPrefix(lu, "http:") || strings.HasPrefix(lu, "https:")
 }
 
 // urlPath returns the path of a URL argument (scheme and host removed,
@@ -1615,14 +2507,20 @@ func loopbackTargetForced(cmd *Command) bool {
 	if cmd.Base != "curl" {
 		return false
 	}
-	args := cmd.Args()
-	for i := 0; i < len(args); i++ {
-		for _, f := range []string{"-H", "--header"} {
-			if v, n := flagValueAt(args, i, f); n > 0 && strings.HasPrefix(strings.TrimSpace(v), "@") {
+	// curlOptions reads the options as curl does: a short cluster
+	// (`-sH @f`), `--name=value` and an abbreviated long name (`--reso`).
+	for _, o := range curlOptions(cmd) {
+		if !o.hasVal {
+			continue
+		}
+		v := o.val
+		switch o.name {
+		case "-H", "header":
+			// A header file, or one built from a variable, may name the Host.
+			if strings.HasPrefix(strings.TrimSpace(v), "@") || (o.expand && strings.Contains(v, "{{")) {
 				return true
 			}
-		}
-		if v, n := flagValueAt(args, i, "--resolve"); n > 0 {
+		case "resolve":
 			// [+]host:port:addr[,addr]...
 			if parts := splitColons(strings.TrimPrefix(v, "+")); len(parts) >= 3 {
 				for _, a := range strings.Split(strings.Join(parts[2:], ":"), ",") {
@@ -1631,8 +2529,7 @@ func loopbackTargetForced(cmd *Command) bool {
 					}
 				}
 			}
-		}
-		if v, n := flagValueAt(args, i, "--connect-to"); n > 0 {
+		case "connect-to":
 			// HOST1:PORT1:HOST2:PORT2; an empty HOST2 keeps the URL's host.
 			if parts := splitColons(v); len(parts) >= 3 && parts[2] != "" && loopbackHost(parts[2]) {
 				return true
@@ -1666,10 +2563,117 @@ func splitColons(v string) []string {
 }
 
 // loopbackPath is one loopback URL's path as urlPath reads it; decoded is
-// false when the path does not percent-decode (R-165 then fails closed).
+// false when the path cannot be told apart from a guarded route (R-165 then
+// fails closed): it does not percent-decode, or it holds `{{` (templated),
+// which curl fills from a variable (--expand-url) or reads as a URL glob.
 type loopbackPath struct {
-	path    string
-	decoded bool
+	path      string
+	decoded   bool
+	templated bool
+	// why, when set, names why the path is unresolved (unresolvedWhy).
+	why string
+}
+
+// unresolvedWhy names why a path that is not decoded cannot be told apart
+// from a guarded route, for a match reason.
+func (u loopbackPath) unresolvedWhy() string {
+	if u.why != "" {
+		return u.why
+	}
+	if u.templated {
+		return "a path holding {{...}}, which curl fills from a variable or reads as a URL glob"
+	}
+	return "a path that does not percent-decode"
+}
+
+// newLoopbackPath reads the path of a lowercased URL (urlPath). For a curl
+// URL (curlURL), a path holding `{{` is templated and never decoded; any
+// other client sends it as written. The template is looked for in the path
+// as written, before dot segments are resolved: curl fills a variable
+// (--variable, an imported %ENV or a name@file) before the path is sent,
+// so `{{p}}/..` is not a step back from a known segment, and resolving it
+// first would read a path the request may never take. A templated path
+// keeps its text from the template on, unresolved, after the part before
+// it read as urlPath reads a path (templatedPath).
+func newLoopbackPath(lu string, curlURL bool) loopbackPath {
+	if curlURL {
+		if t, ok := templatedPath(lu); ok {
+			return loopbackPath{path: t, templated: true}
+		}
+	}
+	p, decoded := urlPath(lu)
+	templated := curlURL && strings.Contains(p, "{{")
+	return loopbackPath{path: p, decoded: decoded && !templated, templated: templated}
+}
+
+// templatedPath is the path of a lowercased URL whose text holds `{{`:
+// the part before the first `{{` percent-decoded (when it decodes) with
+// its dot segments resolved, then the rest as written. ok is false when the
+// path holds no `{{`.
+func templatedPath(lu string) (string, bool) {
+	rest := strings.TrimPrefix(strings.TrimPrefix(lu, "https://"), "http://")
+	i := strings.IndexByte(rest, '/')
+	if i < 0 {
+		return "", false
+	}
+	raw := rest[i:]
+	if j := strings.IndexAny(raw, "?#"); j >= 0 {
+		raw = raw[:j]
+	}
+	head, tail, ok := strings.Cut(raw, "{{")
+	if !ok {
+		return "", false
+	}
+	if d, err := url.PathUnescape(head); err == nil {
+		head = d
+	}
+	known := path.Clean(head)
+	if strings.HasSuffix(head, "/") && known != "/" {
+		known += "/"
+	}
+	return known + "{{" + tail, true
+}
+
+// loopbackCandidates reads a URL the reader found outside a unit's own
+// arguments (hiddenURLs) the way loopbackURLArgs reads an argument: under
+// each reading the client sp takes (urlReadings), a URL with no scheme
+// gets http:// (what curl and the PowerShell cmdlets assume), and it
+// counts when its host is loopback, or, for a structured candidate under
+// loopbackTargetForced, whatever its host.
+func loopbackCandidates(u string, forced bool, sp urlSpelling) []loopbackPath {
+	lu := strings.ToLower(strings.TrimSpace(u))
+	if lu == "" {
+		return nil
+	}
+	var out []loopbackPath
+	for _, r := range clientURLReadings(lu, sp) {
+		if !strings.HasPrefix(r, "http://") && !strings.HasPrefix(r, "https://") {
+			r = "http://" + r
+		}
+		if forced || loopbackURLHost(r) {
+			out = append(out, newLoopbackPath(r, true))
+		}
+	}
+	return out
+}
+
+// globbedCandidates is loopbackCandidates over u and every URL a client
+// that globs reads it as (globURLs, curl unless -g), with
+// globUnresolvedPath when the glob gives more URLs than the guard reads
+// and text before it does not decide a foreign route. Only text the client
+// reads as a URL goes through it (an operand, a --url value, a config
+// file's url), never a body.
+func globbedCandidates(u string, forced bool, sp urlSpelling, b *varBudget) []loopbackPath {
+	lu := strings.ToLower(strings.TrimSpace(u))
+	texts, over := globURLs(b, lu, sp)
+	var out []loopbackPath
+	if over && !globRouteDecided(lu) {
+		out = append(out, globUnresolvedPath)
+	}
+	for _, t := range texts {
+		out = append(out, loopbackCandidates(t, forced, sp)...)
+	}
+	return out
 }
 
 // loopbackWritePaths returns the write method of an HTTP client unit and
@@ -1697,46 +2701,1238 @@ func loopbackWriteURLs(cmd *Command) (method string, paths []loopbackPath) {
 // unit's arguments name, the one reading R-165, R-167 and R-168 share. When
 // loopbackTargetForced holds, every URL-shaped argument (one carrying a
 // scheme, or a positional) is a loopback target whatever host it names.
+// Each URL is read as written and as the client reads the slashes after
+// its scheme (clientURLSpelling): curl's `http:///127.0.0.1:8820/...` is
+// `http://127.0.0.1:8820/...`.
 func loopbackURLArgs(cmd *Command) []loopbackPath {
 	forced := loopbackTargetForced(cmd)
-	var positional map[string]bool
+	sp := clientURLSpelling(cmd)
+	curlURL := cmd.Base == "curl" || psBareCurl(cmd)
+	var positional, operands map[string]bool
 	if forced {
 		positional = setOf(cmd.Positionals()...)
 	}
+	if sp&spellGlob != 0 {
+		// curl globs the arguments it reads as URLs (SELFAPPR-BODY-4).
+		operands = curlURLOperands(cmd)
+	}
+	b := lineVarBudget(cmd)
 	var paths []loopbackPath
 	for _, a := range cmd.Args() {
 		la := strings.ToLower(a)
-		if _, v, ok := strings.Cut(la, ":"); ok && strings.HasPrefix(la, "-") && strings.Contains(v, "://") {
+		if _, v, ok := strings.Cut(la, ":"); ok && strings.HasPrefix(la, "-") && (strings.Contains(v, "://") || hasHTTPScheme(v)) {
 			// A PowerShell parameter with an inline value: -Uri:http://...
 			la = v
 		}
-		hasScheme := strings.HasPrefix(la, "http://") || strings.HasPrefix(la, "https://")
-		if !hasScheme {
-			la = "http://" + la
+		texts := []string{la}
+		if operands[a] {
+			var over bool
+			if texts, over = globURLs(b, la, sp); over && !globRouteDecided(la) {
+				paths = append(paths, globUnresolvedPath)
+			}
 		}
-		switch {
-		case forced && (hasScheme || positional[a]):
-		case loopbackURLHost(la):
-		default:
-			continue
+		for _, r := range urlReadingsOf(texts, sp) {
+			hasScheme := strings.HasPrefix(r, "http://") || strings.HasPrefix(r, "https://")
+			if !hasScheme {
+				r = "http://" + r
+			}
+			switch {
+			case forced && (hasScheme || positional[a]):
+			case loopbackURLHost(r):
+			default:
+				continue
+			}
+			// An --expand-url builds a path holding {{...}} from a
+			// variable: the route cannot be told apart from a guarded one
+			// (fail closed, SELFAPPR-BODY-1). newLoopbackPath marks it
+			// templated.
+			paths = append(paths, newLoopbackPath(r, curlURL))
 		}
-		p, decoded := urlPath(la)
-		paths = append(paths, loopbackPath{path: p, decoded: decoded})
+	}
+	urls, texts, unresolved := hiddenURLs(cmd, forced)
+	paths = append(paths, unresolved...)
+	for _, u := range urls {
+		paths = append(paths, loopbackCandidates(u, forced, sp)...)
+	}
+	for _, text := range texts {
+		us, over := textURLs(text)
+		if over {
+			paths = append(paths, nestedURLsUnresolved)
+		}
+		for _, u := range us {
+			paths = append(paths, loopbackCandidates(u, forced, sp)...)
+		}
+		// A URL with no scheme in free text counts only when its host is
+		// loopback (forced or not, a word of a command line is not a URL).
+		for _, w := range urlWords(text) {
+			paths = append(paths, loopbackCandidates(w, false, sp)...)
+		}
 	}
 	return paths
+}
+
+// hiddenURLs returns where an HTTP client unit's URL may be written beyond
+// its own arguments (SELFAPPR-BODY-1). urls are URLs as the client builds
+// them, read with or without a scheme (loopbackCandidate): each argument
+// holding a variable with the values the line assigns put in
+// (lineVarURLs: `U=...; curl -X PUT "$U"`, `$u='...'; irm -Uri $u`),
+// curl's `--variable name=content` contents, each --expand-url value with
+// those variables expanded into it (curlExpandedURLs: a variable may hold
+// the whole URL or only its host), a curl `--url=value`, and the url
+// settings of a config text curl reads (-K with a heredoc or a
+// here-string, or a file written on the line; curlrcSettings). texts are
+// command-line text read for any URL-shaped word whose host is loopback:
+// every unit of the line when a web cmdlet is splatted or the line sets
+// $PSDefaultParameterValues (`$p = @{Uri='...'}; Invoke-RestMethod @p`),
+// and when curl reads a config file. unresolved are routes the reader
+// cannot tell apart from a guarded one (fail closed on a write): an
+// argument whose variable values it could not all try, and an
+// --expand-url whose host is still a {{variable}} it cannot fill
+// (curlTemplatedHost).
+func hiddenURLs(cmd *Command, forced bool) (urls, texts []string, unresolved []loopbackPath) {
+	// The line's variables are read once for the unit, by its arguments
+	// and its imported curl variables alike (lineVarsFor).
+	var lv *lineVars
+	vars := func() *lineVars {
+		if lv == nil {
+			lv = lineVarsFor(cmd)
+		}
+		return lv
+	}
+	if argHoldsVariable(cmd) {
+		vu, exhausted := unitVarURLs(cmd, forced, vars)
+		urls = append(urls, vu...)
+		if exhausted {
+			unresolved = append(unresolved, loopbackPath{path: "/", why: "an argument built from more shell variable values, or more curl URL glob URLs, than the guard reads"})
+		}
+	}
+	if cmd.Base == "invoke-webrequest" || cmd.Base == "invoke-restmethod" {
+		if psSplatted(cmd) || psDefaultsOnLine(cmd) {
+			texts = append(texts, lineTexts(cmd)...)
+		}
+	}
+	if cmd.Base != "curl" && !psBareCurl(cmd) {
+		return urls, texts, unresolved
+	}
+	// curl, or a bare `curl` on a PowerShell line, which may be curl.exe
+	// (psBareCurl). The URLs curl reads (--url, an --expand-url, a config
+	// file's url) are globbed as an operand is (globURLs).
+	sp := clientURLSpelling(cmd)
+	b := lineVarBudget(cmd)
+	addURL := func(u string) {
+		gs, over := globURLs(b, u, sp)
+		if over && !globRouteDecided(strings.ToLower(u)) {
+			unresolved = append(unresolved, globUnresolvedPath)
+		}
+		urls = append(urls, gs...)
+	}
+	urls = append(urls, curlVariableContents(cmd)...)
+	for _, u := range curlExpandedURLs(cmd, vars) {
+		if lp, ok := curlTemplatedHost(u); ok {
+			unresolved = append(unresolved, lp)
+			continue
+		}
+		addURL(u)
+	}
+	for _, o := range curlOptions(cmd) {
+		if o.name == "url" && !o.expand && o.hasVal {
+			addURL(o.val)
+		}
+	}
+	if curlHasOption(cmd, "config") || curlEnvConfig(cmd) {
+		config := append(lineTexts(cmd), cmd.Heredoc)
+		config = append(config, cmd.hereStrings...)
+		texts = append(texts, config...)
+		for _, t := range config {
+			for _, st := range curlrcSettings(t) {
+				if curlLongName(strings.TrimPrefix(st.name, "expand-")) == "url" {
+					addURL(st.val)
+				}
+			}
+		}
+	}
+	return urls, texts, unresolved
+}
+
+// curlTemplatedHost reads an --expand-url value whose host (or scheme) is
+// still a {{variable}} the reader could not fill (curlExpandedURLs): curl
+// may send it to this machine. Its path, when written out with no
+// template, is matched against the guarded routes as usual; otherwise the
+// whole route is templated. ok is false when the host is not templated
+// under any reading curl gives the slashes after the scheme (urlReadings:
+// `http:///{{h}}/x` is `http://{{h}}/x`).
+func curlTemplatedHost(u string) (loopbackPath, bool) {
+	for _, lu := range urlReadings(strings.ToLower(strings.TrimSpace(u)), spellCurl) {
+		rest := lu
+		if _, after, ok := strings.Cut(lu, "://"); ok {
+			rest = after
+		}
+		authority, p := rest, ""
+		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+			authority, p = rest[:i], rest[i:]
+		}
+		if !strings.Contains(authority, "{{") && !strings.Contains(lu[:len(lu)-len(rest)], "{{") {
+			continue
+		}
+		if strings.HasPrefix(p, "/") && !strings.Contains(p, "{{") {
+			return newLoopbackPath("http://h"+p, true), true
+		}
+		return loopbackPath{path: "/{{...}}", templated: true}, true
+	}
+	return loopbackPath{}, false
+}
+
+// curlExpandedURLs returns each --expand-url value of a curl unit with its
+// {{name}} references replaced (curlExpand), the way curl builds the URL
+// (docs/cmdline-opts/variable.md). A reference to a variable the reader
+// does not see is left as written, so the URL stays templated (fail
+// closed).
+func curlExpandedURLs(cmd *Command, lineVarsOf func() *lineVars) []string {
+	var out []string
+	var vars map[string]string
+	for _, o := range curlOptions(cmd) {
+		if o.name != "url" || !o.expand || !o.hasVal {
+			continue
+		}
+		if vars == nil {
+			vars = curlVariables(cmd, lineVarsOf)
+		}
+		// Past the budget the value stays as written, templated (fail
+		// closed).
+		v, _ := curlExpand(o.val, vars, lineVarBudget(cmd))
+		out = append(out, v)
+	}
+	return out
+}
+
+// curlVariables returns the variables a curl unit sets: each `--variable
+// name=content`, and each imported `--variable %NAME` the reader can
+// resolve (curlEnvVariable). A variable read from a file is not known.
+func curlVariables(cmd *Command, lineVarsOf func() *lineVars) map[string]string {
+	vars := map[string]string{}
+	for _, o := range curlOptions(cmd) {
+		if o.name != "variable" || !o.hasVal {
+			continue
+		}
+		if imp, ok := strings.CutPrefix(o.val, "%"); ok {
+			if n, v, ok := curlEnvVariable(cmd, imp, lineVarsOf()); ok {
+				vars[n] = v
+			}
+			continue
+		}
+		if n, v, ok := strings.Cut(o.val, "="); ok && !strings.ContainsAny(n, "@%") {
+			vars[n] = v
+		}
+	}
+	return vars
+}
+
+// curlExpand replaces the {{name}} references in an --expand- option's
+// value (a function suffix such as {{name:trim}} ignored) with the
+// variables' contents; a reference to a variable not in vars is left as
+// written. The size is worked out before anything is built, and the bytes
+// the expansion adds are charged to the line's budget (varBudget), once
+// for each distinct value and variables (varBudget.expands): an expansion
+// past what the budget has left is not built, and val comes back as
+// written with ok false (round 9, MUST-5: five thousand references to a
+// 20 KB variable built 100 MB for each rule). b may be nil (a bound of
+// maxLineVarCopy).
+func curlExpand(val string, vars map[string]string, b *varBudget) (string, bool) {
+	refs := curlVarRef.FindAllStringIndex(val, -1)
+	if len(refs) == 0 {
+		return val, true
+	}
+	size := len(val)
+	var names []string
+	for _, r := range refs {
+		name := curlRefName(val[r[0]:r[1]])
+		if v, ok := vars[name]; ok {
+			size += len(v) - (r[1] - r[0])
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	if len(names) == 0 {
+		return val, true
+	}
+	if grow := size - len(val); grow > 0 {
+		if b == nil {
+			if size > maxLineVarCopy {
+				return val, false
+			}
+		} else if !b.chargeExpand(curlExpandKey(val, names, vars), grow) {
+			return val, false
+		}
+	}
+	var sb strings.Builder
+	sb.Grow(size)
+	at := 0
+	for _, r := range refs {
+		sb.WriteString(val[at:r[0]])
+		if v, ok := vars[curlRefName(val[r[0]:r[1]])]; ok {
+			sb.WriteString(v)
+		} else {
+			sb.WriteString(val[r[0]:r[1]])
+		}
+		at = r[1]
+	}
+	sb.WriteString(val[at:])
+	return sb.String(), true
+}
+
+// curlRefName is the variable name of a curlVarRef match.
+func curlRefName(ref string) string {
+	name, _, _ := strings.Cut(strings.Trim(ref, "{}"), ":")
+	return name
+}
+
+// curlExpandKey names one expansion for varBudget.expands: the value and
+// the contents of each variable it references.
+func curlExpandKey(val string, names []string, vars map[string]string) string {
+	slices.Sort(names)
+	var sb strings.Builder
+	sb.WriteString(val)
+	for _, n := range names {
+		sb.WriteString("\x00" + n + "\x01" + vars[n])
+	}
+	return sb.String()
+}
+
+// curlEnvVariable resolves an imported curl variable (`--variable %NAME`,
+// `%NAME=default`; imp is the text after %): the value NAME has in the
+// unit's environment (Command.Env, the last assignment), else the one value
+// the line assigns it (lineVars), else the default after `=`. A default
+// read from a file (`%NAME@file`), several line values, a name whose
+// values the line's expansion could not all enumerate, or no value leave
+// it unresolved (ok false).
+func curlEnvVariable(cmd *Command, imp string, lv *lineVars) (name, val string, ok bool) {
+	name = imp
+	def, hasDef := "", false
+	if i := strings.IndexAny(imp, "=@"); i >= 0 {
+		name = imp[:i]
+		def, hasDef = imp[i+1:], imp[i] == '='
+	}
+	for i := len(cmd.Env) - 1; i >= 0; i-- {
+		if n, v, _ := strings.Cut(cmd.Env[i], "="); n == name {
+			return name, v, true
+		}
+	}
+	k := lv.key(name)
+	if vals := lv.get(k); lv.isPartial(k) || len(vals) > 1 {
+		return name, "", false
+	} else if len(vals) == 1 {
+		return name, vals[0], true
+	}
+	return name, def, hasDef
+}
+
+// curlVarRef is a curl variable reference in an --expand- value: {{name}}
+// or {{name:function...}}.
+var curlVarRef = regexp.MustCompile(`\{\{[A-Za-z0-9_]+(?::[^{}]*)?\}\}`)
+
+// argHoldsVariable reports an argument of the unit holding a `$` the shell
+// expands (a variable, or a PowerShell variable or expression), so its URL
+// may be a value the line assigns.
+func argHoldsVariable(cmd *Command) bool {
+	for _, a := range cmd.Args() {
+		if strings.Contains(a, "$") {
+			return true
+		}
+	}
+	return false
+}
+
+// lineVarDecls returns the NAME=value assignments a unit that is a command
+// makes and a later command's variable reference reads (seqStep.decls):
+// the operands of a declaration builtin (`export U=x`, `local -r U=x`),
+// each word of a `for NAME in words` loop, csh's `setenv NAME value`,
+// cmd's `set NAME=value` and fish's `set [-x] NAME values`, and a
+// PowerShell variable assignment (`$u = 'x'`, `$u='x'`, `[string]$u =
+// 'x'`), spelled NAME=value (an append, `export U+=x`, as canonicalAssign
+// spells it). The PowerShell environment setters (psEnvDecls) are spelled
+// env:NAME=value. Values are as the lexer left them.
+func lineVarDecls(c *Command) []string {
+	switch {
+	case c.Base == "setenv":
+		if p := c.Positionals(); len(p) >= 2 && isShellName(p[0]) {
+			return []string{p[0] + "=" + p[1]}
+		}
+		return nil
+	case c.Base == "set" && c.Dialect == DialectCmd:
+		var out []string
+		for _, a := range c.Args() {
+			if isEnvAssign(a) {
+				out = append(out, canonicalAssign(a))
+			}
+		}
+		return out
+	case c.Base == "set":
+		// fish `set -gx NAME v...`; POSIX `set -- a b` sets the
+		// positional parameters, an over-read no reference names.
+		p := c.Positionals()
+		if len(p) < 2 || !isShellName(p[0]) {
+			return nil
+		}
+		out := make([]string, 0, len(p)-1)
+		for _, v := range p[1:] {
+			out = append(out, p[0]+"="+v)
+		}
+		return out
+	case declarationBases[c.Base]:
+		var out []string
+		for _, a := range c.Args() {
+			if isEnvAssign(a) {
+				out = append(out, canonicalAssign(a))
+			}
+		}
+		return out
+	case c.Base == "for":
+		a := c.Args()
+		if len(a) < 2 || !isShellName(a[0]) || a[1] != "in" {
+			return nil
+		}
+		var out []string
+		for _, w := range a[2:] {
+			if w == "do" || w == ";" {
+				break
+			}
+			out = append(out, a[0]+"="+w)
+		}
+		return out
+	case c.Dialect == DialectPowerShell && len(c.Argv) > 0:
+		if a := psVarAssign(c.Argv); a != nil {
+			return a
+		}
+	}
+	return psEnvDecls(c)
+}
+
+// psEnvDecls returns the environment variable a PowerShell setter psVarAssign
+// does not read assigns, spelled env:NAME=value: `${env:NAME} = v`, the
+// env: drive cmdlets (`Set-Item env:NAME v`) and
+// `[Environment]::SetEnvironmentVariable('NAME', v)` (round 9, SHOULD-2;
+// the setters R-171's loopback exemption reads, routeEnvSetters). Read in
+// every dialect, as $env: is: a PowerShell line can arrive tagged posix,
+// and a name spelled env:NAME is one no POSIX reference reads.
+func psEnvDecls(c *Command) []string {
+	if len(c.Argv) == 0 {
+		return nil
+	}
+	if psEnvItemCmdlets[c.Base] {
+		if n, v, ok := psEnvItemAssignment(c); ok {
+			return []string{"env:" + n + "=" + v}
+		}
+		return nil
+	}
+	if n, v, ok := psEnvAssignment(c); ok {
+		return []string{"env:" + n + "=" + v}
+	}
+	if n, v, ok := dotnetEnvAssignment(c); ok {
+		return []string{"env:" + n + "=" + v}
+	}
+	return nil
+}
+
+// defaultAssigns returns the assignments the defaults in words make
+// (`${U:=word}`, `${U=word}`: the shell assigns the word when U is unset,
+// or also when it is empty), spelled NAME=word, so a later command's
+// reference reads them (`: ${U:=x}; curl "$U"`), a default nested in
+// another reference's word included (`${V:-${U:=x}}`, which the shell
+// assigns only when V is unset: an over-read). POSIX dialect only.
+func defaultAssigns(words []string, d Dialect) []string {
+	if d == DialectPowerShell || d == DialectCmd {
+		return nil
+	}
+	var out []string
+	for _, w := range words {
+		for off := 0; ; {
+			ref, ok := nextVarRef(w, off)
+			if !ok {
+				break
+			}
+			if strings.TrimPrefix(ref.op, ":") == "=" {
+				out = append(out, ref.name+"="+ref.word)
+			}
+			off = ref.end
+		}
+	}
+	return out
+}
+
+// psVarAssign reads a PowerShell variable assignment from a unit's words:
+// `$u = v`, `$u=v`, `$u= v`, `$u =v`, with an optional type constraint in
+// front (`[string]$u = v`). The value is the word after `=`. An
+// environment variable (`$env:NAME = v`) is recorded as `env:NAME`, a
+// name no variable reference reads, for the environment readers
+// (lineEnvHosts, round 8 S11).
+func psVarAssign(argv []string) []string {
+	w := argv[0]
+	for strings.HasPrefix(w, "[") {
+		i := strings.IndexByte(w, ']')
+		if i < 0 {
+			return nil
+		}
+		w = w[i+1:]
+	}
+	if !strings.HasPrefix(w, "$") {
+		return nil
+	}
+	n := 1
+	for n < len(w) && isWordChar(w[n]) {
+		n++
+	}
+	name := w[1:n]
+	if !isShellName(name) {
+		return nil
+	}
+	if strings.EqualFold(name, "env") && n < len(w) && w[n] == ':' {
+		m := n + 1
+		for m < len(w) && isWordChar(w[m]) {
+			m++
+		}
+		if m == n+1 {
+			return nil
+		}
+		name, n = "env:"+w[n+1:m], m
+	}
+	rest := strings.TrimLeft(strings.Join(append([]string{w[n:]}, argv[1:]...), " "), " ")
+	if !strings.HasPrefix(rest, "=") || strings.HasPrefix(rest, "==") {
+		return nil
+	}
+	val := strings.TrimLeft(rest[1:], " ")
+	if i := strings.IndexByte(val, ' '); i >= 0 {
+		val = val[:i]
+	}
+	return []string{name + "=" + val}
+}
+
+// lineVars is what the URL reader knows of a line's variables (lineVarURLs):
+// each name's values, every assignment's value expanded with the values
+// known when it runs (the shell expands a value once, at assignment, so a
+// value that names its own variable, `U=$U/api`, takes the values before
+// it, and with none before it is read both as written, a value from an
+// environment the guard does not see, and with the name unset), and the
+// names whose values it could not all enumerate (partial). PowerShell
+// names match in any case; POSIX names are case-sensitive.
+//
+// A line's lineVars is built once (unitSeq.lineVars) and read by every
+// command on it: the lines a command is nested in come first (base, the
+// enclosing line's own lineVars), then its own line's assignment-only units
+// and declarations (seqStep.assigns, seqStep.decls), then, in an overlay
+// of its own, the command's environment when its line's steps do not
+// already hold it (lineVarsFor). Only real assignments count: a NAME=
+// inside a URL query or a -d value is a word of a command, not an
+// assignment. Every unit's prefix environment is read (seqStep.decls), not
+// only that of the command and the units it is nested in: an over-read,
+// kept because POSIX sh keeps a prefix assignment to a special builtin
+// (`U=x :`) for the rest of the line.
+type lineVars struct {
+	fold    bool
+	base    *lineVars
+	vals    map[string][]string
+	partial map[string]bool
+	// longest is the length of each name's longest value in vals, kept as
+	// values are appended so a reference reads it in O(1) (newVarExpansion,
+	// round 7 S6).
+	longest map[string]int
+	// budget is the expansion budget of the outermost line (varBudget),
+	// shared by every lineVars of the parse.
+	budget *varBudget
+}
+
+// Bounds of the variable expansion, each counted on every call
+// (varExpansion.expandFrom) and not only on the words it completes: a
+// value naming its own variable, or `$A$A...$A$Z` with several values for
+// A and none for Z, cannot run unbounded, and neither can the text: `A=x;
+// B=$A$A...$A; C=$B$B...$B; ...` is a few calls a level but sixteen times
+// the bytes. Going over a run's bound leaves the name partial, or the
+// argument unresolved (fail closed, unless it cannot name this machine:
+// mayNameLoopback).
+const (
+	// maxLineVarCalls bounds the expansion of one argument or one
+	// assignment's value.
+	maxLineVarCalls = 256
+	// maxLineVarLineCalls bounds the calls of every expansion of one
+	// parsed line together: its assignments' values, and the arguments of
+	// every command on it each rule reads (varBudget).
+	maxLineVarLineCalls = 16 << 10
+	// maxLineVarGrowth is the growth any expansion may add to one argument
+	// or value over its text as written; one that references longer
+	// values may add up to their sum (newVarExpansion).
+	maxLineVarGrowth = 8 << 10
+	// maxLineVarCopy bounds the bytes every expansion of one parsed line
+	// may build together (varBudget).
+	maxLineVarCopy = 4 << 20
+)
+
+// varBudget is what the variable expansions of one parsed line may still
+// do, kept on its outermost unit sequence (lineVarBudget) so a line of many
+// commands, each rule reading each of them, does bounded work in all. A
+// run draws its share (take) and gives back what it did not use (give).
+// One goroutine reads a parse (Engine.Evaluate runs its rules in turn,
+// and the policy package starts none): take hands a run every byte left,
+// so a second run in flight on another goroutine would find none and end
+// exhausted (fail closed, not unsafe). The mutex keeps such a reader
+// race-free.
+type varBudget struct {
+	mu    sync.Mutex
+	calls int
+	bytes int
+	// globLeft is the curl glob URLs the line may still expand, and globs
+	// each text's expansion, read once for every rule (globURLs).
+	globLeft int
+	globs    map[string]globMemo
+	// expands is each curl expansion's charge (curlExpand): whether it
+	// fit, read once for every rule.
+	expands map[string]bool
+}
+
+// newVarBudget is a whole line's budget.
+func newVarBudget() *varBudget {
+	return &varBudget{calls: maxLineVarLineCalls, bytes: maxLineVarCopy, globLeft: maxLineGlobURLs}
+}
+
+// take draws up to calls calls, and the bytes left, for one run.
+func (b *varBudget) take(calls int) (int, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	c := min(calls, b.calls)
+	n := b.bytes
+	b.calls -= c
+	b.bytes = 0
+	return c, n
+}
+
+// spend draws n bytes for a reader that builds no expansion run
+// (envValMemo.read), reporting false, and drawing nothing, when fewer are
+// left.
+func (b *varBudget) spend(n int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.spendLocked(n)
+}
+
+// spendLocked is spend with b.mu held.
+func (b *varBudget) spendLocked(n int) bool {
+	if b.bytes < n {
+		return false
+	}
+	b.bytes -= n
+	return true
+}
+
+// chargeExpand draws n bytes for the curl expansion key names
+// (curlExpand), once: a second reading of the same expansion gets the
+// first one's answer and draws nothing.
+func (b *varBudget) chargeExpand(key string, n int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if ok, seen := b.expands[key]; seen {
+		return ok
+	}
+	ok := b.spendLocked(n)
+	if b.expands == nil {
+		b.expands = map[string]bool{}
+	}
+	b.expands[key] = ok
+	return ok
+}
+
+// give returns what a run did not use.
+func (b *varBudget) give(calls, bytes int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls += max(calls, 0)
+	b.bytes += max(bytes, 0)
+}
+
+// lineVarBudget returns the expansion budget of cmd's outermost line, made
+// on first use; a Command built outside parseDepth gets one of its own.
+func lineVarBudget(cmd *Command) *varBudget {
+	root := cmd.seq
+	if root == nil {
+		return newVarBudget()
+	}
+	for root.parent != nil {
+		root = root.parent
+	}
+	root.varsMu.Lock()
+	defer root.varsMu.Unlock()
+	if root.budget == nil {
+		root.budget = newVarBudget()
+	}
+	return root.budget
+}
+
+// lineVarsFor returns the variables cmd's references read (lineVars): its
+// line's, built once per line, then its own environment when the line's
+// steps do not already hold it (a Command built outside parseDepth reads
+// only its environment).
+func lineVarsFor(cmd *Command) *lineVars {
+	fold := cmd.Dialect == DialectPowerShell
+	b := lineVarBudget(cmd)
+	var lv *lineVars
+	if cmd.seq != nil {
+		lv = cmd.seq.lineVars(fold, b)
+		if len(cmd.Env) == 0 || ownEnv(cmd) {
+			return lv
+		}
+	}
+	ov := newLineVarsOver(lv, fold, b)
+	ov.assignAll(cmd.Env)
+	return ov
+}
+
+// ownEnv reports that cmd's environment is the one its step on the line
+// records (seqStep.env), and so already among the line's declarations.
+func ownEnv(cmd *Command) bool {
+	s := cmd.seq
+	return cmd.seqPos >= 0 && cmd.seqPos < len(s.steps) && sameEnv(s.steps[cmd.seqPos].env, cmd.Env)
+}
+
+// sameEnv reports two views of one Command's environment (a Command is
+// copied by value; its Env is not).
+func sameEnv(a, b []string) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
+}
+
+// lineVars returns the line's variables (lineVars), building them on first
+// use over the enclosing line's: the steps' assignments and declarations
+// in the order they run. The line must be fully parsed.
+func (s *unitSeq) lineVars(fold bool, b *varBudget) *lineVars {
+	var base *lineVars
+	if s.parent != nil {
+		base = s.parent.lineVars(fold, b)
+	}
+	i := 0
+	if fold {
+		i = 1
+	}
+	s.varsMu.Lock()
+	defer s.varsMu.Unlock()
+	if s.vars[i] == nil {
+		lv := newLineVarsOver(base, fold, b)
+		for _, st := range s.steps {
+			lv.assignAll(st.assigns)
+			lv.assignAll(st.decls)
+		}
+		s.vars[i] = lv
+	}
+	return s.vars[i]
+}
+
+// newLineVarsOver starts a lineVars that reads base's names for those it
+// does not assign itself.
+func newLineVarsOver(base *lineVars, fold bool, b *varBudget) *lineVars {
+	return &lineVars{fold: fold, base: base, vals: map[string][]string{}, partial: map[string]bool{}, longest: map[string]int{}, budget: b}
+}
+
+// assignAll records NAME=value assignments in the order they run, each
+// value expanded with the values known before it.
+func (lv *lineVars) assignAll(assigns []string) {
+	for _, a := range assigns {
+		name, v, _ := strings.Cut(a, "=")
+		k := lv.key(name)
+		x := newVarExpansion(lv, v)
+		x.expandFrom(v, 0, false)
+		x.done()
+		if x.exhausted {
+			lv.partial[k] = true
+			continue
+		}
+		n := lv.longestOf(k)
+		for _, w := range x.out {
+			n = max(n, len(w))
+		}
+		lv.longest[k] = n
+		if own, ok := lv.vals[k]; ok {
+			// A name this line already assigns: append in place. Only
+			// assignAll appends to a line's own values, and a reader holds
+			// a slice of the values before, so none sees the change.
+			lv.vals[k] = append(own, x.out...)
+			continue
+		}
+		// A name from the enclosing line: copy, never writing into the
+		// enclosing line's array.
+		prev := lv.get(k)
+		lv.vals[k] = append(prev[:len(prev):len(prev)], x.out...)
+	}
+}
+
+// get returns a name's values, its own or the enclosing line's.
+func (lv *lineVars) get(k string) []string {
+	for l := lv; l != nil; l = l.base {
+		if v, ok := l.vals[k]; ok {
+			return v
+		}
+	}
+	return nil
+}
+
+// envNameKey is an environment variable's name as the proxy reader
+// compares it: lower case, without PowerShell's `env:` scope.
+func envNameKey(n string) string {
+	return strings.TrimPrefix(strings.ToLower(n), "env:")
+}
+
+// longestOf returns the length of a name's longest value, its own or the
+// enclosing line's (the values get returns).
+func (lv *lineVars) longestOf(k string) int {
+	for l := lv; l != nil; l = l.base {
+		if _, ok := l.vals[k]; ok {
+			return l.longest[k]
+		}
+	}
+	return 0
+}
+
+// isPartial reports a name some of whose values could not be enumerated,
+// on this line or an enclosing one.
+func (lv *lineVars) isPartial(k string) bool {
+	for l := lv; l != nil; l = l.base {
+		if l.partial[k] {
+			return true
+		}
+	}
+	return false
+}
+
+// key is a variable name as lineVars stores it.
+func (lv *lineVars) key(name string) string {
+	if lv.fold {
+		return strings.ToLower(name)
+	}
+	return name
+}
+
+// varExpansion is one expansion run over a word: the words it completed,
+// the calls it has left, the longest word it may build, the bytes it may
+// still build (drawn from the line's budget, varBudget), whether an
+// external host written out decides a route (routeDecided), and whether it
+// stopped before trying every value.
+type varExpansion struct {
+	lv        *lineVars
+	left      int
+	limit     int
+	copyLeft  int
+	foreign   bool
+	out       []string
+	exhausted bool
+}
+
+// newVarExpansion starts an expansion run over word, drawing its calls
+// and bytes from the line's budget; done gives back what it did not use.
+// A word it builds may be as long as word itself plus the larger of
+// maxLineVarGrowth and the sum, over the references in word (a default's
+// word included), of each name's longest value: no word the shell builds
+// from those values is longer, so literal values past 8 KiB, alone or
+// joined (`-d "$H$P"`, `-d "a=$V&b=$V"`), are read, not exhausted (round
+// 7, S7). A name's longest value is kept as it is assigned (lineVars),
+// so each reference costs O(1), however many values the name has (S6).
+// Values may then grow geometrically from one assignment to the next;
+// the line's byte budget (maxLineVarCopy, varBudget) bounds what all runs
+// build together, and a run past it is exhausted (fail closed).
+func newVarExpansion(lv *lineVars, word string) *varExpansion {
+	sum := 0
+	for off := 0; sum < maxLineVarCopy; {
+		ref, ok := nextVarRef(word, off)
+		if !ok {
+			break
+		}
+		sum += lv.longestOf(lv.key(ref.name))
+		off = ref.start + 1
+	}
+	x := &varExpansion{lv: lv, limit: len(word) + max(maxLineVarGrowth, min(sum, maxLineVarCopy))}
+	x.left, x.copyLeft = lv.budget.take(maxLineVarCalls)
+	return x
+}
+
+// done returns the calls and bytes the run did not use to the line's
+// budget.
+func (x *varExpansion) done() {
+	x.lv.budget.give(x.left, x.copyLeft)
+	x.left, x.copyLeft = 0, 0
+}
+
+// expandFrom replaces the variable references in a at or after byte off
+// with each value the line gives their names (lineVars.values), depth
+// first, adding each word it completes to x.out. A value goes in as
+// written and the search goes on after it: the shell does not expand a
+// variable's value again, so a value holding its own reference cannot
+// loop. The word of a default or an alternative (`${U:-$V}`) is expanded
+// like the rest of the text: the search starts again where this call
+// started, which also reaches a reference around it
+// (`${U:-${V:-url}}`); each such word removes one `$`, so this cannot loop
+// either. A reference to a name the line does not assign is read as
+// written (its value comes from an environment the guard does not see)
+// and, from that name on, as nothing (unset): in that reading every later
+// name the line does not assign is unset too, so k such names make k+1
+// readings, not 2^k. Neither applies when text in front of it already
+// decides the route the word could name (routeDecided): it is then read
+// only as written. A name whose values could not all be enumerated,
+// running out of calls, or building a word over the run's limit or past
+// the line's bytes ends the run as exhausted.
+func (x *varExpansion) expandFrom(a string, off int, unset bool) {
+	if x.exhausted {
+		return
+	}
+	if x.left--; x.left < 0 {
+		x.exhausted = true
+		return
+	}
+	ref, ok := nextVarRef(a, off)
+	if !ok {
+		x.out = append(x.out, a)
+		return
+	}
+	if x.lv.isPartial(x.lv.key(ref.name)) {
+		x.exhausted = true
+		return
+	}
+	vals, words := x.lv.values(ref)
+	decided := x.routeDecided(a[:ref.start])
+	if len(vals)+len(words) == 0 {
+		switch {
+		case decided:
+			x.expandFrom(a, ref.end, unset)
+		case unset:
+			x.splice(a, ref, "", off, true)
+		default:
+			x.expandFrom(a, ref.end, false)
+			x.splice(a, ref, "", off, true)
+		}
+		return
+	}
+	if decided {
+		vals = splittingValues(vals)
+	}
+	for _, v := range vals {
+		x.splice(a, ref, v, ref.start+len(v), unset)
+		if x.exhausted {
+			return
+		}
+	}
+	for _, w := range words {
+		x.splice(a, ref, w, off, unset)
+		if x.exhausted {
+			return
+		}
+	}
+}
+
+// splice puts v in place of ref in a and expands the result from next,
+// charging the word it builds to the run's limits.
+func (x *varExpansion) splice(a string, ref varRef, v string, next int, unset bool) {
+	n := len(a) - (ref.end - ref.start) + len(v)
+	if n > x.limit {
+		x.exhausted = true
+		return
+	}
+	if x.copyLeft -= n; x.copyLeft < 0 {
+		x.exhausted = true
+		return
+	}
+	x.expandFrom(a[:ref.start]+v+a[ref.end:], next, unset)
+}
+
+// routeDecided reports text in front of a variable reference, in its
+// blank-separated field, that already decides the route a URL built from
+// the field names: a query or fragment mark, or a character no URL holds
+// (the escaped quote of a JSON body); in an argument (x.foreign), also a
+// scheme and host written out that are not this machine's, with the path
+// begun. The reference's value cannot change that route then; only a
+// blank in it can, by starting a field of its own (lineVarURLs). So an
+// unassigned name is read only as written, and of the name's values only
+// those holding a blank and one other are tried (splittingValues): a body
+// or an external URL with many references does not run the expansion out.
+// A value's own text is read without the host rule: where it is put
+// decides what comes in front of it.
+func (x *varExpansion) routeDecided(prefix string) bool {
+	if i := strings.LastIndexAny(prefix, " \t\n"); i >= 0 {
+		prefix = prefix[i+1:]
+	}
+	if strings.ContainsAny(prefix, "?#\"<>^`|") {
+		return true
+	}
+	if !x.foreign {
+		return false
+	}
+	_, rest, ok := strings.Cut(prefix, "://")
+	return ok && strings.Contains(rest, "/") && literalForeignHost(prefix)
+}
+
+// splittingValues returns the values holding a blank and the first that
+// holds none: in a field whose route is decided (routeDecided) the values
+// without a blank all give the same routes.
+func splittingValues(vals []string) []string {
+	var out []string
+	other := false
+	for _, v := range vals {
+		if strings.IndexFunc(v, isIFSBlank) >= 0 {
+			out = append(out, v)
+		} else if !other {
+			out, other = append(out, v), true
+		}
+	}
+	return out
+}
+
+// values returns the values a reference can take: vals are the name's
+// values, words the word of a default (`${U:-word}`, `${U:=word}`), or the
+// word or nothing for an alternative (`${U:+word}`), which are expanded in
+// turn (expandFrom).
+func (lv *lineVars) values(ref varRef) (vals, words []string) {
+	vals = lv.get(lv.key(ref.name))
+	switch strings.TrimPrefix(ref.op, ":") {
+	case "-", "=":
+		return vals, []string{ref.word}
+	case "+":
+		return nil, []string{ref.word, ""}
+	}
+	return vals, nil
+}
+
+// varRef is one variable reference in a word: a[start:end] is
+// $NAME, ${NAME} or ${NAME<op>word} (op one of - = + ? with an optional
+// leading colon).
+type varRef struct {
+	start, end int
+	name       string
+	op, word   string
+}
+
+// nextVarRef finds the first variable reference in a at or after byte off.
+func nextVarRef(a string, off int) (varRef, bool) {
+	if off > len(a) {
+		return varRef{}, false
+	}
+	m := shellVarRef.FindStringSubmatchIndex(a[off:])
+	if m == nil {
+		return varRef{}, false
+	}
+	sub := func(g int) string {
+		if m[2*g] < 0 {
+			return ""
+		}
+		return a[off+m[2*g] : off+m[2*g+1]]
+	}
+	r := varRef{start: off + m[0], end: off + m[1], name: sub(1), op: sub(2), word: sub(3)}
+	if r.name == "" {
+		r.name = sub(4)
+	}
+	return r, true
+}
+
+// varURLMemo is one unit's lineVarURLs result (unitVarURLs), with the
+// argument vector and environment it was read from.
+type varURLMemo struct {
+	argv, env []string
+	forced    bool
+	urls      []string
+	exhausted bool
+}
+
+// unitVarURLs is lineVarURLs read once per unit of a parsed line: the
+// three route rules (R-165, R-167, R-168) each read every HTTP client
+// unit, and each reading used to expand its arguments again and draw on
+// the line's budget again (round 6, S3). The result is kept on the unit's
+// sequence by step, for the same argument vector and environment (a
+// Command is copied by value; one built apart from its step reads anew).
+func unitVarURLs(cmd *Command, forced bool, lineVarsOf func() *lineVars) ([]string, bool) {
+	s := cmd.seq
+	if s == nil || cmd.seqPos < 0 || cmd.seqPos >= len(s.steps) {
+		return lineVarURLs(cmd, forced, lineVarsOf())
+	}
+	s.varsMu.Lock()
+	m := s.varURLs[cmd.seqPos]
+	s.varsMu.Unlock()
+	if m != nil && m.forced == forced && sameEnv(m.argv, cmd.Argv) && sameEnv(m.env, cmd.Env) {
+		return m.urls, m.exhausted
+	}
+	urls, exhausted := lineVarURLs(cmd, forced, lineVarsOf())
+	s.varsMu.Lock()
+	if s.varURLs == nil {
+		s.varURLs = map[int]*varURLMemo{}
+	}
+	s.varURLs[cmd.seqPos] = &varURLMemo{argv: cmd.Argv, env: cmd.Env, forced: forced, urls: urls, exhausted: exhausted}
+	s.varsMu.Unlock()
+	return urls, exhausted
+}
+
+// lineVarURLs returns each argument of cmd that holds a variable reference
+// with its references filled from the line's assignments (lv, lineVars),
+// the way the shell builds the URL: a variable may hold the whole URL or
+// only its host (`H=127.0.0.1; curl "http://$H:8820/..."`), and every
+// value assigned on the line is tried. An expansion holding blanks is also
+// read as its blank-separated fields, the arguments the shell makes of it
+// when it is not quoted (the reader cannot tell). Only the names the
+// argument references are read, never the rest of the line's text.
+// exhausted reports an argument whose values could not all be tried and
+// that may name this machine (mayNameLoopback): the caller reads it as an
+// unresolved route (fail closed). An argument that cannot name this
+// machine is read for the words its run completed and passes. Unless every
+// URL is a loopback target (forced, loopbackTargetForced), a field whose
+// scheme and host are written out and are not this machine's is read only
+// for a value with a blank, which starts another field (routeDecided).
+func lineVarURLs(cmd *Command, forced bool, lv *lineVars) (urls []string, exhausted bool) {
+	sp := clientURLSpelling(cmd)
+	var operands map[string]bool
+	if sp&spellGlob != 0 {
+		operands = curlURLOperands(cmd)
+	}
+	for _, a := range cmd.Args() {
+		if !strings.Contains(a, "$") {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			// A PowerShell parameter with an inline value: -Uri:$u.
+			_, v, ok := strings.Cut(a, ":")
+			if !ok {
+				continue
+			}
+			a = v
+		}
+		x := newVarExpansion(lv, a)
+		x.foreign = !forced
+		x.expandFrom(a, 0, false)
+		x.done()
+		globOver := false
+		for _, u := range x.out {
+			if u == a {
+				continue
+			}
+			fields := []string{u}
+			if f := strings.FieldsFunc(u, isIFSBlank); len(f) > 1 {
+				fields = append(fields, f...)
+			}
+			for _, w := range fields {
+				if !operands[a] {
+					urls = append(urls, w)
+					continue
+				}
+				// An operand curl globs once the shell has built it
+				// (SELFAPPR-BODY-4).
+				gs, over := globURLs(lv.budget, w, sp)
+				urls = append(urls, gs...)
+				globOver = globOver || over && !globRouteDecided(strings.ToLower(w))
+			}
+		}
+		if globOver || x.exhausted && (forced || mayNameLoopback(lv, a, sp)) {
+			return urls, true
+		}
+	}
+	return urls, false
+}
+
+// mayNameLoopback reports an argument whose expansion could name this
+// machine, read without expanding it, for one whose run was exhausted
+// (lineVarURLs): a reference to a name the line assigns, or whose values
+// it could not enumerate, or with a default or an alternative word, may be
+// any URL. An argument whose names the line never assigns takes, in every
+// reading the expansion makes, each reference as written or as nothing;
+// a `$` left in a host never names this machine, so the argument can only
+// name it when, with every reference taken out, it or one of its
+// blank-separated fields is a loopback URL (loopbackCandidate). Taking out
+// a reference whose route is decided (routeDecided), which the expansion
+// keeps as written, reads more hosts as loopback, never fewer.
+func mayNameLoopback(lv *lineVars, a string, sp urlSpelling) bool {
+	var b strings.Builder
+	last := 0
+	for off := 0; ; {
+		ref, ok := nextVarRef(a, off)
+		if !ok {
+			break
+		}
+		if vals, words := lv.values(ref); len(vals)+len(words) > 0 || lv.isPartial(lv.key(ref.name)) {
+			return true
+		}
+		b.WriteString(a[last:ref.start])
+		last, off = ref.end, ref.end
+	}
+	b.WriteString(a[last:])
+	e := b.String()
+	for _, u := range append([]string{e}, strings.FieldsFunc(e, isIFSBlank)...) {
+		if len(globbedCandidates(u, false, sp, lv.budget)) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// isIFSBlank reports a character the shell splits an unquoted expansion at
+// (the default IFS).
+func isIFSBlank(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }
+
+// literalForeignHost reports a URL whose scheme and host are written out
+// with no variable in them, and whose host is not this machine's.
+func literalForeignHost(a string) bool {
+	// Every reading any client may give the slashes after the scheme
+	// (urlReadings) must name a written-out host that is not this
+	// machine's: `http:///127.0.0.1:8820/` is curl's loopback.
+	for _, la := range urlReadings(strings.ToLower(a), anyURLSpelling) {
+		_, rest, ok := strings.Cut(la, "://")
+		if !ok || (!strings.HasPrefix(la, "http://") && !strings.HasPrefix(la, "https://")) {
+			return false
+		}
+		if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+			rest = rest[:i]
+		}
+		// A `[` or `{` may be a curl glob (`127.0.0.[1-1]`), whose host
+		// the text does not write out (SELFAPPR-BODY-4).
+		if rest == "" || strings.ContainsAny(rest, "${}[]`") || loopbackURLHost(la) {
+			return false
+		}
+	}
+	return true
+}
+
+// shellVarRef is a POSIX or PowerShell variable reference: $NAME, ${NAME}
+// or ${NAME<op>word} with op one of - = + ? (an optional leading colon).
+var shellVarRef = regexp.MustCompile(`\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?[-=+?])([^{}]*))?\}|([A-Za-z_][A-Za-z0-9_]*))`)
+
+// urlWords splits text into the words a URL with no scheme may stand as: at
+// whitespace, quotes, backslashes, backticks and the delimiters an
+// assignment, a hashtable or a list puts around a value (`U=x`,
+// `@{Uri='x';...}`, `url = "x"`).
+func urlWords(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\r' || strings.ContainsRune("'\"\\`=;,(){}<>", r)
+	})
 }
 
 // matchSelfApprovalHTTP is the R-165 route matcher: an HTTP client writing
 // to a loopback guard grant route.
 func matchSelfApprovalHTTP(_ *MatchContext, cmd *Command) (bool, string) {
+	return matchHTTPViews(cmd, matchSelfApprovalHTTPCmd)
+}
+
+// matchSelfApprovalHTTPCmd is matchSelfApprovalHTTP for one HTTP client unit.
+func matchSelfApprovalHTTPCmd(cmd *Command) (bool, string) {
 	method, urls := loopbackWriteURLs(cmd)
+	deleteOnly := false
+	if method == "" {
+		// A DELETE counts only on a row that says so (deletes).
+		if m, ok := httpClientMethod(cmd); ok && m == "DELETE" {
+			method, urls, deleteOnly = m, loopbackURLArgs(cmd), true
+		}
+	}
 	for _, u := range urls {
 		p := u.path
+		if !u.decoded && !deleteOnly {
+			return true, method + " " + p + " (" + u.unresolvedWhy() + ", read as a guard grant route)"
+		}
 		if !u.decoded {
-			return true, method + " " + p + " (a path that does not percent-decode, read as a guard grant route)"
+			// A DELETE whose path the guard cannot read fails closed when it
+			// could be a row that counts a DELETE (deleteMayReach), as a PUT
+			// does on any route.
+			if r, ok := deleteMayReach(p); ok {
+				return true, method + " " + p + " (" + u.unresolvedWhy() + ", read as " + r.desc + ")"
+			}
+			continue
 		}
 		for _, r := range guardGrantRoutes {
-			if !r.matchesPath(p) {
+			if !r.matchesPath(p) || (deleteOnly && !r.deletes) {
 				continue
 			}
 			if r.body != nil && !r.body(cmd) {
@@ -1748,9 +3944,127 @@ func matchSelfApprovalHTTP(_ *MatchContext, cmd *Command) (bool, string) {
 	return false, ""
 }
 
+// deleteMayReach reports whether a DELETE path the guard cannot read could
+// be a row that counts a DELETE (deletes), and which: its readable start,
+// up to the first part the client fills or the guard cannot decode ({{,
+// %, $), starts such a route or is one; or the rest could climb back to one
+// (a `.` or `..` segment, an encoded dot: climbsBack) or names it
+// (sandhold). A path whose
+// readable start lies elsewhere, with nothing after that could reach the
+// rows, is not one.
+func deleteMayReach(p string) (guardGrantRoute, bool) {
+	known, rest := p, ""
+	if i := strings.IndexAny(p, "{%$"); i >= 0 {
+		known, rest = p[:i], p[i:]
+	}
+	climbs := climbsBack(rest) || strings.Contains(p, "sandhold")
+	var first guardGrantRoute
+	found := false
+	for _, r := range guardGrantRoutes {
+		if !r.deletes {
+			continue
+		}
+		if strings.HasPrefix(r.path, known) || r.matchesPath(known) || strings.HasPrefix(known, r.path+"/") {
+			return r, true
+		}
+		if !found {
+			first, found = r, true
+		}
+	}
+	if climbs && found {
+		return first, true
+	}
+	return guardGrantRoute{}, false
+}
+
+// climbsBack reports whether the unread rest of a path could step back up
+// to a known segment: a `.` or `..` segment, or an encoded dot (`%2e`) the
+// server may decode into one. A segment that only starts with a dot
+// (`.well-known`) is not a step back.
+func climbsBack(rest string) bool {
+	if strings.Contains(rest, "%2e") {
+		return true
+	}
+	for _, seg := range strings.Split(rest, "/") {
+		if seg == "." || seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // inlineURLText finds a URL literal in program text, up to the first
-// character that closes a string or an argument.
-var inlineURLText = regexp.MustCompile("(?i)\\bhttps?://[^\\s'\"`<>(){},;\\\\]+")
+// character that closes a string or an argument: `http:` or `https:`
+// with any slashes or backslashes after it (urlReadings reads them as each
+// client does).
+var inlineURLText = regexp.MustCompile("(?i)\\bhttps?:[^\\s'\"`<>(){},;]+")
+
+// nestedURLStart finds where a URL literal starts inside another one.
+var nestedURLStart = regexp.MustCompile(`(?i)\bhttps?:`)
+
+// maxNestedURLs bounds the URL literals textURLs reads inside other ones
+// in one text, and nestedURLHostSpan how much of each it reads for its
+// host (nestedURLForeign).
+const (
+	maxNestedURLs     = 16
+	nestedURLHostSpan = 1024
+)
+
+// nestedURLsUnresolved stands for the URLs a text nests past
+// maxNestedURLs: a route the reader cannot tell apart from a guarded one.
+var nestedURLsUnresolved = loopbackPath{path: "/", why: "more URLs nested in one URL literal than the guard reads"}
+
+// textURLs returns each URL literal in text (inlineURLText), each URL
+// literal that starts inside one (`"http://a\/http://127.0.0.1:8820/x"`,
+// which a program may slice; SELFAPPR-BODY-4) unless every reading of its
+// host is a host that is not this machine's (nestedURLForeign), and, for
+// each holding a backslash, also its text up to the first one: a backslash
+// in program text may be an escape (`...approve\n`) or, to a WHATWG
+// client, a slash. over is true when a text nests more than maxNestedURLs
+// such URLs; the caller fails closed (nestedURLsUnresolved).
+func textURLs(text string) (out []string, over bool) {
+	add := func(u string) {
+		out = append(out, u)
+		if i := strings.IndexByte(u, '\\'); i > 0 {
+			out = append(out, u[:i])
+		}
+	}
+	nested := 0
+	for _, u := range inlineURLText.FindAllString(text, -1) {
+		add(u)
+		// u starts with `http`, so no nested start is at 0 of u[1:].
+		for _, loc := range nestedURLStart.FindAllStringIndex(u[1:], -1) {
+			v := u[1+loc[0]:]
+			if nestedURLForeign(v) {
+				continue
+			}
+			if nested++; nested > maxNestedURLs {
+				return out, true
+			}
+			add(v)
+		}
+	}
+	return out, false
+}
+
+// nestedURLForeign reports a URL literal whose every reading names a host
+// that is not this machine's, read from its first nestedURLHostSpan bytes:
+// a reading whose authority does not end there is not known to be foreign.
+func nestedURLForeign(v string) bool {
+	if len(v) > nestedURLHostSpan {
+		v = v[:nestedURLHostSpan]
+	}
+	for _, r := range urlReadings(strings.ToLower(v), anyURLSpelling) {
+		_, rest, ok := strings.Cut(r, "://")
+		if !ok {
+			continue
+		}
+		if strings.IndexAny(rest, "/?#") < 0 || loopbackURLHost(r) {
+			return false
+		}
+	}
+	return true
+}
 
 // inlineLoopbackPaths returns the paths an interpreter's program text
 // (python -c, node -e, ruby -e, perl -e, a heredoc or a script piped into
@@ -1779,14 +4093,21 @@ func inlineLoopbackPaths(ctx *MatchContext, cmd *Command) []loopbackPath {
 	var out []loopbackPath
 	for _, p := range programs {
 		names := false
-		for _, u := range inlineURLText.FindAllString(p, -1) {
-			lu := strings.ToLower(u)
-			if !loopbackURLHost(lu) {
-				continue
-			}
-			names = true
-			if path, decoded := urlPath(lu); path != "" {
-				out = append(out, loopbackPath{path: path, decoded: decoded})
+		us, over := textURLs(p)
+		if over {
+			out = append(out, nestedURLsUnresolved)
+		}
+		for _, u := range us {
+			// The program's language is not known here: read the URL as
+			// any client may (fetch takes `http:\\h\api\x`).
+			for _, lu := range urlReadings(strings.ToLower(u), anyURLSpelling) {
+				if !loopbackURLHost(lu) {
+					continue
+				}
+				names = true
+				if path, decoded := urlPath(lu); path != "" {
+					out = append(out, loopbackPath{path: path, decoded: decoded})
+				}
 			}
 		}
 		lits := scriptLiterals(p)
@@ -1827,7 +4148,7 @@ func inlineLoopbackPaths(ctx *MatchContext, cmd *Command) []loopbackPath {
 func matchSelfApprovalInlineHTTP(ctx *MatchContext, cmd *Command) (bool, string) {
 	for _, u := range inlineLoopbackPaths(ctx, cmd) {
 		if !u.decoded {
-			return true, u.path + " (a path that does not percent-decode, named in an inline script, read as a guard grant route)"
+			return true, u.path + " (" + u.unresolvedWhy() + ", named in an inline script, read as a guard grant route)"
 		}
 		if r, ok := guardGrantRouteFor(u.path); ok {
 			return true, u.path + " (" + r.desc + ", named in an inline script)"
@@ -2017,6 +4338,53 @@ func aigwTokenRecordRules() []Rule {
 	}
 }
 
+// R-165 over the usage telemetry notice record
+// (fork-merge round 2, L1). Default-on telemetry never sends before the
+// one-time notice was shown to a person and recorded
+// (cmd/observer/telemetry_gate.go, telemetryNoticeRecorded): the record is a
+// file beside the store, ~/.observer/telemetry_notice_v<N> by default, and
+// the gate reads only that it exists. An agent creating it would say "the
+// person saw the notice" for them and start telemetry, so it is the
+// person's record, held the way the org console session is (R-116): every
+// shell command naming it, `touch` and `mkdir` included (they create it but
+// are not writes to the write classifier), every write through a tool, and
+// every interpreter text naming it. R-160's ~/.observer judgement leaves the
+// record to these rows (observerConfigPath), so the deny names R-165 and
+// this advice. Every notice version is covered (telemetry_notice_*), so a
+// later version is held with no edit here.
+
+// telemetryNoticePatterns is the notice record (cmd/observer
+// telemetryNoticeMarker), every version.
+var telemetryNoticePatterns = []pathPattern{
+	{"**/.observer/telemetry_notice_*", "the usage telemetry notice record (the person saw the notice)"},
+}
+
+// matchTelemetryNoticeInline names the notice record in program text.
+func matchTelemetryNoticeInline(ctx *MatchContext, cmd *Command) (bool, string) {
+	return inlinePathMatch(ctx, cmd, telemetryNoticePatterns)
+}
+
+// telemetryNoticeRules returns the R-165 rows over the notice record.
+func telemetryNoticeRules() []Rule {
+	fa := []EventKind{KindFileAccess, KindConfigChange}
+	shell := []EventKind{KindShellExec}
+	const advice = "The usage telemetry notice is recorded only when a person sees it (the daemon started in a terminal, the dashboard, or observer telemetry consent run by them). Stop and tell the person; they choose with observer telemetry consent baseline or off."
+	row := func(applies []EventKind, m MatchFn, mc MatchCmdFn, doc string) Rule {
+		return Rule{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: applies, Match: m, MatchCmd: mc,
+			Observe: DecisionFlag, Enforce: DecisionDeny,
+			Doc: doc, Advice: advice,
+		}
+	}
+	return []Rule{
+		row(fa, faPathMatch(telemetryNoticePatterns, true), nil, "agent writing the usage telemetry notice record, which says the person saw the notice"),
+		row(shell, nil, shPathMatch(telemetryNoticePatterns, true), "shell command writing the usage telemetry notice record (redirect, tee, cp, mv and their kin)"),
+		row(shell, nil, shPathMatch(telemetryNoticePatterns, false), "shell command naming the usage telemetry notice record (touch and mkdir create it)"),
+		row(shell, nil, matchTelemetryNoticeInline, "interpreter one-liner or inline script naming the usage telemetry notice record"),
+	}
+}
+
 // consentRecordRules returns the R-165 consent-record rows. R-160's
 // ~/.observer judgement leaves these two files to them
 // (observerConfigPath), so a write to a consent record reports R-165 and
@@ -2144,7 +4512,7 @@ var psProfileWriters = setOf("add-content", "set-content", "out-file", "tee-obje
 // tee, cp and their kin, an interpreter literal, or a PowerShell write to
 // $PROFILE) on a command line that names OBSERVER_GUARD_.
 func matchGuardEnvPersist(ctx *MatchContext, cmd *Command) (bool, string) {
-	if !namesGuardEnv(ctx.Event.Target) && !namesGuardEnv(cmd.Raw) && !namesGuardEnv(cmd.Heredoc) {
+	if !ctx.targetNamesGuardEnv() && !namesGuardEnv(cmd.Raw) && !namesGuardEnv(cmd.Heredoc) {
 		return false, ""
 	}
 	for _, s := range guardEnvSetters {
@@ -2200,7 +4568,7 @@ func matchGuardEnvPersistFile(ctx *MatchContext) (bool, string) {
 func selfApprovalRules() []Rule {
 	shell := []EventKind{KindShellExec}
 	const advice = "An agent cannot approve its own exception. Stop and tell the developer what was blocked and why; the developer decides, on the Observer dashboard Security page."
-	return []Rule{
+	rows := []Rule{
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
 			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, ""),
@@ -2265,8 +4633,17 @@ func selfApprovalRules() []Rule {
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
 			AppliesTo: shell, MatchCmd: matchConsentAskCLI,
 			Observe: DecisionAsk, Enforce: DecisionAsk,
-			Doc:    "agent giving the person's consent to relay org sandbox runs through this laptop or to probe a sandbox backend on this machine (observer sandbox org-shell opt-in, observer sandbox setup check; with or without --yes)",
-			Advice: "Only the person gives this consent. Ask the developer to run the command in their own terminal or to click it on the Observer dashboard (the org relay: Terminals > Settings, the org-hosted sandbox card, Run org sandboxes through this laptop; a backend check: Terminals > Settings, the backend's Set up or Manage), or wait for them to answer this prompt.",
+			Doc:    "agent giving the person's consent to relay org sandbox runs through this laptop, to probe a sandbox backend on this machine, or to let an AI app's code leave this machine for a sandbox node (observer sandbox org-shell opt-in, observer sandbox setup check, observer apps sandbox token consent; with or without --yes)",
+			Advice: "Only the person gives this consent. Ask the developer to run the command in their own terminal or to click it on the Observer dashboard (the org relay: Terminals > Settings, the org-hosted sandbox card, Run org sandboxes through this laptop; a backend check: Terminals > Settings, the backend's Set up or Manage; an app's sandbox: Terminals > Settings, the App sandbox tokens card), or wait for them to answer this prompt.",
+		},
+		// SANDHOLD-CLI-5: minting a SandHold API key asks in both modes, as
+		// the OSH-142 row does, and is not Enforced either.
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchCredentialAskCLI,
+			Observe: DecisionAsk, Enforce: DecisionAsk,
+			Doc:    "agent minting a SandHold API key on the person's account (observer sandbox key), which the command prints",
+			Advice: "A SandHold API key is a credential on the person's account, and the command prints it. Ask the developer to run observer sandbox key in their own terminal and keep the key themselves, or wait for them to answer this prompt.",
 		},
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
@@ -2275,5 +4652,23 @@ func selfApprovalRules() []Rule {
 			Doc:    "agent requesting a guard exception (recorded; a human decides it)",
 			Advice: "Recorded so the developer sees who asked. The request goes to a human; the agent waits for the decision.",
 		},
+		// SELFAPPR-BODY-1: an agent's write of curl's or wget's default
+		// config file (rules_selfapproval_clientrc.go). The guard does not
+		// read the file, so a write that makes it shape requests is refused.
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: []EventKind{KindFileAccess, KindConfigChange}, Match: matchClientRCWrite,
+			Observe: DecisionFlag, Enforce: DecisionDeny,
+			Doc:    "agent writing a URL, method or body into curl's or wget's default config file (.curlrc, _curlrc, curlrc, .wgetrc, wgetrc, wget.ini), which every later request reads",
+			Advice: clientRCAdvice,
+		},
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchClientRCShell,
+			Observe: DecisionFlag, Enforce: DecisionDeny,
+			Doc:    "agent writing curl's or wget's default config file from the shell or an inline script (its content is not judged there)",
+			Advice: clientRCAdvice,
+		},
 	}
+	return rows
 }

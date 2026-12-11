@@ -459,9 +459,12 @@ export function serviceName(env: Env): string {
  * running the agent, and get an allow/flag/ask/deny verdict.
  *
  * ```ts
- * const v = await admit(userMessage, { user: "alice", session: "s1" });
+ * const v = await admit(userMessage, { model: "gpt-5-nano", user: "alice", session: "s1" });
  * if (!v.allowed) return v.reason; // or route to a human on `ask`
  * ```
+ *
+ * Pass `model` (and `models`) as the model the app is about to call: a
+ * policy with `allow.models` refuses a check that names none.
  *
  * Never rejects. When no decision can be obtained it admits, unless
  * `failClosed` is set; `degraded` says why.

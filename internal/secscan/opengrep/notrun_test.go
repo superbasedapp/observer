@@ -33,6 +33,7 @@ func TestEngineRan(t *testing.T) {
 		{"unverified", failedWith(secengine.ReasonUnverified), false},
 		{"crashed", failedWith(ReasonCrashed), true},
 		{"budget", failedWith(ReasonBudget), true},
+		{"output cap", failedWith(ReasonOutputCap), true},
 		{"rule config", failedWith(ReasonConfig), true},
 		{"output unreadable", failedWith(ReasonOutput), true},
 		{"canceled", failedWith(ReasonCanceled), true},

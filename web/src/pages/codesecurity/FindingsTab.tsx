@@ -21,6 +21,7 @@ import { useFindingGroups, useFindingsFacets, useFindingsList } from "./useFindi
 import type { SecurityScan } from "./useSecurityScan";
 import type { FixSelection } from "@/lib/securityFix";
 import { FixButton } from "./FixButton";
+import { SarifExportButton } from "./SarifExportButton";
 import { FixWithAgentDialog } from "./FixWithAgentDialog";
 import { FixAttemptsPanel } from "./FixAttemptsPanel";
 
@@ -124,11 +125,14 @@ export function FindingsTab({ status, scan }: { status: ApiState<SecurityStatus>
         title="Findings"
         sub={countLine ?? undefined}
         actions={
-          <FixButton
-            label="Fix filtered"
-            onClick={() => openFix({ kind: "filters", filters }, "The findings the current filters list")}
-            testId="code-security-fix-filtered"
-          />
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <SarifExportButton status={filters.status} projects={filters.project} />
+            <FixButton
+              label="Fix filtered"
+              onClick={() => openFix({ kind: "filters", filters }, "The findings the current filters list")}
+              testId="code-security-fix-filtered"
+            />
+          </span>
         }
       >
         <FindingsFilterBar

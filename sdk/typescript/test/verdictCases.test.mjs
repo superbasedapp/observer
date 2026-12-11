@@ -59,6 +59,22 @@ for (const c of ROUTES.cases) {
   });
 }
 
+test("E2E-13: a call naming no model has its own allow.model reason", () => {
+  const p = seam.planFor(JSON.stringify({ mode: "enforce", allow: { models: ["gpt-5-nano"] } }));
+  const bucket = new seam.RateBucket(() => 1_800_000_000_000);
+  const none = seam.evaluate(p.body, { text: "hi", model: " ", models: [""] }, bucket);
+  const off = seam.evaluate(p.body, { text: "hi", model: "gpt-5" }, bucket);
+  const on = seam.evaluate(p.body, { text: "hi", model: "gpt-5-nano" }, bucket);
+  assert.equal(none.criterion, "allow.model");
+  assert.equal(off.criterion, "allow.model");
+  assert.equal(none.allowed, false);
+  assert.match(none.reason, /named no model/);
+  // The end user's reason names no developer step (the dashboard does).
+  assert.doesNotMatch(none.reason, /admit\(\)/);
+  assert.equal(off.reason, "This model is not allowed for this app.");
+  assert.equal(on.allowed, true);
+});
+
 test("announce lines, route-none reason and span keys", () => {
   for (const ex of ROUTES.announce.examples) assert.equal(seam.announceLine(ex.route, ex.route_source, ex.version), ex.line);
   const st = ROUTES.announce.stale_example;

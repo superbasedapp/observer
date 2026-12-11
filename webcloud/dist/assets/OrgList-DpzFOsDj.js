@@ -1,0 +1,1 @@
+import{dq as i,ab as o,ay as n,da as r}from"./index-Drs2bEP0.js";function l({org:a}){var t;const s=i(a);return o.jsx(n,{variant:s.tone,icon:((t=a.provisioning)==null?void 0:t.stage)==="waitlisted"?r:void 0,children:s.label})}export{l as O};

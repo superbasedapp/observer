@@ -354,6 +354,24 @@ type Capture struct {
 	Relay RelayTransport
 }
 
+// BoxAssess declares the duties of an agentless box assessment that a remote
+// row's wire client has been built for. A row with the first four true (and a
+// no-network tier in Net.Egress) can run the box assessment; the security
+// module's rules read these, with the facts about the connection, and pick a
+// row by them. Each is backed by a method or an optional interface of the
+// provider seam (internal/sandboxremote): Exec and Upload by Client.Exec and
+// Client.WriteFiles, NetReadBack and IsoReadBack by PostureReader.
+type BoxAssess struct {
+	// Exec: the client runs a command in a running box and returns its output.
+	Exec bool
+	// Upload: the client writes files into a running box.
+	Upload bool
+	// NetReadBack: the client reads the network a running box really has.
+	NetReadBack bool
+	// IsoReadBack: the client reads the isolation class a running box really has.
+	IsoReadBack bool
+}
+
 // ReadBack is what the post-build re-check reads.
 type ReadBack string
 
@@ -431,9 +449,23 @@ type Capability struct {
 	Net          Network
 	Capture      Capture
 	ReadBack     ReadBack
+	// BoxAssess is what the row's wire client has been built to do for an
+	// agentless box assessment (the security module's box_assessment kind),
+	// declared per row and checked against the client by a type assertion, never
+	// by the row's name. The zero value claims nothing.
+	BoxAssess BoxAssess
 	// ExplicitOnly: never picked for an auto request or the guard's
 	// enforce auto-upgrade (S1b); used only when the user names it.
 	ExplicitOnly bool
+	// AppBoxes: the row can hold the short-lived boxes an AI app asks for
+	// through the SDK sandbox API (docs/sdk-sandbox.md): the node's hosted
+	// connection builds them with no terminal, writes files into them,
+	// execs whole commands and deletes them, and the vendor's driver can
+	// extend a box's deadline, and its ReadFile wraps
+	// sandboxremote.ErrTooLarge for a file over the limit. The SDK sandbox
+	// facility picks its backend by this capability, never by a backend
+	// name.
+	AppBoxes bool
 	// AllowsNestedUserns: an inner process layer can create user
 	// namespaces inside this layer (nesting rule N4).
 	AllowsNestedUserns bool

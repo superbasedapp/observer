@@ -1,0 +1,98 @@
+{
+  "name": "profiles",
+  "about": "The profiles a member may use: personal and the org's.",
+  "method": "GET",
+  "path": "/v1/profiles",
+  "status": 200,
+  "response": [
+    {
+      "about": "Python test runs",
+      "command": "sandhold create --profile py-tests",
+      "createdAt": "<time>",
+      "etag": "\"1\"",
+      "mine": true,
+      "name": "py-tests",
+      "network": {
+        "allow": [
+          "pypi.org",
+          "files.pythonhosted.org",
+          "github.com"
+        ],
+        "fromProfile": [
+          "pypi.org",
+          "files.pythonhosted.org",
+          "github.com"
+        ],
+        "fromSecrets": {},
+        "mode": "limited"
+      },
+      "owner": "alice",
+      "scope": "personal",
+      "setup": {
+        "isolation": "shielded",
+        "network": {
+          "allow": [
+            "pypi.org",
+            "files.pythonhosted.org",
+            "github.com"
+          ]
+        },
+        "timeoutSeconds": 1800,
+        "trust": "generated"
+      },
+      "shared": false,
+      "updatedAt": "<time>",
+      "version": 1
+    },
+    {
+      "about": "Tools for CI and docs",
+      "command": "sandhold create --profile tools",
+      "createdAt": "<time>",
+      "etag": "\"2\"",
+      "mine": true,
+      "name": "tools",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ],
+        "fromProfile": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ],
+        "fromSecrets": {},
+        "mode": "limited"
+      },
+      "owner": "alice",
+      "scope": "personal",
+      "setup": {
+        "env": {
+          "MODE": "ci"
+        },
+        "init": "echo ready",
+        "isolation": "shielded",
+        "network": {
+          "allow": [
+            "github.com",
+            "pypi.org",
+            "deb.debian.org"
+          ]
+        },
+        "packages": [
+          "jq"
+        ],
+        "size": {
+          "cpu": "500m",
+          "disk": "2Gi",
+          "memory": "512Mi"
+        },
+        "workdir": "/workspace/app"
+      },
+      "shared": false,
+      "updatedAt": "<time>",
+      "version": 2
+    }
+  ]
+}

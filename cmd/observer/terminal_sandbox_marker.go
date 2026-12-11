@@ -15,6 +15,11 @@ import (
 // without terminals.sandbox, which still strips a spoofed marker.
 const sandboxEnvMarker = sandbox.EnvMarker
 
+// sandboxModelRouteEnv names a hosted box's model route when it is not the
+// proxy (the host helper's hostedModelRouteEnv); it changes only what the
+// in-box launcher says.
+const sandboxModelRouteEnv = "OBSERVER_SANDBOX_MODEL_ROUTE"
+
 // sandboxTierRouteNotice is the tier's own model-route notice for a
 // launcher running inside a sandbox whose tier is named (sandbox.EnvEgress),
 // or "" outside one, for an unnamed or unknown tier, or for a tier with a
@@ -22,6 +27,11 @@ const sandboxEnvMarker = sandbox.EnvMarker
 func sandboxTierRouteNotice(tool, proxyURL string) string {
 	if os.Getenv(sandboxEnvMarker) != "1" {
 		return ""
+	}
+	if os.Getenv(sandboxModelRouteEnv) == "gateway" {
+		// A hosted box on the gateway route (SandHold phase 3): the tool's
+		// base URL is the organization's AI gateway, set by the host helper.
+		return "observer " + tool + ": this box reaches the model through your organization's AI gateway (the gateway records each call; this machine's proxy is not used, and the transcript is still captured)."
 	}
 	tier := strings.TrimSpace(os.Getenv(sandbox.EnvEgress))
 	if tier == "" {

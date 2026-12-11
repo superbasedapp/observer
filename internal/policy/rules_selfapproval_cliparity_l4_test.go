@@ -28,7 +28,11 @@ func TestSelfApprovalCLIParityL4(t *testing.T) {
 		sh("guard repair-anchors --apply", `observer guard repair-anchors --apply`, "R-165", DecisionDeny),
 		sh("guard dedup-events --apply", `observer guard dedup-events --apply --keep-hashes`, "R-165", DecisionDeny),
 		sh("guard relink-gaps --apply", `observer guard relink-gaps --apply`, "R-165", DecisionDeny),
-		sh("guard relink-gaps --apply=false still matches (deny-biased)", `observer guard relink-gaps --apply=false`, "R-165", DecisionDeny),
+		// Round 9: --apply is read the way pflag reads it, so --apply=false
+		// only reports, and --config takes an --apply after it as its value.
+		sh("guard relink-gaps --apply=false only reports", `observer guard relink-gaps --apply=false`, "", 0),
+		sh("guard relink-gaps --config --apply only reports", `observer guard relink-gaps --config --apply`, "", 0),
+		sh("guard relink-gaps --config c --apply applies", `observer guard relink-gaps --config c --apply`, "R-165", DecisionDeny),
 		sh("guard repair-anchors through npx", `npx -y @superbased/observer guard repair-anchors --apply --radius 0`, "R-165", DecisionDeny),
 		sh("guard repair-anchors dry run is a read", `observer guard repair-anchors --radius 0`, "", 0),
 		sh("guard dedup-events dry run is a read", `observer guard dedup-events`, "", 0),

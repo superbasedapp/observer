@@ -1,0 +1,86 @@
+{
+  "name": "offer-billing-off",
+  "about": "A personal account on a node with billing off: billingOff, grant starter (no card can be added), the Starter's days and credit and their use, its limits (freeLimits), and expect in plain words.",
+  "method": "GET",
+  "path": "/v1/offer",
+  "status": 200,
+  "response": {
+    "addCardUrl": "https://node.example:48000/app/#/billing",
+    "allowanceUsd": 10,
+    "allowanceUsedUsd": 0,
+    "balanceUsd": 0,
+    "billingOff": true,
+    "card": "checked",
+    "cardCheckUsd": 1,
+    "cardGate": false,
+    "cardNeeded": false,
+    "cardSkips": 0,
+    "daysLeft": 12,
+    "expect": "Billing is off on this node, so no card is taken and nothing is charged. Every account keeps the Starter limits: $10 of use at list price within 14 days, then new sandboxes are refused until the node's operator lifts the limits.",
+    "freeDays": 14,
+    "freeLimits": {
+      "atOnce": 2,
+      "cpu": "1",
+      "cpuThrottle": {
+        "abovePercent": 80,
+        "afterMinutes": 10,
+        "toPercent": 25
+      },
+      "disk": "10Gi",
+      "kind": "starter",
+      "maxRunMinutes": 30,
+      "memory": "2Gi",
+      "network": "allowlist",
+      "perDay": 20,
+      "tiers": [
+        "sealed"
+      ]
+    },
+    "freeUntil": "<time>",
+    "freeUse": true,
+    "grant": "starter",
+    "grantUntil": "<time>",
+    "inFreeMonth": true,
+    "sandboxesCreated": 5,
+    "skipsLeft": 0,
+    "starter": {
+      "atOnce": 2,
+      "cpu": "1",
+      "cpuThrottle": {
+        "abovePercent": 80,
+        "afterMinutes": 10,
+        "toPercent": 25
+      },
+      "creditUsd": 10,
+      "days": 14,
+      "disk": "10Gi",
+      "kind": "starter",
+      "maxRunMinutes": 30,
+      "memory": "2Gi",
+      "network": "allowlist",
+      "perDay": 20,
+      "tiers": [
+        "sealed"
+      ]
+    },
+    "summary": "<offer-summary>",
+    "verified": {
+      "atOnce": 4,
+      "cpu": "2",
+      "creditUsd": 80,
+      "days": 30,
+      "disk": "10Gi",
+      "kind": "verified",
+      "maxRunMinutes": 120,
+      "memory": "4Gi",
+      "network": "per_domain",
+      "perDay": -1,
+      "tiers": [
+        "shared",
+        "shielded",
+        "sealed",
+        "vault"
+      ]
+    }
+  }
+}

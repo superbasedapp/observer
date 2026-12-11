@@ -294,6 +294,18 @@ type ObsAdmissionRow struct {
 	// and chains it only when it is "output", so every input row's hash is
 	// unchanged. Additive: an older record omits it.
 	Direction string `json:"direction,omitempty"`
+	// Models are the model names an org input verdict's request named, the
+	// subject the admission check judged (allow.models, the selector's model
+	// dimension): the request's model first, then the other models it may
+	// run on, in VerdictModels' bounded form (finding E2E-13). Model names,
+	// never content. ModelsRecorded says the publisher recorded them, so an
+	// empty Models with ModelsRecorded true means the request named no model
+	// (which allow.models denies), and ModelsRecorded false means an older
+	// publisher or a node verdict that records none. Ingest stores and
+	// chains them only on an org verdict record with ModelsRecorded set, so
+	// every other row hashes exactly as before (server pg 0701). Additive.
+	Models         []string `json:"models,omitempty"`
+	ModelsRecorded bool     `json:"models_recorded,omitempty"`
 
 	// --- Content-bearing (PII / prose) — ship ONLY under shipsRawContent() ---
 	// Tenant is the hosted-app tenant identifier.

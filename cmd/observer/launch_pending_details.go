@@ -46,6 +46,7 @@ var launchSpecRows = []launchSpecRow{
 	}},
 	{field: "Branch", label: "branch", value: func(s attachsock.LaunchSpec) (string, bool) { return s.Branch, false }},
 	{field: "Model", label: "model", value: func(s attachsock.LaunchSpec) (string, bool) { return s.Model, false }},
+	{field: "Profile", label: "sandbox profile", value: func(s attachsock.LaunchSpec) (string, bool) { return s.Profile, false }},
 }
 
 // launchSpecNotRun are the LaunchSpec fields that do not change what runs.

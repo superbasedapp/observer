@@ -3,6 +3,7 @@ package sarif
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -49,6 +50,72 @@ func TestDecodeCaps(t *testing.T) {
 	if err != nil || len(lg.Runs[0].Results) != MaxResults || lg.Runs[0].Dropped != 5 {
 		t.Fatalf("result cap: %v %d %d", err, len(lg.Runs[0].Results), lg.Runs[0].Dropped)
 	}
+}
+
+// TestDecodeWithKeepAllResults: the option lifts the run, rule and per-run result caps
+// and nothing else. Every result, rule and run is decoded and Dropped counts only a
+// result that could not be read at all; the size and depth caps still hold.
+func TestDecodeWithKeepAllResults(t *testing.T) {
+	t.Parallel()
+	results := func(n int) string {
+		var b strings.Builder
+		for i := 0; i < n; i++ {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString(`{"ruleId":"r","message":{"text":"m"}}`)
+		}
+		return b.String()
+	}
+	run := func(n int) string {
+		return `{"tool":{"driver":{"name":"x"}},"results":[` + results(n) + `]}`
+	}
+	t.Run("results past the per-run cap", func(t *testing.T) {
+		doc := []byte(`{"version":"2.1.0","runs":[` + run(MaxResults+5) + `]}`)
+		lg, err := DecodeWith(doc, Options{KeepAllResults: true})
+		if err != nil || len(lg.Runs[0].Results) != MaxResults+5 || lg.Runs[0].Dropped != 0 {
+			t.Fatalf("kept %d, dropped %d, err %v; want %d kept and none dropped", len(lg.Runs[0].Results), lg.Runs[0].Dropped, err, MaxResults+5)
+		}
+		// The zero options are Decode: the cap is in force.
+		lg, err = DecodeWith(doc, Options{})
+		if err != nil || len(lg.Runs[0].Results) != MaxResults || lg.Runs[0].Dropped != 5 {
+			t.Fatalf("default options: kept %d, dropped %d, err %v", len(lg.Runs[0].Results), lg.Runs[0].Dropped, err)
+		}
+	})
+	t.Run("runs past the run cap", func(t *testing.T) {
+		runs := make([]string, MaxRuns+3)
+		for i := range runs {
+			runs[i] = run(1)
+		}
+		doc := []byte(`{"version":"2.1.0","runs":[` + strings.Join(runs, ",") + `]}`)
+		lg, err := DecodeWith(doc, Options{KeepAllResults: true})
+		if err != nil || len(lg.Runs) != MaxRuns+3 {
+			t.Fatalf("runs = %d, err %v; want %d", len(lg.Runs), err, MaxRuns+3)
+		}
+		if lg, err = Decode(doc); err != nil || len(lg.Runs) != MaxRuns {
+			t.Fatalf("Decode kept %d runs, err %v; want %d", len(lg.Runs), err, MaxRuns)
+		}
+	})
+	t.Run("rules past the rule cap", func(t *testing.T) {
+		rules := make([]string, MaxRules+4)
+		for i := range rules {
+			rules[i] = `{"id":"r` + strconv.Itoa(i) + `"}`
+		}
+		doc := []byte(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"x","rules":[` + strings.Join(rules, ",") + `]}},"results":[]}]}`)
+		lg, err := DecodeWith(doc, Options{KeepAllResults: true})
+		if err != nil || len(lg.Runs[0].Tool.Rules) != MaxRules+4 || lg.Runs[0].RulesDropped != 0 {
+			t.Fatalf("rules = %d, dropped %d, err %v", len(lg.Runs[0].Tool.Rules), lg.Runs[0].RulesDropped, err)
+		}
+	})
+	t.Run("the size and depth caps still hold", func(t *testing.T) {
+		if _, err := DecodeWith(make([]byte, MaxBytes+1), Options{KeepAllResults: true}); !errors.Is(err, ErrTooLarge) {
+			t.Errorf("size: %v", err)
+		}
+		deep := `{"version":"2.1.0","runs":[{"x":` + strings.Repeat("[", MaxDepth) + strings.Repeat("]", MaxDepth) + `}]}`
+		if _, err := DecodeWith([]byte(deep), Options{KeepAllResults: true}); !errors.Is(err, ErrTooDeep) {
+			t.Errorf("depth: %v", err)
+		}
+	})
 }
 
 func TestSnippetIsNeverDecoded(t *testing.T) {

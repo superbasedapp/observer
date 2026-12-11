@@ -448,6 +448,7 @@ var securityAssessAuditSettings = []struct {
 	{"display_redaction", func(a config.SecurityAssessmentsConfig) string { return securityAssessOnOff(a.DisplayRedaction) }},
 	{"diagram_max_nodes", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.DiagramMaxNodes) }},
 	{"diagram_label_chars", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.DiagramLabelChars) }},
+	{"box_extra_hosts", func(a config.SecurityAssessmentsConfig) string { return securityAssessOnOff(a.BoxExtraHosts) }},
 }
 
 // securityAssessSettingsDetail is the effective values of those keys the run

@@ -47,6 +47,9 @@ const LICENCES_ALLOW_PERMISSIVE: readonly string[] = ["permissive"];
 const LICENCES_ALLOW_WEAK: readonly string[] = ["permissive", "weak_copyleft"];
 // The LLM red team's allowed hosts: the row's one preset is the empty list (the default); the hosts themselves are written in the row's own editor (CodeSecuritySetting.editor), not picked.
 const LLMRT_HOSTS_NONE: readonly string[] = [];
+// The box assessment's step presets (internal/config SecurityAssessmentsBoxStepPresets; a Go test pins the two): both steps, or the code rules alone.
+const BOX_STEPS_BOTH: readonly string[] = ["sast", "secrets"];
+const BOX_STEPS_SAST: readonly string[] = ["sast"];
 
 /** The most hosts the list takes, and the longest one, in characters (internal/config securityAssessmentsMaxLLMRTHosts and securityAssessmentsMaxLLMRTHostChars; a test pins the two). */
 export const LLMRT_HOSTS_MAX_ENTRIES = 16;
@@ -560,6 +563,16 @@ export const CODE_SECURITY_SETTINGS: readonly CodeSecuritySetting[] = [
     help: "Takes a snapshot of the project's git state (HEAD, branch, stash, refs, changed and untracked files) when a run starts and again when its terminal closes, and says whether anything changed in between. It sees only what git sees: files git ignores (.env, local databases, caches, node_modules) are not covered, and a change you make yourself in the same window is counted. It never says the project is clean. Off skips both snapshots and the run row says not checked. Changed and untracked files are compared by their content, up to 400 paths; one that cannot be read in time, is a folder or is over 32 MiB is not compared, and the row then says it was only partly checked.",
   },
   {
+    key: "security.assessments.box_extra_hosts",
+    component: "security",
+    field: "Security.Assessments.BoxExtraHosts",
+    label: "Extra hosts for box assessments",
+    values: [true, false],
+    defaultValue: true,
+    unit: "",
+    help: "On: a box assessment's boxes may reach a few hosts beyond their strict lists, each only where it applies: proxy.golang.org and sum.golang.org so a Go project's tests can fetch modules, and gitlab.com or bitbucket.org to fetch a repository from there. The plan, the profile and the report say which ones a run allowed and why. Off: every box reaches only its strict list, for every run, and a step that needs one of these hosts says the host is not allowed and does not run. A run can also leave them out for itself in its plan (or with --no-extra-hosts). Neither choice can widen what your organization's network list or the profile allow.",
+  },
+  {
     key: "security.assessments.evidence_retention_days",
     component: "security",
     field: "Security.Assessments.EvidenceRetentionDays",
@@ -922,6 +935,49 @@ export const CODE_SECURITY_SETTINGS: readonly CodeSecuritySetting[] = [
     defaultValue: 5,
     unit: "errors in a row",
     help: "This many connection errors in a row stop the run, with what was sent so far kept. Three answers in a row that refuse the app key also stop it, whatever this is set to.",
+  },
+  {
+    key: "security.assessments.box_enabled",
+    component: "security",
+    field: "Security.Assessments.BoxEnabled",
+    label: "Offer the box assessment",
+    values: [true, false],
+    defaultValue: false,
+    unit: "",
+    help: "Off, no box is created and no file leaves this machine. On, the Assessments page offers the box assessment, which copies your project into a box on a remote sandbox and scans it there. Each run still needs you to confirm its plan, which names the sandbox provider and what is copied, and the box is deleted when the run ends.",
+    optionLabels: { true: "On", false: "Off" },
+  },
+  {
+    key: "security.assessments.box_min_isolation",
+    component: "security",
+    field: "Security.Assessments.BoxMinIsolation",
+    label: "Weakest isolation a box may have",
+    values: ["container", "userspace_kernel", "hw_vm"],
+    defaultValue: "hw_vm",
+    unit: "",
+    help: "After a box is created its real isolation is read back from the sandbox. A box that got less than this, or that the sandbox does not describe, is deleted before any file is copied into it. The default, Hardware virtual machine, may need a plan or tier on the sandbox that offers those boxes; if yours does not, a run ends before any file is copied, and you can lower this to User-space kernel or Container.",
+    optionLabels: { container: "Container", userspace_kernel: "User-space kernel", hw_vm: "Hardware virtual machine" },
+  },
+  {
+    key: "security.assessments.box_steps",
+    component: "security",
+    field: "Security.Assessments.BoxSteps",
+    label: "Steps a box assessment runs",
+    values: [BOX_STEPS_BOTH, BOX_STEPS_SAST],
+    defaultValue: BOX_STEPS_BOTH,
+    unit: "",
+    help: "What a run that names no steps does. Code rules runs Opengrep with Observer's signed rules inside the box. Secrets in files runs Observer's own detectors on this machine, on the same files. A run can name its steps itself, including the ones this list does not offer: dependencies, infrastructure files, your project's tests, an app scan and a model review. The last three run in boxes of their own and each needs its own confirmation in the plan.",
+    optionLabels: { "sast,secrets": "Code rules and secrets in files", sast: "Code rules only" },
+  },
+  {
+    key: "security.assessments.box_scan_minutes",
+    component: "security",
+    field: "Security.Assessments.BoxScanMinutes",
+    label: "Box lifetime a box assessment asks for",
+    values: [5, 10, 15, 30, 45, 60],
+    defaultValue: 15,
+    unit: "minutes",
+    help: "How long the box may live. The box-minute limits under Terminals > Settings > Hosted sandboxes still apply and may shorten it; a run that the daily limit leaves too little for is refused, never started short.",
   },
   {
     key: "security.licenses.deny",

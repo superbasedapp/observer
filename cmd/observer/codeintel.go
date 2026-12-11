@@ -14,10 +14,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/marmutapp/superbased-observer/internal/archive"
 	"github.com/marmutapp/superbased-observer/internal/codeintel"
 	"github.com/marmutapp/superbased-observer/internal/codeintel/index"
 	"github.com/marmutapp/superbased-observer/internal/codeintel/parse"
-	"github.com/marmutapp/superbased-observer/internal/codeintel/surface"
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/git"
 	"github.com/marmutapp/superbased-observer/internal/store"
@@ -112,14 +112,11 @@ func newIndexIgnoreCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
-			root := resolveProjectRoot(args[0])
-			w := cmd.OutOrStdout()
-
-			deleted, err := st.CodeIntelDeleteProjectsUnder(cmd.Context(), root)
+			res, err := codeIntelIgnore(cmd.Context(), cfg, store.New(database), resolveProjectRoot(args[0]), configPath)
 			if err != nil {
 				return err
 			}
+			root, deleted, w := res.Root, res.Deleted, cmd.OutOrStdout()
 			if len(deleted) == 0 {
 				fmt.Fprintf(w, "no indexed projects at or under %s\n", root)
 			} else {
@@ -129,20 +126,49 @@ func newIndexIgnoreCmd() *cobra.Command {
 				fmt.Fprintf(w, "removed %d project(s) under %s\n", len(deleted), root)
 			}
 
-			if index.IsIgnored(root, cfg.CodeIntel.IgnorePaths) {
+			if res.AlreadyIgnored {
 				fmt.Fprintf(w, "\n%s is already covered by [codeintel].ignore_paths - nothing to add.\n", root)
 				return nil
 			}
-			paths := make([]string, 0, len(cfg.CodeIntel.IgnorePaths)+1)
-			paths = append(paths, cfg.CodeIntel.IgnorePaths...)
-			paths = append(paths, root)
-			fmt.Fprintf(w, "\nto keep it out, add this under [codeintel] in %s:\n    ignore_paths = %s\n",
-				configPathOrDefault(configPath), tomlStringList(paths))
+			fmt.Fprintf(w, "\nto keep it out, add this under [codeintel] in %s:\n    %s\n", res.ConfigFile, res.IgnoreLine)
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml")
 	return cmd
+}
+
+// codeIntelIgnoreResult is what `index ignore` did (and POST
+// /api/codeintel/index/ignore answers).
+type codeIntelIgnoreResult struct {
+	Root    string   `json:"root"`
+	Deleted []string `json:"deleted"`
+	// AlreadyIgnored: [codeintel].ignore_paths already covers Root.
+	AlreadyIgnored bool `json:"already_ignored"`
+	// IgnoreLine is the ignore_paths line to add under [codeintel] in
+	// ConfigFile ("" when AlreadyIgnored).
+	IgnoreLine string `json:"ignore_line,omitempty"`
+	ConfigFile string `json:"config_file"`
+}
+
+// codeIntelIgnore removes the index for root and everything nested under it,
+// and works out the ignore_paths line that keeps it out. It edits no config.
+func codeIntelIgnore(ctx context.Context, cfg config.Config, st *store.Store, root, configPath string) (codeIntelIgnoreResult, error) {
+	res := codeIntelIgnoreResult{Root: root, ConfigFile: configPathOrDefault(configPath)}
+	deleted, err := st.CodeIntelDeleteProjectsUnder(ctx, root)
+	if err != nil {
+		return res, err
+	}
+	res.Deleted = append([]string{}, deleted...)
+	if index.IsIgnored(root, cfg.CodeIntel.IgnorePaths) {
+		res.AlreadyIgnored = true
+		return res, nil
+	}
+	paths := make([]string, 0, len(cfg.CodeIntel.IgnorePaths)+1)
+	paths = append(paths, cfg.CodeIntel.IgnorePaths...)
+	paths = append(paths, root)
+	res.IgnoreLine = "ignore_paths = " + tomlStringList(paths)
+	return res, nil
 }
 
 // configPathOrDefault names the config file for display, falling back to
@@ -190,21 +216,11 @@ func newIndexStatusCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
-			projects, err := st.CodeIntelListProjects(cmd.Context())
+			rep, err := codeIntelIndexStatus(cmd.Context(), store.New(database))
 			if err != nil {
 				return err
 			}
-			// Corpus archival P2.3: an archived project has ZERO rows in
-			// codeintel_files, so it vanishes from the list above entirely —
-			// and if every project is archived, the message below would tell
-			// an operator to index repositories that are already indexed and
-			// sitting in cold storage. The marker table is the only thing that
-			// can say otherwise, and it costs one indexed read.
-			archived, aerr := st.CodeIntelArchivedProjects(cmd.Context(), 0)
-			if aerr != nil {
-				return aerr
-			}
+			projects, archived := rep.Projects, rep.archived
 			if len(projects) == 0 && len(archived) == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "no indexed projects - run `observer index <path>`")
 				return nil
@@ -216,11 +232,8 @@ func newIndexStatusCmd() *cobra.Command {
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
 			fmt.Fprintln(tw, "PROJECT\tINDEXED\tSTALE\tPENDING\tNEEDS_CONSENT\tFAILED")
 			for _, p := range projects {
-				counts, err := st.CodeIntelProjectStatus(cmd.Context(), p)
-				if err != nil {
-					return err
-				}
-				fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\n", p,
+				counts := p.Counts
+				fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\n", p.Project,
 					counts["indexed"], counts["stale"], counts["pending"],
 					counts["needs_consent"], counts["failed"])
 			}
@@ -240,6 +253,74 @@ func newIndexStatusCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml")
 	return cmd
+}
+
+// codeIntelIndexProject is one hot project of `index status`.
+type codeIntelIndexProject struct {
+	Project string         `json:"project"`
+	Counts  map[string]int `json:"counts"`
+}
+
+// codeIntelArchivedProject is one project in cold storage.
+type codeIntelArchivedProject struct {
+	Project       string `json:"project"`
+	LastIndexedAt int64  `json:"last_indexed_at"`
+	RowsArchived  int64  `json:"rows_archived"`
+}
+
+// codeIntelIndexStatusReport is `index status` (and GET
+// /api/codeintel/index/status).
+type codeIntelIndexStatusReport struct {
+	Projects []codeIntelIndexProject    `json:"projects"`
+	Archived []codeIntelArchivedProject `json:"archived"`
+	archived []archive.Marker
+}
+
+// codeIntelIndexStatus reads the per-project index state. Corpus archival
+// P2.3: an archived project has ZERO rows in codeintel_files, so it vanishes
+// from the hot list entirely - and if every project is archived, a surface
+// would tell an operator to index repositories that are already indexed and
+// sitting in cold storage. The marker table is the only thing that can say
+// otherwise, and it costs one indexed read.
+func codeIntelIndexStatus(ctx context.Context, st *store.Store) (codeIntelIndexStatusReport, error) {
+	rep := codeIntelIndexStatusReport{Projects: []codeIntelIndexProject{}, Archived: []codeIntelArchivedProject{}}
+	projects, err := st.CodeIntelListProjects(ctx)
+	if err != nil {
+		return rep, err
+	}
+	archived, err := st.CodeIntelArchivedProjects(ctx, 0)
+	if err != nil {
+		return rep, err
+	}
+	for _, p := range projects {
+		counts, err := st.CodeIntelProjectStatus(ctx, p)
+		if err != nil {
+			return rep, err
+		}
+		rep.Projects = append(rep.Projects, codeIntelIndexProject{Project: p, Counts: counts})
+	}
+	rep.archived = archived
+	for _, m := range archived {
+		rep.Archived = append(rep.Archived, codeIntelArchivedProject{Project: m.Project, LastIndexedAt: m.LastIndexedAt, RowsArchived: m.RowsArchived})
+	}
+	return rep, nil
+}
+
+// codeIntelIndexDelete is `index delete [--recursive]` (and POST
+// /api/codeintel/index/delete): it returns the project keys whose index it
+// removed (empty when --recursive found none).
+func codeIntelIndexDelete(ctx context.Context, st *store.Store, project string, recursive bool) ([]string, error) {
+	if recursive {
+		deleted, err := st.CodeIntelDeleteProjectsUnder(ctx, project)
+		if err != nil {
+			return nil, err
+		}
+		return append([]string{}, deleted...), nil
+	}
+	if err := st.CodeIntelDeleteProject(ctx, project); err != nil {
+		return nil, err
+	}
+	return []string{project}, nil
 }
 
 func newIndexDeleteCmd() *cobra.Command {
@@ -262,29 +343,23 @@ func newIndexDeleteCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
 			project := resolveProjectRoot(args[0])
-
-			if recursive {
-				deleted, err := st.CodeIntelDeleteProjectsUnder(cmd.Context(), project)
-				if err != nil {
-					return err
-				}
-				if len(deleted) == 0 {
-					fmt.Fprintf(cmd.OutOrStdout(), "no indexed projects at or under %s\n", project)
-					return nil
-				}
-				for _, p := range deleted {
-					fmt.Fprintf(cmd.OutOrStdout(), "deleted index for %s\n", p)
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "removed %d project(s) under %s\n", len(deleted), project)
-				return nil
-			}
-
-			if err := st.CodeIntelDeleteProject(cmd.Context(), project); err != nil {
+			deleted, err := codeIntelIndexDelete(cmd.Context(), store.New(database), project, recursive)
+			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "deleted index for %s\n", project)
+			if !recursive {
+				fmt.Fprintf(cmd.OutOrStdout(), "deleted index for %s\n", project)
+				return nil
+			}
+			if len(deleted) == 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "no indexed projects at or under %s\n", project)
+				return nil
+			}
+			for _, p := range deleted {
+				fmt.Fprintf(cmd.OutOrStdout(), "deleted index for %s\n", p)
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "removed %d project(s) under %s\n", len(deleted), project)
 			return nil
 		},
 	}
@@ -305,16 +380,12 @@ func newCodeIntelCmd() *cobra.Command {
 	cmd.AddCommand(newCodeIntelRelationCmd(
 		"related <file> <symbol>",
 		"Semantically related symbols (embedding cosine)",
-		func(svc *surface.Service, c *cobra.Command, id, limit int64) ([]codeintel.SymbolMatch, error) {
-			return svc.SemanticNeighbors(c.Context(), id, int(limit))
-		},
+		codeIntelRelatedFn,
 	))
 	cmd.AddCommand(newCodeIntelRelationCmd(
 		"similar <file> <symbol>",
 		"Near-clone candidates for a symbol (MinHash/LSH)",
-		func(svc *surface.Service, c *cobra.Command, id, limit int64) ([]codeintel.SymbolMatch, error) {
-			return svc.Similar(c.Context(), id, int(limit))
-		},
+		codeIntelSimilarFn,
 	))
 	cmd.AddCommand(newCodeIntelArchitectureCmd())
 	cmd.AddCommand(newCodeIntelDeadCodeCmd())
@@ -339,54 +410,97 @@ func newCodeIntelExplainCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
-
 			abs, err := absPath(args[0])
 			if err != nil {
 				return err
 			}
-			eng := codeintel.NewEngine(st)
-			syms, err := eng.SymbolsInFile(cmd.Context(), abs)
+			rep, err := codeIntelExplain(cmd.Context(), store.New(database), abs)
 			if err != nil {
 				return err
 			}
 
-			lang, langOK := parse.LanguageForPath(abs)
-			capab := index.DefaultRegistry().Capability(lang)
-
 			w := cmd.OutOrStdout()
-			fmt.Fprintf(w, "%s\n", abs)
-			if !langOK {
+			fmt.Fprintf(w, "%s\n", rep.File)
+			if !rep.Supported {
 				fmt.Fprintln(w, "  (unsupported file extension - not indexed)")
 				return nil
 			}
-			fmt.Fprintf(w, "  language %s · exact-spans %v · collapsible %v\n\n", lang, capab.ExactSpans, capab.CanCollapse())
-			if len(syms) == 0 {
+			fmt.Fprintf(w, "  language %s · exact-spans %v · collapsible %v\n\n", rep.Language, rep.ExactSpans, rep.Collapsible)
+			if len(rep.Symbols) == 0 {
 				fmt.Fprintln(w, "  no symbols indexed - run `observer index` on this project first")
 				return nil
 			}
 			tw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 			fmt.Fprintln(tw, "KIND\tNAME\tLINES\tWOULD-COLLAPSE")
-			for _, s := range syms {
-				var lines string
+			for _, s := range rep.Symbols {
 				collapse := "no"
-				if s.EndLine >= s.StartLine && s.EndLine > 0 {
-					lines = fmt.Sprintf("%d-%d", s.StartLine, s.EndLine)
-					// Dry run: only an exact-span backend may collapse
-					// (ADR-0005); the actual size gate lands with Phase 2.
-					if capab.CanCollapse() {
-						collapse = "yes"
-					}
-				} else {
-					lines = fmt.Sprintf("%d-?", s.StartLine)
+				if s.WouldCollapse {
+					collapse = "yes"
 				}
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.Kind, s.Name, lines, collapse)
+				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.Kind, s.Name, s.Lines, collapse)
 			}
 			return tw.Flush()
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml")
 	return cmd
+}
+
+// codeIntelExplainSymbol is one symbol row of `codeintel explain`.
+type codeIntelExplainSymbol struct {
+	Kind      string `json:"kind"`
+	Name      string `json:"name"`
+	StartLine int    `json:"start_line"`
+	EndLine   int    `json:"end_line"`
+	// Lines is the span as the verb prints it ("12-30", or "12-?" when the
+	// backend recorded no end).
+	Lines string `json:"lines"`
+	// WouldCollapse: aggressive compression would collapse this body.
+	WouldCollapse bool `json:"would_collapse"`
+}
+
+// codeIntelExplainReport is `codeintel explain` (and GET
+// /api/codeintel/explain).
+type codeIntelExplainReport struct {
+	File string `json:"file"`
+	// Supported is false for an extension no parser handles (then the
+	// rest is empty).
+	Supported   bool                     `json:"supported"`
+	Language    string                   `json:"language,omitempty"`
+	ExactSpans  bool                     `json:"exact_spans"`
+	Collapsible bool                     `json:"collapsible"`
+	Symbols     []codeIntelExplainSymbol `json:"symbols"`
+}
+
+// codeIntelExplain reads the indexed symbols of the file abs and, as a dry
+// run, which bodies aggressive compression would collapse. It changes
+// nothing.
+func codeIntelExplain(ctx context.Context, st *store.Store, abs string) (codeIntelExplainReport, error) {
+	rep := codeIntelExplainReport{File: abs, Symbols: []codeIntelExplainSymbol{}}
+	syms, err := codeintel.NewEngine(st).SymbolsInFile(ctx, abs)
+	if err != nil {
+		return rep, err
+	}
+	lang, langOK := parse.LanguageForPath(abs)
+	if !langOK {
+		return rep, nil
+	}
+	capab := index.DefaultRegistry().Capability(lang)
+	rep.Supported, rep.Language = true, string(lang)
+	rep.ExactSpans, rep.Collapsible = capab.ExactSpans, capab.CanCollapse()
+	for _, s := range syms {
+		row := codeIntelExplainSymbol{Kind: s.Kind, Name: s.Name, StartLine: s.StartLine, EndLine: s.EndLine}
+		if s.EndLine >= s.StartLine && s.EndLine > 0 {
+			row.Lines = fmt.Sprintf("%d-%d", s.StartLine, s.EndLine)
+			// Dry run: only an exact-span backend may collapse
+			// (ADR-0005); the actual size gate lands with Phase 2.
+			row.WouldCollapse = capab.CanCollapse()
+		} else {
+			row.Lines = fmt.Sprintf("%d-?", s.StartLine)
+		}
+		rep.Symbols = append(rep.Symbols, row)
+	}
+	return rep, nil
 }
 
 // runCodeIntelOnStart indexes known projects when `observer start`

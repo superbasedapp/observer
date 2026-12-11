@@ -1227,3 +1227,34 @@ func TestRemoteTakeoverOfStandingWriterDoesNotFireHook(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 }
+
+// TestExclusiveSetupRefusesASecondCreate proves a SetupExclusive setup
+// session is never handed to a second request of its label while it is
+// live (ErrSetupOpen, the hosted re-adoption's second click), and that a
+// plain labelled setup session still returns its live handle.
+func TestExclusiveSetupRefusesASecondCreate(t *testing.T) {
+	sp := &fakeSpawner{}
+	m := newTestManager(t, sp, time.Now)
+	spec := Spec{Kind: SpecSetup, SetupArgv: []string{"true"}, SetupLabel: "sandbox-hosted-adopt:run-k", SetupExclusive: true}
+	h, err := m.Create(spec)
+	if err != nil || h == "" {
+		t.Fatalf("first Create = %q, %v", h, err)
+	}
+	if h2, err := m.Create(spec); !errors.Is(err, ErrSetupOpen) || h2 != "" {
+		t.Fatalf("second exclusive Create = %q, %v; want ErrSetupOpen", h2, err)
+	}
+	plain := Spec{Kind: SpecSetup, SetupArgv: []string{"true"}, SetupLabel: "tailscale-login"}
+	p1, err := m.Create(plain)
+	if err != nil {
+		t.Fatalf("plain Create: %v", err)
+	}
+	if p2, err := m.Create(plain); err != nil || p2 != p1 {
+		t.Fatalf("second plain Create = %q, %v; want the live handle %q", p2, err, p1)
+	}
+	sp.mu.Lock()
+	spawned := len(sp.ptys)
+	sp.mu.Unlock()
+	if spawned != 2 {
+		t.Fatalf("spawned %d PTYs, want 2", spawned)
+	}
+}

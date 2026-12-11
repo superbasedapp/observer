@@ -12,7 +12,7 @@ import {
   isExecutionFilterValue,
 } from "@shared/primitives/ExecutionLocationBadge";
 import { CloudLaneView } from "@/components/projectdetail/CloudLane";
-import type { CloudLaneResponse } from "@/lib/types";
+import type { CloudLaneBucket, CloudLaneResponse } from "@/lib/types";
 
 test("the badge renders nothing for an unstamped or unknown location", () => {
   assert.equal(renderToStaticMarkup(<ExecutionLocationBadge />), "");
@@ -25,6 +25,7 @@ test("the badge names each location in short words", () => {
   assert.match(renderToStaticMarkup(<ExecutionLocationBadge location="vendor_cloud" vendorRef="cse_01ABC" />), />cloud</);
   assert.match(renderToStaticMarkup(<ExecutionLocationBadge location="customer_worker" />), />worker</);
   assert.match(renderToStaticMarkup(<ExecutionLocationBadge location="local" />), />local</);
+  assert.match(renderToStaticMarkup(<ExecutionLocationBadge location="hosted_sandbox" vendorRef="sbx_01HXYZ" />), />sandbox</);
   assert.equal(executionLocationLabel("vendor_cloud"), "cloud");
   assert.equal(executionLocationLabel(undefined), "unknown");
 });
@@ -32,7 +33,7 @@ test("the badge names each location in short words", () => {
 test("the filter offers every location plus unknown, and no em dashes", () => {
   assert.deepEqual(
     EXECUTION_FILTER_OPTIONS.map((o) => o.value),
-    ["", "local", "vendor_cloud", "customer_worker", "unknown"],
+    ["", "local", "vendor_cloud", "customer_worker", "hosted_sandbox", "unknown"],
   );
   for (const o of EXECUTION_FILTER_OPTIONS) {
     assert.ok(!o.label.includes("—"), `em dash in ${o.label}`);
@@ -114,6 +115,20 @@ test("the spend lane keeps provider units native and missing dollars unreported"
   assert.match(html, /\$1\.25/);
   assert.ok(!html.includes("$0.00"), "a cloud lane with no priced turn must not read $0.00");
   assert.match(html, /none reported|-/);
+});
+
+test("a hosted sandbox bucket with no provider usage says none reported, like every off-machine place", () => {
+  const sandbox: CloudLaneBucket = {
+    location: "hosted_sandbox",
+    sessions: 1,
+    sessions_with_tokens: 0,
+    token_coverage: "unknown",
+    sessions_with_turns: 0,
+    turns: 0,
+    cost_coverage: "unknown",
+  };
+  const html = renderToStaticMarkup(<CloudLaneView data={{ ...lane, buckets: [sandbox] }} view="spend" />);
+  assert.match(html, /none reported/);
 });
 
 test("a folded synthetic project points at its local twin", () => {

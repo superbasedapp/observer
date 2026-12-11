@@ -45,7 +45,6 @@ var costReportCommands = []struct {
 	{"chart", "terminal charts; renders the token view natively (spend drawn in tokens, no dollar fields in --json)"},
 	{"predict", "next-message estimate; renders the token band natively"},
 	{"advise", "avoidable-spend suggestions"},
-	{"aggregate", "aggregate preview and status totals"},
 	{"backfill", "maintenance summaries carry estimated cost of affected rows"},
 	{"benchmark", "matrix estimates, per-cell spend, reports and exports"},
 	{"cache-status", "value at risk per live cache"},

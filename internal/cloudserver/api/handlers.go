@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -50,6 +51,9 @@ func (s *Server) handleDeleteDevice(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not revoke device")
 		return
 	}
+	// The console's devices page audits the same revoke (portal_device_revoked);
+	// the device path (`observer cloud devices sign-out`) audits its own.
+	s.audit(r.Context(), p.AccountID, "device_revoked")
 	writeJSON(w, http.StatusOK, map[string]string{"status": "revoked"})
 }
 
@@ -410,6 +414,8 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDeletionRequest(w http.ResponseWriter, r *http.Request) {
 	p, _ := principalFrom(r.Context())
 	req, err := s.store.CreateDeletionRequest(r.Context(), p.AccountID, s.now())
+	// The deletion finishes even when the client has gone; so does its audit row.
+	r = r.WithContext(context.WithoutCancel(r.Context()))
 	if s.deletionRefused(w, r, p.AccountID, err) {
 		return
 	}

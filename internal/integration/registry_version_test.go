@@ -10,9 +10,11 @@ import "testing"
 //
 // Background (adapter-parity audit, 2026-08-25): RegistryVersion sat at 1
 // through ~24 tool additions because nothing pinned it, which left the G25
-// aggregate consent rail's ConsentRegistryChanged gate
-// (internal/aggregate/consent.go) silently inert — receipts always matched
-// the live version because the live version never moved.
+// aggregate consent rail's re-consent gate silently inert (receipts always
+// matched the live version because the live version never moved). That rail
+// was retired in v1.49.1 (decisions log L-476) and nothing reads the
+// constant now; it stays a versioned name for the tool vocabulary, and the
+// pin keeps it honest for the next consumer.
 const registryVersionToolCount = 56
 
 // TestRegistryVersionMovesWithVocabulary fails when the tool vocabulary
@@ -25,9 +27,8 @@ func TestRegistryVersionMovesWithVocabulary(t *testing.T) {
 	if got != registryVersionToolCount {
 		t.Fatalf("tool vocabulary changed: len(Tools()) = %d, golden pair says %d.\n"+
 			"Update registryVersionToolCount AND bump RegistryVersion "+
-			"(internal/integration/integration.go) in the same commit — the G25 "+
-			"aggregate consent rail dispatches re-consent on RegistryVersion "+
-			"changes, so a silent vocabulary change starves that gate.", got, registryVersionToolCount)
+			"(internal/integration/integration.go) in the same commit, so the "+
+			"version always names the vocabulary it was stamped against.", got, registryVersionToolCount)
 	}
 	if RegistryVersion < 2 {
 		t.Fatalf("RegistryVersion = %d; it was bumped to 2 on 2026-08-25 and must never regress", RegistryVersion)

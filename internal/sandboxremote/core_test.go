@@ -192,6 +192,11 @@ func TestPlanTimeoutAndLedger(t *testing.T) {
 		{60, 240, 238, 0, true},
 		{60, 240, 300, 0, true},
 		{3, 240, 0, 0, true},
+		// No daily cap (a kept-alive row whose daily_box_minutes nobody
+		// set): only maxRun bounds the box, whatever was used today.
+		{15, 0, 0, 15, false},
+		{15, 0, 5000, 15, false},
+		{3, 0, 0, 0, true},
 	}
 	for _, c := range cases {
 		got, err := PlanTimeout(c.maxRun, c.daily, c.used)
@@ -361,8 +366,8 @@ func TestPlanPull(t *testing.T) {
 func TestVendorTable(t *testing.T) {
 	for _, id := range VendorIDs() {
 		v, _ := VendorFor(id)
-		if v.OrgEndpoint {
-			continue // the org-hosted row has no vendor endpoint, key or price (TestOrgShellVendorRow)
+		if v.OrgEndpoint || v.NodeEndpoint {
+			continue // the org-hosted and SandHold rows have no vendor endpoint or price (TestOrgShellVendorRow, TestSandHoldVendorRow)
 		}
 		if v.ID != id || v.Name == "" || v.DefaultEndpoint == "" || v.KeystoreService == "" || len(v.EnvCredential) == 0 {
 			t.Errorf("%s: incomplete row", id)
@@ -428,8 +433,8 @@ func underVendor(v Vendor, raw string) bool {
 func TestVendorRegionsGrounded(t *testing.T) {
 	for _, id := range VendorIDs() {
 		v, _ := VendorFor(id)
-		if v.OrgEndpoint {
-			continue // no vendor domain: the org publishes the endpoint (TestOrgShellVendorRow)
+		if v.OrgEndpoint || v.NodeEndpoint {
+			continue // no vendor domain: the org publishes the endpoint, or it is the connected node (TestSandHoldVendorRow)
 		}
 		if len(v.Domains) == 0 {
 			t.Errorf("%s: no vendor domains", id)

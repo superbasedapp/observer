@@ -106,7 +106,7 @@ type initComponentFlags struct {
 }
 
 func (f *initComponentFlags) register(cmd *cobra.Command) {
-	cmd.Flags().StringVar(&f.base, "components", "", "Component base to install with (all, minimal, developer, managed, full; see `observer components list`); written to [components] before any wiring, so init wires only active components")
+	cmd.Flags().StringVar(&f.base, "components", "", "Component base to install with (all, minimal, developer, managed, full; see 'observer components list'); written to [components] before any wiring, so init wires only active components")
 	cmd.Flags().StringSliceVar(&f.with, "with", nil, "Component ids to add on top of the base (comma-separated)")
 	cmd.Flags().StringSliceVar(&f.without, "without", nil, "Component ids to remove from the base (comma-separated); their wiring is removed and init does not write it")
 }

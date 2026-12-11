@@ -16,6 +16,7 @@ import {
   needsOnline,
   onlineCheckAction,
   supportedOnlineAction,
+  failureWords,
   problemRunText,
   problemRuns,
   projectEcosystems,
@@ -272,6 +273,20 @@ test("problemRuns drops setup reasons; problemRunText names the reason in words"
   assert.equal(problemRunText(got[0]), "Dependencies (scalibr): failed (isolation refused the run)");
   assert.equal(problemRunText({ driver: "osv", outcome: "failed", reason: "child exited" }), "Dependencies (osv): failed (child exited)");
   assert.equal(problemRunText({ driver: "osv", outcome: "unknown", reason: undefined }), "Dependencies (osv): unknown");
+});
+
+test("the last-scan cell says a stopped scan in the scanner-problems table's words, not as the reason id spelled out (BX-7e)", () => {
+  assert.equal(
+    problemRunText({ driver: "opengrep", outcome: "unknown", reason: "output_cap" }),
+    "Code rules (Opengrep): unknown (printed more than its output limit, so none of its findings are listed)",
+  );
+  assert.equal(failureWords("output_cap"), "printed more than its output limit, so none of its findings are listed");
+  assert.equal(failureWords("budget_exceeded"), "ran past its time or output limit");
+  assert.doesNotMatch(failureWords("output_cap"), /output cap/);
+  // A reason the table holds as setup or as not-a-problem, and one it does not hold, are not reworded.
+  assert.equal(failureWords("not_installed"), "not installed");
+  assert.equal(failureWords("child exited"), "child exited");
+  assert.equal(failureWords(undefined), "");
 });
 
 test("filterProjects: search by name or path, idle switch, hidden count", () => {

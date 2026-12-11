@@ -28,6 +28,7 @@ var secretRules = map[string]secretRule{
 	"aws_secret_key":             {SeverityCritical, ConfidenceHigh, ActionDeny},
 	"private_key_block":          {SeverityCritical, ConfidenceHigh, ActionDeny},
 	"gcp_api_key":                {SeverityHigh, ConfidenceHigh, ActionDeny},
+	"superbased_gateway_key":     {SeverityHigh, ConfidenceHigh, ActionDeny},
 	"slack_token":                {SeverityHigh, ConfidenceHigh, ActionDeny},
 	"api_key_prefixed":           {SeverityHigh, ConfidenceHigh, ActionDeny},
 	"jwt":                        {SeverityHigh, ConfidenceMedium, ActionDeny},

@@ -1,0 +1,37 @@
+{
+  "name": "sandbox-create-nowait",
+  "about": "wait false: the answer comes at once (202) with state Starting; poll the sandbox until Running.",
+  "method": "POST",
+  "path": "/v1/sandboxes",
+  "request": {
+    "timeoutSeconds": 600,
+    "wait": false
+  },
+  "status": 202,
+  "response": {
+    "createdAt": "<time>",
+    "engine": "runc",
+    "expiresAt": "<time>",
+    "id": "<id>",
+    "image": "sandhold/sandbox:dev",
+    "isolation": "shielded",
+    "isolationMeans": "a hardened container on the host's kernel",
+    "network": "none",
+    "owner": "alice",
+    "runsOn": "runc",
+    "size": {
+      "cpu": "1",
+      "memory": "1Gi"
+    },
+    "start": "cold",
+    "startedBy": {
+      "api": "native",
+      "keyId": "<key-id>",
+      "tool": "observer on laptop",
+      "via": "key",
+      "words": "Observer on laptop"
+    },
+    "state": "Starting",
+    "target": "runc"
+  }
+}

@@ -12,6 +12,7 @@
 import type { CoverageProject, CoverageResponse, CoverageRun, CoverageSupported, ScanStartBody } from "./codeSecurityApi.ts";
 import { projectLabel, reasonWords, type ScanOnline, type ScanStep, type SecurityProject, type SecurityRun } from "./codeSecurity.ts";
 import { onlineFix, onlineFixLabel, onlineReasonWords, onlineSends, type OnlineFix } from "./scanSteps.ts";
+import { failingPhrase } from "./scannerProblems.ts";
 
 export type SetupPredicate = (reason?: string) => boolean;
 
@@ -41,7 +42,8 @@ export function reasonText(cov: Pick<CoverageResponse, "reasons"> | null | undef
 }
 
 // A failed run's reason, in the phrase the Projects table shows after
-// "failed". Anything not listed is the reason spelled out.
+// "failed". A reason the scanner-problems table holds as failing reads in that
+// table's words; anything else is the reason spelled out.
 const FAILURE_PHRASES: Readonly<Record<string, string>> = {
   isolation_refused: "isolation refused the run",
 };
@@ -49,7 +51,7 @@ const FAILURE_PHRASES: Readonly<Record<string, string>> = {
 /** failureWords is the short phrase for why a run failed or could not scan. */
 export function failureWords(reason: string | undefined): string {
   if (!reason) return "";
-  return FAILURE_PHRASES[reason] ?? reasonWords(reason);
+  return FAILURE_PHRASES[reason] ?? (failingPhrase(reason) || reasonWords(reason));
 }
 
 // A setup reason, in the phrase the setup notice uses after the scanner's name.

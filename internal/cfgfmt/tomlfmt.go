@@ -534,6 +534,9 @@ func (d *tomlDoc) accept(lines []line, expected map[string]any) bool {
 	if err != nil || !Equal(any(got), any(expected)) {
 		return false
 	}
+	if d.opts.StrictTables && addsDefinedTwice(d.lines, lines) {
+		return false
+	}
 	d.lines = lines
 	d.reindex()
 	return true
@@ -760,7 +763,9 @@ func (d *tomlDoc) surgicalDelete(path Path) ([]line, bool) {
 			for l := e.first; l <= e.last; l++ {
 				drop[l] = true
 			}
-			d.dropAttachedComments(e.first, drop)
+			if !d.opts.KeepCommentsAboveDeletedKeys {
+				d.dropAttachedComments(e.first, drop)
+			}
 		case tomlTable, tomlArrayTable:
 			end := e.last
 			for _, n := range entries[i+1:] {
@@ -778,8 +783,16 @@ func (d *tomlDoc) surgicalDelete(path Path) ([]line, bool) {
 	if len(drop) == 0 {
 		return nil, false
 	}
-	out := make([]line, 0, len(d.lines))
-	for i, l := range d.lines {
+	return removeLines(d.lines, drop), true
+}
+
+// removeLines drops the marked lines the way a surgical delete does: a
+// double blank left behind collapses, a removal that reached the end of the
+// file takes the blank lines that only separated it from the content
+// above, and a missing final newline stays missing.
+func removeLines(lines []line, drop map[int]bool) []line {
+	out := make([]line, 0, len(lines))
+	for i, l := range lines {
 		if drop[i] {
 			continue
 		}
@@ -792,17 +805,17 @@ func (d *tomlDoc) surgicalDelete(path Path) ([]line, bool) {
 	// A removal that reached the end of the file takes the blank lines that
 	// only separated it from the content above (appendBlock writes one), so
 	// deleting what Set appended restores the file byte for byte.
-	if n := len(d.lines); n > 0 && drop[n-1] {
+	if n := len(lines); n > 0 && drop[n-1] {
 		for len(out) > 0 && isBlank(out[len(out)-1].text) {
 			out = out[:len(out)-1]
 		}
 	}
 	// Keep the original "no final newline" state if the old last line was
 	// removed.
-	if n := len(out); n > 0 && len(d.lines) > 0 && d.lines[len(d.lines)-1].eol == "" && drop[len(d.lines)-1] {
+	if n := len(out); n > 0 && len(lines) > 0 && lines[len(lines)-1].eol == "" && drop[len(lines)-1] {
 		out[n-1].eol = ""
 	}
-	return out, true
+	return out
 }
 
 // dropAttachedComments marks the contiguous comment lines directly above

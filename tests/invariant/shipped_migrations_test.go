@@ -39,7 +39,20 @@ func TestShippedMigrationsNeverChange(t *testing.T) {
 			"and `make shipped-migrations LINEAGE=cloud REF=<deployed cloud build sha>` (see %s).",
 			shipped.RecordPath, err, shipped.RuleDoc)
 	}
+	recorded := map[string]bool{}
 	for _, entry := range rec.Lineages {
+		recorded[entry.Name] = true
+	}
+	for _, def := range shipped.Lineages() {
+		if !recorded[def.Name] {
+			// Parse excuses only an UntilShipped track; the generator's -check
+			// (make verify-shipped-migrations) refuses the gap once the
+			// runner's recorded ref holds the track's steps.
+			t.Logf("%s: nothing shipped yet (%s), not held until a release records it", def.Name, def.Dir)
+		}
+	}
+	for _, entry := range rec.Lineages {
+		def, _ := shipped.LookupLineage(entry.Name)
 		t.Run(entry.Name, func(t *testing.T) {
 			dir := filepath.Join(root, filepath.FromSlash(entry.Dir))
 			des, err := os.ReadDir(dir)
@@ -57,7 +70,7 @@ func TestShippedMigrationsNeverChange(t *testing.T) {
 				if de.IsDir() {
 					continue
 				}
-				if _, ok := shipped.StepNumber(de.Name()); !ok {
+				if _, ok := def.StepNumber(de.Name()); !ok {
 					continue
 				}
 				b, err := os.ReadFile(filepath.Join(dir, de.Name()))
@@ -83,24 +96,23 @@ var unrecordedMigrationDirs = map[string]string{
 		"never in a release, one operator database",
 	"model-pricing/db/migrations": "the private-only pricing pipeline (PRIVATE_ONLY_PATHS): its own database, " +
 		"never shipped to an install",
-	"deploy/aggregate-collector/migrations": "the hosted aggregate collector's Cloudflare D1 database, applied and " +
-		"tracked by wrangler (d1_migrations), not by an Observer runner; recording its production head is a " +
-		"follow-up (2026-11-24), see docs/migration-numbering.md",
 }
 
 // TestEveryMigrationDirectoryIsARecordedLineage walks the tree for every
-// directory that holds numbered NNN_name.sql steps and requires each to be a
-// lineage of the released-step record or a listed exception: a runner added
-// with its own lineage (as internal/obs/store was, 28 steps unrecorded until
-// INTEL-03) cannot ship outside the rule again.
+// directory that holds numbered NNN_name.sql steps, or a fork-owned track's
+// F<NNN>_name.sql steps, and requires each to be a lineage of the
+// released-step record (with that prefix) or a listed exception: a runner
+// added with its own lineage (as internal/obs/store was, 28 steps unrecorded
+// until INTEL-03), or a fork track (B1 of the fork merge), cannot ship outside
+// the rule again.
 func TestEveryMigrationDirectoryIsARecordedLineage(t *testing.T) {
 	root := repoRoot(t)
-	recorded := map[string]bool{}
+	recorded := map[string]string{}
 	for _, d := range shipped.Lineages() {
-		recorded[d.Dir] = true
+		recorded[d.Dir] = d.Prefix
 	}
 	skip := map[string]bool{".git": true, "node_modules": true, "testdata": true, "dist": true}
-	found := map[string]bool{}
+	found := map[string]map[string]bool{} // dir -> step prefixes seen there
 	err := filepath.WalkDir(root, func(path string, de fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -111,24 +123,37 @@ func TestEveryMigrationDirectoryIsARecordedLineage(t *testing.T) {
 			}
 			return nil
 		}
-		if _, ok := shipped.StepNumber(de.Name()); !ok {
-			return nil
+		for _, prefix := range shipped.StepPrefixes() {
+			if _, ok := shipped.StepNumberWith(prefix, de.Name()); !ok {
+				continue
+			}
+			rel, err := filepath.Rel(root, filepath.Dir(path))
+			if err != nil {
+				return err
+			}
+			dir := filepath.ToSlash(rel)
+			if found[dir] == nil {
+				found[dir] = map[string]bool{}
+			}
+			found[dir][prefix] = true
 		}
-		rel, err := filepath.Rel(root, filepath.Dir(path))
-		if err != nil {
-			return err
-		}
-		found[filepath.ToSlash(rel)] = true
 		return nil
 	})
 	if err != nil {
 		t.Fatalf("walk %s: %v", root, err)
 	}
-	for dir := range found {
-		if recorded[dir] {
+	for dir, prefixes := range found {
+		if _, ok := unrecordedMigrationDirs[dir]; ok {
 			continue
 		}
-		if _, ok := unrecordedMigrationDirs[dir]; ok {
+		want, isLineage := recorded[dir]
+		if isLineage {
+			for prefix := range prefixes {
+				if prefix != want {
+					t.Errorf("%s is the lineage of %q-prefixed steps but holds a %q-prefixed step file: "+
+						"a step its runner would not apply, or a lineage with the wrong prefix in internal/migplan/shipped", dir, want, prefix)
+				}
+			}
 			continue
 		}
 		t.Errorf("%s holds numbered migration steps but is not a lineage of %s: add it to the lineage table in "+
@@ -136,7 +161,7 @@ func TestEveryMigrationDirectoryIsARecordedLineage(t *testing.T) {
 			"(%s), or list it with its reason in unrecordedMigrationDirs", dir, shipped.RecordPath, shipped.RuleDoc)
 	}
 	for _, d := range shipped.Lineages() {
-		if !found[d.Dir] {
+		if !found[d.Dir][d.Prefix] {
 			skipInPublicTree(t, root, d.Dir)
 			t.Errorf("lineage %s's directory %s holds no steps: the walk or the table is wrong", d.Name, d.Dir)
 		}

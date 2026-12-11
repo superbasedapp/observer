@@ -340,7 +340,7 @@ func TestSavingsClaimDetector(t *testing.T) {
 	clean := []string{
 		`printf '%s' "$(grep -o 'config=[^&]*' deeplink.txt | cut -d= -f2-)" | base64 -d`,
 		`"version": "1.28.0"`,
-		"100% local — nothing is uploaded and no account is required",
+		"your prompts and code stay local, and no account is required",
 		"Each value is percent-escaped before it reaches a query parser",
 		"the observer MCP tool schema loads twice per turn",
 		"Claude Code v2.1.220's PreCompact payload carries no occurrence id",

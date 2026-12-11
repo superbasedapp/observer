@@ -43,7 +43,7 @@ export const VOCAB_ICONS = {
   captureSurface: { cli: I.SquareTerminal, ide: I.AppWindow, desktop: I.Monitor, sdk: I.Braces, web: I.Globe, mobile: I.Smartphone },
   // shared/primitives/ExecutionLocationBadge.tsx (where a session's agent ran;
   // node migration 240 / server 300 sessions.execution_location)
-  executionLocation: { local: I.Laptop, vendor_cloud: I.Cloud, customer_worker: I.Server },
+  executionLocation: { local: I.Laptop, vendor_cloud: I.Cloud, customer_worker: I.Server, hosted_sandbox: I.Box },
   // shared/lib/guardCatalog.ts
   guardDecision: { allow: I.ShieldCheck, flag: I.Flag, ask: I.ShieldQuestion, deny: I.ShieldBan },
   guardSeverity: { info: I.Info, warn: I.TriangleAlert, high: I.OctagonAlert, critical: I.Siren },
@@ -190,6 +190,10 @@ export const VOCAB_ICONS = {
     assistant_ingest_credential_mint: I.Key, assistant_ingest_credential_rotate: I.RefreshCw,
     assistant_ingest_credential_revoke: I.Ban, archive_holds_replaced: I.Archive, resolve_projects: I.FolderGit2,
     node_component_purges_changed: I.CalendarClock, retire_machine: I.Archive,
+    "sandbox_node.join": I.Link2, "sandbox_node.forget": I.Unlink, "sandbox_node.placement": I.Route,
+    "sandbox_node.key_wait.skip": I.FastForward, "sandbox_node.key_wait.wait": I.Hourglass,
+    "sandbox_node.target.verify": I.ShieldCheck, "sandbox_node.target.confirm": I.Check,
+    "sandbox_node.target.suspend": I.Pause, "sandbox_node.target.resume": I.Play,
   },
   // alerts
   alertRuleKind: {

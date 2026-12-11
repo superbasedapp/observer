@@ -204,6 +204,7 @@ func (h *harness) login(t *testing.T, subject string) *testClient {
 		"device_label":        "test",
 		"nonce":               nb.Nonce,
 		"signature":           base64.RawURLEncoding.EncodeToString(sig),
+		"accept":              api.SignupAccept(),
 	})
 	resp, err = c.http.Post(c.base+"/v1/auth/exchange", "application/json", bytes.NewReader(body))
 	if err != nil {
@@ -376,6 +377,7 @@ func TestExchangeReplayedNonce(t *testing.T) {
 			"device_public_key":   base64.RawURLEncoding.EncodeToString(pub),
 			"nonce":               nb.Nonce,
 			"signature":           base64.RawURLEncoding.EncodeToString(sig),
+			"accept":              api.SignupAccept(),
 		})
 		return b
 	}

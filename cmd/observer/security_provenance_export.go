@@ -138,12 +138,20 @@ func provExportFacts(ctx context.Context, root, sha string) (secchange.CommitFac
 	return secchange.CommitFacts{SHA: sha, Tree: strings.TrimSpace(string(tree))}, paths, nil
 }
 
-func runProvenanceExport(ctx context.Context, stdout, stderr io.Writer, o provExportOpts) error {
+// provExportCheck refuses an unknown format and --notes without git-ai.
+func provExportCheck(o provExportOpts) error {
 	if _, ok := secchangeexport.Specs[o.format]; !ok {
 		return secchangeexport.ErrFormat
 	}
 	if o.notes && o.format != secchangeexport.FormatGitAI {
 		return errors.New("--notes writes git-ai logs only (--format git-ai)")
+	}
+	return nil
+}
+
+func runProvenanceExport(ctx context.Context, stdout, stderr io.Writer, o provExportOpts) error {
+	if err := provExportCheck(o); err != nil {
+		return err
 	}
 	root, err := provenanceResolveRoot(ctx, gitview.RunReadOnlyTimeout, o.dir)
 	if err != nil {

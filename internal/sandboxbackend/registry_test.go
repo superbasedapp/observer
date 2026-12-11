@@ -21,6 +21,7 @@ func TestRowKeysMatchIDsAndVocabulary(t *testing.T) {
 		BackendDockerSandboxes: true,
 		BackendInstaBox:        true,
 		BackendDaytona:         true,
+		BackendSandHold:        true,
 	}
 	for key, c := range registry {
 		if key != c.ID {
@@ -61,7 +62,7 @@ func TestPlannedRowsAreNeverOffered(t *testing.T) {
 	for _, c := range Offered() {
 		ids = append(ids, c.ID)
 	}
-	want := []string{BackendAppleContainer, BackendBwrap, BackendCloudHypervisor, BackendDaytona, BackendDockerSandboxes, BackendE2B, BackendHCS, BackendInstaBox, BackendModal, BackendMXCAppContainer, BackendMXCProcess, BackendOCIRunc, BackendOCIRunsc, BackendOpenShell, BackendOpenShellOrg, BackendProcessLite, BackendSeatbelt, BackendVercelSandbox, BackendWSLC}
+	want := []string{BackendAppleContainer, BackendBwrap, BackendCloudHypervisor, BackendDaytona, BackendDockerSandboxes, BackendE2B, BackendHCS, BackendInstaBox, BackendModal, BackendMXCAppContainer, BackendMXCProcess, BackendOCIRunc, BackendOCIRunsc, BackendOpenShell, BackendOpenShellOrg, BackendProcessLite, BackendSandHold, BackendSeatbelt, BackendVercelSandbox, BackendWSLC}
 	if strings.Join(ids, ",") != strings.Join(want, ",") {
 		t.Errorf("offered rows = %v, want %v", ids, want)
 	}
@@ -418,6 +419,7 @@ func TestRefusalAuditIsGroundedPerRow(t *testing.T) {
 		{BackendDockerSandboxes, nil, "the provider enforces egress"},
 		{BackendInstaBox, nil, "the provider's own open egress; internet tier only"},
 		{BackendDaytona, nil, "the provider enforces egress"},
+		{BackendSandHold, nil, "the node enforces egress; Observer's gateway never sees it"},
 		{BackendCodespaces, nil, "planned"},
 		{BackendCoder, nil, "planned"},
 		{BackendK8sAgentSandbox, nil, "planned"},
@@ -557,5 +559,68 @@ func TestSetupBetaRows(t *testing.T) {
 		if c.SetupBeta != want[id] {
 			t.Errorf("%s: SetupBeta = %q, want %q", id, c.SetupBeta, want[id])
 		}
+	}
+}
+
+// TestSandHoldRow (SandHold notes 41 D2 and D3): the sandhold row is an
+// offered preview remote row, explicit-only, documented and fake-tested
+// only with its first live run owed (setup is the connect step, then the
+// hosted custody and consent steps), whose
+// static class is the weakest a node offers and is claimed, never more, and
+// whose key lives in its own keychain service.
+func TestSandHoldRow(t *testing.T) {
+	t.Parallel()
+	c, ok := Get(BackendSandHold)
+	if !ok || !c.Offered() || c.Maturity != MaturityPreview || !c.ExplicitOnly {
+		t.Fatalf("row %+v", c)
+	}
+	if c.Iso.Location != vocab.LocationRemote || c.Iso.Class != vocab.ClassProcess || c.Iso.ClassSource != vocab.SourceClaimed {
+		t.Errorf("iso %+v", c.Iso)
+	}
+	if !slices.Equal(c.Setup, []string{"sandhold-connect", "hosted-custody", "hosted-consent"}) || c.SetupUnavailable != "" {
+		t.Errorf("setup %v / %q", c.Setup, c.SetupUnavailable)
+	}
+	if !slices.Equal(c.KeystoreServices, []string{"sbo-sandbox-sandhold-v1"}) {
+		t.Errorf("keystore services %v", c.KeystoreServices)
+	}
+	if !slices.Contains(c.Discloses, DiscloseDataLeaves) || !slices.Contains(c.Discloses, DiscloseAccountLogin) {
+		t.Errorf("discloses %v", c.Discloses)
+	}
+	if c.Net.Enforcer != EnforcerProvider || c.Net.AuditsRefusals() {
+		t.Errorf("net %+v", c.Net)
+	}
+	for _, v := range c.Verification {
+		if v.Kind != vocab.VerifiedDoc || !strings.HasPrefix(v.RegisterRef, "SANDHOLD-1: the full live register") {
+			t.Errorf("verification %+v: the row is documented, fake-tested and run live once, its full live register owed", v)
+		}
+	}
+	if strings.Contains(c.Note, "refused by name") || !strings.Contains(c.Note, "the full live register is still owed") {
+		t.Errorf("note %q", c.Note)
+	}
+	if c.Term.Reattach != ReattachNone || c.LifetimeCapSeconds != 0 {
+		t.Errorf("term %+v lifetime %d: the node's /pty ends with its socket, and the keep-alive (not a hard cap) bounds a box", c.Term, c.LifetimeCapSeconds)
+	}
+}
+
+// TestAppBoxesRows: a row that holds an AI app's SDK sandbox boxes
+// (docs/sdk-sandbox.md) is an offered remote row the user names explicitly,
+// whose data leaving the machine is disclosed. Code leaves the machine for
+// such a box, so a local row never declares it, and today the SandHold row
+// is the only one.
+func TestAppBoxesRows(t *testing.T) {
+	t.Parallel()
+	var got []string
+	for _, id := range IDs() {
+		c, _ := Get(id)
+		if !c.AppBoxes {
+			continue
+		}
+		got = append(got, id)
+		if !c.Offered() || !c.ExplicitOnly || c.Iso.Location != vocab.LocationRemote || !slices.Contains(c.Discloses, DiscloseDataLeaves) {
+			t.Errorf("%s: an app-box row must be offered, explicit, remote and disclose data leaving: %+v", id, c)
+		}
+	}
+	if !slices.Equal(got, []string{BackendSandHold}) {
+		t.Errorf("app-box rows %v", got)
 	}
 }

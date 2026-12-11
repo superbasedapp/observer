@@ -331,3 +331,122 @@ func TestUpLaneOutputGuardCutBeforeRelease(t *testing.T) {
 		t.Fatalf("held bytes released or the guard not closed aborted: %s", body)
 	}
 }
+
+// TestUpLaneOutputGuardStreamErrorEvent (E2E-14): a block after part of an
+// event stream was released ends it with the wire's own error event carrying
+// output_blocked (internal/streamend, the org gateway's table), named by the
+// request path, after whole events only: never a stream that simply ends,
+// never half an event, never the blocked text.
+func TestUpLaneOutputGuardStreamErrorEvent(t *testing.T) {
+	const marker = "4111 1111"
+	rows := []struct {
+		name   string
+		path   string
+		events []string
+		// isError checks the last event (name, data).
+		isError func(name, data string) bool
+	}{
+		{
+			"anthropic messages", "/up/hostedapp/v1/messages", strings.SplitAfter(laneSSE, "\n\n"),
+			func(name, data string) bool {
+				return name == "error" && strings.Contains(data, `"details":{"error_code":"output_blocked"}`) && strings.Contains(data, `"type":"permission_error"`)
+			},
+		},
+		{"openai chat completions", "/up/hostedapp/v1/chat/completions", []string{
+			`data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"hello "}}]}` + "\n\n",
+			`data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"the card is 4111 1111"}}]}` + "\n\n",
+			"data: [DONE]\n\n",
+		}, func(name, data string) bool {
+			return name == "" && strings.HasPrefix(data, `{"error":{`) && strings.Contains(data, `"code":"output_blocked"`)
+		}},
+		{"openai responses", "/up/hostedapp/v1/responses", []string{
+			"event: response.created\n" + `data: {"type":"response.created","response":{"id":"r"}}` + "\n\n",
+			"event: response.output_text.delta\n" + `data: {"type":"response.output_text.delta","delta":"the card is 4111 1111"}` + "\n\n",
+		}, func(name, data string) bool {
+			return name == "error" && strings.Contains(data, `"type":"error"`) && strings.Contains(data, `"code":"output_blocked"`)
+		}},
+		{"gemini", "/up/hostedapp/v1beta/models/gemini-3-flash:streamGenerateContent", []string{
+			`data: {"candidates":[{"content":{"parts":[{"text":"hello "}],"role":"model"}}]}` + "\n\n",
+			`data: {"candidates":[{"content":{"parts":[{"text":"the card is 4111 1111"}],"role":"model"}}]}` + "\n\n",
+		}, func(name, data string) bool {
+			return name == "" && strings.Contains(data, `"status":"PERMISSION_DENIED"`) && strings.Contains(data, `"reason":"output_blocked"`)
+		}},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			// The first event arrives split across two reads, so pass mode's
+			// release of it must wait for its end.
+			upstream := func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fl, _ := w.(http.Flusher)
+				first := r.events[0]
+				reads := []string{first[:len(first)/2], first[len(first)/2:]}
+				reads = append(reads, r.events[1:]...)
+				for _, part := range reads {
+					if part == "" {
+						continue
+					}
+					_, _ = w.Write([]byte(part))
+					if fl != nil {
+						fl.Flush()
+					}
+					time.Sleep(20 * time.Millisecond)
+				}
+			}
+			f := &fakeOutputFactory{guard: &fakeOutputGuard{mode: OutputGuardPass, blockOn: marker}}
+			h := newLaneHarness(t, upstream, func(o *Options) {
+				o.AppLanes.Gate = &fakeAppLaneGate{}
+				o.AppLanes.OutputGuards = f.open
+			})
+			defer h.close()
+			resp, body := h.post(t, r.path, laneBody, map[string]string{"X-Superbased-Service": "bot"})
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status %d body %s", resp.StatusCode, body)
+			}
+			got := string(body)
+			if strings.Contains(got, marker) {
+				t.Fatalf("released the blocked text: %q", got)
+			}
+			if !strings.HasPrefix(got, r.events[0]) {
+				t.Fatalf("the first whole event was not released: %q", got)
+			}
+			rest := got[len(r.events[0]):]
+			if strings.Count(rest, "\n\n") != 1 || !strings.HasSuffix(rest, "\n\n") {
+				t.Fatalf("after the first event, want exactly one more event (the error): %q", rest)
+			}
+			var name, data string
+			for _, line := range strings.Split(strings.TrimSpace(rest), "\n") {
+				switch {
+				case strings.HasPrefix(line, "event: "):
+					name = strings.TrimPrefix(line, "event: ")
+				case strings.HasPrefix(line, "data: "):
+					data = strings.TrimPrefix(line, "data: ")
+				}
+			}
+			if !r.isError(name, data) {
+				t.Fatalf("the stream does not end with the wire's error event: event %q data %s", name, data)
+			}
+		})
+	}
+}
+
+// TestLaneStreamWire pins the lane's wire: by path, else by the lane's
+// provider; a response that is not a known stream has none.
+func TestLaneStreamWire(t *testing.T) {
+	cases := []struct {
+		meta OutputGuardMeta
+		want string
+	}{
+		{OutputGuardMeta{Endpoint: "/up/a/v1/messages"}, "anthropic_messages"},
+		{OutputGuardMeta{Endpoint: "/up/a/v1/responses", Provider: "anthropic"}, "openai_responses"},
+		{OutputGuardMeta{Endpoint: "/up/a/v1/completions"}, "openai_chat_completions"},
+		{OutputGuardMeta{Endpoint: "/up/a/custom", Provider: "openai"}, "openai_chat_completions"},
+		{OutputGuardMeta{Endpoint: "/up/a/custom", Provider: "google"}, "gemini_generate_content"},
+		{OutputGuardMeta{Endpoint: "/up/a/custom"}, ""},
+	}
+	for _, c := range cases {
+		if got := string(laneStreamWire(c.meta)); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.meta, got, c.want)
+		}
+	}
+}

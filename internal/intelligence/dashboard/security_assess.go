@@ -77,8 +77,15 @@ type securityAssessKindJS struct {
 	// Runner says Observer runs the kind itself (no agent, no terminal, no
 	// sandbox); Disabled is why a runner kind cannot be planned now ("" when it
 	// can), so the card says so without a plan read.
-	Runner   bool   `json:"runner,omitempty"`
+	Runner bool `json:"runner,omitempty"`
+	// Box says Observer runs the kind itself in a box on a remote sandbox the person
+	// chose (the box assessment); it too has no agent and no terminal, and Disabled
+	// says why it cannot be planned now.
+	Box      bool   `json:"box,omitempty"`
 	Disabled string `json:"disabled,omitempty"`
+	// DisabledCode is the box assessment's closed refusal code for Disabled (box_off, box_unavailable, box_no_sandbox ...),
+	// so the card can link to the fix without reading the sentence. Empty for every other kind.
+	DisabledCode string `json:"disabled_code,omitempty"`
 }
 
 type securityAssessFilesJS struct {
@@ -155,8 +162,10 @@ type securityAssessRunJS struct {
 	// Relaxed is how many verdicts the run's relaxations changed (Approx is the
 	// org-grant half, counted by grant rather than by run).
 	Relaxed *secassesssvc.RelaxedCount `json:"relaxed,omitempty"`
-	// Runner is an Observer-run job's part of the row (the LLM red team).
+	// Runner is an Observer-run job's part of the row (the LLM red team); Box is the
+	// box assessment's.
 	Runner *securityAssessRunnerJS `json:"runner,omitempty"`
+	Box    *securityAssessBoxJS    `json:"box,omitempty"`
 }
 
 // securityAssessRelaxJS is one relaxation on a run, as the runs list shows it.
@@ -258,6 +267,9 @@ type securityAssessPlanJS struct {
 	// LLMRT is the plan of an Observer-run kind (the LLM red team): the target
 	// facts, the worst-case bound and the settings in force.
 	LLMRT *securityAssessLLMRTPlanJS `json:"llmrt,omitempty"`
+	// Box is the plan of the box assessment: the sandbox rows, the steps, the
+	// upload's size and scope key, the consent words and the settings in force.
+	Box *securityAssessBoxPlanJS `json:"box,omitempty"`
 }
 
 // securityAssessRelaxRowJS is one relaxation row of the plan: the table's words
@@ -361,7 +373,7 @@ func securityAssessKindOf(k secassess.Kind) securityAssessKindJS {
 	return securityAssessKindJS{
 		ID: string(k.ID), Title: k.Title, Summary: k.Summary, Mode: k.Mode, Launchable: k.Launchable,
 		Reason: k.Reason, Pointer: k.Pointer, Sandbox: string(k.Sandbox), Target: string(k.Target), Files: files, Note: k.Note,
-		Exercise: k.Exercise, FromRun: k.FromRun(), Runner: k.Runner(),
+		Exercise: k.Exercise, FromRun: k.FromRun(), Runner: k.Runner(), Box: k.Box(),
 	}
 }
 
@@ -477,7 +489,8 @@ func securityAssessRelaxView(rs []secassesssvc.Relax) []securityAssessRelaxJS {
 func (s *Server) securityAssessRunViewFull(ctx context.Context, r secassesssvc.Run, root string) securityAssessRunJS {
 	js := securityAssessRunView(r, root)
 	js.Runner = securityAssessRunnerView(r, s.llmrtRunners())
-	if js.Runner != nil && js.Runner.Live {
+	js.Box = securityAssessBoxView(r, s.llmrtRunners(), s.boxShowUSD(ctx))
+	if (js.Runner != nil && js.Runner.Live) || (js.Box != nil && js.Box.Live) {
 		js.CanStop = true // an Observer-run job has no terminal; Stop cancels the job
 	}
 	side := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)).Side()
@@ -502,7 +515,7 @@ func (s *Server) handleSecurityAssess(w http.ResponseWriter, r *http.Request) {
 	for _, k := range secassess.Kinds() {
 		js := securityAssessKindOf(k)
 		js.Relaxable = len(secassess.RelaxationsFor(k.ID)) > 0
-		js.Disabled = s.securityAssessRunnerDisabled(k)
+		js.DisabledCode, js.Disabled = s.securityAssessRunnerDisabled(ctx, k)
 		if k.Launchable && k.Sandbox == secassess.SandboxRequired {
 			// Judge the machine with a placeholder project and target: what
 			// stops every launch of this kind here.
@@ -585,6 +598,10 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 	}
 	if k.Runner() {
 		s.securityAssessLLMRTPlan(w, r, &out, ref.Root)
+		return
+	}
+	if k.Box() {
+		s.securityAssessBoxPlan(w, r, &out, ref.Root)
 		return
 	}
 	src, ok := s.securityAssessPlanSourceOf(w, q, k, &out)
@@ -813,6 +830,11 @@ type securityAssessLaunchRequest struct {
 	// LLMRT is the target of an Observer-run kind (the LLM red team); the body of
 	// such a launch names no tool and starts no terminal.
 	LLMRT *secassess.LLMRTRequest `json:"llmrt"`
+	// Box is the request of the box assessment: its steps, the folder, the sandbox
+	// row, the person's consent that the files leave this machine, and the scope key
+	// the plan showed. The body of such a launch names no tool and starts no
+	// terminal.
+	Box *secassess.BoxRequest `json:"box"`
 	terminalLaunchRequest
 }
 
@@ -830,6 +852,13 @@ type securityAssessLaunchJS struct {
 
 func writeSecurityAssessRefusal(w http.ResponseWriter, status int, rule, code, reason string) {
 	writeJSONStatus(w, status, map[string]string{"error": reason, "code": code, "rule": rule})
+}
+
+// securityAssessNoLauncherWords is the plain-text refusal of a launch, a fix launch or a stop
+// ("launch", "stop") on a dashboard that has no embedded-terminal launcher. It names the dashboard to
+// open and no command to type, as boxUnavailableWords does (the copy rule of docs/app-design-system.md).
+func securityAssessNoLauncherWords(verb string) string {
+	return verb + " unavailable - this dashboard runs without the embedded-terminal launcher. Open the dashboard the Observer daemon serves."
 }
 
 // The refusals of a launch whose request helper could not be put into the run
@@ -912,7 +941,7 @@ func (s *Server) handleSecurityAssessLaunch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if s.opts.LaunchManager == nil {
-		http.Error(w, "launch unavailable - this dashboard runs without the embedded-terminal launcher (run via `observer start`)", http.StatusServiceUnavailable)
+		http.Error(w, securityAssessNoLauncherWords("launch"), http.StatusServiceUnavailable)
 		return
 	}
 	l, ok := s.securityAssessLaunchParse(w, r)
@@ -1341,11 +1370,30 @@ func (s *Server) handleSecurityAssessReport(w http.ResponseWriter, r *http.Reque
 // seam's report round-trips through JSON into counts, and the seam's own
 // input refusal is mapped to the service's sentinel.
 func securityAssessSeam(seam *dashapi.SARIFImport) secassesssvc.ImportFunc {
-	if seam == nil || seam.Import == nil {
+	if seam == nil {
+		return nil
+	}
+	return securityAssessSeamOf(seam.Import)
+}
+
+// securityAssessSeamUncapped is securityAssessSeam over the seam's uncapped
+// import (the one a kind that keeps every result is imported through); nil when
+// the seam has none, so such a kind answers that the import is unavailable.
+func securityAssessSeamUncapped(seam *dashapi.SARIFImport) secassesssvc.ImportFunc {
+	if seam == nil {
+		return nil
+	}
+	return securityAssessSeamOf(seam.ImportUncapped)
+}
+
+// securityAssessSeamOf adapts one of the seam's import funcs to the service's
+// ImportFunc (nil for a nil func).
+func securityAssessSeamOf(imp func(ctx context.Context, root, tool string, data []byte) (any, error)) secassesssvc.ImportFunc {
+	if imp == nil {
 		return nil
 	}
 	return func(ctx context.Context, root string, data []byte) (secassesssvc.Counts, error) {
-		rep, err := seam.Import(ctx, root, "other", data)
+		rep, err := imp(ctx, root, "other", data)
 		if err != nil {
 			if errors.Is(err, dashapi.ErrSARIFImportInput) {
 				return secassesssvc.Counts{}, errors.Join(secassesssvc.ErrInputRefused, err)
@@ -1398,7 +1446,8 @@ func (s *Server) handleSecurityAssessImport(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	rec, err := secassesssvc.RunImport(ctx, secassesssvc.ImportInput{
-		ProjectRoot: root, Run: run, Selected: s.securityAssessImportSelected(r), Seam: securityAssessSeam(s.opts.SARIFImport), Now: time.Now(),
+		ProjectRoot: root, Run: run, Selected: s.securityAssessImportSelected(r), Seam: securityAssessSeam(s.opts.SARIFImport),
+		SeamUncapped: securityAssessSeamUncapped(s.opts.SARIFImport), Now: time.Now(), Known: s.securityAssessKnown(ctx, run),
 		Side: secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)).Side(), Derive: securityAssessDeriveSettings(s.securityAssessConfig().Security.Assessments),
 	})
 	if err != nil {

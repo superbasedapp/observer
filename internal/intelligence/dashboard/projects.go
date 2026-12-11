@@ -1325,10 +1325,24 @@ func projectListQuery(sc projectListScope) (string, []any) {
 	}
 	// Sessions: windowed counts sessions with an action in scope; otherwise
 	// the session's own tool / model.
+	//
+	// The windowed form is an EXISTS keyed on the session, not
+	// `s.id IN (SELECT a.session_id FROM actions a WHERE a.project_id = p.id
+	// ...)`. SQLite plans that IN as a CORRELATED LIST SUBQUERY on
+	// idx_actions_project_ts and re-runs it for every session row of every
+	// project, so each session re-scans its project's whole window: on a
+	// 4.5M-action node a 30-day list did not finish in 300 s. The EXISTS
+	// seeks idx_actions_session_ts (session_id, timestamp) once per session
+	// and stops at the first hit (0.37 s on the same data). The unary `+`
+	// on a.project_id keeps the planner off the covering
+	// idx_actions_project_ts, which would bring the per-session scan of the
+	// window back. Same meaning: a session of p with an action of p in
+	// scope. TestProjectListSessionCountMatchesINForm pins the equivalence
+	// and TestProjectListWindowedPlanSeeksSessionIndex the plan.
 	var sessWhere string
 	var sessArgs []any
 	if sc.windowed {
-		sessWhere = " AND s.id IN (SELECT a.session_id FROM actions a WHERE a.project_id = p.id" + actWhere + ")"
+		sessWhere = " AND EXISTS (SELECT 1 FROM actions a WHERE a.session_id = s.id AND +a.project_id = p.id" + actWhere + ")"
 		sessArgs = append(sessArgs, actArgs...)
 	} else {
 		if sc.tool != "" {

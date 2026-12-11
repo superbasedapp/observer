@@ -45,12 +45,17 @@ var driverConstants = map[string][]string{
 	},
 	"sandboxremote": {sandboxremote.ConsentMissing, sandboxremote.ConsentStaleVersion, sandboxremote.ConsentTampered},
 	"openshellorg":  {openshellorg.VerdictSigninRequired, openshellorg.VerdictSigninExpired},
+	// The SandHold row runs on the hosted core: its consent verdicts are
+	// internal/sandboxremote's; the rest are cmd-only (below).
+	"sandhold": {sandboxremote.ConsentMissing, sandboxremote.ConsentStaleVersion, sandboxremote.ConsentTampered},
 }
 
 // cmdOnlyVerdicts are verdicts whose constant lives in cmd/observer (a main
 // package a test here cannot import); lane daemon pins each there.
 var cmdOnlyVerdicts = map[string]map[string]bool{
 	"sandboxremote": {"credential_missing": true, "custody_unsatisfiable": true},
+	// cmd/observer TestSandholdSetupVerdictStrings pins these.
+	"sandhold": {"credential_missing": true, "credential_expired": true, "region_unknown": true, "custody_unsatisfiable": true},
 }
 
 // TestVerdictStringsArePinned: every verdict string of the map is its

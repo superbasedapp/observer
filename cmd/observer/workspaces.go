@@ -90,16 +90,31 @@ func workspacesRoot(configPath string) (string, error) {
 	return defaultWorkspacesDir(cfg.Terminal.Sandbox, filepath.Dir(cfg.Observer.DBPath)), nil
 }
 
-// listWorkspaces prints one row per <root>/<id> directory that carries a
-// meta.json. An absent root (nothing prepared yet) is not an error.
-func listWorkspaces(cmd *cobra.Command, root string) error {
+// managedWorkspace is one prepared workspace (`workspaces ls`, GET
+// /api/terminal/workspaces).
+type managedWorkspace struct {
+	ID string `json:"id"`
+	workspace.Meta
+}
+
+// managedReturnRepo is a clone-remote run's return repository: its returned
+// commits wait there until fetched.
+type managedReturnRepo struct {
+	ID    string `json:"id"`
+	Repo  string `json:"repo"`
+	Fetch string `json:"fetch"`
+}
+
+// managedWorkspaces reads every <root>/<id> directory that carries a
+// meta.json, sorted by id, and the return repositories beside them. An
+// absent root (nothing prepared yet) is not an error.
+func managedWorkspaces(root string) ([]managedWorkspace, []managedReturnRepo, error) {
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
-			fmt.Fprintln(cmd.OutOrStdout(), "no managed workspaces")
-			return nil
+			return []managedWorkspace{}, []managedReturnRepo{}, nil
 		}
-		return fmt.Errorf("workspaces: read %s: %w", root, err)
+		return nil, nil, fmt.Errorf("workspaces: read %s: %w", root, err)
 	}
 	ids := make([]string, 0, len(entries))
 	for _, e := range entries {
@@ -108,25 +123,51 @@ func listWorkspaces(cmd *cobra.Command, root string) error {
 		}
 	}
 	sort.Strings(ids)
-
-	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tSOURCE\tBRANCH\tCREATED\tORIGIN")
-	shown := 0
-	var kept []string
+	ws := []managedWorkspace{}
 	for _, id := range ids {
 		meta, ok := readWorkspaceMeta(filepath.Join(root, id))
 		if !ok {
 			continue
 		}
-		branch := meta.Branch
+		ws = append(ws, managedWorkspace{ID: id, Meta: meta})
+	}
+	// A clone-remote run's returned commits wait in its return repository
+	// until fetched; the daemon removes it once its run ended with nothing
+	// returned, or past the retention bound (lane LEFT-SBX).
+	repos := []managedReturnRepo{}
+	for _, e := range entries {
+		id, ok := strings.CutSuffix(e.Name(), workspace.ReturnRepoSuffix)
+		if !ok || !e.IsDir() {
+			continue
+		}
+		repo := filepath.Join(root, e.Name())
+		repos = append(repos, managedReturnRepo{ID: id, Repo: repo, Fetch: workspace.ReturnFetchCommand(repo, workspace.ReturnRefPrefix+id)})
+	}
+	return ws, repos, nil
+}
+
+// listWorkspaces prints one row per managed workspace.
+func listWorkspaces(cmd *cobra.Command, root string) error {
+	ws, repos, err := managedWorkspaces(root)
+	if err != nil {
+		return err
+	}
+	if _, statErr := os.Stat(root); os.IsNotExist(statErr) {
+		fmt.Fprintln(cmd.OutOrStdout(), "no managed workspaces")
+		return nil
+	}
+	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 2, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tSOURCE\tBRANCH\tCREATED\tORIGIN")
+	var kept []string
+	for _, w := range ws {
+		branch := w.Branch
 		if branch == "" {
 			branch = "-"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n",
-			id, meta.Source, branch, meta.CreatedAt.Format("2006-01-02 15:04"), meta.Origin)
-		shown++
-		if meta.Kept != "" {
-			kept = append(kept, id+" was kept: "+meta.Kept)
+			w.ID, w.Source, branch, w.CreatedAt.Format("2006-01-02 15:04"), w.Origin)
+		if w.Kept != "" {
+			kept = append(kept, w.ID+" was kept: "+w.Kept)
 		}
 	}
 	if err := tw.Flush(); err != nil {
@@ -136,19 +177,11 @@ func listWorkspaces(cmd *cobra.Command, root string) error {
 	for _, k := range kept {
 		fmt.Fprintln(cmd.OutOrStdout(), k)
 	}
-	// A clone-remote run's returned commits wait in its return repository
-	// until fetched; the daemon removes it once its run ended with nothing
-	// returned, or past the retention bound (lane LEFT-SBX).
-	for _, e := range entries {
-		id, ok := strings.CutSuffix(e.Name(), workspace.ReturnRepoSuffix)
-		if !ok || !e.IsDir() {
-			continue
-		}
-		repo := filepath.Join(root, e.Name())
+	for _, r := range repos {
 		fmt.Fprintf(cmd.OutOrStdout(), "%s returned its commits into %s; bring them into your checkout with: %s\n",
-			id, repo, workspace.ReturnFetchCommand(repo, workspace.ReturnRefPrefix+id))
+			r.ID, r.Repo, r.Fetch)
 	}
-	if shown == 0 {
+	if len(ws) == 0 {
 		fmt.Fprintln(cmd.OutOrStdout(), "no managed workspaces")
 	}
 	return nil
@@ -173,6 +206,16 @@ func readWorkspaceMeta(dir string) (workspace.Meta, bool) {
 // segment; the resolved target is re-checked with ValidateManagedWorkspace
 // before any deletion, so a "../" or absolute id can never escape the tree.
 func removeWorkspace(cmd *cobra.Command, root, id string) error {
+	if err := removeManagedWorkspace(root, id); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.OutOrStdout(), "removed workspace %s\n", strings.TrimSpace(id))
+	return nil
+}
+
+// removeManagedWorkspace is `workspaces rm` (and POST
+// /api/terminal/workspaces/rm): the guarded delete of <root>/<id>.
+func removeManagedWorkspace(root, id string) error {
 	id = strings.TrimSpace(id)
 	if id == "" || strings.ContainsAny(id, `/\`) || id == "." || id == ".." {
 		return fmt.Errorf("workspaces: invalid workspace id %q", id)
@@ -190,6 +233,5 @@ func removeWorkspace(cmd *cobra.Command, root, id string) error {
 	if err := os.RemoveAll(target); err != nil {
 		return fmt.Errorf("workspaces: remove %s: %w", target, err)
 	}
-	fmt.Fprintf(cmd.OutOrStdout(), "removed workspace %s\n", id)
 	return nil
 }

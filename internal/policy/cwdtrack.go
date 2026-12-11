@@ -146,6 +146,28 @@ type seqStep struct {
 	// an already-exported one changes the environment every later command
 	// inherits (R-171's exemption reads it, FR-SEC-3).
 	assigns []string
+	// decls are the NAME=value assignments of a unit that is a command
+	// (lineVarDecls): a declaration builtin's operands (`export U=x`), a
+	// `for NAME in words` loop's words, a PowerShell variable assignment
+	// (`$u = 'x'`), the command's own environment (Command.Env, which
+	// a nested shell inherits: `U=x sh -c '...'`), and a default that
+	// assigns (`: ${U:=x}`, defaultAssigns; on assigns too for a unit of
+	// assignments only). The HTTP URL reader fills a later command's
+	// variable references from them and from assigns (unitSeq.lineVars,
+	// SELFAPPR-BODY-1).
+	decls []string
+	// env is the command's own environment, also on decls; lineVarsFor
+	// reads it to count a command's environment once (ownEnv).
+	env []string
+	// stdin records that the unit's redirects give it a standard input
+	// (unit.readsStdin), or a redirect after the group it ends does
+	// (unit.groupStdin); execStdin that the unit is a bare `exec` whose
+	// redirect opens standard input for the rest of the line (`exec
+	// <file`); group that the unit opens, continues or closes a compound
+	// command (a parenthesis, a brace group, a loop or a conditional),
+	// whose commands share its standard input. The HTTP body reader reads
+	// the three (stdinFromLine, SELFAPPR-BODY-1).
+	stdin, execStdin, group bool
 }
 
 // unitSeq is the step sequence of one parsed line (one parseDepth call).
@@ -161,6 +183,11 @@ type unitSeq struct {
 	// create a link is recorded; a chain with no active sequence keeps
 	// the event's own directory and the legacy code path.
 	active bool
+	// definesFunc is true once a unit of this line opened with a POSIX
+	// function definition header, which the parser dropped so the body
+	// parsed in place (stripLeadingKeywords; read by lineDefinesFunction).
+	// Set while the line is parsed, before any rule reads it.
+	definesFunc bool
 
 	mu       sync.Mutex
 	cached   bool
@@ -169,6 +196,23 @@ type unitSeq struct {
 	// list operator not yet), before[len(steps)] the frames after the
 	// last step.
 	before [][]cwdFrame
+
+	// varsMu guards vars, the line's variables the HTTP URL reader reads
+	// (lineVars, built once per line, PowerShell's case-folded reading
+	// apart), and budget, which only the outermost line holds: the
+	// variable expansion budget every line of the parse shares
+	// (varBudget, SELFAPPR-BODY-1).
+	varsMu sync.Mutex
+	vars   [2]*lineVars
+	budget *varBudget
+	// varURLs holds each step's lineVarURLs result (unitVarURLs), so the
+	// route rules that read a unit (R-165, R-167, R-168) expand its
+	// arguments, and draw on the budget, once. Guarded by varsMu.
+	varURLs map[int]*varURLMemo
+	// envVals holds the values of each environment name family the line
+	// assigns (lineEnvValues), read once per line for every unit and rule
+	// that asks (round 9, MUST-6). Guarded by varsMu.
+	envVals map[envMemoKey]*envValMemo
 }
 
 // cwdEnv is what frame replay needs from the evaluation.
@@ -242,13 +286,21 @@ func (s *unitSeq) add(u unit, cmds []Command) {
 	if len(cmds) == 0 {
 		for _, w := range u.words {
 			if isEnvAssign(w) {
-				st.assigns = append(st.assigns, w)
+				st.assigns = append(st.assigns, defaultAssigns([]string{w}, s.dialect)...)
+				st.assigns = append(st.assigns, canonicalAssign(w))
 			}
 		}
 	}
+	st.stdin = u.readsStdin() || u.groupStdin
+	st.group = u.opens > 0 || u.closes > 0 || compoundUnit(u.words, s.dialect)
 	if len(cmds) > 0 {
 		st.dialect = cmds[0].Dialect
 		st.raw = cmds[0].Raw
+		st.execStdin = st.stdin && cmds[0].Base == "exec"
+		st.decls = append(defaultAssigns(cmds[0].Argv, cmds[0].Dialect), defaultAssigns(cmds[0].Env, cmds[0].Dialect)...)
+		st.decls = append(st.decls, lineVarDecls(&cmds[0])...)
+		st.decls = append(st.decls, cmds[0].Env...)
+		st.env = cmds[0].Env
 		classifyStep(&st, &cmds[0])
 		// An evaluator's payload, and a PowerShell script block
 		// (psblock.go), run in the caller's shell: a directory change or
@@ -283,6 +335,24 @@ func (s *unitSeq) add(u unit, cmds []Command) {
 		s.active = true
 	}
 	s.steps = append(s.steps, st)
+}
+
+// compoundEnds are the reserved words that close a compound command or
+// introduce one by a name or a word list (`for`, `case`, `select`,
+// `function`) rather than a command, so leadingKeywords does not strip
+// them.
+var compoundEnds = setOf("}", "done", "fi", "esac", "for", "case", "select", "function")
+
+// compoundUnit reports whether a unit's words open, continue or close a
+// compound command: a leading reserved word (leadingKeywords, `{`, `while`,
+// `do`), a function definition header, or one of compoundEnds.
+func compoundUnit(words []string, dialect Dialect) bool {
+	words = stripAssignments(words)
+	if len(words) == 0 {
+		return false
+	}
+	rest, _ := stripLeadingKeywords(words, dialect)
+	return len(rest) < len(words) || compoundEnds[strings.ToLower(words[0])]
 }
 
 // evalBases are the in-process evaluators: a directory change inside

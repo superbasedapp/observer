@@ -51,6 +51,16 @@ func Handler() http.Handler {
 			serveIndex(w, r, sub)
 			return
 		}
+		// The guide (T23): a plain page in a sub-directory of the build
+		// (web/public/guide -> dist/guide). "/guide/" is its index.html;
+		// fs paths cannot end in "/", so it is looked up explicitly.
+		if strings.HasSuffix(clean, "/") && fs.ValidPath(clean+"index.html") {
+			if f, err := sub.Open(clean + "index.html"); err == nil {
+				_ = f.Close()
+				fileServer.ServeHTTP(w, r)
+				return
+			}
+		}
 		// Direct hit on an asset (incl. /assets/* fingerprinted bundles).
 		if f, err := sub.Open(clean); err == nil {
 			_ = f.Close()

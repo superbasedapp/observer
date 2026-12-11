@@ -1,0 +1,62 @@
+{
+  "name": "template-save",
+  "about": "Save a setup under a name (a template is a profile under its first name: the same store and the same answer).",
+  "method": "PUT",
+  "path": "/v1/templates/py-tests",
+  "request": {
+    "about": "Python test runs",
+    "setup": {
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "pypi.org",
+          "files.pythonhosted.org",
+          "github.com"
+        ]
+      },
+      "timeoutSeconds": 1800,
+      "trust": "generated"
+    }
+  },
+  "status": 201,
+  "response": {
+    "about": "Python test runs",
+    "command": "sandhold create --profile py-tests",
+    "createdAt": "<time>",
+    "etag": "\"1\"",
+    "mine": true,
+    "name": "py-tests",
+    "network": {
+      "allow": [
+        "pypi.org",
+        "files.pythonhosted.org",
+        "github.com"
+      ],
+      "fromProfile": [
+        "pypi.org",
+        "files.pythonhosted.org",
+        "github.com"
+      ],
+      "fromSecrets": {},
+      "mode": "limited"
+    },
+    "owner": "alice",
+    "scope": "personal",
+    "setup": {
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "pypi.org",
+          "files.pythonhosted.org",
+          "github.com"
+        ]
+      },
+      "timeoutSeconds": 1800,
+      "trust": "generated"
+    },
+    "shared": false,
+    "updatedAt": "<time>",
+    "version": 1
+  },
+  "etag": "\"1\""
+}

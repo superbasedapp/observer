@@ -57,6 +57,7 @@ const (
 	SkipNotRegular = "not_a_regular_file"
 	SkipOutside    = "outside_tool_state"
 	SkipNotTrans   = "not_a_transcript_shape"
+	SkipScratch    = "scratch_directory"
 	SkipFileCap    = "over_file_cap"
 	SkipTotalCap   = "over_total_cap"
 )
@@ -80,6 +81,8 @@ func PlanPull(roots []string, listed []BoxFile, lim PullLimits) ([]PullItem, []E
 			skipped = append(skipped, Exclusion{f.Path, SkipNotRegular})
 		case idx < 0 || !path.IsAbs(f.Path) || strings.Contains(f.Path, "\x00"):
 			skipped = append(skipped, Exclusion{f.Path, SkipOutside})
+		case scratchPath(rel):
+			skipped = append(skipped, Exclusion{f.Path, SkipScratch})
 		case !transcriptShape(p):
 			skipped = append(skipped, Exclusion{f.Path, SkipNotTrans})
 		case f.Size < 0 || f.Size > lim.MaxFileBytes:
@@ -105,6 +108,28 @@ func underRoot(p string, roots []string) (int, string) {
 		}
 	}
 	return -1, ""
+}
+
+// scratchDirs are directory names under a tool's state directory that hold
+// a tool's downloads and caches, never its transcripts: Codex 0.172 syncs a
+// plugin catalogue of about 5,600 files (.md and .json among them) into
+// ~/.codex/.tmp/plugins at start, and pulling up to the file cap of them one
+// by one held a stopped run's teardown for minutes (live, 2026-11-29: 266 s
+// against Claude Code's 1.7 s).
+// "tmp" without the dot is not one: Gemini CLI keeps its chats under
+// ~/.gemini/tmp.
+var scratchDirs = map[string]bool{".tmp": true, "node_modules": true}
+
+// scratchPath reports whether rel (a path below a state root) lies in a
+// scratch directory.
+func scratchPath(rel string) bool {
+	dirs := strings.Split(rel, "/")
+	for _, d := range dirs[:len(dirs)-1] {
+		if scratchDirs[d] {
+			return true
+		}
+	}
+	return false
 }
 
 func transcriptShape(p string) bool {

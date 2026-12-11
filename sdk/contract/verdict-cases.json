@@ -1983,7 +1983,42 @@
         "decision": "deny",
         "severity": "warn",
         "criterion": "allow.model",
-        "reason": "This model is not allowed for this app.",
+        "reason": "This request named no model, and this app allows only listed models.",
+        "degraded": "",
+        "mode": "enforce"
+      }
+    },
+    {
+      "id": "allow-models-blank-model",
+      "policy": {
+        "mode": "enforce",
+        "allow": {
+          "models": [
+            "gpt-4o"
+          ]
+        }
+      },
+      "request": {
+        "text": "hi",
+        "service": "checkout",
+        "key_id": "k1",
+        "model": "  ",
+        "models": [
+          "",
+          " "
+        ],
+        "provider": "openai",
+        "tags": [],
+        "prior_requests": 0
+      },
+      "expect": {
+        "outcome": "decided",
+        "missing_capabilities": [],
+        "allowed": false,
+        "decision": "deny",
+        "severity": "warn",
+        "criterion": "allow.model",
+        "reason": "This request named no model, and this app allows only listed models.",
         "degraded": "",
         "mode": "enforce"
       }

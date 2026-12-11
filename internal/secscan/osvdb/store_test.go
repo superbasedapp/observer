@@ -248,3 +248,52 @@ func TestLinkInto(t *testing.T) {
 		t.Fatal("a refused link is an error, never a copy")
 	}
 }
+
+// TestExportFileChecksTheStoredFile: an installed export is handed on only as a
+// regular zip within the cap; a missing one, an unknown name, a file replaced by
+// a link and a file that is not a zip are each refused with their own error.
+func TestExportFileChecksTheStoredFile(t *testing.T) {
+	s := Open(t.TempDir())
+	r := &fakeRemote{body: map[string][]byte{"PyPI": zipOf(t, "a.json", "{}")}}
+	if _, err := s.Refresh(context.Background(), r, []string{"PyPI"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ex, err := s.ExportFile("PyPI")
+	if err != nil || ex.Size <= 0 || ex.Ecosystem != "PyPI" || ex.Epoch.CRC32C == "" || filepath.Base(filepath.Dir(filepath.Dir(ex.Path))) != "osv-scalibr" {
+		t.Fatalf("installed export: %+v %v", ex, err)
+	}
+	if _, err := s.ExportFile("npm"); !errors.Is(err, ErrEcosystemNotInstalled) {
+		t.Fatalf("npm is not installed: %v", err)
+	}
+	if _, err := s.ExportFile("../etc"); !errors.Is(err, ErrEcosystemNotInstalled) {
+		t.Fatalf("a name that is not an ecosystem: %v", err)
+	}
+	// Not a zip: the same record, a damaged file.
+	if err := os.WriteFile(ex.Path+".tmp", []byte("not a zip"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	good, _ := os.ReadFile(ex.Path)
+	if err := os.Remove(ex.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(ex.Path+".tmp", ex.Path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ExportFile("PyPI"); !errors.Is(err, ErrExportUnusable) {
+		t.Fatalf("a file that is not a zip: %v", err)
+	}
+	// A link in its place.
+	other := filepath.Join(t.TempDir(), "x.zip")
+	if err := os.WriteFile(other, good, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(ex.Path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, ex.Path); err != nil {
+		t.Skip("no symlinks here")
+	}
+	if _, err := s.ExportFile("PyPI"); !errors.Is(err, ErrExportUnusable) {
+		t.Fatalf("a link is never handed on: %v", err)
+	}
+}

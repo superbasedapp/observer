@@ -372,17 +372,33 @@ export type ContinueInput = {
   allowed: boolean;
   /** Something other than the install verdict holds Start (remote, sandbox, a step). */
   otherBlock: boolean;
+  /**
+   * This machine's install check failed (the preflight call errored). It
+   * holds a launch here, but not a box launch, which never reads this
+   * machine's install (toolInstall.ts launchBlockedFor's rule: N3, v1.49.1
+   * round 2, so Start and continuing agree).
+   */
+  preflightError?: boolean;
   /** isInstalledVerdict of the preflight; null while unknown. */
   installed: boolean | null;
   /** The preflight also holds Start for this installed tool (e.g. a runtime too old). */
   verdictBlocks: boolean;
   /** The preflight offers a guided install the dashboard can run. */
   canInstall: boolean;
+  /**
+   * The launch runs in a box that installs its own copy of the tool (a
+   * hosted row such as SandHold): nothing is installed on this machine.
+   */
+  boxOnly?: boolean;
 };
 
 export const CONTINUE_RULES: { action: ContinueAction; when: (i: ContinueInput) => boolean }[] = [
   { action: "wait", when: (i) => !i.allowed },
   { action: "stop", when: (i) => i.otherBlock },
+  // A box launch never runs the vendor installer here (the box has its own
+  // copy), so this machine's install check, failed or not, does not hold it.
+  { action: "launch", when: (i) => !!i.boxOnly },
+  { action: "stop", when: (i) => !!i.preflightError },
   { action: "wait", when: (i) => i.installed === null },
   { action: "launch", when: (i) => i.installed === true && !i.verdictBlocks },
   { action: "stop", when: (i) => i.installed === true },

@@ -80,8 +80,6 @@ export type ConsentInputs = {
   signInSeed: string[] | null;
   /** [terminal.sandbox.oci].allow_devcontainer_image. */
   devcontainer: boolean | null;
-  /** available false: this build has no community aggregate sharing. */
-  aggregate: { available?: boolean; enabled: boolean; status?: string; consented_at?: string } | null;
 };
 
 /** Consents no route lists: per directory or per workspace. */
@@ -231,27 +229,6 @@ export function consentRows(i: ConsentInputs, cloudLabel: (purpose: string) => s
     });
   }
 
-  // Community aggregate sharing.
-  const aggOwner = "/privacy";
-  if (!i.aggregate) rows.push(unreadable("community-sharing", "Community aggregate sharing", aggOwner));
-  else if (i.aggregate.available === false)
-    rows.push({ id: "community-sharing", title: "Community aggregate sharing", state: "not_given", detail: "Not in this build", owner: aggOwner });
-  else {
-    const a = i.aggregate;
-    rows.push({
-      id: "community-sharing",
-      title: "Community aggregate sharing",
-      state: a.status === "valid" ? "given" : "not_given",
-      detail:
-        a.status === "valid"
-          ? "Coarsened monthly totals, no content"
-          : a.enabled
-            ? "Switched on but paused until you agree again"
-            : undefined,
-      since: a.status === "valid" ? a.consented_at : undefined,
-      owner: aggOwner,
-    });
-  }
   return rows;
 }
 
@@ -517,4 +494,3 @@ export function probeWords(p: ProbeLike): string {
   return p.registered ? "set up" : "not set up";
 }
 
-export type MeAggregateShare = { available: boolean; enabled: boolean; status?: string; consented_at?: string; actor?: string };

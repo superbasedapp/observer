@@ -1,0 +1,16 @@
+{
+  "name": "profile-org-member",
+  "about": "Only an org admin saves an org (shared) profile: 403 org_admin_only.",
+  "method": "PUT",
+  "path": "/v1/profiles/team",
+  "request": {
+    "setup": {},
+    "shared": true
+  },
+  "status": 403,
+  "response": {
+    "code": "org_admin_only",
+    "error": "only an org admin can save an org profile (shared with everyone in the org)",
+    "fix": "save it as your own profile (shared false), or ask an org admin to save it for the org"
+  }
+}

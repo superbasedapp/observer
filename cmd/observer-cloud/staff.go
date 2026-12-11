@@ -38,6 +38,10 @@ func newStaffCmd() *cobra.Command {
 	}
 	cmd.AddCommand(newStaffServeCmd(), newStaffEnrolCmd(), newStaffCredentialsCmd(), newStaffRevokeCredentialCmd(),
 		newStaffTeamAllowlistCmd())
+	// The console's read screens as operator verbs (staffreads.go).
+	installStaffReadVerbs(cmd)
+	// The console's writes through a staff device login (staffwrites.go).
+	installStaffWriteVerbs(cmd)
 	return cmd
 }
 

@@ -23,9 +23,18 @@ func readoptLiveExtra() int {
 // the re-adoption files are compiled.
 var sandboxDaemonExitMark func()
 
-// markSandboxRunsForDaemonExit calls the seam when it is set.
+// sandboxDaemonExitMarkers are further daemon-exit markers, one per kind of
+// run (the hosted runs a detached keeper holds append theirs,
+// terminal_sandbox_hosted_exitmark_linux.go); each is best-effort.
+var sandboxDaemonExitMarkers []func()
+
+// markSandboxRunsForDaemonExit calls the seam when it is set, then every
+// further marker.
 func markSandboxRunsForDaemonExit() {
 	if f := sandboxDaemonExitMark; f != nil {
+		f()
+	}
+	for _, f := range sandboxDaemonExitMarkers {
 		f()
 	}
 }

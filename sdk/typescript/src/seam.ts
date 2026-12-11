@@ -394,7 +394,10 @@ export function evaluate(body: Json, r: SeamRequest, bucket?: RateBucket): Local
   if (am.length) {
     // Every model the call may run on must be allowed; naming none is a deny.
     const named = [r.model ?? "", ...(r.models ?? [])].filter((m) => goTrimSpace(m ?? ""));
-    if (!named.length || !named.every((m) => allowMatch(am, m))) return v("deny", "warn", "allow.model", "This model is not allowed for this app.");
+    // Naming none has its own reason (E2E-13), an end user's text: it names
+    // no developer step; the dashboard says to pass the model to admit().
+    if (!named.length) return v("deny", "warn", "allow.model", "This request named no model, and this app allows only listed models.");
+    if (!named.every((m) => allowMatch(am, m))) return v("deny", "warn", "allow.model", "This model is not allowed for this app.");
   }
   const ap = (allow.providers as string[]) ?? [];
   if (ap.length && !allowMatch(ap, r.provider ?? "")) return v("deny", "warn", "allow.provider", "This provider is not allowed for this app.");

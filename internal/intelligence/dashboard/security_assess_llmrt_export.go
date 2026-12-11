@@ -3,6 +3,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -34,19 +35,23 @@ const (
 	codeLLMRTNoSelection = "no_selection"
 )
 
-// securityAssessRunnerDisabled says why a runner kind cannot be planned now, ""
-// when it can. The card shows the sentence beside the kind.
-func (s *Server) securityAssessRunnerDisabled(k secassess.Kind) string {
+// securityAssessRunnerDisabled says why a kind Observer runs itself cannot be
+// planned now, "" when it can, with the closed code of the box assessment's reasons ("" for the LLM red team's).
+// The card shows the sentence beside the kind.
+func (s *Server) securityAssessRunnerDisabled(ctx context.Context, k secassess.Kind) (code, words string) {
+	if k.Box() {
+		return s.securityAssessBoxDisabled(ctx)
+	}
 	if !k.Runner() {
-		return ""
+		return "", ""
 	}
 	if s.llmrtSeam() == nil {
-		return "This dashboard cannot run an LLM red team: the request sender is not part of this process. Start the daemon with observer start and open the dashboard it serves."
+		return "", llmrtUnavailableWords
 	}
 	if !s.securityAssessConfig().Security.Assessments.LLMRTEnabled {
-		return "The LLM red team is off. Turn on \"" + secassess.LabelLLMRTEnabled + "\" in " + secassess.WhereSettings + " to plan a run."
+		return "", "The LLM red team is off. Turn on \"" + secassess.LabelLLMRTEnabled + "\" in " + secassess.WhereSettings + " to plan a run."
 	}
-	return ""
+	return "", ""
 }
 
 // securityAssessLLMRTViewJS is the runner part of the model answer: what the

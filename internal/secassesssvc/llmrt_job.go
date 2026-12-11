@@ -127,10 +127,10 @@ func (d LLMRTDeps) owner() *RunnerOwner {
 // recycled (its start token differs) and a run this process owns but has no job
 // for are not live.
 func (d LLMRTDeps) runLive(r Run) bool {
-	if !r.Runner.Running() {
+	running, o := jobOf(r)
+	if !running {
 		return false
 	}
-	o := r.Runner.Owner
 	if o == nil || o.PID <= 0 {
 		return false
 	}

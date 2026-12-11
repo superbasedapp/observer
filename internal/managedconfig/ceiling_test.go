@@ -213,3 +213,27 @@ func TestCheckKeySecurity(t *testing.T) {
 		}
 	}
 }
+
+// TestCeilingNamingARetiredComponentStillLoads: a ceiling file an MDM wrote
+// at catalog version 5, listing egress.aggregate-share (retired in v1.49.1,
+// decisions log L-476), stays a valid ceiling: the id is dropped with a note
+// that says it was removed, and every other id stays in force.
+func TestCeilingNamingARetiredComponentStillLoads(t *testing.T) {
+	doc := "[ceiling]\ncatalog_version = 5\ncomponents = [\"guard\", \"egress.aggregate-share\"]\n"
+	c, notes, err := ParseTOML([]byte(doc))
+	if err != nil {
+		t.Fatalf("a ceiling naming the retired id must load: %v", err)
+	}
+	if len(c.IDs) != 1 || c.IDs[0] != "guard" {
+		t.Errorf("ids = %v, want [guard]", c.IDs)
+	}
+	found := false
+	for _, n := range notes {
+		if strings.Contains(n, "egress.aggregate-share") && strings.Contains(n, "removed in v1.49.1") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("no removed-in note for the retired id: %v", notes)
+	}
+}

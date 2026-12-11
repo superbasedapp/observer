@@ -33,6 +33,9 @@ import (
 // An event not listed here is always written. One row per event.
 var auditRowLimits = map[string]time.Duration{
 	"paddle_webhook_signature_invalid": 10 * time.Minute,
+	// A signed billing request that does not verify (CREDITS-3): one row
+	// per source per window (billingupstream.go sets the source).
+	"billing_upstream_signature_invalid": 10 * time.Minute,
 	// An unknown relay put token is refused before the put rate (it names no
 	// inbox to meter), so without a limit every guessed token wrote a row
 	// (review round 1, finding 8). The relay put route sets the source.

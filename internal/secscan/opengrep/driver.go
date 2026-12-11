@@ -99,6 +99,13 @@ type Env struct {
 	TaintCache   TaintCacheStore
 	GOOS, GOARCH string
 	Now          func() time.Time
+	// KeepAllResults lifts the per-run result cap of a scan's output (sarif.MaxResults
+	// in the decoder and the row's cap in the adapter): every result the engine
+	// printed is decoded and mapped. The output stays bounded by the run's stdout
+	// cap (LimitsFor), so a scan whose output does not fit ends unknown, never with
+	// some of its results. Set by the box assessment, which keeps every finding;
+	// the zero value is the cap `observer security code scan` has always had.
+	KeepAllResults bool
 }
 
 // Driver is the Opengrep driver.
@@ -299,6 +306,11 @@ const (
 	ReasonConfig       = "rule_config_error"
 	ReasonOutput       = "output_unreadable"
 	ReasonRunner       = "runner_refused"
+	// ReasonOutputCap: the program printed more than its stdout bound
+	// (LimitsFor StdoutBytes, 32 MiB), so the run was stopped and none of
+	// its results are used. A stop on the 4 MiB error-stream bound stays
+	// ReasonBudget.
+	ReasonOutputCap = "output_cap"
 	// ReasonGitFilter: the repository's own git config names a filter
 	// driver command, which the checkout behind a diff run would start.
 	ReasonGitFilter = "git_filter_driver"
@@ -647,6 +659,7 @@ func classify(r extrun.Result) string {
 		reason string
 	}{
 		{func(r extrun.Result) bool { return r.Outcome == extrun.OutcomeRefused }, refusedReason(r)},
+		{func(r extrun.Result) bool { return r.Outcome == extrun.OutcomeOutputCap && r.StdoutTruncated }, ReasonOutputCap},
 		{func(r extrun.Result) bool {
 			return r.Outcome == extrun.OutcomeTimeout || r.Outcome == extrun.OutcomeOutputCap || r.Outcome == extrun.OutcomeChildrenCap
 		}, ReasonBudget},
@@ -655,7 +668,7 @@ func classify(r extrun.Result) string {
 		{func(r extrun.Result) bool {
 			return r.ExitMeaning != extrun.ExitResult && r.ExitMeaning != extrun.ExitFindings
 		}, ReasonCrashed},
-		{func(r extrun.Result) bool { return r.StdoutTruncated }, ReasonBudget},
+		{func(r extrun.Result) bool { return r.StdoutTruncated }, ReasonOutputCap},
 	}
 	for _, row := range rows {
 		if row.when(r) {
@@ -701,7 +714,7 @@ func (d *Driver) canaryHit(run extrun.Result) bool {
 // decode reads a result run's SARIF and JSON copy: the project's results
 // (the canary split off), the files it read and whether the canary passed.
 func (d *Driver) decode(run extrun.Result, dir string, mode Mode, selfTest bool) (coreRead, string) {
-	log, err := sarif.Decode(run.Stdout)
+	log, err := sarif.DecodeWith(run.Stdout, sarif.Options{KeepAllResults: d.env.KeepAllResults})
 	if err != nil || len(log.Runs) != 1 {
 		return coreRead{}, ReasonOutput
 	}
@@ -729,7 +742,7 @@ func (d *Driver) adapt(cr coreRead, t secscan.Target, dir string, mode Mode, ide
 	row, _ := secscan.Adapter("opengrep")
 	findings, cov := secscan.Adapt(row, project, secscan.AdaptOptions{
 		ProjectRoot: dir, ProjectRootHash: secposture.ProjectRootHash(t.ProjectRoot),
-		Scope: t.Scope, Engine: ident, RulePrefix: prefix, SelfTestPassed: passed,
+		Scope: t.Scope, Engine: ident, RulePrefix: prefix, SelfTestPassed: passed, KeepAll: d.env.KeepAllResults,
 	})
 	pack := d.env.Pack
 	for i := range findings {
@@ -791,8 +804,12 @@ func excludeTestResults(pack *secrulepack.Pack, fs []secfinding.Finding, cov sec
 	return kept, cov
 }
 
-// skipPartial is the skip reason of a file Opengrep did not read in full.
-const skipPartial = "partially_parsed"
+// SkipPartiallyParsed is the skip reason of a file Opengrep did not read in full (a
+// parse error, a timeout on one file). It is the only skip that names a file: the
+// others a run records (secscan.Adapt's refused results) carry no path.
+const SkipPartiallyParsed = "partially_parsed"
+
+const skipPartial = SkipPartiallyParsed
 
 // closable reports whether a full run proved its read files complete (lane
 // SEC-G1 audit finding 1): the canary passed in this run, nothing was cut

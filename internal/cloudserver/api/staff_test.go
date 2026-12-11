@@ -222,6 +222,13 @@ var staffSessionRoutePaths = []struct{ method, path string }{
 	{"GET", "/staff/api/orgs/00000000-0000-0000-0000-000000000000/components"},
 	{"PUT", "/staff/api/orgs/00000000-0000-0000-0000-000000000000/components/org.security"},
 	{"GET", "/staff/api/assistant"},
+	{"GET", "/staff/api/device/pending?user_code=BCDF-GHJK"},
+	{"POST", "/staff/api/device/approve/begin"},
+	{"POST", "/staff/api/device/approve/finish"},
+	{"POST", "/staff/api/device/deny"},
+	{"GET", "/staff/api/staff/00000000-0000-0000-0000-000000000000/credentials"},
+	{"GET", "/staff/api/orgs/00000000-0000-0000-0000-000000000000/deletion/dry-run"},
+	{"POST", "/staff/api/deletions/00000000-0000-0000-0000-000000000000/resume"},
 }
 
 // customerRoutePaths samples the customer portal and device surfaces.

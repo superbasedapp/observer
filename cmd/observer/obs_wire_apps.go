@@ -162,20 +162,33 @@ func (a *appsRuntime) gatedRoutes(boot []dashapi.ExtraRoute) []dashapi.ExtraRout
 	return out
 }
 
+// appsProbePattern is the dashboard's "is AI Apps on here?" question
+// (web/src/lib/useObsRoutesUp.ts asks it on every page and every 30 s).
+const appsProbePattern = "GET /api/obs/enabled"
+
 // gated is the handler registered for pattern: 404 while AI Apps is off in
-// this process, else the installed handler.
+// this process, else the installed handler. The probe is the exception: it
+// answers {"enabled": false} while AI Apps is off (T28b). In a build whose
+// obs component is active by default (the private build) the component
+// state does not list the probe as inactive, so the web app sent it on every
+// page and the 404 put an error in the browser console each time; a
+// definite "off" is the same answer to the page without the error.
 func (a *appsRuntime) gated(pattern string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !a.gate.Load() {
-			http.NotFound(w, r)
+		var h http.HandlerFunc
+		if a.gate.Load() {
+			h = (*a.handlers.Load())[pattern]
+		}
+		if h != nil {
+			h(w, r)
 			return
 		}
-		h := (*a.handlers.Load())[pattern]
-		if h == nil {
-			http.NotFound(w, r)
+		if pattern == appsProbePattern {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]bool{"enabled": false})
 			return
 		}
-		h(w, r)
+		http.NotFound(w, r)
 	}
 }
 

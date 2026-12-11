@@ -137,40 +137,15 @@ var sandboxSetupExecOutput = func(ctx context.Context, name string, args ...stri
 	return string(out), err
 }
 
-// sandboxSetupConfigWriter is the [terminal.sandbox] writer of setup: the
-// same lock the dashboard's config save pipeline holds (config.WriteLock is
-// its configWriteMu), the config validated, then a structural patch through
-// config.PatchFile (which keeps the previous file as its backup), exactly as
+// sandboxSetupConfigWriter is the [terminal.sandbox] writer of setup:
+// config.EditFile, the one keyed writer (the lock the dashboard's config
+// save pipeline holds, the config validated, then a structural patch through
+// config.PatchFile, which keeps the previous file as its backup), exactly as
 // sandboxRememberSignIn writes [terminal.sandbox]. Never a second writer of
 // another shape.
 func sandboxSetupConfigWriter(configPath string) func(ctx context.Context, apply func(*config.Config) error) error {
 	return func(_ context.Context, apply func(*config.Config) error) error {
-		path, err := config.ResolveGlobalPath(configPath)
-		if err != nil {
-			return err
-		}
-		mu := config.WriteLock()
-		mu.Lock()
-		defer mu.Unlock()
-		cfg, err := config.Load(config.LoadOptions{GlobalPath: path})
-		if err != nil {
-			return err
-		}
-		next := cfg
-		if err := apply(&next); err != nil {
-			return err
-		}
-		if err := config.Validate(next); err != nil {
-			return err
-		}
-		patches, err := config.StructuralPatches(cfg, next)
-		if err != nil {
-			return err
-		}
-		if len(patches) == 0 {
-			return nil
-		}
-		_, err = config.PatchFile(path, next, patches)
+		_, err := config.EditFile(configPath, apply)
 		return err
 	}
 }

@@ -90,8 +90,6 @@ internal/agentconfig/vendorschema	2
 internal/agentconfigorg	4
 internal/agentconfigsvc	15
 internal/agentid	2
-internal/aggregate	1
-internal/aggregatesvc	1
 internal/announce	1
 internal/archive	1
 internal/archivestore	1

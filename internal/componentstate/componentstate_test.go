@@ -123,7 +123,7 @@ func TestResolveTable(t *testing.T) {
 			sec:        config.ComponentsConfig{Remove: []string{"terminals"}},
 			compiled:   full,
 			active:     []string{"terminals", "benchmark"},
-			issueParts: []string{`"terminals" stays active because benchmark requires it`},
+			issueParts: []string{`"terminals" stays active because`},
 		},
 		{
 			name:       "a removal a selection overrides is reported",

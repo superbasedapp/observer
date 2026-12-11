@@ -226,7 +226,9 @@ func TestProdPatternGlobCost(t *testing.T) {
 	pats := []string{"*a*a*a*a*a*a*a*a*b", "?*?*?*?*?*?*?*?*?*?*z"}
 	start := time.Now()
 	matchProdPattern(pats, "postgres://u@"+long+"/"+long)
-	if d := time.Since(start); d > time.Second {
+	// The ceiling is checked without -race (raceDetectorOn), where it
+	// measures the matcher, not the detector and a busy host.
+	if d := time.Since(start); d > time.Second && !raceDetectorOn {
 		t.Errorf("glob matching took %v", d)
 	}
 }

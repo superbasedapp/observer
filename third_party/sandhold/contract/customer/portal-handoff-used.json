@@ -1,0 +1,14 @@
+{
+  "name": "portal-handoff-used",
+  "about": "A code works once: a second redeem (or one after its minute) is refused, with what to do.",
+  "method": "POST",
+  "path": "/app/api/signin/handoff",
+  "request": {
+    "code": "<handoff-code>"
+  },
+  "status": 403,
+  "response": {
+    "error": "this sign-in link is invalid, used or expired; links from a tool work once, for a minute",
+    "fix": "open the portal again from the tool"
+  }
+}

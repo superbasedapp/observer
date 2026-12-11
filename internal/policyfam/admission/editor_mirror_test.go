@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/scrub"
+	"github.com/marmutapp/superbased-observer/internal/testsupport/publictree"
 )
 
 // editorVocabFiles are the two policy editors' vocabulary files (review
@@ -109,6 +110,9 @@ func TestCriterionTypeUnionFollowsReexport(t *testing.T) {
 func TestEditorVocabMirrorsDetectorLists(t *testing.T) {
 	for _, f := range editorVocabFiles {
 		t.Run(filepath.Base(filepath.Dir(f))+"/"+filepath.Base(f), func(t *testing.T) {
+			if strings.HasPrefix(f, "../../../web2/") {
+				publictree.Skip(t, "web2/src/pages/policyforms/vocab.ts")
+			}
 			raw, err := os.ReadFile(f)
 			if err != nil {
 				t.Fatal(err)

@@ -1,0 +1,134 @@
+{
+  "name": "signup-offer",
+  "about": "Before an account exists: whether the node takes sign-ups (closed in test mode unless with an invite), the starter limits and the free offer: grant (starter), the starter and verified grants (credit, days, tiers, network, limits, the Starter's CPU throttle), the refundable card check, auto top-up and expect. freeDays and allowanceUsd are the verified month's; cardSkips is always 0.",
+  "method": "GET",
+  "path": "/app/api/signup",
+  "status": 200,
+  "response": {
+    "closedReason": "Sign-up is closed: this node runs in test mode and takes no real customers yet. If an operator sent you a sign-up invite, enter its code.",
+    "emailVerified": false,
+    "inviteAccepted": true,
+    "legal": {
+      "dpa": {
+        "url": "/legal/dpa",
+        "version": "<day>-draft"
+      },
+      "privacy": {
+        "url": "/legal/privacy",
+        "version": "<day>-draft"
+      },
+      "terms": {
+        "url": "/legal/terms",
+        "version": "<day>-draft"
+      }
+    },
+    "offer": {
+      "allowanceUsd": 80,
+      "billingOff": false,
+      "cardCheckUsd": 1,
+      "cardSkips": 0,
+      "expect": "The $1.00 card check is refunded at once. Nothing is charged in your verified month (up to $80 of use in your first 30 days, Vault included: 4 at a time, up to 2 vCPU and 4 GiB each, 2 hours per sandbox, domains added to the allow list one at a time). After that, your card is charged $20 each time your balance falls below $5. Change the amounts or turn auto top-up off on the Billing page.",
+      "freeDays": 30,
+      "freeLimits": {
+        "atOnce": 2,
+        "cpu": "1",
+        "cpuThrottle": {
+          "abovePercent": 80,
+          "afterMinutes": 10,
+          "toPercent": 25
+        },
+        "disk": "10Gi",
+        "kind": "starter",
+        "maxRunMinutes": 30,
+        "memory": "2Gi",
+        "network": "allowlist",
+        "perDay": 20,
+        "tiers": [
+          "sealed"
+        ]
+      },
+      "grant": "starter",
+      "starter": {
+        "atOnce": 2,
+        "cpu": "1",
+        "cpuThrottle": {
+          "abovePercent": 80,
+          "afterMinutes": 10,
+          "toPercent": 25
+        },
+        "creditUsd": 10,
+        "days": 14,
+        "disk": "10Gi",
+        "kind": "starter",
+        "maxRunMinutes": 30,
+        "memory": "2Gi",
+        "network": "allowlist",
+        "perDay": 20,
+        "tiers": [
+          "sealed"
+        ]
+      },
+      "topUpBelowUsd": 5,
+      "topUpUsd": 20,
+      "verified": {
+        "atOnce": 4,
+        "cpu": "2",
+        "creditUsd": 80,
+        "days": 30,
+        "disk": "10Gi",
+        "kind": "verified",
+        "maxRunMinutes": 120,
+        "memory": "4Gi",
+        "network": "per_domain",
+        "perDay": -1,
+        "tiers": [
+          "shared",
+          "shielded",
+          "sealed",
+          "vault"
+        ]
+      }
+    },
+    "selfServe": true,
+    "signupClosed": true,
+    "starter": {
+      "allow": [
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.npmjs.org",
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "proxy.golang.org",
+        "sum.golang.org",
+        "crates.io",
+        "index.crates.io",
+        "static.crates.io",
+        "rubygems.org",
+        "index.rubygems.org",
+        "repo.maven.apache.org",
+        "repo1.maven.org",
+        "deb.debian.org",
+        "security.debian.org",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+        "api.anthropic.com",
+        "api.openai.com",
+        "generativelanguage.googleapis.com"
+      ],
+      "cpu": "1",
+      "creditHours": 151.5,
+      "creditUsd": 10,
+      "hourUsd": 0.066,
+      "isolation": "sealed",
+      "maxSandboxes": 2,
+      "memory": "2Gi",
+      "network": "limited",
+      "tiers": [
+        "sealed"
+      ]
+    }
+  }
+}

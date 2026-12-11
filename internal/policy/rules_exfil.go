@@ -4,7 +4,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"github.com/marmutapp/superbased-observer/internal/ipclass"
 )
@@ -423,13 +422,22 @@ func shortOrLongValue(c *Command, short byte, long string) (string, bool) {
 	return "", false
 }
 
-// urlOperands are the unit's http(s)/ftp URL arguments.
+// urlOperands are the unit's URL arguments in a scheme a client fetches
+// (urlSchemeSpellings: http, https, ftp, ftps, tftp, sftp, scp and the
+// rest of curl's; R-170 round 8, S13), each as the unit's client reads it
+// (urlReadings, NETRULE-2): curl saves
+// `curl -O http:/h/x.sh` as x.sh, so the reading `http://h/x.sh` is the
+// operand, and each URL a curl glob gives (`-O http://h/[1-2].sh` saves
+// 1.sh and 2.sh; globbedArgs). The text's case is kept, since it names
+// the saved file.
 func urlOperands(c *Command) []string {
 	var out []string
-	for _, t := range c.Args() {
-		lt := strings.ToLower(t)
-		if strings.HasPrefix(lt, "http://") || strings.HasPrefix(lt, "https://") || strings.HasPrefix(lt, "ftp://") {
-			out = append(out, t)
+	for _, g := range globbedArgs(c) {
+		for _, r := range urlReadings(g, clientURLSpelling(c)) {
+			if i := strings.Index(r, "://"); i > 0 && urlSchemeSpellings[strings.ToLower(r[:i])] != 0 {
+				out = append(out, r)
+				break
+			}
 		}
 	}
 	return out
@@ -592,56 +600,19 @@ const wgetExecute, wgetExecuteMin = "--execute", "--exe"
 
 // wgetUploadFile reports a wget upload form among wget's arguments: the
 // option (or wgetrc command) that sends a file and the file it names. The
-// walk follows wget's option table (posixHostSpecs) so a value is never
-// read as an option, and stops at `--`.
+// walk is wgetOptions' (wget's option table, getopt's prefixes, `--`
+// ends the options), so a value is never read as an option.
 func wgetUploadFile(args []string) (flag, file string, ok bool) {
-	spec := posixHostSpecs["wget"]
-	value := func(i int, val string, hasEq bool) string {
-		if hasEq || i+1 >= len(args) {
-			return val
+	for _, o := range wgetOptions(args) {
+		for _, u := range wgetUploadOptions {
+			if o.long == u.long {
+				return u.long, o.val, true
+			}
 		}
-		return args[i+1]
-	}
-	for i := 0; i < len(args); i++ {
-		t := args[i]
-		if t == "--" {
-			break
-		}
-		if len(t) < 2 || t[0] != '-' {
-			continue
-		}
-		if strings.HasPrefix(t, "--") {
-			name, val, hasEq := strings.Cut(t, "=")
-			for _, o := range wgetUploadOptions {
-				if len(name) >= len(o.minPrefix) && strings.HasPrefix(o.long, name) {
-					return o.long, value(i, val, hasEq), true
-				}
+		if o.long == wgetExecute {
+			if f, v, hit := wgetrcUpload(o.val); hit {
+				return f, v, true
 			}
-			if len(name) >= len(wgetExecuteMin) && strings.HasPrefix(wgetExecute, name) {
-				if f, v, hit := wgetrcUpload(value(i, val, hasEq)); hit {
-					return f, v, true
-				}
-			}
-			if !hasEq && spec.longValued[name] {
-				i++
-			}
-			continue
-		}
-		for k := 1; k < len(t); k++ {
-			if strings.IndexByte(spec.shortValued, t[k]) < 0 {
-				continue
-			}
-			v := t[k+1:]
-			if v == "" && i+1 < len(args) {
-				i++
-				v = args[i]
-			}
-			if t[k] == 'e' {
-				if f, fv, hit := wgetrcUpload(v); hit {
-					return f, fv, true
-				}
-			}
-			break
 		}
 	}
 	return "", "", false
@@ -650,20 +621,13 @@ func wgetUploadFile(args []string) (flag, file string, ok bool) {
 // wgetrcUpload reports a wgetrc command (`post_file = ./a.bin`) that sends
 // a file (wgetUploadOptions).
 func wgetrcUpload(command string) (flag, file string, ok bool) {
-	name, val, hasEq := strings.Cut(command, "=")
-	if !hasEq {
+	name, val, hit := wgetrcCommand(command)
+	if !hit {
 		return "", "", false
 	}
-	name = strings.Map(func(r rune) rune {
-		switch r {
-		case '_', '-', ' ', '\t':
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, name)
 	for _, o := range wgetUploadOptions {
 		if name == o.wgetrc {
-			return "-e " + o.wgetrc, strings.TrimSpace(val), true
+			return "-e " + o.wgetrc, val, true
 		}
 	}
 	return "", "", false
@@ -874,14 +838,15 @@ var declarationBases = setOf("export", "declare", "typeset", "local", "readonly"
 var psEnvDriveWriters = setOf("set-item", "new-item", "set-content", "add-content")
 
 // operandNames returns the variable names a declaration or `set` names:
-// every argument that is not an option, cut at '='.
+// every argument that is not an option, cut at '=' (an append,
+// `export HTTPS_PROXY+=x`, names HTTPS_PROXY).
 func operandNames(args []string) []string {
 	var out []string
 	for _, a := range args {
 		if a == "" || a[0] == '-' || a[0] == '+' || a[0] == '/' {
 			continue
 		}
-		name, _, _ := strings.Cut(a, "=")
+		name, _, _ := strings.Cut(canonicalAssign(a), "=")
 		out = append(out, name)
 	}
 	return out

@@ -28,12 +28,13 @@ type PolicySpec struct {
 	Require  []Selector
 	Deny     []DenySelector
 	OnRemove OnRemove
-	// IgnoredIDs lists, as "<list>:<selector>", exact ids the lenient
-	// compile dropped because this build does not know them.
+	// IgnoredIDs lists, as "<list>:<selector>", exact ids the compile
+	// dropped: the lenient compile drops any id this build does not know,
+	// and both compiles drop a retired one (components.Retired).
 	IgnoredIDs []string
 	// Warnings are composer warnings that do not stop publication: an id
 	// matched by an allow and a deny selector of equal specificity (deny
-	// wins, plan 6.2.1).
+	// wins, plan 6.2.1), and an exact selector naming a retired component.
 	Warnings []string
 }
 
@@ -75,7 +76,9 @@ func compile(b BodyV1, strict bool) (PolicySpec, error) {
 	if err := checkConflicts(spec); err != nil {
 		return PolicySpec{}, err
 	}
-	spec.Warnings = equalSpecificityWarnings(spec)
+	warnings := sc.retired
+	warnings = append(warnings, equalSpecificityWarnings(spec)...)
+	spec.Warnings = warnings
 	return spec, nil
 }
 
@@ -98,10 +101,14 @@ func compileOnRemove(r OnRemoveV1) (OnRemove, error) {
 }
 
 // selectorCompiler parses selectors against this build's catalog: strict
-// refuses an exact id it does not know, lenient drops it into ignored.
+// refuses an exact id it does not know, lenient drops it into ignored. A
+// retired id (components.Retired) is dropped by both, with a warning, so a
+// policy written before the removal still publishes and still reaches a
+// node: it matches nothing either way.
 type selectorCompiler struct {
 	strict  bool
 	ignored []string
+	retired []string
 }
 
 func (sc *selectorCompiler) list(name string, raws []string) ([]Selector, error) {
@@ -130,11 +137,14 @@ func (sc *selectorCompiler) one(list, raw string) (Selector, bool, error) {
 		return s, true, nil
 	}
 	row, ok := components.Get(s.Value)
+	release, retired := components.Retired(s.Value)
 	switch {
 	case ok && row.Binary == components.BinaryNode && list == "deny" && row.Class == components.ClassCore:
 		return Selector{}, false, fmt.Errorf("policyfam/nodecomponents.Compile: deny: %q is core and cannot be denied", s.Value)
 	case ok && row.Binary == components.BinaryNode:
 		return s, true, nil
+	case !ok && retired:
+		sc.retired = append(sc.retired, fmt.Sprintf("%s names %s, a component removed in %s; it matches nothing and can be taken out", list, s.Value, release))
 	case sc.strict && ok:
 		return Selector{}, false, fmt.Errorf("policyfam/nodecomponents.Compile: %s: %q is an org server component, not a node one", list, s.Value)
 	case sc.strict:

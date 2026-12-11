@@ -55,6 +55,17 @@ const (
 	// issue request (cloud 0154; it becomes failed with error class
 	// cancelled); written in the same transaction as the cancel.
 	VerbAvailabilityIssueCancelled Verb = "availability.issue_cancelled"
+	// VerbDeviceApproved: a signed-in staff member approved a CLI's staff
+	// device login with a new passkey assertion (L3; the target names the
+	// client and the address it asked from).
+	VerbDeviceApproved Verb = "device.approved"
+	// VerbDeviceDenied: a signed-in staff member refused a CLI's staff
+	// device login.
+	VerbDeviceDenied Verb = "device.denied"
+	// VerbDeletionResumed: a staff member (or the operator) cleared a
+	// blocked org deletion or account follow-up (the target names the
+	// request); written in the same transaction as the resume.
+	VerbDeletionResumed Verb = "deletion.resumed"
 )
 
 // KnownVerbs lists every verb.
@@ -63,7 +74,8 @@ var KnownVerbs = []Verb{
 	VerbCredentialRevoked, VerbSessionStarted, VerbSessionEnded, VerbAvailabilitySet,
 	VerbAvailabilityDeleted, VerbActionRefused, VerbSupportSignIn,
 	VerbTeamAllowlistAdded, VerbTeamAllowlistRemoved, VerbAvailabilityIssueRequested,
-	VerbAvailabilityIssueCancelled,
+	VerbAvailabilityIssueCancelled, VerbDeviceApproved, VerbDeviceDenied,
+	VerbDeletionResumed,
 }
 
 // Known reports whether v is in the vocabulary.

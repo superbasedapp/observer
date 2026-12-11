@@ -243,21 +243,15 @@ func newSecurityExportCmd() *cobra.Command {
 		Use:   "export",
 		Short: "Export findings as SARIF 2.1.0 (with Observer's lineage)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if format != "sarif" {
-				return fmt.Errorf("unsupported --format %q (sarif)", format)
+			if err := securityExportFormat(format); err != nil {
+				return err
 			}
 			_, database, cleanup, err := loadConfigAndDB(cmd.Context(), configPath)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-			got, err := store.New(database).ListSecFindings(cmd.Context(), store.SecFindingFilter{
-				ProjectRootHash: project, Status: secfinding.Status(status), Limit: 1000,
-			})
-			if err != nil {
-				return err
-			}
-			data, err := sarif.Encode(got, sarif.ToolInfo{Name: "SuperBased Observer", Version: version, InformationURI: "https://superbased.app"})
+			data, err := securityExportSARIF(cmd.Context(), store.New(database), project, status)
 			if err != nil {
 				return err
 			}
@@ -270,6 +264,27 @@ func newSecurityExportCmd() *cobra.Command {
 	cmd.Flags().StringVar(&project, "project", "", "project root hash")
 	cmd.Flags().StringVar(&status, "status", "open", "finding status to export (empty for all)")
 	return cmd
+}
+
+// securityExportFormat refuses a format the export does not write.
+func securityExportFormat(format string) error {
+	if format != "sarif" {
+		return fmt.Errorf("unsupported --format %q (sarif)", format)
+	}
+	return nil
+}
+
+// securityExportSARIF is `security export --format sarif`: the findings of
+// project (a root hash, "" for all) with status ("" for all), at most 1000,
+// as SARIF 2.1.0. The dashboard's GET /api/security/export calls it too.
+func securityExportSARIF(ctx context.Context, st *store.Store, project, status string) ([]byte, error) {
+	got, err := st.ListSecFindings(ctx, store.SecFindingFilter{
+		ProjectRootHash: project, Status: secfinding.Status(status), Limit: 1000,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sarif.Encode(got, sarif.ToolInfo{Name: "SuperBased Observer", Version: version, InformationURI: "https://superbased.app"})
 }
 
 func newSecurityStatusCmd() *cobra.Command {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/sandboxkey"
 	"github.com/marmutapp/superbased-observer/internal/sandboxrelayd"
 	"github.com/marmutapp/superbased-observer/internal/sandboxremote"
+	"github.com/marmutapp/superbased-observer/internal/sandboxroute"
 	"github.com/marmutapp/superbased-observer/internal/sandboxselect"
 	vocab "github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 	"github.com/marmutapp/superbased-observer/internal/settingslink"
@@ -56,6 +58,9 @@ const (
 	verdictHostedConsentRequired = sandboxselect.VerdictConsentRequired
 	verdictHostedCustody         = sandboxselect.VerdictCustodyUnsatisfiable
 	verdictHostedTool            = sandboxselect.VerdictToolUnavailableInImage
+	// verdictHostedPolicy: the row's org policy refuses this launch
+	// (hostedVendorReg.boxPolicy), such as an org connection it requires.
+	verdictHostedPolicy = sandboxselect.VerdictBelowOrgFloor
 )
 
 // hostedPlanFile is the per-run plan the host helper reads. It holds no
@@ -71,8 +76,13 @@ type hostedPlanFile struct {
 	EndpointSPKISHA256 string `json:"endpoint_spki_sha256,omitempty"`
 	Region             string `json:"region"`
 	Template           string `json:"template"`
-	Tier               string `json:"tier"`
-	Custody            string `json:"custody"`
+	// FromProfile: Template is the SandHold profile the launch chose (the
+	// New Terminal picker), read before the create and given its derived
+	// network narrowed by the list in force; false keeps the configured
+	// template on its own path (sandboxremote.BoxSpec.FromProfile).
+	FromProfile bool   `json:"from_profile,omitempty"`
+	Tier        string `json:"tier"`
+	Custody     string `json:"custody"`
 	// TimeoutMinutes is the vendor timeout (the spend cap's answer).
 	TimeoutMinutes int `json:"timeout_minutes"`
 	// Root is the host workspace; Files the manifest the user consented to
@@ -146,6 +156,20 @@ type hostedPlanFile struct {
 	// ResumeBoxRunID names the held box a resume launch takes over (the
 	// org-hosted row's resume, design 3.6); "" for a fresh box.
 	ResumeBoxRunID string `json:"resume_box_run_id,omitempty"`
+	// KeepAliveSeconds and MaxLifetimeSeconds are a kept-alive box's step
+	// and its whole-life bound (hostedVendorReg.lifetime); 0 for a box
+	// created with its whole timeout.
+	KeepAliveSeconds   int `json:"keep_alive_seconds,omitempty"`
+	MaxLifetimeSeconds int `json:"max_lifetime_seconds,omitempty"`
+	// Isolation is the class the launch asks a row that offers several
+	// for (Vendor.SeveralIsolations: [terminal.sandbox].min_isolation);
+	// "" lets the vendor place the box.
+	Isolation string `json:"isolation,omitempty"`
+	// ExecutionLocation is where this run's sessions ran, from the row's
+	// Location capability (hostedExecutionLocation: hosted_sandbox for a
+	// remote row); the transcript ingest stamps it on each session with the
+	// box id as the vendor_session_ref. "" stamps nothing.
+	ExecutionLocation string `json:"execution_location,omitempty"`
 
 	// DiffAgainst is [terminal.sandbox.hosted].diff_against: what an upload
 	// run's saved diff is taken against ("baseline", the default and what
@@ -155,10 +179,26 @@ type hostedPlanFile struct {
 	// private-range deny of the internet tier, decision SBXD-7; the same
 	// answer the consent bound).
 	DenyCIDRs []string `json:"deny_cidrs,omitempty"`
+	// AllowHosts, AllowHostsSet and StrictNetwork are the row's host
+	// allow list for the box on the internet tier (hostedBoxPolicy, IP-5);
+	// the gateway route adds its host at create (hostedRunNetwork).
+	AllowHosts    []string `json:"allow_hosts,omitempty"`
+	AllowHostsSet bool     `json:"allow_hosts_set,omitempty"`
+	StrictNetwork bool     `json:"strict_network,omitempty"`
 	// GuardHooks: the box gets guard's hook registration for the tool
 	// ([terminal.sandbox.hosted].guard_hooks resolved at launch, lane HOOKS;
 	// terminal_sandbox_hosted_guardhooks.go).
 	GuardHooks bool `json:"guard_hooks,omitempty"`
+	// Gateway is the run's gateway model route (SandHold phase 3,
+	// terminal_sandbox_hosted_gateway.go); nil for any other route. It holds
+	// no key: the helper mints the run's key at create.
+	Gateway *hostedGatewayPlan `json:"gateway,omitempty"`
+}
+
+// life is the longest the run's box may live: a kept-alive box's
+// whole-life bound, else its timeout.
+func (p hostedPlanFile) life() time.Duration {
+	return max(time.Duration(p.TimeoutMinutes)*time.Minute, time.Duration(p.MaxLifetimeSeconds)*time.Second)
 }
 
 // hostedForwardEnvNames are the provider API-key variables an
@@ -198,7 +238,19 @@ func (d *hostedDriver) floor(cfg config.TerminalSandboxConfig, tier vocab.Tier, 
 		return fmt.Errorf("terminal_sandbox: %s is not in [terminal.sandbox].backends %v; a hosted sandbox is used only when listed", d.vendor.ID, cfg.Backends)
 	}
 	if floor := vocab.IsoClass(cfg.MinIsolation); floor != "" && row.Iso.Class.Rank() < floor.Rank() {
-		return fmt.Errorf("terminal_sandbox: %s builds %s isolation, below [terminal.sandbox].min_isolation = %s", d.vendor.ID, row.Iso.Class, floor)
+		if d.vendor.SeveralIsolations {
+			// The node offers several isolations: the person's floor is
+			// asked of the node as a tier (plan.Isolation), and the wire
+			// client refuses, and deletes, a box the node reports with
+			// less. The node must offer one at or above the floor; an org
+			// or machine floor (FloorDrop below) still counts only the
+			// row's own class, never the node's claim.
+			if !sandboxselect.NodeOffersClass(d.nodeTiers(), floor) {
+				return fmt.Errorf("terminal_sandbox: %s: %s offers this machine no isolation at or above [terminal.sandbox].min_isolation = %s (what it offers: Terminals > Sandboxes, the node card); lower min_isolation or connect to a node that offers it", sandboxselect.VerdictBelowRequestedClass, d.vendor.Name, floor)
+			}
+		} else {
+			return fmt.Errorf("terminal_sandbox: %s builds %s isolation, below [terminal.sandbox].min_isolation = %s", d.vendor.ID, row.Iso.Class, floor)
+		}
 	}
 	if !row.OffersTier(tier) {
 		return fmt.Errorf("terminal_sandbox: %s: %s has no %s network tier (a hosted box cannot use the host network); set [terminal.sandbox].egress to internet, proxy_only or none", sandboxselect.VerdictEgressUnsupported, d.vendor.Name, tier)
@@ -208,8 +260,9 @@ func (d *hostedDriver) floor(cfg config.TerminalSandboxConfig, tier vocab.Tier, 
 	// allow-all, never Observer's gateway. On the internet tier it would
 	// reach every host, so while the list (or an org pin that left no host
 	// in common) is set, the launch is refused naming the key; proxy_only
-	// and none block the box's own egress and are unaffected.
-	if key := hostedEgressHostsKey(cfg); key != "" && tier == vocab.TierInternet {
+	// and none block the box's own egress and are unaffected. A row whose
+	// create applies the list (Vendor.HostAllowList: SandHold) takes it.
+	if key := hostedEgressHostsKey(cfg, d.vendor.HostAllowList); key != "" && tier == vocab.TierInternet {
 		return fmt.Errorf("terminal_sandbox: %s: %s is set, and %s's box egress on the internet tier is the vendor's own and reaches every host, so it cannot honour a host list; use the proxy_only or none tier with this row, or a local row whose gateway applies the list", sandboxselect.VerdictEgressUnsupported, key, d.vendor.Name)
 	}
 	floors := sandboxOrgFloors()
@@ -230,12 +283,23 @@ func (d *hostedDriver) floor(cfg config.TerminalSandboxConfig, tier vocab.Tier, 
 // hostedEgressHostsKey names the setting that asks for a host allow-list
 // on the agent's egress: the org pin that left no host in common
 // (PinnedNoEgressHost), else [terminal.sandbox].egress_allow_hosts when it
-// lists any host; "" when neither is set.
-func hostedEgressHostsKey(cfg config.TerminalSandboxConfig) string {
+// lists any host; "" when neither is set. A row whose create applies a
+// host list (Vendor.HostAllowList) takes this machine's own list; an
+// organization-pinned list (PinnedEgressHosts) still refuses it.
+func hostedEgressHostsKey(cfg config.TerminalSandboxConfig, appliesList bool) string {
 	if cfg.PinnedNoEgressHost != "" {
 		return "your organization's pin of " + cfg.PinnedNoEgressHost + " (no host in common with this machine's list)"
 	}
-	if len(cfg.EgressAllowHosts) > 0 {
+	// A row that applies a list itself takes this machine's own list, never
+	// an organization-pinned one: a box's list can grow after create (the
+	// node's network allow call), so the node's report is the only proof,
+	// and an org pin does not require the organization's own node.
+	switch {
+	case len(cfg.EgressAllowHosts) == 0:
+		return ""
+	case cfg.PinnedEgressHosts:
+		return "your organization's pin of terminal.sandbox.egress_allow_hosts"
+	case !appliesList:
 		return "[terminal.sandbox].egress_allow_hosts"
 	}
 	return ""
@@ -257,6 +321,74 @@ func hostedToolDelivery(tool, template string, tier vocab.Tier, v sandboxremote.
 		return p.Choices, nil
 	}
 	return nil, &dashapi.SandboxStepRefusal{Code: verdictHostedTool, Message: p.Message, Technical: p.Code + ": " + p.Technical}
+}
+
+// hostedProfileName is a SandHold profile's name (the node's rule; this
+// file builds without the SandHold row too, so the row's package is not
+// imported here).
+var hostedProfileName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// hostedLaunchProfile checks a launch's chosen profile: "" keeps the
+// configured default; a name is read only on a row whose template is a
+// setup (SandHold's profiles) and only in a profile name's shape.
+func hostedLaunchProfile(asked string, v sandboxremote.Vendor) (string, *dashapi.SandboxStepRefusal) {
+	prof := strings.TrimSpace(asked)
+	switch {
+	case prof == "":
+		return "", nil
+	case !v.TemplateIsSetup:
+		return "", &dashapi.SandboxStepRefusal{
+			Code:      "profile_not_offered",
+			Message:   v.Name + " has no sandbox profiles; choose SandHold to start from a profile, or start without one.",
+			Technical: "sandbox_profile is read on the SandHold row only",
+		}
+	case !hostedProfileName.MatchString(prof):
+		return "", &dashapi.SandboxStepRefusal{
+			Code:      "profile_name_invalid",
+			Message:   "A profile's name is lowercase letters, digits and dashes, at most 40 characters.",
+			Technical: "sandbox_profile " + strconv.QuoteToASCII(prof),
+		}
+	}
+	return prof, nil
+}
+
+// sandboxProfileRefusal refuses a launch's SandHold profile on a row that
+// is not hosted (bubblewrap, a container, any local row): only a hosted
+// driver reads it (hostedLaunchProfile), so elsewhere it would be ignored.
+func sandboxProfileRefusal(asked string, d sandboxDriver) error {
+	if strings.TrimSpace(asked) == "" {
+		return nil
+	}
+	if _, hosted := d.(*hostedDriver); hosted {
+		return nil
+	}
+	return &dashapi.SandboxStepRefusal{
+		Code:      "profile_not_offered",
+		Message:   "This sandbox has no SandHold profiles; choose SandHold to start from a profile, or start without one.",
+		Technical: "sandbox_profile is read on a hosted row only",
+	}
+}
+
+// hostedLaunchDelivery is a launch's template and tool delivery: the
+// launch's chosen profile (hostedLaunchProfile) in place of the configured
+// template when it names one, then hostedToolDelivery for that template.
+// fromProfile says the template is the launch's own profile (read before
+// the create and given its derived network); a configured template keeps
+// its own path. A refusal of either is returned as the error, typed as it
+// was made.
+func hostedLaunchDelivery(tool, askedProfile, template string, tier vocab.Tier, v sandboxremote.Vendor) (tmpl string, fromProfile bool, install []sandboxremote.InstallChoice, err error) {
+	prof, refusal := hostedLaunchProfile(askedProfile, v)
+	if refusal != nil {
+		return "", false, nil, refusal
+	}
+	if prof != "" {
+		template = prof
+	}
+	install, err = hostedToolDelivery(tool, template, tier, v)
+	if err != nil {
+		return "", false, nil, err
+	}
+	return template, prof != "", install, nil
 }
 
 // hostedToolPlan is PlanToolInstall for tool on vendor v (an empty tier is
@@ -440,19 +572,43 @@ func (d *hostedDriver) Create(ctx context.Context, req termsvc.PrepareRequest) (
 	if err := d.floor(launchFloorConfig(d.r.cfg, string(tier)), tier, custody, region); err != nil {
 		return termsvc.CreateResult{}, err
 	}
+	// The launch's isolation choice on a row whose node offers several
+	// (the New Terminal tier picker), checked before any workspace is
+	// prepared or any box made.
+	pol, err := d.launchBoxPolicy(tier)
+	if err != nil {
+		return termsvc.CreateResult{}, err
+	}
+	floor, floorFrom := hostedStrongerFloor(launchFloorConfig(d.r.cfg, string(tier)).MinIsolation, pol)
+	isolation, err := hostedIsolationFor(hostedIsolationAsk{
+		asked: req.SandboxIsolation, floor: floor, floorFrom: floorFrom,
+		several: d.vendor.SeveralIsolations, tiers: d.nodeTiers(),
+	})
+	if err != nil {
+		return termsvc.CreateResult{}, &dashapi.SandboxStepRefusal{Code: sandboxselect.VerdictBelowRequestedClass, Message: "The isolation chosen for this terminal cannot be used: " + err.Error(), Technical: "terminal_sandbox: " + err.Error()}
+	}
 	// The model key's custody for this tool (S7d), before the probe so its
 	// refusal is the typed one with plain words, and before any workspace
 	// is prepared or any box made.
-	if !keyVerdict.OK {
+	gatewayAsked := hostedRouteGatewayAsked(d.cfg.ModelRoute)
+	if !keyVerdict.OK && !gatewayAsked {
+		// A launch asking for the gateway route needs no key here: the
+		// organization's gateway supplies it (judged below, never sent
+		// another way when it cannot).
 		return termsvc.CreateResult{}, &dashapi.SandboxStepRefusal{Code: verdictHostedCustody, Message: keyVerdict.Message, Technical: keyVerdict.Code + ": " + keyVerdict.Technical}
 	}
 	if p := d.probe(ctx); p.Verdict != sandboxselect.VerdictAvailable {
 		return termsvc.CreateResult{}, fmt.Errorf("terminal_sandbox: %s is not available: %s: %s", d.vendor.ID, p.Verdict, p.Reason)
 	}
-	install, err := hostedToolDelivery(req.Tool, pc.Template, tier, d.vendor)
+	// The launch's own SandHold profile (the New Terminal picker) takes
+	// the place of the configured default for this launch only. The box
+	// it makes gets the profile's derived network, narrowed by any host
+	// list this machine or the organization sets (sandhold.Box.Create).
+	template, fromProfile, install, err := hostedLaunchDelivery(req.Tool, req.SandboxProfile, pc.Template, tier, d.vendor)
 	if err != nil {
 		return termsvc.CreateResult{}, err
 	}
+	pc.Template = template
 	spec, _ := integration.For(req.Tool)
 	if len(spec.Sandbox.StateRW) == 0 {
 		return termsvc.CreateResult{}, fmt.Errorf("terminal_sandbox: tool %q is not sandbox-launchable: %s", req.Tool, spec.Sandbox.Note)
@@ -460,6 +616,19 @@ func (d *hostedDriver) Create(ctx context.Context, req termsvc.PrepareRequest) (
 	delivery, err := hostedSourceDelivery(ctx, d.vendor, req, tier, d.r.cfg)
 	if err != nil {
 		return termsvc.CreateResult{}, err
+	}
+	// The model route (SandHold phase 3): the gateway route only when asked
+	// for, judged by the one table on every fact readable here; the helper
+	// asks the organization and judges again at create.
+	gwFacts, gwPlan := hostedGatewayStaticFacts(hostedGatewayLaunch{
+		asked: gatewayAsked, fallback: hostedFallbackRoute(custody), boundCreds: d.vendor.BoundCredentials,
+		tier: tier, allowList: d.hostedGatewayAllowList(isolation),
+		privateReach: hostedGatewayPrivateReach(d.vendor.ID, isolation), tool: req.Tool,
+		toolInstalls: len(install) > 0, boxClone: !delivery.uploads() && !delivery.HomeClone,
+	})
+	route := sandboxroute.Choose(gwFacts)
+	if route.Refused {
+		return termsvc.CreateResult{}, hostedGatewayRefusal(route)
 	}
 	var m sandboxremote.Manifest
 	switch {
@@ -476,6 +645,11 @@ func (d *hostedDriver) Create(ctx context.Context, req termsvc.PrepareRequest) (
 		m = sandboxremote.Manifest{Root: req.ProjectRoot, ScopeKey: hostedCloneScope(delivery)}
 	}
 	routed, _ := d.r.launchRouted(req.Tool, req.ProjectRoot, req.ToolArgs)
+	if route.Route == sandboxroute.Gateway {
+		// The agent's turns reach the organization's gateway, not this
+		// machine's proxy: the capture is the transcript's.
+		routed = false
+	}
 	capture := hostedRunCapture(d.vendor.ID, tier, custody, routed)
 	facts, _ := d.launchFacts(tier, m)
 	if v := sandboxremote.CheckConsent(hostedLoadConsent(d.r.observerDir, d.vendor.ID), facts); v != sandboxremote.ConsentOK {
@@ -484,7 +658,10 @@ func (d *hostedDriver) Create(ctx context.Context, req termsvc.PrepareRequest) (
 		// dialog shows the consent again instead of this sentence.
 		return termsvc.CreateResult{}, &dashapi.SandboxConsentRefusal{Provider: d.vendor.ID, Verdict: v}
 	}
-	minutes, err := sandboxremote.PlanTimeout(d.maxRunMinutes(), d.cfg.DailyBoxMinutes, hostedLedgerUsed(d.r.observerDir, d.vendor.ID, d.now(), d.cfg.DailyBoxMinutes))
+	// A kept-alive box starts with one step; its extensions are booked on
+	// the ledger as they are granted, never past caps.MaxLife.
+	caps := d.spendCaps()
+	minutes, err := sandboxremote.PlanTimeout(caps.FirstMinutes, caps.DailyBoxMinutes, hostedLedgerUsed(d.r.observerDir, d.vendor.ID, d.now(), caps.DailyBoxMinutes))
 	if err != nil {
 		return termsvc.CreateResult{}, fmt.Errorf("terminal_sandbox: %w", err)
 	}
@@ -507,7 +684,7 @@ func (d *hostedDriver) Create(ctx context.Context, req termsvc.PrepareRequest) (
 		m.Files, m.Count, m.Bytes, m.Excluded = home.Manifest.Files, home.Manifest.Count, home.Manifest.Bytes, home.Manifest.Excluded
 	}
 	var forward []string
-	inBox := custody == vocab.CustodyInBoxAPIKey
+	inBox := custody == vocab.CustodyInBoxAPIKey && route.Route != sandboxroute.Gateway
 	if inBox {
 		forward = hostedForwardEnvNames
 	}
@@ -518,10 +695,17 @@ func (d *hostedDriver) Create(ctx context.Context, req termsvc.PrepareRequest) (
 		ToolStateRel: spec.Sandbox.StateRW, ToolInstalls: install, ForwardEnv: forward,
 		CustodySetting: sandboxkey.CustodySetting(keyFacts), CustodyRule: keyVerdict.Resolution.Rule,
 		ToolKeys: inBox && keyFacts.ToolSavedKeys, LoginSeed: inBox && keyFacts.LoginSeed,
-		CheckpointMinutes: d.cfg.CheckpointMinutes, DailyBoxMinutes: d.cfg.DailyBoxMinutes, ObserverDir: d.r.observerDir, Tool: req.Tool,
+		CheckpointMinutes: d.cfg.CheckpointMinutes, DailyBoxMinutes: caps.DailyBoxMinutes, ObserverDir: d.r.observerDir, Tool: req.Tool,
 		DBExport: d.cfg.DBExport, RetentionDays: d.r.cfg.WorkspaceRetentionDays, DiffAgainst: d.cfg.DiffAgainst,
 		DenyCIDRs: hostedRangeDeny(d.vendor, d.cfg, tier).CIDRs,
 		Source:    string(delivery.Source), Delivery: string(delivery.Delivery), CloneURL: delivery.CloneURL, CloneBranch: delivery.CloneBranch,
+	}
+	plan.Isolation, plan.FromProfile = isolation, fromProfile
+	plan.setNetworkAndRoute(tier, pol, route, gwPlan)
+	plan.ExecutionLocation = hostedExecutionLocation(d.vendor.ID)
+	if caps.Step > 0 {
+		plan.KeepAliveSeconds = min(int(caps.Step/time.Second), minutes*60)
+		plan.MaxLifetimeSeconds = int(caps.MaxLife / time.Second)
 	}
 	plan.GuardHooks = hostedGuardHooksFor(req.Tool, d.cfg, hostedGuardEnforcing).Seed
 	plan.CloneWhere, plan.CloneWhereReason, plan.HomeCloneDir = string(delivery.Where), delivery.WhereReason, home.Dir
@@ -539,12 +723,48 @@ func (d *hostedDriver) Create(ctx context.Context, req termsvc.PrepareRequest) (
 	if v, ok := hostedRow(d.vendor.ID).VerificationOn(sandboxHostKind()); ok {
 		iso.Verification = string(v.Kind)
 	}
+	note := fmt.Sprintf("sandbox: backend=%s region=%s egress=%s capture=%s upload=%s timeout=%dm",
+		d.vendor.ID, region, tier, sandboxselect.CaptureLabel(capture), m.Summary(), minutes)
+	if gatewayAsked {
+		// The route is named only when the launch asked for the gateway
+		// (beta): its line before the organization is asked.
+		note += fmt.Sprintf(" route=%s (%s)", route.Route, route.GatewayWhy)
+	}
 	return termsvc.CreateResult{
-		Run: termsvc.SandboxRun{ID: ws.id, Tool: req.Tool, Dir: ws.dir, ProjectRoot: req.ProjectRoot, Copy: !ws.live},
-		Note: fmt.Sprintf("sandbox: backend=%s region=%s egress=%s capture=%s upload=%s timeout=%dm",
-			d.vendor.ID, region, tier, sandboxselect.CaptureLabel(capture), m.Summary(), minutes),
+		Run:       termsvc.SandboxRun{ID: ws.id, Tool: req.Tool, Dir: ws.dir, ProjectRoot: req.ProjectRoot, Copy: !ws.live},
+		Note:      note,
 		Isolation: iso, ProxyRouted: routed,
 	}, nil
+}
+
+// launchBoxPolicy is the row's network and isolation floor for one launch
+// (the zero policy on a row with none), or the typed refusal when the row
+// cannot give one.
+func (d *hostedDriver) launchBoxPolicy(tier vocab.Tier) (hostedBoxPolicy, error) {
+	if d.reg.boxPolicy == nil {
+		return hostedBoxPolicy{}, nil
+	}
+	pol, err := d.reg.boxPolicy(d.r, tier)
+	if err != nil {
+		return hostedBoxPolicy{}, &dashapi.SandboxStepRefusal{Code: verdictHostedPolicy, Message: "This sandbox cannot be used: " + err.Error(), Technical: "terminal_sandbox: " + err.Error()}
+	}
+	return pol, nil
+}
+
+// setNetworkAndRoute records the launch's box network and model route on
+// the plan. The host list applies on the internet tier only: on none and
+// proxy_only the box asks no network and the node's network none is
+// checked at create. The gateway route keeps its plan, and the run adds the
+// gateway's host at create (hostedRunNetwork), on any tier with egress.
+func (p *hostedPlanFile) setNetworkAndRoute(tier vocab.Tier, pol hostedBoxPolicy, route sandboxroute.Verdict, gwPlan hostedGatewayPlan) {
+	if tier == vocab.TierInternet {
+		p.AllowHosts, p.AllowHostsSet = pol.AllowHosts, pol.AllowHostsSet
+	}
+	p.StrictNetwork = pol.StrictNetwork
+	if route.Route == sandboxroute.Gateway {
+		gp := gwPlan
+		p.Gateway = &gp
+	}
 }
 
 // hostedRow returns a hosted registry row.
@@ -779,4 +999,85 @@ func (d *hostedDriver) maxRunMinutes() int {
 		}
 	}
 	return m
+}
+
+// hostedSpendCaps are a launch's spend caps: the one owner of what the
+// consent binds, the probe checks and Create applies.
+type hostedSpendCaps struct {
+	// FirstMinutes is what the box is created with and reserved for: its
+	// whole timeout, or a kept-alive box's first step.
+	FirstMinutes int
+	// LifeMinutes is the most the box lives: FirstMinutes, or a kept-alive
+	// box's whole life.
+	LifeMinutes int
+	// DailyBoxMinutes is the machine's daily cap on the provider; 0 for
+	// none (a kept-alive row whose daily_box_minutes nobody set).
+	DailyBoxMinutes int
+	// Step and MaxLife are a kept-alive box's grant and whole life (0 for
+	// a box created with its whole timeout).
+	Step, MaxLife time.Duration
+}
+
+// spendCaps resolves the launch's caps. A box created with its whole
+// timeout gets max_run_minutes (lowered by the vendor's own cap) under the
+// daily cap. A kept-alive box (hostedVendorReg.lifetime) is bounded by
+// hostedKeptAliveCaps.
+func (d *hostedDriver) spendCaps() hostedSpendCaps {
+	step, maxLife := d.keepAlive()
+	if step <= 0 {
+		m := d.maxRunMinutes()
+		return hostedSpendCaps{FirstMinutes: m, LifeMinutes: m, DailyBoxMinutes: d.cfg.DailyBoxMinutes}
+	}
+	vendorCap := 0
+	if d.reg.runCap != nil {
+		vendorCap = d.reg.runCap(d)
+	}
+	return hostedKeptAliveCaps(d.cfg, vendorCap, step, maxLife)
+}
+
+// hostedKeptAliveCaps bounds a kept-alive box (lead ruling 2026-12-07). Its
+// whole life is the row's max_lifetime_seconds, lowered by the vendor's own
+// run cap and by a max_run_minutes the person or the organization set (a
+// governance pin of terminal.sandbox.hosted.max_run_minutes is
+// lowering-only, so it always bounds the box); the shipped 60-minute
+// default does not apply. The daily cap applies only when daily_box_minutes
+// was set (by the person, an env override or a pin); the shipped 240 does
+// not, since a box extended for a day would hit it after four hours.
+func hostedKeptAliveCaps(c config.TerminalSandboxHostedConfig, vendorCap int, step, maxLife time.Duration) hostedSpendCaps {
+	runCap := vendorCap
+	maxRun, daily := c.KeptAliveLimits()
+	if maxRun > 0 && (runCap <= 0 || maxRun < runCap) {
+		runCap = maxRun
+	}
+	if runCap > 0 {
+		maxLife = min(maxLife, time.Duration(runCap)*time.Minute)
+	}
+	step = min(step, maxLife)
+	return hostedSpendCaps{
+		FirstMinutes: sandboxremote.RanMinutes(step), LifeMinutes: sandboxremote.RanMinutes(maxLife),
+		DailyBoxMinutes: daily, Step: step, MaxLife: maxLife,
+	}
+}
+
+// keepAlive is the row's kept-alive lifetime (hostedVendorReg.lifetime):
+// zero for a row whose box gets its whole timeout at create, or whose wire
+// client cannot extend a box.
+func (d *hostedDriver) keepAlive() (step, maxLife time.Duration) {
+	if d.reg.lifetime == nil {
+		return 0, 0
+	}
+	step, maxLife = d.reg.lifetime(d)
+	if step <= 0 {
+		return 0, 0
+	}
+	return step, max(maxLife, step)
+}
+
+// nodeTiers are the isolations this row's node offers this machine (the
+// SandHold row's connection record), nil for a row with one isolation.
+func (d *hostedDriver) nodeTiers() []sandboxselect.NodeTier {
+	if d.reg.tiers == nil {
+		return nil
+	}
+	return d.reg.tiers(d.r)
 }

@@ -20,6 +20,8 @@ var (
 const (
 	acctA = "0f3a9c1e-1111-4222-8333-444455556666"
 	acctB = "0f3a9c1e-aaaa-4bbb-8ccc-ddddeeeeffff"
+	instA = "inst-0123456789ab"
+	instB = "inst-ba9876543210"
 )
 
 // testClock is the fixed clock of the native tests.
@@ -33,6 +35,8 @@ func subjectFor(t *testing.T, k Kind) string {
 		return "acme.eu"
 	case KindAccount:
 		return acctA
+	case KindTelemetryInstall:
+		return instA
 	default:
 		t.Fatalf("no test subject for %s", k)
 		return ""
@@ -51,6 +55,7 @@ func TestKindTable(t *testing.T) {
 	}{
 		{kind: KindOrg, name: "org", setting: "sbo.tenant", domain: ""},
 		{kind: KindAccount, name: "account", setting: "sbci.account_id", domain: "sbci-account-v1\n"},
+		{kind: KindTelemetryInstall, name: "telemetry_install", setting: "sbci.telemetry_install", domain: "sbci-telemetry-install-v1\n"},
 	}
 	kinds := Kinds()
 	if len(kinds) != len(cases) {
@@ -70,7 +75,7 @@ func TestKindTable(t *testing.T) {
 			t.Errorf("%s: ClearLocalSQL %q, want %q", c.name, c.kind.ClearLocalSQL(), want)
 		}
 	}
-	for _, bad := range []Kind{0, 3, 255} {
+	for _, bad := range []Kind{0, 4, 255} {
 		if bad.Valid() || bad.Setting() != "" || bad.SetLocalSQL() != "" || bad.ClearLocalSQL() != "" {
 			t.Errorf("kind %d is treated as valid", bad)
 		}
@@ -139,8 +144,9 @@ func TestSubjectRules(t *testing.T) {
 		{row: "whitespace or control character", subject: "org a"},
 	}
 	cases := map[Kind][]struct{ row, subject string }{
-		KindOrg:     common,
-		KindAccount: append(append([]struct{ row, subject string }{}, common...), struct{ row, subject string }{row: "not a lower-case canonical UUID", subject: strings.ToUpper(acctA)}),
+		KindOrg:              common,
+		KindAccount:          append(append([]struct{ row, subject string }{}, common...), struct{ row, subject string }{row: "not a lower-case canonical UUID", subject: strings.ToUpper(acctA)}),
+		KindTelemetryInstall: append(append([]struct{ row, subject string }{}, common...), struct{ row, subject string }{row: "not a telemetry install id", subject: strings.ToUpper(instA)}),
 	}
 	for _, k := range Kinds() {
 		spec, err := k.spec()
@@ -180,6 +186,17 @@ func TestSubjectRules(t *testing.T) {
 	} {
 		if err := KindAccount.CheckSubject(bad); !errors.Is(err, ErrInvalidContext) {
 			t.Errorf("account CheckSubject(%q) = %v", bad, err)
+		}
+	}
+	if err := KindTelemetryInstall.CheckSubject(instB); err != nil {
+		t.Errorf("telemetry_install CheckSubject(%q) = %v", instB, err)
+	}
+	for _, bad := range []string{
+		acctA, "inst-", "inst-0123456789a", "inst-0123456789abc", "inst-0123456789aB",
+		"inst-0123456789ag", "INST-0123456789ab", "x" + instA, "inst_0123456789ab",
+	} {
+		if err := KindTelemetryInstall.CheckSubject(bad); !errors.Is(err, ErrInvalidContext) {
+			t.Errorf("telemetry_install CheckSubject(%q) = %v", bad, err)
 		}
 	}
 }

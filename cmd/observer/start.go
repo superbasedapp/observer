@@ -41,6 +41,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/shutdown"
 	"github.com/marmutapp/superbased-observer/internal/store"
 	"github.com/marmutapp/superbased-observer/internal/surfaceenrich"
+	"github.com/marmutapp/superbased-observer/internal/telemetry"
 )
 
 // newStartCmd implements `observer start` — the full-mode entrypoint that
@@ -201,6 +202,9 @@ func newStartCmd() *cobra.Command {
 			}
 			stopWatchdog := daemonShutdownWatchdog(stopTracker, cmd.ErrOrStderr(), shutdownStackDir(stopDBPath))
 			defer stopWatchdog.Disarm()
+			// The SDK sandbox facility's graceful stop keeps inside what is
+			// left of this window (sdkStopBudget).
+			setSDKSandboxStopClock(func() time.Duration { return daemonShutdownBound - stopWatchdog.Elapsed() })
 			startupHandoff()
 			go func() {
 				<-ctx.Done()
@@ -253,6 +257,13 @@ func newStartCmd() *cobra.Command {
 								"via `observer init` so they run in this daemon's context.\n",
 							sib.Path, sib.Origin, cfgForLock.Observer.DBPath)
 					}
+				}
+
+				// Notes a build-tagged piece adds (a hosted box from an
+				// earlier run that still holds its agent, offered for a
+				// re-attach).
+				for _, note := range startNotes {
+					note(cmd.ErrOrStderr())
 				}
 
 				// DI-07: [terminal.launch].allowed_tools and
@@ -892,6 +903,28 @@ func newStartCmd() *cobra.Command {
 				}
 			}
 
+			// Telemetry collector (telemetry rail W2) — same posture as the
+			// OTel exporter: constructed only when [telemetry] enabled = true
+			// AND the consent tier is above off AND the OBSERVER_TELEMETRY
+			// kill switch is not engaged; otherwise nothing is built, staged,
+			// or sent. A construction failure is WARN-only (P1: the rail must
+			// never block the daemon).
+			var telemetryCollector *telemetry.Collector
+			if lockErr == nil {
+				// Baseline is on by default on a machine not signed in to
+				// SuperBased Cloud, but nothing is collected or sent before
+				// a person has seen the notice (TEL-S1): show it now when
+				// this daemon runs on a terminal.
+				offerTelemetryNotice(configPath, cmd.OutOrStdout(), slog.Default())
+				tc, telCleanup, telEnabled, terr := buildTelemetryCollector(ctx, configPath)
+				if terr != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "telemetry collector disabled, init failed: %v\n", terr)
+				} else if telEnabled {
+					telemetryCollector = tc
+					defer telCleanup()
+				}
+			}
+
 			// Dashboard wiring — opt-out so users can run a separate
 			// `observer dashboard` process bound to a non-loopback iface
 			// or a different port without conflict.
@@ -1075,7 +1108,12 @@ func newStartCmd() *cobra.Command {
 				// instance the proxy enforces. The obs routes ride the
 				// hot-enable gate (obs_wire_apps.go): every pattern is
 				// registered now, served once AI Apps is on.
-				opts.ExtraRoutes = append(apps.gatedRoutes(obsDashboardRoutes(ctx, cfg, configPath, database, admissionHandle, slog.Default())), append(hostedDashboardRoutes(configPath), gatesSandboxDashboardRoutes(configPath)...)...)
+				opts.ExtraRoutes = append(apps.gatedRoutes(obsDashboardRoutes(ctx, cfg, configPath, database, admissionHandle, slog.Default())), append(append(hostedDashboardRoutes(configPath, surfaces.launchCaller), sandholdDashboardRoutes(configPath, surfaces.launchCaller)...), append(gatesSandboxDashboardRoutes(configPath), sdkSandboxRoutes(ctx, configPath, surfaces.launchCaller)...)...)...)
+				// Usage telemetry card: switch, tier and linked machines
+				// (telemetry_dashboard.go).
+				opts.ExtraRoutes = append(opts.ExtraRoutes, telemetryDashboardRoutes(surfaces.launchCaller)...)
+				// T18.3: the routes of CLI verbs that had none (cliparity_routes.go).
+				opts.ExtraRoutes = append(opts.ExtraRoutes, cliTwinDashboardRoutes(cliTwinEnv{ConfigPath: configPath, DB: database, Caller: surfaces.launchCaller})...)
 				// The first-start install's version picker (lane LEFT-SBX): nil in
 				// a build without the container driver.
 				opts.SandboxInstallVersions = sandboxInstallVersionsSeam(resolvedConfigPath)
@@ -2117,6 +2155,22 @@ func newStartCmd() *cobra.Command {
 				d.run(gctx)
 				return nil
 			})
+			if lockErr == nil {
+				// The telemetry loop never propagates an error (P1, same as the
+				// OTel sibling): consent tiers, transport failures, and kill
+				// switches are all handled inside; gctx-cancel ends it. With
+				// telemetry off at start, the supervisor waits (no network)
+				// and starts the loop when it is turned on, so the dashboard
+				// switch and `observer telemetry consent` need no restart.
+				tcollector := telemetryCollector
+				tcfg := cfgForLock
+				g.Go(func() error {
+					if err := superviseTelemetry(gctx, tcollector, tcfg, configPath, cmd.OutOrStdout(), slog.Default()); err != nil {
+						fmt.Fprintf(cmd.ErrOrStderr(), "telemetry loop stopped: %v\n", err)
+					}
+					return nil
+				})
+			}
 			if otelExporter != nil {
 				// The OTel exporter never propagates an error: a failing or
 				// unreachable collector must never cancel the proxy, watcher,
@@ -2426,6 +2480,10 @@ func newStartCmd() *cobra.Command {
 				return runNodeIntervention(gctx, configPath, w)
 			})
 			waitErr := g.Wait()
+			// The SDK sandbox facility's graceful stop began at the signal
+			// (its held boxes are deleted, each bounded); wait for it, or run
+			// it now when a component failure ended the daemon instead.
+			runSDKSandboxStops()
 			// Every component has returned: checkpoint the WAL once on the
 			// daemon's own handle, then the deferred cleanups run (T-553).
 			stopTracker.SetStage(shutdown.StageCheckpoint)
@@ -3152,3 +3210,10 @@ func allowedNotWatchedWarning(unwatched []string, enabledLen, defaultLen int) st
 		len(unwatched), enabledLen, defaultLen, strings.Join(unwatched, ", "),
 	)
 }
+
+// startNotes are lines `observer start` prints as it starts, each added by a
+// build-tagged piece from its init (a piece absent from a build adds none).
+// A piece may also clear there what the previous daemon left for its own
+// stop, printing nothing (the hosted stop mark,
+// terminal_sandbox_hosted_stopwindow_linux.go).
+var startNotes []func(w io.Writer)

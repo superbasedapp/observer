@@ -4,6 +4,674 @@ All notable changes to SuperBased Observer are documented here.
 
 ## [Unreleased]
 
+## [1.49.1] - 2026-12-11
+
+Release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
+Marketplace and Open VSX). It adds SandHold sandboxes (beta, off by default): a sandboxed New
+Terminal, an AI app built with the SDKs (0.5.0) and a security assessment can each run in a box
+on a SandHold node you connect, and an organization can offer, limit and govern those boxes from
+its org server. The cloud service gains usage credits (off until enabled). The guard now refuses
+an AI agent's change of sandbox settings sent through an HTTP client whose body, method or URL it
+cannot read (R-165, R-167). It removes the opt-in anonymous monthly totals (`observer
+aggregate`), whose receiving server was taken down. It also fixes two security advisories in the
+org server's dependencies and a wrong warning from the hook doctor. Like 1.37.x to 1.49.0 it
+needs macOS 13 Ventura or later: a Mac on macOS 12 stays on v1.36.0.
+
+Usage telemetry is on by default from this release when you are not signed in to SuperBased
+Cloud. After a one-time notice (in the terminal that starts the daemon, a dashboard banner or VS
+Code), the install sends content-free counts, sizes and timings about every 15 minutes: never
+prompt or output text, code, file paths, project names or commands. A machine signed in to
+SuperBased Cloud sends nothing until you agree to it. Turn it off with the switch in the
+dashboard's Settings, Account, with `observer telemetry consent off`, with
+`OBSERVER_TELEMETRY=off`, or with `[telemetry] enabled = false`. Version 1.49.0 and earlier send
+none.
+
+Price snapshot: 2026-09-17 (aws us-east-1, azure eastus2, gcp us-central1)
+
+### Upgrade notes
+
+- Usage telemetry: an upgraded install that is not signed in to SuperBased Cloud shows the
+  one-time notice and then sends the content-free `baseline` level by default, as a new install
+  does; nothing is sent before the notice is shown and recorded. A machine signed in to SuperBased
+  Cloud sends nothing until you agree (`observer telemetry consent baseline` or the switch in
+  Settings, Account). `observer telemetry consent off` or `OBSERVER_TELEMETRY=off` turns it off.
+- No database migration on the node. The node's push gains no field (its sandbox posture can list
+  one more managed key, `sandhold.org`). The org server adds PostgreSQL migrations 0697 to 0705,
+  applied at start. 0699 adds the `sandbox_nodes` table and a
+  nullable `agent_signing_key.compromised_at` column (no table rewrite), and 0700 regenerates the
+  row-level security policies to cover the new tables. 0702 adds the `sandbox_usage` table and three text
+  columns with constant defaults on `sandbox_nodes` (no table rewrite), and 0703 regenerates
+  the policies again to cover it. 0704 adds the two `sandbox_gateway_*` tables of the SandHold
+  gateway route, and 0705 regenerates the policies to cover them. The cloud service (observer-cloud) adds
+  migration 0168 (new `credit_*` tables only); usage credits stay off until `SBCI_CREDITS=on`
+  (`docs/credits-billing.md`).
+- Org server: the builtin roles gain a sixth, Sandbox User (`sandbox_user`). If a custom role
+  already uses that id, the server keeps the custom role and warns at start.
+- A session's "where it ran" can now read `hosted_sandbox`. An org server or dashboard older than
+  this release shows such a session as unknown.
+- Under systemd, stopping or restarting the daemon while a hosted sandbox run's terminal is open
+  can now take up to two minutes, the shipped unit's 120 second stop timeout: the run's helper
+  saves the staged diff, pulls the transcripts and deletes the box before it exits. A stop with
+  no hosted run open is unchanged.
+- Guard policy files: a `url_domain` value with a scheme, a port, a path, a wildcard, a percent
+  escape or an empty label (`https://pastebin.com`, `*.pastebin.com`, `pastebin.com:443`) matched
+  nothing and is now a load error that names the two accepted forms (a bare host name, or an IP
+  literal). A node refuses the whole file or org bundle holding one, so fix such a rule, and
+  upgrade the org server before its nodes: an older org server's publish check accepts it.
+- `[observer.watch] poll_interval_seconds` no longer sets how often the watcher looks for new
+  session files or runs its safety-net full scan: the listing runs every 10 seconds and the full
+  scan 5 minutes after the previous one ended, whatever the interval (the full scan used to run
+  on every 15th poll). `0` still turns polling, the listing and the full scan off.
+- A config file that still has an `[aggregate_share]` section loads without error, and
+  `observer start` removes the section (config version 6). An organization's component policy or
+  managed ceiling that still names the removed component `egress.aggregate-share` loads too: the
+  id matches nothing, the node says so, and the org server's policy check warns instead of
+  refusing it (component catalog version 6).
+
+### Added
+
+- **Usage telemetry: the content-free baseline is on by default when you are not signed in.**
+  The `[telemetry]` default is the `baseline` level with the loop on. Before the first batch the
+  install shows a one-time notice (in the terminal that starts the daemon, as a dashboard banner,
+  or in VS Code) and records that it was shown; nothing is collected or sent until it has, on a
+  new install and on an upgraded one. A machine signed in to SuperBased Cloud never sends on the
+  default: it waits for your consent (`observer telemetry consent baseline` or the switch in
+  Settings, Account), as the other cloud features do. Batches go to `https://cloud.superbased.app`
+  about every 15 minutes under an install id derived from the machine's cloud device key; the id
+  is not stored with your name or email address, but on a machine signed in to SuperBased Cloud it
+  comes from the same key as the sign-in, so the two can be connected. Contract 1.3.0 refuses any
+  field outside each event's allow-list, so no prompt or output text, paths, project names or
+  commands can be sent. Turn it off with the dashboard switch, `observer telemetry consent off`,
+  `OBSERVER_TELEMETRY=off` or `[telemetry] enabled = false`; `enrichment` and `deep` are never on
+  unless you choose them. New: per-prompt `prompt_cycle` events (model family, token sizes, cache
+  share, end-to-end time), `observer telemetry data` and `observer telemetry delete --yes`.
+  Contributed by Rahul Raj.
+- **Every page says what the telemetry default is.** The privacy policy (version 4, section 2.1
+  with the four levels, what each sends, where it goes, why and for how long), the EULA (v1.2,
+  clause 6.1), the Terms (clause 1.1), the home, FAQ, about and security pages, `llms.txt`, the
+  docs (introduction, help FAQ, privacy and data model, measurement honesty, the 50 per-tool
+  pages), the VS Code extension guides and the website copy rules now say that version 1.49.1 and
+  later send the content-free `baseline` level by default when you are not signed in to SuperBased
+  Cloud, after a one-time notice, that version 1.49.0 and earlier send none, and that
+  `observer telemetry consent off` turns it off. The privacy-claims drift gate now also fails on
+  "no usage statistics", "does not collect usage data" and "Nothing leaves until you say so".
+  Contributed by Rahul Raj.
+- **Privacy copy states what leaves the machine instead of "no telemetry".** The README,
+  PRIVACY.md, the website (home, FAQ, security, about, privacy policy, EULA, the per-tool track
+  pages and docs), the npm / PyPI / VS Code listings and the installers no longer claim "no
+  telemetry", "zero outbound calls" or "nothing leaves your machine". Two calls already run by
+  default (the daily public model price table refresh from superbased.app and the proxy's TLS
+  warm-up HEAD request), neither carrying session data. The copy now says your prompts, code and
+  AI responses stay on your machine unless you choose to share them, and PRIVACY.md lists every
+  network call, including the default ones and usage telemetry. `observer privacy` gains the
+  missing pricing feed, cloud intelligence and usage telemetry rows.
+  `tests/invariant/privacy_claims_test.go` fails if an absolute claim returns to a user-facing
+  surface. Contributed by Rahul Raj.
+- **Agent launches without a confirm, when the owner says so.** A new setting,
+  `[terminal.launch].auto_confirm_agent` (off by default, read from
+  config.toml only), lets a launch an AI agent asked for start at once
+  instead of waiting for `observer terminals confirm`. The run is still
+  recorded as the agent's, and the daemon logs each one. Both launch paths
+  (`observer launch` and `observer <tool> --attach`) use the one decision,
+  `agentlaunch.Decide`. Contributed by Rahul Raj.
+- SandHold sandboxes (beta, off by default, explicit-only): a sandboxed New Terminal can run its
+  agent in a box on a SandHold node you connect this machine to. There is no default node; you name
+  it. `observer sandbox connect <node-url>` signs in through the node's page (an RFC 8628 code) and
+  keeps the key in the keychain; `observer sandbox disconnect`, `whoami` and `targets` complete the
+  set, and Terminals > Sandboxes has a SandHold card for the same steps and the row's settings
+  (`[terminal.sandbox.sandhold]`). In CI, `SANDHOLD_URL` with `SANDHOLD_API_KEY` is used instead.
+  Connecting and disconnecting are yours: an AI agent is refused. The row is used only when
+  `[terminal.sandbox].backends` lists it and the launch chooses it. See `docs/sandbox-sandhold.md`.
+  The SandHold work was contributed by Rahul Raj.
+- SandHold profiles and secrets, managed from Observer: list, show, create, edit, duplicate and
+  delete the connected node's sandbox profiles (isolation, network, packages, secrets by name,
+  size, working folder, variables, a setup command), and set and delete the org's secrets, with
+  `observer sandbox profiles ls|show|create|edit|dup|rm`, `observer sandbox secrets
+  ls|show|set|rm`, or the SandHold card's Profiles and secrets section. Every profile write sends
+  the version it read, so a change made elsewhere is refused with a reload, never overwritten. A
+  secret's value is write-only: it is typed at a hidden prompt or a password field, sent once to
+  the node, and never shown, logged or kept in Observer's database; `show` prints a secret's hosts
+  and names only. `profiles rm` and `secrets rm` ask first, or take `--yes`. An AI agent cannot
+  make or change a profile or a secret (the daemon refuses it and guard R-165 denies the commands
+  and routes); picking one stays open. A secret's value must be at least 4 bytes. A New
+  Terminal launch on SandHold can pick a profile; the box gets the profile's network (its own
+  hosts plus its bound secrets' hosts), which a host list you or your organization set can only
+  narrow, and the same holds for an app box created from a profile. When a list leaves out some of
+  the profile's hosts, the terminal (and the app box's `profile_note`) says which; a list that
+  shares none of the profile's own hosts refuses the launch, even where the AI gateway model
+  route's host would be left. With the gateway route and no list, the box gets the profile's hosts
+  plus the gateway's, and an open profile is narrowed to the gateway's host, said in the terminal.
+  Each keep-alive extension of a box from a profile, a terminal's or an app box's, rechecks the
+  box's live network against the hosts its create asked for, so a host added on the node after the
+  create ends the box even where your list allows it. The New Terminal dialog's profile picker starts on the configured `[terminal.sandbox.sandhold]
+  template` when the node has a profile of that name, so a dashboard launch left as it is starts
+  from that profile and gets its derived network, narrowed as above. A launch from the CLI or the
+  API that names no profile, and the dialog's empty choice, keep the 1.49.0 path: the configured
+  template is sent as before and is not looked up as a profile, so it works on the same network as
+  in 1.49.0. See `docs/sandboxed-terminals.md` "SandHold". Ported from Rahul Raj's SandHold fork.
+- Sandboxes for your AI apps (beta, off by default, component `apps.sandbox`): an app built with
+  the Python, TypeScript, Go or Java SDK can create a short-lived box, write files, run a command
+  or code with the output streamed back, read files, extend the box and stop it, or run code in a
+  one-shot box, through the Observer on your machine (`sandbox.create()`, `sandbox.run_code()` and
+  their twins). Boxes go to a sandbox backend that can hold them, today a SandHold node you
+  connected. A person mints each app's token with `observer apps sandbox token mint <name>` or on
+  the App sandbox tokens card, agreeing that the app's files and code leave this machine for that
+  node; the token is shown once and only its hash is kept. An AI agent cannot mint, revoke or
+  agree. A box lives 15 minutes and is extended on the app's request up to a day; each app has
+  limits on open boxes, runs a minute and box-minutes a day (`[terminal.sandbox.apps]`). Guard
+  R-165 denies an AI agent's change of them with `observer config set` or the dashboard's config
+  route when it can read the request; through the MCP `set_setting` tool an agent can only file
+  a proposal a person approves. App boxes follow the same switch and policy as sandboxed terminals:
+  `[terminal.sandbox].enabled = false` refuses new boxes and extensions (`sandbox_off`), and your
+  organization's managed sandbox policy, while in force, applies to them (a backend it drops is
+  not used). Your organization's SandHold policy applies to an app box as to a SandHold terminal,
+  at the create and at each extension: an organization that requires its own connection refuses a
+  box on your personal one, its host list is the most a box on the internet can reach (an empty
+  list refuses the internet), its minimum isolation raises the floor, and a box the node reports
+  able to reach more than its list is ended (`network_wider`). A box made with more than the policy
+  now allows (a host the list in force no longer covers, no list at all once one is in force, no
+  strict network once it is asked, or isolation below a raised floor) is not extended
+  (`isolation_refused`) and ends at its deadline. At each extension the node's report of the box's
+  network is let pass when the node cannot answer (a 404 included); a network word Observer does
+  not know refuses the extension (`backend_error`) and keeps the box; and when a box wider than
+  its list cannot be deleted, the app gets `backend_error`, and the box stays tracked and ends at
+  its deadline. On SandHold the row's own `timeout_seconds` and `max_lifetime_seconds`, which your
+  organization's SandHold policy can lower, bound an app box too. The status route says why app boxes
+  are off (`sandbox_off`). A running daemon's boxes never show as leftovers; a daemon that stops
+  deletes the boxes it holds within its 20-second stop window and writes no liveness beat once it
+  is stopping, and what it could not delete, or a crashed daemon left, is deleted when the next
+  one starts. A revoke deletes an app's boxes within seconds. A file over 4 MiB is refused
+  (`too_large`), not cut. `observer apps sandbox token list|revoke|consent`, `runs` and `status`
+  complete the set. The SDKs' sandbox API ships in SDK 0.5.0. See `docs/sdk-sandbox.md`. Ported
+  from Rahul Raj's SandHold fork.
+- The App sandbox limits group in Terminals > Settings > Sandboxes edits `[terminal.sandbox.apps]`:
+  the backend for app boxes and each app's limits. The guard denies an AI agent's write through it
+  (R-165), including a body it cannot decode or read (stdin, a pipeline, a file, a curl config
+  file). It does not hold the Backends list order or the hosted limits; see
+  `docs/sdk-sandbox.md`.
+- Terminals has a Sandboxes tab (beta). It shows where a sandboxed run can go (this machine's
+  sandbox backends and the SandHold node you connected, with its isolation tiers), the node's
+  advisor (three questions, then its advice: a tier, a network and why), what SandHold use costs, the
+  App sandbox tokens card and the recent sandboxed runs with what each run's sandbox refused. Every
+  read is owner-local, and the advisor calls the node only when you press its buttons. SandHold
+  sandboxes are paid from your SuperBased usage credits ($10 with no card, $80 in all with one,
+  then pay-as-you-go): the tab and `observer sandbox connect` say so and link to the Billing page,
+  and never show a SandHold price or card check. An organization can hide the tab (node
+  governance vocabulary level 15). See `docs/sandboxed-terminals.md` "The Sandboxes tab". Ported
+  from Rahul Raj's SandHold fork.
+- The Sandboxes tab is absent from a build without the sandbox module and, when the module is
+  off, shows one notice with Turn it on. A node connected through your organization shows only
+  that its SandHold use is billed to the organization, never your usage credits or the Billing
+  page, and the tab reads its plan only once you have read it on a connection with a key.
+- SandHold gateway model route (beta, held off in this release: the SandHold row does not yet
+  offer it, so asking for it is refused with the reason until a live check on a real node
+  passes): on a machine your organization manages, a SandHold run can send its agent's model calls
+  through the organization's AI gateway. The org admin turns it on and names the gateway on web2's
+  AI Gateway > Settings > Hosted sandboxes card (or `PUT /api/org/ai-gateway/sandbox-route`;
+  https on port 443 and a DNS name); you choose it with `[terminal.sandbox.hosted]
+  model_route = "gateway"` or Settings. Each run gets its own short-lived gateway key, bound to you,
+  to the run's one provider upstream and to the org's self-mint models and daily cap, living to the
+  box's next stop plus five minutes, renewed as the run is extended and revoked when it ends (or
+  when the machine leaves the organization). The key
+  reaches the SandHold node only as a bound credential: the box sees a placeholder, its network is
+  limited to the gateway host (added, asked strictly, to the host list when one is in force on the
+  internet tier: the same one list the create, its read-back and each keep-alive recheck use), the
+  key is bound to the gateway host alone, and the gateway redacts the key from anything the node
+  swaps it into (below). A run that asked for the gateway and cannot have it is refused
+  before any box is made, with the reason, never sent another way.
+  `observer sandbox hosted route --ask-org` shows the route a run would take and why. A gateway on
+  a private address needs your SandHold operator to admit its address first, and works only on
+  the container isolation (the gVisor and VM isolations reach public addresses only). See
+  `docs/sandbox-sandhold.md` and `docs/sandbox-sandhold-org.md`.
+- A New Terminal launch on a node that offers several isolations can pick one (Node isolation). A
+  pick below `[terminal.sandbox].min_isolation`, or one the node does not offer, refuses the
+  launch rather than running with less.
+- A SandHold box is kept alive while its run is active, up to `max_lifetime_seconds` (a day by
+  default), within any daily box-minute limit you or your organization set. A refused extension is
+  shown in the terminal.
+- Every hosted sandbox run (SandHold, E2B, Modal, Vercel Sandbox and the others) records where its
+  sessions ran as `hosted_sandbox`, with the box id; the Sessions "Where it ran" filter offers it,
+  and the org dashboard's Projects page shows it as its own location in a project's spend split and
+  as a badge on the project's row (before, the split counted it as unknown).
+- Hosted sandboxes, E2B and Docker: a box from an earlier run that still holds its agent is now
+  named by `observer start` with its re-attach command, and the Hosted sandboxes panel has a
+  Re-attach in a terminal button beside Delete (it runs `observer sandbox hosted adopt <run>` in a
+  dashboard terminal). A re-adopted run now ends like the run's own helper would: when the agent
+  exits, or its terminal is closed, the transcripts and the staged diff are pulled before the box
+  is deleted, and a delete that fails is reported and the box stays listed. Adopting checks the
+  settings in force now (the component, your organization's allowed backends, your consent, and
+  any limit lowered since the run started), a second adopt of the same run (or a second click on
+  the button) is refused while one is attached, and an agent cannot run the adopt itself (guard
+  rule R-165). When the daemon runs under systemd (`INVOCATION_ID` set) and systemd stops or
+  restarts it while a hosted run's terminal is open, the run's teardown is bounded to fit the shipped
+  unit's 120 second stop timeout:
+  the staged diff is saved first, then the transcript pulls and the database export, all within
+  60 seconds of the stop, and the box's delete is confirmed (or reported failed, the box listed)
+  within 100 seconds. The daemon itself does not wait for the teardown; the run's helper finishes
+  it. The pulls are cut rather than the delete because a box left running bills until its
+  timeout, so what was not saved or pulled by then is lost with the box; a diff the window cut is
+  reported as cut by the stop window in `observer sandbox hosted status`. A daemon not run by
+  systemd (by hand or under another supervisor), a restart the daemon does in place (Restart now in
+  the dashboard), and a terminal closed from the dashboard keep the teardown's full deadlines.
+- Security assessments: a box assessment (off by default, beta). A person can have Observer copy
+  one project, or one folder of it, into a box with no network on a remote sandbox they have
+  connected, scan it there with Observer's pinned Opengrep and signed rules, run Observer's own
+  secret detectors over the same files on this machine, and bring the findings back into the
+  project's run folder and the report. No agent and no terminal runs, and your code is read, never
+  run. The box's network and isolation are read back from the sandbox before any file goes in; a
+  box with more than was asked for is deleted and nothing is copied. Any hosted sandbox that can
+  run a command in a box, write files into it and report what the box really got can run it (the
+  plan lists them and says why one is not offered); the kind never looks at a sandbox's name. The
+  consent says what leaves this machine, to whom, and that the box is deleted when the run ends;
+  a box the sandbox does not report deleted shows in the leftovers list, and the box minutes count
+  against the same daily limit as a sandboxed terminal. A static scan counts only when both of its
+  self-tests come back; otherwise the step reads unknown or not run, and no result reads as clean.
+  Every finding the scan reports is kept: there is no limit on how many. The only bounds are in
+  bytes: the scan's output and the findings file are each held to 32 MiB, and a run over either
+  says so. The code-rules step now says how many files the program read and how many were copied,
+  and a step stopped by the 32 MiB output bound says so ("the program printed more than 32 MiB")
+  and lists no finding. Start it from the Code security page ("Scan this code in a sandbox box")
+  or with `observer security assess box --consent`; the plan is `--plan`. An AI agent cannot start
+  it or give the consent (guard rules R-168 and R-165).
+  Four local settings under `[security.assessments]`: `box_enabled` (default `false`),
+  `box_min_isolation` (`hw_vm`), `box_steps` (`sast`, `secrets`) and `box_scan_minutes` (15). It
+  has been tested against a fake sandbox node only, not a live one. See `docs/code-security.md`
+  "The box assessment". Ported in part from Rahul Raj's SandHold work.
+- Cloud: usage credits and single billing. Metered usage, SandHold sandboxes first, draws on one
+  wallet per account: $10 of free credit with no card, $80 in all once a card is on file, then
+  pay-as-you-go charged monthly to the card through Paddle, up to the account's spend cap. The
+  portal's Billing page shows the credit left, usage by product and month, the grants, the card on file, the cap
+  and top-ups. Tax is added on top of every top-up and charge, and only USD payments move credit.
+  Refunds and chargebacks reverse credit once; a chargeback holds the wallet until it is reversed
+  or the operator lifts it. A charge Paddle refuses stays pending and is retried hourly; one whose
+  answer was lost is matched against Paddle's transactions before anything is sent again. The
+  month's usage is billed under the cap in force when it accrued (a raise applies at once, a
+  lowering never un-bills), and statements show what was billed and what was not. A declined auto
+  top-up turns auto top-up off until the customer turns it on again. Deleting an account cancels
+  its plan subscriptions, then sends the final charge for every month still open on the wallet,
+  each under its own cap and covering every org on it (shown on the delete confirmation), with
+  any charge an earlier refused deletion left waiting, then cancels its Usage subscription and
+  removes the card; a confirmed deletion finishes even if the page is closed (at most three
+  minutes; a server restart can interrupt it, and it is safe to retry); the account export carries the wallet. A
+  month is closed under a per-wallet lock, so it is never billed twice. Personal Pro, Team and
+  Business are unchanged. The public source carries the wallet and the portal page; the billing
+  service behind them is not part of it, and `SBCI_CREDITS` is refused there.
+- Org server: SandHold sandboxes, the org side (`docs/sandbox-sandhold-org.md`).
+  - Two permission keys, `use:sandbox` (run sandboxes) and `admin:sandbox` (manage the org's part
+    of a node), and the builtin Sandbox User role holding `use:sandbox`.
+  - Agent Access issues tokens for SandHold as an external resource
+    (`[[agent_access.external_resources]]`). Tokens go only to members holding the required key,
+    for that exact address, only through the node token exchange (never an OAuth client's code or
+    refresh grant), carry the scopes the member's keys grant, and name the member's email and
+    display name. `sender_constraint` is required and must bind the token to a key (`dpop`,
+    `mtls` or `dpop_or_mtls`); an empty value or `bearer` is refused.
+  - A new Sandbox nodes page (needs both keys). It joins a SandHold node, shows the key
+    thumbprints this server computed beside the ones the node reported (and flags a difference),
+    shows the node's targets with their tiers, sets where sandboxes run, and confirms or suspends
+    the org's own targets. It also lists the members who may use sandboxes. `admin:sandbox` is
+    privileged, and joining or forgetting a node needs step-up when `[auth].privileged_step_up` is
+    on.
+  - Agent Access key rotation sends the new key set to every joined node, all at once. A planned
+    rotation waits for each approved node to hold it before the new key is used; a node that
+    cannot take it is named, and an admin may let the rotation go ahead without it. A node that
+    was away catches up when it returns, while the key it holds is still in its overlap. An
+    emergency rotation never waits for a node: it pushes once, uses the new key anyway, and names
+    the nodes it left behind, which must rejoin (the page shows the steps). The keys it replaces
+    are marked compromised as the new key is activated and never sign anything again. It also lists the
+    nodes that still trust the replaced key. The `observer-org agent-access key rotate
+    --emergency` and `reapply` commands reach the nodes the same way.
+  - The org server reaches a node only on a public address, unless the operator admits a private
+    range with `[outbound].allow_private_cidrs`.
+  - Hosted (pooled) servers: the operator names a platform organization in
+    `[platform] sandhold_org`. It joins the host's SandHold node once; each hosted organization
+    then attaches to that node from the Sandbox nodes page instead of joining one. Its members'
+    node tokens are signed by the platform organization's keys and carry the organization's own
+    id, and the org server's own reads and writes run in that organization's own transaction. On
+    the node, every hosted organization shares the platform's one registration and is told apart
+    only by that id, so the org server sends nothing for a hosted organization, attach included,
+    unless the node states that it keeps organizations apart by it (`GET /v1/node/capabilities`
+    answering `"orgScope": "sbo_org"`), and stores usage only when the answer names the
+    organization. SandHold does not state it yet, so for now the feature does nothing for hosted
+    organizations. It is off for every hosted organization until staff turn it on for it
+    (component `org.sandbox.sandhold`); until then its sandbox permissions and Sandbox User role
+    are not offered there. The platform organization's signing keys advance on a pooled job
+    every 5 minutes, which pushes the key set to its nodes outside any database transaction; an
+    emergency rotation on a hosted server marks the nodes that do not hold the new key to rejoin.
+    Usage on a hosted server is read with Read now.
+  - Sandbox compute: the org server reads each approved node's usage every 15 minutes (and on
+    Read now) and shows sandbox-hours by member, isolation class, node and month on the Budgets
+    page and the Sandbox nodes page. It is its own line: never added to token spend, and no
+    budget enforces it. Money is shown only where a node reports it. A node that was not read
+    shows "not reported", never zero, and a past month whose last read came before its end shows
+    "incomplete". A node forgotten and joined again in the same month is not counted twice.
+    Reading it needs `read:budgets` org-wide; Read now runs at most once per 30 seconds.
+  - The managed sandbox body can name the org's SandHold node for members (Sandboxes page, a
+    SandHold node row): its address, a minimum isolation, the hosts boxes may reach, box timeout
+    and lifetime caps, and whether members must use the org connection. It applies only on a
+    managed node whose grant holds `enforce.sandbox`, and only narrows. The server fills in its own
+    Agent Access issuer (on a single-org server; a hosted server names none, so its members are
+    not offered the org connection yet); a node that does not support the field gets the body
+    without it.
+- SandHold through your org: an enrolled member runs `observer sandbox connect --org` and uses the
+  org's SandHold node with no SandHold key. Each call carries a 5-minute token from the org's Agent
+  Access, for that node only, bound to this machine's key; nothing but the connection record is
+  kept. Revoking `use:sandbox` takes effect at the next token. The token issuer is decided again at
+  every use from the organization's signed body in force, and checked again before every token, so a
+  terminal already running stops at its next token once the machine switches organization or
+  leaves, or the body names another node; a body withdrawn outright stops it only when the issuer
+  is not the org server's own origin. A token already issued keeps working until it expires (at
+  most 5 minutes). Unenrolling, or enrolling into another organization from the command line or
+  the dashboard, removes the org connection. A direct sign-in still
+  works unless the organization requires the org connection. `observer sandbox status` and the
+  SandHold card say which connection is used and, when the org one is not available, why (no
+  `use:sandbox`, Agent Access off or unreachable, the key store or the key registration failing,
+  the machine having switched organization, the node not answering or not joined).
+- A SandHold box is created with the hosts it may reach (`[terminal.sandbox] egress_allow_hosts`,
+  narrowed by the organization's list), and its network is read back after the create: a box that
+  got more hosts, an open network where a list was asked for, or a report that does not show its
+  network is deleted and the run refused. Before each keep-alive extension the box's live network
+  is read (the node's network endpoint, not its report, which keeps the create-time list), and a
+  box that has gained hosts, an open network or an allow-by-default since is ended; a read that
+  fails lets the extension through. A list with no hosts left can be used only on the
+  none network tier, and an organization's pin of `egress_allow_hosts` still refuses the internet
+  tier on SandHold.
+- Use SandHold: one click on the SandHold card, or in New Terminal (`observer sandbox use
+  sandhold`), makes SandHold this machine's hosted sandbox. It shows what it will change, then turns
+  on the SandHold component and sandboxed launches, puts `sandhold` first in the backends (so New
+  Terminal starts on it, with the machine's isolation floor asked of the node as a tier) and checks
+  Run in sandbox by default. It changes this machine's own config file in one write that edits only
+  those lines and keeps every other line and comment, and refuses with the reason when your
+  organization's backends setting leaves SandHold out, when your organization manages this machine's
+  components (turn SandHold on in Components there), when the Sandboxes and VMs module is turned
+  off, or when a table it writes is an inline table (`sandbox = { ... }`) or an array of tables
+  (write it as a `[section]` instead). Stop using SandHold (`--undo`) puts back only what it changed
+  and nobody changed since (a comment added on a line counts as a change), so with nothing changed
+  in between the file is back byte for byte, including a `[terminal.sandbox]` header it added (one
+  you put a comment on stays) and a `[components] remove` list in its own place. It never resets
+  your component selection, names what it keeps and why, and says when the sandboxes for your AI
+  apps go off too. A sandbox settings save that leaves out `enabled` or `default_on`
+  now keeps their saved values instead of turning them off. An AI agent cannot make the same changes by
+  hand: guard R-165 refuses it setting the three sandbox keys or adding the SandHold component.
+  Ported from Rahul Raj's SandHold fork.
+- Open in SandHold: the SandHold card's button (`observer sandbox open`) opens the node's portal
+  already signed in. The node gives a link that works once, within 60 seconds, with its code in the
+  address fragment; the key and any token stay on this machine. A node without the link opens at
+  its plain portal with a note. If the browser blocks the new tab, the card says to allow pop-ups.
+  Ported from Rahul Raj's SandHold fork.
+- Agree for a project on the SandHold card, and inline in New Terminal for a hosted row that needs
+  only the agreement. The New Terminal picker now names a row's real isolation tiers, marks rows
+  that need setup or agreement, offers Connect beside an unconnected SandHold row, and starts a box
+  launch without the agent installed on this machine. A hosted run stops faster: the teardown pull
+  skips a tool's scratch folders (`.tmp`, `node_modules`). Ported from Rahul Raj's SandHold fork.
+- Use SandHold and its undo, Open in SandHold and the project agreement are yours: the daemon
+  refuses them when an AI agent's process asks, and guard rule R-165 refuses the routes and the
+  `sandbox use` and `sandbox open` commands for an agent.
+- `observer sandbox run [flags] -- COMMAND` runs one command in a fresh SandHold box and exits with
+  its exit code; `observer sandbox shell` opens an interactive terminal in one. Both use this
+  machine's SandHold connection and the selected component. Your organization's sandbox floors
+  judge the box exactly as they judge a sandboxed terminal on the SandHold row (an org pin of the
+  backends list, isolation, egress, remote backends, regions, refusal audit, full capture, and an
+  org egress host pin, which refuses `--allow` and `--open-network`), and its managed sandbox
+  document applies as every sandbox verb reads it (a backends list without SandHold refuses; the
+  SandHold host list, strict network, org connection, SandHold isolation floor and lifetime caps).
+  This machine's `[terminal.sandbox].min_isolation` is asked of the node as for a terminal. The box
+  is read back, kept alive while the command runs up to the row's lifetime (never past a day) and
+  its minutes booked in the hosted daily ledger; it is deleted at the end unless `--keep`, also
+  when a signal ends it (Ctrl-C or SIGTERM for `run`; SIGTERM or SIGHUP for `shell`, whose
+  Ctrl-C goes to the box).
+  Flags come before the command; anything after it, flags included, goes to the command (so guard
+  reads `run`'s help only before the command). Flags:
+  `--template`, `--isolation`, `--allow`, `--open-network`, `--timeout`, `--keep`. Ported from Rahul
+  Raj's SandHold fork. SANDHOLD-CLI-4.
+- `observer sandbox key` mints a SandHold API key on the connected node for an SDK or a CI job,
+  printed once. Guard asks before an AI agent runs it, in both guard modes; an organization whose
+  managed sandbox document requires the org connection mints no keys on this machine.
+  SANDHOLD-CLI-5.
+- AI app sandbox runs (`apps.sandbox`) are booked in the execution ledger before they run and after
+  they end; a run is held to the ledger's grant, and a ledger that refuses or cannot record a run
+  answers `exec_refused` with nothing run (400 for an invalid limit, 409 for an unknown backend,
+  429 otherwise, 503 when it cannot record); a refused run spends no `runs_per_minute` slot.
+  SANDHOLD-CLI-8.
+
+### Removed
+
+- The opt-in anonymous monthly totals (the community cost aggregate): the `observer aggregate`
+  command, the "Community aggregate sharing" row on the dashboard's You page and its
+  `/api/me/aggregate-share` route, and the `[aggregate_share]` settings. The server that received
+  the totals was taken down on 10 December 2026, and its database, which held one test
+  submission, was deleted: nothing is collected. Versions up to 1.49.0 still contain the command,
+  off by default; if someone runs it there, the request reaches our main server, which answers
+  not found and does not store the totals. Your record of what you sent stays in your own database (the `aggregate_submissions`
+  and `aggregate_consent` tables are kept and no longer read). See
+  `/docs/reference/aggregate-rail`.
+
+### Security
+
+- Org server: SAML sign-in uses `github.com/crewjam/saml` v0.5.2 (GO-2026-6909). A crafted SAML
+  response could crash the sign-in handler, and the assertion's Subject was read without checking
+  its XML namespace. The new version also refuses an assertion that has no audience naming this
+  server or no bearer confirmation. A standard identity provider sends both, so sign-in through
+  Entra, Okta, Google and similar providers is unchanged.
+- Org server: telemetry archive reads use `github.com/andybalholm/brotli` v1.2.7 (GO-2026-6888).
+  A crafted brotli stream could make a read allocate far more memory than it needed.
+- AI gateway: a request that carries a gateway key in its address (path or query) is refused
+  (`key_in_url`) before the address is logged, audited or put in a span. Keys are read from
+  headers only.
+- AI gateway: a request whose body, realtime frames or non-auth headers contain the gateway key
+  it was presented with (an agent that printed its environment into a prompt, where a sandbox
+  node swapped the key in) has every copy replaced with `REDACTED-GATEWAY-KEY` before audit,
+  content capture, guardrails and the forward. It applies to every virtual key; the request is
+  not refused. Gateway keys (`sbo-vk-...`) are now a typed secret (`superbased_gateway_key`) to
+  every scrubber and to the secret policy vocabulary.
+- Guard (R-165, R-167): a request body, method or URL that an HTTP client takes from somewhere the
+  guard did not read now counts as one that carries what the rule guards, so an AI agent cannot
+  pass the sandbox settings editor, the config keys route, an update rollback or the sandbox
+  allow-list that way. It covers curl's `--expand-data` and its siblings, `--variable` from a file,
+  stdin or the environment, `-K`/`--config` and a config file the command's own environment points
+  at (`CURL_HOME`, `XDG_CONFIG_HOME`, `HOME`), all read as a write, and long options abbreviated
+  the way curl up to 8.5.0 reads them (`--upload`, `--conf`); HTTPie and xh reading stdin (a
+  redirect, a process substitution, a descriptor dup, a pipe, or stdin given to the line or a
+  group, unless `-I`/`--ignore-stdin`) or an `@` file, with a heredoc on stdin or a here-string
+  now read as the body; `Invoke-WebRequest` and `Invoke-RestMethod` fed by a pipeline, called
+  with splatted parameters, given `-Body` or `-B` as a variable, or with
+  `$PSDefaultParameterValues` set; wget's `--config`, `WGETRC`, `-e` commands and option
+  prefixes; and, for every client, a body the shell expands before sending (`$X`, `$(...)`,
+  backticks), so a `"dry_run": true` typed beside an expansion no longer passes a teardown. A
+  loopback URL with no scheme, or one built from a curl `--variable` or a variable the line
+  assigns (read as unset where the line does not assign it, with a default's word expanded and
+  the fields an unquoted variable splits into), is now read. The guard does not read `.curlrc`
+  or `.wgetrc`, so a plain GET of a guarded route still passes; instead an agent's write of one
+  that sets a URL, a method or a body is refused (R-165), as is any shell write of one. Ledger
+  SELFAPPR-BODY-1.
+- Guard: an unspaced here-string (`cmd <<<word`) is no longer read as a heredoc, which hid the
+  lines up to the next `word` line from every rule. The descriptor number of a heredoc or an input
+  dup (`3<<EOF`, `<&3`, `{fd}<&3`) is no longer read as an argument or as a command of its own.
+- Guard: a heredoc's delimiter is now the whole word after quote removal, as in bash (`<<EOF-1`,
+  `<<END.`, `<<'EOF'x`, `<<E"O"F`), and a `<<` inside arithmetic (`(( x <<= 1 ))`) is a shift
+  when the parentheses close together as `))` with no quote, backquote or backslash first. The
+  guard used to end the delimiter at its first non-word character, so with no line matching that
+  shorter word the body ran to the end of the input and hid every later command from every rule.
+  `|&` is now read as the pipe it is, and two heredocs on one command's standard input leave its
+  body unknown (bash reads the last). Ledger SELFAPPR-BODY-1.
+- Guard: a shell that reads its program from a heredoc or a here-string on its standard input
+  (`sh <<EOF`, `bash << 'EOF'`, `bash <<< 'cmd'`, with no `-c` program and no script file) now
+  has that program checked like any command line; it used to pass unchecked. The same text given
+  to `cat`, to a script or to a shell that only checks its syntax (`bash -n`) is still data.
+  Ledger SELFAPPR-BODY-1.
+- Guard: a URL is now read the way its client reads the slashes after the scheme. curl takes one
+  to three (`http:/127.0.0.1:8820/...`, `http:///127.0.0.1:8820/...`), and xh, `fetch` in an
+  inline program and the PowerShell web cmdlets also take backslashes
+  (`http://127.0.0.1:8820\api\...`), so these spellings no longer get past R-165, R-167 and
+  R-168. wget and HTTPie, which refuse them, are unchanged. The gap predates this release.
+  Ledger SELFAPPR-BODY-3.
+- Guard: the network rules (R-174 to R-176), the download-then-run check (R-170) and `url_domain`
+  rules now read a URL's host as its client reads the slashes after the scheme (curl
+  `http:///169.254.169.254/`, `dict:/`, a `-x` proxy, git `http:///`, xh and PowerShell
+  backslashes). wget and HTTPie are unchanged. The gap predates this release. Ledger NETRULE-2.
+- Guard: curl URL globs, bare PowerShell `curl` and xh/HTTPie shorthands are read. SELFAPPR-BODY-4.
+- Guard: an empty port (`http://169.254.169.254:/`) no longer hides a host. Ledger NETRULE-2.
+- Guard: a `url_domain` IP literal matches the address in any spelling. Ledger NETRULE-2.
+- Guard: a percent-encoded host is read decoded, an encoded dot included (`169%2e254%2e169%2e254`);
+  one that does not decode is denied where a client dials it. A host that starts with a variable
+  is not denied; the literal host before a cmd `%NAME%` (`169.254.169.254%X%latest`), a port
+  reference included (`169.254.169.254:%P%`), is read, and a fullwidth or small percent sign in a
+  host is denied where a client dials it. An allow-list never counts a host holding a variable
+  (`github.com%X%evil.org`, `$X.github.com`) as listed. NETRULE-3.
+- Guard: the network rules read git `url.<base>.insteadOf` and `pushInsteadOf` bases. NETRULE-3.
+- Guard: the network rules read `http_proxy`, `https_proxy`, `all_proxy`, `ftp_proxy` and
+  `GIT_CONFIG_KEY_<n>` wherever the line sets them, in every POSIX, csh, fish, cmd and PowerShell
+  setter, each value once per line. NETRULE-3.
+- Guard: curl `--expand-*` URLs are read; a host left as an unresolved curl variable is denied. NETRULE-3.
+- Guard: curl `--expand-*` expansions and URL globs are bounded by the line's read budget; past it a
+  host is denied. NETRULE-3, SELFAPPR-BODY-4.
+- Guard: git's per-verb options (`push -u`, `ls-remote -b`) no longer hide the remote, and
+  `push --repo` is read. NETRULE-2.
+- Guard: R-170 reads every scheme curl fetches (`tftp`, `sftp`, ...), not only http/ftp. NETRULE-2.
+- Guard: R-168 asks before an agent's shell runs `observer sandbox run` or `observer sandbox shell`,
+  and R-165 asks before it mints a key with `observer sandbox key`, in both guard modes. Help is
+  read through each verb's own flags, as its flag parser reads them: a help flag after
+  `--shell`, `--template`, `--name` or another flag that takes a value is that value (`sandbox key
+  --name --help` mints a key named `--help`), and a help flag after the command `sandbox run`
+  runs is the command's, so neither makes the line help. `-h` and `--help` are one flag, the last
+  setting winning, so `-h --help=false` runs the command and is asked about. SANDHOLD-CLI-4,
+  SANDHOLD-CLI-5.
+- A terminal run's end reason ships to your organization as its code only; a hosted refusal's detail
+  stays on this machine. SANDHOLD-CLI-3.
+- Guard: a drive-relative Windows path (`C:observer.exe`, and what a POSIX shell makes of an
+  unquoted `C:\observer.exe`) names its program, so every rule reads it as that program.
+  SANDHOLD-CLI-12.
+- Guard (R-165): the SandHold commands an agent may not run (`observer sandbox open`, `use`,
+  `connect`, `disconnect`, `profiles create|edit|dup|rm`, `secrets set|rm`, `hosted adopt`,
+  `observer apps sandbox token mint|revoke`) read help through their own flags too: a help flag
+  after `--page`, `--host`, `--etag`, `--image`, `--profile` or another flag that takes a value is
+  that value, so `sandbox open --page --help` (which minted a signed-in portal link) and `sandbox
+  secrets set NAME --host --help` (which sent the value) are flagged and denied, not passed as
+  help. `observer sandbox open` also refuses a page whose segment starts with a dash.
+  SANDHOLD-CLI-13.
+- Guard (R-165, R-168): a single-dash group is read one letter at a time, as the CLI's flag parser
+  reads it: `-hh=false` is `-h` then `-h=false`, so `observer sandbox open --no-browser -h
+  -hh=false`, `sandbox secrets rm NAME -h -yh=false`, `sandbox key -h -hh=false` and `sandbox run
+  -h -hh=false sh -c id` run the command and are flagged and denied or asked about, while `-hh` and
+  `-yh` print help and pass. SANDHOLD-CLI-14.
+- Guard (R-165, R-167, R-168): a flag before or between a command's words no longer hides the
+  command. The guard now takes the command's words out of the line before reading its flags, as
+  the CLI does, so in `observer --no-browser --config sandbox open c.toml` (which printed a
+  signed-in portal link) the root gives `--no-browser` the word `--config`, and the line is flagged
+  and denied; in `observer sandbox --keep --config run -h sh -c id` run's own `--config` takes
+  `-h`, so sh runs and the line is asked about. This closes a hole every R-165 command row had
+  since OSH-141. SANDHOLD-CLI-14.
+- Guard (R-165, R-167, R-168): the guard reads the line again at each level of a command's path
+  with that level's flags, as the CLI does, so a flag the root does not know but a level below
+  declares no longer hides the command: `observer --json confirm terminals pend-1` (which confirmed
+  a held launch) is asked about, and `observer --token-stdin keys aigateway mint` is flagged and
+  denied. SANDHOLD-CLI-15.
+- Guard (R-168): every launch command reads help through its own flags, so a help flag right after
+  one of its flags that takes a value is that value: `observer launch --model --help --model
+  sonnet codex` (which launched codex), `observer ide --proxy -h --proxy on code` and the same
+  shape on `benchmark run`, `cloud-session worker run`, `sandbox org-shell resume` and `security
+  assess box` are asked about, not passed as help. A launcher verb reads only its own flags:
+  `observer claude --model --help` prints help and passes, `observer claude --proxy --help`
+  launches claude and is asked about, and `observer claude --observer-sandbox <profile> --help`,
+  which builds a sandbox, is asked about. The launcher verbs' aliases (`observer agy`,
+  `antigravity`, `commandcode`, `interpreter`, `kimi-code`, `kiro-cli`, `poolside`), which launched
+  with the guard allowing them, are asked about like their verbs; the guard takes them from the
+  registry, which keeps the one list. SANDHOLD-CLI-15.
+- Guard (R-165, R-167): a command the guard lets through only for a preview, or stops only for a
+  consent flag, reads that flag through the command's own flags, as the CLI's flag parser reads it.
+  `observer guard enable --enforce=false`, `--enforce=0` and `--config --enforce --config <file>`
+  (which wrote observe mode), `observer security iac install --engine --plan --engine trivy --yes`
+  (which downloaded Trivy on the size consent) and `observer security assess box --steps --config
+  --consent` (the person's consent tick) are flagged and denied. `--apply=false`, `--yes=false`
+  and `--accept=false` are not set, so those lines only report and pass, and so does a line that
+  asks one of these commands for help. SANDHOLD-CLI-16.
+
+### Fixed
+
+- Closing a dashboard terminal no longer signals a process group that is gone. Once the terminal's
+  shell has exited, its group is signalled only while no process holds the shell's id and the
+  group still has members (a job the shell left running, which is still ended), so a later group
+  that reuses the id is never signalled.
+- The hook doctor (`observer doctor --hooks` and the Security page's Coverage tab) no longer calls
+  a hook entry that runs a bare `observer`, found through PATH, stale when it runs from a folder
+  under a temporary directory.
+- The public source tree's own `go test ./...` passes. Tests that read files only the private tree
+  carries now skip on the public tree.
+- AI gateway: the Routes page's dry run has an X-SBO-Upstream header field beside the lane, and
+  its lane step says when the lane came from the header, which plans the call there but never
+  keeps it there. Four AI gateway fixes from the same review were already in 1.49.0, made again by
+  a later review round: an app's `sdk:read` key reads only the calls its own app's key made, not
+  another app's call inside its trace; the dry run keeps the header apart from the path lane, so it
+  no longer reports a pin the gateway does not apply; a downgrade that cannot claim every model
+  access grant it needs gives back the grant uses it already claimed; and the Routes page's note on
+  unattributed downgrades again names both causes.
+- AI gateway: a chat call to an OpenAI reasoning model (GPT-5 or o-series, such as `gpt-5-nano` or
+  `o3`) that names no output cap now works. The gateway added `max_tokens`, which these models
+  refuse with a 400, so the Setup page's own example failed on every call, streamed or not; it now
+  adds `max_completion_tokens` for them and `max_tokens` for every other model. F-01.
+- `observer dashboard` run without the daemon reads this machine's enrolment, as `observer start`
+  does, so Messages, Requests and Privacy's sharing keys show it. It runs no push. From Rahul Raj's
+  SandHold fork.
+- A sandboxed launch on a managed node no longer reports an org policy tamper: the org lock leaves
+  the run's empty `governance-exceptions.json` placeholder (any other content is still removed and
+  reported). SANDHOLD-CLI-1.
+- A run id, handle or workspace id never starts with `-`, so `observer terminals stop <id>` no
+  longer fails as an unknown flag; an older id goes after `--`. SANDHOLD-CLI-2.
+- A hosted launch refused before its agent started records why (`launch_refused` with the reason)
+  in `observer launch`, `observer terminals show` and the run's end line, and no NUL byte from the
+  box reaches the terminal. SANDHOLD-CLI-11.
+- A SandHold run shows and stores the tier, network and target the node made, not the row's floor
+  class; `observer terminals stop` answers once the run has left running, and `observer sandbox
+  status` lists the node's tiers. SANDHOLD-CLI-6.
+- `observer launch --detach --wait session` and `observer terminals wait --for session` refuse a
+  hosted box run, which never sends a session id, instead of waiting until the timeout.
+  SANDHOLD-CLI-7.
+- A hosted run's teardown no longer walks or pulls a tool's `.tmp` and `node_modules` (Codex's plugin
+  catalogue held a stopped run for minutes). SANDHOLD-CLI-9.
+- A sandbox row this machine is signed in to no longer says it needs a sign-in. SANDHOLD-CLI-10.
+- The watcher picks up writes and new session files on a slow file system however many old
+  session files the machine knows. A WSL2 daemon watching Windows files under `/mnt/c` checked
+  every known file on every poll (about 13 s a pass for 6,700 files) and found a new file only in a
+  full scan minutes apart, so a Codex Desktop session showed up about 5 minutes late. At the
+  default 2 second poll, each poll now checks the files written in the last 30 minutes (up to 256)
+  and the SQLite stores, and every other known file comes round every 30 seconds while there are up
+  to about 7,700 of them (proportionally later beyond that): about 400 checks a poll for 6,000 idle
+  files, against 6,000 before. On DrvFs a check takes 2 to 4 ms, so such a poll takes about 0.8 to
+  1.7 s; a poll that runs past the 2 seconds is not cut short, and the next one starts when it
+  ends, so every file comes round later in proportion. A listing of the watch folders every 10
+  seconds finds new session files and hands the poller at once the files of a watch folder that
+  appeared later and, once the start-up scan has finished, files no poll covered yet (a store with
+  no rows yet). The listing re-tests only files it has not listed before, and Codex and a Claude
+  Code profile moved with `CLAUDE_CONFIG_DIR` resolve their watch folders once a listing instead of
+  once a file (such a listing took 27 to 68 s on DrvFs). The full scan runs 5 minutes after the
+  previous one ended, as a safety net. On a WSL2 test machine with 6,000 session files, a new Codex
+  session was picked up in 9 s (534 s before) and appends in under 2 s.
+- The dashboard's Projects page loads quickly on a large database again. Its project list counted
+  each project's sessions in the time window with a query that re-read the project's whole window
+  once for every session, so on a node with millions of actions the page could time out. The count
+  now looks up each session's own actions; the numbers are the same. PROJ-PERF.
+- Cost totals are faster to work out when some models are not listed exactly in the price table
+  (for example a name with a provider prefix, or a model it cannot price at all). For every such row
+  the table rebuilt and sorted its whole list of model families; it now builds the list once. The
+  Cost, Overview and Projects pages load faster; the prices are the same. PROJ-PERF.
+- The guard reads an assignment that appends (`NAME+=value`) the way it reads `NAME=value`. Bash
+  runs `X+=1 cmd` as `cmd`, but the guard took `X+=1` for the command, so no rule about the command
+  saw it: `X+=1 observer guard disable` and `X+=1 git push --force origin main` were allowed, also
+  after `&&`, before `;`, in a pipeline or in a subshell. Such a line now gets the verdict it gets
+  without the prefix, and a rule that reads an assigned name, such as R-116's HOME, proxy and CA
+  names, reads `HOME` for `HOME+=...`. The same holds for a prefix with a subscript (`X[0]=1 cmd`),
+  which bash calls not a valid identifier but still runs `cmd` after, and for a word that `env` or
+  `sudo` takes as an assignment whatever its name (`env 1X=2 cmd`, `env A-B=1 cmd`). The body of a
+  function definition is read too: the guard took the header (`f(){`, `f()`, `function`) for the
+  command, which hid the body's first command from every rule, so `f(){ observer guard disable; }; f`
+  was allowed. Every command in the body now gets the verdict it gets on its own, because the line
+  can call the function, and a `local`, `declare` or `export` in the body counts as at top level.
+- `observer telemetry show` reports what the running daemon decides, read from the daemon itself.
+  It used to work the answer out in the shell it ran in, so with `OBSERVER_TELEMETRY=off` set only
+  in that shell it said nothing was sent while a daemon started without it kept sending. It now
+  says when the shell and the daemon differ (restart the daemon with the variable set to stop
+  sending), and when it cannot reach the daemon it says its answer is this shell's and that it
+  cannot tell what is being sent.
+
 ## [1.49.0] - 2026-12-05
 
 Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code

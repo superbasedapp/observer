@@ -282,6 +282,12 @@ func TestHostedRowsListTheCustodyStep(t *testing.T) {
 		if row.Iso.Location != vocab.LocationRemote || row.Maturity == sandboxbackend.MaturityPlanned || id == sandboxbackend.BackendOpenShellOrg {
 			continue
 		}
+		// Private fork: the SandHold row offers no dashboard setup
+		// (connecting is `observer sandbox connect`); its custody verdict
+		// and consent are asked at the first launch.
+		if id == sandboxbackend.BackendSandHold {
+			continue
+		}
 		at, consent := -1, -1
 		for i, s := range row.Setup {
 			switch s {
@@ -365,6 +371,11 @@ func TestHostedAcceptedSourcesMatchTheLaunch(t *testing.T) {
 	// Every vendor row takes the box-side clone with the gates open on the
 	// internet tier (lane CLONE, item H7).
 	for _, id := range sandboxremote.VendorIDs() {
+		// Private fork: the SandHold row takes the live upload only (no
+		// Deliveries): a box-side clone on a SandHold node is not checked yet.
+		if id == sandboxremote.VendorSandHold {
+			continue
+		}
 		if listed, _, _ := hostedAcceptedSources(id, vocab.TierInternet, open); !slices.Contains(listed, "clone-remote") {
 			t.Errorf("%s does not offer clone-remote: %v", id, listed)
 		}

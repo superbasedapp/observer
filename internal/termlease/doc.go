@@ -4,8 +4,8 @@
 //
 //   - WriterGrant — the unforgeable proof that the full §4.δ conjunction held.
 //     It carries an unexported sentinel so no caller outside this package can
-//     fabricate an authorized grant (the same structural pattern as
-//     internal/aggregateclient's Gate). termsession's AcquireWriterRemote
+//     fabricate an authorized grant (the same structural pattern the
+//     retired aggregate rail's consent Gate used). termsession's AcquireWriterRemote
 //     accepts ONLY a valid WriterGrant, which makes the conjunction
 //     structurally impossible to bypass, not merely documented.
 //

@@ -271,6 +271,7 @@ function PathStrip({
             <button
               type="button"
               onClick={() => setSel(r.span.span_id)}
+              aria-current={sel === r.span.span_id ? "true" : undefined}
               className={`rounded-1 border px-1.5 py-0.5 ${
                 sel === r.span.span_id
                   ? "border-accent bg-accent-soft text-accent"
@@ -405,6 +406,7 @@ function EvalChipRow({
           <button
             type="button"
             onClick={() => setOpen(open === i ? null : i)}
+            aria-expanded={open === i}
             className={`rounded-pill border px-2 py-0.5 text-[11px] ${EVAL_BUTTON_CLASS[evalLabelVerdict(ev.label)]}`}
           >
             {ev.name}: {ev.label}
@@ -505,6 +507,7 @@ function SpanNode({
       <button
         type="button"
         onClick={() => setSel(span.span_id)}
+        aria-current={sel === span.span_id ? "true" : undefined}
         style={{ paddingLeft: depth * 16 + 8 }}
         className={`flex w-full items-center gap-2 rounded-1 py-1 pr-2 text-left text-[12px] ${
           sel === span.span_id ? "bg-accent-soft text-accent" : "text-fg-2 hover:bg-bg-3"
@@ -777,6 +780,7 @@ function PrettyRawToggle({ mode, onChange }: { mode: "pretty" | "raw"; onChange:
           key={m}
           type="button"
           onClick={() => onChange(m)}
+          aria-pressed={mode === m}
           className={`rounded px-1.5 py-0.5 ${mode === m ? "bg-bg-4 text-fg-0" : "text-fg-3 hover:text-fg-1"}`}
         >
           {m}
@@ -896,6 +900,7 @@ function Timeline({
             key={span.span_id}
             type="button"
             onClick={() => setSel(span.span_id)}
+            aria-current={active ? "true" : undefined}
             className="flex w-full items-center gap-2 rounded-1 py-1 pr-2 text-left hover:bg-bg-3"
           >
             <span

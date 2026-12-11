@@ -173,7 +173,6 @@ var grandfathered = map[string]bool{
 	"core":                               true,
 	"demo":                               true,
 	"edge":                               true,
-	"egress.aggregate-share":             true,
 	"egress.pricing-feed":                true,
 	"export.otel":                        true,
 	"guard":                              true,

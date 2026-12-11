@@ -250,19 +250,19 @@ func TestImages(t *testing.T) {
 // TestDigestMixesCatalogVersion pins the digest to the catalog version
 // (3 since lane SEC-F2B, 4 since lane GATES-SEC, 5 since wave 17's
 // org.vendorconn, org.sandbox, org.coding, org.agent-config and org.entities
-// rows): a version bump changes every binary's components digest once, the
-// release-note line.
+// rows, 6 since v1.49.1 removed egress.aggregate-share): a version bump
+// changes every binary's components digest once, the release-note line.
 func TestDigestMixesCatalogVersion(t *testing.T) {
-	if CatalogVersion != 5 {
-		t.Fatalf("CatalogVersion = %d; the wave 17 bump is 5", CatalogVersion)
+	if CatalogVersion != 6 {
+		t.Fatalf("CatalogVersion = %d; the v1.49.1 bump is 6", CatalogVersion)
 	}
 	ids := []string{"core", "security", "security.provenance"}
-	h := sha256.Sum256([]byte("sbo-components-v5\ncore\nsecurity\nsecurity.provenance"))
+	h := sha256.Sum256([]byte("sbo-components-v6\ncore\nsecurity\nsecurity.provenance"))
 	if got := Digest(ids); got != hex.EncodeToString(h[:]) {
-		t.Fatalf("digest %s does not mix in catalog v5", got)
+		t.Fatalf("digest %s does not mix in catalog v6", got)
 	}
-	v4 := sha256.Sum256([]byte("sbo-components-v4\ncore\nsecurity\nsecurity.provenance"))
-	if Digest(ids) == hex.EncodeToString(v4[:]) {
-		t.Fatal("the digest still reads as catalog v4")
+	v5 := sha256.Sum256([]byte("sbo-components-v5\ncore\nsecurity\nsecurity.provenance"))
+	if Digest(ids) == hex.EncodeToString(v5[:]) {
+		t.Fatal("the digest still reads as catalog v5")
 	}
 }

@@ -69,7 +69,7 @@ func TestTerminalSandboxConfigGetDefaults(t *testing.T) {
 	if got.ConfirmToken == "" || !got.ConfigWritable || !got.RestartRequiredOnSave {
 		t.Fatalf("honesty fields missing: %+v", got)
 	}
-	if got.Sandbox.Enabled || got.Sandbox.Backend != "bwrap" || got.Sandbox.HomeMode != "tmpfs" || got.Sandbox.PrepTimeoutSeconds != 300 {
+	if (got.Sandbox.Enabled == nil || *got.Sandbox.Enabled) || got.Sandbox.Backend != "bwrap" || got.Sandbox.HomeMode != "tmpfs" || got.Sandbox.PrepTimeoutSeconds != 300 {
 		t.Fatalf("sandbox defaults = %+v", got.Sandbox)
 	}
 	if got.Sandbox.RemoteAllowedHosts == nil || got.Sandbox.MaskPaths == nil || got.Sandbox.ExtraROBinds == nil || got.Sandbox.ExtraRWBinds == nil {
@@ -234,5 +234,47 @@ func TestTerminalSandboxConfigEgressAllowCIDRsRoundTrip(t *testing.T) {
 	}
 	if got := load().EgressAllowCIDRs; len(got) != 0 {
 		t.Fatalf("an explicit empty list did not clear: %v", got)
+	}
+}
+
+// TestTerminalSandboxConfigPutKeepsUnsentSwitches: a save that omits
+// enabled and default_on (or sends null) keeps the saved values, the way
+// an omitted backends list keeps the saved order (SANDHOLD-USE-2). Before,
+// a `{}` body turned sandboxed launches off.
+func TestTerminalSandboxConfigPutKeepsUnsentSwitches(t *testing.T) {
+	for _, body := range []string{
+		`{}`,
+		`{"home_mode":"tmpfs"}`,
+		`{"enabled":null,"default_on":null}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			s, h := newManageServer(t)
+			if code, out := putSandboxConfig(t, h, `{"enabled":true,"default_on":true,"backends":["bwrap"]}`); code != http.StatusOK {
+				t.Fatalf("first PUT = %d: %v", code, out)
+			}
+			if code, out := putSandboxConfig(t, h, body); code != http.StatusOK {
+				t.Fatalf("PUT %s = %d: %v", body, code, out)
+			}
+			cfg, err := config.Load(config.LoadOptions{GlobalPath: s.opts.ConfigPath})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.Terminal.Sandbox; !got.Enabled || !got.DefaultOn || len(got.Backends) != 1 {
+				t.Fatalf("PUT %s reset the saved switches: enabled=%v default_on=%v backends=%v", body, got.Enabled, got.DefaultOn, got.Backends)
+			}
+		})
+	}
+	// Sending them still turns them off.
+	s, h := newManageServer(t)
+	putSandboxConfig(t, h, `{"enabled":true,"default_on":true}`)
+	if code, out := putSandboxConfig(t, h, `{"enabled":false,"default_on":false}`); code != http.StatusOK {
+		t.Fatalf("PUT off = %d: %v", code, out)
+	}
+	cfg, err := config.Load(config.LoadOptions{GlobalPath: s.opts.ConfigPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Terminal.Sandbox.Enabled || cfg.Terminal.Sandbox.DefaultOn {
+		t.Fatalf("an explicit false did not save: %+v", cfg.Terminal.Sandbox)
 	}
 }

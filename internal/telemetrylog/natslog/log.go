@@ -397,7 +397,21 @@ func (l *Log) Subscribe(ctx context.Context, spec telemetrylog.ConsumerSpec) (te
 	if err != nil {
 		return nil, fmt.Errorf("natslog.Subscribe: %w", err)
 	}
-	ci := cons.CachedInfo()
+	// Read the identity back from a FRESH server Info, not the upsert response
+	// cache: for a durable restored from disk by an engine restart, the upsert
+	// response's Created can disagree with the live consumer (observed with
+	// nats.go v1.53.1 against an embedded nats-server: the response stamps
+	// Created at restore time while Info keeps the original creation). The
+	// identity guard in natsConsumer.Fetch re-reads Info on EVERY fetch, so the
+	// snapshot captured here must come from the same source of truth — or the
+	// very first fetch fails closed with "reattach required" forever (no
+	// reattach path exists above this layer). A consumer genuinely replaced
+	// between this Info and the first Fetch still trips the guard: the stream
+	// name, MaxAckPending credit, and Created equality are all re-checked.
+	ci, err := cons.Info(subCtx)
+	if err != nil {
+		return nil, fmt.Errorf("natslog.Subscribe: durable identity read-back: %w", mapTransportErr(err))
+	}
 	if ci == nil || ci.Created.IsZero() || ci.Stream != l.opts.Stream || (spec.MaxAckPending > 0 && ci.Config.MaxAckPending != spec.MaxAckPending) {
 		return nil, fmt.Errorf("natslog.Subscribe: durable identity/credit read-back differs")
 	}

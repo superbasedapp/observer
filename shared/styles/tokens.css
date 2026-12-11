@@ -324,17 +324,24 @@
   --brand-blueprint-ink: #ffffff;
   --brand-blueprint-soft: rgba(38, 71, 232, 0.08);
 
-  --accent: #4763ed;
+  /* Text-grade semantic colours (a11y pass 2026-12-07): accent, success,
+     warn and danger are used as 11-12px TEXT (text-accent / text-success /
+     text-warn / text-danger, and on their -soft fills), so each was darkened
+     minimally (same hue, HSL lightness only) to clear WCAG AA 4.5:1 on every
+     bg-0..bg-4 surface and on its own -soft fill. Was: accent #4763ed (4.31
+     on bg-4, 4.30 on accent-soft), success #10b981 (2.23), warn #d97706
+     (2.80), danger #e53e3e (3.62). White on the solid fills now clears 5.4:1. */
+  --accent: #3957ec;
   --accent-strong: #3850dd;
   --accent-soft: rgba(71, 99, 237, 0.1);
   --accent-ring: rgba(71, 99, 237, 0.25);
   --on-accent: #ffffff;
 
-  --success: #10b981;
+  --success: #0a7954;
   --success-soft: rgba(16, 185, 129, 0.1);
-  --warn: #d97706;
+  --warn: #9f5704;
   --warn-soft: rgba(217, 119, 6, 0.1);
-  --danger: #e53e3e;
+  --danger: #cc1c1c;
   --on-danger: #ffffff;
   --danger-soft: rgba(229, 62, 62, 0.1);
   --info: #2563eb;

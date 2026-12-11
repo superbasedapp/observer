@@ -185,6 +185,9 @@ var ErrLaunchSandboxRequired = dashapi.ErrLaunchSandboxRequired
 // ErrLaunchSetupInFlight re-exports dashapi.ErrLaunchSetupInFlight.
 var ErrLaunchSetupInFlight = dashapi.ErrLaunchSetupInFlight
 
+// ErrLaunchSetupOpen re-exports dashapi.ErrLaunchSetupOpen.
+var ErrLaunchSetupOpen = dashapi.ErrLaunchSetupOpen
+
 // ErrLaunchShellDisabled re-exports dashapi.ErrLaunchShellDisabled.
 var ErrLaunchShellDisabled = dashapi.ErrLaunchShellDisabled
 

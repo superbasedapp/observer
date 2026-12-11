@@ -138,6 +138,13 @@ func TestObsAdmissionWireShape(t *testing.T) {
 		// orgcontract.ValidLinkedVerdictID's form, like VerdictID. Neither is
 		// stripped in composeObsAdmission.
 		"CriterionDetail": true, "LinkedVerdictID": true,
+		// v1.49.1 finding E2E-13 (server pg 0701), on an org verdict record
+		// only (a node never sets them and ingest's nodeAdmission stores
+		// NULL on a push): the model NAMES the request named, the subject
+		// allow.models judged, bounded by orgcontract.VerdictModels (trimmed,
+		// control characters dropped, length and count capped), and whether
+		// they were recorded. A model name, never request text.
+		"Models": true, "ModelsRecorded": true,
 	}
 	// Gated: PII / prose — ship ONLY under shipsRawContent() (stripped in
 	// composeObsTiers otherwise).

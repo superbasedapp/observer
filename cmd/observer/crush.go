@@ -110,7 +110,7 @@ func newCrushCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
-	cmd.Flags().StringVar(&crushPath, "crush-path", "", "Path to the crush binary (default: resolve `crush` on PATH)")
+	cmd.Flags().StringVar(&crushPath, "crush-path", "", "Path to the crush binary (default: resolve 'crush' on PATH)")
 	registerDocAssistedFlags(cmd, "crush", &fork)
 	attach, noAttach = registerAttachFlags(cmd, "crush")
 	return cmd

@@ -57,7 +57,7 @@ import (
 //
 // Limits, stated plainly. The check is on DIRECT imports and on the package
 // that holds the dial: a package that reaches the network only by calling a
-// lane (for example internal/aggregatesvc calling internal/aggregateclient)
+// lane (for example internal/cloudgateway calling internal/cloudclient)
 // is composition, and the lane row's gate is what governs it. Third-party
 // modules that dial internally (for example the D-Bus client under the
 // keyring) are reached through a module package and are not listed on their
@@ -120,21 +120,35 @@ var egressLanes = []egressLane{
 		ID: "cloud.client", Pkg: "internal/cloudclient", Kind: egressRemote,
 		Reaches:  "the Observer Cloud API at the configured cloud base URL, including organization discovery for `observer connect` with no address (GET /v1/orgs, POST /v1/orgs/personal:ensure; ledger IND-2) and the connect request (POST /v1/connect/requests with the device public key and machine description, GET /v1/connect/requests/{id} with a proof of possession; ledger ONB-5)",
 		Triggers: []egressTrigger{trigUserCommand, trigDaemonLoop},
-		Gate:     "reachable only through internal/cloudgateway, which checks a live consent receipt fail-closed (sign-in, and discovery from `observer connect` with no server and no company pre-set, are the user's own command); the daemon tickers are opt-in and only spawn the CLI",
-		Pins:     []string{"cloud_egress_test.go"},
+		Gate:     "reachable only through internal/cloudgateway: a cloud intelligence feature needs a live consent receipt for its purpose, checked fail-closed (sign-in, and discovery from `observer connect` with no server and no company pre-set, are the user's own command; the daemon tickers are opt-in and only spawn the CLI); usage telemetry is the one feature gated differently, by the telemetry decision and not by a cloud intelligence receipt (see telemetry.rail)",
+		Pins:     []string{"cloud_egress_test.go", "telemetry_egress_test.go"},
+	},
+	{
+		// Usage telemetry (BR-10, contract shared with observer_reporter).
+		// This row is the feature's one description; its calls leave from
+		// three packages: this one sends batches to a self-hosted reporter,
+		// cmd/observer makes the reporter's register and consent calls, and
+		// internal/cloudgateway carries everything sent to SuperBased Cloud.
+		ID: "telemetry.rail", Pkg: "internal/telemetry", Kind: egressRemote,
+		Reaches: "one of two destinations, never both. (1) SuperBased Cloud at [telemetry].endpoint (default https://cloud.superbased.app), through internal/cloudgateway under this machine's cloud device key, no account: GET /v1/auth/nonce, POST /v1/telemetry/exchange (the first one creates the server's record for this machine), GET /v1/telemetry/config, POST /v1/telemetry/ingest (content-free batches), POST /v1/telemetry/consent, GET and DELETE /v1/telemetry/me, POST /v1/telemetry/revoke, GET, POST and DELETE /v1/telemetry/link, POST /v1/telemetry/link/join, DELETE /v1/telemetry/link/machines/{id}, GET, POST and DELETE /v1/telemetry/view-tokens. " +
+			"(2) A self-hosted reporter at [telemetry].endpoint, once `observer telemetry register` stored an install token: POST /v1/register (from cmd/observer, the register command), POST /v1/ingest and GET /v1/consent/config (from this package), POST /v1/consent and POST or DELETE /v1/consent/deep (from cmd/observer, a consent change)",
+		Triggers: []egressTrigger{trigDaemonLoop, trigUserCommand, trigUserAction},
+		Gate: "the one telemetry decision (internal/telemetrygate), asked before every send: nothing while the OBSERVER_TELEMETRY kill switch is on, [telemetry].enabled is false or the tier is off; on a machine not signed in to SuperBased Cloud it is on by default at the content-free baseline tier, but only after the one-time notice was shown to the person and recorded (a terminal, the dashboard or VS Code); on a signed-in machine it sends only with a consent the person recorded (`observer telemetry consent` or the dashboard switch); a tier above baseline always needs a recorded consent, and the server's ceiling can only lower the tier. " +
+			"The person's own actions (data, delete, view tokens, linking) never create the server's record while telemetry is off, and stop under the kill switch, except deleting a record the server holds; `consent off` on a machine the server holds nothing for stays local",
+		Pins: []string{"telemetry_egress_test.go"},
 	},
 	{
 		ID: "cloud.gateway", Pkg: "internal/cloudgateway", Kind: egressRemote,
 		Reaches:  "the Observer Cloud API, through internal/cloudclient; its Bootstrap family also lists the account's organizations and ensures its personal org (GET /v1/orgs, POST /v1/orgs/personal:ensure) for `observer connect` with no address, and creates and polls the connect request (POST /v1/connect/requests, GET /v1/connect/requests/{id}; ledger ONB-5)",
 		Triggers: []egressTrigger{trigUserCommand, trigDaemonLoop, trigUserAction},
-		Gate:     "the consent seam itself: no feature request without a live grant for the purpose; the Bootstrap family (sign-in, logout, deletion, organization discovery) is authorized by the user's own command (R2 F10), and discovery is called only by `observer connect` with no server and no company pre-set, never by a daemon loop (ledger IND-2)",
-		Pins:     []string{"cloud_egress_test.go"},
+		Gate:     "the consent seam itself: no cloud intelligence feature request without a live grant for the purpose; the Bootstrap family (sign-in, logout, deletion, organization discovery) is authorized by the user's own command (R2 F10), and discovery is called only by `observer connect` with no server and no company pre-set, never by a daemon loop (ledger IND-2); the telemetry lane is gated by the live telemetry decision its caller supplies, re-checked before every send, not by a cloud intelligence grant, and its Own* calls are the person's own actions (telemetry.rail)",
+		Pins:     []string{"cloud_egress_test.go", "telemetry_egress_test.go"},
 	},
 	{
 		ID: "org.client", Pkg: "internal/orgclient", Kind: egressRemote,
 		Reaches:  "the one org server the node is enrolled with: push, signed policy, pricing, budget and display pulls, update manifests and artifacts from the org mirror, the org server's security relay lookup on a managed node (install gate queries, public package names only), and, on a managed node whose org's signed security policy sets package_lookup = org_mirror, the org mirror's advisory shard objects (GET /api/agent/security/shards/<Set>/index|obj/<sha256>: content-addressed digests chosen from short hash prefixes of package names, never a name, version, path or code; lane RM-3), and the org server's AI gateway admin routes under /api/org/ai-gateway/ for `observer aigateway` and its MCP tools, with an admin API token the user supplied (stdin, an owner-only file, OBSERVER_ORG_API_TOKEN or the keychain; lane AIGW-D, ledger AIGWCLI-1)",
-		Triggers: []egressTrigger{trigDaemonLoop, trigUserCommand, trigAIClient},
-		Gate:     "enrolment: no org URL or credential exists until `observer org enroll`; the AI gateway admin calls also need an organization admin API token the user supplied (the MCP tools read it from the keychain only, and are off unless [aigateway].mcp_tools is on), reach only the /api/org/ai-gateway/ prefix and follow no redirect",
+		Triggers: []egressTrigger{trigDaemonLoop, trigUserCommand, trigAIClient, trigUserAction},
+		Gate:     "enrolment: no org URL or credential exists until `observer org enroll`; the dashboard's own reads of the enrolled org (the Requests page's GET /api/requests lists this member's org requests, ListMyOrgRequests) run when a person opens that page, in the daemon's dashboard and in the standalone `observer dashboard` alike; the AI gateway admin calls also need an organization admin API token the user supplied (the MCP tools read it from the keychain only, and are off unless [aigateway].mcp_tools is on), reach only the /api/org/ai-gateway/ prefix and follow no redirect",
 	},
 	{
 		ID: "org.client.gen", Pkg: "internal/orgclient/gen", Kind: egressRemote,
@@ -195,6 +209,18 @@ var egressLanes = []egressLane{
 		Reaches:  "Vercel's REST API (api.vercel.com, the team- and project-scoped sandbox paths), over HTTPS with no redirects",
 		Triggers: []egressTrigger{trigUserAction},
 		Gate:     "a user-launched sandboxed terminal on the vercel-sandbox row (listed in backends, the terminals.sandbox.vercel component active, consent recorded) or a user's confirm in the leftover-box list (I6); the probe never calls it",
+		Pins:     []string{"sandbox_remote_egress_test.go"},
+	},
+	// The SandHold row (SandHold phase 1): the node a user named with
+	// `observer sandbox connect` (or SANDHOLD_URL). Sign-in, whoami, targets
+	// and key revocation from the connect commands and the SandHold card,
+	// and a sandboxed run's sandbox, files, commands, keep-alive and
+	// terminal from the hosted host helper; the probe never calls it.
+	{
+		ID: "sandbox.remote.sandhold", Pkg: "internal/sandboxremote/sandhold", Kind: egressRemote,
+		Reaches:  "the SandHold node the user named (its /v1 device sign-in, whoami, targets, the account's plan (/v1/offer) and key revocation; the advisor (/v1/advise) on the Sandboxes tab; for a run, its sandboxes, the timeout extension, the box's network report and its live network, files, streamed exec and the pty WebSocket with its pipe mode), over HTTPS and WSS (plain http and ws for localhost only) with no redirects; a saved key is sent only to the node that issued it, in a header, never in an address. An org connection (`connect --org`, phase 3) sends no key: each call carries a 5-minute token from the org's Agent Access STS, minted for that node's exact address and DPoP-bound to this machine's key, over the mcp.egress client (no redirects, private addresses only for a node the org published or one on the org server's host). The same calls carry an AI app's boxes (SDK app sandboxes, ledger SDKSBX-1)",
+		Triggers: []egressTrigger{trigUserCommand, trigUserAction, trigDaemonLoop},
+		Gate:     "`observer sandbox connect <node-url>` or `connect --org [<node-url>]`, `disconnect`, `whoami` and `targets`, run by the user, or the SandHold card's Connect and Disconnect (owner-local, confirm token, refused for an AI agent's process); on Terminals > Sandboxes (owner-local, confirm token), the advisor's buttons and the plan's Refresh, and the plan read again while that tab is shown (on show, on focus, every 5 minutes, after a refused launch); a user-launched sandboxed terminal on the sandhold row (listed in backends, the terminals.sandbox.sandhold component active, consent recorded) or a user's confirm in the leftover-box list (I6); an AI app's loopback request to /api/sdk/sandbox/* carrying an app token a person minted (the apps.sandbox component selected, the row listed and selected, the person's consent for that app and that node recorded); while that component is active, the daemon's own sweep of an earlier daemon's app boxes (from start) and its delete of the app boxes it holds when it stops; the row's probe and the card's status read only the local connection record",
 		Pins:     []string{"sandbox_remote_egress_test.go"},
 	},
 	// The org-hosted OpenShell row (tracker F-019, lane G4): the node to
@@ -275,13 +301,6 @@ var egressLanes = []egressLane{
 		Pins:     []string{"cloudrelay_egress_test.go", "cloud_egress_test.go"},
 	},
 	{
-		ID: "aggregate", Pkg: "internal/aggregateclient", Kind: egressRemote,
-		Reaches:  "the opt-in aggregate rail endpoint",
-		Triggers: []egressTrigger{trigUserCommand, trigDaemonLoop},
-		Gate:     "off by default; Submit requires a consent Gate minted by Authorize, after a mandatory preview",
-		Pins:     []string{"aggregate_test.go"},
-	},
-	{
 		ID: "security.online", Pkg: "internal/secfeed/online", Kind: egressRemote,
 		Reaches:  "the OSV API (api.osv.dev), the public package registries in the ecosystem table (for npm and PyPI also the per-version build provenance: npm's from the same abbreviated document, PyPI's from one more GET of pypi.org/simple/<name>/, under its own back-off key, never on the verdict's critical path; security coverage gaps plan item 3) and the vendor's signed content feed (superbased.app), over HTTPS to an exact host allow-list with no redirects; ecosystem, public package name and version only",
 		Triggers: []egressTrigger{trigDaemonLoop, trigUserCommand},
@@ -337,7 +356,7 @@ var egressLanes = []egressLane{
 	},
 	{
 		ID: "proxy.upstream", Pkg: "internal/proxy", Kind: egressRemote,
-		Reaches:  "the AI providers' API hosts and the configured [proxy.upstreams]",
+		Reaches:  "the AI providers' API hosts and the configured [proxy.upstreams], and a CONNECT tunnel to OpenCode Zen's hosts only (opencode.ai and models.opencode.ai, internal/zenpass; ledger ZEN-PASS-1)",
 		Triggers: []egressTrigger{trigProxyRequest},
 		Gate:     "an AI client routed through the proxy (observer init, a launcher, or a managed node's maintained route), or an app pointed at an /up/<id> lane added by the user ([proxy.upstreams], `observer apps lane add`, or the dashboard; the local app lane, hosted AI gateway plan L7, loopback only and off until a lane is added); the proxy forwards what the client sent",
 	},
@@ -392,16 +411,16 @@ var egressLanes = []egressLane{
 	},
 	{
 		ID: "mcp.egress", Pkg: "internal/mcpegress", Kind: egressRemote,
-		Reaches:  "admin-supplied MCP upstream URLs, through an SSRF-safe dialer (internal/netpolicy)",
-		Triggers: []egressTrigger{trigAIClient},
-		Gate:     "`[mcp_relay].enabled` (default off)",
+		Reaches:  "admin-supplied MCP upstream URLs, through an SSRF-safe dialer (internal/netpolicy); and the SandHold org connection's client to the org's SandHold node (cmd/observer/sandbox_sandhold_org.go: the node's exact origin, no redirects)",
+		Triggers: []egressTrigger{trigAIClient, trigUserCommand, trigUserAction, trigDaemonLoop},
+		Gate:     "`[mcp_relay].enabled` (default off); for the SandHold node, a user's `observer sandbox connect --org` or a user-launched sandboxed terminal on the sandhold row connected through the org; an AI app's loopback request to /api/sdk/sandbox/* carrying an app token a person minted, for an app box on the sandhold row connected through the org (the apps.sandbox component selected, consent recorded, the org's SandHold box policy applied at create and at each extension), and the daemon's own deletes of those app boxes: a box past its deadline, the boxes of an app revoked since, the sweep of the boxes an earlier daemon start left, and each box the daemon holds when it stops; on Terminals > Sandboxes (owner-local, confirm token), the advisor's buttons (GET and POST /api/terminal/sandbox/sandhold/advise, the node's /v1/advise) and the plan route (GET /api/terminal/sandbox/sandhold/plan, the node's /v1/offer), each call through the org connection's client; the tab never reads an org connection's plan on its own (no Refresh, no read on show, on focus or every 5 minutes: an org's use is the organization's), and the daemon refuses a read the tab marks automatic (?auto=1) for an org connection's record before it builds the client (409 plan_auto_off), so only a plan read asked for by hand reaches the node for it",
 		Pins:     []string{"mcprelay_privacy_test.go"},
 	},
 	{
 		ID: "mcp.relay", Pkg: "internal/mcprelay", Kind: egressRemote,
-		Reaches:  "the org's MCP policy front and node-local MCP servers",
-		Triggers: []egressTrigger{trigAIClient},
-		Gate:     "`[mcp_relay].enabled` (default off) on an enrolled node",
+		Reaches:  "the org's MCP policy front and node-local MCP servers; the org's Agent Access STS token endpoint (RFC 8693 exchange of the enrolment bearer, DPoP-bound), also for the SandHold org connection, whose resource is only the SandHold node's exact address",
+		Triggers: []egressTrigger{trigAIClient, trigUserCommand, trigUserAction, trigDaemonLoop},
+		Gate:     "`[mcp_relay].enabled` (default off) on an enrolled node; for SandHold, a user's `observer sandbox connect --org`, a user-launched sandboxed terminal connected through the org, an AI app's loopback request for an app box on that connection (an app token a person minted, the apps.sandbox component selected) or the daemon's own deletes of those app boxes (a box past its deadline, the boxes of an app revoked since, the sweep of the boxes an earlier daemon start left, and each box the daemon holds when it stops), or, on Terminals > Sandboxes (owner-local, confirm token), the advisor's buttons and the plan route (each call mints or reuses a 5-minute token for the node's exact address; the tab never reads an org connection's plan on its own, and the daemon refuses an automatic (?auto=1) plan read of an org connection's record before it builds any credential, so no token is minted or exchanged on show, on focus or every 5 minutes), the STS being the issuer the org's signed managed body names or the enrolled org server's origin",
 		Pins:     []string{"mcprelay_privacy_test.go"},
 	},
 	{
@@ -429,7 +448,7 @@ var egressLanes = []egressLane{
 	// Reaches list by review only (SHR-3 residuals).
 	{
 		ID: "cmd.observer", Pkg: "cmd/observer", Kind: egressRemote,
-		Reaches:  "the composition layer: loopback probes of its own daemon, proxy and dashboard, loopback local model servers (setup wizard), a remote instance's status over a loopback SSH forward, [observability.alerts] webhooks, its Slack incoming webhook (hooks.slack.com / hooks.slack-gov.com only, no redirects) and its PagerDuty Events API v2 key (events.pagerduty.com/v2/enqueue only, no redirects) and [remote.notify] notifications; every other egress it composes goes through a lane above",
+		Reaches:  "the composition layer: loopback probes of its own daemon, proxy and dashboard, loopback local model servers (setup wizard), a remote instance's status over a loopback SSH forward, [observability.alerts] webhooks, its Slack incoming webhook (hooks.slack.com / hooks.slack-gov.com only, no redirects) and its PagerDuty Events API v2 key (events.pagerduty.com/v2/enqueue only, no redirects) and [remote.notify] notifications, and a self-hosted telemetry reporter's register and consent routes (POST /v1/register, /v1/consent, /v1/consent/deep; see telemetry.rail); every other egress it composes goes through a lane above",
 		Triggers: []egressTrigger{trigUserCommand, trigDaemonLoop, trigUserAction},
 		Gate:     "per call: a user command, or the config section that enables the feature (alert webhooks and remote notify are off by default)",
 		Pins:     []string{"remotenotify_boundary_test.go"},

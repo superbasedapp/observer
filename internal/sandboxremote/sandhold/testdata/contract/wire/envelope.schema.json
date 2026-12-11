@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sandhold.dev/contract/wire/envelope.schema.json",
+  "title": "SandHold Wire event, v1",
+  "description": "One event of a sandbox's (or an org's) Wire stream. hash covers the canonical bytes (the event without hash, sig, cursor and erased; keys sorted at every level; no spaces; UTF-8); sig is the node's ed25519 signature over the same bytes; prev chains each event to the one before. Data per type: events.schema.json.",
+  "type": "object",
+  "required": ["v", "id", "org", "seq", "at", "type", "observer", "data", "kid", "hash", "sig"],
+  "additionalProperties": false,
+  "properties": {
+    "v": {"const": 1},
+    "id": {"type": "string", "pattern": "^evt_[0-9A-HJKMNP-TV-Z]{26}$"},
+    "org": {"type": "string", "minLength": 1},
+    "sandbox": {"type": "string"},
+    "space": {"type": "string"},
+    "seq": {"type": "integer", "minimum": 1},
+    "at": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"},
+    "type": {"type": "string", "pattern": "^[a-z]+(\\.[a-z_]+)*$"},
+    "observer": {"enum": ["host:api", "host:engine", "host:egress", "host:cgroup", "host:ops", "host:wire", "sandbox:execd", "sandbox:jaild", "sandbox:sdk"]},
+    "intent": {"type": "string", "maxLength": 200},
+    "actor": {
+      "type": "object",
+      "required": ["kind"],
+      "additionalProperties": false,
+      "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "tool": {"type": "string"}, "key": {"type": "string"}}
+    },
+    "data": {"type": "object"},
+    "redactions": {"type": "integer", "minimum": 1},
+    "prev": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "kid": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "hash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "sig": {"type": "string", "pattern": "^ed25519:[A-Za-z0-9+/]+={0,2}$"},
+    "cursor": {"type": "integer", "minimum": 1},
+    "erased": {"type": "boolean"}
+  }
+}

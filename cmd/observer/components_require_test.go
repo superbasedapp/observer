@@ -1,8 +1,12 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/components"
@@ -198,6 +202,175 @@ func selectionTOMLIfInactive(t *testing.T, ids ...string) string {
 // inert answer there; everywhere else (the full and developer builds) the
 // module is active with no block, as such a test assumes.
 func securityInertByDefault() bool { return !defaultActive("security") }
+
+// buildOffers reports whether this build offers component id: compiled in
+// and, in a stamped distro, part of it (what selectIfInactive can select).
+func buildOffers(id string) bool {
+	return slices.Contains(components.Compiled(components.BinaryNode), id)
+}
+
+// appendSelectionIfInactive appends to the config file at path the
+// [components] lines that select ids where this edition leaves them inactive
+// by default (selectionTOMLIfInactive); the full build's file is unchanged.
+// The file must not already hold a [components] table.
+func appendSelectionIfInactive(t *testing.T, path string, ids ...string) {
+	t.Helper()
+	sel := selectionTOMLIfInactive(t, ids...)
+	if sel == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(sel); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// standInVerbs maps each top-level verb this build registers as a
+// compiled-out stand-in (compiledOutVerb's annotationCompiledOut) to the
+// component it stands in for.
+var standInVerbs = sync.OnceValue(func() map[string]string {
+	out := map[string]string{}
+	for _, c := range newRootCmd().Commands() {
+		if id := c.Annotations[annotationCompiledOut]; id != "" {
+			out[c.Name()] = id
+		}
+	}
+	return out
+})
+
+// verbCompiledOut reports whether the top-level verb of a command line
+// ("benchmark run", "cloud grade-commit") belongs to a component this build
+// compiled out: its owner in the catalog's Verbs column is compiled out, or
+// the verb is a compiled-out stand-in (`contract`, whose component's column
+// lists only serve). Such a verb is the stand-in (compiledOutVerb: "not in
+// this build", exit 3), so its subcommands, the routes they call and the
+// parity rows that name them are absent by design (D-535).
+func verbCompiledOut(line string) bool {
+	words := strings.Fields(line)
+	if len(words) == 0 {
+		return false
+	}
+	if id, ok := verbComponents()[words[0]]; ok && compiledOut(id) {
+		return true
+	}
+	_, standIn := standInVerbs()[words[0]]
+	return standIn
+}
+
+// taggedRouteOwners are route prefixes a build-tagged file registers for a
+// component whose catalog row has no Routes entry for them, so the
+// dashboard's route gate never names their owner. Without the component the
+// file is not compiled and the daemon answers its plain 404 (for the SDK
+// routes by design: omitmark_apps_sandbox.go). TestDashboardWebCLIParity
+// checks each row still covers a registered route where its component is in
+// the build.
+var taggedRouteOwners = map[string]string{
+	"/api/sdk/sandbox":     "apps.sandbox", // sdk_sandbox_routes.go
+	"/api/sdk/apps":        "apps.sandbox", // sdk_sandbox_routes.go
+	"/api/codeintel/index": "codeintel",    // cliparity_routes_codeintel.go
+	"/api/storage/archive": "archive",      // cliparity_routes_archive.go
+}
+
+// routeUnder reports whether a route pattern's path is prefix or lies under
+// it on a path-segment boundary (the dashboard's routeComponent rule).
+func routeUnder(pattern, prefix string) bool {
+	path := pattern
+	if _, rest, ok := strings.Cut(pattern, " "); ok {
+		path = rest
+	}
+	p := strings.TrimSuffix(prefix, "/")
+	return path == p || strings.HasPrefix(path, p+"/")
+}
+
+// routeCompiledOut reports whether a dashboard route pattern ("GET
+// /api/obs/x") belongs to a component this build compiled out: the owner
+// with the longest prefix in the catalog's Routes column or in
+// taggedRouteOwners. Such a route is not registered by design.
+func routeCompiledOut(pattern string) bool {
+	owner, best := "", -1
+	consider := func(prefix, id string) {
+		if p := strings.TrimSuffix(prefix, "/"); routeUnder(pattern, p) && len(p) > best {
+			owner, best = id, len(p)
+		}
+	}
+	for _, c := range components.ForBinary(components.BinaryNode) {
+		for _, prefix := range c.Routes {
+			consider(prefix, c.ID)
+		}
+	}
+	for prefix, id := range taggedRouteOwners {
+		consider(prefix, id)
+	}
+	return owner != "" && compiledOut(owner)
+}
+
+// selectConfigArgs returns the --config arguments naming a file that
+// selects ids where this edition leaves them inactive by default
+// (selectionTOMLIfInactive), or nil where every id is active by default (the
+// full build's line is unchanged).
+func selectConfigArgs(t *testing.T, ids ...string) []string {
+	t.Helper()
+	sel := selectionTOMLIfInactive(t, ids...)
+	if sel == "" {
+		return nil
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(path, []byte(sel), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return []string{"--config", path}
+}
+
+// editionVerbArgs is how a test runs a verb line in this edition when the
+// line's top-level verb belongs to a component (verbComponents, the gate's
+// owner): unchanged where that component is active by default (always, in
+// the full build); with --config naming a file that selects it where this
+// edition offers it but leaves it inactive, as on a node that turned the
+// module on; and omitted where this build does not offer it, so the verb
+// only answers the gate's refusal (checkOmittedVerb).
+func editionVerbArgs(t *testing.T, line []string) (args []string, omitted bool) {
+	t.Helper()
+	if len(line) == 0 {
+		return line, false
+	}
+	id, ok := verbComponents()[line[0]]
+	switch {
+	case !ok || defaultActive(id):
+		return line, false
+	case !buildOffers(id):
+		return line, true
+	}
+	return append(slices.Clip(line), selectConfigArgs(t, id)...), false
+}
+
+// verbExitCode is the exit code a verb's error carries: 0 for nil, the
+// exitErr it wraps, else -1 (an error with no code).
+func verbExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var ec exitErr
+	if errors.As(err, &ec) {
+		return int(ec)
+	}
+	return -1
+}
+
+// checkOmittedVerb asserts the answer of a verb line whose component this
+// build does not offer: the gate's refusal (exit 3) with nothing sent (D-535).
+func checkOmittedVerb(t *testing.T, line []string, exit, sent int) {
+	t.Helper()
+	if exit != componentstate.RefusalExitCode || sent != 0 {
+		t.Errorf("%v: exit %d, sent %d requests; this build does not offer the verb's component, so want its refusal (exit %d) and nothing sent", line, exit, sent, componentstate.RefusalExitCode)
+	}
+}
 
 // requireInBuild skips unless every component is in this build and not
 // blocked: active, or available and off (the developer edition's obs). A

@@ -12,7 +12,7 @@
 //     never REFERENCES (as code, not as a comment) any of the identifiers
 //     that would reintroduce a side effect the feature promises not to
 //     have: touching ~/.observer, registering a hook, talking to the org
-//     or aggregate egress rails, standing up the dashboard/proxy/indexer,
+//     egress rail, standing up the dashboard/proxy/indexer,
 //     stamping org identity, opting back into the one network-capable
 //     capture path, mutating the process environment, or writing config.
 package invariant
@@ -48,7 +48,7 @@ var oneshotForbiddenImports = []string{
 
 // TestOneShotPurePackageImports enforces plan §2.1/§2.4/§4: internal/oneshot
 // imports none of the forbidden set. Uses the house assertNoImport helper
-// (tests/invariant/aggregate_test.go), same package.
+// (tests/invariant/assert_no_import_test.go), same package.
 func TestOneShotPurePackageImports(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join("..", "..", "internal", "oneshot")
@@ -88,7 +88,6 @@ var usageForbiddenSymbols = []forbiddenSymbol{
 	{Name: "loadConfigAndDB"},
 	{Qualifier: "hook", Name: "Register"},
 	{Name: "orgclient"},
-	{Name: "aggregateclient"},
 	{Qualifier: "dashboard", Name: "New"},
 	{Qualifier: "proxy", Name: "New"},
 	{Qualifier: "indexing", Name: "New"},
@@ -234,16 +233,6 @@ func demo() {
 			want: "orgclient",
 		},
 		{
-			name: "bare package reference aggregateclient",
-			src: `package fixture
-
-func demo() {
-	_ = aggregateclient.Submit
-}
-`,
-			want: "aggregateclient",
-		},
-		{
 			name: "WithNetworkRecovery reached through an arbitrary qualifier",
 			src: `package fixture
 
@@ -309,7 +298,7 @@ func TestOneShotScanForbiddenSymbolsNoFalsePositiveOnCleanSource(t *testing.T) {
 	src := []byte(`package fixture
 
 // This comment mentions loadConfigAndDB, hook.Register, orgclient,
-// aggregateclient, dashboard.New, proxy.New, indexing.New,
+// dashboard.New, proxy.New, indexing.New,
 // identity.NewStamper, WithNetworkRecovery, os.Setenv, and config.Write —
 // on purpose, to prove comment text is never mistaken for code.
 func demo() {

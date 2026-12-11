@@ -24,6 +24,7 @@ func exchangeBody(brokerToken string, pub ed25519.PublicKey, nonce string, sig [
 		"device_label":        "s10-remint",
 		"nonce":               nonce,
 		"signature":           base64.RawURLEncoding.EncodeToString(sig),
+		"accept":              api.SignupAccept(),
 	})
 	return b
 }

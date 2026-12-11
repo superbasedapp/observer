@@ -196,10 +196,7 @@ func newSecurityDepsImportCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if !securitySelected(componentSnapshotForConfig(cfg), securityDepsComponent) {
-				return errors.New("security.deps is not active (Settings > Components)")
-			}
-			n, err := importDepsIndex(args[0], depsContentStore(resolved))
+			n, err := depsImportDir(cfg, resolved, args[0])
 			if err != nil {
 				return err
 			}
@@ -207,6 +204,16 @@ func newSecurityDepsImportCmd() *cobra.Command {
 			return nil
 		},
 	}
+}
+
+// depsImportDir is `security deps import <dir>`: with security.deps active,
+// it installs every signed index kind under dir. The dashboard's POST
+// /api/security/deps/import calls it too.
+func depsImportDir(cfg config.Config, resolved, dir string) (int, error) {
+	if !securitySelected(componentSnapshotForConfig(cfg), securityDepsComponent) {
+		return 0, errors.New("security.deps is not active (Settings > Components)")
+	}
+	return importDepsIndex(dir, depsContentStore(resolved))
 }
 
 // importDepsIndex installs every index kind found under src.
@@ -246,28 +253,61 @@ func newSecurityDepsCheckCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			in := secfeed.ParseInstalls(&policy.Event{Kind: policy.KindShellExec, Target: args[0]})
-			if len(in.Specs) == 0 {
+			wd, _ := os.Getwd()
+			rep := depsCheckCommand(cmd.Context(), resolved, args[0], wd)
+			if rep.NoInstall {
 				fmt.Fprintln(cmd.OutOrStdout(), "no package install in that command")
 				return nil
 			}
-			ix, fresh := loadInstallIndexCached(depsContentStore(resolved), depsTrust())
-			wd, _ := os.Getwd()
-			ev := &policy.Event{Kind: policy.KindShellExec, Target: args[0], Cwd: wd}
-			scope := hookDepsScope(hookctx.InstallRequest{ProjectRoot: hookRootOf(wd), Event: ev}, os.Environ())
-			for _, c := range secfeed.Gate(cmd.Context(), secfeed.GateInput{Specs: in.Specs, Index: ix, IndexFreshness: fresh, Public: depsClassifier(scope), MinAge: depsDefaultMinAge, Now: time.Now()}) {
-				v := string(c.Verdict)
-				if v == "" {
-					v = "not checked"
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %q: %s (%s)\n", c.Ecosystem, c.Name, v, c.Reason)
+			for _, c := range rep.Checks {
+				fmt.Fprintf(cmd.OutOrStdout(), "%s %q: %s (%s)\n", c.Ecosystem, c.Name, c.Verdict, c.Reason)
 			}
-			if in.CustomRegistry {
+			if rep.CustomRegistry {
 				fmt.Fprintln(cmd.OutOrStdout(), "the command names a custom registry or index (S-745)")
 			}
 			return nil
 		},
 	}
+}
+
+// depsCheckRow is one package's verdict in a dry-run check.
+type depsCheckRow struct {
+	Ecosystem string `json:"ecosystem"`
+	Name      string `json:"name"`
+	Verdict   string `json:"verdict"`
+	Reason    string `json:"reason"`
+}
+
+// depsCheckReport is what `security deps check` found.
+type depsCheckReport struct {
+	NoInstall      bool           `json:"no_install"`
+	Checks         []depsCheckRow `json:"checks"`
+	CustomRegistry bool           `json:"custom_registry"`
+}
+
+// depsCheckCommand is `security deps check <command>` run from wd: the
+// command's installs checked against the installed index and cache, offline,
+// nothing installed or sent. The dashboard's GET /api/security/deps/check
+// calls it too.
+func depsCheckCommand(ctx context.Context, resolved, command, wd string) depsCheckReport {
+	rep := depsCheckReport{Checks: []depsCheckRow{}}
+	in := secfeed.ParseInstalls(&policy.Event{Kind: policy.KindShellExec, Target: command})
+	if len(in.Specs) == 0 {
+		rep.NoInstall = true
+		return rep
+	}
+	ix, fresh := loadInstallIndexCached(depsContentStore(resolved), depsTrust())
+	ev := &policy.Event{Kind: policy.KindShellExec, Target: command, Cwd: wd}
+	scope := hookDepsScope(hookctx.InstallRequest{ProjectRoot: hookRootOf(wd), Event: ev}, os.Environ())
+	for _, c := range secfeed.Gate(ctx, secfeed.GateInput{Specs: in.Specs, Index: ix, IndexFreshness: fresh, Public: depsClassifier(scope), MinAge: depsDefaultMinAge, Now: time.Now()}) {
+		v := string(c.Verdict)
+		if v == "" {
+			v = "not checked"
+		}
+		rep.Checks = append(rep.Checks, depsCheckRow{Ecosystem: c.Ecosystem, Name: c.Name, Verdict: v, Reason: c.Reason})
+	}
+	rep.CustomRegistry = in.CustomRegistry
+	return rep
 }
 
 // depsDB is a store handle for the CLI.

@@ -536,7 +536,6 @@ func (s *Server) registerOverviewRoutes(reg routeRegFunc) {
 	reg("/api/me/tool-accounts", CapabilityLocal, SectionYou, s.handleMeToolAccounts)
 	reg("/api/me/machine", CapabilityLocal, SectionYou, s.handleMeMachine)
 	reg("/api/me/credentials", CapabilityLocal, SectionYou, s.handleMeCredentials)
-	reg("/api/me/aggregate-share", CapabilityLocal, SectionYou, s.handleMeAggregateShare)
 	reg("/api/codex/support", CapabilityView, SectionNone, s.handleCodexSupport)
 	reg("/api/cowork/reconcile", CapabilityView, SectionNone, s.handleCoworkReconcile)
 	// Setup POST writes AI-client config → whole-route Local (the GET status
@@ -709,6 +708,9 @@ func (s *Server) registerTerminalRoutes(reg routeRegFunc) {
 	// 3.1). LOCAL: the rows name the hosts a sandboxed agent tried to
 	// reach and the run's project root.
 	reg("/api/sandbox/refusals", CapabilityLocal, SectionTerminals, s.handleSandboxRefusals)
+	// The Sandboxes tab's recent sandboxed runs (SandHold lane P5-TAB):
+	// LOCAL like every read of that tab; counts of refusals, never hosts.
+	reg("/api/terminal/sandbox/runs", CapabilityLocal, SectionTerminals.WithTab("sandboxes"), s.handleSandboxRuns)
 	// The refusal advisor (OpenShell lane N5): GET offers "allow this host"
 	// per refusal, PUT applies one through the config save pipeline. LOCAL +
 	// confirm-token-gated; guard rule R-167 denies an agent's PUT.
@@ -730,6 +732,11 @@ func (s *Server) registerTerminalRoutes(reg routeRegFunc) {
 	// guard rule R-165 already denies an agent the /api/terminal/sandbox/readopt
 	// prefix.
 	reg("/api/terminal/sandbox/readopt/attach", CapabilityLocal, SectionTerminals, s.handleSandboxReadoptTerminal)
+	// The Hosted sandboxes panel's "Re-attach in a terminal" on an adoptable
+	// leftover box: `observer sandbox hosted adopt <run>` in a local-writer-
+	// only setup PTY. LOCAL + confirm token; guard rule R-165 denies an agent
+	// the path (internal/policy/rules_selfapproval.go).
+	reg("/api/terminal/sandbox/hosted/adopt", CapabilityLocal, SectionTerminals, s.handleSandboxHostedAdoptTerminal)
 	// end cli-parity L3
 	// Guided one-click install (tool-binary-resolution arc). LOCAL + confirm-
 	// token-gated, EXACTLY like the Tailscale setup handlers: it spawns a
@@ -988,6 +995,8 @@ func (s *Server) registerSecurityRoutes(reg routeRegFunc) {
 	reg("/api/security/assessments/cancel", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessCancel)
 	reg("/api/security/assessments/stop", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessStop)
 	reg("/api/security/assessments/delete-data", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessDeleteData)
+	// The box assessment's profile offer (a person's action: R-165).
+	reg("/api/security/assessments/box-profiles", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessBoxProfiles)
 	reg("/api/security/assessments/validate", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessValidate)
 	reg("/api/security/assessments/model", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessModel)
 	// The fix of one checked item (a write-capable agent: the POST is a launch

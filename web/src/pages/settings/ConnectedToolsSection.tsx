@@ -29,6 +29,9 @@ import { SetupWizard } from "./SetupWizard";
 import { WindowsHomesCard } from "./WindowsHomesCard";
 import { CodeHostsCard } from "./CodeHostsCard";
 import { CloudAgentsCard } from "./CloudAgentsCard";
+import { CloudSessionTokensCard } from "./CloudSessionTokensCard";
+import { CloudSessionRepoCard } from "./CloudSessionRepoCard";
+import { CodexSupportCard } from "./CodexSupportCard";
 import { DashboardInstallsList } from "./DashboardInstallsList";
 import { ToolDoctorPanel } from "./ToolDoctorPanel";
 
@@ -90,6 +93,14 @@ export function ConnectedToolsSection({ icon }: { icon?: LucideIcon }) {
             account, sync, disconnect, choose your user. Same governance key
             as this section; `?section=tools&open=cloud-agents` scrolls here. */}
         <CloudAgentsCard focus={linkOpen === "cloud-agents"} />
+        {/* Cloud session ship tokens (`observer cloud-session token`): one
+            per cloud environment, minted, listed and revoked here (T18). */}
+        <CloudSessionTokensCard />
+        {/* Cloud agent repository setup (`observer cloud-session init|remove`,
+            T18.3): writes or takes out the files a cloud agent runs under. */}
+        <CloudSessionRepoCard />
+        {/* What Observer captures from Codex (`observer codex-support`). */}
+        <CodexSupportCard />
         {/* Tools THIS dashboard installed, with their Uninstall (owner-local;
             renders nothing when there are none or the read is refused). */}
         <div className="mt-3">

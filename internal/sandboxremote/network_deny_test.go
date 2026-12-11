@@ -51,6 +51,9 @@ func TestPrivateRangeDenyTable(t *testing.T) {
 		{VendorDaytona, vocab.TierNone, false, na},
 		{VendorInstaBox, vocab.TierInternet, false, nd},
 		{VendorInstaBox, vocab.TierProxyOnly, false, na}, // no such tier
+		{VendorSandHold, vocab.TierInternet, false, nd},
+		{VendorSandHold, vocab.TierInternet, true, nd},
+		{VendorSandHold, vocab.TierNone, false, na},
 		{VendorOpenShellOrg, vocab.TierInternet, false, na},
 		{VendorOpenShellOrg, vocab.TierInternet, true, na},
 	}

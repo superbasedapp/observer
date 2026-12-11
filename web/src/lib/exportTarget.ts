@@ -96,7 +96,7 @@ export const EXPORT_ROUTES: readonly ExportRow[] = [
   { path: "/apps/end-users", endpoint: "/api/obs/end-users", base: { limit: 1000 }, pageParams: ["days"] },
   { path: "/apps/evals", endpoint: "/api/obs/eval/runs", base: { limit: 200 } },
   { path: "/apps/scores", endpoint: "/api/obs/scores", base: { limit: 500 }, pageParams: ["name", "source"] },
-  { path: "/apps/prompts", endpoint: "/api/obs/sdk/prompts", base: { limit: 500 } },
+  { path: "/apps/prompts", endpoint: "/api/obs/prompts", base: { limit: 500 } },
   { path: "/apps/alerts", endpoint: "/api/obs/alerts/firings", base: { limit: 500 } },
   {
     path: "/apps/model-calls",
@@ -162,6 +162,7 @@ export const EXPORT_ROUTES: readonly ExportRow[] = [
   },
   { path: "/terminals", tab: "workspace", endpoint: "/api/terminal/runs" },
   { path: "/terminals", tab: "settings", none: CONFIG_TAB },
+  { path: "/terminals", tab: "sandboxes", endpoint: "/api/terminal/sandbox/runs" },
   { path: "/terminals", tab: "arena", endpoint: "/api/arena/runs" },
   { path: "/remote", tab: "pairing", none: CONFIG_TAB },
   { path: "/remote", tab: "terminal-control", endpoint: "/api/remote/sessions" },

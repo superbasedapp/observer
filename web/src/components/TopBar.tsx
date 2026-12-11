@@ -12,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { NAV_GROUPS, PLANE_HOME, PLANE_LABEL, planeForPath, type Plane } from "@/lib/nav";
+import { navCrumb } from "@/lib/navLayout";
 import { exportTargetFor } from "@/lib/exportTarget";
 import { exportJSONText } from "@/lib/costExport";
 import { useFilters, windowParams } from "@/lib/filters";
@@ -63,10 +64,10 @@ export function TopBar({
   // The open page tab is the breadcrumb's last segment (lib/pageTabRoutes.ts,
   // the table the command palette reads too); a default tab adds nothing.
   const tabLabel = nodeTabCrumb(pathname, search);
-  const group = NAV_GROUPS.find((g) =>
-    g.items.some((i) => i.path === pathname),
-  );
-  const item = group?.items.find((i) => i.path === pathname);
+  // The first segment is the page's Advanced sub-group; a page in the
+  // sidebar's main list or bottom strip stands alone (lib/navLayout.ts).
+  const group = navCrumb(NAV_GROUPS, pathname);
+  const item = group?.item;
   // The plane crumb (L-266 item 1): which half of the dashboard this page
   // belongs to, at every width.
   const plane = planeForPath(pathname);
@@ -159,8 +160,10 @@ export function TopBar({
                   label cut the page's own name ("Overvi...", "Code s..." at
                   1,440 px, e2e finding n4; U-32 follow-up at 1,195 px). The
                   page name is the segment that must fit. The AI apps group's
-                  label is the plane crumb already, so it is not repeated. */}
-              {group.id !== "apps" && (
+                  label is the plane crumb already, so it is not repeated; a page
+                  in the main list or bottom strip has no group (fork,
+                  lib/navLayout.ts). */}
+              {group.label !== "" && group.id !== "apps" && (
                 <>
                   <span className={BREADCRUMB_GROUP_CLASS} data-testid="crumb-group">
                     {group.label}

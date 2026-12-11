@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import clsx from "clsx";
-import { ChevronLeft, RotateCw, ShieldQuestion, Telescope, X } from "lucide-react";
+import { BookOpen, ChevronLeft, RotateCw, ShieldQuestion, Telescope, X } from "lucide-react";
 import { APPS_NAV_IDS, NAV_GROUPS, navGroupsForTrack } from "@/lib/nav";
 import { FIRST_RUN_PATH, type FirstRunResponse } from "@/lib/firstRun";
 import { useApi } from "@/lib/useApi";
@@ -22,6 +22,8 @@ import { WATCHER_LINE_LABEL, WATCHER_LINE_TOOLTIP, watcherLineState } from "@/li
 import { useMessagesSummary } from "@/lib/useMessagesSummary";
 import { navBadge, showMessagesNav } from "@/lib/adminMessages";
 import { DisplayControls } from "@/components/TopBar";
+import { NavAdvancedToggle } from "@/components/NavAdvanced";
+import { layoutNav, readNavOpen, readNavPins, writeNavOpen, writeNavPins } from "@/lib/navLayout";
 
 export function Sidebar({
   open = false,
@@ -97,6 +99,27 @@ export function Sidebar({
   }).data;
   const navGroups = navGroupsForTrack(placed, track);
   const messagesBadge = navBadge(messages);
+  // The sidebar lists a short main set and folds the rest under Advanced
+  // (lib/navLayout.ts decides placement; the page table and the filters
+  // above are unchanged). What a person unfolds or keeps in the main list is
+  // remembered in this browser.
+  const { pathname } = useLocation();
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>(readNavOpen);
+  const [pins, setPins] = useState<string[]>(readNavPins);
+  const layout = layoutNav(navGroups, { pins, open: advancedOpen, pathname });
+  function toggleAdvanced() {
+    setAdvancedOpen((v) => {
+      writeNavOpen(!v);
+      return !v;
+    });
+  }
+  function pinNav(id: string, pinned: boolean) {
+    setPins((cur) => {
+      const next = pinned ? [...cur.filter((p) => p !== id), id] : cur.filter((p) => p !== id);
+      writeNavPins(next);
+      return next;
+    });
+  }
   // Desktop (lg+) icon-only rail collapse. The pref is persisted in
   // localStorage ("1"/"0", ProcessesSection pattern) and only bites at
   // lg+ — the mobile drawer keeps full width + labels regardless (the
@@ -176,7 +199,7 @@ export function Sidebar({
             pb-8 keeps the last row clear of the fade once scrolled to the
             end (T-803). */}
         <nav
-          className="flex-1 overflow-y-auto px-3 pb-8 pt-4"
+          className="flex flex-1 flex-col overflow-y-auto px-3 pb-8 pt-4"
           style={{
             maskImage: "linear-gradient(to bottom, black calc(100% - 28px), transparent)",
             WebkitMaskImage: "linear-gradient(to bottom, black calc(100% - 28px), transparent)",
@@ -190,11 +213,32 @@ export function Sidebar({
               collapsed={collapsed}
             />
           )}
-          {navGroups.map((g, gi) => (
-            <div key={g.id} className="mb-5">
+          {layout.sections.map((g, gi) => (
+            <div
+              key={g.id}
+              className={clsx(
+                g.tier === "advanced" ? "mb-3" : "mb-5",
+                // The account and settings strip sits at the bottom of the
+                // list when there is room, and scrolls with it when not.
+                g.tier === "foot" && "mt-auto border-t border-line-1 pt-3",
+              )}
+            >
+              {g.toggle && (
+                <NavAdvancedToggle
+                  open={advancedOpen}
+                  onToggle={toggleAdvanced}
+                  folded={layout.folded}
+                  choices={layout.choices}
+                  onPin={pinNav}
+                  collapsed={collapsed}
+                  reveal={reveal}
+                />
+              )}
               <div
                 className={clsx(
                   "mb-2 px-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-fg-3",
+                  // The main list and the bottom strip carry no heading.
+                  g.label === "" && "hidden",
                   // Group labels are noise on the icon rail — hide at lg+
                   // when collapsed; the mobile drawer still shows them.
                   collapsed && "lg:hidden",
@@ -206,7 +250,7 @@ export function Sidebar({
               {/* On the icon rail a rule takes the label's place, so the
                   groups (and the AI apps plane, labelled in its tooltip)
                   stay apart (L-266 item 1). */}
-              {collapsed && gi > 0 && (
+              {collapsed && gi > 0 && g.label !== "" && (
                 <Tooltip content={g.label} side="right">
                   <div
                     aria-hidden
@@ -308,6 +352,24 @@ export function Sidebar({
             </div>
           ))}
         </nav>
+        {/* Guide (T23, Rahul 2026-12-08: "We should host the guides on the web
+            ui"): the dashboard guide, a plain same-origin page the server
+            serves from the embed (docs/guide-site/dashboard.md), not an SPA
+            route, so a full page load. */}
+        <Tooltip content="Guide: the dashboard step by step" side="right">
+          <a
+            href="/guide/"
+            className={clsx(
+              "flex items-center gap-2 border-t border-line-1 px-3 py-2 text-[12px] text-fg-2 transition-colors hover:bg-bg-2 hover:text-fg-1",
+              collapsed && "lg:justify-center",
+            )}
+          >
+            <span className="grid h-6 w-6 shrink-0 place-items-center">
+              <Icon icon={BookOpen} size={14} />
+            </span>
+            <span className={clsx(collapsed && "lg:hidden", reveal)}>Guide</span>
+          </a>
+        </Tooltip>
         {/* Below sm the top bar gives the theme's room to the page, so the
             theme lives here too; at sm and up the bar carries it. Compact
             is a switch in Settings, Appearance (L-266 item 7). */}

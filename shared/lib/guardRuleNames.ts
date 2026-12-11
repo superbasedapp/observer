@@ -49,6 +49,8 @@ export const GUARD_RULE_NAMES: Readonly<Record<string, string>> = {
   "R-112": "Git command skipping the repository's hooks",
   "R-113": "Git hook manager switched off by environment",
   "R-114": "Changing where or whether git hooks run",
+  "R-115": "Agent signing in to the staff console",
+  "R-116": "Agent signing in to the org console",
   "R-165": "Agent approving its own guard exception",
   "R-166": "Agent writing a protected test or CI path",
   "R-167": "Agent widening its own sandbox host list",

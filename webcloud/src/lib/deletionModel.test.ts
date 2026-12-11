@@ -12,6 +12,7 @@ import {
   accountDeletionAllowed,
   blockedReasonText,
   deletionOpen,
+  finalChargeLine,
   keptText,
   orgDeletionControl,
   orgDeletionFormReady,
@@ -287,4 +288,13 @@ test("accountDeletionAllowed: off only while the precheck names a blocker", () =
   );
   // can_delete false with no blocker named is still a refusal.
   assert.equal(accountDeletionAllowed({ ...clear, can_delete: false }), false);
+});
+
+test("finalChargeLine names the final charge, or that none is made", () => {
+  assert.equal(
+    finalChargeLine(3000),
+    "Usage credits: this month's usage past your credit is closed now and a final charge of $30.00 is made to your card before it is removed.",
+  );
+  assert.match(finalChargeLine(123456), /\$1,234\.56/);
+  assert.equal(finalChargeLine(0), "Usage credits: nothing is owed, so no final charge is made.");
 });

@@ -315,7 +315,7 @@ export type ProjectRow = {
   // on the project was ever stamped. synthetic_cloud marks a
   // "cloud:<remote>" project (a remote-only session's home); cloud_twin_of
   // is the local project it now groups under, cloud_twins the reverse.
-  execution_mix?: Partial<Record<"local" | "vendor_cloud" | "customer_worker" | "unknown", number>>;
+  execution_mix?: Partial<Record<"local" | "vendor_cloud" | "customer_worker" | "hosted_sandbox" | "unknown", number>>;
   synthetic_cloud?: boolean;
   cloud_twin_of?: number;
   cloud_twins?: number[];
@@ -351,7 +351,7 @@ export type CloudLaneLedgerFigure = {
 };
 
 export type CloudLaneBucket = {
-  location: "local" | "vendor_cloud" | "customer_worker" | "unknown";
+  location: "local" | "vendor_cloud" | "customer_worker" | "hosted_sandbox" | "unknown";
   sessions: number;
   sessions_with_tokens: number;
   tokens?: CloudLaneTokens;
@@ -1033,6 +1033,9 @@ export type CostRow = {
   // fast_cost_usd already carries the 2x FastMultiplier premium.
   fast_turn_count?: number;
   fast_cost_usd?: number;
+  // Calls OpenCode Zen's free tier answered through the keyless pass-through:
+  // inside turn_count, $0, no token counts, never in cost_usd.
+  free_call_count?: number;
 };
 
 export type CostSummary = {
@@ -1051,6 +1054,8 @@ export type CostSummary = {
   // small stat line when fast_turn_count > 0.
   fast_turn_count?: number;
   total_fast_cost_usd?: number;
+  // Window-wide free OpenCode Zen calls (inside turn_count, $0, not spend).
+  free_call_count?: number;
   // Per-row cache annotations (spec §13 cost-view-annotation). Keyed by
   // row.key (model name or session_id depending on group_by). Absent when
   // the grouping isn't indexable by cache_events (project / tool) or when
@@ -1164,7 +1169,7 @@ export type SessionRow = {
   // fabricated.
   tool_version?: string;
   // Where the session's agent ran (node migration 240, cloud-agents arc):
-  // local | vendor_cloud | customer_worker. omitempty: ABSENT MEANS UNKNOWN,
+  // local | vendor_cloud | customer_worker | hosted_sandbox. omitempty: ABSENT MEANS UNKNOWN,
   // never "local". Render through ExecutionLocationBadge.
   execution_location?: string;
   // The vendor's second native session id (cse_..., a run id), used to join
@@ -4648,7 +4653,7 @@ export type ModelSuggestion = {
   model: string;
   count?: number;
   last_used?: string;
-  source: "history" | "known";
+  source: "history" | "known" | "free";
 };
 
 // ToolModels is the reply from GET /api/terminal/launch/models?tool=<name> —
@@ -4660,6 +4665,9 @@ export type ToolModels = {
   tool: string;
   supported: boolean;
   models: ModelSuggestion[];
+  // How Observer carries the tool's models (e.g. OpenCode Zen's free models
+  // are passed through unopened), shown under the picker.
+  notes?: string[];
 };
 
 // SandboxSourceAvail is one entry of SandboxAvailability.sources — whether a
@@ -4830,6 +4838,9 @@ export type SandboxBackendAvail = {
   // .backends, after any organization pin; the master switch aside).
   // Optional because an older daemon does not send it.
   enabled?: boolean;
+  // first: the row heads the enabled backends list (the person's first
+  // choice; Use SandHold puts sandhold there). Absent otherwise.
+  first?: boolean;
   // For a row dropped only because it is not enabled (verdict
   // disabled_by_config): whether it would run here once enabled, else the
   // next rule's drop. Empty for every other row.
@@ -4909,6 +4920,22 @@ export type SandboxBackendAvail = {
   // disclosures are what the user is told before first use, each with the
   // daemon's own sentence for the row's gateway mode. Shown as served.
   disclosures?: { id: string; text: string }[];
+  // tiers are the isolations the row's node offers this machine, weakest
+  // first, for a remote node that offers several (SandHold): the New
+  // Terminal dialog lets a launch ask for one by its class. Absent for
+  // every other row and for a node this machine is not connected to.
+  tiers?: SandboxBackendTier[];
+};
+
+/** SandboxBackendTier is one isolation a row's node offers (SandboxBackendAvail.tiers). */
+export type SandboxBackendTier = {
+  tier: string;
+  title: string;
+  /** Observer's isolation class for the tier; absent when the node's words name no known one. */
+  class?: string;
+  networks?: string[];
+  targets?: string[];
+  default?: boolean;
 };
 
 // LaunchIsolation is a sandboxed run's isolation evidence on a live
@@ -4933,6 +4960,13 @@ export type LaunchIsolation = {
   // off, not_applicable, none); absent from an older daemon or a run that
   // recorded none.
   seccomp?: string;
+  // node is what the node that ran the box said it made, in its own words
+  // (dashapi.BoxWords: a SandHold node's isolation shared, shielded, sealed
+  // or vault; network none, limited or open; the target it runs on), or
+  // pending while it has not said. Absent for a backend that reports none;
+  // class and egress_tier of such a run are the row's floor and the
+  // launch's tier, not what the box got.
+  node?: { isolation?: string; network?: string; runs_on?: string; pending?: boolean };
 };
 
 // SSHProfileInfo is one row of GET /api/terminal/ssh — an operator-authored

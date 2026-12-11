@@ -308,14 +308,22 @@ export function preflightErrorCopy(tool: string, reason: string): string {
 // Every OTHER Start gate (no tool chosen, the remote allow_terminal tier, the
 // sandbox workspace) stays where it is. The server re-checks all of this at
 // launch and stays the authority — this is the honest up-front signal.
+//
+// boxOnly: the launch runs in a box that installs its own copy of the tool (a
+// hosted row such as SandHold), so this machine's install check and its
+// runtime do not hold Start; the allow-list still does (fresh-machine run
+// 2026-12-02: Start stayed disabled for a SandHold launch until the agent was
+// installed on the host as well).
 export function launchBlockedFor(
   state: PreflightState,
   verdict: string,
   allowed = true,
   runtimeTooOld = false,
+  boxOnly = false,
 ): boolean {
-  if (state === "error") return true;
   if (!allowed) return true;
+  if (boxOnly) return false;
+  if (state === "error") return true;
   // A fourth cause: the tool is installed but its runtime is older than the
   // vendor's floor (launchRuntimeRemedy); the launcher would refuse it.
   if (runtimeTooOld) return true;

@@ -432,3 +432,45 @@ func CanaryFiles() map[string]string {
 			`"Packages":{"readxl":{"Package":"readxl","Version":"1.2.0","Source":"Repository","Repository":"CRAN"}}}` + "\n",
 	}
 }
+
+// canaryFileEcosystem is the ecosystem each CanaryFiles file pins.
+var canaryFileEcosystem = map[string]string{
+	"package-lock.json":    "npm",
+	"requirements.txt":     "PyPI",
+	"go.mod":               "Go",
+	"Cargo.lock":           "crates.io",
+	"Gemfile.lock":         "RubyGems",
+	"composer.lock":        "Packagist",
+	"packages.lock.json":   "NuGet",
+	"pom.xml":              "Maven",
+	"pubspec.lock":         "Pub",
+	"Package.resolved":     "SwiftURL",
+	"mix.lock":             "Hex",
+	"cabal.project.freeze": "Hackage",
+	"renv.lock":            "CRAN",
+}
+
+// CanaryFilesFor is CanaryFiles narrowed to the named ecosystems, for a run
+// that holds the databases of only those (a SandHold box, where the daemon
+// uploads just the databases the project's own files need). A run over a
+// canary file whose database it does not hold would fail as a whole, so the
+// narrowing is exact: each file is kept when its ecosystem is named, and an
+// ecosystem with no canary file (the table of canaryFileEcosystem) is simply
+// not tested.
+func CanaryFilesFor(ecos []string) map[string]string {
+	want := map[string]bool{}
+	for _, e := range ecos {
+		want[e] = true
+	}
+	out := map[string]string{}
+	for name, content := range CanaryFiles() {
+		if want[canaryFileEcosystem[name]] {
+			out[name] = content
+		}
+	}
+	return out
+}
+
+// CanaryFileEcosystem returns the ecosystem a CanaryFiles file pins, "" for a
+// name that is not one.
+func CanaryFileEcosystem(name string) string { return canaryFileEcosystem[name] }

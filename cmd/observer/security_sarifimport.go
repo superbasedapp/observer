@@ -96,10 +96,19 @@ func readSARIFFile(path string) ([]byte, error) {
 // inferred lineage, and records the findings as one manual run that
 // closes nothing.
 func importSARIFFile(ctx context.Context, st *store.Store, root, tool string, data []byte) (sarifImportReport, error) {
+	return importSARIFFileWith(ctx, st, root, tool, data, false)
+}
+
+// importSARIFFileWith is importSARIFFile with the result caps optionally
+// lifted: keepAll maps and records every result of the file (the file stays
+// bounded by sarif.MaxBytes). Only the box assessment's own findings file,
+// which the daemon wrote itself, is imported that way (sarifImportDash's
+// ImportUncapped); the CLI and the plain SARIF upload keep every cap.
+func importSARIFFileWith(ctx context.Context, st *store.Store, root, tool string, data []byte, keepAll bool) (sarifImportReport, error) {
 	hash := secposture.ProjectRootHash(root)
 	res, err := sarifimport.Import(sarifimport.Input{
 		Data: data, Tool: tool, ProjectRoot: root, ProjectRootHash: hash,
-		Lineage: sarifImportLineage(ctx, st, root),
+		Lineage: sarifImportLineage(ctx, st, root), KeepAll: keepAll,
 	})
 	if err != nil {
 		return sarifImportReport{}, sarifInputError{err}
@@ -149,15 +158,15 @@ func sarifImportDash(database *sql.DB) *dashapi.SARIFImport {
 	for _, t := range sarifimport.Tools {
 		tools = append(tools, dashapi.SARIFImportTool{ID: t.ID, Label: t.Label})
 	}
-	return &dashapi.SARIFImport{
-		Tools: tools, MaxBytes: sarif.MaxBytes,
-		Import: func(ctx context.Context, root, tool string, data []byte) (any, error) {
+	imp := func(keepAll bool) func(ctx context.Context, root, tool string, data []byte) (any, error) {
+		return func(ctx context.Context, root, tool string, data []byte) (any, error) {
 			if !sarifimport.KnownTool(tool) {
 				return nil, sarifInputError{fmt.Errorf("tool %q is not one of: %s", tool, sarifImportToolIDs())}
 			}
-			return importSARIFFile(ctx, store.New(database), root, tool, data)
-		},
+			return importSARIFFileWith(ctx, store.New(database), root, tool, data, keepAll)
+		}
 	}
+	return &dashapi.SARIFImport{Tools: tools, MaxBytes: sarif.MaxBytes, Import: imp(false), ImportUncapped: imp(true)}
 }
 
 // sarifImportLineage returns the lineage lookup for root: a result's path

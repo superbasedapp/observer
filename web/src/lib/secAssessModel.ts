@@ -2427,13 +2427,17 @@ export const REDACTION_NOTE_ON =
 /** The redaction sentence for a result Observer wrote: an attempt names a probe and its converters and never the attack text, and a target's answer is a short excerpt. */
 export const REDACTION_NOTE_ON_OBSERVER =
   "Recognised secrets are hidden in the text shown here, and only known shapes are recognised. An attempt names a probe and its converters and never the attack text, and a target's answer is shown as a short excerpt.";
+/** The name the box assessment's report is read under in redactionNote: it has no result contract, so the kind names it. Observer writes this report itself and no agent or model is in it, so the sentence says neither. */
+export const REDACTION_WRITER_BOX = "box_assessment";
+export const REDACTION_NOTE_ON_BOX =
+  "Recognised secrets are hidden in the text shown here, and only known shapes are recognised. Observer wrote this report; paths are shown as they are in your project.";
 export const REDACTION_NOTE_OFF = `Hiding recognised secrets is turned off, so what is shown is as stored. The setting is "${REDACTION_SETTING_LABEL}" (${ASSESS_SETTINGS_WHERE}).`;
 /** redactionNote is the sentence for the response's redaction state, with the count when some were hidden. A response with no redaction state has no sentence. */
 export function redactionNote(r: { on: boolean; hidden: number } | undefined, contract?: string): string {
   if (!r) return "";
   if (!r.on) return REDACTION_NOTE_OFF;
   const n = count(r.hidden);
-  const on = observerWrote(contract) ? REDACTION_NOTE_ON_OBSERVER : REDACTION_NOTE_ON;
+  const on = contract === REDACTION_WRITER_BOX ? REDACTION_NOTE_ON_BOX : observerWrote(contract) ? REDACTION_NOTE_ON_OBSERVER : REDACTION_NOTE_ON;
   return n > 0 ? `${on} In this answer, ${n} ${plural(n, "place was", "places were")} hidden.` : on;
 }
 

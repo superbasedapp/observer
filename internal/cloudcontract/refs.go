@@ -150,5 +150,16 @@ func AllowedEvidenceRefs(e Envelope) map[string]struct{} {
 	if len(e.ActivityMix) > 0 {
 		allowed["activity_mix"] = struct{}{}
 	}
+	// Overflow is real evidence the model can see and reason from: it counts
+	// the items summarized out of the bounded arrays ("674 actions omitted"),
+	// and a model that cites it when describing coverage gaps is GROUNDED, not
+	// hallucinating. Omitting it made every completion that honestly cited the
+	// overflow block fail the ground gate (fail-closed rejection with
+	// "ungrounded evidence_ref: overflow"), so the ref is allowed exactly when
+	// the envelope actually carries the field — the same conditional pattern
+	// as user_feedback and activity_mix above.
+	if e.Overflow != nil {
+		allowed["overflow"] = struct{}{}
+	}
 	return allowed
 }

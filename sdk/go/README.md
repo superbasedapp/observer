@@ -37,7 +37,7 @@ defer superbased.Shutdown(ctx) // flush before the process exits
 
 ctx = superbased.PropagateAttributes(ctx, superbased.Attributes{User: "alice", SessionID: "s1", Tenant: "acme"})
 
-v := superbased.Admit(ctx, userMessage, superbased.AdmitOptions{})
+v := superbased.Admit(ctx, userMessage, superbased.AdmitOptions{Model: "gpt-5-nano"}) // the model the call runs on
 if !v.Allowed {
 	return v.Reason
 }
@@ -254,6 +254,64 @@ if errors.As(err, &refusal) {
 `ParsePlanRefusal(status, body, header)` reads a refusal from any HTTP
 answer, and returns nil for anything else.
 
+## Sandboxes (beta)
+
+Run code your app or its model wrote in a sandbox, not on your machine. This
+is beta and off by default on the node: a person turns on the
+`apps.sandbox` component and a sandbox backend. The node picks the backend;
+the API names none.
+
+A person mints the app's token with
+`observer apps sandbox token mint <name>` (or on the dashboard). It is shown
+once. The app reads it from `SUPERBASED_APP_TOKEN` (or
+`SandboxOptions.AppToken`); an app never asks for a token itself. The node is
+`SUPERBASED_NODE_URL`, else `http://127.0.0.1:8081`, and it must be this
+machine (`127.0.0.1`, `::1` or `localhost`): any other address fails with
+`node_not_loopback` before a call is made, so the token never leaves the
+machine.
+
+```go
+sb := superbased.NewSandboxClient(superbased.SandboxOptions{})
+box, err := sb.Create(ctx, superbased.SandboxCreateOptions{Profile: "py-data", TTLSeconds: 600})
+if err != nil {
+	return err
+}
+defer box.Stop(ctx)
+_, err = box.WriteFiles(ctx, []superbased.SandboxFile{{Path: "main.py", Text: "open('out.txt','w').write(str(6*7))"}})
+r, err := box.Run(ctx, superbased.SandboxArgv("python3", "main.py"), superbased.SandboxRunOptions{
+	Env: map[string]string{"GREETING": "hi"}, // this run only
+})
+f, err := box.ReadFile(ctx, "out.txt", 0) // f.Data, f.Size: the whole file
+_, err = box.Extend(ctx, superbased.SandboxExtendOptions{TTLSeconds: 900})
+
+one, err := sb.RunCode(ctx, "print(42)", superbased.SandboxRunCodeOptions{Runtime: "python"})
+fmt.Print(one.Stdout)
+```
+
+The sandbox types carry a `Sandbox` prefix (`SandboxBox`, `SandboxBoxInfo`,
+`SandboxCreateOptions`, `SandboxExtendOptions`, `SandboxRunOptions`,
+`SandboxRunCodeOptions`, `SandboxRunResult`, `SandboxRunEvent`,
+`SandboxFileContent`, `SandboxArgv`, `SandboxCode`), and so does the token
+variable's name, `SandboxAppTokenEnv`, so they do not collide with the rest of
+the package.
+
+`RunStream` gives each stdout and stderr chunk to a callback as it comes and
+answers the whole result. `ReadFile` answers the whole file: the node never
+cuts one, and a file over the asked maximum (default and ceiling 4 MiB) is
+refused with `too_large` (HTTP 413). A result's `ExitCode` is -1 when no exit
+status was read (the command never started). A create waits up to 6 minutes
+(a cold image pull is slow) and a run its wall-clock limit (600 s when none is
+given) plus 60 s.
+
+A refused or failed call returns a `*superbased.SandboxError` with `Code`,
+`Status` and `Message`: the node's own code (`sandbox_off`, `quota_exceeded`,
+`lifetime_cap`, `not_found` for a box that is gone, `too_large`, ...), or
+`no_app_token`, `node_not_loopback`, `node_unreachable` (start Observer with
+`observer start`), `timeout` (the SDK's own wait ran out), `bad_request` (an
+environment name a command cannot take) and `sandbox_unsupported` (an older
+Observer). The token is only sent in the `Authorization` header and never
+appears in an error.
+
 ## Settings
 
 Every option resolves as: the `Options` field, then the `SUPERBASED_*`
@@ -319,5 +377,6 @@ when the case file gains a section with no Go runner.
 - One first-trace line on stderr with the dashboard link, on a terminal
   only.
 - Also in 0.2.0: the AI gateway helpers and the plan refusals (above).
+- Sandboxes (beta): `NewSandboxClient` and `SandboxBox` (above).
 
 Licence: Apache-2.0 (`LICENSE`, `NOTICE`).

@@ -90,6 +90,22 @@ func (s *Service) MaxToolCalls() int { return s.maxToolCalls }
 // validate checks a request and resolves its runtime. A non-empty reason
 // refuses it.
 func (s *Service) validate(req Request) (string, string) {
+	if len(req.Argv) > 0 {
+		if len(req.Code) > 0 {
+			return "", "a request runs either code or a command, not both"
+		}
+		n := 0
+		for _, a := range req.Argv {
+			n += len(a) + 1
+		}
+		if n > s.maxCodeBytes {
+			return "", fmt.Sprintf("the command is %d bytes, over the max_code_bytes cap of %d", n, s.maxCodeBytes)
+		}
+		if bad := s.badLimit(req.Limits); bad != "" {
+			return "", bad
+		}
+		return "", ""
+	}
 	if len(req.Code) > s.maxCodeBytes {
 		return "", fmt.Sprintf("the code is %d bytes, over the max_code_bytes cap of %d", len(req.Code), s.maxCodeBytes)
 	}
@@ -100,15 +116,24 @@ func (s *Service) validate(req Request) (string, string) {
 	if s.runtimes[rt] == "" {
 		return "", fmt.Sprintf("the runtime %q is not configured", rt)
 	}
-	for k, v := range req.Limits {
-		if !IsLimitName(k) {
-			return "", fmt.Sprintf("%q is not a limit name (want one of wall_ms, cpu_ms, memory_bytes, output_bytes, pids)", k)
-		}
-		if v < 0 {
-			return "", fmt.Sprintf("the limit %s is negative", k)
-		}
+	if bad := s.badLimit(req.Limits); bad != "" {
+		return "", bad
 	}
 	return rt, ""
+}
+
+// badLimit is why a request's limits are refused ("" when they are not): a
+// name outside C3-4 or a negative value.
+func (s *Service) badLimit(limits map[string]int64) string {
+	for k, v := range limits {
+		if !IsLimitName(k) {
+			return fmt.Sprintf("%q is not a limit name (want one of wall_ms, cpu_ms, memory_bytes, output_bytes, pids)", k)
+		}
+		if v < 0 {
+			return fmt.Sprintf("the limit %s is negative", k)
+		}
+	}
+	return ""
 }
 
 // want returns the caps, each lowered by the request when it asks lower. A
@@ -200,6 +225,7 @@ func (s *Service) Execute(ctx context.Context, req Request, tools Tools) (Execut
 	job := Job{
 		Org: req.Org, ExecID: req.ExecID, RunID: req.RunID, Backend: backend, Runtime: rt,
 		Code: req.Code, Granted: copyMap(final), MaxToolCalls: s.maxToolCalls,
+		Box: req.Box, Argv: append([]string(nil), req.Argv...), Stream: req.Stream,
 	}
 	ct := &countingTools{inner: tools, max: s.maxToolCalls}
 	res, runErr := s.executor.Run(ctx, job, ct)

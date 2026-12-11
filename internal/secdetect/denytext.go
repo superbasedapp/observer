@@ -55,6 +55,7 @@ var typeWords = map[string]string{ //nolint:gosec // G101: detector names mapped
 	"github_pat":                 "a GitHub token",
 	"github_pat_fine":            "a GitHub fine-grained token",
 	"gcp_api_key":                "a Google API key",
+	"superbased_gateway_key":     "a superbased AI gateway key",
 	"slack_token":                "a Slack token",
 	"private_key_block":          "a private key",
 	"bearer_token":               "a bearer token",

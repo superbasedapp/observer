@@ -22,6 +22,14 @@ type snapshotShape struct {
 	// idKey, if non-empty, names the per-item id field (number or
 	// string in the wire JSON — both are accepted and stringified).
 	idKey string
+	// boolStatusKeys, if non-empty, name per-item BOOLEAN fields that
+	// carry the item's whole status vocabulary: true → "completed",
+	// false → "pending". Tried in order after the string "status"
+	// field; a missing field still leaves the status unknown (never
+	// guessed). Grounded on freebuff write_todos, whose every live
+	// item (779/779 corpus-wide, 2026-09-30) is {"completed": bool,
+	// "task": string} with no string status and no id.
+	boolStatusKeys []string
 }
 
 func decodeGenericSnapshot(shape snapshotShape, rawInput string) ([]TaskItem, bool) {
@@ -59,6 +67,25 @@ func decodeGenericSnapshot(shape snapshotShape, rawInput string) ([]TaskItem, bo
 		if rawStatus != "" {
 			item.Status = NormalizeStatus(rawStatus)
 			item.StatusKnown = true
+		} else if len(shape.boolStatusKeys) > 0 {
+			for _, bk := range shape.boolStatusKeys {
+				raw, ok := m[bk]
+				if !ok {
+					continue
+				}
+				var b bool
+				if err := json.Unmarshal(raw, &b); err != nil {
+					continue
+				}
+				if b {
+					item.RawStatus = "completed"
+				} else {
+					item.RawStatus = "pending"
+				}
+				item.Status = NormalizeStatus(item.RawStatus)
+				item.StatusKnown = true
+				break
+			}
 		}
 		if af := firstStringField(m, []string{"activeForm", "active_form"}); af != "" {
 			item.ActiveForm = af

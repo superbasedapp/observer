@@ -112,6 +112,9 @@ type staffConfig struct {
 	// mounted is the set of staff route patterns mountStaff registered (the
 	// feature probe's source).
 	mounted map[string]bool
+	// deviceCodes limits staff device login starts per network
+	// (staffdevice.go).
+	deviceCodes *staffDeviceLimiter
 }
 
 // DefaultStaffHost is the staff console's own host (operator ruling A3,
@@ -137,6 +140,8 @@ func (s *Server) initStaff(o Options) {
 		sessionTTL: o.StaffSessionTTL,
 		idleTTL:    o.StaffSessionIdleTTL,
 		random:     rand.Reader,
+		// One limiter per server (the staff console is one process).
+		deviceCodes: &staffDeviceLimiter{},
 	}
 	if o.Store != nil {
 		c.db = o.Store
@@ -181,7 +186,8 @@ type staffRoute struct {
 }
 
 // staffRoutes is THE staff route table. Pre-session routes (no action) are
-// the WebAuthn ceremonies; every other route runs behind staffAuth with its
+// the WebAuthn ceremonies and the device login's start and collection;
+// every other route runs behind staffAuth with its
 // action.
 var staffRoutes = []staffRoute{
 	{pattern: "POST /staff/auth/webauthn/register/begin", handler: func(s *Server) http.HandlerFunc { return s.handleStaffRegisterBegin }},
@@ -214,8 +220,23 @@ var staffRoutes = []staffRoute{
 	{pattern: "POST /staff/api/availability/issue/{id}/cancel", action: staffauth.ActionIssueAvailability, handler: func(s *Server) http.HandlerFunc { return s.handleStaffAvailabilityIssueCancel }},
 	{pattern: "GET /staff/api/orgs/{id}/components", action: staffauth.ActionReadOrgs, handler: func(s *Server) http.HandlerFunc { return s.handleStaffOrgComponents }},
 	{pattern: "PUT /staff/api/orgs/{id}/components/{component}", action: staffauth.ActionWriteAvailability, handler: func(s *Server) http.HandlerFunc { return s.handleStaffOrgComponentSet }},
+	// The staff device login (staffdevice.go, cloud fork step F003): a CLI
+	// starts and collects before any session (rate limited per IP like the
+	// ceremonies); a signed-in staff member looks the code up and approves
+	// it with a new passkey assertion, or refuses it.
+	{pattern: "POST /staff/auth/device/code", handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeviceCode }},
+	{pattern: "POST /staff/auth/device/token", handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeviceToken }},
+	{pattern: "GET /staff/api/device/pending", action: staffauth.ActionApproveDevice, handler: func(s *Server) http.HandlerFunc { return s.handleStaffDevicePending }},
+	{pattern: "POST /staff/api/device/approve/begin", action: staffauth.ActionApproveDevice, handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeviceApproveBegin }},
+	{pattern: "POST /staff/api/device/approve/finish", action: staffauth.ActionApproveDevice, handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeviceApproveFinish }},
+	{pattern: "POST /staff/api/device/deny", action: staffauth.ActionApproveDevice, handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeviceDeny }},
 	// The setup assistant's hosts read (staffassistant.go, cloud 0162).
 	{pattern: "GET /staff/api/assistant", action: staffauth.ActionReadAvailability, handler: func(s *Server) http.HandlerFunc { return s.handleStaffAssistant }},
+	// The web twins of `staff credentials`, `deletions dry-run` and
+	// `deletions resume` (staffdeletions.go, cloud fork step F004).
+	{pattern: "GET /staff/api/staff/{id}/credentials", action: staffauth.ActionReadStaff, handler: func(s *Server) http.HandlerFunc { return s.handleStaffCredentials }},
+	{pattern: "GET /staff/api/orgs/{id}/deletion/dry-run", action: staffauth.ActionReadDeletions, handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeletionDryRun }},
+	{pattern: "POST /staff/api/deletions/{id}/resume", action: staffauth.ActionResumeDeletion, handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeletionResume }},
 }
 
 // StaffHandler returns the staff process's handler: the staff route group,

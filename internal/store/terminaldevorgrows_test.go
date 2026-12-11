@@ -305,3 +305,27 @@ func TestSelectRemoteAuditRows_NoEvents(t *testing.T) {
 		t.Fatalf("got = %v, want empty non-nil slice", got)
 	}
 }
+
+// TestSelectTerminalRunRows_EndReasonDetailStaysOnTheNode: a recorded end
+// reason that carries a detail (a hosted launch refused before its agent
+// started) ships only its vocabulary code on the org wire.
+func TestSelectTerminalRunRows_EndReasonDetailStaysOnTheNode(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if err := s.InsertTerminalRun(ctx, TerminalRun{RunID: "run-refused-1", Tool: "claude-code", Kind: "fresh", LaunchedAt: now.Add(-time.Minute)}); err != nil {
+		t.Fatalf("InsertTerminalRun: %v", err)
+	}
+	detailed := EndReasonLaunchRefused + ": create the box: the node refused the sandbox: add a card at https://sandhold.example/app/#/billing"
+	if err := s.EndTerminalRun(ctx, "run-refused-1", now, 125, detailed); err != nil {
+		t.Fatalf("EndTerminalRun: %v", err)
+	}
+	got, err := s.SelectTerminalRunRows(ctx)
+	if err != nil {
+		t.Fatalf("SelectTerminalRunRows: %v", err)
+	}
+	if len(got) != 1 || got[0].EndReason != EndReasonLaunchRefused {
+		t.Fatalf("rows = %+v, want end_reason %q only", got, EndReasonLaunchRefused)
+	}
+}

@@ -162,7 +162,6 @@ func TestComponentsEgressMatchesConfigDefaults(t *testing.T) {
 		id, endpoint string
 	}{
 		{"egress.pricing-feed", config.DefaultPricingFeedURL},
-		{"egress.aggregate-share", config.DefaultAggregateEndpoint},
 	}
 	for _, tc := range cases {
 		u, err := url.Parse(tc.endpoint)

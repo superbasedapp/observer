@@ -1,0 +1,58 @@
+{
+  "name": "profile-get",
+  "about": "One profile, with its ETag.",
+  "method": "GET",
+  "path": "/v1/profiles/tools",
+  "status": 200,
+  "response": {
+    "about": "Tools for CI",
+    "command": "sandhold create --profile tools",
+    "createdAt": "<time>",
+    "etag": "\"1\"",
+    "mine": true,
+    "name": "tools",
+    "network": {
+      "allow": [
+        "github.com",
+        "pypi.org",
+        "deb.debian.org"
+      ],
+      "fromProfile": [
+        "github.com",
+        "pypi.org",
+        "deb.debian.org"
+      ],
+      "fromSecrets": {},
+      "mode": "limited"
+    },
+    "owner": "alice",
+    "scope": "personal",
+    "setup": {
+      "env": {
+        "MODE": "ci"
+      },
+      "init": "echo ready",
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ]
+      },
+      "packages": [
+        "jq"
+      ],
+      "size": {
+        "cpu": "500m",
+        "disk": "2Gi",
+        "memory": "512Mi"
+      },
+      "workdir": "/workspace/app"
+    },
+    "shared": false,
+    "updatedAt": "<time>",
+    "version": 1
+  },
+  "etag": "\"1\""
+}

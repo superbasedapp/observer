@@ -1,4 +1,5 @@
 import { ArchiveRestore, RefreshCw, type LucideIcon } from "lucide-react";
+import { RawExportCard } from "./RawExportCard";
 import { useEffect, useState } from "react";
 import clsx from "clsx";
 import {
@@ -20,6 +21,9 @@ import { MetricIcon } from "@/components/MetricIcon";
 import { JOB_STATUS } from "@shared/lib/sessionVocab";
 import { VocabPill } from "@shared/lib/vocabPill";
 import { ReclaimLeftoversCard, type ReclaimLeftover } from "./ReclaimLeftoversCard";
+import { ArchiveStatusCard } from "./ArchiveStatusCard";
+import { HeldSessionsCard } from "./HeldSessionsCard";
+import { McpRetrievalLogCard } from "./McpRetrievalLogCard";
 
 // StorageSection — Settings → Storage (usability arc P6.8): per-table
 // size breakdown, vacuum, one-click backup, restore instructions.
@@ -142,6 +146,11 @@ export function StorageSection({ icon }: { icon?: LucideIcon }) {
         fmtBytes={fmtBytes}
         onDone={() => storage.reload()}
       />
+
+      <ArchiveStatusCard />
+      <HeldSessionsCard />
+      <McpRetrievalLogCard />
+      <RawExportCard />
 
       <ChartShell title="Backups & restore" icon={ArchiveRestore} sub={storage.data?.backup_dir ?? ""}>
         <div className="space-y-3 text-[11.5px]">

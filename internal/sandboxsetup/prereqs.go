@@ -78,6 +78,7 @@ const (
 	docsOpenShell     = "sandbox-openshell.md#what-you-need"
 	docsOpenShellGw   = "sandbox-openshell.md#managed-gateway-mode-the-default"
 	docsOrgShell      = "sandbox-openshell-org.md#turning-it-on"
+	docsSandHold      = "sandbox-sandhold.md#connecting-a-node"
 	docsComponents    = "sandboxed-terminals.md#the-isolation-engine-component-isolation"
 )
 
@@ -355,6 +356,16 @@ var prereqTable = []Prereq{
 			{Hosts: hostsLinux, Class: ClassAuto, Channel: ChConsent, Display: "Read what leaves this machine and record your consent for this provider.", Docs: docsHosted, Disclosure: "Your workspace is uploaded to the provider's machines for each run."},
 		},
 		Shared: true,
+	},
+	{
+		// The SandHold row's sign-in: a browser sign-in on the node the
+		// person names (RFC 8628 device grant), or SANDHOLD_URL with
+		// SANDHOLD_API_KEY. It is a guide step: the node's address is the
+		// person's to give, and the approval happens on the node's page.
+		ID: "sandhold-connect", Kind: KindCredential, Label: "This machine connected to your SandHold node",
+		Remedies: []Remedy{
+			{Hosts: hostsLinux, Class: ClassGuide, Channel: ChNone, Display: "Press Connect on the SandHold card in Terminals > Settings > Sandboxes, or run `observer sandbox connect <node-url>`, and approve this machine on the node's page; the key is kept in this machine's keychain.", Docs: docsSandHold},
+		},
 	},
 	{
 		ID: "orgshell-login", Kind: KindAccount, Label: "Signed in to your organization's OpenShell gateway",

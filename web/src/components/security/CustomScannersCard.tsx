@@ -296,8 +296,64 @@ export function CustomScannersCard() {
               </div>
             ) : null}
           </div>
+          <CustomScannersAudit />
         </div>
       </ChartState>
     </Card>
+  );
+}
+
+type AuditEntry = { at: string; action: string; id: string; via?: string; manifest_sha256?: string; detail?: string };
+
+// CustomScannersAudit is `observer security scanners audit`: the append-only
+// log of every scanner added, changed or removed (GET
+// /api/security/scanners/custom/audit, the newest 200 lines), read when
+// opened.
+function CustomScannersAudit() {
+  const [open, setOpen] = useState(false);
+  const q = useApi<{ audit: AuditEntry[] | null }>(open ? "/api/security/scanners/custom/audit" : null);
+  const rows = [...(q.data?.audit ?? [])].reverse();
+  return (
+    <details className="border-t border-line-1 pt-3" onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
+      <summary className="cursor-pointer text-fg-2">Audit log</summary>
+      <div className="mt-2">
+        <ChartState
+          kind="table"
+          loading={q.loading && !q.data}
+          onRetry={q.reload}
+          error={q.error}
+          denied={q.denied}
+          empty={!q.loading && rows.length === 0}
+          emptyHint="No scanner was added, changed or removed yet."
+        >
+          <table className="w-full">
+            <thead className="text-left text-fg-3">
+              <tr>
+                <th className="py-1.5 pr-3 font-normal">When</th>
+                <th className="py-1.5 pr-3 font-normal">Action</th>
+                <th className="py-1.5 pr-3 font-normal">Scanner</th>
+                <th className="py-1.5 font-normal">Detail</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((a, i) => (
+                <tr key={`${a.at}:${a.id}:${i}`} className="border-t border-line-1 align-top">
+                  <td className="whitespace-nowrap py-1.5 pr-3 text-fg-2">{new Date(a.at).toLocaleString()}</td>
+                  <td className="py-1.5 pr-3 text-fg-1">
+                    {a.action}
+                    {a.via ? <span className="text-fg-3"> via {a.via}</span> : null}
+                  </td>
+                  <td className="py-1.5 pr-3 font-mono text-fg-1">{a.id}</td>
+                  <td className="break-all py-1.5 text-fg-3">
+                    {a.detail}
+                    {a.manifest_sha256 ? <span className="font-mono"> manifest {a.manifest_sha256.slice(0, 12)}</span> : null}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </ChartState>
+      </div>
+    </details>
   );
 }

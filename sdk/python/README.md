@@ -122,6 +122,16 @@ minute. Content (prompts, responses, tool arguments) is captured by default;
 `mask=` rewrites it before it leaves the process and `capture_content=False`
 drops it.
 
+## Sandboxes for your app
+
+Run code your app or its model wrote in a sandbox on the machine's sandbox
+node, not on the machine itself: `sandbox.create()`, `box.write_files()`,
+`box.run()` (whole or `stream=True`), `box.read_file()`, `box.stop()`, or
+one-shot `sandbox.run_code()`. Ask once for an app token with
+`request_app_token("name")`, have a person approve it on the dashboard
+(Terminals > Sandboxes > Apps) and set `SUPERBASED_APP_TOKEN`. See
+[Sandboxes for your app](https://github.com/superbasedapp/observer/blob/main/docs/sdk/sandbox.md).
+
 ## Settings
 
 Every option is an `init()` argument and an environment variable. An explicit
@@ -188,10 +198,14 @@ names it). Never under `CI`; `SUPERBASED_FIRST_TRACE_LINK=0` turns it off.
 ## Pre-flight check: `admit()`
 
 ```python
-v = sb.admit(user_message)          # user / session come from propagate_attributes
+v = sb.admit(user_message, model="gpt-5-nano")  # user / session come from propagate_attributes
 if not v.allowed:
     return v.reason
 ```
+
+Pass `model=` (and `models=[...]` for a fallback list) as the model the app is
+about to call: a policy that allows only some models (`allow.models`) refuses
+a check that names none.
 
 It never raises. When no decision can be obtained it admits by default; pass
 `fail_closed=True` to deny. `v.degraded` says why a verdict is not a clean
@@ -335,6 +349,36 @@ current span's `traceparent`, and follows no redirect. A refusal reads as a
 (402, with `budget`), `model_not_allowed`, `admission_denied`,
 `plan_required` (403), `quota_exceeded` (429, with `retry_after`) or `other`,
 and `plan_refusal` carries the plan detail when the plan is why.
+
+## Sandboxes
+
+Beta. Run code your app or its model wrote in a sandbox, not on your machine.
+Sandboxes are off by default on the node: a person turns on the
+`apps.sandbox` component and a sandbox backend. A person mints a token for
+the app with `observer apps sandbox token mint <name>` (it is shown once) and
+the app reads it from `SUPERBASED_APP_TOKEN`. The node must be this machine
+(`127.0.0.1`, `::1` or `localhost`; `SUPERBASED_NODE_URL`, default
+`http://127.0.0.1:8081`). A refusal raises `SandboxError` with a `code`, a
+`status` and a `message`.
+
+```python
+from superbased_sdk import sandbox
+
+with sandbox.create(network="none", ttl=600) as box:  # stopped when the block ends
+    box.write_files([{"path": "main.py", "content": "print(6 * 7)"}])
+    print(box.run(["python3", "main.py"], env={"GREETING": "hi"}).stdout)
+    print(box.read_file("main.py").text())
+print(sandbox.run_code("print(42)").stdout)
+```
+
+`box.run(cmd, stream=True)` gives the output events as they come (use it in a
+`with` block, or call `close()` to end it early), and `box.extend(ttl=900)`
+gives the box a longer life. `env` applies to that run only. `read_file`
+answers the whole file and its `size`; a file over the asked maximum (default
+and ceiling 4 MiB) is refused with `too_large`. A result's `exit_code` is -1
+when no exit status was read. A create waits up to 6 minutes and a run its
+wall-clock limit (600 s when none is given) plus 60 s; past that the error's
+code is `timeout`.
 
 ## When the plan does not include AI Apps
 

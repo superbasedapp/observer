@@ -496,6 +496,58 @@ func TestListCursors(t *testing.T) {
 	}
 }
 
+// TestListCursorsLastParsed pins the additive LastParsed column the
+// watcher's poll planner reads at start: it is the stamp SetCursor wrote,
+// and a stamp that does not parse reads as the zero time, never an error.
+func TestListCursorsLastParsed(t *testing.T) {
+	t.Parallel()
+	s, database := newTestStore(t)
+	ctx := context.Background()
+
+	before := time.Now().UTC().Add(-time.Second)
+	if err := s.SetCursor(ctx, "/fresh.jsonl", 10); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx,
+		`INSERT INTO parse_cursors (source_file, byte_offset, last_parsed) VALUES (?, ?, ?)`,
+		"/garbled.jsonl", 20, "not a time"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ListCursorsWithLastParsed(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]CursorEntry{}
+	for _, c := range got {
+		byPath[c.SourceFile] = c
+	}
+	fresh, ok := byPath["/fresh.jsonl"]
+	if !ok || fresh.ByteOffset != 10 || fresh.LastParsed.Before(before) || fresh.LastParsed.After(time.Now().UTC().Add(time.Second)) {
+		t.Errorf("fresh cursor = %+v (present %v), want offset 10 and LastParsed about now", fresh, ok)
+	}
+	garbled, ok := byPath["/garbled.jsonl"]
+	if !ok || !garbled.LastParsed.IsZero() || garbled.ByteOffset != 20 {
+		t.Errorf("garbled cursor = %+v (present %v), want offset 20 and a zero LastParsed", garbled, ok)
+	}
+
+	// ListCursors, the poller's every-tick query, reads offsets alone.
+	plain, err := s.ListCursors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plain) != 2 {
+		t.Fatalf("ListCursors returned %d rows, want 2", len(plain))
+	}
+	for _, c := range plain {
+		if !c.LastParsed.IsZero() {
+			t.Errorf("ListCursors filled LastParsed for %s: %v", c.SourceFile, c.LastParsed)
+		}
+		if want := byPath[c.SourceFile].ByteOffset; c.ByteOffset != want {
+			t.Errorf("ListCursors offset for %s = %d, want %d", c.SourceFile, c.ByteOffset, want)
+		}
+	}
+}
+
 func TestInsertActionsIdempotent(t *testing.T) {
 	t.Parallel()
 	s, _ := newTestStore(t)

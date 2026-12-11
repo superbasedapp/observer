@@ -233,6 +233,7 @@ func assembleAccountExportTx(ctx context.Context, tx pgx.Tx, accountID string, n
 		Sessions:   []cloudcontract.ExportSession{},
 		Jobs:       []cloudcontract.ExportJobSummary{},
 		Structural: []cloudcontract.ExportStructuralDay{},
+		Credits:    []cloudcontract.ExportCreditWallet{},
 	}
 
 	if e := exportDevicesTx(ctx, tx, accountID, &doc); e != nil {
@@ -256,7 +257,103 @@ func assembleAccountExportTx(ctx context.Context, tx pgx.Tx, accountID string, n
 	if e := exportStructuralTx(ctx, tx, accountID, &doc); e != nil {
 		return cloudcontract.AccountExport{}, e
 	}
+	if e := exportCreditsTx(ctx, tx, accountID, &doc); e != nil {
+		return cloudcontract.AccountExport{}, e
+	}
 	return doc, nil
+}
+
+// exportCreditsTx adds the usage-credits wallets the account owns (its own
+// and those bound to its identity) with their card, ledger, closed months
+// and charges.
+func exportCreditsTx(ctx context.Context, tx pgx.Tx, accountID string, doc *cloudcontract.AccountExport) error {
+	rows, err := tx.Query(ctx, accountCreditWalletsSQL+`
+		SELECT w.wallet_id, w.cap_cents, w.held, w.closed_at IS NOT NULL, w.created_at
+		  FROM credit_wallets w WHERE w.wallet_id IN (SELECT wallet_id FROM ws) ORDER BY w.created_at, w.wallet_id`, accountID)
+	if err != nil {
+		return fmt.Errorf("export credits: %w", err)
+	}
+	for rows.Next() {
+		w := cloudcontract.ExportCreditWallet{
+			Ledger: []cloudcontract.ExportCreditEntry{}, Invoices: []cloudcontract.ExportCreditMonth{},
+			Charges: []cloudcontract.ExportCreditCharge{},
+		}
+		if err := rows.Scan(&w.WalletID, &w.CapCents, &w.Held, &w.Closed, &w.CreatedAt); err != nil {
+			rows.Close()
+			return fmt.Errorf("export credits: %w", err)
+		}
+		doc.Credits = append(doc.Credits, w)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("export credits: %w", err)
+	}
+	for i := range doc.Credits {
+		if err := exportCreditWalletTx(ctx, tx, &doc.Credits[i]); err != nil {
+			return fmt.Errorf("export credits: %w", err)
+		}
+	}
+	return nil
+}
+
+// exportCreditWalletTx fills one wallet's card, ledger, months and charges.
+func exportCreditWalletTx(ctx context.Context, tx pgx.Tx, w *cloudcontract.ExportCreditWallet) error {
+	var c cloudcontract.ExportCreditCard
+	err := tx.QueryRow(ctx, `SELECT brand, last4, exp, saved_at, removed_at IS NOT NULL FROM credit_cards WHERE wallet_id = $1`, w.WalletID).
+		Scan(&c.Brand, &c.Last4, &c.Exp, &c.SavedAt, &c.Removed)
+	switch {
+	case err == nil:
+		w.Card = &c
+	case !errors.Is(err, pgx.ErrNoRows):
+		return err
+	}
+	lrows, err := tx.Query(ctx, `SELECT kind, coalesce(product, ''), cents, coalesce(period, ''), note, created_at
+		FROM credit_ledger WHERE wallet_id = $1 ORDER BY created_at, id`, w.WalletID)
+	if err != nil {
+		return err
+	}
+	for lrows.Next() {
+		var e cloudcontract.ExportCreditEntry
+		if err := lrows.Scan(&e.Kind, &e.Product, &e.Cents, &e.Period, &e.Note, &e.CreatedAt); err != nil {
+			lrows.Close()
+			return err
+		}
+		w.Ledger = append(w.Ledger, e)
+	}
+	lrows.Close()
+	if err := lrows.Err(); err != nil {
+		return err
+	}
+	irows, err := tx.Query(ctx, `SELECT period, usage_cents, credit_applied_cents, billed_cents, forgiven_cents, status
+		FROM credit_invoices WHERE wallet_id = $1 ORDER BY period, invoice_id`, w.WalletID)
+	if err != nil {
+		return err
+	}
+	for irows.Next() {
+		var m cloudcontract.ExportCreditMonth
+		if err := irows.Scan(&m.Period, &m.UsageCents, &m.CreditAppliedCents, &m.BilledCents, &m.ForgivenCents, &m.Status); err != nil {
+			irows.Close()
+			return err
+		}
+		w.Invoices = append(w.Invoices, m)
+	}
+	irows.Close()
+	if err := irows.Err(); err != nil {
+		return err
+	}
+	crows, err := tx.Query(ctx, `SELECT kind, cents, status, created_at FROM credit_charges WHERE wallet_id = $1 ORDER BY created_at, charge_id`, w.WalletID)
+	if err != nil {
+		return err
+	}
+	defer crows.Close()
+	for crows.Next() {
+		var ch cloudcontract.ExportCreditCharge
+		if err := crows.Scan(&ch.Kind, &ch.Cents, &ch.Status, &ch.CreatedAt); err != nil {
+			return err
+		}
+		w.Charges = append(w.Charges, ch)
+	}
+	return crows.Err()
 }
 
 func exportDevicesTx(ctx context.Context, tx pgx.Tx, accountID string, doc *cloudcontract.AccountExport) error {

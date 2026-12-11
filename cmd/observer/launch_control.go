@@ -66,7 +66,10 @@ type launchControl struct {
 	// confirmer resolves the caller of a confirm (the attach endpoint's
 	// peer) into the facts agentlaunch.MayConfirm judges.
 	confirmer func(ctx context.Context) agentlaunch.ConfirmFacts
-	now       func() time.Time
+	// boxWords reads what a run's node said it made for its box
+	// (run_box_words.go); nil reports Observer's recorded class.
+	boxWords func(runID, backend string, running bool) (dashapi.BoxWords, bool)
+	now      func() time.Time
 }
 
 // newLaunchControl builds the controller over the shared terminal stack.
@@ -83,6 +86,7 @@ func newLaunchControl(s *terminalStack) *launchControl {
 		},
 		history:      s.runHistory,
 		modelOffered: s.modelOffered,
+		boxWords:     sandboxBoxWordsSeam(s.observerDir),
 		now:          time.Now,
 	}
 	li := s.launchInitiator()
@@ -105,6 +109,7 @@ func (c *launchControl) LaunchDetached(ctx context.Context, spec attachsock.Laun
 	n, err := agentlaunch.Normalize(agentlaunch.Request{
 		Tool: spec.Tool, Project: spec.Project, Sandbox: spec.Sandbox,
 		Workspace: spec.Workspace, Remote: spec.Remote, Branch: spec.Branch, Model: spec.Model,
+		Profile: spec.Profile,
 	})
 	if err != nil {
 		return attachsock.RunInfo{}, controlRefusal(agentlaunch.CodeOf(err), err)
@@ -137,7 +142,7 @@ func (c *launchControl) LaunchDetached(ctx context.Context, spec attachsock.Laun
 	// An agent's launch is held for a human (lane cli-2 fixes-1): it starts
 	// only when `observer terminals confirm` (or the Terminals page) names
 	// this hold, and then walks every row above again.
-	if hold, _ := agentlaunch.ShouldHold(origin); hold && !confirmed {
+	if !confirmed && c.pending.shouldHold(origin) {
 		return c.holdLaunch(spec, n, origin)
 	}
 	res, gateRefused, err := c.fresh(dashapi.FreshLaunchSpec{
@@ -152,6 +157,9 @@ func (c *launchControl) LaunchDetached(ctx context.Context, spec attachsock.Laun
 		WorkspaceRemote: n.Remote,
 		WorkspaceBranch: n.Branch,
 		Backend:         choice.Backend,
+		// The picker's sandbox_profile: the hosted SandHold run checks
+		// the name and applies it for this launch only.
+		SandboxProfile: n.Profile,
 		// A detached launch cannot answer the inline sign-in question:
 		// it starts with the remembered consent, else without the copy.
 	})
@@ -371,6 +379,7 @@ func (c *launchControl) liveRuns() []attachsock.RunInfo {
 		}
 		if s.Isolation != nil {
 			ri.Isolation, ri.Backend, ri.Capture = s.Isolation.Class, s.Isolation.Backend, s.Isolation.CaptureLevel
+			c.applyBoxWords(&ri)
 		}
 		if id, ok := c.sessionFor(s.RunID); ok {
 			ri.SessionID = id
@@ -417,7 +426,21 @@ func (c *launchControl) historyRun(h store.TerminalRunSummary) attachsock.RunInf
 			ri.State = attachsock.StateAbandoned
 		}
 	}
+	if ri.Sandboxed {
+		c.applyBoxWords(&ri)
+	}
 	return ri
+}
+
+// applyBoxWords replaces a sandboxed run's recorded class with what its
+// node said it made, when its backend reports that (run_box_words.go).
+func (c *launchControl) applyBoxWords(ri *attachsock.RunInfo) {
+	if c.boxWords == nil || ri.Backend == "" {
+		return
+	}
+	if w, ok := c.boxWords(ri.RunID, ri.Backend, ri.State == attachsock.StateRunning); ok {
+		applyBoxWords(ri, w)
+	}
 }
 
 // Run implements attachsock.Controller: an exact run id or handle, or a
@@ -497,8 +520,41 @@ func (c *launchControl) StopRun(ctx context.Context, ref string) (attachsock.Run
 		return ri, nil // already exited: nothing to stop
 	}
 	c.stop(ri.Handle, termrun.EndCLIStop)
-	ri.State, ri.EndReason = attachsock.StateEnded, termrun.EndCLIStop
-	return ri, nil
+	return c.awaitStopped(ctx, ri), nil
+}
+
+// stopSettleWait bounds how long a stop waits for the run's record to say
+// it ended (a hosted run's helper deletes its box first, which takes a few
+// seconds); stopSettlePoll is how often it looks.
+var (
+	stopSettleWait = 30 * time.Second
+	stopSettlePoll = 100 * time.Millisecond
+)
+
+// awaitStopped returns the run as its record reads once the record no
+// longer says running, so what stop prints is what `observer terminals ls`
+// and `show` say right after it (demo screenshots 2026-11-12: stop printed
+// ended while ls and show said running for about 2 s). Past stopSettleWait,
+// or when ctx ends, it returns the record as it then reads, never a state
+// the record does not hold.
+func (c *launchControl) awaitStopped(ctx context.Context, ri attachsock.RunInfo) attachsock.RunInfo {
+	wctx, cancel := context.WithTimeout(ctx, stopSettleWait)
+	defer cancel()
+	t := time.NewTicker(stopSettlePoll)
+	defer t.Stop()
+	for {
+		if cur, err := c.Run(wctx, ri.RunID); err == nil {
+			ri = cur
+			if ri.State != attachsock.StateRunning {
+				return ri
+			}
+		}
+		select {
+		case <-wctx.Done():
+			return ri
+		case <-t.C:
+		}
+	}
 }
 
 // stamp formats a time as RFC 3339 UTC, "" for the zero time.

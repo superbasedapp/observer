@@ -17,6 +17,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/cloudcontract"
 	"github.com/marmutapp/superbased-observer/internal/cloudgateway"
+	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/cost"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -282,43 +283,22 @@ func newCloudJobCmd() *cobra.Command {
 			"is refused with an explanation rather than looked up wrong.",
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			id := strings.TrimSpace(args[0])
-			if strings.HasPrefix(id, cloudLocalOutboxIDPrefix) {
-				return fmt.Errorf(
-					"%q looks like a LOCAL outbox id (printed by `observer cloud consent`); "+
-						"observer does not store a mapping from it to the hosted job id - "+
-						"pass the id `observer cloud sync` printed as \"cloud job <id>\" instead",
-					id)
+			if err := cloudJobIDCheck(strings.TrimSpace(args[0])); err != nil {
+				return err
 			}
 			cfg, database, cleanup, err := loadConfigAndDB(cmd.Context(), configPath)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
-			resolved := resolveCloudBaseURL(baseURL, cfg)
-			if err := requireCloudBaseURL(resolved); err != nil {
-				return err
-			}
-			gw, err := openCloudGateway(cfg, resolved, devToken, st, nil)
-			if err != nil {
-				return err
-			}
 			w := cmd.OutOrStdout()
-			var status cloudgateway.JobStatus
-			ferr := gw.FeatureFetch(cmd.Context(), func(sess cloudgateway.ReadSession) error {
-				var perr error
-				status, perr = sess.Job(cmd.Context(), id)
-				return perr
-			})
-			switch {
-			case errors.Is(ferr, cloudgateway.ErrNoLiveGrant):
-				return errors.New("no live consent grant - nothing can be fetched (run `observer cloud consent` first)")
-			case errors.Is(ferr, cloudgateway.ErrJobNotFound):
+			status, err := cloudJobLookup(cmd.Context(), cfg, store.New(database), baseURL, devToken, args[0])
+			if errors.Is(err, cloudgateway.ErrJobNotFound) {
 				fmt.Fprintln(w, "job not found for this device's account")
 				return nil
-			case ferr != nil:
-				return fmt.Errorf("fetch job status: %w", ferr)
+			}
+			if err != nil {
+				return err
 			}
 			if asJSON {
 				enc := json.NewEncoder(w)
@@ -342,6 +322,65 @@ func newCloudJobCmd() *cobra.Command {
 	cmd.Flags().StringVar(&devToken, "dev-token", "", "Dev access token for local testing (never stored)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print the job status as JSON")
 	return cmd
+}
+
+// cloudJobLookup is `cloud job <id>` and the Cloud settings' job lookup (GET
+// /api/cloud/jobs/{id}): one hosted enrichment job's status by its CLOUD job
+// id, through the consent-gated read lane. A local outbox id (job_<hex>) is
+// refused with errCloudLocalJobID; a job the account does not hold is
+// cloudgateway.ErrJobNotFound; no live grant is errCloudJobNoGrant.
+func cloudJobLookup(ctx context.Context, cfg config.Config, st *store.Store, baseURL, devToken, rawID string) (cloudgateway.JobStatus, error) {
+	id := strings.TrimSpace(rawID)
+	if err := cloudJobIDCheck(id); err != nil {
+		return cloudgateway.JobStatus{}, err
+	}
+	resolved := resolveCloudBaseURL(baseURL, cfg)
+	if err := requireCloudBaseURL(resolved); err != nil {
+		return cloudgateway.JobStatus{}, err
+	}
+	gw, err := openCloudGateway(cfg, resolved, devToken, st, nil)
+	if err != nil {
+		return cloudgateway.JobStatus{}, err
+	}
+	var status cloudgateway.JobStatus
+	ferr := gw.FeatureFetch(ctx, func(sess cloudgateway.ReadSession) error {
+		var perr error
+		status, perr = sess.Job(ctx, id)
+		return perr
+	})
+	switch {
+	case errors.Is(ferr, cloudgateway.ErrNoLiveGrant):
+		return status, errCloudJobNoGrant
+	case errors.Is(ferr, cloudgateway.ErrJobNotFound):
+		return status, cloudgateway.ErrJobNotFound
+	case ferr != nil:
+		return status, fmt.Errorf("fetch job status: %w", ferr)
+	}
+	return status, nil
+}
+
+// errCloudJobNoGrant is a job lookup with no live consent grant.
+var errCloudJobNoGrant = errors.New("no live consent grant - nothing can be fetched (run `observer cloud consent` first)")
+
+// cloudLocalJobIDError is a local outbox id passed where a cloud job id
+// belongs.
+type cloudLocalJobIDError struct{ id string }
+
+func (e *cloudLocalJobIDError) Error() string {
+	return fmt.Sprintf("%q looks like a LOCAL outbox id (printed by `observer cloud consent`); "+
+		"observer does not store a mapping from it to the hosted job id - "+
+		"pass the id `observer cloud sync` printed as \"cloud job <id>\" instead", e.id)
+}
+
+// cloudJobIDCheck refuses an empty id or a local outbox id (job_<hex>).
+func cloudJobIDCheck(id string) error {
+	if strings.HasPrefix(id, cloudLocalOutboxIDPrefix) {
+		return &cloudLocalJobIDError{id: id}
+	}
+	if id == "" {
+		return errors.New("a cloud job id is required")
+	}
+	return nil
 }
 
 // cloudDrainOneGated is the CONSENT GATE around one session-evidence item: it

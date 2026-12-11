@@ -63,6 +63,10 @@ type enrolSequence struct {
 	// / "Switch anyway".
 	drain         orgclient.DrainReport
 	dropRequested bool
+	// cleaned is what the enrol cleanups other features own said
+	// (enrolCleanups; a SandHold org connection made through the former
+	// organization is removed), run here so both surfaces run them.
+	cleaned []enrolCleanupLine
 }
 
 // drainNote renders the switch drain for both surfaces (orgenrol_drain.go).
@@ -114,6 +118,9 @@ func runEnrolSequence(ctx context.Context, b orgBundle, configPath, orgURL, toke
 		dropRequested: dropUnsent,
 	}
 	seq.posture = enrolShareDefaultOf(seq.managed, offerOwnerManaged(offer, enr))
+	// The enrolment is in force: end what was made through a former
+	// organization (enrolCleanups). Never fails the enrolment.
+	seq.cleaned = runEnrolCleanups(b.cfg, enr)
 	// Arc 4 P6a: a managed enrolment binds this machine (plan section 9).
 	// The fingerprint is computed and sent ONLY for a managed node; an
 	// individual node never emits a machine identity. Best effort: never

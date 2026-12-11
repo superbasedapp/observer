@@ -420,7 +420,7 @@ func newAIGWSetupCmd(f *aigwFlags) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&in.Provider, "provider", "", "The provider's id (see `observer aigateway providers`)")
+	cmd.Flags().StringVar(&in.Provider, "provider", "", "The provider's id (see 'observer aigateway providers')")
 	cmd.Flags().StringVar(&in.UpstreamID, "id", "", "The upstream's id (default: the provider's id)")
 	cmd.Flags().StringVar(&in.Name, "name", "", "The upstream's display name (default: the provider's name)")
 	cmd.Flags().StringVar(&in.BaseURL, "base-url", "", "The provider's address, replacing the preset's (required for azure-openai and openai-compatible)")
@@ -499,7 +499,7 @@ func newAIGWUpstreamsCmd(f *aigwFlags) *cobra.Command {
 	}
 	addCmd.Flags().StringVar(&add.UpstreamID, "id", "", "The upstream's id")
 	addCmd.Flags().StringVar(&add.Name, "name", "", "The upstream's display name (default: its id)")
-	addCmd.Flags().StringVar(&add.Kind, "kind", "", "The gateway kind (see `observer aigateway providers`)")
+	addCmd.Flags().StringVar(&add.Kind, "kind", "", "The gateway kind (see 'observer aigateway providers')")
 	addCmd.Flags().StringVar(&add.BaseURL, "base-url", "", "The provider's address")
 	addCmd.Flags().StringVar(&add.APIVersion, "api-version", "", "The API version (Azure OpenAI)")
 	addCmd.Flags().StringVar(&add.DataControl, "data-control", "", "self_hosted, contract, zdr or unspecified (default)")
@@ -790,7 +790,7 @@ func newAIGWEnvCmd(f *aigwFlags) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&upstream, "upstream", "", "The upstream an app calls (default: the only enabled one)")
-	cmd.Flags().StringVar(&keyFile, "key-file", "", "The file `keys mint --out` wrote")
+	cmd.Flags().StringVar(&keyFile, "key-file", "", "The file 'keys mint --out' wrote")
 	cmd.Flags().StringVar(&format, "format", aigwadmin.FormatShell, "shell, dotenv or json")
 	return cmd
 }

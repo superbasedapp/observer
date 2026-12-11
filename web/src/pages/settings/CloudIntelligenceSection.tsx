@@ -37,6 +37,7 @@ import type { CloudPlanView, CloudStatusWithDigestPlan } from "@/lib/cloud";
 import { markRestartPending, RESTART_HINT } from "@/lib/restartPending";
 import { cloudLoginPortError, cloudLoginPortShown } from "@/lib/cloudLoginPort";
 import { CloudLedgerCard } from "./CloudLedgerCard";
+import { CloudJobLookupCard } from "./CloudJobLookupCard"; // T18.3: `observer cloud job`
 import { CloudRelayCard } from "./CloudRelayCard";
 import type {
   CloudActionResponse,
@@ -161,6 +162,8 @@ export function CloudIntelligenceSection({
       />
 
       <CloudLedgerCard actionsAvailable={cloudPreviewAvailable(actionsAvailable, readOnly)} />
+
+      {signedIn && <CloudJobLookupCard />}
 
       {!orgEnrolled && <CloudRelayCard signedIn={signedIn} actionsAvailable={write.writable} />}
 

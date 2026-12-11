@@ -1,12 +1,13 @@
 package termsession
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"strconv"
+	"time"
+
+	"github.com/marmutapp/superbased-observer/internal/termcore"
 )
 
 // SpecKind classifies a session by SHAPE so authorization and validation
@@ -79,6 +80,11 @@ type Spec struct {
 	// ignored for SpecAgent; an empty label disables single-flight for that
 	// setup session.
 	SetupLabel string
+	// SetupExclusive makes a labelled setup session refuse a second Create of
+	// its label while it is live (ErrSetupOpen) instead of handing back its
+	// handle: for a command that must not be driven from two tabs at once, a
+	// hosted run's re-adoption. Ignored without a SetupLabel.
+	SetupExclusive bool
 	// ShellArgv is the complete, server-derived argv for a SpecShell session
 	// (the resolved $SHELL / /bin/bash / /bin/sh, with no arguments). Non-empty
 	// ONLY for SpecShell and NEVER client-supplied; ignored for every other
@@ -166,6 +172,34 @@ type Spec struct {
 	// [terminal.sandbox].allow_osc52_clipboard; false leaves the output
 	// byte for byte as the process wrote it.
 	StripOSC52 bool
+	// KillGrace is how long Kill waits between the graceful SIGTERM to the
+	// session's process group and the SIGKILL backstop. Zero is the default
+	// (DefaultKillGrace); a larger value is for a run whose launcher must
+	// finish work after the terminal closes (a hosted sandbox helper's
+	// teardown pulls the transcripts and the staged diff, then deletes its
+	// box, which is billed until then). Capped at MaxKillGrace. Server-derived
+	// from the sandbox driver, never a client value. UNIX ONLY: the Windows
+	// ConPTY backend ends its child at once.
+	KillGrace time.Duration
+}
+
+// DefaultKillGrace is the SIGTERM-to-SIGKILL wait of a session whose Spec
+// sets no KillGrace.
+const DefaultKillGrace = 2 * time.Second
+
+// MaxKillGrace bounds a Spec's KillGrace, so no session's group outlives
+// its terminal unbounded.
+const MaxKillGrace = 15 * time.Minute
+
+// killGrace is the SIGTERM-to-SIGKILL wait Kill uses for spec.
+func (s Spec) killGrace() time.Duration {
+	switch {
+	case s.KillGrace <= 0:
+		return DefaultKillGrace
+	case s.KillGrace > MaxKillGrace:
+		return MaxKillGrace
+	}
+	return s.KillGrace
 }
 
 // ArgvMode selects the launch argv SHAPE for a SpecAgent session. It is an
@@ -310,11 +344,13 @@ func PTYSupported() bool { return ptySupported() }
 // unguessable; it is minted only by the Origin-checked launch POST.
 const secretBytes = 32
 
-// newToken mints an opaque base64url session identifier from crypto/rand.
+// newToken mints an opaque base64url session identifier from crypto/rand,
+// never starting with '-' or '_' (termcore.NewToken): a handle is typed and
+// pasted on command lines, where a leading '-' reads as a flag.
 func newToken() (string, error) {
-	b := make([]byte, secretBytes)
-	if _, err := rand.Read(b); err != nil {
-		return "", fmt.Errorf("termsession: read random bytes: %w", err)
+	id, err := termcore.NewToken(secretBytes)
+	if err != nil {
+		return "", fmt.Errorf("termsession: %w", err)
 	}
-	return base64.RawURLEncoding.EncodeToString(b), nil
+	return id, nil
 }

@@ -12,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/costtext"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/cost"
 	"github.com/marmutapp/superbased-observer/internal/notify/sharecard"
@@ -57,36 +58,18 @@ func newReportShareCmd() *cobra.Command {
 			"with --markdown. Entirely local: no network, and the card carries only\n" +
 			"aggregates - never project names, paths, or session titles.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			// The card celebrates a dollar total with no token figure behind
-			// it, so under the token-usage developer cost display it is not
-			// offered, the way the dashboard drops the savings milestone (T-204).
 			if costtext.Tokens(costModeFrom(cmd.Context())) {
-				return errors.New("report share: the shareable card is a dollar spend figure, and your organization shows token usage instead of costs on this machine, so it is not offered here; `observer cost` shows the token usage")
+				return errReportShareTokens // before opening anything
 			}
 			cfg, db, cleanup, err := loadConfigAndDB(cmd.Context(), configPath)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
-
-			freq := notifycfg.Weekly
-			kind := "week"
-			switch strings.ToLower(strings.TrimSpace(period)) {
-			case "", "week", "weekly":
-			case "month", "monthly":
-				freq = notifycfg.Monthly
-				kind = "month"
-			default:
-				return fmt.Errorf("report share: --period %q not in {week, month}", period)
-			}
-
-			p, _ := notifycfg.DuePeriod(freq, 0, time.Now().UTC())
-			engine := acquireProcessCostEngine(cmd.Context(), cfg, db, slog.Default())
-			data, err := assembleShareData(cmd.Context(), engine, db, p, kind)
+			data, p, err := reportShareData(cmd.Context(), cfg, db, costModeFrom(cmd.Context()), period)
 			if err != nil {
 				return err
 			}
-			data.Version = version
 
 			if markdown {
 				fmt.Fprint(cmd.OutOrStdout(), data.Markdown())
@@ -109,6 +92,40 @@ func newReportShareCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&markdown, "markdown", false, "print the Markdown block to stdout")
 	return cmd
 }
+
+// reportShareData is `observer report share` up to the artifacts: the
+// display refusal, the period, and the card's data for the most recently
+// completed one. The verb and the dashboard route (GET /api/report/share)
+// both call it.
+func reportShareData(ctx context.Context, cfg config.Config, db *sql.DB, mode, period string) (sharecard.Data, notifycfg.Period, error) {
+	// The card celebrates a dollar total with no token figure behind
+	// it, so under the token-usage developer cost display it is not
+	// offered, the way the dashboard drops the savings milestone (T-204).
+	if costtext.Tokens(mode) {
+		return sharecard.Data{}, notifycfg.Period{}, errReportShareTokens
+	}
+	freq := notifycfg.Weekly
+	kind := "week"
+	switch strings.ToLower(strings.TrimSpace(period)) {
+	case "", "week", "weekly":
+	case "month", "monthly":
+		freq = notifycfg.Monthly
+		kind = "month"
+	default:
+		return sharecard.Data{}, notifycfg.Period{}, fmt.Errorf("report share: --period %q not in {week, month}", period)
+	}
+	p, _ := notifycfg.DuePeriod(freq, 0, time.Now().UTC())
+	engine := acquireProcessCostEngine(ctx, cfg, db, slog.Default())
+	data, err := assembleShareData(ctx, engine, db, p, kind)
+	if err != nil {
+		return sharecard.Data{}, p, err
+	}
+	data.Version = version
+	return data, p, nil
+}
+
+// errReportShareTokens is the refusal under the token-usage display.
+var errReportShareTokens = errors.New("report share: the shareable card is a dollar spend figure, and your organization shows token usage instead of costs on this machine, so it is not offered here; `observer cost` shows the token usage")
 
 // assembleShareData builds the content-free sharecard.Data for a period from
 // the cost engine: total spend, top models, tool mix, and the cache-read share.

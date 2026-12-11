@@ -18,11 +18,22 @@ import {
 } from "@/components/primitives";
 import { Summary } from "@/components/Summary";
 import { SandboxOCIPanel, type SandboxOCIConfig } from "@/components/SandboxOCIPanel";
+import { SandboxOCITools } from "@/components/SandboxOCITools";
+import { SandboxContentCard } from "@/components/SandboxContentCard";
 import { SandboxWindowsPanel, type SandboxMXCConfig } from "@/components/SandboxWindowsPanel";
 import { SandboxMacPanel, type SandboxAppleContainerConfig, type SandboxSeatbeltConfig } from "@/components/SandboxMacPanel";
 import { SandboxNativePanel } from "@/components/SandboxNativePanel";
 import { SandboxLandlockPanel, type SandboxLandlockConfig } from "@/components/SandboxLandlockPanel";
 import { SandboxOpenShellPanel, type SandboxOpenShellConfig } from "@/components/SandboxOpenShellPanel";
+import { SandholdPanel } from "@/components/SandholdConnect";
+import {
+  SDK_APPS_PATH,
+  SdkAppSandboxCard,
+  appsSandboxSelected,
+  type SdkAppsPlace,
+  type SdkBackendChoice,
+} from "@/components/SdkAppSandboxCard";
+import type { SandboxSandHoldConfig } from "@/lib/sandholdConnect";
 import { SandboxVMPanel, type SandboxVMConfig } from "@/components/SandboxVMPanel";
 import { SandboxHostedPanel, type SandboxHostedConfig } from "@/components/SandboxHostedPanel";
 import { SandboxOrgShellCard } from "@/components/SandboxOrgShellCard";
@@ -193,6 +204,13 @@ export type TerminalSandboxConfig = {
   // [terminal.sandbox.openshell], the OpenShell row (lanes O1A and O2; the
   // panel is lane O4's). Optional for the same round-trip reason.
   openshell?: SandboxOpenShellConfig;
+  // [terminal.sandbox.sandhold], the SandHold row (beta). Optional for the
+  // same round-trip reason.
+  sandhold?: SandboxSandHoldConfig;
+  // [terminal.sandbox.apps], the SDK sandbox facility's backend and per-app
+  // limits (beta; the App sandbox limits group). Optional for the same
+  // round-trip reason: the server keeps the saved block when a save omits it.
+  apps?: SandboxAppsConfig;
   // [terminal.sandbox.setup], the sandbox installation lifecycle
   // (allow_elevated, default off, decision P-250; the toggle is P-254's).
   // Optional for the same round-trip reason: an older daemon omits it and
@@ -232,6 +250,267 @@ export function SandboxSetupElevatedToggle({
         </span>
       </span>
     </label>
+  );
+}
+
+// SandboxAppsConfig is [terminal.sandbox.apps], the SDK sandbox facility's
+// backend and per-app limits (docs/sdk-sandbox.md). An empty backend picks
+// one; 0 reads as each number's default.
+export type SandboxAppsConfig = {
+  backend: string;
+  timeout_seconds: number;
+  max_lifetime_seconds: number;
+  boxes_at_once: number;
+  runs_per_minute: number;
+  box_minutes_per_day: number;
+};
+
+type SandboxAppsLimitKey = Exclude<keyof SandboxAppsConfig, "backend">;
+
+// APPS_LIMIT_FIELDS are the App sandbox limits group's number fields, one
+// row each, with the bounds and defaults of internal/config/sandbox_apps.go
+// (the same table drives the fields and appsLimitsProblem).
+export const APPS_LIMIT_FIELDS: {
+  key: SandboxAppsLimitKey;
+  label: string;
+  min: number;
+  max: number;
+  fallback: number;
+  help: string;
+}[] = [
+  {
+    key: "timeout_seconds",
+    label: "A box's lifetime (seconds)",
+    min: 60,
+    max: 86_400,
+    fallback: 900,
+    help: "How long a box lives when it is made, and the most one extension adds. 60 to 86400. Empty or 0 uses the default, 900 (15 minutes). An app may ask for less, never more.",
+  },
+  {
+    key: "max_lifetime_seconds",
+    label: "Longest life (seconds)",
+    min: 60,
+    max: 2_592_000,
+    fallback: 86_400,
+    help: "How long extensions may keep one box alive, counted from when it was made. At least the lifetime above, at most 2592000 (30 days). Empty or 0 uses the default, 86400 (a day). A hosted run limit you or your organization set lowers it.",
+  },
+  {
+    key: "boxes_at_once",
+    label: "Boxes open at once, per app",
+    min: 1,
+    max: 64,
+    fallback: 2,
+    help: "How many boxes one app may have open at the same time. 1 to 64. Empty or 0 uses the default, 2.",
+  },
+  {
+    key: "runs_per_minute",
+    label: "Runs a minute, per app",
+    min: 1,
+    max: 600,
+    fallback: 30,
+    help: "How many commands one app may run in a minute. 1 to 600. Empty or 0 uses the default, 30.",
+  },
+  {
+    key: "box_minutes_per_day",
+    label: "Box-minutes a day, per app",
+    min: 1,
+    max: 92_160,
+    fallback: 240,
+    help: "How many box-minutes one app may use in a UTC day; a new box or an extension counts the time it grants. 1 to 92160. Empty or 0 uses the default, 240. A hosted daily box-minute limit you or your organization set still bounds every box.",
+  },
+];
+
+// editAppsLimit is one number field's edit: an empty field is 0 (the
+// default), and a value is a whole number, never below 0. Text that is not
+// a finite number (Infinity, 1e999) is 0 too, so it never reaches the PUT.
+export function editAppsLimit(value: SandboxAppsConfig, key: SandboxAppsLimitKey, raw: string): SandboxAppsConfig {
+  const next = { ...value };
+  const n = Number(raw);
+  next[key] = raw.trim() === "" || !Number.isFinite(n) ? 0 : Math.max(0, Math.floor(n));
+  return next;
+}
+
+// appsLimitsProblem says what the daemon would refuse on Save
+// (validateTerminalSandboxApps), in plain words, or "".
+export function appsLimitsProblem(c: SandboxAppsConfig): string {
+  for (const f of APPS_LIMIT_FIELDS) {
+    const v = c[f.key];
+    if (v !== 0 && (v < f.min || v > f.max)) return `${f.label}: ${f.min} to ${f.max}, or empty for the default.`;
+  }
+  const timeout = c.timeout_seconds || 900;
+  if (c.max_lifetime_seconds !== 0 && c.max_lifetime_seconds < timeout) return "The longest life cannot be shorter than a box's lifetime.";
+  return "";
+}
+
+// appsBackendOptions is the backend picker's list: Automatic, then each
+// backend the daemon says can hold app boxes (never a list kept here,
+// D-571). One that cannot take app boxes now is listed greyed out with the
+// reason (D-514). A saved value no row offers stays listed, so a hand-edited
+// config file round-trips, and says why it does not work. known is false
+// while the daemon's choices are being read or could not be read: then a
+// saved value is listed without a verdict, since nothing says it is wrong.
+export function appsBackendOptions(current: string, choices: SdkBackendChoice[], listed: string[], known = true): ComboOption[] {
+  const opts: ComboOption[] = [
+    {
+      value: "",
+      label: <span>Automatic</span>,
+      detail: "The first backend in the Backends list that can hold app boxes.",
+      searchable: "automatic first backend",
+    },
+  ];
+  for (const c of choices) {
+    const why = !c.selected
+      ? "Its module is off; turn it on in Settings > Components."
+      : !listed.includes(c.id)
+        ? "Tick it in the Backends list above first."
+        : "";
+    opts.push({
+      value: c.id,
+      label: <span className="font-mono">{c.id}</span>,
+      detail: why ? `${c.label}. ${why}` : c.label,
+      searchable: `${c.id} ${c.label}`.toLowerCase(),
+      disabled: why !== "",
+      title: why || undefined,
+    });
+  }
+  if (current !== "" && !choices.some((c) => c.id === current)) {
+    opts.push(
+      known
+        ? {
+            value: current,
+            label: <span className="font-mono">{current}</span>,
+            detail: "Saved in the config file, but it cannot hold app boxes, so app boxes are refused.",
+            searchable: current.toLowerCase(),
+            disabled: true,
+            title: "It cannot hold app boxes.",
+          }
+        : {
+            value: current,
+            label: <span className="font-mono">{current}</span>,
+            detail: "Saved in the config file. Whether it can hold app boxes is not known until the backends are read.",
+            searchable: current.toLowerCase(),
+          },
+    );
+  }
+  return opts;
+}
+
+// SandboxAppsLimitsGroup is the App sandbox limits group: the editor of
+// [terminal.sandbox.apps] beside the App sandbox tokens card. It edits the
+// card's draft (onChange), so the card's Save writes it like every other
+// block. choices are the backends that can hold app boxes; listed is the
+// draft's enabled backends, in order.
+export function SandboxAppsLimitsGroup({
+  value,
+  choices,
+  choicesNote,
+  listed,
+  writable,
+  onChange,
+}: {
+  value: SandboxAppsConfig;
+  choices: SdkBackendChoice[];
+  /** Why the choices are not known yet (a read pending or failed), or "". */
+  choicesNote?: string;
+  listed: string[];
+  writable: boolean;
+  onChange: (next: SandboxAppsConfig) => void;
+}) {
+  const problem = appsLimitsProblem(value);
+  return (
+    <details className="rounded-2 border border-line-2 bg-bg-3 p-3" open data-testid="sandbox-apps-limits">
+      <summary className="cursor-pointer font-medium text-fg-1">
+        App sandbox limits <span className="ml-1 rounded-1 border border-line-2 px-1 text-[10px] text-fg-3">beta</span>
+      </summary>
+      <div className="mt-3 space-y-3">
+        <p className="text-[11px] text-fg-3">
+          The backend and the limits for the boxes your AI apps ask for. They apply to every app token. Save the sandbox
+          configuration below to apply them.
+        </p>
+        <div className="space-y-1">
+          <span id="sandbox-apps-backend-label" className="block font-medium text-fg-2">Backend for app boxes</span>
+          <ComboChip
+            label="Backend for app boxes"
+            labelledBy="sandbox-apps-backend-label"
+            hideTriggerLabel
+            fullWidth
+            value={value.backend}
+            disabled={!writable}
+            onChange={(v) => onChange({ ...value, backend: v })}
+            options={appsBackendOptions(value.backend, choices, listed, !choicesNote)}
+            buttonValueRender={() =>
+              value.backend === "" ? <span>Automatic</span> : <span className="font-mono">{value.backend}</span>
+            }
+          />
+          <span className="block text-[11px] text-fg-3">
+            Automatic uses the first backend in the Backends list above that can hold app boxes. A backend you pick here must
+            be in that list too.
+          </span>
+          {choicesNote && <span className="block text-[11px] text-fg-3">{choicesNote}</span>}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {APPS_LIMIT_FIELDS.map((f) => (
+            <label key={f.key} className="block space-y-1">
+              <span className="font-medium text-fg-2">{f.label}</span>
+              <input
+                aria-label={f.label}
+                name={f.key}
+                type="number"
+                min={0}
+                max={f.max}
+                value={value[f.key] || ""}
+                placeholder={String(f.fallback)}
+                disabled={!writable}
+                onChange={(e) => onChange(editAppsLimit(value, f.key, e.target.value))}
+                className="w-full rounded-2 border border-line-2 bg-bg-0 px-2 py-1 font-mono text-[11px] text-fg-1 disabled:opacity-50"
+              />
+              <span className="block text-[11px] text-fg-3">{f.help}</span>
+            </label>
+          ))}
+        </div>
+        {problem && (
+          <p className="text-[11px] text-warn" role="alert">
+            {problem}
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+// SandboxAppsLimits mounts the group in the card: shown only where a
+// [components] block selects apps.sandbox (the App sandbox tokens card's
+// rule), with the backend choices read from the App sandbox route.
+function SandboxAppsLimits({
+  value,
+  view,
+  listed,
+  writable,
+  onChange,
+}: {
+  value: SandboxAppsConfig;
+  view: ComponentsView | undefined;
+  listed: string[];
+  writable: boolean;
+  onChange: (next: SandboxAppsConfig) => void;
+}) {
+  const selected = appsSandboxSelected(view);
+  const place = useApi<SdkAppsPlace>(selected ? SDK_APPS_PATH : null);
+  if (!selected) return null;
+  const note = place.error
+    ? `The backends that can hold app boxes could not be read: ${place.error.message}`
+    : place.data
+      ? ""
+      : "Reading the backends that can hold app boxes.";
+  return (
+    <SandboxAppsLimitsGroup
+      value={value}
+      choices={place.data?.backend_choices ?? []}
+      choicesNote={note}
+      listed={listed}
+      writable={writable}
+      onChange={onChange}
+    />
   );
 }
 
@@ -1172,6 +1451,7 @@ export function SandboxSettingsCard() {
             </div>
 
             {draft.oci && ociSelected && <SandboxOCIPanel value={draft.oci} pinned={pinned} writable={writable} onChange={(v) => update("oci", v)} />}
+            {draft.oci && ociSelected && <SandboxOCITools />}
             {draft.mxc && <SandboxWindowsPanel value={draft.mxc} view={componentState.data?.view} pinned={pinned} writable={writable} onChange={(v) => update("mxc", v)} />}
             {draft.vm && <SandboxVMPanel value={draft.vm} view={componentState.data?.view} writable={writable} onChange={(v) => update("vm", v)} confirmToken={settings.data?.confirm_token} />}
             {draft.landlock && <SandboxLandlockPanel value={draft.landlock} view={componentState.data?.view} pinned={pinned} writable={writable} onChange={(v) => update("landlock", v)} />}
@@ -1186,7 +1466,44 @@ export function SandboxSettingsCard() {
             )}
             {draft.seatbelt && draft.apple_container && <SandboxMacPanel seatbelt={draft.seatbelt} appleContainer={draft.apple_container} view={componentState.data?.view} pinned={pinned} writable={writable} onChange={(k, v) => update(k, v as never)} />}
             <SandboxNativePanel value={(draft as { vendor_forced_native?: string }).vendor_forced_native} pinned={pinned} writable={writable} onChange={(v) => update("vendor_forced_native" as never, v as never)} />
-            {draft.hosted && <SandboxHostedPanel value={draft.hosted} view={componentState.data?.view} pinned={pinned} writable={writable} onChange={(v) => update("hosted", v)} />}
+            {draft.sandhold && (
+              <SandholdPanel
+                value={draft.sandhold}
+                view={componentState.data?.view}
+                writable={writable}
+                onChange={(v) => update("sandhold", v)}
+                onSettled={() => {
+                  // Use SandHold (or its undo) rewrote config.toml and the
+                  // [components] block: read both again (D5).
+                  reloadSettings(false);
+                  componentState.reload();
+                  probe.reload();
+                }}
+              />
+            )}
+            <SdkAppSandboxCard view={componentState.data?.view} />
+            {draft.apps && (
+              <SandboxAppsLimits
+                value={draft.apps}
+                view={componentState.data?.view}
+                // The daemon picks app boxes from [terminal.sandbox].backends
+                // only (sdkBackendRows), never the single backend key.
+                listed={draft.backends ?? []}
+                writable={writable}
+                onChange={(v) => update("apps", v)}
+              />
+            )}
+            {draft.hosted && (
+              <SandboxHostedPanel
+                value={draft.hosted}
+                view={componentState.data?.view}
+                pinned={pinned}
+                writable={writable}
+                onChange={(v) => update("hosted", v)}
+                onOpenTerminal={(handle, label) => dock.launch({ token: handle, tool: label, sessionId: "", hasProjectRoot: false })}
+              />
+            )}
+            <SandboxContentCard />
             <SandboxOrgShellCard />
             <SandboxCredentialsPanel
               value={draft.readopt}

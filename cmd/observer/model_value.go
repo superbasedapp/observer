@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/modelvalue"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -41,14 +44,10 @@ func newModelValueCmd() *cobra.Command {
 			defer cleanup()
 			st := store.New(database)
 
-			facts, err := st.LoadModelValueFacts(cmd.Context(), modelvalue.LoadOptions{
-				WindowDays: days, ProjectRoot: projectRoot,
-			})
+			rep, err := buildModelValueReport(cmd.Context(), cfg, database, days, projectRoot, minSample)
 			if err != nil {
 				return err
 			}
-			facts.Price = routingPriceFn(acquireProcessCostEngine(cmd.Context(), cfg, database, slog.Default()))
-			rep := modelvalue.Build(facts, modelvalue.Options{MinSample: minSample})
 
 			if saveCalibration {
 				rows := calibrationRows(rep)
@@ -75,6 +74,20 @@ func newModelValueCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&saveCalibration, "save-calibration", false, "Persist cells into the node-local model_calibration table")
 	cmd.Flags().BoolVar(&showProjects, "per-project", false, "Show per-project cells in addition to the global roll-up")
 	return cmd
+}
+
+// buildModelValueReport is the Model Value Report over the window: the
+// facts, priced by the process cost engine, graded at minSample. The verb and
+// the dashboard route (GET /api/routing/model-value) both call it.
+func buildModelValueReport(ctx context.Context, cfg config.Config, database *sql.DB, days int, projectRoot string, minSample int64) (modelvalue.Report, error) {
+	facts, err := store.New(database).LoadModelValueFacts(ctx, modelvalue.LoadOptions{
+		WindowDays: days, ProjectRoot: projectRoot,
+	})
+	if err != nil {
+		return modelvalue.Report{}, err
+	}
+	facts.Price = routingPriceFn(acquireProcessCostEngine(ctx, cfg, database, slog.Default()))
+	return modelvalue.Build(facts, modelvalue.Options{MinSample: minSample}), nil
 }
 
 // calibrationRows converts a report's cells (global + per-project) into

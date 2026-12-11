@@ -170,8 +170,9 @@ export function SandboxOrgShellView({ data, busy, err, post }: SandboxOrgShellVi
  * signed call to the organization, so it is made only when the member
  * clicks "Show held sessions", never by rendering the page (G4 fix round 1,
  * A6). A held box has not been collected, so it offers Discard and the
- * resume command, never "Fetch work" (fetch is for collected runs, from the
- * CLI).
+ * resume command, never "Fetch work" (fetch is for collected runs).
+ * SandboxOrgShellRunActions below takes a run id for the two actions on a
+ * run that is not in this list: hold a live run, fetch a collected one.
  */
 function SandboxOrgShellHeld({ confirmToken }: { confirmToken: string }) {
   const [rows, setRows] = useState<HeldBox[] | null>(null);
@@ -224,6 +225,85 @@ function SandboxOrgShellHeld({ confirmToken }: { confirmToken: string }) {
         </ul>
       )}
       {loading && <InlineLoading label="Reading your held sessions" />}
+      {msg && <p className="text-muted">{msg}</p>}
+      <SandboxOrgShellRunActions confirmToken={confirmToken} onHeld={() => void load()} />
+    </div>
+  );
+}
+
+/**
+ * SandboxOrgShellRunActions are `observer sandbox org-shell hold <run>` and
+ * `observer sandbox org-shell fetch <run>` (T18): POST
+ * /api/terminal/sandbox/orgshell/held/{run}/hold stops a live run's box and
+ * keeps it to resume later; .../fetch saves a collected run's work (a diff and
+ * a bundle) on this machine, never applied. Same route and confirm token as
+ * Discard.
+ */
+function SandboxOrgShellRunActions({ confirmToken, onHeld }: { confirmToken: string; onHeld: () => void }) {
+  const [run, setRun] = useState("");
+  const [busy, setBusy] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const headers = { "Content-Type": "application/json", "X-Observer-Confirm": confirmToken };
+  const id = run.trim();
+  async function hold() {
+    setBusy("hold");
+    setMsg(null);
+    try {
+      const out = await fetchJSON<{ command?: string }>(`/api/terminal/sandbox/orgshell/held/${encodeURIComponent(id)}/hold`, undefined, {
+        method: "POST",
+        headers,
+        body: "{}",
+      });
+      setMsg(`Holding ${id}. Resume it from a terminal: ${out?.command ?? `observer sandbox org-shell resume ${id}`}`);
+      onHeld();
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  async function fetchWork() {
+    setBusy("fetch");
+    setMsg(null);
+    try {
+      const out = await fetchJSON<{ saved?: string[]; nothing_collected?: boolean }>(
+        `/api/terminal/sandbox/orgshell/held/${encodeURIComponent(id)}/fetch`,
+        undefined,
+        { method: "POST", headers, body: "{}" },
+      );
+      setMsg(
+        out?.nothing_collected
+          ? `Nothing was collected for ${id}: its box had no changes to return.`
+          : `Saved on this machine, not applied: ${(out?.saved ?? []).join(", ") || "nothing"}`,
+      );
+    } catch (e) {
+      setMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <div className="mt-2 space-y-1">
+      <label className="flex flex-wrap items-center gap-2">
+        <span>Run id</span>
+        <input className="rounded border px-1 font-mono" value={run} onChange={(e) => setRun(e.target.value)} placeholder="run id" />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <ConfirmButton
+          size="sm"
+          variant="secondary"
+          confirmLabel={`Hold ${id}?`}
+          armedNote="Your organization stops the box and keeps it until you resume or discard it."
+          loading={busy === "hold"}
+          disabled={!id || busy !== ""}
+          onConfirm={() => void hold()}
+        >
+          Hold a live run
+        </ConfirmButton>
+        <button type="button" className="underline" disabled={!id || busy !== ""} onClick={() => void fetchWork()}>
+          Fetch collected work
+        </button>
+      </div>
       {msg && <p className="text-muted">{msg}</p>}
     </div>
   );

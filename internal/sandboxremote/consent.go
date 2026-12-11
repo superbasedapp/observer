@@ -44,9 +44,17 @@ type ConsentFacts struct {
 	BoxBinary string `json:"box_binary"`
 	// MemoryImages is the [terminal.sandbox.hosted].memory_images value.
 	MemoryImages string `json:"memory_images"`
-	// MaxRunMinutes and DailyBoxMinutes are the spend caps.
+	// MaxRunMinutes and DailyBoxMinutes are the spend caps: the most one
+	// box lives (a kept-alive box: its whole life), and the machine's
+	// box-minutes a day on the provider (0: no daily cap).
 	MaxRunMinutes   int `json:"max_run_minutes"`
 	DailyBoxMinutes int `json:"daily_box_minutes"`
+	// KeepAliveMinutes is a kept-alive box's first grant (the SandHold
+	// row: timeout_seconds), extended while its run is active up to
+	// MaxRunMinutes; 0 for a box created with its whole timeout. It joined
+	// the record without a ConsentVersion step: 0 is left out of the digest
+	// and the JSON, so every record of another row still verifies.
+	KeepAliveMinutes int `json:"keep_alive_minutes,omitempty"`
 	// PrivateRanges is the effective private-range deny of the tier
 	// (PrivateRangePosture.ConsentValue: "denied", "allowed", or "" where no
 	// setting changes it; decision SBXD-7). It joined the record without a
@@ -112,6 +120,12 @@ var consentFields = []struct {
 	{"in_box_keys", func(f ConsentFacts) string { return f.InBoxKeys }, true},
 	{"tool_keys", func(f ConsentFacts) string { return f.ToolKeys }, true},
 	{"login_seed", func(f ConsentFacts) string { return f.LoginSeed }, true},
+	{"keep_alive", func(f ConsentFacts) string {
+		if f.KeepAliveMinutes <= 0 {
+			return ""
+		}
+		return strconv.Itoa(f.KeepAliveMinutes)
+	}, true},
 }
 
 // ConsentDigest hashes the facts in a fixed order.
@@ -246,7 +260,7 @@ func BuildConsentScreen(v Vendor, f ConsentFacts, m Manifest, estimate Estimate)
 		{"Capture", captureLine},
 		{HooksConsentLabel, HostedHookNote},
 		{"Memory images", memoryLine(v, f.MemoryImages)},
-		{"Spend cap", fmt.Sprintf("each box stops after at most %d minutes, sooner when less is left of this machine's own cap of %d box-minutes a day on %s", f.MaxRunMinutes, f.DailyBoxMinutes, v.Name)},
+		{"Spend cap", SpendCapLine(v.Name, f)},
 		{"Estimated cost", costLine(v, estimate)},
 	}
 	if f.Region == RegionOrgPublished {
@@ -350,6 +364,22 @@ func costLine(v Vendor, e Estimate) string {
 		return "no estimate: the box runs on your organization's compute, which it provides and pays for; your organization's quotas apply"
 	}
 	return "no estimate: no list price is recorded for " + v.Name
+}
+
+// SpendCapLine is the consent's spend cap sentence. A box created with its
+// whole timeout stops after MaxRunMinutes, sooner when less is left of the
+// daily cap; a kept-alive box starts with KeepAliveMinutes and is extended
+// while its run is active, for at most MaxRunMinutes in all, and says
+// whether a daily cap applies at all.
+func SpendCapLine(vendor string, f ConsentFacts) string {
+	if f.KeepAliveMinutes <= 0 {
+		return fmt.Sprintf("each box stops after at most %d minutes, sooner when less is left of this machine's own cap of %d box-minutes a day on %s", f.MaxRunMinutes, f.DailyBoxMinutes, vendor)
+	}
+	line := fmt.Sprintf("each box starts with %d minutes and is extended while its run is active, for at most %d minutes in all; if this machine stops extending it, it stops by itself within %d minutes", f.KeepAliveMinutes, f.MaxRunMinutes, f.KeepAliveMinutes)
+	if f.DailyBoxMinutes > 0 {
+		return line + fmt.Sprintf(", and sooner when less is left of this machine's own cap of %d box-minutes a day on %s", f.DailyBoxMinutes, vendor)
+	}
+	return line + "; no daily cap applies on " + vendor + " unless you or your organization set daily_box_minutes"
 }
 
 // tierLine is the network tier line: the tier, and the vendor's own

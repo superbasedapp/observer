@@ -3,8 +3,9 @@
 // the editor for [terminal.sandbox.hosted], the E2B, Modal and Vercel Sandbox
 // rows (each beta). The card mounts it with one line and owns the save; this
 // panel edits its own block with pickers only, and renders nothing unless a
-// [components] block selects one of the hosted drivers (they are opt-in and
-// inactive in every distro). No credential is ever part of this block. Each
+// [components] block selects one of the hosted drivers or SandHold (they are
+// opt-in and inactive in every distro); with SandHold alone it shows only the
+// two limits that bound SandHold's kept-alive box. No credential is ever part of this block. Each
 // provider's template and in-box observer binary are typed here (dashboard
 // CLI parity plan item B-G6; both are checked again by the daemon's config
 // validation on save).
@@ -14,11 +15,14 @@ import { ComboChip, Input } from "@/components/primitives";
 import { SandboxHostedStatus } from "@/components/SandboxHostedStatus";
 import { PrivateRangesField } from "@/components/sandboxHosted/PrivateRangesField";
 import { GuardHooksField } from "@/components/sandboxHosted/GuardHooksField";
+import { ModelRouteField } from "@/components/sandboxHosted/ModelRouteField";
 import { HostedCloneWhereField } from "@/components/sandboxHosted/HostedCloneWhereField";
 import { HostedKeySettings, type HostedKeySettingsValue } from "@/components/sandboxHosted/HostedKeySettings";
 import { HostedUploadFields } from "@/components/sandboxHosted/HostedUploadFields";
 import type { ComponentsView } from "@/lib/componentState";
 import { absPathProblem, hostedTemplateProblem } from "@/lib/sandboxParity";
+import { hostedLimitNote, setHostedLimit, type HostedLimitKey, type HostedLimitsSet } from "@/lib/hostedLimits";
+import { sandholdSelected } from "@/components/SandholdConnect";
 import { TERMINALS_HOSTED_SANDBOXES_HASH } from "@/lib/nodePageTabs";
 import { HIGHLIGHT_CLASS, hashNames } from "@/lib/scrollHighlight";
 import { useScrollHighlight } from "@/lib/useScrollHighlight";
@@ -36,6 +40,14 @@ export type SandboxHostedConfig = HostedKeySettingsValue & {
   checkpoint_minutes: number;
   max_run_minutes: number;
   daily_box_minutes: number;
+  // limits_set is which of the two limits config.toml sets (a kept-alive
+  // row applies them only then; lib/hostedLimits); absent from a daemon
+  // that predates it.
+  limits_set?: HostedLimitsSet;
+  // kept_alive_limits (read-only) is what SandHold applies: an
+  // organization pin's own number, else a value config.toml sets, else 0
+  // for none (lib/hostedLimits).
+  kept_alive_limits?: Record<HostedLimitKey, number>;
   // db_export is the opt-in in-box database export at teardown (ruling
   // P-141); absent from a daemon that predates it.
   db_export?: boolean;
@@ -46,6 +58,9 @@ export type SandboxHostedConfig = HostedKeySettingsValue & {
   // guard_hooks is whether a box gets guard's hooks (auto, on, off; lane
   // HOOKS); absent from a daemon that predates it.
   guard_hooks?: string;
+  // model_route asks for a hosted run's model route ("" or "gateway";
+  // SandHold phase 3); absent from a daemon that predates it.
+  model_route?: string;
   // clone_where is where a remote URL is cloned (decision SBXD-5); absent
   // from a daemon that predates it.
   clone_where?: string;
@@ -169,6 +184,7 @@ function MinutesField({
   value,
   disabled,
   pinned,
+  note,
   onChange,
 }: {
   id: string;
@@ -178,6 +194,7 @@ function MinutesField({
   value: number;
   disabled: boolean;
   pinned: boolean;
+  note?: string | null;
   onChange: (n: number) => void;
 }) {
   return (
@@ -195,6 +212,7 @@ function MinutesField({
         buttonValueRender={() => <span>{value} min</span>}
       />
       <span className="block text-[11px] text-fg-3">{hint}</span>
+      {note && <span className="block text-[11px] text-fg-3">{note}</span>}
       {pinned && <span className="block text-[11px] text-fg-3">Set by your organization (it can only lower this).</span>}
     </div>
   );
@@ -206,12 +224,15 @@ export function SandboxHostedPanel({
   pinned,
   writable,
   onChange,
+  onOpenTerminal,
 }: {
   value: SandboxHostedConfig;
   view: ComponentsView | undefined;
   pinned: Set<string>;
   writable: boolean;
   onChange: (next: SandboxHostedConfig) => void;
+  /** onOpenTerminal shows a just-opened dashboard terminal (a leftover box's Re-attach). */
+  onOpenTerminal?: (handle: string, label: string) => void;
 }) {
   // A settings link to Hosted sandboxes (#hosted-sandboxes, the New
   // Terminal dialog's hosted tool notice) opens this panel, scrolls to it
@@ -219,12 +240,66 @@ export function SandboxHostedPanel({
   const anchor = TERMINALS_HOSTED_SANDBOXES_HASH.slice(1);
   const loc = useLocation();
   const selected = hostedDriversSelected(view);
-  // The panel draws nothing until a hosted driver is selected: the reveal
-  // waits for it to exist.
-  const highlighted = useScrollHighlight(anchor, selected.length > 0 && hashNames(loc.hash, anchor), loc.key);
-  if (selected.length === 0) return null;
+  const sandhold = sandholdSelected(view);
+  // The panel draws nothing until a hosted driver or SandHold is selected:
+  // the reveal waits for it to exist.
+  const shown = selected.length > 0 || sandhold;
+  const highlighted = useScrollHighlight(anchor, shown && hashNames(loc.hash, anchor), loc.key);
+  if (!shown) return null;
   const editable = (key: string) => writable && !pinned.has(PIN_PREFIX + key);
   const set = <K extends keyof SandboxHostedConfig>(key: K, v: SandboxHostedConfig[K]) => onChange({ ...value, [key]: v });
+  // With only SandHold selected the panel holds just the two limits that
+  // bound its kept-alive box (KeptAliveLimits); the rest is for the
+  // time-limited rows and is not claimed for SandHold here.
+  const timeLimited = selected.length > 0;
+  const limits = (
+    <>
+      <MinutesField
+        id="sandbox-hosted-maxrun"
+        label="Box timeout"
+        hint={timeLimited ? "A time-limited row's box is created with this timeout (never none); the provider ends it there even if this machine is off." : "When set, the longest a SandHold box is kept alive."}
+        list={MINUTES}
+        value={value.max_run_minutes}
+        disabled={!editable("max_run_minutes")}
+        pinned={pinned.has(PIN_PREFIX + "max_run_minutes")}
+        note={hostedLimitNote(value, "max_run_minutes", sandhold, timeLimited)}
+        onChange={(n) => onChange(setHostedLimit(value, "max_run_minutes", n))}
+      />
+      <MinutesField
+        id="sandbox-hosted-daily"
+        label="Box-minutes per provider per day"
+        hint={timeLimited ? "A launch over this refuses. The cost shown with it is an estimate from a dated list price." : "When set, a launch over this refuses and a kept-alive box is not extended past it."}
+        list={DAILY}
+        value={value.daily_box_minutes}
+        disabled={!editable("daily_box_minutes")}
+        pinned={pinned.has(PIN_PREFIX + "daily_box_minutes")}
+        note={hostedLimitNote(value, "daily_box_minutes", sandhold, timeLimited)}
+        onChange={(n) => onChange(setHostedLimit(value, "daily_box_minutes", n))}
+      />
+    </>
+  );
+  if (!timeLimited) {
+    return (
+      <details
+        id={anchor}
+        className={`scroll-mt-6 rounded-2 border border-line-2 bg-bg-3 p-3 transition-shadow ${highlighted ? HIGHLIGHT_CLASS : ""}`}
+      >
+        <summary className="cursor-pointer font-medium text-fg-1">
+          Hosted sandboxes <span className="ml-1 rounded-1 border border-line-2 px-1 text-[10px] text-fg-3">beta</span>
+        </summary>
+        <div className="mt-3 space-y-3">
+          <p className="text-[11px] text-fg-3">
+            SandHold keeps its box alive while the run is active, up to its own lifetime limit. These two limits bound it
+            only when you or your organization set them.
+          </p>
+          <div className="grid gap-3 md:grid-cols-2">{limits}</div>
+          {/* The leftover boxes and their Delete are drawn only by the status
+              view: a SandHold box left by a lost run is billed until deleted. */}
+          <SandboxHostedStatus selected={selected} onOpenTerminal={onOpenTerminal} />
+        </div>
+      </details>
+    );
+  }
   return (
     <details
       id={anchor}
@@ -242,8 +317,7 @@ export function SandboxHostedPanel({
           Used only when the row is in the backend list above and chosen for the launch.
         </p>
         <div className="grid gap-3 md:grid-cols-2">
-          <MinutesField id="sandbox-hosted-maxrun" label="Box timeout" hint="Every box is created with this timeout (never none); the provider ends it there even if this machine is off." list={MINUTES} value={value.max_run_minutes} disabled={!editable("max_run_minutes")} pinned={pinned.has(PIN_PREFIX + "max_run_minutes")} onChange={(n) => set("max_run_minutes", n)} />
-          <MinutesField id="sandbox-hosted-daily" label="Box-minutes per provider per day" hint="A launch over this refuses. The cost shown with it is an estimate from a dated list price." list={DAILY} value={value.daily_box_minutes} disabled={!editable("daily_box_minutes")} pinned={pinned.has(PIN_PREFIX + "daily_box_minutes")} onChange={(n) => set("daily_box_minutes", n)} />
+          {limits}
           <MinutesField id="sandbox-hosted-minsession" label="Minimum session" hint="A provider whose plan caps a box below this is not offered." list={MINUTES.filter((n) => n >= 5)} value={value.min_session_minutes} disabled={!editable("min_session_minutes")} pinned={pinned.has(PIN_PREFIX + "min_session_minutes")} onChange={(n) => set("min_session_minutes", n)} />
           <MinutesField id="sandbox-hosted-checkpoint" label="Transcript checkpoint" hint="The agent's transcripts are pulled home this often, and always before the box is deleted." list={CHECKPOINT} value={value.checkpoint_minutes} disabled={!editable("checkpoint_minutes")} pinned={pinned.has(PIN_PREFIX + "checkpoint_minutes")} onChange={(n) => set("checkpoint_minutes", n)} />
           <div className="space-y-1">
@@ -297,6 +371,7 @@ export function SandboxHostedPanel({
             {pinned.has(PIN_PREFIX + "diff_against") && <span className="block text-[11px] text-fg-3">Set by your organization.</span>}
           </div>
           <GuardHooksField value={value.guard_hooks} disabled={!editable("guard_hooks")} pinned={pinned.has(PIN_PREFIX + "guard_hooks")} onChange={(v) => set("guard_hooks", v)} />
+          <ModelRouteField value={value.model_route} disabled={!editable("model_route")} onChange={(v) => set("model_route", v)} />
           <HostedCloneWhereField settingKey="clone_where" value={value.clone_where ?? "auto"} disabled={!editable("clone_where")} pinned={pinned.has(PIN_PREFIX + "clone_where")} onChange={(v) => set("clone_where", v)} />
           <label className="flex items-start gap-2 rounded-2 border border-line-2 bg-bg-3 p-3 md:col-span-2">
             <input
@@ -369,7 +444,7 @@ export function SandboxHostedPanel({
             </div>
           );
         })}
-        <SandboxHostedStatus selected={selected} />
+        <SandboxHostedStatus selected={selected} onOpenTerminal={onOpenTerminal} />
       </div>
     </details>
   );

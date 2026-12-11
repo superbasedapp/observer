@@ -10,6 +10,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/modelfilter"
 	"github.com/marmutapp/superbased-observer/internal/spendverdict"
+	"github.com/marmutapp/superbased-observer/internal/zenpass"
 )
 
 // GroupBy selects how summary rows are keyed.
@@ -219,6 +220,11 @@ type Row struct {
 	// from "we have no pricing coverage for this bucket at all"
 	// (PricedTurnCount == 0) without a second query.
 	PricedTurnCount int `json:"priced_turn_count,omitempty"`
+	// FreeCallCount is how many of this group's TurnCount were calls OpenCode Zen's free tier
+	// answered through Observer's keyless pass-through: calls that cost nothing, with no token
+	// counts (Observer sees the connection, not the stream). They are in TurnCount, priced at $0 and
+	// never in CostUSD; the dashboard labels them free. omitempty keeps the common payload lean.
+	FreeCallCount int `json:"free_call_count,omitempty"`
 }
 
 // CompressionStats aggregates savings metadata across every proxy turn
@@ -351,6 +357,9 @@ type Summary struct {
 	// TotalCompression aggregates conversation compression savings over
 	// the whole window.
 	TotalCompression CompressionStats `json:"total_compression"`
+	// FreeCallCount is the number of free OpenCode Zen calls in the window (included in
+	// TurnCount, $0, not in spend).
+	FreeCallCount int `json:"free_call_count,omitempty"`
 }
 
 // rawRow is the shape pulled from SQLite; kept unexported because callers
@@ -371,6 +380,11 @@ type rawRow struct {
 	// adapter path doesn't see request → response wall time.
 	// V3-5 surfaces the bucket average as Row.AvgLatencyMS.
 	latencyMS int64
+	// free marks a call OpenCode Zen's free tier answered through Observer's keyless pass-through
+	// (api_turns.stop_reason = zenpass.StopReason, provider zenpass.Provider): Observer saw the
+	// connection, not the tokens, so the row has none. It is a call that cost nothing, shown as one
+	// and never added to spend (priceRow).
+	free bool
 	// turnID identifies one upstream API turn: api_turns.request_id for a
 	// proxy row, token_usage.source_event_id for a transcript row. It is
 	// reported back as TurnRow.TurnID; the proxy/transcript dedup itself is
@@ -388,7 +402,8 @@ type rawRow struct {
 //     in HTML), and they always carry zero usage anyway, so the row
 //     adds nothing.
 //
-//  2. Every token column AND the recorded cost is zero. Pre-B2 the
+//  2. Every token column AND the recorded cost is zero (a free Zen pass-through
+//     call is the exception: it has no tokens by nature and is kept, see rawRow.free). Pre-B2 the
 //     proxy logged turns even when the upstream stream ended without
 //     any usage event (cancellation, mid-flight error). The B2 forward
 //     filter now drops these at insert; this catches the historical
@@ -398,6 +413,12 @@ type rawRow struct {
 // Returning true here causes the row to be skipped at load time so
 // turn_count, total_tokens, and total_cost_usd all stay coherent.
 func isNoiseRow(r rawRow) bool {
+	if r.free {
+		// A free Zen call has no tokens by nature (the pass-through never reads the stream), so the
+		// all-zero test below would hide it. It is a real call that cost nothing: it is shown as a free
+		// call at $0 and never counted as spend.
+		return false
+	}
 	if r.model == "<synthetic>" {
 		return true
 	}
@@ -630,6 +651,11 @@ type pricedRow struct {
 // date-effective pricing (LookupWithSourceAt's zero-time contract falls
 // back to current rates).
 func (e *Engine) priceRow(r rawRow, rowAt time.Time) pricedRow {
+	if r.free {
+		// A call the provider's free tier answered: $0 by what it is (not by a missing price), priced,
+		// and never part of spend.
+		return pricedRow{PricingSource: PricingSourceExact, Priced: true}
+	}
 	// 2026-09-22 rework finding #14: recorded cost wins only when it is
 	// POSITIVE. A malformed/negative estimated_cost_usd (a client-side
 	// computation bug, or a corrupted row) must never be treated as an
@@ -776,7 +802,8 @@ func (e *Engine) loadProxyRows(ctx context.Context, db *sql.DB, opts Options, si
 	             COALESCE(at.total_response_ms, 0),
 	             COALESCE(at.fast, 0),
 	             ` + reasoningExpr + `,
-	             ` + liftExpr + `
+	             ` + liftExpr + `,
+	             CASE WHEN COALESCE(at.stop_reason, '') = '` + zenpass.StopReason + `' AND COALESCE(at.provider, '') = '` + zenpass.Provider + `' THEN 1 ELSE 0 END
 	      FROM api_turns at` + verdictJoin + `
 	      LEFT JOIN sessions s ON s.id = at.session_id
 	      LEFT JOIN projects p ON p.id = COALESCE(at.project_id, s.project_id)`
@@ -835,7 +862,7 @@ func (e *Engine) loadProxyRows(ctx context.Context, db *sql.DB, opts Options, si
 	var out rawRowBlocks
 	for rows.Next() {
 		var r rawRow
-		var fastInt, liftInt int
+		var fastInt, liftInt, freeInt int
 		if err := rows.Scan(
 			&r.model,
 			&r.tokens.Input, &r.tokens.Output,
@@ -851,9 +878,11 @@ func (e *Engine) loadProxyRows(ctx context.Context, db *sql.DB, opts Options, si
 			&fastInt,
 			&r.tokens.Reasoning,
 			&liftInt,
+			&freeInt,
 		); err != nil {
 			return nil, fmt.Errorf("cost.Summary: proxy scan: %w", err)
 		}
+		r.free = freeInt != 0
 		r.tokens.Fast = fastInt != 0
 		if liftInt != 0 && !r.tokens.Fast {
 			r.tokens.Fast = true
@@ -1109,6 +1138,8 @@ type bucket struct {
 	aiCost    float64
 	toolCost  float64
 	turnCount int
+	// freeCalls counts the bucket's free Zen pass-through calls (rawRow.free).
+	freeCalls int
 	// V3-5: cumulative proxy-observed latency. latencyMS sums the
 	// non-zero per-turn values; latencyTurnCount counts contributors
 	// (proxy rows only — JSONL rows carry 0 and are excluded). Row
@@ -1150,6 +1181,7 @@ func (e *Engine) rollup(raws []rawRow, opts Options) Summary {
 	totalUnknowns := map[string]bool{}
 	var unpricedTokens int64
 	var unpricedTurnCount int
+	totalFreeCalls := 0
 	totalCompression := CompressionStats{}
 
 	// DATE-EFFECTIVE PRICING. This rollup is the canonical historical
@@ -1187,6 +1219,10 @@ func (e *Engine) rollup(raws []rawRow, opts Options) Summary {
 		}
 		b.tokens.Add(r.tokens)
 		b.turnCount++
+		if r.free {
+			b.freeCalls++
+			totalFreeCalls++
+		}
 		// V3-5: only proxy rows carry observed latency (JSONL adapter
 		// path doesn't see request → response wall time). latencyMS == 0
 		// is skipped — both 'JSONL row' AND 'proxy row with no
@@ -1347,6 +1383,7 @@ func (e *Engine) rollup(raws []rawRow, opts Options) Summary {
 			FastCostUSD:       b.fastCost,
 			UnpricedTurnCount: b.unpricedTurnCount,
 			PricedTurnCount:   b.turnCount - b.unpricedTurnCount,
+			FreeCallCount:     b.freeCalls,
 		})
 	}
 	sort.SliceStable(rowsOut, func(i, j int) bool {
@@ -1374,6 +1411,7 @@ func (e *Engine) rollup(raws []rawRow, opts Options) Summary {
 		UnpricedTokens:    unpricedTokens,
 		UnpricedTurnCount: unpricedTurnCount,
 		TotalCompression:  totalCompression,
+		FreeCallCount:     totalFreeCalls,
 	}
 }
 

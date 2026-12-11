@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/adapter"
@@ -234,11 +235,32 @@ func (a *Adapter) relocatedHome() string {
 // adapter could actually own, so a future broad-predicate adapter
 // can't accidentally claim a Codex rollout file by alphabetical sort.
 func (a *Adapter) IsSessionFile(path string) bool {
+	return isSessionFileUnder(path, a.WatchPaths)
+}
+
+// SessionFileMatcher implements adapter.SessionFileMatcher: IsSessionFile
+// with WatchPaths resolved once for the pass. WatchPaths always folds its
+// roots by identity (an os.Stat and an EvalSymlinks per root), so testing
+// every walked file through IsSessionFile repeated that per file; on DrvFs
+// a discovery walk took tens of seconds. The roots are resolved at the
+// first name that has the rollout shape, as IsSessionFile resolves them
+// only then.
+func (a *Adapter) SessionFileMatcher() func(path string) bool {
+	roots := sync.OnceValue(a.WatchPaths)
+	return func(path string) bool {
+		return isSessionFileUnder(path, roots)
+	}
+}
+
+// isSessionFileUnder is the one rule both IsSessionFile and
+// SessionFileMatcher apply: a rollout-*.jsonl name under one of roots.
+// roots is only called for a name of that shape.
+func isSessionFileUnder(path string, roots func() []string) bool {
 	base := filepath.Base(path)
 	if !strings.HasPrefix(base, "rollout-") || filepath.Ext(base) != ".jsonl" {
 		return false
 	}
-	return adapter.UnderAnyWatchRoot(path, a.WatchPaths())
+	return adapter.UnderAnyWatchRoot(path, roots())
 }
 
 // actionMap translates Codex tool names to the normalized taxonomy.

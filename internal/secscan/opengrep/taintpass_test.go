@@ -145,6 +145,7 @@ func TestBatchStatusFor(t *testing.T) {
 		{"a timeout", ReasonBudget, true, false, false, BatchTimedOut, TaintBatchTimedOut},
 		{"a crash", ReasonCrashed, false, false, false, BatchFailed, ReasonCrashed},
 		{"a memory or output cap", ReasonBudget, false, false, false, BatchFailed, ReasonBudget},
+		{"the stdout cap", ReasonOutputCap, false, false, false, BatchFailed, ReasonOutputCap},
 		{"no canary", "", false, false, false, BatchFailed, TaintCanaryMissing},
 		{"completed", "", false, false, true, BatchCompleted, ""},
 	}

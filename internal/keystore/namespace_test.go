@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	keyring "github.com/zalando/go-keyring"
 )
 
 func withHomes(t *testing.T, env, acct string) {
@@ -84,5 +86,71 @@ func TestRemoveHomeEntriesRemovesOnlyThisHome(t *testing.T) {
 	withHomes(t, b, acct)
 	if v, err := KeyringGet("sbo-test-svc-v1", "k"); err != nil || v != "other home" {
 		t.Fatalf("another home's entry was removed: %q %v", v, err)
+	}
+}
+
+// TestAdoptUnsuffixedCarriesRecordsForward: a home other than the account's
+// own copies a record an earlier build stored under the unsuffixed name into
+// its namespaced name, never overwrites a namespaced record, never deletes
+// the original, and the account's own home does nothing (2026-11-02, the
+// SandHold test nodes reported "not enrolled" after the namespacing).
+func TestAdoptUnsuffixedCarriesRecordsForward(t *testing.T) {
+	acct := filepath.Join(t.TempDir(), "u", ".observer")
+	iso := filepath.Join(t.TempDir(), "iso", ".observer")
+	const svc = "sbo-test-adopt-v1"
+	for _, c := range []struct {
+		name       string
+		env        string
+		legacy     map[string]string // unsuffixed records before
+		namespaced map[string]string // namespaced records before
+		want       []string          // adopted
+		after      map[string]string // namespaced records after
+	}{
+		{
+			name: "the account's own home", env: acct,
+			legacy: map[string]string{"bearer": "old"}, after: map[string]string{"bearer": "old"},
+		},
+		{
+			name: "an isolated home adopts", env: iso,
+			legacy: map[string]string{"bearer": "b", "agent-signing-key": "k"},
+			want:   []string{"bearer", "agent-signing-key"},
+			after:  map[string]string{"bearer": "b", "agent-signing-key": "k"},
+		},
+		{
+			name: "a namespaced record wins", env: iso,
+			legacy:     map[string]string{"bearer": "old"},
+			namespaced: map[string]string{"bearer": "new"},
+			after:      map[string]string{"bearer": "new"},
+		},
+		{name: "nothing stored", env: iso},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			keyring.MockInit()
+			withHomes(t, c.env, acct)
+			for rec, v := range c.legacy {
+				if err := keyring.Set(svc, rec, v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for rec, v := range c.namespaced {
+				if err := KeyringSet(svc, rec, v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			got, err := AdoptUnsuffixed(svc, []string{"bearer", "agent-signing-key", "absent"})
+			if err != nil || strings.Join(got, ",") != strings.Join(c.want, ",") {
+				t.Fatalf("AdoptUnsuffixed = %v, %v; want %v", got, err, c.want)
+			}
+			for rec, want := range c.after {
+				if v, err := KeyringGet(svc, rec); err != nil || v != want {
+					t.Errorf("namespaced %s = %q, %v; want %q", rec, v, err, want)
+				}
+			}
+			for rec, want := range c.legacy {
+				if v, err := keyring.Get(svc, rec); err != nil || v != want {
+					t.Errorf("unsuffixed %s = %q, %v; want it kept as %q", rec, v, err, want)
+				}
+			}
+		})
 	}
 }

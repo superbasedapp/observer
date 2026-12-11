@@ -38,7 +38,6 @@ var noBareUSDAllow = map[string]noBareUSDEntry{
 		"detector calls for the AI gateway's admin detectors page (GET /api/org/ai-gateway/detectors/usage, " +
 		"admin:aigateway): an admin surface, where admins always see dollars; no developer surface renders it."},
 	"cmd/observer/advise.go":          {cliRow: "advise"},
-	"cmd/observer/aggregate.go":       {cliRow: "aggregate"},
 	"cmd/observer/backfill.go":        {cliRow: "backfill"},
 	"cmd/observer/backfill_codex.go":  {cliRow: "backfill"},
 	"cmd/observer/chart.go":           {cliRow: "chart"},
@@ -62,6 +61,10 @@ var noBareUSDAllow = map[string]noBareUSDEntry{
 		"off (every caller checks !tokens first); the token view prints tokens or a share instead."},
 	"cmd/observer/advisor_digest.go": {reason: "the session-start digest is masked with costtext.MaskDollars under " +
 		"the resolved display before it is injected."},
+	"internal/secassess/box_review.go": {reason: "the model review's cost sentences (BoxReviewCostWords, BoxReviewPlanCost) write a " +
+		"dollar figure only when the caller passes usd, which the dashboard takes from the developer cost display " +
+		"(statuslineCostDisplay: tokens unless the display is established as dollars) at the plan, the held card, the run's row " +
+		"and, persisted on the run's record at launch (BoxDoc.ShowUSD), the report; under token usage they say paid or free and the tokens."},
 	"cmd/observer/admission.go": {reason: "Plane A admission caps (observer obs admission): an admin-hosted app's " +
 		"authored dollar caps, not a developer's coding spend."},
 	"cmd/observer/obs_traces.go": {reason: "Plane A app traces (observer obs traces): the recorded model spend of " +

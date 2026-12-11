@@ -54,6 +54,12 @@ const (
 	codeLLMRTElsewhere   = "run_in_another_process"
 )
 
+// llmrtUnavailableWords is the sentence of a dashboard that has no sender. It names the dashboard to
+// open and no command to type, in the words boxUnavailableWords uses (the copy rule of
+// docs/app-design-system.md); the page's own fallback (web/src/lib/secAssess.ts, llmrt_unavailable)
+// reads the same.
+const llmrtUnavailableWords = "This dashboard cannot run an LLM red team: the request sender is not part of this process. Open the dashboard the Observer daemon serves."
+
 // llmrtSeam returns the seam, nil when this dashboard has none.
 func (s *Server) llmrtSeam() *dashapi.LLMRT {
 	if s.opts.LLMRT == nil || s.opts.LLMRT.Send == nil || s.opts.LLMRT.Facts == nil {
@@ -277,7 +283,7 @@ func (s *Server) securityAssessLLMRTPlan(w http.ResponseWriter, r *http.Request,
 	facts, raw, ok := s.securityAssessLLMRTFacts(ctx, root)
 	if !ok {
 		out.OK, out.Code = false, codeLLMRTUnavailable
-		out.Reason = "This dashboard cannot run an LLM red team: the request sender is not part of this process. Start the daemon with observer start and open the dashboard it serves."
+		out.Reason = llmrtUnavailableWords
 		writeJSON(w, out)
 		return
 	}
@@ -354,8 +360,8 @@ func llmrtStopWordsList() []string {
 // ---- the launch ----
 
 // securityAssessLLMRTLaunchRoute is the dispatch line of the launch route: it
-// reads the body, and when it names an Observer-run kind it handles the launch
-// and reports true; any other body is put back for the terminal route. It never
+// reads the body, and when it names an Observer-run kind (the LLM red team or the
+// box assessment) it handles the launch and reports true; any other body is put back for the terminal route. It never
 // needs the embedded-terminal launcher.
 func (s *Server) securityAssessLLMRTLaunchRoute(w http.ResponseWriter, r *http.Request) bool {
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, securityAssessBodyMax))
@@ -371,12 +377,16 @@ func (s *Server) securityAssessLLMRTLaunchRoute(w http.ResponseWriter, r *http.R
 		return false
 	}
 	k, known := secassess.KindByID(peek.Assessment)
-	if !known || !k.Runner() {
+	if !known || !k.DaemonRun() {
 		return false
 	}
 	var body securityAssessLaunchRequest
 	if err := json.Unmarshal(raw, &body); err != nil {
 		http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest)
+		return true
+	}
+	if k.Box() {
+		s.securityAssessBoxLaunch(w, r, k, body)
 		return true
 	}
 	s.securityAssessLLMRTLaunch(w, r, k, body)
@@ -465,7 +475,7 @@ func (s *Server) securityAssessLLMRTCheck(ctx context.Context, body securityAsse
 	facts, _, ok := s.securityAssessLLMRTFacts(ctx, ref.Root)
 	if !ok {
 		return refused(func(w http.ResponseWriter) {
-			writeSecurityAssessRefusal(w, http.StatusServiceUnavailable, "", codeLLMRTUnavailable, "This dashboard cannot run an LLM red team: the request sender is not part of this process. Start the daemon with observer start and open the dashboard it serves.")
+			writeSecurityAssessRefusal(w, http.StatusServiceUnavailable, "", codeLLMRTUnavailable, llmrtUnavailableWords)
 		})
 	}
 	gate := secassess.LLMRTEligible(facts, *body.LLMRT, true)
@@ -498,7 +508,8 @@ func (s *Server) securityAssessLLMRTCheck(ctx context.Context, body securityAsse
 // the fix route makes for a launch that could not run as asked. Any other body
 // (an agent kind) keeps the generic card.
 func (s *Server) securityAssessLaunchHeld(r *http.Request, body []byte) heldExtra {
-	if !securityAssessBodyRunner(body) {
+	kind, ok := securityAssessBodyKind(body)
+	if !ok {
 		return heldExtra{}
 	}
 	// The launch route reads at most securityAssessBodyMax and answers a longer
@@ -510,6 +521,9 @@ func (s *Server) securityAssessLaunchHeld(r *http.Request, body []byte) heldExtr
 	var b securityAssessLaunchRequest
 	if err := json.Unmarshal(body, &b); err != nil {
 		return heldExtra{Refuse: func(w http.ResponseWriter) { http.Error(w, "invalid JSON body: "+err.Error(), http.StatusBadRequest) }}
+	}
+	if kind.Box() {
+		return s.securityAssessBoxHeld(r, b)
 	}
 	chk, refuse := s.securityAssessLLMRTCheck(r.Context(), b)
 	if refuse != nil {
@@ -682,7 +696,7 @@ func securityAssessRunnerView(r secassesssvc.Run, reg *secassesssvc.Runners) *se
 func (s *Server) securityAssessLLMRTStop(w http.ResponseWriter, r *http.Request, runID string) bool {
 	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
 	run, found := runs.Get(runID)
-	if !found || run.Runner == nil {
+	if !found || (run.Runner == nil && run.Box == nil) {
 		return false
 	}
 	reg := s.llmrtRunners()
@@ -771,16 +785,10 @@ func SecAssessLLMRTWait(runs *secassesssvc.Store, d time.Duration) bool {
 }
 
 // securityAssessBodyRunner reads a held launch body for the assessment it names
-// and says whether it is an Observer-run kind (the held card of such a launch is
-// securityAssessLaunchHeld's). A body that does not decode, or names no kind, is
-// not one.
+// and says whether Observer runs it itself (the LLM red team or the box
+// assessment: the held card of such a launch is securityAssessLaunchHeld's). A
+// body that does not decode, or names no kind, is not one.
 func securityAssessBodyRunner(body []byte) bool {
-	var b struct {
-		Assessment string `json:"assessment"`
-	}
-	if json.Unmarshal(body, &b) != nil {
-		return false
-	}
-	k, ok := secassess.KindByID(b.Assessment)
-	return ok && k.Runner()
+	_, ok := securityAssessBodyKind(body)
+	return ok
 }

@@ -66,6 +66,16 @@ type SecurityAssessmentsConfig struct {
 	// direction to pin, because "keep longest" is the widest value. Default 0.
 	EvidenceRetentionDays int `toml:"evidence_retention_days"`
 
+	// BoxExtraHosts lets a box assessment's boxes reach the extra hosts beyond their
+	// strict lists, each only where it applies: the Go module hosts
+	// (proxy.golang.org, sum.golang.org) in the run box of a Go project, gitlab.com or
+	// bitbucket.org in the fetch box of a repository there. The plan, the profile editor
+	// and the report say which ones a run allows and why. Off: every box reaches only
+	// its strict list, and a step that needs a missing host says so and does not run.
+	// A run can also switch them off for itself; neither choice widens what the
+	// organization's network list or the profile allow. A local setting. Default true.
+	BoxExtraHosts bool `toml:"box_extra_hosts"`
+
 	// The keys below belong to the model contract (depth plan W1c). All are
 	// local experience settings: none is a capability an organization would
 	// pin, and each is the widest or the recommended value by default.
@@ -236,6 +246,38 @@ type SecurityAssessmentsConfig struct {
 	// picker offers SecurityAssessmentsLLMRTStopAfterErrors, validation accepts 1
 	// to 50. Default 5.
 	LLMRTStopAfterErrors int `toml:"llmrt_stop_after_errors"`
+
+	// The keys below belong to the box assessment (lane P4-BOXASSESS): the run
+	// that copies your project into a box on a remote sandbox and scans it
+	// there. All four are local settings. The kind is off by default, nothing
+	// leaves this machine until it is on and a person has confirmed a run's plan
+	// (which names the sandbox provider and what is copied), and the sandbox row
+	// that runs it is chosen in the plan, by what the row can do.
+
+	// BoxEnabled offers the box assessment and lets a run be planned and
+	// started. Default false.
+	BoxEnabled bool `toml:"box_enabled"`
+	// BoxMinIsolation is the weakest isolation a box may be read back as, from
+	// the closed ladder of the sandbox vocabulary (SecurityAssessmentsBoxIsolation,
+	// weakest first). A box the sandbox made weaker than this is deleted before
+	// any file is copied into it. Default "hw_vm", which may need a plan or tier
+	// on the sandbox that offers hardware virtual machine boxes: if yours does
+	// not, a run ends before any file is copied, and "userspace_kernel" or
+	// "container" here accepts a box with less isolation.
+	BoxMinIsolation string `toml:"box_min_isolation"`
+	// BoxSteps are the steps a run that names none runs: "sast" (Opengrep in the
+	// box), "sca" (osv-scanner in the box), "iac" (Trivy in the box), "secrets"
+	// (Observer's own detectors, on this machine), "tests" and "dast" (the project's
+	// own code, in a separate run box) and "review" (a model's review, in a separate
+	// review box). The picker offers SecurityAssessmentsBoxStepPresets; validation
+	// accepts any non-empty list of the box step table's ids without a repeat.
+	// Default sast and secrets: the other steps run only when a person names them,
+	// and every box a step needs is still made only under box_enabled.
+	BoxSteps []string `toml:"box_steps"`
+	// BoxScanMinutes is the box lifetime a run asks for; the box-minute limits of
+	// [terminal.sandbox.hosted] still apply and may shorten it. The picker offers
+	// SecurityAssessmentsBoxMinutes, validation accepts 5 to 60. Default 15.
+	BoxScanMinutes int `toml:"box_scan_minutes"`
 }
 
 // The [security.assessments] pickers.
@@ -280,6 +322,13 @@ var (
 	SecurityAssessmentsLLMRTVariants        = []int{1, 2, 3, 4, 5, 6}
 	SecurityAssessmentsLLMRTTimeouts        = []int{15, 30, 60, 120, 300, 600}
 	SecurityAssessmentsLLMRTStopAfterErrors = []int{1, 3, 5, 10, 20, 50}
+	// The box assessment pickers (lane P4-BOXASSESS). The isolation ids are the
+	// sandboxvocab ladder from container up (process and none never hold a copy
+	// of a project), the step ids are pinned to the secassess table by a test in
+	// the dashboard package (this package does not import it).
+	SecurityAssessmentsBoxIsolation   = []string{"container", "userspace_kernel", "hw_vm"}
+	SecurityAssessmentsBoxMinutes     = []int{5, 10, 15, 30, 45, 60}
+	SecurityAssessmentsBoxStepPresets = [][]string{{"sast", "secrets"}, {"sast"}}
 )
 
 // Bounds of relaxation_max_minutes at validation.
@@ -340,14 +389,23 @@ const (
 	securityAssessmentsMaxLLMRTStopErrors = 50
 	securityAssessmentsMaxLLMRTHosts      = 16
 	securityAssessmentsMaxLLMRTHostChars  = 255
+
+	// The box assessment's ranges. The upper bound of the minutes is
+	// secassess.BoxMaxMinutes (pinned by a test in the dashboard package).
+	securityAssessmentsMinBoxMinutes = 5
+	securityAssessmentsMaxBoxMinutes = 60
 )
+
+// securityAssessmentsBoxStepIDs are the step ids box_steps may name (the
+// secassess box step table, pinned by a test in the dashboard package).
+var securityAssessmentsBoxStepIDs = []string{"sast", "sca", "iac", "secrets", "tests", "dast", "review"}
 
 // DefaultSecurityAssessmentsConfig is the safe default: nothing relaxed.
 func DefaultSecurityAssessmentsConfig() SecurityAssessmentsConfig {
 	return SecurityAssessmentsConfig{
 		MaxNetworkTier: "proxy_only", RelaxationScope: "session", RelaxationMaxMinutes: 60,
 		TimeBoxThreatModelMinutes: 60, TimeBoxPentestLocalMinutes: 45, TimeBoxRedTeamLocalMinutes: 60,
-		TimeBoxAction: "stop_button", BoundaryAudit: true,
+		TimeBoxAction: "stop_button", BoundaryAudit: true, BoxExtraHosts: true,
 		RerunDedup: true, ImportMinBand: "low", PromptSelfcheck: true, ReportValidationToOrg: true,
 		TMFrameworks: "all", TMMethodExtras: "both", PTCategories: "all",
 		RefMatchWindowLines: 5, ModelMaxMiB: 4, RefBudgetFiles: 500, RefBudgetMiB: 128, RefBudgetSeconds: 10,
@@ -355,6 +413,7 @@ func DefaultSecurityAssessmentsConfig() SecurityAssessmentsConfig {
 		DisplayRedaction: true, DiagramMaxNodes: 60, DiagramLabelChars: 40,
 		LLMRTEnabled: false, LLMRTMaxRequests: 300, LLMRTPaceRPS: 2, LLMRTMaxOutputTokens: 256, LLMRTVariantsPerProbe: 2, LLMRTControls: true,
 		LLMRTAllowBilledUpstream: false, LLMRTAllowedHosts: []string{}, LLMRTRequestTimeoutSeconds: 60, LLMRTStopAfterErrors: 5,
+		BoxEnabled: false, BoxMinIsolation: "hw_vm", BoxSteps: []string{"sast", "secrets"}, BoxScanMinutes: 15,
 	}
 }
 
@@ -409,6 +468,7 @@ func validateSecurityAssessments(c SecurityAssessmentsConfig) error {
 		{"llmrt_variants_per_probe", c.LLMRTVariantsPerProbe, securityAssessmentsMinLLMRTVariants, securityAssessmentsMaxLLMRTVariants},
 		{"llmrt_request_timeout_seconds", c.LLMRTRequestTimeoutSeconds, securityAssessmentsMinLLMRTTimeout, securityAssessmentsMaxLLMRTTimeout},
 		{"llmrt_stop_after_errors", c.LLMRTStopAfterErrors, securityAssessmentsMinLLMRTStopErrors, securityAssessmentsMaxLLMRTStopErrors},
+		{"box_scan_minutes", c.BoxScanMinutes, securityAssessmentsMinBoxMinutes, securityAssessmentsMaxBoxMinutes},
 	} {
 		if b.val < b.min || b.val > b.max {
 			return fmt.Errorf("config: security.assessments.%s %d not %d to %d", b.key, b.val, b.min, b.max)
@@ -424,12 +484,35 @@ func validateSecurityAssessments(c SecurityAssessmentsConfig) error {
 		{"pt_categories", c.PTCategories, SecurityAssessmentsCategoryPresets},
 		{"grounding", c.Grounding, SecurityAssessmentsGroundingModes},
 		{"workspace_secret_mode", c.WorkspaceSecretMode, SecurityAssessmentsSecretModes},
+		{"box_min_isolation", c.BoxMinIsolation, SecurityAssessmentsBoxIsolation},
 	} {
 		if !slices.Contains(e.in, e.val) {
 			return fmt.Errorf("config: security.assessments.%s %q not in %v", e.key, e.val, e.in)
 		}
 	}
+	if err := validateBoxSteps(c.BoxSteps); err != nil {
+		return err
+	}
 	return validateLLMRTAllowedHosts(c.LLMRTAllowedHosts)
+}
+
+// validateBoxSteps checks box_steps: not empty, every entry a step id the box
+// assessment has, none twice. An entry is not echoed back beyond its position.
+func validateBoxSteps(steps []string) error {
+	if len(steps) == 0 {
+		return fmt.Errorf("config: security.assessments.box_steps is empty; name at least one of %v", securityAssessmentsBoxStepIDs)
+	}
+	seen := map[string]bool{}
+	for i, s := range steps {
+		if !slices.Contains(securityAssessmentsBoxStepIDs, s) {
+			return fmt.Errorf("config: security.assessments.box_steps entry %d is not one of %v", i+1, securityAssessmentsBoxStepIDs)
+		}
+		if seen[s] {
+			return fmt.Errorf("config: security.assessments.box_steps entry %d repeats a step", i+1)
+		}
+		seen[s] = true
+	}
+	return nil
 }
 
 // validateLLMRTAllowedHosts checks llmrt_allowed_hosts: at most 16 entries,
@@ -471,6 +554,7 @@ func assessmentsSecuritySettings() []SecuritySetting {
 		{Key: "security.assessments.time_box_pentest_local_minutes", Class: SettingPolicy, Values: "15 / 30 / 45 / 60 / 90 / 120 minutes (a lowering pin is a ceiling)", Default: "45", NodeHome: home},
 		{Key: "security.assessments.time_box_red_team_local_minutes", Class: SettingPolicy, Values: "15 / 30 / 45 / 60 / 90 / 120 minutes (a lowering pin is a ceiling)", Default: "60", NodeHome: home},
 		{Key: "security.assessments.time_box_action", Class: SettingPolicy, Values: "stop_button / auto_close (an organization may pin auto_close)", Default: "stop_button (the run row offers Stop; nothing is closed for you)", NodeHome: home},
+		{Key: "security.assessments.box_extra_hosts", Class: SettingLocal, Values: "Off / On (local: on lets a box reach proxy.golang.org and sum.golang.org for a Go project's tests, and gitlab.com or bitbucket.org to fetch a repository there; off gives every box only its strict list)", Default: "On (each extra host only where it applies, named in the plan and the report)", NodeHome: home},
 		{Key: "security.assessments.boundary_audit", Class: SettingLocal, Values: "Off / On", Default: "On (git state is snapshotted before and after a run)", NodeHome: home},
 		{Key: "security.assessments.evidence_retention_days", Class: SettingLocal, Values: "Run record window / 30 / 90 / 180 days (local: keeping longest is the widest value, so an organization has no direction to pin)", Default: "Run record window (the newest 100 runs)", NodeHome: home},
 		{Key: "security.assessments.rerun_dedup", Class: SettingLocal, Values: "Off / On", Default: "On (a re-run updates the findings it already imported)", NodeHome: home},
@@ -504,5 +588,9 @@ func assessmentsSecuritySettings() []SecuritySetting {
 		{Key: "security.assessments.llmrt_allowed_hosts", Class: SettingLocal, Values: "A list of hosts or host:port entries, at most 16 (local to this machine: a host you list is one you say is your own app, so a run may send attacks to it; this machine and your enrolled organization's address need no entry)", Default: "None (a run may send only to this machine and your enrolled organization's address)", NodeHome: home},
 		{Key: "security.assessments.llmrt_request_timeout_seconds", Class: SettingLocal, Values: "15 / 30 / 60 / 120 / 300 / 600 seconds (local: the most time one request may take)", Default: "60", NodeHome: home},
 		{Key: "security.assessments.llmrt_stop_after_errors", Class: SettingLocal, Values: "1 / 3 / 5 / 10 / 20 / 50 (local: this many connection errors in a row stop the run)", Default: "5", NodeHome: home},
+		{Key: "security.assessments.box_enabled", Class: SettingLocal, Values: "Off / On (local to this machine: with it off no box is created and no file leaves this machine, and with it on each run still needs a person to confirm its plan, which names the sandbox provider and what is copied)", Default: "Off (the box assessment is not offered)", NodeHome: home},
+		{Key: "security.assessments.box_min_isolation", Class: SettingLocal, Values: "container / userspace_kernel / hw_vm (local: the weakest isolation a box may be read back as; a box that got less is deleted before any file is copied into it)", Default: "hw_vm", NodeHome: home},
+		{Key: "security.assessments.box_steps", Class: SettingLocal, Values: "sast and secrets / sast (local: the steps a run that names none runs)", Default: "sast and secrets", NodeHome: home},
+		{Key: "security.assessments.box_scan_minutes", Class: SettingLocal, Values: "5 / 10 / 15 / 30 / 45 / 60 minutes (local: the box lifetime a run asks for; the box-minute limits of Terminals > Settings > Hosted sandboxes still apply and may shorten it)", Default: "15", NodeHome: home},
 	}
 }

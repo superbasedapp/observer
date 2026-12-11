@@ -1062,3 +1062,38 @@ export async function _resetForTests(): Promise<void> {
   _resetGatewayForTests();
   clearPromptCache();
 }
+
+// Sandboxes for your app (beta): run code in a sandbox through this machine's
+// Observer node (sdk/contract/sandbox-cases.json).
+export {
+  SANDBOX_API_VERSION,
+  SANDBOX_APP_TOKEN_ENV,
+  SANDBOX_CREATE_TIMEOUT_MS,
+  SANDBOX_DEFAULT_NODE,
+  SANDBOX_DEFAULT_WALL_MS,
+  SANDBOX_LOCAL_PREFIX,
+  SANDBOX_NODE_URL_ENV,
+  SANDBOX_RUN_MARGIN_MS,
+  SANDBOX_SCOPE,
+  SandboxBox,
+  SandboxClient,
+  SandboxError,
+  sandbox,
+  sandboxCheckNode,
+  sandboxParseRunResult,
+  type CallOptions as SandboxCallOptions,
+  type RunCommand as SandboxCommand,
+  type RunEvent as SandboxRunEvent,
+  type RunOptions as SandboxRunOptions,
+  type RunResult as SandboxRunResult,
+  type RunStream as SandboxRunStream,
+  type SandboxBoxInfo,
+  type SandboxClientOptions,
+  type SandboxCreateOptions,
+  type SandboxDefault,
+  type SandboxExtendOptions,
+  type SandboxFileContent,
+  type SandboxFileToWrite,
+  type SandboxLimits,
+  type SandboxRunCodeOptions,
+} from "./sandbox.js";

@@ -34,6 +34,8 @@ import {
   TokensByModelChart,
 } from "@/components/charts";
 import { ChartState } from "@/components/ChartState";
+import { CacheShareChart, overallCacheReadShare } from "@/components/CacheShareChart";
+import { CostReportsCard } from "@/components/CostReportsCard";
 import { BudgetCard } from "@/components/BudgetCard";
 import { LOCPerDollarTile } from "@/components/LOCPerDollarTile";
 import { HeroWordmark } from "@/components/HeroWordmark";
@@ -47,6 +49,8 @@ import {
 import { GranControl } from "@/components/GranControl";
 import { asGranularity, granularityUnit, perBucketTitle } from "@shared/lib/granularity";
 import { useApi } from "@/lib/useApi";
+import { buildUrl } from "@/lib/api";
+import { CostRollupCard } from "@/components/CostRollupCard";
 import {
   costLabel,
   dollarsShown,
@@ -58,6 +62,7 @@ import {
   withoutDollars,
 } from "@/lib/format";
 import { MixCell, Td, Th } from "@/components/tableCells";
+import { FreeCallsPill } from "@/components/FreeCallsPill";
 import type {
   AnalysisCacheSavingsTrend,
   CostSummary,
@@ -316,6 +321,7 @@ export function CostPage() {
                 </span>
               </Tooltip>
             )}
+            <FreeCallsPill free={models.data?.free_call_count} summary />
             {(models.data?.unknown_model_count ?? 0) > 0 && (
               <Tooltip content="Open Settings → Pricing to add overrides">
                 <Link
@@ -339,6 +345,18 @@ export function CostPage() {
                 Export
               </Button>
             </Tooltip>
+            {/* The dashboard's Excel workbook (`observer export-xlsx`): cost,
+                models, tools and sessions sheets for this window. */}
+            <Tooltip content="Download the Excel workbook for this window (cost, models, tools and sessions)">
+              <a
+                href={buildUrl("/api/export.xlsx", { days: locDays, tool: toolParam, project: projectParam, model: modelParam })}
+                download
+                className="inline-flex items-center gap-1.5 rounded-2 border border-line-2 bg-bg-2 px-2.5 py-1 text-[11px] font-medium text-fg-1 hover:border-line-3"
+              >
+                <Icon icon={Download} size="xs" />
+                Excel
+              </a>
+            </Tooltip>
           </div>
         }
       >
@@ -357,6 +375,10 @@ export function CostPage() {
           )}
         </ChartState>
       </ChartShell>
+      <CostRollupCard
+        params={{ ...winParams, tool: toolParam, project: projectParam, model: modelParam }}
+        deps={[win, customRange, tool, model, project]}
+      />
       </TabPanel>
 
       <TabPanel id="overview" active={tab} idPrefix="cost" className="space-y-6">
@@ -461,6 +483,33 @@ export function CostPage() {
         </ChartShell>
       </div>
 
+      {/* Cache read share per bucket (`observer chart cache-share`): the
+          same buckets as the charts above, so it follows their window and
+          granularity. Tokens only, so it shows in either cost display. */}
+      <ChartShell
+        title="Cache read share"
+        icon={SECTION_ICONS.cacheSavingsTrend}
+        sub={(() => {
+          const overall = costTs.data ? overallCacheReadShare(costTs.data.series) : null;
+          return `cache read ÷ (input + cache read + cache write) per bucket${overall !== null ? ` · ${(overall * 100).toFixed(1)}% over the window` : ""}`;
+        })()}
+        right={<GranControl served={costTs.data} />}
+      >
+        <ChartState
+          loading={costTs.loading}
+          stale={costTs.isStale}
+          onRetry={costTs.reload}
+          error={costTs.error}
+          denied={costTs.denied}
+          deniedPermission={costTs.deniedPermission}
+          empty={!hasNonZero(costTs.data?.series, ["input", "cache_read", "cache_creation"])}
+          emptyHint="No input-side tokens in window."
+          height={180}
+        >
+          {costTs.data && <CacheShareChart data={costTs.data.series} granularity={costGran} />}
+        </ChartState>
+      </ChartShell>
+
       {/* Cache savings trend: dollars saved, so hidden in the org's
           token-usage view. */}
       {dollarsShown() && (
@@ -497,8 +546,10 @@ export function CostPage() {
 
       {/* The monthly statement (was the standalone /report page): its own
           month / project pickers and print layout, no second header. */}
-      <TabPanel id="statement" active={tab} idPrefix="cost">
+      <TabPanel id="statement" active={tab} idPrefix="cost" className="space-y-6">
         <StatementView />
+        {/* The share card is a dollar figure: not offered in the token view. */}
+        <CostReportsCard showShare={dollarsShown()} />
       </TabPanel>
 
       {/* Cowork reconciliation — the tab exists only when there's data */}
@@ -521,6 +572,7 @@ const MODEL_CSV_COLUMNS: CsvColumn<ModelCsvRow>[] = [
   { header: "output_tokens", value: (r) => r.tokens.output },
   { header: "reasoning_tokens", value: (r) => r.tokens.reasoning || 0 },
   { header: "turn_count", value: (r) => r.turn_count },
+  { header: "free_call_count", value: (r) => r.free_call_count || 0 },
   { header: "ai_cost_usd", value: (r) => r.ai_cost_usd },
   { header: "tool_cost_usd", value: (r) => r.tool_cost_usd },
   { header: "total_cost_usd", value: (r) => r.cost_usd },
@@ -704,6 +756,7 @@ function ModelRow({
               </span>
             </Tooltip>
           )}
+          <FreeCallsPill free={row.free_call_count} turns={row.turn_count} />
           {cache && cache.event_count > 0 && (
             <CacheAnnotationPill cache={cache} />
           )}

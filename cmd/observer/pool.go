@@ -36,7 +36,7 @@ func newPoolCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:     "pool [-- pool-args...]",
-		Aliases: []string{"poolside"},
+		Aliases: launcherAliases("pool"),
 		Short:   "Launch Poolside's pool CLI; with --continue-from, write a handover doc and open the TUI (doc-assisted)",
 		Long: "Wraps Poolside's standalone CLI (`pool`). This launcher is\n" +
 			"NON-PROXIED: pool signs in with `pool login` or POOLSIDE_API_KEY.\n\n" +
@@ -85,7 +85,7 @@ func newPoolCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml); used to resolve the source session for --continue-from")
-	cmd.Flags().StringVar(&binPath, "pool-path", "", "Path to the pool binary (default: resolve `pool` on PATH)")
+	cmd.Flags().StringVar(&binPath, "pool-path", "", "Path to the pool binary (default: resolve 'pool' on PATH)")
 	registerDocAssistedFlags(cmd, "pool", &fork)
 	attach, noAttach = registerAttachFlags(cmd, "poolside")
 	return cmd

@@ -47,6 +47,9 @@ func modelSubjects(k tenantctx.Kind) (string, string) {
 	if k == tenantctx.KindAccount {
 		return "0f3a9c1e-1111-4222-8333-444455556666", "0f3a9c1e-aaaa-4bbb-8ccc-ddddeeeeffff"
 	}
+	if k == tenantctx.KindTelemetryInstall {
+		return "inst-0123456789ab", "inst-ba9876543210"
+	}
 	return "org-a", "org-b"
 }
 

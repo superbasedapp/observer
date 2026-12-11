@@ -14,7 +14,7 @@ import type { ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { isRemoteView } from "@/lib/remote";
-import { foldAgentExits, foldSessionExit, installResume, isLiveStatus, policyStopMessage } from "@/lib/launchStatus";
+import { closeReapsSession, closeWords, foldAgentExits, foldSessionExit, installResume, isLiveStatus, policyStopMessage } from "@/lib/launchStatus";
 import type { Status, PolicyStopInfo } from "@/lib/launchStatus";
 import type { LaunchIsolation } from "@/lib/types";
 // The terminal itself comes from the component registry: a lazy component in
@@ -252,6 +252,9 @@ type LaunchDockCtx = {
   minimized: DockSession[];
   /** Per-token policy-stop reason, for the minimized pills. */
   policyStops: Record<string, PolicyStopInfo | undefined>;
+  /** The guided install the dialog waits on, if any: closing its pill
+   *  while it runs only hides it (closeReapsSession). */
+  installToken?: string;
 };
 
 // The two floating-panel kinds that share the same token-keyed stacking/
@@ -374,11 +377,21 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
     // only DETACHES (the child stays alive for reconnect / idle-reap), so the
     // destructive promise needs the explicit DELETE. Best-effort — the state
     // teardown below proceeds regardless; a failed DELETE leaves the session
-    // to rehydrate honestly as a live pill on the next load.
-    fetch(`/api/launch/${encodeURIComponent(token)}`, { method: "DELETE" }).catch(() => {
-      /* daemon unreachable — nothing to reap */
-    });
+    // to rehydrate honestly as a live pill on the next load. A guided install
+    // still running is only hidden (closeReapsSession): it finishes, and the
+    // dialog comes back when it ends (the pending install's session poll
+    // below still reads its end).
+    const reap = closeReapsSession(token, pendingInstallRef.current?.token, statusesRef.current[token]);
+    if (reap) {
+      fetch(`/api/launch/${encodeURIComponent(token)}`, { method: "DELETE" }).catch(() => {
+        /* daemon unreachable — nothing to reap */
+      });
+    }
     setSessions((prev) => prev.filter((p) => p.token !== token));
+    if (!reap) {
+      setActiveToken((cur) => (cur === token ? null : cur));
+      return;
+    }
     setStatuses((prev) => {
       // DI-17: closing the GUIDED-INSTALLER pill by hand must not destroy the
       // auto-resume. The resume effect below waits for that token's status to
@@ -761,6 +774,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
       panels,
       minimized,
       policyStops,
+      installToken: pendingInstall?.token,
     }),
     [
       launch,
@@ -784,6 +798,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
       panels,
       minimized,
       policyStops,
+      pendingInstall?.token,
     ],
   );
 
@@ -819,6 +834,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
         activeToken={activeToken}
         statuses={statuses}
         policyStops={policyStops}
+        installToken={pendingInstall?.token}
         onRestore={restore}
         onClose={closeSession}
         onNew={openNewTerminal}
@@ -1294,6 +1310,7 @@ function Dock({
   activeToken,
   statuses,
   policyStops,
+  installToken,
   onRestore,
   onClose,
   onNew,
@@ -1302,6 +1319,7 @@ function Dock({
   activeToken: string | null;
   statuses: Record<string, Status>;
   policyStops: Record<string, PolicyStopInfo | undefined>;
+  installToken?: string;
   onRestore: (token: string) => void;
   onClose: (token: string) => void;
   onNew: () => void;
@@ -1349,7 +1367,11 @@ function Dock({
             hoverable span; the enabled button is its own reference. */}
         {(() => {
           const newBtn = (
-            <button type="button" onClick={onNew} disabled={remoteBlocked} className="flex items-center gap-1.5 rounded-pill border bg-bg-1 px-3 py-1.5 text-caption font-medium text-fg-2 shadow-lg hover:text-fg-1 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-fg-2"><Icon icon={Plus} size="xs" />New terminal</button>
+            // At rest the button is its "+" alone, so it covers as little of the
+            // page under it as it can (demo screenshots 2026-11-12: the full
+            // label sat on a card's text); hover or keyboard focus shows the
+            // label. The label stays in the DOM, so it is the accessible name.
+            <button type="button" onClick={onNew} disabled={remoteBlocked} aria-label="New terminal" className="group flex items-center rounded-pill border bg-bg-1 px-2 py-1.5 text-caption font-medium text-fg-2 shadow-lg hover:text-fg-1 focus:outline-none focus-visible:text-fg-1 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-fg-2"><Icon icon={Plus} size="xs" /><span className="max-w-0 overflow-hidden whitespace-nowrap transition-[max-width,margin] duration-150 group-hover:ml-1.5 group-hover:max-w-[8rem] group-focus-visible:ml-1.5 group-focus-visible:max-w-[8rem]">New terminal</span></button>
           );
           const tip = remoteBlocked ? REMOTE_TERMINAL_OFF_MSG : "Start a fresh agent in the embedded terminal";
           return remoteBlocked ? (
@@ -1366,6 +1388,7 @@ function Dock({
           agent={agentStatuses[s.token]}
           status={statuses[s.token]}
           policyStop={policyStops[s.token]}
+          hideOnly={!closeReapsSession(s.token, installToken, statuses[s.token])}
           onRestore={() => onRestore(s.token)}
           onClose={() => onClose(s.token)}
         />
@@ -1485,6 +1508,7 @@ export function PhoneTerminalButton() {
               agent={agentStatuses[s.token]}
               status={dock.statuses[s.token]}
               policyStop={dock.policyStops[s.token]}
+              hideOnly={!closeReapsSession(s.token, dock.installToken, dock.statuses[s.token])}
               onRestore={() => {
                 setOpen(false);
                 dock.restore(s.token);
@@ -1625,6 +1649,7 @@ function DockPill({
   status,
   agent,
   policyStop,
+  hideOnly = false,
   onRestore,
   onClose,
 }: {
@@ -1632,6 +1657,9 @@ function DockPill({
   status: Status | undefined;
   agent?: import("@/components/useTerminalStatuses").AgentStatusInfo;
   policyStop?: PolicyStopInfo;
+  /** Closing only hides the pill: a guided install the dialog waits on,
+   *  still running (closeWords). */
+  hideOnly?: boolean;
   onRestore: () => void;
   onClose: () => void;
 }) {
@@ -1643,6 +1671,7 @@ function DockPill({
     error: "error",
   };
   const st = status ?? "connecting";
+  const close = closeWords(session.tool, status, hideOnly);
   // A policy-stopped run is exited FOR A REASON worth calling out — tint the
   // dot/label danger|warn (matching the modal banner's own decision-aware
   // color) instead of the default neutral "exited" grey, and surface the
@@ -1686,29 +1715,22 @@ function DockPill({
           <Icon icon={ChevronUp} size="xs" className="text-fg-3" />
         </button>
       </Tooltip>
-      <Tooltip
-        content={
-          st === "open" ? "Stop the running process and close" : "Close"
-        }
-      >
+      <Tooltip content={close.tip}>
         <span className="inline-flex">
           {/* Closing kills the process - arm-then-confirm while it's still
-              live, same as the terminal header's "Stop & close". */}
+              live, same as the terminal header's "Stop & close". A guided
+              install the dialog waits on is only hidden, and says so. */}
           <ConfirmButton
             onConfirm={onClose}
-            requireConfirm={st === "open" || st === "connecting"}
+            requireConfirm={close.confirm}
             variant="ghost"
             armedVariant="danger"
             size="sm"
             confirmLabel="Stop?"
-            armedNote={`Ends the running ${session.tool} process.`}
+            armedNote={close.note}
             className="rounded-pill px-1.5 py-0.5"
           >
-            <Icon
-              icon={X}
-              size="xs"
-              label={st === "open" ? "Stop the running process and close" : "Close"}
-            />
+            <Icon icon={X} size="xs" label={close.tip} />
           </ConfirmButton>
         </span>
       </Tooltip>

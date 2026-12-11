@@ -101,8 +101,16 @@ func newAppsCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 	}
 	cmd.AddCommand(newAppsOnCmd(), newAppsOffCmd(), newAppsStatusCmd(), newAppsLaneCmd())
+	for _, sub := range appsSubcommands {
+		cmd.AddCommand(sub())
+	}
 	return cmd
 }
+
+// appsSubcommands are verbs an optional component adds under `observer
+// apps` from its own file (the SDK sandbox's `observer apps sandbox`), so
+// a build without the component has no such verb.
+var appsSubcommands []func() *cobra.Command
 
 // appsOnOptions are `apps on`'s flags.
 type appsOnOptions struct {

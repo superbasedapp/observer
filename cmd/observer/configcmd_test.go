@@ -37,6 +37,9 @@ func runConfigCmd(t *testing.T, args ...string) (string, error) {
 // in config.toml through the shared write owner, round-trip through
 // config.Load, and invalid values are refused pre-write.
 func TestConfigSet_Global(t *testing.T) {
+	// The org-settings check opens the default database under HOME; keep it
+	// off the operator's live ~/.observer.
+	t.Setenv("HOME", t.TempDir())
 	cfgPath := filepath.Join(t.TempDir(), "config.toml")
 	out, err := runConfigCmd(t, "set", "compression.conversation.target_ratio", "0.7", "--config", cfgPath)
 	if err != nil {

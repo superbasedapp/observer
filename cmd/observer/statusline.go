@@ -251,7 +251,7 @@ time) that segment is silently omitted and the command still exits 0.`,
 	cmd.Flags().StringVar(&cwdFlag, "cwd", "",
 		"current working directory (used when stdin JSON doesn't supply cwd/workspace)")
 	cmd.Flags().StringVar(&hostFlag, "host", "",
-		"registry tool id of the host running this command (written by `observer init --statusline-tools`); only a host whose payload carries Claude Code's plan rate_limits forwards them to Plans & limits")
+		"registry tool id of the host running this command (written by 'observer init --statusline-tools'); only a host whose payload carries Claude Code's plan rate_limits forwards them to Plans & limits")
 
 	return cmd
 }

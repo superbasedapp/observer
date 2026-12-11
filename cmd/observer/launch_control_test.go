@@ -13,6 +13,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/agentlaunch"
 	"github.com/marmutapp/superbased-observer/internal/attachsock"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/sandboxremote"
 	"github.com/marmutapp/superbased-observer/internal/store"
 	"github.com/marmutapp/superbased-observer/internal/termcore"
 	"github.com/marmutapp/superbased-observer/internal/termrun"
@@ -33,6 +34,9 @@ type fakeTermsvc struct {
 	now      time.Time
 	// exitCode, when set, makes a launched run exit at once with it.
 	exitCode *int
+	// endReason is the reason the terminal service recorded for an ended
+	// run ("" defers to the exit code).
+	endReason string
 }
 
 func newFakeTermsvc() *fakeTermsvc {
@@ -63,8 +67,18 @@ func (f *fakeTermsvc) control(withProbe bool) *launchControl {
 		},
 		snapshot:   func() []dashapi.LaunchInfo { return append([]dashapi.LaunchInfo(nil), f.snap...) },
 		sessionFor: func(runID string) (string, bool) { s, ok := f.sessions[runID]; return s, ok },
-		endReason:  func(string) string { return "" },
-		stop:       func(handle, reason string) { f.stopped[handle] = reason },
+		endReason:  func(string) string { return f.endReason },
+		// A stop ends the process and records its reason, as the terminal
+		// service does (StopRun waits for the record to say so).
+		stop: func(handle, reason string) {
+			f.stopped[handle] = reason
+			f.endReason = reason
+			for i := range f.snap {
+				if f.snap[i].ID == handle {
+					f.snap[i].Exited = true
+				}
+			}
+		},
 		history: func(context.Context, int) ([]store.TerminalRunSummary, error) {
 			return f.history, nil
 		},
@@ -122,6 +136,15 @@ func TestLaunchControlLaunch(t *testing.T) {
 			name: "explicit beta row passes the backend", spec: attachsock.LaunchSpec{Tool: "claude", Project: "/r", Sandbox: "oci-runc", Model: "opus"},
 			wantSpec: dashapi.FreshLaunchSpec{Tool: "claude-code", Subcommand: "claude", ProjectRoot: "/r", Sandbox: true, WorkspaceSource: "live", Backend: "oci-runc", Model: "opus"},
 		},
+		{
+			name: "sandhold profile goes as the picker's sandbox_profile", spec: attachsock.LaunchSpec{Tool: "claude", Project: "/r", Sandbox: "sandhold", Profile: "gpu"},
+			probe: func(p *dashapi.SandboxAvailability) {
+				p.Backends = append(p.Backends, dashapi.SandboxBackendAvail{ID: "sandhold", Maturity: "preview", Available: true, Verification: "live"})
+			},
+			wantSpec: dashapi.FreshLaunchSpec{Tool: "claude-code", Subcommand: "claude", ProjectRoot: "/r", Sandbox: true, WorkspaceSource: "live", Backend: "sandhold", SandboxProfile: "gpu"},
+		},
+		{name: "profile on another backend refuses", spec: attachsock.LaunchSpec{Tool: "claude", Project: "/r", Sandbox: "bwrap", Profile: "gpu"}, wantCode: agentlaunch.CodeInvalid},
+		{name: "profile without a sandbox refuses", spec: attachsock.LaunchSpec{Tool: "claude", Project: "/r", Profile: "gpu"}, wantCode: agentlaunch.CodeInvalid},
 		{name: "invalid request", spec: attachsock.LaunchSpec{Tool: "claude", Project: "relative"}, wantCode: agentlaunch.CodeInvalid},
 		{name: "unknown tool", spec: attachsock.LaunchSpec{Tool: "nope", Project: "/r"}, wantCode: agentlaunch.CodeNotLaunchable},
 		{name: "auto on a beta-only host refuses", spec: attachsock.LaunchSpec{Tool: "claude", Project: "/r", Sandbox: "auto"}, probe: func(p *dashapi.SandboxAvailability) {
@@ -163,6 +186,14 @@ func TestLaunchControlLaunch(t *testing.T) {
 				t.Fatalf("isolation not reported: %+v", ri)
 			}
 		})
+	}
+}
+
+// TestSandboxSandHoldMatchesVendor pins agentlaunch's SandHold backend id,
+// the one a --profile is read for, to the hosted vendor's id.
+func TestSandboxSandHoldMatchesVendor(t *testing.T) {
+	if agentlaunch.SandboxSandHold != sandboxremote.VendorSandHold {
+		t.Fatalf("agentlaunch.SandboxSandHold = %q, sandboxremote.VendorSandHold = %q", agentlaunch.SandboxSandHold, sandboxremote.VendorSandHold)
 	}
 }
 
@@ -294,9 +325,31 @@ func TestLaunchControlStop(t *testing.T) {
 	}
 	f.history = []store.TerminalRunSummary{{RunID: "run-cli-sandbox", Tool: "codex", Kind: "fresh", LaunchedAt: f.now}}
 	c := f.control(true)
+	// The process goes a few polls after the stop (a hosted helper deletes
+	// its box first): the stop answers with the record as it then reads,
+	// the same answer `ls` and `show` give, never an ended it made up.
+	polls := 0
+	c.stop = func(handle, reason string) {
+		f.stopped[handle] = reason
+		f.endReason = reason
+	}
+	c.snapshot = func() []dashapi.LaunchInfo {
+		out := append([]dashapi.LaunchInfo(nil), f.snap...)
+		if f.stopped["h-live"] != "" {
+			if polls++; polls > 3 {
+				out[0].Exited = true
+			}
+		}
+		return out
+	}
+	defer func(w, p time.Duration) { stopSettleWait, stopSettlePoll = w, p }(stopSettleWait, stopSettlePoll)
+	stopSettlePoll = time.Millisecond
 	ri, err := c.StopRun(context.Background(), "run-live-01")
-	if err != nil || ri.State != attachsock.StateEnded || ri.EndReason != termrun.EndCLIStop {
-		t.Fatalf("stop live = %+v, %v", ri, err)
+	if err != nil || ri.State != attachsock.StateExited || ri.EndReason != termrun.EndCLIStop || polls <= 3 {
+		t.Fatalf("stop live = %+v, %v after %d polls", ri, err, polls)
+	}
+	if show, _ := c.Run(context.Background(), "run-live-01"); show.State != ri.State {
+		t.Fatalf("stop said %s, show says %s", ri.State, show.State)
 	}
 	if f.stopped["h-live"] != termrun.EndCLIStop {
 		t.Fatalf("stop marked %v", f.stopped)
@@ -310,6 +363,21 @@ func TestLaunchControlStop(t *testing.T) {
 	}
 	if _, err := c.StopRun(context.Background(), "missing-run"); !errors.Is(err, attachsock.ErrRunNotFound) {
 		t.Fatalf("unknown stop = %v", err)
+	}
+}
+
+// TestLaunchControlStopNeverClaimsEnded: a run whose process outlives the
+// stop's wait is reported running, as its record reads.
+func TestLaunchControlStopNeverClaimsEnded(t *testing.T) {
+	f := newFakeTermsvc()
+	f.snap = []dashapi.LaunchInfo{{ID: "h-slow", RunID: "run-slow-01", Tool: "codex", Kind: "fresh"}}
+	c := f.control(true)
+	c.stop = func(handle, reason string) { f.stopped[handle] = reason } // the process does not go
+	defer func(w, p time.Duration) { stopSettleWait, stopSettlePoll = w, p }(stopSettleWait, stopSettlePoll)
+	stopSettleWait, stopSettlePoll = 20*time.Millisecond, time.Millisecond
+	ri, err := c.StopRun(context.Background(), "run-slow-01")
+	if err != nil || ri.State != attachsock.StateRunning || ri.EndReason != "" || f.stopped["h-slow"] != termrun.EndCLIStop {
+		t.Fatalf("slow stop = %+v, %v (stopped %v)", ri, err, f.stopped)
 	}
 }
 
@@ -369,5 +437,68 @@ func TestLaunchControlModelOffered(t *testing.T) {
 	}
 	if _, err := c.LaunchDetached(context.Background(), attachsock.LaunchSpec{Tool: "claude", Project: "/r", Model: "opus"}); err != nil || len(f.specs) != 1 || f.specs[0].Model != "opus" {
 		t.Fatalf("offered model: %v %+v", err, f.specs)
+	}
+}
+
+// TestLaunchControlNodeBoxWords (demo screenshots 2026-11-12): a run on a
+// row whose node decides the box's isolation reports what the node said it
+// made, live and from the history, never the row's recorded floor; while
+// the node has not said, the isolation is empty and pending.
+func TestLaunchControlNodeBoxWords(t *testing.T) {
+	f := newFakeTermsvc()
+	f.snap = []dashapi.LaunchInfo{
+		{
+			ID: "h-sh", RunID: "run-sh-01", Tool: "claude-code", Kind: "fresh", Sandboxed: true,
+			Isolation: &dashapi.LaunchIsolation{Class: "process", Backend: "sandhold", EgressTier: "internet", CaptureLevel: "partial"},
+		},
+		{
+			ID: "h-new", RunID: "run-new-01", Tool: "claude-code", Kind: "fresh", Sandboxed: true,
+			Isolation: &dashapi.LaunchIsolation{Class: "process", Backend: "sandhold", EgressTier: "internet"},
+		},
+		{
+			ID: "h-bw", RunID: "run-bw-01", Tool: "codex", Kind: "fresh", Sandboxed: true,
+			Isolation: &dashapi.LaunchIsolation{Class: "process", Backend: "bwrap"},
+		},
+	}
+	ended := f.now
+	f.history = []store.TerminalRunSummary{{RunID: "run-old-01", Tool: "claude-code", Kind: "fresh", LaunchedAt: f.now, EndedAt: &ended, IsolationClass: "process", Stack: "sandhold"}}
+	c := f.control(true)
+	c.boxWords = func(runID, backend string, running bool) (dashapi.BoxWords, bool) {
+		if backend != "sandhold" {
+			return dashapi.BoxWords{}, false
+		}
+		switch runID {
+		case "run-sh-01", "run-old-01":
+			return dashapi.BoxWords{Isolation: "shielded", Network: "limited", RunsOn: "runc"}, true
+		}
+		return dashapi.BoxWords{Pending: running}, true
+	}
+	runs, err := c.Runs(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]attachsock.RunInfo{}
+	for _, r := range runs {
+		by[r.RunID] = r
+	}
+	for _, id := range []string{"run-sh-01", "run-old-01"} {
+		if r := by[id]; r.Isolation != "shielded" || r.Network != "limited" || r.RunsOn != "runc" || r.IsolationPending {
+			t.Errorf("%s = %+v", id, r)
+		}
+	}
+	if r := by["run-new-01"]; r.Isolation != "" || !r.IsolationPending {
+		t.Errorf("not answered yet = %+v", r)
+	}
+	if r := by["run-bw-01"]; r.Isolation != "process" || r.Network != "" || r.IsolationPending {
+		t.Errorf("a local row = %+v", r)
+	}
+	if got := describeIsolation(by["run-sh-01"]); got != "Shielded" {
+		t.Errorf("isolation line %q", got)
+	}
+	if got := describeNetwork(by["run-sh-01"].Network); got != "allow list (limited)" {
+		t.Errorf("network line %q", got)
+	}
+	if got := describeIsolation(by["run-new-01"]); !strings.Contains(got, "not reported yet") {
+		t.Errorf("pending line %q", got)
 	}
 }

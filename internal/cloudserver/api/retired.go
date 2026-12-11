@@ -124,9 +124,34 @@ var personalPlaneRoutes = []personalPlaneRoute{
 	{"GET /v1/exports/{id}", routeKept},
 	{"GET /v1/orgs", routeKept},
 	{"POST /v1/orgs/personal:ensure", routeKept},
+	// T10 device twins of the console's account pages (device_account.go):
+	// kept, like their console routes.
+	{"POST /v1/orgs", routeKept},
+	{"GET /v1/orgs/slug-availability", routeKept},
+	{"GET /v1/orgs/{id}", routeKept},
+	{"PATCH /v1/orgs/{id}", routeKept},
+	{"GET /v1/orgs/{id}/billing", routeKept},
+	{"GET /v1/orgs/{id}/deletion", routeKept},
+	{"POST /v1/orgs/{id}/deletion", routeKept},
+	{"DELETE /v1/orgs/{id}/deletion", routeKept},
+	{"GET /v1/orgs/{id}/signin-policy", routeKept},
+	{"PUT /v1/orgs/{id}/signin-policy", routeKept},
+	{"GET /v1/billing", routeKept},
+	{"GET /v1/account/deletion-precheck", routeKept},
+	{"GET /v1/exports", routeKept},
+	{"GET /v1/connect/machines", routeKept},
 	// Getting started v2: the connect flow (connect.go).
 	{"POST /v1/connect/requests", routeKept},
 	{"GET /v1/connect/requests/{id}", routeKept},
+	// Private fork: the pseudonymous usage-telemetry lane (telemetry.go) is
+	// keyed by an install, not the personal plane, so it serves in both modes.
+	{"POST /v1/telemetry/exchange", routeKept},
+	{"GET /v1/telemetry/config", routeKept},
+	{"POST /v1/telemetry/ingest", routeKept},
+	{"POST /v1/telemetry/consent", routeKept},
+	{"GET /v1/telemetry/me", routeKept},
+	{"DELETE /v1/telemetry/me", routeKept},
+	{"POST /v1/telemetry/revoke", routeKept},
 	// The sealed cloud-session relay, node side (relay.go; CCP-C, ledger
 	// CCPLUG-3): the owner's device registers, reads, revokes, pulls and acks
 	// its inbox with its device credential. It is a live surface of its own,
@@ -184,6 +209,11 @@ var personalPlaneRoutes = []personalPlaneRoute{
 	{"GET /portal/api/account/deletion-precheck", routeKept},
 	{"POST /portal/api/orgs/{id}/billing/portal-session", routeKept},
 	{"POST /portal/api/billing/portal-session", routeKept},
+	// usage credits: the account's wallet, card and cap (portal_credits.go)
+	{"GET /portal/api/credits", routeKept},
+	{"PUT /portal/api/credits/cap", routeKept},
+	{"POST /portal/api/credits/session", routeKept},
+	{"POST /portal/api/credits/auto-topup", routeKept},
 	// sign-in factors (passkeys, recovery codes) and the org's sign-in policy
 	{"GET /portal/api/mfa", routeKept},
 	{"POST /portal/api/mfa/passkeys/register/begin", routeKept},

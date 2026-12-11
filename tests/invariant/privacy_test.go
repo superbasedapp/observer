@@ -334,6 +334,15 @@ var allSentinels = []string{
 // SOURCE level so the regression fires before any row is even
 // constructed.
 var forbiddenCacheTables = []string{
+	// Telemetry collector tables (agent migrations 165 + 166, the private
+	// fork's BR-10 client rail). telemetry_staged holds consented, scrubbed,
+	// content-free events awaiting upload; telemetry_state holds the send
+	// watermark and dedup cursor. Their ONE egress is the telemetry client's
+	// own batch path (cmd/observer/telemetry_loop.go -> the reporter
+	// contract), which enforces consent + size caps; orgpush.go must never
+	// read these rows.
+	"telemetry_staged",
+	"telemetry_state",
 	"cache_segments",
 	"cache_entries",
 	// cache_events STAYS here after the enterprise-first per-event timeline
@@ -748,18 +757,15 @@ var forbiddenCacheTables = []string{
 	"obs_admission_events",
 	"obs_admission_policy_versions",
 
-	// Opt-in aggregate rail state (migration 062,
-	// docs/plans/g25-optin-aggregate-rail-design-2026-07-11.md §6.5). Both
-	// tables are NODE-LOCAL by construction: aggregate_submissions is a
-	// per-month submission ledger (month/hash/state/attempt bookkeeping + a
-	// bounded snapshot of the CONTENT-FREE allow-listed payload), and
-	// aggregate_consent is the single-row consent receipt. The aggregate rail
-	// is an org-INDEPENDENT sibling of org-push, never an extension of it: it
-	// has its OWN egress seam (internal/aggregateclient), its own consent gate,
-	// and it does not round-trip through SelectUnpushedSince at all. These
-	// literal sentinels keep both table names out of orgpush.go — the wire that
-	// DOES leave under this rail is the aggregate.Submission (24-field
-	// allow-list), pinned separately by tests/invariant/aggregate_test.go.
+	// The retired aggregate rail's state (migration 062). The rail (the
+	// anonymous monthly totals) was removed from the node in v1.49.1
+	// (decisions log L-476), but both tables stay in every database that
+	// ran 062: aggregate_submissions is the user's own record of what they
+	// sent (month/hash/state/attempt bookkeeping + a bounded snapshot of the
+	// content-free payload), aggregate_consent the single-row consent
+	// receipt. Nothing reads or writes them now, and they stay NODE-LOCAL:
+	// these literal sentinels keep both names out of orgpush.go for good
+	// (tests/invariant/aggregate_retired_test.go pins that they stay here).
 	"aggregate_submissions",
 	"aggregate_consent",
 
@@ -1481,6 +1487,10 @@ var forbiddenGatewayTables = []string{
 	// content the node never possesses and never pushes.
 	"gw_response_cache",
 	"gw_cache_policy",
+	// AI gateway provider-bound Responses state (PG 0697, v1.49.1 E2E-10):
+	// which upstream minted each response and output item id, server-only
+	// routing state the node never possesses and never pushes.
+	"gw_provider_state",
 	// AI Apps OTLP forwarding targets and the gateway-span switch (server
 	// migration 417 / PG 0604, lane W2-SPANS): admin configuration the node
 	// never possesses (the header values are sealed in org_secret).
@@ -2743,6 +2753,8 @@ func TestForbiddenGatewayTablesExpectedSet(t *testing.T) {
 		// AI gateway response cache (server migration 415, lane W2-CACHE).
 		"gw_response_cache",
 		"gw_cache_policy",
+		// AI gateway provider-bound Responses state (PG 0697, E2E-10).
+		"gw_provider_state",
 		// AI Apps OTLP forwarding (server migration 417, lane W2-SPANS).
 		"obs_otel_forward_target",
 		"obs_gateway_span_setting",

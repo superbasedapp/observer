@@ -78,6 +78,15 @@ func TestNormalizeRows(t *testing.T) {
 		}},
 		{name: "V9 model option", mut: func(r *Request) { r.Model = "-m" }, code: CodeInvalid, field: "model"},
 		{name: "V9 model too long", mut: func(r *Request) { r.Model = strings.Repeat("a", maxFieldLen+1) }, code: CodeInvalid, field: "model"},
+		{name: "V10 profile without a sandbox", mut: func(r *Request) { r.Profile = "gpu" }, code: CodeInvalid, field: "profile"},
+		{name: "V10 profile on auto", mut: func(r *Request) { r.Sandbox, r.Profile = SandboxAuto, "gpu" }, code: CodeInvalid, field: "profile"},
+		{name: "V10 profile on another backend", mut: func(r *Request) { r.Sandbox, r.Profile = "bwrap", "gpu" }, code: CodeInvalid, field: "profile"},
+		{name: "V10 profile option", mut: func(r *Request) { r.Sandbox, r.Profile = SandboxSandHold, "-x" }, code: CodeInvalid, field: "profile"},
+		{name: "V10 profile on sandhold accepted", mut: func(r *Request) { r.Sandbox, r.Profile = SandboxSandHold, " gpu " }, check: func(t *testing.T, n Normalized) {
+			if n.Backend != SandboxSandHold || n.Profile != "gpu" {
+				t.Fatalf("got %+v", n)
+			}
+		}},
 		{name: "verb resolves to tool", mut: func(*Request) {}, check: func(t *testing.T, n Normalized) {
 			if n.Tool != "claude-code" || n.Subcommand != "claude" || n.Sandboxed || n.Workspace != WorkspaceLive {
 				t.Fatalf("got %+v", n)

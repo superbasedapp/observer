@@ -66,6 +66,13 @@ type Input struct {
 	ProjectRootHash string
 	// Lineage may be nil: no lineage is attached.
 	Lineage LineageFunc
+	// KeepAll lifts the result caps (sarif.MaxResults, sarif.MaxRules,
+	// sarif.MaxRuns and the sarif-import row's MaxResults): every result of the
+	// file is mapped and recorded, and the file stays bounded by sarif.MaxBytes
+	// and sarif.MaxDepth. It is set only for a file Observer wrote itself (the
+	// box assessment's findings.sarif after PrepareSARIF), never for a file a
+	// person or another tool produced: the zero value keeps every cap.
+	KeepAll bool
 }
 
 // rootBaseIDs are the uriBaseId values read as the project root; any other
@@ -128,7 +135,7 @@ func Import(in Input) (secscan.Result, error) {
 	if in.ProjectRoot == "" || in.ProjectRootHash == "" {
 		return secscan.Result{}, errors.New("sarifimport: no project root")
 	}
-	log, err := sarif.Decode(in.Data)
+	log, err := sarif.DecodeWith(in.Data, sarif.Options{KeepAllResults: in.KeepAll})
 	if err != nil {
 		return secscan.Result{}, fmt.Errorf("sarifimport: %w", err)
 	}
@@ -184,12 +191,12 @@ func Import(in Input) (secscan.Result, error) {
 		}
 		fs, cov := secscan.Adapt(row, kept, secscan.AdaptOptions{
 			ProjectRoot: in.ProjectRoot, ProjectRootHash: in.ProjectRootHash, Scope: policy.FindingScopeManual,
-			Engine: res.Engine,
+			Engine: res.Engine, KeepAll: in.KeepAll,
 		})
 		skipped = append(skipped, cov.Skipped...)
 		truncated = truncated || cov.Truncated
 		for _, f := range fs {
-			if len(res.Findings) >= row.MaxResults {
+			if !in.KeepAll && len(res.Findings) >= row.MaxResults {
 				truncated = true
 				break
 			}

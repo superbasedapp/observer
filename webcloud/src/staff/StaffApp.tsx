@@ -25,8 +25,10 @@ const OrgDetail = lazy(() => import("./pages/OrgDetail").then((m) => ({ default:
 const Availability = lazy(() => import("./pages/Availability").then((m) => ({ default: m.Availability })));
 const Support = lazy(() => import("./pages/Support").then((m) => ({ default: m.Support })));
 const AuditLog = lazy(() => import("./pages/AuditLog").then((m) => ({ default: m.AuditLog })));
-const Optional = lazy(() => import("./pages/Optional").then((m) => ({ default: m.OptionalScreen })));
+const DeviceApprove = lazy(() => import("./pages/DeviceApprove").then((m) => ({ default: m.DeviceApprove })));
 const TeamAllowlist = lazy(() => import("./pages/TeamAllowlist").then((m) => ({ default: m.TeamAllowlist })));
+const Deletions = lazy(() => import("./pages/Deletions").then((m) => ({ default: m.Deletions })));
+const StaffPasskeys = lazy(() => import("./pages/StaffPasskeys").then((m) => ({ default: m.StaffPasskeys })));
 
 interface StaffNavItem {
   to: string;
@@ -34,6 +36,8 @@ interface StaffNavItem {
   icon: LucideIcon;
   /** feature gates the item on GET /staff/api/features (none: always). */
   feature?: string;
+  /** action also hides the item from a role that may never perform it. */
+  action?: string;
 }
 
 /** STAFF_NAV is the console's route table. */
@@ -44,6 +48,7 @@ export const STAFF_NAV: StaffNavItem[] = [
   { to: "/log", label: "Audit log", icon: ScrollText },
   { to: "/team-allowlist", label: "Team allow-list", icon: ListChecks, feature: "team_allowlist" },
   { to: "/deletions", label: "Deletions", icon: Trash2, feature: "deletion_queue" },
+  { to: "/passkeys", label: "Staff passkeys", icon: KeyRound, feature: "staff_credentials", action: "staff.read" },
 ];
 
 type Boot = { kind: "loading" } | { kind: "signed-out" } | { kind: "error"; message: string } | { kind: "ready"; me: StaffMe; features: StaffFeatures };
@@ -86,7 +91,9 @@ export function StaffApp() {
               <Route path="/support" element={<Support />} />
               <Route path="/log" element={<AuditLog />} />
               <Route path="/team-allowlist" element={<TeamAllowlist />} />
-              <Route path="/deletions" element={<Optional feature="deletion_queue" title="Deletions" path="/api/deletions" />} />
+              <Route path="/device" element={<DeviceApprove />} />
+              <Route path="/deletions" element={<Deletions />} />
+              <Route path="/passkeys" element={<StaffPasskeys />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </StaffShell>
@@ -117,7 +124,7 @@ function BootFrame() {
 function StaffShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const staff = useStaff();
-  const items = STAFF_NAV.filter((i) => !i.feature || staff.feature(i.feature));
+  const items = STAFF_NAV.filter((i) => (!i.feature || staff.feature(i.feature)) && (!i.action || staff.may(i.action)));
   return (
     <div className="app-shell">
       <aside className="sidebar">

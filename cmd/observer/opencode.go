@@ -14,6 +14,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/zenpass"
 )
 
 // newOpencodeCmd implements `observer opencode` — sets OPENAI_BASE_URL
@@ -156,7 +157,7 @@ func newOpencodeCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
 	cmd.Flags().StringVar(&proxyURL, "proxy", "", "Override the observer proxy URL (default: http://127.0.0.1:<cfg.proxy.port>)")
-	cmd.Flags().StringVar(&opencodePath, "opencode-path", "", "Path to the opencode binary (default: resolve `opencode` on PATH)")
+	cmd.Flags().StringVar(&opencodePath, "opencode-path", "", "Path to the opencode binary (default: resolve 'opencode' on PATH)")
 	cmd.Flags().StringVar(&continueFrom, "continue-from", "", "Session id to continue from: distill a handover from that session and seed it via opencode's --prompt flag (delivery=inject_prompt). See observer handoff --help.")
 	cmd.Flags().StringVar(&carry, "carry", "", "Carry mode for --continue-from: metadata|distilled|distilled_tail|full|full_cache (default from [handoff] config)")
 	cmd.Flags().IntVar(&fromMessage, "from-message", 0, "With --continue-from: fork after this 1-based transcript message (default: last message)")
@@ -252,16 +253,21 @@ func runOpencodeLauncher(opts opencodeLauncherOptions) error {
 		// through the proxy's opencode-zen lane too, or a Zen session (the
 		// free default models) bypasses the proxy: no prompt-lane warning, no
 		// accurate tokens.
-		var zenRouted bool
 		openaiBase := ""
 		if !preset {
 			openaiBase = baseURL
 		}
-		env, zenRouted = prepareOpencodeZenRoute(env, proxyURL, openaiBase)
-		if !zenRouted {
-			fmt.Fprintln(opts.stderr,
-				"observer opencode: OPENCODE_CONFIG_CONTENT already set in env; OpenCode Zen models are not routed through the proxy.")
+		// Keyed or free (opencode_zen.go): a Zen key configured for this
+		// launch keeps the lane; without one Zen's free tier refuses any
+		// relayed request, so it is passed through unopened.
+		keyed, why := zenpass.Keyed(opencodeZenKeyFacts(env, opts.dir))
+		var zenRouted bool
+		if keyed {
+			env, zenRouted = prepareOpencodeZenRoute(env, proxyURL, openaiBase)
+		} else {
+			env, zenRouted = prepareOpencodeZenPass(env, proxyURL, openaiBase, opencodeLaunchModel(opts.opencodeArgs))
 		}
+		fmt.Fprintln(opts.stderr, opencodeZenNotice(keyed, zenRouted, why))
 
 		if opencodeContentShadowsRoute(env, proxyURL) {
 			// CLI-2: the caller's config content decides the openai
@@ -288,7 +294,11 @@ func runOpencodeLauncher(opts opencodeLauncherOptions) error {
 		return err
 	}
 
-	child := exec.Command(bin, opts.opencodeArgs...) //nolint:gosec // user-launched tool, args are theirs
+	// OpenCode 2: --standalone, and the picked model through the config
+	// content (opencode_v2.go).
+	launcherContent := outcome != envProxyGateNeutralize && !opencodeCallerContent(childBase)
+	args, env := opencodeAdaptV2(bin, opts.opencodeArgs, env, launcherContent, opts.stderr)
+	child := exec.Command(bin, args...) //nolint:gosec // user-launched tool, args are theirs
 	if !preset {
 		env = withOTelRouteMarker(env, "opencode") // T-536: this run's export is proxied
 	}
@@ -299,7 +309,7 @@ func runOpencodeLauncher(opts opencodeLauncherOptions) error {
 	child.Stderr = os.Stderr
 	discovery := prepareGenericDiscovery(context.Background(), "opencode", opts.dir)
 	if rErr := child.Start(); rErr != nil {
-		noteBoxToolLaunch(opts.stderr, "opencode", bin, opts.opencodeArgs, rErr)
+		noteBoxToolLaunch(opts.stderr, "opencode", bin, args, rErr)
 		return fmt.Errorf("exec opencode: %w", rErr)
 	}
 	// Direct process attribution (migration 086): record the child pid now
@@ -317,7 +327,7 @@ func runOpencodeLauncher(opts opencodeLauncherOptions) error {
 		defer discoverCancel()
 	}
 	if rErr := child.Wait(); rErr != nil {
-		noteBoxToolLaunch(opts.stderr, "opencode", bin, opts.opencodeArgs, rErr)
+		noteBoxToolLaunch(opts.stderr, "opencode", bin, args, rErr)
 		var ee *exec.ExitError
 		if errors.As(rErr, &ee) {
 			return exitErr(ee.ExitCode())
@@ -325,6 +335,13 @@ func runOpencodeLauncher(opts opencodeLauncherOptions) error {
 		return fmt.Errorf("exec opencode: %w", rErr)
 	}
 	return nil
+}
+
+// opencodeCallerContent reports an OPENCODE_CONFIG_CONTENT the caller
+// exported (the launcher never replaces it).
+func opencodeCallerContent(env []string) bool {
+	raw, ok := lookupEnvValue(env, "OPENCODE_CONFIG_CONTENT")
+	return ok && strings.TrimSpace(raw) != ""
 }
 
 // opencodeContentPins returns ["OPENCODE_CONFIG_CONTENT"] when the caller

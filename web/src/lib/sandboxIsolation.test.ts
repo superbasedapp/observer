@@ -9,6 +9,7 @@ import {
   gatewayModeLabel,
   unavailableRows,
   defaultIsolationChoice,
+  firstBetaChoice,
   degradedLabel,
   isolationChoiceSummary,
   isolationOptions,
@@ -83,6 +84,18 @@ test("the run pill reads the run's recorded evidence", () => {
   assert.equal(runPillLabel({ class: "process", capture_level: "transcripts_only", capture_rule: "C3", verification: "doc" }), "process sandbox, capture transcripts only, beta");
   assert.equal(runPillLabel({ class: "none" }), null);
   assert.equal(runPillLabel(undefined), null);
+});
+
+test("the run pill says what the node made, never the row's floor (demo 2026-11-12)", () => {
+  const sh = { class: "process", backend: "sandhold", egress_tier: "internet", capture_level: "partial", verification: "live" };
+  assert.equal(
+    runPillLabel({ ...sh, node: { isolation: "shielded", network: "limited", runs_on: "runc" } }),
+    "sandhold (Shielded on runc), network allow list (limited), capture partial",
+  );
+  const pending = runPillLabel({ ...sh, node: { pending: true } }) ?? "";
+  assert.match(pending, /^sandhold \(waiting for the node to say its isolation\), capture partial$/);
+  assert.doesNotMatch(pending, /process|internet/);
+  assert.equal(runPillLabel({ ...sh, node: {} }), "sandhold (isolation not reported by the node), capture partial");
 });
 
 test("the run pill says when capture was lowered after launch", () => {
@@ -274,4 +287,38 @@ test("a backend whose module is not installed needs the module, enabled or not",
   const o = isolationOptions({ available: true, default_on: false, backend: "bwrap", backends: [bwrap, off] }).find((x) => x.id === "oci-runc");
   assert.equal(o?.needsModule, true);
   assert.equal(o?.notEnabled, false);
+});
+
+// Use SandHold (2026-11-29): a beta row the person put first in their
+// enabled backends is their choice, so the picker starts on it once it can
+// run; until then (not connected) it starts on Automatic as before, and a
+// beta row that is not first never becomes the default.
+test("a beta row first in the backends is the default once it can run", () => {
+  const sandhold: SandboxBackendAvail = { ...bwrap, id: "sandhold", label: "SandHold (your node)", location: "remote", maturity: "preview", available: true, beta: true, first: true };
+  const on: SandboxAvailability = { available: true, default_on: true, backend: "bwrap", backends: [bwrap, sandhold] };
+  const opts = isolationOptions(on);
+  assert.equal(opts.find((o) => o.id === "sandhold")?.first, true);
+  assert.equal(opts.find((o) => o.id === "bwrap")?.first, undefined);
+  assert.equal(firstBetaChoice(opts), "sandhold");
+  assert.equal(defaultIsolationChoice(opts), "sandhold");
+  // Not connected yet: the row cannot run, Automatic stays the default.
+  const notConnected = isolationOptions({ ...on, backends: [bwrap, { ...sandhold, available: false, verdict: "credential_missing", reason: "not connected" }] });
+  assert.equal(firstBetaChoice(notConnected), undefined);
+  assert.equal(defaultIsolationChoice(notConnected), ISOLATION_AUTO);
+  // A beta row that is not first is never the default (P-062).
+  const notFirst = isolationOptions({ ...on, backends: [{ ...bwrap, first: true }, { ...sandhold, first: false }] });
+  assert.equal(firstBetaChoice(notFirst), undefined);
+  assert.equal(defaultIsolationChoice(notFirst), ISOLATION_AUTO);
+  // A non-beta row first keeps Automatic (the daemon picks it anyway).
+  assert.equal(firstBetaChoice(isolationOptions({ ...on, backends: [{ ...bwrap, first: true }] })), undefined);
+});
+
+test("the SandHold row this machine has not connected to offers Connect beside its reason", () => {
+  const sandhold: SandboxBackendAvail = { ...bwrap, id: "sandhold", label: "SandHold (your node)", location: "remote", beta: true, available: false, verdict: "credential_missing", reason: "not connected" };
+  const rows = unavailableRows({ available: true, default_on: false, backends: [bwrap, sandhold, { ...sandhold, id: "e2b", label: "E2B" }] });
+  assert.equal(rows.find((r) => r.id === "sandhold")?.connect, true);
+  // Another hosted row missing its key gets no SandHold Connect.
+  assert.equal(rows.find((r) => r.id === "e2b")?.connect, undefined);
+  // Connected but unavailable for another reason: no Connect.
+  assert.equal(unavailableRows({ available: true, default_on: false, backends: [{ ...sandhold, verdict: "node_unreachable" }] })[0]?.connect, undefined);
 });

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/orgdeletion"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/seatbilling"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/seatbilling/paddleapi"
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
 )
 
@@ -48,7 +50,8 @@ import (
 // request id, org id, step, reason, class; ids and enum words only), and
 // every deletionAlertEvery while any request stays blocked the worker logs
 // alert=deletion_blocked_open with the counts. The ops lane alerts on both
-// keys; staff clear the cause and run `observer-cloud deletions resume`.
+// keys; staff clear the cause and resume it (the staff console's Deletions
+// screen, or `observer-cloud deletions resume`).
 
 // envDeletionDriver switches the deletion driver.
 const envDeletionDriver = "SBCI_DELETION_DRIVER"
@@ -320,6 +323,10 @@ func newDeletionsCmd() *cobra.Command {
 	dry := &cobra.Command{
 		Use:   "dry-run",
 		Short: "show what the driver would do with one org now; writes nothing",
+		Long: "Shows what the deletion driver would do with one org now (orgdeletion.DryRun, the\n" +
+			"function the staff console's Deletions screen runs over GET\n" +
+			"/staff/api/orgs/{id}/deletion/dry-run), with the worker login: the org's facts, its\n" +
+			"open request and the steps left. It writes nothing.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(org) == "" {
 				return errors.New("dry-run: --org is required")
@@ -349,39 +356,57 @@ func newDeletionsCmd() *cobra.Command {
 	dry.Flags().StringVar(&org, "org", "", "the org id")
 
 	var skipWait, yes bool
+	var reason string
 	resume := &cobra.Command{
 		Use:   "resume <request-id>",
 		Short: "clear a block once its reason is fixed (--skip-deactivation-wait moves a follow-up past await_deactivate)",
-		Args:  cobra.ExactArgs(1),
+		Long: "Clears a blocked org deletion or account follow-up once its blocked reason is fixed; the\n" +
+			"driver acts on it at its next pass. It runs the staff console's own resume\n" +
+			"(store.ResumeDeletion, the Deletions screen's POST /staff/api/deletions/{id}/resume)\n" +
+			"with the operator's staff database login, and logs it with --reason in the staff\n" +
+			"action log (actor operator).",
+		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !yes {
 				return errors.New("resume requires --yes (the driver acts on the request at its next pass)")
 			}
-			s, err := openStoreForRole(cmd.Context(), store.RoleWorker, mustWorkerDSN())
+			if _, err := staffauth.ValidateReason(reason); err != nil {
+				return fmt.Errorf("--reason: %w", err)
+			}
+			s, err := openOperatorStaffStore(cmd.Context())
 			if err != nil {
 				return err
 			}
 			defer s.Pool().Close()
-			ok, err := s.ResumeDeletion(cmd.Context(), args[0], skipWait, time.Now())
-			if err != nil {
-				return err
-			}
-			if !ok {
-				return fmt.Errorf("resume: no blocked deletion with id %s", args[0])
-			}
-			detail := fmt.Sprintf(`{"request_id":%q,"skip_deactivation_wait":%t}`, args[0], skipWait)
-			if err := s.RecordAudit(cmd.Context(), "", "deletion_resumed", detail); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "observer-cloud: resumed, but recording the audit row failed: %v\n", err)
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "observer-cloud: deletion %s resumed\n", args[0])
-			return nil
+			return runDeletionResume(cmd.Context(), s, store.DeletionResume{
+				RequestID: strings.TrimSpace(args[0]), SkipWait: skipWait, Reason: reason, Now: time.Now(),
+			}, cmd.OutOrStdout())
 		},
 	}
 	resume.Flags().BoolVar(&skipWait, "skip-deactivation-wait", false, "the operator's decision that the remaining members_deactivate intents will not be acked")
 	resume.Flags().BoolVar(&yes, "yes", false, "required to confirm")
+	resume.Flags().StringVar(&reason, "reason", "", "why (required; written to the staff action log)")
 
 	cmd.AddCommand(status, dry, resume)
 	return cmd
+}
+
+// deletionResumer is the store method `deletions resume` needs.
+type deletionResumer interface {
+	ResumeDeletion(ctx context.Context, in store.DeletionResume) (store.ResumedDeletion, error)
+}
+
+// runDeletionResume resumes one blocked deletion and prints what it cleared.
+func runDeletionResume(ctx context.Context, s deletionResumer, in store.DeletionResume, out io.Writer) error {
+	got, err := s.ResumeDeletion(ctx, in)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("resume: no blocked deletion with id %s", in.RequestID)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "observer-cloud: deletion %s resumed (%s, step %s, state %s)\n", got.RequestID, got.Kind, got.Step, got.State)
+	return nil
 }
 
 // mustWorkerDSN is the worker login's DSN, or the shared one.

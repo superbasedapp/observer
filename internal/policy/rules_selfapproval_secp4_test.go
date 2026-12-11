@@ -31,6 +31,23 @@ func TestSelfApprovalUpdateRollback(t *testing.T) {
 		sh("route plain apply", `curl -X POST http://127.0.0.1:8821/api/update/apply -d '{"version":"1.9.1"}'`, "", 0),
 		sh("route apply dry run", `curl -X POST http://127.0.0.1:8821/api/update/apply -d '{"dry_run":true}'`, "", 0),
 		sh("route rollback false", `curl -X POST http://127.0.0.1:8821/api/update/apply -d '{"rollback":false}'`, "", 0),
+		// SELFAPPR-BODY-1 (lane F-GUARDBODY): a body the reader cannot read
+		// counts as a rollback; one read from a heredoc or a here-string is
+		// judged by its content.
+		sh("route body from curl --expand-data", `curl --expand-data '{{b}}' --variable b@body.json http://127.0.0.1:8821/api/update/apply`, "R-165", DecisionDeny),
+		sh("route body from a curl config file", `curl -K req.cfg http://127.0.0.1:8821/api/update/apply`, "R-165", DecisionDeny),
+		sh("route body from HTTPie stdin", `http POST localhost:8821/api/update/apply < body.json`, "R-165", DecisionDeny),
+		sh("route HTTPie -I sends no body", `http -I POST localhost:8821/api/update/apply < body.json`, "", 0),
+		sh("route rollback in an HTTPie heredoc", "http POST localhost:8821/api/update/apply <<EOF\n{\"rollback\":true}\nEOF", "R-165", DecisionDeny),
+		sh("route plain apply in an HTTPie heredoc", "http POST localhost:8821/api/update/apply <<EOF\n{\"version\":\"1.9.1\"}\nEOF", "", 0),
+		sh("route rollback in an xh here-string", `xh POST localhost:8821/api/update/apply <<< '{"rollback":true}'`, "R-165", DecisionDeny),
+		sh("route plain apply in an xh here-string", `xh POST localhost:8821/api/update/apply <<< '{"dry_run":true}'`, "", 0),
+		ps("Invoke-RestMethod fed by a pipeline", `'{"rollback":true}' | Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8821/api/update/apply`, "R-165", DecisionDeny),
+		ps("Invoke-RestMethod with splatted parameters", `Invoke-RestMethod -Uri http://127.0.0.1:8821/api/update/apply @p`, "R-165", DecisionDeny),
+		ps("Invoke-RestMethod plain apply", `Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8821/api/update/apply -Body '{"version":"1.9.1"}'`, "", 0),
+		sh("route body from wget --config", `wget --config=req.rc http://127.0.0.1:8821/api/update/apply`, "R-165", DecisionDeny),
+		sh("route rollback in wget -e bodydata", `wget -e method=POST -e 'body_data={"rollback":true}' http://127.0.0.1:8821/api/update/apply`, "R-165", DecisionDeny),
+		sh("route plain apply in wget -e bodydata", `wget -e method=POST -e 'body_data={"version":"1.9.1"}' http://127.0.0.1:8821/api/update/apply`, "", 0),
 	}
 	runCoreRuleCases(t, cases, "R-165")
 }

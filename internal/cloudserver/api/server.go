@@ -87,6 +87,12 @@ type Options struct {
 	// A non-nil pointer (even the zero value, which disables every dimension) is
 	// used verbatim: tests pass &RateLimitConfig{} to opt out.
 	RateLimit *RateLimitConfig
+
+	// TelemetryNewInstallsPerHour caps first-sight installs on the pseudonymous
+	// telemetry lane across the whole service (0042). 0 ⇒ the
+	// SBCI_TELEMETRY_NEW_INSTALLS_PER_HOUR env value, else 1000; negative
+	// disables the cap (tests only).
+	TelemetryNewInstallsPerHour int
 	// SharedRateLimiter is the atomic cross-replica counter backend. Production
 	// normally lets New discover the Postgres implementation on Store; this
 	// field is useful for tests and alternate shared backends. RateLimit controls
@@ -195,6 +201,13 @@ type Options struct {
 	// applies (W16-D5, SBCI_PADDLE_PAST_DUE_GRACE_DAYS; 0: the default 14
 	// days), the same value the worker's plan source gets.
 	PaddlePastDueGrace time.Duration
+	// Credits is usage credits (portal_credits.go). Nil: the portal's credits
+	// API answers 501 and no partner billing route is mounted. Set it only to
+	// a service that runs, never to a nil pointer.
+	Credits UsageCredits
+	// BillingUpstreamClients are the registered billing clients' public
+	// keys.
+	BillingUpstreamClients map[string]ed25519.PublicKey
 
 	// --- Canonical hosts (plan §2 R5) ---
 	//
@@ -308,6 +321,15 @@ type Options struct {
 	// as it was, so a test that counts orgs is unaffected.
 	EnsurePersonalOnSignIn bool
 
+	// CentralBilling is where sign-up records go: SandHold's billing client,
+	// which cmd/observer-cloud's private centralbilling.go wires (nil while
+	// SBCI_CENTRAL_BILLING_URL is unset, the default, and always on a build
+	// without central billing). With it set, a new account's sign-up record
+	// (the documents accepted, the network prefix and browser family) is
+	// queued and sent in the background (signup.go); nil sends nothing and
+	// keeps no prefix. Observer's Paddle path is unaffected either way.
+	CentralBilling CentralBilling
+
 	// AttachGrantKey signs the one-step attach grant an approved connect
 	// request with a target carries (connect_grant.go, internal/attachgrant;
 	// docs/security.md ONB-8). cmd/observer-cloud loads it from
@@ -377,6 +399,8 @@ type Server struct {
 	paddleCheckout       PaddleCheckout
 	paddlePortal         PaddlePortalAPI
 	paddlePastDueGrace   time.Duration
+	credits              UsageCredits
+	upstreamClients      map[string]ed25519.PublicKey
 
 	portalSessionTTL     time.Duration
 	portalSessionIdleTTL time.Duration
@@ -389,6 +413,8 @@ type Server struct {
 	// not registered and "/" stays 404 (see rootredirect.go).
 	rootRedirectURL string
 
+	telemetryNewInstallsPerHour int
+
 	// oidc serves the platform OIDC issuer; nil ⇒ /oauth2 is not mounted.
 	oidc *oidchttp.Handler
 
@@ -399,6 +425,8 @@ type Server struct {
 	teamCreateAllowlist bool
 	// ensurePersonalOnSignIn is Options.EnsurePersonalOnSignIn.
 	ensurePersonalOnSignIn bool
+	// centralBilling is Options.CentralBilling (nil: off).
+	centralBilling CentralBilling
 	// attachGrantKey is Options.AttachGrantKey (nil: no grant).
 	attachGrantKey ed25519.PrivateKey
 	// sdkKeyGrantKey is Options.SDKKeyGrantKey (nil: no SDK key requests).
@@ -454,9 +482,13 @@ func New(o Options) *Server {
 		paddleCheckout:       o.PaddleCheckout,
 		paddlePortal:         o.PaddlePortal,
 		paddlePastDueGrace:   o.PaddlePastDueGrace,
+		credits:              o.Credits,
+		upstreamClients:      o.BillingUpstreamClients,
 
 		portalSessionTTL:     o.PortalSessionTTL,
 		portalSessionIdleTTL: o.PortalSessionIdleTTL,
+
+		telemetryNewInstallsPerHour: telemetryInstallCap(o.TelemetryNewInstallsPerHour),
 
 		portalHost: NormalizeHost(o.PortalHost),
 		apiHost:    NormalizeHost(o.APIHost),
@@ -547,6 +579,7 @@ func New(o Options) *Server {
 	s.tenantDomain = NormalizeHost(o.TenantDomain)
 	s.teamCreateAllowlist = o.TeamCreateAllowlist
 	s.ensurePersonalOnSignIn = o.EnsurePersonalOnSignIn
+	s.centralBilling = o.CentralBilling
 	if len(o.AttachGrantKey) == ed25519.PrivateKeySize {
 		s.attachGrantKey = o.AttachGrantKey
 	}
@@ -627,6 +660,10 @@ func (s *Server) Handler() http.Handler {
 	// The node's org discovery (M8.7, D-IND-1): GET /v1/orgs and the lazy
 	// personal org ensure (device_orgs.go).
 	s.mountDeviceOrgs(mux)
+	// T10 web/CLI parity: device twins of the console's account pages
+	// (device_account.go), so `observer cloud` reaches them with the device's
+	// own credential and the console handler's own checks.
+	s.mountDeviceAccount(mux)
 	// Getting started v2: the connect flow (connect.go, portal_connect.go):
 	// create and poll a connect request, the approve and verify pages, and
 	// the console's approval routes.
@@ -634,6 +671,19 @@ func (s *Server) Handler() http.Handler {
 	// Lane CCP-C: the sealed cloud-session relay (relay.go), dark unless
 	// RelayEnabled.
 	s.mountRelay(mux)
+
+	// Pseudonymous baseline-telemetry lane (0042; telemetry plan Step 5.2). The
+	// device key alone authenticates: exchange is per-IP capped like the other
+	// auth-bootstrap endpoints; every other route is behind
+	// authenticateTelemetry (telemetry token + PoP + per-install replay + cap),
+	// a credential that never resolves on the account plane and vice versa.
+	mux.Handle("GET /v1/telemetry/config", s.rateLimitIP(http.HandlerFunc(s.handleTelemetryConfig)))
+	mux.Handle("POST /v1/telemetry/exchange", s.rateLimitIP(http.HandlerFunc(s.handleTelemetryExchange)))
+	mux.Handle("POST /v1/telemetry/ingest", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryIngest)))
+	mux.Handle("POST /v1/telemetry/consent", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryConsent)))
+	mux.Handle("GET /v1/telemetry/me", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetrySelf)))
+	mux.Handle("DELETE /v1/telemetry/me", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryDelete)))
+	mux.Handle("POST /v1/telemetry/revoke", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryRevoke)))
 
 	// --- Portal (app.superbased.app) — the signed-in-free BROWSER surface.
 	// Cookie-auth + double-submit CSRF (portalAuth), NOT the device PoP path.
@@ -738,6 +788,10 @@ func (s *Server) Handler() http.Handler {
 	// observePaddleWebhook (metrics.go) counts each delivery and sets the
 	// audit source the invalid-signature row limit keys on (auditlimit.go).
 	mux.Handle("POST /portal/webhooks/paddle", s.observePaddleWebhook(s.rateLimitWebhook(http.HandlerFunc(s.handlePaddleWebhook))))
+	// Usage credits: the portal's own wallet (portal_credits.go), and the
+	// partner billing API on a build that has it.
+	mountBillingUpstreamFn(s, mux)
+	s.mountPortalCredits(mux)
 
 	// The webcloud SPA is the catch-all under /portal/. Go 1.22 ServeMux gives
 	// the specific /portal/api/* + /portal/auth/* patterns above precedence, so

@@ -49,6 +49,7 @@ export const SECRET_TYPES = [
   "connection_string_password",
   "github_pat_fine",
   "gcp_api_key",
+  "superbased_gateway_key",
   "slack_token",
   "jwt",
   "aws_secret_key",

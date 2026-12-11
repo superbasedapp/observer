@@ -178,6 +178,9 @@ export const VERB_LABELS: Record<string, string> = {
   "team_allowlist.removed": "Team allow-list entry removed",
   "availability.issue_requested": "Availability envelope issue requested",
   "availability.issue_cancelled": "Availability envelope issue cancelled",
+  "device.approved": "CLI sign-in approved",
+  "device.denied": "CLI sign-in refused",
+  "deletion.resumed": "Deletion resumed",
 };
 
 export function verbLabel(verb: string): string {

@@ -253,3 +253,39 @@ def test_verdict_to_dict_and_repr():
     d = v.to_dict()
     assert d["decision"] == "deny" and "http_status" in d
     assert "deny" in repr(v)
+
+
+def test_model_and_models_reach_the_org_check_as_given(stub):
+    # E2E-13: allow.models judges exactly what admit() names; nothing is
+    # inferred from the app's model client, so a call that names no model
+    # sends none, and a single string is one model, never its characters.
+    def last():
+        return [x for x in stub.requests if x["path"] != "/v1/sdk/policy/state"][-1]
+
+    stub.reply(GOOD)
+    cases = [
+        ({}, None, None),
+        ({"model": "gpt-5-nano"}, "gpt-5-nano", None),
+        ({"model": "gpt-5-nano", "models": ["gpt-5-mini"]}, "gpt-5-nano", ["gpt-5-mini"]),
+        ({"models": "gpt-5-nano"}, None, ["gpt-5-nano"]),
+        ({"models": ("a", "b")}, None, ["a", "b"]),
+        ({"models": []}, None, None),
+    ]
+    for kw, model, models in cases:
+        sb.admit("hi", org_url=stub.url, api_key="sk-1", **kw)
+        body = last()["body"]
+        assert body.get("model") == model, kw
+        assert body.get("models") == models, kw
+
+
+def test_names_table():
+    for value, want in [
+        (None, []),
+        ("", []),
+        ([], []),
+        ("gpt-5-nano", ["gpt-5-nano"]),
+        (b"gpt-5-nano", ["gpt-5-nano"]),
+        (["a", 1], ["a", "1"]),
+        (("a",), ["a"]),
+    ]:
+        assert _admit._names(value) == want, value

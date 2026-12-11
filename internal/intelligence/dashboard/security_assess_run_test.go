@@ -389,8 +389,8 @@ func TestSecurityAssessStopNeedsATerminal(t *testing.T) {
 	}
 	h.s.opts.LaunchManager = nil
 	w = postAssess(t, h.s.handleSecurityAssessStop, "/api/security/assessments/stop", map[string]any{"run": held}, true)
-	if w.Code != http.StatusServiceUnavailable {
-		t.Fatalf("no launcher: %d", w.Code)
+	if w.Code != http.StatusServiceUnavailable || strings.TrimSpace(w.Body.String()) != securityAssessNoLauncherWords("stop") {
+		t.Fatalf("no launcher: %d %q", w.Code, w.Body.String())
 	}
 }
 

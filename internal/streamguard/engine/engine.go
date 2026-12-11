@@ -310,7 +310,20 @@ func (f *Factory) NewStream(_ context.Context, meta Meta) (Stream, error) {
 	if format != wire.FormatUnknown {
 		g.dec = wire.NewDecoder(format)
 	}
+	g.holdLead = !rule.passThrough && leadHeld[format]
 	return g, nil
+}
+
+// leadHeld is, per body format, whether a holding mode keeps the response's
+// lead (its framing events before any content) until the first
+// content-bearing event may go out (E2E-14). An SSE stream's preamble
+// (response.created, message_start, ping) would otherwise go out, and with
+// it the 200, before the first content part was checked, so a block on that
+// part could no longer be C2's refusal. A JSON body is one event, and a
+// realtime session's events are the session's own (its relay closes the
+// session on a block), so neither row holds anything back.
+var leadHeld = map[wire.Format]bool{
+	wire.FormatSSE: true,
 }
 
 // identityEncoding reports whether a Content-Encoding leaves the body as is.

@@ -748,6 +748,7 @@ export const SETUP_DOCS_HELP: Record<string, string> = {
   "sandbox-openshell.md#what-you-need": "glossary.terminals_sandbox_setup_openshell",
   "sandbox-openshell.md#managed-gateway-mode-the-default": "glossary.terminals_sandbox_setup_openshell_gateway",
   "sandbox-openshell-org.md#turning-it-on": "glossary.terminals_sandbox_setup_org_shell",
+  "sandbox-sandhold.md#connecting-a-node": "glossary.terminals_sandbox_setup_sandhold",
   "sandboxed-terminals.md#the-isolation-engine-component-isolation": "glossary.terminals_sandbox_setup_module",
   "sandbox-credential-custody.md#the-four-custody-modes": "glossary.terminals_sandbox_setup_hosted_custody",
 };

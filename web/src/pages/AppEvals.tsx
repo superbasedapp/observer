@@ -1,8 +1,9 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import type { ColumnDef } from "@tanstack/react-table";
 import { FlaskConical } from "lucide-react";
-import { ChartShell, DataTable, EmptyState, PageHeader, SlideOver, StatCard, StatStrip, TableSkeleton, ErrorState, InlineLoading } from "@/components/primitives";
+import { Button, ChartShell, DataTable, EmptyState, Input, PageHeader, SlideOver, StatCard, StatStrip, TableSkeleton, ErrorState, InlineLoading } from "@/components/primitives";
+import { ApiError, apiReason, fetchJSON, localConfirmHeaders } from "@/lib/api";
 import { VocabPill } from "@shared/lib/vocabPill";
 import { JOB_STATUS } from "@shared/lib/sessionVocab";
 import { VocabDefPill } from "@shared/primitives/VocabDefPill";
@@ -16,6 +17,8 @@ import type { AppEvalDataset, AppEvalRun, AppEvalRunDetail } from "@/lib/planeaA
 import { AppsGate, ReadState } from "@/components/apps/AppsChrome";
 import { AppReviewQueues } from "@/components/apps/AppReviewQueues";
 import { AppsMetricIcon } from "@/components/apps/AppsMetricIcon";
+import { EvalScorersNote } from "./apps/EvalScorersNote";
+import { EvalRunCard, FromTracesForm } from "./apps/EvalRunCard";
 
 // Your apps > Evals (Plane A lane B5, plan W2-5, node parity for W3-2): the
 // machine's eval datasets and runs (GET /api/obs/eval/datasets, /runs,
@@ -88,6 +91,7 @@ export function AppEvalsPage() {
             value={compact(runRows.reduce((s, r) => s + r.total, 0))}
           />
         </StatStrip>
+        <EvalScorersNote />
         <ChartShell title="Runs">
           <ReadState error={runs.error} onRetry={runs.reload} feature="Eval runs" />
           {runs.loading && !runs.data ? (
@@ -103,7 +107,16 @@ export function AppEvalsPage() {
             !runs.error && <DataTable data={runRows} columns={runColumns} rowKey={(r) => String(r.id)} onRowClick={(r) => open(String(r.id))} zebra minWidth={900} />
           )}
         </ChartShell>
-        <ChartShell title="Datasets">
+        <EvalRunCard datasets={dsRows.map((d) => d.name)} onRan={runs.reload} />
+        <ChartShell
+          title="Datasets"
+          right={
+            <div className="flex flex-wrap items-end gap-2">
+              <FromTracesForm onCreated={datasets.reload} />
+              <NewDatasetForm onCreated={datasets.reload} />
+            </div>
+          }
+        >
           <ReadState error={datasets.error} onRetry={datasets.reload} feature="Datasets" />
           {datasets.loading && !datasets.data ? (
             <TableSkeleton rows={4} />
@@ -163,7 +176,128 @@ function RunDetail({ id }: { id: string }) {
         <span className="text-fg-3">·</span>
         <span>{dateTime(run.started_at)}</span>
       </div>
+      <ExperimentSummary id={id} />
       <DataTable data={rows} columns={columns} rowKey={(r) => `${r.item_id}:${r.scorer_name}`} zebra minWidth={760} />
+    </div>
+  );
+}
+
+/** One SDK experiment (GET /api/obs/eval/experiments/{id}, the machine
+ *  contract the SDK and `observer eval run` read): its snapshot, pass rate
+ *  and per-scorer tallies. */
+type Experiment = {
+  id: string;
+  name: string;
+  status: string;
+  dataset_id: string;
+  snapshot_version: number;
+  item_count: number;
+  total: number;
+  passed: number;
+  pass_rate: number | null;
+  scorers: { name: string; count: number; passed: number; mean: number | null }[];
+  created_at: string;
+  finished_at: string;
+};
+
+// ExperimentSummary renders the experiment view of a run the SDK opened. A
+// run scored from the CLI is not an experiment: the route answers 404 and
+// nothing is shown.
+function ExperimentSummary({ id }: { id: string }) {
+  const q = useApi<Experiment>(`/api/obs/eval/experiments/${encodeURIComponent(id)}`);
+  if (q.error instanceof ApiError && q.error.status === 404) return null;
+  if (q.error) return <ErrorState error={q.error} onRetry={q.reload} />;
+  const x = q.data;
+  if (!x) return null;
+  return (
+    <div className="rounded-2 border border-line-2 bg-bg-2 p-3 text-[12px]" data-testid="eval-experiment">
+      <div className="mb-1.5 font-medium text-fg-1">Experiment</div>
+      <div className="flex flex-wrap gap-x-5 gap-y-1 text-fg-2">
+        <span>Status: {x.status}</span>
+        <span>
+          Items: {num(x.item_count)} (dataset snapshot {x.snapshot_version})
+        </span>
+        <span>Pass rate: {x.pass_rate == null ? "not scored yet" : pct1(x.pass_rate)}</span>
+        {x.finished_at && <span>Finished: {dateTime(x.finished_at)}</span>}
+      </div>
+      {x.scorers.length > 0 && (
+        <table className="mt-2 w-full text-left">
+          <thead className="text-fg-3">
+            <tr>
+              <th className="py-1 pr-3 font-normal">Scorer</th>
+              <th className="py-1 pr-3 text-right font-normal">Scored</th>
+              <th className="py-1 pr-3 text-right font-normal">Passed</th>
+              <th className="py-1 text-right font-normal">Mean</th>
+            </tr>
+          </thead>
+          <tbody>
+            {x.scorers.map((t) => (
+              <tr key={t.name} className="border-t border-line-1">
+                <td className="py-1 pr-3 text-fg-1">{t.name}</td>
+                <td className="py-1 pr-3 text-right font-mono">{num(t.count)}</td>
+                <td className="py-1 pr-3 text-right font-mono">{num(t.passed)}</td>
+                <td className="py-1 text-right font-mono">{t.mean == null ? "-" : t.mean.toFixed(3)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+// NewDatasetForm creates a named dataset (POST /api/obs/eval/datasets
+// {name, description}). The route creates the dataset empty, or updates the
+// description of one with that name; the SDK's experiments fill it. Taking a
+// snapshot of recent traces into it is the CLI's `observer eval dataset
+// create-from-traces`, which runs in the CLI process, not over a route.
+function NewDatasetForm({ onCreated }: { onCreated: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  async function create() {
+    setBusy(true);
+    setMsg("");
+    try {
+      const out = await fetchJSON<{ id: string; name: string }>("/api/obs/eval/datasets", undefined, {
+        method: "POST",
+        headers: await localConfirmHeaders(),
+        body: JSON.stringify({ name: name.trim(), description: description.trim() }),
+      });
+      setMsg(`Dataset ${out.name} (id ${out.id}) is ready.`);
+      setName("");
+      setDescription("");
+      onCreated();
+    } catch (e) {
+      setMsg(apiReason(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!open) {
+    return (
+      <Button size="sm" onClick={() => setOpen(true)}>
+        New dataset
+      </Button>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-end gap-2">
+      <Input label="Name" value={name} maxLength={120} onChange={(e) => setName(e.target.value)} className="w-44" />
+      <Input label="Description" value={description} onChange={(e) => setDescription(e.target.value)} className="w-56" />
+      <Button size="sm" variant="primary" loading={busy} disabled={busy || name.trim() === ""} onClick={() => void create()}>
+        Create
+      </Button>
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
+        Cancel
+      </Button>
+      {msg && (
+        <span role="status" className="w-full text-[11px] text-fg-3">
+          {msg}
+        </span>
+      )}
     </div>
   );
 }

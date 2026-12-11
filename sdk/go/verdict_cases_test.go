@@ -767,3 +767,31 @@ func TestStaleWarningOncePerPublishedVersion(t *testing.T) {
 		t.Fatalf("stale warnings %v", got)
 	}
 }
+
+// TestAllowModelNoModelReason pins finding E2E-13: under allow.models a call
+// that names no model is refused with its own reason (pass the model to
+// admit()), distinct from a model the list does not allow; both keep the
+// criterion allow.model.
+func TestAllowModelNoModelReason(t *testing.T) {
+	p := planFor([]byte(`{"mode":"enforce","allow":{"models":["gpt-5-nano"]}}`), AdvertisedCapabilities)
+	if p.Outcome != "local" {
+		t.Fatalf("outcome %s", p.Outcome)
+	}
+	b := newRateBucket(time.Now)
+	none := evaluateSeam(p.Body, seamRequest{Text: "hi", Model: " ", Models: []string{""}}, b)
+	off := evaluateSeam(p.Body, seamRequest{Text: "hi", Model: "gpt-5"}, b)
+	on := evaluateSeam(p.Body, seamRequest{Text: "hi", Model: "gpt-5-nano"}, b)
+	if none.Criterion != "allow.model" || off.Criterion != "allow.model" || none.Allowed || off.Allowed {
+		t.Fatalf("none %+v off %+v", none, off)
+	}
+	// The end user's reason names no developer step (the dashboard does).
+	if !strings.Contains(none.Reason, "named no model") || strings.Contains(none.Reason, "admit()") {
+		t.Fatalf("no-model reason %q", none.Reason)
+	}
+	if off.Reason != "This model is not allowed for this app." {
+		t.Fatalf("not-allowed reason %q", off.Reason)
+	}
+	if !on.Allowed {
+		t.Fatalf("listed model refused: %+v", on)
+	}
+}

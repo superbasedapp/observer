@@ -1,0 +1,11 @@
+{
+  "name": "template-missing",
+  "about": "No such template.",
+  "method": "GET",
+  "path": "/v1/templates/nope",
+  "status": 404,
+  "response": {
+    "error": "no profile is called \"nope\" (no template is called \"nope\")",
+    "fix": "GET /v1/profiles (or: sandhold profile ls) lists the profiles you may use; a personal one is its owner's only"
+  }
+}

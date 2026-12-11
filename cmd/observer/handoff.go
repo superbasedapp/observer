@@ -216,20 +216,10 @@ func newHandoffListCmd() *cobra.Command {
 			}
 			defer cleanup()
 
-			// Best-effort: freshen target-session links before listing, so
-			// the TARGET column reflects sessions that booted a handover
-			// since the last run. Time-boxed and error-swallowed — a slow or
-			// failing sweep must never block `handoff list`.
-			if cfg.Handoff.Enabled {
-				sweepCtx, cancel := context.WithTimeout(cmd.Context(), 5*time.Second)
-				n, _ := handoffsvc.LinkTargetSessions(sweepCtx, handoffDeps(cfg, database), handoffsvc.DefaultLinkWindow)
-				cancel()
-				if n > 0 {
-					fmt.Fprintf(cmd.OutOrStdout(), "linked %d handoff(s) to their target session\n", n)
-				}
+			n, rows, err := handoffList(cmd.Context(), cfg, database, limit)
+			if n > 0 {
+				fmt.Fprintf(cmd.OutOrStdout(), "linked %d handoff(s) to their target session\n", n)
 			}
-
-			rows, err := store.New(database).ListHandoffs(cmd.Context(), limit)
 			if err != nil {
 				return err
 			}
@@ -259,6 +249,21 @@ func newHandoffListCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
 	cmd.Flags().IntVar(&limit, "limit", 20, "Rows to show")
 	return cmd
+}
+
+// handoffList is `handoff list` (and GET /api/handoffs): it first freshens
+// target-session links, best-effort, so the TARGET column reflects sessions
+// that booted a handover since the last run (time-boxed and error-swallowed:
+// a slow or failing sweep must never block the list), then lists the
+// recorded handoffs, newest first. linked is how many it linked.
+func handoffList(ctx context.Context, cfg config.Config, database *sql.DB, limit int) (linked int, rows []store.HandoffRecord, err error) {
+	if cfg.Handoff.Enabled {
+		sweepCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		linked, _ = handoffsvc.LinkTargetSessions(sweepCtx, handoffDeps(cfg, database), handoffsvc.DefaultLinkWindow)
+		cancel()
+	}
+	rows, err = store.New(database).ListHandoffs(ctx, limit)
+	return linked, rows, err
 }
 
 func printHandoff(cmd *cobra.Command, sessionID string, res handoffsvc.Result, dryRun bool) {

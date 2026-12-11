@@ -59,7 +59,9 @@ const promptRoute = (name: string) => `/api/obs/prompts/${encodeURIComponent(nam
 export function AppPromptsPage() {
   const [sp, setSp] = useSearchParams();
   const open = sp.get("prompt");
-  const q = useApi<AppPromptList>("/api/obs/sdk/prompts", { limit: 500 });
+  // GET /api/obs/prompts: the registry list `observer obs prompts list`
+  // prints (the same handler as the SDK's /api/obs/sdk/prompts fetch).
+  const q = useApi<AppPromptList>("/api/obs/prompts", { limit: 500 });
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

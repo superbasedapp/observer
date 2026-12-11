@@ -314,6 +314,13 @@ func (s *Server) orgDeletionStepUp(w http.ResponseWriter, r *http.Request, p por
 		AuthorizationPresented: strings.TrimSpace(body.StepUpAuthorizationID) != "",
 		Now:                    s.now(),
 	}
+	if isDeviceTwin(ctx) {
+		// A step-up authorization is minted for one browser session; a device
+		// twin has none, so it never presents one (device_account.go). The
+		// table then asks for the step-up in the console (or, on dev sign-in,
+		// for the re-presented broker credential, as the console does).
+		facts.AuthorizationPresented = false
+	}
 	if enrolled, at, err := s.store.SessionPasskeyUse(ctx, p.AccountID, p.SessionID); err == nil {
 		facts.PasskeyEnrolled, facts.PasskeyAt = enrolled, at
 	} else {
@@ -424,6 +431,11 @@ type accountPrecheckJSON struct {
 	// before any re-authentication.
 	SubscriptionsCanceled  int  `json:"subscriptions_canceled"`
 	BillingCancelAvailable bool `json:"billing_cancel_available"`
+	// CreditsFinalCents is the usage-credits final charge the deletion
+	// would send now (creditsvc.Service.FinalChargePreview): the open
+	// month, closed at the deletion and charged to the card on file before
+	// it is removed. Omitted when usage credits are not configured.
+	CreditsFinalCents *int64 `json:"credits_final_cents,omitempty"`
 }
 
 func blockersJSON(bs []orgdeletion.Blocker) []blockerJSON {
@@ -457,6 +469,15 @@ func (s *Server) handlePortalAccountDeletionPrecheck(w http.ResponseWriter, r *h
 	}
 	if po := plan.PersonalOrg; po != nil {
 		out.PersonalOrg = &orgRefJSON{OrgID: po.OrgID, Slug: po.Slug, DisplayName: po.DisplayName}
+	}
+	if s.credits != nil {
+		final, err := s.credits.FinalChargePreview(r.Context(), p.AccountID)
+		if err != nil {
+			s.log.Error("cloudserver/api: account deletion final charge", "err", err)
+			writeErr(w, http.StatusInternalServerError, "internal", "could not check the account's usage credits")
+			return
+		}
+		out.CreditsFinalCents = &final
 	}
 	for _, m := range plan.Removed {
 		out.MembershipsRemoved = append(out.MembershipsRemoved, orgRefJSON{OrgID: m.OrgID, Slug: m.Slug, DisplayName: m.DisplayName})

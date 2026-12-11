@@ -1,4 +1,5 @@
 import { hasNonZero } from "@shared/lib/seriesEmpty";
+import { CorrectionRulesCard } from "./patterns/CorrectionRulesCard";
 import { Fragment, useMemo, useState } from "react";
 import {
   ChartShell,
@@ -203,11 +204,12 @@ export function PatternsPage() {
           rows={patterns.data?.rows ?? []}
           loading={patterns.loading && !patterns.data}
         />
-        <div id="instruction-files">
+        <div id="instruction-files" className="space-y-4">
           <InstructionFilesSection
             total={patterns.data?.total ?? 0}
             projectRoot={projectRoot}
           />
+          <CorrectionRulesCard projectRoot={projectRoot} />
         </div>
       </div>
     </div>

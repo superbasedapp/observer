@@ -584,7 +584,7 @@ const ADMIT_VERDICT_ID = /^adm_[A-Za-z0-9_-]{1,64}$/;
  * verdict has no id of that form (a dry run, a degraded local verdict).
  *
  * ```ts
- * const v = await admit(text);
+ * const v = await admit(text, { model: body.model });
  * if (v.allowed) await openai.chat.completions.create(body, { headers: admitVerdictHeaders(v) });
  * ```
  */

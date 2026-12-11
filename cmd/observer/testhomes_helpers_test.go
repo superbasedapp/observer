@@ -114,6 +114,7 @@ var toolHomeVars = []homeVar{
 	{name: "GROK_HOME", action: homeVarClear},
 	{name: "HERMES_DATA_DIR_SUFFIX", action: homeVarClear},
 	{name: "KILO_CONFIG_DIR", action: homeVarClear},
+	{name: "OPENCODE_CONFIG", action: homeVarClear},
 	{name: "OPENCODE_CONFIG_DIR", action: homeVarClear},
 	{name: "PRIME_AGENT_CODING_AGENT_DIR", action: homeVarClear},
 	{name: "QODER_CONFIG_DIR", action: homeVarClear},

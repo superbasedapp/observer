@@ -28,6 +28,7 @@ import { projectDrawerFilterNote, windowKey, type WindowParams } from "@/lib/pro
 import { OverviewTab } from "@/components/projectdetail/OverviewTab";
 import { SpendTab } from "@/components/projectdetail/SpendTab";
 import { CommitsTab } from "@/components/projectdetail/CommitsTab";
+import { LocReconcile } from "@/components/projectdetail/ProjectTwinActions";
 import { DeliveryTab } from "@/components/projectdetail/DeliveryTab";
 import { PromptsTab } from "@/components/projectdetail/PromptsTab";
 import { TasksTab } from "@/components/projectdetail/TasksTab";
@@ -203,7 +204,12 @@ export function ProjectDetailPanel({
             <div className="mt-5">
               {tab === "overview" && <OverviewTab d={d} onReload={detail.reload} win={win} />}
               {tab === "spend" && <SpendTab projectId={d.project.id} win={win} />}
-              {tab === "commits" && <CommitsTab projectId={d.project.id} win={win} />}
+              {tab === "commits" && (
+                <div className="space-y-3">
+                  <CommitsTab projectId={d.project.id} win={win} />
+                  <LocReconcile root={d.project.root_path} />
+                </div>
+              )}
               {tab === "delivery" && (
                 <DeliveryTab
                   projectId={d.project.id}

@@ -201,7 +201,7 @@ func newPruneCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit JSON")
 	cmd.Flags().BoolVar(&vacuum, "vacuum", false,
 		"After pruning, convert the DB to auto_vacuum=INCREMENTAL and run a full VACUUM. "+
-			"Refuses while the daemon is live - run it between `observer service stop` (proxy routes off) and `observer service start` (routes back on)")
+			"Refuses while the daemon is live - run it between 'observer service stop' (proxy routes off) and 'observer service start' (routes back on)")
 	cmd.Flags().BoolVar(&breakdown, "breakdown", true,
 		"Report a before/after per-table storage breakdown (dbstat) so you can see what was reclaimed and where the bulk lives. "+
 			"dbstat is a full DB scan - pass --breakdown=false to skip it on a very large DB")

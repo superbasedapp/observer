@@ -79,8 +79,8 @@ const (
 // WriterGrant is the unforgeable proof that the full §4.δ conjunction held for
 // a specific (terminal handle, device session). It has no exported fields and
 // no constructor other than Authorize, so a caller cannot fabricate an
-// authorized grant — the same structural guarantee as
-// internal/aggregateclient's Gate. A zero-value grant is never authorized.
+// authorized grant — the same structural guarantee the retired aggregate
+// rail's consent Gate gave. A zero-value grant is never authorized.
 type WriterGrant struct {
 	authorized bool
 	handle     string

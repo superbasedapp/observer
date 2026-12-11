@@ -143,8 +143,23 @@ from ._approvals import (
     request_approval,
     wait_for_approval,
 )
+# Sandboxes for your app (beta): run code in a sandbox through this machine's
+# Observer node (sdk/contract/sandbox-cases.json).
+from ._sandbox import (
+    SANDBOX_APP_TOKEN_ENV,
+    SANDBOX_SCOPE,
+    SandboxBox,
+    SandboxBoxInfo,
+    SandboxClient,
+    SandboxError,
+    SandboxFileContent,
+    SandboxRunEvent,
+    SandboxRunResult,
+    SandboxRunStream,
+    sandbox,
+)
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 __all__ = [
     "init",
@@ -281,6 +296,21 @@ __all__ += [
     "ToolRetry",
     "count_tokens",
     "count_request_tokens",
+]
+
+# Sandboxes for your app (beta).
+__all__ += [
+    "SANDBOX_APP_TOKEN_ENV",
+    "SANDBOX_SCOPE",
+    "SandboxBox",
+    "SandboxBoxInfo",
+    "SandboxClient",
+    "SandboxError",
+    "SandboxFileContent",
+    "SandboxRunEvent",
+    "SandboxRunResult",
+    "SandboxRunStream",
+    "sandbox",
 ]
 
 # W3-APPROVALS: app approvals (park a tool call for a person, wait, redeem once).

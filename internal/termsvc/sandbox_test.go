@@ -129,7 +129,7 @@ func TestLaunchFreshSandboxManagedWorkspaceSuccess(t *testing.T) {
 
 	res, err := svc.LaunchFresh(context.Background(), FreshRequest{
 		Tool: "claude-code", Subcommand: "claude", Sandbox: true,
-		ProjectRoot: projectRoot, WorkspaceSource: "clone-local",
+		ProjectRoot: projectRoot, WorkspaceSource: "clone-local", SandboxProfile: "tools",
 	})
 	if err != nil {
 		t.Fatalf("LaunchFresh: %v", err)
@@ -146,7 +146,7 @@ func TestLaunchFreshSandboxManagedWorkspaceSuccess(t *testing.T) {
 	if verr != nil {
 		t.Fatalf("ValidateProjectRoot: %v", verr)
 	}
-	if sb.lastReq.ProjectRoot != wantValidatedRoot || sb.lastReq.Tool != "claude-code" || sb.lastReq.WorkspaceSource != "clone-local" {
+	if sb.lastReq.ProjectRoot != wantValidatedRoot || sb.lastReq.Tool != "claude-code" || sb.lastReq.WorkspaceSource != "clone-local" || sb.lastReq.SandboxProfile != "tools" {
 		t.Fatalf("PrepareRequest = %+v", sb.lastReq)
 	}
 	// The Launcher got the WrapArgv and Sandboxed flag.

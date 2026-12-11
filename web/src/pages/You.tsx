@@ -42,7 +42,6 @@ import {
   shareLines,
   shortFingerprint,
   type ConsentRow,
-  type MeAggregateShare,
   type MeCredentialsResponse,
   type MeMachine,
   type MeToolAccountsResponse,
@@ -111,7 +110,7 @@ function StateRow<T>({ label, api, show, to }: { label: ReactNode; api: ApiState
 
 export function YouPage() {
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 p-4 sm:p-6">
       <PageHeader
         title="You"
         icon={navIcon("you")}
@@ -355,11 +354,10 @@ function ConsentsCard() {
   const prov = useApi<ProvenanceResponse>("/api/security/provenance");
   const grant = useApi<GrantReport>("/api/enrolment/grant");
   const sandbox = useApi<SandboxConfigReply>("/api/terminal/sandbox/config");
-  const agg = useApi<MeAggregateShare>("/api/me/aggregate-share");
   const [busy, setBusy] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const settled = ![intel, grants, lookup, prov, grant, sandbox, agg].some((a) => a.loading && !a.data);
+  const settled = ![intel, grants, lookup, prov, grant, sandbox].some((a) => a.loading && !a.data);
   const rows = consentRows(
     {
       intel: intel.data?.status ?? null,
@@ -369,7 +367,6 @@ function ConsentsCard() {
       grant: grant.data ?? null,
       signInSeed: sandbox.data ? (sandbox.data.sandbox.sign_in_seed_tools ?? []) : null,
       devcontainer: sandbox.data ? !!sandbox.data.sandbox.oci?.allow_devcontainer_image : null,
-      aggregate: agg.data ?? null,
     },
     (p) => CLOUD_PURPOSE_LABELS[p] ?? p,
   );
@@ -443,7 +440,7 @@ function ConsentsCard() {
       </ul>
       <p className="pt-2 text-[11px] text-fg-3">
         Withdrawing the vulnerability database download, the sign-in seed, signed change records and the organization grant happens on their own pages
-        (the grant ends when you leave the organization). Community aggregate sharing has no dashboard control yet.
+        (the grant ends when you leave the organization).
       </p>
     </Card>
   );

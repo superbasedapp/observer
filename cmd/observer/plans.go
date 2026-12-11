@@ -231,7 +231,7 @@ func newPlansAddCmd(configPath *string) *cobra.Command {
 			})
 		},
 	}
-	c.Flags().StringVar(&source, "source", "", "how to read it (a source id from `observer plans sources`)")
+	c.Flags().StringVar(&source, "source", "", "how to read it (a source id from 'observer plans sources')")
 	c.Flags().StringVar(&label, "label", "", "a name for the account, for example Work")
 	c.Flags().StringArrayVar(&params, "param", nil, "a setting as key=value (repeatable)")
 	c.Flags().StringArrayVar(&secrets, "secret", nil, "a secret's name; its value is read from stdin (repeatable)")
@@ -376,7 +376,7 @@ func newPlansProbeCmd(configPath *string) *cobra.Command {
 			})
 		},
 	}
-	c.Flags().StringVar(&source, "source", "", "the source id to run (see `observer plans sources`)")
+	c.Flags().StringVar(&source, "source", "", "the source id to run (see 'observer plans sources')")
 	c.Flags().StringArrayVar(&params, "param", nil, "a setting as key=value (repeatable)")
 	c.Flags().StringArrayVar(&secrets, "secret", nil, "a secret's name; its value is read from stdin (repeatable)")
 	c.Flags().BoolVar(&jsonOut, "json", false, "print the reading as JSON")

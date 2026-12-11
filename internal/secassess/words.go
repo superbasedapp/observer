@@ -53,6 +53,13 @@ const (
 	LabelSandboxNetwork = "Network"
 )
 
+// The label of the box assessment's Settings row a sentence names (lane
+// P4-BOXASSESS); the same words as web/src/lib/codeSecuritySettings.ts.
+const (
+	// LabelBoxEnabled is the switch that offers the box assessment.
+	LabelBoxEnabled = "Offer the box assessment"
+)
+
 // The labels of the LLM red team's Settings rows a sentence names
 // (W3-SECASSESS-LLMRT).
 const (

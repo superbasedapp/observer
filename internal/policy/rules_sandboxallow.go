@@ -77,14 +77,19 @@ func sandboxAllowKeyBody(cmd *Command) bool {
 // matchSandboxAllowHTTP is the R-167 route matcher: a write to a loopback
 // dashboard route that writes the host list.
 func matchSandboxAllowHTTP(_ *MatchContext, cmd *Command) (bool, string) {
+	return matchHTTPViews(cmd, matchSandboxAllowHTTPCmd)
+}
+
+// matchSandboxAllowHTTPCmd is matchSandboxAllowHTTP for one HTTP client unit.
+func matchSandboxAllowHTTPCmd(cmd *Command) (bool, string) {
 	// loopbackWriteURLs is the one reading of an HTTP client's loopback
 	// targets R-165 and R-168 share (every spelling of this machine the
 	// dashboard answers, sweep finding UI-1).
 	method, urls := loopbackWriteURLs(cmd)
 	for _, u := range urls {
-		p, decoded := u.path, u.decoded
-		if !decoded {
-			return true, method + " " + p + " (a path that does not percent-decode, read as a route that writes the sandbox host allow-list)"
+		p := u.path
+		if !u.decoded {
+			return true, method + " " + p + " (" + u.unresolvedWhy() + ", read as a route that writes the sandbox host allow-list)"
 		}
 		for _, r := range sandboxAllowRoutes {
 			if p != r.path {
@@ -101,17 +106,22 @@ func matchSandboxAllowHTTP(_ *MatchContext, cmd *Command) (bool, string) {
 
 // matchSandboxAllowCLI is the R-167 CLI matcher: `observer config set` of
 // the host list (the CLI has no verb of its own for the advisor), with a
-// flag before or between the subcommand words read the way cobra may read
-// it (cobraPathWords, OSH-141).
+// flag before or between the subcommand words read the way each level of
+// cobra's Find may read it, and the key read through config set's own
+// flags (cliReadsMatch, OSH-141, round 7 finding F and round 9).
 func matchSandboxAllowCLI(_ *MatchContext, cmd *Command) (bool, string) {
 	args, ok := observerArgs(cmd)
 	if !ok {
 		return false, ""
 	}
-	for _, w := range cobraPathWords(args, cliWords(args), []string{"config", "set"}) {
-		if len(w) > 2 && isSandboxAllowHostKey(w[2]) {
-			return true, "observer config set " + sandboxAllowHostKey + " changes the sandbox host allow-list"
-		}
+	path := []string{"config", "set"}
+	if helpThrough(args, path, configSetFlags) {
+		return false, ""
+	}
+	if cliReadsMatch(args, path, configSetFlags, nil, func(r cliRead) bool {
+		return len(r.words) > 2 && isSandboxAllowHostKey(r.words[2])
+	}) {
+		return true, "observer config set " + sandboxAllowHostKey + " changes the sandbox host allow-list"
 	}
 	return false, ""
 }

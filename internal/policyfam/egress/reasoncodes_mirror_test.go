@@ -7,6 +7,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/marmutapp/superbased-observer/internal/testsupport/publictree"
 )
 
 // repoFile returns the path of a file relative to the repository root.
@@ -70,6 +72,14 @@ func TestReasonCodesTypeScriptMirrorMatches(t *testing.T) {
 // the node editor's list (web/, which keeps its own copy today) offers the
 // same codes until it becomes a re-export too.
 func TestReasonCodePickersReadTheSharedCopy(t *testing.T) {
+	t.Run("org editor", testOrgReasonCodePicker)
+	t.Run("node editor", testNodeReasonCodePicker)
+}
+
+// testOrgReasonCodePicker checks web2's policy editor vocabulary. web2/ is
+// private-only, so it skips on the public tree.
+func testOrgReasonCodePicker(t *testing.T) {
+	publictree.Skip(t, "web2/src/pages/policyforms/vocab.ts")
 	org, err := os.ReadFile(repoFile(t, "web2/src/pages/policyforms/vocab.ts")) //nolint:gosec // a repo file at a fixed relative path
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +96,10 @@ func TestReasonCodePickersReadTheSharedCopy(t *testing.T) {
 			t.Errorf("web2/src/pages/policyforms/vocab.ts sets reason_code %q, which the egress lint refuses", m[1])
 		}
 	}
+}
 
+// testNodeReasonCodePicker checks the node dashboard's policy editor list.
+func testNodeReasonCodePicker(t *testing.T) {
 	node, err := os.ReadFile(repoFile(t, "web/src/pages/policies/types.ts")) //nolint:gosec // a repo file at a fixed relative path
 	if err != nil {
 		t.Fatal(err)

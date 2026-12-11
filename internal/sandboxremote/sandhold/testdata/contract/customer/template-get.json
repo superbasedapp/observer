@@ -1,0 +1,47 @@
+{
+  "name": "template-get",
+  "about": "A template read as a profile: what a client reads before starting from it.",
+  "method": "GET",
+  "path": "/v1/profiles/py-tests",
+  "status": 200,
+  "response": {
+    "about": "Python test runs",
+    "command": "sandhold create --profile py-tests",
+    "createdAt": "<time>",
+    "etag": "\"1\"",
+    "mine": true,
+    "name": "py-tests",
+    "network": {
+      "allow": [
+        "pypi.org",
+        "files.pythonhosted.org",
+        "github.com"
+      ],
+      "fromProfile": [
+        "pypi.org",
+        "files.pythonhosted.org",
+        "github.com"
+      ],
+      "fromSecrets": {},
+      "mode": "limited"
+    },
+    "owner": "alice",
+    "scope": "personal",
+    "setup": {
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "pypi.org",
+          "files.pythonhosted.org",
+          "github.com"
+        ]
+      },
+      "timeoutSeconds": 1800,
+      "trust": "generated"
+    },
+    "shared": false,
+    "updatedAt": "<time>",
+    "version": 1
+  },
+  "etag": "\"1\""
+}

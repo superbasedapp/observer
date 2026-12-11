@@ -48,6 +48,7 @@ import { DataTable, Pagination } from "@/components/DataTable";
 import { ChartState } from "@/components/ChartState";
 import { SessionDetailPanel } from "@/components/SessionDetailPanel";
 import { TagPill } from "@/components/TagPill";
+import { TagManageList } from "@/components/TagManageList";
 import { FavoriteStar, RatingChip, TagEditor } from "@/components/TagEditor";
 import { postSessionTags } from "@/lib/api";
 import { useFilters, windowDaysApprox, windowParams } from "@/lib/filters";
@@ -95,6 +96,7 @@ import {
 } from "./sessions/FiltersDrawer";
 import { navIcon } from "@/lib/nav";
 import { OwnAgentsView } from "./sessions/OwnAgentsView";
+import { HandoffsCard } from "./sessions/HandoffsCard";
 import { ColumnsPicker } from "./sessions/ColumnsPicker";
 import { agentFromSurfaceHost } from "@/lib/ownAgents";
 import {
@@ -816,6 +818,10 @@ export function SessionsPage() {
         active={tagFilters}
         onPick={toggleTagFilter}
         onClearAll={() => setTagFilters([])}
+        onChanged={() => {
+          tagRollup.reload();
+          sessions.reload();
+        }}
       />
 
       {projectParam && <CloudDigestCard projectRoot={projectParam} />}
@@ -1135,6 +1141,8 @@ export function SessionsPage() {
         )}
       </ChartShell>
 
+      {view === "table" && <HandoffsCard />}
+
       <SlideOver open={enrichmentSession !== null} onClose={() => setEnrichmentSession(null)}
         title={SESSION_ENRICH_PLANE_COPY[enrichmentSession ? sessionEnrichPlane(enrichmentSession) : "personal"].drawerTitle}
         subtitle={enrichmentSession?.title || enrichmentSession?.cloud_title || enrichmentSession?.org_title || enrichmentSession?.project} width={640}>
@@ -1220,6 +1228,7 @@ function TagsRollupPanel({
   active,
   onPick,
   onClearAll,
+  onChanged,
 }: {
   rows: TagRollup[];
   active: string[];
@@ -1227,8 +1236,11 @@ function TagsRollupPanel({
   // so this handler TOGGLES: clicking a selected pill drops that tag.
   onPick: (tag: string) => void;
   onClearAll: () => void;
+  // After a rename or delete in the Manage view.
+  onChanged: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [managing, setManaging] = useState(false);
   if (rows.length === 0) return null;
   const sorted = [...rows].sort(
     (a, b) => b.cost_usd - a.cost_usd || b.sessions - a.sessions,
@@ -1260,8 +1272,19 @@ function TagsRollupPanel({
             {fmtInt(sorted.length)} label{sorted.length === 1 ? "" : "s"} ·{" "}
             <span className="text-fg-1">{fmtUSD(totalCost)}</span>
           </span>
+          <button
+            type="button"
+            onClick={() => setManaging((m) => !m)}
+            aria-pressed={managing}
+            className="rounded-2 border border-line-2 bg-bg-3 px-1.5 py-0.5 font-sans text-[10.5px] text-fg-2 transition-colors hover:bg-bg-4"
+          >
+            {managing ? "Done" : "Manage"}
+          </button>
         </span>
       </header>
+      {managing ? (
+        <TagManageList rows={sorted} onChanged={onChanged} />
+      ) : (
       <div className="flex flex-wrap gap-1.5">
         {shown.map((r) => {
           const on = active.includes(r.tag);
@@ -1302,6 +1325,7 @@ function TagsRollupPanel({
           </button>
         )}
       </div>
+      )}
     </section>
   );
 }

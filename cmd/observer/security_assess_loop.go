@@ -90,7 +90,8 @@ func startSecurityAssessRelax(ctx context.Context, ng *gatedGroup, configPath, d
 	})
 }
 
-// startSecurityAssessLLMRT is the LLM red team's daemon-lifetime piece: one
+// startSecurityAssessLLMRT is the Observer-run assessments' daemon-lifetime piece
+// (the LLM red team and the box assessment share the one single-slot runner): one
 // restart pass at startup (a run whose record says running and whose job is not
 // alive is marked interrupted and its result built from the attempts file, so it
 // never reads "running" after the daemon died), then a wait at shutdown so a run
@@ -111,6 +112,12 @@ func startSecurityAssessLLMRT(ctx context.Context, ng *gatedGroup, configPath, d
 		pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		if n := dashboard.SecAssessLLMRTRestart(pctx, store.New(database), runs, cfg, time.Now(), llmrtStartToken); n > 0 {
 			slog.Default().Info("security assessments: an LLM red team run was interrupted by a restart", "runs", n)
+		}
+		// A box assessment run the same restart cut off has its box deleted (through
+		// the terminals' own leftover delete) and its result built from the
+		// checkpoint; a box that cannot be confirmed deleted stays in the leftover list.
+		if n := dashboard.SecAssessBoxRestart(pctx, store.New(database), runs, cfg, time.Now(), llmrtStartToken, boxCleanupFor()); n > 0 {
+			slog.Default().Info("security assessments: a box assessment run was interrupted by a restart", "runs", n)
 		}
 		cancel()
 		<-ctx.Done()

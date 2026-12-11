@@ -418,6 +418,24 @@ func (s *Server) handlePaddleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Usage credits takes its own events first (the Usage account, credits
+	// sessions and charges, their adjustments), so none reaches the plan
+	// intake (docs/credits-billing.md "Webhooks").
+	if s.credits != nil {
+		handled, cerr := s.credits.PaddleIntake(ctx, body)
+		if cerr != nil {
+			s.log.Error("cloudserver/api: credits paddle event", "event_id", ev.EventID, "event_type", ev.EventType, "err", cerr)
+			writeErr(w, http.StatusInternalServerError, "event_processing_failed",
+				"the event was accepted but could not be processed; it will be retried on redelivery")
+			return
+		}
+		if handled {
+			s.audit(ctx, "", "paddle_"+ev.EventType+"_credits")
+			writeJSON(w, http.StatusOK, map[string]string{"status": "processed"})
+			return
+		}
+	}
+
 	intake, err := s.store.ProcessPaddleEvent(ctx, ev)
 	if err != nil {
 		// Recorded but not finished: answer 5xx with NO processed stamp so Paddle
@@ -551,6 +569,9 @@ func (s *Server) handlePortalBilling(w http.ResponseWriter, r *http.Request) {
 		return s.store.AccountTrialUsed(ctx, p.AccountID)
 	})
 	view["portal_available"] = s.paddlePortal != nil && view["has_subscription"] == true
+	// Usage credits are offered only when the deployment runs them: the
+	// page then loads /portal/api/credits, and never calls it otherwise.
+	view["usage_credits"] = s.credits != nil
 	writeJSON(w, http.StatusOK, view)
 }
 

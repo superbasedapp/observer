@@ -214,7 +214,7 @@ func newShellWrapCmd() *cobra.Command {
 		}
 		c.Flags().StringSliceVar(&shells, "shell", nil, "shell start-up files to manage: bash, zsh, fish, powershell (repeatable; default: the shells detected in use)")
 		if !forceDry {
-			c.Flags().BoolVar(&dryRun, "dry-run", false, "show the changes, write nothing (same as `preview`)")
+			c.Flags().BoolVar(&dryRun, "dry-run", false, "show the changes, write nothing (same as 'preview')")
 		}
 		c.Flags().BoolVar(&asJSON, "json", false, "print the outcome as JSON")
 		return c

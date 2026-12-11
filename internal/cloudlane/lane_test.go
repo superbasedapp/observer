@@ -25,6 +25,7 @@ func TestBuildBucketsByLocationInFixedOrder(t *testing.T) {
 			{ID: "c1", Location: models.ExecutionVendorCloud},
 			{ID: "l1", Location: models.ExecutionLocal},
 			{ID: "w1", Location: models.ExecutionCustomerWorker},
+			{ID: "h1", Location: models.ExecutionHostedSandbox},
 			{ID: "x1", Location: "mars"}, // out of vocabulary reads as unknown
 			{ID: "l1", Location: models.ExecutionLocal},
 		},
@@ -33,7 +34,7 @@ func TestBuildBucketsByLocationInFixedOrder(t *testing.T) {
 	for _, b := range lane.Buckets {
 		got = append(got, b.Location)
 	}
-	want := []string{"local", "vendor_cloud", "customer_worker", "unknown"}
+	want := []string{"local", "vendor_cloud", "customer_worker", "hosted_sandbox", "unknown"}
 	if len(got) != len(want) {
 		t.Fatalf("buckets = %v, want %v", got, want)
 	}
@@ -42,8 +43,8 @@ func TestBuildBucketsByLocationInFixedOrder(t *testing.T) {
 			t.Fatalf("buckets = %v, want %v", got, want)
 		}
 	}
-	if lane.OffMachineSessions != 2 || lane.UnknownSessions != 2 {
-		t.Fatalf("off-machine %d unknown %d, want 2 and 2", lane.OffMachineSessions, lane.UnknownSessions)
+	if lane.OffMachineSessions != 3 || lane.UnknownSessions != 2 {
+		t.Fatalf("off-machine %d unknown %d, want 3 and 2", lane.OffMachineSessions, lane.UnknownSessions)
 	}
 	if b := bucket(t, lane, "local"); b.Sessions != 1 {
 		t.Fatalf("duplicate session row counted twice: %d", b.Sessions)

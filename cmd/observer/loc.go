@@ -263,27 +263,11 @@ comparison as an order-of-magnitude check.`,
 				return err
 			}
 			defer cleanup()
-			if project == "" {
-				return fmt.Errorf("observer loc reconcile: --project is required")
-			}
-			added, deleted, err := gitNumstat(cmd.Context(), project, rev)
+			res, err := locReconcile(cmd.Context(), database, project, rev)
 			if err != nil {
 				return err
 			}
-			s := store.New(database)
-			var pid int64
-			if err := database.QueryRowContext(cmd.Context(),
-				`SELECT id FROM projects WHERE root_path = ?`, project).Scan(&pid); err != nil {
-				return fmt.Errorf("observer loc reconcile: project %q not known to observer: %w", project, err)
-			}
-			sum, err := s.LoadLOCSummary(cmd.Context(), 3650, pid)
-			if err != nil {
-				return err
-			}
-			var counted loc.Stats
-			for _, b := range sum.Buckets {
-				counted.Add(b.Stats)
-			}
+			added, deleted, counted := res.GitAdded, res.GitDeleted, res.Counted
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "project %s (%s)\n", project, rev)
 			fmt.Fprintf(out, "  git numstat        : +%d / -%d lines (net, surviving)\n", added, deleted)
@@ -297,6 +281,50 @@ comparison as an order-of-magnitude check.`,
 	cmd.Flags().StringVar(&project, "project", "", "Project root path (must match a known project)")
 	cmd.Flags().StringVar(&rev, "rev", "HEAD", "Git revision range to compare against")
 	return cmd
+}
+
+// locReconcileResult is one `observer loc reconcile` comparison.
+type locReconcileResult struct {
+	Project    string    `json:"project"`
+	Rev        string    `json:"rev"`
+	GitAdded   int       `json:"git_added"`
+	GitDeleted int       `json:"git_deleted"`
+	Counted    loc.Stats `json:"counted"`
+}
+
+// locReconcile compares git's numstat for rev in a known project against
+// what Observer counted there. The verb and the dashboard route (POST
+// /api/loc/reconcile) both call it. rev is handed to git as one argument, so
+// one that starts with "-" (a git option, not a revision) is refused.
+func locReconcile(ctx context.Context, database *sql.DB, project, rev string) (locReconcileResult, error) {
+	if project == "" {
+		return locReconcileResult{}, fmt.Errorf("observer loc reconcile: --project is required")
+	}
+	if rev == "" {
+		rev = "HEAD"
+	}
+	if strings.HasPrefix(rev, "-") {
+		return locReconcileResult{}, fmt.Errorf("observer loc reconcile: --rev %q is not a revision", rev)
+	}
+	// The project must be one Observer knows before git runs in it.
+	var pid int64
+	if err := database.QueryRowContext(ctx,
+		`SELECT id FROM projects WHERE root_path = ?`, project).Scan(&pid); err != nil {
+		return locReconcileResult{}, fmt.Errorf("observer loc reconcile: project %q not known to observer: %w", project, err)
+	}
+	added, deleted, err := gitNumstat(ctx, project, rev)
+	if err != nil {
+		return locReconcileResult{}, err
+	}
+	sum, err := store.New(database).LoadLOCSummary(ctx, 3650, pid)
+	if err != nil {
+		return locReconcileResult{}, err
+	}
+	res := locReconcileResult{Project: project, Rev: rev, GitAdded: added, GitDeleted: deleted}
+	for _, b := range sum.Buckets {
+		res.Counted.Add(b.Stats)
+	}
+	return res, nil
 }
 
 // gitNumstat runs `git diff --numstat <rev>` in a repository and sums the

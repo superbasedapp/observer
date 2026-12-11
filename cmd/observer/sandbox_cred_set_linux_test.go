@@ -26,6 +26,30 @@ import (
 
 const credTestOpenAIKey = "sk-proj-REAL-OPENAI-KEY-for-tests-only"
 
+// TestCredRecordLastsAsLongAsAKeptAliveBox: a kept-alive box outlives its
+// timeout (its stop time is extended up to MaxLifetimeSeconds), and so must
+// the key its agent is served with.
+func TestCredRecordLastsAsLongAsAKeptAliveBox(t *testing.T) {
+	obs, ks := credEnvForTest(t, true)
+	_ = ks.Set(sandboxcred.KeyName("anthropic"), credTestKey)
+	for run, life := range map[string]int{"run-life-plain": 0, "run-life-kept": 24 * 3600} {
+		credRelayRecord(t, obs, run)
+		plan := credPlan(obs, run)
+		plan.MaxLifetimeSeconds = life
+		if err := credSetup(context.Background(), plan); err != nil {
+			t.Fatalf("%s: %v", run, err)
+		}
+		rec, err := credReadRecord(obs, run)
+		if err != nil {
+			t.Fatalf("%s: %v", run, err)
+		}
+		want := max(30*time.Minute, time.Duration(life)*time.Second) + 10*time.Minute
+		if got := rec.Expires.Sub(rec.CreatedAt); got != want {
+			t.Errorf("%s: the run's key lasts %v, want %v", run, got, want)
+		}
+	}
+}
+
 func TestCredHostedRunBindsEveryStoredProvider(t *testing.T) {
 	obs, ks := credEnvForTest(t, true)
 	_ = ks.Set(sandboxcred.KeyName("anthropic"), credTestKey)

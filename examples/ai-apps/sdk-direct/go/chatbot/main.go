@@ -123,7 +123,9 @@ func run() int {
 			func(ctx context.Context, root trace.Span) error {
 				tid = superbased.CurrentTraceID(ctx)
 				superbased.SetInput(root, text)
-				v = superbased.Admit(ctx, text, superbased.AdmitOptions{})
+				// Name the model the turn runs on: a policy with allow.models
+				// refuses a check that names none.
+				v = superbased.Admit(ctx, text, superbased.AdmitOptions{Model: chat.Model, Provider: "openai"})
 				verdicts = append(verdicts, map[string]any{"turn": n, "decision": v.Decision, "allowed": v.Allowed, "mode": v.Mode,
 					"degraded": v.Degraded, "judge_used": v.JudgeUsed})
 				if !v.Allowed {

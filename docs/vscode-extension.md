@@ -56,7 +56,7 @@ and install via `code --install-extension <file>.vsix`.
 | **File-freshness decorations** | A small dot in the explorer next to files your AI tools touched in the last 24 h, with a Markdown hover showing last-read-by, edit count, stale re-read count, and the tools that touched it. |
 | **Budget + watcher-lag notifications** | When spend hits 80 % of `intelligence.monthly_budget_usd`, a banner suggests review. When the watcher falls behind on a session file by > 10 kB, a banner names the lagging file. Both deduped so they don't nag. |
 | **Messages from your admin** | On a machine enrolled with an organization, a new admin message raises one notification (a warning for an alert): "Message from your admin, Asha Kim: subject", with Open (the dashboard's Messages page on that conversation), Acknowledge (only when the admin asked for one) and Later. A status bar item reads "1 from admin" while anything is unread. Polls `GET /api/messages/summary` every 60 s; announces each message once. Off when `[messages] vscode = false`; `alerts_only` limits it to alerts. `SuperBased: Open Messages from Your Admin` opens the page. |
-| **Daemon lifecycle** | The extension can attach to a daemon you started in a terminal (`detect` mode, the default), or spawn + supervise its own (`managed` / `auto`). Crash recovery with exponential backoff `[1 s, 2 s, 5 s]`; user-initiated stops are distinguished from crashes. |
+| **Daemon lifecycle** | The extension can attach to a daemon you started in a terminal (`detect` mode), or spawn + supervise its own (`managed` / `auto`, the default). Crash recovery with exponential backoff `[1 s, 2 s, 5 s]`; user-initiated stops are distinguished from crashes. |
 | **Terminal profile** | A contributed terminal profile titled **"AI Coding Tool (SuperBased-proxied)"** that pre-exports `ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, and `ENABLE_TOOL_SEARCH=true` so any AI CLI launched from it routes through the observer proxy. |
 | **CodeLens on instruction files** | `CLAUDE.md`, `AGENTS.md`, and `.cursorrules` get two lenses at the top: **Refresh from SuperBased learnings** (runs `observer suggest --apply`) and **Preview suggestions** (dry-run, opens stdout beside the original). |
 | **Code security findings** | While the Code security component (`security`) is active, open findings of the workspace's project appear in the Problems panel on the files you have open (a high or critical finding is a warning, medium is information, low a hint; the text is the rule's templated message and fix hint, never the matched value), with a status bar count (`$(shield) 2 findings`) that opens `SuperBased: Show code security findings`. Polls `GET /api/security/editor` every 30 s per workspace folder. Hidden, and never polled, while the component is not active; off with `observer.securityDiagnostics.enabled = false`. Exceptions and baselines are set on the dashboard's Code security page or with `observer security exception` / `observer security baseline`. |
@@ -281,9 +281,13 @@ executable or read a secret off disk.
 
 ## Local-first guarantees
 
-- **No usage data is sent to us today.** The extension currently sends
-  no usage or crash data to SuperBased, and your content never leaves
-  without your consent.
+- **The extension sends no usage data of its own.** It sends no usage
+  analytics, crash reports or session-id beacons to SuperBased, and your
+  content never leaves without your consent. The `observer` it runs sends
+  content-free usage telemetry by default (counts, sizes and timings;
+  never text, code or file paths) to cloud.superbased.app about every 15
+  minutes, so you can see and compare your linked machines there, and `observer telemetry consent off` turns it off;
+  [PRIVACY.md](../PRIVACY.md) lists what it sends.
 - **No outbound network calls** except to GitHub Releases on first
   install (for the binary, when none is found locally). **Sign in and
   connect** runs `observer connect`, whose own requests start only when

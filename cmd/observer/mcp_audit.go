@@ -216,15 +216,9 @@ func newMCPAuditPurgeCmd() *cobra.Command {
 		Use:   "purge",
 		Short: "Delete rows older than --older-than (destructive)",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			olderThan, err := time.ParseDuration(olderThanStr)
+			olderThan, err := mcpAuditPurgeWindow(olderThanStr, yes)
 			if err != nil {
-				return fmt.Errorf("--older-than: %w (use e.g. 720h for 30d)", err)
-			}
-			if olderThan <= 0 {
-				return fmt.Errorf("--older-than must be > 0")
-			}
-			if !yes {
-				return fmt.Errorf("destructive operation - re-run with --yes to confirm")
+				return err
 			}
 			_, database, cleanup, err := loadConfigAndDB(cmd.Context(), configPath)
 			if err != nil {
@@ -244,6 +238,23 @@ func newMCPAuditPurgeCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&yes, "yes", false, "Confirm the destructive operation")
 	_ = cmd.MarkFlagRequired("older-than")
 	return cmd
+}
+
+// mcpAuditPurgeWindow validates `mcp-audit purge`'s --older-than and --yes
+// (and the same fields of POST /api/mcp-audit/purge): a positive duration,
+// and an explicit confirm.
+func mcpAuditPurgeWindow(olderThanStr string, yes bool) (time.Duration, error) {
+	olderThan, err := time.ParseDuration(strings.TrimSpace(olderThanStr))
+	if err != nil {
+		return 0, fmt.Errorf("--older-than: %w (use e.g. 720h for 30d)", err)
+	}
+	if olderThan <= 0 {
+		return 0, fmt.Errorf("--older-than must be > 0")
+	}
+	if !yes {
+		return 0, fmt.Errorf("destructive operation - re-run with --yes to confirm")
+	}
+	return olderThan, nil
 }
 
 // parseSinceFlag accepts a duration string OR empty (= "all time", 0).

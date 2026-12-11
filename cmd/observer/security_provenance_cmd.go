@@ -245,7 +245,7 @@ func newProvenanceStatusCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "config file path")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "print JSON")
-	cmd.Flags().BoolVar(&exportKeys, "export-keys", false, "print a keys file (every key this node signed with) for `observer security verify --keys`")
+	cmd.Flags().BoolVar(&exportKeys, "export-keys", false, "print a keys file (every key this node signed with) for 'observer security verify --keys'")
 	return cmd
 }
 

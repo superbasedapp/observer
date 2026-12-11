@@ -147,7 +147,7 @@ func validRecord() Record {
 	for _, def := range Lineages() {
 		r.Lineages = append(r.Lineages, Lineage{
 			Name: def.Name, Dir: def.Dir, Head: 1, Ref: "v1.0.0", Commit: sha,
-			Steps: []Step{{File: "001_initial.sql", Blob: blobA}},
+			Steps: []Step{{File: def.Prefix + "001_initial.sql", Blob: blobA}},
 		})
 	}
 	return r
@@ -330,5 +330,75 @@ func TestParseAddingExcusesOnlyTheNamedLineage(t *testing.T) {
 	}
 	if _, err := ParseAdding(data, []string{"cloud"}); err == nil || !strings.Contains(err.Error(), `lineage "obs" is missing`) {
 		t.Fatalf("ParseAdding(cloud) of a record without obs = %v, want obs still missing", err)
+	}
+}
+
+// TestForkTrackLineages pins the fork-owned tracks (B1 of the fork merge):
+// their steps are F<NNN>_name.sql and never a numbered step (nor the
+// reverse), the record may lack a track only while it is UntilShipped, a
+// recorded track is held like any lineage, and its late-step message offers
+// an F-number.
+func TestForkTrackLineages(t *testing.T) {
+	def, ok := LookupLineage("cloud-fork")
+	if !ok || def.Prefix != "F" || def.Of != "cloud" || !def.UntilShipped {
+		t.Fatalf("cloud-fork = %+v, %v", def, ok)
+	}
+	for _, c := range []struct {
+		prefix, file string
+		n            int
+		ok           bool
+	}{
+		{"F", "F001_telemetry_lane.sql", 1, true},
+		{"F", "F012_x.sql", 12, true},
+		{"F", "001_x.sql", 0, false},
+		{"F", "F_x.sql", 0, false},
+		{"F", "FF01_x.sql", 0, false},
+		{"", "F001_x.sql", 0, false},
+	} {
+		if n, ok := StepNumberWith(c.prefix, c.file); n != c.n || ok != c.ok {
+			t.Errorf("StepNumberWith(%q, %q) = %d,%v want %d,%v", c.prefix, c.file, n, ok, c.n, c.ok)
+		}
+	}
+	if got := strings.Join(StepPrefixes(), ","); got != ",F" {
+		t.Errorf("StepPrefixes() = %q, want \",F\"", got)
+	}
+	tracks, ok := WithTracks("org-pg")
+	if !ok || len(tracks) != 2 || tracks[0].Name != "org-pg" || tracks[1].Name != "org-pg-fork" {
+		t.Errorf("WithTracks(org-pg) = %+v", tracks)
+	}
+
+	// The record may lack an UntilShipped track, never another lineage.
+	r := validRecord()
+	var kept []Lineage
+	for _, l := range r.Lineages {
+		if l.Name != "cloud-fork" && l.Name != "node-fork" && l.Name != "org-pg-fork" {
+			kept = append(kept, l)
+		}
+	}
+	r.Lineages = kept
+	if err := r.Validate(); err != nil {
+		t.Fatalf("a record without the unshipped tracks: %v", err)
+	}
+	r.Lineages = r.Lineages[1:]
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), `lineage "archive" is missing`) {
+		t.Fatalf("dropping a numbered lineage: %v", err)
+	}
+
+	entry := Lineage{
+		Name: "cloud-fork", Dir: def.Dir, Head: 2, Ref: "v1.49.1", Commit: sha,
+		Steps: []Step{{File: "F001_a.sql", Blob: blobA}, {File: "F002_b.sql", Blob: blobB}},
+	}
+	if err := entry.Validate(); err != nil {
+		t.Fatalf("valid track entry: %v", err)
+	}
+	bad := entry
+	bad.Steps = append([]Step(nil), entry.Steps...)
+	bad.Steps[0].File = "001_a.sql"
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "not a FNNN_name.sql step file") {
+		t.Fatalf("a numbered file in a track entry: %v", err)
+	}
+	vs := Check(entry, []Step{{"F001_a.sql", blobA}, {"F002_b.sql", blobB}, {"F002_late.sql", blobC}, {"001_numbered.sql", blobD}, {"forkmigrations.go", blobD}})
+	if len(vs) != 1 || vs[0].Kind != Late || vs[0].File != "F002_late.sql" || vs[0].NextFree != "F003" {
+		t.Fatalf("Check = %+v, want one late F002_late.sql with next free F003", vs)
 	}
 }

@@ -252,14 +252,18 @@ func TestResumableSessionSet(t *testing.T) {
 		//      resumable reason is STILL excluded — the sibling hygiene stamp never
 		//      leaks a non-attach run into the auto-resume set.
 		{RunID: "r10", Kind: string(termrun.KindResume), EndedAt: nil, EndReason: store.EndReasonDaemonShutdown, BestSessionID: "sess-resume-shutdown"},
+		// (11) a graceful-shutdown orphan whose reason carries a detail: the
+		//      code decides, so it stays RESUMABLE (v1.49.1 review).
+		{RunID: "r11", Tool: "claude-code", Kind: string(termrun.KindAttach), EndedAt: &ended, EndReason: termrun.WithEndDetail(store.EndReasonDaemonShutdown, "stopped"), BestSessionID: "sess-shutdown-detail"},
 	}
 	set := resumableSessionSet(runs)
 	// Each resumable session maps to the LIST of its eligible PREDECESSOR run ids
 	// (used by the supersede-by-run-ids stamp), newest first.
 	for sess, wantRuns := range map[string][]string{
-		"sess-orphan":   {"r1"},
-		"sess-shutdown": {"r6"},
-		"sess-multi":    {"r8", "r9"}, // BOTH eligible orphans, newest first
+		"sess-orphan":          {"r1"},
+		"sess-shutdown":        {"r6"},
+		"sess-multi":           {"r8", "r9"}, // BOTH eligible orphans, newest first
+		"sess-shutdown-detail": {"r11"},
 	} {
 		got := set[sess]
 		if len(got) != len(wantRuns) {
@@ -277,8 +281,8 @@ func TestResumableSessionSet(t *testing.T) {
 			t.Errorf("session %q must NOT be resumable-by-restart", no)
 		}
 	}
-	if len(set) != 3 {
-		t.Fatalf("resumable set = %v, want exactly {sess-orphan, sess-shutdown, sess-multi}", set)
+	if len(set) != 4 {
+		t.Fatalf("resumable set = %v, want exactly {sess-orphan, sess-shutdown, sess-multi, sess-shutdown-detail}", set)
 	}
 }
 

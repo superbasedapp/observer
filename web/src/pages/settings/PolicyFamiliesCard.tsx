@@ -1,9 +1,11 @@
 import { ShieldCheck } from "lucide-react";
 import { useState } from "react";
-import { Button, Pill } from "@/components/primitives";
+import { Button, ConfirmButton, Pill } from "@/components/primitives";
 import { HelpTooltip } from "@shared/primitives/HelpTooltip";
 import { fetchJSON } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
+import { postTwin } from "@/lib/cliTwins";
+import { POLICY_FAMILIES_REPAIR_PATH, type PolicyRepairReply } from "@/lib/cliTwinsMisc";
 import {
   CLASS_TEXT,
   OWNER_DISCLOSURE,
@@ -27,7 +29,7 @@ import {
 } from "@/lib/policyFamilies";
 
 // PolicyFamiliesCard - Settings > Enrolment "Policy families", the dashboard
-// twin of `observer org policy list|accept|decline` (docs/policy-families.md).
+// twin of `observer org policy list|accept|decline|repair` (docs/policy-families.md).
 //
 // The organization publishes signed policy per family; this machine installs a
 // family only when its [org_client.policy] lists accept it, and runs an
@@ -48,6 +50,7 @@ export function PolicyFamiliesCard() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [result, setResult] = useState<PolicyFamilyResult | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const data = res.data;
   if (res.error || !data) return null;
@@ -74,6 +77,22 @@ export function PolicyFamiliesCard() {
     }
   }
 
+  // `observer org policy repair` (T18.3): set an unreadable record aside.
+  async function repair() {
+    if (busy) return;
+    setBusy("repair");
+    setErr(null);
+    try {
+      const out = await postTwin<PolicyRepairReply>(POLICY_FAMILIES_REPAIR_PATH, {});
+      setNotice(out.moved_to ? `${out.note} Moved to ${out.moved_to}.` : out.note);
+      res.reload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const rows = sortRows(st.families);
   return (
     <section aria-label="Policy families" className="space-y-2 rounded-2 border border-line-1 bg-bg-2 px-3 py-2 text-[11.5px]">
@@ -85,9 +104,21 @@ export function PolicyFamiliesCard() {
       {st.record_error && (
         <p className="text-danger" role="alert">
           This machine's policy family record cannot be read, so nothing is accepted automatically and no decision can be
-          recorded. Run <code className="font-mono text-[10.5px]">{st.repair_command}</code> to set it aside (the declines it held
+          recorded. Set it aside with the button below, or run <code className="font-mono text-[10.5px]">{st.repair_command}</code> (the declines it held
           must be made again). <span className="break-all text-fg-3">{st.record_error}</span>
         </p>
+      )}
+      {st.record_error && (
+        <ConfirmButton
+          size="sm"
+          variant="secondary"
+          loading={busy === "repair"}
+          confirmLabel="Click again to set it aside"
+          armedNote="Renames the unreadable record and starts a fresh one. Declines it held must be made again."
+          onConfirm={() => void repair()}
+        >
+          Set the record aside
+        </ConfirmButton>
       )}
       {st.class === "team" && <p className="text-fg-2">{TEAM_TEXT[st.team_choice ?? ""]}</p>}
       {st.class === "owner" && st.team_choice === "declined" && <p className="text-fg-2">{TEAM_TEXT.declined}</p>}
@@ -136,6 +167,7 @@ export function PolicyFamiliesCard() {
         ))}
       </ul>
       {result && <p className="text-fg-1" role="status">{resultLine(result)}</p>}
+      {notice && <p className="text-fg-1" role="status">{notice}</p>}
       {err && <p className="text-danger" role="alert">{err}</p>}
       <p className="text-fg-3">
         Lists live in <code className="break-all font-mono text-[10.5px]">{st.config_path}</code>. The same control on the command

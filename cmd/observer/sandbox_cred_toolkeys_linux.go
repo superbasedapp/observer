@@ -166,10 +166,10 @@ func (r *hostedRun) seedLoginAccessToken(ctx context.Context) {
 		r.say("your %s login was not copied into the box (%v)", name, err)
 		return
 	}
-	limit := hostedLoginSeedNow().Add(time.Duration(r.plan.TimeoutMinutes) * time.Minute)
+	limit := hostedLoginSeedNow().Add(r.plan.life())
 	when := res.ExpiresAt.Local().Format("15:04 MST")
 	if res.ExpiresAt.Before(limit) {
-		r.say("your %s login was copied into the box (its access token only, never the refresh token); it expires at %s, before the box's %d-minute limit, and the agent then asks you to sign in", name, when, r.plan.TimeoutMinutes)
+		r.say("your %s login was copied into the box (its access token only, never the refresh token); it expires at %s, before the box's %d-minute limit, and the agent then asks you to sign in", name, when, int(r.plan.life().Minutes()))
 		return
 	}
 	r.say("your %s login was copied into the box (its access token only, never the refresh token); it expires at %s", name, when)

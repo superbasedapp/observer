@@ -91,6 +91,10 @@ type Store struct {
 	// subscriptions before it purges them (ORGDEL-7; SetDeletionBilling).
 	// nil: a deletion that must cancel one is refused.
 	deletionBilling orgdeletion.Billing
+	// deletionCredits is the account deletion's usage-credits final charge
+	// (SetDeletionCredits): run once the deletion is decided, before the
+	// Usage subscriptions are canceled and the cards removed. nil: none.
+	deletionCredits func(ctx context.Context, accountID string) error
 	// paddlePrices maps a Paddle price id to the W4 plan it grants (W9). Empty
 	// until SetPaddlePriceMap wires the deploy config, so every activation
 	// fail-closes as unknown-price until real pri_* ids are provisioned.
@@ -176,6 +180,33 @@ func (s *Store) WithAccount(ctx context.Context, accountID string, fn func(ctx c
 		if err := s.SetAccountContext(ctx, tx, accountID); err != nil {
 			return fmt.Errorf("cloudserver/store.WithAccount: set tenant: %w", err)
 		}
+		if _, err := tx.Exec(ctx, tenantctx.KindTelemetryInstall.ClearLocalSQL()); err != nil {
+			return fmt.Errorf("cloudserver/store.WithAccount: clear telemetry install: %w", err)
+		}
+		return fn(ctx, tx)
+	})
+}
+
+// WithTelemetryInstall runs fn as the store's application role under the
+// telemetry-install context of installID and NO account context: the six
+// telemetry tables (cloud fork-track F001, row-level security from F005) show
+// and take exactly that install's rows, and every account table matches no
+// row. installID is always the one a verified telemetry token or device key
+// names, never a request field.
+func (s *Store) WithTelemetryInstall(ctx context.Context, installID string, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	if installID == "" {
+		return errors.New("cloudserver/store.WithTelemetryInstall: empty installID")
+	}
+	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, s.appRole.setLocalRoleSQL()); err != nil {
+			return fmt.Errorf("cloudserver/store.WithTelemetryInstall: set role: %w", err)
+		}
+		if err := clearAndAssertNoTenantTx(ctx, tx, "WithTelemetryInstall"); err != nil {
+			return err
+		}
+		if err := s.SetTelemetryInstallContext(ctx, tx, installID); err != nil {
+			return fmt.Errorf("cloudserver/store.WithTelemetryInstall: set install: %w", err)
+		}
 		return fn(ctx, tx)
 	})
 }
@@ -239,6 +270,13 @@ func (s *Store) WithAggregator(ctx context.Context, fn func(ctx context.Context,
 func clearAndAssertNoTenantTx(ctx context.Context, tx pgx.Tx, caller string) error {
 	if _, err := tx.Exec(ctx, tenantctx.KindAccount.ClearLocalSQL()); err != nil {
 		return fmt.Errorf("cloudserver/store.%s: clear tenant: %w", caller, err)
+	}
+	// The telemetry-install context too (F005): a session-level
+	// sbci.telemetry_install left on a pooled connection must not open an
+	// install's rows to a system transaction. set_config(..., '', true) is
+	// itself the guarantee, so no read-back is needed.
+	if _, err := tx.Exec(ctx, tenantctx.KindTelemetryInstall.ClearLocalSQL()); err != nil {
+		return fmt.Errorf("cloudserver/store.%s: clear telemetry install: %w", caller, err)
 	}
 	var noTenant bool
 	if err := tx.QueryRow(ctx, `SELECT sbci_current_account() IS NULL`).Scan(&noTenant); err != nil {

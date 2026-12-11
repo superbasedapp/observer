@@ -43,7 +43,7 @@ func newOpenInterpreterCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:     "open-interpreter [-- interpreter-args...]",
-		Aliases: []string{"interpreter"},
+		Aliases: launcherAliases("open-interpreter"),
 		Short:   "Launch Open Interpreter; with --continue-from, seed a handover as its positional prompt",
 		Long: "Wraps Open Interpreter (binary `interpreter`), a rebadged OpenAI\n" +
 			"Codex CLI build under ~/.openinterpreter. This launcher is\n" +
@@ -144,7 +144,7 @@ func newOpenInterpreterCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml); used to resolve the source session for --continue-from")
-	cmd.Flags().StringVar(&binPath, "interpreter-path", "", "Path to the interpreter binary (default: resolve `interpreter` on PATH)")
+	cmd.Flags().StringVar(&binPath, "interpreter-path", "", "Path to the interpreter binary (default: resolve 'interpreter' on PATH)")
 	cmd.Flags().StringVar(&continueFrom, "continue-from", "", "Session id to continue from: distill a handover from that session and seed it as interpreter's positional prompt (delivery=inject_prompt, launched non-proxied). See observer handoff --help.")
 	cmd.Flags().StringVar(&carry, "carry", "", "Carry mode for --continue-from: metadata|distilled|distilled_tail|full|full_cache (default from [handoff] config)")
 	cmd.Flags().IntVar(&fromMessage, "from-message", 0, "With --continue-from: fork after this 1-based transcript message (default: last message)")

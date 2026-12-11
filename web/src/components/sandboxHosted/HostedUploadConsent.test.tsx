@@ -37,6 +37,12 @@ test("a first agreement, an agreement already made, and a screen that could not 
     <HostedUploadConsentView row={{ label: "Daytona" }} state={cloneConsentState({ id: "daytona", name: "Daytona", screen, consent_verdict: "ok" })} busy={false} canAgree err={null} onAgree={noop} />,
   );
   assert.match(agreed, /Press Start again/);
+  // The SandHold card (no Start button there) says its own line.
+  const card = renderToStaticMarkup(
+    <HostedUploadConsentView row={{ label: "SandHold" }} state={cloneConsentState({ id: "sandhold", name: "SandHold", screen, consent_verdict: "ok" })} busy={false} canAgree err={null} onAgree={noop} agreedText="Agreed for this project. Runs on SandHold from it can start." />,
+  );
+  assert.match(card, /Agreed for this project/);
+  assert.doesNotMatch(card, /Press Start again/);
   const failed = renderToStaticMarkup(
     <HostedUploadConsentView row={{ label: "Daytona" }} state={{ kind: "error", message: "The folder is not a git repository." }} busy={false} canAgree err={null} onAgree={noop} />,
   );

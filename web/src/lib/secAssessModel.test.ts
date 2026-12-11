@@ -95,6 +95,8 @@ import {
   REDACTION_NOTE_OFF,
   REF_BUDGET_UNRECORDED,
   REDACTION_NOTE_ON,
+  REDACTION_NOTE_ON_BOX,
+  REDACTION_WRITER_BOX,
   REDACTION_SETTING_LABEL,
   assessModelPath,
   basisWords,
@@ -1664,6 +1666,19 @@ test("findingsLegend names the CVSS base score only when a finding has one (N-16
     assert.equal(hasCvssScore(none), false);
     assert.doesNotMatch(findingsLegend(none), /CVSS/);
   }
+});
+
+test("redactionNote names the writer of a box report: Observer, never an agent or a model (BX-4)", () => {
+  const on = redactionNote({ on: true, hidden: 0 }, REDACTION_WRITER_BOX);
+  assert.equal(on, REDACTION_NOTE_ON_BOX);
+  assert.match(on, /Observer wrote this report/);
+  assert.doesNotMatch(on, /agent|model|attempt|target/i);
+  assert.equal(redactionNote({ on: true, hidden: 2 }, REDACTION_WRITER_BOX), `${REDACTION_NOTE_ON_BOX} In this answer, 2 places were hidden.`);
+  assert.equal(redactionNote({ on: false, hidden: 0 }, REDACTION_WRITER_BOX), REDACTION_NOTE_OFF);
+  // An agent's report and the LLM red team's keep their own sentences.
+  assert.notEqual(redactionNote({ on: true, hidden: 0 }, "threatmodel.v1"), on);
+  assert.notEqual(redactionNote({ on: true, hidden: 0 }, "llmrt.v1"), on);
+  assert.doesNotMatch(REDACTION_NOTE_ON_BOX, /display_redaction|[a-z]+_[a-z]+/);
 });
 
 test("redactionNote", () => {

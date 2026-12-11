@@ -70,6 +70,12 @@ func TestHandleSecurityImportSARIF(t *testing.T) {
 			calls = append(calls, call{root, tool, string(data)})
 			return map[string]int{"findings": 1}, nil
 		},
+		// The upload keeps the caps it always had: the import that lifts them is the
+		// box assessment's own and the upload route never calls it.
+		ImportUncapped: func(context.Context, string, string, []byte) (any, error) {
+			t.Error("the SARIF upload called the import that lifts the result caps")
+			return nil, errors.New("uncapped import called by the upload")
+		},
 	}
 	server := func(seam *dashapi.SARIFImport, ids ...string) *Server {
 		s := &Server{opts: Options{DB: database, SARIFImport: seam, SecuritySelected: sarifRule(ids...)}}

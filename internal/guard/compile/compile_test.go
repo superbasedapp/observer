@@ -177,7 +177,7 @@ var claudeCodeExpect = map[string]rowExpect{
 	"T-501": {}, "T-502": {}, "T-503": {}, "T-504": {}, "T-505": {},
 	"B-601": {}, "B-602": {}, "A-610": {},
 	// Opt-in core rules (D-761): node config and runtime state.
-	"R-166": {}, "A-613": {},
+	"R-115": {}, "R-116": {}, "R-166": {}, "A-613": {},
 }
 
 var openCodeExpect = map[string]rowExpect{
@@ -205,7 +205,7 @@ var openCodeExpect = map[string]rowExpect{
 	"T-501": {}, "T-502": {}, "T-503": {}, "T-504": {}, "T-505": {},
 	"B-601": {}, "B-602": {}, "A-610": {},
 	// Opt-in core rules (D-761): node config and runtime state.
-	"R-166": {}, "A-613": {},
+	"R-115": {}, "R-116": {}, "R-166": {}, "A-613": {},
 	"B-603": {}, "B-604": {}, "B-610": {}, "B-611": {}, "B-612": {}, "B-613": {},
 	// Token-denominated budget rows (org-budget plan §3.3c): runtime state
 	// like their $ siblings, so no native dialect can express them either.

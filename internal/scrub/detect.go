@@ -273,6 +273,15 @@ var typedDetectors = []typedDetector{
 		gates: []string{"aiza"},
 	},
 	{
+		// superbased AI gateway virtual keys ("sbo-vk-" + base32 of 32
+		// random bytes, aigateway.VirtualKeyPrefix). A hosted sandbox's
+		// bound credential can put one into an agent's conversation
+		// (SANDHOLD-GW-4), so its shape is a certain secret everywhere.
+		name: "superbased_gateway_key", certain: true, class: classSecret,
+		re:    regexp.MustCompile(`sbo-vk-[A-Za-z0-9]{16,}`),
+		gates: []string{"sbo-vk-"},
+	},
+	{
 		// Slack tokens: every xox<letter>- family in slackTokenPrefixes
 		// plus the xapp- Socket Mode app tokens (slackTokenRE, the one
 		// definition the storage table shares).

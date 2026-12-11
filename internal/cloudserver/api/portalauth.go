@@ -380,6 +380,15 @@ func (s *Server) handleWorkOSStart(w http.ResponseWriter, r *http.Request) {
 			"screen_hint must be sign-up or sign-in when present")
 		return
 	}
+	// The sign-up acceptance (signup.go): the current documents' list the
+	// sign-up page shows, carried back as ?accept=. Valid on a login only;
+	// an old or garbled list is refused so the page reloads the current one.
+	signupAccept, ok := parseSignupAccept(q)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "acceptance_outdated",
+			"accept must be the current documents' list ("+SignupAccept()+"): reload the sign-up page")
+		return
+	}
 	forceReauth := false
 	switch purpose := q.Get("purpose"); purpose {
 	case "", store.AuthPurposeLogin:
@@ -394,6 +403,11 @@ func (s *Server) handleWorkOSStart(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	case store.AuthPurposeStepUp:
+		if signupAccept != "" {
+			writeErr(w, http.StatusBadRequest, "acceptance_outdated",
+				"a step-up start carries no sign-up acceptance")
+			return
+		}
 		if screenHint != "" {
 			writeErr(w, http.StatusBadRequest, "invalid_screen_hint",
 				"a step-up start cannot ask for the sign-up screen")
@@ -445,6 +459,10 @@ func (s *Server) handleWorkOSStart(w http.ResponseWriter, r *http.Request) {
 	in.NonceHash = secretHash(rawNonce)
 	in.PKCEVerifier = verifier
 	in.ForceReauth = forceReauth
+	if signupAccept != "" {
+		in.SignupAccept = signupAccept
+		in.SignupAcceptedAt = s.now()
+	}
 
 	if _, err := s.store.CreateAuthTransaction(r.Context(), in); err != nil {
 		s.log.Error("cloudserver/api: create auth transaction", "err", err)
@@ -844,7 +862,7 @@ func (s *Server) handleWorkOSCallback(w http.ResponseWriter, r *http.Request) {
 		s.completeStepUp(w, r, txn, id, returnTo, user)
 		return
 	}
-	s.completeWorkOSLogin(w, r, id, returnTo, user, txn.ForceReauth, txn.CreatedAt)
+	s.completeWorkOSLogin(w, r, id, returnTo, user, txn)
 }
 
 // completeWorkOSLogin mints a FRESH browser session (a new cookie value every
@@ -886,8 +904,12 @@ func (s *Server) handleWorkOSCallback(w http.ResponseWriter, r *http.Request) {
 //
 // The token's session id (WorkOS `sid`) is recorded with the session, so the
 // portal's sign-out can end AuthKit's session as well (PORTAL-LOGOUT-1).
-func (s *Server) completeWorkOSLogin(w http.ResponseWriter, r *http.Request, id identity.Identity, returnTo string, user workOSUser, forced bool, started time.Time) {
+//
+// txn also carries the fork's sign-up acceptance (signup.go): a NEW account
+// records it, and a first sign-in without one is refused.
+func (s *Server) completeWorkOSLogin(w http.ResponseWriter, r *http.Request, id identity.Identity, returnTo string, user workOSUser, txn store.AuthTransaction) {
 	ctx := r.Context()
+	forced, started := txn.ForceReauth, txn.CreatedAt
 	provider, subject := id.Provider, id.Subject
 	opts := []store.PortalLoginOption{
 		store.WithIdleTTL(s.portalSessionIdleTTL),
@@ -901,7 +923,15 @@ func (s *Server) completeWorkOSLogin(w http.ResponseWriter, r *http.Request, id 
 	if forced {
 		opts = append(opts, store.WithFreshAuthentication(), store.WithAuthenticationStarted(started))
 	}
+	// A NEW account records the acceptance this transaction carried and
+	// needs one (signup.go); an existing account's sign-in ignores both.
+	opts = append(opts, store.WithSignup(s.signupRecordFor(r, txn)), store.RequireSignupAcceptance())
 	sess, err := s.store.PortalLogin(ctx, provider, subject, s.portalSessionTTL, s.now(), opts...)
+	if errors.Is(err, store.ErrSignupAcceptanceRequired) {
+		s.audit(ctx, "", "portal_signup_acceptance_required")
+		signupAcceptanceRefused(w, r, returnTo)
+		return
+	}
 	if errors.Is(err, store.ErrAccountSuspended) {
 		// The identity still verifies at the provider, but this account's access
 		// has been revoked here (D18: a user.deleted lifecycle event suspends it).
@@ -927,12 +957,16 @@ func (s *Server) completeWorkOSLogin(w http.ResponseWriter, r *http.Request, id 
 		return
 	}
 	s.rememberProfile(ctx, sess.AccountID, user.profile)
+	if sess.Created {
+		s.audit(ctx, sess.AccountID, "portal_signup_acceptance_recorded")
+	}
 	if sess.ForcedNotReauthenticated {
 		s.audit(ctx, sess.AccountID, "portal_login_forced_not_reauthenticated")
 	}
 	s.audit(ctx, sess.AccountID, "portal_login_ok")
 	s.setSessionCookie(w, sess.RawSession, sess.ExpiresAt)
 	s.ensurePersonalAfterSignIn(sess.AccountID)
+	s.sendSignupAfterSignIn(sess.AccountID)
 	if sess.ForcedNotReauthenticated {
 		// The forced leg did not do what it was for, so return_to is NOT
 		// followed (r4 S1). It is what asked for the forced sign-in (the
@@ -1191,6 +1225,12 @@ func (s *Server) handlePortalAuthConfig(w http.ResponseWriter, _ *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"auth_mode":              s.portalAuthMode(),
 		"workos_browser_enabled": s.workOSBrowserReady(),
+		// The documents a new account accepts and the list the sign-up
+		// start carries back (signup.go), and whether sign-up signals are
+		// kept (only while central billing is on).
+		"signup_documents": signupDocuments,
+		"signup_accept":    SignupAccept(),
+		"signup_signals":   s.centralBilling != nil,
 		// Deployment-wide, not account-scoped (retired.go).
 		"personal_plane": s.personalPlane,
 	})

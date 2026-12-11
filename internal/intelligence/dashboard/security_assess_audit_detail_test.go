@@ -85,6 +85,7 @@ func TestSecurityAssessAuditSettingsRows(t *testing.T) {
 		{"display_redaction", func(a *auditCfg) { a.DisplayRedaction = false }, "off"},
 		{"diagram_max_nodes", func(a *auditCfg) { a.DiagramMaxNodes = 200 }, "200"},
 		{"diagram_label_chars", func(a *auditCfg) { a.DiagramLabelChars = 80 }, "80"},
+		{"box_extra_hosts", func(a *auditCfg) { a.BoxExtraHosts = false }, "off"},
 	}
 	if len(rows) != len(securityAssessAuditSettings) {
 		t.Fatalf("%d test rows for %d table rows", len(rows), len(securityAssessAuditSettings))
@@ -246,6 +247,34 @@ func TestSecurityAssessAuditSettingsCoverConfig(t *testing.T) {
 			}
 			if strings.Contains(line, "secret-host") || strings.Contains(line, "another.example") {
 				t.Errorf("the line carries the text of an allowed host: %s", line)
+			}
+		})
+	}
+	// The four box assessment keys are carried by the box job's own launch line
+	// (securityAssessBoxLaunchDetail), for the same reason.
+	for _, row := range securityAssessBoxAuditSettings {
+		inCarried[row.Key] = true
+		t.Run("box line "+row.Key, func(t *testing.T) {
+			a := config.DefaultSecurityAssessmentsConfig()
+			run := secassesssvc.Run{ID: "0123456789abcdef", Kind: string(secassess.BoxAssessment)}
+			base := securityAssessBoxLaunchDetail(run, a)
+			if !strings.Contains(base, " "+row.Key+"="+securityAssessAuditWord(row.Get(a))) {
+				t.Fatalf("the box line does not carry %s: %s", row.Key, base)
+			}
+			switch row.Key {
+			case "box_enabled":
+				a.BoxEnabled = !a.BoxEnabled
+			case "box_min_isolation":
+				a.BoxMinIsolation = "container"
+			case "box_steps":
+				a.BoxSteps = []string{"sast"}
+			case "box_scan_minutes":
+				a.BoxScanMinutes = 45
+			default:
+				t.Fatalf("no variation for %s", row.Key)
+			}
+			if line := securityAssessBoxLaunchDetail(run, a); line == base {
+				t.Errorf("changing %s did not change the line", row.Key)
 			}
 		})
 	}

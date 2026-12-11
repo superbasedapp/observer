@@ -61,7 +61,7 @@ func walkProjectLicences(ctx context.Context, root string) licenceWalk {
 	var w licenceWalk
 	visited, read, bytes := 0, 0, 0
 	stop := errors.New("stop")
-	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error { //nolint:gosec // G703: false positive; the project root the person chose (the CLI flag or the owner-local dashboard route), walked read-only to find dependency files
 		if err != nil {
 			return nil
 		}
@@ -177,6 +177,26 @@ func (e *depsScanEnv) licenceAfterScan(root string) {
 	}
 }
 
+// errNoLicencePolicy refuses a record with no [security.licenses] policy.
+var errNoLicencePolicy = errors.New("no licence policy is set: add deny, allow or unknown = \"flag\" under [security.licenses]")
+
+// projectLicences is `security licenses` over root: the node's policy and
+// the project's walk, with record the policy's findings stored. The
+// dashboard's /api/security/licenses routes call it too.
+func (e *depsScanEnv) projectLicences(ctx context.Context, root string, record bool) (seclicense.Policy, licenceWalk, error) {
+	p := licencePolicy(e.cfg)
+	if record && !p.Active() {
+		return p, licenceWalk{}, errNoLicencePolicy
+	}
+	w := walkProjectLicences(ctx, root)
+	if record {
+		if _, err := recordProjectLicences(ctx, e.st, root, p, w, time.Now()); err != nil {
+			return p, w, err
+		}
+	}
+	return p, w, nil
+}
+
 func newSecurityLicensesCmd() *cobra.Command {
 	var project string
 	var asJSON, record bool
@@ -199,15 +219,9 @@ func newSecurityLicensesCmd() *cobra.Command {
 				return err
 			}
 			defer e.cleanup()
-			p := licencePolicy(e.cfg)
-			w := walkProjectLicences(cmd.Context(), root)
-			if record {
-				if !p.Active() {
-					return errors.New("no licence policy is set: add deny, allow or unknown = \"flag\" under [security.licenses]")
-				}
-				if _, err := recordProjectLicences(cmd.Context(), e.st, root, p, w, time.Now()); err != nil {
-					return err
-				}
+			p, w, err := e.projectLicences(cmd.Context(), root, record)
+			if err != nil {
+				return err
 			}
 			return printLicences(cmd.OutOrStdout(), p, w, asJSON, record)
 		},
@@ -229,7 +243,10 @@ type licenceRowView struct {
 	Rule      string `json:"policy_rule,omitempty"`
 }
 
-func printLicences(w io.Writer, p seclicense.Policy, walk licenceWalk, asJSON, recorded bool) error {
+// licenceRows are a walk's rows, checked against p and sorted, and the
+// count of each licence class; `security licenses` prints them and the
+// dashboard's GET /api/security/licenses returns them.
+func licenceRows(p seclicense.Policy, walk licenceWalk) ([]licenceRowView, map[string]int) {
 	rows := make([]licenceRowView, 0, len(walk.Entries))
 	classes := map[string]int{}
 	for _, e := range walk.Entries {
@@ -246,9 +263,20 @@ func printLicences(w io.Writer, p seclicense.Policy, walk licenceWalk, asJSON, r
 		}
 		return rows[i].Name < rows[j].Name
 	})
+	return rows, classes
+}
+
+// licencesReport is the JSON form of `security licenses --json`.
+func licencesReport(p seclicense.Policy, walk licenceWalk, recorded bool) map[string]any {
+	rows, classes := licenceRows(p, walk)
+	return map[string]any{"packages": rows, "classes": classes, "files_read": len(walk.Files), "capped": walk.Capped, "policy_active": p.Active(), "recorded": recorded}
+}
+
+func printLicences(w io.Writer, p seclicense.Policy, walk licenceWalk, asJSON, recorded bool) error {
 	if asJSON {
-		return writeSecurityJSON(w, map[string]any{"packages": rows, "classes": classes, "files_read": len(walk.Files), "capped": walk.Capped, "policy_active": p.Active(), "recorded": recorded})
+		return writeSecurityJSON(w, licencesReport(p, walk, recorded))
 	}
+	rows, classes := licenceRows(p, walk)
 	if len(rows) == 0 {
 		fmt.Fprintln(w, "No declared licence found: Observer reads lockfile licence fields and installed package metadata; install the dependencies, or check that a lockfile with licence fields is committed.")
 		return nil

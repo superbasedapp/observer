@@ -527,6 +527,14 @@ func claudeCodeRows() []Translation {
 			Note: "repeat tracking is runtime state; anomaly rules never block (§12.2)",
 		},
 		{
+			RuleID: "R-115", Fidelity: FidelityNone,
+			Note: "the staff console's sign-in, write verbs and stored session (R-165's rows until U149b) were never compiled; they stay hook-enforced",
+		},
+		{
+			RuleID: "R-116", Fidelity: FidelityNone,
+			Note: "the org console's sign-in and stored session (R-165's rows until U149b) were never compiled; they stay hook-enforced",
+		},
+		{
 			RuleID: "R-166", Fidelity: FidelityNone,
 			Note: "the protected path classes are opt-in node config ([guard.boundary].protected_path_classes), and this table is static, so R-166 stays hook-enforced",
 		},

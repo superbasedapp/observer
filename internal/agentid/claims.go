@@ -198,6 +198,11 @@ type Claims struct {
 	// SboProjectHash is the relay-attested project hash; "" = absent.
 	// VerifyProfile refuses it on a token that is not relay-originated.
 	SboProjectHash string
+	// Email and Name are the OIDC profile claims of the org member the token
+	// is issued for. Only a token for an external resource that labels its
+	// users by them (SandHold) carries them; "" = absent. They are labels,
+	// never an identity: sub stays the subject.
+	Email, Name string
 }
 
 // claimsWire is the JSON shape. aud is raw so the decoder can accept a string
@@ -238,6 +243,8 @@ type claimsWire struct {
 	SboTeamIDs      *[]string `json:"sbo_team_ids,omitempty"`
 	SboTeamOverflow *bool     `json:"sbo_team_overflow,omitempty"`
 	SboProjectHash  string    `json:"sbo_project_hash,omitempty"`
+	Email           string    `json:"email,omitempty"`
+	Name            string    `json:"name,omitempty"`
 }
 
 // requiredClaims are the members every at+jwt must carry (RFC 9068 §2.2 plus
@@ -263,7 +270,7 @@ func (c Claims) MarshalJSON() ([]byte, error) {
 		SboPolicyGen: c.SboPolicyGen, SboIssuerEpoch: c.SboIssuerEpoch, SboSender: c.SboSender,
 		Jti: c.Jti, Iat: c.Iat, Nbf: c.Nbf, Exp: c.Exp, Amr: c.Amr, Acr: c.Acr, AuthTime: c.AuthTime,
 		SboTeamIDs: teamsWire(c.SboTeamIDs), SboTeamOverflow: overflowWire(c.SboTeamOverflow),
-		SboProjectHash: c.SboProjectHash,
+		SboProjectHash: c.SboProjectHash, Email: c.Email, Name: c.Name,
 	})
 }
 
@@ -308,6 +315,7 @@ func (c *Claims) UnmarshalJSON(b []byte) error {
 		SboPolicyGen: w.SboPolicyGen, SboIssuerEpoch: w.SboIssuerEpoch, SboSender: w.SboSender,
 		Jti: w.Jti, Iat: w.Iat, Nbf: w.Nbf, Exp: w.Exp, Amr: w.Amr, Acr: w.Acr, AuthTime: w.AuthTime,
 		SboProjectHash: w.SboProjectHash, SboTeamOverflow: w.SboTeamOverflow != nil,
+		Email: w.Email, Name: w.Name,
 	}
 	if w.SboTeamIDs != nil {
 		c.SboTeamIDs = copyTeams(*w.SboTeamIDs)

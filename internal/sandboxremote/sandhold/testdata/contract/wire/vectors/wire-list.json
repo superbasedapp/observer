@@ -1,0 +1,289 @@
+{
+  "about": "GET /v1/wire and GET /v1/sandboxes/{id}/wire answers (JSON) from the node's handlers over a fixed run of two sandboxes' events, signed by the test key of chain.json. next is the after= that continues: the org cursor for /v1/wire, the seq for one sandbox. Every event verifies as in chain.json.",
+  "publicKey": "ed25519:jDvkj6H+kZTMlSHGnoCY5Dg/63sF1llSBKltaXXYBV4=",
+  "keyId": "7bd164acdd8fed54",
+  "answers": [
+    {
+      "about": "the org's events in cursor order",
+      "path": "/v1/wire",
+      "status": 200,
+      "body": {
+        "events": [
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECB",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000a1",
+            "seq": 1,
+            "at": "2026-12-08T10:00:00.250Z",
+            "type": "sbx.created",
+            "observer": "host:api",
+            "actor": {
+              "kind": "apikey",
+              "id": "alice",
+              "tool": "sandhold-cli"
+            },
+            "data": {
+              "image": "python:3.13-slim"
+            },
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:37d647ed902d030ca46c6471fd8b7fa760c008f91d71eb6a4830ecc4761dd373",
+            "sig": "ed25519:BJKAN2dozS9XYEzjCEPEmPTdgQg6qs9ds90v4Cfy3L3VuJZDRP4xSd+19mXpyThZiz0AJio8pj1rUHhmEph5Cw==",
+            "cursor": 1
+          },
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECC",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000b2",
+            "seq": 1,
+            "at": "2026-12-08T10:00:00.500Z",
+            "type": "sbx.created",
+            "observer": "host:api",
+            "actor": {
+              "kind": "apikey",
+              "id": "carol"
+            },
+            "data": {
+              "image": "node:22"
+            },
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:14700f1ade5222605db7d901eb5edd610a90e81191db5ab345b29b5480bed240",
+            "sig": "ed25519:vdgovixOLvC4ZCwNOeVYk9/cpzkf27ivTZ8elngTE7ppFbem9OhlzJ6221WH1o5bb3VpNeqcMWJeZXM/83ZRAg==",
+            "cursor": 2
+          },
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECD",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000a1",
+            "seq": 2,
+            "at": "2026-12-08T10:00:00.750Z",
+            "type": "api.exec",
+            "observer": "host:api",
+            "intent": "fetch-pricing",
+            "actor": {
+              "kind": "apikey",
+              "id": "alice"
+            },
+            "data": {
+              "cmd": "curl https://prices.example.com/today",
+              "exit": 0,
+              "outcome": "exit 0"
+            },
+            "prev": "sha256:37d647ed902d030ca46c6471fd8b7fa760c008f91d71eb6a4830ecc4761dd373",
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:f7e1f9f6ad47f3ba27da65bc6e620dc77df3b7b44145c26ccc6d69a635a6eede",
+            "sig": "ed25519:P6IQvc85Kqci7YA2FsxNbDxy7Veb/lpV2VikGOH7qJfyoLRdekeWP0EPs+n8Lk8OHcJy5U1gyj8V5GY8Hc9fCQ==",
+            "cursor": 3
+          },
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECE",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000a1",
+            "seq": 3,
+            "at": "2026-12-08T10:00:01.000Z",
+            "type": "net.refused",
+            "observer": "host:egress",
+            "intent": "fetch-pricing",
+            "data": {
+              "host": "pastebin.com",
+              "port": 443,
+              "reason": "not_allowed"
+            },
+            "prev": "sha256:f7e1f9f6ad47f3ba27da65bc6e620dc77df3b7b44145c26ccc6d69a635a6eede",
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:0b11e7fe5e1011a3fef4d8d7cee102470f552ab9e0922f7b7b726cfef1429a5a",
+            "sig": "ed25519:ulvTCMqbs0bo2cAmNlO6o5aJWOdz9d9zvyOzkHtDYxYhr2g40SvAYfpS2XqVu1QphctMGcl9S0disj4AI+26DA==",
+            "cursor": 4
+          },
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECF",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000b2",
+            "seq": 2,
+            "at": "2026-12-08T10:00:01.250Z",
+            "type": "sbx.ended",
+            "observer": "host:api",
+            "data": {
+              "reason": "deleted"
+            },
+            "prev": "sha256:14700f1ade5222605db7d901eb5edd610a90e81191db5ab345b29b5480bed240",
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:0aeb1114aedd4e5382c3f5b51d94c4d9e7e1203d71cab8c53aafdc4f7d9e7b92",
+            "sig": "ed25519:X/Sa9ZqWzxoE5GPkn7CRVaTe0aIfJIWD0hJoBoB57TONH2EHT5BW49eldhincpxBG/9hehAWB+DL0eLmIDMCCA==",
+            "cursor": 5
+          }
+        ],
+        "next": 5,
+        "kid": "7bd164acdd8fed54"
+      }
+    },
+    {
+      "about": "one type family, newest first, two at most",
+      "path": "/v1/wire?type=sbx.*&order=desc&limit=2",
+      "status": 200,
+      "body": {
+        "events": [
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECF",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000b2",
+            "seq": 2,
+            "at": "2026-12-08T10:00:01.250Z",
+            "type": "sbx.ended",
+            "observer": "host:api",
+            "data": {
+              "reason": "deleted"
+            },
+            "prev": "sha256:14700f1ade5222605db7d901eb5edd610a90e81191db5ab345b29b5480bed240",
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:0aeb1114aedd4e5382c3f5b51d94c4d9e7e1203d71cab8c53aafdc4f7d9e7b92",
+            "sig": "ed25519:X/Sa9ZqWzxoE5GPkn7CRVaTe0aIfJIWD0hJoBoB57TONH2EHT5BW49eldhincpxBG/9hehAWB+DL0eLmIDMCCA==",
+            "cursor": 5
+          },
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECC",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000b2",
+            "seq": 1,
+            "at": "2026-12-08T10:00:00.500Z",
+            "type": "sbx.created",
+            "observer": "host:api",
+            "actor": {
+              "kind": "apikey",
+              "id": "carol"
+            },
+            "data": {
+              "image": "node:22"
+            },
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:14700f1ade5222605db7d901eb5edd610a90e81191db5ab345b29b5480bed240",
+            "sig": "ed25519:vdgovixOLvC4ZCwNOeVYk9/cpzkf27ivTZ8elngTE7ppFbem9OhlzJ6221WH1o5bb3VpNeqcMWJeZXM/83ZRAg==",
+            "cursor": 2
+          }
+        ],
+        "next": 5,
+        "kid": "7bd164acdd8fed54"
+      }
+    },
+    {
+      "about": "one sandbox's events in seq order, after seq 1",
+      "path": "/v1/sandboxes/6f1c0d7e-0000-4000-8000-0000000000a1/wire?after=1",
+      "status": 200,
+      "body": {
+        "events": [
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECD",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000a1",
+            "seq": 2,
+            "at": "2026-12-08T10:00:00.750Z",
+            "type": "api.exec",
+            "observer": "host:api",
+            "intent": "fetch-pricing",
+            "actor": {
+              "kind": "apikey",
+              "id": "alice"
+            },
+            "data": {
+              "cmd": "curl https://prices.example.com/today",
+              "exit": 0,
+              "outcome": "exit 0"
+            },
+            "prev": "sha256:37d647ed902d030ca46c6471fd8b7fa760c008f91d71eb6a4830ecc4761dd373",
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:f7e1f9f6ad47f3ba27da65bc6e620dc77df3b7b44145c26ccc6d69a635a6eede",
+            "sig": "ed25519:P6IQvc85Kqci7YA2FsxNbDxy7Veb/lpV2VikGOH7qJfyoLRdekeWP0EPs+n8Lk8OHcJy5U1gyj8V5GY8Hc9fCQ==",
+            "cursor": 3
+          },
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECE",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000a1",
+            "seq": 3,
+            "at": "2026-12-08T10:00:01.000Z",
+            "type": "net.refused",
+            "observer": "host:egress",
+            "intent": "fetch-pricing",
+            "data": {
+              "host": "pastebin.com",
+              "port": 443,
+              "reason": "not_allowed"
+            },
+            "prev": "sha256:f7e1f9f6ad47f3ba27da65bc6e620dc77df3b7b44145c26ccc6d69a635a6eede",
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:0b11e7fe5e1011a3fef4d8d7cee102470f552ab9e0922f7b7b726cfef1429a5a",
+            "sig": "ed25519:ulvTCMqbs0bo2cAmNlO6o5aJWOdz9d9zvyOzkHtDYxYhr2g40SvAYfpS2XqVu1QphctMGcl9S0disj4AI+26DA==",
+            "cursor": 4
+          }
+        ],
+        "next": 3,
+        "kid": "7bd164acdd8fed54"
+      }
+    },
+    {
+      "about": "events under one intent",
+      "path": "/v1/wire?intent=fetch-pricing",
+      "status": 200,
+      "body": {
+        "events": [
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECD",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000a1",
+            "seq": 2,
+            "at": "2026-12-08T10:00:00.750Z",
+            "type": "api.exec",
+            "observer": "host:api",
+            "intent": "fetch-pricing",
+            "actor": {
+              "kind": "apikey",
+              "id": "alice"
+            },
+            "data": {
+              "cmd": "curl https://prices.example.com/today",
+              "exit": 0,
+              "outcome": "exit 0"
+            },
+            "prev": "sha256:37d647ed902d030ca46c6471fd8b7fa760c008f91d71eb6a4830ecc4761dd373",
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:f7e1f9f6ad47f3ba27da65bc6e620dc77df3b7b44145c26ccc6d69a635a6eede",
+            "sig": "ed25519:P6IQvc85Kqci7YA2FsxNbDxy7Veb/lpV2VikGOH7qJfyoLRdekeWP0EPs+n8Lk8OHcJy5U1gyj8V5GY8Hc9fCQ==",
+            "cursor": 3
+          },
+          {
+            "v": 1,
+            "id": "evt_01JF0000000000000000VECE",
+            "org": "org_a",
+            "sandbox": "6f1c0d7e-0000-4000-8000-0000000000a1",
+            "seq": 3,
+            "at": "2026-12-08T10:00:01.000Z",
+            "type": "net.refused",
+            "observer": "host:egress",
+            "intent": "fetch-pricing",
+            "data": {
+              "host": "pastebin.com",
+              "port": 443,
+              "reason": "not_allowed"
+            },
+            "prev": "sha256:f7e1f9f6ad47f3ba27da65bc6e620dc77df3b7b44145c26ccc6d69a635a6eede",
+            "kid": "7bd164acdd8fed54",
+            "hash": "sha256:0b11e7fe5e1011a3fef4d8d7cee102470f552ab9e0922f7b7b726cfef1429a5a",
+            "sig": "ed25519:ulvTCMqbs0bo2cAmNlO6o5aJWOdz9d9zvyOzkHtDYxYhr2g40SvAYfpS2XqVu1QphctMGcl9S0disj4AI+26DA==",
+            "cursor": 4
+          }
+        ],
+        "next": 4,
+        "kid": "7bd164acdd8fed54"
+      }
+    }
+  ]
+}

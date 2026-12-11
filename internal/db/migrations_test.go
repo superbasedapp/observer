@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -1203,6 +1204,193 @@ func TestMigration068Upgrade_67_then_68(t *testing.T) {
 	// Idempotency: re-running is a no-op.
 	if err := runMigrations(ctx, database); err != nil {
 		t.Fatalf("idempotent re-run: %v", err)
+	}
+}
+
+// TestMigrationToleranceDirective pins the parser for the declared-collision
+// directive: only a header COMMENT line counts, so a directive smuggled into
+// SQL text is ignored, and an empty declaration is not one.
+func TestMigrationToleranceDirective(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{
+			name: "declared",
+			body: "-- +observer:tolerate-error: duplicate column name: x\nALTER TABLE t ADD COLUMN x TEXT;",
+			want: "duplicate column name: x",
+		},
+		{
+			name: "declared after prose",
+			body: "-- 149: prose\n-- more prose\n-- +observer:tolerate-error: duplicate column name: y\nALTER TABLE t ADD COLUMN y TEXT;",
+			want: "duplicate column name: y",
+		},
+		{
+			name: "indented",
+			body: "\t-- +observer:tolerate-error: z\nSELECT 1;",
+			want: "z",
+		},
+		{
+			name: "no directive",
+			body: "-- prose only\nALTER TABLE t ADD COLUMN c TEXT;",
+			want: "",
+		},
+		{
+			name: "empty declaration ignored",
+			body: "-- +observer:tolerate-error:\nSELECT 1;",
+			want: "",
+		},
+		{
+			name: "not a comment",
+			body: "SELECT '-- +observer:tolerate-error: nope';\n",
+			want: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if got := migrationTolerance(tc.body); got != tc.want {
+				t.Fatalf("migrationTolerance() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestMigrationSiblingLineageTelemetryCollisionUpgrades is the regression pin
+// for the operator box's node store. That store was migrated to watermark 116
+// by the pre-upstream-sync fork lineage (ref
+// origin/backup/pre-upstream-sync-20261001), whose slots 115/116 hold the
+// telemetry rail THIS lineage carries as 148/149 — while this lineage's own
+// 115/116 (cloud_enrich_policy, session_annotations.title) never ran there.
+//
+// Without a declared tolerance the head-apply died at
+// F002_telemetry_staged_dedup.sql (the fork track, internal/db/forkmigrations) with "duplicate column name: dedup_key": a
+// store the fork had already brought to the SAME telemetry shape could never
+// reach this lineage's head, in any future release.
+//
+// Two facts make such a store recoverable, and the test pins both. (1) The
+// watermark is repaired first: it must equal the highest version whose effects
+// are PRESENT, which the catalog diff against a freshly migrated database
+// proves is 114 here (every object the fork's slots added is one this lineage
+// adds as 148/149; nothing from 115..147 exists). Left at the fork's 116, the
+// batch would start at 117 and stop on the table the skipped 115 owns — that
+// stop is honest and is why the rewind is the documented repair, not an
+// in-tree no-op. (2) With the watermark at 114 the replay reaches head, and
+// 149's re-statement of the fork's own column is the declared tolerance this
+// test then finds recorded.
+func TestMigrationSiblingLineageTelemetryCollisionUpgrades(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sibling-lineage.db")
+
+	// Raw open (no migrations) so the fixture can stop where the two lineages
+	// diverge.
+	dsn := "file:" + path + "?_pragma=busy_timeout(30000)&_pragma=foreign_keys(1)&_txlock=immediate"
+	database, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		t.Fatalf("sql.Open: %v", err)
+	}
+	defer database.Close()
+
+	entries, err := readMigrationEntries()
+	if err != nil {
+		t.Fatalf("readMigrationEntries: %v", err)
+	}
+	head := entries[len(entries)-1].version
+
+	// Everything up to the last slot both lineages agree on...
+	if _, err := database.ExecContext(ctx,
+		`CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		t.Fatalf("bootstrap schema_meta: %v", err)
+	}
+	for _, e := range entries {
+		if e.version > 114 {
+			continue
+		}
+		body, readErr := fs.ReadFile(migrations.Files, e.filename)
+		if readErr != nil {
+			t.Fatalf("read %s: %v", e.filename, readErr)
+		}
+		if _, err := database.ExecContext(ctx, string(body)); err != nil {
+			t.Fatalf("apply %s: %v", e.filename, err)
+		}
+	}
+	// ...then the fork's own 115/116 verbatim (identical shape to 148/149) and
+	// the watermark the fork's binary wrote.
+	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS telemetry_staged (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			install_id  TEXT NOT NULL,
+			seq         INTEGER NOT NULL,
+			event       TEXT NOT NULL,
+			payload     TEXT NOT NULL,
+			bytes       INTEGER NOT NULL DEFAULT 0,
+			created_at  TEXT NOT NULL,
+			UNIQUE(install_id, seq)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_telemetry_staged_created ON telemetry_staged(created_at)`,
+		`CREATE TABLE IF NOT EXISTS telemetry_state (
+			id             INTEGER PRIMARY KEY CHECK (id = 1),
+			install_id     TEXT,
+			next_seq       INTEGER NOT NULL DEFAULT 1,
+			dropped_count  INTEGER NOT NULL DEFAULT 0,
+			last_ack_seq   INTEGER NOT NULL DEFAULT 0,
+			last_batch_at  TEXT NOT NULL DEFAULT ''
+		)`,
+		`INSERT INTO telemetry_state (id) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM telemetry_state WHERE id = 1)`,
+		`ALTER TABLE telemetry_staged ADD COLUMN dedup_key TEXT NOT NULL DEFAULT ''`,
+		`CREATE INDEX IF NOT EXISTS idx_telemetry_staged_dedup ON telemetry_staged(install_id, event, dedup_key)`,
+	} {
+		if _, err := database.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("seed the sibling telemetry shape: %v", err)
+		}
+	}
+	// The fork left this store's watermark at ITS head (116) although the
+	// effects above stop at 114 — the repair sets the watermark back to the
+	// truth, which is what the operations runbook prescribes.
+	if _, err := database.ExecContext(ctx,
+		`INSERT INTO schema_meta(key, value) VALUES ('version', '114')
+		 ON CONFLICT(key) DO UPDATE SET value = excluded.value`); err != nil {
+		t.Fatalf("repair the watermark: %v", err)
+	}
+
+	// Non-vacuous fixture: the two objects this lineage's 115/116 own are
+	// absent, and the sibling's dedup_key is already there.
+	if tableExists(t, database, "cloud_enrich_policy") {
+		t.Fatal("cloud_enrich_policy present before the replay; fixture does not model the fork store")
+	}
+	if columnExists(t, database, "session_annotations", "title") {
+		t.Fatal("session_annotations.title present before the replay; fixture does not model the fork store")
+	}
+	if !columnExists(t, database, "telemetry_staged", "dedup_key") {
+		t.Fatal("telemetry_staged.dedup_key absent; fixture does not model the fork store")
+	}
+
+	if err := runMigrations(ctx, database); err != nil {
+		t.Fatalf("runMigrations on a sibling-lineage store: %v", err)
+	}
+	if v, err := Version(ctx, database); err != nil || v != head {
+		t.Fatalf("post-replay version = %d (err=%v), want %d", v, err, head)
+	}
+	if !tableExists(t, database, "cloud_enrich_policy") {
+		t.Error("the replayed 115 did not create cloud_enrich_policy")
+	}
+	if !columnExists(t, database, "session_annotations", "title") {
+		t.Error("the replayed 116 did not add session_annotations.title")
+	}
+	if !columnExists(t, database, "telemetry_staged", "dedup_key") ||
+		!indexExists(t, database, "idx_telemetry_staged_dedup") {
+		t.Error("telemetry dedup shape lost across the replay")
+	}
+	var recorded string
+	if err := database.QueryRowContext(ctx,
+		`SELECT value FROM schema_meta WHERE key = ?`,
+		toleratedMigrationKeyPrefix+"F002_telemetry_staged_dedup.sql").Scan(&recorded); err != nil {
+		t.Fatalf("tolerated collision was not recorded: %v", err)
+	}
+	if !strings.Contains(recorded, "duplicate column name") {
+		t.Errorf("recorded tolerance = %q, want the duplicate-column error", recorded)
 	}
 }
 

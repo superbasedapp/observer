@@ -576,6 +576,56 @@ type unenrolReport struct {
 	// that could not be done.
 	PolicyFamiliesReleased []string
 	PolicyFamiliesWarn     string
+	// Cleaned is what the leave cleanups other features own did
+	// (leaveCleanups), one plain line each.
+	Cleaned []string
+}
+
+// leaveCleanups are cleanups other features own, run after a leave's walk
+// succeeded with the config in force: each says what it did ("" for
+// nothing) or why it could not (a warning; the leave still completed).
+// SandHold's org connection registers one (sandbox_sandhold_orgstatus.go).
+var leaveCleanups []func(cfg config.Config) (string, error)
+
+// enrolCleanups are cleanups other features own, run after every enrolment
+// succeeds (runEnrolSequence: `observer org enroll` and Settings >
+// Enrolment alike), with the enrolment now in force (a switch to another
+// organization ends what was made through the former one). Each returns a
+// plain line to say ("" for none); an error is said as a warning and never
+// fails the enrolment.
+var enrolCleanups []func(cfg config.Config, enr *store.Enrolment) (string, error)
+
+// enrolCleanupLine is one line an enrol cleanup said: what it did, or why
+// it could not (warn; the enrolment itself stands).
+type enrolCleanupLine struct {
+	text string
+	warn bool
+}
+
+// runEnrolCleanups runs enrolCleanups after an enrolment and returns their
+// lines, for each surface to show (the CLI prints them, the dashboard shows
+// them as enrolment notes).
+func runEnrolCleanups(cfg config.Config, enr *store.Enrolment) []enrolCleanupLine {
+	var lines []enrolCleanupLine
+	for _, clean := range enrolCleanups {
+		if line, err := clean(cfg, enr); err != nil {
+			lines = append(lines, enrolCleanupLine{text: err.Error(), warn: true})
+		} else if line != "" {
+			lines = append(lines, enrolCleanupLine{text: line})
+		}
+	}
+	return lines
+}
+
+// printEnrolCleanups is the CLI's rendering of the enrol cleanups' lines.
+func printEnrolCleanups(out io.Writer, lines []enrolCleanupLine) {
+	for _, l := range lines {
+		if l.warn {
+			fmt.Fprintf(out, "Warn: %s\n", l.text)
+		} else {
+			fmt.Fprintln(out, l.text)
+		}
+	}
 }
 
 // unenrolLocalSteps are the rows of the conferred -> retired table that this
@@ -768,6 +818,19 @@ func performUnenrol(ctx context.Context, b orgBundle, configPath string, dropUns
 	} else {
 		rep.Routes = routes
 	}
+	// Other features' state tied to the enrolment that ended (a SandHold
+	// org connection), the same AFTER-the-walk rule. Best-effort.
+	if cfgErr == nil {
+		for _, clean := range leaveCleanups {
+			done, cerr := clean(cfg)
+			switch {
+			case cerr != nil:
+				rep.StepWarns = append(rep.StepWarns, cerr.Error())
+			case done != "":
+				rep.Cleaned = append(rep.Cleaned, done)
+			}
+		}
+	}
 	// T-728: turn the push switch off in the node's own config.toml, the
 	// same AFTER-the-walk rule. Best-effort: a failure is reported, never
 	// fails the leave.
@@ -838,6 +901,9 @@ func printUnenrolReport(out io.Writer, rep unenrolReport) {
 	}
 	if rep.AdmissionWarn != "" {
 		fmt.Fprintf(out, "Warning: %s\n", rep.AdmissionWarn)
+	}
+	for _, c := range rep.Cleaned {
+		fmt.Fprintln(out, c)
 	}
 	for _, w := range rep.StepWarns {
 		fmt.Fprintf(out, "Warning: a best-effort leave step did not finish (%s); the leave itself completed.\n", w)

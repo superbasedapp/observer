@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -907,7 +908,8 @@ func (g *Guard) newEngine(mode policy.Mode, extra []policy.Rule, overrides []pol
 		ReadFile:     g.fsSeam().hookFile,
 		// R-168 (lane cli-2): the registry's launcher verbs, so an agent
 		// running `observer claude` is asked like `observer launch`.
-		LaunchVerbs: launchVerbsForPolicy(),
+		LaunchVerbs:       launchVerbsForPolicy(),
+		LaunchVerbAliases: launchVerbAliasesForPolicy(),
 		// R-112 to R-114 (D-761): the daemon's per-project git alias
 		// table, so an alias that expands to a hook bypass is judged as
 		// what it runs.
@@ -1019,26 +1021,37 @@ func (g *Guard) RuleIDCount() int {
 // rare verdicts worth interrupting a human for; if the P0 soak shows
 // alert fatigue the threshold (not this mechanism) is the knob.
 func (g *Guard) MaybeAlert(v ActionVerdict) {
-	if g.notifier == nil || v.Verdict.RuleID == "" {
+	if g.notifier == nil {
 		return
+	}
+	if title, body, ok := g.alertText(v); ok {
+		g.notifier.Notify(title, body)
+	}
+}
+
+// alertText applies MaybeAlert's gates to one verdict and returns the
+// notification it would send. ok=false means no alert.
+func (g *Guard) alertText(v ActionVerdict) (title, body string, ok bool) {
+	if v.Verdict.RuleID == "" {
+		return "", "", false
 	}
 	// GuardError bypasses BOTH gates below — a genuine evaluation
 	// failure is always worth surfacing regardless of severity or a
 	// channel's own "already shown in-band" suppression (FIX-3).
 	if !v.GuardError {
 		if v.SuppressAlert {
-			return
+			return "", "", false
 		}
 		// Track B: an ENFORCED deny of an org-OVERRIDABLE rule always
 		// interrupts, whatever its severity — the developer can take
 		// this one, but only if they are told it happened and how. A
 		// hard deny keeps today's severity gate.
 		if !alertsRegardlessOfSeverity(v) && v.Verdict.Severity < g.alertMin {
-			return
+			return "", "", false
 		}
 	}
-	title := "Observer Guard: " + v.Verdict.RuleID + " " + v.Verdict.Decision.String()
-	body := v.Verdict.Reason
+	title = "Observer Guard: " + v.Verdict.RuleID + " " + v.Verdict.Decision.String()
+	body = v.Verdict.Reason
 	if v.Input.Tool != "" {
 		body = v.Input.Tool + ": " + body
 	}
@@ -1051,7 +1064,64 @@ func (g *Guard) MaybeAlert(v ActionVerdict) {
 	if link := RequestAccessLink(v); link != "" {
 		body += " Request: " + link
 	}
-	g.notifier.Notify(title, body)
+	return title, body, true
+}
+
+// maxAlertsPerBatch bounds the desktop notifications one ingest batch can
+// raise. Past it, a single summary notification names what was held back.
+const maxAlertsPerBatch = 5
+
+// MaybeAlertBatch is MaybeAlert for one ingest batch (the watcher's
+// post-hoc lane). Alert-worthy verdicts are grouped by (rule, decision):
+// each group raises ONE notification, labelled "xN" with the first
+// verdict's text when it covers several, and at most maxAlertsPerBatch
+// groups notify, the rest folding into one summary. Every verdict is
+// still persisted by the caller; only the desktop surface is bounded.
+// Defence in depth for the 2026-10-17 R-151 flood
+// (notes/incidents/2026-10-17-guard-r151-alert-flood.md), where hundreds
+// of identical flags reached the desktop as a wall of popups.
+func (g *Guard) MaybeAlertBatch(verdicts []ActionVerdict) {
+	if g.notifier == nil {
+		return
+	}
+	type group struct {
+		title, body string
+		n           int
+	}
+	var order []string
+	groups := map[string]*group{}
+	for i := range verdicts {
+		title, body, ok := g.alertText(verdicts[i])
+		if !ok {
+			continue
+		}
+		key := title // "Observer Guard: <rule> <decision>"
+		if gr, seen := groups[key]; seen {
+			gr.n++
+			continue
+		}
+		groups[key] = &group{title: title, body: body, n: 1}
+		order = append(order, key)
+	}
+	held, heldGroups := 0, 0
+	for i, key := range order {
+		gr := groups[key]
+		if i >= maxAlertsPerBatch {
+			held += gr.n
+			heldGroups++
+			continue
+		}
+		title := gr.title
+		if gr.n > 1 {
+			title += " x" + strconv.Itoa(gr.n)
+		}
+		g.notifier.Notify(title, gr.body)
+	}
+	if heldGroups > 0 {
+		g.notifier.Notify("Observer Guard: more findings",
+			strconv.Itoa(held)+" more findings across "+strconv.Itoa(heldGroups)+
+				" rules in this batch; see `observer guard report`.")
+	}
 }
 
 // alertsRegardlessOfSeverity is the exception table to the

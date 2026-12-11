@@ -404,6 +404,10 @@ var sandboxHostedSettingsInventory = map[string]adminHome{
 	// SBXD-7: an org may only keep the private ranges denied.
 	"allow_private_ranges": {Pin: "terminal.sandbox.hosted.allow_private_ranges"},
 	"guard_hooks":          {Pin: "terminal.sandbox.hosted.guard_hooks"},
+	// SandHold phase 3: the developer's ask for the gateway route; the
+	// organization's own switch is its sandbox gateway route setting on the
+	// org server (admin:aigateway), which no node body carries.
+	"model_route": {Local: "the developer's ask for the gateway model route; the organization's switch is its own sandbox gateway route setting on the org server, which a run asks for live"},
 	// The clone location (lane CLONE2, decision SBXD-5); its node home is
 	// the clone location field the panel mounts (sandboxHosted/).
 	"clone_where": {Pin: "terminal.sandbox.hosted.clone_where"},
@@ -424,7 +428,10 @@ var sandboxHostedSettingsInventory = map[string]adminHome{
 	"e2b":    {Floor: "allowed_regions"},
 	"modal":  {Floor: "allowed_regions"},
 	"vercel": {Floor: "allowed_regions"},
-	"docker": {Floor: "allowed_regions"},
+	// The SandHold row's table (template and box_binary): the node is the
+	// developer's own connection, so an org has no fleet-wide value.
+	"sandhold": {Local: "a template saved on the developer's own SandHold node and a machine path; the node is the one this machine connected to, so an org has no fleet-wide value"},
+	"docker":   {Floor: "allowed_regions"},
 	// InstaBox takes no region, so its table's region only ever resolves
 	// empty; the floor still governs it.
 	"instabox": {Floor: "allowed_regions"},
@@ -462,6 +469,9 @@ func TestSandboxHostedSettingsInventory(t *testing.T) {
 	typ := reflect.TypeOf(config.TerminalSandboxHostedConfig{})
 	for i := 0; i < typ.NumField(); i++ {
 		key := strings.SplitN(typ.Field(i).Tag.Get("toml"), ",", 2)[0]
+		if key == "-" {
+			continue // derived at load (LimitsSet), never a setting of its own
+		}
 		home, ok := sandboxHostedSettingsInventory[key]
 		if !ok {
 			t.Errorf("[terminal.sandbox.hosted].%s has no inventory row", key)

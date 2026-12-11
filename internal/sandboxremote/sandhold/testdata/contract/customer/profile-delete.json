@@ -1,0 +1,10 @@
+{
+  "name": "profile-delete",
+  "about": "Delete it with the version read.",
+  "method": "DELETE",
+  "path": "/v1/profiles/tools",
+  "headers": {
+    "If-Match": "\"2\""
+  },
+  "status": 204
+}

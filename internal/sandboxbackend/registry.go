@@ -42,6 +42,12 @@ const (
 	// org's validating front. Explicit-only and preview; offered only on a
 	// managed node whose verified sandbox body publishes the gateway.
 	BackendOpenShellOrg = "openshell-org"
+	// BackendSandHold is a SandHold node the user connected with `observer
+	// sandbox connect <node-url>` (SandHold notes 41 D2 and D3): a sandbox
+	// on the user's or their team's own SandHold node, reached through its
+	// public API. Explicit-only and beta (preview): built against SandHold's
+	// customer contract and fakes; the live register is owed (SANDHOLD-1).
+	BackendSandHold = "sandhold"
 	// BackendDockerSandboxes is Docker's cloud sandboxes (the Docker
 	// Agentic Platform's Sandboxes API; lane SBX-DOCKER): a hosted row,
 	// opt-in and beta. Docker's local `sbx` microVMs are a different
@@ -55,6 +61,12 @@ const (
 	// Daytona row), beta until a live receipt.
 	BackendDaytona = "daytona"
 )
+
+// sandHoldDocSource names the grounding of the sandhold row.
+const sandHoldDocSource = "SandHold control/README.md and control/internal/api handlers (native API /v1: device sign-in, whoami, targets, sandboxes, exec and its event stream, files, pty, keys), its customer contract vectors, and notes 41 (D2 to D5) and 42 (browser sign-in, client-side security findings); internal/sandboxremote/sandhold contract and httptest fake tests (no live node)"
+
+// sandHoldRegister names what the sandhold row still owes.
+const sandHoldRegister = "SANDHOLD-1: the full live register of the launch path on a SandHold node (sign-in, create, upload, capture relay, terminal, resize, keep-alive, teardown, leftover delete); the SandHold author's fork ran it live once on 2026-11-28, this port is tested against SandHold's contract and fakes only"
 
 // ConnectorSSH is the SSH connector id.
 const ConnectorSSH = "ssh"
@@ -1037,6 +1049,59 @@ var registry = map[string]Capability{
 		LifetimeCapSeconds: 86400,
 		Note:               "Daytona sandboxes (containers) on Daytona's machines, through Daytona's REST API and SSH access from Go (no SDK); beta: built from Daytona's documentation; one client-level smoke ran with a key on 2026-11-11, the register (REM-1 to REM-12 and REM-DAY-1 to REM-DAY-3) is owed. On the internet tier the box's network is your Daytona organization's tier policy (essential services only on Tier 1 and 2). No reattach.",
 	}, 86400, daytonaDocSource, "2026-11-11"),
+	// sandhold (SandHold notes 41 D2 and D3): a SandHold node the user
+	// connected by browser sign-in (`observer sandbox connect <node-url>`).
+	// The node offers several isolations (Shared, Shielded, Sealed, Vault),
+	// so the row's static class is the weakest one a node can offer
+	// (process, claimed): the probe's note names what this node offers, per
+	// isolation, in Observer's classes. A run is one more hosted vendor of
+	// the shared core, built against SandHold's documented API and fakes
+	// only (owed: SANDHOLD-1, the first live run).
+	BackendSandHold: {
+		ID: BackendSandHold, Label: "SandHold (your node)", Maturity: MaturityPreview, Phase: "P7",
+		Setup: []string{"sandhold-connect", "hosted-custody", "hosted-consent"},
+		Verification: []Verified{
+			{Host: HostLinux, Kind: vocab.VerifiedDoc, Source: sandHoldDocSource, Date: "2026-11-11", RegisterRef: sandHoldRegister},
+			{Host: HostWSL2, Kind: vocab.VerifiedDoc, Source: sandHoldDocSource, Date: "2026-11-11", RegisterRef: sandHoldRegister},
+		},
+		Iso: Isolation{
+			Class: vocab.ClassProcess, ClassSource: vocab.SourceClaimed,
+			Location: vocab.LocationRemote, Tenancy: TenancyPerRun,
+			Hosts: []HostKind{HostLinux, HostWSL2}, CrossesKernel: true,
+		},
+		// The node's public REST API, version 1 (/v1).
+		Control: Control{Interface: InterfaceRESTRemote, Stability: StabilityVendorPreview, Pins: DriverPins{RequiredMin: "1", TestedLow: "1", TestedHigh: "1"}},
+		// The node documents a WebSocket terminal with a resize control
+		// frame (GET /v1/sandboxes/{id}/pty) and no reattach: a session and
+		// its command end when the socket closes (contract terminal).
+		Term: Terminal{PTYOwner: PTYBackendExec, Resize: ResizeBackendAPI, Reattach: ReattachNone, RelayReattach: RelaySeparateStream, Transport: TransportExecStdio},
+		// The node enforces every tier: deny-by-default, an allow list
+		// (limited) or open; a name allowed but resolving to a private or
+		// metadata address gets no address (documented for limited).
+		Net:          hostedNet(vocab.SourceClaimed),
+		Capture:      Capture{Ceiling: vocab.CaptureFull, HookPath: HookRelay, Relay: RelayExecStdio},
+		ReadBack:     ReadBackProvider,
+		ExplicitOnly: true,
+		// The node's REST API creates a box with no terminal, writes and
+		// reads files, runs a whole command and extends a box's timeout,
+		// which is what an AI app's SDK sandbox needs (docs/sdk-sandbox.md).
+		AppBoxes: true,
+		// The node's client runs commands, writes files and reports the network
+		// and isolation a box really has (GET /v1/sandboxes/{id}), so the box
+		// assessment may use this row (sandhold.Box implements
+		// sandboxremote.PostureReader).
+		BoxAssess:        BoxAssess{Exec: true, Upload: true, NetReadBack: true, IsoReadBack: true},
+		KeystoreServices: []string{"sbo-sandbox-sandhold-v1"},
+		// The node's box runs the agent through the same hosted core as the
+		// vendor rows, so the same no-hook disclosure applies (H9).
+		Discloses: []Disclosure{DiscloseDataLeaves, DiscloseAccountLogin, DiscloseNoHookGating},
+		// No hard cap of Observer's: a box starts with
+		// [terminal.sandbox.sandhold].timeout_seconds (15 minutes) and is
+		// kept alive through the node's timeout API while its run is active,
+		// up to max_lifetime_seconds (a day by default; larger is allowed);
+		// the node's own maximum still applies.
+		Note: "Beta, used only when chosen by name (Use SandHold on the SandHold card, or `observer sandbox use sandhold`, puts it first in the enabled backends, so New Terminal starts on it); built against SandHold's customer contract, the full live register is still owed: a SandHold node you connect with Connect on the SandHold card in Terminals > Settings > Sandboxes or `observer sandbox connect <node-url>` (you approve this machine on the node's page; Observer keeps the key in this machine's keychain and sends it only to that node; SANDHOLD_URL and SANDHOLD_API_KEY win for CI). The note on this row says who you are signed in as and which isolation the node offers (Shared, Shielded, Sealed, Vault). A run creates a sandbox on the node at the isolation tier you pick in New Terminal, uploads the workspace after the same one-time consent as the other hosted sandboxes, runs the agent in the node's terminal with resize, relays capture on a second stream, and deletes the sandbox at the end; the terminal reports the isolation and network the node says the box got. A box lives 15 minutes and is kept alive while its run is active, up to a day ([terminal.sandbox.sandhold]); it is never paused. For an organization's isolation floor the box counts as no isolation, since what it gets is the node's own claim, so such a floor refuses it; this machine's min_isolation, your organization's SandHold floor and the tier you ask for are asked of the node, which must offer one at or above it, and a box the node reports with less is deleted and the run refused. Not offered: a root command in the box, and reattaching to an agent after a restart (the node ends a terminal's command when its connection goes); a box left behind is found by its run label and removed.",
+	},
 }
 
 // dockerSourceDocs names the grounding of the docker-sandboxes row.

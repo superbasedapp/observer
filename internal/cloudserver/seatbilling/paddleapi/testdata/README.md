@@ -14,3 +14,8 @@ response. They are NOT recordings of a live sandbox call: this lane had no
 network and no sandbox key (operator item C9). When the sandbox key exists,
 replace each file with a recorded sandbox response (redacted the same way)
 and keep the tests.
+
+Usage credits (v1.49.1, `credits.go`): `create_transaction_card.json` is a
+transaction for the $0 Usage account price, `charge_subscription.json` the
+subscription Paddle answers to a one-time charge; the `*_request.json`
+files are the bodies the client must send. Fictional, not recordings.

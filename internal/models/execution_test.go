@@ -10,6 +10,8 @@ func TestKnownExecutionLocation(t *testing.T) {
 		{ExecutionLocal, true},
 		{ExecutionVendorCloud, true},
 		{ExecutionCustomerWorker, true},
+		{ExecutionHostedSandbox, true},
+		{"hosted-sandbox", false},
 		{"", false},
 		{"cloud", false},
 		{"Local", false},
@@ -25,8 +27,8 @@ func TestKnownExecutionLocation(t *testing.T) {
 
 func TestExecutionLocationsIsACopy(t *testing.T) {
 	got := ExecutionLocations()
-	if len(got) != 3 {
-		t.Fatalf("ExecutionLocations() = %v, want the three kinds", got)
+	if len(got) != 4 {
+		t.Fatalf("ExecutionLocations() = %v, want the four kinds", got)
 	}
 	got[0] = "tampered"
 	if !KnownExecutionLocation(ExecutionLocal) {

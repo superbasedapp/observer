@@ -196,6 +196,10 @@ func resolveTerminalSandbox(cfg config.Config, binPath string, logger *slog.Logg
 
 func buildTerminalStack(ctx context.Context, cfg config.Config, database *sql.DB, logger *slog.Logger, nf *nodeFeaturesHandle) (*terminalStack, error) {
 	installEvidenceSealer(ctx, cfg, database, logger) // isolation.seal (evidence_seal.go); off: nothing
+	// The class each node said it made, on runs that still carry the row's
+	// floor (run_box_words.go); after the sealer, so a resealed digest is
+	// signed. Off the start path: the rows are few, the open must not wait.
+	go backfillBoxClasses(ctx, database, filepath.Dir(cfg.Observer.DBPath), logger)
 	// Leave the stack unbuilt on an OS with no in-process PTY backend (a
 	// native-Windows daemon). A nil stack is the honest "disabled" state: the
 	// dashboard "Launch here" button is hidden and the attach socket is not
@@ -380,6 +384,9 @@ func buildTerminalStack(ctx context.Context, cfg config.Config, database *sql.DB
 		// The DIRECT per-run exit seam: EndRunByHandle fires this once per run so
 		// the attach hub's correctness never rides the lossy status feed.
 		OnRunExit: hub.NotifyExit,
+		// Why a run nobody marked ended, from the note its helper left (a
+		// hosted launch refused before the agent started, run_end_note.go).
+		ExitReason: runEndNoteHook(filepath.Dir(cfg.Observer.DBPath)),
 		// B9: the sandbox workspace+wrap-argv seam (nil when disabled → a
 		// Sandbox:true FreshRequest fails closed with ErrSandboxUnavailable).
 		Sandboxer:            sandboxSeam,
@@ -586,7 +593,7 @@ func buildTerminalStack(ctx context.Context, cfg config.Config, database *sql.DB
 		sandboxedRunRows: terminalSandboxedRunRows(database),
 		observerDir:      filepath.Dir(cfg.Observer.DBPath),
 		liveSession:      liveSessionFor(database),
-		pending:          newPendingLaunchStore(),
+		pending:          newPendingLaunchStoreWith(cfg.Terminal.Launch.AutoConfirmAgent),
 		modelOffered:     launchModelOffered(database),
 		close: func() {
 			// Stop the discovery sweep FIRST — before ANY DB write below and before
@@ -732,7 +739,8 @@ func resumableSessionSet(runs []store.TerminalRunSummary) map[string][]string {
 		if c, ok := integration.For(r.Tool); !ok || c.Resume.Kind != integration.ResumeNative {
 			continue
 		}
-		switch r.EndReason {
+		code, _ := termrun.SplitEndReason(r.EndReason)
+		switch code {
 		case store.EndReasonResumed, store.EndReasonChildExit, store.EndReasonOrgFloorHooksDrifted,
 			store.EndReasonConsoleClosed, store.EndReasonDashboardStop, store.EndReasonCLIStop, store.EndReasonLaunchRefused, store.EndReasonStoppedOutside, store.EndReasonProcessGone:
 			continue // superseded, an exit, a stop, or ended by the org's floor: not resumable-by-restart
@@ -740,7 +748,7 @@ func resumableSessionSet(runs []store.TerminalRunSummary) map[string][]string {
 		// Accumulate EVERY eligible orphan for the session (newest first, since
 		// the input is newest-first), so a successful resume can supersede all of
 		// them, not merely the newest (round-4 multi-orphan finding).
-		if r.EndedAt == nil || r.EndReason == store.EndReasonDaemonShutdown {
+		if r.EndedAt == nil || code == store.EndReasonDaemonShutdown {
 			set[r.BestSessionID] = append(set[r.BestSessionID], r.RunID)
 		}
 	}
@@ -763,6 +771,7 @@ func (s *terminalStack) launchManager() *launchManagerAdapter {
 		sandboxProber: s.sandboxProber,
 		nf:            s.nf,
 		toolGate:      daemonToolGate,
+		boxWords:      sandboxBoxWordsSeam(s.observerDir),
 	}
 }
 

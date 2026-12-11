@@ -274,7 +274,7 @@ func firstNonEmpty(vals []string) string {
 // starting - POST-spam is bounded to one live setup op per kind); anything else
 // degrades to 500.
 func writeSetupSpawnErr(w http.ResponseWriter, err error) {
-	if errors.Is(err, ErrLaunchSetupInFlight) {
+	if errors.Is(err, ErrLaunchSetupInFlight) || errors.Is(err, ErrLaunchSetupOpen) {
 		writeErrStatus(w, err, http.StatusConflict)
 		return
 	}

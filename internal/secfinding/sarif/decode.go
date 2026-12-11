@@ -152,8 +152,23 @@ type wireLocation struct {
 	} `json:"physicalLocation"`
 }
 
+// Options tune one decode. The zero value is every cap in force (Decode).
+type Options struct {
+	// KeepAllResults lifts the run cap (MaxRuns), the per-run result cap
+	// (MaxResults) and the rule cap (MaxRules): every run, result and rule is
+	// decoded, so Run.Dropped counts only results that could not be read at all
+	// and Run.RulesDropped is always 0. The document is still bounded by MaxBytes
+	// and MaxDepth. A caller sets it only for a document it wrote itself (the box
+	// assessment's own findings file) or one of an engine it ran itself, never for
+	// a file a person or another tool handed over.
+	KeepAllResults bool
+}
+
 // Decode parses one SARIF document under the caps.
-func Decode(data []byte) (*Log, error) {
+func Decode(data []byte) (*Log, error) { return DecodeWith(data, Options{}) }
+
+// DecodeWith parses one SARIF document under the caps, as o relaxes them.
+func DecodeWith(data []byte, o Options) (*Log, error) {
 	if len(data) > MaxBytes {
 		return nil, ErrTooLarge
 	}
@@ -169,23 +184,23 @@ func Decode(data []byte) (*Log, error) {
 	}
 	out := &Log{Version: w.Version}
 	runs := w.Runs
-	if len(runs) > MaxRuns {
+	if len(runs) > MaxRuns && !o.KeepAllResults {
 		runs = runs[:MaxRuns]
 	}
 	for _, wr := range runs {
-		out.Runs = append(out.Runs, decodeRun(wr))
+		out.Runs = append(out.Runs, decodeRun(wr, o))
 	}
 	return out, nil
 }
 
-func decodeRun(wr wireRun) Run {
+func decodeRun(wr wireRun, o Options) Run {
 	d := wr.Tool.Driver
 	r := Run{Tool: Tool{Name: d.Name, Version: d.Version}}
 	if r.Tool.Version == "" {
 		r.Tool.Version = d.SemanticVer
 	}
 	rules := d.Rules
-	if len(rules) > MaxRules {
+	if len(rules) > MaxRules && !o.KeepAllResults {
 		r.RulesDropped = len(rules) - MaxRules
 		rules = rules[:MaxRules]
 	}
@@ -198,7 +213,7 @@ func decodeRun(wr wireRun) Run {
 		})
 	}
 	for i, raw := range wr.Results {
-		if i >= MaxResults {
+		if i >= MaxResults && !o.KeepAllResults {
 			r.Dropped = len(wr.Results) - MaxResults
 			break
 		}

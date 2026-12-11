@@ -221,9 +221,16 @@ func serverRows() []Component {
 				// /api/org/playground: the prompt playground (lane W3-PLAYGROUND,
 				// own row), off with the gateway.
 				"/api/org/playground",
+				// v1.49.1 SandHold phase 3: the hosted-box gateway route's node
+				// routes (per-run keys); its admin routes sit under
+				// /api/org/ai-gateway (internal/orgserver/sandholdgw).
+				"/api/agent/ai-gateway",
 			},
 			Packages: []string{
 				"internal/aigateway", "internal/aigateway/providerext", "internal/aigateway/gwhttp", "internal/aigateway/gwstore",
+				// The hosted-box gateway route: per-run keys for agents in
+				// SandHold boxes (v1.49.1 SandHold phase 3).
+				"internal/orgserver/sandholdgw",
 				// The wave-1 extension registry and the /metrics stub (AI
 				// gateway competitive build-out, lane W0.5-SEAMS).
 				"internal/aigateway/gwext", "internal/aigateway/gwmetrics",
@@ -519,6 +526,30 @@ func serverRows() []Component {
 			Reach:     ReachOf(StabilityStable),
 			Images:    img(ImageIn, ImageIn),
 			Note:      "Inert until the org's super admin publishes a body: an org that never authors one serves its nodes nothing (the pull's 404 not_supported). On a pooled host staff switch it per org with the availability envelope (reach off, named or cohort); every plan includes it.",
+		},
+		{
+			// SandHold sandbox nodes (v1.49.1 lane SH-P3): joining a node,
+			// its targets, the placement policy and the compute-time read.
+			// The code is linked with Agent Access (its requests sign with
+			// that key ring), so the row follows org.agentaccess's image
+			// cells. A row of its own so a pooled host switches it per
+			// tenant: preview reach, off in pooled until staff name the org
+			// through the availability envelope; a tenant then attaches to
+			// the node the host's platform organization joined
+			// ([platform] sandhold_org). The longer prefixes win over
+			// org.sandbox's /api/org/sandbox.
+			ID: "org.sandbox.sandhold", Class: ClassServer, Binary: BinaryOrg,
+			Title:         "SandHold sandbox nodes (org)",
+			About:         "Sandbox nodes the organization joins (or, on a hosted server, attaches to): their targets, the placement policy, members who may use them and the compute time each node reports.",
+			Levels:        l2Done,
+			Routes:        []string{"/api/org/sandbox/nodes", "/api/org/sandbox/members", "/api/org/sandbox/usage"},
+			Packages:      []string{"internal/orgserver/sandboxnode"},
+			DirectModules: []string{"github.com/google/uuid"},
+			Ledger:        []string{"SANDHOLD-POOLED-1"},
+			Stability:     StabilityPreview,
+			Reach:         ReachOf(StabilityPreview),
+			Images:        img(ImageOff, ImageOut),
+			Note:          "Linked with Agent Access (without it, -tags sbo_omit_org_agentaccess, the routes answer not in this image). On a single-org or dedicated server it is on whenever Agent Access is; on a pooled host it is off for every organization until staff name it in the availability envelope. Every plan includes it.",
 		},
 		{
 			// Security pillar Phase E (security plan 4.2, lane SEC-E): "off

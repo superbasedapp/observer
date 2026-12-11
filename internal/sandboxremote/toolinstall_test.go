@@ -97,6 +97,7 @@ func TestPlanToolInstallRules(t *testing.T) {
 	daytona, _ := VendorFor(VendorDaytona)
 	e2b, _ := VendorFor(VendorE2B)
 	vercel, _ := VendorFor(VendorVercel)
+	sandholdV, _ := VendorFor(VendorSandHold)
 	cases := []struct {
 		row      string
 		in       ToolInstallInput
@@ -110,6 +111,9 @@ func TestPlanToolInstallRules(t *testing.T) {
 		{"the default image lacks every installer", ToolInstallInput{ToolName: "Codex", Vendor: daytona, Tier: vocab.TierInternet, Options: []InstallOption{optNPM}}, InstallImageLacks, nil, []string{"Daytona's default image has no npm", "Codex", "Name a template"}},
 		{"install at first start (Daytona drops the npm way)", ToolInstallInput{ToolName: "OpenCode", Vendor: daytona, Tier: vocab.TierInternet, Options: []InstallOption{optNPM, optScript}}, "", []string{"script"}, nil},
 		{"install at first start (E2B keeps both, in order)", ToolInstallInput{ToolName: "OpenCode", Vendor: e2b, Tier: "", Options: []InstallOption{optNPM, optScript}}, "", []string{"npm", "script"}, nil},
+		// A SandHold profile is a setup, not an image with the tool: the
+		// tool still installs at first start.
+		{"install at first start (a SandHold profile)", ToolInstallInput{ToolName: "Codex", Vendor: sandholdV, Template: "tools", Tier: vocab.TierInternet, Options: []InstallOption{optNPM}}, "", []string{"npm"}, nil},
 	}
 	// The empty tier is not internet: the launch resolves it first (the
 	// hosted tier default); the plan takes the resolved tier.

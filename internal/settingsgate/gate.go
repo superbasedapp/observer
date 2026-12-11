@@ -64,8 +64,10 @@ var approvalPrefixes = []approvalPrefix{
 	{"security", CategoryGuard, "it changes the code security checks"},
 	{"terminal.launch", CategoryGuard, "it changes what an agent-started launch may start"},
 	{"observer.hooks", CategoryGuard, "it changes the gate hooks that let the guard judge agent actions"},
+	// The SDK sandbox's limits and backend (SDKSBX-7): an AI app's spend
+	// on sandbox boxes, and which node its files and code go to.
+	{"terminal.sandbox.apps", CategoryBudget, "it changes how much an AI app may spend on sandbox boxes and which backend holds them"},
 	{"org_client.share", CategorySharing, "it changes what this machine shares with your organization"},
-	{"aggregate_share", CategorySharing, "it changes what this machine shares off the machine"},
 	{"observability.store_content", CategoryCapture, "it changes whether an app's prompt and response bodies are kept"},
 	{"observer.process.network.capture_bodies", CategoryCapture, "it changes whether network bodies are captured"},
 	{"observability.egress", CategoryEgress, "it changes where an app's model requests are routed"},

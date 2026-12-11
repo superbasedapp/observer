@@ -1,0 +1,179 @@
+{
+  "about": "A run of one sandbox's events signed by the test key (ed25519 seed = SHA-256(\"sandhold-wire-test-vector\")). canonical is the exact bytes hashed and signed; each event's prev is the hash before it. control/internal/wire and conformance/wire/verify_ref.py both verify this file.",
+  "publicKey": "ed25519:jDvkj6H+kZTMlSHGnoCY5Dg/63sF1llSBKltaXXYBV4=",
+  "keyId": "7bd164acdd8fed54",
+  "head": "sha256:d2e261db247e53a011e86df89d1e60a4b9dca537cea738cdfb814fa250dcaecd",
+  "events": [
+    {
+      "event": {
+        "v": 1,
+        "id": "evt_01JF000000000000000000000B",
+        "org": "org_acme",
+        "sandbox": "6f1c0d7e-0000-4000-8000-000000000001",
+        "space": "globex",
+        "seq": 1,
+        "at": "2026-12-08T10:00:00.250Z",
+        "type": "sbx.created",
+        "observer": "host:api",
+        "actor": {
+          "kind": "apikey",
+          "id": "key_1",
+          "tool": "e2b-sdk"
+        },
+        "data": {
+          "image": "python:3.13-slim"
+        },
+        "kid": "7bd164acdd8fed54",
+        "hash": "sha256:e4f1513230a8c8102c38b39ce37ee1f50f5ff9c5148cafb093de2f5e08245f85",
+        "sig": "ed25519:MG1ylfu1SAPRwQ5DtesnqR4pbo5b/Q2vsrS/Xz+TiAZ5XA2sNOBLp/m35yBC7cLT0aGDERNP6w38U4rgd0nIAw=="
+      },
+      "canonical": "{\"actor\":{\"id\":\"key_1\",\"kind\":\"apikey\",\"tool\":\"e2b-sdk\"},\"at\":\"2026-12-08T10:00:00.250Z\",\"data\":{\"image\":\"python:3.13-slim\"},\"id\":\"evt_01JF000000000000000000000B\",\"kid\":\"7bd164acdd8fed54\",\"observer\":\"host:api\",\"org\":\"org_acme\",\"sandbox\":\"6f1c0d7e-0000-4000-8000-000000000001\",\"seq\":1,\"space\":\"globex\",\"type\":\"sbx.created\",\"v\":1}"
+    },
+    {
+      "event": {
+        "v": 1,
+        "id": "evt_01JF000000000000000000000C",
+        "org": "org_acme",
+        "sandbox": "6f1c0d7e-0000-4000-8000-000000000001",
+        "space": "globex",
+        "seq": 2,
+        "at": "2026-12-08T10:00:00.500Z",
+        "type": "sbx.ready",
+        "observer": "host:api",
+        "data": {
+          "isolation": "shielded",
+          "ms": 412.5,
+          "network": "limited",
+          "start": "warm"
+        },
+        "prev": "sha256:e4f1513230a8c8102c38b39ce37ee1f50f5ff9c5148cafb093de2f5e08245f85",
+        "kid": "7bd164acdd8fed54",
+        "hash": "sha256:7c3e664102762b3e08a7f706f8571e564fc5a90008a70e11b781b8b14dc231aa",
+        "sig": "ed25519:WsuOPlAp7IrtrEqI1PU/d3M+NMjWIu1bD500VvV/7Mo5OWSYlockqv/kxeyVkfkqJkoXdPLL8SYKs2OYiwAfBg=="
+      },
+      "canonical": "{\"at\":\"2026-12-08T10:00:00.500Z\",\"data\":{\"isolation\":\"shielded\",\"ms\":412.5,\"network\":\"limited\",\"start\":\"warm\"},\"id\":\"evt_01JF000000000000000000000C\",\"kid\":\"7bd164acdd8fed54\",\"observer\":\"host:api\",\"org\":\"org_acme\",\"prev\":\"sha256:e4f1513230a8c8102c38b39ce37ee1f50f5ff9c5148cafb093de2f5e08245f85\",\"sandbox\":\"6f1c0d7e-0000-4000-8000-000000000001\",\"seq\":2,\"space\":\"globex\",\"type\":\"sbx.ready\",\"v\":1}"
+    },
+    {
+      "event": {
+        "v": 1,
+        "id": "evt_01JF000000000000000000000D",
+        "org": "org_acme",
+        "sandbox": "6f1c0d7e-0000-4000-8000-000000000001",
+        "space": "globex",
+        "seq": 3,
+        "at": "2026-12-08T10:00:00.750Z",
+        "type": "api.exec",
+        "observer": "host:api",
+        "intent": "fetch-pricing",
+        "actor": {
+          "kind": "token",
+          "id": "alice"
+        },
+        "data": {
+          "cmd": "curl -u admin:[redacted:basic-auth] https://prices.example.com/ünï",
+          "exit": 0,
+          "outcome": "exit 0"
+        },
+        "redactions": 1,
+        "prev": "sha256:7c3e664102762b3e08a7f706f8571e564fc5a90008a70e11b781b8b14dc231aa",
+        "kid": "7bd164acdd8fed54",
+        "hash": "sha256:f7ba654e01905e666ec07dccc80a94f0e58cb119d2620281e7425202cc214692",
+        "sig": "ed25519:jKsBwp7JubOSp1opbpQ2yt83J41m9qU7U4I/QcRpsID6227qf3yDFkhPp6QMyN+dr4CHPCSEVQSlFp3ZsKIWBA=="
+      },
+      "canonical": "{\"actor\":{\"id\":\"alice\",\"kind\":\"token\"},\"at\":\"2026-12-08T10:00:00.750Z\",\"data\":{\"cmd\":\"curl -u admin:[redacted:basic-auth] https://prices.example.com/ünï\",\"exit\":0,\"outcome\":\"exit 0\"},\"id\":\"evt_01JF000000000000000000000D\",\"intent\":\"fetch-pricing\",\"kid\":\"7bd164acdd8fed54\",\"observer\":\"host:api\",\"org\":\"org_acme\",\"prev\":\"sha256:7c3e664102762b3e08a7f706f8571e564fc5a90008a70e11b781b8b14dc231aa\",\"redactions\":1,\"sandbox\":\"6f1c0d7e-0000-4000-8000-000000000001\",\"seq\":3,\"space\":\"globex\",\"type\":\"api.exec\",\"v\":1}"
+    },
+    {
+      "event": {
+        "v": 1,
+        "id": "evt_01JF000000000000000000000E",
+        "org": "org_acme",
+        "sandbox": "6f1c0d7e-0000-4000-8000-000000000001",
+        "space": "globex",
+        "seq": 4,
+        "at": "2026-12-08T10:00:01.000Z",
+        "type": "net.refused",
+        "observer": "host:egress",
+        "intent": "fetch-pricing",
+        "data": {
+          "comm": "python3",
+          "host": "pastebin.com",
+          "pid": 412,
+          "port": 443,
+          "reason": "not_allowed"
+        },
+        "prev": "sha256:f7ba654e01905e666ec07dccc80a94f0e58cb119d2620281e7425202cc214692",
+        "kid": "7bd164acdd8fed54",
+        "hash": "sha256:eca1f79eaa383b4e73a6d139ff0feafa0e56ff0db7594598862881a5281eb37e",
+        "sig": "ed25519:A2lER4ecInw2180+LX+oS+ysLvrVoTV91PhtWekfvR1G1mIWLYSBXKIgLvaVD9vf3VlJ80oWrfwQieGZ/qQeDQ=="
+      },
+      "canonical": "{\"at\":\"2026-12-08T10:00:01.000Z\",\"data\":{\"comm\":\"python3\",\"host\":\"pastebin.com\",\"pid\":412,\"port\":443,\"reason\":\"not_allowed\"},\"id\":\"evt_01JF000000000000000000000E\",\"intent\":\"fetch-pricing\",\"kid\":\"7bd164acdd8fed54\",\"observer\":\"host:egress\",\"org\":\"org_acme\",\"prev\":\"sha256:f7ba654e01905e666ec07dccc80a94f0e58cb119d2620281e7425202cc214692\",\"sandbox\":\"6f1c0d7e-0000-4000-8000-000000000001\",\"seq\":4,\"space\":\"globex\",\"type\":\"net.refused\",\"v\":1}"
+    },
+    {
+      "event": {
+        "v": 1,
+        "id": "evt_01JF000000000000000000000F",
+        "org": "org_acme",
+        "sandbox": "6f1c0d7e-0000-4000-8000-000000000001",
+        "space": "globex",
+        "seq": 5,
+        "at": "2026-12-08T10:00:01.250Z",
+        "type": "secret.swapped",
+        "observer": "host:egress",
+        "data": {
+          "count": 3,
+          "host": "api.github.com",
+          "name": "GITHUB_TOKEN"
+        },
+        "prev": "sha256:eca1f79eaa383b4e73a6d139ff0feafa0e56ff0db7594598862881a5281eb37e",
+        "kid": "7bd164acdd8fed54",
+        "hash": "sha256:c4da7a02654f0c39324a7d4693ee39fefc693da1a97b0a421e652f8d4eacb826",
+        "sig": "ed25519:DWI8V4y0lyF6SXRe1iHr/22kEgsA6BGAOoegedqMcSy2eKxFLtt8PwhEp3AJeyK8iFB6KlZezeSX6fEXTzuSDw=="
+      },
+      "canonical": "{\"at\":\"2026-12-08T10:00:01.250Z\",\"data\":{\"count\":3,\"host\":\"api.github.com\",\"name\":\"GITHUB_TOKEN\"},\"id\":\"evt_01JF000000000000000000000F\",\"kid\":\"7bd164acdd8fed54\",\"observer\":\"host:egress\",\"org\":\"org_acme\",\"prev\":\"sha256:eca1f79eaa383b4e73a6d139ff0feafa0e56ff0db7594598862881a5281eb37e\",\"sandbox\":\"6f1c0d7e-0000-4000-8000-000000000001\",\"seq\":5,\"space\":\"globex\",\"type\":\"secret.swapped\",\"v\":1}"
+    },
+    {
+      "event": {
+        "v": 1,
+        "id": "evt_01JF000000000000000000000G",
+        "org": "org_acme",
+        "sandbox": "6f1c0d7e-0000-4000-8000-000000000001",
+        "space": "globex",
+        "seq": 6,
+        "at": "2026-12-08T10:00:01.500Z",
+        "type": "res.sample",
+        "observer": "host:cgroup",
+        "data": {
+          "cpuPct": 37.25,
+          "memBytes": 104857600,
+          "pids": 7
+        },
+        "prev": "sha256:c4da7a02654f0c39324a7d4693ee39fefc693da1a97b0a421e652f8d4eacb826",
+        "kid": "7bd164acdd8fed54",
+        "hash": "sha256:f341ee9e1d90dbfe60084dac5eeef6ba192abea1bba723009f65ed320f709c4c",
+        "sig": "ed25519:yxqNqeR+G71yC4AO/Vh9KIw2Rhn4/zpjhSbycosHPS9OOUtTFq8j3brEEAZWS+m7gw3j2S1H73HrazeC89ZHDg=="
+      },
+      "canonical": "{\"at\":\"2026-12-08T10:00:01.500Z\",\"data\":{\"cpuPct\":37.25,\"memBytes\":104857600,\"pids\":7},\"id\":\"evt_01JF000000000000000000000G\",\"kid\":\"7bd164acdd8fed54\",\"observer\":\"host:cgroup\",\"org\":\"org_acme\",\"prev\":\"sha256:c4da7a02654f0c39324a7d4693ee39fefc693da1a97b0a421e652f8d4eacb826\",\"sandbox\":\"6f1c0d7e-0000-4000-8000-000000000001\",\"seq\":6,\"space\":\"globex\",\"type\":\"res.sample\",\"v\":1}"
+    },
+    {
+      "event": {
+        "v": 1,
+        "id": "evt_01JF000000000000000000000H",
+        "org": "org_acme",
+        "sandbox": "6f1c0d7e-0000-4000-8000-000000000001",
+        "space": "globex",
+        "seq": 7,
+        "at": "2026-12-08T10:00:01.750Z",
+        "type": "sbx.ended",
+        "observer": "host:api",
+        "data": {
+          "reason": "deleted"
+        },
+        "prev": "sha256:f341ee9e1d90dbfe60084dac5eeef6ba192abea1bba723009f65ed320f709c4c",
+        "kid": "7bd164acdd8fed54",
+        "hash": "sha256:d2e261db247e53a011e86df89d1e60a4b9dca537cea738cdfb814fa250dcaecd",
+        "sig": "ed25519:zsSIgNGGGwA6hSnY4OsJXLiNpOm8PHMTdyHaMT3ayg4YC2a2RoEtECWK3Y1nnr+1LmK1JzyUZ2xaOB9t8ZzbDw=="
+      },
+      "canonical": "{\"at\":\"2026-12-08T10:00:01.750Z\",\"data\":{\"reason\":\"deleted\"},\"id\":\"evt_01JF000000000000000000000H\",\"kid\":\"7bd164acdd8fed54\",\"observer\":\"host:api\",\"org\":\"org_acme\",\"prev\":\"sha256:f341ee9e1d90dbfe60084dac5eeef6ba192abea1bba723009f65ed320f709c4c\",\"sandbox\":\"6f1c0d7e-0000-4000-8000-000000000001\",\"seq\":7,\"space\":\"globex\",\"type\":\"sbx.ended\",\"v\":1}"
+    }
+  ]
+}

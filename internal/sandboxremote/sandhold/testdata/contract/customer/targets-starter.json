@@ -1,0 +1,91 @@
+{
+  "name": "targets-starter",
+  "about": "A Starter account sees only the tiers its grant allows (sealed by default: Shared and Shielded share the host kernel; Shared, Shielded and Vault after a card check), and starter says so: never an open network (an open network asked for gets the starter allow list).",
+  "method": "GET",
+  "path": "/v1/targets",
+  "status": 200,
+  "response": {
+    "starter": {
+      "grant": "starter",
+      "isolation": "sealed",
+      "openNetwork": false,
+      "tiers": [
+        "sealed"
+      ]
+    },
+    "targets": [
+      {
+        "about": {
+          "benefits": [
+            "A separate kernel in user space (gVisor): the host kernel's attack surface is cut",
+            "Fastest cold start of SandHold's engines (about <span>); warm about <span>"
+          ],
+          "limits": [
+            "Open network on this node: no allow list is enforced here",
+            "Some system calls are unsupported or slower (heavy file and network I/O)"
+          ],
+          "maker": "SandHold",
+          "title": "SandHold Sealed"
+        },
+        "capabilities": {
+          "egressAllowlist": false,
+          "isolation": "user-kernel",
+          "pty": true,
+          "runtime": "gVisor (runsc, KVM platform)",
+          "separateKernel": true
+        },
+        "confirmedAt": "<time>",
+        "heavy": true,
+        "id": "gvisor",
+        "kind": "local",
+        "limits": {},
+        "name": "gvisor",
+        "product": "sandhold",
+        "sandboxes": 0,
+        "scope": "sb",
+        "size": {
+          "cpu": "1",
+          "memory": "1Gi"
+        },
+        "state": "active",
+        "tier": "sealed",
+        "tierMeans": "its own kernel in user space",
+        "tierRank": 3
+      }
+    ],
+    "tiers": [
+      {
+        "bestFor": "Code you or your team wrote: quick scripts and checks, where starting in milliseconds matters most",
+        "means": "a jailed process on the host's kernel",
+        "rank": 1,
+        "tier": "shared",
+        "title": "Shared",
+        "tradeOff": "Shares the host's kernel: a flaw in that kernel reaches the host"
+      },
+      {
+        "bestFor": "Code an AI wrote, or code nobody has reviewed: tests and builds that need a full image",
+        "means": "a hardened container on the host's kernel",
+        "rank": 2,
+        "tier": "shielded",
+        "title": "Shielded",
+        "tradeOff": "Still on the host's kernel, behind the container's filters"
+      },
+      {
+        "bestFor": "Code from a stranger, or code that may be hostile: a bug in the host's kernel is out of its reach",
+        "means": "its own kernel in user space",
+        "rank": 3,
+        "tier": "sealed",
+        "title": "Sealed",
+        "tradeOff": "Some system calls are slower or unsupported"
+      },
+      {
+        "bestFor": "Hostile code that also needs the open internet, or work that must stay furthest from the host and from other sandboxes",
+        "means": "its own kernel in a virtual machine",
+        "rank": 4,
+        "tier": "vault",
+        "title": "Vault",
+        "tradeOff": "The slowest cold start, and more memory per sandbox"
+      }
+    ]
+  }
+}

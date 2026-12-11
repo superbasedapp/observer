@@ -64,7 +64,9 @@ export function TruncatedPath({
         // text-left keeps the (LTR) content left-aligned even though
         // the base direction is RTL for ellipsis placement.
         className={clsx(
-          "block min-w-0 cursor-help truncate text-left focus:outline-none",
+          // A tab stop (keyboard users reach the full path's tooltip), so it
+          // shows where focus is: an inset accent outline, not nothing.
+          "block min-w-0 cursor-help truncate text-left focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent",
           className,
         )}
       >

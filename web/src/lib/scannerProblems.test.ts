@@ -55,6 +55,7 @@ const RULE_CASES: {
   { reason: "remote_unavailable", outcome: "not_scanned", kind: "failing", words: /online package data/, tab: "coverage" },
   { reason: "no_ecosystem_scanned", outcome: "not_scanned", kind: "failing", words: /could not check any/, tab: "coverage" },
   { reason: "budget_exceeded", outcome: "failed", kind: "failing", words: /time or output limit/, tab: "projects" },
+  { reason: "output_cap", outcome: "failed", kind: "failing", words: /printed more than its output limit, so none of its findings are listed/, tab: "projects" },
   { reason: "engine_failed", outcome: "failed", kind: "failing", words: /failed while scanning/, tab: "projects" },
   { reason: "no_packages", outcome: "not_scanned", kind: "none" },
 ];

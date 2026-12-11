@@ -280,6 +280,12 @@ func (l *ptyLauncher) Spawn(req termsvc.LaunchRequest) (string, error) {
 		// output (ruling P-175) unless [terminal.sandbox].allow_osc52_clipboard.
 		StripOSC52: sandboxStripsOSC52(req.Sandboxed, req.SandboxAllowOSC52),
 	}
+	if req.Sandboxed {
+		// A driver whose helper must finish work after its terminal closes
+		// (a hosted box's teardown) gets a longer bounded kill grace; every
+		// other launch keeps termsession's default.
+		spec.KillGrace = sandboxKillGraceFor(req.WrapArgv)
+	}
 	if len(req.SSHArgv) > 0 {
 		// An outbound SSH remote-system session (plan §2). Like SpecShell it
 		// runs no `observer <sub>` at all — SpecSSH carries its own

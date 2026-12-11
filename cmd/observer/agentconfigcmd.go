@@ -235,7 +235,7 @@ func newAgentConfigInspectCmd(configPath *string) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&tool, "tool", "", "Tool id (see `observer agent-config inspect`)")
+	cmd.Flags().StringVar(&tool, "tool", "", "Tool id (see 'observer agent-config inspect')")
 	cmd.Flags().StringVar(&project, "project", "", "Project root (adds the tool's project files)")
 	cmd.Flags().BoolVar(&asJSON, "json", false, "Print JSON")
 	cmd.Flags().BoolVar(&all, "all", false, "List every catalogued setting, not only the ones set somewhere")

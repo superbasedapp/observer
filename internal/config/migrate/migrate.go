@@ -104,6 +104,32 @@ var steps = []step{
 			{from: k("org_client", "share", "obs_eval_summary"), to: k("org_client", "share", "obs", "eval_summary"), note: "moved to org_client.share.obs.eval_summary (flat alias removed)"},
 		},
 	},
+	{
+		// The anonymous monthly totals (the opt-in aggregate rail) were
+		// retired in v1.49.1 (decisions log L-476): `observer aggregate`,
+		// the You page card and the [aggregate_share] struct are gone, so
+		// the loader ignores the section (BurntSushi skips orphan keys, no
+		// warning). Default() seeded endpoint, so every full re-marshal
+		// wrote the whole section into the file even on a machine that
+		// never opted in; this step strips it durably. Removal only: there
+		// is no replacement key. The node-local aggregate_submissions and
+		// aggregate_consent tables (migration 062) stay in the database.
+		version: 6,
+		renames: []rename{
+			{from: k("aggregate_share", "enabled"), to: nil, note: "removed (anonymous monthly totals retired in v1.49.1)"},
+			{from: k("aggregate_share", "endpoint"), to: nil, note: "removed (anonymous monthly totals retired in v1.49.1)"},
+			{from: k("aggregate_share", "allow_custom_endpoint"), to: nil, note: "removed (anonymous monthly totals retired in v1.49.1)"},
+		},
+	},
+}
+
+// hollowTables are the tables Apply drops once a removal leaves them with
+// no keys, so a stripped file keeps no empty header. A data row per retired
+// table, never new control flow.
+var hollowTables = [][]string{
+	k("compression", "code_graph"),
+	k("intelligence", "code_graph"),
+	k("aggregate_share"),
 }
 
 func k(segs ...string) []string { return segs }
@@ -247,8 +273,9 @@ func Apply(text string) (Result, error) {
 	for _, u := range upserts {
 		doc.upsertScalar(u.path, u.rhs)
 	}
-	doc.dropEmptyTable(k("compression", "code_graph"))
-	doc.dropEmptyTable(k("intelligence", "code_graph"))
+	for _, t := range hollowTables {
+		doc.dropEmptyTable(t)
+	}
 	doc.upsertScalar(configVersionPath, strconv.Itoa(latest))
 	changes = append(changes, Change{From: dottedPath(configVersionPath), Kind: "stamp", Note: "config_version = " + strconv.Itoa(latest)})
 

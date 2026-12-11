@@ -557,7 +557,14 @@ func newSecurityScanTrivyDBCmd() *cobra.Command {
 
 func openTrivyDBEnv(cmd *cobra.Command) (*depsScanEnv, error) {
 	configPath, _ := cmd.Flags().GetString("config")
-	e, err := openDepsScanEnv(cmd.Context(), configPath)
+	return openTrivyDBEnvAt(cmd.Context(), configPath)
+}
+
+// openTrivyDBEnvAt opens the env of the trivy-db verbs (and of the
+// dashboard's POST /api/security/scanners/trivydb/refresh): the deps env,
+// refused unless the Trivy image driver is selected.
+func openTrivyDBEnvAt(ctx context.Context, configPath string) (*depsScanEnv, error) {
+	e, err := openDepsScanEnv(ctx, configPath)
 	if err != nil {
 		return nil, err
 	}

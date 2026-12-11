@@ -722,6 +722,18 @@ func runMigrationsWait(ctx context.Context, db *sql.DB, lockWait time.Duration) 
 // table, so tests can drive it with synthetic lineages. Every entry point
 // (Open, runMigrations, runMigrationsWait) reaches it.
 func runMigrationsFrom(ctx context.Context, db *sql.DB, lockWait time.Duration, source fs.FS, late []migplan.LateStep) error {
+	// Live-DB test isolation gate (task #17), pinned at this seam by
+	// tests/invariant; runMigrationsTracks checks again for its own callers.
+	if err := GuardLiveDBHandle(ctx, db); err != nil {
+		return err
+	}
+	return runMigrationsTracks(ctx, db, lockWait, source, late, forkTrackFor(source))
+}
+
+// runMigrationsTracks is runMigrationsFrom with an explicit fork-owned track
+// (private fork, forklineage.go; nil runs none), so tests can stage a later
+// upstream lineage under this build's fork track.
+func runMigrationsTracks(ctx context.Context, db *sql.DB, lockWait time.Duration, source fs.FS, late []migplan.LateStep, forkTrack fs.FS) error {
 	// Live-DB test isolation gate, handle form (incident "task #17"). Open is
 	// not the only route here: a caller can build a raw database/sql handle
 	// and call this runner directly (migrations_test.go does exactly that), so
@@ -752,7 +764,7 @@ func runMigrationsFrom(ctx context.Context, db *sql.DB, lockWait time.Duration, 
 	// authoritative locked path and the concurrent-first-migration race the
 	// lock guards against is unaffected. A pre-ledger database takes the
 	// locked path exactly once, to record its ledger.
-	if plan, err := sqliteledger.Plan(ctx, db, embedded, late); err == nil && plan.Noop() {
+	if plan, err := sqliteledger.Plan(ctx, db, embedded, late); err == nil && plan.Noop() && !forkTrackPending(ctx, db, forkTrack) {
 		return nil
 	}
 
@@ -794,6 +806,13 @@ func runMigrationsFrom(ctx context.Context, db *sql.DB, lockWait time.Duration, 
 		}
 	}()
 
+	// Private fork: rewind a store that an older fork build migrated under
+	// numbers upstream later reused, so upstream's steps run
+	// (forklineage.go). It runs inside the lock and the batch's transaction.
+	if err := reconcileForkLineage(ctx, conn); err != nil {
+		return err
+	}
+
 	// Re-plan INSIDE the lock so we observe any commits that landed while
 	// we were waiting on BEGIN IMMEDIATE.
 	plan, err := sqliteledger.Plan(ctx, conn, embedded, late)
@@ -813,12 +832,110 @@ func runMigrationsFrom(ctx context.Context, db *sql.DB, lockWait time.Duration, 
 	}); err != nil {
 		return fmt.Errorf("db.runMigrations: %w", err)
 	}
+	// Private fork: the fork-owned track runs after upstream's steps, in the
+	// same transaction (forklineage.go).
+	if err := applyForkTrack(ctx, conn, forkTrack); err != nil {
+		return err
+	}
 
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("db.runMigrations: commit: %w", err)
 	}
 	committed = true
 	return nil
+}
+
+// forkTolerances is the closed list of fork-track files allowed a declared
+// tolerance (toleranceDirectivePrefix), each with the exact error text it
+// declares (lead ruling B6, 2026-12-10; review MIG-1 scenario 8). The
+// directive is a fork-track semantic only: the numbered lineage's runner
+// never reads it, and a fork-track file that declares a tolerance not listed
+// here is refused before it runs. A new entry is a reviewed edit naming the
+// sibling lineage it repairs; tests/invariant/migrations_pin_test.go pins the
+// same list and refuses the directive in every numbered node migration.
+var forkTolerances = map[string]string{
+	// The telemetry rail's dedup column, which a store migrated by the
+	// fork's earlier telemetry-rail branch already holds (the file's header).
+	"F002_telemetry_staged_dedup.sql": "duplicate column name: dedup_key",
+}
+
+// execForkStep executes one fork-track file's SQL on conn, honouring the
+// file's declared tolerance when forkTolerances lists it with that text.
+func execForkStep(ctx context.Context, conn *sql.Conn, filename, body string) error {
+	tolerance := migrationTolerance(body)
+	if tolerance != "" && forkTolerances[filename] != tolerance {
+		return fmt.Errorf("exec %s: it declares the tolerance %q, which is not in the closed list (forkTolerances)", filename, tolerance)
+	}
+	if _, err := conn.ExecContext(ctx, body); err != nil {
+		if tolerance == "" || !strings.Contains(err.Error(), tolerance) {
+			return fmt.Errorf("exec %s: %w", filename, err)
+		}
+		// A DECLARED collision with a sibling lineage: the object this file
+		// restates is already present with the shape the file wants, so the
+		// statement is a no-op rather than a failure (see
+		// toleranceDirectivePrefix for why SQLite cannot express that in
+		// SQL). Record the event — the tolerance must stay auditable after
+		// the fact — and carry on with the batch.
+		if _, rerr := conn.ExecContext(ctx,
+			`INSERT INTO schema_meta(key, value) VALUES (?, ?)
+			 ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+			toleratedMigrationKeyPrefix+filename, err.Error(),
+		); rerr != nil {
+			return fmt.Errorf("record tolerated error for %s: %w", filename, rerr)
+		}
+	}
+	return nil
+}
+
+// toleranceDirectivePrefix lets a fork-track migration file declare, in a
+// header COMMENT, an SQLite error it is EXPECTED to raise on a store that
+// already carries the same object from a SIBLING migration lineage. Only the
+// fork track honours it, and only for the files forkTolerances lists.
+//
+// Why this exists: the applied-version watermark is a single number, and a
+// store migrated by a divergent lineage can hold objects from slots that a
+// later, main-lineage file also claims. The house rule is idempotent DDL
+// (CREATE TABLE / CREATE INDEX IF NOT EXISTS) and, where the statement cannot
+// be written idempotently, an outright ADD COLUMN IF NOT EXISTS — which
+// PostgreSQL has and SQLite does NOT. The only data-preserving alternative is
+// a table rebuild, which would discard the column's values, so a file instead
+// declares the exact error text it may re-raise:
+//
+//	-- +observer:tolerate-error: duplicate column name: dedup_key
+//
+// The runner then requires the raised error to CONTAIN that text, records
+//
+//	schema_meta['migration_tolerated:<filename>'] = <the error>
+//
+// and continues. Every other error stays fatal, and a file that declares no
+// tolerance is unaffected. Because a multi-statement file stops at its first
+// error, a tolerance is only sound when the declaring file is a full repeat of
+// the sibling's file (so the skipped statements' effects are already present)
+// — and declaring one is a deliberate, reviewed edit: the closed set of files
+// carrying a directive is forkTolerances, pinned again in
+// tests/invariant/migrations_pin_test.go.
+const toleranceDirectivePrefix = "-- +observer:tolerate-error:"
+
+// toleratedMigrationKeyPrefix names the schema_meta key recording a tolerated
+// migration error, one key per file (value = the error the file re-raised).
+const toleratedMigrationKeyPrefix = "migration_tolerated:"
+
+// migrationTolerance returns the error substring a migration file declares it
+// may raise, or "" when it declares none. Only comment lines are scanned, so
+// the directive cannot be smuggled in through SQL text.
+func migrationTolerance(body string) string {
+	for _, line := range strings.Split(body, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "--") {
+			continue
+		}
+		if declared, ok := strings.CutPrefix(trimmed, toleranceDirectivePrefix); ok {
+			if declared = strings.TrimSpace(declared); declared != "" {
+				return declared
+			}
+		}
+	}
+	return ""
 }
 
 // AppliedSteps reports how many migration steps the runner has executed on

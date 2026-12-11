@@ -30,6 +30,7 @@ import { NodeLink } from "./NodeLink";
 import { DependencyRows, DependencySections, DependencySignalRows } from "./DependencyDetail";
 import { SEVERITY_TONE } from "./ProjectsCard";
 import { FixButton } from "./FixButton";
+import { ExceptionRequestForm } from "./ExceptionRequestForm";
 
 // FindingDrawer is one finding's detail (GET /api/security/findings/{id}),
 // opened from a Findings row and addressed by `?finding=<id>`: what fired
@@ -133,6 +134,7 @@ export function FindingDrawer({
 }) {
   const detail = useApi<SecurityFindingDetail>(id ? `/api/security/findings/${encodeURIComponent(id)}` : null, undefined, [id]);
   const [excepting, setExcepting] = useState(false);
+  const [asking, setAsking] = useState(false);
   const d = detail.data;
   const f = d?.finding;
   const pid = d?.project?.id;
@@ -145,6 +147,7 @@ export function FindingDrawer({
       open={id != null}
       onClose={() => {
         setExcepting(false);
+        setAsking(false);
         onClose();
       }}
       width={640}
@@ -158,6 +161,11 @@ export function FindingDrawer({
             {pickers && f.status === "open" && !excepting && (
               <Button size="sm" variant="secondary" onClick={() => setExcepting(true)}>
                 Except...
+              </Button>
+            )}
+            {pickers && f.status === "open" && !asking && (
+              <Button size="sm" variant="ghost" onClick={() => setAsking(true)} data-testid="code-security-ask-org">
+                Ask organization...
               </Button>
             )}
             {pickers && <ExplainButton findingId={f.id} token={pickers.confirm_token} selected={explainSelected} />}
@@ -192,6 +200,16 @@ export function FindingDrawer({
                   setExcepting(false);
                   detail.reload();
                   onChanged();
+                }}
+              />
+            )}
+            {asking && (
+              <ExceptionRequestForm
+                findingId={f.id}
+                onCancel={() => setAsking(false)}
+                onDone={() => {
+                  setAsking(false);
+                  detail.reload();
                 }}
               />
             )}

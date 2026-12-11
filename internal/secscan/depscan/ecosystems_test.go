@@ -108,3 +108,46 @@ func TestNewRowsThatAreNotPinnedAreGaps(t *testing.T) {
 		}
 	}
 }
+
+// TestCanaryFilesForNarrowsExactly: every canary file belongs to one ecosystem
+// osv-scanner reads, every such ecosystem has one file, and a narrowing keeps
+// exactly the named ecosystems' files (a box that holds one database must not
+// scan a canary whose database it lacks).
+func TestCanaryFilesForNarrowsExactly(t *testing.T) {
+	all := CanaryFiles()
+	seen := map[string]string{}
+	for name := range all {
+		eco := CanaryFileEcosystem(name)
+		if eco == "" || !OSVScannerReads(eco) {
+			t.Errorf("canary file %s names ecosystem %q, which osv-scanner does not read", name, eco)
+			continue
+		}
+		if other, dup := seen[eco]; dup {
+			t.Errorf("ecosystem %s has two canary files: %s and %s", eco, other, name)
+		}
+		seen[eco] = name
+	}
+	for _, eco := range OSVScannerEcosystems() {
+		if seen[eco] == "" {
+			t.Errorf("ecosystem %s has no canary file", eco)
+		}
+	}
+	if len(CanaryFilesFor(nil)) != 0 {
+		t.Error("no ecosystem named must keep no canary file")
+	}
+	got := CanaryFilesFor([]string{"PyPI", "Go", "GitHub Actions", "Julia"})
+	if len(got) != 2 || got["requirements.txt"] == "" || got["go.mod"] == "" {
+		t.Errorf("CanaryFilesFor(PyPI, Go, ...) = %v, want only requirements.txt and go.mod", keysOf(got))
+	}
+	if all2 := CanaryFilesFor(OSVScannerEcosystems()); len(all2) != len(all) {
+		t.Errorf("naming every osv-scanner ecosystem keeps %d of %d canary files", len(all2), len(all))
+	}
+}
+
+func keysOf(m map[string]string) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}

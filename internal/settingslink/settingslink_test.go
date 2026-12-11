@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/policyfam/nodegov"
+	"github.com/marmutapp/superbased-observer/internal/testsupport/publictree"
 )
 
 // TestPlaceTable is one case per row: the path the SPA routes and the name
@@ -315,6 +316,7 @@ func TestOrgPageFor(t *testing.T) {
 // show for that path, or whose members flag disagrees with web2's guards (a
 // route with no guard and a nav item with no permission is a members page).
 func TestOrgPagesFollowWeb2(t *testing.T) {
+	publictree.Skip(t, "web2/src/lib (components.gen.ts, navGroups.ts)")
 	routes, err := os.ReadFile(filepath.Join("..", "..", "web2", "src", "lib", "components.gen.ts"))
 	if err != nil {
 		t.Fatalf("read web2 routes: %v", err)

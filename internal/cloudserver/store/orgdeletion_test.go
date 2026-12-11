@@ -356,8 +356,8 @@ func TestOrgDeletionBlockedAndResumed(t *testing.T) {
 	if st, _ := orgRow(t, f.pool, f.org.OrgID); st != "pending_deletion" {
 		t.Errorf("an org with a live subscription was fenced: %s", st)
 	}
-	if ok, err := f.app.ResumeDeletion(ctx, got.RequestID, false, now); err != nil || !ok {
-		t.Fatalf("resume: %v %v", ok, err)
+	if got, err := f.app.ResumeDeletion(ctx, store.DeletionResume{RequestID: got.RequestID, Reason: "billing seam wired", Now: now}); err != nil || got.Kind != "org" {
+		t.Fatalf("resume: %+v %v", got, err)
 	}
 	b := &recBilling{}
 	runPass(t, f.driver(t, &now, b, nil))
@@ -413,8 +413,8 @@ func TestOrgDeletionCancelsARefundedSubscription(t *testing.T) {
 			if got.State != "blocked" || got.BlockedReason != orgdeletion.ReasonBillingSeamUnwired || got.Step != "cancel_billing" {
 				t.Fatalf("staff row = %+v", got)
 			}
-			if ok, err := f.app.ResumeDeletion(ctx, got.RequestID, false, now); err != nil || !ok {
-				t.Fatalf("resume: %v %v", ok, err)
+			if got, err := f.app.ResumeDeletion(ctx, store.DeletionResume{RequestID: got.RequestID, Reason: "billing seam wired", Now: now}); err != nil || got.Kind != "org" {
+				t.Fatalf("resume: %+v %v", got, err)
 			}
 			b := &recBilling{}
 			runPass(t, f.driver(t, &now, b, nil))

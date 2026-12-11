@@ -80,6 +80,7 @@ import {
   whyNotDowngraded,
 } from "@/lib/guardApprovals";
 import { HookCoverageCard } from "@/components/security/HookCoverageCard";
+import { ProcessFindingsCard } from "@/components/security/ProcessFindingsCard";
 import { OrgPromptJudgeCard } from "@/components/security/OrgPromptJudgeCard";
 import { ApplyPolicyCard, ChainRepairCard, MCPToolsBar, TestCommandCard } from "@/components/security/GuardTools";
 import { GuardCloudCard } from "./security/GuardCloudCard";
@@ -785,6 +786,8 @@ export function SecurityPage() {
             />
           )}
         </ChartShell>
+        {/* Machine-wide process findings (`observer process findings`). */}
+        <ProcessFindingsCard />
       </TabPanel>
 
       <TabPanel id="rules" active={tab} idPrefix="security" className="space-y-6">

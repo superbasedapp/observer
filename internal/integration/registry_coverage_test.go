@@ -476,7 +476,6 @@ var fullTranscriptWithoutReader = map[string]string{
 	"crush":         fullWithoutReaderPreWave,
 	"deepseek":      fullWithoutReaderPreWave,
 	"droid":         fullWithoutReaderPreWave,
-	"freebuff":      fullWithoutReaderPreWave,
 	"gemini-cli":    fullWithoutReaderPreWave,
 	"goose":         fullWithoutReaderPreWave,
 	"grokbot":       fullWithoutReaderPreWave,

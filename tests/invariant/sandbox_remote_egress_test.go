@@ -9,7 +9,7 @@ import (
 // (sandbox plan v2 section 13 P7, ledger row SBX-BE-8, lane SBX-P7):
 //
 //   - the vendor wire clients (internal/sandboxremote/e2b, /modal, /vercel,
-//     /daytona)
+//     /daytona, /sandhold)
 //     are the ONLY sandboxremote packages that import a network package;
 //     the shared core and the relay mux are pure;
 //   - only cmd/observer imports a vendor client (its per-vendor driver file
@@ -21,7 +21,7 @@ import (
 
 // sandboxRemoteClients are the vendor wire clients that exist in this
 // build's source tree.
-var sandboxRemoteClients = []string{"internal/sandboxremote/e2b", "internal/sandboxremote/modal", "internal/sandboxremote/vercel", "internal/sandboxremote/openshellorg", "internal/sandboxremote/dockersbx", "internal/sandboxremote/instabox", "internal/sandboxremote/daytona"}
+var sandboxRemoteClients = []string{"internal/sandboxremote/e2b", "internal/sandboxremote/modal", "internal/sandboxremote/vercel", "internal/sandboxremote/openshellorg", "internal/sandboxremote/dockersbx", "internal/sandboxremote/instabox", "internal/sandboxremote/daytona", "internal/sandboxremote/sandhold"}
 
 // sandboxRemoteClientImporters are the packages allowed to import a vendor
 // client. cmd/observer is the product; tools/testrunner/provider/remote/modal

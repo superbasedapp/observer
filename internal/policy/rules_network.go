@@ -1,8 +1,12 @@
 package policy
 
 import (
+	"cmp"
 	"net"
+	"net/url"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/net/idna"
 	"golang.org/x/text/unicode/norm"
@@ -52,6 +56,16 @@ func networkRules() []Rule {
 			Observe:   DecisionFlag, Enforce: DecisionDeny,
 			Doc:    "network command to a host on the deny list ([guard.network] deny_hosts)",
 			Advice: "This host is on your [guard.network] deny_hosts list. Remove the host from the deny list if the request is intended.",
+		},
+		{
+			// R-174 (c): a host the guard cannot read where a client dials
+			// it (fail closed; round 9, MUST-2).
+			ID: "R-174", Category: CategoryExfil, Severity: SeverityCritical,
+			AppliesTo: []EventKind{KindShellExec},
+			MatchCmd:  matchNetworkUnreadable,
+			Observe:   DecisionFlag, Enforce: DecisionDeny,
+			Doc:    "network command to a host the guard cannot read (fail closed)",
+			Advice: "The guard cannot tell which host this command dials (a percent escape that does not decode, or a curl variable it cannot fill), so it cannot rule out a metadata or denied host. Write the host out plainly.",
 		},
 		{
 			// R-175 (a): a private / link-local / CGNAT / ULA address.
@@ -134,6 +148,24 @@ type networkHost struct {
 	kind ipclass.Kind
 	// rawIP reports that the host was written as an IP literal, not a name.
 	rawIP bool
+	// unreadable names why the reader cannot tell which host a client
+	// dials: a host curl builds from a {{variable}} it cannot fill (an
+	// --expand- option, curlExpandedHosts) or a percent-encoded host that
+	// does not decode to a valid one (decodeURLHost). R-174 (c) denies it
+	// (fail closed); collectNetworkHosts keeps such a host only in a
+	// position a client dials. Empty for a readable host.
+	unreadable string
+	// ref is the host text when it holds a shell variable reference the
+	// guard does not expand (varRefAt): name is then the literal host
+	// before the reference, which the deny rows read, and R-176 never
+	// counts the host as allow-listed, since what the variable holds is
+	// unknown (round 11, MUST-2). Empty for a host with no reference.
+	ref string
+	// opaque marks a host whose text starts with a reference (`%SERVER%`):
+	// it has no literal host, so no deny row reads it (NETRULE-1) and only
+	// R-176 sees it, as a host it cannot prove listed. collectNetworkHosts
+	// keeps it only in a position a client dials.
+	opaque bool
 }
 
 // metadataHostnames are the DNS names a cloud SDK uses to reach the
@@ -203,23 +235,22 @@ type hostOptSpec struct {
 	// `--name=VALUE`).
 	longValued map[string]bool
 	// hostOpts are the valued options ("-x", "--url") whose value names a
-	// host, each with its value parser.
-	hostOpts map[string]func(string) []string
+	// host, each with its value parser, given the tool's URL spellings.
+	hostOpts map[string]func(string, urlSpelling) []string
 	// positionals marks the tool as taking URLs as its positional operands.
 	positionals bool
 }
 
-// operandHosts reads one URL / host operand value (scheme-less allowed).
-func operandHosts(v string) []string {
-	if h, ok := plausibleHostOperand(v); ok {
-		return []string{h}
-	}
-	return nil
+// operandHosts reads one URL / host operand value (scheme-less allowed) as
+// each spelling in sp reads it (plausibleHostOperands).
+func operandHosts(v string, sp urlSpelling) []string {
+	return plausibleHostOperands(v, sp)
 }
 
 // resolveHosts reads curl --resolve [+]HOST:PORT:ADDR[,ADDR...]: the forced
-// addresses are what curl dials.
-func resolveHosts(v string) []string {
+// addresses are what curl dials. An address is not a URL, so it has one
+// reading.
+func resolveHosts(v string, _ urlSpelling) []string {
 	v = strings.TrimSpace(v)
 	if v == "" || v[0] == '-' {
 		return nil // a removal entry names nothing
@@ -230,21 +261,19 @@ func resolveHosts(v string) []string {
 	}
 	var out []string
 	for _, a := range strings.Split(strings.Join(f[2:], ":"), ",") {
-		if h, ok := plausibleHostOperand(strings.TrimSpace(a)); ok {
-			out = append(out, h)
-		}
+		out = append(out, plausibleHostOperands(strings.TrimSpace(a), 0)...)
 	}
 	return out
 }
 
 // connectToHosts reads curl --connect-to HOST1:PORT1:HOST2:PORT2: HOST2 (when
-// non-empty) is what curl dials.
-func connectToHosts(v string) []string {
+// non-empty) is what curl dials, a host and not a URL.
+func connectToHosts(v string, _ urlSpelling) []string {
 	f := splitBracketAware(strings.TrimSpace(v))
 	if len(f) < 3 || f[2] == "" {
 		return nil
 	}
-	return operandHosts(f[2])
+	return operandHosts(f[2], 0)
 }
 
 // splitBracketAware splits s on ':' except inside [...] (an IPv6 literal).
@@ -294,7 +323,7 @@ var posixHostSpecs = map[string]hostOptSpec{
 			"--telnet-option", "--tftp-blksize", "--time-cond", "--tls-max", "--tls13-ciphers", "--tlsauthtype", "--tlspassword",
 			"--tlsuser", "--trace", "--trace-ascii", "--trace-config", "--unix-socket", "--upload-file", "--url-query", "--user",
 			"--user-agent", "--variable", "--write-out"),
-		hostOpts: map[string]func(string) []string{
+		hostOpts: map[string]func(string, urlSpelling) []string{
 			"--url": operandHosts, "-x": operandHosts, "--proxy": operandHosts, "--preproxy": operandHosts,
 			"--proxy1.0": operandHosts, "--socks4": operandHosts, "--socks4a": operandHosts, "--socks5": operandHosts,
 			"--socks5-hostname": operandHosts, "--doh-url": operandHosts,
@@ -315,7 +344,7 @@ var posixHostSpecs = map[string]hostOptSpec{
 			"--reject-regex", "--preferred-location", "--retry-on-http-error", "--bind-dns-address", "--dns-servers",
 			"--crl-file", "--random-file", "--egd-file", "--local-encoding", "--remote-encoding", "--progress", "--backups",
 			"--warc-file", "--warc-header", "--warc-max-size", "--warc-tempdir", "--pinnedpubkey", "--ciphers"),
-		hostOpts:    map[string]func(string) []string{"--base": operandHosts},
+		hostOpts:    map[string]func(string, urlSpelling) []string{"--base": operandHosts},
 		positionals: true,
 	},
 }
@@ -378,22 +407,23 @@ var netPSTNCParams = map[string]netPSParam{
 	"traceroute": netPSSwitch, "diagnoserouting": netPSSwitch,
 }
 
-// hosts reads the host operands of a getopt-style argument list.
-func (s hostOptSpec) hosts(args []string) []string {
+// hosts reads the host operands of a getopt-style argument list, each
+// URL as the tool's spellings sp read it.
+func (s hostOptSpec) hosts(args []string, sp urlSpelling) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		t := args[i]
 		if t == "--" {
 			if s.positionals {
 				for _, p := range args[i+1:] {
-					out = append(out, operandHosts(p)...)
+					out = append(out, operandHosts(p, sp)...)
 				}
 			}
 			break
 		}
 		if len(t) < 2 || t[0] != '-' {
 			if s.positionals {
-				out = append(out, operandHosts(t)...)
+				out = append(out, operandHosts(t, sp)...)
 			}
 			continue
 		}
@@ -404,7 +434,7 @@ func (s hostOptSpec) hosts(args []string) []string {
 					val = args[i+1]
 					i++
 				}
-				out = append(out, parse(val)...)
+				out = append(out, parse(val, sp)...)
 			} else if s.longValued[name] && !hasEq {
 				i++
 			}
@@ -420,7 +450,7 @@ func (s hostOptSpec) hosts(args []string) []string {
 				i++
 			}
 			if parse, ok := s.hostOpts["-"+string(t[k])]; ok {
-				out = append(out, parse(val)...)
+				out = append(out, parse(val, sp)...)
 			}
 			break
 		}
@@ -429,8 +459,9 @@ func (s hostOptSpec) hosts(args []string) []string {
 }
 
 // hosts reads the host operands of a PowerShell cmdlet's arguments: a
-// host-bearing parameter's value, and the first positional operand.
-func (s netPSSpec) hosts(args []string) []string {
+// host-bearing parameter's value, and the first positional operand, each
+// URL as the cmdlet's spellings sp read it.
+func (s netPSSpec) hosts(args []string, sp urlSpelling) []string {
 	var out []string
 	positionalSeen := false
 	for i := 0; i < len(args); i++ {
@@ -446,7 +477,7 @@ func (s netPSSpec) hosts(args []string) []string {
 				i++
 			}
 			if role == netPSHost {
-				out = append(out, operandHosts(val)...)
+				out = append(out, operandHosts(val, sp)...)
 				if full == s.positional {
 					positionalSeen = true
 				}
@@ -455,7 +486,7 @@ func (s netPSSpec) hosts(args []string) []string {
 		}
 		if !positionalSeen {
 			positionalSeen = true
-			out = append(out, operandHosts(t)...)
+			out = append(out, operandHosts(t, sp)...)
 		}
 	}
 	return out
@@ -526,15 +557,17 @@ func (s netPSSpec) bound(args []string) []string {
 	return nil
 }
 
-// plausibleHostOperand reads a URL / host operand (scheme-less allowed) and
-// returns its host only when the text is a plausible host: an IP literal in
-// any encoding, or a name of letters, digits, '-', '_' and dots. Header and
-// data values (`Accept: x`) are therefore never taken as hosts.
-func plausibleHostOperand(t string) (string, bool) {
-	var h string
-	var ok bool
-	if strings.Contains(t, "://") {
-		h, ok = urlHost(t)
+// plausibleHostOperands reads a URL / host operand (scheme-less allowed)
+// and returns its hosts, one per reading a spelling in sp gives a URL
+// (urlHosts), each only when it is a plausible host: an IP literal in any
+// encoding, or a name of letters, digits, '-', '_' and dots. Header and
+// data values (`Accept: x`) are therefore never taken as hosts. Text that
+// holds "://" or that a spelling reads as a URL is a URL; other text is a
+// scheme-less operand with one reading.
+func plausibleHostOperands(t string, sp urlSpelling) []string {
+	var raw []string
+	if hs := urlHosts(t, sp); len(hs) > 0 || strings.Contains(t, "://") {
+		raw = hs
 	} else {
 		if j := strings.IndexAny(t, "/?#"); j >= 0 {
 			t = t[:j]
@@ -542,16 +575,43 @@ func plausibleHostOperand(t string) (string, bool) {
 		if at := strings.LastIndexByte(t, '@'); at >= 0 {
 			t = t[at+1:] // userinfo
 		}
-		h, ok = hostFromOperand(t)
+		raw = hostFromOperand(t, 0)
 	}
+	var out []string
+	for _, h := range raw {
+		if p, ok := plausibleHost(h); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// plausibleHost cleans one host text and reports it when it is a plausible
+// host (plausibleHostOperands).
+func plausibleHost(h string) (string, bool) {
+	h = strings.TrimSpace(h)
+	// A percent-encoded host is judged decoded (S9); one that does not
+	// decode is kept, and classifyNetworkHost marks it unreadable. One
+	// that holds a variable reference (varRefAt) is kept as written when
+	// the literal host before the reference, its port cut (cutRefPort), is
+	// plausible, or when it starts with one, for classifyNetworkHost to
+	// read (rounds 10 and 11).
+	d, ok := readPercentHost(h)
 	if !ok {
-		return "", false
+		if i := varRefAt(h); i > 0 {
+			if _, ok := plausibleHost(cutRefPort(h[:i])); !ok {
+				return "", false
+			}
+		}
+		return h, true
 	}
-	h = cleanHost(normalizeHostText(strings.TrimSpace(h)))
+	h = cleanHost(normalizeHostText(d))
 	if h == "" {
 		return "", false
 	}
-	if _, isIP := ipclass.ParseHostIP(h); isIP {
+	if _, isIP := ipclass.ParseHostIP(h); isIP || strings.IndexByte(h, '%') >= 0 {
+		// A `%` normalization made is kept for classifyNetworkHost to
+		// mark unreadable, as one that does not decode is.
 		return h, true
 	}
 	alnum := false
@@ -629,39 +689,395 @@ func collectNetworkHosts(cmd *Command) []networkHost {
 	}
 	var hosts []networkHost
 	seen := map[string]bool{}
-	add := func(raw string) {
+	// addHost adds one host text. dialed marks a position a client dials
+	// (a URL operand, --url, a proxy option or variable, an insteadOf
+	// base, an --expand- result, a host the command's syntax names); only
+	// there is a host the guard cannot read kept, for R-174's fail-closed
+	// row. Text the every-argument scan finds elsewhere (a body, a header,
+	// a commit message: `-m "use https://%s/"`) is skipped when it cannot
+	// be read (round 9, MUST-2), and so is a host that starts with a
+	// variable reference (networkHost.opaque, round 11).
+	addHost := func(raw string, dialed bool) {
 		h, ok := classifyNetworkHost(raw)
-		if !ok || seen[h.name] {
+		// A host read before a variable is kept apart from the same host
+		// written plainly, so R-176 still sees it (round 11, MUST-2).
+		key := h.name + "\x00" + h.ref
+		if !ok || seen[key] {
 			return
 		}
-		seen[h.name] = true
+		if (h.unreadable != "" || h.opaque) && !dialed {
+			return
+		}
+		seen[key] = true
 		hosts = append(hosts, h)
 	}
+	add := func(raw string) { addHost(raw, true) }
 
-	// A scheme://host URL can appear on any network command.
-	for _, t := range cmd.Args() {
-		if h, ok := urlHost(t); ok {
+	// curl's --expand- options build a host from its variables (round 8,
+	// S12): `--variable h=169.254.169.254 --expand-url 'http://{{h}}/'`.
+	// A value whose host still holds a {{variable}}, or whose expansion is
+	// past the line's budget, is unreadable, and the value as written is
+	// not read again below.
+	expHosts, expUnread, expRaw := curlExpandedHosts(cmd)
+	for _, h := range expHosts {
+		add(h)
+	}
+	for _, h := range expUnread {
+		if !seen[h.name] {
+			seen[h.name] = true
+			hosts = append(hosts, h)
+		}
+	}
+
+	// A proxy variable the line assigns, or the unit's own environment
+	// sets, sends an HTTP client's request to the proxy (round 8, S11),
+	// and a GIT_CONFIG_KEY_<n> can set a git url.<base>.insteadOf (round
+	// 9, MUST-3). A family the reader stopped reading is one host it
+	// cannot read (lineEnvHosts).
+	for _, fam := range lineEnvFamilies {
+		if !fam.clients(cmd) {
+			continue
+		}
+		hs, over := lineEnvHosts(cmd, fam)
+		for _, h := range hs {
 			add(h)
+		}
+		if over != "" && !seen[fam.label] {
+			seen[fam.label] = true
+			hosts = append(hosts, networkHost{name: fam.label, unreadable: over})
+		}
+	}
+
+	// A URL can appear on any network command. Each is read as written and
+	// as the command reads it (urlHosts, NETRULE-2), and every
+	// reading's host is added: a row keyed on a host (R-174, R-175) fires
+	// when any reading names it, and R-176 passes only when every reading's
+	// host is allowed.
+	// A curl URL operand is also read as each URL its glob gives
+	// (globbedArgs, SELFAPPR-BODY-4): `curl http://169.254.169.[254-254]/`.
+	sp := clientURLSpelling(cmd)
+	args, globOver := globbedArgsOver(cmd)
+	for _, t := range globOver {
+		if h := unreadableHost(t, "a curl glob past what the guard reads"); !seen[h.name] {
+			seen[h.name] = true
+			hosts = append(hosts, h)
+		}
+	}
+	for _, t := range args {
+		if expRaw[t] {
+			continue
+		}
+		for _, h := range urlHosts(t, sp) {
+			addHost(h, false)
 		}
 	}
 
 	// Scheme-less URL operands and the options that name or force a host
 	// (NET-1, NET-7), read through the per-base option tables.
 	if spec, ok := posixHostSpecs[base]; ok {
-		for _, h := range spec.hosts(cmd.Args()) {
+		for _, h := range spec.hosts(args, sp) {
 			add(h)
 		}
 	}
 	if spec, ok := netPSSpecs[base]; ok {
-		for _, h := range spec.hosts(cmd.Args()) {
+		for _, h := range spec.hosts(args, sp) {
 			add(h)
 		}
 	}
 
-	for _, h := range baseNamedHosts(cmd, base) {
+	for _, h := range baseNamedHosts(cmd, base, sp) {
 		add(h)
 	}
 	return hosts
+}
+
+// networkHostsOf is collectNetworkHosts memoized for one of the
+// evaluation's own units: six rows (R-174's three, R-175's two, R-176)
+// read the same unit's hosts, and each reading reads every URL's
+// spellings (round 9: the R-174 (c) row added a sixth). The slice is
+// shared read-only.
+func networkHostsOf(ctx *MatchContext, cmd *Command) []networkHost {
+	var f *unitFacts
+	if ctx != nil {
+		f = ctx.unitFactsFor(cmd)
+	}
+	if f == nil {
+		return collectNetworkHosts(cmd)
+	}
+	if !f.netHostsOK {
+		f.netHosts, f.netHostsOK = collectNetworkHosts(cmd), true
+	}
+	return f.netHosts
+}
+
+// lineEnvFamily is a family of environment names a network client reads
+// a host from, whose values the line assigns (lineEnvHosts): the proxy
+// variables, and git's GIT_CONFIG_KEY_<n>. match takes a name as
+// envNameKey spells it; hosts reads one value; label names the family in
+// a verdict when the reader stops before reading every value.
+type lineEnvFamily struct {
+	id      string
+	label   string
+	clients func(cmd *Command) bool
+	match   func(k string) bool
+	hosts   func(v string) []string
+}
+
+// lineEnvFamilies are the families collectNetworkHosts reads.
+var lineEnvFamilies = []lineEnvFamily{
+	// A proxy variable sends an HTTP client's request to the proxy
+	// (round 8, S11). A value is read as curl's -x is (operandHosts: a
+	// URL, or host:port with no scheme).
+	{
+		id: "proxy", label: "the proxy variables",
+		clients: func(cmd *Command) bool { return proxyEnvClients[cmd.Base] || psBareCurl(cmd) },
+		match:   func(k string) bool { return proxyEnvNames[k] },
+		hosts:   func(v string) []string { return operandHosts(v, anyURLSpelling) },
+	},
+	// GIT_CONFIG_KEY_<n> sets a configuration key for every git command
+	// after it, a url.<base>.insteadOf among them (round 9, MUST-3). Every
+	// index is read, whatever GIT_CONFIG_COUNT says (fail closed).
+	{
+		id: "gitconfig", label: "the GIT_CONFIG_KEY variables",
+		clients: func(cmd *Command) bool { return cmd.Base == "git" },
+		match:   func(k string) bool { return strings.HasPrefix(k, "git_config_key_") },
+		hosts:   func(v string) []string { return insteadOfKeyHosts(v, urlSpellings["git"]) },
+	},
+}
+
+// proxyEnvNames are the proxy variables an HTTP client reads, compared
+// lower-cased: curl reads http_proxy only in lower case and the others in
+// either, wget and git (libcurl) the same, and Python, reqwest and .NET
+// clients read either case, so every case is read (fail closed).
+var proxyEnvNames = setOf("http_proxy", "https_proxy", "all_proxy", "ftp_proxy")
+
+// proxyEnvClients are the bases that send a request through a proxy
+// variable (a bare `curl` on a PowerShell line is one through psBareCurl).
+var proxyEnvClients = setOf("curl", "wget", "git", "xh", "http", "https",
+	"invoke-webrequest", "invoke-restmethod", "iwr", "irm")
+
+// maxLineEnvValues bounds the distinct values of one family a line's
+// reader takes (lineEnvValues); past it the family is unreadable.
+const maxLineEnvValues = 64
+
+// envMemoKey names one family's values of one line, PowerShell's
+// case-folded reading apart (unitSeq.envVals).
+type envMemoKey struct {
+	id   string
+	fold bool
+}
+
+// envValMemo is what a line's family values give every unit on it: the
+// distinct hosts, and why the reader stopped before reading every value
+// (more than maxLineEnvValues values, the line's byte budget spent, or a
+// value it could not expand), empty when it read them all.
+type envValMemo struct {
+	hosts []string
+	over  string
+}
+
+// lineEnvHosts returns the hosts a family's values name for a unit: one
+// the unit's environment sets (`HTTPS_PROXY=http://h:80 curl ...`) or one
+// the line, or a line it is nested in, assigns, exports or declares
+// anywhere (lineVars; an over-read of a value set after the unit). The
+// line's values are read once for every unit and rule (unitSeq.envValues)
+// and charged to the line's byte budget (varBudget), so a line of N
+// exports and N clients reads N values, not N times N (round 9, MUST-6).
+// over is non-empty when the reader stopped before reading every value.
+func lineEnvHosts(cmd *Command, fam lineEnvFamily) (hosts []string, over string) {
+	fold := cmd.Dialect == DialectPowerShell
+	b := lineVarBudget(cmd)
+	if cmd.seq != nil {
+		m := cmd.seq.envValues(fam, fold, b)
+		hosts, over = m.hosts, m.over
+	}
+	if (cmd.seq == nil || !ownEnv(cmd)) && assignsFamily(cmd.Env, fam) {
+		// The unit's own environment, which its line's steps do not hold:
+		// lineVarsFor puts it in an overlay of its own.
+		m := &envValMemo{}
+		m.read(lineVarsFor(cmd), fam, b, true)
+		hosts = append(hosts[:len(hosts):len(hosts)], m.hosts...)
+		over = cmp.Or(over, m.over)
+	}
+	return hosts, over
+}
+
+// envValues returns the line's values of a family (envValMemo), read on
+// first use over the line's variables (lineVars). A line no step of which
+// (nor of a line it is nested in) assigns or declares a name of the family
+// reads nothing, and builds no lineVars for it.
+func (s *unitSeq) envValues(fam lineEnvFamily, fold bool, b *varBudget) *envValMemo {
+	k := envMemoKey{id: fam.id, fold: fold}
+	s.varsMu.Lock()
+	m := s.envVals[k]
+	s.varsMu.Unlock()
+	if m != nil {
+		return m
+	}
+	m = &envValMemo{}
+	if seqAssignsFamily(s, fam) {
+		m.read(s.lineVars(fold, b), fam, b, false)
+	}
+	s.varsMu.Lock()
+	defer s.varsMu.Unlock()
+	if prev := s.envVals[k]; prev != nil {
+		return prev
+	}
+	if s.envVals == nil {
+		s.envVals = map[envMemoKey]*envValMemo{}
+	}
+	s.envVals[k] = m
+	return m
+}
+
+// read takes the values of every name of the family lv knows (only lv's
+// own names when ownOnly, else the lines it is nested in too), each
+// distinct value once, in name order, charging its bytes to the line's
+// budget; past maxLineEnvValues values or the budget, or on a name whose
+// values could not all be enumerated (lineVars.partial), it stops and
+// records why.
+func (m *envValMemo) read(lv *lineVars, fam lineEnvFamily, b *varBudget, ownOnly bool) {
+	var keys []string
+	for l := lv; l != nil; l = l.base {
+		for k := range l.vals {
+			if fam.match(envNameKey(k)) && !slices.Contains(keys, k) {
+				keys = append(keys, k)
+			}
+		}
+		for k := range l.partial {
+			if fam.match(envNameKey(k)) {
+				m.over = "a value it could not expand"
+			}
+		}
+		if ownOnly {
+			break
+		}
+	}
+	slices.Sort(keys)
+	seen := map[string]bool{}
+	seenHost := map[string]bool{}
+	for _, k := range keys {
+		vals := lv.vals[k]
+		if !ownOnly {
+			vals = lv.get(k)
+		}
+		for _, v := range vals {
+			if seen[v] {
+				continue
+			}
+			if len(seen) == maxLineEnvValues {
+				m.over = "more values than it reads"
+				return
+			}
+			if !b.spend(len(v)) {
+				m.over = "values past the line's read budget"
+				return
+			}
+			seen[v] = true
+			for _, h := range fam.hosts(v) {
+				if !seenHost[h] {
+					seenHost[h] = true
+					m.hosts = append(m.hosts, h)
+				}
+			}
+		}
+	}
+}
+
+// assignsFamily reports a NAME=value word among assigns whose name is of
+// the family.
+func assignsFamily(assigns []string, fam lineEnvFamily) bool {
+	for _, a := range assigns {
+		n, _, _ := strings.Cut(a, "=")
+		if fam.match(envNameKey(n)) {
+			return true
+		}
+	}
+	return false
+}
+
+// seqAssignsFamily reports whether a step of the line, or of a line it is
+// nested in, assigns or declares a name of the family: a cheap test, once
+// per line, before the line's values are built.
+func seqAssignsFamily(s *unitSeq, fam lineEnvFamily) bool {
+	for ; s != nil; s = s.parent {
+		for _, st := range s.steps {
+			if assignsFamily(st.assigns, fam) || assignsFamily(st.decls, fam) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// curlExpandedHosts returns the hosts a curl unit's --expand- options name
+// once curl fills their {{variable}} references (curlExpand): each
+// expanded --expand-url read as an operand (globbed, globURLs) and each
+// expanded host option (-x and the rest of the curl hostOpts). A value
+// whose host (or scheme) still holds a reference the reader cannot fill
+// (curlTemplatedHost), or whose expansion is past the line's budget
+// (round 9, MUST-5), is returned in unread, a host the reader cannot read.
+// raw holds the values as written, which the caller does not read again.
+func curlExpandedHosts(cmd *Command) (hosts []string, unread []networkHost, raw map[string]bool) {
+	if cmd.Base != "curl" && !psBareCurl(cmd) {
+		return nil, nil, nil
+	}
+	spec := posixHostSpecs["curl"]
+	sp := clientURLSpelling(cmd)
+	var lv *lineVars
+	lineVarsOf := func() *lineVars {
+		if lv == nil {
+			lv = lineVarsFor(cmd)
+		}
+		return lv
+	}
+	b := lineVarBudget(cmd)
+	var vars map[string]string
+	for _, o := range curlOptions(cmd) {
+		parse := spec.hostOpts["--"+o.name]
+		if !o.expand || !o.hasVal || parse == nil {
+			continue
+		}
+		if vars == nil {
+			vars, raw = curlVariables(cmd, lineVarsOf), map[string]bool{}
+		}
+		raw[o.val] = true
+		v, ok := curlExpand(o.val, vars, b)
+		switch {
+		case !ok:
+			unread = append(unread, unreadableHost(o.val, "an expansion past the line's read budget"))
+			continue
+		case o.name != "url" && strings.Contains(v, "{{"):
+			unread = append(unread, unreadableHost(v, "a curl variable it cannot fill"))
+			continue
+		case o.name != "url":
+			hosts = append(hosts, parse(v, sp)...)
+			continue
+		}
+		if _, templated := curlTemplatedHost(v); templated {
+			unread = append(unread, unreadableHost(v, "a curl variable it cannot fill"))
+			continue
+		}
+		gs, _ := globURLs(b, v, sp)
+		for _, g := range gs {
+			hosts = append(hosts, urlHosts(g, sp)...)
+		}
+	}
+	return hosts, unread, raw
+}
+
+// maxUnreadableName bounds the text a verdict quotes for a host the reader
+// cannot read (unreadableHost).
+const maxUnreadableName = 96
+
+// unreadableHost is a host the reader cannot read, named by the text it
+// came from (at most maxUnreadableName bytes of it) and why.
+func unreadableHost(text, why string) networkHost {
+	name := strings.ToLower(strings.TrimSpace(text))
+	if len(name) > maxUnreadableName {
+		name = strings.ToValidUTF8(name[:maxUnreadableName], "") + "..."
+	}
+	return networkHost{name: name, unreadable: why}
 }
 
 // baseNamedHosts is the raw host text the command's own syntax names for the
@@ -669,7 +1085,8 @@ func collectNetworkHosts(cmd *Command) []networkHost {
 // openssl s_client -connect, a git remote URL, an ssh destination, a remote
 // spec of scp/sftp/rsync, a socat connect address, or the first host operand
 // of the first-positional bases (a listener names none; R-177 owns it).
-func baseNamedHosts(cmd *Command, base string) []string {
+// A URL among them is read as the command's spellings sp read it.
+func baseNamedHosts(cmd *Command, base string, sp urlSpelling) []string {
 	var out []string
 	remoteSpecs := func() {
 		for _, t := range cmd.Args() {
@@ -690,12 +1107,11 @@ func baseNamedHosts(cmd *Command, base string) []string {
 		}
 	case base == "git":
 		if gitNamesRemoteURL(cmd) {
-			remoteSpecs()
+			out = append(out, gitRemoteSpecHost(cmd, sp)...)
 		}
+		out = append(out, gitInsteadOfHosts(cmd, sp)...)
 	case base == "ssh":
-		if h, ok := sshDestinationHost(cmd); ok {
-			out = append(out, h)
-		}
+		out = append(out, sshDestinationHosts(cmd, sp)...)
 	case base == "scp" || base == "sftp" || base == "rsync":
 		remoteSpecs()
 	case base == "socat":
@@ -704,26 +1120,332 @@ func baseNamedHosts(cmd *Command, base string) []string {
 		}
 	default:
 		if spec, ok := firstPositionalHostBases[base]; ok && !ncListener(cmd) {
-			if h, ok := firstHostOperand(cmd, spec.valued, spec.skipMethods); ok {
-				out = append(out, h)
-			}
+			out = append(out, firstHostOperand(cmd, spec.valued, spec.skipMethods, sp)...)
 		}
 	}
 	return out
 }
 
+// gitValuedGlobals are git's global options whose value may be the next
+// word (git 2.53's git(1)): a configuration value (`-c key=value`,
+// `--config-env name=env`), a directory or a tree-ish, never a remote.
+var gitValuedGlobals = setOf("-c", "--config-env", "-C", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--attr-source")
+
+// gitVerbOpts are one git remote verb's options whose value may be the
+// next word: short letters (a valued letter takes the rest of its word,
+// else the next word) and long names (`--depth 1`; `--name=value` keeps
+// its value). An option git parses with an optional argument
+// (`--recurse-submodules[=...]` on clone and fetch, push's `--signed` and
+// `--force-with-lease`) takes no next word and is not listed.
+type gitVerbOpts struct {
+	short string
+	long  map[string]bool
+}
+
+// gitVerbOptions are the per-verb tables (round 9, MUST-4), from git
+// 2.53's own documentation (git-man 2.53.0-1ubuntu1.2) and checked on git
+// 2.43's parser: `-u` is a flag on fetch (--update-head-ok) and push
+// (--set-upstream), `-b` is a flag on ls-remote (--branches), and
+// ls-remote has no `-u` (git 2.43 answers "unknown switch"); push's
+// `--recurse-submodules` takes the next word (git 2.43 read
+// `--recurse-submodules check origin` as the value check and the
+// repository origin), fetch's and clone's do not.
+var gitVerbOptions = map[string]gitVerbOpts{
+	"clone": {short: "obucj", long: setOf("--origin", "--branch", "--upload-pack", "--config", "--jobs",
+		"--reference", "--reference-if-able", "--server-option", "--filter", "--revision", "--template", "--depth",
+		"--shallow-since", "--shallow-exclude", "--separate-git-dir", "--ref-format", "--bundle-uri")},
+	"fetch": {short: "jo", long: setOf("--jobs", "--server-option", "--upload-pack", "--exec", "--depth", "--deepen",
+		"--shallow-since", "--shallow-exclude", "--negotiation-tip", "--refmap", "--filter", "--submodule-prefix",
+		"--recurse-submodules-default")},
+	"push":      {short: "o", long: setOf("--push-option", "--receive-pack", "--exec", "--repo", "--recurse-submodules")},
+	"ls-remote": {short: "o", long: setOf("--upload-pack", "--exec", "--sort", "--server-option")},
+}
+
+// gitRemoteSpecHost returns the host of a git remote verb's repository
+// operand: the first positional after the subcommand, past the options
+// and their values (gitVerbOptions), read as a URL (urlHosts with git's
+// spellings sp) or as an scp-like spec (host:path). A remote name
+// (origin) names no host. What follows the operand (a refspec
+// `HEAD:main`, a clone directory) and a configuration value
+// (`-c http.extraHeader=Authorization: x`) name no host (round 8 nit).
+// With no repository operand, push's `--repo=<repository>` is the
+// remote (round 9). The operand is a position git dials, so a host
+// there that the guard cannot read stays unreadable (MUST-2).
+func gitRemoteSpecHost(cmd *Command, sp urlSpelling) []string {
+	args := cmd.Args()
+	var opts gitVerbOpts
+	sub, repo := "", ""
+	for i := 0; i < len(args); i++ {
+		t := args[i]
+		switch {
+		case t == "--":
+			if sub != "" && i+1 < len(args) {
+				return gitOperandHosts(args[i+1], sp)
+			}
+			return nil
+		case sub == "" && gitValuedGlobals[t]:
+			i++
+		case sub == "" && strings.HasPrefix(t, "-"):
+		case sub == "":
+			sub = t // the subcommand word
+			opts = gitVerbOptions[t]
+		case strings.HasPrefix(t, "--"):
+			name, val, hasEq := strings.Cut(t, "=")
+			if !hasEq && opts.long[name] && i+1 < len(args) {
+				i++
+				val = args[i]
+			}
+			if name == "--repo" && sub == "push" {
+				repo = val
+			}
+		case len(t) > 1 && t[0] == '-':
+			// A short cluster: a valued letter takes the rest of the word,
+			// else the next word when it ends the cluster.
+			for k := 1; k < len(t); k++ {
+				if strings.IndexByte(opts.short, t[k]) >= 0 {
+					if k == len(t)-1 {
+						i++
+					}
+					break
+				}
+			}
+		default:
+			return gitOperandHosts(t, sp)
+		}
+	}
+	if repo != "" {
+		return gitOperandHosts(repo, sp)
+	}
+	return nil
+}
+
+// gitOperandHosts reads one git repository operand: a URL as git reads
+// it, else an scp-like spec.
+func gitOperandHosts(t string, sp urlSpelling) []string {
+	if strings.Contains(t, "://") {
+		return urlHosts(t, sp)
+	}
+	return gitSpecHost(t)
+}
+
+// gitSpecHost is the host of a git repository operand written as an
+// scp-like spec; a URL (read by urlHosts) or a local path names none here.
+func gitSpecHost(t string) []string {
+	if h, ok := remoteSpecHost(t); ok {
+		return []string{h}
+	}
+	return nil
+}
+
+// gitInsteadOfHosts returns the host of each `url.<base>.insteadOf` and
+// `url.<base>.pushInsteadOf` base a git unit sets for itself (`-c`,
+// `--config`, `--config-env`'s name): git rewrites a matching remote URL
+// to start with <base>, so `-c
+// url.http:///169.254.169.254/.insteadOf=https://github.com/` sends
+// `clone https://github.com/o/r` to 169.254.169.254 (round 8, S10). A
+// GIT_CONFIG_KEY_<n> the unit's environment or its line sets is read with
+// the line's environment (lineEnvFamilies, round 9 MUST-3).
+func gitInsteadOfHosts(cmd *Command, sp urlSpelling) []string {
+	var keys []string
+	args := cmd.Args()
+	for i := 0; i < len(args); i++ {
+		t := args[i]
+		if (t == "-c" || t == "--config" || t == "--config-env") && i+1 < len(args) {
+			i++
+			keys = append(keys, args[i])
+			continue
+		}
+		for _, p := range []string{"--config=", "--config-env=", "-c"} {
+			if v, ok := strings.CutPrefix(t, p); ok && v != "" {
+				keys = append(keys, v)
+				break
+			}
+		}
+	}
+	var out []string
+	for _, kv := range keys {
+		k, _, _ := strings.Cut(kv, "=")
+		out = append(out, insteadOfKeyHosts(k, sp)...)
+	}
+	return out
+}
+
+// insteadOfKeyHosts returns the host of a configuration key's
+// `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` base, read as git
+// reads a URL (urlHosts with git's spellings) or as an scp-like spec; a key
+// of another name names none.
+func insteadOfKeyHosts(k string, sp urlSpelling) []string {
+	lk := strings.ToLower(k)
+	if !strings.HasPrefix(lk, "url.") {
+		return nil
+	}
+	var b string
+	for _, suf := range []string{".insteadof", ".pushinsteadof"} {
+		if strings.HasSuffix(lk, suf) {
+			b = k[len("url.") : len(k)-len(suf)]
+			break
+		}
+	}
+	switch {
+	case b == "":
+		return nil
+	case strings.Contains(b, "://"):
+		return urlHosts(b, sp)
+	}
+	if h, ok := remoteSpecHost(b); ok {
+		return []string{h}
+	}
+	return nil
+}
+
 // classifyNetworkHost cleans a host token and resolves its IP classification
 // once. A token that is neither an IP literal nor a plausible host name
 // yields ok=false.
+//
+// A percent-encoded host is read decoded, as curl, wget and a WHATWG
+// client dial it (round 8, S9): `%31%36%39.254.169.254` is
+// 169.254.169.254. One that does not decode to a valid host is
+// unreadable; collectNetworkHosts keeps it only where a client dials it
+// (round 9, MUST-2). Text that holds a cmd variable reference is read up
+// to the first reference, a port before it cut (cutRefPort):
+// `169.254.169.254%X%latest` and `169.254.169.254:%P%` are read as
+// 169.254.169.254, the host a client dials when X holds `/` (rounds 10
+// and 11, MUST-1), with ref set so R-176 never counts it listed. A host
+// that starts with a reference (`%SERVER%` on a cmd line), or whose
+// literal text before one is no host, is opaque: no deny row reads it
+// (NETRULE-1), and R-176 cannot prove it listed (round 11, MUST-2).
 func classifyNetworkHost(raw string) (networkHost, bool) {
-	h := cleanHost(normalizeHostText(strings.TrimSpace(raw)))
+	t := strings.TrimSpace(raw)
+	h, ok := readPercentHost(t)
+	if !ok {
+		if i := varRefAt(t); i >= 0 {
+			if i > 0 {
+				if p, ok := classifyNetworkHost(cutRefPort(t[:i])); ok {
+					p.ref = t
+					return p, true
+				}
+			}
+			return networkHost{name: strings.ToLower(t), ref: t, opaque: true}, true
+		}
+		return networkHost{name: strings.ToLower(t), unreadable: "a percent escape that does not decode"}, true
+	}
+	h = cleanHost(normalizeHostText(h))
 	if h == "" {
 		return networkHost{}, false
 	}
-	if ip, ok := ipclass.ParseHostIP(h); ok {
+	ip, isIP := ipclass.ParseHostIP(h)
+	// A `%` the normalization made (fullwidth U+FF05 or small U+FE6A,
+	// typed or percent-encoded) is no escape: the WHATWG parser and IDNA
+	// refuse a host holding one, so it is unreadable, as a `%` that does
+	// not decode is. Only an IPv6 literal keeps one, as its zone
+	// (readPercentHost); ParseHostIP would cut any other text at it.
+	if strings.IndexByte(h, '%') >= 0 && (!isIP || strings.IndexByte(h, ':') < 0) {
+		return networkHost{name: strings.ToLower(h), unreadable: "a percent escape that does not decode"}, true
+	}
+	if isIP {
 		return networkHost{name: strings.ToLower(h), ip: ip, kind: ipclass.Detail(ip), rawIP: true}, true
 	}
 	return networkHost{name: strings.ToLower(h)}, true
+}
+
+// readPercentHost returns h as a client dials it: decoded when it holds a
+// percent escape (decodeURLHost; ok false when it does not decode), and as
+// written when it has none or is an IPv6 literal with a zone id
+// (`fe80::1%eth0`, whose `%` is not an escape). Only text holding a `:`
+// can be that literal: ipclass.ParseHostIP cuts a zone at the first `%`
+// of any text, so `169%2e254%2e169%2e254` would otherwise read as
+// 0.0.0.169 and be kept encoded (round 9, MUST-1).
+func readPercentHost(h string) (string, bool) {
+	if strings.IndexByte(h, '%') < 0 {
+		return h, true
+	}
+	if c := cleanHost(h); strings.IndexByte(c, ':') >= 0 {
+		if _, ok := ipclass.ParseHostIP(c); ok {
+			return h, true
+		}
+	}
+	return decodeURLHost(cleanHost(h))
+}
+
+// cutRefPort drops a port from the literal host text before a variable
+// reference: `169.254.169.254:` before `%P%`, or `:8` before `%P%`, is
+// the host 169.254.169.254 (round 11, MUST-1). Only a trailing `:` and
+// digits are cut, and only from text with no other `:` that is not
+// bracketed, so an IPv6 literal keeps its colons.
+func cutRefPort(p string) string {
+	j := strings.LastIndexByte(p, ':')
+	if j < 0 || strings.Trim(p[j+1:], "0123456789") != "" {
+		return p
+	}
+	if strings.IndexByte(p[:j], ':') >= 0 || strings.HasPrefix(p, "[") {
+		return p
+	}
+	return p[:j]
+}
+
+// varRefAt returns the byte offset of the first variable reference a
+// shell fills in host text before the client runs, or -1 when it holds
+// none: POSIX and PowerShell `$NAME`, `${NAME}`, `$(...)` and
+// `$env:NAME`, and cmd's `%NAME%` (with a `%NAME:~0,3%` edit). A
+// `%NAME%` whose name is two hex digits (`%EF%`) is an escape, not a
+// reference.
+//
+// It runs only on host text that holds a `%` and does not decode
+// (classifyNetworkHost, plausibleHost). Text without a `%` is read as a
+// name, `$` included: `evil.example$X` is the name "evil.example$x",
+// not the host before `$X` (NETRULE-1). The guard expands no variable
+// in a host: it reads the text before the first reference as the host,
+// a port cut first (cutRefPort, round 11), for the deny rows, and does not
+// read a host that starts with one (round 10, MUST-1). R-176 counts no
+// host that holds a reference as listed (round 11, MUST-2).
+func varRefAt(h string) int {
+	for i := 0; i+1 < len(h); i++ {
+		c, n := h[i], h[i+1]
+		switch {
+		case c == '$' && (n == '{' || n == '(' || n == '_' || isASCIILetter(n)):
+			return i
+		case c == '%' && (n == '_' || isASCIILetter(n)):
+			j := i + 2
+			for j < len(h) && (h[j] == '_' || isASCIILetter(h[j]) || (h[j] >= '0' && h[j] <= '9')) {
+				j++
+			}
+			// Two hex digits (`%EF%`) are an escape, not a name.
+			if name := h[i+1 : j]; len(name) == 2 && isHexDigit(name[0]) && isHexDigit(name[1]) {
+				continue
+			}
+			if j < len(h) && (h[j] == '%' || h[j] == ':') && strings.IndexByte(h[j:], '%') >= 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+// isHexDigit reports whether c is an ASCII hex digit.
+func isHexDigit(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+// decodeURLHost percent-decodes a URL host as curl, wget and the WHATWG
+// host parser do before they resolve it. ok is false when an escape is
+// malformed or the decoded text is not a host a client would dial: not
+// valid UTF-8, empty, or holding a control character, a space or one of
+// `/\?#@%[]` or `:` (an IPv6 literal, whose zone id may be encoded as
+// `%25`, is the exception).
+func decodeURLHost(h string) (string, bool) {
+	d, err := url.PathUnescape(h)
+	if err != nil || d == "" || !utf8.ValidString(d) {
+		return "", false
+	}
+	if _, ok := ipclass.ParseHostIP(d); ok && strings.IndexByte(d, ':') >= 0 {
+		return d, true
+	}
+	for i := 0; i < len(d); i++ {
+		if c := d[i]; c <= ' ' || c == 0x7f || strings.IndexByte("/\\?#@%[]:", c) >= 0 {
+			return "", false
+		}
+	}
+	return d, true
 }
 
 // cleanHost strips a trailing FQDN dot and surrounding IPv6 brackets.
@@ -736,8 +1458,50 @@ func cleanHost(raw string) string {
 	return h
 }
 
+// urlHosts returns the host of each reading of a URL token that names one:
+// the token as written and as each spelling in sp reads it (urlReadings,
+// the one table of client spellings the self-approval reader uses too),
+// each host once. `curl http:///169.254.169.254/` has no host as written
+// and 169.254.169.254 as curl reads it; `wget http:///169.254.169.254/`,
+// which wget refuses, has none.
+func urlHosts(token string, sp urlSpelling) []string {
+	var out []string
+	add := func(h string) {
+		if !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	for _, r := range urlReadings(strings.ToLower(token), sp) {
+		h, ok := urlHost(r)
+		if !ok {
+			continue
+		}
+		add(h)
+		// A percent-encoded host is also read decoded (S9); the network
+		// rules decode it again and fail closed on one that does not
+		// decode (classifyNetworkHost).
+		if d, ok := readPercentHost(h); ok && d != h {
+			add(strings.ToLower(d))
+		}
+	}
+	return out
+}
+
+// URLHosts returns the host of each reading of a URL target as any client
+// may read it (urlHosts with anyURLSpelling: curl's one to three slashes,
+// the WHATWG run of slashes and backslashes), lowercased. The guard's
+// url_domain policy rules (internal/guard) read a tool call's URL through
+// it, so `https:/pastebin.com/x` and `https:\\pastebin.com\x`, which a
+// fetch tool reaches as pastebin.com, name pastebin.com (NETRULE-2).
+func URLHosts(target string) []string {
+	return urlHosts(target, anyURLSpelling)
+}
+
 // urlHost extracts the host from a scheme://host[:port]/path token, stripping
-// userinfo, brackets and a trailing :port.
+// userinfo, brackets and a trailing :port (stripPort: digits or nothing,
+// so `pastebin.com:` is pastebin.com). An empty host, `[]` included, is no
+// host. It reads one spelling, the text as written; a caller reading a
+// client's URL goes through urlHosts.
 func urlHost(token string) (string, bool) {
 	i := strings.Index(token, "://")
 	if i < 0 {
@@ -752,13 +1516,22 @@ func urlHost(token string) (string, bool) {
 	}
 	if strings.HasPrefix(rest, "[") { // [ipv6]:port
 		if k := strings.IndexByte(rest, ']'); k >= 0 {
-			return rest[1:k], true
+			return rest[1:k], k > 1
 		}
 	}
-	if k := strings.LastIndexByte(rest, ':'); k >= 0 && isAllDigits(rest[k+1:]) {
-		rest = rest[:k] // strip :port
-	}
+	rest = stripPort(rest)
 	return rest, rest != ""
+}
+
+// stripPort drops a trailing :port from a host[:port] text. The port is
+// digits or nothing: WHATWG, curl and Go's net/url all read `host:` as the
+// host on the scheme's default port, so `https://pastebin.com:/x` and
+// `http://169.254.169.254:/` name those hosts (NETRULE-2 round 8).
+func stripPort(s string) string {
+	if k := strings.LastIndexByte(s, ':'); k >= 0 && (k == len(s)-1 || isAllDigits(s[k+1:])) {
+		return s[:k]
+	}
+	return s
 }
 
 // remoteSpecHost extracts the host of an scp/rsync/git remote operand
@@ -782,21 +1555,27 @@ func remoteSpecHost(p string) (string, bool) {
 	return host, host != ""
 }
 
-// sshDestinationHost finds ssh's destination operand (past its options) and
-// returns its host, stripping a user@ prefix.
-func sshDestinationHost(cmd *Command) (string, bool) {
+// sshDestinationHosts finds ssh's destination operand (past its options)
+// and returns its host, stripping a user@ prefix. An ssh:// URL is read
+// through urlHosts with ssh's spellings sp (none: OpenSSH's parse_uri
+// takes only `ssh://` and refuses an empty host, so `ssh:///h` is a usage
+// error and `ssh:/h` a host named `ssh:/h`).
+func sshDestinationHosts(cmd *Command, sp urlSpelling) []string {
 	i := skipSSHFlags(cmd.Argv, 1)
 	if i >= len(cmd.Argv) {
-		return "", false
+		return nil
 	}
 	dest := cmd.Argv[i]
 	if strings.Contains(dest, "://") {
-		return urlHost(dest) // ssh://host/...
+		return urlHosts(dest, sp) // ssh://host/...
 	}
 	if at := strings.LastIndexByte(dest, '@'); at >= 0 {
 		dest = dest[at+1:]
 	}
-	return dest, dest != ""
+	if dest == "" {
+		return nil
+	}
+	return []string{dest}
 }
 
 // socatProxyProtos are the socat address types whose operand is
@@ -858,7 +1637,7 @@ func hostPortHost(v string) (string, bool) {
 // skipping valued flags (and leading httpie method words), and stripping any
 // path and :port from the operand. ok=false when the command names no
 // operand (flags only).
-func firstHostOperand(cmd *Command, valued map[string]bool, skipMethods bool) (string, bool) {
+func firstHostOperand(cmd *Command, valued map[string]bool, skipMethods bool, sp urlSpelling) []string {
 	args := cmd.Args()
 	for i := 0; i < len(args); i++ {
 		t := args[i]
@@ -867,9 +1646,9 @@ func firstHostOperand(cmd *Command, valued map[string]bool, skipMethods bool) (s
 		}
 		if t == "--" {
 			if i+1 < len(args) {
-				return hostFromOperand(args[i+1])
+				return hostFromOperand(args[i+1], sp)
 			}
-			return "", false
+			return nil
 		}
 		if t[0] == '-' {
 			name := t
@@ -884,34 +1663,53 @@ func firstHostOperand(cmd *Command, valued map[string]bool, skipMethods bool) (s
 		if skipMethods && httpMethods[strings.ToUpper(t)] {
 			continue
 		}
-		return hostFromOperand(t)
+		return hostFromOperand(t, sp)
 	}
-	return "", false
+	return nil
 }
 
-// hostFromOperand reduces a bare host operand to its host: a URL yields its
-// authority, otherwise the path and a :port are stripped.
-func hostFromOperand(t string) (string, bool) {
+// hostFromOperand reduces a bare host operand to its host: a URL yields the
+// authority of each reading the spellings sp give it (urlHosts), otherwise
+// the path and a :port are stripped. A client that builds a URL from its
+// operand (xh, HTTPie: clientURLText) also names the built URL's host
+// (`xh //169.254.169.254/`, `http :8820/x`; SELFAPPR-BODY-4).
+func hostFromOperand(t string, sp urlSpelling) []string {
+	out := bareOperandHost(t, sp)
+	if u, usp, ok := clientURLText(strings.ToLower(t), sp); ok {
+		for _, h := range urlHosts(u, usp) {
+			if !slices.Contains(out, h) {
+				out = append(out, h)
+			}
+		}
+	}
+	return out
+}
+
+// bareOperandHost is hostFromOperand's reading of the operand as written.
+func bareOperandHost(t string, sp urlSpelling) []string {
 	if strings.Contains(t, "://") {
-		return urlHost(t)
+		return urlHosts(t, sp)
 	}
 	if j := strings.IndexAny(t, "/?#"); j >= 0 {
 		t = t[:j]
 	}
 	if strings.HasPrefix(t, "[") { // [ipv6]:port
-		if k := strings.IndexByte(t, ']'); k >= 0 {
-			return t[1:k], true
+		if k := strings.IndexByte(t, ']'); k > 1 {
+			return []string{t[1:k]}
+		} else if k >= 0 {
+			return nil // `[]` names no host
 		}
 	}
 	// A whole unbracketed IPv6 literal (`nc fd00:ec2::254 80`) is the host;
 	// try it before any :port stripping eats its last hextet (NET-2).
 	if _, ok := ipclass.ParseHostIP(t); ok && strings.Contains(t, ":") {
-		return t, true
+		return []string{t}
 	}
-	if k := strings.LastIndexByte(t, ':'); k >= 0 && isAllDigits(t[k+1:]) {
-		t = t[:k]
+	t = stripPort(t)
+	if t == "" {
+		return nil
 	}
-	return t, t != ""
+	return []string{t}
 }
 
 // ncListener reports whether an nc/ncat/netcat invocation is a LISTENER
@@ -962,10 +1760,22 @@ func isAllDigits(s string) bool {
 // matchNetworkMetadata implements R-174 (a): any host that resolves to a
 // cloud metadata address (ipclass.KindMetadata, any encoding) or is a known
 // metadata host name.
-func matchNetworkMetadata(_ *MatchContext, cmd *Command) (bool, string) {
-	for _, h := range collectNetworkHosts(cmd) {
+func matchNetworkMetadata(ctx *MatchContext, cmd *Command) (bool, string) {
+	for _, h := range networkHostsOf(ctx, cmd) {
 		if (h.ip != nil && h.kind == ipclass.KindMetadata) || metadataHostnames[h.name] {
 			return true, cmd.Base + " reaching metadata endpoint " + h.name
+		}
+	}
+	return false, ""
+}
+
+// matchNetworkUnreadable implements R-174 (c): a host the guard cannot
+// read in a position a client dials (networkHost.unreadable; the
+// every-argument scan drops such text, collectNetworkHosts).
+func matchNetworkUnreadable(ctx *MatchContext, cmd *Command) (bool, string) {
+	for _, h := range networkHostsOf(ctx, cmd) {
+		if h.unreadable != "" {
+			return true, cmd.Base + " to " + h.name + " (" + h.unreadable + ")"
 		}
 	}
 	return false, ""
@@ -977,9 +1787,12 @@ func matchNetworkDenyHost(ctx *MatchContext, cmd *Command) (bool, string) {
 	if len(ctx.Cfg.NetworkDenyHosts) == 0 {
 		return false, ""
 	}
-	for _, h := range collectNetworkHosts(cmd) {
+	for _, h := range networkHostsOf(ctx, cmd) {
+		if h.opaque {
+			continue // no literal host to match (NETRULE-1)
+		}
 		for _, pat := range ctx.Cfg.NetworkDenyHosts {
-			if hostMatchesPattern(h, pat) {
+			if hostMatchesPattern(h, pat, false) {
 				return true, cmd.Base + " to denied host " + h.name
 			}
 		}
@@ -990,8 +1803,8 @@ func matchNetworkDenyHost(ctx *MatchContext, cmd *Command) (bool, string) {
 // matchNetworkPrivateRange implements R-175 (a): a host that is a private,
 // link-local, carrier-NAT or unique-local address. Loopback and unspecified
 // are excluded (Kind.Private()), and a metadata address is R-174's.
-func matchNetworkPrivateRange(_ *MatchContext, cmd *Command) (bool, string) {
-	for _, h := range collectNetworkHosts(cmd) {
+func matchNetworkPrivateRange(ctx *MatchContext, cmd *Command) (bool, string) {
+	for _, h := range networkHostsOf(ctx, cmd) {
 		if h.ip != nil && h.kind.Private() {
 			return true, cmd.Base + " to " + h.kind.String() + " address " + h.name
 		}
@@ -1001,8 +1814,8 @@ func matchNetworkPrivateRange(_ *MatchContext, cmd *Command) (bool, string) {
 
 // matchNetworkRawPublicIP implements R-175 (b): a host given as a raw PUBLIC
 // IP literal instead of a name.
-func matchNetworkRawPublicIP(_ *MatchContext, cmd *Command) (bool, string) {
-	for _, h := range collectNetworkHosts(cmd) {
+func matchNetworkRawPublicIP(ctx *MatchContext, cmd *Command) (bool, string) {
+	for _, h := range networkHostsOf(ctx, cmd) {
 		if h.rawIP && h.kind == ipclass.KindPublic {
 			return true, cmd.Base + " to raw public IP " + h.name
 		}
@@ -1012,9 +1825,20 @@ func matchNetworkRawPublicIP(_ *MatchContext, cmd *Command) (bool, string) {
 
 // matchNetworkNotAllowed implements R-176: a host not on [guard.network]
 // allow_hosts. Loopback always passes; with the row raised, an empty list
-// means every non-loopback host matches.
+// means every non-loopback host matches. A host whose text holds a shell
+// variable reference is never counted as listed, loopback included: the
+// list is a positive match and the variable may hold any host (round 11,
+// MUST-2). That is a cmd reference (networkHost.ref) and any `$`, which no
+// DNS name holds: POSIX `$X.github.com` with X=`evil.org/` dials
+// evil.org.
 func matchNetworkNotAllowed(ctx *MatchContext, cmd *Command) (bool, string) {
-	for _, h := range collectNetworkHosts(cmd) {
+	for _, h := range networkHostsOf(ctx, cmd) {
+		if ref := h.ref; ref != "" || strings.IndexByte(h.name, '$') >= 0 {
+			if ref == "" {
+				ref = h.name
+			}
+			return true, cmd.Base + " to host " + strings.ToLower(ref) + ", which holds a shell variable the allow-list cannot match"
+		}
 		if h.ip != nil && h.kind == ipclass.KindLoopback {
 			continue
 		}
@@ -1032,7 +1856,7 @@ func matchNetworkNotAllowed(ctx *MatchContext, cmd *Command) (bool, string) {
 // matches nothing (so every non-loopback host is "not allowed").
 func hostOnAllowList(h networkHost, patterns []string) bool {
 	for _, pat := range patterns {
-		if hostMatchesPattern(h, pat) {
+		if hostMatchesPattern(h, pat, true) {
 			return true
 		}
 	}
@@ -1049,7 +1873,13 @@ func hostOnAllowList(h networkHost, patterns []string) bool {
 // space, a non-ASCII spelling and a leading "*" without a dot
 // ("*pastebin.com", read as "pastebin.com") are all normalised away. A bare
 // "*" or an empty remainder matches nothing.
-func hostMatchesPattern(h networkHost, pattern string) bool {
+//
+// A pattern written as a URL is read as every client may read it
+// (urlHosts with anyURLSpelling), so `https:/pastebin.com` names
+// pastebin.com. A deny entry (every false) matches when any reading's host
+// does; an allow entry (every true) only when each reading's host does, so
+// an entry whose readings name two hosts allows neither (fail closed).
+func hostMatchesPattern(h networkHost, pattern string, every bool) bool {
 	pat := strings.ToLower(strings.TrimSpace(pattern))
 	if pat == "" {
 		return false
@@ -1060,13 +1890,23 @@ func hostMatchesPattern(h networkHost, pattern string) bool {
 		}
 	}
 	pat = normalizeHostText(pat)
-	if strings.Contains(pat, "://") {
-		u, ok := urlHost(pat)
-		if !ok {
+	if us := urlHosts(pat, anyURLSpelling); len(us) > 0 || strings.Contains(pat, "://") {
+		if len(us) == 0 {
 			return false
 		}
-		pat = u
+		for _, u := range us {
+			if hostMatchesPatternHost(h, u) != every {
+				return !every
+			}
+		}
+		return every
 	}
+	return hostMatchesPatternHost(h, pat)
+}
+
+// hostMatchesPatternHost matches h against one pattern host (no scheme):
+// the rest of hostMatchesPattern's lenient reading.
+func hostMatchesPatternHost(h networkHost, pat string) bool {
 	if j := strings.IndexAny(pat, "/?#"); j >= 0 {
 		pat = pat[:j]
 	}
@@ -1075,8 +1915,8 @@ func hostMatchesPattern(h networkHost, pattern string) bool {
 			pat = pat[1:k]
 		}
 	} else if _, whole := ipclass.ParseHostIP(pat); !whole {
-		if k := strings.LastIndexByte(pat, ':'); k >= 0 && isAllDigits(pat[k+1:]) && strings.Count(pat, ":") == 1 {
-			pat = pat[:k] // :port
+		if strings.Count(pat, ":") == 1 {
+			pat = stripPort(pat) // :port, digits or nothing
 		}
 	}
 	pat = strings.TrimRight(pat, ".")

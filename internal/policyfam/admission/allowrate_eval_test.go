@@ -43,6 +43,37 @@ func TestAllowListDenialTable(t *testing.T) {
 	}
 }
 
+// TestAllowListDenialNoModelReason pins finding E2E-13: a call that names no
+// model and a call naming a model off the list share the criterion
+// allow.model but not the reason, so the app's developer reads which one to
+// fix (their admit() call, or the policy or model choice).
+func TestAllowListDenialNoModelReason(t *testing.T) {
+	t.Parallel()
+	list := &AllowList{Models: []string{"gpt-5-nano"}}
+	cases := []struct {
+		name   string
+		model  string
+		models []string
+		reason string
+	}{
+		{"no model at all", "", nil, ReasonAllowModelUnnamed},
+		{"blank model and blank fallbacks", "  ", []string{"", " "}, ReasonAllowModelUnnamed},
+		{"model off the list", "gpt-5", nil, ReasonAllowModel},
+		{"fallback off the list", "gpt-5-nano", []string{"gpt-5"}, ReasonAllowModel},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			crit, reason, denied := AllowListDenial(list, tc.model, tc.models, "")
+			if !denied || crit != CriterionAllowModel || reason != tc.reason {
+				t.Fatalf("got (%q, %q, %v), want (%q, %q, true)", crit, reason, denied, CriterionAllowModel, tc.reason)
+			}
+		})
+	}
+	if ReasonAllowModelUnnamed == ReasonAllowModel {
+		t.Fatal("the no-model reason must differ from the not-allowed reason")
+	}
+}
+
 func TestSelectorMatchesTable(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

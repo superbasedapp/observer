@@ -25,6 +25,15 @@ import (
 // constant names that are its probe verdicts ("Verdict" unless listed).
 var verdictPrefixes = map[string]string{
 	"sandboxremote": "Consent",
+	"sandhold":      "Consent",
+}
+
+// driverDirs names the package a driver's verdicts are declared in when the
+// driver name is not a package of its own: the SandHold row runs on the
+// hosted core, so its declared verdicts are internal/sandboxremote's Consent
+// constants plus the cmd-only ones (cmdOnlyVerdicts).
+var driverDirs = map[string]string{
+	"sandhold": "sandboxremote",
 }
 
 // steplessEverywhere are verdicts that never name a step on any row: they
@@ -142,7 +151,11 @@ var steplessVerdicts = []steplessVerdict{
 // resolve fails the test rather than being skipped.
 func driverVerdictConstants(t *testing.T, driver string) map[string]string {
 	t.Helper()
-	dir := filepath.Join("..", driver)
+	pkg := driver
+	if d, ok := driverDirs[driver]; ok {
+		pkg = d
+	}
+	dir := filepath.Join("..", pkg)
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("driver %s: %v", driver, err)

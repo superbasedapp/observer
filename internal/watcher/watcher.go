@@ -152,6 +152,32 @@ type Watcher struct {
 	// before the last successful normal parse; see skipUnchangedStore.
 	unchangedMu   sync.Mutex
 	unchangedSeen map[string]budgetFileSnapshot
+
+	// poll is the cursor poller's planner: which known files to stat on a
+	// tick (pollplan.go).
+	poll *pollPlanner
+	// pollStat stats one file for the poller. osStat unless a test counts
+	// or fakes the calls.
+	pollStat func(string) (fs.FileInfo, error)
+	// clock is the poller's and discovery's time source; nil is time.Now.
+	clock func() time.Time
+	// discoverEvery is the pause between discovery walks and fullScanEvery
+	// the pause between safety-net full scans, both wall-clock
+	// (pollDiscoverEvery, pollFullScanPeriod; tests shorten them).
+	discoverEvery time.Duration
+	fullScanEvery time.Duration
+	// discoverMu serializes discovery passes and guards discoverSeen: per
+	// (adapter, root), the session files the last discovery walk found.
+	discoverMu   sync.Mutex
+	discoverSeen map[string]map[string]struct{}
+	// fullScanDone is set when a full scan Watch started has returned (the
+	// initial one, finished or failed, or whichever ran instead of it).
+	// Until then discovery leaves the files it walked to that scan
+	// (polldiscover.go).
+	fullScanDone atomic.Bool
+	// slowPollLoggedAt is when the last slow-pass line was logged (unix
+	// nanoseconds; zero: never).
+	slowPollLoggedAt atomic.Int64
 }
 
 // rootCacheEntry is one memoized (adapter → deduped roots) mapping,
@@ -171,11 +197,16 @@ type Options struct {
 	Allow           []string
 	Debounce        time.Duration
 	// PollInterval, when > 0, runs a polling fallback alongside fsnotify
-	// in Watch — every tick, every known parse_cursors row is stat()'d
-	// and reprocessed if file_size > byte_offset; every 15th tick a full
-	// Scan walks the watch roots to discover never-seen files. Recovers
-	// from fsnotify event drops on WSL2/NTFS and other lossy
-	// filesystems. Zero (or negative) disables polling entirely.
+	// in Watch. Every tick the poll planner (pollplan.go) picks which
+	// known session files to stat: the active ones and the SQLite
+	// watermark stores every tick, every other one within a one-minute
+	// sweep; a file whose size moved past its cursor is reprocessed.
+	// Separately, on wall-clock timers, a discovery walk finds new
+	// session files every 10 s and a full Scan runs 5 minutes after the
+	// previous one ended, as a safety net.
+	// Recovers from fsnotify event drops on WSL2/NTFS and other lossy
+	// filesystems, where the poller is the only live path. Zero (or
+	// negative) disables polling, discovery and the safety-net scan.
 	PollInterval time.Duration
 	// Classifier is optional; when set, file-typed actions gain freshness
 	// classification and the file_state table is updated.
@@ -267,6 +298,10 @@ func New(s *store.Store, r *adapter.Registry, opts Options) *Watcher {
 		rootDetectInterval: rootDetect,
 		refreshCh:          make(chan struct{}, 1),
 		dedupRoots:         adapter.DedupRootsByIdentity,
+		poll:               newPollPlanner(defaultPollTuning()),
+		pollStat:           osStat,
+		discoverEvery:      pollDiscoverEvery,
+		fullScanEvery:      pollFullScanPeriod,
 	}
 }
 
@@ -805,6 +840,7 @@ func (w *Watcher) gatedScan(ctx context.Context, trigger string) {
 		return
 	}
 	defer w.scanGate.Unlock()
+	defer w.fullScanDone.Store(true)
 	started := time.Now()
 	// Only the initial scan is the history-capture work the first-run view
 	// reports; the later poll scans re-walk what it already counted.
@@ -880,49 +916,53 @@ func (w *Watcher) walkRoot(ctx context.Context, a adapter.Adapter, root string, 
 // session file the scan should process: a regular entry the adapter
 // recognizes and, when SkipModifiedBefore is set, last written inside the
 // window. visit returning false stops the walk. This is the single filter
-// every scan path shares.
+// every scan path shares; the discovery walk applies the same two steps
+// (walkSessionFiles, then inModifiedWindow) with its "already known" check
+// in between, so a known file costs it no stat.
 func (w *Watcher) walkRootFiles(ctx context.Context, a adapter.Adapter, root string, visit func(path string) bool) {
+	w.walkSessionFiles(ctx, a, root, nil, func(path string, d fs.DirEntry) bool {
+		if !w.inModifiedWindow(path, d) {
+			return true
+		}
+		return visit(path)
+	})
+}
+
+// walkSessionFiles walks ONE (adapter, root) pair and calls visit for every
+// non-directory entry the adapter recognizes as a session file, with the
+// entry the walk produced. visit returning false stops the walk. It
+// reports whether the root itself could be read: false for a root that does
+// not exist (yet).
+//
+// known (nil: none) names paths the caller already holds as session files
+// of this adapter; they are visited without being tested again. The
+// discovery walk passes the files its previous walk recorded, so on a slow
+// file system a walk of files it has seen costs no adapter check, only the
+// listing itself.
+func (w *Watcher) walkSessionFiles(ctx context.Context, a adapter.Adapter, root string, known func(path string) bool, visit func(path string, d fs.DirEntry) bool) (rootOK bool) {
+	rootOK = true
+	// One predicate for the whole walk: an adapter whose IsSessionFile
+	// resolves its roots per call (an os.Stat and an EvalSymlinks per root)
+	// hands back a matcher that resolves them once (adapter.MatcherFor).
+	isSession := adapter.MatcherFor(a)
 	walkErr := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		if err != nil {
 			// Missing roots are not fatal — skip.
+			if path == root {
+				rootOK = false
+			}
 			return nil
 		}
 		if d.IsDir() {
 			return nil
 		}
-		if !a.IsSessionFile(path) {
+		if (known == nil || !known(path)) && !isSession(path) {
 			return nil
 		}
-		if !w.skipModifiedBefore.IsZero() {
-			// A file whose last write predates the window
-			// cannot contain any in-window rows — skip it
-			// without ever opening it. Use the fs.DirEntry
-			// info the walk already fetched (no extra
-			// os.Stat on the hit path) — EXCEPT for a
-			// symlink: WalkDir's DirEntry is built from
-			// Lstat, so d.Info() reports the LINK's own
-			// mtime, while processFile follows safe symlinks
-			// and parses the TARGET. An old symlink pointing
-			// at a freshly-updated session file must not be
-			// skipped on the link's stale mtime, so for a
-			// symlink entry we os.Stat(path) instead, which
-			// follows the link to the target's mtime. If
-			// either stat errors (e.g. a raced deletion or a
-			// broken symlink), fall through and let
-			// processFile's own os.Stat/open handle it —
-			// fail-open, never fail-skip.
-			info, infoErr := d.Info()
-			if infoErr == nil && d.Type()&fs.ModeSymlink != 0 {
-				info, infoErr = os.Stat(path)
-			}
-			if infoErr == nil && info.ModTime().Before(w.skipModifiedBefore) {
-				return nil
-			}
-		}
-		if !visit(path) {
+		if !visit(path, d) {
 			return fs.SkipAll
 		}
 		return nil
@@ -931,6 +971,33 @@ func (w *Watcher) walkRootFiles(ctx context.Context, a adapter.Adapter, root str
 		w.logger.Warn("watcher.Scan: walk failed",
 			"adapter", a.Name(), "root", root, "err", walkErr)
 	}
+	return rootOK
+}
+
+// inModifiedWindow applies SkipModifiedBefore to one walked session file:
+// false when the file's last write predates the window. Always true when
+// the option is unset (the daemon's case), at no cost.
+func (w *Watcher) inModifiedWindow(path string, d fs.DirEntry) bool {
+	if w.skipModifiedBefore.IsZero() {
+		return true
+	}
+	// A file whose last write predates the window cannot contain any
+	// in-window rows — skip it without ever opening it. Use the
+	// fs.DirEntry info the walk already fetched (no extra os.Stat on the
+	// hit path) — EXCEPT for a symlink: WalkDir's DirEntry is built from
+	// Lstat, so d.Info() reports the LINK's own mtime, while processFile
+	// follows safe symlinks and parses the TARGET. An old symlink pointing
+	// at a freshly-updated session file must not be skipped on the link's
+	// stale mtime, so for a symlink entry we os.Stat(path) instead, which
+	// follows the link to the target's mtime. If either stat errors (e.g.
+	// a raced deletion or a broken symlink), fall through and let
+	// processFile's own os.Stat/open handle it — fail-open, never
+	// fail-skip.
+	info, infoErr := d.Info()
+	if infoErr == nil && d.Type()&fs.ModeSymlink != 0 {
+		info, infoErr = os.Stat(path)
+	}
+	return infoErr != nil || !info.ModTime().Before(w.skipModifiedBefore)
 }
 
 // ScanResult is the summary of a scan invocation.
@@ -1019,11 +1086,16 @@ func (w *Watcher) Watch(ctx context.Context) error {
 	// mount, network FUSE mounts). When that happens for a Write, the
 	// debounced fire never trips and the watcher silently sits behind a
 	// growing JSONL until the user clicks Run All. The poller is the
-	// safety net: every tick re-checks every known parse_cursors row,
-	// and every 15th tick re-scans the watch roots to discover never-
-	// seen files (Create-event drops are the same bug class) AND
-	// applyDetectedRoots so a tool installed mid-daemon is eventually
-	// fsnotify-wired even without a dashboard kick.
+	// safety net: every tick re-checks the known parse_cursors rows the
+	// planner picks (active ones every tick, the rest within 30 s up to
+	// 7,680 idle files at the default 2 s tick, later when a pass overruns
+	// the tick); a discovery walk every 10 s finds never-seen files
+	// (Create-event drops are the same bug class) and hands the poller any
+	// walked file it does not cover; and a
+	// full scan 5 minutes after the previous one ended,
+	// after applyDetectedRoots so a tool installed mid-daemon is
+	// eventually fsnotify-wired even without a dashboard kick, catches
+	// anything both missed.
 	//
 	// processFile is idempotent (cursor + the (source_file,
 	// source_event_id) UNIQUE index), so racing fsnotify and the poller
@@ -1665,36 +1737,47 @@ func lockWatcherFile(ctx context.Context, mu *sync.Mutex) error {
 	}
 }
 
-// pollFullScanEvery is how many poll ticks pass between full-tree scans.
-// At the default 2s tick that's one root walk every 30s — frequent
-// enough to catch fsnotify Create drops within a minute, infrequent
-// enough to keep the cost on deep adapter trees (codex
-// sessions/YYYY/MM/DD/) negligible.
-const pollFullScanEvery = 15
+const (
+	// pollDiscoverEvery is the pause between the end of one discovery walk
+	// and the start of the next. A walk lists the watch roots without
+	// stat'ing a file (about 1.2 s for 9,300 files over DrvFs), so a new
+	// session file is found within about this period plus one walk.
+	pollDiscoverEvery = 10 * time.Second
+	// pollFullScanPeriod is the pause between the end of one safety-net
+	// full scan and the start of the next. The scan opens every session
+	// file (minutes on a large DrvFs corpus), so it is spaced from its own
+	// end: back-to-back scans would keep the disk busy all the time.
+	pollFullScanPeriod = 5 * time.Minute
+	// pollSlowLogEvery rate-limits the line logged when a poll pass takes
+	// longer than the poll interval.
+	pollSlowLogEvery = 10 * time.Minute
+)
 
-// runPoller drives the polling fallback inside Watch. Owns its own
-// ticker so it never stalls the fsnotify select loop. Exits with ctx.
+// runPoller drives the polling fallback inside Watch: the planned cursor
+// pass on every tick, plus the discovery walk and the safety-net full
+// scan on their own wall-clock timers, each in its own goroutine so a slow
+// walk or scan never holds the cursor pass. Joins both before returning.
+// Exits with ctx.
 func (w *Watcher) runPoller(ctx context.Context) {
+	var side sync.WaitGroup
+	defer side.Wait()
+	side.Add(2)
+	go func() {
+		defer side.Done()
+		w.runDiscovery(ctx)
+	}()
+	go func() {
+		defer side.Done()
+		w.runSafetyScan(ctx)
+	}()
+
 	ticker := time.NewTicker(w.pollInterval)
 	defer ticker.Stop()
-	tickCount := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			tickCount++
-			if tickCount%pollFullScanEvery == 0 {
-				// Hot-add any roots that appeared since Watch started
-				// (dashboard install, CLI install of a new tool, …)
-				// before walking — otherwise Scan finds files but
-				// live fsnotify still misses Create/Write on the new tree.
-				// Registration only: the full Scan below covers the new
-				// tree, and runRootDetector owns the scoped hot-add walk.
-				_ = w.applyDetectedRoots(ctx)
-				w.gatedScan(ctx, "poll")
-				continue
-			}
 			if err := w.pollCursors(ctx); err != nil && ctx.Err() == nil {
 				w.logger.Warn("watcher.poll: cursor pass failed", "err", err)
 			}
@@ -1702,25 +1785,88 @@ func (w *Watcher) runPoller(ctx context.Context) {
 	}
 }
 
-// pollCursors stats every known session file and re-runs processFile when
-// the file has grown past the saved cursor. Cheap: one query +
-// N stats. Logs at Info level only when a poll actually advanced a
-// cursor, so steady-state polling produces no noise.
+// runSafetyScan runs the safety-net full scan fullScanEvery after the
+// previous one ended (or after the poller started), until ctx ends. Before
+// it walks, it hot-adds any roots that appeared since Watch started
+// (dashboard install, CLI install of a new tool, ...) - otherwise Scan
+// finds files but live fsnotify still misses Create/Write on the new tree.
+// Registration only: the full Scan covers the new tree, and
+// runRootDetector owns the scoped hot-add walk. gatedScan drops the run
+// while another full scan (the initial one) is still going.
+func (w *Watcher) runSafetyScan(ctx context.Context) {
+	timer := time.NewTimer(w.fullScanEvery)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			_ = w.applyDetectedRoots(ctx)
+			w.gatedScan(ctx, "poll")
+			timer.Reset(w.fullScanEvery)
+		}
+	}
+}
+
+// pollTick is the interval the planner sizes its cold slice by.
+func (w *Watcher) pollTick() time.Duration {
+	if w.pollInterval > 0 {
+		return w.pollInterval
+	}
+	return pollPlanDefaultTick
+}
+
+// now is the poller's clock.
+func (w *Watcher) now() time.Time {
+	if w.clock != nil {
+		return w.clock()
+	}
+	return time.Now()
+}
+
+// statForPoll stats one file for the poller through the pollStat seam.
+func (w *Watcher) statForPoll(path string) (fs.FileInfo, error) {
+	if w.pollStat != nil {
+		return w.pollStat(path)
+	}
+	return osStat(path)
+}
+
+// pollCursors stats the known session files the planner picks for this
+// tick and re-runs processFile when one has moved past its saved cursor.
+// One query, then a bounded number of stats: the active files, a few
+// newly-seen ones and a slice of the rest (pollplan.go). Logs at Info only
+// when a poll actually advanced a cursor, or (rate-limited) when the pass
+// ran longer than the poll interval, so steady-state polling produces no
+// noise.
 func (w *Watcher) pollCursors(ctx context.Context) error {
-	cursors, err := w.store.ListCursors(ctx)
+	started := w.now()
+	// Only the planner's first load reads last_parsed (its start window);
+	// every later tick lists offsets alone.
+	list := w.store.ListCursors
+	if w.poll.wantsLastParsed() {
+		list = w.store.ListCursorsWithLastParsed
+	}
+	cursors, err := list(ctx)
 	if err != nil {
 		return err
 	}
-	for _, c := range cursors {
+	tick := w.pollTick()
+	plan := w.poll.plan(started, tick, cursors)
+	processed := 0
+	for _, t := range plan.Targets {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		fi, statErr := osStat(c.SourceFile)
+		c := store.CursorEntry{SourceFile: t.Path, ByteOffset: t.Offset}
+		fi, statErr := w.statForPoll(c.SourceFile)
 		if statErr != nil {
 			// File gone or unreadable. Not a poll concern — orphan
 			// surfacing lives in the dashboard's health endpoint.
+			w.poll.observe(c.SourceFile, time.Time{}, errors.Is(statErr, fs.ErrNotExist), w.now())
 			continue
 		}
+		w.poll.observe(c.SourceFile, fi.ModTime(), false, w.now())
 		if fi.Size() == c.ByteOffset {
 			continue
 		}
@@ -1754,6 +1900,13 @@ func (w *Watcher) pollCursors(ctx context.Context) error {
 			continue
 		}
 		sem := fileCursorSemantics(a, c.SourceFile)
+		if !sem.Kind.LagMeaningful() {
+			// A watermark store: its size never equals its cursor, and only
+			// a re-parse shows new rows. Keep it on every tick, as before
+			// the planner.
+			w.poll.markSteady(c.SourceFile)
+		}
+		processed++
 		if err := w.processFile(ctx, a, c.SourceFile, false); err != nil {
 			w.logger.Warn("watcher.poll: process failed",
 				"adapter", a.Name(), "path", c.SourceFile, "err", err)
@@ -1761,14 +1914,14 @@ func (w *Watcher) pollCursors(ctx context.Context) error {
 		}
 		// Report a catch-up only when the pass actually moved the cursor.
 		// For a watermark store (goose's sessions.db and its -wal/-shm, a
-		// messages.id watermark) `size != cursor` holds on EVERY tick — the
+		// messages.id watermark) `size != cursor` holds on EVERY check — the
 		// cursor is a row id, not a byte count — so the re-parse above runs
-		// each tick and finds nothing new; logging it unconditionally was a
-		// constant-behind_bytes Info line every ~2 s per file forever (live
-		// finding D7, node-3: 7,344 lines in about an hour). The re-parse
-		// itself stays: it is the only dropped-write safety net a watermark
-		// store has between full scans, and it early-returns on an
-		// unchanged watermark.
+		// each time the file is checked and finds nothing new; logging it
+		// unconditionally was a constant-behind_bytes Info line every ~2 s
+		// per file forever (live finding D7, node-3: 7,344 lines in about
+		// an hour). The re-parse itself stays: it is the only dropped-write
+		// safety net a watermark store has between full scans, and it
+		// early-returns on an unchanged watermark.
 		after, getErr := w.store.GetCursor(ctx, c.SourceFile)
 		if getErr != nil || after == c.ByteOffset {
 			continue
@@ -1780,7 +1933,29 @@ func (w *Watcher) pollCursors(ctx context.Context) error {
 		}
 		w.logger.Info("watcher.poll: caught up dropped writes", attrs...)
 	}
+	w.noteSlowPoll(plan, processed, w.now().Sub(started), tick)
 	return nil
+}
+
+// noteSlowPoll logs one Info line when a pass took longer than the poll
+// interval, at most once per pollSlowLogEvery, with what the pass checked.
+// A slow pass means ticks are being dropped: on a slow file system the
+// stat count per tick, not the file count, is what to look at.
+func (w *Watcher) noteSlowPoll(plan pollPlan, processed int, took, tick time.Duration) {
+	if took <= tick {
+		return
+	}
+	now := w.now()
+	if last := w.slowPollLoggedAt.Load(); last != 0 && now.Sub(time.Unix(0, last)) < pollSlowLogEvery {
+		return
+	}
+	w.slowPollLoggedAt.Store(now.UnixNano())
+	w.logger.Info("watcher.poll: pass took longer than the poll interval",
+		"checked", len(plan.Targets), "hot", plan.Hot, "steady", plan.Steady, "fresh", plan.Fresh,
+		"cold_checked", plan.Cold, "cold_total", plan.ColdTotal,
+		"hot_overflow", plan.HotOverflow, "tracked", plan.Tracked,
+		"processed", processed, "took_ms", took.Milliseconds(),
+		"interval_ms", tick.Milliseconds())
 }
 
 // adapterFor returns the adapter whose WatchPaths contain path, or

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import clsx from "clsx";
+import { FileStateLookup } from "@/components/FileStateLookup";
 import {
   ActiveFilterChips,
   ChartShell,
@@ -501,6 +502,7 @@ export function ActionsPage() {
             </>
           )}
         </ChartShell>
+        <FileStateLookup />
       </div>
 
       <SessionDetailPanel

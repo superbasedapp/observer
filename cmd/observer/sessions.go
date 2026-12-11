@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,12 +53,7 @@ func newSessionsHoldCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
-			id, err := resolveSessionPrefix(cmd.Context(), st, args[0])
-			if err != nil {
-				return err
-			}
-			created, err := st.HoldSession(cmd.Context(), id, note, time.Now().UTC())
+			id, created, err := sessionHoldPlace(cmd.Context(), store.New(database), args[0], note, time.Now().UTC())
 			if err != nil {
 				return err
 			}
@@ -97,17 +93,7 @@ func newSessionsReleaseCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
-			// A hold can outlive its session's rows (a component purge removes
-			// them), so a full id that matches no session still releases.
-			id, err := resolveSessionPrefix(cmd.Context(), st, args[0])
-			if errors.Is(err, store.ErrSessionNotFound) {
-				id, err = args[0], nil
-			}
-			if err != nil {
-				return err
-			}
-			released, err := st.ReleaseSessionHold(cmd.Context(), id)
+			id, released, err := sessionHoldRelease(cmd.Context(), store.New(database), args[0])
 			if err != nil {
 				return err
 			}
@@ -144,12 +130,9 @@ func newSessionsHoldsCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			holds, err := store.New(database).ListSessionHolds(cmd.Context())
+			holds, err := sessionHoldList(cmd.Context(), store.New(database))
 			if err != nil {
 				return err
-			}
-			if holds == nil {
-				holds = []store.SessionHold{}
 			}
 			out := cmd.OutOrStdout()
 			if jsonOut {
@@ -176,4 +159,44 @@ func newSessionsHoldsCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit machine-readable JSON")
 	return cmd
+}
+
+// sessionHoldPlace is `sessions hold` (and its dashboard route, POST
+// /api/sessions/holds/hold): resolve the id prefix, then hold the session.
+func sessionHoldPlace(ctx context.Context, st *store.Store, prefix, note string, now time.Time) (id string, created bool, err error) {
+	id, err = resolveSessionPrefix(ctx, st, prefix)
+	if err != nil {
+		return "", false, err
+	}
+	created, err = st.HoldSession(ctx, id, note, now)
+	return id, created, err
+}
+
+// sessionHoldRelease is `sessions release` (and POST
+// /api/sessions/holds/release). A hold can outlive its session's rows (a
+// component purge removes them), so a full id that matches no session still
+// releases.
+func sessionHoldRelease(ctx context.Context, st *store.Store, prefix string) (id string, released bool, err error) {
+	id, err = resolveSessionPrefix(ctx, st, prefix)
+	if errors.Is(err, store.ErrSessionNotFound) {
+		id, err = prefix, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	released, err = st.ReleaseSessionHold(ctx, id)
+	return id, released, err
+}
+
+// sessionHoldList is `sessions holds` (and GET /api/sessions/holds): every
+// hold, newest first, never nil.
+func sessionHoldList(ctx context.Context, st *store.Store) ([]store.SessionHold, error) {
+	holds, err := st.ListSessionHolds(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if holds == nil {
+		holds = []store.SessionHold{}
+	}
+	return holds, nil
 }

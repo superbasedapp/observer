@@ -95,14 +95,16 @@ function chunk(text) {
   return out;
 }
 
-async function admitOne(message, { user, session, requestId }) {
+async function admitOne(message, { user, session, requestId, model }) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), CFG.admitTimeoutMs);
   try {
     const resp = await fetch(CFG.admissionEndpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: message, user: user || "", session: session || "", request_id: requestId || "" }),
+      // Name the model the answer runs on: a policy with allow.models
+      // refuses a check that names none.
+      body: JSON.stringify({ text: message, user: user || "", session: session || "", request_id: requestId || "", model: model || "" }),
       signal: ctrl.signal,
     });
     if (!resp.ok) return failOpen(`admission ${resp.status}`);
@@ -241,7 +243,7 @@ const server = http.createServer(async (req, res) => {
       const requestId = `req-${Date.now()}-${++reqCounter}`;
 
       // 1) Admission
-      const verdict = await admit(message, { user, session, requestId });
+      const verdict = await admit(message, { user, session, requestId, model: CFG.answerModel });
 
       // In enforce mode a real block sets allowed=false. In observe mode the
       // app still sees allowed=true, but enforceDecision previews the block.

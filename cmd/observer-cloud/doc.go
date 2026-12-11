@@ -180,6 +180,16 @@
 //	                        serve / worker refuse to start when the database does
 //	                        not verify it. UNSET ⇒ a process-random key that only
 //	                        a login allowed to install keys can use (dev)
+//	SBCI_CENTRAL_BILLING_URL, SBCI_CENTRAL_BILLING_CLIENT,
+//	SBCI_CENTRAL_BILLING_KEY_FILE, SBCI_CENTRAL_BILLING_SERVER_KEY_FILE
+//	                        central-billing check (T13 B1, a flag, off when the
+//	                        URL is unset): SandHold billing's client API, this
+//	                        app's id there (default app:observer-cloud), its
+//	                        Ed25519 key and the service's entitlement public key
+//	                        (internal/cloudserver/centralbilling). The live
+//	                        Paddle path does not read them. A build without
+//	                        central billing (centralbilling_hook.go) refuses
+//	                        the URL set
 //	SBCI_PADDLE_PAST_DUE_GRACE_DAYS
 //	                        worker, with the host-API client on: how many days a
 //	                        past_due org subscription still carries its plan

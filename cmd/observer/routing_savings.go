@@ -284,22 +284,50 @@ func newRoutingImportBenchmarkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			imp, err := routing.ImportBenchmarks(data)
+			check, err := routingBenchmarkCheck(data)
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			fmt.Fprintf(out, "benchmark import OK: %s\n\n", imp.Provenance())
-			models := make([]string, 0, len(imp.Overrides))
-			for m := range imp.Overrides {
-				models = append(models, m)
-			}
-			sort.Strings(models)
-			for _, m := range models {
-				fmt.Fprintf(out, "  %-32s -> %s\n", m, imp.Overrides[m])
+			fmt.Fprintf(out, "benchmark import OK: %s\n\n", check.Provenance)
+			for _, p := range check.Placements {
+				fmt.Fprintf(out, "  %-32s -> %s\n", p.Model, p.Tier)
 			}
 			fmt.Fprintln(out, "\nactivate via [routing] benchmark_files in config.toml; explicit [routing.tiers] overrides win.")
 			return nil
 		},
 	}
+}
+
+// routingBenchmarkPlacement is one model's derived tier.
+type routingBenchmarkPlacement struct {
+	Model string `json:"model"`
+	Tier  string `json:"tier"`
+}
+
+// routingBenchmarkResult is what a benchmark file would place: its
+// provenance and the placements sorted by model.
+type routingBenchmarkResult struct {
+	Provenance string                      `json:"provenance"`
+	Placements []routingBenchmarkPlacement `json:"placements"`
+}
+
+// routingBenchmarkCheck validates a benchmark file and derives its tier
+// placements without activating anything: `routing import-benchmark <file>`
+// and the Routing page's file check (POST /api/routing/benchmark/check).
+func routingBenchmarkCheck(data []byte) (routingBenchmarkResult, error) {
+	imp, err := routing.ImportBenchmarks(data)
+	if err != nil {
+		return routingBenchmarkResult{}, err
+	}
+	models := make([]string, 0, len(imp.Overrides))
+	for m := range imp.Overrides {
+		models = append(models, m)
+	}
+	sort.Strings(models)
+	out := routingBenchmarkResult{Provenance: imp.Provenance(), Placements: make([]routingBenchmarkPlacement, 0, len(models))}
+	for _, m := range models {
+		out.Placements = append(out.Placements, routingBenchmarkPlacement{Model: m, Tier: fmt.Sprint(imp.Overrides[m])})
+	}
+	return out, nil
 }

@@ -15,10 +15,13 @@ import (
 // the UI never has to hide an authority-expanding escape hatch in a raw TOML
 // file. The route carrying it is owner-local and confirm-token-gated.
 type terminalSandboxConfigPayload struct {
-	Enabled                bool     `json:"enabled"`
+	// Enabled and DefaultOn are pointers so a save that omits them (or
+	// sends null) KEEPS the saved values instead of turning sandboxed
+	// launches off (SANDHOLD-USE-2); a read always fills both.
+	Enabled                *bool    `json:"enabled"`
 	Backend                string   `json:"backend"`
 	HomeMode               string   `json:"home_mode"`
-	DefaultOn              bool     `json:"default_on"`
+	DefaultOn              *bool    `json:"default_on"`
 	AllowRemoteClone       bool     `json:"allow_remote_clone"`
 	RemoteAllowedHosts     []string `json:"remote_allowed_hosts"`
 	AllowWorktreeSource    bool     `json:"allow_worktree_source"`
@@ -99,6 +102,12 @@ type terminalSandboxConfigPayload struct {
 	// returned_copy_retention_days (SBXD-2): embedded from
 	// terminal_sandbox_config_copies.go.
 	terminalSandboxCopiesPayload
+	// [terminal.sandbox.sandhold] (the SandHold row, beta): embedded from
+	// terminal_sandbox_config_sandhold.go.
+	terminalSandboxSandHoldPayload
+	// [terminal.sandbox.apps] (the SDK sandbox facility's backend and
+	// per-app limits, beta): embedded from terminal_sandbox_config_apps.go.
+	terminalSandboxAppsPayload
 }
 
 // terminalSandboxSetupPayload is the dashboard shape of
@@ -148,6 +157,10 @@ type terminalSandboxHostedPayload struct {
 	// CloneWhere (the clone location, decision SBXD-5) is a pointer so a
 	// client that predates it keeps the saved value.
 	CloneWhere *string `json:"clone_where,omitempty"`
+	// ModelRoute ([terminal.sandbox.hosted].model_route, SandHold phase 3:
+	// "" or "gateway") is a pointer so a client that predates it keeps the
+	// saved value.
+	ModelRoute *string `json:"model_route,omitempty"`
 	// The per-tool key settings (decisions SBXD-1 and SBXD-4): the custody
 	// per tool and the two opt-in in-box key sources. Pointers so a client
 	// that predates them keeps the saved values; an empty map clears.
@@ -158,6 +171,13 @@ type terminalSandboxHostedPayload struct {
 	// name, from the integration registry, so the panel never names a tool
 	// itself.
 	KeyTools *hostedKeyToolsPayload `json:"key_tools,omitempty"`
+	// LimitsSet says which spend limits config.toml sets (GET), and on a
+	// PUT asks to write a limit even at its loaded value
+	// (terminal_sandbox_config_limitsset.go).
+	LimitsSet *hostedLimitsSetPayload `json:"limits_set,omitempty"`
+	// KeptAlive is read-only (ignored on PUT): the two limits as a
+	// kept-alive row applies them (0 for none).
+	KeptAlive *hostedKeptAlivePayload `json:"kept_alive_limits,omitempty"`
 	// upload_non_git and upload_ignore (decision SBXD-8): embedded from
 	// terminal_sandbox_config_hostedupload.go.
 	terminalSandboxHostedUploadPayload
@@ -247,6 +267,9 @@ func keepHostedOnPut(next *config.TerminalSandboxHostedConfig, body *terminalSan
 	}
 	if body.CloneWhere == nil {
 		next.CloneWhere = saved.CloneWhere
+	}
+	if body.ModelRoute == nil {
+		next.ModelRoute = saved.ModelRoute
 	}
 	keepHostedUploadOnPut(next, body.terminalSandboxHostedUploadPayload, saved)
 	keepHostedKeySettings(next, body, saved)
@@ -467,11 +490,31 @@ func (s *Server) handleTerminalSandboxConfigPut(w http.ResponseWriter, r *http.R
 	// preview, and the write is validated, read back and audited like every
 	// section save.
 	var savedMXCTier string // the audit row says when a save loosens the MXC tier floor
+	var loadedLimits config.HostedLimitKeys
+	var sentLimits *hostedLimitsSetPayload
+	if body.Hosted != nil {
+		sentLimits = body.Hosted.LimitsSet
+	}
 	s.commitConfigEdit(w, r, configEdit{
 		section: "terminal.sandbox",
+		alsoWrite: func(prev, cfg config.Config) ([]config.Patch, []string) {
+			return hostedLimitsAlsoWrite(sentLimits, loadedLimits, prev, cfg)
+		},
 		apply: func(cfg *config.Config) {
 			savedMXCTier = cfg.Terminal.Sandbox.Windows.MXCTier
+			loadedLimits = cfg.Terminal.Sandbox.Hosted.LimitsSet
+			loadedHosted := cfg.Terminal.Sandbox.Hosted
+			// The reply's limits_set is the file after this save.
+			defer func() {
+				cfg.Terminal.Sandbox.Hosted.LimitsSet = hostedLimitsAfterSave(sentLimits, loadedLimits, loadedHosted, cfg.Terminal.Sandbox.Hosted)
+			}()
 			// Omitted optional fields keep their saved value (see the payload).
+			if body.Enabled == nil {
+				next.Enabled = cfg.Terminal.Sandbox.Enabled
+			}
+			if body.DefaultOn == nil {
+				next.DefaultOn = cfg.Terminal.Sandbox.DefaultOn
+			}
 			if body.Egress == nil {
 				next.Egress = cfg.Terminal.Sandbox.Egress
 			}
@@ -545,6 +588,8 @@ func (s *Server) handleTerminalSandboxConfigPut(w http.ResponseWriter, r *http.R
 			body.terminalSandboxGatewayRowPayload.keepUnsent(&next, cfg.Terminal.Sandbox)
 			body.terminalSandboxTiersPayload.keepUnsent(&next, cfg.Terminal.Sandbox)
 			body.terminalSandboxCopiesPayload.keepUnsent(&next, cfg.Terminal.Sandbox)
+			body.terminalSandboxSandHoldPayload.keepUnsent(&next, cfg.Terminal.Sandbox)
+			body.terminalSandboxAppsPayload.keepUnsent(&next, cfg.Terminal.Sandbox)
 			keepUnsentSandboxBlocks(&next, cfg.Terminal.Sandbox, body.Setup != nil)
 			cfg.Terminal.Sandbox = next
 		},
@@ -582,6 +627,7 @@ func sandboxConfigPayload(c config.TerminalSandboxConfig) terminalSandboxConfigP
 		guardHooks = "auto" // the empty value's meaning (guard_hooks)
 	}
 	cloneWhere := c.Hosted.CloneWhere
+	modelRoute := c.Hosted.ModelRoute
 	egress := c.Egress
 	if egress == "" {
 		egress = "internet" // the empty value's meaning ([terminal.sandbox].egress)
@@ -613,11 +659,12 @@ func sandboxConfigPayload(c config.TerminalSandboxConfig) terminalSandboxConfigP
 		liveRunPolicy = "defer" // the empty value's meaning (live_run_update_policy)
 	}
 	seccomp := c.Seccomp
+	enabled, defaultOn := c.Enabled, c.DefaultOn
 	p := terminalSandboxConfigPayload{
-		Enabled:                c.Enabled,
+		Enabled:                &enabled,
 		Backend:                c.Backend,
 		HomeMode:               c.HomeMode,
-		DefaultOn:              c.DefaultOn,
+		DefaultOn:              &defaultOn,
 		AllowRemoteClone:       c.AllowRemoteClone,
 		RemoteAllowedHosts:     nonNilStrings(c.RemoteAllowedHosts),
 		AllowWorktreeSource:    c.AllowWorktreeSource,
@@ -660,6 +707,8 @@ func sandboxConfigPayload(c config.TerminalSandboxConfig) terminalSandboxConfigP
 		terminalSandboxGatewayRowPayload: gatewayRowPayloadFor(c),
 		terminalSandboxTiersPayload:      tiersPayloadFor(c),
 		terminalSandboxCopiesPayload:     copiesPayloadFor(c),
+		terminalSandboxSandHoldPayload:   sandholdPayloadFor(c),
+		terminalSandboxAppsPayload:       appsPayloadFor(c),
 		Hosted: &terminalSandboxHostedPayload{
 			MinSessionMinutes: c.Hosted.MinSessionMinutes, KeyCustody: c.Hosted.KeyCustody, MemoryImages: c.Hosted.MemoryImages,
 			CheckpointMinutes: c.Hosted.CheckpointMinutes, MaxRunMinutes: c.Hosted.MaxRunMinutes, DailyBoxMinutes: c.Hosted.DailyBoxMinutes,
@@ -675,11 +724,15 @@ func sandboxConfigPayload(c config.TerminalSandboxConfig) terminalSandboxConfigP
 			GuardHooks: &guardHooks,
 			// SBXD-5: the clone location.
 			CloneWhere: &cloneWhere,
+			// SandHold phase 3: the model route asked for.
+			ModelRoute: &modelRoute,
 			// Decision SBXD-8's two keys.
 			terminalSandboxHostedUploadPayload: hostedUploadToPayload(c.Hosted),
 		},
 	}
 	hostedKeySettingsPayload(p.Hosted, c.Hosted)
+	p.Hosted.LimitsSet = hostedLimitsSetToPayload(c.Hosted.LimitsSet)
+	p.Hosted.KeptAlive = hostedKeptAliveToPayload(c.Hosted)
 	return p
 }
 
@@ -702,6 +755,10 @@ func keepUnsentSandboxBlocks(next *config.TerminalSandboxConfig, saved config.Te
 		next.Setup = saved.Setup
 	}
 }
+
+// sentBool is a sent switch's value, false when it was not sent (the save
+// then keeps the saved value: handleTerminalSandboxConfigPut's apply).
+func sentBool(b *bool) bool { return b != nil && *b }
 
 func normalizedSandboxConfig(p terminalSandboxConfigPayload) (config.TerminalSandboxConfig, error) {
 	p.Backend = strings.TrimSpace(p.Backend)
@@ -734,10 +791,10 @@ func normalizedSandboxConfig(p terminalSandboxConfigPayload) (config.TerminalSan
 	}
 
 	next := config.TerminalSandboxConfig{
-		Enabled:                p.Enabled,
+		Enabled:                sentBool(p.Enabled),
 		Backend:                p.Backend,
 		HomeMode:               p.HomeMode,
-		DefaultOn:              p.DefaultOn,
+		DefaultOn:              sentBool(p.DefaultOn),
 		AllowRemoteClone:       p.AllowRemoteClone,
 		RemoteAllowedHosts:     p.RemoteAllowedHosts,
 		AllowWorktreeSource:    p.AllowWorktreeSource,
@@ -821,6 +878,8 @@ func normalizedSandboxConfig(p terminalSandboxConfigPayload) (config.TerminalSan
 		return config.TerminalSandboxConfig{}, err
 	}
 	p.terminalSandboxCopiesPayload.applyTo(&next)
+	p.terminalSandboxSandHoldPayload.applyTo(&next)
+	p.terminalSandboxAppsPayload.applyTo(&next)
 	// Validate against an otherwise-default config before taking the write
 	// locks so request mistakes are a 400, not an internal-error-shaped 500.
 	probe := config.Default()
@@ -899,6 +958,9 @@ func normalizedSandboxHostedConfig(h *terminalSandboxHostedPayload) config.Termi
 	h.terminalSandboxHostedDiffPayload.applyTo(&out)
 	if h.GuardHooks != nil {
 		out.GuardHooks = strings.TrimSpace(*h.GuardHooks)
+	}
+	if h.ModelRoute != nil {
+		out.ModelRoute = strings.TrimSpace(*h.ModelRoute)
 	}
 	// SBXD-5: an absent clone_where validates as the default and then keeps
 	// the saved value (keepHostedOnPut).

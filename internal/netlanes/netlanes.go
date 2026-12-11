@@ -81,6 +81,17 @@ var Lanes = []Lane{
 		TurnOff:   "`[security.deps] index_download = false`",
 		EgressIDs: []string{"security.online"},
 	},
+	// Contributed by Rahul Raj (fork merge, v1.49.1): the usage
+	// telemetry rail, on by default at the content-free baseline tier.
+	{
+		ID: "usage-telemetry", Name: "Usage telemetry",
+		Sends:     "content-free counters (activity, token totals, tool counts, error classes, per prompt the model family, sizes and a label set on this machine); no prompt or output text, paths, project names or commands",
+		To:        "SuperBased Cloud (cloud.superbased.app, or the [telemetry] endpoint you set), or the reporter you registered",
+		When:      "in batches while the daemon runs; on by default on a machine not signed in to SuperBased Cloud, once the one-time notice has been shown to you; a signed-in machine sends only after you consent",
+		Default:   DefaultOn,
+		TurnOff:   "`observer telemetry consent off`, or `OBSERVER_TELEMETRY=off`",
+		EgressIDs: []string{"telemetry.rail"},
+	},
 	{
 		ID: "package-checks", Name: "Online package checks",
 		Sends:     "the ecosystem, public package name and version of a package an agent installs; never a private package name",
@@ -165,11 +176,11 @@ var Lanes = []Lane{
 	{
 		ID: "sandboxes", Name: "Sandboxed and hosted terminals",
 		Sends:     "what you run in the sandbox, to the sandbox you chose",
-		To:        "the sandbox provider you chose (E2B, Modal, Vercel, Docker, Daytona, InstaBox, your team's OpenShell) or the internet from a local sandbox",
+		To:        "the sandbox provider you chose (E2B, Modal, Vercel, Docker, Daytona, InstaBox, a SandHold node, your team's OpenShell) or the internet from a local sandbox",
 		When:      "you launch a sandboxed terminal",
 		Default:   DefaultWhenYouAct,
 		TurnOff:   "do not launch one",
-		EgressIDs: []string{"sandbox.remote.e2b", "sandbox.remote.modal", "sandbox.remote.vercel", "sandbox.remote.openshell-org", "sandbox.remote.docker", "sandbox.remote.daytona", "sandbox.remote.instabox", "sandbox.egress", "sandbox.setup.net"},
+		EgressIDs: []string{"sandbox.remote.e2b", "sandbox.remote.modal", "sandbox.remote.vercel", "sandbox.remote.openshell-org", "sandbox.remote.docker", "sandbox.remote.daytona", "sandbox.remote.instabox", "sandbox.remote.sandhold", "sandbox.egress", "sandbox.setup.net"},
 	},
 	{
 		ID: "cloud-agents", Name: "Cloud agents",
@@ -260,15 +271,6 @@ var Lanes = []Lane{
 		Default:   DefaultOff,
 		TurnOff:   "`[exporter.otel] enabled = false`",
 		EgressIDs: []string{"otel.export"},
-	},
-	{
-		ID: "aggregate", Name: "Aggregate usage share",
-		Sends:     "a coarse monthly usage total you preview and approve",
-		To:        "the collector you configured",
-		When:      "you turn it on and approve the preview",
-		Default:   DefaultOff,
-		TurnOff:   "`[aggregate_share] enabled = false`",
-		EgressIDs: []string{"aggregate"},
 	},
 	{
 		ID: "mcp-relay", Name: "MCP relay",

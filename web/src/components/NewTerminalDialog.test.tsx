@@ -380,7 +380,8 @@ test("with setup offered, the picker shows one setup line with the count instead
   assert.doesNotMatch(html, /module installed/);
   // A row setup can move forward is choosable (it opens the panel); the
   // panel itself is not open until the person asks.
-  assert.match(html, /<option value="landlock"[^>]*>Landlock only - process sandbox(<!-- -->)? \(beta\)(<!-- -->)? \(set up\)<\/option>/);
+  assert.match(html, /<option value="landlock"[^>]*>Landlock only - process sandbox(<!-- -->)? \(beta\)(<!-- -->)? \(needs setup\)<\/option>/);
+  assert.match(html, /<optgroup label="Not set up yet \(choosing one opens its setup\)">/);
   assert.doesNotMatch(html, /<option value="landlock" disabled/);
   assert.doesNotMatch(html, /data-testid="sandbox-setup-panel"/);
 });

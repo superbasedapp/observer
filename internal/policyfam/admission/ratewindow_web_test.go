@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strconv"
 	"testing"
+
+	"github.com/marmutapp/superbased-observer/internal/testsupport/publictree"
 )
 
 // TestWebRateWindowMatchesGo pins the policy form's rate window bound
@@ -14,6 +16,7 @@ import (
 // admission review S3).
 func TestWebRateWindowMatchesGo(t *testing.T) {
 	t.Parallel()
+	publictree.Skip(t, "web2/src/pages/policyforms/vocab.ts")
 	src, err := os.ReadFile(filepath.Join("..", "..", "..", "web2", "src", "pages", "policyforms", "vocab.ts"))
 	if err != nil {
 		t.Fatalf("read vocab.ts: %v", err)

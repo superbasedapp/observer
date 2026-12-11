@@ -1,0 +1,48 @@
+{
+  "name": "sandbox-create-profile",
+  "about": "Start a sandbox from a profile: packages and its command ran before the answer; the answer says the size it got, the profile and the working folder.",
+  "method": "POST",
+  "path": "/v1/sandboxes",
+  "request": {
+    "metadata": {
+      "observer-run": "run-profile"
+    },
+    "profile": "tools"
+  },
+  "status": 201,
+  "response": {
+    "createdAt": "<time>",
+    "engine": "runc",
+    "expiresAt": "<time>",
+    "id": "<id>",
+    "image": "sandhold/sandbox:dev",
+    "isolation": "shielded",
+    "isolationMeans": "a hardened container on the host's kernel",
+    "metadata": {
+      "observer-run": "run-profile"
+    },
+    "network": "limited",
+    "owner": "alice",
+    "packages": [
+      "jq"
+    ],
+    "profile": "tools",
+    "runsOn": "runc",
+    "size": {
+      "cpu": "500m",
+      "disk": "2Gi",
+      "memory": "512Mi"
+    },
+    "start": "cold",
+    "startedBy": {
+      "api": "native",
+      "keyId": "<key-id>",
+      "tool": "observer on laptop",
+      "via": "key",
+      "words": "Observer on laptop"
+    },
+    "state": "Running",
+    "target": "runc",
+    "workdir": "/workspace/app"
+  }
+}

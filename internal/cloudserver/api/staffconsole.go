@@ -72,6 +72,17 @@ var staffFeatures = []staffFeature{
 	{name: "org_components", pattern: "GET /staff/api/orgs/{id}/components", need: (*Server).hasStaffIssueStore},
 	// The setup assistant's provider, model and harness control (staffassistant.go).
 	{name: "assistant_hosts", pattern: "GET /staff/api/assistant", need: (*Server).hasStaffAssistantStore},
+	// The staff device login's approval page (staffdevice.go): a CLI's
+	// `observer-cloud staff login` code, approved with a new passkey assertion.
+	// The web twins of `staff credentials`, `deletions dry-run` and
+	// `deletions resume` (staffdeletions.go).
+	{name: "staff_credentials", pattern: "GET /staff/api/staff/{id}/credentials", need: (*Server).hasStaffCredentialStore},
+	{name: "deletion_dry_run", pattern: "GET /staff/api/orgs/{id}/deletion/dry-run", need: (*Server).hasStaffDeletionPreviewStore},
+	{name: "deletion_resume", pattern: "POST /staff/api/deletions/{id}/resume", need: (*Server).hasStaffDeletionResumeStore},
+	{name: "device_login", pattern: "GET /staff/api/device/pending", need: func(s *Server) bool {
+		_, ok := s.staff.db.(staffDeviceStore)
+		return ok && s.staff.verifier.Available()
+	}},
 }
 
 func (s *Server) hasStaffConsoleStore() bool {

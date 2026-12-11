@@ -296,9 +296,26 @@ test("import outcome words: counts when imported, the reason otherwise", () => {
     assessImportLine({ at: "t", outcome: "imported", prepared: 2, findings: 2, new: 1, with_lineage: 0 }),
     "2 findings imported (1 new)",
   );
+  // A count in one row uses one format: the same thousands separator the box lines use, never "1500" beside "1,500" (BX-13).
+  assert.equal(
+    assessImportLine({ at: "t", outcome: "imported", prepared: 1500, findings: 1500, new: 1500, with_lineage: 0 }),
+    "1,500 findings imported (1,500 new)",
+  );
+  assert.equal(
+    assessImportLine({ at: "t", outcome: "imported", prepared: 1497, findings: 1497, new: 1000, with_lineage: 0 }),
+    "1,497 findings imported (1,000 new)",
+  );
   assert.match(
     assessImportLine({ at: "t", outcome: "imported", prepared: 1, findings: 1, new: 1, with_lineage: 0, truncated: true }),
     /1 finding imported \(1 new\)\. The file held more/,
+  );
+  assert.equal(
+    assessImportLine({ at: "t", outcome: "imported", prepared: 1, findings: 1, new: 1, with_lineage: 0, known: 2 }),
+    "1 finding imported (1 new). 2 findings were left out because a scan on this machine already holds them.",
+  );
+  assert.equal(
+    assessImportLine({ at: "t", outcome: "imported", prepared: 0, findings: 0, new: 0, with_lineage: 0, known: 1 }),
+    "0 findings imported (0 new). 1 finding was left out because a scan on this machine already holds it.",
   );
   assert.match(assessImportLine({ at: "t", outcome: "failed", reason: "not_sarif", prepared: 0, findings: 0, new: 0, with_lineage: 0 }), /not a SARIF file/);
   assert.match(
@@ -1028,6 +1045,12 @@ function goRefusalCodes(): Map<string, string> {
   }
   // The LLM red team's rules L1 to L13 send their own closed codes through the launch route.
   add("internal/secassess/llmrt_eligible.go", readFileSync(new URL("internal/secassess/llmrt_eligible.go", repo), "utf8"), [/^\s*LLMRTRefusal[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
+  // The box assessment's rules B0 to B10 and the posture read-back send theirs.
+  add("internal/secassess/box.go", readFileSync(new URL("internal/secassess/box.go", repo), "utf8"), [/^\s*BoxRefusal[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
+  // The extra hosts' and the model review's rules keep their codes beside their code.
+  for (const f of ["internal/secassess/box_hosts.go", "internal/secassess/box_review.go"]) {
+    add(f, readFileSync(new URL(f, repo), "utf8"), [/^\s*BoxRefusal[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
+  }
   const dir = new URL("internal/intelligence/dashboard/", repo);
   for (const f of readdirSync(dir)) {
     if (!/^security_assess.*\.go$/.test(f) || f.endsWith("_test.go")) continue;

@@ -236,6 +236,10 @@ type LaunchRequest struct {
 	// (B9). Carried alongside WrapArgv so the Launcher/recorder can label the
 	// run without re-deriving it from WrapArgv's mere presence.
 	Sandboxed bool
+	// SandboxRunID is PrepareResult.RunID for a sandboxed launch: the id
+	// the run's helper process knows the run by (see Service.exitReason).
+	// Empty for every non-sandboxed launch. Additive.
+	SandboxRunID string
 	// SourceDir is the project root a sandboxed launch's managed workspace
 	// was prepared from, set only when that workspace is not the project
 	// root itself (a clone). The Launcher tells the inner launcher, so its
@@ -317,6 +321,16 @@ type PrepareRequest struct {
 	// row clones a "clone-remote" URL (auto, box or home; decision SBXD-5);
 	// "" takes [terminal.sandbox.hosted].clone_where. Ignored otherwise.
 	WorkspaceCloneWhere string
+	// SandboxProfile is the SandHold profile chosen for this launch
+	// (SandHold decision 2026-12-01); "" takes
+	// [terminal.sandbox.sandhold].template. Only the SandHold row reads
+	// it. Additive.
+	SandboxProfile string
+	// SandboxIsolation is the launch's choice of isolation class on a
+	// hosted row whose node offers several; the hosted driver checks it
+	// against the node's tiers and the min_isolation floor, and "" takes
+	// the floor. Ignored by every other row.
+	SandboxIsolation string
 	// WorkspaceBranch is an optional branch to check out after clone/worktree.
 	// Ignored for "live".
 	WorkspaceBranch string
@@ -350,6 +364,12 @@ type PrepareRequest struct {
 
 // PrepareResult is what a successful Sandboxer.Prepare returns.
 type PrepareResult struct {
+	// RunID is the sandbox run's own id (CreateResult.Run.ID, the workspace
+	// id Create minted), which is not terminal_run.run_id: the run's helper
+	// process knows the run only by this id, so what it leaves behind (a
+	// hosted launch's end note) is keyed by it. "" for a Sandboxer that
+	// does not compose Create. Additive.
+	RunID string
 	// Dir is the resolved working directory the launch spawns into: the
 	// original ProjectRoot for a "live" source, or a freshly prepared
 	// managed-workspace directory otherwise.
@@ -437,6 +457,9 @@ type runMeta struct {
 	// Sandboxer seam (in-memory only; no DB column — see B9 plan §10 ledger
 	// G19, "was this historical run sandboxed?" is deliberately deferred).
 	sandboxed bool
+	// sandboxRunID is the sandbox run's own id (LaunchRequest.SandboxRunID),
+	// handed to the exit-reason hook with the run id.
+	sandboxRunID string
 	// isolation is the run's G19 evidence as recorded at spawn (in memory,
 	// read by Isolation for the dashboard's run pill).
 	isolation termrun.Isolation
@@ -532,6 +555,16 @@ type Service struct {
 	// honest-close/teardown — the hub gets one direct notification per run from
 	// whichever path wins, with no dependence on term:exit surviving the feed.
 	onRunExit func(runID string)
+	// exitReason, when set, names why a run ended that nobody marked, from
+	// what the run left behind (a hosted launch's helper leaves a note when
+	// it fails before the agent starts): "" defers to the exit code.
+	//
+	// It is asked with both ids: runID is terminal_run.run_id, and
+	// sandboxRunID is the sandbox run's own id (PrepareResult.RunID, "" for
+	// an unsandboxed run). A sandboxed run's helper is a separate process
+	// that never learns runID, so its note is keyed by sandboxRunID (live
+	// run 2026-11-11: a note read by runID was never found).
+	exitReason func(runID, sandboxRunID string, exitCode int) string
 
 	mu       sync.Mutex
 	byHandle map[string]string  // PTY handle -> run id
@@ -602,6 +635,10 @@ type Options struct {
 	// (see Service.onRunExit). Nil disables the direct seam (the status feed's
 	// term:exit is then the only exit signal — advisory only).
 	OnRunExit func(runID string)
+	// ExitReason names the end reason of a run nobody marked, read from
+	// what the run left (see Service.exitReason); "" or nil defers to the
+	// exit code (termrun.EndReasonForExit).
+	ExitReason func(runID, sandboxRunID string, exitCode int) string
 	// Sandboxer prepares a B9 sandboxed fresh launch (see Service.sandboxer).
 	// Nil disables the feature: a Sandbox:true FreshRequest then fails closed.
 	Sandboxer Sandboxer
@@ -654,6 +691,7 @@ func New(opts Options) *Service {
 		now:                  now,
 		exitStatus:           opts.ExitStatus,
 		onRunExit:            opts.OnRunExit,
+		exitReason:           opts.ExitReason,
 		byHandle:             make(map[string]string),
 		byRun:                make(map[string]string),
 		byMeta:               make(map[string]runMeta),
@@ -715,6 +753,14 @@ type FreshRequest struct {
 	// WorkspaceCloneWhere is the launch's choice of where a hosted row
 	// clones a "clone-remote" URL (decision SBXD-5); "" takes the config.
 	WorkspaceCloneWhere string
+	// SandboxProfile is the SandHold profile chosen for this launch
+	// (SandHold decision 2026-12-01); "" takes
+	// [terminal.sandbox.sandhold].template. Only the SandHold row reads
+	// it. Additive.
+	SandboxProfile string
+	// SandboxIsolation is the launch's isolation class on a hosted row
+	// whose node offers several; "" takes the min_isolation floor.
+	SandboxIsolation string
 	// WorkspaceBranch is an optional branch to check out after clone/worktree.
 	// Ignored for "live".
 	WorkspaceBranch string
@@ -910,6 +956,7 @@ func (s *Service) LaunchFresh(ctx context.Context, req FreshRequest) (LaunchResu
 		SandboxEnvPassed:    prepared.EnvPassed,
 		SandboxAllowOSC52:   prepared.AllowOSC52Clipboard,
 		SandboxSignInShared: prepared.SignInShared,
+		SandboxRunID:        prepared.RunID,
 	})
 	if err == nil {
 		// What the workspace secret mask covered, when the launch asked for it.
@@ -962,6 +1009,8 @@ func (s *Service) prepareSandbox(ctx context.Context, req FreshRequest, tool, va
 		MaskWorkspaceSecrets: req.MaskWorkspaceSecrets,
 		// SBXD-5: where a hosted row clones a clone-remote URL.
 		WorkspaceCloneWhere: req.WorkspaceCloneWhere,
+		SandboxProfile:      req.SandboxProfile,
+		SandboxIsolation:    req.SandboxIsolation,
 	})
 	if err != nil {
 		return PrepareResult{}, fmt.Errorf("%w: %w", ErrWorkspacePrepFailed, err)
@@ -1378,14 +1427,15 @@ func (s *Service) launch(ctx context.Context, run termrun.Run, lr LaunchRequest)
 	s.byHandle[handle] = runID
 	s.byRun[runID] = handle
 	s.byMeta[handle] = runMeta{
-		Kind:      run.Kind,
-		Tool:      run.Tool,
-		dir:       dir,
-		spawnDir:  spawnDir,
-		sandboxed: lr.Sandboxed,
-		isolation: run.Isolation,
-		startedAt: s.now(),
-		origin:    run.Origin.Normalized(),
+		Kind:         run.Kind,
+		Tool:         run.Tool,
+		dir:          dir,
+		spawnDir:     spawnDir,
+		sandboxed:    lr.Sandboxed,
+		sandboxRunID: lr.SandboxRunID,
+		isolation:    run.Isolation,
+		startedAt:    s.now(),
+		origin:       run.Origin.Normalized(),
 	}
 	s.mu.Unlock()
 
@@ -1708,6 +1758,7 @@ func (s *Service) HandleForRun(runID string) (string, bool) {
 // pre-R2-2 set-only prune reopened it against a stale snapshot).
 func (s *Service) EndRunByHandle(ctx context.Context, handle string, exitCode int) {
 	reason := ""
+	askExit, sandboxRunID := false, ""
 	s.mu.Lock()
 	runID, ok := s.byHandle[handle]
 	if ok {
@@ -1720,8 +1771,15 @@ func (s *Service) EndRunByHandle(ctx context.Context, handle string, exitCode in
 		// a still-live entry classified even against a stale live-handle set (R2-2).
 		if m, mok := s.byMeta[handle]; mok {
 			m.endedAt = s.now()
-			m.endReason = endReasonFor(m.endReason, exitCode)
-			reason = m.endReason
+			if m.endReason == "" && s.exitReason != nil {
+				// Once per run: only the call that found the live mapping
+				// gets here. The hook reads (and removes) the run's own note,
+				// file I/O, so it runs below with the lock released.
+				askExit, sandboxRunID = true, m.sandboxRunID
+			} else {
+				m.endReason = endReasonFor(m.endReason, exitCode)
+				reason = m.endReason
+			}
 			s.byMeta[handle] = m
 		}
 		// Opportunistic bound (R2-7): on a daemon driven only through attach
@@ -1731,6 +1789,9 @@ func (s *Service) EndRunByHandle(ctx context.Context, handle string, exitCode in
 		s.gcEndedMetaLocked()
 	}
 	s.mu.Unlock()
+	if askExit {
+		reason = s.settleExitReason(handle, s.exitReason(runID, sandboxRunID, exitCode), exitCode)
+	}
 	if !ok {
 		// No live mapping for this handle. Post the round-4 reconcile this is the
 		// IDEMPOTENT case (the run already ended — reconcile beat OnExit, or vice
@@ -1777,6 +1838,25 @@ func (s *Service) EndRunByHandle(ctx context.Context, handle string, exitCode in
 	if s.onRunExit != nil {
 		s.onRunExit(runID)
 	}
+}
+
+// settleExitReason records the reason the exit hook read for handle, read
+// with s.mu released (EndRunByHandle). A reason already set is kept (the
+// first-writer rule; MarkEnding refuses an ended handle, so none is expected),
+// and an entry the GC shed meanwhile still yields the run's own reason.
+func (s *Service) settleExitReason(handle, read string, exitCode int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.byMeta[handle]
+	if !ok {
+		return endReasonFor(read, exitCode)
+	}
+	if m.endReason == "" {
+		m.endReason = read
+	}
+	m.endReason = endReasonFor(m.endReason, exitCode)
+	s.byMeta[handle] = m
+	return m.endReason
 }
 
 // PruneEndedHandles garbage-collects retained per-handle classification metadata

@@ -335,6 +335,97 @@ export const addTeamAllowlistEntry = (kind: string, value: string, reason: strin
 export const removeTeamAllowlistEntry = (entryId: string, reason: string) =>
   request<AllowlistEntry>("DELETE", `/api/team-allowlist/${encodeURIComponent(entryId)}`, { reason });
 
+// ---- deletions (the web twins of `observer-cloud deletions dry-run` and
+// `deletions resume`; GET /api/deletions is the queue) ------------------------
+
+/** StaffDeletion is one row of the deletion queue (GET /api/deletions,
+ *  action deletions.read): ids, steps, times and enum reasons only. */
+export interface StaffDeletion {
+  kind: "org" | "account";
+  request_id: string;
+  org_id?: string;
+  state: string;
+  step: string;
+  origin?: string;
+  blocked_reason?: string;
+  attempts: number;
+  last_error_class?: string;
+  created_at: string;
+  updated_at: string;
+  next_attempt_at: string;
+  purge_after?: string;
+  done_at?: string;
+}
+
+export const listDeletions = () =>
+  request<{ deletions: StaffDeletion[] | null }>("GET", "/api/deletions").then((r) => ({ deletions: r.deletions ?? [] }));
+
+/** DeletionDryRun is what the deletion driver would do with one org now
+ *  (action deletions.read; it writes nothing). It says whether the org has a
+ *  subscription, never its Paddle id. */
+export interface DeletionDryRun {
+  org_id: string;
+  kind: string;
+  status: string;
+  lifecycle_gen: number;
+  host_id: string;
+  subscription: { present: boolean; status: string; live: boolean };
+  will_cancel_subscription: boolean;
+  cooling_off_seconds: number;
+  request: {
+    request_id: string;
+    state: string;
+    step: string;
+    origin: string;
+    purge_after?: string;
+    purge_gen: number;
+    attempts: number;
+    step_entered_at?: string;
+  } | null;
+  steps: string[];
+}
+
+export const getDeletionDryRun = (orgId: string) =>
+  request<DeletionDryRun>("GET", `/api/orgs/${encodeURIComponent(orgId)}/deletion/dry-run`);
+
+/** ResumedDeletion is what a resume cleared. */
+export interface ResumedDeletion {
+  kind: "org" | "account";
+  request_id: string;
+  org_id?: string;
+  step: string;
+  state: string;
+}
+
+/** resumeDeletion clears a blocked deletion once its reason is fixed
+ *  (action deletions.resume, ops and admin, fresh; a reason; 404 when the
+ *  request is not blocked). skipDeactivationWait moves an account follow-up
+ *  blocked at await_deactivate on. */
+export const resumeDeletion = (requestId: string, reason: string, skipDeactivationWait: boolean) =>
+  request<ResumedDeletion>("POST", `/api/deletions/${encodeURIComponent(requestId)}/resume`, {
+    reason,
+    skip_deactivation_wait: skipDeactivationWait,
+  });
+
+// ---- staff passkeys (the web twin of `observer-cloud staff credentials`;
+// action staff.read, admin) ---------------------------------------------------
+
+export interface StaffCredential {
+  credential_id: string;
+  label: string;
+  transports: string[];
+  active: boolean;
+  created_at: string;
+  last_used_at?: string;
+  revoked_at?: string;
+}
+
+export const listStaffCredentials = (staffId: string) =>
+  request<{ staff_id: string; credentials: StaffCredential[] | null; active: number }>(
+    "GET",
+    `/api/staff/${encodeURIComponent(staffId)}/credentials`,
+  ).then((r) => ({ ...r, credentials: r.credentials ?? [] }));
+
 /** setCsrfForTest seeds the token (render tests only). */
 export function setCsrfForTest(t: string | null): void {
   csrf = t;
@@ -354,3 +445,36 @@ export interface PlanGrantBody {
 
 export const postPlanGrant = (orgId: string, body: PlanGrantBody) =>
   request<unknown>("POST", `/api/orgs/${encodeURIComponent(orgId)}/plan-grant`, body);
+
+// ---- CLI sign-in approval (staff device login, L3) --------------------------
+// `observer-cloud staff login` shows a code; the signed-in staff member opens
+// /staff/device, checks the code and where it was asked from, and approves it
+// with a NEW passkey assertion (the server binds that assertion to the code).
+// The CLI then holds a staff session of the approver's: their role, their
+// name in the log, the 15-minute write window from this assertion.
+
+export interface DeviceGrantView {
+  user_code: string;
+  client: string;
+  requested_from: string;
+  requested_at: string;
+  expires_at: string;
+  same_network: boolean;
+  staff_id: string;
+  display_name: string;
+  role: string;
+  status?: "approved" | "denied";
+}
+
+export const getDevicePending = (code: string) => request<DeviceGrantView>("GET", `/api/device/pending?user_code=${encodeURIComponent(code)}`);
+
+/** approveDevice runs the approval ceremony: options bound to the code, the
+ *  browser's passkey prompt, the assertion back. */
+export async function approveDevice(creds: CredentialsContainer, code: string): Promise<DeviceGrantView> {
+  const begin = await request<{ publicKey: RequestOptionsJSON }>("POST", "/api/device/approve/begin", { user_code: code });
+  const cred = (await creds.get({ publicKey: toRequestOptions(begin.publicKey) })) as unknown as CredentialLike | null;
+  if (!cred) throw new Error("No passkey was chosen.");
+  return request<DeviceGrantView>("POST", "/api/device/approve/finish", { user_code: code, credential: credentialToJSON(cred) });
+}
+
+export const denyDevice = (code: string) => request<DeviceGrantView>("POST", "/api/device/deny", { user_code: code });

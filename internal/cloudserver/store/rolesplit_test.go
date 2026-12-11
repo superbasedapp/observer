@@ -95,6 +95,11 @@ func TestRoleSplitDeployedGrants(t *testing.T) {
 		{"account_verified_emails", "SELECT"}, // 0074: the OIDC issuer reads it
 		{"sbci_migrations", "SELECT"},         // 0036: /healthz schema block + schema-check on the service DSN
 		{"budget_pool_spend", "SELECT"},       // 0044: the reservation's spend-ceiling check
+		{"telemetry_installs", "INSERT"},      // fork-track F001 (was 0045, 0155, 0160): pseudonymous telemetry exchange
+		{"telemetry_tokens", "INSERT"},
+		{"telemetry_pop_replay", "INSERT"},
+		{"telemetry_events", "INSERT"},
+		{"telemetry_events", "DELETE"}, // fork-track F001 (was 0045, 0155, 0160): self-delete + retention sweep
 	}
 	for _, c := range apiHas {
 		if !tablePriv(t, pool, "sbci_api", c.table, c.priv) {

@@ -10,7 +10,7 @@ import {
   Tooltip,
   TruncatedPath,
 } from "@/components/primitives";
-import { groupCloudTwins, offMachineSessions } from "@/lib/cloudLane";
+import { groupCloudTwins, offMachineLead, offMachineSessions } from "@/lib/cloudLane";
 import { ChartState } from "@/components/ChartState";
 import { GuidanceCard } from "@/components/GuidanceCard";
 import { ProjectDetailPanel } from "@/components/ProjectDetailPanel";
@@ -200,7 +200,7 @@ function ProjectCell({ r }: { r: ProjectRow }) {
       {off > 0 && (
         <span className="inline-flex shrink-0 items-center gap-1">
           <ExecutionLocationBadge
-            location={(r.execution_mix?.vendor_cloud ?? 0) > 0 ? "vendor_cloud" : "customer_worker"}
+            location={offMachineLead(r.execution_mix)}
           />
           <span className="font-mono text-[10.5px] text-fg-3">{fmtInt(off)}</span>
         </span>

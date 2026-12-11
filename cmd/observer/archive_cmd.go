@@ -359,39 +359,9 @@ func newArchiveStatusCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
-			windows, err := st.ProcessArchivedWindows(cmd.Context(), 0)
+			out, err := buildArchiveStatus(cmd.Context(), cfg, database)
 			if err != nil {
 				return err
-			}
-			out := archiveStatusReport{
-				Enabled:     cfg.Archive.Enabled,
-				Path:        cfg.Archive.Path,
-				ArchiveDays: cfg.Observer.Process.ArchiveDays,
-			}
-			out.Days = append(out.Days, windows...)
-			// The COUNTS come from the aggregate seam, never from summing the
-			// per-day rows above: that lister caps its result to render a
-			// table, so folding it would under-report a large archive without
-			// saying so.
-			sum, err := st.ArchivedSummary(cmd.Context())
-			if err != nil {
-				return err
-			}
-			out.ProcessWindows = sum.ProcessWindows
-			out.ProcessRows = sum.ProcessRows
-			out.CodeIntelProjects = sum.CodeIntelProjects
-			out.CodeIntelRows = sum.CodeIntelRows
-			// The storage half (P5.1): what archival has already freed INSIDE
-			// the hot file but not yet returned to the filesystem. Three O(1)
-			// pragma reads — never the dbstat walk, which would make a status
-			// command a full scan of a 36 GB file.
-			out.HotBytes = fileSizeOrZero(cfg.Observer.DBPath)
-			if fp, ferr := db.ReadFootprint(cmd.Context(), database); ferr == nil {
-				out.HotReclaimableBytes = fp.ReclaimableBytes
-			}
-			if cfg.Archive.Path != "" {
-				out.ArchiveBytes = fileSizeOrZero(cfg.Archive.Path)
 			}
 			if jsonOut {
 				enc := json.NewEncoder(cmd.OutOrStdout())
@@ -404,6 +374,46 @@ func newArchiveStatusCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "path to config.toml")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit JSON")
 	return cmd
+}
+
+// buildArchiveStatus is `archive status` (and GET
+// /api/storage/archive/status): the aggregate view of cold storage.
+func buildArchiveStatus(ctx context.Context, cfg config.Config, database *sql.DB) (archiveStatusReport, error) {
+	st := store.New(database)
+	windows, err := st.ProcessArchivedWindows(ctx, 0)
+	if err != nil {
+		return archiveStatusReport{}, err
+	}
+	out := archiveStatusReport{
+		Enabled:     cfg.Archive.Enabled,
+		Path:        cfg.Archive.Path,
+		ArchiveDays: cfg.Observer.Process.ArchiveDays,
+	}
+	out.Days = append(out.Days, windows...)
+	// The COUNTS come from the aggregate seam, never from summing the
+	// per-day rows above: that lister caps its result to render a
+	// table, so folding it would under-report a large archive without
+	// saying so.
+	sum, err := st.ArchivedSummary(ctx)
+	if err != nil {
+		return archiveStatusReport{}, err
+	}
+	out.ProcessWindows = sum.ProcessWindows
+	out.ProcessRows = sum.ProcessRows
+	out.CodeIntelProjects = sum.CodeIntelProjects
+	out.CodeIntelRows = sum.CodeIntelRows
+	// The storage half (P5.1): what archival has already freed INSIDE
+	// the hot file but not yet returned to the filesystem. Three O(1)
+	// pragma reads — never the dbstat walk, which would make a status
+	// command a full scan of a 36 GB file.
+	out.HotBytes = fileSizeOrZero(cfg.Observer.DBPath)
+	if fp, ferr := db.ReadFootprint(ctx, database); ferr == nil {
+		out.HotReclaimableBytes = fp.ReclaimableBytes
+	}
+	if cfg.Archive.Path != "" {
+		out.ArchiveBytes = fileSizeOrZero(cfg.Archive.Path)
+	}
+	return out, nil
 }
 
 type archiveStatusReport struct {
@@ -481,22 +491,7 @@ func newArchiveRehydrateCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			if cfg.Archive.Path == "" {
-				return fmt.Errorf("[archive].path is empty - nothing to rehydrate from")
-			}
-			cold, err := archivestore.Open(cmd.Context(), archivestore.Options{Path: cfg.Archive.Path})
-			if err != nil {
-				return fmt.Errorf("open archive %s: %w", cfg.Archive.Path, err)
-			}
-			defer func() { _ = cold.Close() }()
-
-			mover := &archivesvc.Mover{
-				Hot:          store.New(database),
-				Cold:         cold,
-				BatchRows:    cfg.Archive.BatchRows,
-				AcceptParser: codeIntelParserReplayable,
-			}
-			out, err := mover.RehydrateCodeIntelProject(cmd.Context(), project)
+			out, err := archiveRehydrate(cmd.Context(), cfg, database, project)
 			if err != nil {
 				return err
 			}
@@ -523,6 +518,27 @@ func newArchiveRehydrateCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "path to config.toml")
 	return cmd
+}
+
+// archiveRehydrate is `archive rehydrate` (and POST
+// /api/storage/archive/rehydrate): replay one archived project's code index
+// from cold storage. project is an absolute path.
+func archiveRehydrate(ctx context.Context, cfg config.Config, database *sql.DB, project string) (archivesvc.RehydrateOutcome, error) {
+	if cfg.Archive.Path == "" {
+		return archivesvc.RehydrateOutcome{}, fmt.Errorf("[archive].path is empty - nothing to rehydrate from")
+	}
+	cold, err := archivestore.Open(ctx, archivestore.Options{Path: cfg.Archive.Path})
+	if err != nil {
+		return archivesvc.RehydrateOutcome{}, fmt.Errorf("open archive %s: %w", cfg.Archive.Path, err)
+	}
+	defer func() { _ = cold.Close() }()
+	mover := &archivesvc.Mover{
+		Hot:          store.New(database),
+		Cold:         cold,
+		BatchRows:    cfg.Archive.BatchRows,
+		AcceptParser: codeIntelParserReplayable,
+	}
+	return mover.RehydrateCodeIntelProject(ctx, project)
 }
 
 // openProcessArchiveReader gives the dashboard its cold-storage seam for

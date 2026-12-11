@@ -501,9 +501,13 @@ original span.
 ## Pre-flight check: `admit()`
 
 ```ts
-const v = await admit(userMessage, { user: "alice", session: "s1" });
+const v = await admit(userMessage, { model: "gpt-5-nano", user: "alice", session: "s1" });
 if (!v.allowed) return v.reason;
 ```
+
+- Pass `model` (and `models` for a fallback list) as the model the app is
+  about to call: a policy that allows only some models (`allow.models`)
+  refuses a check that names none.
 
 - Goes where your destination points: this machine for `local`, your
   organization's gateway (`<orgUrl>/v1/sdk/admit`, with the key) for `online`
@@ -699,6 +703,39 @@ settings it replaces the exporters in place.
   to a model provider's API host that no model span enclosed, by provider;
   see [Next.js troubleshooting](#nextjs-troubleshooting)) and `notes`.
 
+## Sandboxes
+
+Beta. Run code your app or its model wrote in a sandbox, not on your machine.
+Sandboxes are off by default on the node: a person turns on the
+`apps.sandbox` component and a sandbox backend. A person mints a token for
+the app with `observer apps sandbox token mint <name>` (it is shown once) and
+the app reads it from `SUPERBASED_APP_TOKEN`. The node must be this machine
+(`127.0.0.1`, `::1` or `localhost`; `SUPERBASED_NODE_URL`, default
+`http://127.0.0.1:8081`). A refusal rejects with `SandboxError` (`code`,
+`status`, `message`).
+
+```ts
+import { sandbox } from "@superbased/sdk";
+
+const box = await sandbox.create({ network: "none", ttl: 600 });
+await box.writeFiles([{ path: "main.py", content: "print(6 * 7)" }]);
+console.log((await box.run(["python3", "main.py"], { env: { GREETING: "hi" } })).stdout);
+console.log((await box.readFile("main.py")).text());
+await box.stop();
+console.log((await sandbox.runCode("print(42)")).stdout);
+```
+
+`box.run(cmd, { stream: true })` gives the output events as they come (or
+`await` its `result` without iterating; breaking out early stops the run), and
+`box.extend({ ttl: 900 })` gives the box a longer life. Every call takes an
+`AbortSignal` as `signal`. `readFile` answers the whole file and its `size`; a
+file over the asked maximum (default and ceiling 4 MiB) is refused with
+`too_large`. A result's `exitCode` is -1 when no exit status was read. A create
+waits up to 6 minutes and a run its wall-clock limit (600 s when none is
+given) plus 60 s. Every sandbox export
+is in the reference at
+[superbased.app/docs/sdk/typescript](https://superbased.app/docs/sdk/typescript).
+
 ## When the plan does not include AI Apps
 
 The organization's AI Apps gateway refuses ingest when its plan does not
@@ -734,6 +771,16 @@ try {
 
 `parsePlanRefusal(status, body, headers?)` reads a refusal from any HTTP
 answer, and returns null for anything else.
+
+## Sandboxes for your app
+
+Run code your app or its model wrote in a sandbox on the machine's sandbox
+node, not on the machine itself: `sandbox.create()`, `box.writeFiles()`,
+`box.run()` (whole, or `{ stream: true }` to iterate events), `box.readFile()`,
+`box.stop()`, or one-shot `sandbox.runCode()`. Ask once for an app token with
+`requestAppToken("name")`, have a person approve it on the dashboard
+(Terminals > Sandboxes > Apps) and set `SUPERBASED_APP_TOKEN`. See
+[Sandboxes for your app](https://github.com/superbasedapp/observer/blob/main/docs/sdk/sandbox.md).
 
 ## Settings
 

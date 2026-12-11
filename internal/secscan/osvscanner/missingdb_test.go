@@ -125,3 +125,38 @@ func TestMissingDatabaseKeepsTheOtherResults(t *testing.T) {
 		})
 	}
 }
+
+// TestNarrowedEcosystemsRequireOnlyTheirDatabases: a caller that holds the
+// databases of some ecosystems only (a SandHold box) names them; the run then
+// requires exactly those, and an ecosystem outside the set is no precondition.
+// A run naming nothing still requires all thirteen.
+func TestNarrowedEcosystemsRequireOnlyTheirDatabases(t *testing.T) {
+	eps := map[string]string{"PyPI": "epoch-PyPI"}
+	d := newDriver(runnerWith(&extruntest.Executor{}, true), eps)
+	if got := d.missingDatabases(); len(got) != len(depscan.OSVScannerEcosystems())-1 {
+		t.Fatalf("unnarrowed run misses %v, want every ecosystem but PyPI", got)
+	}
+	d.env.Ecosystems = []string{"PyPI"}
+	if got := d.missingDatabases(); len(got) != 0 {
+		t.Fatalf("narrowed to PyPI the run still misses %v", got)
+	}
+	d.env.Ecosystems = []string{"PyPI", "Go"}
+	if got := d.missingDatabases(); !slices.Equal(got, []string{"Go"}) {
+		t.Fatalf("narrowed to PyPI and Go misses %v, want [Go]", got)
+	}
+	d.env.Ecosystems = []string{}
+	if got := d.missingDatabases(); len(got) != 0 {
+		t.Fatalf("an empty, non-nil set names no ecosystem, yet misses %v", got)
+	}
+}
+
+func TestLockfileEcosystemNamesOnlyWhatOsvScannerReads(t *testing.T) {
+	for name, want := range map[string]string{
+		"package-lock.json": "npm", "requirements-dev.txt": "PyPI", "go.mod": "Go", "Cargo.lock": "crates.io",
+		"Manifest.toml": "", "vcpkg.json": "", "conan.lock": "", "README.md": "", "Podfile.lock": "",
+	} {
+		if got := LockfileEcosystem(name); got != want {
+			t.Errorf("LockfileEcosystem(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

@@ -203,6 +203,8 @@ test("CONTINUE_RULES: one case per row", () => {
   const cases: [string, Partial<ContinueInput>, string][] = [
     ["wait for the allow-list re-read", { allowed: false }, "wait"],
     ["stop on another block", { otherBlock: true }, "stop"],
+    ["launch a box launch without installing here", { installed: false, boxOnly: true }, "launch"],
+    ["stop when this machine's install check failed", { preflightError: true }, "stop"],
     ["wait for the preflight", { installed: null }, "wait"],
     ["launch an installed tool", {}, "launch"],
     ["stop when the verdict still blocks", { verdictBlocks: true }, "stop"],

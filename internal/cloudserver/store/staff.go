@@ -706,6 +706,10 @@ type StaffPrincipal struct {
 	// session.
 	AssertedAt time.Time
 	ExpiresAt  time.Time
+	// Method is how the session was minted: "webauthn" (a browser
+	// assertion) or "device" (a collected staff device login, F003, whose
+	// AssertedAt is the approving assertion).
+	Method string
 }
 
 // IntrospectStaffSession resolves a raw staff cookie: the session must be
@@ -725,14 +729,14 @@ func (s *Store) IntrospectStaffSession(ctx context.Context, rawSession string, n
 		var role string
 		var lastSeen time.Time
 		err := tx.QueryRow(ctx,
-			`SELECT s.staff_id::text, u.display_name, u.staff_role, s.csrf_hash, s.webauthn_at, s.expires_at, s.last_seen_at
+			`SELECT s.staff_id::text, u.display_name, u.staff_role, s.csrf_hash, s.webauthn_at, s.expires_at, s.last_seen_at, s.method
 			   FROM staff_sessions s
 			   JOIN staff_users u ON u.staff_id = s.staff_id
 			   JOIN staff_webauthn_credentials c ON c.credential_id = s.credential_id
 			  WHERE s.session_hash = $1 AND s.revoked_at IS NULL
 			    AND s.expires_at > $2 AND s.idle_expires_at > $2
 			    AND u.status = 'active' AND c.revoked_at IS NULL`,
-			hashSecret(rawSession), now).Scan(&p.StaffID, &p.DisplayName, &role, &p.CSRFHash, &p.AssertedAt, &p.ExpiresAt, &lastSeen)
+			hashSecret(rawSession), now).Scan(&p.StaffID, &p.DisplayName, &role, &p.CSRFHash, &p.AssertedAt, &p.ExpiresAt, &lastSeen, &p.Method)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrStaffSessionInvalid
 		}

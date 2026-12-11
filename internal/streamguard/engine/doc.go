@@ -42,7 +42,15 @@
 // Released bytes keep upstream order: the guard releases a prefix of its
 // queue, so a usage-only or framing event after held content waits behind
 // it (contract C8). Settle reads usage from the upstream bytes (W1-CORE-WIRE),
-// so holding never changes the ledger.
+// so holding never changes the ledger. In a holding mode an event stream's
+// lead (its framing events before any content: response.created,
+// message_start, ping) waits for the first content-bearing event that may go
+// out, and goes out with it, or at Close for an answer with no content
+// (leadHeld, E2E-14): a block on the first content part then leaves nothing
+// released, so the relay can still refuse the response (C2). The price is
+// time to first byte: nothing of a holding stream goes out until its first
+// content passed, however long the upstream thinks first (the relay's C1
+// note).
 //
 // An event released unchanged goes out as its exact upstream bytes. A
 // redacted part's events are re-encoded from their decoded form (the first

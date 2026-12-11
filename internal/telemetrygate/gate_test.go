@@ -1,0 +1,157 @@
+package telemetrygate
+
+import "testing"
+
+// TestDecide is one case per table row, plus the cases the release ruling
+// names (default on unsigned, never default-on signed in, notice first).
+func TestDecide(t *testing.T) {
+	base := Facts{Enabled: true, Tier: "baseline", NoticeRecorded: true}
+	with := func(mut func(*Facts)) Facts {
+		f := base
+		mut(&f)
+		return f
+	}
+	tests := []struct {
+		name string
+		f    Facts
+		on   bool
+		tier string
+		rule Rule
+	}{
+		{"kill switch wins over a recorded consent", with(func(f *Facts) { f.KillSwitch = true; f.ConsentTier = "baseline" }), false, "off", RuleKillSwitch},
+		{"loop disabled", with(func(f *Facts) { f.Enabled = false }), false, "off", RuleLoopDisabled},
+		{"tier off", with(func(f *Facts) { f.Tier = "off" }), false, "off", RuleTierOff},
+		{"unknown tier reads off", with(func(f *Facts) { f.Tier = "loud" }), false, "off", RuleTierOff},
+		{"signed in, default tier, no consent: off", with(func(f *Facts) { f.SignedIn = true }), false, "off", RuleSignedInNoConsent},
+		{"signed in, consent for another tier: off", with(func(f *Facts) { f.SignedIn = true; f.ConsentTier = "deep" }), false, "off", RuleSignedInNoConsent},
+		{"signed in, consent off recorded, tier edited back: off", with(func(f *Facts) { f.SignedIn = true; f.ConsentTier = "off" }), false, "off", RuleSignedInNoConsent},
+		{"signed in with a recorded consent: on", with(func(f *Facts) { f.SignedIn = true; f.ConsentTier = "baseline" }), true, "baseline", RuleOnByConsent},
+		{"signed in, legacy usage consent matches baseline", with(func(f *Facts) { f.SignedIn = true; f.ConsentTier = "usage" }), true, "baseline", RuleOnByConsent},
+		{"sign-in unreadable, no consent: off", with(func(f *Facts) { f.SignInUnknown = true }), false, "off", RuleSignInUnknown},
+		{"sign-in unreadable, notice not recorded: the sign-in row decides", with(func(f *Facts) { f.SignInUnknown = true; f.NoticeRecorded = false }), false, "off", RuleSignInUnknown},
+		{"sign-in unreadable with a recorded consent: on", with(func(f *Facts) { f.SignInUnknown = true; f.ConsentTier = "baseline" }), true, "baseline", RuleOnByConsent},
+		{"notice not recorded: waits", with(func(f *Facts) { f.NoticeRecorded = false }), false, "off", RuleNoticePending},
+		{"notice not recorded, consent recorded: on", with(func(f *Facts) { f.NoticeRecorded = false; f.ConsentTier = "baseline" }), true, "baseline", RuleOnByConsent},
+		{"signed in and notice not recorded: the sign-in row decides", with(func(f *Facts) { f.SignedIn = true; f.NoticeRecorded = false }), false, "off", RuleSignedInNoConsent},
+		{"unsigned default with the notice recorded: on", base, true, "baseline", RuleOnByDefault},
+		{"unsigned, deep consent recorded: on at deep", with(func(f *Facts) { f.Tier = "deep"; f.ConsentTier = "deep" }), true, "deep", RuleOnByConsent},
+		{"deep without a recorded consent: off", with(func(f *Facts) { f.Tier = "deep" }), false, "off", RuleAboveDefault},
+		{"enrichment without a recorded consent: off", with(func(f *Facts) { f.Tier = "enrichment" }), false, "off", RuleAboveDefault},
+		{"deep with a baseline consent: off", with(func(f *Facts) { f.Tier = "deep"; f.ConsentTier = "baseline" }), false, "off", RuleAboveDefault},
+		{"signed in at deep without consent: the sign-in row decides", with(func(f *Facts) { f.Tier = "deep"; f.SignedIn = true }), false, "off", RuleSignedInNoConsent},
+		{"error tier is within the default: on", with(func(f *Facts) { f.Tier = "error" }), true, "error", RuleOnByDefault},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := Decide(tc.f)
+			if d.On != tc.on || d.Tier != tc.tier || d.Rule != tc.rule {
+				t.Fatalf("Decide(%+v) = %+v, want on=%v tier=%s rule=%s", tc.f, d, tc.on, tc.tier, tc.rule)
+			}
+			if d.Rule.Text() == "" {
+				t.Fatalf("rule %s has no text", d.Rule)
+			}
+		})
+	}
+}
+
+// TestEveryRuleHasText keeps the table and its words in step.
+func TestEveryRuleHasText(t *testing.T) {
+	for _, r := range rows {
+		if r.rule.Text() == "" {
+			t.Errorf("rule %s has no text", r.rule)
+		}
+	}
+}
+
+// TestNeedsSignIn: the credential store is read only when the sign-in row
+// can still decide.
+func TestNeedsSignIn(t *testing.T) {
+	tests := []struct {
+		name string
+		f    Facts
+		want bool
+	}{
+		{"kill switch", Facts{KillSwitch: true, Enabled: true, Tier: "baseline"}, false},
+		{"disabled", Facts{Tier: "baseline"}, false},
+		{"tier off", Facts{Enabled: true, Tier: "off"}, false},
+		{"consented", Facts{Enabled: true, Tier: "baseline", ConsentTier: "baseline"}, false},
+		{"default", Facts{Enabled: true, Tier: "baseline"}, true},
+	}
+	for _, tc := range tests {
+		if got := NeedsSignIn(tc.f); got != tc.want {
+			t.Errorf("%s: NeedsSignIn = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	// NeedsSignIn must agree with the table: when it says no, flipping
+	// SignedIn never changes the decision.
+	for _, f := range []Facts{
+		{KillSwitch: true, Enabled: true, Tier: "baseline"},
+		{Tier: "baseline"},
+		{Enabled: true, Tier: "off"},
+		{Enabled: true, Tier: "baseline", ConsentTier: "baseline", NoticeRecorded: true},
+	} {
+		a, b := f, f
+		a.SignedIn, b.SignedIn = false, true
+		if !NeedsSignIn(f) && Decide(a) != Decide(b) {
+			t.Errorf("%+v: NeedsSignIn=false but SignedIn changes the decision (%+v vs %+v)", f, Decide(a), Decide(b))
+		}
+	}
+}
+
+// TestClamp: the server ceiling is intersected with the local tier, never
+// adopted (TEL-4). One row per shape.
+func TestClamp(t *testing.T) {
+	tests := []struct{ local, ceiling, want string }{
+		{"baseline", "deep", "baseline"}, // ceiling above: unchanged
+		{"usage", "deep", "baseline"},    // legacy usage reads baseline
+		{"deep", "deep", "deep"},         // equal
+		{"enrichment", "enrichment", "enrichment"},
+		{"enrichment", "deep", "baseline"}, // the TEL-4 case: never deep
+		{"deep", "enrichment", "baseline"}, // nor the other way
+		{"deep", "baseline", "baseline"},   // clamped
+		{"deep", "usage", "baseline"},      // clamped, legacy ceiling
+		{"enrichment", "baseline", "baseline"},
+		{"deep", "error", "error"},     // two steps
+		{"error", "baseline", "error"}, // never raised
+		{"error", "deep", "error"},
+		{"deep", "off", "off"},     // server forbids everything
+		{"deep", "", "off"},        // empty ceiling fails closed
+		{"deep", "garbage", "off"}, // unknown ceiling fails closed
+		{"off", "deep", "off"},     // off stays off
+		{"garbage", "deep", "off"}, // unknown local reads off
+	}
+	for _, tc := range tests {
+		if got := Clamp(tc.local, tc.ceiling); got != tc.want {
+			t.Errorf("Clamp(%q, %q) = %q, want %q", tc.local, tc.ceiling, got, tc.want)
+		}
+	}
+}
+
+// TestAdmits: deep and enrichment are separate branches above baseline.
+func TestAdmits(t *testing.T) {
+	tests := []struct {
+		have, want string
+		ok         bool
+	}{
+		{"deep", "baseline", true},
+		{"enrichment", "baseline", true},
+		{"deep", "enrichment", false},
+		{"enrichment", "deep", false},
+		{"baseline", "deep", false},
+		{"usage", "baseline", true},
+		{"baseline", "error", true},
+		{"error", "baseline", false},
+		{"off", "off", true},
+		{"garbage", "baseline", false},
+	}
+	for _, tc := range tests {
+		if got := Admits(tc.have, tc.want); got != tc.ok {
+			t.Errorf("Admits(%q, %q) = %v, want %v", tc.have, tc.want, got, tc.ok)
+		}
+	}
+	for tier, want := range map[string]bool{"deep": true, "enrichment": true, "baseline": false, "usage": false, "error": false, "off": false} {
+		if AboveDefault(tier) != want {
+			t.Errorf("AboveDefault(%q) = %v", tier, !want)
+		}
+	}
+}

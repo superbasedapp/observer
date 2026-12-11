@@ -59,13 +59,24 @@ func (l Ledger) Used(provider, day string) int {
 	return n
 }
 
+// Reserved is the minutes booked for one run (0 when it has no entry): a
+// kept-alive box's extension books its new total over it.
+func (l Ledger) Reserved(runID string) int {
+	for _, e := range l.Entries {
+		if e.RunID == runID {
+			return e.Minutes
+		}
+	}
+	return 0
+}
+
 // PlanTimeout is the vendor timeout of the next box, in minutes: the
-// smaller of maxRun and what is left of daily. A result below MinRunMinutes
-// refuses with VerdictDailyCapReached.
+// smaller of maxRun and what is left of daily (daily 0 or below: no daily
+// cap, a kept-alive row whose daily_box_minutes nobody set). A result below
+// MinRunMinutes refuses with VerdictDailyCapReached.
 func PlanTimeout(maxRun, daily, used int) (int, error) {
-	left := daily - used
 	m := maxRun
-	if left < m {
+	if left := daily - used; daily > 0 && left < m {
 		m = left
 	}
 	if m < MinRunMinutes {
@@ -80,7 +91,12 @@ func (l *Ledger) Reserve(provider, day, runID string, minutes int) {
 	l.Version = LedgerVersion
 	for i, e := range l.Entries {
 		if e.RunID == runID {
-			l.Entries[i].Minutes = minutes
+			// A settled entry is what the box ran: an extension that raced
+			// the box's end (an SDK app's extend against the reap at its
+			// deadline) never overwrites it.
+			if !e.Settled {
+				l.Entries[i].Minutes = minutes
+			}
 			return
 		}
 	}

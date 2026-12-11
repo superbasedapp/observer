@@ -245,7 +245,7 @@ var toolInstallRules = []struct {
 	code  string
 	say   func(toolInstallFacts) (string, string)
 }{
-	{"a template holds the tool", func(f toolInstallFacts) bool { return strings.TrimSpace(f.in.Template) != "" }, "", nil},
+	{"a template holds the tool", func(f toolInstallFacts) bool { return templateHoldsTool(f.in) }, "", nil},
 	{"no install way runs in a box", func(f toolInstallFacts) bool { return len(f.choices) == 0 }, InstallNoWay, func(f toolInstallFacts) (string, string) {
 		return "Observer knows no way to install " + f.in.ToolName + " in a hosted box, and no template is set for " + f.in.Vendor.Name + ". " + nameATemplate(f.in, "pick another sandbox"),
 			"no grounded Linux npm or script install for the tool; set [terminal.sandbox.hosted.<provider>].template"
@@ -292,7 +292,7 @@ func PlanToolInstall(in ToolInstallInput) ToolInstallPlan {
 			continue
 		}
 		if r.code == "" {
-			if strings.TrimSpace(in.Template) != "" {
+			if templateHoldsTool(in) {
 				return ToolInstallPlan{OK: true}
 			}
 			return ToolInstallPlan{OK: true, Choices: f.usable}
@@ -301,6 +301,12 @@ func PlanToolInstall(in ToolInstallInput) ToolInstallPlan {
 		return ToolInstallPlan{Code: r.code, Message: msg, Technical: tech}
 	}
 	return ToolInstallPlan{OK: true}
+}
+
+// templateHoldsTool reports a template named that holds the tool: any
+// vendor template except a setup (SandHold's profiles, Vendor.TemplateIsSetup).
+func templateHoldsTool(in ToolInstallInput) bool {
+	return strings.TrimSpace(in.Template) != "" && !in.Vendor.TemplateIsSetup
 }
 
 // BoxLacksRefusal is the host helper's sentence when the box has none of

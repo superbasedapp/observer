@@ -230,6 +230,45 @@ func TestDecode_FreebuffAndGeminiSameNameDifferentShape(t *testing.T) {
 	}
 }
 
+// The LIVE freebuff shape (779/779 corpus-wide as of 2026-09-30):
+// boolean completed + "task" content, no id, no string status. The
+// decoder row previously accepted only {"id","text","status"} —
+// matching zero live rows — so every freebuff session decoded to
+// empty and no task_items ever landed (operator-found gap).
+func TestDecode_FreebuffBooleanShape(t *testing.T) {
+	in := ActionInput{
+		Tool:        models.ToolFreebuff,
+		RawToolName: "write_todos",
+		ActionType:  "todo_update",
+		RawToolInput: `{"todos":[{"completed":false,"task":"Answer doc-placement question"},` +
+			`{"completed":true,"task":"Commit + push founding commit"}]}`,
+	}
+	events := Decode(in)
+	if len(events) != 1 || len(events[0].Items) != 2 {
+		t.Fatalf("got %+v", events)
+	}
+	pending, done := events[0].Items[0], events[0].Items[1]
+	if pending.Content != "Answer doc-placement question" || pending.Status != StatusPending || !pending.StatusKnown {
+		t.Errorf("pending item = %+v", pending)
+	}
+	if done.Content != "Commit + push founding commit" || done.Status != StatusCompleted || !done.StatusKnown {
+		t.Errorf("completed item = %+v", done)
+	}
+	// No vendor id → content-keyed identity.
+	if done.KeyKind != KeyContent || done.Key != ContentKey("Commit + push founding commit") {
+		t.Errorf("key = %s/%s, want content key", done.KeyKind, done.Key)
+	}
+	// Identical content re-emitted in a later snapshot must collide to
+	// the same item, not spawn a duplicate.
+	again := Decode(ActionInput{
+		Tool: models.ToolFreebuff, RawToolName: "write_todos", ActionType: "todo_update",
+		RawToolInput: `{"todos":[{"completed":true,"task":"Commit + push founding commit"}]}`,
+	})
+	if again[0].Items[0].Key != done.Key {
+		t.Errorf("re-emitted item key = %s, want %s", again[0].Items[0].Key, done.Key)
+	}
+}
+
 func TestDecode_CopilotManageTodoList(t *testing.T) {
 	in := ActionInput{
 		Tool:         models.ToolCopilot,

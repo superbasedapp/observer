@@ -58,6 +58,14 @@ type Request struct {
 	// ReasoningEffort ("minimal", "low", "medium", "high"; which values a
 	// model accepts varies) is sent only when non-empty.
 	ReasoningEffort string
+	// ChatTemplateKwargs is sent as chat_template_kwargs only when non-empty:
+	// the values a vLLM-style server hands to the model's chat template (NVIDIA's
+	// API catalog serves its models this way). It is how a model that thinks by
+	// default is asked not to (ThinkingOffKwargs), so a capped reply is the
+	// answer and not the reasoning. A hosted API that is not vLLM-style may
+	// reject the field as unknown: a caller sets it only for a provider it
+	// knows takes it, never from the model's name.
+	ChatTemplateKwargs map[string]any
 	// SchemaName and Schema request strict structured output through
 	// response_format json_schema. An empty Schema omits response_format.
 	SchemaName string
@@ -76,6 +84,8 @@ func (r Request) Validate() error {
 		return fmt.Errorf("%w: at least one message is required", ErrInvalidRequest)
 	case r.NumCtx < 0:
 		return fmt.Errorf("%w: num_ctx must not be negative", ErrInvalidRequest)
+	case hasEmptyKey(r.ChatTemplateKwargs):
+		return fmt.Errorf("%w: a chat_template_kwargs name must not be empty", ErrInvalidRequest)
 	case r.MaxTokens < 0:
 		return fmt.Errorf("%w: max tokens must not be negative", ErrInvalidRequest)
 	case r.MaxTokensParam != "" && r.MaxTokensParam != ParamMaxTokens && r.MaxTokensParam != ParamMaxCompletionTokens:
@@ -90,6 +100,20 @@ func (r Request) Validate() error {
 	}
 	return nil
 }
+
+func hasEmptyKey(m map[string]any) bool {
+	for k := range m {
+		if strings.TrimSpace(k) == "" {
+			return true
+		}
+	}
+	return false
+}
+
+// ThinkingOffKwargs is the ChatTemplateKwargs that turns off the thinking of a
+// model whose chat template has an enable_thinking switch (the Nemotron 3
+// family on NVIDIA's API catalog). It returns a fresh map each call.
+func ThinkingOffKwargs() map[string]any { return map[string]any{"enable_thinking": false} }
 
 // Endpoint joins a provider base URL and the chat path, tolerating a trailing
 // slash on the base.
@@ -130,6 +154,9 @@ func EncodeRequest(r Request) ([]byte, error) {
 	}
 	if r.ReasoningEffort != "" {
 		body["reasoning_effort"] = r.ReasoningEffort
+	}
+	if len(r.ChatTemplateKwargs) > 0 {
+		body["chat_template_kwargs"] = r.ChatTemplateKwargs
 	}
 	if len(r.Schema) > 0 {
 		body["response_format"] = map[string]any{

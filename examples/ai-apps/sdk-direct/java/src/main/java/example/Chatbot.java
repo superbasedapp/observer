@@ -1,5 +1,6 @@
 package example;
 
+import app.superbased.sdk.AdmitOptions;
 import app.superbased.sdk.AttributeScope;
 import app.superbased.sdk.InitOptions;
 import app.superbased.sdk.Kind;
@@ -128,7 +129,9 @@ public final class Chatbot {
           tid = Superbased.getCurrentTraceId();
           traceIds.add(tid);
           root.setInput(text);
-          v = Superbased.admit(text);
+          // Name the model the turn runs on: a policy with allow.models
+          // refuses a check that names none.
+          v = Superbased.admit(text, AdmitOptions.builder().model(OpenAi.MODEL).provider("openai").build());
           Map<String, Object> vr = new LinkedHashMap<>();
           vr.put("turn", i);
           vr.put("decision", v.decision());

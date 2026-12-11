@@ -45,7 +45,6 @@ var hintCommandExceptions = []struct {
 	prefix string
 	reason string
 }{
-	{"observer and ", "prose in web/src help: \"(observer and watcher make no network calls)\""},
 	{"observer does ", "prose in web/src Routing: \"(observer does not write this tool ...)\""},
 	{"observer never ", "prose in web/src help: \"(observer never writes their files)\""},
 	{"observer then ", "prose in opencode's help: \"... then observer then sees local activity\""},

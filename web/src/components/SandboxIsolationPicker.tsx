@@ -12,12 +12,17 @@
 // the setup panel in this build), those two lines become one, "Set up a
 // sandbox backend (N available to set up)", and choosing a row that cannot
 // run yet opens the setup panel on it instead of being refused (sandbox
-// installation lifecycle plan section 3.7).
+// installation lifecycle plan section 3.7). The SandHold row while it is off
+// here gets Use SandHold beside the picker, and while this machine is not
+// connected to a node, Connect beside its reason (both person-only routes,
+// SandholdUse.tsx and SandholdConnect.tsx).
 
 import { Link } from "react-router-dom";
 import { TERMINALS_SANDBOX_BACKENDS_HASH } from "@/lib/nodePageTabs";
-import { COMPONENTS_SETTINGS_PATH, ISOLATION_AUTO, ISOLATION_NONE, type IsolationOption, type UnavailableRow } from "@/lib/sandboxIsolation";
+import { COMPONENTS_SETTINGS_PATH, ISOLATION_AUTO, ISOLATION_NONE, SANDHOLD_BACKEND, type IsolationOption, type UnavailableRow } from "@/lib/sandboxIsolation";
 import { setupLine } from "@/lib/sandboxSetup";
+import { SandholdConnectFetched } from "@/components/SandholdConnect";
+import { SandholdUseFetched } from "@/components/SandholdUse";
 
 export function SandboxIsolationPicker({
   options,
@@ -32,6 +37,7 @@ export function SandboxIsolationPicker({
   onSetup,
   setupBackends,
   setupBeta = [],
+  onReprobe,
 }: {
   options: IsolationOption[];
   /** The chosen backend id, or ISOLATION_NONE. */
@@ -63,8 +69,15 @@ export function SandboxIsolationPicker({
   /** The labels of the setup rows whose setup is beta: the setup line
    *  names each with "(beta)". */
   setupBeta?: string[];
+  /** Asks the probe again (after the SandHold row was turned on or
+   *  connected here); the dialog then starts on SandHold once it can run. */
+  onReprobe?: () => void;
 }) {
   const on = value !== ISOLATION_NONE;
+  // The SandHold row while it is off here (its component, sandboxing, or
+  // its place in the backends): Use SandHold turns it on from the dialog.
+  const sandhold = options.find((o) => o.id === SANDHOLD_BACKEND);
+  const sandholdOff = !!sandhold && (!!sandhold.notEnabled || !!sandhold.needsModule || disabled);
   const notEnabled = options.filter((o) => o.notEnabled);
   const needsModule = options.filter((o) => o.needsModule);
   const setupIds = new Set(setupBackends ?? [...notEnabled, ...needsModule].map((o) => o.id));
@@ -74,6 +87,27 @@ export function SandboxIsolationPicker({
   // never do; a row that can never run here stays disabled).
   const setupChoosable = (o: IsolationOption) =>
     !!onSetup && o.disabled && o.id !== ISOLATION_NONE && o.id !== ISOLATION_AUTO && setupIds.has(o.id);
+  const ready = options.filter((o) => !setupChoosable(o));
+  const needSetup = options.filter((o) => setupChoosable(o));
+  // Native <option>: title= carries the drop reason (a React tooltip cannot
+  // render inside the browser-owned popup).
+  const renderOption = (o: IsolationOption) => (
+    <option key={o.id} value={o.id} disabled={o.disabled && !setupChoosable(o)} title={o.reason}>
+      {o.label}
+      {o.beta ? " (beta)" : ""}
+      {setupChoosable(o)
+        ? " (needs setup)"
+        : o.needsConsent
+          ? " (agree first)"
+          : o.notEnabled
+            ? " (not enabled)"
+            : o.needsModule
+              ? " (module not installed)"
+              : o.disabled
+                ? " (unavailable)"
+                : ""}
+    </option>
+  );
   // [overflow-wrap:anywhere]: a reason or note can hold a long unbroken
   // token (an image digest reference), which wraps instead of widening the
   // dialog (D-R4-4).
@@ -94,23 +128,12 @@ export function SandboxIsolationPicker({
         }}
         className="w-full rounded-2 border bg-bg-0 px-2 py-1.5 text-[12px] text-fg-1"
       >
-        {options.map((o) => (
-          // Native <option>: title= carries the drop reason (a React tooltip
-          // cannot render inside the browser-owned popup).
-          <option key={o.id} value={o.id} disabled={o.disabled && !setupChoosable(o)} title={o.reason}>
-            {o.label}
-            {o.beta ? " (beta)" : ""}
-            {setupChoosable(o)
-              ? " (set up)"
-              : o.notEnabled
-                ? " (not enabled)"
-                : o.needsModule
-                  ? " (module not installed)"
-                  : o.disabled
-                    ? " (unavailable)"
-                    : ""}
-          </option>
-        ))}
+        {ready.map(renderOption)}
+        {/* Rows that are not set up here yet (the cloud backends on a fresh
+            machine) sit apart under their own heading, so a new person is
+            not shown a dozen backends as if they were ready (fresh-machine
+            run 2026-12-02). Choosing one opens its setup. */}
+        {needSetup.length > 0 && <optgroup label="Not set up yet (choosing one opens its setup)">{needSetup.map(renderOption)}</optgroup>}
       </select>
       <span className="mt-1 block text-[11px] text-fg-3">
         {reason ??
@@ -133,6 +156,11 @@ export function SandboxIsolationPicker({
             {unavailable.map((u) => (
               <li key={u.id}>
                 <span className="text-fg-2">{u.label}</span>: {u.reason}
+                {u.connect && (
+                  <div className="mt-1" data-testid="isolation-sandhold-connect">
+                    <SandholdConnectFetched onChanged={onReprobe} />
+                  </div>
+                )}
                 {/* The daemon's own notes about the row (its prerequisite,
                     which often explains the reason, and its disclosures),
                     beside the reason, as served. */}
@@ -147,6 +175,11 @@ export function SandboxIsolationPicker({
             ))}
           </ul>
         </details>
+      )}
+      {sandholdOff && (
+        <div className="mt-1 text-[11px] text-fg-3" data-testid="isolation-sandhold-use">
+          <SandholdUseFetched onChanged={onReprobe} next={<SandholdConnectFetched onChanged={onReprobe} />} />
+        </div>
       )}
       {onSetup && count > 0 && (
         <span className="mt-0.5 block text-[11px] text-fg-3" data-testid="isolation-setup">

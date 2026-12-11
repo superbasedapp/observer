@@ -81,6 +81,17 @@ func bashArray(t *testing.T, src, name string) []string {
 	return out
 }
 
+// bashVar returns the single-quoted value of a top-level `readonly NAME='...'`.
+func bashVar(t *testing.T, src, name string) string {
+	t.Helper()
+	re := regexp.MustCompile(`(?m)^readonly ` + regexp.QuoteMeta(name) + `='([^']*)'$`)
+	m := re.FindStringSubmatch(src)
+	if m == nil {
+		t.Fatalf("release.sh has no readonly %s='...'", name)
+	}
+	return m[1]
+}
+
 // bashFunction returns a top-level `name() { ... }` definition.
 func bashFunction(t *testing.T, src, name string) string {
 	t.Helper()

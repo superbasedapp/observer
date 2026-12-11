@@ -6,6 +6,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/sandboxbackend"
 	"github.com/marmutapp/superbased-observer/internal/sandboxremote"
+	"github.com/marmutapp/superbased-observer/internal/sandboxselect"
 	vocab "github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 )
 
@@ -99,9 +100,46 @@ func sandboxDisclosureText(id sandboxbackend.Disclosure, mode vocab.GatewayMode)
 
 // sandboxDisclosuresFor is the served list for one row.
 func sandboxDisclosuresFor(row sandboxbackend.Capability, mode vocab.GatewayMode) []dashapi.SandboxDisclosure {
+	return sandboxDisclosuresSignedIn(row, mode, false)
+}
+
+// sandboxSignedInText is the account sign-in disclosure once this machine
+// holds the sign-in (or a key): the row no longer "needs" one, and saying so
+// while it was connected read as a fault (fresh-machine run 2026-12-02).
+const sandboxSignedInText = "Runs under this machine's sign-in to the backend's own account."
+
+// sandboxDisclosuresSignedIn is sandboxDisclosuresFor for a row whose probe
+// says whether this machine is signed in to the row's account.
+func sandboxDisclosuresSignedIn(row sandboxbackend.Capability, mode vocab.GatewayMode, signedIn bool) []dashapi.SandboxDisclosure {
 	var out []dashapi.SandboxDisclosure
 	for _, d := range row.Discloses {
-		out = append(out, dashapi.SandboxDisclosure{ID: string(d), Text: sandboxDisclosureText(d, mode)})
+		text := sandboxDisclosureText(d, mode)
+		if d == sandboxbackend.DiscloseAccountLogin && signedIn {
+			text = sandboxSignedInText
+		}
+		out = append(out, dashapi.SandboxDisclosure{ID: string(d), Text: text})
 	}
 	return out
+}
+
+// sandboxNotSignedInVerdicts are the driver probe verdicts that leave the
+// sign-in unknown or missing: the hosted ladder's rows above its credential
+// row, the credential row itself, and SandHold's expired key. Any other
+// answer was given after the credential was found.
+var sandboxNotSignedInVerdicts = map[string]bool{
+	sandboxselect.VerdictDisabledByConfig:    true,
+	sandboxselect.VerdictUnsupportedPlatform: true,
+	sandboxselect.VerdictProbeFailed:         true,
+	verdictHostedRegionUnknown:               true,
+	verdictHostedMemoryImages:                true,
+	verdictHostedCredentialMissing:           true,
+	"credential_expired":                     true, // SandHold's verdictSandholdKeyExpired (its own build tag)
+	verdictModuleInactive:                    true,
+}
+
+// sandboxProbeSignedIn reports a driver probe that found this machine's
+// sign-in or key for the row. A row with no driver probe is never counted
+// signed in.
+func sandboxProbeSignedIn(p sandboxselect.Probe, ok bool) bool {
+	return ok && p.Compiled && !sandboxNotSignedInVerdicts[p.Verdict]
 }

@@ -143,6 +143,8 @@ type control struct {
 	// older peer ignores both.
 	Keep bool   `json:"keep,omitempty"`
 	Key  []byte `json:"key,omitempty"`
+	// Code, in an opExit, is the agent's exit status.
+	Code *int `json:"code,omitempty"`
 }
 
 // The control ops.
@@ -170,6 +172,12 @@ const (
 	// PTY keeper minted at --keep start (SBX-UPD audit finding 2). Sent only
 	// when the hello set Keep.
 	opKeeperKey = "keeper_key"
+	// opExit carries, in Code, the agent's exit status as the guest attach
+	// verb received it from the keeper: the only end of the agent the home
+	// side accepts (the vendor's exit status of the verb's process is not
+	// authenticated). Sent only when the hello carried an attach key: a home
+	// side that hands one accepts opExit.
+	opExit = "exit"
 )
 
 // MaxLogLine bounds one opLog line.
@@ -563,6 +571,10 @@ type Host struct {
 	// ready is closed by the guest's opReady (once).
 	ready     chan struct{}
 	readyOnce sync.Once
+	// exitCode is the agent's status from the guest's opExit; exited says
+	// one came (guarded by mu).
+	exitCode int
+	exited   bool
 }
 
 // ServeHost runs the handshake on c and starts the home side.
@@ -669,6 +681,18 @@ func (h *Host) onControl(m control) {
 		h.log("guest: " + clipLogLine(m.Reason))
 		return
 	}
+	if m.Op == opExit {
+		h.mu.Lock()
+		dup := h.exited
+		if !dup && m.Code != nil && len(h.opts.AttachKey) > 0 {
+			h.exitCode, h.exited = *m.Code, true
+		}
+		h.mu.Unlock()
+		if dup || m.Code == nil || len(h.opts.AttachKey) == 0 {
+			h.s.fail(fmt.Errorf("%w: an unrequested, repeated or empty exit", ErrProtocol))
+		}
+		return
+	}
 	if m.Op == opKeeperKey {
 		if h.opts.KeeperKey == nil || len(m.Key) < minKeeperKey {
 			h.s.fail(fmt.Errorf("%w: an unrequested or short keeper key", ErrProtocol))
@@ -768,6 +792,15 @@ func (h *Host) Resize(rows, cols uint16) error {
 // Ready is closed once the guest acknowledged the hello (Guest.Ready): the
 // box record it carried is written and the guest's sockets listen.
 func (h *Host) Ready() <-chan struct{} { return h.ready }
+
+// AgentExit is the agent's exit status the guest sent inside the
+// authenticated channel (Guest.SendExit), and whether one came. Read it once
+// the session is done: the guest sends it before it ends.
+func (h *Host) AgentExit() (int, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.exitCode, h.exited
+}
 
 // Done is closed when the session ends; Err says why.
 func (h *Host) Done() <-chan struct{} { return h.s.done }
@@ -977,6 +1010,20 @@ func (g *Guest) SendKeeperKey(key []byte) error {
 		return fmt.Errorf("%w: a short keeper key", ErrProtocol)
 	}
 	return g.s.sendControl(control{Op: opKeeperKey, Key: key})
+}
+
+// errNoExitChannel refuses SendExit when the hello carried no attach key.
+var errNoExitChannel = errors.New("relaymux: the home side takes no exit status")
+
+// SendExit sends the agent's exit status home inside the authenticated
+// channel: the home side reads the agent's end only from it (Host.AgentExit).
+// It refuses when the hello carried no attach key (only an attach verb's
+// home side takes one).
+func (g *Guest) SendExit(code int) error {
+	if len(g.hello.AttachKey) == 0 {
+		return errNoExitChannel
+	}
+	return g.s.sendControl(control{Op: opExit, Code: &code})
 }
 
 // Ready tells the home side the guest acted on the hello (its box record

@@ -7,6 +7,7 @@ import type { CoverageResponse } from "@/lib/codeSecurityApi";
 import { isSetupReason } from "@/lib/scannerProblems";
 import { ecosystemsByProject, filterProjects, idleHiddenLine, setupNoticeLine, setupNotices } from "@/lib/secCoverage";
 import { ProjectsCard } from "./ProjectsCard";
+import { ProjectToolsCard } from "./ProjectToolsCard";
 
 // ProjectsTab is the Code security page's Projects tab (redesign plan
 // section 4.1): a search box, the idle-projects switch (off: only projects
@@ -94,6 +95,7 @@ export function ProjectsTab({
         scanning={scanning}
         emptyHint={emptyHint}
       />
+      <ProjectToolsCard projects={status.data?.projects ?? []} />
     </div>
   );
 }

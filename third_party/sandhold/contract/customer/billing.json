@@ -1,0 +1,69 @@
+{
+  "name": "billing",
+  "about": "Where the org's billing stands, for its admins: test mode, the payment provider (paddle or stripe) and whether prices exclude the tax it adds, this month's use at list price, the credit, the card on file (brand and last four only), invoices, whether new sandboxes are allowed, and on Paddle what Paddle.js needs to open a checkout from Paddle's payment link.",
+  "method": "GET",
+  "path": "/v1/billing",
+  "status": 200,
+  "response": {
+    "billable": true,
+    "billing": "test",
+    "canCreate": true,
+    "card": null,
+    "cardCheck": "none",
+    "credit": {
+      "expiredUsd": 0,
+      "leftUsd": 10,
+      "starterUsd": 10,
+      "topUpsUsd": 0,
+      "usedUsd": 0
+    },
+    "graceEndsAt": null,
+    "invoices": [],
+    "month": {
+      "commands": 0,
+      "commandsUsd": 0,
+      "costUsd": 0,
+      "extraCommands": 0,
+      "from": "<time>",
+      "gibHours": 0,
+      "gibUsd": 0,
+      "hibernateGibHours": 0,
+      "hibernateUsd": 0,
+      "minimumHours": 0,
+      "pauseFree": true,
+      "pauseFreeUsd": 0,
+      "period": "<period>",
+      "projectedRunUsd": 0,
+      "suspendGibHours": 0,
+      "suspendUsd": 0,
+      "vcpuHours": 0,
+      "vcpuUsd": 0
+    },
+    "notice": "Test mode: no real customers or charges. Billing runs in Paddle's sandbox; no card is charged.",
+    "paddle": {
+      "clientToken": "test_contract",
+      "environment": "sandbox",
+      "scriptUrl": "https://cdn.paddle.com/paddle/v2/paddle.js"
+    },
+    "paymentFailedAt": null,
+    "prices": {
+      "commandFeePer1000Usd": 0.03,
+      "commandsIncludedPerHour": 300,
+      "commandsIncludedPerSandbox": 5,
+      "freePauseBelowUsd": 5,
+      "gibHourUsd": 0.013,
+      "hibernateGibHourUsd": 0.0003425,
+      "minBilledSeconds": 2.3,
+      "suspendGibMonthUsd": 0.063,
+      "vaultMinBilledSeconds": 5.3,
+      "vcpuHourUsd": 0.04
+    },
+    "provider": "paddle",
+    "taxExcluded": true,
+    "testMode": true,
+    "topUp": {
+      "maxUsd": 1000,
+      "minUsd": 10
+    }
+  }
+}

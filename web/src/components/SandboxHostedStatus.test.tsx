@@ -167,3 +167,23 @@ test("with no published repositories the clone consent takes a typed repository 
   assert.doesNotMatch(listed, /Repository to clone in the box/);
   assert.match(listed, /Clone in the box instead/);
 });
+
+test("an adoptable leftover box offers Re-attach in a terminal; others and a view without the terminal stack do not", () => {
+  const adoptable = { ...answer.leftovers![0], run_id: "r2", provider: "sandhold", vendor_id: "b-2", state: "running", adoptable: true, action: "delete" };
+  const data = { ...answer, leftovers: [answer.leftovers![0], adoptable] };
+  const runs: string[] = [];
+  const html = view({ data, reattach: (r) => runs.push(r) });
+  assert.equal(html.match(/Re-attach in a terminal/g)?.length, 1);
+  assert.match(html, /transcripts and staged diff are pulled before the box is deleted/);
+  assert.doesNotMatch(view({ data }), /Re-attach in a terminal/);
+  assert.match(view({ data, reattach: () => {}, busy: "attach-r2" }), /opening…/);
+});
+
+test("with no provider shown (SandHold alone) there is no project to review, and the leftovers and Delete still show", () => {
+  const sandhold = { ...answer.leftovers![0], run_id: "r9", provider: "sandhold", vendor_id: "sb-9", state: "running", action: "delete" };
+  const html = view({ selected: [], data: { ...answer, leftovers: [sandhold] } });
+  assert.doesNotMatch(html, /Project to review/);
+  assert.match(html, /Leftover boxes/);
+  assert.match(html, /sandhold <span class="font-mono">sb-9<\/span>/);
+  assert.match(html, />Delete</);
+});

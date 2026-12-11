@@ -96,6 +96,32 @@ func destructiveRuleCases() []destructiveCase {
 		{name: "R-101 hit: sudo wrapped", cmd: "sudo rm -rf /var/www", wantRule: "R-101", wantEnforce: DecisionDeny},
 		{name: "R-101 hit: bash -c nested", cmd: `bash -c "rm -rf /"`, wantRule: "R-101", wantEnforce: DecisionDeny},
 		{name: "R-101 hit: substitution smuggled", cmd: "echo $(rm -rf /etc/x)", wantRule: "R-101", wantEnforce: DecisionDeny},
+		// v1.49.1 node e2e F1: bash runs `X+=1 rm -rf /` as rm (it was ask R-102).
+		{name: "R-101 hit: append assignment in front", cmd: "X+=1 rm -rf /", wantRule: "R-101", wantEnforce: DecisionDeny},
+		// The F1 follow-ups: a subscripted prefix (bash says it is not a
+		// valid identifier and runs rm) and env's or sudo's any-name operand.
+		{name: "R-101 hit: subscript assignment in front", cmd: "X[0]=1 rm -rf /", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: subscript append in front", cmd: "X[0]+=1 rm -rf /", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: subscript assignment after &&", cmd: "cd /tmp && X[0]=1 rm -rf /", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: subscript assignment in bash -c", cmd: `bash -c 'X[0]=1 rm -rf /'`, wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: env with a digit-first name", cmd: "env 1X=2 rm -rf /", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: env with a dashed name", cmd: "env A-B=1 rm -rf /", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: env -i with a dashed name in bash -c", cmd: `bash -c 'env -i A-B=1 rm -rf /'`, wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: sudo with a digit-first name", cmd: "sudo 1X=2 rm -rf /", wantRule: "R-101", wantEnforce: DecisionDeny},
+		// Follow-up 3: a function definition's body is read as if it ran
+		// (the header used to hide the body's first command).
+		{name: "R-101 hit: glued function body", cmd: "f(){ rm -rf /; }; f", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: spaced function body", cmd: "f() { rm -rf /; }; f", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: function keyword body", cmd: "function f { rm -rf /; }; f", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: function keyword with spaced parens", cmd: "function f () { rm -rf /; }; f", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: glued subshell function body", cmd: "f()(rm -rf /); f", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: assignment in a function body", cmd: "f(){ X=1 rm -rf /; }; f", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: nested function definition", cmd: "f(){ g(){ rm -rf /; }; g; }; f", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: function definition in bash -c", cmd: `bash -c 'f(){ rm -rf /; }; f'`, wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: function definition before &&", cmd: "f(){ rm -rf /; } && f", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: function definition in a pipeline", cmd: "f(){ rm -rf /; } | cat", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 hit: function named a@b", cmd: "a@b() { rm -rf /; }; a@b", wantRule: "R-101", wantEnforce: DecisionDeny},
+		{name: "R-101 near-miss: function with a harmless body", cmd: "f(){ ls -la; }; f"},
 		{
 			name: "R-101 hit: cmd dialect drive root", cmd: `rd /s /q C:\`, dialect: DialectCmd,
 			home: `C:\Users\u`, cwd: `C:\Users\u\proj`, root: `C:\Users\u\proj`,
@@ -223,6 +249,27 @@ func destructiveRuleCases() []destructiveCase {
 		// A "+" refspec forces that ref without any flag.
 		{name: "R-110 hit: plus refspec", cmd: "git push origin +main", wantRule: "R-110", wantEnforce: DecisionDeny},
 		{name: "R-110 hit: plus refspec dst", cmd: "git push origin +HEAD:main", wantRule: "R-110", wantEnforce: DecisionDeny},
+		// v1.49.1 node e2e F1: an append assignment in front, alone, in a
+		// pipeline or in a subshell, is bash's temporary environment of git.
+		{name: "R-110 hit: append assignment in front", cmd: "X+=1 git push --force origin main", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: append assignment in a pipeline", cmd: "X+=1 git push --force origin main | cat", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: append assignment in a subshell", cmd: "(X+=1 git push --force origin main)", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: subscript assignment in front", cmd: "X[0]=1 git push --force origin main", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: subscript assignment in a pipeline", cmd: "X[0]=1 git push --force origin main | cat", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: subscript assignment in a subshell", cmd: "(X[0]=1 git push --force origin main)", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: subscript assignment in bash -c", cmd: `bash -c 'X[1+1]=1 git push --force origin main'`, wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: env with a digit-first name", cmd: "env 1X=2 git push --force origin main", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: env with a dashed name in a pipeline", cmd: "env A-B=1 git push --force origin main | cat", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: env with a digit-first name after ;", cmd: "true; env 1X=2 git push --force origin main", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: env with a digit-first name in bash -c", cmd: `bash -c 'env 1X=2 git push --force origin main'`, wantRule: "R-110", wantEnforce: DecisionDeny},
+		// Follow-up 3: a function definition's body is read as if it ran.
+		{name: "R-110 hit: glued function body", cmd: "f(){ git push --force origin main; }; f", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: function keyword body", cmd: "function f { git push --force origin main; }; f", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: spaced function body after ;", cmd: "true; f() { git push --force origin main; }; f", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: function definition in bash -c", cmd: `bash -c 'f(){ git push --force origin main; }; f'`, wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: function definition in a pipeline", cmd: "f(){ git push --force origin main; } | cat", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 hit: subshell function body before &&", cmd: "f()(git push --force origin main) && f", wantRule: "R-110", wantEnforce: DecisionDeny},
+		{name: "R-110 near-miss: function pushing a feature branch", cmd: "f(){ git push -f origin feature-x; }; f"},
 		{name: "R-110 near-miss: plus refspec feature branch", cmd: "git push origin +feature-x"},
 		{name: "R-110 safe: force-with-lease", cmd: "git push --force-with-lease origin main"},
 		{name: "R-110 near-miss: feature branch", cmd: "git push -f origin feature-x"},

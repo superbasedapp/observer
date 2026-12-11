@@ -161,6 +161,9 @@ var SandboxManagedKeys = []string{
 	SandboxManagedKeyOrgHosted,
 	// The org's sign-in seeding forbid (lane BOXSIGNIN), lowering only.
 	"sign_in_seed_tools",
+	// The org's SandHold node (SandHold phase 3): data and narrowing only;
+	// it never refuses today.
+	"sandhold.org",
 }
 
 // SandboxNodeRefusalReasons are the closed reasons a node refuses a body key

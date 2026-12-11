@@ -130,6 +130,16 @@ type View struct {
 // read "running" for hours otherwise).
 func (v *View) stateOf(imp secassess.ImportOutcome) secassess.State {
 	ended := !v.Run.EndedAt.IsZero()
+	if v.Run.Box != nil {
+		// A box job says running or interrupted before any file is read: a
+		// checkpoint is not a result.
+		switch secassess.RunnerPhase(v.Run.Box.Phase) {
+		case secassess.RunnerRunning:
+			return secassess.StateRunning
+		case secassess.RunnerInterrupted:
+			return secassess.StateInterrupted
+		}
+	}
 	if secassess.Contract(v.Run.Contract).Schema() == "" {
 		return secassess.StateWhenEnded(secassess.StateOf(v.Files, imp), ended)
 	}

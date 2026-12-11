@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 
 	"github.com/marmutapp/superbased-observer/internal/db"
+	"github.com/marmutapp/superbased-observer/internal/db/forkmigrations"
 	"github.com/marmutapp/superbased-observer/internal/db/migrations"
 	"github.com/marmutapp/superbased-observer/internal/db/templatecache"
 )
@@ -142,7 +143,9 @@ var (
 // uniform rather than a per-test flake.
 func Bytes() ([]byte, error) {
 	templateOnce.Do(func() {
-		templateImage, templateErr = templatecache.Image(templatecache.SQLite("agent", migrations.Files), buildTemplate)
+		spec := templatecache.SQLite("agent", migrations.Files)
+		spec.Tracks = []fs.FS{forkmigrations.Files} // db.Open runs the fork track too
+		templateImage, templateErr = templatecache.Image(spec, buildTemplate)
 		if templateErr != nil {
 			templateErr = fmt.Errorf("dbtemplate: %w", templateErr)
 		}

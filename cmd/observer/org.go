@@ -550,6 +550,7 @@ the machine, enrolling with any other server is refused.`,
 			}
 			fmt.Fprintf(out, "Enrolled in %s (org_id %s) as %s.\n", enr.OrgName, enr.OrgID, enr.UserEmail)
 			fmt.Fprintf(out, "Pushing to %s.\n", enr.OrgServerURL)
+			printEnrolCleanups(out, seq.cleaned)
 			// U-26: the SDK key is a separate step; say so when AI Apps is on.
 			for _, l := range sdkKeyHintLines(sdkKeyHintFactsFor(b.cfg, true, enr.SDKKeys)) {
 				fmt.Fprintln(out, l)
@@ -639,11 +640,11 @@ the machine, enrolling with any other server is refused.`,
 	cmd.Flags().BoolVar(&writeBlock, "write-block", true, "auto-write a default [org_client] block to config.toml (use --write-block=false to skip)")
 	cmd.Flags().BoolVar(&wireClients, "wire-clients", true, "auto-register hooks + MCP + proxy routing for every detected AI client (use --wire-clients=false to skip)")
 	cmd.Flags().BoolVar(&acceptGovernance, "accept-governance", false,
-		"accept an organization governance grant without an interactive prompt (scripted rollout; see `observer org grant show` for what was granted)")
+		"accept an organization governance grant without an interactive prompt (scripted rollout; see 'observer org grant show' for what was granted)")
 	cmd.Flags().BoolVar(&acceptPolicyFamilies, "accept-policy-families", false,
-		"in a team organization, accept with enforcement every policy family it publishes without an interactive prompt (see `observer org policy list`)")
+		"in a team organization, accept with enforcement every policy family it publishes without an interactive prompt (see 'observer org policy list')")
 	cmd.Flags().BoolVar(&acceptIntel, "accept-intel-consent", false,
-		"accept the organization's Cloud Intelligence terms without an interactive prompt when it requires them (the terms are still printed; see `observer intel status`)")
+		"accept the organization's Cloud Intelligence terms without an interactive prompt when it requires them (the terms are still printed; see 'observer intel status')")
 	cmd.Flags().BoolVar(&dropUnsent, "drop-unsent", false,
 		"switch organizations even when the rows still waiting for the current one could not be sent to it (they stay on this machine, unsent)")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "",

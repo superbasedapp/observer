@@ -30,6 +30,7 @@ import { DataTable } from "@/components/DataTable";
 import { HelpInd, TitleWithHelp } from "@/components/HelpInd";
 import { CopyOnClick } from "@/components/CopyOnClick";
 import { CommandJobButton } from "@/components/CommandJobButton";
+import { BenchmarkCheckCard } from "@/pages/routing/BenchmarkCheckCard"; // T18.3: `observer routing import-benchmark`
 import { useApi } from "@/lib/useApi";
 import { fetchJSON } from "@/lib/api";
 import { saveConfigSection } from "@/lib/configSectionSave";
@@ -46,6 +47,7 @@ import { VocabPill } from "@shared/lib/vocabPill";
 import { POLICY_MODE } from "@/lib/vocabTones";
 import { navIcon } from "@/lib/nav";
 import { MetricIcon } from "@/components/MetricIcon";
+import { ModelValueCard } from "./routing/ModelValueCard";
 
 // Routing page (model-routing spec §R17.1–17.2): live policy with the
 // EXPANDED rule table (never a black box), decisions feed with
@@ -793,6 +795,8 @@ export function RoutingPage() {
           </div>
         )}
       </ChartShell>
+
+      <BenchmarkCheckCard />
       </TabPanel>
 
       <TabPanel id="decisions" active={tab} idPrefix="routing" className="space-y-6">
@@ -976,6 +980,8 @@ export function RoutingPage() {
       {/* Routing off: the content-free preview answers "is it worth
           enabling?" first. */}
       {st && !st.enabled && <RoutingPreviewCard />}
+
+      <ModelValueCard />
 
       <ChartShell
         title={<TitleWithHelp text={`${costLabel("Savings by tier", "Decisions by tier")} - ${winLabel}`} helpId="chart.routing_savings" />}

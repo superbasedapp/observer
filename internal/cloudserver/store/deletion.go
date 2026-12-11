@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/credits"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/deletionjournal"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/orgdeletion"
 )
@@ -133,8 +134,201 @@ func accountBillingTx(ctx context.Context, tx pgx.Tx, accountID string) (orgdele
 	if err := rows.Err(); err != nil {
 		return orgdeletion.AccountBilling{}, fmt.Errorf("account subscriptions: %w", err)
 	}
-	return orgdeletion.PlanAccountBilling(subs), nil
+	b := orgdeletion.PlanAccountBilling(subs)
+	credit, err := accountCreditSubscriptionsTx(ctx, tx, accountID)
+	if err != nil {
+		return orgdeletion.AccountBilling{}, err
+	}
+	b.Cancel = append(b.Cancel, credit...)
+	return b, nil
 }
+
+// accountCreditWalletsSQL is the usage-credits wallets the account owns: its
+// own portal wallet and every wallet bound to its identity
+// (credit_wallet_identities). A CTE fragment taking the account id as $1.
+//
+//nolint:gosec // G101: SQL text, not a credential.
+const accountCreditWalletsSQL = `WITH ws AS (
+	SELECT wallet_id FROM credit_wallets WHERE observer_account_id = $1::uuid
+	UNION SELECT wallet_id FROM credit_wallet_identities WHERE identity_key = 'acct:' || $1::uuid::text)`
+
+// accountCreditSubscriptionsTx reads the Usage subscription of every card on
+// file of the account's usage-credits wallets (a Paddle card; a simulated or
+// imported card has none). The account deletion cancels each first, like an
+// account-scope plan: nothing outlives the account that it could pay for.
+func accountCreditSubscriptionsTx(ctx context.Context, tx pgx.Tx, accountID string) ([]orgdeletion.AccountSubscription, error) {
+	rows, err := tx.Query(ctx, accountCreditWalletsSQL+`
+		SELECT c.paddle_subscription_id FROM credit_cards c
+		 WHERE c.wallet_id IN (SELECT wallet_id FROM ws) AND c.provider = 'paddle' AND c.removed_at IS NULL
+		   AND coalesce(c.paddle_subscription_id, '') <> ''
+		 ORDER BY c.paddle_subscription_id`, accountID)
+	if err != nil {
+		return nil, fmt.Errorf("account credit subscriptions: %w", err)
+	}
+	defer rows.Close()
+	var out []orgdeletion.AccountSubscription
+	for rows.Next() {
+		a := orgdeletion.AccountSubscription{Credits: true}
+		a.Status = "credits"
+		if err := rows.Scan(&a.ID); err != nil {
+			return nil, fmt.Errorf("account credit subscriptions: %w", err)
+		}
+		out = append(out, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("account credit subscriptions: %w", err)
+	}
+	return out, nil
+}
+
+// closeAccountCreditsTx is the account deletion's usage-credits step, inside
+// the deletion transaction once every Usage subscription was confirmed
+// canceled: the cards on file of the account's wallets are removed (so the
+// worker's charge pass never charges them again: credits.RetryCharges needs
+// a chargeable card), the account's own portal ref is closed, and a wallet
+// with no open ref left is closed. The ledger, invoices and charges are the
+// billing record and stay (deletion_w6d_test.go). A wallet a SandHold node
+// still reaches stays open without a card. Each wallet's open refs get
+// card.removed and entitlement.changed.
+//
+// Every charge still unpaid on those wallets was owed by the card this
+// removes (round 4, items 1 and 3): it is orphaned (orphaned_at), so it is
+// never sent again, not even to a card a linked org saves later, and the
+// ones that failed or wait for a resend are written off here, in the
+// deletion's own transaction. A deletion refused after its final charge
+// was sent therefore forgives nothing: the charge stays as it was and the
+// hourly pass collects it. A charge whose answer is still unclear is
+// orphaned too, and written off once it settles as failed or turns out
+// not made (writeOffIfOrphaned, the hourly CreditOrphanedCharges).
+//
+// Lock order (round 5, item 2; store/credits_close.go): the portal ref's
+// lock, then the wallets' locks, then the charge rows (orphaning them
+// first), then the wallet, card and ref rows. Every path that settles,
+// writes off or reopens a charge locks its charge row before its wallet
+// row, and a link takes the ref's lock before any row, so neither waits
+// on the deletion while holding what the deletion wants.
+func closeAccountCreditsTx(ctx context.Context, tx pgx.Tx, accountID string, now time.Time) error {
+	if err := lockCreditRefTx(ctx, tx, CreditPortalClient, CreditPortalOrg(accountID)); err != nil {
+		return fmt.Errorf("lock credit portal ref: %w", err)
+	}
+	if err := lockAccountCreditWalletsTx(ctx, tx, accountID); err != nil {
+		return err
+	}
+	if err := orphanAccountChargesTx(ctx, tx, accountID, now); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, accountCreditWalletsSQL+`
+		UPDATE credit_cards c SET removed_at = $2, chargeable = false
+		 WHERE c.wallet_id IN (SELECT wallet_id FROM ws) AND c.removed_at IS NULL
+		RETURNING c.wallet_id, c.pm`, accountID, now)
+	if err != nil {
+		return fmt.Errorf("remove credit cards: %w", err)
+	}
+	type removed struct{ wallet, pm string }
+	var cards []removed
+	for rows.Next() {
+		var r removed
+		if err := rows.Scan(&r.wallet, &r.pm); err != nil {
+			rows.Close()
+			return fmt.Errorf("remove credit cards: %w", err)
+		}
+		cards = append(cards, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("remove credit cards: %w", err)
+	}
+	for _, r := range cards {
+		if err := creditEmitAllTx(ctx, tx, r.wallet, []CreditEventOut{
+			{Type: "card.removed", Data: map[string]any{"pm": r.pm}}, {Type: "entitlement.changed"},
+		}, now); err != nil {
+			return fmt.Errorf("remove credit cards: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE credit_wallet_refs SET closed_at = $3 WHERE client = $1 AND org = $2 AND closed_at IS NULL`,
+		CreditPortalClient, CreditPortalOrg(accountID), now); err != nil {
+		return fmt.Errorf("close credit portal ref: %w", err)
+	}
+	if _, err := tx.Exec(ctx, accountCreditWalletsSQL+`
+		UPDATE credit_wallets w SET closed_at = $2, updated_at = $2
+		 WHERE w.wallet_id IN (SELECT wallet_id FROM ws) AND w.closed_at IS NULL
+		   AND NOT EXISTS (SELECT 1 FROM credit_wallet_refs r WHERE r.wallet_id = w.wallet_id AND r.closed_at IS NULL)`,
+		accountID, now); err != nil {
+		return fmt.Errorf("close credit wallets: %w", err)
+	}
+	// A wallet kept open by a SandHold org linked to it (round 3, item 4)
+	// goes on as an unlinked org's would, with no card: the final charge
+	// billed every month up to now, and what it owes from here was never
+	// owed by a card, so the month close writes it off (credits.Close,
+	// HadCard) instead of keeping it for a card that cannot come back.
+	if _, err := tx.Exec(ctx, accountCreditWalletsSQL+`
+		UPDATE credit_wallets w SET card_since = NULL, updated_at = $2
+		 WHERE w.wallet_id IN (SELECT wallet_id FROM ws) AND w.closed_at IS NULL AND w.card_since IS NOT NULL`,
+		accountID, now); err != nil {
+		return fmt.Errorf("clear credit card history: %w", err)
+	}
+	return nil
+}
+
+// lockAccountCreditWalletsTx takes the wallet lock of each of the
+// account's usage-credits wallets (lock order: after the account billing
+// lock the deletion holds), so no month close opens a charge on one while
+// the deletion orphans its charges.
+func lockAccountCreditWalletsTx(ctx context.Context, tx pgx.Tx, accountID string) error {
+	rows, err := tx.Query(ctx, accountCreditWalletsSQL+`SELECT wallet_id FROM ws`, accountID)
+	if err != nil {
+		return fmt.Errorf("lock credit wallets: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return fmt.Errorf("lock credit wallets: %w", err)
+	}
+	if err := lockCreditWalletTx(ctx, tx, ids...); err != nil {
+		return fmt.Errorf("lock credit wallets: %w", err)
+	}
+	return nil
+}
+
+// orphanAccountChargesTx marks every unpaid charge of the account's
+// wallets orphaned and writes off those that failed or wait for a resend
+// (closeAccountCreditsTx).
+func orphanAccountChargesTx(ctx context.Context, tx pgx.Tx, accountID string, now time.Time) error {
+	rows, err := tx.Query(ctx, accountCreditWalletsSQL+`
+		UPDATE credit_charges c SET orphaned_at = $2
+		 WHERE c.wallet_id IN (SELECT wallet_id FROM ws) AND c.status IN ('pending', 'failed') AND c.orphaned_at IS NULL
+		RETURNING c.charge_id, c.status, c.send_state`, accountID, now)
+	if err != nil {
+		return fmt.Errorf("orphan credit charges: %w", err)
+	}
+	type orphan struct {
+		id   string
+		dead bool
+	}
+	orphans, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (orphan, error) {
+		var o orphan
+		var status, st string
+		err := r.Scan(&o.id, &status, &st)
+		o.dead = credits.FinalChargeFailed(status, credits.SendState(st))
+		return o, err
+	})
+	if err != nil {
+		return fmt.Errorf("orphan credit charges: %w", err)
+	}
+	slices.SortFunc(orphans, func(a, b orphan) int { return cmp.Compare(a.id, b.id) })
+	for _, o := range orphans {
+		if !o.dead {
+			continue
+		}
+		if _, err := creditWriteOffChargeTx(ctx, tx, o.id, CreditOrphanedNote, now); err != nil {
+			return fmt.Errorf("write off orphaned credit charge: %w", err)
+		}
+	}
+	return nil
+}
+
+// CreditOrphanedNote is the ledger's words for a charge written off because
+// the account deletion removed the card it was owed by.
+const CreditOrphanedNote = "account deleted: the final charge failed, not billed"
 
 // paidLiveOrgs names the orgs of the subscriptions that refuse the deletion,
 // one per org, in org id order.
@@ -232,6 +426,17 @@ func (s *Store) SetDeletionBilling(b orgdeletion.Billing) {
 	s.deletionBilling = b
 }
 
+// SetDeletionCredits wires the account deletion's usage-credits final
+// charge (creditsvc.Service.FinalCharge): once the deletion is decided and
+// before any Usage subscription is canceled, the account's open month is
+// closed and one final charge is sent to the card still on file. A send
+// that fails does not delay the deletion; only an error reading or writing
+// the billing record refuses it (the retry runs the step again, which opens
+// no second charge).
+func (s *Store) SetDeletionCredits(f func(ctx context.Context, accountID string) error) {
+	s.deletionCredits = f
+}
+
 // ErrDeletionBillingCancel is wrapped by an account deletion refused because
 // a live subscription it would purge was not confirmed canceled at Paddle
 // (ORGDEL-7). The error is a *BillingCancelError; nothing was deleted.
@@ -254,6 +459,12 @@ const (
 	// BillingCancelChanged: a live subscription appeared after the
 	// cancellations ran (a checkout finished meanwhile); a retry cancels it.
 	BillingCancelChanged BillingCancelReason = "changed"
+	// BillingCancelBusy: a usage-credits charge of the account is being
+	// sent to Paddle right now (another deletion's, or the hourly retry
+	// pass's), so its Usage subscription was not canceled under it; a retry
+	// in a minute, once the charge has its answer, goes ahead (round 6,
+	// item 1).
+	BillingCancelBusy BillingCancelReason = "busy"
 )
 
 // BillingCancelError is a refused account deletion: the live subscription
@@ -322,6 +533,8 @@ const (
 // billingScope names what a canceled subscription paid for, for the audit.
 func billingScope(a orgdeletion.AccountSubscription) string {
 	switch {
+	case a.Credits:
+		return "credits"
 	case a.OrgID == "":
 		return "account"
 	case a.PersonalOrg:
@@ -389,14 +602,48 @@ func (s *Store) cancelDeletionBilling(ctx context.Context, accountID string, su 
 	if err != nil {
 		return nil, err
 	}
+	// The order (round 3, item 1): the plan subscriptions are canceled
+	// first, so a cancellation Paddle refuses stops the deletion before
+	// the month is closed (a refused deletion closing the month left the
+	// rest of its usage in a closed month, unbilled). Then the usage
+	// credits final charge, sent while the card and its Usage subscription
+	// are still on file. The Usage subscription is canceled last.
 	confirmed := map[string]bool{}
-	if len(b.Cancel) == 0 {
-		return confirmed, nil
+	var plans, usage []orgdeletion.AccountSubscription
+	for _, a := range b.Cancel {
+		if a.Credits {
+			usage = append(usage, a)
+		} else {
+			plans = append(plans, a)
+		}
 	}
-	if s.deletionBilling == nil {
+	if len(b.Cancel) > 0 && s.deletionBilling == nil {
 		return nil, &BillingCancelError{Reason: BillingCancelUnavailable, SubscriptionID: b.Cancel[0].ID}
 	}
-	for _, a := range b.Cancel {
+	if err := s.cancelAccountSubscriptions(ctx, accountID, plans, confirmed); err != nil {
+		return nil, err
+	}
+	if s.deletionCredits != nil {
+		// Usage credits: every open month is closed and billed under its
+		// own cap while the card is still on file (SetDeletionCredits).
+		if err := s.deletionCredits(ctx, accountID); err != nil {
+			return nil, fmt.Errorf("usage credits final charge: %w", err)
+		}
+	}
+	if err := s.cancelAccountSubscriptions(ctx, accountID, usage, confirmed); err != nil {
+		return nil, err
+	}
+	return confirmed, nil
+}
+
+// DeletionTimeout bounds an account deletion, which runs detached from the
+// request that started it (runDeletion).
+const DeletionTimeout = 3 * time.Minute
+
+// cancelAccountSubscriptions cancels subs at the provider in order, each
+// audited, and marks each confirmed. It stops at the first refusal.
+func (s *Store) cancelAccountSubscriptions(ctx context.Context, accountID string, subs []orgdeletion.AccountSubscription, confirmed map[string]bool) error {
+	for _, a := range subs {
 		err := s.deletionBilling.CancelOrgSubscription(ctx, orgdeletion.CancelRequest{
 			OrgID: a.OrgID, SubscriptionID: a.ID, IdempotencyKey: orgdeletion.AccountCancelKey(accountID, a.ID),
 		})
@@ -405,17 +652,17 @@ func (s *Store) cancelDeletionBilling(ctx context.Context, accountID string, su 
 			if aerr := s.auditDeletionBilling(ctx, accountID, auditDeletionBillingCancelFailed, a, ce.Class); aerr != nil {
 				ce.Err = errors.Join(ce.Err, aerr)
 			}
-			return nil, ce
+			return ce
 		}
 		// Fail closed on the audit like on the journal: a cancellation
 		// that cannot be recorded does not let the deletion proceed (the
 		// retry finds the subscription canceled and records it then).
 		if err := s.auditDeletionBilling(ctx, accountID, auditDeletionBillingCanceled, a, ""); err != nil {
-			return nil, fmt.Errorf("audit cancellation: %w", err)
+			return fmt.Errorf("audit cancellation: %w", err)
 		}
 		confirmed[a.ID] = true
 	}
-	return confirmed, nil
+	return nil
 }
 
 // refuseUnconfirmedCancels returns a *BillingCancelError when b has a live
@@ -480,6 +727,18 @@ func (s *Store) runDeletion(ctx context.Context, accountID string, now time.Time
 	if s.deletionJournal == nil {
 		return DeletionRequest{}, errors.New("cloudserver/store: deletion journal not configured (fail-closed)")
 	}
+	// A deletion outlives the request that started it (round 4, item 1;
+	// round 5, item 4): once the account holder asked for it, a client
+	// that closes the tab must not leave it half done (plans canceled, the
+	// final charge made, the account not deleted). Its billing steps and
+	// its transaction run on a context detached from the request's
+	// cancellation, bounded by DeletionTimeout. This is safe: nothing runs
+	// that the request had not already authorized (the step-up is checked
+	// before any billing step and consumed in the transaction), and the
+	// journal's accepted record already treats an authorized deletion as
+	// one to finish.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DeletionTimeout)
+	defer cancel()
 
 	confirmed, err := s.cancelDeletionBilling(ctx, accountID, su, now)
 	if err != nil {
@@ -487,6 +746,7 @@ func (s *Store) runDeletion(ctx context.Context, accountID string, now time.Time
 	}
 
 	var req DeletionRequest
+	already := false
 	err = s.WithAccount(ctx, accountID, func(ctx context.Context, tx pgx.Tx) error {
 		// C2.front-door-5 A: an account that pays for a live org is not
 		// deleted (its purge would delete the subscription row the org's
@@ -498,6 +758,20 @@ func (s *Store) runDeletion(ctx context.Context, accountID string, now time.Time
 		// second sees the other (the webhook refuses a closed account).
 		if e := lockAccountBillingTx(ctx, tx, accountID); e != nil {
 			return e
+		}
+		// Round 6, item 2: a second deletion without a step-up (the device
+		// route) that waited on the lock while the first committed answers
+		// with the first one's request, and writes no second journal
+		// record, request row or follow-up. A deletion with a step-up
+		// already stops below: the first deletion spent or purged its
+		// authorization, and a replayed one stays refused.
+		if su == nil {
+			if prior, ok, e := priorAccountDeletionTx(ctx, tx, accountID); e != nil {
+				return e
+			} else if ok {
+				req, already = prior, true
+				return nil
+			}
 		}
 		b, e := accountBillingTx(ctx, tx, accountID)
 		if e != nil {
@@ -533,11 +807,20 @@ func (s *Store) runDeletion(ctx context.Context, accountID string, now time.Time
 		}); e != nil {
 			return fmt.Errorf("journal accepted: %w", e)
 		}
+		// Usage credits: the cards go (their Usage subscriptions were
+		// confirmed canceled above), before the identity binding the
+		// wallets are found through is purged.
+		if e := closeAccountCreditsTx(ctx, tx, accountID, now); e != nil {
+			return e
+		}
 		req, e = deletionCompleteTx(ctx, tx, accountID, now, len(confirmed))
 		return e
 	})
 	if err != nil {
 		return DeletionRequest{}, deletionRefusal(err)
+	}
+	if already {
+		return req, nil
 	}
 
 	// Informational done record; suppression already rests on the accepted one.
@@ -550,6 +833,35 @@ func (s *Store) runDeletion(ctx context.Context, accountID string, now time.Time
 		return req, fmt.Errorf("cloudserver/store: deletion done but journal done-record failed: %w", e)
 	}
 	return req, nil
+}
+
+// priorAccountDeletionTx returns the account's latest account deletion
+// request when the account is already closed or deleted, under the account
+// billing lock the deletion holds: a deletion that committed while this
+// one waited for the lock is the one the caller gets back. An account
+// closed with no deletion request goes on as before (false).
+func priorAccountDeletionTx(ctx context.Context, tx pgx.Tx, accountID string) (DeletionRequest, bool, error) {
+	var status string
+	if err := tx.QueryRow(ctx, `SELECT status FROM accounts WHERE account_id = $1::uuid`, accountID).Scan(&status); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return DeletionRequest{}, false, nil
+		}
+		return DeletionRequest{}, false, fmt.Errorf("read account status: %w", err)
+	}
+	if status != "closed" && status != "deleted" {
+		return DeletionRequest{}, false, nil
+	}
+	var req DeletionRequest
+	err := tx.QueryRow(ctx, `SELECT id::text, state FROM deletion_requests
+		WHERE account_id = $1::uuid AND scope = 'account' ORDER BY requested_at DESC, id DESC LIMIT 1`,
+		accountID).Scan(&req.ID, &req.State)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return DeletionRequest{}, false, nil
+	}
+	if err != nil {
+		return DeletionRequest{}, false, fmt.Errorf("read prior deletion request: %w", err)
+	}
+	return req, true, nil
 }
 
 // deletionRefusal returns a refused deletion's typed error as is (the api
@@ -695,6 +1007,11 @@ func deletionCompleteTx(ctx context.Context, tx pgx.Tx, accountID string, now ti
 		// the pseudonymized account row, which is far too late for a deletion.
 		// References only accounts (SYSTEM table, no RLS), so it is order-free.
 		{"checkout_intents", `DELETE FROM checkout_intents WHERE account_id = $1::uuid`},
+		// Usage credits (0168): the account's identity binding to its wallet.
+		// The wallet, its ledger and its card claims are billing records and
+		// stay (retain); the wallet's observer_account_id is cleared when the
+		// account row is finally swept (ON DELETE SET NULL).
+		{"credit_wallet_identities", `DELETE FROM credit_wallet_identities WHERE identity_key = 'acct:' || $1::uuid::text`},
 		{"entitlements", `DELETE FROM entitlements WHERE account_id = $1::uuid`},
 		{"account_plans", `DELETE FROM account_plans WHERE account_id = $1::uuid`},
 		{"portal_consent_choices", `DELETE FROM portal_consent_choices WHERE account_id = $1::uuid`},
@@ -704,6 +1021,11 @@ func deletionCompleteTx(ctx context.Context, tx pgx.Tx, accountID string, now ti
 		// the pseudonymized account row — 24 months too late for the one row that
 		// holds a plain-text email address.
 		{"account_profiles", `DELETE FROM account_profiles WHERE account_id = $1::uuid`},
+		// The sign-up record still queued for central billing (fork F002):
+		// a network prefix and a browser family, purged now, never sent for
+		// a deleted account. signup_acceptances is RETAINED (a legal record,
+		// like consent_events) and leaves with the pseudonymized account row.
+		{"signup_billing_outbox", `DELETE FROM signup_billing_outbox WHERE account_id = $1::uuid`},
 		// The provider-asserted address the OIDC issuer signs (0074, A4): the
 		// same reasoning as account_profiles, a plain-text address purged now
 		// rather than at the 24-month sweep.
@@ -724,7 +1046,8 @@ func deletionCompleteTx(ctx context.Context, tx pgx.Tx, accountID string, now ti
 	// which is REVOKED (the registration row survives as the consent-registration
 	// fact, like consent_receipts, but authorizes no further upload):
 	//   consent_receipts, consent_events, portal_consent_events,
-	//   analysis_usage_ledger, security_audit_events, deletion_requests.
+	//   analysis_usage_ledger, security_audit_events, deletion_requests,
+	//   signup_acceptances (fork F002).
 	// org_usage_days is org-scoped, not the account's, so an account deletion
 	// never reaches it: it is kept 10 years from its day, after the org is
 	// deleted too, with its member ids minimised at 13 months (W16-D9,
@@ -813,6 +1136,13 @@ func (s *Store) SuppressFromJournal(ctx context.Context, now time.Time) (int, er
 		// was confirmed canceled (runDeletion, ORGDEL-7), so a row the
 		// restore brought back is one Paddle no longer bills.
 		if err := s.WithAccount(ctx, accountID, func(ctx context.Context, tx pgx.Tx) error {
+			// The usage credits close (round 6, item 5) as the deletion ran
+			// it: the restored cards removed, the charges orphaned, the
+			// portal ref and the wallet closed, before the identity binding
+			// the wallets are found through is purged.
+			if e := closeAccountCreditsTx(ctx, tx, accountID, now); e != nil {
+				return e
+			}
 			_, e := deletionCompleteTx(ctx, tx, accountID, now, 0)
 			return e
 		}); err != nil {

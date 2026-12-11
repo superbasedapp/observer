@@ -305,3 +305,44 @@ func TestHostedRefusesInternetTierUnderEgressHostList(t *testing.T) {
 		}
 	}
 }
+
+// TestHostedHostListRowTakesTheLocalList (SH3 review S3, re-review M2): a
+// row whose create applies a host list (Vendor.HostAllowList: SandHold) is
+// not refused for this machine's own [terminal.sandbox].egress_allow_hosts
+// on the internet tier, so the local list reaches its plan; an
+// organization-pinned list, or an org pin that left no host in common,
+// still refuses it, and a row without the capability still refuses the
+// local list.
+func TestHostedHostListRowTakesTheLocalList(t *testing.T) {
+	sh, ok := sandboxremote.VendorFor(sandboxbackend.BackendSandHold)
+	if !ok || !sh.HostAllowList {
+		t.Fatalf("the SandHold row must declare HostAllowList: %+v", sh)
+	}
+	e2b, _ := sandboxremote.VendorFor(sandboxbackend.BackendE2B)
+	if e2b.HostAllowList {
+		t.Fatal("E2B must not declare HostAllowList")
+	}
+	list := config.TerminalSandboxConfig{Enabled: true, EgressAllowHosts: []string{"api.example.com"}}
+	pinned := config.TerminalSandboxConfig{Enabled: true, PinnedNoEgressHost: "terminal.sandbox.egress_allow_hosts"}
+	orgList := config.TerminalSandboxConfig{Enabled: true, EgressAllowHosts: []string{"api.example.com"}, PinnedEgressHosts: true}
+	cases := []struct {
+		name   string
+		v      sandboxremote.Vendor
+		cfg    config.TerminalSandboxConfig
+		refuse bool
+	}{
+		{"sandhold, local list", sh, list, false},
+		{"sandhold, org-pinned list (SH3 re-review M2)", sh, orgList, true},
+		{"sandhold, org pin with nothing in common", sh, pinned, true},
+		{"e2b, local list", e2b, list, true},
+	}
+	for _, c := range cases {
+		cfg := c.cfg
+		cfg.Backends = []string{c.v.ID}
+		err := (&hostedDriver{vendor: c.v}).floor(cfg, vocab.TierInternet, vocab.CustodyInBoxAPIKey, "")
+		named := err != nil && strings.Contains(err.Error(), "cannot honour a host list")
+		if named != c.refuse {
+			t.Errorf("%s: refused for the host list = %v (%v), want %v", c.name, named, err, c.refuse)
+		}
+	}
+}

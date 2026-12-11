@@ -320,6 +320,7 @@ export type ConfigKeyPath =
   "terminal.ws_ping_failures_allowed" |
   "terminal.launch.allow_fresh_agent" |
   "terminal.launch.allow_shell" |
+  "terminal.launch.auto_confirm_agent" |
   "terminal.launch.allow_install" |
   "terminal.launch.allowed_tools" |
   "terminal.launch.allowed_project_roots" |
@@ -389,6 +390,7 @@ export type ConfigKeyPath =
   "terminal.sandbox.hosted.diff_against" |
   "terminal.sandbox.hosted.allow_private_ranges" |
   "terminal.sandbox.hosted.guard_hooks" |
+  "terminal.sandbox.hosted.model_route" |
   "terminal.sandbox.hosted.clone_where" |
   "terminal.sandbox.hosted.upload_non_git" |
   "terminal.sandbox.hosted.upload_ignore" |
@@ -440,6 +442,17 @@ export type ConfigKeyPath =
   "terminal.sandbox.openshell.endpoint" |
   "terminal.sandbox.openshell.version" |
   "terminal.sandbox.openshell.state_dir" |
+  "terminal.sandbox.sandhold.template" |
+  "terminal.sandbox.sandhold.box_binary" |
+  "terminal.sandbox.sandhold.timeout_seconds" |
+  "terminal.sandbox.sandhold.max_lifetime_seconds" |
+  "terminal.sandbox.sandhold.allow_pause" |
+  "terminal.sandbox.apps.backend" |
+  "terminal.sandbox.apps.timeout_seconds" |
+  "terminal.sandbox.apps.max_lifetime_seconds" |
+  "terminal.sandbox.apps.boxes_at_once" |
+  "terminal.sandbox.apps.runs_per_minute" |
+  "terminal.sandbox.apps.box_minutes_per_day" |
   "terminal.sandbox.vm.vmm" |
   "terminal.sandbox.vm.image_set" |
   "terminal.sandbox.vm.vcpus" |
@@ -551,6 +564,7 @@ export type ConfigKeyPath =
   "security.assessments.time_box_action" |
   "security.assessments.boundary_audit" |
   "security.assessments.evidence_retention_days" |
+  "security.assessments.box_extra_hosts" |
   "security.assessments.rerun_dedup" |
   "security.assessments.findings_cap" |
   "security.assessments.import_min_band" |
@@ -582,6 +596,10 @@ export type ConfigKeyPath =
   "security.assessments.llmrt_allowed_hosts" |
   "security.assessments.llmrt_request_timeout_seconds" |
   "security.assessments.llmrt_stop_after_errors" |
+  "security.assessments.box_enabled" |
+  "security.assessments.box_min_isolation" |
+  "security.assessments.box_steps" |
+  "security.assessments.box_scan_minutes" |
   "security.licenses.deny" |
   "security.licenses.allow" |
   "security.licenses.unknown" |
@@ -825,9 +843,6 @@ export type ConfigKeyPath =
   "selfobs.insecure" |
   "selfobs.service_name" |
   "selfobs.routing_sample_n" |
-  "aggregate_share.enabled" |
-  "aggregate_share.endpoint" |
-  "aggregate_share.allow_custom_endpoint" |
   "remote.enabled" |
   "remote.mode" |
   "remote.bind_addr" |
@@ -862,6 +877,12 @@ export type ConfigKeyPath =
   "pricing.feed.auto" |
   "pricing.feed.url" |
   "pricing.feed.poll_interval_hours" |
+  "telemetry.tier" |
+  "telemetry.endpoint" |
+  "telemetry.enabled" |
+  "telemetry.batch_interval_seconds" |
+  "telemetry.max_batch_bytes" |
+  "telemetry.install_token_file" |
   "experiments" |
   "components.distro" |
   "components.add" |

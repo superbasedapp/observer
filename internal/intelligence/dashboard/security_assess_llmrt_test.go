@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,14 +258,55 @@ func TestSecurityAssessLLMRTPlanRefusals(t *testing.T) {
 		h, _ := llmrtHarness(t, "")
 		h.s.opts.LLMRT = nil
 		p := h.llmrtPlan(llmrtLaneQuery)
-		if p.OK || p.Code != codeLLMRTUnavailable || p.Reason == "" || p.LLMRT == nil || p.LLMRT.Available {
+		// The sentence names the dashboard to open and no command to type, as the box assessment's does
+		// (BX-7d), in the plan, on the kind row and in the refused launch alike.
+		if p.OK || p.Code != codeLLMRTUnavailable || p.Reason != llmrtUnavailableWords || p.LLMRT == nil || p.LLMRT.Available {
 			t.Fatalf("plan: %+v", p)
 		}
+		var list securityAssessListJS
+		if c := getAssessJSON(t, h.s.handleSecurityAssess, "/api/security/assessments", &list); c != http.StatusOK {
+			t.Fatalf("list: %d", c)
+		}
+		seen := false
+		for _, k := range list.Kinds {
+			if k.ID == string(secassess.LLMRedTeam) {
+				seen = true
+				if k.Disabled != llmrtUnavailableWords {
+					t.Fatalf("the kind row: %q", k.Disabled)
+				}
+			}
+		}
+		if !seen {
+			t.Fatal("the kind list has no LLM red team row")
+		}
 		code, body := h.llmrtLaunch("0123456789abcdef", laneLaunch(nil))
-		if code != http.StatusServiceUnavailable || body["code"] != codeLLMRTUnavailable {
+		if code != http.StatusServiceUnavailable || body["code"] != codeLLMRTUnavailable || body["error"] != llmrtUnavailableWords {
 			t.Fatalf("launch: %d %v", code, body)
 		}
 	})
+}
+
+// TestSecurityAssessUnavailableWordsNameNoCommand is the copy rule of docs/app-design-system.md for the
+// sentences of a dashboard that cannot run something: each names the dashboard to open and no command,
+// config key or flag to type. The box assessment's and the LLM red team's read alike.
+func TestSecurityAssessUnavailableWordsNameNoCommand(t *testing.T) {
+	command := regexp.MustCompile("observer [a-z]|`|--[a-z]|\\b[a-z]+_[a-z_]+\\b")
+	for name, words := range map[string]string{
+		"box assessment":     boxUnavailableWords,
+		"LLM red team":       llmrtUnavailableWords,
+		"no launcher":        securityAssessNoLauncherWords("launch"),
+		"no launcher (stop)": securityAssessNoLauncherWords("stop"),
+	} {
+		if loc := command.FindString(words); loc != "" {
+			t.Errorf("%s: names %q: %q", name, loc, words)
+		}
+		if !strings.HasSuffix(words, "Open the dashboard the Observer daemon serves.") {
+			t.Errorf("%s: does not end by naming the dashboard to open: %q", name, words)
+		}
+	}
+	if !strings.HasPrefix(llmrtUnavailableWords, "This dashboard cannot run an LLM red team: ") || !strings.HasPrefix(boxUnavailableWords, "This dashboard cannot run a box assessment: ") {
+		t.Error("the two kinds' sentences no longer open alike")
+	}
 }
 
 // TestSecurityAssessLLMRTLaunch starts a run through the route: it is recorded,

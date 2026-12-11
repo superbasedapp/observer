@@ -116,7 +116,7 @@ func TestTwoOriginBrowserSignIn(t *testing.T) {
 	hc := newBrowser(t)
 
 	// 1) Start, on the portal host.
-	resp := getAs(t, hc, h.srv.URL, "/portal/auth/workos/start", twoOriginPortalHost)
+	resp := getAs(t, hc, h.srv.URL, "/portal/auth/workos/start?accept="+url.QueryEscape(api.SignupAccept()), twoOriginPortalHost)
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("start on the portal host: status=%d body=%s, want 302", resp.StatusCode, readAll(resp))
 	}
@@ -667,6 +667,7 @@ func (h *workosHarness) exchangeRaw(t *testing.T, brokerToken string) *http.Resp
 		"device_label":        "test",
 		"nonce":               nb.Nonce,
 		"signature":           base64.RawURLEncoding.EncodeToString(sig),
+		"accept":              api.SignupAccept(),
 	})
 	resp, err = hc.Post(h.srv.URL+"/v1/auth/exchange", "application/json", bytes.NewReader(body))
 	if err != nil {

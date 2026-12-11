@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { FileText, Network, Play, ShieldCheck, Square, Trash2, Upload, X } from "lucide-react";
+import { FileText, Network, Play, RotateCcw, ShieldCheck, Square, Trash2, Upload, X } from "lucide-react";
 import { Button, Callout, ConfirmButton, Pill, TooltipSpan } from "@/components/primitives";
 import { HelpInd } from "@/components/HelpInd";
 import { apiCache } from "@/lib/useApi";
@@ -44,6 +44,8 @@ import {
   type AssessRun,
 } from "@/lib/secAssess";
 import { llmrtCount, llmrtProgress, llmrtRunnerNext, llmrtRunnerWhere } from "@/lib/secAssessLLMRT";
+import { boxCanPlanAgain, boxRunWhere } from "@/lib/secAssessBox";
+import { BoxRunDetail } from "./AssessBoxRun";
 import { AssessRunExtras } from "./AssessRunExtras";
 
 // AssessRunsList is the recent assessment runs, newest first: the agent, the
@@ -89,6 +91,7 @@ function RunRow({
   onReport,
   onModel,
   onStartHeld,
+  onPlanAgain,
 }: {
   run: AssessRun;
   /** The whole list: a retest names the earlier run it replayed from it (assessRunLabel). */
@@ -99,9 +102,21 @@ function RunRow({
   onReport: (r: AssessRun) => void;
   onModel?: (r: AssessRun) => void;
   onStartHeld?: (r: AssessRun) => void;
+  onPlanAgain?: (r: AssessRun) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  // After a button has acted (Stop, Delete evidence, Import, Validate), the button is gone or was greyed while it worked and the browser
+  // drops the keyboard on the page body. The keyboard goes to the row's result line on success and to the refusal on failure.
+  const resultRef = useRef<HTMLDivElement>(null);
+  const errRef = useRef<HTMLDivElement>(null);
+  const [acted, setActed] = useState(0);
+  const errNow = useRef("");
+  errNow.current = err;
+  useEffect(() => {
+    if (acted === 0) return;
+    (errNow.current ? errRef.current : resultRef.current)?.focus({ preventScroll: true });
+  }, [acted]);
   const state = assessRunState(run);
   const held = run.phase === "held";
   const importLine = assessImportLine(run.import);
@@ -133,6 +148,7 @@ function RunRow({
       setErr(assessRefusalWords(e) ?? (e instanceof ApiError && e.status === 409 ? assessImportConflict(e.body) : apiReason(e)));
     } finally {
       setBusy(false);
+      setActed((n) => n + 1);
     }
   }
 
@@ -150,6 +166,7 @@ function RunRow({
       setErr(assessRefusalWords(e) ?? (e instanceof ApiError && e.status === 409 ? "The run is no longer waiting for your organization." : apiReason(e)));
     } finally {
       setBusy(false);
+      setActed((n) => n + 1);
     }
   }
 
@@ -169,6 +186,7 @@ function RunRow({
       setErr(assessRefusalWords(e) ?? (e instanceof ApiError && e.status === 409 ? failure : apiReason(e)));
     } finally {
       setBusy(false);
+      setActed((n) => n + 1);
     }
   }
 
@@ -212,14 +230,17 @@ function RunRow({
           </Pill>
         )}
       </div>
-      <div className="break-words text-[11.5px] text-fg-3" data-testid={run.runner ? "assess-run-runner-where" : undefined}>
+      <div className="break-words text-[11.5px] text-fg-3" data-testid={run.runner ? "assess-run-runner-where" : run.box ? "assess-run-box-where" : undefined}>
         {held
           ? `${run.target ? `${run.target} · ` : ""}not started`
           : run.runner
             ? llmrtRunnerWhere(run.runner)
-            : `${toolMeta(run.tool).label} · ${assessRunWhere(run)}${run.seeded ? "" : " · task pasted by hand"}`}
+            : run.box
+              ? boxRunWhere(run.box)
+              : `${toolMeta(run.tool).label} · ${assessRunWhere(run)}${run.seeded ? "" : " · task pasted by hand"}`}
       </div>
       {run.runner && <RunnerProgress run={run} />}
+      {run.box && <BoxRunDetail run={run} />}
       {(scopeLines.scope || scopeLines.previous) && (
         <div className="break-words text-[11.5px] text-fg-3" data-testid="assess-run-scope">
           {scopeLines.scope}
@@ -228,7 +249,9 @@ function RunRow({
         </div>
       )}
       <AssessRunExtras run={run} runs={runs} />
-      <div className="text-[11.5px] text-fg-2">{held ? state.next : run.runner ? llmrtRunnerNext(run.runner) || state.next : importLine || state.next}</div>
+      <div ref={resultRef} tabIndex={-1} className="text-[11.5px] text-fg-2 outline-none" data-testid="assess-run-next">
+        {held ? state.next : run.runner ? llmrtRunnerNext(run.runner) || state.next : importLine || state.next}
+      </div>
       {held && run.held && (
         <ul className="m-0 list-none space-y-0.5 p-0 text-[11.5px] text-fg-2" data-testid="assess-run-held">
           {run.held.rules.map((r) => (
@@ -281,7 +304,7 @@ function RunRow({
       )}
       {run.project_gone && <div className="text-[11.5px] text-fg-3">This project's folder is no longer on this machine.</div>}
       {err && (
-        <div role="alert" className="text-[11.5px] text-danger">
+        <div role="alert" ref={errRef} tabIndex={-1} className="text-[11.5px] text-danger outline-none" data-testid="assess-run-error">
           {err}
         </div>
       )}
@@ -311,10 +334,10 @@ function RunRow({
             size="sm"
             iconLeft={Square}
             confirmLabel="Stop the run?"
-            armedNote={run.runner ? "Stops sending requests. What was sent so far is kept and its result is written." : "Closes the run's terminal. Work the agent has not saved is lost; the run and anything it already wrote stay."}
+            armedNote={run.runner ? "Stops sending requests. What was sent so far is kept and its result is written." : run.box ? "Stops the scan and deletes the box. What was found so far is kept and its result is written." : "Closes the run's terminal. Work the agent has not saved is lost; the run and anything it already wrote stay."}
             timeoutMs={8000}
             loading={busy}
-            onConfirm={() => void post(ASSESS_STOP_PATH, { run: run.id }, run.runner ? "The run is not going any more." : "The run has no terminal to stop.")}
+            onConfirm={() => void post(ASSESS_STOP_PATH, { run: run.id }, run.runner || run.box ? "The run is not going any more." : "The run has no terminal to stop.")}
             ariaLabel={`Stop the ${run.kind_title} run`}
           >
             Stop
@@ -344,6 +367,11 @@ function RunRow({
             Read report
           </Button>
         )}
+        {onPlanAgain && run.box && boxCanPlanAgain(run.box) && (
+          <Button size="sm" variant="secondary" iconLeft={RotateCcw} data-testid="assess-box-plan-again" onClick={() => onPlanAgain(run)}>
+            Plan another run
+          </Button>
+        )}
         {onModel && modelOpenable(run) && (
           <Button size="sm" variant="secondary" iconLeft={Network} data-testid="assess-open-model" onClick={() => onModel(run)}>
             Open model
@@ -357,12 +385,12 @@ function RunRow({
           ))}
         {canDeleteData && (
           <ConfirmButton
-            variant={run.runner ? "secondary" : "danger-outline"}
+            variant={run.runner || run.box ? "secondary" : "danger-outline"}
             armedVariant="danger"
             size="sm"
             iconLeft={Trash2}
             confirmLabel="Delete evidence?"
-            armedNote={run.runner ? "Deletes the stored result and the attempts recorded for this run, and its result files in the project's run folder. The run stays on the list." : "Deletes the checked model and git snapshots stored for this run. The run, its report and its findings stay."}
+            armedNote={run.runner ? "Deletes the stored result and the attempts recorded for this run, and its result files in the project's run folder. The run stays on the list." : run.box ? "Deletes the run's saved checkpoint and its result files in the project's run folder (the report and the findings file). The run stays on the list. Findings already imported stay." : "Deletes the checked model and git snapshots stored for this run. The run, its report and its findings stay."}
             timeoutMs={8000}
             loading={busy}
             onConfirm={() => void post(ASSESS_DELETE_DATA_PATH, { run: run.id }, "The run is no longer listed.")}
@@ -394,6 +422,7 @@ export function AssessRunsList({
   onReport,
   onModel,
   onStartHeld,
+  onPlanAgain,
 }: {
   runs: AssessRun[];
   importAvailable: boolean;
@@ -402,6 +431,8 @@ export function AssessRunsList({
   onModel?: (r: AssessRun) => void;
   /** Opens the plan on a run held for the organization once it is approved. */
   onStartHeld?: (r: AssessRun) => void;
+  /** Opens a new plan for a box run that stopped for its size or time, on the same project with the folder field in focus. */
+  onPlanAgain?: (r: AssessRun) => void;
 }) {
   // A condition that holds for every row is said once, in words, with the way to
   // change it: not as a hover reason on each greyed button, which a touch screen
@@ -421,7 +452,7 @@ export function AssessRunsList({
       )}
       <ul className="m-0 list-none p-0 text-[12.5px]" aria-label="Assessment runs" data-testid="assess-runs">
         {runs.map((r) => (
-          <RunRow key={r.id} run={r} runs={runs} earlier={earlierLabel(runs, r)} importAvailable={importAvailable} onReport={onReport} onModel={onModel} onStartHeld={onStartHeld} />
+          <RunRow key={r.id} run={r} runs={runs} earlier={earlierLabel(runs, r)} importAvailable={importAvailable} onReport={onReport} onModel={onModel} onStartHeld={onStartHeld} onPlanAgain={onPlanAgain} />
         ))}
       </ul>
     </>

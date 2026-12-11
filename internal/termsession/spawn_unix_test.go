@@ -111,3 +111,50 @@ func TestRealSpawnerEchoes(t *testing.T) {
 		t.Errorf("PTY output %q did not echo the subcommand token", got)
 	}
 }
+
+// TestKillGraceLetsASlowTeardownFinish reproduces the hosted helper's case:
+// a launcher that, on the terminal's close (SIGTERM), needs 3 s of work
+// before it exits (a hosted sandbox's pulls and box delete). Under the
+// default 2 s grace the SIGKILL cuts it off and the work never finishes;
+// under a Spec's longer KillGrace it finishes. MaxKillGrace caps the grace.
+func TestKillGraceLetsASlowTeardownFinish(t *testing.T) {
+	if testing.Short() {
+		t.Skip("waits for the kill grace")
+	}
+	run := func(t *testing.T, grace time.Duration) bool {
+		t.Helper()
+		done := filepath.Join(t.TempDir(), "teardown-done")
+		// Like the hosted helper, it handles the hangup of the closed PTY
+		// and the SIGTERM alike, once.
+		script := "end() { [ -n \"$x\" ] && return; x=1; sleep 3; echo ok > " + done + "; exit 0; }; trap end TERM HUP; echo ready; while :; do sleep 0.1; done"
+		p, err := NewOSSpawner().Spawn(Spec{BinPath: "/bin/sh", Subcommand: "-c", ArgvMode: ArgvModeFresh, ExtraArgs: []string{script}, KillGrace: grace})
+		if err != nil {
+			t.Fatalf("spawn: %v", err)
+		}
+		buf := make([]byte, 64)
+		if n, _ := p.Read(buf); !strings.Contains(string(buf[:n]), "ready") {
+			t.Fatalf("the child did not start: %q", buf[:n])
+		}
+		exited := make(chan struct{})
+		go func() { _, _ = p.Wait(); close(exited) }()
+		_ = p.Kill()
+		select {
+		case <-exited:
+		case <-time.After(8 * time.Second):
+			t.Fatal("the child outlived its kill grace")
+		}
+		_, err = os.Stat(done)
+		return err == nil
+	}
+	if run(t, 0) {
+		t.Fatal("a 3 s teardown finished under the default 2 s grace; the reproduction is wrong")
+	}
+	if !run(t, 5*time.Second) {
+		t.Fatal("a 3 s teardown was cut off under a 5 s kill grace")
+	}
+	for _, tc := range []struct{ in, want time.Duration }{{0, DefaultKillGrace}, {-1, DefaultKillGrace}, {time.Minute, time.Minute}, {time.Hour, MaxKillGrace}} {
+		if got := (Spec{KillGrace: tc.in}).killGrace(); got != tc.want {
+			t.Errorf("killGrace(%v) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}

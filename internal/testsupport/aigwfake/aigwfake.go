@@ -171,6 +171,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			Enabled       bool    `json:"enabled"`
 			Client        string  `json:"client"`
 			ClientBaseURL *string `json:"client_base_url"`
+			RoutedBaseURL *string `json:"routed_base_url"`
 		}
 		var ups []au
 		ids := make([]string, 0, len(s.Upstreams))
@@ -180,20 +181,26 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		sort.Strings(ids)
 		for _, id := range ids {
 			u := s.Upstreams[id]
-			client, suffix := "openai", "/v1"
+			client, suffix, routed := "openai", "/v1", true
 			switch u.Kind {
 			case "anthropic":
 				client, suffix = "anthropic", ""
 			case "azure_openai":
-				client, suffix = "azure_openai", ""
+				client, suffix, routed = "azure_openai", "", false
 			case "gemini":
-				client, suffix = "gemini", ""
+				client, suffix, routed = "gemini", "", false
 			}
 			v := strings.TrimRight(s.BaseURL, "/") + "/" + id + suffix
-			ups = append(ups, au{UpstreamID: id, Name: u.Name, Kind: u.Kind, Enabled: u.Enabled, Client: client, ClientBaseURL: &v})
+			row := au{UpstreamID: id, Name: u.Name, Kind: u.Kind, Enabled: u.Enabled, Client: client, ClientBaseURL: &v}
+			if routed {
+				r := strings.TrimRight(s.BaseURL, "/") + suffix
+				row.RoutedBaseURL = &r
+			}
+			ups = append(ups, row)
 		}
 		base := s.BaseURL
-		writeJSON(w, 200, map[string]any{"mode": "single", "base_url": &base, "path_prefix": "/ai", "host": "", "upstreams": ups})
+		routed := []string{"anthropic", "custom", "local", "openai_compatible", "openrouter"}
+		writeJSON(w, 200, map[string]any{"mode": "single", "base_url": &base, "path_prefix": "/ai", "host": "", "upstreams": ups, "routed_kinds": routed})
 	default:
 		refuse(w, 404, "not_found", "no route")
 	}

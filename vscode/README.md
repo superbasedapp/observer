@@ -120,6 +120,12 @@ No account needed. After the binary is in place, the extension talks only to
 nor a local binary. **Sign in and connect** runs `observer connect`, which sends this machine's name,
 OS and Observer version to start the request and nothing about your AI sessions until you approve in
 your browser. Remote-SSH, WSL, Dev Containers and Codespaces keep the data on the remote host.
+When you are not signed in to SuperBased Cloud, the `observer` binary sends content-free usage
+telemetry by default after a one-time notice (counts, sizes and timings; never text, code or file
+paths) to cloud.superbased.app about every 15 minutes, so you can see and compare your linked machines there,
+and `observer telemetry consent off` turns it off. On a machine signed in to SuperBased Cloud it sends only after you
+agree, and its install id comes from the same device key as the sign-in, so the two can be connected; [PRIVACY.md](https://github.com/superbasedapp/observer/blob/main/PRIVACY.md)
+lists everything it sends.
 
 ## Learn more
 

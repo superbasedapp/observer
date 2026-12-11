@@ -108,6 +108,12 @@ func (s *Server) startStaffCeremony(w http.ResponseWriter, now time.Time, record
 			writePasskeyLimit(w)
 			return nil, false
 		}
+		if errors.Is(err, store.ErrNotFound) {
+			// A device login's approval (staffdevice.go): no sign-in is
+			// waiting with that code.
+			writeErr(w, http.StatusNotFound, "not_found", "no sign-in is waiting with that code (codes last 10 minutes and work once)")
+			return nil, false
+		}
 		s.log.Error("cloudserver/api: staff ceremony start", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", "could not start the ceremony")
 		return nil, false

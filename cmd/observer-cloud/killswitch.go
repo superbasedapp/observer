@@ -51,6 +51,11 @@ func newKillSwitchStatusCmd() *cobra.Command {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "global: %s\n", killSwitchLabel(active))
+				paused, err := s.TelemetryPaused(ctx)
+				if err != nil {
+					return err
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "telemetry: %s\n", killSwitchLabel(paused))
 				return nil
 			}
 			st, err := s.KillSwitches(ctx, r)
@@ -85,9 +90,10 @@ func killSwitchLabel(active bool) string {
 // table plus the operator's own incident log, never in a new column.
 func newKillSwitchSetCmd(on bool) *cobra.Command {
 	var (
-		route  string
-		reason string
-		yes    bool
+		route     string
+		reason    string
+		yes       bool
+		telemetry bool
 	)
 	verb := "off"
 	help := "resume submissions/execution for the scope"
@@ -112,7 +118,15 @@ func newKillSwitchSetCmd(on bool) *cobra.Command {
 			defer s.Pool().Close()
 
 			scope, key := "global", "all"
-			if r := strings.TrimSpace(route); r != "" {
+			r := strings.TrimSpace(route)
+			if telemetry && r != "" {
+				return fmt.Errorf("kill-switch %s: --telemetry and --route are exclusive", verb)
+			}
+			switch {
+			case telemetry:
+				// The pseudonymous telemetry lane's own switch (migration 0042).
+				key = "telemetry"
+			case r != "":
 				scope, key = "route", r
 			}
 			if err := s.SetKillSwitch(ctx, scope, key, activeAfter); err != nil {
@@ -138,6 +152,7 @@ func newKillSwitchSetCmd(on bool) *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&route, "route", "", "route id (default: the GLOBAL free-tier switch)")
+	cmd.Flags().BoolVar(&telemetry, "telemetry", false, "the (pseudonymous) usage telemetry ingest switch instead (on = ingest refuses with 503)")
 	cmd.Flags().StringVar(&reason, "reason", "", "why (recorded in the security audit log + printed)")
 	cmd.Flags().BoolVar(&yes, "yes", false, "required to confirm a live state change")
 	return cmd

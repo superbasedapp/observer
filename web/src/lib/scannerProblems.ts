@@ -15,7 +15,8 @@
 //   - run reasons: internal/secscan/depscan/types.go (the closed EcoResult /
 //     run reasons), depscan/rules.go (no_packages, no_ecosystem_scanned,
 //     partial_coverage), depdriver.failReason (budget_exceeded,
-//     driver_unverified, canceled);
+//     driver_unverified, canceled), opengrep's output_cap (a code scan
+//     whose output went over the 32 MiB bound);
 //   - step reasons (free text): cmd/observer/security_scan_now_*.go
 //     ("not selected (<component>)", "Opengrep is not installed",
 //     "<engine> is not installed", "not in this build", "no database in
@@ -157,6 +158,7 @@ export const REASON_RULES: readonly ReasonRule[] = [
     action: TO_COVERAGE,
   },
   { reasons: ["budget_exceeded"], kind: "failing", phrase: "ran past its time or output limit", action: TO_PROJECTS },
+  { reasons: ["output_cap"], kind: "failing", phrase: "printed more than its output limit, so none of its findings are listed", action: TO_PROJECTS },
   { reasons: ["engine_failed", "match_failed"], kind: "failing", phrase: "failed while scanning", action: TO_PROJECTS },
   // Not a scanner problem: nothing to scan, a cancelled run, or a partial
   // run whose gaps the Coverage tab lists file by file.
@@ -166,6 +168,16 @@ export const REASON_RULES: readonly ReasonRule[] = [
 function ruleFor(reason: string): ReasonRule | undefined {
   const r = reason.trim();
   return REASON_RULES.find((x) => x.reasons.includes(r) || (x.pattern?.test(r) ?? false));
+}
+
+/**
+ * failingPhrase is the table's phrase for a reason whose scans fail ("printed more than its output limit, so none of its findings are
+ * listed"), "" for a reason the table does not hold as failing. The Projects table's last-scan cell says a failed run in these words,
+ * so one reason reads one way on the whole page and never as its id spelled out ("output cap").
+ */
+export function failingPhrase(reason: string | undefined): string {
+  const rule = reason ? ruleFor(reason) : undefined;
+  return rule && rule.kind === "failing" ? rule.phrase : "";
 }
 
 function isSetupKind(k: RuleKind | undefined): k is "setup" | "off" {

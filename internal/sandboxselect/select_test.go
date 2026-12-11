@@ -574,6 +574,7 @@ func TestRefusalAuditFloorPerBackend(t *testing.T) {
 		{sandboxbackend.BackendDockerSandboxes, nil},
 		{sandboxbackend.BackendInstaBox, nil},
 		{sandboxbackend.BackendDaytona, nil},
+		{sandboxbackend.BackendSandHold, nil},
 		{sandboxbackend.BackendCodespaces, nil},
 		{sandboxbackend.BackendCoder, nil},
 		{sandboxbackend.BackendK8sAgentSandbox, nil},

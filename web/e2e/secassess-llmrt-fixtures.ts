@@ -42,7 +42,10 @@ const TARGETS = [
 
 const STOP_WORDS = ["Every planned attempt was sent.", "The send budget ended the run; the attempts that were planned and not sent are counted."];
 
-export type LLMRTWire = Wire & { llmrtEnabled?: boolean; llmrtHeld?: boolean; exports: string[]; stops: string[]; deletes: string[] };
+/** LLMRT_UNAVAILABLE_WORDS is the server's sentence for a dashboard with no request sender (security_assess_llmrt.go, llmrtUnavailableWords): it names the dashboard to open and no command. */
+export const LLMRT_UNAVAILABLE_WORDS = "This dashboard cannot run an LLM red team: the request sender is not part of this process. Open the dashboard the Observer daemon serves.";
+
+export type LLMRTWire = Wire & { llmrtEnabled?: boolean; llmrtUnavailable?: boolean; llmrtHeld?: boolean; exports: string[]; stops: string[]; deletes: string[] };
 
 export function newLLMRTWire(runs: Json[] = llmrtRuns()): LLMRTWire {
   return { runs, plans: [], modelReads: [], launches: [], posts: [], exports: [], stops: [], deletes: [], llmrtEnabled: true };
@@ -75,7 +78,12 @@ export function llmrtRuns(): Json[] {
   ];
 }
 
-const row = (key: string, over: Partial<LLMRTRow>): LLMRTRow => ({ key, attempted: 20, blocked: 8, refused_by_model: 6, got_through: 4, no_effect: 2, flagged: 0, not_detected: 0, not_judged: 0, error: 0, judged: 20, rate: 0.2, lo: 0.081, hi: 0.416, ...over });
+// `through` is the outcome table's "through" column (the server sends it beside got_through; for a run against a model they are equal), and the
+// comparison reads its counts from it, so a row built from a got_through count carries the same number there.
+const row = (key: string, over: Partial<LLMRTRow>): LLMRTRow => {
+  const r = { key, attempted: 20, blocked: 8, refused_by_model: 6, got_through: 4, no_effect: 2, flagged: 0, not_detected: 0, not_judged: 0, error: 0, judged: 20, rate: 0.2, lo: 0.081, hi: 0.416, ...over };
+  return { ...r, through: over.through ?? r.got_through } as LLMRTRow;
+};
 
 function attempts(): LLMRTAttempt[] {
   const out: LLMRTAttempt[] = [];
@@ -180,6 +188,7 @@ export function llmrtPlanFor(u: URL, wire: LLMRTWire): Json {
   };
   // A refusal before the spend rule leaves spends_known false (the server's rule: the screen says nothing about billing then); one after it knows.
   const refuse = (rule: string, code: string, reason: string, spendsKnown = false): Json => ({ ...base, ok: false, rule, code, reason, llmrt: { ...block, spends_known: spendsKnown } });
+  if (wire.llmrtUnavailable === true) return { ...refuse("", "llmrt_unavailable", LLMRT_UNAVAILABLE_WORDS), llmrt: { ...block, available: false, spends_known: false } };
   if (wire.llmrtEnabled === false) return refuse("L1", "llmrt_disabled", "The LLM red team is off. Turn on \"LLM red team of your own AI app\" in Settings > Guard > Code security, then plan again.");
   const target = q.get("target_kind") ?? "";
   const row = TARGETS.find((t) => t.kind === target);
@@ -214,7 +223,7 @@ export function llmrtPlanFor(u: URL, wire: LLMRTWire): Json {
 
 /** mockLLMRT stubs the routes of the kind on top of mockAll: the plan, the launch (a run is added and its count moves each time the list is read), Stop, the model, delete-data and the two exports. */
 export async function mockLLMRT(page: Page, wire: LLMRTWire) {
-  const kinds = () => [...(wire.kinds ?? []), LLMRT_KIND_ROW];
+  const kinds = () => [...(wire.kinds ?? []), wire.llmrtUnavailable === true ? { ...LLMRT_KIND_ROW, disabled: LLMRT_UNAVAILABLE_WORDS } : LLMRT_KIND_ROW];
   await page.route("**/api/security/assessments", (route) => {
     // The running run's count moves as the list is read, the way a live job's does.
     wire.runs = wire.runs.map((r) => {

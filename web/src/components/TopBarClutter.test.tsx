@@ -86,7 +86,10 @@ test("Settings, Appearance holds the theme and the Compact switch", () => {
 test("the breadcrumb's group label waits for 2xl, so the page name fits at 1,440 px (e2e n4)", () => {
   // At 1,440 px (xl) the group label cut the page's own name ("Overvi...").
   assert.equal(BREADCRUMB_GROUP_CLASS, "hidden 2xl:inline");
-  const html = render(<TopBar onHelp={() => {}} onMenu={() => {}} />, "/sessions");
-  assert.match(html, /<span class="hidden 2xl:inline" data-testid="crumb-group">/);
+  // The fork's folded nav (lib/navLayout.ts) names a group only for an
+  // Advanced page; Sessions sits in the unnamed main list, so this reads
+  // Projects (Advanced, Insights).
+  const html = render(<TopBar onHelp={() => {}} onMenu={() => {}} />, "/projects");
+  assert.match(html, /<span class="hidden 2xl:inline" data-testid="crumb-group">Insights</);
   assert.doesNotMatch(html, /class="hidden xl:inline"/, "no breadcrumb segment hides only below xl");
 });

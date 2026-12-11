@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 	"github.com/marmutapp/superbased-observer/internal/secassess"
 )
 
@@ -765,4 +766,112 @@ func TestLLMRTAllowedHostsLimitsAreTheWebs(t *testing.T) {
 			t.Errorf("%s in the web is %q, want %d", name, m, want)
 		}
 	}
+}
+
+// TestBoxConfigKeys: the four keys of the box assessment (lane P4-BOXASSESS)
+// have safe defaults (the kind is off, the strictest isolation is asked), a
+// file that sets one keeps the others' defaults, every bound is held at both
+// edges, and the pickers are pinned to the tables this package does not import.
+func TestBoxConfigKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the defaults", func(t *testing.T) {
+		t.Parallel()
+		d := DefaultSecurityConfig().Assessments
+		if d.BoxEnabled {
+			t.Fatalf("the box assessment is on by default: %+v", d)
+		}
+		if d.BoxMinIsolation != "hw_vm" || !reflect.DeepEqual(d.BoxSteps, []string{"sast", "secrets"}) || d.BoxScanMinutes != 15 {
+			t.Fatalf("defaults %+v", d)
+		}
+		if err := validateSecurityAssessments(d); err != nil {
+			t.Fatalf("the defaults do not validate: %v", err)
+		}
+	})
+
+	t.Run("a file that sets one key keeps the other defaults", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "config.toml")
+		if err := os.WriteFile(path, []byte("[security.assessments]\nbox_enabled = true\nbox_steps = [\"sast\"]\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(LoadOptions{GlobalPath: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := cfg.Security.Assessments
+		if !a.BoxEnabled || !reflect.DeepEqual(a.BoxSteps, []string{"sast"}) {
+			t.Fatalf("the keys the file set: %+v", a)
+		}
+		if a.BoxMinIsolation != "hw_vm" || a.BoxScanMinutes != 15 {
+			t.Fatalf("partial merge dropped a default: %+v", a)
+		}
+	})
+
+	t.Run("a file that holds an invalid value is refused", func(t *testing.T) {
+		t.Parallel()
+		for _, body := range []string{
+			"box_scan_minutes = 4\n", "box_scan_minutes = 61\n", "box_min_isolation = \"process\"\n", "box_min_isolation = \"\"\n",
+			"box_steps = []\n", "box_steps = [\"bogus\"]\n", "box_steps = [\"sast\", \"sast\"]\n",
+		} {
+			path := filepath.Join(t.TempDir(), "config.toml")
+			if err := os.WriteFile(path, []byte("[security.assessments]\n"+body), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Load(LoadOptions{GlobalPath: path}); err == nil || !strings.Contains(err.Error(), "box_") {
+				t.Errorf("%q: err = %v, want one naming a box key", body, err)
+			}
+		}
+	})
+
+	t.Run("the minutes are accepted at both edges", func(t *testing.T) {
+		t.Parallel()
+		for _, m := range []int{securityAssessmentsMinBoxMinutes, securityAssessmentsMaxBoxMinutes} {
+			c := DefaultSecurityAssessmentsConfig()
+			c.BoxScanMinutes = m
+			if err := validateSecurityAssessments(c); err != nil {
+				t.Errorf("%d minutes: %v", m, err)
+			}
+		}
+	})
+
+	t.Run("the pickers are pinned to the tables this package does not import", func(t *testing.T) {
+		t.Parallel()
+		if securityAssessmentsMaxBoxMinutes != secassess.BoxMaxMinutes {
+			t.Errorf("the minutes ceiling %d is not secassess.BoxMaxMinutes %d", securityAssessmentsMaxBoxMinutes, secassess.BoxMaxMinutes)
+		}
+		if d := DefaultSecurityAssessmentsConfig().BoxScanMinutes; d != secassess.BoxDefaultMinutes {
+			t.Errorf("the default %d minutes is not secassess.BoxDefaultMinutes %d", d, secassess.BoxDefaultMinutes)
+		}
+		for _, m := range SecurityAssessmentsBoxMinutes {
+			if m < securityAssessmentsMinBoxMinutes || m > securityAssessmentsMaxBoxMinutes {
+				t.Errorf("the picker offers %d minutes, outside the range", m)
+			}
+		}
+		var steps []string
+		for _, r := range secassess.BoxSteps() {
+			steps = append(steps, string(r.ID))
+		}
+		if !reflect.DeepEqual(steps, securityAssessmentsBoxStepIDs) {
+			t.Errorf("box step ids %v differ from the secassess table %v", securityAssessmentsBoxStepIDs, steps)
+		}
+		if !reflect.DeepEqual(secassess.BoxDefaultSteps(), DefaultSecurityAssessmentsConfig().BoxSteps) {
+			t.Errorf("the default steps %v differ from secassess.BoxDefaultSteps() %v", DefaultSecurityAssessmentsConfig().BoxSteps, secassess.BoxDefaultSteps())
+		}
+		for _, p := range SecurityAssessmentsBoxStepPresets {
+			if err := validateBoxSteps(p); err != nil {
+				t.Errorf("the preset %v does not validate: %v", p, err)
+			}
+		}
+		// The isolation picker is the sandbox vocabulary from container up, in order.
+		var iso []string
+		for _, c := range sandboxvocab.Classes() {
+			if c.Rank() >= sandboxvocab.ClassContainer.Rank() {
+				iso = append(iso, string(c))
+			}
+		}
+		if !reflect.DeepEqual(iso, SecurityAssessmentsBoxIsolation) {
+			t.Errorf("the isolation picker %v differs from the vocabulary %v", SecurityAssessmentsBoxIsolation, iso)
+		}
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
@@ -36,6 +37,9 @@ func bindSandboxRelayRun([]string, string) {}
 
 // sandboxOOBSourceFor has no driver to ask: no run is ever relayed.
 func sandboxOOBSourceFor([]string) (io.ReadCloser, bool) { return nil, false }
+
+// sandboxKillGraceFor has no driver to ask: the default grace.
+func sandboxKillGraceFor([]string) time.Duration { return 0 }
 
 // relayPillHealth adds nothing: no run is ever relayed.
 func relayPillHealth(*dashapi.LaunchIsolation, string) {}

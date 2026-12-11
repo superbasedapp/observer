@@ -3,6 +3,7 @@ package cost
 import (
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/freemodel"
@@ -202,6 +203,42 @@ type Table struct {
 	// a number. It is PROVENANCE ONLY: the pricing math never reads it, and
 	// composing the ladder is the engine's job, not the table's.
 	org map[string]bool
+	// familyCache is familyKeys(exact), built on the first family-ladder
+	// lookup and reused by every later one (lane PROJ-PERF, v1.49.1: built
+	// per lookup it was ~120 us a row and most of the Projects page's cost
+	// read). See [Table.families] for why it can never serve a stale list.
+	familyCache atomic.Pointer[familySet]
+}
+
+// familySet is the family-prefix list for one key set of a Table's exact
+// map; n is len(exact) when it was built.
+type familySet struct {
+	n    int
+	keys []string
+}
+
+// families returns the table's family-prefix list (familyKeys of exact),
+// building it once per key set.
+//
+// The list depends only on exact's KEY SET. Keys are only ever added to
+// exact: nothing deletes or clears one, and the map is never replaced or
+// held under another name (only a nil map is set, to an empty one).
+// TestTableExactKeysOnlyGrow walks the package's syntax and fails on any
+// other use of exact. So the key set has changed exactly when len(exact)
+// has, and that length check is the one invalidation: it covers Merge,
+// MergeDated and the snapshot loader's direct writes alike, with nothing for
+// a writer to remember. Every Table carries its own cache, and the engine
+// publishes a freshly composed Table on each rebuild (Reload, SetOrgRows),
+// so a new table never sees an old list. Lookups that race on first use
+// each build the same list; the atomic pointer keeps that safe.
+func (t *Table) families() []string {
+	n := len(t.exact)
+	if f := t.familyCache.Load(); f != nil && f.n == n {
+		return f.keys
+	}
+	f := &familySet{n: n, keys: familyKeys(t.exact)}
+	t.familyCache.Store(f)
+	return f.keys
 }
 
 // EnrollmentBinding reports the enrollment epoch that authenticated the org
@@ -424,7 +461,7 @@ func (t *Table) LookupWithSourceAt(model string, at time.Time) (Pricing, Pricing
 	// e.g. "claude-opus-4-1-20250805" → "claude-opus-4-1" → "claude-opus-4"
 	// → "claude-opus".
 	lower := strings.ToLower(model)
-	for _, family := range familyKeys(t.exact) {
+	for _, family := range t.families() {
 		if strings.HasPrefix(lower, family) {
 			return t.priced(family, at, PricingSourceFamily)
 		}
@@ -442,7 +479,7 @@ func (t *Table) LookupWithSourceAt(model string, at time.Time) (Pricing, Pricing
 			return t.priced(norm, at, PricingSourceFamily)
 		}
 		lnorm := strings.ToLower(norm)
-		for _, family := range familyKeys(t.exact) {
+		for _, family := range t.families() {
 			if strings.HasPrefix(lnorm, family) {
 				return t.priced(family, at, PricingSourceFamily)
 			}
@@ -486,7 +523,7 @@ func (t *Table) ResolveModelKey(model string) (string, bool) {
 			return stripped, true
 		}
 	}
-	for _, family := range familyKeys(t.exact) {
+	for _, family := range t.families() {
 		if strings.HasPrefix(lower, family) {
 			return family, true
 		}
@@ -496,7 +533,7 @@ func (t *Table) ResolveModelKey(model string) (string, bool) {
 			return norm, true
 		}
 		lnorm := strings.ToLower(norm)
-		for _, family := range familyKeys(t.exact) {
+		for _, family := range t.families() {
 			if strings.HasPrefix(lnorm, family) {
 				return family, true
 			}

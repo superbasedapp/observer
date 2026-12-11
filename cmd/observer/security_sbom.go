@@ -149,22 +149,29 @@ func newSecuritySBOMCmd() *cobra.Command {
 				return err
 			}
 			defer e.cleanup()
-			res, err := e.scanSBOMFile(cmd.Context(), root, args[0], extrunhost.NewRunner(extrunhost.Options{}))
-			if err != nil {
-				return err
-			}
-			if asJSON {
-				return writeSecurityJSON(cmd.OutOrStdout(), map[string]any{"result": res, "attribution": OSVAttribution})
-			}
-			writeScanReport(cmd.OutOrStdout(), depsScanReport{Driver: depscan.SBOMID, Component: depscan.ScalibrComponent, Result: res})
-			fmt.Fprintf(cmd.OutOrStdout(), "\n%s\n", OSVAttribution)
-			return nil
+			return writeSBOMScan(cmd.Context(), cmd.OutOrStdout(), e, root, args[0], asJSON)
 		},
 	}
 	scan.Flags().StringVar(&scanProject, "project", "", "the project to store the findings against (default: the git root of the working directory)")
 	scan.Flags().BoolVar(&asJSON, "json", false, "print the result as JSON")
 	c.AddCommand(export, scan)
 	return c
+}
+
+// writeSBOMScan is `security sbom scan <file>`: it matches the packages the
+// SBOM file lists, records the run against root and writes the result. The
+// dashboard's POST /api/security/sbom/scan runs it as a job.
+func writeSBOMScan(ctx context.Context, w io.Writer, e *depsScanEnv, root, file string, asJSON bool) error {
+	res, err := e.scanSBOMFile(ctx, root, file, extrunhost.NewRunner(extrunhost.Options{}))
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return writeSecurityJSON(w, map[string]any{"result": res, "attribution": OSVAttribution})
+	}
+	writeScanReport(w, depsScanReport{Driver: depscan.SBOMID, Component: depscan.ScalibrComponent, Result: res})
+	fmt.Fprintf(w, "\n%s\n", OSVAttribution)
+	return nil
 }
 
 // sbomFileMax caps the SBOM file read.

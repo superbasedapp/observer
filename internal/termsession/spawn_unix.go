@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -63,7 +64,7 @@ func (unixSpawner) Spawn(spec Spec) (PTY, error) {
 		}
 		return nil, fmt.Errorf("termsession: start pty for observer %s: %w", spec.Subcommand, err)
 	}
-	return &unixPTY{f: f, cmd: cmd}, nil
+	return &unixPTY{f: f, cmd: cmd, grace: spec.killGrace()}, nil
 }
 
 // The unix backend reports its child's pid, so the Manager can publish a
@@ -76,6 +77,12 @@ type unixPTY struct {
 	f        *os.File
 	cmd      *exec.Cmd
 	killOnce sync.Once
+	// waited is set once Wait has returned: the leader is reaped, so Kill
+	// signals the group only while members of its own remain and no process
+	// holds the leader's id (orphanGroupLive).
+	waited atomic.Bool
+	// grace is the SIGTERM-to-SIGKILL wait (Spec.killGrace).
+	grace time.Duration
 }
 
 // Pid implements [ProcessReporter]: the OS pid of the launcher child, which
@@ -101,6 +108,7 @@ func (p *unixPTY) Resize(rows, cols uint16) error {
 // Wait blocks until the launcher process exits and returns its exit code.
 func (p *unixPTY) Wait() (int, error) {
 	err := p.cmd.Wait()
+	p.waited.Store(true)
 	if err == nil {
 		return 0, nil
 	}
@@ -112,8 +120,16 @@ func (p *unixPTY) Wait() (int, error) {
 }
 
 // Kill force-reaps the whole process group and closes the master fd. It is
-// idempotent. A graceful SIGTERM is sent first; a delayed SIGKILL backstops
-// a child that ignores it (a dead group returns ESRCH, harmlessly).
+// idempotent and does not block. A graceful SIGTERM is sent first; a
+// SIGKILL after the spec's kill grace (DefaultKillGrace unless the spec set
+// one) backstops a group that ignores it, and only a group seen alive at
+// every probe since the SIGTERM gets it (reapGroup).
+//
+// Once Wait has returned the leader is reaped, but a background or nohup
+// job it started may still run in its group. That group is signalled only
+// while it is still the terminal's (orphanGroupLive): no process holds the
+// leader's id and the group answers a probe. When the group is gone nothing
+// is sent.
 func (p *unixPTY) Kill() error {
 	p.killOnce.Do(func() {
 		_ = p.f.Close()
@@ -122,10 +138,66 @@ func (p *unixPTY) Kill() error {
 			return
 		}
 		pgid := proc.Pid // Setsid → the child leads its own process group
-		_ = syscall.Kill(-pgid, syscall.SIGTERM)
-		time.AfterFunc(2*time.Second, func() {
-			_ = syscall.Kill(-pgid, syscall.SIGKILL)
-		})
+		kill := groupKill
+		if p.waited.Load() && !orphanGroupLive(pgid, kill) {
+			return
+		}
+		_ = kill(-pgid, syscall.SIGTERM)
+		grace := p.grace
+		if grace <= 0 {
+			grace = DefaultKillGrace
+		}
+		go reapGroup(pgid, grace, groupProbeEvery, kill, p.waited.Load)
 	})
 	return nil
+}
+
+// orphanGroupLive reports whether the group of a reaped leader still holds
+// members of its own: kill(pid, 0) finds no process holding the leader's id
+// (ESRCH) and kill(-pgid, 0) succeeds. While any member of the group or the
+// leader's session lives the kernel does not hand that id out again, so a
+// group found this way is still the terminal's. A process holding the id
+// means the group ended and the id was reused; a group probe that fails
+// means nothing is left to signal (or nothing this user may signal). Either
+// way nothing is sent.
+func orphanGroupLive(pgid int, kill func(int, syscall.Signal) error) bool {
+	if err := kill(pgid, 0); !errors.Is(err, syscall.ESRCH) {
+		return false
+	}
+	return kill(-pgid, 0) == nil
+}
+
+// groupKill sends a signal to a pid or, negated, a process group
+// (syscall.Kill); a variable so a test sees every signal sent.
+var groupKill = syscall.Kill
+
+// groupProbeEvery is how often reapGroup checks that the group still exists.
+var groupProbeEvery = time.Second
+
+// reapGroup waits out a SIGTERMed group's grace, checking about every probe
+// that the group still exists (signal 0). Once a check finds it gone
+// (ESRCH) it stops for good: the group's id may be reused by an unrelated
+// group of the same user, which a SIGKILL minutes later (a hosted run's
+// grace is up to MaxKillGrace) would take down. Once the leader is reaped
+// (leaderReaped), each check is orphanGroupLive's instead, so a group that
+// ended and whose id a new process took is never sent the SIGKILL. A group
+// seen alive at every check through the grace, the last one just before,
+// gets the SIGKILL.
+func reapGroup(pgid int, grace, probe time.Duration, kill func(int, syscall.Signal) error, leaderReaped func() bool) {
+	deadline := time.Now().Add(grace)
+	for {
+		if leaderReaped() {
+			if !orphanGroupLive(pgid, kill) {
+				return
+			}
+		} else if err := kill(-pgid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			break
+		}
+		time.Sleep(min(probe, left))
+	}
+	_ = kill(-pgid, syscall.SIGKILL)
 }

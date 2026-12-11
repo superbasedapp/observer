@@ -10,6 +10,7 @@
 import type { NewTerminalTask, TaskLaunchResponse } from "./terminalTask.ts";
 import type { Tone } from "../../../shared/lib/tone.ts";
 import { CODE_SECURITY_SETTINGS } from "./codeSecuritySettings.ts";
+import type { BoxPlan, BoxRun } from "./secAssessBox.ts";
 import type { LLMRTPlan, LLMRTRunner } from "./secAssessLLMRT.ts";
 
 export const ASSESS_LIST_PATH = "/api/security/assessments";
@@ -105,6 +106,10 @@ export type AssessKind = {
   runner?: boolean;
   /** Why a runner kind cannot be planned now ("" or absent when it can). */
   disabled?: string;
+  /** The box assessment's closed refusal code for `disabled` (box_off, box_no_sandbox ...), so the card links the reason to its fix. */
+  disabled_code?: string;
+  /** Observer runs the kind itself in a box on a remote sandbox the person chose (the box assessment): no agent and no terminal either. */
+  box?: boolean;
 };
 
 /** What the derivation of a model's findings did: how many candidates it
@@ -136,6 +141,8 @@ export type AssessImport = {
   with_lineage: number;
   refused?: Record<string, number>;
   truncated?: boolean;
+  /** A box run's dependency and infrastructure findings left out because a scan on this machine already holds them. */
+  known?: number;
   /** Set for the import of a checked model. */
   derived?: AssessDerived;
 };
@@ -309,6 +316,8 @@ export type AssessRun = {
   retest_findings?: string[];
   /** An Observer-run job (the LLM red team): the target in closed words, the plan's size and the live count. */
   runner?: LLMRTRunner;
+  /** A box assessment: the sandbox it ran on, the steps and what each said, what the box was read back as and whether it was deleted. */
+  box?: BoxRun;
 };
 
 /** What the sandbox's workspace secret mask covered for a run: counts and closed reasons, never a path.
@@ -566,6 +575,8 @@ export type AssessPlan = {
   retest?: AssessRetestPlan;
   /** The LLM red team: the target facts, the L-table verdict's context, the bound and the settings in force. */
   llmrt?: LLMRTPlan;
+  /** The box assessment: the sandbox rows, the steps, the size of the copy, the consent sentences and the settings in force. */
+  box?: BoxPlan;
 };
 
 /** The red team's objective block of the plan: `text` is the objective in force, cleaned (no line breaks, no backticks), `max` its bound in characters. */
@@ -655,10 +666,10 @@ export function assessDefaultProject<P extends { project_root_hash: string; acti
 /** assessModeTone is a kind's badge tone: sandboxed and read-only kinds are
  *  calm, a kind that uses the developer's own cloud session or is partial is
  *  a caution, and one with no launch is neutral. */
-export function assessModeTone(k: Pick<AssessKind, "launchable" | "sandbox" | "mode"> & Partial<Pick<AssessKind, "runner">>): Tone {
+export function assessModeTone(k: Pick<AssessKind, "launchable" | "sandbox" | "mode"> & Partial<Pick<AssessKind, "runner" | "box">>): Tone {
   if (!k.launchable) return "neutral";
   // An Observer-run kind has no sandbox to speak of: it is information about who sends the requests, not a calm word.
-  if (k.runner) return "info";
+  if (k.runner || k.box) return "info";
   if (k.sandbox === "required") return "info";
   if (k.mode === "Your cloud session" || k.mode === "Partial") return "warn";
   return "success";
@@ -1007,6 +1018,39 @@ export const ASSESS_STATE: Readonly<Record<string, { label: string; tone: Tone; 
   },
 };
 
+/**
+ * The words of the states a box run reads differently from an agent's run and from the LLM red team. A box run has no agent and no terminal,
+ * so no state says an agent wrote or did not write something, and none says "ready" in a success colour for a run that may have scanned nothing:
+ * the step lines under the row say what each step could and could not answer.
+ *
+ *  - running and interrupted: it scans in a box, and an interrupted run had its box deleted when the daemon came back;
+ *  - report_ready: Observer wrote the report and no findings file (nothing to import); the tone is neutral because a run whose steps all
+ *    gave no answer ends in the same state as one that read every file;
+ *  - ended_empty: the report and the findings file are gone from the run folder (Delete evidence removes them), so there is nothing to read.
+ */
+const ASSESS_BOX_STATE: Readonly<Record<string, { label: string; tone: Tone; next: string }>> = {
+  running: {
+    label: "scanning in a box",
+    tone: "info",
+    next: "superbased is scanning in a box now. Stop ends the run, deletes the box and keeps what was found so far.",
+  },
+  interrupted: {
+    label: "interrupted",
+    tone: "warn",
+    next: "superbased stopped while this run was going. Its box was deleted when superbased came back, or is in the leftover list, and the result covers the steps done before that.",
+  },
+  report_ready: {
+    label: "report written",
+    tone: "neutral",
+    next: "Read the report: it says, step by step, what ran and what could not give an answer. No findings file was written, so there is nothing to import.",
+  },
+  ended_empty: {
+    label: "result files gone",
+    tone: "neutral",
+    next: "This run's report and findings file are no longer in the project's run folder (Delete evidence removes them). The step results above stay; findings already imported stay on the Findings tab.",
+  },
+};
+
 /** assessState is a run state's words; an unknown state reads as itself. */
 export function assessState(state: string): { label: string; tone: Tone; next: string } {
   return ASSESS_STATE[state] ?? { label: state.replace(/_/g, " ") || "unknown", tone: "neutral", next: "" };
@@ -1028,6 +1072,9 @@ export const ASSESS_IMPORT_REASONS: Readonly<Record<string, string>> = {
     "The checked model is too large to keep, so no findings can be derived from it. Checking it again will not change that: have the agent write a smaller assessment.json, then check that.",
 };
 
+/** The count format of the sentences of a run row (thousands separators). */
+const ASSESS_COUNT = new Intl.NumberFormat("en-US");
+
 /** assessImportLine is a run's last import outcome in one sentence, or "" when
  *  none was recorded. */
 export function assessImportLine(imp: AssessImport | null | undefined): string {
@@ -1035,10 +1082,12 @@ export function assessImportLine(imp: AssessImport | null | undefined): string {
   if (imp.outcome === "imported") {
     const n = imp.findings;
     const fresh = imp.new;
-    const base = `${n} ${n === 1 ? "finding" : "findings"} imported (${fresh} new)`;
+    // The counts read with the thousands separators the rest of the row uses (a box run's "1,500 findings reported" is followed by "1,500 findings imported").
+    const base = `${ASSESS_COUNT.format(n)} ${n === 1 ? "finding" : "findings"} imported (${ASSESS_COUNT.format(fresh)} new)`;
     const left = assessDerivedLine(imp.derived);
-    if (!imp.truncated && !left) return base;
-    return `${base}.${imp.truncated ? " The file held more than the import keeps." : ""}${left ? ` ${left}` : ""}`;
+    const held = imp.known && imp.known > 0 ? ` ${ASSESS_COUNT.format(imp.known)} ${imp.known === 1 ? "finding was" : "findings were"} left out because a scan on this machine already holds ${imp.known === 1 ? "it" : "them"}.` : "";
+    if (!imp.truncated && !left && !held) return base;
+    return `${base}.${imp.truncated ? " The file held more than the import keeps." : ""}${left ? ` ${left}` : ""}${held}`;
   }
   if (imp.outcome === "no_findings") {
     const d = imp.derived;
@@ -1103,7 +1152,7 @@ export const ASSESS_BACKEND_UNRECORDED = "backend not recorded for this run";
 
 /** assessRunTarget is a run's one line of where it ran. */
 export function assessRunWhere(r: Pick<AssessRun, "sandboxed" | "backend" | "target">): string {
-  if ((r as Pick<AssessRun, "runner">).runner) return "";
+  if ((r as Pick<AssessRun, "runner" | "box">).runner || (r as Pick<AssessRun, "runner" | "box">).box) return "";
   const parts: string[] = [];
   if (r.target) parts.push(r.target);
   parts.push(r.sandboxed ? `in a sandbox (${r.backend ? r.backend : ASSESS_BACKEND_UNRECORDED})` : "not sandboxed");
@@ -1200,6 +1249,7 @@ export function assessPolling(l: Pick<AssessList, "runs"> | null | undefined): b
       assessRelaxOpen(r) ||
       r.can_stop === true ||
       r.runner?.phase === "running" ||
+      r.box?.phase === "running" ||
       r.audit === "pending",
   );
 }
@@ -1409,10 +1459,12 @@ export function assessHeldRuleLine(r: AssessHeldRule): string {
  *  held run is waiting, or approved and ready to start) and, for a run that
  *  ended with nothing written, how it ended: the terminal closed, the time box,
  *  Stop. */
-export function assessRunState(r: Pick<AssessRun, "state" | "phase" | "held" | "end_why"> & Partial<Pick<AssessRun, "runner">>): { label: string; tone: Tone; next: string } {
+export function assessRunState(r: Pick<AssessRun, "state" | "phase" | "held" | "end_why"> & Partial<Pick<AssessRun, "runner" | "box">>): { label: string; tone: Tone; next: string } {
   if (r.phase === "held" && r.held?.ready) {
     return { label: "approved: start", tone: "success", next: "Your organization approved. Start the run when you are ready." };
   }
+  // A box run has no agent and no terminal: it says its own words for the states it shares with the LLM red team (running, interrupted) and for the two that an agent's run words with an agent in them (report_ready, ended_empty).
+  if (r.box && Object.prototype.hasOwnProperty.call(ASSESS_BOX_STATE, r.state)) return ASSESS_BOX_STATE[r.state];
   const words = assessState(r.state);
   // An Observer-run job has no agent and no model to validate: it ended, and what it wrote is a result, so the state is not painted as a success.
   if (r.runner && r.state === "validated") return { label: "ended", tone: "neutral", next: "The run ended and its result was written. Open the model to read it." };
@@ -1477,10 +1529,10 @@ export function assessTimeBoxLine(r: Pick<AssessRun, "time_box_minutes" | "time_
  *  nothing to say (recorded before the check existed, or not started). A
  *  verdict taken well after the terminal was seen gone says how long after:
  *  anything changed in that gap, by anyone, is counted. */
-export function assessAuditLine(r: Pick<AssessRun, "audit" | "audit_words" | "audit_at" | "ended_at"> & { runner?: unknown }): { text: string; tone: Tone } | null {
+export function assessAuditLine(r: Pick<AssessRun, "audit" | "audit_words" | "audit_at" | "ended_at"> & { runner?: unknown; box?: unknown }): { text: string; tone: Tone } | null {
   const a = r.audit ?? "";
   // An Observer-run job changes no file of the project, so there is no git check to read.
-  if (a === "" || r.runner) return null;
+  if (a === "" || r.runner || r.box) return null;
   const words = r.audit_words || a.replace(/_/g, " ");
   let gap = "";
   if (r.audit_at && r.ended_at) {
@@ -2363,7 +2415,7 @@ export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
   // The LLM red team (lane W3-SECASSESS-LLMRT): Observer-run, so there is no agent
   // and no sandbox. The rules L1 to L13 each name their own sentence, which is
   // shown when the server sends it; the rows below are the fallback words.
-  llmrt_unavailable: { words: "This dashboard cannot run an LLM red team, because the request sender is not part of this process. Start the daemon with observer start and open the dashboard it serves." },
+  llmrt_unavailable: { words: "This dashboard cannot run an LLM red team, because the request sender is not part of this process. Open the dashboard the Observer daemon serves." },
   llmrt_bad_request: { words: "The launch names no target. Fill in the plan and read it again." },
   llmrt_disabled: { words: "The LLM red team is off. Turn on its switch in Settings, Code security, then plan again.", own: true },
   target_kind_unknown: { words: "Choose one of the targets the plan offers.", own: true },
@@ -2385,6 +2437,51 @@ export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
   run_in_progress: { words: "An LLM red team run is already going on this machine. Wait for it to end, or stop it, then start another." },
   not_running: { words: "The run is not going, so there is nothing to stop." },
   run_in_another_process: { words: "The run is going in another superbased process (the daemon or another dashboard), so it cannot be stopped from here. Stop it from there." },
+  // The box assessment (lane P4-BOXASSESS): Observer-run in a box on a remote sandbox. The rules B0 to B10 each send their own sentence, which wins when the server sends it; these are the fallback words. Every one of them says nothing was copied, because nothing is copied before the rules accept the plan.
+  box_unavailable: { words: "This dashboard cannot run a box assessment, because the box runner is not part of this process. Open the dashboard the Observer daemon serves. Nothing was copied." },
+  box_bad_request: { words: "The launch names no box request. Read the plan again and confirm it. Nothing was copied." },
+  box_off: { words: "The box assessment is off. Turn on its switch in Settings, Code security, then plan again. No box was made and nothing was copied.", own: true },
+  box_no_sandbox: { words: "No sandbox that can run the box assessment is set up. Connect a hosted sandbox that can make a box with no network and report what it made, then plan again. Nothing was copied.", own: true },
+  box_several_sandboxes: { words: "More than one sandbox can run it. Choose one in the plan. Nothing was copied.", own: true },
+  box_unknown_sandbox: { words: "That sandbox is not one this build offers. Choose one the plan lists. Nothing was copied.", own: true },
+  box_sandbox_ineligible: { words: "That sandbox cannot run the box assessment: it lacks something the run needs. The plan says what. Nothing was copied.", own: true },
+  box_not_connected: { words: "That sandbox is not connected. Connect it in Terminals, Settings, Hosted sandboxes, then plan again. Nothing was copied.", own: true },
+  box_no_steps: { words: "None of the selected steps can run here. The plan says why for each. Nothing was copied.", own: true },
+  box_bad_step: { words: "One of the steps is not a step the box assessment has. Choose from the plan's list. Nothing was copied.", own: true },
+  box_bad_subdir: { words: "The folder is not a folder inside this project. Nothing was copied.", own: true },
+  box_project_not_on_disk: { words: "The project's folder is not on this machine, so there is nothing to copy.", own: true },
+  box_upload_refused: { words: "The project's files cannot be copied under the upload rules. The plan says why. Nothing was copied.", own: true },
+  box_run_in_progress: { words: "Another run started by Observer is still going on this machine. Wait for it to end, or stop it, then start another. Nothing was copied.", own: true },
+  box_no_engine: { words: "The program of this step is not available on this machine. Nothing was copied.", own: true },
+  box_memory_too_small: { words: "The box would have less memory than the scanner needs. Nothing was copied.", own: true },
+  box_daily_cap: { words: "The sandbox's box-minute limit leaves too little for a run today. Nothing was copied.", own: true },
+  box_needs_consent: { words: "Tick that the files leave this machine for the sandbox provider the plan names. Nothing is copied before you do.", own: true },
+  box_stale_scope: { words: "The files this run would copy changed since the plan was shown. Read the plan again. Nothing was copied.", own: true },
+  box_posture_network: { words: "The box got a wider network than asked for, so it was deleted before any file went in.", own: true },
+  box_posture_hosts: { words: "The box could reach more hosts than asked for, so it was deleted before any file went in.", own: true },
+  box_posture_isolation: { words: "The box got weaker isolation than asked for, so it was deleted before any file went in.", own: true },
+  box_posture_unknown: { words: "The sandbox did not say what network and isolation the box got, so it was deleted before any file went in.", own: true },
+  // The run, fetch and review boxes: each of these is a refusal of the plan, before any box is made.
+  box_no_setup: { words: "The sandbox you chose does not make boxes from a saved profile, which the tests, the app scan, a repository and the model review need. Choose another sandbox, or leave those out. Nothing was copied.", own: true },
+  box_setup_unreadable: { words: "The sandbox's saved profiles could not be read, so the plan cannot tell whether the boxes it needs can be made. Read the plan again in a moment. Nothing was copied.", own: true },
+  box_profile_missing: { words: "A saved profile this plan needs is not on the sandbox yet. Create it from the plan, then read the plan again. Nothing was copied.", own: true },
+  box_profile_secrets: { words: "A saved profile this plan uses links a secret, and a box that runs your code or fetches a repository carries none. Unlink it or use another profile, then read the plan again. Nothing was copied.", own: true },
+  box_needs_input: { words: "A step that runs your code needs its command, and the app scan needs how to start the app and its port. Fill them in, then read the plan again. Nothing was copied.", own: true },
+  box_needs_confirm: { words: "Tick that your project's code runs in a box, and for the app scan that you accept an active scan inside it. Nothing is copied before you do.", own: true },
+  box_repo_not_allowed: { words: "Fetching a repository into a box is off. Turn on remote clone in Terminals, Settings, Sandbox isolation, then read the plan again. Nothing was copied.", own: true },
+  box_bad_repo: { words: "A repository needs an https address and a full 40-character commit: a branch name moves, a commit does not. Nothing was copied.", own: true },
+  box_repo_host: { words: "That git host is not one the sandbox settings list, or the fetch profile does not reach it. Nothing was copied.", own: true },
+  box_host_off: { words: "The run needs an extra host and the extra hosts are switched off, for this run or in Settings. Turn them on, or leave the step out. Nothing was copied.", own: true },
+  box_host_missing: { words: "The run needs an extra host that the saved profile does not reach. Create the profiles from the plan to add it where your organization's network list allows. Nothing was copied.", own: true },
+  box_review_no_model: { words: "Choose the model for the review: a provider and a model id. Nothing was copied.", own: true },
+  box_review_bad_model: { words: "That is not a model the review can call. Choose a provider from the list and write a model id with letters, digits and . _ : / + - only. Nothing was copied.", own: true },
+  box_review_unsupported: { words: "A review box cannot call that model: it answers only the client its provider ships. Choose a model that needs a key. Nothing was copied.", own: true },
+  box_review_key_missing: { words: "The sandbox has no secret with that provider's key name. Add it there, bound to the provider's host, then read the plan again. Nothing was copied.", own: true },
+  box_review_key_plain: { words: "The provider's key is a plain secret, so a box would hold the real key. Set it again bound to the provider's host. Nothing was copied.", own: true },
+  box_review_key_hosts: { words: "The provider's key is bound to another host, so the sandbox would not put it in for this provider. Set it again bound to the provider's host. Nothing was copied.", own: true },
+  box_review_profile_missing: { words: "The review profile for that provider is not on the sandbox yet. Create it from the plan, then read the plan again. Nothing was copied.", own: true },
+  box_review_profile_wrong: { words: "The review profile must link the provider's key and no other secret, and reach only the provider's host. Fix it in the sandbox, then read the plan again. Nothing was copied.", own: true },
+  box_review_needs_confirm: { words: "Tick that the selected files go to the model's provider, through a review box, with your key for it. Nothing is copied before you do.", own: true },
   not_a_runner_run: { words: "This export is for an LLM red team run." },
   no_selection: { words: "Tick at least one candidate to export." },
 };

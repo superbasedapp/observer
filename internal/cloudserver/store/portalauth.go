@@ -69,8 +69,13 @@ type AuthTransactionInput struct {
 	// callback, not the browser, decides whether the sign-in it completes was
 	// a fresh authentication (store.WithFreshAuthentication).
 	ForceReauth bool
-	TTL         time.Duration
-	Now         time.Time
+	// SignupAccept is the canonical "doc:version,..." list of the documents
+	// the sign-up page showed and the person accepted by starting (fork
+	// F002; login only, "" when none). SignupAcceptedAt is when.
+	SignupAccept     string
+	SignupAcceptedAt time.Time
+	TTL              time.Duration
+	Now              time.Time
 }
 
 // AuthTransaction is a consumed OAuth transaction: everything the callback
@@ -89,6 +94,10 @@ type AuthTransaction struct {
 	// ForceReauth is AuthTransactionInput.ForceReauth as recorded at start
 	// (false on a transaction minted before cloud migration 0083).
 	ForceReauth bool
+	// SignupAccept and SignupAcceptedAt are AuthTransactionInput's, as
+	// recorded at start ("" and zero when the start carried none).
+	SignupAccept     string
+	SignupAcceptedAt time.Time
 	// CreatedAt is when the leg started (the caller's clock at
 	// CreateAuthTransaction). A forced leg whose provider auth_time predates
 	// it did not re-authenticate (ForcedLegReauthenticated).
@@ -125,6 +134,9 @@ func (s *Store) CreateAuthTransaction(ctx context.Context, in AuthTransactionInp
 		if in.AccountID == "" || in.SessionID == "" || in.Action == "" {
 			return "", fmt.Errorf("cloudserver/store.CreateAuthTransaction: a step_up transaction requires account, session and action")
 		}
+		if in.SignupAccept != "" {
+			return "", fmt.Errorf("cloudserver/store.CreateAuthTransaction: a step_up transaction carries no sign-up acceptance")
+		}
 	default:
 		return "", fmt.Errorf("cloudserver/store.CreateAuthTransaction: unknown purpose %q", in.Purpose)
 	}
@@ -134,6 +146,15 @@ func (s *Store) CreateAuthTransaction(ctx context.Context, in AuthTransactionInp
 		return "", fmt.Errorf("cloudserver/store.CreateAuthTransaction: seal verifier: %w", err)
 	}
 
+	var acceptedAt *time.Time
+	if in.SignupAccept != "" {
+		t := in.SignupAcceptedAt
+		if t.IsZero() {
+			t = now
+		}
+		t = t.UTC()
+		acceptedAt = &t
+	}
 	var txnID string
 	err = s.WithSystem(ctx, func(ctx context.Context, tx pgx.Tx) error {
 		if _, e := tx.Exec(ctx,
@@ -146,12 +167,15 @@ func (s *Store) CreateAuthTransaction(ctx context.Context, in AuthTransactionInp
 			ctx,
 			`INSERT INTO auth_transactions
 			   (state_hash, pkce_verifier_enc, nonce_hash, redirect_uri, purpose,
-			    action, return_to, session_id, account_id, created_at, expires_at, force_reauth)
+			    action, return_to, session_id, account_id, created_at, expires_at, force_reauth,
+			    signup_accept, signup_accepted_at)
 			 VALUES ($1, $2, $3, $4, $5,
-			         nullif($6, ''), nullif($7, ''), nullif($8, '')::uuid, nullif($9, '')::uuid, $10, $11, $12)
+			         nullif($6, ''), nullif($7, ''), nullif($8, '')::uuid, nullif($9, '')::uuid, $10, $11, $12,
+			         nullif($13, ''), $14)
 			 RETURNING txn_id::text`,
 			in.StateHash, sealed, in.NonceHash, in.RedirectURI, in.Purpose,
 			in.Action, in.ReturnTo, in.SessionID, in.AccountID, now, now.Add(ttl), in.ForceReauth,
+			in.SignupAccept, acceptedAt,
 		).Scan(&txnID)
 	})
 	if err != nil {
@@ -177,17 +201,20 @@ func (s *Store) ConsumeAuthTransaction(ctx context.Context, stateHash string, no
 		sealed []byte
 	)
 	err := s.WithSystem(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		var action, returnTo, sessionID, accountID *string
+		var action, returnTo, sessionID, accountID, signupAccept *string
+		var signupAt *time.Time
 		e := tx.QueryRow(ctx,
 			`UPDATE auth_transactions SET consumed_at = $2
 			  WHERE state_hash = $1 AND consumed_at IS NULL AND expires_at > $2
 			  RETURNING txn_id::text, purpose, action, return_to,
 			            session_id::text, account_id::text, redirect_uri,
-			            nonce_hash, pkce_verifier_enc, created_at, expires_at, force_reauth`,
+			            nonce_hash, pkce_verifier_enc, created_at, expires_at, force_reauth,
+			            signup_accept, signup_accepted_at`,
 			stateHash, now).Scan(
 			&out.ID, &out.Purpose, &action, &returnTo,
 			&sessionID, &accountID, &out.RedirectURI,
 			&out.NonceHash, &sealed, &out.CreatedAt, &out.ExpiresAt, &out.ForceReauth,
+			&signupAccept, &signupAt,
 		)
 		if errors.Is(e, pgx.ErrNoRows) {
 			return ErrNotFound
@@ -199,6 +226,10 @@ func (s *Store) ConsumeAuthTransaction(ctx context.Context, stateHash string, no
 		out.ReturnTo = derefString(returnTo)
 		out.SessionID = derefString(sessionID)
 		out.AccountID = derefString(accountID)
+		out.SignupAccept = derefString(signupAccept)
+		if signupAt != nil {
+			out.SignupAcceptedAt = signupAt.UTC()
+		}
 		return nil
 	})
 	if err != nil {

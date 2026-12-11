@@ -411,6 +411,7 @@ var locationWord = map[string]string{
 	models.ExecutionLocal:          "local",
 	models.ExecutionVendorCloud:    "cloud",
 	models.ExecutionCustomerWorker: "worker",
+	models.ExecutionHostedSandbox:  "sandbox",
 	cloudlane.LocationUnknown:      "unknown",
 }
 

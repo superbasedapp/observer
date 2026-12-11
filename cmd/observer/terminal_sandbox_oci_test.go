@@ -688,6 +688,12 @@ func TestOCIBindPlanMasksWhatABindShows(t *testing.T) {
 		d := rt.drivers[sandboxbackend.BackendOCIRunc].(*ociDriver)
 		p := mustBindPlan(t, d, home, termsvc.SandboxRun{ID: "runmask000000002", Tool: "claude-code", Dir: filepath.Join(home, ".observer", "workspaces", "x")}, spec, nil, "/tmp/observer-sbx-runmask2", nil)
 		for _, r := range roots {
+			// A bind of /mnt shows only the roots under it; a foreign
+			// mount elsewhere (Docker Desktop's /Docker/host) is not in
+			// what this bind shows.
+			if r != "/mnt" && !strings.HasPrefix(r, "/mnt/") {
+				continue
+			}
 			if !slices.Contains(p.Tmpfs, r) {
 				t.Errorf("a bind of /mnt shows %s unmasked: tmpfs %v", r, p.Tmpfs)
 			}

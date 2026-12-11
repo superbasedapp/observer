@@ -263,6 +263,8 @@ export const GUARD_RULE_CATALOG: GuardRuleCatalogEntry[] = [
   { id: "R-112", category: "boundary", severity: "critical", observe: "flag", enforce: "deny", doc: "Git command that skips the repository's hooks (--no-verify, -n, core.hooksPath for one command, injected git config, or an alias that does so)." },
   { id: "R-113", category: "boundary", severity: "high", observe: "flag", enforce: "deny", doc: "Git command run with a hook manager's skip switch in its environment (HUSKY=0, SKIP=, LEFTHOOK=0); an export of one alone asks." },
   { id: "R-114", category: "boundary", severity: "high", observe: "flag", enforce: "deny", doc: "Change to where or whether git hooks run: git config core.hooksPath or core.fsmonitor, writes into .git/config, refs or objects or the global git config (deny); hook-manager config and .gitattributes custom drivers (ask)." },
+  { id: "R-115", category: "boundary", severity: "high", observe: "flag", enforce: "deny", doc: "Agent signing in to the staff console or changing the platform through it (observer-cloud staff login and the staff write verbs), or reading or writing the stored staff console session." },
+  { id: "R-116", category: "boundary", severity: "high", observe: "flag", enforce: "deny", doc: "Agent signing in to the org console as the member (observer org-console login, every form), or reading or writing the stored org console session." },
   { id: "R-165", category: "boundary", severity: "high", observe: "ask", enforce: "deny", doc: "Agent approving its own guard exception or loosening the guard (observer guard approve, the dashboard's approval routes, a write into guard_approvals); an `observer aigateway` write (the organization's AI gateway configuration, with its org admin API token) is denied with its own reason; an exception request is recorded, and the laptop-relay opt-in (observer sandbox org-shell opt-in) asks in both modes." },
   { id: "R-166", category: "boundary", severity: "high", observe: "flag", enforce: "deny", doc: "Agent write to a protected test, CI or coverage path; off until [guard.boundary].protected_path_classes names a class (tests, ci, coverage)." },
   // Sandbox egress allow-list: internal/policy/rules_sandboxallow.go
@@ -375,7 +377,9 @@ export function guardMinDecisionFor(id: string): Decision | undefined {
   return DECISION_ORDER[info.enforce] >= DECISION_ORDER[info.observe] ? info.enforce : info.observe;
 }
 
-// isGuardIntegrityRuleId names the guard's own INTEGRITY rules — R-160 (agent
+// isGuardIntegrityRuleId names the guard's own INTEGRITY rules — R-115 and
+// R-116 (agent signing in to the staff or org console as the person; R-165's
+// rows until U149b), R-160 (agent
 // modifying observer/guard/hook config), R-161 (agent modifying the project
 // guard file), R-162 (agent turning a coding agent's hooks off, T-910),
 // R-165 (agent approving its own guard exception, D-761), R-167 (agent
@@ -388,7 +392,7 @@ export function guardMinDecisionFor(id: string): Decision | undefined {
 // must never OFFER a weaken it can't apply — even in a weaken-allowed layer.
 export function isGuardIntegrityRuleId(id: string): boolean {
   const needle = id.trim();
-  return needle === "R-160" || needle === "R-161" || needle === "R-162" || needle === "R-165" || needle === "R-167" || needle === "R-168";
+  return needle === "R-115" || needle === "R-116" || needle === "R-160" || needle === "R-161" || needle === "R-162" || needle === "R-165" || needle === "R-167" || needle === "R-168";
 }
 
 // guardDecisionOptionsFor returns the decisions legal for a given rule id

@@ -54,6 +54,11 @@ type Spec struct {
 	Driver     string // the SQL driver module the template is built with
 	Dialect    string // the SQL dialect of the migration set
 	Migrations fs.FS  // the embedded migration directory
+	// Tracks are further migration directories the runner applies after
+	// Migrations in the same migrate (the private fork's fork-owned track,
+	// internal/migplan/forktrack). Their files join the key, so a changed
+	// fork step is a new template, never a stale one.
+	Tracks []fs.FS
 	// RunnerDirs are the module-relative directories whose non-test .go
 	// files build the template (the lineage's runner, internal/migplan and
 	// the fixture's build function), read from Source. A template built by
@@ -66,7 +71,7 @@ type Spec struct {
 
 // runnerDirs is the runner source of each lineage, by lineage name.
 var runnerDirs = map[string][]string{
-	"agent": {"internal/db", "internal/db/dbtemplate", "internal/migplan", "internal/migplan/sqliteledger"},
+	"agent": {"internal/db", "internal/db/dbtemplate", "internal/db/forkmigrations", "internal/migplan", "internal/migplan/forktrack", "internal/migplan/sqliteledger"},
 	"org":   {"internal/orgserver/db", "internal/orgserver/db/dbtest", "internal/migplan", "internal/migplan/sqliteledger"},
 }
 
@@ -112,8 +117,10 @@ var errNoRunnerSource = errors.New("templatecache: migration runner source not f
 
 // Key returns the hex key of spec: a SHA-256 over the format version, the
 // lineage, the driver and its module version, the dialect, the name and
-// bytes of every file in spec.Migrations, in name order, and the path and
-// bytes of every non-test .go file in spec.RunnerDirs, in path order.
+// bytes of every file in spec.Migrations, in name order, the same for each
+// of spec.Tracks in order, and the path and bytes of every non-test .go
+// file in spec.RunnerDirs, in path order. A spec without tracks keys as it
+// always did.
 func Key(spec Spec) (string, error) {
 	if spec.Lineage == "" || strings.ContainsAny(spec.Lineage, `/\.`) {
 		return "", fmt.Errorf("templatecache: invalid lineage %q", spec.Lineage)
@@ -152,6 +159,27 @@ func Key(spec Spec) (string, error) {
 		}
 		field(name)
 		field(string(body))
+	}
+	for i, track := range spec.Tracks {
+		if track == nil {
+			continue
+		}
+		tents, err := fs.ReadDir(track, ".")
+		if err != nil {
+			return "", fmt.Errorf("templatecache: read track %d: %w", i, err)
+		}
+		field("track:" + strconv.Itoa(i))
+		for _, e := range tents { // fs.ReadDir returns name order
+			if e.IsDir() {
+				continue
+			}
+			body, err := fs.ReadFile(track, e.Name())
+			if err != nil {
+				return "", fmt.Errorf("templatecache: read track %d %s: %w", i, e.Name(), err)
+			}
+			field(e.Name())
+			field(string(body))
+		}
 	}
 	if len(spec.RunnerDirs) > 0 {
 		if spec.Source == nil {

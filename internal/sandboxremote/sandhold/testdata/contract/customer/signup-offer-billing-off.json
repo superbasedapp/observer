@@ -1,0 +1,134 @@
+{
+  "name": "signup-offer-billing-off",
+  "about": "Before an account exists, on a node with billing off: billingOff, the Starter (freeDays and allowanceUsd are its own here) and its limits, and expect.",
+  "method": "GET",
+  "path": "/app/api/signup",
+  "status": 200,
+  "response": {
+    "closedReason": "Sign-up is closed: this node runs in test mode and takes no real customers yet. If an operator sent you a sign-up invite, enter its code.",
+    "emailVerified": false,
+    "inviteAccepted": true,
+    "legal": {
+      "dpa": {
+        "url": "/legal/dpa",
+        "version": "<day>-draft"
+      },
+      "privacy": {
+        "url": "/legal/privacy",
+        "version": "<day>-draft"
+      },
+      "terms": {
+        "url": "/legal/terms",
+        "version": "<day>-draft"
+      }
+    },
+    "offer": {
+      "allowanceUsd": 10,
+      "billingOff": true,
+      "cardCheckUsd": 1,
+      "cardSkips": 0,
+      "expect": "Billing is off on this node, so no card is taken and nothing is charged. Every account keeps the Starter limits: $10 of use at list price within 14 days, then new sandboxes are refused until the node's operator lifts the limits.",
+      "freeDays": 14,
+      "freeLimits": {
+        "atOnce": 2,
+        "cpu": "1",
+        "cpuThrottle": {
+          "abovePercent": 80,
+          "afterMinutes": 10,
+          "toPercent": 25
+        },
+        "disk": "10Gi",
+        "kind": "starter",
+        "maxRunMinutes": 30,
+        "memory": "2Gi",
+        "network": "allowlist",
+        "perDay": 20,
+        "tiers": [
+          "sealed"
+        ]
+      },
+      "grant": "starter",
+      "starter": {
+        "atOnce": 2,
+        "cpu": "1",
+        "cpuThrottle": {
+          "abovePercent": 80,
+          "afterMinutes": 10,
+          "toPercent": 25
+        },
+        "creditUsd": 10,
+        "days": 14,
+        "disk": "10Gi",
+        "kind": "starter",
+        "maxRunMinutes": 30,
+        "memory": "2Gi",
+        "network": "allowlist",
+        "perDay": 20,
+        "tiers": [
+          "sealed"
+        ]
+      },
+      "topUpBelowUsd": 5,
+      "topUpUsd": 20,
+      "verified": {
+        "atOnce": 4,
+        "cpu": "2",
+        "creditUsd": 80,
+        "days": 30,
+        "disk": "10Gi",
+        "kind": "verified",
+        "maxRunMinutes": 120,
+        "memory": "4Gi",
+        "network": "per_domain",
+        "perDay": -1,
+        "tiers": [
+          "shared",
+          "shielded",
+          "sealed",
+          "vault"
+        ]
+      }
+    },
+    "selfServe": true,
+    "signupClosed": true,
+    "starter": {
+      "allow": [
+        "pypi.org",
+        "files.pythonhosted.org",
+        "registry.npmjs.org",
+        "github.com",
+        "api.github.com",
+        "codeload.github.com",
+        "objects.githubusercontent.com",
+        "raw.githubusercontent.com",
+        "proxy.golang.org",
+        "sum.golang.org",
+        "crates.io",
+        "index.crates.io",
+        "static.crates.io",
+        "rubygems.org",
+        "index.rubygems.org",
+        "repo.maven.apache.org",
+        "repo1.maven.org",
+        "deb.debian.org",
+        "security.debian.org",
+        "archive.ubuntu.com",
+        "security.ubuntu.com",
+        "api.anthropic.com",
+        "api.openai.com",
+        "generativelanguage.googleapis.com"
+      ],
+      "cpu": "1",
+      "creditHours": 151.5,
+      "creditUsd": 10,
+      "hourUsd": 0.066,
+      "isolation": "sealed",
+      "maxSandboxes": 2,
+      "memory": "2Gi",
+      "network": "limited",
+      "tiers": [
+        "sealed"
+      ]
+    }
+  }
+}

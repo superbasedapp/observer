@@ -55,6 +55,24 @@ import (
 // guestAttachVerb is the verb's first argument after `sandbox-guest`.
 const guestAttachVerb = "attach"
 
+// guestAttachLostCode is the attach verb's status when the attach ended
+// without the agent's status (the keeper went, or the home stream did, as
+// when a second attach replaced this one): the home side reads it as a lost
+// attach, never as the agent's end, so it never tears down a box whose
+// agent still runs (reattach review, item 1).
+const guestAttachLostCode = 122
+
+// guestAttachAgentCode is the status the verb reports for the agent's own
+// status: one the home side reads as a lost or failed attach
+// (guestAttachLostCode, sandboxHelperFailCode) is reported as 1, so the
+// agent's end is never mistaken for either.
+func guestAttachAgentCode(code int) int {
+	if code == guestAttachLostCode || code == sandboxHelperFailCode {
+		return 1
+	}
+	return code
+}
+
 // guestKeepFlag asks --relay-stdio --pty to keep the agent for a reattach.
 const guestKeepFlag = "--keep"
 
@@ -141,10 +159,21 @@ type ptyKeeper struct {
 	exited bool
 	code   int
 	exitCh chan struct{}
+	// quietFirst: the first attach gets no notice, because it is the
+	// run's own first terminal and nothing was missed (the detached
+	// keeper, sandbox_guest_keep_linux.go, starts the agent only then).
+	quietFirst bool
+	// attached is closed at the first authenticated attach.
+	attached   chan struct{}
+	attachOnce sync.Once
+	// exitSent is closed once an attached client was sent the agent's exit
+	// status (the detached keeper lingers for it).
+	exitSent     chan struct{}
+	exitSentOnce sync.Once
 }
 
 func newPTYKeeper(master io.ReadWriter, setsize func(rows, cols uint16), runID string, secret []byte) *ptyKeeper {
-	return &ptyKeeper{master: master, setsize: setsize, runID: runID, secret: secret, exitCh: make(chan struct{})}
+	return &ptyKeeper{master: master, setsize: setsize, runID: runID, secret: secret, exitCh: make(chan struct{}), attached: make(chan struct{}), exitSent: make(chan struct{})}
 }
 
 // pump copies the agent's output to the attached client (dropped while
@@ -268,10 +297,17 @@ func (k *ptyKeeper) serveOne(c net.Conn) {
 		return
 	}
 	fw := &frameWriter{c: c}
-	if _, err := fw.Write([]byte(guestAttachNotice(k.runID))); err != nil {
-		return
+	first := false
+	k.attachOnce.Do(func() { first = true })
+	if !first || !k.quietFirst {
+		if _, err := fw.Write([]byte(guestAttachNotice(k.runID))); err != nil {
+			return
+		}
 	}
 	k.attachWriter(fw)
+	if first {
+		close(k.attached)
+	}
 	defer k.detach(fw)
 	left := make(chan struct{})
 	defer close(left)
@@ -287,7 +323,9 @@ func (k *ptyKeeper) serveOne(c net.Conn) {
 		fw.mu.Lock()
 		b := make([]byte, 4)
 		binary.BigEndian.PutUint32(b, uint32(int32(code))) //nolint:gosec // G115: an exit status
-		_ = writeAttachFrame(c, attachFrameExit, b)
+		if writeAttachFrame(c, attachFrameExit, b) == nil {
+			k.exitSentOnce.Do(func() { close(k.exitSent) })
+		}
 		fw.mu.Unlock()
 		_ = c.Close()
 	}()
@@ -454,7 +492,15 @@ func runGuestAttach(args []string) int {
 	}
 	signal.Ignore(syscall.SIGPIPE)
 	conn := relaymux.NewDeadlineConn(relaymux.NewLineReader(os.Stdin), relaymux.NewLineWriter(os.Stdout), func() error { return os.Stdin.Close() })
-	g, err := relaymux.DialGuest(context.Background(), conn, relaymux.Options{RunID: a.runID, Secret: secret})
+	return guestAttachOver(context.Background(), conn, a.runID, secret, sandbox.GuestSocketDir)
+}
+
+// guestAttachOver is the attach verb's work over its mux connection home
+// (conn) and the keeper's socket directory: the PTY stream bridged to the
+// keeper, and the agent's exit status sent home inside the authenticated
+// channel. A test hands it a pipe and a temporary directory.
+func guestAttachOver(ctx context.Context, conn sandboxrelay.Conn, runID string, secret []byte, sockDir string) int {
+	g, err := relaymux.DialGuest(ctx, conn, relaymux.Options{RunID: runID, Secret: secret})
 	if err != nil {
 		return helperFail("observer sandbox-guest attach: %v", err)
 	}
@@ -467,16 +513,24 @@ func runGuestAttach(args []string) int {
 	if len(key) == 0 {
 		return helperFail("observer sandbox-guest attach: the home side sent no keeper key")
 	}
-	ac, err := dialAttach(context.Background(), guestAttachSocket(sandbox.GuestSocketDir, a.runID), a.runID, key)
+	ac, err := dialAttach(ctx, guestAttachSocket(sockDir, runID), runID, key)
 	if err != nil {
 		return helperFail("observer sandbox-guest attach: %v", err)
 	}
 	defer ac.c.Close()
-	return bridgeAttach(ac, term, g.Resizes(), g.Done())
+	code := bridgeAttach(ac, term, g.Resizes(), g.Done())
+	if code != guestAttachLostCode {
+		// The agent's end goes home inside the authenticated channel: the
+		// home side reads the agent's end only from it, never from this
+		// process's exit status, which the vendor reports unauthenticated.
+		_ = g.SendExit(code)
+	}
+	return code
 }
 
 // bridgeAttach carries the terminal to the keeper and back, and returns the
-// agent's exit status (1 when the keeper went without one).
+// agent's exit status (guestAttachAgentCode), or guestAttachLostCode when
+// the attach ended without one.
 func bridgeAttach(ac *attachClient, term io.ReadWriter, resizes <-chan relaymux.Size, done <-chan struct{}) int {
 	go func() {
 		buf := make([]byte, 32<<10)
@@ -508,9 +562,9 @@ func bridgeAttach(ac *attachClient, term io.ReadWriter, resizes <-chan relaymux.
 		_ = cw.CloseWrite()
 	}
 	if !ok {
-		return 1
+		return guestAttachLostCode
 	}
-	return code
+	return guestAttachAgentCode(code)
 }
 
 // guestKeepPTY is --pty --keep: the agent's PTY goes to the mux's PTY

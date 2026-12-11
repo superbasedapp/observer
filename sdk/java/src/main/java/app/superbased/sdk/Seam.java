@@ -727,7 +727,12 @@ final class Seam {
         named.add(r.model);
         named.addAll(r.models);
         named.removeIf(m -> goTrimSpace(m).isEmpty());
-        boolean ok = !named.isEmpty();
+        if (named.isEmpty()) {
+          // Naming none has its own reason (E2E-13), an end user's text: it names
+          // no developer step; the dashboard says to pass the model to admit().
+          return done.apply(new String[] {"deny", "warn", "allow.model", "This request named no model, and this app allows only listed models."});
+        }
+        boolean ok = true;
         for (String m : named) {
           ok = ok && allowMatch(am, m);
         }

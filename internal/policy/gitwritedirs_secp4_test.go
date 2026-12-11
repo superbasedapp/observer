@@ -42,6 +42,11 @@ func TestGitWriteLocationsFunctionLineIsUnplaced(t *testing.T) {
 		{"quoted heredoc delimiter", "git commit -F - <<'EOF'\ncall f() now\nEOF", DialectPosix, false},
 		{"double-quoted message names a call", "git commit -m \"call f() now\"", DialectPosix, false},
 		{"function after a heredoc", "cat > a.py <<EOF\nmain()\nEOF\nf() { git commit; }; f", DialectPosix, true},
+		// Follow-up 3: the parser drops the header and marks the line, so
+		// a header alone on its line still makes the line's writes unplaced.
+		{"posix function keyword, body on the next line", "function f\n{\ngit commit\n}\ncd /o\nf", DialectPosix, true},
+		{"posix glued subshell body", "f()(git commit); cd /o; f", DialectPosix, true},
+		{"posix name bash accepts", "a@b() { git commit; }; cd /o; a@b", DialectPosix, true},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -135,7 +140,11 @@ func TestMCPCommitContents(t *testing.T) {
 // header glued to the body's first command is classified (it matched
 // nothing before), and a PowerShell definition is not read twice.
 func TestClassifyCommitCommandsReadsGluedFunctionBody(t *testing.T) {
-	for _, line := range []string{"f(){ git commit -m x; }; f", "function f { git push; }; f", "function f() { git commit; }"} {
+	lines := []string{
+		"f(){ git commit -m x; }; f", "function f { git push; }; f", "function f() { git commit; }",
+		"f()(git commit -m x); f", "function f ( ) { git push; }; f",
+	}
+	for _, line := range lines {
 		if got := ClassifyGitWrites(&Event{Kind: KindShellExec, Target: line}); len(got) != 1 {
 			t.Fatalf("%q: writes %+v, want one", line, got)
 		}

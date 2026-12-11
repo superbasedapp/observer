@@ -35,6 +35,8 @@ var staffTables = []struct {
 	{"staff_enrolments", map[string][]string{"sbci_staff": {"SELECT", "INSERT"}}},
 	{"staff_ceremonies", map[string][]string{"sbci_staff": {"SELECT", "INSERT", "DELETE"}}},
 	{"staff_sessions", map[string][]string{"sbci_staff": {"SELECT", "INSERT"}}},
+	// Fork step F003 (L3): the staff device login.
+	{"staff_device_grants", map[string][]string{"sbci_staff": {"SELECT", "INSERT", "DELETE"}}},
 	{"staff_actions", map[string][]string{"sbci_staff": {"SELECT", "INSERT"}}},
 	{"availability_inputs", map[string][]string{
 		"sbci_staff":  {"SELECT", "INSERT", "UPDATE", "DELETE"},
@@ -110,6 +112,13 @@ func TestStaffTableClassesAndGrants(t *testing.T) {
 		{"staff_sessions", "idle_expires_at", true},
 		{"staff_sessions", "webauthn_at", false},
 		{"staff_sessions", "staff_id", false},
+		{"staff_sessions", "method", false},
+		{"staff_device_grants", "approved_at", true},
+		{"staff_device_grants", "collected_at", true},
+		{"staff_device_grants", "approve_ceremony_hash", true},
+		{"staff_device_grants", "device_hash", false},
+		{"staff_device_grants", "user_code", false},
+		{"staff_device_grants", "remote", false},
 		{"staff_users", "staff_role", false},
 		{"staff_actions", "reason", false},
 	} {

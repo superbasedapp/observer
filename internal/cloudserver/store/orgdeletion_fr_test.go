@@ -354,8 +354,8 @@ func TestHostWaitIsBoundedLive(t *testing.T) {
 	if err := f.pool.QueryRow(ctx, `SELECT request_id::text FROM org_deletion_requests WHERE org_id = $1::uuid AND state = 'blocked' AND blocked_reason = 'host_purge_overdue'`, f.org.OrgID).Scan(&id); err != nil {
 		t.Fatalf("not blocked overdue: %v", err)
 	}
-	if ok, err := f.app.ResumeDeletion(ctx, id, false, now); err != nil || !ok {
-		t.Fatalf("resume: %v %v", ok, err)
+	if got, err := f.app.ResumeDeletion(ctx, store.DeletionResume{RequestID: id, Reason: "billing seam wired", Now: now}); err != nil || got.Kind != "org" {
+		t.Fatalf("resume: %+v %v", got, err)
 	}
 	ackOutbox(t, f.pool, "state:"+f.org.OrgID+":4:purged")
 	now = now.Add(time.Minute)

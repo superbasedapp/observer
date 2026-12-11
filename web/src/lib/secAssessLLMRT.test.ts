@@ -597,3 +597,15 @@ test("the excerpt summary says how much of the answer is shown, and the policy s
   for (const label of Object.values(LLMRT_POLICY_SETTING_WORDS)) assert.ok(guardrails.includes(label), `the Policies page has no label ${label}`);
   for (const code of Object.keys(LLMRT_REFUSAL_FIELD)) assert.ok(LLMRT_REFUSAL_CODES.includes(code), `${code} is not a refusal code of the kind`);
 });
+
+test("the unavailable-dashboard sentence names the dashboard to open and no command, and reads like the box assessment's", () => {
+  const words = ASSESS_REFUSALS.llmrt_unavailable.words;
+  assert.doesNotMatch(words, /observer start|`|--[a-z]|\b[a-z]+_[a-z_]+\b/);
+  assert.match(words, /Open the dashboard the Observer daemon serves\.$/);
+  // The server's sentence is the same words with a colon where this one says "because".
+  const go = goSource("internal/intelligence/dashboard/security_assess_llmrt.go").match(/const llmrtUnavailableWords = "([^"]+)"/);
+  assert.ok(go, "llmrtUnavailableWords was not found");
+  assert.equal(go[1].replace(": the request sender", ", because the request sender"), words);
+  const box = ASSESS_REFUSALS.box_unavailable.words;
+  assert.equal(box.replace("a box assessment, because the box runner", "an LLM red team, because the request sender").replace(" Nothing was copied.", ""), words);
+});

@@ -57,6 +57,22 @@ def test_verdict_cases(case):
     assert got["retry_after_ms"] == exp.get("retry_after_ms", 0)
 
 
+def test_allow_model_no_model_has_its_own_reason():
+    # E2E-13: naming no model is refused with its own reason (pass the model
+    # to admit()), distinct from a model the list does not allow.
+    p = _seam.plan_for(json.dumps({"mode": "enforce", "allow": {"models": ["gpt-5-nano"]}}))
+    bucket = _seam.RateBucket(clock=lambda: 0.0)
+    none = _seam.evaluate(p["body"], {"text": "hi", "model": " ", "models": [""]}, bucket)
+    off = _seam.evaluate(p["body"], {"text": "hi", "model": "gpt-5"}, bucket)
+    on = _seam.evaluate(p["body"], {"text": "hi", "model": "gpt-5-nano"}, bucket)
+    assert none["criterion"] == off["criterion"] == "allow.model"
+    assert not none["allowed"] and not off["allowed"]
+    # The end user's reason names no developer step (the dashboard does).
+    assert "named no model" in none["reason"] and "admit()" not in none["reason"]
+    assert off["reason"] == "This model is not allowed for this app."
+    assert on["allowed"]
+
+
 @pytest.mark.parametrize("case", ROUTES["cases"], ids=[c["id"] for c in ROUTES["cases"]])
 def test_route_cases(case):
     a = case["admission_route"]

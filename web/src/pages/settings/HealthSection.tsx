@@ -23,6 +23,7 @@ import { Summary } from "@/components/Summary";
 import { RestartOverlay } from "@/components/RestartOverlay";
 import { DoctorChecks } from "@/components/DoctorChecks";
 import { IntegrityCheckCard } from "./IntegrityCheckCard";
+import { UpdateRollbackControls } from "./UpdateRollbackControls";
 import { useApi } from "@/lib/useApi";
 import { useTileVisible } from "@/lib/useComponents";
 import { useDaemonRestart } from "@/lib/useDaemonRestart";
@@ -226,6 +227,7 @@ function UpdateCard() {
       {!error && latest && updateAvailable && <UpdateInTerminal />}
       {showOrgUpdate && <OrgUpdatePosture />}
       {showOrgUpdate && <UpdateHistory />}
+      {showOrgUpdate && <UpdateRollbackControls />}
     </ChartShell>
   );
 }

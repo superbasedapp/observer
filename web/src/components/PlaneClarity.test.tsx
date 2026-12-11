@@ -142,6 +142,23 @@ async function probeFails() {
 }
 
 test("the AI apps probe is sticky, and the group stays in the nav when the routes stop answering (apps seam 2.9)", async () => {
+  // The fork folds the AI apps pages into Advanced (lib/navLayout.ts): open
+  // the fold the way a person who unfolded it keeps it (sb_nav_advanced).
+  const g = globalThis as { localStorage?: unknown };
+  const saved = g.localStorage;
+  g.localStorage = {
+    getItem: (k: string) => (k === "sb_nav_advanced" ? "1" : null),
+    setItem: () => {},
+    removeItem: () => {},
+  };
+  try {
+    await aiAppsProbeIsSticky();
+  } finally {
+    g.localStorage = saved;
+  }
+});
+
+async function aiAppsProbeIsSticky() {
   await apiCache.fetch(GOVERNANCE, async () => ({
     active: false,
     state: "no_grant",
@@ -181,7 +198,7 @@ test("the AI apps probe is sticky, and the group stays in the nav when the route
   await apiCache.fetch(PROBE, async () => ({ enabled: true }));
   commit();
   assert.match(render(<Sidebar />), /App sessions/, "back when the probe answers");
-});
+}
 
 test("AI Apps not turned on: the probe reads no, and /apps and /apps/traces show the first-run page (FBL-1)", async () => {
   // The obs component is off by default in the developer and full editions:

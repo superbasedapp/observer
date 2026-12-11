@@ -403,3 +403,15 @@ export function accountDeletionAllowed(p: AccountDeletionPrecheck | null | undef
   if (!p) return true;
   return p.can_delete && p.blockers.length === 0;
 }
+
+/** finalChargeLine is the delete confirmation's usage-credits line: the
+ *  open month is closed at the deletion and its final charge sent to the
+ *  card on file before the card is removed (the deletion is never delayed
+ *  for it). cents is what that charge is now. */
+export function finalChargeLine(cents: number): string {
+  if (cents <= 0) {
+    return "Usage credits: nothing is owed, so no final charge is made.";
+  }
+  const amount = "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `Usage credits: this month's usage past your credit is closed now and a final charge of ${amount} is made to your card before it is removed.`;
+}

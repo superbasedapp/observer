@@ -578,9 +578,13 @@ charts, columns, filters, metrics, calculations, and a glossary.
 
 The extension is **strictly local-first**:
 
-- **No usage data is sent to us today.** The extension currently sends
-  no usage analytics, crash reports, or session-id beacons to SuperBased,
-  and your content never leaves without your consent.
+- **The extension sends no usage data of its own.** It sends no usage
+  analytics, crash reports or session-id beacons to SuperBased, and your
+  content never leaves without your consent. The `observer` it runs sends
+  content-free usage telemetry by default (counts, sizes and timings;
+  never text, code or file paths) to cloud.superbased.app about every 15
+  minutes, so you can see and compare your linked machines there, and `observer telemetry consent off` turns it off;
+  [PRIVACY.md](../PRIVACY.md) lists what it sends.
 - **No outbound network calls** at runtime. The only network
   traffic the extension ever generates is the first-install
   binary download from
@@ -592,14 +596,18 @@ The extension is **strictly local-first**:
   the webview-side `127.0.0.1` to the workspace host's loopback.
   Data still doesn't cross any wire that wasn't already part of
   your VS Code remote-dev session.
-- **No data leaves your machine until you connect it.** Every byte
+- **Captured data stays on your machine until you connect it.** Every byte
   SuperBased captures is written to `~/.observer/observer.db` (or
   `$OBSERVER_HOME/observer.db`) and stays there unless you run **Sign in
   and connect** and approve a share level in your browser: summary only
   for your personal dashboard, full detail (prompts, responses, file
   paths) for a team. Starting the request sends this machine's name, OS
   and Observer version; **Not now** on the approval page signs you in and
-  sends nothing else.
+  sends nothing else. By default the `observer` it runs sends
+  content-free usage telemetry (counts, sizes and timings; never text,
+  code or file paths) to cloud.superbased.app about every 15 minutes,
+  so you can see and compare your linked machines there, and `observer telemetry consent off` turns it off; PRIVACY.md lists
+  every network call.
 - **Line counts on save are counts, not content.** The one thing the
   extension sends rather than reads is the per-save line count described
   in [Human line counts on save](#human-line-counts-on-save): how many

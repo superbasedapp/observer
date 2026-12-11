@@ -1,0 +1,13 @@
+{
+  "name": "sandbox-create-starter-ended-billing-off",
+  "about": "A personal account on a node with billing off whose Starter is over: 403 starter_ended, with the reason and what to do (ask the operator to lift the limits). Other free-use refusals: 429 free_limit_at_once and free_limit_per_day; extending a sandbox past its run time, 403 free_limit_run_time.",
+  "method": "POST",
+  "path": "/v1/sandboxes",
+  "request": {},
+  "status": 403,
+  "response": {
+    "code": "starter_ended",
+    "error": "your Starter credit is used up: 0.1 of 0.0 sandbox-hours ($0 at list price). Billing is off on this node, so new sandboxes are refused; running sandboxes, their files and exports are not affected",
+    "fix": "download what you need from your sandboxes, and ask the node's operator to lift your account's starter limits"
+  }
+}

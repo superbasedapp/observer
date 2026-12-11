@@ -29,8 +29,11 @@ const ProviderPostureDisclosure = "Analysis runs on Anthropic's Claude API (mode
 
 // ProviderPosturePolicyVersion is the privacy-policy version under which
 // ProviderPostureDisclosure was published ("1" = the 15 September 2026 Azure AI
-// Foundry policy; "2" = the Anthropic provider). A node records it on the
+// Foundry policy; "2" = the Anthropic provider; "4" = the v1.49.1 policy, usage
+// telemetry on by default; version 3 of 17 November 2026 never reached this
+// constant). The disclosure text itself is the same in versions 2 to 4. A
+// node records it on the
 // consent it stores; the hosted worker's disclosed attestation mode names the
 // same version (SBCI_PROVIDER_RETENTION_POLICY_VERSION), so a receipt and the
 // attestation that authorized its job point at the same published text.
-const ProviderPosturePolicyVersion = "2"
+const ProviderPosturePolicyVersion = "4"

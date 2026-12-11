@@ -112,7 +112,7 @@ func TestHostedRoutes(t *testing.T) {
 	load := func(context.Context) (config.TerminalSandboxConfig, error) {
 		return config.Default().Terminal.Sandbox, nil
 	}
-	for _, rt := range hostedDashboardRoutes("") {
+	for _, rt := range hostedDashboardRoutes("", nil) {
 		routes[rt.Pattern] = rt.Handler
 	}
 	routes["GET /api/terminal/sandbox/hosted"] = func(w http.ResponseWriter, r *http.Request) { hostedGetHandler(w, r, load) }
@@ -132,7 +132,7 @@ func TestHostedRoutes(t *testing.T) {
 	if w.Code != http.StatusForbidden || len(c.calls) != 0 {
 		t.Errorf("a delete without the confirm token: %d calls %v", w.Code, c.calls)
 	}
-	for _, rt := range hostedDashboardRoutes("") {
+	for _, rt := range hostedDashboardRoutes("", nil) {
 		if rt.Capability.String() != "local" {
 			t.Errorf("%s is %s, want local (the read previews a workspace)", rt.Pattern, rt.Capability)
 		}
@@ -158,7 +158,7 @@ func TestHostedInactiveAnswersNotFound(t *testing.T) {
 	rec.VendorID, rec.State = "box7", sandboxremote.StateRunning
 	_ = hostedSaveRecord(obs, rec)
 	ws := t.TempDir()
-	for _, rt := range hostedDashboardRoutes("") {
+	for _, rt := range hostedDashboardRoutes("", nil) {
 		method, path, _ := strings.Cut(rt.Pattern, " ")
 		req := httptest.NewRequest(method, path+"?workspace="+ws, strings.NewReader(`{"run_id":"r7"}`))
 		req.Header.Set("Content-Type", "application/json")

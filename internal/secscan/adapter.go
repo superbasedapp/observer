@@ -1,6 +1,7 @@
 package secscan
 
 import (
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -149,6 +150,12 @@ type AdaptOptions struct {
 	SelfTestPassed bool
 	// UnknownMarker: an unknown-marking stderr pattern appeared.
 	UnknownMarker bool
+	// KeepAll lifts the row's result cap (AdapterRow.MaxResults and
+	// sarif.MaxResults): every result of the run is mapped. The run's own
+	// document is still bounded by sarif.MaxBytes. Set only for a document the
+	// caller wrote itself or an engine it ran itself (the box assessment); the
+	// zero value keeps every cap.
+	KeepAll bool
 }
 
 // maxRuleIDBytes and the rule id charset (section 4.5.3: a rule-id
@@ -237,6 +244,9 @@ func Adapt(row AdapterRow, run sarif.Run, o AdaptOptions) ([]secfinding.Finding,
 	limit := row.MaxResults
 	if limit <= 0 || limit > sarif.MaxResults {
 		limit = sarif.MaxResults
+	}
+	if o.KeepAll {
+		limit = math.MaxInt
 	}
 	cov := Coverage{Truncated: run.Dropped > 0 || run.RulesDropped > 0}
 	rules := map[string]sarif.Rule{}

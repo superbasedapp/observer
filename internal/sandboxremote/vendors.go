@@ -26,6 +26,11 @@ const (
 	// through the org's validating front, which the org publishes in its
 	// signed managed sandbox body.
 	VendorOpenShellOrg = "openshell-org"
+	// VendorSandHold is a SandHold node the user connected with `observer
+	// sandbox connect <node-url>` (SandHold notes 41 D2 and D3): its
+	// "vendor" is the node itself, reached through its public /v1 API with
+	// the API key the node gave at sign-in (NodeEndpoint).
+	VendorSandHold = "sandhold"
 	// VendorDockerSandboxes is Docker's cloud sandboxes (Docker Agentic
 	// Platform, the Sandboxes API at connect.docker.com; lane SBX-DOCKER).
 	VendorDockerSandboxes = "docker-sandboxes"
@@ -169,6 +174,16 @@ type Vendor struct {
 	// is turned on only once REM-13 is checked live; until then no run starts
 	// a keeper and the agent ends with its stream, as before.
 	GuestReattach bool
+	// KeeperByExec: the box ends a command when the stream that started it
+	// goes (SandHold's node ends a terminal session when its WebSocket
+	// closes), so a keeper held by the agent's own stream would end with
+	// it. The agent's PTY keeper is started detached instead, by a plain
+	// one-shot exec of `sandbox-guest keep` (its key on that exec's stdin),
+	// and every terminal, the first included, reaches the agent through the
+	// attach verb over a pipe exec. Only with GuestReattach: whether the
+	// node keeps the detached keeper after that exec returns is the same
+	// live check (REM-13), so the flag pair stays dark until it is proven.
+	KeeperByExec bool
 	// BoxHome is the writable directory the driver uses as HOME for every
 	// process it starts in the box; the workspace, the in-box observer and
 	// the relay files live under it.
@@ -182,6 +197,11 @@ type Vendor struct {
 	// refusal of a launch that needs one and of a create the vendor refused
 	// for its template.
 	TemplateRule string
+	// TemplateIsSetup: the vendor's template is a setup (SandHold's
+	// profiles: isolation, network, packages, secrets, size), not an image
+	// that holds the agent tool, so a launch from one still installs the
+	// tool as a launch with none does.
+	TemplateIsSetup bool
 	// NetworkNotes are what a live run saw the vendor's own network do that
 	// Observer does not carry and cannot stop (shown on the consent screen).
 	NetworkNotes []string
@@ -202,6 +222,15 @@ type Vendor struct {
 	// core writes files as bounded one-shot exec parts whose credit is each
 	// part's exit (flow-controlled: never more than one part in flight).
 	UploadViaExec bool
+	// BoundCredentials (SandHold phase 3, the gateway model route): the
+	// vendor's create takes a credential bound to hosts (BoxSpec.Credentials)
+	// that the box sees only as a placeholder, the value put in on the wire
+	// only on requests to those hosts (in headers, query, path and, on
+	// SandHold, the body too: SANDHOLD-GW-4), with the box's network limited
+	// to an exact allow list that holds every bound host (BoxSpec.AllowHosts
+	// with AllowHostsSet, asked strictly). The gateway route is offered only
+	// on such a row (internal/sandboxroute row G3).
+	BoundCredentials bool
 	// Deliveries are the workspace deliveries the row offers
 	// (internal/workspace Delivery values); the hosted prepare step resolves
 	// the run's source through workspace.DeliveryFor with them. The vendor
@@ -244,6 +273,24 @@ type Vendor struct {
 	// UploadViaExec vendor (each upload part is one such exec); 0 keeps the
 	// core's quarter-MiB default.
 	OneShotStdinBytes int
+	// NodeEndpoint (the SandHold row): the API endpoint is the node the user
+	// connected this machine to, never a vendor domain or a default; the
+	// credential is that node's own sign-in, resolved by the row's driver
+	// registration (the hosted core's keystore and environment lookups do
+	// not apply), and an environment credential is bound to the node its
+	// environment names (SANDHOLD_URL), not to a default endpoint.
+	NodeEndpoint bool
+	// SeveralIsolations (the SandHold row): the vendor offers more than one
+	// isolation, so a create asks for the class the launch needs
+	// (BoxSpec.Isolation) and the wire client refuses, and deletes, a box
+	// the vendor says got less.
+	SeveralIsolations bool
+	// HostAllowList (the SandHold row): a create can ask for the hosts a
+	// box may reach on the internet tier and the box's network is read
+	// back after it (IP-5), so [terminal.sandbox].egress_allow_hosts is
+	// applied by the vendor rather than refused as it is for a block-all or
+	// allow-all box.
+	HostAllowList bool
 	// DefaultImageLacks are programs the vendor's default image (the one a
 	// box gets when no template is set) is known not to have, each with the
 	// live run or page that showed it (lane UX, item H4). A launch with no
@@ -534,6 +581,86 @@ var vendors = map[string]Vendor{
 		// 0.1.6 gateway's multiplex.rs) less 64 KiB for the rest of the
 		// request (FX4 item 2, F-P6-2; FX3 had assumed 4 MiB).
 		OneShotStdinBytes: 1<<20 - 64<<10,
+	},
+	// The SandHold row (SandHold notes 41 D2 to D5). Every fact is
+	// SandHold's own control/README.md and its API handlers
+	// (control/internal/api), read 2026-11-11, never a third party's docs.
+	// Built and tested against the node's customer contract vectors and an
+	// httptest fake; no live run yet (register SANDHOLD-1).
+	VendorSandHold: {
+		ID: VendorSandHold, Name: "SandHold",
+		// No default endpoint and no vendor domain: the endpoint is the node
+		// this machine is connected to (NodeEndpoint).
+		KeystoreService: "sbo-sandbox-sandhold-v1",
+		// The field name the resolved key is kept under (the key comes from
+		// the node's sign-in or SANDHOLD_API_KEY, SANDHOLD_URL naming the
+		// node).
+		EnvCredential: []string{"SANDHOLD_API_KEY"},
+		Regions:       Regions{Kind: RegionByEndpoint, Default: RegionSandHoldNode, Known: []string{RegionSandHoldNode}},
+		Tiers: map[vocab.Tier]TierMapping{
+			// Every sandbox is deny-by-default (README "Network"); the create
+			// sends no allow list, and a box the node reports with any
+			// network but none is refused and deleted.
+			vocab.TierNone:      blockAll("no network.allow (the node's deny-by-default egress); the relay carries only the hook stream", false),
+			vocab.TierProxyOnly: blockAll("no network.allow (the node's deny-by-default egress); the relay carries the hook stream and the model proxy", true),
+			// network.open is honoured only by a target that cannot enforce
+			// an allow list; elsewhere the box stays deny-by-default (the
+			// node's reply says which). Claimed: the host guards (metadata,
+			// private ranges, SMTP) are the node's words, not checked here.
+			vocab.TierInternet: {Mechanism: "network.open (an open network where the target offers one) plus the relay for the model proxy", Source: vocab.SourceClaimed, Relay: true},
+		},
+		// The node's own maximum timeout caps a box (its refusal says the
+		// number); the row names none.
+		MemoryImages: MemoryImagePolicy{AutoPauseExists: false, Note: "the native API has no pause or snapshot of a live sandbox"},
+		// The PTY is the node's terminal WebSocket (a resize control frame);
+		// the relay's second stream is the same socket's pipe mode (exact
+		// bytes, stderr apart, a stdin end of its own), or a second terminal
+		// session put in raw mode on a Shared sandbox or a node from before
+		// the pipe mode. No vendor reattach: the node ends a terminal session
+		// when its socket goes. The agent's keeper is started detached by a
+		// plain exec (KeeperByExec) and reattached over a pipe; held dark
+		// (GuestReattach false) until a live node shows the detached keeper
+		// outlives its exec (REM-13). A Shared sandbox has no pipe, so it
+		// never gets a keeper.
+		RelayStdin: true, GuestPTY: false, Reattach: false, GuestReattach: false, KeeperByExec: true,
+		// A create takes `credentials` bound to hosts the box sees only as a
+		// placeholder ("sandhold-ph-" + 32 hex). The node's egress layer puts
+		// the value in on HTTPS to those hosts in headers, query, path AND
+		// the request body (JSON, form and text bodies up to 1 MiB), on a
+		// target that enforces an allow list only. Held false in v1.49.1
+		// (SANDHOLD-GW-4): the gateway model route is refused with a plain
+		// reason until a live node check passes (docs/sandbox-sandhold.md
+		// "What is not verified yet").
+		BoundCredentials: false,
+		// The node runs every command as its sandbox user, which has no fixed
+		// home path; /workspace is made and handed to that user at create.
+		BoxHome: "/tmp/observer-home", BoxWorkspace: "/workspace", NoRootExec: true,
+		Docs: []EndpointDoc{
+			{"create", "POST", "/v1/sandboxes (template, timeoutSeconds, metadata, isolation, network.open)", "SandHold control/README.md; control/internal/api/api.go createSandbox; contract sandbox-create, sandbox-create-refused, sandbox-create-open-not-granted", "an open network not given comes back as networkNote (network_open_not_granted), which the run says"},
+			{"get", "GET", "/v1/sandboxes/{id}", "api.go getSandbox; contract sandbox-get, sandbox-missing", ""},
+			{"list", "GET", "/v1/sandboxes?metadata=observer-run=<run id>", "api.go listSandboxes; contract sandbox-list, sandbox-list-by-metadata", "a node from before the metadata filter lists every sandbox; that is detected and reported as not supported"},
+			{"delete", "DELETE", "/v1/sandboxes/{id}", "api.go deleteSandbox; contract sandbox-delete", ""},
+			{"exec", "POST", "/v1/sandboxes/{id}/exec (Accept: text/event-stream; stdinBase64 and output base64 for a one-shot stdin)", "api.go exec, exec_stream.go, exec_pipe.go; contract exec-stream, exec-bytes-stream", "without a stdin the output arrives as text lines; with one, as its exact bytes (a Shared sandbox or an older node refuses it: not supported)"},
+			{"upload", "PUT", "/v1/sandboxes/{id}/files?path=&mode= (raw body, 100 MiB at most)", "api.go putFile", "no contract vector"},
+			{"download", "GET", "/v1/sandboxes/{id}/files?path=", "api.go getFile", "no contract vector"},
+			{"terminal", "GET (WebSocket)", "/v1/sandboxes/{id}/pty?command=[&mode=pipe] (binary frames stdin and stdout, a resize text frame; the pipe's eof frame and tagged output; the exit frame last)", "api.go pty, exec_pipe.go ptyPipe; contract terminal, terminal-pipe", "a node from before 2026-11-11 sends no exit frame and has no pipe mode"},
+		},
+		Unverified: []string{
+			"every call against a real node (register SANDHOLD-1: no live run yet)",
+			"a deny rule for address ranges (SBXD-7): the node's create takes network.open or an allow list (network.allow), never a deny list, so Observer cannot ask it to refuse the private ranges while the rest stays open; the host guards (metadata, private ranges, SMTP) are the node's own words",
+			"whether /tmp in the node's image lets the uploaded observer run (a noexec /tmp would stop it)",
+			"the exit status of a terminal session on a node from before the exit frame (the command's wrapper writes it to a file the client reads)",
+			"whether a cancelled streamed exec ends the command in the box",
+		},
+		ReadyWaitSeconds: 60,
+		NodeEndpoint:     true, SeveralIsolations: true, HostAllowList: true,
+		// A SandHold template is a setup (isolation, network, size,
+		// packages), not an image holding the agent tool, so a launch from
+		// one still installs the tool as a launch with none does.
+		TemplateIsSetup: true,
+		// The live tree uploaded, or a public repository the box clones
+		// itself (the internet tier), as on the other vendor rows.
+		Deliveries: []string{"upload_snapshot", "remote_clone"},
 	},
 	// Docker's cloud sandboxes (lane SBX-DOCKER): the Docker Agentic
 	// Platform's pay-as-you-go hosted microVMs, driven through the Sandboxes
@@ -916,6 +1043,9 @@ const RegionCustomEndpoint = "custom-endpoint"
 // (CheckBinding, SBX-GOV-4). ok is false otherwise.
 func (v Vendor) ResolveEndpoint(configuredRegion, endpoint string, orgPublished bool) (region, ep string, ok bool) {
 	endpoint = strings.TrimSuffix(strings.TrimSpace(endpoint), "/")
+	if v.NodeEndpoint {
+		return resolveNodeEndpoint(endpoint)
+	}
 	if v.OrgEndpoint {
 		// Only the organization's published endpoint, never a default or a
 		// local value; the region is the org's own label (section 8.2).
@@ -957,6 +1087,53 @@ func (v Vendor) resolveOrgEndpoint(region, endpoint string, orgPublished bool) (
 		return "", "", false
 	}
 	return strings.TrimSpace(region), endpoint, true
+}
+
+// RegionSandHoldNode is the region a SandHold run records: the node this
+// machine is connected to (its address is the run's endpoint).
+const RegionSandHoldNode = "your-node"
+
+// resolveNodeEndpoint is ResolveEndpoint for a NodeEndpoint row: the
+// connected node's address, https, or http for this machine only (a key
+// travels on every call), with no user, query or fragment.
+func resolveNodeEndpoint(endpoint string) (string, string, bool) {
+	if endpoint == "" {
+		return "", "", false
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.ContainsAny(endpoint, "?#") {
+		return "", "", false
+	}
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !loopbackHost(u.Hostname()) {
+			return "", "", false
+		}
+	default:
+		return "", "", false
+	}
+	return RegionSandHoldNode, endpoint, true
+}
+
+// loopbackHost reports localhost or a loopback address, without a resolver
+// (this package does no I/O).
+func loopbackHost(h string) bool {
+	h = strings.ToLower(h)
+	if h == "localhost" || h == "::1" {
+		return true
+	}
+	parts := strings.Split(h, ".")
+	if len(parts) != 4 || parts[0] != "127" {
+		return false
+	}
+	for _, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 || n > 255 {
+			return false
+		}
+	}
+	return true
 }
 
 // OwnsHost reports whether host is one of the vendor's own domains or under

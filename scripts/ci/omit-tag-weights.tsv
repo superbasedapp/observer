@@ -87,7 +87,6 @@ sbo_omit_capture_proxy	14
 sbo_omit_cloud_intelligence	113
 sbo_omit_codeintel	166
 sbo_omit_demo	98
-sbo_omit_egress_aggregate_share	140
 sbo_omit_egress_pricing_feed	91
 sbo_omit_export_otel	14
 sbo_omit_ingest_otlp	119

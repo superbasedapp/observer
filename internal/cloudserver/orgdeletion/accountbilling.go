@@ -43,6 +43,13 @@ type AccountSubscription struct {
 	// Slug and DisplayName name the org for a refusal ("" when not seen).
 	Slug        string
 	DisplayName string
+	// Credits marks the Usage subscription of a usage-credits wallet the
+	// account owns (internal/cloudserver/credits): the card on file's
+	// pay-as-you-go subscription. It is not a paddle_subscriptions row and
+	// the billing table never sees it: the account deletion always cancels
+	// it first (nothing outlives the account that it could pay for) and
+	// removes the card (docs/credits-billing.md "Account deletion").
+	Credits bool
 }
 
 // BillingFate is what an account deletion does with one subscription.

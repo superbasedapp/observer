@@ -1,0 +1,41 @@
+{
+  "name": "profile-exists",
+  "about": "If-None-Match * on a name that is taken: 412 profile_exists.",
+  "method": "PUT",
+  "path": "/v1/profiles/tools",
+  "headers": {
+    "If-None-Match": "*"
+  },
+  "request": {
+    "about": "Tools for CI",
+    "setup": {
+      "env": {
+        "MODE": "ci"
+      },
+      "init": "echo ready",
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ]
+      },
+      "packages": [
+        "jq"
+      ],
+      "size": {
+        "cpu": "500m",
+        "disk": "2Gi",
+        "memory": "512Mi"
+      },
+      "workdir": "/workspace/app"
+    }
+  },
+  "status": 412,
+  "response": {
+    "code": "profile_exists",
+    "error": "a profile called \"tools\" already exists",
+    "fix": "choose another name, or open that profile and change it"
+  }
+}

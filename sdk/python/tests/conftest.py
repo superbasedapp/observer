@@ -111,6 +111,8 @@ class Stub:
 
             do_POST = _answer
             do_GET = _answer
+            do_PUT = _answer
+            do_DELETE = _answer
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.server.daemon_threads = True

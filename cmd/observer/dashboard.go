@@ -16,8 +16,33 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/dashboard"
+	"github.com/marmutapp/superbased-observer/internal/orgclient"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
+
+// dashboardOrgClient builds the standalone dashboard's read-only org client
+// when this node is enrolled, so the Messages, Requests and Privacy pages
+// read the same enrolment state the daemon shows. It starts no loop; a node
+// that takes no org reads gets (nil, nil, nil). Like `observer start`, only
+// while the org.client component is active.
+func dashboardOrgClient(ctx context.Context, cfg config.Config, configPath string) (*orgclient.Client, func(), error) {
+	if !componentSnapshotForConfig(cfg).Active("org.client") || !dashboardOrgReads(cfg.OrgClient, func() bool {
+		return hasPersistedEnrolment(ctx, cfg.Observer.DBPath)
+	}) {
+		return nil, nil, nil
+	}
+	b, err := buildOrgBundle(ctx, configPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	return b.client, b.cleanup, nil
+}
+
+// dashboardOrgReads is the one decision behind dashboardOrgClient: org mode
+// on and a node that is actually enrolled (a config URL or a persisted row).
+func dashboardOrgReads(cfg config.OrgClientConfig, enrolled func() bool) bool {
+	return orgClientShouldStart(cfg, enrolled)
+}
 
 // newDashboardCmd wires `observer dashboard` — embedded HTML + /api/* JSON
 // endpoints served on http://localhost:<port> (spec §15.6).
@@ -81,7 +106,16 @@ func newDashboardCmd() *cobra.Command {
 			// (dashboard_options.go, CMD-01), so the two dashboards serve
 			// the same pages; this process adds nothing of its own (no
 			// watcher, proxy, push loop or restart runs here).
-			server, err := dashboard.New(withInstallSignals(nodeDashboardOptions(nodeDashboardDeps{
+			// The same read-only enrolment state `observer start` gives
+			// Messages, Requests and Privacy's sharing keys. Constructing the
+			// client starts no loop: this process still runs no org push.
+			orgClient, orgCleanup, oerr := dashboardOrgClient(cmd.Context(), cfg, configPath)
+			if oerr != nil {
+				slog.Default().Warn("dashboard: the organization client is not wired", "err", oerr)
+			} else if orgCleanup != nil {
+				defer orgCleanup()
+			}
+			opts := withInstallSignals(nodeDashboardOptions(nodeDashboardDeps{
 				Ctx: cmd.Context(), Cfg: cfg, ConfigPath: configPath, ResolvedConfigPath: resolvedConfigPath,
 				DB: database, Surfaces: surfaces, Remote: remoteCtrl, Governance: ngov,
 				ProcessArchive: processArchive,
@@ -94,7 +128,15 @@ func newDashboardCmd() *cobra.Command {
 				// No push loop runs in this process, so an enrolment's
 				// outcome says a daemon start is needed.
 				EnrolManager: enrolManagerFor(resolvedConfigPath, false, ngov),
-			})))
+			}))
+			// Assign the concrete client only when present, so Options.OrgClient
+			// stays a nil interface on a solo-local install (as in start.go).
+			if orgClient != nil {
+				opts.OrgClient = orgClient
+				opts.Requests = orgClient
+				opts.Messages = orgClient
+			}
+			server, err := dashboard.New(opts)
 			if err != nil {
 				return err
 			}
@@ -166,7 +208,7 @@ func newDashboardCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml")
-	cmd.Flags().IntVar(&port, "port", 8080, "Port to listen on (ignored if --addr is set)")
-	cmd.Flags().StringVar(&addr, "addr", "", "Listen address (e.g. 127.0.0.1:8080)")
+	cmd.Flags().IntVar(&port, "port", 8081, "Port to listen on (ignored if --addr is set)")
+	cmd.Flags().StringVar(&addr, "addr", "", "Listen address (e.g. 127.0.0.1:8081)")
 	return cmd
 }

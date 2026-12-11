@@ -30,7 +30,7 @@ mvn -q -f /path/to/sdk/java install -DskipTests
 <dependency>
   <groupId>app.superbased</groupId>
   <artifactId>superbased-sdk</artifactId>
-  <version>0.4.0</version>
+  <version>0.5.0</version>
 </dependency>
 ```
 
@@ -92,7 +92,8 @@ public class Bot {
     try (AttributeScope who = Superbased.propagateAttributes(
             TraceAttributes.builder().user("alice").sessionId("s-42").tenant("acme").build());
          SbSpan turn = Superbased.agentSpan("support-agent").start()) {
-      Verdict v = Superbased.admit("What is your return window?");
+      Verdict v = Superbased.admit("What is your return window?",
+          AdmitOptions.builder().model("gpt-5-nano").build());
       if (!v.allowed()) {
         return;
       }
@@ -140,10 +141,13 @@ services.
 which the SDK finds by asking this machine). `diagnostics()` says what was
 chosen and why, and what is missing.
 
-**admit().** `Superbased.admit(text)` asks the admission policy before the
-agent runs and returns a `Verdict`. It never throws: no decision admits (or
-denies with `failClosed(true)`), is counted (`admission_degraded`) and is
-warned about once a minute per cause, naming the fix.
+**admit().** `Superbased.admit(text, options)` asks the admission policy
+before the agent runs and returns a `Verdict`. Name the model the call runs
+on (`AdmitOptions.builder().model("gpt-5-nano")`): a policy that allows only
+some models (`allow.models`) refuses a check that names none. It never
+throws: no decision admits (or denies with `failClosed(true)`), is counted
+(`admission_degraded`) and is warned about once a minute per cause, naming
+the fix.
 
 **Scores and feedback.** `score(name, value)` and `feedback(value)`: a
 number, a boolean or a short label, on the current trace (pass
@@ -284,6 +288,54 @@ try {
 `PlanRefusalException.parse(status, body, headers)` reads a refusal from any
 HTTP answer, and returns null for anything else.
 
+## Sandboxes (beta)
+
+Run code your app or its model wrote in a sandbox, not on your machine. This
+is beta and off by default on the node: a person turns on the
+`apps.sandbox` component and a sandbox backend. The node picks the backend;
+the API names none.
+
+A person mints the app's token with
+`observer apps sandbox token mint <name>` (or on the dashboard). It is shown
+once. The app reads it from `SUPERBASED_APP_TOKEN` (or
+`Sandbox.Options.appToken`); an app never asks for a token itself. The node is
+`SUPERBASED_NODE_URL`, else `http://127.0.0.1:8081`, and it must be this
+machine (`127.0.0.1`, `::1` or `localhost`): any other address throws
+`node_not_loopback` before a call is made, so the token never leaves the
+machine.
+
+```java
+Sandbox sb = Sandbox.local();
+try (Sandbox.Box box = sb.create(new Sandbox.CreateOptions().profile("py-data").ttlSeconds(600))) {
+  box.writeFiles(List.of(Sandbox.File.text("main.py", "open('out.txt','w').write(str(6*7))")));
+  Sandbox.RunResult r =
+      box.run(Sandbox.Command.argv("python3", "main.py"), new Sandbox.RunOptions().env(Map.of("GREETING", "hi")));
+  Sandbox.FileContent f = box.readFile("out.txt"); // f.text(), f.size(): the whole file
+  box.extend(900);
+} // close() deletes the box, once
+
+Sandbox.RunResult one = sb.runCode("print(42)", new Sandbox.RunCodeOptions().runtime("python"));
+System.out.print(one.stdout());
+```
+
+`runStream` gives each stdout and stderr chunk to a callback as it comes and
+returns the whole result. `readFile` answers the whole file: the node never
+cuts one, and a file over the asked maximum (default and ceiling 4 MiB) is
+refused with `too_large` (HTTP 413). A result's `exitCode()` is -1 when no
+exit status was read (the command never started). A create waits up to 6
+minutes (a cold image pull is slow) and a run its wall-clock limit (600 s when
+none is given) plus 60 s.
+
+A refused or failed call throws `Sandbox.SandboxException` with `code()`,
+`status()` and `getMessage()`: the node's own code (`sandbox_off`,
+`quota_exceeded`, `lifetime_cap`, `not_found` for a box that is gone,
+`too_large`, ...), or `no_app_token`, `node_not_loopback`, `node_unreachable`
+(start Observer with `observer start`), `timeout` (the SDK's own wait ran
+out), `bad_request` (an environment name a command cannot take) and
+`sandbox_unsupported` (an older Observer). The token is
+only sent in the `Authorization` header and never appears in an exception or
+in `toString()`.
+
 ## Build and test
 
 ```bash
@@ -315,6 +367,7 @@ attribute-key list; `ApiTest` covers the rest. The contract directory is
 - One first-trace line on stderr with the dashboard link, on a terminal
   only.
 - Also in 0.2.0: the AI gateway helpers and the plan refusals (above).
+- Sandboxes (beta): `Sandbox` and `Sandbox.Box` (above).
 
 ## Publishing (not done yet)
 

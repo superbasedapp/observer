@@ -34,6 +34,7 @@ import (
 func init() {
 	hostedCredSetupHook = credSetup
 	hostedCredTeardownHook = credTeardown
+	hostedCredAdoptHook = credAdopt
 	hostedCredEnvHook = credEnv
 	hostedCredInBoxKeysHook = credInBoxKeys
 	hostedCredStampHook = credStamp
@@ -119,7 +120,7 @@ func credSetupHomeRelay(plan hostedPlanFile) error {
 	}
 	now := credNow()
 	rec := credNewRecord(plan.RunID, vocab.CustodyHomeRelay, sentinels)
-	rec.CreatedAt, rec.Expires = now, now.Add(time.Duration(plan.TimeoutMinutes)*time.Minute+10*time.Minute)
+	rec.CreatedAt, rec.Expires = now, now.Add(plan.life()+10*time.Minute)
 	if err := credWriteRecord(plan.ObserverDir, rec); err != nil {
 		return fmt.Errorf("the run's injection record: %w", err)
 	}
@@ -161,6 +162,21 @@ func credTeardown(plan hostedPlanFile) {
 	_ = os.Remove(p)
 	if _, err := os.Lstat(p); !errors.Is(err, fs.ErrNotExist) {
 		slog.Default().Warn("terminal_sandbox: the run's credential record could not be removed", "run", plan.RunID)
+	}
+}
+
+// credAdopt extends a held run's record to until, for its re-adoption (the
+// helper that ran the setup kept the record at the hold; the adopter mints
+// its own relay token from it, credStateFor). A record that already lasts
+// longer, or none, is left as it is.
+func credAdopt(plan hostedPlanFile, until time.Time) {
+	rec, err := credReadRecord(plan.ObserverDir, plan.RunID)
+	if err != nil || !until.After(rec.Expires) {
+		return
+	}
+	rec.Expires = until
+	if err := credWriteRecord(plan.ObserverDir, rec); err != nil {
+		slog.Default().Warn("terminal_sandbox: the re-adopted run's credential record could not be extended", "run", plan.RunID, "err", err)
 	}
 }
 

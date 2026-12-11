@@ -755,16 +755,39 @@ func (s *Store) GetCursor(ctx context.Context, sourceFile string) (int64, error)
 type CursorEntry struct {
 	SourceFile string
 	ByteOffset int64
+	// LastParsed is when the cursor last moved (SetCursor / RewindCursor
+	// stamp it on every write). Only ListCursorsWithLastParsed fills it;
+	// ListCursors leaves it zero, as does a stored stamp that cannot be
+	// read. The watcher's poll planner uses it once, at start, to treat
+	// files parsed in the hour before the daemon started as active.
+	LastParsed time.Time
 }
 
-// ListCursors returns every parse_cursors row. Order is unspecified.
+// ListCursors returns every parse_cursors row's file and offset (LastParsed
+// stays zero). Order is unspecified.
 //
 // Used by the watcher's poll fallback to re-stat known session files
 // and recover from fsnotify Write events dropped on busy filesystems
 // (notably WSL2/NTFS, where fsnotify is documented to be lossy).
 func (s *Store) ListCursors(ctx context.Context) ([]CursorEntry, error) {
-	rows, err := s.db.QueryContext(ctx,
-		`SELECT source_file, byte_offset FROM parse_cursors`)
+	return s.listCursors(ctx, false)
+}
+
+// ListCursorsWithLastParsed is ListCursors plus each row's last_parsed
+// stamp. The poller calls it for its first load only, so the stamps of
+// thousands of rows are not read and parsed on every tick.
+func (s *Store) ListCursorsWithLastParsed(ctx context.Context) ([]CursorEntry, error) {
+	return s.listCursors(ctx, true)
+}
+
+// listCursors is the one query behind ListCursors and
+// ListCursorsWithLastParsed.
+func (s *Store) listCursors(ctx context.Context, withLastParsed bool) ([]CursorEntry, error) {
+	q := `SELECT source_file, byte_offset FROM parse_cursors`
+	if withLastParsed {
+		q = `SELECT source_file, byte_offset, last_parsed FROM parse_cursors`
+	}
+	rows, err := s.db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("store.ListCursors: %w", err)
 	}
@@ -772,8 +795,21 @@ func (s *Store) ListCursors(ctx context.Context) ([]CursorEntry, error) {
 	var out []CursorEntry
 	for rows.Next() {
 		var c CursorEntry
-		if err := rows.Scan(&c.SourceFile, &c.ByteOffset); err != nil {
+		if !withLastParsed {
+			if err := rows.Scan(&c.SourceFile, &c.ByteOffset); err != nil {
+				return nil, fmt.Errorf("store.ListCursors: %w", err)
+			}
+			out = append(out, c)
+			continue
+		}
+		var lastParsed sql.NullString
+		if err := rows.Scan(&c.SourceFile, &c.ByteOffset, &lastParsed); err != nil {
 			return nil, fmt.Errorf("store.ListCursors: %w", err)
+		}
+		if lastParsed.Valid {
+			// A stamp that does not parse stays zero: the caller treats it
+			// as "not recently parsed", never as an error.
+			c.LastParsed, _ = time.Parse(time.RFC3339Nano, lastParsed.String)
 		}
 		out = append(out, c)
 	}
@@ -2445,6 +2481,8 @@ func (s *Store) ingest(ctx context.Context, events []models.ToolEvent, tokens []
 						return result, err
 					}
 				}
+				// Only a genuinely NEW row counts and evaluates: a re-scanned
+				// event (inserted is false) was evaluated when it first landed.
 				if inserted {
 					result.ActionsInserted++
 					if s.guard != nil {
@@ -2860,9 +2898,9 @@ func (s *Store) ingest(ctx context.Context, events []models.ToolEvent, tokens []
 			// Desktop alerts ([guard.alerts]) fire after persistence —
 			// MaybeAlert applies the min_severity threshold itself, so
 			// flag-noise stays off the operator's screen.
-			for i := range verdicts {
-				s.guard.MaybeAlert(verdicts[i])
-			}
+			// One batch = one watcher pass over a file: identical findings
+			// group into one notification, capped per batch (FLOOD-2026-10-17).
+			s.guard.MaybeAlertBatch(verdicts)
 		}
 	}
 

@@ -46,7 +46,8 @@ func newAppsCLIEnv(t *testing.T) *appsCLIEnv {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("USERPROFILE", dir)
-	e := &appsCLIEnv{cfgPath: writeAppsTestConfig(t, dir, appsFreeAddr(t), appsFreeAddr(t), false)}
+	recv := appsFreeAddrs(t, 2)
+	e := &appsCLIEnv{cfgPath: writeAppsTestConfig(t, dir, recv[0], recv[1], false)}
 	e.dbPath = filepath.Join(dir, ".observer", "observer.db")
 	saved := struct {
 		resolve func(context.Context, string) daemonTarget

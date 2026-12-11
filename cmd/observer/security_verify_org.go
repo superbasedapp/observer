@@ -53,8 +53,8 @@ const verifyOrgMaxWait = 1800
 
 // addVerifyOrgFlags adds the org mode flags to `verify`.
 func addVerifyOrgFlags(f *pflag.FlagSet, o *securityVerifyOpts) {
-	f.StringVar(&o.orgPolicy, "org-policy", "", "the org's signed CI policy (written by `verify fetch`, outside the repository under test); replaces --policy")
-	f.StringVar(&o.orgLookup, "org-lookup", "", "the org's signed change record lookup answer (written by `verify fetch`); absent: the commits read only their notes")
+	f.StringVar(&o.orgPolicy, "org-policy", "", "the org's signed CI policy (written by 'verify fetch', outside the repository under test); replaces --policy")
+	f.StringVar(&o.orgLookup, "org-lookup", "", "the org's signed change record lookup answer (written by 'verify fetch'); absent: the commits read only their notes")
 	f.StringVar(&o.orgKey, "org-key", "", "the org's CI signing public key (base64 Ed25519), pinned in the protected workflow")
 	f.StringVar(&o.orgID, "org-id", "", "the org id the documents must name")
 	f.Int64Var(&o.minPolicyVersion, "min-policy-version", 0, "refuse an org policy older than this version (a rollback floor)")
@@ -354,7 +354,7 @@ Exit codes: 0 fetched (the lookup may still be missing: a warning says so),
 	}
 	f := cmd.Flags()
 	f.StringVar(&o.orgURL, "org-url", "", "the org server's base URL (https)")
-	f.StringVar(&o.commits, "commits", "", "the lookup request `verify commits` wrote")
+	f.StringVar(&o.commits, "commits", "", "the lookup request 'verify commits' wrote")
 	f.StringVar(&o.policyOut, "policy-out", "", "write the signed CI policy here")
 	f.StringVar(&o.lookupOut, "lookup-out", "", "write the signed lookup answer here")
 	f.StringVar(&o.credentialEnv, "credential-env", o.credentialEnv, "the environment variable holding the CI credential")

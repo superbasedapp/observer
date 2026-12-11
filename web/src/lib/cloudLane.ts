@@ -184,10 +184,23 @@ export function groupCloudTwins<T extends TwinRow>(rows: readonly T[]): T[] {
   return out;
 }
 
-/** offMachineSessions: a project's all-time sessions that ran in a vendor cloud or on a worker. */
+/** OFF_MACHINE_ORDER: the off-machine locations, in the order the Projects badge prefers. */
+const OFF_MACHINE_ORDER = ["vendor_cloud", "customer_worker", "hosted_sandbox"] as const;
+
+/** isOffMachine: a place that is not this machine (a vendor cloud, a worker, a hosted sandbox). */
+export function isOffMachine(location: string | undefined): boolean {
+  return (OFF_MACHINE_ORDER as readonly string[]).includes(location ?? "");
+}
+
+/** offMachineLead: the off-machine location the Projects badge names, the first with sessions. */
+export function offMachineLead(mix: Partial<Record<string, number>> | undefined): (typeof OFF_MACHINE_ORDER)[number] {
+  return OFF_MACHINE_ORDER.find((l) => (mix?.[l] ?? 0) > 0) ?? "customer_worker";
+}
+
+/** offMachineSessions: a project's all-time sessions that ran in a vendor cloud, on a worker or in a hosted sandbox. */
 export function offMachineSessions(mix: Partial<Record<string, number>> | undefined): number {
   if (!mix) return 0;
-  return (mix.vendor_cloud ?? 0) + (mix.customer_worker ?? 0);
+  return (mix.vendor_cloud ?? 0) + (mix.customer_worker ?? 0) + (mix.hosted_sandbox ?? 0);
 }
 
 // ---------- Spend split: the folded total by where it ran (lane CA-C1) ----------

@@ -14,5 +14,5 @@
 // The package is a pure leaf: standard library only, no I/O, no state. It
 // keys on the model id (a capability of the model), never on a provider name
 // or a base URL. It is distinct from internal/modelfamily, the closed
-// model_family vocabulary the egress aggregate shares.
+// model_family vocabulary (structural insights, routing tiers).
 package modelsampling

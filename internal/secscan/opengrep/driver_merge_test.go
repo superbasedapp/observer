@@ -63,6 +63,36 @@ func TestFullScanClosesOnlyWhenComplete(t *testing.T) {
 	}
 }
 
+// TestKeepAllResultsLiftsTheResultCap: a scan whose output holds more than sarif.MaxResults
+// results keeps every one when the env says so (the box assessment's scan keeps every
+// finding), and is a complete run: nothing is cut, so the files it read are closable.
+// Without the option the result cap is what it always was.
+func TestKeepAllResultsLiftsTheResultCap(t *testing.T) {
+	many := make([][3]string, sarif.MaxResults+250)
+	for i := range many {
+		many[i] = [3]string{"python.sql-string-concat", "b.py", strconv.Itoa(i + 1)}
+	}
+	run := func(keepAll bool) (secscan.Result, Scanned) {
+		f := newFake(t)
+		f.results = many
+		env := f.env(&extruntest.Executor{}, &memState{})
+		env.KeepAllResults = keepAll
+		res, scanned, err := New(env).ScanFiles(context.Background(), full())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res, scanned
+	}
+	res, scanned := run(false)
+	if len(res.Findings) != sarif.MaxResults || !res.Coverage.Truncated || len(scanned.Files) != 0 {
+		t.Fatalf("default: %d findings, truncated %v, closable %v; want %d, truncated and nothing closable", len(res.Findings), res.Coverage.Truncated, scanned.Files, sarif.MaxResults)
+	}
+	res, scanned = run(true)
+	if len(res.Findings) != len(many) || res.Coverage.Truncated || len(scanned.Files) == 0 {
+		t.Fatalf("keep all: %d findings, truncated %v, closable %v; want %d, not truncated and closable files", len(res.Findings), res.Coverage.Truncated, scanned.Files, len(many))
+	}
+}
+
 // TestLinkedWorktreeScansTheCheckout (audit finding 2): a run of a linked
 // worktree reads the worktree's checkout, records its findings on the
 // project (the main repository) and closes nothing.

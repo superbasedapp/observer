@@ -9,7 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/marmutapp/superbased-observer/internal/dpop/jose"
 )
@@ -73,8 +76,58 @@ type MintOptions struct {
 	// token to that credential's invalidation floor (§4.6). "" = no
 	// credential subject: the claim is omitted.
 	CredentialID string
+	// Email and Name are the member's profile claims (email, name), stamped
+	// only on a token for an external resource that labels its users by
+	// them. "" omits the claim. Each is bounded (MaxEmailBytes,
+	// MaxNameBytes) and carries no control character.
+	Email, Name string
 	// TargetBytes overrides AccessTokenTargetBytes (tests).
 	TargetBytes int
+}
+
+// MaxEmailBytes and MaxNameBytes bound the profile claims.
+const (
+	MaxEmailBytes = 320
+	MaxNameBytes  = 256
+)
+
+// validProfileClaim reports whether v fits within limit bytes and carries
+// no control character.
+func validProfileClaim(v string, limit int) bool {
+	if len(v) > limit || !utf8.ValidString(v) {
+		return false
+	}
+	for _, r := range v {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkMintOptions refuses a sender binding that is not exactly one of jkt
+// or x5t#S256, and a profile claim over its bound or carrying a control
+// character.
+func checkMintOptions(o MintOptions) error {
+	if !validProfileClaim(o.Email, MaxEmailBytes) || !validProfileClaim(o.Name, MaxNameBytes) {
+		return fmt.Errorf("agentid.Mint: email must be at most %d bytes and name at most %d, with no control characters", MaxEmailBytes, MaxNameBytes)
+	}
+	if o.Cnf != nil && (o.Cnf.JKT == "") == (o.Cnf.X5TS256 == "") {
+		return errors.New("agentid.Mint: cnf must carry exactly one of jkt or x5t#S256")
+	}
+	return nil
+}
+
+// ProfileClaim prepares a stored profile label (an email or display name)
+// for its claim: surrounding space trimmed, and dropped ("" omits the claim)
+// when it exceeds limit bytes, is not valid UTF-8 or carries a control
+// character. It never truncates.
+func ProfileClaim(v string, limit int) string {
+	v = strings.TrimSpace(v)
+	if !validProfileClaim(v, limit) {
+		return ""
+	}
+	return v
 }
 
 // Mint issues an RFC 9068 at+jwt for p with exact single audience aud. The
@@ -169,8 +222,8 @@ func buildClaims(p Principal, aud string, ttl time.Duration, grants []GrantDetai
 		// a principal with no node actor, is never signed (P11(e)).
 		return Claims{}, errors.New("agentid.Mint: sbo_project_hash needs a well-formed hash on a relay (node) principal")
 	}
-	if o.Cnf != nil && (o.Cnf.JKT == "") == (o.Cnf.X5TS256 == "") {
-		return Claims{}, errors.New("agentid.Mint: cnf must carry exactly one of jkt or x5t#S256")
+	if err := checkMintOptions(o); err != nil {
+		return Claims{}, err
 	}
 	sub := p.User.ID
 	if sub == "" {
@@ -226,6 +279,7 @@ func buildClaims(p Principal, aud string, ttl time.Duration, grants []GrantDetai
 		Jti: jti, Iat: iat, Nbf: iat, Exp: now.Add(ttl).Unix(),
 		Amr: p.AMR, Acr: p.Acr, AuthTime: p.AuthTime,
 		SboTeamIDs: copyTeams(p.TeamIDs), SboTeamOverflow: p.TeamsOverflow, SboProjectHash: p.ProjectHash,
+		Email: o.Email, Name: o.Name,
 	}, nil
 }
 

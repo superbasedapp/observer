@@ -288,6 +288,15 @@ type Options struct {
 	// admission and obs synthesis treat the request like fixed-upstream
 	// coding-agent traffic. A same-id Upstreams lane wins.
 	AgentUpstreams map[string]string
+	// ZenPassThrough turns on the keyless OpenCode Zen pass-through
+	// (passthrough.go, internal/zenpass): a CONNECT to a zenpass.Hosts row
+	// is tunnelled unopened, and a tunnel to the Zen API host is recorded as
+	// a free Zen call. Off: every CONNECT is refused.
+	ZenPassThrough bool
+	// ZenPassThroughDial dials a pass-through tunnel's destination; nil is
+	// the default dialer, which refuses any address that is not public
+	// (internal/ipclass). Tests point it at a local server.
+	ZenPassThroughDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// AutoDefaultLane names the [proxy.upstreams] lane id the virtual
 	// "auto" /up/auto/<path> lane (Phase 2, gateway config plane spec)
 	// forwards to when the request's top-level model carries no matching
@@ -715,6 +724,9 @@ type Proxy struct {
 	localUpstreams map[string]*url.URL
 	// agentUpstreams is Options.AgentUpstreams parsed (immutable after New).
 	agentUpstreams map[string]*url.URL
+	// zenPass is Options.ZenPassThrough; zenDial its dialer.
+	zenPass bool
+	zenDial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// routeLanes are the node-local route lanes managed route maintenance
 	// installs (routelanes.go). Hot: SetRouteLanes swaps the whole map.
 	routeLanes atomic.Pointer[map[string]*url.URL]
@@ -982,6 +994,8 @@ func New(opts Options) (*Proxy, error) {
 		reliability:         opts.Reliability,
 		localUpstreams:      localUpstreams,
 		agentUpstreams:      agentUpstreams,
+		zenPass:             opts.ZenPassThrough,
+		zenDial:             opts.ZenPassThroughDial,
 		keyPools:            buildKeyPools(opts.KeyPools),
 		guard:               opts.Guard,
 		obsSink:             opts.ObsSink,
@@ -1501,6 +1515,12 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	// path supports (see healthzPath's doc comment on why it can't collide).
 	if r.URL.Path == healthzPath {
 		serveHealthz(w, r)
+		return
+	}
+	// The keyless OpenCode Zen pass-through (passthrough.go): a CONNECT has
+	// no path, so it is judged by its own table before anything else.
+	if r.Method == http.MethodConnect {
+		p.serveConnect(w, r)
 		return
 	}
 

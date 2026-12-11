@@ -39,7 +39,7 @@ func newCommandCodeCmd() *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:     "command-code [-- commandcode-args...]",
-		Aliases: []string{"commandcode"},
+		Aliases: launcherAliases("command-code"),
 		Short:   "Launch Command Code; with --continue-from, seed a handover as its initial message",
 		Long: "Wraps Command Code (`commandcode`, npm package `command-code`).\n" +
 			"This launcher is NON-PROXIED - Command Code's API-URL knob points at\n" +
@@ -181,7 +181,7 @@ func newCommandCodeCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml); used to resolve the source session for --continue-from")
-	cmd.Flags().StringVar(&binPath, "commandcode-path", "", "Path to the commandcode binary (default: resolve `commandcode` on PATH)")
+	cmd.Flags().StringVar(&binPath, "commandcode-path", "", "Path to the commandcode binary (default: resolve 'commandcode' on PATH)")
 	cmd.Flags().StringVar(&continueFrom, "continue-from", "", "Session id to continue from: distill a handover from that session and seed it as commandcode's initial message (delivery=inject_prompt, launched non-proxied). See observer handoff --help.")
 	cmd.Flags().StringVar(&carry, "carry", "", "Carry mode for --continue-from: metadata|distilled|distilled_tail|full|full_cache (default from [handoff] config)")
 	cmd.Flags().IntVar(&fromMessage, "from-message", 0, "With --continue-from: fork after this 1-based transcript message (default: last message)")

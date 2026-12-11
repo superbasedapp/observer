@@ -32,13 +32,12 @@ const none: ConsentInputs = {
   grant: null,
   signInSeed: null,
   devcontainer: null,
-  aggregate: null,
 };
 const byId = (rows: ReturnType<typeof consentRows>, id: string) => rows.find((r) => r.id === id)!;
 
 test("consentRows: a failed read is unreadable, never not given", () => {
   const rows = consentRows(none, label);
-  for (const id of ["org-enrichment", "cloud", "package-checks", "osv-download", "change-records", "org-grant", "sandbox-sign-in-seed", "devcontainer", "community-sharing"]) {
+  for (const id of ["org-enrichment", "cloud", "package-checks", "osv-download", "change-records", "org-grant", "sandbox-sign-in-seed", "devcontainer"]) {
     assert.equal(byId(rows, id).state, "unreadable", id);
   }
   // Per-directory and per-workspace consents have no list route.
@@ -92,7 +91,7 @@ test("consentRows: package checks withdraw unless the org decides", () => {
   assert.equal(off.some((r) => r.id === "private-package-names"), false);
 });
 
-test("consentRows: records, grant, seed, dev container and aggregate", () => {
+test("consentRows: records, grant, seed and dev container", () => {
   const rows = consentRows(
     {
       ...none,
@@ -106,7 +105,6 @@ test("consentRows: records, grant, seed, dev container and aggregate", () => {
       grant: { state: "governed", granted_at: "g", org_display: "Acme" },
       signInSeed: ["codex"],
       devcontainer: false,
-      aggregate: { enabled: true, status: "schema_changed" },
     },
     label,
   );
@@ -116,14 +114,9 @@ test("consentRows: records, grant, seed, dev container and aggregate", () => {
   assert.match(byId(rows, "org-grant").detail!, /Acme/);
   assert.equal(byId(rows, "sandbox-sign-in-seed").detail, "Always copied for: codex");
   assert.equal(byId(rows, "devcontainer").state, "not_given");
-  assert.equal(byId(rows, "community-sharing").state, "not_given");
-  assert.match(byId(rows, "community-sharing").detail!, /paused/);
   const ng = consentRows({ ...none, grant: { state: "ungoverned" }, provenance: { consents: [] } }, label);
   assert.equal(byId(ng, "org-grant").state, "not_given");
   assert.equal(byId(ng, "change-records").state, "not_given");
-  const valid = consentRows({ ...none, aggregate: { enabled: true, status: "valid", consented_at: "c" } }, label);
-  assert.equal(byId(valid, "community-sharing").state, "given");
-  assert.equal(byId(valid, "community-sharing").since, "c");
 });
 
 test("accounts: label and multi-account flag", () => {
@@ -242,11 +235,10 @@ test("integration summary counts only tools found and only probes that exist", (
   assert.equal(probeWords({ registered: false, no_hooks: true }), "no hook surface");
 });
 
-test("consentRows: community sharing not in this build is never agreed", () => {
-  const rows = consentRows({ ...none, aggregate: { available: false, enabled: false } }, label);
-  const row = rows.find((r) => r.id === "community-sharing");
-  assert.equal(row?.state, "not_given");
-  assert.equal(row?.detail, "Not in this build");
+test("consentRows: the retired community sharing row is gone", () => {
+  // The anonymous monthly totals were removed in v1.49.1 (decisions log
+  // L-476): no consent row for them, whatever the inputs.
+  assert.equal(consentRows(none, label).find((r) => r.id === "community-sharing"), undefined);
 });
 
 test("orgBudgetLine links Guard mode when a hard cap only warns on this machine", async () => {

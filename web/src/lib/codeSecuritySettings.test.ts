@@ -115,6 +115,7 @@ test("every row is complete and keyed under security.", () => {
     "Security.Assessments.TimeBoxRedTeamLocalMinutes",
     "Security.Assessments.TimeBoxAction",
     "Security.Assessments.BoundaryAudit",
+    "Security.Assessments.BoxExtraHosts",
     "Security.Assessments.EvidenceRetentionDays",
     "Security.Assessments.TMFrameworks",
     "Security.Assessments.TMMethodExtras",
@@ -147,6 +148,10 @@ test("every row is complete and keyed under security.", () => {
     "Security.Assessments.LLMRTAllowedHosts",
     "Security.Assessments.LLMRTRequestTimeoutSeconds",
     "Security.Assessments.LLMRTStopAfterErrors",
+    "Security.Assessments.BoxEnabled",
+    "Security.Assessments.BoxMinIsolation",
+    "Security.Assessments.BoxSteps",
+    "Security.Assessments.BoxScanMinutes",
     "Security.Licenses.Deny",
     "Security.Licenses.Allow",
     "Security.Licenses.Unknown",
@@ -205,6 +210,7 @@ test("a row shows only while its owning component is active", () => {
     "security.assessments.time_box_red_team_local_minutes",
     "security.assessments.time_box_action",
     "security.assessments.boundary_audit",
+    "security.assessments.box_extra_hosts",
     "security.assessments.evidence_retention_days",
     "security.assessments.tm_frameworks",
     "security.assessments.tm_method_extras",
@@ -237,6 +243,10 @@ test("a row shows only while its owning component is active", () => {
     "security.assessments.llmrt_allowed_hosts",
     "security.assessments.llmrt_request_timeout_seconds",
     "security.assessments.llmrt_stop_after_errors",
+    "security.assessments.box_enabled",
+    "security.assessments.box_min_isolation",
+    "security.assessments.box_steps",
+    "security.assessments.box_scan_minutes",
   ];
   const root = ["security.retention.days", ...scanning, "security.mcp.tools", "security.statusline.segment", "security.notify.critical", ...assessments];
   assert.deepEqual(keys(codeSecurityRows(v([["security", "active"]]), all)), root);
@@ -522,4 +532,30 @@ test("the editor's draft: nothing typed shows the held list, a problem is said o
   assert.equal(many.canSave, false);
   // A list that was saved by hand and is over the limit is not blamed until it is changed.
   assert.equal(codeSecurityHostsDraft(Array.from({ length: 17 }, (_, i) => `h${i}.example.org`), null).problem, "");
+});
+
+test("the box assessment's four rows follow the LLM red team's; the switch is off by default and the strictest isolation is the default", () => {
+  const keys = CODE_SECURITY_SETTINGS.map((r) => r.key);
+  const at = keys.indexOf("security.assessments.box_enabled");
+  assert.equal(keys[at - 1], "security.assessments.llmrt_stop_after_errors");
+  assert.equal(keys.slice(at).filter((k) => k.startsWith("security.assessments.box_")).length, 4);
+  const row = (k: string) => CODE_SECURITY_SETTINGS.find((r) => r.key === `security.assessments.${k}`)!;
+  assert.equal(row("box_enabled").defaultValue, false);
+  assert.deepEqual(row("box_enabled").values, [true, false]);
+  assert.equal(row("box_min_isolation").defaultValue, "hw_vm");
+  assert.deepEqual(row("box_min_isolation").values, ["container", "userspace_kernel", "hw_vm"]);
+  // The step list is a preset list: the default is the first preset, the same array.
+  const steps = row("box_steps");
+  assert.equal(steps.values[0], steps.defaultValue);
+  assert.deepEqual(steps.defaultValue, ["sast", "secrets"]);
+  assert.deepEqual(steps.values, [["sast", "secrets"], ["sast"]]);
+  assert.equal(codeSecurityOptionLabel(steps, ["sast", "secrets"]), "Code rules and secrets in files (default)");
+  assert.equal(codeSecurityOptionLabel(steps, ["sast"]), "Code rules only");
+  assert.equal(row("box_scan_minutes").defaultValue, 15);
+  assert.deepEqual(row("box_scan_minutes").values, [5, 10, 15, 30, 45, 60]);
+  // The copy rules: the words name no command, config key or backend.
+  for (const k of ["box_enabled", "box_min_isolation", "box_steps", "box_scan_minutes"]) {
+    assert.doesNotMatch(row(k).help, /observer config|config\.toml|box_|security\.assessments|sandhold/i, k);
+    assert.doesNotMatch(row(k).help, /\u2014/, k);
+  }
 });

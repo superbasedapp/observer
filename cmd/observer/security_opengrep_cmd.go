@@ -722,14 +722,10 @@ func newCodeRulesCmd() *cobra.Command {
 			}
 			defer e.cleanup()
 			w := cmd.OutOrStdout()
-			p := e.pack.Pack
-			fmt.Fprintf(w, "%s %s (%s), licence %s\n", p.Manifest.ID, p.Version(), e.pack.Source, p.Manifest.Licence)
-			for _, r := range p.Manifest.Rules {
-				prec := "no precision figure (flag only)"
-				if r.Precision != nil {
-					prec = fmt.Sprintf("precision %.2f, Wilson lower %.2f of %d (%s)", r.Precision.Figure, r.Precision.WilsonLower, r.Precision.Denominator, map[bool]string{true: "may block", false: "flag only"}[r.BlockingEligible()])
-				}
-				fmt.Fprintf(w, "  %-36s %-6s %-8s %s [%s] %s\n", r.ID, r.Severity, r.CWE, strings.Join(r.Languages, ","), r.Category, prec)
+			l := codeRulesListing(e)
+			fmt.Fprintf(w, "%s %s (%s), licence %s\n", l.ID, l.Version, l.Source, l.Licence)
+			for _, r := range l.Rules {
+				fmt.Fprintf(w, "  %-36s %-6s %-8s %s [%s] %s\n", r.ID, r.Severity, r.CWE, strings.Join(r.Languages, ","), r.Category, r.Precision)
 			}
 			return nil
 		},
@@ -745,26 +741,94 @@ func newCodeRulesCmd() *cobra.Command {
 				return err
 			}
 			defer e.cleanup()
-			if e.managed {
-				return errors.New("a managed node takes rule packs only from its org mirror (not built yet); nothing was imported")
-			}
-			p, err := importCodePack(args[0], codeRulesStore(e.resolved), codeRulesTrust())
+			res, err := codeRulesImport(e, args[0])
 			if err != nil {
 				return err
 			}
-			chosen, err := loadCodePack(codeRulesStore(e.resolved), codeRulesTrust())
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "installed %s %s (digest %s); in use: %s %s (%s)\n", p.Manifest.ID, p.Version(), p.Digest(), chosen.Pack.Manifest.ID, chosen.Pack.Version(), chosen.Source)
-			if chosen.Note != "" {
-				fmt.Fprintln(cmd.OutOrStdout(), "note:", chosen.Note)
+			fmt.Fprintf(cmd.OutOrStdout(), "installed %s %s (digest %s); in use: %s %s (%s)\n", res.InstalledID, res.InstalledVersion, res.Digest, res.InUseID, res.InUseVersion, res.InUseSource)
+			if res.Note != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), "note:", res.Note)
 			}
 			return nil
 		},
 	}
 	cmd.AddCommand(list, imp)
 	return cmd
+}
+
+// codeRuleRow is one rule of the pack in use, as `security code rules list`
+// prints it.
+type codeRuleRow struct {
+	ID        string   `json:"id"`
+	Severity  string   `json:"severity"`
+	CWE       string   `json:"cwe"`
+	Languages []string `json:"languages"`
+	Category  string   `json:"category"`
+	// Precision is the rule's precision line in words.
+	Precision string `json:"precision"`
+	MayBlock  bool   `json:"may_block"`
+}
+
+// codeRulesList is the pack in use and its rules.
+type codeRulesList struct {
+	ID      string        `json:"id"`
+	Version string        `json:"version"`
+	Source  string        `json:"source"`
+	Licence string        `json:"licence"`
+	Note    string        `json:"note,omitempty"`
+	Rules   []codeRuleRow `json:"rules"`
+}
+
+// codeRulesListing is `security code rules list`: the pack e uses and its
+// rules. The dashboard's GET /api/security/code/rules returns it.
+func codeRulesListing(e *codeEnv) codeRulesList {
+	p := e.pack.Pack
+	out := codeRulesList{ID: p.Manifest.ID, Version: p.Version(), Source: fmt.Sprint(e.pack.Source), Licence: p.Manifest.Licence, Note: e.pack.Note, Rules: []codeRuleRow{}}
+	for _, r := range p.Manifest.Rules {
+		prec := "no precision figure (flag only)"
+		mayBlock := false
+		if r.Precision != nil {
+			mayBlock = r.BlockingEligible()
+			prec = fmt.Sprintf("precision %.2f, Wilson lower %.2f of %d (%s)", r.Precision.Figure, r.Precision.WilsonLower, r.Precision.Denominator, map[bool]string{true: "may block", false: "flag only"}[mayBlock])
+		}
+		out.Rules = append(out.Rules, codeRuleRow{ID: r.ID, Severity: fmt.Sprint(r.Severity), CWE: r.CWE, Languages: r.Languages, Category: fmt.Sprint(r.Category), Precision: prec, MayBlock: mayBlock})
+	}
+	return out
+}
+
+// codeRulesImported is what an import installed and the pack now in use.
+type codeRulesImported struct {
+	InstalledID      string `json:"installed_id"`
+	InstalledVersion string `json:"installed_version"`
+	Digest           string `json:"digest"`
+	InUseID          string `json:"in_use_id"`
+	InUseVersion     string `json:"in_use_version"`
+	InUseSource      string `json:"in_use_source"`
+	Note             string `json:"note,omitempty"`
+}
+
+// errCodeRulesManaged refuses an import on a managed node.
+var errCodeRulesManaged = errors.New("a managed node takes rule packs only from its org mirror (not built yet); nothing was imported")
+
+// codeRulesImport is `security code rules import DIR`: it installs the
+// signed pack under dir (refused on a managed node) and reports the pack now
+// in use. The dashboard's POST /api/security/code/rules/import calls it.
+func codeRulesImport(e *codeEnv, dir string) (codeRulesImported, error) {
+	if e.managed {
+		return codeRulesImported{}, errCodeRulesManaged
+	}
+	p, err := importCodePack(dir, codeRulesStore(e.resolved), codeRulesTrust())
+	if err != nil {
+		return codeRulesImported{}, err
+	}
+	chosen, err := loadCodePack(codeRulesStore(e.resolved), codeRulesTrust())
+	if err != nil {
+		return codeRulesImported{}, err
+	}
+	return codeRulesImported{
+		InstalledID: p.Manifest.ID, InstalledVersion: p.Version(), Digest: fmt.Sprint(p.Digest()),
+		InUseID: chosen.Pack.Manifest.ID, InUseVersion: chosen.Pack.Version(), InUseSource: fmt.Sprint(chosen.Source), Note: chosen.Note,
+	}, nil
 }
 
 // opengrepInstallOffer is the guided install text: the vendor's own

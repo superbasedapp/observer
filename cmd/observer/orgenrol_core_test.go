@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
+
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/diag"
@@ -16,6 +18,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/orgclient"
 	"github.com/marmutapp/superbased-observer/internal/orgcontract"
 	"github.com/marmutapp/superbased-observer/internal/orgenrol"
+	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
 // T-642: runEnrolSequence is the ONE enrolment sequence `observer enroll` and
@@ -318,4 +321,75 @@ func TestEnrolWireBinaryWindowsCase(t *testing.T) {
 	if !samePathOn("windows", self, selfOther) || samePathOn("linux", self, selfOther) {
 		t.Fatal("samePathOn does not fold case on windows only")
 	}
+}
+
+// TestEnrolCleanupsRunOnBothRails (SH3 round 4 SHOULD 1): the enrol
+// cleanups run inside runEnrolSequence, so `observer org enroll` prints
+// their lines and Settings > Enrolment shows them as notes, never one rail
+// without the other; a cleanup that fails is a warning on both and never
+// fails the enrolment.
+func TestEnrolCleanupsRunOnBothRails(t *testing.T) {
+	saved := enrolCleanups
+	t.Cleanup(func() { enrolCleanups = saved })
+	calls := 0
+	enrolCleanups = []func(config.Config, *store.Enrolment) (string, error){
+		func(_ config.Config, enr *store.Enrolment) (string, error) {
+			calls++
+			return "Removed the thing made before " + enr.OrgID + ".", nil
+		},
+		func(config.Config, *store.Enrolment) (string, error) { return "", nil },
+		func(config.Config, *store.Enrolment) (string, error) {
+			return "", errors.New("the other thing was not removed; run: observer other disconnect")
+		},
+	}
+
+	t.Run("runEnrolSequence", func(t *testing.T) {
+		calls = 0
+		org := newEnrolFakeOrg(t, orgcontract.TenancyIndividual, nil)
+		b, cfgPath := enrolSequenceBundle(t, "[observer]\n")
+		seq, err := runEnrolSequence(context.Background(), b, cfgPath, org.url, idpTestEnrolCode, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []enrolCleanupLine{{text: "Removed the thing made before org-1."}, {text: "the other thing was not removed; run: observer other disconnect", warn: true}}
+		if calls != 1 || len(seq.cleaned) != 2 || seq.cleaned[0] != want[0] || seq.cleaned[1] != want[1] {
+			t.Fatalf("calls %d, cleaned %+v", calls, seq.cleaned)
+		}
+	})
+
+	t.Run("observer org enroll prints them", func(t *testing.T) {
+		calls = 0
+		org := newEnrolFakeOrg(t, orgcontract.TenancyIndividual, nil)
+		b, cfgPath := enrolSequenceBundle(t, "[observer]\n")
+		deps := enrolCmdDeps{
+			attachPolicy: attachPolicyNone,
+			bundle:       func(context.Context, string) (orgBundle, error) { return b, nil },
+		}
+		out, err := runAttachCmd([]string{org.url, idpTestEnrolCode, "--config", cfgPath, "--wire-clients=false"},
+			func() *cobra.Command { return newEnrollCmdWith(deps) })
+		if err != nil {
+			t.Fatalf("enroll: %v\n%s", err, out)
+		}
+		if calls != 1 || !strings.Contains(out, "\nRemoved the thing made before org-1.\n") || !strings.Contains(out, "Warn: the other thing was not removed") {
+			t.Fatalf("calls %d, output:\n%s", calls, out)
+		}
+	})
+
+	t.Run("Settings > Enrolment shows them as notes", func(t *testing.T) {
+		calls = 0
+		org := newEnrolFakeOrg(t, orgcontract.TenancyIndividual, nil)
+		d, _, _ := testEnrolDashboard(t)
+		out, err := d.Enrol(context.Background(), dashapi.EnrolRequest{Method: "code", OrgURL: org.url, Token: idpTestEnrolCode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var done, warned bool
+		for _, n := range out.Notes {
+			done = done || (n.Level == "info" && n.Text == "Removed the thing made before org-1.")
+			warned = warned || (n.Level == "warn" && strings.Contains(n.Text, "the other thing was not removed"))
+		}
+		if calls != 1 || !done || !warned {
+			t.Fatalf("calls %d, notes %+v", calls, out.Notes)
+		}
+	})
 }

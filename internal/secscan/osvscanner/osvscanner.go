@@ -77,6 +77,14 @@ type Env struct {
 	DBDir string
 	// Epochs are the installed ecosystems' epochs.
 	Epochs map[string]string
+	// Ecosystems narrows the databases the run requires to these osv-scanner
+	// ecosystems; nil requires every one (the machine's own scan). A caller
+	// that narrows it (a SandHold box, which holds only the databases the
+	// project's files need) writes only those ecosystems' canaries
+	// (depscan.CanaryFilesFor) and lists only their epochs: an ecosystem
+	// osv-scanner then finds a package of but holds no database for is an
+	// error line it cannot place, which fails the run's coverage (never clean).
+	Ecosystems []string
 	// CanaryDir holds depscan.CanaryFiles and the empty ConfigFile; the
 	// caller writes them.
 	CanaryDir string
@@ -117,6 +125,9 @@ func (d *Driver) resolve() (string, bool) {
 func (d *Driver) missingDatabases() []string {
 	var out []string
 	for _, eco := range depscan.OSVScannerEcosystems() {
+		if d.env.Ecosystems != nil && !slices.Contains(d.env.Ecosystems, eco) {
+			continue
+		}
 		if d.env.Epochs[eco] == "" {
 			out = append(out, eco)
 		}
@@ -260,6 +271,16 @@ var lockfileEcosystems = []struct{ pattern, eco string }{
 	{"renv.lock", "CRAN"},
 	{"conan.lock", "ConanCenter"},
 	{"vcpkg.json", "vcpkg"},
+}
+
+// LockfileEcosystem returns the OSV ecosystem a dependency file's base name
+// feeds, "" when the name is not one osv-scanner reads. A caller that holds only
+// some databases uses it to name the ones a project's files need.
+func LockfileEcosystem(name string) string {
+	if eco := lockfileEcosystem(name); depscan.OSVScannerReads(eco) {
+		return eco
+	}
+	return ""
 }
 
 // lockfileEcosystem returns the ecosystem a dependency file feeds, "" when

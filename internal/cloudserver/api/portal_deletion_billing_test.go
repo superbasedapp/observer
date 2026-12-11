@@ -11,6 +11,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/api"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/orgdeletion"
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
 )
 
 // portal_deletion_billing_test.go is ORGDEL-7 at the console and device
@@ -54,8 +55,11 @@ func TestPortalDeletionCancelsAccountSubscription(t *testing.T) {
 	cases := []struct {
 		name string
 		// wire: the billing seam is wired (false: this deployment has none).
-		wire       bool
-		fail       error
+		wire bool
+		fail error
+		// credits, when set, is what the usage-credits final charge seam
+		// answers.
+		credits    error
 		status     int
 		code       string
 		retryAfter string
@@ -70,6 +74,10 @@ func TestPortalDeletionCancelsAccountSubscription(t *testing.T) {
 			name: "paddle refuses", wire: true, fail: orgdeletion.Classed("billing:cancel:http_403", fmt.Errorf("%w: forbidden", orgdeletion.ErrBillingRefused)),
 			status: http.StatusConflict, code: "billing_cancel_refused", msg: "contact support",
 		},
+		{
+			name: "a usage charge in flight", wire: true, credits: &store.BillingCancelError{Reason: store.BillingCancelBusy},
+			status: http.StatusServiceUnavailable, code: "billing_cancel_failed", retryAfter: "60", msg: "still being taken",
+		},
 		{name: "canceled, then deleted", wire: true, status: http.StatusAccepted},
 	}
 	for i, tc := range cases {
@@ -78,6 +86,9 @@ func TestPortalDeletionCancelsAccountSubscription(t *testing.T) {
 			h := newOrgsHarnessWith(t, func(o *api.Options) {
 				if tc.wire {
 					o.Store.SetDeletionBilling(fake)
+				}
+				if tc.credits != nil {
+					o.Store.SetDeletionCredits(func(context.Context, string) error { return tc.credits })
 				}
 			})
 			user := fmt.Sprintf("o7-user-%d", i)
@@ -118,10 +129,20 @@ func TestPortalDeletionCancelsAccountSubscription(t *testing.T) {
 				Error string `json:"error"`
 			}
 			decode(t, resp, &body)
-			if body.Code != tc.code || !strings.Contains(body.Error, "nothing was deleted") || !strings.Contains(body.Error, tc.msg) {
+			// A refusal at the final charge comes after the plan cancel, so it
+			// does not say nothing happened.
+			kept := "nothing was deleted"
+			if tc.credits != nil {
+				kept = "your account is not deleted yet"
+			}
+			if body.Code != tc.code || !strings.Contains(body.Error, kept) || !strings.Contains(body.Error, tc.msg) {
 				t.Fatalf("refusal = %+v", body)
 			}
-			if status != "active" || len(fake.subs) != 0 {
+			wantCanceled := 0
+			if tc.credits != nil {
+				wantCanceled = 1
+			}
+			if status != "active" || len(fake.subs) != wantCanceled {
 				t.Fatalf("after the refusal: status %q, canceled %v", status, fake.subs)
 			}
 			if n := countRows(t, h, `SELECT count(*) FROM paddle_subscriptions WHERE account_id=$1::uuid`, c.accountID); n != 1 {

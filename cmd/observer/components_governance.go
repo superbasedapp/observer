@@ -122,7 +122,13 @@ func finishComponentGovernance(in componentGovernanceInputs, out nodecomponents.
 	g.Notes = ceilingNotes(in.Ceiling)
 	if out.Spec != nil {
 		for _, id := range out.Spec.IgnoredIDs {
-			g.Notes = append(g.Notes, "the organization's component policy names "+id+", which this build does not know; ignored")
+			why := "which this build does not know"
+			if _, bare, cut := strings.Cut(id, ":"); cut {
+				if rel, ok := components.Retired(bare); ok {
+					why = "a component removed in " + rel
+				}
+			}
+			g.Notes = append(g.Notes, "the organization's component policy names "+id+", "+why+"; ignored")
 		}
 	}
 	return g

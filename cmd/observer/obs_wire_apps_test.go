@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,17 +38,21 @@ func TestAppsGateIs404UntilOn(t *testing.T) {
 	if enabled == nil {
 		t.Fatal("GET /api/obs/enabled is not gated")
 	}
+	var body string
 	serve := func() int {
 		rr := httptest.NewRecorder()
 		enabled(rr, httptest.NewRequest(http.MethodGet, "/api/obs/enabled", nil))
+		body = strings.TrimSpace(rr.Body.String())
 		return rr.Code
 	}
-	if serve() != http.StatusNotFound {
-		t.Fatal("served while off")
+	// The probe answers a definite off, not a 404 (T28b: the 404 was a
+	// browser console error on every dashboard page).
+	if serve() != http.StatusOK || body != `{"enabled":false}` {
+		t.Fatalf("probe while off: %s", body)
 	}
 	a.install([]dashapi.ExtraRoute{{Pattern: "GET /api/obs/enabled", Handler: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }}})
-	if serve() != http.StatusNotFound {
-		t.Fatal("served before the gate opened")
+	if serve() != http.StatusOK || body != `{"enabled":false}` {
+		t.Fatalf("served before the gate opened: %s", body)
 	}
 	a.gate.Store(true)
 	if serve() != http.StatusTeapot {
@@ -121,13 +126,31 @@ func writeAppsTestConfig(t *testing.T, dir, grpcAddr, httpAddr string, obsOn boo
 // appsFreeAddr returns a loopback address with a port nothing holds.
 func appsFreeAddr(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	return appsFreeAddrs(t, 1)[0]
+}
+
+// appsFreeAddrs returns n distinct loopback addresses with ports nothing
+// holds, for one config's listeners. Every listener stays open until all n
+// are picked: a port closed before the next pick can be handed out again,
+// and two listeners of one config on one port fail the daemon's bind.
+func appsFreeAddrs(t *testing.T, n int) []string {
+	t.Helper()
+	held := make([]net.Listener, 0, n)
+	defer func() {
+		for _, ln := range held {
+			_ = ln.Close()
+		}
+	}()
+	addrs := make([]string, 0, n)
+	for range n {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, ln)
+		addrs = append(addrs, ln.Addr().String())
 	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	return addr
+	return addrs
 }
 
 // TestReceiverWaitsThenBindsLateAndReportsABindFailure drives the real

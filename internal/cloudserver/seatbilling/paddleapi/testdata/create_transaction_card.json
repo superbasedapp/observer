@@ -1,0 +1,15 @@
+{
+  "data": {
+    "id": "txn_01jcusage00000000000000000",
+    "status": "ready",
+    "customer_id": null,
+    "subscription_id": null,
+    "collection_mode": "automatic",
+    "currency_code": "USD",
+    "origin": "api",
+    "custom_data": { "credits_session": "ses_aaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    "items": [ { "quantity": 1, "price": { "id": "pri_01jcusage00000000000000000", "product_id": "pro_01jcusage00000000000000000" } } ],
+    "checkout": { "url": "https://superbased.app/billing/pay?_ptxn=txn_01jcusage00000000000000000" }
+  },
+  "meta": { "request_id": "22222222-3333-4444-5555-666666666666" }
+}

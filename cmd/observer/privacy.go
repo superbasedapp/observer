@@ -370,10 +370,12 @@ func routingProbeRow(cfg config.Config) privacyEgress {
 
 // buildPrivacyEgress lists every outbound-network capability compiled into
 // this binary. Each row states its gate in plain language and whether the
-// loaded config currently arms it. Two rows run automatically on a default
-// install, and both carry no session data: the pricing feed fetch (standalone
-// nodes only) and the TLS pre-warm HEAD requests at proxy startup. Every
-// other row forwards your own AI tool's traffic or needs an explicit opt-in.
+// loaded config currently arms it. Three rows run automatically on a default
+// install, and none carries session content: the pricing feed fetch
+// (standalone nodes only), the TLS pre-warm HEAD requests at proxy startup,
+// and usage telemetry at the content-free baseline tier (the package list
+// download is a lane in the "Every network lane" section). Every other row
+// forwards your own AI tool's traffic or needs an explicit opt-in.
 func buildPrivacyEgress(cfg config.Config) []privacyEgress {
 	orgPushDetail := "Pushes rollup rows (hashed by default; raw content only under a local [org_client.share].full_content/admin_managed opt-in - the org admin can never flip this remotely) and polls the org policy bundle. The same poll also fetches the org's dashboard announcement, if any - a GET on the connection this cycle already opens, no extra request and nothing sent about you; it can only put dismissible text in your dashboard banner, there is no acknowledgment wire back, and [dashboard].org_announcements = false silences it locally. Stated plainly, because it is inherent to any fetch and not something a client-side switch can remove: the server can SEE the request - that your enrolled node polled, and when - exactly as it sees the push. There is no read receipt (whether a banner was shown or dismissed is never reported), but the poll itself is observable to the org you enrolled with. The same cycle also fetches this node's own signed BUDGET policy (GET /api/agent/budget) when [org_client] is on - one more conditional GET on the same already-open connection to the same already-enrolled host, sending nothing about you beyond the bearer that identifies the node. What comes BACK is your effective cap; what goes back UP is an enum-only posture row (enforcement point / guard mode / where the numbers came from / last fetch state / proxy-only coverage) carrying no cap value and no team label. Set [guard.budget].from_org = false and the org's numbers are never applied."
 	switch {
@@ -453,14 +455,6 @@ func buildPrivacyEgress(cfg config.Config) []privacyEgress {
 			Detail: "An explicit, on-demand CLI invocation that calls the Anthropic Messages API to summarize a session. Never runs as part of the daemon, a hook, or `observer start`.",
 		},
 		{
-			Name: "aggregate-share rail",
-			// F9: same honesty note as org push — a fresh consent
-			// receipt is a separate, unverified-by-this-report precondition.
-			Gate:   "[aggregate_share].enabled = true (Active reflects only this config flag) AND a valid consent receipt (not checked by this report - run `observer aggregate status`)",
-			Active: cfg.AggregateShare.Enabled,
-			Detail: fmt.Sprintf("POSTs a coarsened monthly usage aggregate to %s. The product's first opt-in network call outside Teams org-push; off by default and inert without a fresh consent receipt even when the config flag is set.", nonEmpty(cfg.AggregateShare.Endpoint, "the configured collector")),
-		},
-		{
 			Name:   "OTel exporter",
 			Gate:   "[exporter.otel].enabled = true",
 			Active: cfg.Exporter.OTel.Enabled,
@@ -492,12 +486,29 @@ func buildPrivacyEgress(cfg config.Config) []privacyEgress {
 		// F1: internal/proxy.Prewarm fires HEAD requests against
 		// [proxy].prewarm_targets at proxy startup (default non-empty:
 		// chatgpt.com + api.openai.com, see internal/config's Default()).
-		// One of the three automatic, on-by-default outbound calls; the
-		// others are the pricing feed row below (T-931) and the package
-		// list download (the "Every network lane" section).
+		// One of the four automatic, on-by-default outbound calls; the
+		// others are the pricing feed row below (T-931), the package list
+		// download (the "Every network lane" section) and usage telemetry.
 		prewarmRow(cfg),
 		pricingFeedRow(cfg),
 		routingProbeRow(cfg),
+		{
+			// Signed-in personal cloud intelligence (cmd/observer/cloud.go):
+			// uploads only sessions the developer previewed and consented to.
+			Name:   "cloud intelligence",
+			Gate:   "`observer cloud login` AND a per-session consent receipt (`observer cloud consent`); uploads on `observer cloud sync` (Active reflects only [cloud].base_url being set - run `observer cloud status`)",
+			Active: cfg.Cloud.BaseURL != "",
+			Detail: "Uploads exactly the bytes `observer cloud preview` showed for a consented session to the hosted cloud service and pulls the enrichment results back. Nothing uploads without the preview-then-consent step.",
+		},
+		{
+			// The usage telemetry rail (internal/telemetry,
+			// cmd/observer/telemetry_loop.go): content-free baseline tier on
+			// by default since Step 5.7 (telemetry plan), with a one-time notice.
+			Name:   "usage telemetry",
+			Gate:   "[telemetry].enabled = true AND a tier above off (default: on at the content-free baseline tier; turn off with `observer telemetry consent off`) AND OBSERVER_TELEMETRY unset or \"on\"",
+			Active: cfg.Telemetry.Enabled && cfg.Telemetry.EffectiveTier() != "off",
+			Detail: fmt.Sprintf("Sends a batch of content-free usage events about every 15 minutes (the published telemetry contract: event names, counts, sizes, timings; never prompt or output text, code, file contents, file paths, project names or commands) to %s at your consented tier. On by default at the content-free baseline tier; a one-time notice says so before the first batch. You can see and compare your linked machines on that server (`observer telemetry link`). Off with the dashboard switch (Settings, Account), `observer telemetry consent off`, OBSERVER_TELEMETRY=off, or [telemetry] enabled = false; an organization's policy cannot turn it on or change it. Each prompt cycle carries a label (your prompt, a system nudge or a tool call) that a local classifier assigns on this machine; the prompt text is never sent for it. The install is identified by an id derived from this machine's cloud device key (no account); `observer telemetry data` shows what the server holds and `observer telemetry delete --yes` removes it. A node registered with a self-hosted reporter sends there instead.", cfg.Telemetry.ResolveEndpoint().Describe()),
+		},
 		{
 			// F2: internal/guard/notify/egress.go is the single egress
 			// worker for every guard-cloud call; cmd/observer/start.go
@@ -575,16 +586,19 @@ beyond your config file - it's a report on what the binary CAN do given
 its current configuration, not a live traffic capture.
 
 Your session content (prompts, code, responses, file contents) never leaves
-this machine on this product's behalf without your explicit consent. Three
-automatic background requests run on a default install, and none carries
-any of your data: the pricing feed fetch of the public model price table
-(once at daemon start, then daily; standalone nodes only - see the "pricing
-feed" row), the package list download while package checks are on (every 6
-hours; see "Package list downloads" under "Every network lane") and the TLS
-pre-warm HEAD requests the proxy fires at startup against
-[proxy].prewarm_targets (see the "TLS pre-warm" row). Every other outbound
-row below is either forwarding a request your own AI tool already made, or
-something you explicitly configured, consented to, or clicked.
+this machine on this product's behalf without your explicit consent. Four
+automatic background requests run on a default install. Three carry none of
+your data: the pricing feed fetch of the public model price table (once at
+daemon start, then daily; standalone nodes only - see the "pricing feed"
+row), the package list download while package checks are on (every 6 hours;
+see "Package list downloads" under "Every network lane") and the TLS pre-warm
+HEAD requests the proxy fires at startup against [proxy].prewarm_targets (see
+the "TLS pre-warm" row). The fourth is usage telemetry at the content-free
+baseline tier: event names, counts, sizes and timings about every 15 minutes,
+never prompt or output text, code or file paths (see the "usage telemetry"
+row; 'observer telemetry consent off' turns it off). Every other outbound row below is either forwarding a request your own
+AI tool already made, or something you explicitly configured, consented to,
+or clicked.
 
 --markdown prints only the "Every network lane" table, as Markdown (the
 README's table is generated from it).`,
@@ -655,9 +669,10 @@ func writePrivacyText(w io.Writer, report privacyReport) {
 	}
 
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Three automatic calls run by default, none carrying session data: the")
-	fmt.Fprintln(w, "pricing feed fetch, the package list download and the")
-	fmt.Fprintln(w, "TLS pre-warm HEAD requests above. Everything else needs an explicit")
+	fmt.Fprintln(w, "Four automatic calls run by default, none carrying session content: the")
+	fmt.Fprintln(w, "pricing feed fetch, the package list download, the TLS pre-warm HEAD")
+	fmt.Fprintln(w, "requests and content-free usage telemetry above ('observer telemetry")
+	fmt.Fprintln(w, "consent off' turns telemetry off). Everything else needs an explicit")
 	fmt.Fprintln(w, "opt-in or your own tool's request.")
 	fmt.Fprintf(w, "Full detail: %s\n", report.DocsURL)
 }

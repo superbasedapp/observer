@@ -1,0 +1,41 @@
+{
+  "name": "profile-edit-conflict",
+  "about": "An edit from an older read is refused, never a silent overwrite: 412 profile_changed, reload.",
+  "method": "PUT",
+  "path": "/v1/profiles/tools",
+  "headers": {
+    "If-Match": "\"1\""
+  },
+  "request": {
+    "about": "Tools for CI",
+    "setup": {
+      "env": {
+        "MODE": "ci"
+      },
+      "init": "echo ready",
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ]
+      },
+      "packages": [
+        "jq"
+      ],
+      "size": {
+        "cpu": "500m",
+        "disk": "2Gi",
+        "memory": "512Mi"
+      },
+      "workdir": "/workspace/app"
+    }
+  },
+  "status": 412,
+  "response": {
+    "code": "profile_changed",
+    "error": "the profile tools changed since you read it (it is at version 2 now, saved <time>)",
+    "fix": "reload it (GET /v1/profiles/tools), make your change again and save with its new ETag in If-Match"
+  }
+}

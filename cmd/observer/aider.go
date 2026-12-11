@@ -98,7 +98,7 @@ func newAiderCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
-	cmd.Flags().StringVar(&binPath, "aider-path", "", "Path to the aider binary (default: resolve `aider` on PATH)")
+	cmd.Flags().StringVar(&binPath, "aider-path", "", "Path to the aider binary (default: resolve 'aider' on PATH)")
 	registerDocAssistedFlags(cmd, "aider", &fork)
 	attach, noAttach = registerAttachFlags(cmd, "aider")
 	return cmd

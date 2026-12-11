@@ -39,10 +39,14 @@ import (
 // long enough for every process to restart with the new key.
 const TenantKeyOverlap = 24 * time.Hour
 
-// tenantContext is a Store's signer and the state of its key's install.
+// tenantContext is a Store's signers and the state of its key's install.
 type tenantContext struct {
 	signer *tenantctx.Signer
-	key    []byte
+	// install signs the telemetry-install context (tenantctx
+	// KindTelemetryInstall) with the same key; the kinds' domains differ, so
+	// neither token verifies as the other.
+	install *tenantctx.Signer
+	key     []byte
 	// auto is true for the process-random key: the Store installs it itself.
 	auto bool
 	// err is a construction failure; every tenant transaction returns it.
@@ -58,11 +62,24 @@ func newAutoTenantContext() *tenantContext {
 	if _, err := rand.Read(key); err != nil {
 		return &tenantContext{err: fmt.Errorf("cloudserver/store: tenant context key: %w", err)}
 	}
-	signer, err := tenantctx.NewSigner(tenantctx.KindAccount, key, 0, nil)
+	signer, install, err := newTenantSigners(key)
 	if err != nil {
 		return &tenantContext{err: fmt.Errorf("cloudserver/store: tenant context key: %w", err)}
 	}
-	return &tenantContext{signer: signer, key: key, auto: true}
+	return &tenantContext{signer: signer, install: install, key: key, auto: true}
+}
+
+// newTenantSigners returns the account and telemetry-install signers of key.
+func newTenantSigners(key []byte) (account, install *tenantctx.Signer, err error) {
+	account, err = tenantctx.NewSigner(tenantctx.KindAccount, key, 0, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	install, err = tenantctx.NewSigner(tenantctx.KindTelemetryInstall, key, 0, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return account, install, nil
 }
 
 // SetTenantContextKey makes key (tenantctx.MinKeyBytes to MaxKeyBytes) the
@@ -71,11 +88,11 @@ func newAutoTenantContext() *tenantContext {
 // already hold this one (InstallTenantContextKey, run by `observer-cloud
 // migrate`). Call it at bootstrap, before any transaction.
 func (s *Store) SetTenantContextKey(key []byte) error {
-	signer, err := tenantctx.NewSigner(tenantctx.KindAccount, key, 0, nil)
+	signer, install, err := newTenantSigners(key)
 	if err != nil {
 		return fmt.Errorf("cloudserver/store.SetTenantContextKey: %w", err)
 	}
-	s.tenant = &tenantContext{signer: signer, key: append([]byte(nil), key...)}
+	s.tenant = &tenantContext{signer: signer, install: install, key: append([]byte(nil), key...)}
 	return nil
 }
 
@@ -188,6 +205,27 @@ func (s *Store) SetAccountContext(ctx context.Context, tx pgx.Tx, accountID stri
 	}
 	if _, err := tx.Exec(ctx, query, token); err != nil {
 		return fmt.Errorf("cloudserver/store.SetAccountContext: %w", err)
+	}
+	return nil
+}
+
+// SetTelemetryInstallContext sets the telemetry-install context of tx to
+// installID (tenantctx KindTelemetryInstall): the six telemetry tables then
+// show and take exactly that install's rows (cloud fork-track step F005).
+func (s *Store) SetTelemetryInstallContext(ctx context.Context, tx pgx.Tx, installID string) error {
+	t := s.tenant
+	if t == nil || t.err != nil || t.install == nil {
+		if t != nil && t.err != nil {
+			return fmt.Errorf("cloudserver/store.SetTelemetryInstallContext: %w", t.err)
+		}
+		return errors.New("cloudserver/store.SetTelemetryInstallContext: no tenant context signer")
+	}
+	query, token, err := t.install.Step(installID)
+	if err != nil {
+		return fmt.Errorf("cloudserver/store.SetTelemetryInstallContext: %w", err)
+	}
+	if _, err := tx.Exec(ctx, query, token); err != nil {
+		return fmt.Errorf("cloudserver/store.SetTelemetryInstallContext: %w", err)
 	}
 	return nil
 }

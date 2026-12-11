@@ -167,26 +167,12 @@ func newSandboxOCIDevcontainerCmd() *cobra.Command {
 		Use:   "accept",
 		Short: "Use this repository's .devcontainer image (by digest) for its container sandboxes",
 		RunE: func(c *cobra.Command, _ []string) error {
-			cfg, sb, err := ociCLIConfig(c.Context(), cfgPath)
+			p, err := ociDevcontainerPrepare(c.Context(), cfgPath, repoFlag)
 			if err != nil {
 				return fmt.Errorf("sandbox oci devcontainer accept: %w", err)
 			}
-			if !sb.OCI.AllowDevcontainerImage {
-				return fmt.Errorf("sandbox oci devcontainer accept: [terminal.sandbox.oci].allow_devcontainer_image is false")
-			}
-			repo, err := ociRepoRoot(repoFlag)
-			if err != nil {
-				return fmt.Errorf("sandbox oci devcontainer accept: %w", err)
-			}
-			dc, ok, err := readDevcontainer(repo)
-			if err != nil || !ok {
-				return fmt.Errorf("sandbox oci devcontainer accept: no readable .devcontainer/devcontainer.json in %s: %w", repo, err)
-			}
-			if dc.Image == "" {
-				return fmt.Errorf("sandbox oci devcontainer accept: %s", dc.ImageRefused)
-			}
-			show(c.OutOrStdout(), repo, dc)
-			if err := setDevcontainerConsent(sandboxObserverDirFor(cfg), repo, dc.Image); err != nil {
+			show(c.OutOrStdout(), p.repo, p.dc)
+			if err := setDevcontainerConsent(p.observerDir, p.repo, p.dc.Image); err != nil {
 				return fmt.Errorf("sandbox oci devcontainer accept: %w", err)
 			}
 			fmt.Fprintln(c.OutOrStdout(), "Accepted for this repository and this digest only; a changed image asks again.")
@@ -197,15 +183,8 @@ func newSandboxOCIDevcontainerCmd() *cobra.Command {
 		Use:   "revoke",
 		Short: "Stop using this repository's .devcontainer image",
 		RunE: func(c *cobra.Command, _ []string) error {
-			cfg, _, err := ociCLIConfig(c.Context(), cfgPath)
+			repo, err := ociDevcontainerRevoke(c.Context(), cfgPath, repoFlag)
 			if err != nil {
-				return fmt.Errorf("sandbox oci devcontainer revoke: %w", err)
-			}
-			repo, err := ociRepoRoot(repoFlag)
-			if err != nil {
-				return fmt.Errorf("sandbox oci devcontainer revoke: %w", err)
-			}
-			if err := setDevcontainerConsent(sandboxObserverDirFor(cfg), repo, ""); err != nil {
 				return fmt.Errorf("sandbox oci devcontainer revoke: %w", err)
 			}
 			fmt.Fprintf(c.OutOrStdout(), "Revoked for %s.\n", repo)
@@ -229,19 +208,8 @@ func newSandboxOCIForgetCmd() *cobra.Command {
 		Use:   "forget-engine",
 		Short: "Forget the engine identity recorded for a socket (after checking a daemon that changed)",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			cfg, sb, err := ociCLIConfig(cmd.Context(), cfgPath)
+			socket, err := ociForgetEngine(cmd.Context(), cfgPath, socket)
 			if err != nil {
-				return fmt.Errorf("sandbox oci forget-engine: %w", err)
-			}
-			if socket == "" {
-				env := ociProbeEnvFn(cmd.Context(), sb.OCI, sandboxObserverDirFor(cfg))
-				p, v := sandboxoci.ResolveEndpoint(sb.OCI.Socket, env.Endpoint)
-				if !v.OK() {
-					return fmt.Errorf("sandbox oci forget-engine: %s", v.Error())
-				}
-				socket = p
-			}
-			if err := forgetOCIIdentity(sandboxObserverDirFor(cfg), socket); err != nil {
 				return fmt.Errorf("sandbox oci forget-engine: %w", err)
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "Forgot the engine recorded for %s; the next probe records the daemon it finds there.\n", socket)
@@ -291,14 +259,7 @@ func newSandboxOCIImageCmd() *cobra.Command {
 		Use:   "pull",
 		Short: "Pull Observer's default image by its signed digest (the engine fetches it), read it back and record it",
 		RunE: func(c *cobra.Command, _ []string) error {
-			cl, observerDir, oci, _, err := ociCLIEngine(c.Context(), cfgPath)
-			if err != nil {
-				return fmt.Errorf("sandbox oci image pull: %w", err)
-			}
-			if oci.Image != "" {
-				return fmt.Errorf("sandbox oci image pull: [terminal.sandbox.oci].image is set to your own image %s; Observer's default image is used only when it is empty", oci.Image)
-			}
-			if _, _, err := ociPullDefault(c.Context(), cl, ociResolveImageFn(oci, observerDir), observerDir, func(l string) { fmt.Fprintln(c.OutOrStdout(), l) }); err != nil {
+			if err := ociImagePull(c.Context(), cfgPath, func(l string) { fmt.Fprintln(c.OutOrStdout(), l) }); err != nil {
 				return fmt.Errorf("sandbox oci image pull: %w", err)
 			}
 			return nil
@@ -308,30 +269,7 @@ func newSandboxOCIImageCmd() *cobra.Command {
 		Use:   "prune",
 		Short: "Remove the images Observer pulled that the signed manifest revokes, and their tool caches",
 		RunE: func(c *cobra.Command, _ []string) error {
-			cl, observerDir, oci, installID, err := ociCLIEngine(c.Context(), cfgPath)
-			if err != nil {
-				return fmt.Errorf("sandbox oci image prune: %w", err)
-			}
-			trust := ociResolveImageFn(oci, observerDir)
-			if trust.revoked == nil {
-				fmt.Fprintln(c.OutOrStdout(), "No signed sandbox.image manifest is installed; nothing is revoked.")
-				return nil
-			}
-			res, err := ociPruneRevoked(c.Context(), cl, observerDir, installID, trust.revoked)
-			w := c.OutOrStdout()
-			for _, r := range res.Removed {
-				fmt.Fprintf(w, "Removed the revoked image %s.\n", r)
-			}
-			for _, v := range res.Caches {
-				fmt.Fprintf(w, "Removed the tool cache %s of a revoked image.\n", v)
-			}
-			for _, r := range res.Refused {
-				fmt.Fprintf(w, "Not removed: %s\n", r)
-			}
-			if len(res.Removed)+len(res.Caches)+len(res.Refused) == 0 {
-				fmt.Fprintln(w, "Nothing Observer pulled is revoked.")
-			}
-			if err != nil {
+			if err := ociImagePrune(c.Context(), cfgPath, func(l string) { fmt.Fprintln(c.OutOrStdout(), l) }); err != nil {
 				return fmt.Errorf("sandbox oci image prune: %w", err)
 			}
 			return nil
@@ -342,4 +280,119 @@ func newSandboxOCIImageCmd() *cobra.Command {
 	}
 	cmd.AddCommand(pull, prune)
 	return cmd
+}
+
+// ociDevcontainer is a repository's .devcontainer image, read and checked
+// for a consent.
+type ociDevcontainer struct {
+	observerDir, repo string
+	dc                sandboxoci.Devcontainer
+}
+
+// ociDevcontainerPrepare reads and checks what `observer sandbox oci
+// devcontainer accept` consents to: the driver selected, the config
+// allowing a .devcontainer image, and the repository's image pinned by
+// digest. The dashboard's preview and accept read it the same way.
+func ociDevcontainerPrepare(ctx context.Context, cfgPath, repoFlag string) (ociDevcontainer, error) {
+	cfg, sb, err := ociCLIConfig(ctx, cfgPath)
+	if err != nil {
+		return ociDevcontainer{}, err
+	}
+	if !sb.OCI.AllowDevcontainerImage {
+		return ociDevcontainer{}, fmt.Errorf("[terminal.sandbox.oci].allow_devcontainer_image is false")
+	}
+	repo, err := ociRepoRoot(repoFlag)
+	if err != nil {
+		return ociDevcontainer{}, err
+	}
+	dc, ok, err := readDevcontainer(repo)
+	if err != nil || !ok {
+		return ociDevcontainer{}, fmt.Errorf("no readable .devcontainer/devcontainer.json in %s: %w", repo, err)
+	}
+	if dc.Image == "" {
+		return ociDevcontainer{}, fmt.Errorf("%s", dc.ImageRefused)
+	}
+	return ociDevcontainer{observerDir: sandboxObserverDirFor(cfg), repo: repo, dc: dc}, nil
+}
+
+// ociDevcontainerRevoke is `observer sandbox oci devcontainer revoke`: it
+// drops the repository's consent and returns the repository.
+func ociDevcontainerRevoke(ctx context.Context, cfgPath, repoFlag string) (string, error) {
+	cfg, _, err := ociCLIConfig(ctx, cfgPath)
+	if err != nil {
+		return "", err
+	}
+	repo, err := ociRepoRoot(repoFlag)
+	if err != nil {
+		return "", err
+	}
+	if err := setDevcontainerConsent(sandboxObserverDirFor(cfg), repo, ""); err != nil {
+		return "", err
+	}
+	return repo, nil
+}
+
+// ociForgetEngine is `observer sandbox oci forget-engine [--socket S]`: it
+// forgets the engine identity recorded for socket ("" = the one the driver
+// would use) and returns the socket.
+func ociForgetEngine(ctx context.Context, cfgPath, socket string) (string, error) {
+	cfg, sb, err := ociCLIConfig(ctx, cfgPath)
+	if err != nil {
+		return "", err
+	}
+	if socket == "" {
+		env := ociProbeEnvFn(ctx, sb.OCI, sandboxObserverDirFor(cfg))
+		p, v := sandboxoci.ResolveEndpoint(sb.OCI.Socket, env.Endpoint)
+		if !v.OK() {
+			return "", fmt.Errorf("%s", v.Error())
+		}
+		socket = p
+	}
+	if err := forgetOCIIdentity(sandboxObserverDirFor(cfg), socket); err != nil {
+		return "", err
+	}
+	return socket, nil
+}
+
+// ociImagePull is `observer sandbox oci image pull`: Observer's default
+// image by its signed digest, each progress line to emit.
+func ociImagePull(ctx context.Context, cfgPath string, emit func(string)) error {
+	cl, observerDir, oci, _, err := ociCLIEngine(ctx, cfgPath)
+	if err != nil {
+		return err
+	}
+	if oci.Image != "" {
+		return fmt.Errorf("[terminal.sandbox.oci].image is set to your own image %s; Observer's default image is used only when it is empty", oci.Image)
+	}
+	_, _, err = ociPullDefault(ctx, cl, ociResolveImageFn(oci, observerDir), observerDir, emit)
+	return err
+}
+
+// ociImagePrune is `observer sandbox oci image prune`: it removes the
+// images Observer pulled that the signed manifest revokes, a line per
+// image, cache or refusal to emit.
+func ociImagePrune(ctx context.Context, cfgPath string, emit func(string)) error {
+	cl, observerDir, oci, installID, err := ociCLIEngine(ctx, cfgPath)
+	if err != nil {
+		return err
+	}
+	trust := ociResolveImageFn(oci, observerDir)
+	if trust.revoked == nil {
+		emit("No signed sandbox.image manifest is installed; nothing is revoked.")
+		return nil
+	}
+	res, err := ociPruneRevoked(ctx, cl, observerDir, installID, trust.revoked)
+	for _, r := range res.Removed {
+		emit(fmt.Sprintf("Removed the revoked image %s.", r))
+	}
+	for _, v := range res.Caches {
+		emit(fmt.Sprintf("Removed the tool cache %s of a revoked image.", v))
+	}
+	for _, r := range res.Refused {
+		emit(fmt.Sprintf("Not removed: %s", r))
+	}
+	if len(res.Removed)+len(res.Caches)+len(res.Refused) == 0 {
+		emit("Nothing Observer pulled is revoked.")
+	}
+	return err
 }

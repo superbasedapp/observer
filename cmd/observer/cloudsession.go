@@ -205,16 +205,19 @@ func printRepoPlan(out io.Writer, root string, plan cloudsession.RepoPlan, dryRu
 	}
 }
 
+// cloudSessionInitOptions are `observer cloud-session init`'s flags.
+type cloudSessionInitOptions struct {
+	Agent, Destination, URL, ObserverVersion, ReleaseBase, InstallDir, Repo string
+	InstallSource, NpmRegistry, Share, GuardMode, ConfigPath                string
+	NpmIntegrity                                                            []string
+	Every                                                                   int
+	Reformat, DryRun, Guard, MCP, CodeIntel                                 bool
+	OTelLoopback                                                            bool
+	OTelLoopbackAddr                                                        string
+}
+
 func newCloudSessionInitCmd() *cobra.Command {
-	var (
-		agent, destination, url, observerVersion, releaseBase, installDir, repo string
-		installSource, npmRegistry, share, guardMode, configPath                string
-		npmIntegrity                                                            []string
-		every                                                                   int
-		reformat, dryRun, withGuard, withMCP, withCodeIntel                     bool
-		otelLoopback                                                            bool
-		otelLoopbackAddr                                                        string
-	)
+	var o cloudSessionInitOptions
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Write the repository files that run Observer in a cloud agent's sandbox",
@@ -230,101 +233,108 @@ func newCloudSessionInitCmd() *cobra.Command {
 			"the vendor signature) for sandboxes that can reach release assets.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			out := cmd.OutOrStdout()
-			root, err := resolveRepo(repo)
-			if err != nil {
-				return err
-			}
-			if observerVersion == "" {
-				observerVersion = releaseTagOf(version)
-			}
-			src := cloudsession.InstallSource(installSource)
-			pins, err := parseNpmIntegrityFlags(npmIntegrity)
-			if err != nil {
-				return err
-			}
-			// Read the pins from the registry only when they are needed and
-			// the planner would otherwise refuse: the npm source, a release
-			// tag, nothing pinned by hand.
-			if src == cloudsession.InstallNpm && len(pins) == 0 && observerVersion != "" {
-				ctx, cancel := context.WithTimeout(cmd.Context(), 30*time.Second)
-				pins, err = cloudsessionnet.LookupNpmPins(ctx, npmRegistry, observerVersion, cloudsession.NpmArches, cloudsessionnet.NpmOptions{})
-				cancel()
-				if err != nil {
-					return fmt.Errorf("pin the npm packages: %w (pass --npm-integrity x64=sha512-... to pin by hand, or --install-source release)", err)
-				}
-			}
-			// --guard (lane CA-C2): fetch the signed policy from the
-			// destination and verify it against the pinned key; it must also
-			// load as the guard's policy layer, exactly as the sandbox gate
-			// will load it, before anything is committed.
-			var guardSetup *cloudsession.GuardSetup
-			var guardNotes []string
-			if withGuard {
-				gs, notes, err := cloudSessionInitGuard(cmd.Context(), root, cloudsession.DestinationKind(destination), configPath, cloudsession.GuardMode(guardMode))
-				if err != nil {
-					return err
-				}
-				guardSetup, guardNotes = gs, notes
-			}
-			plan, err := cloudsession.PlanInit(cloudsession.PlanOptions{
-				Agent:           agent,
-				Destination:     cloudsession.DestinationKind(destination),
-				DestinationURL:  url,
-				Share:           cloudsession.SharePosture(share),
-				ObserverVersion: observerVersion,
-				VendorKeys:      cloudSessionVendorKeys(),
-				InstallSource:   src,
-				NpmRegistry:     npmRegistry,
-				NpmPins:         pins,
-				ReleaseBaseURL:  releaseBase,
-				InstallDir:      installDir,
-				FlushEvery:      every,
-				Reformat:        reformat,
-				Guard:           guardSetup,
-				MCP:             withMCP,
-				CodeIntel:       withCodeIntel,
-			}, repoReader(root))
-			if err != nil {
-				return err
-			}
-			// Lane CA-C7: the opt-in in-sandbox loopback OTLP receiver.
-			if plan, err = applyOTelLoopback(plan, cloudsession.PlanOptions{InstallDir: installDir}, otelLoopback, otelLoopbackAddr); err != nil {
-				return err
-			}
-			if !dryRun {
-				if err := applyRepoPlan(root, plan); err != nil {
-					return err
-				}
-			}
-			printRepoPlan(out, root, plan, dryRun)
-			printCloudSessionFeatures(out, plan.Agent, guardSetup, guardNotes, withMCP)
-			return nil
+			return runCloudSessionInit(cmd.Context(), cmd.OutOrStdout(), o)
 		},
 	}
-	cmd.Flags().StringVar(&agent, "agent", "", agentFlagHelp())
+	cmd.Flags().StringVar(&o.Agent, "agent", "", agentFlagHelp())
 	_ = cmd.MarkFlagRequired("agent")
-	cmd.Flags().StringVar(&destination, "destination", string(cloudsession.DestOrg), "where the sandbox ships: org (your org server) or node (your own reachable node)")
-	cmd.Flags().StringVar(&url, "url", "", "destination base URL baked into the hooks (not a secret); otherwise the sandbox reads "+envCloudSessionURL)
-	cmd.Flags().StringVar(&share, "share", "", "what the sandbox ships, baked into the hooks: "+string(cloudsession.ShareFullContent)+" or "+string(cloudsession.ShareMetadataOnly)+". For --destination org pass the posture the ship token's mint response names (managed enrolment = "+string(cloudsession.ShareFullContent)+"; the org refuses content otherwise). Default: "+string(cloudsession.ShareFullContent)+" for node, "+string(cloudsession.ShareMetadataOnly)+" for org")
-	cmd.Flags().StringVar(&observerVersion, "observer-version", "", "release tag the setup script pins (default: this binary's version)")
-	cmd.Flags().StringVar(&installSource, "install-source", string(cloudsession.InstallNpm), "where the setup script fetches observer: npm (registry tarball, sha512 pinned from dist.integrity) or release (archive, sha256 and vendor signature)")
-	cmd.Flags().StringVar(&npmRegistry, "npm-registry", "", "https npm registry mirror (default "+cloudsession.DefaultNpmRegistry+")")
-	cmd.Flags().StringSliceVar(&npmIntegrity, "npm-integrity", nil, "pin a platform package by hand instead of reading the registry: arch=sha512-<base64> (x64, arm64), repeatable")
-	cmd.Flags().StringVar(&releaseBase, "release-base-url", "", "https mirror laid out like GitHub releases, for --install-source release (default "+cloudsession.DefaultReleaseBaseURL+")")
-	cmd.Flags().StringVar(&installDir, "install-dir", "", "where the setup script installs observer (default "+cloudsession.DefaultInstallDir+")")
-	cmd.Flags().IntVar(&every, "every", 0, "periodic flush cadence in tool calls (default "+strconv.Itoa(cloudsession.DefaultFlushEvery)+")")
-	cmd.Flags().BoolVar(&reformat, "reformat", false, "allow rewriting a shared JSON settings file that is not in two-space layout")
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the diff, write nothing")
-	cmd.Flags().StringVar(&repo, "repo", "", "repository root (default: the git repository of the working directory)")
-	cmd.Flags().BoolVar(&withGuard, "guard", false, "commit the destination's signed guard policy and gate hooks that evaluate it in the sandbox with no network call (org: needs this node enrolled; node: signed by this node)")
-	cmd.Flags().StringVar(&guardMode, "guard-mode", string(cloudsession.GuardEnforce), "with --guard: enforce (deny, and block when the gate cannot evaluate, where the vendor honors a block) or observe (record only)")
-	cmd.Flags().BoolVar(&withMCP, "mcp", false, "register Observer's MCP server (observer serve) for the agent and build its database during setup")
-	cmd.Flags().BoolVar(&withCodeIntel, "codeintel", false, "with --mcp: index the repository for code intelligence during setup (off by default)")
-	cmd.Flags().StringVar(&configPath, "config", "", "Path to observer config.toml (for --guard)")
-	cmd.Flags().BoolVar(&otelLoopback, "otel-loopback", false, "also start a loopback OTLP receiver in the sandbox for the agent's own telemetry export (Claude Code)")
-	cmd.Flags().StringVar(&otelLoopbackAddr, "otel-loopback-addr", "", "loopback host:port of that receiver (default "+cloudsession.DefaultOTelLoopbackAddr+")")
+	cmd.Flags().StringVar(&o.Destination, "destination", string(cloudsession.DestOrg), "where the sandbox ships: org (your org server) or node (your own reachable node)")
+	cmd.Flags().StringVar(&o.URL, "url", "", "destination base URL baked into the hooks (not a secret); otherwise the sandbox reads "+envCloudSessionURL)
+	cmd.Flags().StringVar(&o.Share, "share", "", "what the sandbox ships, baked into the hooks: "+string(cloudsession.ShareFullContent)+" or "+string(cloudsession.ShareMetadataOnly)+". For --destination org pass the posture the ship token's mint response names (managed enrolment = "+string(cloudsession.ShareFullContent)+"; the org refuses content otherwise). Default: "+string(cloudsession.ShareFullContent)+" for node, "+string(cloudsession.ShareMetadataOnly)+" for org")
+	cmd.Flags().StringVar(&o.ObserverVersion, "observer-version", "", "release tag the setup script pins (default: this binary's version)")
+	cmd.Flags().StringVar(&o.InstallSource, "install-source", string(cloudsession.InstallNpm), "where the setup script fetches observer: npm (registry tarball, sha512 pinned from dist.integrity) or release (archive, sha256 and vendor signature)")
+	cmd.Flags().StringVar(&o.NpmRegistry, "npm-registry", "", "https npm registry mirror (default "+cloudsession.DefaultNpmRegistry+")")
+	cmd.Flags().StringSliceVar(&o.NpmIntegrity, "npm-integrity", nil, "pin a platform package by hand instead of reading the registry: arch=sha512-<base64> (x64, arm64), repeatable")
+	cmd.Flags().StringVar(&o.ReleaseBase, "release-base-url", "", "https mirror laid out like GitHub releases, for --install-source release (default "+cloudsession.DefaultReleaseBaseURL+")")
+	cmd.Flags().StringVar(&o.InstallDir, "install-dir", "", "where the setup script installs observer (default "+cloudsession.DefaultInstallDir+")")
+	cmd.Flags().IntVar(&o.Every, "every", 0, "periodic flush cadence in tool calls (default "+strconv.Itoa(cloudsession.DefaultFlushEvery)+")")
+	cmd.Flags().BoolVar(&o.Reformat, "reformat", false, "allow rewriting a shared JSON settings file that is not in two-space layout")
+	cmd.Flags().BoolVar(&o.DryRun, "dry-run", false, "print the diff, write nothing")
+	cmd.Flags().StringVar(&o.Repo, "repo", "", "repository root (default: the git repository of the working directory)")
+	cmd.Flags().BoolVar(&o.Guard, "guard", false, "commit the destination's signed guard policy and gate hooks that evaluate it in the sandbox with no network call (org: needs this node enrolled; node: signed by this node)")
+	cmd.Flags().StringVar(&o.GuardMode, "guard-mode", string(cloudsession.GuardEnforce), "with --guard: enforce (deny, and block when the gate cannot evaluate, where the vendor honors a block) or observe (record only)")
+	cmd.Flags().BoolVar(&o.MCP, "mcp", false, "register Observer's MCP server (observer serve) for the agent and build its database during setup")
+	cmd.Flags().BoolVar(&o.CodeIntel, "codeintel", false, "with --mcp: index the repository for code intelligence during setup (off by default)")
+	cmd.Flags().StringVar(&o.ConfigPath, "config", "", "Path to observer config.toml (for --guard)")
+	cmd.Flags().BoolVar(&o.OTelLoopback, "otel-loopback", false, "also start a loopback OTLP receiver in the sandbox for the agent's own telemetry export (Claude Code)")
+	cmd.Flags().StringVar(&o.OTelLoopbackAddr, "otel-loopback-addr", "", "loopback host:port of that receiver (default "+cloudsession.DefaultOTelLoopbackAddr+")")
 	return cmd
+}
+
+// runCloudSessionInit is `observer cloud-session init`: it plans the
+// repository files, writes them unless DryRun, and prints the diff and
+// notes to out. The dashboard's Cloud agent setup card runs it too.
+func runCloudSessionInit(ctx context.Context, out io.Writer, o cloudSessionInitOptions) error {
+	root, err := resolveRepo(o.Repo)
+	if err != nil {
+		return err
+	}
+	observerVersion := o.ObserverVersion
+	if observerVersion == "" {
+		observerVersion = releaseTagOf(version)
+	}
+	src := cloudsession.InstallSource(o.InstallSource)
+	pins, err := parseNpmIntegrityFlags(o.NpmIntegrity)
+	if err != nil {
+		return err
+	}
+	// Read the pins from the registry only when they are needed and
+	// the planner would otherwise refuse: the npm source, a release
+	// tag, nothing pinned by hand.
+	if src == cloudsession.InstallNpm && len(pins) == 0 && observerVersion != "" {
+		lctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		pins, err = cloudsessionnet.LookupNpmPins(lctx, o.NpmRegistry, observerVersion, cloudsession.NpmArches, cloudsessionnet.NpmOptions{})
+		cancel()
+		if err != nil {
+			return fmt.Errorf("pin the npm packages: %w (pass --npm-integrity x64=sha512-... to pin by hand, or --install-source release)", err)
+		}
+	}
+	// --guard (lane CA-C2): fetch the signed policy from the
+	// destination and verify it against the pinned key; it must also
+	// load as the guard's policy layer, exactly as the sandbox gate
+	// will load it, before anything is committed.
+	var guardSetup *cloudsession.GuardSetup
+	var guardNotes []string
+	if o.Guard {
+		gs, notes, err := cloudSessionInitGuard(ctx, root, cloudsession.DestinationKind(o.Destination), o.ConfigPath, cloudsession.GuardMode(o.GuardMode))
+		if err != nil {
+			return err
+		}
+		guardSetup, guardNotes = gs, notes
+	}
+	plan, err := cloudsession.PlanInit(cloudsession.PlanOptions{
+		Agent:           o.Agent,
+		Destination:     cloudsession.DestinationKind(o.Destination),
+		DestinationURL:  o.URL,
+		Share:           cloudsession.SharePosture(o.Share),
+		ObserverVersion: observerVersion,
+		VendorKeys:      cloudSessionVendorKeys(),
+		InstallSource:   src,
+		NpmRegistry:     o.NpmRegistry,
+		NpmPins:         pins,
+		ReleaseBaseURL:  o.ReleaseBase,
+		InstallDir:      o.InstallDir,
+		FlushEvery:      o.Every,
+		Reformat:        o.Reformat,
+		Guard:           guardSetup,
+		MCP:             o.MCP,
+		CodeIntel:       o.CodeIntel,
+	}, repoReader(root))
+	if err != nil {
+		return err
+	}
+	// Lane CA-C7: the opt-in in-sandbox loopback OTLP receiver.
+	if plan, err = applyOTelLoopback(plan, cloudsession.PlanOptions{InstallDir: o.InstallDir}, o.OTelLoopback, o.OTelLoopbackAddr); err != nil {
+		return err
+	}
+	if !o.DryRun {
+		if err := applyRepoPlan(root, plan); err != nil {
+			return err
+		}
+	}
+	printRepoPlan(out, root, plan, o.DryRun)
+	printCloudSessionFeatures(out, plan.Agent, guardSetup, guardNotes, o.MCP)
+	return nil
 }
 
 // cloudSessionInitGuard fetches, verifies and load-checks the policy for
@@ -409,21 +419,7 @@ func newCloudSessionRemoveCmd() *cobra.Command {
 			"uses is kept.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			root, err := resolveRepo(repo)
-			if err != nil {
-				return err
-			}
-			plan, err := cloudsession.PlanRemove(agent, repoReader(root))
-			if err != nil {
-				return err
-			}
-			if !dryRun {
-				if err := applyRepoPlan(root, plan); err != nil {
-					return err
-				}
-			}
-			printRepoPlan(cmd.OutOrStdout(), root, plan, dryRun)
-			return nil
+			return runCloudSessionRemove(cmd.OutOrStdout(), agent, repo, dryRun)
 		},
 	}
 	cmd.Flags().StringVar(&agent, "agent", "", agentFlagHelp())
@@ -431,6 +427,27 @@ func newCloudSessionRemoveCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print the diff, write nothing")
 	cmd.Flags().StringVar(&repo, "repo", "", "repository root (default: the git repository of the working directory)")
 	return cmd
+}
+
+// runCloudSessionRemove is `observer cloud-session remove`: it takes out
+// what init wrote for agent (unless dryRun) and prints the diff to out. The
+// dashboard's Cloud agent setup card runs it too.
+func runCloudSessionRemove(out io.Writer, agent, repo string, dryRun bool) error {
+	root, err := resolveRepo(repo)
+	if err != nil {
+		return err
+	}
+	plan, err := cloudsession.PlanRemove(agent, repoReader(root))
+	if err != nil {
+		return err
+	}
+	if !dryRun {
+		if err := applyRepoPlan(root, plan); err != nil {
+			return err
+		}
+	}
+	printRepoPlan(out, root, plan, dryRun)
+	return nil
 }
 
 func resolveRepo(repo string) (string, error) {
@@ -589,7 +606,7 @@ func newCloudSessionFlushCmd() *cobra.Command {
 	cmd.Flags().StringVar(&destination, "destination", "", "org, node, relay, or file (a local directory: tests, and a look at what would ship); default "+cloudsession.EnvDestination+", then org")
 	cmd.Flags().StringVar(&url, "url", "", "destination base URL (or directory for file); default "+envCloudSessionURL)
 	cmd.Flags().StringVar(&share, "share", "", "what ships: "+string(cloudsession.ShareFullContent)+" or "+string(cloudsession.ShareMetadataOnly)+" (default "+cloudsession.EnvShare+", then "+string(cloudsession.ShareFullContent)+" for node and "+string(cloudsession.ShareMetadataOnly)+" otherwise; init bakes it into the hooks)")
-	cmd.Flags().StringVar(&rail, "rail", string(cloudsession.PlacementRepo), "the capture rail that runs this flush: repo (hooks committed by `cloud-session init`) or plugin (the superbased Claude Code plugin)")
+	cmd.Flags().StringVar(&rail, "rail", string(cloudsession.PlacementRepo), "the capture rail that runs this flush: repo (hooks committed by 'cloud-session init') or plugin (the superbased Claude Code plugin)")
 	cmd.Flags().StringVar(&tokenFile, "token-file", "", "file holding the ship token (default "+envCloudSessionTokenFile+", then "+envCloudSessionToken+")")
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to observer config.toml")
 	cmd.Flags().IntVar(&every, "every", 0, "periodic cadence in calls (default "+strconv.Itoa(cloudsession.DefaultFlushEvery)+")")

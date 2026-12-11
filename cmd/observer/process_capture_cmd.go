@@ -299,15 +299,15 @@ type processCompactOptions struct {
 
 // processCompactSummary totals one compaction run.
 type processCompactSummary struct {
-	Considered    int
-	Compacted     int
-	Unchanged     int
-	SkippedActive int
-	SkippedBefore int
-	Failed        int
-	RowsBefore    int64
-	RowsAfter     int64
-	RollupGroups  int
+	Considered    int   `json:"considered"`
+	Compacted     int   `json:"compacted"`
+	Unchanged     int   `json:"unchanged"`
+	SkippedActive int   `json:"skipped_active"`
+	SkippedBefore int   `json:"skipped_before"`
+	Failed        int   `json:"failed"`
+	RowsBefore    int64 `json:"rows_before"`
+	RowsAfter     int64 `json:"rows_after"`
+	RollupGroups  int   `json:"rollup_groups"`
 }
 
 func newProcessCompactCmd() *cobra.Command {

@@ -148,7 +148,9 @@ func DecodeStored(provider string, b []byte) (Credential, error) {
 // to the vendor's default endpoint only.
 func CheckBinding(c Credential, v Vendor, endpoint string) error {
 	want := c.Endpoint
-	if c.Source == SourceEnv {
+	// A NodeEndpoint row's environment credential names its own node
+	// (SANDHOLD_URL), so it is bound there, never to a default.
+	if c.Source == SourceEnv && !v.NodeEndpoint {
 		want = v.DefaultEndpoint
 	}
 	if endpoint == "" || normalizeOrigin(endpoint) != normalizeOrigin(want) {
@@ -175,12 +177,19 @@ func normalizeOrigin(s string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "/")
 }
 
-// Redact replaces every secret in s (longest first) with [redacted].
+// RedactMinLen is the shortest secret Redact (and any scrub that follows
+// its rule) replaces. A shorter value, such as a short key a user set
+// themselves, matches ordinary words and JSON keys, so replacing it would
+// garble the text without hiding anything worth hiding.
+const RedactMinLen = 4
+
+// Redact replaces every secret in s (longest first) with [redacted];
+// secrets shorter than RedactMinLen are left alone.
 func Redact(s string, secrets []string) string {
 	sorted := append([]string(nil), secrets...)
 	sort.Slice(sorted, func(i, j int) bool { return len(sorted[i]) > len(sorted[j]) })
 	for _, sec := range sorted {
-		if len(sec) >= 4 {
+		if len(sec) >= RedactMinLen {
 			s = strings.ReplaceAll(s, sec, "[redacted]")
 		}
 	}

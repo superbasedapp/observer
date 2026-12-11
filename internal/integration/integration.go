@@ -939,8 +939,8 @@ var registry = map[string]Capability{
 		// store; per-provider env keys (OPENAI_API_KEY / ANTHROPIC_API_KEY / …)
 		// are candidates but unverified as the effective runtime source here.
 		// Binary resolution + grounded installs. Unix launcher resolves
-		// "opencode"; npm opencode-ai@latest (any OS) + the official curl
-		// installer on linux/darwin. Its own bin dir (.opencode/bin) is a
+		// "opencode"; npm @opencode/cli@latest (OpenCode 2, any OS) + the
+		// official v2 curl installer on linux/darwin. Its own bin dir (.opencode/bin) is a
 		// per-tool extra on both OSes.
 		Binary: &BinaryResolveSpec{
 			// npm JS bin: Windows install lays down a `.cmd` shim (+
@@ -956,9 +956,14 @@ var registry = map[string]Capability{
 				{OS: ProbeWindows, Rel: ".opencode/bin"},
 			},
 			Installs: []InstallHint{
-				{OS: "", Channel: "npm", Argv: []string{"npm", "install", "-g", "opencode-ai@latest"}, Display: "npm install -g opencode-ai@latest"},
-				{OS: "linux", Channel: "script", Argv: []string{"bash", "-lc", "curl -fsSL https://opencode.ai/install | bash"}, Display: "curl -fsSL https://opencode.ai/install | bash", Requires: []string{"curl", "tar"}},
-				{OS: "darwin", Channel: "script", Argv: []string{"bash", "-lc", "curl -fsSL https://opencode.ai/install | bash"}, Display: "curl -fsSL https://opencode.ai/install | bash", Requires: []string{"curl", "unzip"}},
+				// OpenCode 2 (2026-12-02): the npm package @opencode/cli and the
+				// v2 installer. opencode-ai@latest and opencode.ai/install stay
+				// at OpenCode 1 (1.19.6), whose free Zen models stopped
+				// answering (Rahul, 2026-12-02); a hosted box installs from
+				// these rows, so they name OpenCode 2.
+				{OS: "", Channel: "npm", Argv: []string{"npm", "install", "-g", "@opencode/cli@latest"}, Display: "npm install -g @opencode/cli@latest"},
+				{OS: "linux", Channel: "script", Argv: []string{"bash", "-lc", "curl -fsSL https://opencode.ai/v2/install | bash"}, Display: "curl -fsSL https://opencode.ai/v2/install | bash", Requires: []string{"curl", "tar"}},
+				{OS: "darwin", Channel: "script", Argv: []string{"bash", "-lc", "curl -fsSL https://opencode.ai/v2/install | bash"}, Display: "curl -fsSL https://opencode.ai/v2/install | bash", Requires: []string{"curl", "tar"}},
 				// grounded 2026-09-02: opencode.ai/docs lists scoop (Scoop
 				// main bucket) alongside npm for Windows. The choco listing
 				// (author SST = the vendor org) publishes a stale 0.11.1
@@ -976,6 +981,22 @@ var registry = map[string]Capability{
 		Model: ModelSpec{Kind: ModelArg, Flag: "--model", Catalog: ModelCatalog{
 			Kind: ModelCatalogOpen,
 			Note: "Arena routes opencode through OpenRouter, so a model must be an openrouter/<vendor>/<model> id",
+			// OpenCode Zen's free models, grounded 2026-12-02: `opencode
+			// models --standalone` (2.4.3) with no key and a fresh HOME.
+			// Zen changes this list; the picker's history adds what is used.
+			Free: []string{
+				"opencode/big-pickle",
+				"opencode/deepseek-v4.1-flash-free",
+				"opencode/flint-40b-free",
+				"opencode/hy4-flash-free",
+				"opencode/iceman-free",
+				"opencode/mimo-v2.6-flash-free",
+				"opencode/nemotron-3.5-lightning-free",
+				"opencode/nemotron-3.5-super-vl-free",
+				"opencode/seaglass-alpha-free",
+				"opencode/tidepool-alpha-free",
+			},
+			FreeNote: "Free OpenCode Zen models need no key. Without a Zen key, Observer passes them through unopened: it records each call as free Zen (time and the model the launch named), and it cannot check prompts on that route. With a Zen key, Zen requests go through Observer's proxy, which checks prompts and counts their cost as paid.",
 		}},
 		// Headless one-shot, LIVE-GROUNDED 2026-08-22 (arena headless-drive
 		// arc): `opencode run <prompt> --format json` streams NDJSON events
@@ -2665,7 +2686,7 @@ var registry = map[string]Capability{
 		Handoff: HandoffCapability{
 			Transcript: TranscriptPartial,
 			Inject:     []InjectKind{InjectFile, InjectPrompt},
-			Launch:     &LaunchSpec{Subcommand: "antigravity-cli"},
+			Launch:     &LaunchSpec{Subcommand: "antigravity-cli", Aliases: []string{"antigravity", "agy"}},
 			Note:       "CLI (agy) .db readable + -i seed",
 		},
 		// Attach grounded 2026-07-24 (attach-all-launchers); PTY handoff only
@@ -2873,7 +2894,7 @@ var registry = map[string]Capability{
 		Handoff: HandoffCapability{
 			Transcript: TranscriptFull,
 			Inject:     []InjectKind{InjectFile, InjectPrompt},
-			Launch:     &LaunchSpec{Subcommand: "kiro"},
+			Launch:     &LaunchSpec{Subcommand: "kiro", Aliases: []string{"kiro-cli"}},
 			Note:       "chat positional seed verified live; dual-store reader",
 		},
 		// Attach grounded 2026-07-24 (attach-all-launchers); PTY handoff only
@@ -3180,7 +3201,7 @@ var registry = map[string]Capability{
 		Handoff: HandoffCapability{
 			Transcript: TranscriptFull,
 			Inject:     []InjectKind{InjectFile},
-			Launch:     &LaunchSpec{Subcommand: "kimi", Mode: LaunchDocAssisted},
+			Launch:     &LaunchSpec{Subcommand: "kimi", Mode: LaunchDocAssisted, Aliases: []string{"kimi-code"}},
 			Note:       "no seed lane (-p prints+exits; TUI seedless) - doc-assisted launch",
 		},
 		// Attach grounded 2026-07-24 (attach-all-launchers); PTY handoff only
@@ -4473,7 +4494,7 @@ var registry = map[string]Capability{
 			// (`interpreter "seed text"` reaches the TTY gate — "stdin is
 			// not a terminal" — while an unknown token is rejected by clap
 			// with "unexpected argument", so acceptance discriminates).
-			Launch: &LaunchSpec{Subcommand: "open-interpreter", Mode: LaunchSeeded},
+			Launch: &LaunchSpec{Subcommand: "open-interpreter", Mode: LaunchSeeded, Aliases: []string{"interpreter"}},
 		},
 		// Attachable: `observer open-interpreter --attach`.
 		Attach: &AttachSpec{Subcommand: "open-interpreter"},
@@ -4610,7 +4631,7 @@ var registry = map[string]Capability{
 			// `-p, --print [query]` is the headless one-shot ("Run in
 			// non-interactive mode, output response and exit") and is a
 			// declared conflict.
-			Launch: &LaunchSpec{Subcommand: "command-code", Mode: LaunchSeeded},
+			Launch: &LaunchSpec{Subcommand: "command-code", Mode: LaunchSeeded, Aliases: []string{"commandcode"}},
 		},
 		// Attachable: `observer command-code --attach`.
 		Attach: &AttachSpec{Subcommand: "command-code"},
@@ -5209,7 +5230,7 @@ var registry = map[string]Capability{
 		Handoff: HandoffCapability{
 			Transcript: TranscriptFull,
 			Inject:     []InjectKind{InjectFile},
-			Launch:     &LaunchSpec{Subcommand: "pool", Mode: LaunchDocAssisted},
+			Launch:     &LaunchSpec{Subcommand: "pool", Mode: LaunchDocAssisted, Aliases: []string{"poolside"}},
 			Note:       "documented -q seed not live-verified: launch writes the handover doc and opens the pool TUI; standalone-CLI capture is grounded on Linux (~/.local/state/poolside) and the Windows ACP store, not yet on macOS",
 		},
 		Attach: &AttachSpec{Subcommand: "pool"},
@@ -6669,9 +6690,10 @@ var registry = map[string]Capability{
 // RegistryVersion is the version of the adapter capability registry's
 // closed tool vocabulary. It is bumped whenever a tool is ADDED or REMOVED
 // (a change to the set Tools() returns), so a consumer that ships the tool
-// vocabulary on a wire — e.g. the G25 aggregate rail — can stamp which
-// vocabulary it was built against (design §3.2, finding #24). It versions
-// the tool NAME set only, not the content of every capability cell.
+// vocabulary on a wire can stamp which vocabulary it was built against
+// (design §3.2, finding #24). Its first consumer, the G25 aggregate rail,
+// was retired in v1.49.1 (decisions log L-476); nothing reads it today. It
+// versions the tool NAME set only, not the content of every capability cell.
 // Kept honest by TestRegistryVersionMovesWithVocabulary
 // (registry_version_test.go): the test pins (RegistryVersion, len(Tools()))
 // as a golden pair, so adding/removing a tool without bumping this constant

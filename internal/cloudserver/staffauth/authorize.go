@@ -86,6 +86,25 @@ const (
 	// (POST /staff/api/availability/issue/{id}/cancel) is the same
 	// authority and rides this row.
 	ActionIssueAvailability Action = "availability.issue"
+	// ActionApproveDevice is the staff device login's approval (L3,
+	// 2026-12-06): GET /staff/api/device/pending and POST
+	// /staff/api/device/{approve/begin,approve/finish,deny}. A signed-in
+	// staff member approves a CLI's sign-in for THEMSELVES, and only with a
+	// new passkey assertion made for that approval (the finish route verifies
+	// it), which is stricter than the freshness window, so the row itself is
+	// not fresh.
+	ActionApproveDevice Action = "device.approve"
+	// ActionReadStaff is GET /staff/api/staff/{id}/credentials: a staff
+	// member's passkeys (ids, labels, created, last used, revoked; public
+	// halves only), the console twin of `observer-cloud staff credentials`.
+	// Admin only: who holds which authenticator is the console's trust
+	// root.
+	ActionReadStaff Action = "staff.read"
+	// ActionResumeDeletion is POST /staff/api/deletions/{id}/resume: clearing
+	// a blocked org deletion or account follow-up once its blocked reason is
+	// fixed (the console twin of `observer-cloud deletions resume`). The
+	// driver acts on the request at its next pass.
+	ActionResumeDeletion Action = "deletions.resume"
 )
 
 // FreshAssertionWindow is how old a session's WebAuthn assertion may be for
@@ -117,6 +136,9 @@ var actionRules = []actionRule{
 	{action: ActionWriteTeamAllowlist, roles: []Role{RoleOps, RoleAdmin}, fresh: true},
 	{action: ActionReadOrgs, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
 	{action: ActionIssueAvailability, roles: []Role{RoleOps, RoleAdmin}, fresh: true},
+	{action: ActionApproveDevice, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
+	{action: ActionReadStaff, roles: []Role{RoleAdmin}},
+	{action: ActionResumeDeletion, roles: []Role{RoleOps, RoleAdmin}, fresh: true},
 }
 
 // Decision is Authorize's verdict. Code is empty when Allowed, else one of

@@ -24,8 +24,28 @@ package policy
 // evalMemo is one evaluation's memoized derivations.
 type evalMemo struct {
 	units map[*Command]*unitFacts
+	// own is the set of the context's own units (&ctx.Cmds[i]), for the
+	// Cmds slice starting at ownOf.
+	own   map[*Command]bool
+	ownOf *Command
 	// forms is pathFormSegs(pathMatchForms(p, Cfg.Home)) per resolved path.
 	forms map[string][][]string
+	// targetGuardEnv is namesGuardEnv(Event.Target), read once for every
+	// unit (round 9: R-165's guard-environment row read the whole line
+	// once per unit): 0 not yet read, 1 no, 2 yes.
+	targetGuardEnv int8
+}
+
+// targetNamesGuardEnv reports namesGuardEnv(Event.Target), memoized.
+func (ctx *MatchContext) targetNamesGuardEnv() bool {
+	m := ctx.memo()
+	if m.targetGuardEnv == 0 {
+		m.targetGuardEnv = 1
+		if namesGuardEnv(ctx.Event.Target) {
+			m.targetGuardEnv = 2
+		}
+	}
+	return m.targetGuardEnv == 2
 }
 
 // unitFacts are one unit's memoized derivations.
@@ -34,6 +54,9 @@ type unitFacts struct {
 	anchorsOK bool
 	tokens    []pathToken
 	tokensOK  bool
+	// netHosts is collectNetworkHosts(unit) (networkHostsOf).
+	netHosts   []networkHost
+	netHostsOK bool
 }
 
 // memo returns the context's memo, creating it on first use.
@@ -50,17 +73,23 @@ func (ctx *MatchContext) unitFactsFor(cmd *Command) *unitFacts {
 	if cmd == nil {
 		return nil
 	}
-	own := false
-	for i := range ctx.Cmds {
-		if &ctx.Cmds[i] == cmd {
-			own = true
-			break
-		}
-	}
-	if !own {
+	if len(ctx.Cmds) == 0 {
 		return nil
 	}
 	m := ctx.memo()
+	if m.own == nil || m.ownOf != &ctx.Cmds[0] || len(m.own) != len(ctx.Cmds) {
+		// The context's own units, found once per Cmds slice (round 9:
+		// a walk of Cmds per call made a line of N units cost N times N;
+		// a sub-context over other units, engine.go applyRule, finds its
+		// own).
+		m.own, m.ownOf = make(map[*Command]bool, len(ctx.Cmds)), &ctx.Cmds[0]
+		for i := range ctx.Cmds {
+			m.own[&ctx.Cmds[i]] = true
+		}
+	}
+	if !m.own[cmd] {
+		return nil
+	}
 	if m.units == nil {
 		m.units = make(map[*Command]*unitFacts, len(ctx.Cmds))
 	}

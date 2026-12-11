@@ -284,6 +284,10 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		// the one egress function, under the daemon's lifetime context. It names
 		// the proxy port this process binds (d.ProxyPort), through this one seam.
 		LLMRT: dashboardLLMRT(d.Ctx, cfg, d.ResolvedConfigPath, d.ProxyPort),
+		// The agent-run box assessment (security_assess_box_wire.go): the sandbox rows
+		// that can run it, the plan's facts and the one run function. Nil without the
+		// security module or the hosted sandboxes.
+		Box: dashboardBox(d.Ctx, cfg, d.ResolvedConfigPath, database),
 		// Remote-access substrate (plan §4). Nil unless [remote] is enabled
 		// AND a pairing secret is provisioned, so a non-loopback dashboard
 		// bind stays fail-closed.

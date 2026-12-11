@@ -66,6 +66,7 @@ var remedyCases = []struct {
 	{"hosted-custody", KindConfig, hWSL2, FamilyDebian, ClassAuto, ChConfig, "terminal.sandbox.hosted.key_custody", "API key in the box"},
 	{"hosted-consent", KindConsent, hLinux, FamilyDebian, ClassAuto, ChConsent, "", "consent"},
 	{"orgshell-login", KindAccount, hLinux, FamilyDebian, ClassAuto, ChOrgShell, "", "Sign in"},
+	{"sandhold-connect", KindCredential, hLinux, FamilyDebian, ClassGuide, ChNone, "", "observer sandbox connect <node-url>"},
 }
 
 func TestRemedyRows(t *testing.T) {

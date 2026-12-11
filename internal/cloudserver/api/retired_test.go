@@ -150,9 +150,10 @@ var classifiedPrefixes = []string{" /v1/", " /portal/api/"}
 // pattern from something the source scan cannot read, each outside the
 // classified families (TestUnresolvedRegistrationsAreOutsideTheFamilies
 // checks the values): staff.go (the staff process's own table, /staff),
+// staffoperator.go (the operator's read subset of that same table),
 // oidcroutes.go (oidcissuer's /oauth2 paths) and rootredirect.go (the
 // marketing redirect paths).
-var unresolvedRegistrationFiles = map[string]bool{"staff.go": true, "oidcroutes.go": true, "rootredirect.go": true}
+var unresolvedRegistrationFiles = map[string]bool{"staff.go": true, "staffoperator.go": true, "oidcroutes.go": true, "rootredirect.go": true}
 
 // registeredRoutes parses this package's non-test sources and returns every
 // pattern passed to mux.Handle or mux.HandleFunc, resolving a pattern built

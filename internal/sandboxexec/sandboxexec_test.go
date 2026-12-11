@@ -31,6 +31,7 @@ func TestD14AllowTable(t *testing.T) {
 		rule  string
 	}{
 		{"row planned refuses (even when local)", BackendFacts{ID: "x", Planned: true, Local: true}, false, D14RulePlanned},
+		{"row consented hosted allows (a key connection whose data-leaves consent is recorded)", BackendFacts{ID: "x", VendorHosted: true, DataLeavesConsented: true}, true, D14RuleConsentedHosted},
 		{"row vendor hosted refuses (even when it says local)", BackendFacts{ID: "x", VendorHosted: true, Local: true}, false, D14RuleVendorHosted},
 		{"row local allows", BackendFacts{ID: "x", Local: true}, true, D14RuleLocal},
 		{"row org compute allows", BackendFacts{ID: "x", OrgCompute: true}, true, D14RuleOrgCompute},
@@ -48,7 +49,7 @@ func TestD14AllowTable(t *testing.T) {
 			}
 		})
 	}
-	if len(d14Table) != 5 {
+	if len(d14Table) != 6 {
 		t.Fatalf("the D-14 table has %d rows; a new row needs its own case here", len(d14Table))
 	}
 }

@@ -425,6 +425,15 @@ func boundaryRules() []Rule {
 	rules = append(rules, selfApprovalRules()...)
 	rules = append(rules, consentRecordRules()...)
 	rules = append(rules, aigwTokenRecordRules()...)
+	// R-165 over the usage telemetry notice record (fork-merge round 2, L1;
+	// rules_selfapproval.go telemetryNoticeRules).
+	rules = append(rules, telemetryNoticeRules()...)
+	// R-115 over the staff console's CLI and its stored session (L3,
+	// rules_staffconsole.go).
+	rules = append(rules, staffConsoleRules()...)
+	// R-116 over the org console's sign-in and its stored session (L5,
+	// rules_orgconsole.go).
+	rules = append(rules, orgConsoleRules()...)
 	// R-167: an agent widening its own sandbox egress host list
 	// (rules_sandboxallow.go, OpenShell lane N5).
 	rules = append(rules, sandboxAllowRules()...)
@@ -447,6 +456,10 @@ func observerConfigPath(p, home string) (string, bool) {
 	if _, ok := pathPatternMatch(p, home, aigwTokenRecordPatterns); ok {
 		return "", false
 	}
+	// The usage telemetry notice record is R-165's (rules_selfapproval.go telemetryNoticeRules).
+	if _, ok := pathPatternMatch(p, home, telemetryNoticePatterns); ok {
+		return "", false
+	}
 	return pathPatternMatch(p, home, observerConfigPatterns)
 }
 
@@ -459,6 +472,9 @@ func observerConfigPathAt(ctx *MatchContext, p string) (string, bool) {
 	// The kept AI gateway admin token is R-165's (lane AIGW-D), which denies
 	// its reads as well as its writes.
 	if _, ok := homePathPatternMatch(ctx, p, aigwTokenRecordPatterns); ok {
+		return "", false
+	}
+	if _, ok := homePathPatternMatch(ctx, p, telemetryNoticePatterns); ok {
 		return "", false
 	}
 	return homePathPatternMatch(ctx, p, observerConfigPatterns)

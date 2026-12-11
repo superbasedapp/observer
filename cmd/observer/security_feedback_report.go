@@ -44,13 +44,30 @@ var statusWords = map[secframework.Status]string{
 	secframework.StatusNotBuilt:    "not built",
 }
 
-func newSecurityReportCmd() *cobra.Command {
-	var configPath, framework string
-	var asJSON bool
+// securityFrameworkNames are the framework names --framework takes.
+func securityFrameworkNames() []string {
 	names := make([]string, 0, 4)
 	for _, f := range secframework.Frameworks() {
 		names = append(names, string(f))
 	}
+	return names
+}
+
+// securityFrameworkReport is `security report`'s rows for framework ("all"
+// or one name) under the config at configPath; the dashboard's GET
+// /api/security/report calls it too.
+func securityFrameworkReport(configPath, framework string) ([]secframework.Row, error) {
+	pick, ok := secframework.ParseFramework(framework)
+	if !ok {
+		return nil, fmt.Errorf("unknown --framework %q (all, %s)", framework, strings.Join(securityFrameworkNames(), ", "))
+	}
+	return secframework.Report(securityFrameworkFacts(componentSnapshotFor(configPath)), pick...), nil
+}
+
+func newSecurityReportCmd() *cobra.Command {
+	var configPath, framework string
+	var asJSON bool
+	names := securityFrameworkNames()
 	cmd := &cobra.Command{
 		Use:   "report",
 		Short: "Show which of Observer's controls address the framework ids of the security plan (read-only)",
@@ -60,11 +77,10 @@ func newSecurityReportCmd() *cobra.Command {
 			"binary and selected here. The mapping is Observer's own, in its own words; it is not the\n" +
 			"frameworks' text and not a compliance claim. It reads the config only and runs nothing.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			pick, ok := secframework.ParseFramework(framework)
-			if !ok {
-				return fmt.Errorf("unknown --framework %q (all, %s)", framework, strings.Join(names, ", "))
+			rows, err := securityFrameworkReport(configPath, framework)
+			if err != nil {
+				return err
 			}
-			rows := secframework.Report(securityFrameworkFacts(componentSnapshotFor(configPath)), pick...)
 			if asJSON {
 				return writeSecurityJSON(cmd.OutOrStdout(), map[string]any{"rows": rows, "scope": "node"})
 			}

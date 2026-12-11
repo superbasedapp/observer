@@ -28,6 +28,13 @@ const (
 	// environments, Copilot self-hosted runners, Devin Outposts, Warp
 	// self-hosted workers).
 	ExecutionCustomerWorker = "customer_worker"
+	// ExecutionHostedSandbox is a session whose agent ran in a sandbox box
+	// the developer launched from this machine onto compute it does not
+	// run itself: a hosted sandbox row (a SandHold node, E2B, Modal, Vercel
+	// Sandbox, the organization's OpenShell gateway). Stamped by the hosted
+	// driver from the row's capability (its location is remote), never from
+	// a backend name; the box id rides along as the vendor_session_ref.
+	ExecutionHostedSandbox = "hosted_sandbox"
 )
 
 // executionLocations is the closed vocabulary KnownExecutionLocation walks.
@@ -36,6 +43,7 @@ var executionLocations = []string{
 	ExecutionLocal,
 	ExecutionVendorCloud,
 	ExecutionCustomerWorker,
+	ExecutionHostedSandbox,
 }
 
 // KnownExecutionLocation reports whether loc is one of the Execution*

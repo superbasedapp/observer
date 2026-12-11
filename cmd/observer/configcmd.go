@@ -63,28 +63,18 @@ func newConfigMigrateCmd() *cobra.Command {
 			}
 			out := cmd.OutOrStdout()
 
-			if dryRun {
-				body, err := os.ReadFile(resolvedPath)
-				if os.IsNotExist(err) {
-					fmt.Fprintf(out, "no config file at %s - nothing to migrate\n", resolvedPath)
-					return nil
-				}
-				if err != nil {
-					return fmt.Errorf("read %s: %w", resolvedPath, err)
-				}
-				res, err := migrate.Apply(string(body))
-				if err != nil {
-					return err
-				}
-				printMigrateReport(out, resolvedPath, res, true)
-				return nil
-			}
-
-			res, err := config.MigrateFile(resolvedPath)
+			res, exists, err := configMigrate(resolvedPath, dryRun)
 			if err != nil {
 				return err
 			}
-			printMigrateReport(out, resolvedPath, res, false)
+			if !exists {
+				fmt.Fprintf(out, "no config file at %s - nothing to migrate\n", resolvedPath)
+				return nil
+			}
+			printMigrateReport(out, resolvedPath, res, dryRun)
+			if dryRun {
+				return nil
+			}
 			if res.Migrated {
 				if pokeReload() {
 					fmt.Fprintln(out, "daemon reloaded - new settings apply to new sessions now")
@@ -98,6 +88,26 @@ func newConfigMigrateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "Show what would change without writing")
 	return cmd
+}
+
+// configMigrate migrates the config file at path (resolved), or with dryRun
+// reports what it would change and writes nothing: `config migrate` and
+// Settings > Health's config file card (GET/POST /api/config/migrate).
+// exists is false when a dry run finds no file.
+func configMigrate(path string, dryRun bool) (res migrate.Result, exists bool, err error) {
+	if !dryRun {
+		res, err = config.MigrateFile(path)
+		return res, true, err
+	}
+	body, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return migrate.Result{}, false, nil
+	}
+	if err != nil {
+		return migrate.Result{}, true, fmt.Errorf("read %s: %w", path, err)
+	}
+	res, err = migrate.Apply(string(body))
+	return res, true, err
 }
 
 // printMigrateReport renders a migrate.Result to the user.

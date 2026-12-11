@@ -106,7 +106,7 @@ levels and at most 16 dots per line.
 | `path_outside_project` | bool | path resolves outside the session's project root | file_access, config_change |
 | `path_sensitive` | bool | the built-in sensitive-path set (SSH keys, cloud creds, …) | file_access, config_change |
 | `access` | string | `"write"` (a write, edit or delete action, or a config change) or `"read"` (anything else) on the event path; pair it with a path matcher, e.g. writes to `**/.env` only | file_access, config_change |
-| `url_domain` | string | URL host equals the domain or is a subdomain of it | tool_call, api_request |
+| `url_domain` | string | URL host equals the domain or is a subdomain of it. The host is read as a fetch client reads it (other slashes after the scheme, an empty port, a percent-encoded host, an encoded dot included); a value that is an IP literal (`169.254.169.254`, `fd00:ec2::254`, `[fd00:ec2::254]`) matches that address in any spelling. The value is a bare host name (`pastebin.com`) or an IP literal; anything else is a load error naming those two forms: no host (`[]`, `.`), a scheme (`https://pastebin.com`), a port (`pastebin.com:443`, `pastebin.com:`), a path, a wildcard (`*.pastebin.com`, write `pastebin.com`), a percent escape or an empty label (`..`) | tool_call, api_request |
 | `mcp_server` | string | MCP server name parsed from the call target | mcp_call |
 | `mcp_tool` | string | MCP tool-name suffix match | mcp_call |
 | `event_kind` | []string | the event's kind is in the list | the listed kinds |

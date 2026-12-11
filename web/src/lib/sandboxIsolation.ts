@@ -31,6 +31,18 @@ export type IsolationOption = {
    */
   notEnabled?: boolean;
   /**
+   * The row runs here once the person agrees to what a run sends to it (a
+   * hosted row's consent_required): it stays choosable, and the dialog shows
+   * the agreement with an Agree button before Start (fresh-machine run
+   * 2026-12-02: the row was disabled, so no click could agree).
+   */
+  needsConsent?: boolean;
+  /**
+   * The row heads the person's enabled backends list (the probe's
+   * `first`; Use SandHold puts sandhold there).
+   */
+  first?: boolean;
+  /**
    * The entry needs its Sandboxes and VMs module installed first
    * (module_inactive, before or after enabling): the picker links to
    * Settings > Components.
@@ -100,6 +112,31 @@ export function classLabel(cls: string | undefined): string {
   return (cls && CLASS_LABELS[cls]) || cls || "unknown isolation";
 }
 
+/** The hosted consent verdict (sandboxselect.VerdictConsentRequired). */
+export const VERDICT_CONSENT_REQUIRED = "consent_required";
+
+/**
+ * consentChoosable reports a row whose only blocker is the person's
+ * agreement to what a run sends (a hosted row): choosing it shows the
+ * agreement inline, so it is not disabled.
+ */
+export function consentChoosable(b: Pick<SandboxBackendAvail, "available" | "verdict" | "location">): boolean {
+  return !b.available && b.verdict === VERDICT_CONSENT_REQUIRED && b.location === "remote";
+}
+
+/**
+ * rowIsolationLabel names what a row isolates with: the tiers its node
+ * offers (the SandHold row, whose class is only the floor Observer counts it
+ * as, so "process sandbox" would undersell a Shielded or Sealed box), else
+ * its class (fresh-machine run 2026-12-02).
+ */
+export function rowIsolationLabel(b: Pick<SandboxBackendAvail, "class" | "tiers">): string {
+  const titles = (b.tiers ?? []).map((t) => t.title || t.tier).filter((t) => t);
+  if (titles.length === 0) return classLabel(b.class);
+  if (titles.length === 1) return titles[0];
+  return `${titles.slice(0, -1).join(", ")} or ${titles[titles.length - 1]} (the profile chooses)`;
+}
+
 /**
  * captureLabel is the computed capture level as people read it: a C6 run
  * (full only because the egress gateway refuses the model providers) reads
@@ -164,27 +201,42 @@ export function isolationOptions(probe: SandboxAvailability | null): IsolationOp
     auto,
     ...rows.map((b) => {
       const s = backendState(b);
+      const consent = consentChoosable(b);
       return {
         id: b.id,
-        label: `${b.label} - ${classLabel(b.class)}`,
-        disabled: !b.available,
+        label: `${b.label} - ${rowIsolationLabel(b)}`,
+        disabled: !b.available && !consent,
         reason: b.available ? undefined : s.reason,
+        ...(consent ? { needsConsent: true } : {}),
         beta: b.beta,
         notEnabled: s.state === "not_enabled",
         needsModule: s.state === "needs_module",
+        ...(b.first ? { first: true } : {}),
       };
     }),
   ];
 }
 
 /**
+ * firstBetaChoice is a beta row the person put first in their enabled
+ * backends (Use SandHold does, after showing that change) when it can run
+ * now: Automatic never picks a beta row by itself, so the picker starts on
+ * it instead.
+ */
+export function firstBetaChoice(opts: IsolationOption[]): string | undefined {
+  return opts.find((o) => o.first && (o.beta || o.needsConsent) && !o.disabled && o.id !== ISOLATION_NONE && o.id !== ISOLATION_AUTO)?.id;
+}
+
+/**
  * defaultIsolationChoice is the entry the picker starts on once the probe
- * answers: Automatic when it is offered and enabled, else (an older daemon)
- * the first enabled entry that is not beta. It never starts on a beta row,
- * so a beta row runs only when the user picks it (ruling P-062).
+ * answers: a beta row the person put first in their enabled backends
+ * (firstBetaChoice), else Automatic when it is offered and enabled, else (an
+ * older daemon) the first enabled entry that is not beta. It never starts on
+ * a beta row the person did not choose, so a beta row runs only when the
+ * user picks it (ruling P-062).
  */
 export function defaultIsolationChoice(opts: IsolationOption[]): string | undefined {
-  return opts.find((o) => o.id !== ISOLATION_NONE && !o.disabled && !o.beta)?.id;
+  return firstBetaChoice(opts) ?? opts.find((o) => o.id !== ISOLATION_NONE && !o.disabled && !o.beta)?.id;
 }
 
 /**
@@ -221,9 +273,11 @@ export function isolationChoiceSummary(probe: SandboxAvailability | null, choice
 export function isolationSummary(b: SandboxBackendAvail | undefined, egress: string | undefined): string | null {
   if (!b) return null;
   const tier = egress || "internet";
-  const parts = [classLabel(b.class), `network ${tier.replaceAll("_", " ")}`];
+  // The row's real tiers when it has them (SandHold: the profile chooses),
+  // the same words as its picker option (W4b hurdle 5).
+  const parts = [rowIsolationLabel(b), `network ${tier.replaceAll("_", " ")}`];
   const cap = b.capture_by_tier?.[tier];
-  if (cap) parts.push(`capture ${cap}`);
+  if (cap) parts.push(`capture ${cap.replaceAll("_", " ")}`);
   const gw = gatewayModeLabel(b.gateway_mode);
   if (gw) parts.push(`gateway: ${gw}`);
   if (b.beta) parts.push("beta");
@@ -302,7 +356,23 @@ export function offerNotes(b: SandboxBackendAvail | undefined): string[] {
  * sentence that explains the reason (for the openshell row the D4
  * prerequisite) and the D3 disclosure sit beside it.
  */
-export type UnavailableRow = { id: string; label: string; reason: string; notes: string[] };
+export type UnavailableRow = {
+  id: string;
+  label: string;
+  reason: string;
+  notes: string[];
+  /** The row is the SandHold node and this machine is not connected: the
+   *  picker shows the Connect buttons beside it. */
+  connect?: boolean;
+};
+
+/** SANDHOLD_BACKEND is the SandHold node row's backend id. */
+export const SANDHOLD_BACKEND = "sandhold";
+
+/** needsSandholdConnect: the row is a SandHold node this machine has not connected to. */
+export function needsSandholdConnect(b: SandboxBackendAvail): boolean {
+  return b.id === SANDHOLD_BACKEND && b.verdict === "credential_missing";
+}
 
 /**
  * unavailableRows lists each offered row that cannot run here with its
@@ -315,10 +385,28 @@ export type UnavailableRow = { id: string; label: string; reason: string; notes:
  */
 export function unavailableRows(probe: SandboxAvailability | null): UnavailableRow[] {
   return (probe?.backends ?? [])
-    .filter((b) => offeredHere(b) && !b.available)
+    .filter((b) => offeredHere(b) && !b.available && !consentChoosable(b))
     .map((b) => ({ b, st: backendState(b) }))
     .filter(({ st }) => st.state === "unavailable")
-    .map(({ b, st }) => ({ id: b.id, label: b.label, reason: st.reason, notes: offerNotes(b) }));
+    .map(({ b, st }) => ({ id: b.id, label: b.label, reason: st.reason, notes: offerNotes(b), ...(needsSandholdConnect(b) ? { connect: true } : {}) }));
+}
+
+/** nodeTierLabel is a node's isolation tier word ("shielded" -> "Shielded"). */
+export function nodeTierLabel(tier: string): string {
+  return tier ? tier.charAt(0).toUpperCase() + tier.slice(1).toLowerCase() : "";
+}
+
+// NODE_NETWORK_PHRASES are a node's network words as the run pill says them.
+const NODE_NETWORK_PHRASES: Record<string, string> = {
+  none: "none",
+  limited: "allow list (limited)",
+  open: "open",
+};
+
+/** nodeNetworkPhrase is a node network word as the run pill says it. */
+export function nodeNetworkPhrase(n: string | undefined): string {
+  if (!n) return "";
+  return NODE_NETWORK_PHRASES[n.toLowerCase()] ?? n;
 }
 
 // CAUSE_LABELS names the capture relay's closed degraded-cause vocabulary
@@ -382,8 +470,24 @@ export function seccompNotFiltered(iso: LaunchIsolation | undefined): boolean {
  */
 export function runPillLabel(iso: LaunchIsolation | undefined): string | null {
   if (!iso || !iso.class || iso.class === "none") return null;
-  const parts = [iso.backend ? `${iso.backend} (${classLabel(iso.class)})` : classLabel(iso.class)];
-  if (iso.egress_tier) parts.push(`network ${iso.egress_tier.replaceAll("_", " ")}`);
+  const parts: string[] = [];
+  const node = iso.node;
+  if (node) {
+    // The node decides the box's isolation (a SandHold node): its own
+    // words, never the row's floor or the launch's tier.
+    const backend = iso.backend || "node";
+    if (node.isolation) {
+      const where = node.runs_on ? ` on ${node.runs_on}` : "";
+      parts.push(`${backend} (${nodeTierLabel(node.isolation)}${where})`);
+      const net = nodeNetworkPhrase(node.network);
+      if (net) parts.push(`network ${net}`);
+    } else {
+      parts.push(`${backend} (${node.pending ? "waiting for the node to say its isolation" : "isolation not reported by the node"})`);
+    }
+  } else {
+    parts.push(iso.backend ? `${iso.backend} (${classLabel(iso.class)})` : classLabel(iso.class));
+    if (iso.egress_tier) parts.push(`network ${iso.egress_tier.replaceAll("_", " ")}`);
+  }
   parts.push(`capture ${captureLabel(iso.capture_level, iso.capture_rule)}`);
   const degraded = degradedLabel(iso);
   if (degraded) parts.push(degraded);

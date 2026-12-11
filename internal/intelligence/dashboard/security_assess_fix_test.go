@@ -202,8 +202,8 @@ func TestSecurityAssessFixRefusals(t *testing.T) {
 		}
 		saved := h.s.opts.LaunchManager
 		h.s.opts.LaunchManager = nil
-		if w := h.fixLaunch(map[string]any{"run": id, "item": "T-1", "tool": "claude-code"}, true); w.Code != http.StatusServiceUnavailable {
-			t.Errorf("no launcher: %d", w.Code)
+		if w := h.fixLaunch(map[string]any{"run": id, "item": "T-1", "tool": "claude-code"}, true); w.Code != http.StatusServiceUnavailable || strings.TrimSpace(w.Body.String()) != securityAssessNoLauncherWords("launch") {
+			t.Errorf("no launcher: %d %q", w.Code, w.Body.String())
 		}
 		h.s.opts.LaunchManager = saved
 	})

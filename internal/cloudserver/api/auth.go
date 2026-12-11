@@ -54,6 +54,10 @@ type exchangeRequest struct {
 	DeviceLabel     string `json:"device_label"`
 	Nonce           string `json:"nonce"`
 	Signature       string `json:"signature"` // base64url Ed25519 over the nonce string bytes
+	// Accept is the sign-up acceptance (signup.go, SignupAccept: the
+	// current documents' list, as auth-config's signup_accept): needed when
+	// this exchange would create a new account, ignored otherwise.
+	Accept string `json:"accept,omitempty"`
 }
 
 // exchangeResponse's JSON tags are the wire contract with internal/cloudclient
@@ -106,17 +110,38 @@ func (s *Server) handleExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The sign-up acceptance, as the browser sign-up carries it: absent, or
+	// exactly the current documents' list.
+	if req.Accept != "" && req.Accept != SignupAccept() {
+		writeErr(w, http.StatusBadRequest, "acceptance_outdated",
+			"accept must be the current documents' list ("+SignupAccept()+"): run observer cloud login --accept-terms again")
+		return
+	}
+
 	// 3) Consume nonce + resolve/create account + register device + mint token.
 	res, err := s.store.Exchange(ctx, store.ExchangeInput{
-		Provider:  id.Provider,
-		Subject:   id.Subject,
-		PublicKey: pub,
-		Label:     req.DeviceLabel,
-		RawNonce:  req.Nonce,
-		TokenTTL:  s.tokenTTL,
-		Now:       s.now(),
+		Signup:        s.signupRecordForAccept(r, req.Accept),
+		RequireSignup: true,
+		Provider:      id.Provider,
+		Subject:       id.Subject,
+		PublicKey:     pub,
+		Label:         req.DeviceLabel,
+		RawNonce:      req.Nonce,
+		TokenTTL:      s.tokenTTL,
+		Now:           s.now(),
 	})
 	switch {
+	case errors.Is(err, store.ErrSignupAcceptanceRequired):
+		// A CLI sign-in that would create an account without the
+		// acceptance: nothing was written (the nonce is spent; the next
+		// try fetches a new one).
+		s.audit(ctx, "", "exchange_signup_acceptance_required")
+		writeJSON(w, http.StatusForbidden, signupRequiredBody{
+			Error: "no Observer Cloud account yet: creating one needs the " + signupDocumentsText() +
+				" accepted; read them, then run observer cloud login --accept-terms",
+			Code: "acceptance_required", SignupAccept: SignupAccept(), SignupDocuments: signupDocuments,
+		})
+		return
 	case errors.Is(err, store.ErrNonceInvalid):
 		writeErr(w, http.StatusUnauthorized, "nonce_invalid", "nonce invalid, expired, or already used")
 		return
@@ -145,6 +170,10 @@ func (s *Server) handleExchange(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if res.Created {
+		s.audit(ctx, res.AccountID, "exchange_signup_acceptance_recorded")
+		s.sendSignupAfterSignIn(res.AccountID)
+	}
 	s.audit(ctx, res.AccountID, "exchange_ok")
 	writeJSON(w, http.StatusOK, exchangeResponse{
 		Token:      res.Token,

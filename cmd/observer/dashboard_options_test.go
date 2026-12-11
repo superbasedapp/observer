@@ -252,18 +252,20 @@ func TestDashboardCommandsShareOneOptionsBuilder(t *testing.T) {
 
 // TestBothDashboardsWrapInstallSignals pins the one post-step both commands
 // apply to the builder's options: withInstallSignals (the standalone
-// dashboard directly, the daemon inside newDaemonDashboard).
+// dashboard on the options it then hands to dashboard.New, after adding the
+// read-only org client; the daemon inside newDaemonDashboard).
 func TestBothDashboardsWrapInstallSignals(t *testing.T) {
-	for file, want := range map[string]string{
-		"dashboard.go":    "dashboard.New(withInstallSignals(nodeDashboardOptions(",
-		"ui_dashboard.go": "dashboard.New(withInstallSignals(opts))",
+	for _, c := range []struct{ file, want string }{
+		{"dashboard.go", "opts := withInstallSignals(nodeDashboardOptions("},
+		{"dashboard.go", "dashboard.New(opts)"},
+		{"ui_dashboard.go", "dashboard.New(withInstallSignals(opts))"},
 	} {
-		raw, err := os.ReadFile(file)
+		raw, err := os.ReadFile(c.file)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(string(raw), want) {
-			t.Errorf("%s no longer contains %q", file, want)
+		if !strings.Contains(string(raw), c.want) {
+			t.Errorf("%s no longer contains %q", c.file, c.want)
 		}
 	}
 }

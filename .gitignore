@@ -272,7 +272,19 @@ model-pricing/scripts/extract-cache/
 /scripts/verify-price-snapshot.sh
 # Internal spike records and maintainer-only scripts.
 /_spikes/
+# The fork's working notes and living guide (personal identities, infra names).
+/notes/
 /scripts/sectrust-timing.sh
+/third_party/sandhold/contract/README.md
+/third_party/sandhold/contract/node-admin/
+/third_party/sandhold/contract/fleet-admin/
+/third_party/sandhold/contract/fleet/
+/third_party/sandhold/contract/licence/
+/third_party/sandhold/contract/telemetry/
+/third_party/sandhold/contract/billing-upstream/
+/internal/cloudserver/creditsvc/
+/internal/cloudserver/credits/upstreamsig/
+/internal/cloudserver/centralbilling/
 /scripts/merge-checks.sh
 /scripts/hooks/
 
@@ -329,9 +341,6 @@ model-pricing/scripts/extract-cache/
 # The adapter-count manifest generator: writes into website/tools/,
 # which is private, and its drift test reads the committed manifest.
 /tools/toolcountgen/
-# The aggregate collector schema generator: writes into deploy/ (private),
-# and its drift test reads the committed schema there.
-/tools/aggregateschemagen/
 # The adapter parity doc generator: rewrites docs/adapter-parity.md
 # (private) and its test reads that doc.
 /tools/adapterparitygen/
@@ -379,6 +388,8 @@ model-pricing/scripts/extract-cache/
 /tests/invariant/website_accuracy_test.go
 /scripts/ci/model-pricing-pg.sh
 /tests/invariant/gate_carry_base_kinds_test.go
+/cmd/observer/sdk_sandbox_execledger.go
+/cmd/observer/sdk_sandbox_execledger_test.go
 /tests/sdkcontract/admission_seam_test.go
 /tests/invariant/pooled_tenant_scope_test.go
 /tests/invariant/go_toolchain_pins_test.go

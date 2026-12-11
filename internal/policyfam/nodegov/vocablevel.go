@@ -41,7 +41,7 @@ import (
 // add each new id to navSince / settingsSince at the new level, whenever
 // NavSectionIDs or SettingsSectionIDs grows. vocablevel_test.go fails when an
 // id is missing from both the first-level baseline and the since tables.
-const CurrentVocabLevel = 14
+const CurrentVocabLevel = 15
 
 // FirstTabVocabLevel is the level at which page TABS ("<page>/<tab>",
 // vocab.go) joined the nav vocabulary (per-tab visibility, T-132). Every tab
@@ -127,6 +127,10 @@ var (
 		"code-security/projects": 11,
 		"code-security/coverage": 11,
 		"code-security/scanners": 11,
+		// The Terminals page's Sandboxes tab (SandHold lane P5-TAB, v1.49.1):
+		// where runs can go, the node's advisor, recent sandboxed runs and
+		// the Apps card. Level-14 builds have the three-tab Terminals page.
+		"terminals/sandboxes": 15,
 	}
 )
 

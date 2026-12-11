@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/marmutapp/superbased-observer/internal/testsupport/publictree"
 )
 
 // docs_anchors_test.go (docs/sandbox-backend-checklist.md, box B14): every
@@ -58,11 +60,20 @@ func docAnchors(t *testing.T, file string) map[string]bool {
 }
 
 func TestRemedyDocsAnchorsResolve(t *testing.T) {
+	// docs/ is private-only (scripts/release.sh keeps only docs/assets/ in
+	// the public tree), so the anchors are checked where the docs live.
+	publictree.Skip(t, "docs/")
 	all := append([]Prereq(nil), prereqTable...)
 	for _, g := range genericPrereqs {
 		all = append(all, g)
 	}
+	// docs/ is private-only apart from a few customer docs that
+	// scripts/release.sh re-stages, so on the public tree a remedy whose doc
+	// is not shipped there has nothing to resolve against and is passed
+	// over; every doc that is present is still checked.
+	public := publictree.In(publictree.RepoRoot(t))
 	cache := map[string]map[string]bool{}
+	checked, absent := 0, map[string]bool{}
 	for _, p := range all {
 		for _, r := range p.Remedies {
 			if r.Docs == "" {
@@ -73,13 +84,24 @@ func TestRemedyDocsAnchorsResolve(t *testing.T) {
 				t.Errorf("%s: docs %q has no anchor", p.ID, r.Docs)
 				continue
 			}
+			if public && absent[file] {
+				continue
+			}
 			if cache[file] == nil {
+				if _, err := os.Stat(filepath.Join("..", "..", "docs", file)); public && err != nil {
+					absent[file] = true
+					continue
+				}
 				cache[file] = docAnchors(t, file)
 			}
+			checked++
 			if !cache[file][anchor] {
 				t.Errorf("%s: docs anchor %q is not a heading of docs/%s", p.ID, anchor, file)
 			}
 		}
+	}
+	if checked == 0 && len(absent) > 0 {
+		t.Skipf("public tree: no remedy doc is shipped (docs/ is private-only apart from the re-staged customer docs)")
 	}
 }
 

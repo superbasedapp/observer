@@ -1,0 +1,87 @@
+{
+  "name": "profile-save",
+  "about": "Save a personal profile; If-None-Match * saves only a new one. The answer's ETag (and version) is what an edit sends back in If-Match.",
+  "method": "PUT",
+  "path": "/v1/profiles/tools",
+  "headers": {
+    "If-None-Match": "*"
+  },
+  "request": {
+    "about": "Tools for CI",
+    "setup": {
+      "env": {
+        "MODE": "ci"
+      },
+      "init": "echo ready",
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ]
+      },
+      "packages": [
+        "jq"
+      ],
+      "size": {
+        "cpu": "500m",
+        "disk": "2Gi",
+        "memory": "512Mi"
+      },
+      "workdir": "/workspace/app"
+    }
+  },
+  "status": 201,
+  "response": {
+    "about": "Tools for CI",
+    "command": "sandhold create --profile tools",
+    "createdAt": "<time>",
+    "etag": "\"1\"",
+    "mine": true,
+    "name": "tools",
+    "network": {
+      "allow": [
+        "github.com",
+        "pypi.org",
+        "deb.debian.org"
+      ],
+      "fromProfile": [
+        "github.com",
+        "pypi.org",
+        "deb.debian.org"
+      ],
+      "fromSecrets": {},
+      "mode": "limited"
+    },
+    "owner": "alice",
+    "scope": "personal",
+    "setup": {
+      "env": {
+        "MODE": "ci"
+      },
+      "init": "echo ready",
+      "isolation": "shielded",
+      "network": {
+        "allow": [
+          "github.com",
+          "pypi.org",
+          "deb.debian.org"
+        ]
+      },
+      "packages": [
+        "jq"
+      ],
+      "size": {
+        "cpu": "500m",
+        "disk": "2Gi",
+        "memory": "512Mi"
+      },
+      "workdir": "/workspace/app"
+    },
+    "shared": false,
+    "updatedAt": "<time>",
+    "version": 1
+  },
+  "etag": "\"1\""
+}

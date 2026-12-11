@@ -38,6 +38,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/sandboxremote/relaymux"
 	vocab "github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 	"github.com/marmutapp/superbased-observer/internal/store"
+	"github.com/marmutapp/superbased-observer/internal/termrun"
 	"github.com/marmutapp/superbased-observer/internal/workspace"
 )
 
@@ -63,8 +64,8 @@ import (
 //     drop, and the PTY (the vendor's own where it documents a resize, the
 //     guest helper's otherwise);
 //  7. transcripts pulled home on the checkpoint timer and at the end;
-//  8. teardown: pull, then the box's staged diff saved home (never applied),
-//     then delete, and the record goes only after the vendor confirms.
+//  8. teardown: the box's staged diff saved home (never applied), then the
+//     pull, then delete, and the record goes only after the vendor confirms.
 
 // hostedTerm is the helper's terminal: its stdio, the PTY's size, SIGWINCH
 // as resizes, SIGHUP and SIGTERM as stop requests.
@@ -73,41 +74,26 @@ type hostedTerm struct {
 	out     io.Writer
 	resized <-chan struct{}
 	stopped <-chan string
-	size    func() (uint16, uint16)
-	raw     func() func()
+	// stop records the first stop request's time (nil: none is known); the
+	// teardown reads it to fit the daemon's stop window.
+	stop *hostedStopClock
+	size func() (uint16, uint16)
+	raw  func() func()
 }
 
 // realHostedTerm builds the helper's terminal.
 func realHostedTerm() (hostedTerm, func()) {
 	resized := make(chan struct{}, 1)
 	stopped := make(chan string, 2)
+	clock := newHostedStopClock()
 	sigs := make(chan os.Signal, 8)
 	signal.Notify(sigs, unix.SIGWINCH, unix.SIGHUP, unix.SIGTERM)
 	signal.Ignore(unix.SIGINT, unix.SIGQUIT)
 	quit := make(chan struct{})
-	go func() {
-		for {
-			select {
-			case <-quit:
-				return
-			case s := <-sigs:
-				if s == unix.SIGWINCH {
-					select {
-					case resized <- struct{}{}:
-					default:
-					}
-					continue
-				}
-				select {
-				case stopped <- s.String():
-				default:
-				}
-			}
-		}
-	}()
+	go hostedSignalLoop(sigs, quit, resized, stopped, clock)
 	fd := int(os.Stdin.Fd()) //nolint:gosec // G115: a descriptor number
 	t := hostedTerm{
-		in: os.Stdin, out: os.Stdout, resized: resized, stopped: stopped,
+		in: os.Stdin, out: os.Stdout, resized: resized, stopped: stopped, stop: clock,
 		size: func() (uint16, uint16) {
 			ws, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ)
 			if err != nil || ws.Row == 0 || ws.Col == 0 {
@@ -119,16 +105,44 @@ func realHostedTerm() (hostedTerm, func()) {
 			if !term.IsTerminal(fd) {
 				return func() {}
 			}
-			st, err := term.MakeRaw(fd)
+			// Flushed (TCSAFLUSH), not term.MakeRaw's TCSETS: input queued
+			// while the box was made is dropped, never sent to it as a NUL
+			// keystroke (termEnterRawFlushed).
+			restore, err := termEnterRawFlushed(fd)
 			if err != nil {
 				return func() {}
 			}
-			return func() { _ = term.Restore(fd, st) }
+			return restore
 		},
 	}
 	return t, func() {
 		signal.Stop(sigs)
 		close(quit)
+	}
+}
+
+// hostedSignalLoop turns the helper's signals into its terminal's events
+// until quit closes: SIGWINCH a resize, any other a stop request, whose
+// first time the clock records before the run is handed it.
+func hostedSignalLoop(sigs <-chan os.Signal, quit <-chan struct{}, resized chan<- struct{}, stopped chan<- string, clock *hostedStopClock) {
+	for {
+		select {
+		case <-quit:
+			return
+		case s := <-sigs:
+			if s == unix.SIGWINCH {
+				select {
+				case resized <- struct{}{}:
+				default:
+				}
+				continue
+			}
+			clock.mark(time.Now())
+			select {
+			case stopped <- s.String():
+			default:
+			}
+		}
 	}
 }
 
@@ -172,7 +186,7 @@ func runHostedHost(args []string) int {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	run := &hostedRun{plan: plan, h: h, t: t, now: time.Now, ingest: hostedOpenIngester}
+	run := &hostedRun{plan: plan, h: h, t: t, now: time.Now, ingest: hostedOpenIngester, recordBox: hostedRecordBoxClass}
 	return run.drive(ctx)
 }
 
@@ -192,6 +206,9 @@ type hostedRun struct {
 	t      hostedTerm
 	now    func() time.Time
 	ingest func(ctx context.Context) (hostedIngester, func(), error)
+	// recordBox records the node's answer on the stored run (its class and
+	// tier, hostedRecordBoxClass); nil records nothing.
+	recordBox func(ctx context.Context, backend, id string, n hostedBoxNote)
 
 	vendor sandboxremote.Vendor
 	client sandboxremote.Client
@@ -225,6 +242,18 @@ type hostedRun struct {
 	// list; holding is not yet held, FX6-R4).
 	// Together they decide the helper's exit code (hostedEndCode).
 	agentExited, heldAtEnd bool
+	// keptForReattach: a daemon exit marked this run, so its box and the
+	// agent its detached keeper holds were left running for the next start
+	// to offer (terminal_sandbox_hosted_kept_linux.go): no teardown.
+	keptForReattach bool
+	// agentStarted: the agent's terminal was opened in the box. A refusal
+	// before it leaves the run's end note (fail), so the run records why
+	// (launch_refused and the refusal) rather than an exit code alone.
+	agentStarted bool
+	// stopVerdict is the run's one answer to whether its stop request came
+	// from a daemon stop that bounds the teardown (stopDecider,
+	// terminal_sandbox_hosted_stopwindow_linux.go).
+	stopVerdict hostedStopVerdict
 	// uploadBase is where the box's work starts, measured when the files
 	// were sent (lane RETURNS): kept beside the saved diff so the
 	// Terminals page can open it as a branch only when that start is a
@@ -242,6 +271,9 @@ type hostedRun struct {
 	// seed failed (lane HOOKS, terminal_sandbox_hosted_guardhooks_linux.go),
 	// so runBox refuses before the agent starts.
 	guardHooksErr error
+	// gw is the run's gateway model route once its key is minted
+	// (terminal_sandbox_hosted_gateway_host.go); nil on any other route.
+	gw *hostedGatewayRun
 }
 
 // rlog returns the run's kept relay log (nil when it cannot be opened).
@@ -257,9 +289,14 @@ func (r *hostedRun) say(format string, a ...any) {
 }
 
 // fail prints a refusal with the credential redacted and returns the
-// helper's failure code.
+// helper's failure code. Before the agent started, the refusal is also the
+// run's end note (launch_refused with the refusal as its detail), which the
+// daemon records for `observer launch` and `observer terminals show`.
 func (r *hostedRun) fail(format string, a ...any) int {
 	msg := sandboxremote.Redact(fmt.Sprintf(format, a...), r.cred.Secrets())
+	if !r.agentStarted {
+		writeHostedEndNote(r.plan.ObserverDir, r.plan.RunID, termrun.EndLaunchRefused, strings.TrimPrefix(msg, "terminal_sandbox: "))
+	}
 	return helperFail("observer sandbox (%s): %s", r.plan.Provider, msg)
 }
 
@@ -310,7 +347,11 @@ func (r *hostedRun) drive(ctx context.Context) int {
 		if err := f(ctx, r.plan); err != nil {
 			return r.fail("%v", err)
 		}
-		defer hostedCredTeardownHook(r.plan)
+		defer func() {
+			if !r.keptForReattach { // a held run keeps its key for the adopter
+				hostedCredTeardownHook(r.plan)
+			}
+		}()
 	}
 	// The tool's own saved keys are read once per run and dropped at its
 	// end (decision SBXD-4 (b)).
@@ -320,9 +361,34 @@ func (r *hostedRun) drive(ctx context.Context) int {
 	}
 	// From here a box exists: every exit path tears it down (or, for a
 	// row with its own end branch, holds or ends it, design 3.2 step 10).
+	kaCtx, stopKeepAlive := context.WithCancel(ctx)
+	kaDone := make(chan time.Time, 1)
+	if r.plan.KeepAliveSeconds > 0 {
+		// The keep-alive says a refusal while the agent's output streams
+		// to the same terminal: both writes go through one lock.
+		r.t.out = &hostedLockedWriter{w: r.t.out}
+	}
+	go func() { kaDone <- r.keepAlive(kaCtx) }()
 	code, err := r.runBox(ctx)
-	if reg.endRun == nil || !reg.endRun(context.WithoutCancel(ctx), r) {
+	stopKeepAlive()
+	if dl := <-kaDone; dl.After(r.rec.Deadline) {
+		r.rec.Deadline = dl
+	}
+	switch {
+	case r.keptForReattach:
+		r.hold(ctx)
+		r.say("this machine's daemon stopped: the %s box %s is kept with the agent running in it, and its next start offers it to re-attach (observer sandbox hosted adopt %s); unless re-attached it stops by itself at %s", r.vendor.Name, r.rec.VendorID, r.plan.RunID, r.rec.Deadline.UTC().Format(time.RFC3339))
+	case reg.endRun == nil || !reg.endRun(context.WithoutCancel(ctx), r):
 		r.teardown(context.WithoutCancel(ctx))
+	}
+	// The run's gateway key ends with the run (SandHold phase 3). A held
+	// run keeps it: the box is still running, and the key expires with the
+	// box's stop time unless an adopter takes the run over (gatewayAdopt
+	// then renews it with each extension and revokes it at the run's end).
+	if !r.keptForReattach {
+		r.gatewayEnd(context.WithoutCancel(ctx), "run_settled")
+	} else {
+		r.gatewayRelease()
 	}
 	if err != nil {
 		return r.fail("%v", err)
@@ -331,9 +397,25 @@ func (r *hostedRun) drive(ctx context.Context) int {
 }
 
 // create reserves the spend, records the intent and creates the box.
-func (r *hostedRun) create(ctx context.Context) error {
+func (r *hostedRun) create(ctx context.Context) (err error) {
 	if r.plan.ResumeBoxRunID != "" {
 		return r.takeOverHeld(ctx)
+	}
+	// The gateway model route (SandHold phase 3): the run's key is minted
+	// before anything is reserved, held in this call only, and revoked when
+	// the create does not make a box.
+	var bound []sandboxremote.BoundCredential
+	if r.plan.Gateway != nil {
+		defer func() {
+			if err != nil {
+				r.gatewayEnd(context.WithoutCancel(ctx), "node_requested")
+			}
+		}()
+		c, merr := r.gatewayMint(ctx)
+		if merr != nil {
+			return merr
+		}
+		bound = []sandboxremote.BoundCredential{c}
 	}
 	minutes := r.plan.TimeoutMinutes
 	now := r.now()
@@ -355,21 +437,45 @@ func (r *hostedRun) create(ctx context.Context) error {
 	// The helper's own pid (a local process id, never a secret): while it
 	// lives, the run is not a leftover and cannot be deleted from the list.
 	r.rec.Extra = map[string]string{hostedHelperPIDKey: strconv.Itoa(os.Getpid())}
+	// The gateway key's id goes into the intent before the create: a lost
+	// create answer or a helper that dies mid-create still leaves a record
+	// whose delete revokes the key (never the key itself).
+	r.gatewayNoteRecord()
 	if err := hostedSaveRecord(r.plan.ObserverDir, r.rec); err != nil {
 		return fmt.Errorf("record the create intent: %w", err)
 	}
+	timeout := minutes * 60
+	if r.plan.KeepAliveSeconds > 0 {
+		// A kept-alive box starts with one step (never more than booked).
+		timeout = min(r.plan.KeepAliveSeconds, timeout)
+		r.rec.Deadline = r.rec.CreatedAt.Add(time.Duration(timeout) * time.Second)
+	}
+	// The run's one host list asks the create: the plan's, with the gateway
+	// route's host added (hostedRunNetwork). A list the route alone made
+	// (no list in force) is said as such, so a box from a profile gets the
+	// profile's hosts beside the route's; the list the create then asked
+	// for (BoxInfo.AskedHosts) is recorded and every recheck uses it.
+	hosts, hostsSet, strict, _ := r.boxNetwork()
 	spec := sandboxremote.BoxSpec{
 		RunID: r.plan.RunID, Labels: map[string]string{sandboxremote.LabelKey: r.plan.RunID},
-		Template: r.plan.Template, TimeoutSeconds: minutes * 60, Tier: vocab.Tier(r.plan.Tier), Region: r.plan.Region,
-		DenyCIDRs: r.plan.DenyCIDRs,
+		Template: r.plan.Template, FromProfile: r.plan.FromProfile, TimeoutSeconds: timeout, Tier: vocab.Tier(r.plan.Tier), Region: r.plan.Region,
+		Isolation:  vocab.IsoClass(r.plan.Isolation),
+		DenyCIDRs:  r.plan.DenyCIDRs,
+		AllowHosts: hosts, AllowHostsSet: hostsSet, StrictNetwork: strict,
+		RouteOnlyHosts: hostsSet && !r.plan.AllowHostsSet,
+	}
+	if len(bound) > 0 {
+		// The key is bound to the gateway host alone, which the box's host
+		// list holds.
+		spec.Credentials = bound
+		spec.DenyCIDRs = nil
 	}
 	info, err := r.client.Create(ctx, spec)
 	switch {
 	case errors.Is(err, sandboxremote.ErrCreateUnknown):
 		_ = r.rec.Apply(sandboxremote.EvCreateLost)
 		_ = hostedSaveRecord(r.plan.ObserverDir, r.rec)
-		r.resolveLostCreate(context.WithoutCancel(ctx))
-		return fmt.Errorf("the create answer was lost; any box made under this run's label was deleted: %w", err)
+		return fmt.Errorf("the create answer was lost; %s: %w", r.resolveLostCreate(context.WithoutCancel(ctx)), err)
 	case err != nil:
 		_ = r.rec.Apply(sandboxremote.EvCreateFailed)
 		_ = hostedRemoveRecord(r.plan.ObserverDir, r.rec)
@@ -377,6 +483,10 @@ func (r *hostedRun) create(ctx context.Context) error {
 		// the reservation settles to zero (live run 2026-10-23, finding F13;
 		// a lost create, above, keeps its charge).
 		r.settleNoBox()
+		if errors.Is(err, sandboxremote.ErrTemplateUnavailable) && r.plan.FromProfile {
+			return hostedPlainFailure(fmt.Sprintf("%s has no profile %q, so no box was made and nothing was charged. Pick another profile in the New Terminal dialog.", r.vendor.Name, r.plan.Template),
+				fmt.Sprintf("%s: sandbox_profile: %v", verdictHostedTool, err))
+		}
 		if errors.Is(err, sandboxremote.ErrTemplateUnavailable) {
 			rule := r.vendor.TemplateRule
 			if rule == "" {
@@ -388,6 +498,8 @@ func (r *hostedRun) create(ctx context.Context) error {
 		return fmt.Errorf("create the box: %w", err)
 	}
 	r.rec.VendorID = info.ID
+	r.gatewayTakePlaceholder(info.Extra)
+	r.gatewayNoteRecord()
 	// The vendor's identifiers join the record's own keys: the helper's pid
 	// stays, so a live run is never listed as a leftover nor deleted from
 	// under its helper (live run 2026-10-23, finding F3: the map was
@@ -399,6 +511,12 @@ func (r *hostedRun) create(ctx context.Context) error {
 		if k != hostedHelperPIDKey {
 			r.rec.Extra[k] = v
 		}
+	}
+	if info.AskedHostsSet {
+		// The list the box was made with (a profile's hosts beside the
+		// gateway route's, when the vendor fitted one): every keep-alive
+		// rechecks against it, here or in a process that adopts the run.
+		r.rec.Extra[hostedRecordBoxHosts] = strings.Join(info.AskedHosts, ",")
 	}
 	_ = r.rec.Apply(sandboxremote.EvCreateOK)
 	if info.Region != "" {
@@ -412,8 +530,25 @@ func (r *hostedRun) create(ctx context.Context) error {
 	if err := hostedSaveRecord(r.plan.ObserverDir, r.rec); err != nil {
 		return fmt.Errorf("record the box id: %w", err)
 	}
+	// What the node said it made (a SandHold node's isolation, network and
+	// target), for every surface that names the run's isolation.
+	// The stored run takes the class and tier those words map to.
+	if key, note, ok := writeHostedBoxNote(r.plan.ObserverDir, r.plan.RunID, info.Extra); ok && r.recordBox != nil {
+		r.recordBox(ctx, r.vendor.ID, key, note)
+	}
 	r.notReady = !info.Running
-	r.say("%s box %s in %s, stops by itself after %d minutes", r.vendor.Name, info.ID, hostedRegionWords(r.vendor, r.rec.Region), minutes)
+	if info.Described != "" {
+		// A row whose vendor says how the box runs (the SandHold node's
+		// isolation and network, in its own words) says that, not a region.
+		r.say("%s box %s: %s; %s", r.vendor.Name, info.ID, info.Described, r.lifeWords(minutes))
+	} else {
+		r.say("%s box %s in %s, %s", r.vendor.Name, info.ID, hostedRegionWords(r.vendor, r.rec.Region), r.lifeWords(minutes))
+	}
+	if info.ProfileNote != "" {
+		// What the list in force or the gateway route left out of the
+		// launch's profile network, said, never dropped silently.
+		r.say("%s", info.ProfileNote)
+	}
 	return nil
 }
 
@@ -428,20 +563,26 @@ func hostedRegionWords(v sandboxremote.Vendor, region string) string {
 }
 
 // resolveLostCreate lists the run label: a box found is deleted (it never
-// started work), none found ends the record.
-func (r *hostedRun) resolveLostCreate(ctx context.Context) {
+// started work), none found ends the record. It says what happened: a list
+// or a delete that failed keeps the record, and the box is a leftover.
+func (r *hostedRun) resolveLostCreate(ctx context.Context) string {
 	list, err := r.client.ListByLabel(ctx, sandboxremote.LabelKey, r.plan.RunID)
 	if err != nil {
-		return // the record stays create_lost: the leftover list shows it
+		// The record stays create_lost: the leftover list shows it.
+		return "the boxes under this run's label could not be listed (" + sandboxremote.Redact(err.Error(), r.cred.Secrets()) + "), so any box it made is kept as a leftover: see `observer sandbox hosted leftovers`"
 	}
 	for _, b := range list {
 		if derr := r.client.Delete(ctx, b.ID); derr != nil && !errors.Is(derr, sandboxremote.ErrNotFound) {
-			return
+			return "box " + b.ID + " under this run's label could not be deleted (" + sandboxremote.Redact(derr.Error(), r.cred.Secrets()) + "), so it is kept as a leftover: see `observer sandbox hosted leftovers`"
 		}
 	}
 	_ = r.rec.Apply(sandboxremote.EvNotFound)
 	_ = hostedRemoveRecord(r.plan.ObserverDir, r.rec)
 	r.settle()
+	if len(list) == 0 {
+		return "no box was found under this run's label"
+	}
+	return fmt.Sprintf("the %d box(es) found under this run's label were deleted", len(list))
 }
 
 // settleNoBox settles a create the vendor refused: no box, no minutes.
@@ -461,33 +602,249 @@ func (r *hostedRun) settle() {
 	})
 }
 
-// boxEnv is the base environment of every process the run starts.
-func (r *hostedRun) boxEnv() map[string]string {
-	return map[string]string{
-		"HOME": r.layout.Home, "LANG": "C.UTF-8", "TERM": "xterm-256color",
-		"PATH": path.Dir(r.layout.Binary) + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+// hostedLockedWriter serializes the writes of the agent's stream and the
+// keep-alive's notes to the run's terminal.
+type hostedLockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+// Write writes p under the lock.
+func (l *hostedLockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
+}
+
+// hostedKeepAliveAfter waits for d (a variable so a test runs the loop
+// without real time).
+var hostedKeepAliveAfter = time.After
+
+// lifeWords says how long a new box lives: a box created with its whole
+// timeout stops after it; a kept-alive box is extended while its run is
+// active, up to its whole life, and stops by itself within its step when
+// nothing extends it.
+func (r *hostedRun) lifeWords(minutes int) string {
+	if r.plan.KeepAliveSeconds <= 0 {
+		return fmt.Sprintf("stops by itself after %d minutes", minutes)
+	}
+	step := sandboxremote.RanMinutes(time.Duration(r.plan.KeepAliveSeconds) * time.Second)
+	life := sandboxremote.RanMinutes(time.Duration(max(r.plan.MaxLifetimeSeconds, r.plan.KeepAliveSeconds)) * time.Second)
+	return fmt.Sprintf("kept alive while this run is active, for at most %d minutes in all; it stops by itself within %d minutes if nothing extends it", life, step)
+}
+
+// hostedExtendRetryFirst and hostedExtendRetryMax are the backoff between
+// tries of an extension that may pass (a lost answer, a server error, a
+// rate limit): it doubles from the first to the most.
+const (
+	hostedExtendRetryFirst = 5 * time.Second
+	hostedExtendRetryMax   = time.Minute
+)
+
+// keepAlive extends a kept-alive box (plan.KeepAliveSeconds) while the run
+// is active, until ctx ends or the box reaches plan.MaxLifetimeSeconds from
+// its create, booking each extension on the daily ledger (when the plan has
+// a daily cap; a kept-alive row has one only when someone set it) and
+// writing each granted stop time into the saved record. An extension that
+// may pass is retried with backoff until the box's last granted stop time;
+// a definite answer (the box is gone, the vendor or the ledger's daily cap
+// refused) is printed and ends the loop: the box then stops at its last
+// granted time (ruling 2026-12-07: shown, not hidden). It changes no shared
+// run state (the record in memory is the main goroutine's) and returns the
+// last granted stop time.
+func (r *hostedRun) keepAlive(ctx context.Context) time.Time {
+	id, deadline := r.rec.VendorID, r.rec.Deadline
+	if r.plan.KeepAliveSeconds <= 0 || id == "" {
+		return deadline
+	}
+	ext, ok := r.client.(sandboxremote.Extender)
+	if !ok {
+		r.say("%s cannot extend box %s; it stops by itself at %s", r.vendor.Name, id, deadline.UTC().Format(time.RFC3339))
+		return deadline
+	}
+	k := sandboxremote.KeepAlive{
+		Step:    time.Duration(r.plan.KeepAliveSeconds) * time.Second,
+		MaxLife: time.Duration(max(r.plan.MaxLifetimeSeconds, r.plan.KeepAliveSeconds)) * time.Second,
+		Created: r.rec.CreatedAt,
+	}
+	for {
+		wait, ok := k.Wait(r.now(), deadline)
+		if !ok {
+			r.say("box %s reached its longest life (max_lifetime_seconds, or a max_run_minutes you or your organization set); it stops by itself at %s", id, deadline.UTC().Format(time.RFC3339))
+			return deadline
+		}
+		select {
+		case <-ctx.Done():
+			return deadline
+		case <-hostedKeepAliveAfter(wait):
+		}
+		expires, ok := r.extendOnce(ctx, ext, k, deadline)
+		if !ok {
+			return deadline
+		}
+		deadline = expires
+		_ = hostedRaiseRecordDeadline(r.plan.ObserverDir, r.plan.RunID, id, deadline)
 	}
 }
 
-// execOK runs argv in the box and requires exit 0.
+// hostedRecordBoxHosts is the run record's key for the host list the
+// box's create asked for (BoxInfo.AskedHosts, comma-separated; present and
+// empty for an empty list). Hosts are not secrets.
+const hostedRecordBoxHosts = "box_hosts"
+
+// recheckHosts is the host list a keep-alive rechecks the box against: the
+// one its create asked for, as recorded (so a box from a profile on the
+// gateway model route keeps the profile's hosts, and a process that adopts
+// the run uses the same list), or, for a record that does not hold it,
+// the run's one list (boxNetwork). ok is false when there is none to
+// recheck against.
+func (r *hostedRun) recheckHosts() ([]string, bool) {
+	if v, has := r.rec.Extra[hostedRecordBoxHosts]; has {
+		if v == "" {
+			return []string{}, true
+		}
+		return strings.Split(v, ","), true
+	}
+	hosts, set, _, known := r.boxNetwork()
+	return hosts, set && known
+}
+
+// extendOnce sends one extension, retrying one that may pass with backoff
+// while the box still runs; ok false when the loop ends (the run ended, the
+// box reached its limit, a definite refusal, or no try passed before the
+// box's stop time), with the reason printed.
+func (r *hostedRun) extendOnce(ctx context.Context, ext sandboxremote.Extender, k sandboxremote.KeepAlive, deadline time.Time) (time.Time, bool) {
+	id := r.rec.VendorID
+	backoff := hostedExtendRetryFirst
+	if nr, ok := ext.(sandboxremote.NetworkRechecker); ok {
+		if hosts, ok := r.recheckHosts(); ok {
+			nr.RecheckNetwork(id, hosts)
+		}
+	}
+	for {
+		now := r.now()
+		secs, ok := k.Extend(now)
+		if !ok {
+			return deadline, false
+		}
+		target := now.Add(time.Duration(secs) * time.Second)
+		// Every extension is booked (the box's minutes are charged whether
+		// or not a daily cap applies); a daily cap, when the plan has one,
+		// refuses an extension past it.
+		booked := sandboxremote.RanMinutes(target.Sub(k.Created))
+		if err := hostedUpdateLedger(r.plan.ObserverDir, now, func(l *sandboxremote.Ledger) error {
+			day := sandboxremote.DayOf(k.Created)
+			mine := l.Reserved(r.plan.RunID)
+			if used := l.Used(r.plan.Provider, day) - mine; r.plan.DailyBoxMinutes > 0 && used+booked > r.plan.DailyBoxMinutes {
+				return fmt.Errorf("%s: %d of %d box-minutes used today on this provider", sandboxremote.VerdictDailyCapReached, used+mine, r.plan.DailyBoxMinutes)
+			}
+			l.Reserve(r.plan.Provider, day, r.plan.RunID, booked)
+			return nil
+		}); err != nil {
+			r.say("%s", sandboxremote.KeepAliveRefusal(r.vendor.Name, id, deadline, err))
+			return deadline, false
+		}
+		expires, err := ext.Extend(ctx, id, secs)
+		if err == nil {
+			if expires.IsZero() {
+				expires = target
+			}
+			r.gatewayRenew(ctx, expires)
+			return expires, true
+		}
+		if ctx.Err() != nil {
+			return deadline, false
+		}
+		msg := errors.New(sandboxremote.Redact(err.Error(), r.cred.Secrets()))
+		if errors.Is(err, sandboxremote.ErrNetworkWider) {
+			r.say("%s box %s was ended: %v", r.vendor.Name, id, msg)
+			return deadline, false
+		}
+		if errors.Is(err, sandboxremote.ErrNotFound) || errors.Is(err, sandboxremote.ErrRefused) {
+			r.say("%s", sandboxremote.KeepAliveRefusal(r.vendor.Name, id, deadline, msg))
+			return deadline, false
+		}
+		if !r.now().Add(backoff).Before(deadline) {
+			r.say("%s", sandboxremote.KeepAliveRefusal(r.vendor.Name, id, deadline, fmt.Errorf("no try passed before the box's stop time; the last: %w", msg)))
+			return deadline, false
+		}
+		select {
+		case <-ctx.Done():
+			return deadline, false
+		case <-hostedKeepAliveAfter(backoff):
+		}
+		backoff = min(backoff*2, hostedExtendRetryMax)
+	}
+}
+
+// boxEnv is the base environment of every process the run starts.
+func (r *hostedRun) boxEnv() map[string]string {
+	p := path.Dir(r.layout.Binary) + ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	if r.npmUnderHome() {
+		// The npm install's executables are in the box user's
+		// own prefix (installTool), so the agent is found on PATH there.
+		p += ":" + path.Join(r.layout.Home, hostedNPMPrefixRel, "bin")
+	}
+	return map[string]string{
+		"HOME": r.layout.Home, "LANG": "C.UTF-8", "TERM": "xterm-256color",
+		"PATH": p,
+	}
+}
+
+// execOK runs argv in the box and requires exit 0. A vendor
+// that keeps stderr apart has it captured too, so a failure says why.
 func (r *hostedRun) execOK(ctx context.Context, what string, spec sandboxremote.ExecSpec) error {
 	if spec.Env == nil {
 		spec.Env = r.boxEnv()
+	}
+	var errBuf *hostedCappedBuffer
+	if spec.Stderr == nil {
+		// npm says a write that ran out of room on stderr, and a vendor
+		// that keeps stderr apart would drop it (live run 2026-11-12).
+		errBuf = &hostedCappedBuffer{max: 64 << 10}
+		spec.Stderr = errBuf
 	}
 	p, err := r.client.Exec(ctx, r.rec.VendorID, spec)
 	if err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	defer p.Close()
-	out, _ := io.ReadAll(io.LimitReader(p, 64<<10))
+	raw, _ := io.ReadAll(io.LimitReader(p, 64<<10))
 	code, err := p.Wait(ctx)
+	if errBuf != nil {
+		raw = append(raw, '\n')
+		raw = append(raw, errBuf.bytes()...)
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", what, err)
 	}
 	if code != 0 {
-		return fmt.Errorf("%s exited %d: %s", what, code, strings.TrimSpace(sandboxremote.Redact(string(out), r.cred.Secrets())))
+		return fmt.Errorf("%s exited %d: %s", what, code, strings.TrimSpace(sandboxremote.Redact(string(raw), r.cred.Secrets())))
 	}
 	return nil
+}
+
+// hostedCappedBuffer keeps the first max bytes written to it; writes never
+// fail (the process's stream must not stop on a full buffer).
+type hostedCappedBuffer struct {
+	mu  sync.Mutex
+	max int
+	b   []byte
+}
+
+func (c *hostedCappedBuffer) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if room := c.max - len(c.b); room > 0 {
+		c.b = append(c.b, p[:min(room, len(p))]...)
+	}
+	return len(p), nil
+}
+
+func (c *hostedCappedBuffer) bytes() []byte {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]byte(nil), c.b...)
 }
 
 // hostedBoxOwnerProbe prints the uid:gid of the box's default (non-root)
@@ -771,10 +1128,54 @@ func (r *hostedRun) installTool(ctx context.Context) error {
 	}
 	name := integration.DisplayName(r.plan.Tool)
 	r.say("installing %s from its vendor (first start)", name)
-	if err := r.execOK(ctx, "install the agent tool", sandboxremote.ExecSpec{Argv: r.install.Argv, Cwd: r.layout.Home}); err != nil {
+	spec := sandboxremote.ExecSpec{Argv: r.install.Argv, Cwd: r.layout.Home}
+	cache := ""
+	if r.vendor.NoRootExec && r.install.Channel == "npm" {
+		// A NoRootExec box (SandHold's) runs every exec as its
+		// non-root user, who cannot write the image's global npm prefix, so
+		// `npm install -g` there fails with EACCES (live run 2026-11-11).
+		// The tool goes under the box user's home (boxEnv puts its bin on
+		// PATH), and npm's download cache, about half the package's size
+		// again, goes to a directory of its own that is removed afterwards.
+		spec.Env = r.boxEnv()
+		spec.Env["NPM_CONFIG_PREFIX"] = path.Join(r.layout.Home, hostedNPMPrefixRel)
+		cache = path.Join(r.layout.Home, hostedNPMCacheRel)
+		spec.Env["NPM_CONFIG_CACHE"] = cache
+	}
+	err := r.execOK(ctx, "install the agent tool", spec)
+	if cache != "" {
+		if cerr := r.execOK(ctx, "remove npm's install cache", sandboxremote.ExecSpec{Argv: []string{"rm", "-rf", "--", cache}, Cwd: r.layout.Home}); cerr != nil {
+			r.say("npm's install cache stays in the box (%s)", cache)
+		}
+	}
+	if err != nil {
 		return hostedPlainFailure("Installing "+name+" in the box failed, so the agent did not start. Name a template that holds "+name+" for "+r.vendor.Name+" in Terminals > Settings > Hosted sandboxes, or try again.", fmt.Sprintf("%s: %s install: %v", verdictHostedTool, r.install.Channel, err))
 	}
 	return nil
+}
+
+// hostedNPMPrefixRel is npm's prefix for an install on a
+// NoRootExec box, relative to the box home (its executables land in its
+// bin), and hostedNPMCacheRel npm's cache for that install, removed after it.
+const (
+	hostedNPMPrefixRel = ".local"
+	hostedNPMCacheRel  = ".cache/observer-npm-install"
+)
+
+// npmUnderHome reports whether this run's agent tool may be installed with
+// npm under the box user's home (a NoRootExec vendor whose plan lists an npm
+// install way). Read from the plan, not the chosen way, so a resumed run's
+// agent gets the same PATH.
+func (r *hostedRun) npmUnderHome() bool {
+	if !r.vendor.NoRootExec {
+		return false
+	}
+	for _, c := range hostedPlanInstallChoices(r.plan) {
+		if c.Channel == "npm" {
+			return true
+		}
+	}
+	return false
 }
 
 // hostedPlainFailure is a run's failure as the terminal prints it: the plain
@@ -1113,14 +1514,20 @@ func (r *hostedRun) innerArgv() ([]string, error) {
 	if r.resumed {
 		inner = r.withResumeArgs(inner)
 	}
-	if hostedForwardsProxy(vocab.Tier(r.plan.Tier)) {
+	egress := hostedHostEgress(vocab.Tier(r.plan.Tier))
+	if r.plan.Gateway != nil {
+		// The gateway route: no proxy is forwarded into the box and the
+		// launcher is not pointed at one; the tool's base URL is the
+		// gateway's (agentEnv).
+		egress = sandbox.Egress(vocab.TierNone)
+	} else if hostedForwardsProxy(vocab.Tier(r.plan.Tier)) {
 		// The box has no config file, so the inner launcher's default port
 		// (8820) is not the home proxy's; the port the guest forwarder serves
 		// is carried on the launcher's own proxy flag (live run 2026-10-23,
 		// finding F5).
 		inner = hostedWithProxyFlag(inner, "http://127.0.0.1:"+strconv.Itoa(r.proxyPort()))
 	}
-	guest, err := sandbox.GuestArgv(r.layout.Binary, sandbox.NetRequest{Egress: hostedHostEgress(vocab.Tier(r.plan.Tier)), ProxyPort: r.proxyPort(), HostSocketDir: r.h.SockDir})
+	guest, err := sandbox.GuestArgv(r.layout.Binary, sandbox.NetRequest{Egress: egress, ProxyPort: r.proxyPort(), HostSocketDir: r.h.SockDir})
 	if err != nil {
 		return nil, err
 	}
@@ -1206,6 +1613,11 @@ func (r *hostedRun) agentEnv() map[string]string {
 	if f := hostedCredInBoxKeysHook; f != nil && len(r.plan.ForwardEnv) > 0 {
 		f(r.plan, env)
 	}
+	if r.plan.Gateway != nil {
+		// The gateway route: no key from this machine reaches the box.
+		r.gatewayAgentEnv(env)
+		return env
+	}
 	hostedInBoxToolKeys(r.plan, env)
 	if f := hostedCredEnvHook; f != nil {
 		f(r.plan, env)
@@ -1230,6 +1642,9 @@ func (r *hostedRun) runBox(ctx context.Context) (int, error) {
 	_ = r.rec.Apply(sandboxremote.EvStarted)
 	// What a later re-adoption needs, none of it a secret (lane SBX-UPD).
 	r.setExtra(map[string]string{sandboxremote.ExtraTier: r.plan.Tier, sandboxremote.ExtraTool: r.plan.Tool, sandboxremote.ExtraRoot: r.plan.Root})
+	// And the run's plan, so a re-adoption keeps the box alive and ends the
+	// run as this helper would (transcripts and diff before the delete).
+	r.saveKeptState()
 	_ = hostedSaveRecord(r.plan.ObserverDir, r.rec)
 
 	rctx, rcancel := context.WithCancel(ctx)
@@ -1252,6 +1667,9 @@ func (r *hostedRun) runBox(ctx context.Context) (int, error) {
 	}
 	restore := r.t.raw()
 	defer restore()
+	if hostedRunKeptByExec(r.vendor) {
+		return r.runKeptByExec(rctx, argv)
+	}
 	if r.vendor.GuestPTY {
 		return r.runGuestPTY(rctx, argv)
 	}
@@ -1425,7 +1843,7 @@ func (r *hostedRun) pullAndIngest(ctx context.Context) {
 		return
 	}
 	defer closeDB()
-	out, _ := ingest(ctx, r.plan.Tool, hostedCaptureRuns{Run: r.plan.RunID, Earlier: r.plan.ResumeBoxRunID, Since: r.start}, res.Pulled)
+	out, _ := ingest(ctx, r.plan.Tool, hostedCaptureRuns{Run: r.plan.RunID, Earlier: r.plan.ResumeBoxRunID, Since: r.start, Location: r.plan.ExecutionLocation, Box: r.rec.VendorID}, res.Pulled)
 	r.writeSessions(ctx, out.Sessions)
 }
 
@@ -1464,6 +1882,7 @@ func (r *hostedRun) runVendorPTY(ctx context.Context, argv []string) (int, error
 	if err != nil {
 		return 1, fmt.Errorf("start the agent: %w", err)
 	}
+	r.agentStarted = true
 	r.recordPID(p.PID())
 	var mu sync.Mutex
 	cur := p
@@ -1498,7 +1917,7 @@ func (r *hostedRun) runVendorPTY(ctx context.Context, argv []string) (int, error
 		cp := current()
 		done := make(chan ended, 1)
 		go func() {
-			_, _ = io.Copy(r.t.out, cp)
+			_, _ = io.Copy(termNoNUL{w: r.t.out}, cp)
 			code, werr := cp.Wait(ctx)
 			done <- ended{code, werr}
 		}()
@@ -1604,10 +2023,11 @@ func (r *hostedRun) runGuestPTY(ctx context.Context, argv []string) (int, error)
 	if err != nil {
 		return 1, fmt.Errorf("start the agent: %w", err)
 	}
+	r.agentStarted = true
 	defer p.Close()
 	hopts := relaymux.HostOptions{
 		Options: relaymux.Options{RunID: r.plan.RunID, Secret: secret}, Rand: rand.Reader,
-		Kinds: map[string]bool{}, PTY: hostedTermConn{in: r.t.in, out: r.t.out},
+		Kinds: map[string]bool{}, PTY: hostedTermConn{in: r.t.in, out: termNoNUL{w: r.t.out}},
 		Dial: func(context.Context, string) (io.ReadWriteCloser, error) {
 			return nil, errors.New("no connections on the PTY stream")
 		},
@@ -1705,7 +2125,7 @@ var (
 // helper keeps (attachKeptPTY); a variable so a test can stand in for the
 // vendor.
 var hostedInRunAttach = func(ctx context.Context, r *hostedRun, key []byte, setMux func(*relaymux.Host)) (int, error) {
-	return r.attachKeptPTY(ctx, hostedTermConn{in: r.t.in, out: r.t.out}, key, setMux)
+	return r.attachKeptPTY(ctx, hostedTermConn{in: r.t.in, out: termNoNUL{w: r.t.out}}, key, setMux)
 }
 
 // reattachInRun re-opens a cut run's terminal on the agent its guest
@@ -1726,7 +2146,7 @@ func (r *hostedRun) reattachInRun(ctx context.Context, setMux func(*relaymux.Hos
 		}
 		r.say("the connection to the box was cut; re-attaching this terminal to the kept agent (attempt %d of %d)", i+1, hostedInRunReattachTries)
 		code, err := hostedInRunAttach(ctx, r, key, setMux)
-		if err == nil && code != sandboxHelperFailCode {
+		if err == nil && !hostedAttachCodeLost(code) {
 			return code, true
 		}
 		select {
@@ -1738,8 +2158,8 @@ func (r *hostedRun) reattachInRun(ctx context.Context, setMux func(*relaymux.Hos
 	return 0, false
 }
 
-// Teardown deadlines (the LEFT-SBX merge, audit finding 2): the pull and
-// the staged diff share hostedTeardownPullTimeout, the in-box database
+// Teardown deadlines (the LEFT-SBX merge, audit finding 2): the staged diff
+// and the pull share hostedTeardownPullTimeout, the in-box database
 // export has its own bounded hostedTeardownExportTimeout, and the vendor
 // delete runs on a fresh context with hostedTeardownDeleteTimeout, so a
 // slow pull or export can never use up the delete's time and leave a box
@@ -1754,24 +2174,51 @@ var (
 // variable so a test can stand in a slow export.
 var hostedTeardownExport = func(ctx context.Context, r *hostedRun) { r.exportBoxDatabases(ctx) }
 
-// teardown pulls the transcripts, saves the box's staged diff home, deletes
-// the box and removes the record only after the vendor confirms.
+// teardown saves the box's staged diff home, pulls the transcripts, deletes
+// the box and removes the record only after the vendor confirms. A stop the
+// daemon's own stop sent under systemd bounds it to the stop window
+// (terminal_sandbox_hosted_stopwindow_linux.go).
 func (r *hostedRun) teardown(ctx context.Context) {
+	pre, endPre := r.stopBound(ctx, hostedStopPreDelete)
+	defer endPre()
 	if r.rec.State == sandboxremote.StateRunning || r.rec.State == sandboxremote.StateCreated {
 		_ = r.rec.Apply(sandboxremote.EvPullBegin)
 		_ = hostedSaveRecord(r.plan.ObserverDir, r.rec)
-		pctx, pcancel := context.WithTimeout(ctx, hostedTeardownPullTimeout)
-		r.pullAndIngest(pctx)
+		pctx, pcancel := context.WithTimeout(pre, hostedTeardownPullTimeout)
+		// The staged diff before the transcript pulls (round 4 of the
+		// reattach review, item 1): it is the agent's work and a few bounded
+		// execs (the diff at most hostedMaxDiff), so a slow pull under the
+		// stop window can no longer use up its time and leave the box
+		// deleted with the changes not saved. This attempt's outcome
+		// replaces any earlier reason on the record.
+		r.rec.DiffError = ""
 		r.saveStagedDiff(pctx)
+		diffCut := r.rec.DiffError != "" && errors.Is(context.Cause(pctx), errHostedStopWindow)
+		if diffCut {
+			// The terminal is gone at a daemon stop, so the notice below
+			// is never read: the saved reason names the stop window
+			// (`observer sandbox hosted status` shows it), not only the
+			// vendor call's "context canceled".
+			r.rec.DiffError = "cut by the daemon's stop window: " + r.rec.DiffError
+			_ = hostedSaveRecord(r.plan.ObserverDir, r.rec)
+		}
+		r.pullAndIngest(pctx)
 		pcancel()
 		// The in-box database export (lane LEFT-SBX): consistent copies of
 		// the tool's SQLite stores, pulled before the box is deleted, under
 		// its own deadline; only when [terminal.sandbox.hosted].db_export
 		// is on (opt-in, ruling P-141).
 		if r.plan.DBExport {
-			ectx, ecancel := context.WithTimeout(ctx, hostedTeardownExportTimeout)
+			ectx, ecancel := context.WithTimeout(pre, hostedTeardownExportTimeout)
 			hostedTeardownExport(ectx, r)
 			ecancel()
+		}
+		if errors.Is(context.Cause(pre), errHostedStopWindow) {
+			if diffCut {
+				r.say("this machine's daemon is stopping: the staged diff and the transcript pull were cut short so the box is deleted inside the stop window; the changes not saved and what was not pulled are lost with the box")
+			} else {
+				r.say("this machine's daemon is stopping: the transcript pull or the database export was cut short so the box is deleted inside the stop window; what was not pulled is lost with the box")
+			}
 		}
 	}
 	// Earlier runs' exported copies past the workspace retention are swept
@@ -1781,7 +2228,9 @@ func (r *hostedRun) teardown(ctx context.Context) {
 	}
 	_ = r.rec.Apply(sandboxremote.EvDeleteSent)
 	_ = hostedSaveRecord(r.plan.ObserverDir, r.rec)
-	dctx, dcancel := context.WithTimeout(context.WithoutCancel(ctx), hostedTeardownDeleteTimeout)
+	del, endDel := r.stopBound(context.WithoutCancel(ctx), hostedStopDeleteBy)
+	defer endDel()
+	dctx, dcancel := context.WithTimeout(del, hostedTeardownDeleteTimeout)
 	defer dcancel()
 	if err := hostedDeleteConfirmed(dctx, r.client, r.rec.VendorID); err != nil {
 		_ = r.rec.Apply(sandboxremote.EvDeleteFailed)
@@ -2043,13 +2492,14 @@ var hostedStopHelper = func(pid string) error {
 }
 
 // hostedHelperAlive reports whether pid is a live sandbox-hosted-host helper
-// (its /proc cmdline names the verb, so a reused pid does not count).
+// or a re-adoption that claimed the run (its /proc cmdline names the verb,
+// so a reused pid does not count).
 var hostedHelperAlive = func(pid string) bool {
 	if _, err := strconv.Atoi(pid); err != nil {
 		return false
 	}
 	b, err := os.ReadFile(filepath.Join("/proc", pid, "cmdline")) //nolint:gosec // G304: a numeric pid under /proc
-	return err == nil && strings.Contains(string(b), hostedHostVerb)
+	return err == nil && (strings.Contains(string(b), hostedHostVerb) || strings.Contains(string(b), hostedAdoptCmdline))
 }
 
 // stderrSink is the relay process's stderr writer (nil without a log, so

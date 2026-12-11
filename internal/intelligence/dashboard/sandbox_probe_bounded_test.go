@@ -159,7 +159,7 @@ func TestTerminalSandboxConfigGetDefaultsWithNoConfigFile(t *testing.T) {
 	if got.Sandbox == nil {
 		t.Fatalf("sandbox block missing with no config file: %s", rec.Body.String())
 	}
-	if !got.ConfigWritable || got.Sandbox.Enabled || got.Sandbox.Backend != "bwrap" || got.Sandbox.HomeMode != "tmpfs" {
+	if !got.ConfigWritable || (got.Sandbox.Enabled == nil || *got.Sandbox.Enabled) || got.Sandbox.Backend != "bwrap" || got.Sandbox.HomeMode != "tmpfs" {
 		t.Fatalf("defaults with no config file = writable %v, %+v", got.ConfigWritable, *got.Sandbox)
 	}
 }

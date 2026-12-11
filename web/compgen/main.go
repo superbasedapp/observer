@@ -144,6 +144,9 @@ var features = []feature{
 	// The Terminals page's refused connections card (OpenShell lane N5),
 	// the module's like the settings card.
 	{"SANDBOX_REFUSALS_CARD", "components/SandboxRefusals", "SandboxRefusalsCard", "terminals.sandbox"},
+	// The Terminals > Sandboxes tab (lane SANDHOLD-P5-TAB): where runs can
+	// go, the SandHold advisor and plan, the Apps card and recent runs.
+	{"SANDBOXES_TAB", "components/SandboxesTab", "SandboxesTab", "terminals.sandbox"},
 }
 
 // packages maps an npm package that only a component's pages and features

@@ -20,8 +20,10 @@ import (
 // 4 (lane GATES-SEC, one bump) security.scan.trivy, security.scan.kics,
 // isolation.seal and org.security.githubapp; 5 (wave 17, one bump for the
 // wave: lanes pooled-integrations, pooled-sandbox and pooled-coding)
-// org.vendorconn, org.sandbox, org.coding, org.agent-config and org.entities.
-const CatalogVersion = 5
+// org.vendorconn, org.sandbox, org.coding, org.agent-config and org.entities;
+// 6 (v1.49.1, decisions log L-476) egress.aggregate-share removed (see
+// retired.go).
+const CatalogVersion = 6
 
 var (
 	buildOnce sync.Once

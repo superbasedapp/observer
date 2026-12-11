@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ChevronLeft } from "lucide-react";
 import { navIcon } from "@/lib/nav";
-import { Button, Card, EmptyState, Icon, PageHeader, Pill, SegmentedControl } from "@/components/primitives";
+import { Button, Card, ConfirmButton, EmptyState, Icon, PageHeader, Pill, SegmentedControl } from "@/components/primitives";
 import { componentsErrorText, componentsPost } from "@/lib/componentsApi";
 import { componentRequestLink } from "@/lib/requestEntry";
 import { HIGHLIGHT_CLASS } from "@/lib/scrollHighlight";
@@ -57,9 +57,24 @@ type Change = { set_base?: string; add?: string[]; remove?: string[] };
 
 type PurgePlan = { id: string; component: string; expires_at: string; counts: Record<string, number> };
 
+// TeardownOutcome is one step of POST /api/components/teardown (componentsvc
+// StepOutcome): what was (or, in the dry run, would be) removed from another
+// tool's config.
+type TeardownOutcome = {
+  component: string;
+  kind: string;
+  target: string;
+  changed: boolean;
+  detail?: string[];
+  needs_attention?: string[];
+  command?: string;
+  error?: string;
+};
+
 type Pending =
   | { kind: "change"; change: Change; preview: Preview; deleteData: string | null }
   | { kind: "purge"; plan: PurgePlan }
+  | { kind: "teardown"; id: string; outcomes: TeardownOutcome[] }
   | null;
 
 const BASES = ["all", "minimal", "developer", "managed", "full"] as const;
@@ -152,6 +167,45 @@ export function ComponentsPage() {
       const n = Object.values(res.deleted ?? {}).reduce((a, b) => a + b, 0);
       setPending(null);
       setNotice(`Deleted ${n} local rows. Nothing was sent to your organization.`);
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Teardown (`observer components teardown <id>`): undo what an inactive
+  // component wrote into other tools' config. The page always asks for the
+  // dry run first and shows it; the real run is a second, confirmed click.
+  const teardownPreview = async (id: string) => {
+    setBusy(true);
+    setErr(null);
+    setNotice(null);
+    try {
+      const res = await post<{ outcomes: TeardownOutcome[] }>("/api/components/teardown", { ids: [id], dry_run: true });
+      setPending({ kind: "teardown", id, outcomes: res.outcomes ?? [] });
+    } catch (e) {
+      setErr(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const teardownExecute = async () => {
+    if (pending?.kind !== "teardown") return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const res = await post<{ outcomes: TeardownOutcome[] }>("/api/components/teardown", { ids: [pending.id], dry_run: false });
+      const outs = res.outcomes ?? [];
+      const removed = outs.filter((o) => o.changed && !o.error).length;
+      const left = outs.filter((o) => o.error || (o.needs_attention?.length ?? 0) > 0).length;
+      setPending(null);
+      setNotice(
+        `Removed ${removed} change${removed === 1 ? "" : "s"} from your tools.` +
+          (left > 0 ? ` ${left} step${left === 1 ? "" : "s"} need a hand edit; run the dry run again to see them.` : ""),
+      );
+      st.reload();
     } catch (e) {
       setErr(errText(e));
     } finally {
@@ -291,6 +345,16 @@ export function ComponentsPage() {
         </Card>
       )}
 
+      {pending?.kind === "teardown" && (
+        <TeardownCard
+          id={pending.id}
+          outcomes={pending.outcomes}
+          busy={busy}
+          onConfirm={() => void teardownExecute()}
+          onCancel={() => setPending(null)}
+        />
+      )}
+
       {COMPONENT_GROUPS.map((g) => {
         const items = rows.filter((r) => groupOf(r.c) === g.id);
         if (items.length === 0) return null;
@@ -310,6 +374,7 @@ export function ComponentsPage() {
                   onAdd={() => void preview({ add: [c.id] })}
                   onRemove={(del) => void preview({ remove: [c.id] }, del ? c.id : null)}
                   onPurge={() => void purgePreview(c.id)}
+                  onTeardown={() => void teardownPreview(c.id)}
                 />
               ))}
             </ul>
@@ -480,6 +545,7 @@ function ComponentRow({
   onAdd,
   onRemove,
   onPurge,
+  onTeardown,
 }: {
   c: CatalogComponent;
   s: ComponentRowState;
@@ -491,6 +557,7 @@ function ComponentRow({
   onAdd: () => void;
   onRemove: (deleteData: boolean) => void;
   onPurge: () => void;
+  onTeardown: () => void;
 }) {
   const [alsoDelete, setAlsoDelete] = useState(false);
   const core = c.class === "core";
@@ -548,6 +615,17 @@ function ComponentRow({
                 )}
               </>
             )}
+            {(s.state === "available" || s.state === "blocked") && (
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={disabled}
+                onClick={onTeardown}
+                title="Preview, then remove, the hooks, MCP entries, routes or browser host this component wrote into your tools"
+              >
+                Undo its tool changes
+              </Button>
+            )}
             {s.state === "blocked" && (s.reason === "policy_unlisted" || s.reason === "policy_denied") && (
               <Link className="text-small text-accent" to={componentRequestLink(c.id)}>
                 Request from your organization
@@ -567,6 +645,67 @@ function ComponentRow({
         <WhatThisAdds c={c} />
       </details>
     </li>
+  );
+}
+
+// TeardownCard shows the teardown dry run and asks before the real one.
+function TeardownCard({
+  id,
+  outcomes,
+  busy,
+  onConfirm,
+  onCancel,
+}: {
+  id: string;
+  outcomes: TeardownOutcome[];
+  busy: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const changes = outcomes.filter((o) => o.changed || o.error || (o.needs_attention?.length ?? 0) > 0 || o.command);
+  return (
+    <Card title={`Undo what ${id} wrote into your tools`} tone="danger">
+      {changes.length === 0 ? (
+        <p className="text-small text-fg-2">Nothing to remove: no tool config holds anything this component wrote.</p>
+      ) : (
+        <>
+          <p className="text-small text-fg-2">
+            Confirming removes these entries from the named files. The files are edited in place; an entry you changed since
+            Observer wrote it is left for you to remove by hand.
+          </p>
+          <ul className="mt-2 space-y-1 text-small text-fg-1">
+            {changes.map((o, i) => (
+              <li key={`${o.kind}:${o.target}:${i}`}>
+                <span className="font-mono">{o.target || o.kind}</span>
+                {o.detail && o.detail.length > 0 && <span className="text-fg-3">: {o.detail.join(", ")}</span>}
+                {o.needs_attention && o.needs_attention.length > 0 && (
+                  <span className="text-warn"> (by hand: {o.needs_attention.join(", ")})</span>
+                )}
+                {o.command && <span className="text-fg-3"> (run {o.command})</span>}
+                {o.error && <span className="text-danger"> ({o.error})</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="mt-3 flex gap-2">
+        {changes.some((o) => o.changed) && (
+          <ConfirmButton
+            variant="danger"
+            size="sm"
+            disabled={busy}
+            confirmLabel="Remove them?"
+            armedNote="This edits your tools' config files now."
+            onConfirm={onConfirm}
+          >
+            Remove these entries
+          </ConfirmButton>
+        )}
+        <Button size="sm" disabled={busy} onClick={onCancel}>
+          {changes.some((o) => o.changed) ? "Keep them" : "Close"}
+        </Button>
+      </div>
+    </Card>
   );
 }
 

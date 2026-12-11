@@ -3,35 +3,15 @@
 package main
 
 import (
-	"slices"
 	"sort"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 
-	"github.com/marmutapp/superbased-observer/internal/components"
 	"github.com/marmutapp/superbased-observer/internal/integration"
 	"github.com/marmutapp/superbased-observer/internal/policy"
 )
-
-// pinnedVerbCompiledOut reports whether the top-level verb of a pinned
-// command path belongs to a component this build compiled out (its owner
-// in the catalog's Verbs column). Such a verb is only the compiled-out
-// stand-in, so its subcommands (benchmark run, shell-wrap launch-env) are
-// absent by design and their rows are not stale.
-func pinnedVerbCompiledOut(path string) bool {
-	words := strings.Fields(path)
-	if len(words) == 0 {
-		return false
-	}
-	for _, c := range components.ForBinary(components.BinaryNode) {
-		if slices.Contains(c.Verbs, words[0]) && compiledOut(c.ID) {
-			return true
-		}
-	}
-	return false
-}
 
 // launch_commands_pin_test.go pins guard rule R-168's CLI table against the
 // command tree (lane cli-2 fixes-1, audit H1). Every command whose words say
@@ -48,6 +28,13 @@ var launchCommandSamples = map[string]string{
 	"benchmark run": "benchmark run spec.toml --confirm-spend",
 	// The cloud-agents line's customer-worker run (fold, P-230).
 	"cloud-session worker run": "cloud-session worker run --env github-actions -- claude",
+	// The assessments' fix verb (T10b): the CLI form of the fix route.
+	"security assess fix": "security assess fix 3fa9c2d17b0e4a56 --item T-1 --prompt-sha256 ab --yes",
+	// The dashboard verbs of R-168's launch routes (T10b): the guard reads them as
+	// the curl line they send (policy.observerRouteVerbs), the same ask.
+	"session launch":      "session launch s1",
+	"session resume":      "session resume s1",
+	"security fix launch": "security fix launch --finding f1 --tool claude-code --yes",
 }
 
 // startWords are command names that may start something.
@@ -72,6 +59,7 @@ var notALaunch = map[string]string{
 	"sandbox hosted adopt":  "re-attaches a hosted box already running; starts none",
 	"sandbox restore":       "restarts a checkpointed run: R-165's (the readopt rows), which denies it under enforce",
 	"sandbox setup run":     "runs one sandbox setup step the person approves; starts no agent (R-165's setup verb rows, lane guard)",
+	"sandbox open":          "opens the SandHold portal in the browser, signed in; starts no agent (R-165's sandbox open verb row denies it to agents)",
 	"terminals confirm":     "confirms a held launch: R-165's (an agent may not confirm its own launch)",
 	"serve":                 "the MCP server an AI tool spawns",
 	"relay serve":           "the route relay",
@@ -82,6 +70,13 @@ var notALaunch = map[string]string{
 	"cloud-session worker start":        "starts a background API proxy and hands the route to later steps; the vendor starts the agent",
 	"cloud-session worker serve":        "the background proxy process `worker start` spawns; starts no agent",
 	"cloud-session otel-receiver serve": "serves the loopback OTLP receiver in the foreground; starts no agent",
+	// The dashboard verbs (T10b) whose names are start words and whose routes start no agent.
+	"config backup restore":       "swaps config.toml with its backup; starts no agent (R-165's: policy.observerRouteVerbs reads it as the route it sends)",
+	"guard policy backup restore": "swaps the guard policy file with its backup; starts no agent (R-165's: policy.observerRouteVerbs)",
+	"security dast run":           "runs the local DAST check against the developer's own URL; starts no agent (R-165's dast rows)",
+	"security scan reach run":     "runs the Go source reachability check on a project; starts no agent (R-165's: policy.observerRouteVerbs)",
+	"remote tailscale serve":      "publishes the remote-access port through tailscale serve; starts no agent",
+	"update terminal open":        "opens a setup terminal running the update command the page shows; starts no agent",
 }
 
 // TestEveryLaunchCommandAsks is the pin.
@@ -96,7 +91,7 @@ func TestEveryLaunchCommandAsks(t *testing.T) {
 	for _, v := range verbs {
 		isVerb[v] = true
 	}
-	e, err := policy.New(policy.Config{Mode: policy.ModeEnforce, Home: "/home/u", LaunchVerbs: verbs})
+	e, err := policy.New(policy.Config{Mode: policy.ModeEnforce, Home: "/home/u", LaunchVerbs: verbs, LaunchVerbAliases: registryLaunchVerbAliases()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +128,12 @@ func TestEveryLaunchCommandAsks(t *testing.T) {
 		if !strings.HasPrefix(c.Short, "Launch") && !startWords[last] {
 			return
 		}
+		if words[0] == "org-console" {
+			// The org console's verbs are HTTP calls to the org server (a "run" is
+			// the route's own name for a POST on one item); none starts an agent
+			// on this machine. Its writes are R-165's (TestRemoteConsoleWritesAreGuarded).
+			return
+		}
 		if _, ok := notALaunch[path]; !ok {
 			t.Errorf("command %q may start something (%q): add it to R-168 and launchCommandSamples, or to notALaunch with the reason it starts no agent", path, c.Short)
 		}
@@ -143,12 +144,12 @@ func TestEveryLaunchCommandAsks(t *testing.T) {
 	}
 	var stale []string
 	for p := range launchCommandSamples {
-		if !seen[p] && !pinnedVerbCompiledOut(p) {
+		if !seen[p] && !verbCompiledOut(p) {
 			stale = append(stale, p)
 		}
 	}
 	for p := range notALaunch {
-		if !seen[p] && !pinnedVerbCompiledOut(p) {
+		if !seen[p] && !verbCompiledOut(p) {
 			stale = append(stale, p)
 		}
 	}

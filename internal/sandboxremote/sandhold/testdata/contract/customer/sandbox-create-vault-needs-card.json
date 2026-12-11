@@ -1,0 +1,15 @@
+{
+  "name": "sandbox-create-vault-needs-card",
+  "about": "A Starter account asks for Vault: 403 vault_needs_card, with the card check that opens the verified month (Vault included) in fix.",
+  "method": "POST",
+  "path": "/v1/sandboxes",
+  "request": {
+    "isolation": "vault"
+  },
+  "status": 403,
+  "response": {
+    "code": "vault_needs_card",
+    "error": "a Starter account runs sealed sandboxes; vault is not one of them",
+    "fix": "add a card on the portal's Billing page (checked with a $1 charge that is refunded at once): the verified month includes Vault; or ask for sealed"
+  }
+}

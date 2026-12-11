@@ -25,7 +25,7 @@ var (
 		"temperature", "text", "tool_choice", "tools", "top_logprobs", "top_p", "truncation",
 		"usage", "user", "metadata", "prompt", "frequency_penalty", "presence_penalty",
 		"conversation", "billing")
-	respMessageKnown   = keySet("id", "type", "status", "role", "content")
+	respMessageKnown   = keySet("id", "type", "status", "role", "content", "phase")
 	respFuncCallKnown  = keySet("id", "type", "status", "name", "arguments", "call_id")
 	respReasoningKnown = keySet("id", "type", "status", "summary", "encrypted_content")
 	// respPartKnown are an output content part's keys. annotations and
@@ -43,15 +43,19 @@ var respPartTypes = map[string]struct {
 	"summary_text": {PartReasoning, "text"},
 }
 
-// respDeltaRows are the ".delta" and ".done" events that carry a part's
-// text: the part type, the index key that names the part, and the key that
-// holds the text.
-var respDeltaRows = map[string]struct {
+// respDeltaRow is one ".delta" or ".done" event that carries a part's text:
+// the part type, the index key that names the part, and the key that holds
+// the text.
+type respDeltaRow struct {
 	typ      PartType
 	indexKey string // "" = index 0 (a function call is one part per item)
 	textKey  string
 	done     bool
-}{
+}
+
+// respDeltaRows are the ".delta" and ".done" events that carry a part's
+// text, keyed by event type.
+var respDeltaRows = map[string]respDeltaRow{
 	"response.output_text.delta":             {PartText, "content_index", "delta", false},
 	"response.output_text.done":              {PartText, "content_index", "text", true},
 	"response.refusal.delta":                 {PartRefusal, "content_index", "delta", false},
@@ -82,33 +86,18 @@ func responsesStream(_ *streamState, ev Event, obj map[string]any) Event {
 	}
 	oi, _ := num(obj, "output_index")
 	if row, ok := respDeltaRows[t]; ok {
-		known := respKnown(row.textKey)
-		if row.typ == PartToolCall {
-			known["name"] = true
-		}
-		if k := unmodelled(obj, known); k != "" {
-			return undecoded(ev, "unmodelled field "+k)
-		}
-		idx := 0
-		if row.indexKey != "" {
-			var ok bool
-			if idx, ok = num(obj, row.indexKey); !ok {
-				return undecoded(ev, "event without "+row.indexKey)
-			}
-		}
-		text, ok := str(obj, row.textKey)
-		if !ok {
-			return undecoded(ev, row.textKey+" is not a string")
-		}
-		d := Delta{
-			Ref: PartRef{Choice: oi, Index: idx, Type: row.typ}, Text: text,
-			Snapshot: row.done, Done: row.done, Path: path(row.textKey),
-		}
-		d.Name, _ = str(obj, "name")
-		ev.Deltas = []Delta{d}
-		return content(ev)
+		return respDelta(ev, obj, oi, row)
 	}
 	switch t {
+	case "keepalive":
+		// A keepalive the Responses API sends on a long wait: framing,
+		// so a holding guard does not take it for the answer's first
+		// content (E2E-14).
+		if k := unmodelled(obj, respKnown()); k != "" {
+			return undecoded(ev, "unmodelled field "+k)
+		}
+		ev.Class = ClassFraming
+		return ev
 	case "response.created", "response.in_progress", "response.queued":
 		if k := unmodelled(obj, respKnown("response")); k != "" {
 			return undecoded(ev, "unmodelled field "+k)
@@ -185,6 +174,36 @@ func responsesStream(_ *streamState, ev Event, obj map[string]any) Event {
 		return content(ev)
 	}
 	return undecoded(ev, "event type "+t)
+}
+
+// respDelta decodes a ".delta" or ".done" event of one respDeltaRows row:
+// one part's text, appended (a delta) or restated whole (a done).
+func respDelta(ev Event, obj map[string]any, oi int, row respDeltaRow) Event {
+	known := respKnown(row.textKey)
+	if row.typ == PartToolCall {
+		known["name"] = true
+	}
+	if k := unmodelled(obj, known); k != "" {
+		return undecoded(ev, "unmodelled field "+k)
+	}
+	idx := 0
+	if row.indexKey != "" {
+		var ok bool
+		if idx, ok = num(obj, row.indexKey); !ok {
+			return undecoded(ev, "event without "+row.indexKey)
+		}
+	}
+	text, ok := str(obj, row.textKey)
+	if !ok {
+		return undecoded(ev, row.textKey+" is not a string")
+	}
+	d := Delta{
+		Ref: PartRef{Choice: oi, Index: idx, Type: row.typ}, Text: text,
+		Snapshot: row.done, Done: row.done, Path: path(row.textKey),
+	}
+	d.Name, _ = str(obj, "name")
+	ev.Deltas = []Delta{d}
+	return content(ev)
 }
 
 func responsesBody(ev Event, obj map[string]any) Event {

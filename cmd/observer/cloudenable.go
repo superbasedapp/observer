@@ -150,7 +150,7 @@ func newCloudEnableCmd() *cobra.Command {
 	cmd.Flags().StringVar(&baseURL, "base-url", "", "Cloud base URL (else $"+cloudBaseURLEnv+", else [cloud].base_url)")
 	cmd.Flags().StringVar(&timezone, "timezone", "", "IANA timezone the day windows are defined in (default: this host's zone)")
 	cmd.Flags().BoolVar(&withExcerpts, "with-excerpts", false, "Also send short scrubbed excerpts of your task and final summary per session")
-	cmd.Flags().BoolVar(&noBackground, "no-background", false, "Do not enrich in the background - use `observer cloud consent` yourself per session")
+	cmd.Flags().BoolVar(&noBackground, "no-background", false, "Do not enrich in the background - use 'observer cloud consent' yourself per session")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Skip the interactive confirmation")
 	cmd.Flags().StringVar(&source, "source", "cli", "Who is recording this (cli, dashboard, ...)")
 	return cmd

@@ -77,20 +77,14 @@ func newLearnCmd() *cobra.Command {
 			if len(targets) == 0 {
 				return errors.New("--apply requires --target (claude|agents|cursor|all) or --output-dir")
 			}
-			now := time.Now()
+			written, err := learnApplyRules(rules, targets, time.Now())
 			changedAny := false
-			for _, t := range targets {
-				body := t.render(rules, now)
-				changed, err := learn.Apply(t.path, body)
-				if err != nil {
-					return err
-				}
-				changedAny = changedAny || changed
-				status := "unchanged"
-				if changed {
-					status = "updated"
-				}
-				fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", t.path, status)
+			for _, w := range written {
+				changedAny = changedAny || w.Changed
+				fmt.Fprintf(cmd.OutOrStdout(), "%s: %s\n", w.Path, w.Status())
+			}
+			if err != nil {
+				return err
 			}
 			if !changedAny {
 				fmt.Fprintln(cmd.OutOrStdout(), "no changes - existing managed block(s) already match")
@@ -107,6 +101,35 @@ func newLearnCmd() *cobra.Command {
 	cmd.Flags().StringVar(&outputDir, "output-dir", "", "Override directory for instruction files (defaults to --project root, CWD otherwise)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit rules as JSON")
 	return cmd
+}
+
+// learnWritten is one instruction file `observer learn --apply` wrote.
+type learnWritten struct {
+	Path    string `json:"path"`
+	Changed bool   `json:"changed"`
+}
+
+// Status is the verb's word for the file: updated or unchanged.
+func (w learnWritten) Status() string {
+	if w.Changed {
+		return "updated"
+	}
+	return "unchanged"
+}
+
+// learnApplyRules rewrites the managed block of each target with the rules,
+// stopping at the first failure (the files written before it are returned).
+// The verb and the dashboard route (POST /api/learn) both call it.
+func learnApplyRules(rules []learn.Rule, targets []ruleTarget[[]learn.Rule], now time.Time) ([]learnWritten, error) {
+	out := make([]learnWritten, 0, len(targets))
+	for _, t := range targets {
+		changed, err := learn.Apply(t.path, t.render(rules, now))
+		if err != nil {
+			return out, err
+		}
+		out = append(out, learnWritten{Path: t.path, Changed: changed})
+	}
+	return out, nil
 }
 
 // ruleTarget pairs an output path with the renderer to use on it. R is what

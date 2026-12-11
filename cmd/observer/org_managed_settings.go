@@ -140,7 +140,7 @@ func newOrgEmitManagedSettingsCmd() *cobra.Command {
 			"developers can no longer add or use any other MCP server (off by default)")
 	cmd.Flags().StringVar(&mcpBinary, "mcp-binary", "",
 		"[claude-code] observer command the nodes' user-scope MCP entry runs, for the allowedMcpServers\n"+
-			"serverCommand entry (default: observer); it must equal what `observer init` wrote on the nodes")
+			"serverCommand entry (default: observer); it must equal what 'observer init' wrote on the nodes")
 	cmd.Flags().BoolVar(&noTelemetry, "no-telemetry", false, "[claude-code] omit the managed-settings telemetry env block")
 	cmd.Flags().BoolVar(&noProxyRoute, "no-proxy-route", false, "[codex] omit the openai_base_url proxy route + hooks default")
 	cmd.Flags().BoolVar(&enforceHooks, "enforce-managed-hooks", false, "[codex] emit allow_managed_hooks_only=true in requirements.toml, with Observer's hooks as managed [hooks] and the scripts they run")

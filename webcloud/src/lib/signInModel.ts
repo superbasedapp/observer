@@ -29,13 +29,16 @@ const START_SCREEN: Readonly<Record<SignInVariant, string | null>> = {
 
 /** startUrl is the server start link for a variant, carrying return_to when
  * it is a safe /portal/ path (connectModel.safeReturnTo; the server checks it
- * again). */
-export function startUrl(variant: SignInVariant, returnTo: string | null): string {
+ * again). A sign-up also carries accept: the documents' list the page showed
+ * (the server's auth-config signup_accept), which the server records with the
+ * new account; without it the server refuses to create one. */
+export function startUrl(variant: SignInVariant, returnTo: string | null, accept?: string | null): string {
   const q = new URLSearchParams();
   const screen = START_SCREEN[variant];
   if (screen) q.set("screen_hint", screen);
   const back = safeReturnTo(returnTo);
   if (back) q.set("return_to", back);
+  if (variant === "sign-up" && accept) q.set("accept", accept);
   const qs = q.toString();
   return qs ? `${WORKOS_START_PATH}?${qs}` : WORKOS_START_PATH;
 }
@@ -92,13 +95,46 @@ export const SIGN_IN_COPY: Readonly<Record<SignInVariant, VariantText>> = {
   },
 };
 
+/** SignupDocument is one document a new account accepts (auth-config
+ * signup_documents). */
+export interface SignupDocument {
+  doc: string;
+  version: string;
+  title: string;
+  url: string;
+}
+
+/** documentLabel names a document with its version: a Terms version is its
+ * date, a Privacy Policy version its policy number. */
+export function documentLabel(d: SignupDocument): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(d.version) ? `${d.title} (${d.version})` : `${d.title} (version ${d.version})`;
+}
+
+/** acceptanceText is the line the create-an-account action carries: what the
+ * person accepts by creating the account. Empty when the server named no
+ * documents (an older server). */
+export function acceptanceText(docs: readonly SignupDocument[]): string {
+  if (docs.length === 0) return "";
+  const names = docs.map(documentLabel);
+  const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  return `By creating an account you accept the ${list}.`;
+}
+
+/** SIGNALS_TEXT is the sign-up signal disclosure, shown when the server keeps
+ * them (auth-config signup_signals): Rahul, 2026-12-06, balance provider
+ * security with user transparency. */
+export const SIGNALS_TEXT =
+  "To stop free-trial abuse, a hashed network prefix (never your full IP address) and your browser family are kept for 90 days.";
+
 /** otherVariant is the variant the page's second action starts. */
 export function otherVariant(v: SignInVariant): SignInVariant {
   return v === "sign-in" ? "sign-up" : "sign-in";
 }
 
 /** autoStarts says whether the page leaves for the provider by itself once
- * it knows browser sign-in is on: only the create-an-account entry does (a
+ * it knows browser sign-in is on: only the create-an-account entry does
+ * (and the page does not when the server sent the visitor back with a notice
+ * to read, signInErrorNotice) (a
  * "Get started" link should land on the sign-up screen, not on a button).
  * It counts down AUTO_START_SECONDS first, saying where it is going, with
  * "Continue now" and "Stay on this page"; an instant hand-off flashed the
@@ -155,6 +191,12 @@ const SIGN_IN_ERROR_NOTICES: Readonly<Record<string, SignInErrorNotice>> = {
   provider_error: {
     title: "Sign-in was cancelled.",
     body: "Nothing was changed. You can sign in again when you are ready.",
+  },
+  // A sign-in that would create an account without the acceptance
+  // (internal/cloudserver/api/signup.go): sent to the sign-up page.
+  acceptance_required: {
+    title: "One more step to create your account.",
+    body: "Read the terms below, then choose Create an account. No account was created yet.",
   },
   // A confirm-it's-you step finished after the console session it was for
   // had ended (signed out in another tab, or revoked): nothing was changed.

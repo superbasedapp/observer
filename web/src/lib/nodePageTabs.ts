@@ -139,9 +139,10 @@ export type RemoteTab = (typeof REMOTE_TABS.ids)[number];
 
 // ---------- Terminals (plan P2: SegmentedControl -> TabStrip) ----------
 
-export const TERMINALS_TABS = pageTabs(["workspace", "settings", "arena"] as const, {
+export const TERMINALS_TABS = pageTabs(["workspace", "settings", "sandboxes", "arena"] as const, {
   workspace: "Workspace",
   settings: "Settings",
+  sandboxes: "Sandboxes",
   arena: "Arena",
 });
 export type TerminalsTab = (typeof TERMINALS_TABS.ids)[number];

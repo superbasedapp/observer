@@ -109,6 +109,16 @@ type Request struct {
 	// Limits is the call's optional lowering of the configured caps (C3-4
 	// limit names). A larger value than the cap is lowered to the cap.
 	Limits map[string]int64
+	// Box names an existing box the execution runs in ("" = the executor's
+	// own one-shot box). Only an executor over a box backend reads it.
+	Box string
+	// Argv is a command to run instead of Code (Code must then be empty,
+	// and Runtime is not read). Bounded like Code: its bytes count against
+	// max_code_bytes.
+	Argv []string
+	// Stream, when set, receives the output as it arrives ("stdout" or
+	// "stderr" and the bytes); Result still carries the output, capped.
+	Stream func(stream string, chunk []byte)
 }
 
 // Job is what an Executor runs: the request plus the backend and the limits
@@ -122,6 +132,10 @@ type Job struct {
 	Code               []byte
 	Granted            map[string]int64
 	MaxToolCalls       int
+	// Box, Argv and Stream are the request's (see Request).
+	Box    string
+	Argv   []string
+	Stream func(stream string, chunk []byte)
 }
 
 // Result is what an Executor reports about one execution.

@@ -8,7 +8,12 @@
 //     sbo_current_org() in org pgmigrations 0189);
 //   - the cloud service's internal/cloudserver/store ([KindAccount]: the
 //     subject is an account id, the setting sbci.account_id, the database
-//     check sbci_current_account() in cloud migration 0067).
+//     check sbci_current_account() in cloud migration 0067; and
+//     [KindTelemetryInstall]: the subject is a telemetry install id, the
+//     setting sbci.telemetry_install, the database check
+//     sbci_current_telemetry_install() in the cloud fork-track step F005).
+//     Both cloud kinds are signed with the same key; their domains differ,
+//     so one never verifies as the other.
 //
 // The shared attack-test kit both adopters run against their live database
 // is the subpackage attacktest.

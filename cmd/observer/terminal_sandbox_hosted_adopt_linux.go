@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/integration"
 	"github.com/marmutapp/superbased-observer/internal/sandbox"
 	"github.com/marmutapp/superbased-observer/internal/sandboxrelayd"
 	"github.com/marmutapp/superbased-observer/internal/sandboxremote"
@@ -46,6 +47,13 @@ func hostedRekeyRelayRun(observerDir string, rec sandboxremote.Record) (sandboxr
 		}
 		cfgPath, _ := config.ResolveGlobalPath(daemonConfigPath())
 		base = sandboxrelayd.RunRecord{RunID: rec.RunID, Tool: tool, ProjectRoot: root, WorkspaceDir: root, Roots: []string{root}, Delivery: sandboxrelayd.DeliveryCopy, CopyHostPath: root, ConfigPath: cfgPath}
+		// The box-path classes, as the launch built them (a record the
+		// hold did not keep, as from a crash): without them every box path
+		// was refused (reattach review, item 2).
+		if v, ok := sandboxremote.VendorFor(rec.Provider); ok {
+			spec, _ := integration.For(tool)
+			base.PathMap = hostedPathMap(hostedPathInput{vendor: v, runDir: root, quarantine: hostedQuarantineDir(observerDir, rec.RunID), stateRel: spec.Sandbox.StateRW})
+		}
 	}
 	fresh, err := sandboxrelayd.NewRunRecord(sandboxrelayd.RunRecord{
 		RunID: base.RunID, Tool: base.Tool, ProjectRoot: base.ProjectRoot, WorkspaceDir: base.WorkspaceDir,
@@ -53,7 +61,11 @@ func hostedRekeyRelayRun(observerDir string, rec sandboxremote.Record) (sandboxr
 		TerminalRunID: base.TerminalRunID,
 		// The box-path classes carry over (FX4 item 3): a re-keyed record
 		// without them refused every box path, the workspace included.
-		PathMap: base.PathMap, RefusalAuditRequired: base.RefusalAuditRequired,
+		PathMap: base.PathMap,
+		// The refusal-audit floor carries over, and a floor in force now
+		// applies too: a record rebuilt after a crash had lost it (round 2,
+		// item 5), and a floor only raises.
+		RefusalAuditRequired: base.RefusalAuditRequired || hostedRefusalAuditFloor(),
 		// A hosted box is always remote (FX4-A1), whatever an older record
 		// said: its roots drop this machine's tool state.
 		RemoteBox: true,
@@ -70,6 +82,13 @@ func hostedRekeyRelayRun(observerDir string, rec sandboxremote.Record) (sandboxr
 	return fresh, nil
 }
 
+// hostedRefusalAuditFloor reports whether the organization's
+// require_refusal_audit floor is in force now (a variable so a test sets it).
+// In the CLI adopt these are the floors hostedAdoptGate installed from the
+// node's verified cache (installCLIIsolationFloors); a CLI process installs
+// none on its own (round 3, MUST 1).
+var hostedRefusalAuditFloor = func() bool { return sandboxOrgFloors().RequireRefusalAudit }
+
 // hostedAdoptRun builds the helper-side state a re-adoption drives.
 func hostedAdoptRun(observerDir string, rec sandboxremote.Record, v sandboxremote.Vendor, c sandboxremote.Client, cred sandboxremote.Credential, h sandbox.HostArgs, t hostedTerm) *hostedRun {
 	root := rec.Extra[sandboxremote.ExtraRoot]
@@ -84,7 +103,6 @@ func hostedAdoptRun(observerDir string, rec sandboxremote.Record, v sandboxremot
 
 func init() {
 	hostedAdoptReopen = hostedAdoptReopenLinux
-	hostedAdoptGuestPTY = hostedAdoptGuestPTYLinux
 }
 
 // hostedAdoptReopenLinux re-opens and re-keys the run's capture relay: the
@@ -145,44 +163,25 @@ func hostedAdoptReopenLinux(ctx context.Context, observerDir string, rec sandbox
 	return stop, "the capture relay is re-opened with new keys"
 }
 
-// hostedAdoptGuestPTYLinux re-attaches the agent's PTY a guest helper keeps
-// (sandbox_guest_attach_linux.go) and returns the agent's exit status.
-func hostedAdoptGuestPTYLinux(ctx context.Context, observerDir string, rec sandboxremote.Record, v sandboxremote.Vendor, c sandboxremote.Client, cred sandboxremote.Credential, in io.Reader, out io.Writer) (int, error) {
-	t := hostedTerm{in: in, out: out, size: func() (uint16, uint16) { return 24, 80 }}
-	if f, ok := in.(*os.File); ok && f == os.Stdin {
-		rt, restore := realHostedTerm()
-		defer restore()
-		t = rt
-		defer t.raw()()
-	}
-	// The keeper's own key, kept at home when the run started, is handed to
-	// the attach verb inside the mux (never through a file in the box).
-	key, err := hostedReadKeeperKey(observerDir, rec.RunID)
-	if err != nil {
-		return 1, fmt.Errorf("the run's PTY keeper key: %w (a run started before the keeper key cannot be re-attached; delete it instead)", err)
-	}
-	run := hostedAdoptRun(observerDir, rec, v, c, cred, sandbox.HostArgs{}, t)
-	return run.attachKeptPTY(ctx, hostedTermConn{in: t.in, out: t.out}, key, nil)
-}
-
 // attachKeptPTY starts `observer sandbox-guest attach` in the run's box,
 // hands it the keeper key inside the authenticated mux, carries the terminal
 // term and the terminal's resizes (the current size first), and returns the
-// agent's exit status. setMux, when set, is told the new mux, so a caller
+// agent's exit status (a failure before the keeper took the attach wraps
+// errHostedAttachNotStarted). setMux, when set, is told the new mux, so a caller
 // that already forwards resizes sends them there (the in-run reattach, lane
 // LEFT-SBX); with no setMux this function forwards r.t's resizes itself (a
 // re-adoption).
 func (r *hostedRun) attachKeptPTY(ctx context.Context, term io.ReadWriteCloser, key []byte, setMux func(*relaymux.Host)) (int, error) {
 	secret, sp, err := r.uploadSecret(ctx, "attach."+strconv.FormatInt(time.Now().UnixNano(), 36))
 	if err != nil {
-		return 1, err
+		return 1, fmt.Errorf("%w: %w", errHostedAttachNotStarted, err)
 	}
 	p, err := r.client.Exec(ctx, r.rec.VendorID, sandboxremote.ExecSpec{
 		Argv: []string{r.layout.Binary, "sandbox-guest", guestAttachVerb, "--run", r.rec.RunID, "--secret-file", sp},
 		Env:  r.boxEnv(), Stdin: true,
 	})
 	if err != nil {
-		return 1, fmt.Errorf("start the attach: %w", err)
+		return 1, fmt.Errorf("%w: start the attach: %w", errHostedAttachNotStarted, err)
 	}
 	defer p.Close()
 	hmux, err := relaymux.ServeHost(ctx, muxConn(p), relaymux.HostOptions{
@@ -194,16 +193,26 @@ func (r *hostedRun) attachKeptPTY(ctx context.Context, term io.ReadWriteCloser, 
 	})
 	if err != nil {
 		hostedKill(ctx, p)
-		return 1, fmt.Errorf("the PTY handshake: %w", err)
+		return 1, fmt.Errorf("%w: the PTY handshake: %w", errHostedAttachNotStarted, err)
 	}
 	defer hmux.Close()
 	if setMux != nil {
 		setMux(hmux)
 	} else if r.t.resized != nil {
+		done := make(chan struct{})
+		defer close(done)
 		go func() {
-			for range r.t.resized {
-				rr, cc := r.t.size()
-				_ = hmux.Resize(rr, cc)
+			for {
+				select {
+				case <-done:
+					return
+				case _, ok := <-r.t.resized:
+					if !ok {
+						return
+					}
+					rr, cc := r.t.size()
+					_ = hmux.Resize(rr, cc)
+				}
 			}
 		}()
 	}
@@ -212,8 +221,43 @@ func (r *hostedRun) attachKeptPTY(ctx context.Context, term io.ReadWriteCloser, 
 		_ = hmux.Resize(rr, cc)
 	}
 	code, err := p.Wait(ctx)
-	if err != nil {
-		return 1, err
+	return hostedKeptAttachEnd(ctx, hmux, code, err)
+}
+
+// hostedExitMux is the home mux end hostedKeptAttachEnd reads: its end
+// and the agent's exit frame, if one came.
+type hostedExitMux interface {
+	Done() <-chan struct{}
+	AgentExit() (int, bool)
+}
+
+// hostedAttachExitWait bounds the wait for the mux's end after the attach
+// verb's process ended, so its exit message is read; a cancelled context (a
+// stop, which cancels the attach) ends the wait at once.
+var hostedAttachExitWait = 2 * time.Second
+
+// hostedKeptAttachEnd is an attach's end (reattach review round 2, item 3).
+// The agent's end is taken only from the exit message the attach verb sent
+// inside the authenticated channel; the vendor's exit status of the verb's
+// process is not authenticated, so it can only say the attach failed before
+// the keeper took it (sandboxHelperFailCode) and is otherwise a lost attach,
+// never the agent's end.
+func hostedKeptAttachEnd(ctx context.Context, hmux hostedExitMux, code int, err error) (int, error) {
+	t := time.NewTimer(hostedAttachExitWait)
+	defer t.Stop()
+	select {
+	case <-hmux.Done():
+	case <-ctx.Done():
+	case <-t.C:
 	}
-	return code, nil
+	if agent, ok := hmux.AgentExit(); ok {
+		return agent, nil
+	}
+	if err != nil {
+		return guestAttachLostCode, err
+	}
+	if code == sandboxHelperFailCode {
+		return code, nil
+	}
+	return guestAttachLostCode, nil
 }

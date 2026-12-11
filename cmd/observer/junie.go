@@ -86,7 +86,7 @@ func newJunieCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml); used to resolve the source session for --continue-from")
-	cmd.Flags().StringVar(&binPath, "junie-path", "", "Path to the junie binary (default: resolve `junie` on PATH)")
+	cmd.Flags().StringVar(&binPath, "junie-path", "", "Path to the junie binary (default: resolve 'junie' on PATH)")
 	registerDocAssistedFlags(cmd, "junie", &fork)
 	attach, noAttach = registerAttachFlags(cmd, "junie")
 	return cmd

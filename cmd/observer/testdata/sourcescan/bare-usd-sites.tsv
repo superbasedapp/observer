@@ -3,7 +3,6 @@
 cmd/observer/admission.go	marker
 cmd/observer/advise.go	nomarker
 cmd/observer/advisor_digest.go	marker
-cmd/observer/aggregate.go	nomarker
 cmd/observer/backfill.go	nomarker
 cmd/observer/backfill_codex.go	nomarker
 cmd/observer/benchmark.go	nomarker
@@ -47,4 +46,5 @@ internal/platformassistant/choice.go	marker
 internal/policy/budget_display.go	marker
 internal/remoteauth/argon2.go	marker
 internal/sandboxremote/vendors.go	marker
+internal/secassess/box_review.go	marker
 internal/statusline/segments.go	marker

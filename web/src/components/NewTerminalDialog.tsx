@@ -15,11 +15,14 @@ import {
   type TrustAcceptBody,
   type TrustReply,
 } from "@/lib/trustChip";
+import { TrustAcceptedList } from "@/components/TrustAcceptedList";
 import { projectPolicyView, type ProjectPolicyReply } from "@/lib/projectPolicyLine";
 import {
   ISOLATION_AUTO,
   ISOLATION_NONE,
+  consentChoosable,
   defaultIsolationChoice,
+  firstBetaChoice,
   isolationOptions,
 } from "@/lib/sandboxIsolation";
 import { setupCandidates } from "@/lib/sandboxSetup";
@@ -39,7 +42,9 @@ import {
   sandboxSourceNotes,
   sandboxSourceOptions,
   type HostedWorkspaceReply,
+  boxOnlyLaunch,
   isolationPickerProps,
+  isolationTierOptions,
   sandboxLaunchFields,
   sandboxStartBlock,
   sshSystemDisabledReason,
@@ -47,6 +52,8 @@ import {
 import { placeLink } from "@/lib/settingsPlaces";
 import { cloneWhereLaunchValue, hostedConsentRefusalOf, isHostedConsentRefusal } from "@/lib/hostedClone";
 import { HostedCloneRemoteExtras } from "@/components/sandboxHosted/HostedCloneRemoteExtras";
+import { SandholdProfilePicker } from "@/components/SandholdProfilePicker";
+import { SANDHOLD_BACKEND } from "@/lib/sandholdProfiles";
 import { HostedUploadConsent } from "@/components/sandboxHosted/HostedUploadConsent";
 import { DashboardInstallRecord } from "@/components/DashboardInstallRecord";
 import type {
@@ -310,6 +317,8 @@ const FIRST_LAUNCH_PENDING = "Allow or cancel the step above first";
 // TASK_FOLDER_PENDING is Start's tip in task mode while the task's project
 // folder is not allow-listed yet (the inline step above allows it).
 const TASK_FOLDER_PENDING = "Allow the project folder above first";
+// The chosen hosted row waits on the person's agreement to what a run sends.
+const CONSENT_PENDING = "Agree to what this launch sends, above, first";
 
 // NewTerminalDialog is the F1 "New terminal" affordance: start a FRESH agent
 // (no --continue-from) in the embedded web terminal. The tool picker is
@@ -329,6 +338,8 @@ export type NewTerminalDraft = {
   customRoot: string;
   modelSel: string;
   sandboxOn: boolean;
+  /** The Isolation picker's entry (a row id, Automatic or None). */
+  isolationChoice?: string;
   workspaceSource: string;
   workspaceRemote: string;
   workspaceBranch: string;
@@ -620,11 +631,24 @@ export function NewTerminalDialog({
   // server's [terminal.sandbox].default_on signal once the probe resolves;
   // the checkbox remains an explicit per-launch override.
   const [sandboxOn, setSandboxOn] = useState(initialDraft?.sandboxOn ?? false);
+  // [terminal.sandbox].default_on, still to apply: the probe usually answers
+  // before a tool is chosen, while the picker is disabled ("Choose a tool
+  // first") and the effect below turns the sandbox off; the wish waits here
+  // and is applied once the picker can take it. A choice the person makes in
+  // the picker clears it.
+  const defaultOnPending = useRef(false);
+  // Set when the Isolation picker's SandHold row asked for a re-probe (Use
+  // SandHold or Connect there): the re-probe then starts on SandHold once it
+  // can run (firstBetaChoice).
+  const sandholdReprobe = useRef(false);
   // The Isolation picker's entry while sandboxOn is set: "Automatic" (the
   // daemon picks, never a beta row) by default, or a row chosen for this
   // launch (lane SBX-P3B), which the launch body then names.
   const [isolationChoice, setIsolationChoice] = useState(
-    () => (initialSandboxProbe && defaultIsolationChoice(isolationOptions(initialSandboxProbe))) || ISOLATION_AUTO,
+    () =>
+      initialDraft?.isolationChoice ||
+      (initialSandboxProbe && defaultIsolationChoice(isolationOptions(initialSandboxProbe))) ||
+      ISOLATION_AUTO,
   );
   // True when the probe route answered 404 component_not_installed: the
   // Sandboxes and VMs module is not installed, so no Isolation picker shows.
@@ -653,6 +677,12 @@ export function NewTerminalDialog({
   // consent a Start refused for its hosted consent waits on (a clone's, or
   // an upload's whose scope changed: HostedUploadConsent).
   const [cloneWherePick, setCloneWherePick] = useState("");
+  // The isolation class asked of a row whose node offers several
+  // (SandHold's tiers); "" takes the node's default at the floor.
+  const [isolationTierPick, setIsolationTierPick] = useState("");
+  // The SandHold profile for this launch (null until the picker read the
+  // node's list and its default; decision 2026-12-01).
+  const [sandholdProfile, setSandholdProfile] = useState<string | null>(null);
   const [cloneConsentRefresh, setCloneConsentRefresh] = useState(0);
   const [cloneConsentHeld, setCloneConsentHeld] = useState(false);
   // Remote-device launch gate: a paired device can only fresh-launch when the
@@ -834,10 +864,29 @@ export function NewTerminalDialog({
             setSandboxOn(true);
             return;
           }
-          if (probeNonce > 0) return;
-          if (!initialDraft) setSandboxOn(d.default_on ?? false);
-          const first = defaultIsolationChoice(isolationOptions(d));
-          if (first) setIsolationChoice(first);
+          if (probeNonce > 0) {
+            // Use SandHold or Connect from this dialog's SandHold row: once
+            // the row can run and heads the backends, start on it.
+            const sh = sandholdReprobe.current ? firstBetaChoice(isolationOptions(d)) : undefined;
+            if (sh) {
+              sandholdReprobe.current = false;
+              setIsolationChoice(sh);
+              setSandboxOn(true);
+            }
+            return;
+          }
+          if (!initialDraft) {
+            setSandboxOn(d.default_on ?? false);
+            defaultOnPending.current = d.default_on ?? false;
+          }
+          // A resumed draft keeps its own entry while the picker still
+          // offers it (the dialog that comes back after a guided install).
+          const opts = isolationOptions(d);
+          const kept = initialDraft?.isolationChoice;
+          if (!kept || !opts.some((o) => o.id === kept && !o.disabled)) {
+            const first = defaultIsolationChoice(opts);
+            if (first) setIsolationChoice(first);
+          }
         }
       })
       .catch((e: unknown) => {
@@ -896,6 +945,7 @@ export function NewTerminalDialog({
       customRoot,
       modelSel,
       sandboxOn,
+      isolationChoice,
       workspaceSource,
       workspaceRemote,
       workspaceBranch,
@@ -1163,12 +1213,16 @@ export function NewTerminalDialog({
   // predicate, shared with the button's tooltip below so they can't drift. The
   // picker, the availability strip and the Install button stay live regardless:
   // installing is not launching (DI-21).
-  const launchBlockedByVerdict = launchBlockedFor(
-    preflightState,
-    verdict,
-    selectedToolAllowed,
-    launchRuntimeRemedy(preflight && preflight.tool === tool ? preflight : null) !== null,
-  );
+  // (The launch's own predicate is launchBlockedByVerdict below: a box
+  // launch does not need the tool on this machine.)
+  const hostLaunchBlocked = (boxOnly: boolean) =>
+    launchBlockedFor(
+      preflightState,
+      verdict,
+      selectedToolAllowed,
+      launchRuntimeRemedy(preflight && preflight.tool === tool ? preflight : null) !== null,
+      boxOnly,
+    );
 
   const noAllowList = allowedRoots.length === 0;
   // A typed absolute folder the allow-list does not cover gets the inline
@@ -1271,6 +1325,13 @@ export function NewTerminalDialog({
   useEffect(() => {
     setCloneConsentHeld(false);
   }, [chosenRowID, workspaceSource, workspaceRemote, effectiveRoot]);
+  // The node isolation picker: shown only for a row whose node offers
+  // several isolations; a pick is for one row and is dropped when the row
+  // changes or no longer offers it.
+  const tierOptions = useMemo(() => (sandboxCheckboxDisabled ? [] : isolationTierOptions(chosenRow)), [chosenRow, sandboxCheckboxDisabled]);
+  useEffect(() => {
+    if (isolationTierPick && !tierOptions.some((o) => o.value === isolationTierPick)) setIsolationTierPick("");
+  }, [tierOptions, isolationTierPick]);
   const hostedKey = useMemo(
     () => (sandboxCheckboxDisabled ? null : hostedKeyBlock(tool, sandboxProbe, sandboxOn, isolationPicker.value)),
     [tool, sandboxProbe, sandboxOn, isolationPicker.value, sandboxCheckboxDisabled],
@@ -1335,7 +1396,16 @@ export function NewTerminalDialog({
   // lib/terminalTask.ts serverSandbox): the dialog's own sandbox controls are
   // hidden and never block Start, and no sandbox fields are sent.
   const sandboxManaged = !!task?.serverSandbox;
-  const sandboxBlocksStart = !sandboxManaged && (startBlock.blocks || sandboxBranchProblem !== null);
+  // A launch into a hosted row's box (SandHold, the cloud rows): the box
+  // installs its own copy of the agent, so this machine's install check does
+  // not hold Start and no installer runs here (fresh-machine run 2026-12-02).
+  const boxOnly = !sandboxManaged && boxOnlyLaunch(sandboxOn, sandboxCheckboxDisabled, chosenRow);
+  const launchBlockedByVerdict = hostLaunchBlocked(boxOnly);
+  // The chosen hosted row waits on the person's agreement to what a run
+  // sends (consent_required): the agreement shows under the picker with
+  // Agree, and Start waits for it.
+  const consentPending = !sandboxManaged && sandboxOn && !sandboxCheckboxDisabled && !!chosenRow && consentChoosable(chosenRow);
+  const sandboxBlocksStart = !sandboxManaged && (startBlock.blocks || sandboxBranchProblem !== null || consentPending);
   const sandboxBranch = branchField(workspaceSource);
 
   // sshMode is the ONE predicate the rest of the dialog branches on. Everything
@@ -1375,9 +1445,23 @@ export function NewTerminalDialog({
   // The same holds for a chosen entry the picker lists as disabled
   // (Automatic on a beta-only host, where default_on would otherwise post a
   // launch naming no backend that the daemon refuses).
+  // A control disabled only for now (the probe not answered yet, as on the
+  // dialog that comes back after a guided install) keeps the wish: it is
+  // applied again below once the picker can take it, so the picker never
+  // sits on None the person did not choose (fresh-machine run 2026-12-02).
   useEffect(() => {
-    if (sandboxOn && (sandboxCheckboxDisabled || isolationPicker.value === ISOLATION_NONE)) setSandboxOn(false);
+    if (sandboxOn && (sandboxCheckboxDisabled || isolationPicker.value === ISOLATION_NONE)) {
+      if (sandboxCheckboxDisabled) defaultOnPending.current = true;
+      setSandboxOn(false);
+    }
   }, [sandboxCheckboxDisabled, sandboxOn, isolationPicker.value]);
+  // default_on, once the picker can take it (a tool chosen, the picker
+  // enabled): applied once, then the person's choices rule.
+  useEffect(() => {
+    if (!defaultOnPending.current || sandboxOn || sandboxCheckboxDisabled || !tool) return;
+    defaultOnPending.current = false;
+    setSandboxOn(true);
+  }, [tool, sandboxCheckboxDisabled, sandboxOn]);
 
   // The launchpad's first-launch consent (door A, lib/launchpad.ts): an AI
   // terminal tool that is not allowed yet, or fresh launch off, gets ONE
@@ -1443,10 +1527,12 @@ export function NewTerminalDialog({
     const act = continueAction({
       mode: continueMode,
       allowed: selectedToolAllowed && freshEnabled !== false,
-      otherBlock: sshMode || gui || remoteBlocked || sandboxBlocksStart || preflightState === "error",
+      otherBlock: sshMode || gui || remoteBlocked || sandboxBlocksStart,
+      preflightError: preflightState === "error",
       installed: installedNow,
       verdictBlocks: launchBlockedByVerdict,
       canInstall: !!preflight?.can_install,
+      boxOnly,
     });
     if (act === "wait") return;
     setContinueMode(null);
@@ -1470,6 +1556,7 @@ export function NewTerminalDialog({
     installedNow,
     launchBlockedByVerdict,
     preflight,
+    boxOnly,
   ]);
 
   // A new tool, sandbox choice or row asks the sign-in question again.
@@ -1571,6 +1658,8 @@ export function NewTerminalDialog({
             branchApplies: sandboxBranch !== null,
             workspaceCloneWhere: workspaceSource === "clone-remote" ? cloneWhereLaunchValue(chosenRow?.clone_where, cloneWherePick) : undefined,
             signInSeed,
+            sandboxIsolation: tierOptions.length ? isolationTierPick : undefined,
+            sandboxProfile: chosenRow?.id === SANDHOLD_BACKEND ? (sandholdProfile ?? "") : undefined,
           });
       // Task mode posts the task's fields plus the agent choice to the
       // task's own route (lib/terminalTask.ts); the route derives the
@@ -1755,7 +1844,9 @@ export function NewTerminalDialog({
                     availabilityName,
                   ) ?? `${availabilityName} can't be launched from here right now`
                 : sandboxBlocksStart
-                  ? sandboxRemoteURLMissing
+                  ? consentPending
+                    ? CONSENT_PENDING
+                    : sandboxRemoteURLMissing
                     ? "Enter a remote URL to clone into the sandbox, or choose a different workspace"
                     : startBlock.remoteURLProblem
                       ? startBlock.remoteURLProblem
@@ -2142,10 +2233,17 @@ export function NewTerminalDialog({
                 {m.model}
                 {m.source === "history" && m.count
                   ? ` (${m.count.toLocaleString()} uses)`
-                  : ""}
+                  : m.source === "free"
+                    ? " (free)"
+                    : ""}
               </option>
             ))}
           </select>
+          {toolModels.notes?.map((n) => (
+            <p key={n} className="-mt-2 mb-3 text-[11px] leading-relaxed text-fg-3">
+              {n}
+            </p>
+          ))}
         </>
       )}
 
@@ -2357,14 +2455,41 @@ export function NewTerminalDialog({
             unavailable={isolationPicker.unavailable}
             onNavigate={onClose}
             onChange={(v) => {
+              defaultOnPending.current = false;
               if (v !== ISOLATION_NONE) setIsolationChoice(v);
               setSandboxOn(v !== ISOLATION_NONE);
+            }}
+            onReprobe={() => {
+              sandholdReprobe.current = true;
+              setProbeNonce((n) => n + 1);
             }}
             onSetup={setupOffered ? openSetup : undefined}
             setupBackends={setupInfo.rows.map((r) => r.backend)}
             setupBeta={setupInfo.rows.filter((r) => r.beta).map((r) => r.label)}
           />
         </Suspense>
+      )}
+
+      {/* The chosen hosted row waits on the person's agreement to what a
+          run sends (consent_required): shown here with Agree, so a person
+          never needs a terminal for it (fresh-machine run 2026-12-02). The
+          agreement is for this folder; Agree re-reads the probe and the row
+          is ready at once. */}
+      {consentPending && chosenRow && (
+        <div className="mb-3" data-testid="new-terminal-hosted-consent">
+          {effectiveRoot ? (
+            <HostedUploadConsent
+              row={chosenRow}
+              folder={effectiveRoot}
+              refreshKey={cloneConsentRefresh}
+              onAgreed={() => setProbeNonce((n) => n + 1)}
+            />
+          ) : (
+            <p className="text-[10.5px] leading-relaxed text-warn">
+              Choose a project folder to see what this launch sends to {chosenRow.label} and agree to it.
+            </p>
+          )}
+        </div>
       )}
 
       {/* The chosen hosted row cannot give this tool its model key: what is
@@ -2417,6 +2542,11 @@ export function NewTerminalDialog({
         </div>
       )}
 
+      {/* The SandHold profile this launch starts from (decision 2026-12-01). */}
+      {!sandboxManaged && sandboxOn && chosenRow?.id === SANDHOLD_BACKEND && (
+        <SandholdProfilePicker value={sandholdProfile} onChange={setSandholdProfile} />
+      )}
+
       {/* The hosted box's own network at the configured tier, as served. */}
       {!sandboxManaged && sandboxOn && networkNotes.length > 0 && (
         <div data-testid="new-terminal-hosted-network" className="mb-3 rounded-2 border border-line-2 bg-bg-2 p-2">
@@ -2449,6 +2579,31 @@ export function NewTerminalDialog({
             onNavigate={onClose}
           />
         </Suspense>
+      )}
+
+      {!sandboxManaged && sandboxOn && tierOptions.length > 0 && (
+        <div className="mb-3 mt-2 rounded-2 border border-line-2 bg-bg-2 p-2">
+          <label htmlFor="new-terminal-sandbox-tier" className="mb-1 block text-[11px] font-medium text-fg-2">
+            Node isolation
+          </label>
+          <select
+            id="new-terminal-sandbox-tier"
+            data-testid="new-terminal-sandbox-tier"
+            value={isolationTierPick}
+            onChange={(e) => setIsolationTierPick(e.target.value)}
+            className="w-full rounded-2 border bg-bg-0 px-2 py-1.5 text-[12px] text-fg-1"
+          >
+            {/* Native <option> - title= stays, same convention as the workspace picker. */}
+            {tierOptions.map((o) => (
+              <option key={o.value || "default"} value={o.value} title={o.title}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-[10.5px] leading-relaxed text-fg-3">
+            The node offers several isolations. A choice below the Minimum isolation set under Sandbox isolation, or one the node no longer offers, refuses the launch rather than running with less.
+          </p>
+        </div>
       )}
 
       {!sandboxManaged && sandboxOn && !sandboxCheckboxDisabled && (
@@ -2675,6 +2830,7 @@ export function NewTerminalDialog({
               {trustErr && <p className="mt-1 text-danger">{trustErr}</p>}
             </details>
           )}
+          <TrustAcceptedList dir={effectiveRoot} reply={trustReply} onReply={setTrustReply} />
         </div>
       )}
 

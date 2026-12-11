@@ -9,6 +9,13 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/componentstate"
 )
 
+// annotationCompiledOut marks the stand-in compiledOutVerb registers; its
+// value is the id of the component the build leaves out. A stand-in's verb
+// need not be in that component's catalog Verbs column (`observer contract`
+// stands in for integration.mcp-server, whose column lists serve), so this
+// is how a walk of the command tree tells a stand-in from a verb.
+const annotationCompiledOut = "observer.component.compiled-out"
+
 // compiledOutVerb is the verb a *_omit.go wiring file registers for a
 // component compiled out of this binary (L1). gateComponentVerbs wraps it
 // like any verb of an inactive component, so the refusal normally comes
@@ -18,6 +25,7 @@ func compiledOutVerb(use, short, id string) *cobra.Command {
 	return &cobra.Command{
 		Use:                use,
 		Short:              short,
+		Annotations:        map[string]string{annotationCompiledOut: id},
 		DisableFlagParsing: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			title := id

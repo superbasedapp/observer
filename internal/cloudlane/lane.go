@@ -18,6 +18,7 @@ var locationOrder = []string{
 	models.ExecutionLocal,
 	models.ExecutionVendorCloud,
 	models.ExecutionCustomerWorker,
+	models.ExecutionHostedSandbox,
 	LocationUnknown,
 }
 
@@ -25,6 +26,7 @@ var locationOrder = []string{
 var offMachine = map[string]bool{
 	models.ExecutionVendorCloud:    true,
 	models.ExecutionCustomerWorker: true,
+	models.ExecutionHostedSandbox:  true,
 }
 
 // Coverage is how complete one figure is. The values match the shared
@@ -178,7 +180,8 @@ type Bucket struct {
 // Lane is a project's where-it-ran summary.
 type Lane struct {
 	Buckets []Bucket `json:"buckets"`
-	// OffMachineSessions counts vendor_cloud plus customer_worker sessions.
+	// OffMachineSessions counts vendor_cloud, customer_worker and
+	// hosted_sandbox sessions.
 	OffMachineSessions int `json:"off_machine_sessions"`
 	// UnknownSessions counts sessions nothing stamped a location on.
 	UnknownSessions int       `json:"unknown_sessions"`

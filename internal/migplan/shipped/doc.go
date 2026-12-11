@@ -15,6 +15,11 @@
 // schema_version rises) is always enough. The per-step ledger
 // (internal/migplan) stays as the backstop for unreleased builds.
 //
+// A fork-owned track (F<NNN>_name.sql, internal/migplan/forktrack) is a
+// lineage of its own with step prefix "F", recorded with the runner that
+// applies it; the record may lack a track until a recorded ref holds its
+// steps (LineageDef.UntilShipped).
+//
 // The package is pure: it decides, the caller reads the tree (the invariant
 // test reads files, the generator reads git). See docs/migration-numbering.md,
 // "The released-step rule".

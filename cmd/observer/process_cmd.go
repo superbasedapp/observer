@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/processobs/linuxebpf"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -44,35 +46,14 @@ func newProcessStatusCmd() *cobra.Command {
 				return err
 			}
 			defer cleanup()
-			st := store.New(database)
-			stats, err := st.ProcessStats(cmd.Context())
+			ps, err := buildProcessStatus(cmd.Context(), cfg, store.New(database))
 			if err != nil {
 				return err
 			}
-			longRunning, _ := st.LongRunningChildRuns(cmd.Context(), 0)
-			recentFindings, _ := st.RecentProcessFindings(cmd.Context(), 0)
-			pc := cfg.Observer.Process
-			// Whether the real-time eBPF backend would actually be used: relevant
-			// only for the eBPF-capable backend settings, and gated on this
-			// process being able to load BPF (probed). The daemon's capability may
-			// differ if it was launched with different privileges.
-			ebpfRelevant := pc.Enabled && (pc.Backend == "auto" || pc.Backend == "linux_ebpf")
-			ebpfAvail := ebpfRelevant && linuxebpf.Available(nil)
 			if jsonOut {
-				payload := map[string]any{
-					"enabled": pc.Enabled, "backend": pc.Backend,
-					"retention_days": pc.RetentionDays,
-					"total":          stats.Total, "attributed": stats.Attributed,
-					"unattributed": stats.Unattributed, "derived": stats.Derived,
-					"by_tool":               stats.ByTool,
-					"long_running_children": len(longRunning),
-					"recent_findings":       len(recentFindings),
-				}
-				if ebpfRelevant {
-					payload["ebpf_available"] = ebpfAvail
-				}
-				return writeJSON(cmd.OutOrStdout(), payload)
+				return writeJSON(cmd.OutOrStdout(), ps.payload())
 			}
+			pc, stats, ebpfRelevant, ebpfAvail := cfg.Observer.Process, ps.stats, ps.ebpfRelevant, ps.ebpfAvail
 			out := cmd.OutOrStdout()
 			fmt.Fprintf(out, "process observability: enabled=%v backend=%s retention=%dd\n", pc.Enabled, pc.Backend, pc.RetentionDays)
 			if !pc.Enabled {
@@ -94,11 +75,11 @@ func newProcessStatusCmd() *cobra.Command {
 			for _, tool := range sortedKeys(stats.ByTool) {
 				fmt.Fprintf(out, "    %-14s %d\n", tool, stats.ByTool[tool])
 			}
-			if len(longRunning) > 0 {
-				fmt.Fprintf(out, "  ⚠ %d long-running children still alive after their session ended (process list --long-running)\n", len(longRunning))
+			if ps.longRunning > 0 {
+				fmt.Fprintf(out, "  ⚠ %d long-running children still alive after their session ended (process list --long-running)\n", ps.longRunning)
 			}
-			if len(recentFindings) > 0 {
-				fmt.Fprintf(out, "  ⚠ %d process findings in the last 24h (process findings)\n", len(recentFindings))
+			if ps.recentFindings > 0 {
+				fmt.Fprintf(out, "  ⚠ %d process findings in the last 24h (process findings)\n", ps.recentFindings)
 			}
 			fmt.Fprintln(out, "  (live backend health is on the daemon /metrics endpoint)")
 			return nil
@@ -107,6 +88,58 @@ func newProcessStatusCmd() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "Emit JSON")
 	return cmd
+}
+
+// processStatus is what `process status` reports (and GET
+// /api/process/status serves, as payload()).
+type processStatus struct {
+	enabled        bool
+	backend        string
+	retentionDays  int
+	stats          store.ProcessStats
+	longRunning    int
+	recentFindings int
+	// ebpfRelevant: whether the real-time eBPF backend would actually be
+	// used - only for the eBPF-capable backend settings, and gated on this
+	// process being able to load BPF (probed). The daemon's capability may
+	// differ if it was launched with different privileges.
+	ebpfRelevant bool
+	ebpfAvail    bool
+}
+
+// buildProcessStatus reads the posture and the persisted-row tallies.
+func buildProcessStatus(ctx context.Context, cfg config.Config, st *store.Store) (processStatus, error) {
+	stats, err := st.ProcessStats(ctx)
+	if err != nil {
+		return processStatus{}, err
+	}
+	longRunning, _ := st.LongRunningChildRuns(ctx, 0)
+	recentFindings, _ := st.RecentProcessFindings(ctx, 0)
+	pc := cfg.Observer.Process
+	ps := processStatus{
+		enabled: pc.Enabled, backend: pc.Backend, retentionDays: pc.RetentionDays,
+		stats: stats, longRunning: len(longRunning), recentFindings: len(recentFindings),
+	}
+	ps.ebpfRelevant = pc.Enabled && (pc.Backend == "auto" || pc.Backend == "linux_ebpf")
+	ps.ebpfAvail = ps.ebpfRelevant && linuxebpf.Available(nil)
+	return ps, nil
+}
+
+// payload is the --json shape.
+func (ps processStatus) payload() map[string]any {
+	payload := map[string]any{
+		"enabled": ps.enabled, "backend": ps.backend,
+		"retention_days": ps.retentionDays,
+		"total":          ps.stats.Total, "attributed": ps.stats.Attributed,
+		"unattributed": ps.stats.Unattributed, "derived": ps.stats.Derived,
+		"by_tool":               ps.stats.ByTool,
+		"long_running_children": ps.longRunning,
+		"recent_findings":       ps.recentFindings,
+	}
+	if ps.ebpfRelevant {
+		payload["ebpf_available"] = ps.ebpfAvail
+	}
+	return payload
 }
 
 func newProcessTreeCmd() *cobra.Command {

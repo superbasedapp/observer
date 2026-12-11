@@ -13,6 +13,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/deletionjournal"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/hostapi"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/orgdeletion"
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth"
 	pc "github.com/marmutapp/superbased-observer/internal/platformcontract"
 )
 
@@ -607,60 +608,174 @@ func (s *Store) BlockOrg(ctx context.Context, requestID string, step orgdeletion
 	return nil
 }
 
-// stateForStep is the user word a resumed request takes back from its step.
-func stateForStep(step string) string {
-	switch orgdeletion.Step(step) {
-	case orgdeletion.StepAnnounce, orgdeletion.StepCoolingOff:
-		return orgdeletion.StateCoolingOff
-	case orgdeletion.StepRestore:
-		return orgdeletion.StateCanceled
+// DeletionResume is one resume of a blocked deletion: who, why and with
+// which option.
+type DeletionResume struct {
+	RequestID string
+	// SkipWait moves a follow-up blocked at await_deactivate on to
+	// delete_identity: the decision that the subject's remaining
+	// deactivations will not be acked (design 4.10 step 5).
+	SkipWait bool
+	// StaffID is the staff member; empty for the operator's CLI.
+	StaffID string
+	Reason  string
+	Now     time.Time
+}
+
+func (r DeletionResume) actor() string {
+	if r.StaffID == "" {
+		return staffauth.ActorOperator
 	}
-	return orgdeletion.StatePurging
+	return staffauth.Actor(r.StaffID)
+}
+
+// ResumedDeletion is what a resume cleared: the kind ("org" or "account"),
+// the org (the account follow-up's personal org, "" when none), the step it
+// resumes at and the state it took back.
+type ResumedDeletion struct {
+	Kind      string `json:"kind"`
+	RequestID string `json:"request_id"`
+	OrgID     string `json:"org_id,omitempty"`
+	Step      string `json:"step"`
+	State     string `json:"state"`
 }
 
 // ResumeDeletion clears a block on the org request or account follow-up
-// with this id (the operator's lever once the blocked reason is fixed: a
-// billing seam wired, a parked host intent requeued). A resumed org request
-// starts its step's clock again, so a host_purge_overdue block gets another
-// HostPurgeGrace. With skipWait, a
-// follow-up blocked at await_deactivate moves on to delete_identity: the
-// operator's decision that the subject's remaining deactivations will not
-// be acked (design 4.10 step 5). It reports whether it resumed anything.
-func (s *Store) ResumeDeletion(ctx context.Context, requestID string, skipWait bool, now time.Time) (bool, error) {
-	var resumed bool
-	err := s.WithSystem(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		var step string
-		err := tx.QueryRow(ctx, `SELECT step FROM org_deletion_requests WHERE request_id = $1::uuid AND state = 'blocked' FOR UPDATE`,
-			requestID).Scan(&step)
-		switch {
-		case err == nil:
-			_, err = tx.Exec(ctx, `UPDATE org_deletion_requests
-				   SET state = $2, blocked_reason = NULL, attempts = 0, last_error_class = NULL,
-				       next_attempt_at = $3, updated_at = $3, step_entered_at = $3
-				 WHERE request_id = $1::uuid`, requestID, stateForStep(step), now)
-			resumed = err == nil
-			return err
-		case !errors.Is(err, pgx.ErrNoRows):
-			return err
+// with this id (the lever once the blocked reason is fixed: a billing seam
+// wired, a parked host intent requeued), with a deletion.resumed
+// staff_actions row in the same transaction. It is the one implementation
+// behind `observer-cloud deletions resume` (the operator, StaffID empty) and
+// the staff console's POST /staff/api/deletions/{id}/resume (a staff member
+// with a fresh passkey). It runs as sbci_staff, through the
+// sbci_staff_resume_deletion definer (cloud fork step F004), which holds the
+// whole transition: a resumed org request takes back the state of its step
+// and starts its step's clock again, so a host_purge_overdue block gets
+// another HostPurgeGrace; a resumed follow-up runs again, past
+// await_deactivate with SkipWait. ErrNotFound when no blocked request has
+// that id.
+func (s *Store) ResumeDeletion(ctx context.Context, in DeletionResume) (ResumedDeletion, error) {
+	reason, err := staffauth.ValidateReason(in.Reason)
+	if err != nil {
+		return ResumedDeletion{}, fmt.Errorf("cloudserver/store.ResumeDeletion: %w", err)
+	}
+	now := nowOr(in.Now).UTC()
+	out := ResumedDeletion{RequestID: in.RequestID}
+	err = s.WithStaff(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var org *string
+		err := tx.QueryRow(ctx, `SELECT o_kind, o_org_id::text, o_step, o_state FROM sbci_staff_resume_deletion($1::uuid, $2, $3)`,
+			in.RequestID, in.SkipWait, now).Scan(&out.Kind, &org, &out.Step, &out.State)
+		if errors.Is(err, pgx.ErrNoRows) || isInvalidUUIDErr(err) {
+			return ErrNotFound
 		}
-		extra := ``
-		if skipWait {
-			extra = `, step = CASE WHEN step = 'await_deactivate' THEN 'delete_identity' ELSE step END`
+		if err != nil {
+			return fmt.Errorf("resume: %w", err)
 		}
-		tag, err := tx.Exec(ctx, `UPDATE account_deletion_followups
-			   SET state = 'running', blocked_reason = NULL, attempts = 0, last_error_class = NULL,
-			       next_attempt_at = $2, updated_at = $2`+extra+`
-			 WHERE request_id = $1::uuid AND state = 'blocked'`, requestID, now)
-		resumed = err == nil && tag.RowsAffected() == 1
-		return err
+		if org != nil {
+			out.OrgID = *org
+		}
+		return insertStaffAction(ctx, tx, staffActionRow{
+			at: now, actor: in.actor(), verb: staffauth.VerbDeletionResumed, subject: in.StaffID,
+			org: out.OrgID, target: "deletion:" + in.RequestID,
+			detail: map[string]any{"kind": out.Kind, "step": out.Step, "state": out.State, "skip_deactivation_wait": in.SkipWait},
+			reason: reason, result: "ok",
+		})
 	})
-	if isInvalidUUIDErr(err) {
-		return false, nil
+	if errors.Is(err, ErrNotFound) {
+		return ResumedDeletion{}, ErrNotFound
 	}
 	if err != nil {
-		return false, fmt.Errorf("cloudserver/store.ResumeDeletion: %w", err)
+		return ResumedDeletion{}, fmt.Errorf("cloudserver/store.ResumeDeletion: %w", err)
 	}
-	return resumed, nil
+	return out, nil
+}
+
+// StaffWithheldSubscriptionID stands in for an org's Paddle subscription id
+// in the staff dry run: the staff login reads whether there is one, never
+// the id (a billing identifier), and orgdeletion.Subscription's Live and
+// MayBill only ask whether it is set.
+const StaffWithheldSubscriptionID = "withheld"
+
+// StaffOrgDeletionPreview is one org's deletion facts as the staff login
+// reads them (the sbci_staff_org_deletion_preview definer, cloud fork step
+// F004): the org row, whether it has a subscription and its status, and the
+// open request without its requesting account. It is an
+// orgdeletion.PreviewReader, so the staff console's dry run is
+// orgdeletion.DryRun, the function `observer-cloud deletions dry-run` runs.
+type StaffOrgDeletionPreview struct {
+	Facts   orgdeletion.OrgFacts
+	Request *orgdeletion.OrgRequest
+}
+
+// OrgFacts implements orgdeletion.PreviewReader.
+func (p StaffOrgDeletionPreview) OrgFacts(context.Context, string) (orgdeletion.OrgFacts, error) {
+	return p.Facts, nil
+}
+
+// OpenOrgRequest implements orgdeletion.PreviewReader.
+func (p StaffOrgDeletionPreview) OpenOrgRequest(context.Context, string) (orgdeletion.OrgRequest, bool, error) {
+	if p.Request == nil {
+		return orgdeletion.OrgRequest{}, false, nil
+	}
+	return *p.Request, true, nil
+}
+
+// ReadStaffOrgDeletionPreview reads one org's deletion facts as sbci_staff.
+// An org id that is not a uuid reads as no org.
+func (s *Store) ReadStaffOrgDeletionPreview(ctx context.Context, orgID string) (StaffOrgDeletionPreview, error) {
+	var out StaffOrgDeletionPreview
+	err := s.WithStaff(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		var (
+			f                          orgdeletion.OrgFacts
+			hasSub                     bool
+			subStatus                  string
+			reqID, state, step, origin *string
+			purgeAfter, stepEnteredAt  *time.Time
+			purgeGen                   int64
+			attempts                   int
+		)
+		err := tx.QueryRow(ctx, `SELECT found, kind, status, lifecycle_gen, host_id, has_subscription, subscription_status,
+			       request_id::text, request_state, request_step, request_origin, purge_after, purge_gen, attempts, step_entered_at
+			  FROM sbci_staff_org_deletion_preview($1::uuid)`, orgID).
+			Scan(&f.Found, &f.Kind, &f.Status, &f.Gen, &f.HostID, &hasSub, &subStatus,
+				&reqID, &state, &step, &origin, &purgeAfter, &purgeGen, &attempts, &stepEnteredAt)
+		if err != nil {
+			return err
+		}
+		if f.Found {
+			f.Subscription.Status = subStatus
+			if hasSub {
+				f.Subscription.ID = StaffWithheldSubscriptionID
+			}
+		}
+		out.Facts = f
+		if reqID != nil {
+			r := orgdeletion.OrgRequest{RequestID: *reqID, OrgID: orgID, PurgeGen: purgeGen, Attempts: attempts}
+			if state != nil {
+				r.State = *state
+			}
+			if step != nil {
+				r.Step = orgdeletion.Step(*step)
+			}
+			if origin != nil {
+				r.Origin = orgdeletion.Origin(*origin)
+			}
+			if purgeAfter != nil {
+				r.PurgeAfter = *purgeAfter
+			}
+			if stepEnteredAt != nil {
+				r.StepEnteredAt = *stepEnteredAt
+			}
+			out.Request = &r
+		}
+		return nil
+	})
+	if isInvalidUUIDErr(err) {
+		return StaffOrgDeletionPreview{}, nil
+	}
+	if err != nil {
+		return StaffOrgDeletionPreview{}, fmt.Errorf("cloudserver/store.ReadStaffOrgDeletionPreview: %w", err)
+	}
+	return out, nil
 }
 
 // --- the driver's account seam (sbci_worker) -----------------------------

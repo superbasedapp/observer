@@ -5,8 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -36,6 +34,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/sandboxselect"
 	vocab "github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 	"github.com/marmutapp/superbased-observer/internal/scrub"
+	"github.com/marmutapp/superbased-observer/internal/termcore"
 	"github.com/marmutapp/superbased-observer/internal/termrun"
 	"github.com/marmutapp/superbased-observer/internal/termsvc"
 	"github.com/marmutapp/superbased-observer/internal/toolresolve"
@@ -212,6 +211,15 @@ func (h *sandboxHolder) reload(full config.Config) {
 	if !cfg.Enabled {
 		h.rt.Store(nil)
 		h.initErr.Store(nil)
+		return
+	}
+	if cfg.Backend == "sandhold" {
+		// The earlier org-member backend is retired: SandHold runs on the
+		// sandhold hosted row (one client, both credentials). The probe
+		// says what to change; every launch fails closed meanwhile.
+		msg := sandholdBackendMoved
+		h.rt.Store(nil)
+		h.initErr.Store(&msg)
 		releaseSandboxDrivers()
 		return
 	}
@@ -330,6 +338,13 @@ func (h *sandboxHolder) ProbeSandbox(ctx context.Context) dashapi.SandboxAvailab
 	}
 	return rt.ProbeSandbox(ctx)
 }
+
+// sandholdBackendMoved is what the retired [terminal.sandbox].backend =
+// "sandhold" says (the probe, and the retired `observer sandbox launch`).
+const sandholdBackendMoved = "the SandHold terminal backend moved: [terminal.sandbox].backend = \"sandhold\" is retired. " +
+	"Connect once with `observer sandbox connect --org` (an org member) or `observer sandbox connect <node-url>`, " +
+	"set backend back to \"bwrap\", list \"sandhold\" in [terminal.sandbox].backends and choose it by name; " +
+	"the run gets the same consent, capture relay and teardown as the other hosted sandboxes"
 
 // Prepare implements termsvc.Sandboxer over the live runtime. With no
 // runtime it returns termsvc.ErrSandboxUnavailable — the SAME fail-closed
@@ -501,6 +516,10 @@ type sandboxDriverReg struct {
 	// start no program and read nothing but its own state dir's names and
 	// times. Nil for none (fix round 1 of lane FU1).
 	inactiveHint func(r *sandboxRuntime, full config.Config) string
+	// tiers are the isolations the row's node offers this machine, from
+	// its own state dir only (the SandHold row), active or not; nil for a
+	// row with one isolation.
+	tiers func(r *sandboxRuntime) []sandboxselect.NodeTier
 }
 
 // releaseSandboxDrivers releases every registered driver's daemon-lifetime
@@ -588,6 +607,13 @@ func (r *sandboxRuntime) driverProbes(ctx context.Context) map[string]sandboxsel
 		if hint := r.inactiveHints[id]; hint != nil {
 			p := out[id]
 			p.Hint = hint()
+			out[id] = p
+		}
+	}
+	// A node offering several isolations lists them, active or not.
+	for id, p := range out {
+		if reg, ok := sandboxDriverRegs[id]; ok && reg.tiers != nil {
+			p.Tiers = reg.tiers(r)
 			out[id] = p
 		}
 	}
@@ -1255,6 +1281,12 @@ func (r *sandboxRuntime) createRun(ctx context.Context, req termsvc.PrepareReque
 		if err := r.shellRefusal(d); err != nil {
 			return termsvc.CreateResult{}, err
 		}
+	}
+	// A launch's own SandHold profile is read by a hosted row only (the
+	// hosted driver then checks its vendor keeps profiles); any other row
+	// refuses it rather than start without it.
+	if err := sandboxProfileRefusal(req.SandboxProfile, d); err != nil {
+		return termsvc.CreateResult{}, err
 	}
 	if d != nil {
 		// The worktree source runs only on bwrap: a launch that asks for it
@@ -2242,20 +2274,18 @@ func (r *sandboxRuntime) writeMeta(dest string, src workspace.Source, req termsv
 }
 
 // newWorkspaceID mints the 16-random-byte base64url managed-workspace id (plan
-// §4). It regenerates on the rare value whose leading char is '-' (base64url's
-// alphabet includes it), which workspace.mintDest's clean-token guard rejects.
+// §4). It regenerates on the rare value whose leading char is '-' or '_'
+// (base64url's alphabet includes both): workspace.mintDest's clean-token
+// guard rejects a leading '-', and a hosted box carries the id as a label
+// value, which must start and end with a letter or digit (SandHold refused
+// one starting with '_', 2026-11-12). The last of the 22 characters holds
+// only two bits, so it is always A, Q, g or w.
 func newWorkspaceID() (string, error) {
-	for i := 0; i < 8; i++ {
-		var b [16]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return "", fmt.Errorf("terminal_sandbox: mint workspace id: %w", err)
-		}
-		id := base64.RawURLEncoding.EncodeToString(b[:])
-		if !strings.HasPrefix(id, "-") {
-			return id, nil
-		}
+	id, err := termcore.NewToken(16)
+	if err != nil {
+		return "", fmt.Errorf("terminal_sandbox: mint workspace id: %w", err)
 	}
-	return "", fmt.Errorf("terminal_sandbox: could not mint a workspace id")
+	return id, nil
 }
 
 // gitPrepEnv builds the workspace-prep subprocess env: the daemon env with

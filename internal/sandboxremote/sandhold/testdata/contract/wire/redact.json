@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "about": "SandHold Wire redaction rules (design C11). Applied by the collector to every string in an event's data before the event is stored, so redacted text is never stored. Order: bound-secret values and placeholders first ([secret:NAME]), then these rules in order ([redacted:KIND]), then the high-entropy check. Rules and the high-entropy check only see the text between markers already written ([secret:...] and [redacted:...]), so a marker is never redacted again. When a rule has group, only that capture group is replaced. Patterns are written to mean the same in Go RE2 and Python re. Rules may be added (version bumps); none is ever removed or weakened.",
+  "boundMinLength": 6,
+  "marker": "\\[(?:secret|redacted):[A-Za-z0-9_.-]+\\]",
+  "rules": [
+    {"kind": "pem", "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----"},
+    {"kind": "placeholder", "pattern": "\\bsandhold-ph-[0-9a-f]{32}\\b"},
+    {"kind": "jwt", "pattern": "\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}"},
+    {"kind": "aws-access-key", "pattern": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"},
+    {"kind": "api-key", "pattern": "\\bsk-(?:proj-|ant-[a-z0-9]+-)?[A-Za-z0-9_-]{20,}"},
+    {"kind": "github-token", "pattern": "\\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\\b"},
+    {"kind": "github-token", "pattern": "\\bgithub_pat_[A-Za-z0-9_]{22,}"},
+    {"kind": "slack-token", "pattern": "\\bxox[abposr]-[A-Za-z0-9-]{10,}"},
+    {"kind": "stripe-key", "pattern": "\\b(?:sk|rk|whsec)_(?:live_|test_)?[A-Za-z0-9]{16,}"},
+    {"kind": "google-api-key", "pattern": "\\bAIza[0-9A-Za-z_-]{35,}"},
+    {"kind": "url-credentials", "pattern": "([a-zA-Z][a-zA-Z0-9+.-]*://[^/\\s:@]+:)([^@\\s/]+)(@)", "group": 2},
+    {"kind": "bearer", "pattern": "(?i)(\\bbearer\\s+)([A-Za-z0-9._~+/=-]{12,})", "group": 2},
+    {"kind": "basic-auth", "pattern": "((?:^|\\s)(?:-u|--user)(?:=|\\s+)['\"]?[^\\s:'\"]+:)([^\\s'\"]+)", "group": 2},
+    {"kind": "password-flag", "pattern": "(?i)(--?(?:password|passwd|pass|token|secret|api-key|apikey|access-key|auth-token|client-secret)(?:=|\\s+))([^\\s\"']+)", "group": 2},
+    {"kind": "password", "pattern": "(?i)(\\b[A-Za-z0-9_]*(?:password|passwd|pwd|secret|token|apikey|api_key|access_key)[A-Za-z0-9_]*\\s*[=:]\\s*)(\"[^\"]*\"|'[^']*'|[^\\s&\"',;]+)", "group": 2}
+  ],
+  "highEntropy": {"kind": "high-entropy", "token": "[A-Za-z0-9+/=_-]{32,}", "minBitsPerChar": 4.3, "needsLetterAndDigit": true},
+  "settings": {
+    "argv": {"values": ["full", "hash"], "default": "full", "fields": ["argv", "cmd"]},
+    "fs_paths": {"values": ["full", "dir-only", "off"], "default": "full", "fields": ["path", "changes"]},
+    "net_hosts": {"values": ["full", "domain-only"], "default": "full", "fields": ["host", "name"]},
+    "extra_patterns": {"kind": "org-pattern", "max": 20}
+  }
+}

@@ -58,6 +58,8 @@ var sideCaps = map[string]int{
 	SideProbes: 1 << 20,
 	// The LLM red team's checkpoint (llmrt_store.go): one JSON line per attempt.
 	SideLLMRTAttempts: maxSideAttempts,
+	// The box assessment's checkpoint (box_store.go): the steps done so far.
+	SideBoxRaw: maxSideBoxRaw,
 }
 
 // MaxSideTree is the cap of tree.json, for callers that fit a snapshot to it.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -344,6 +345,12 @@ type configEdit struct {
 	// The launchpad's first-launch consent sets it: on a fresh machine its
 	// preview shows the three keys it writes, not a 900-line file.
 	keysOnNewFile bool
+	// alsoWrite, when set, returns patches for keys the save writes even
+	// though their value is unchanged (with their dotted names), because
+	// whether a key is in the file is itself meaningful to the editor: the
+	// hosted spend limits bind a kept-alive row only when set
+	// (terminal_sandbox_config_limitsset.go).
+	alsoWrite func(prev, cfg config.Config) ([]config.Patch, []string)
 }
 
 // configEditRefusal is an edit's refusal answered with its own status (a
@@ -431,6 +438,16 @@ func (s *Server) commitConfigEdit(w http.ResponseWriter, r *http.Request, ed con
 	}
 	_, statErr := os.Stat(s.opts.ConfigPath)
 	changed := configschema.ChangedLeaves(&prev, &cfg)
+	patches := editPatches(ed, prev, cfg, statErr == nil)
+	if ed.alsoWrite != nil {
+		more, keys := ed.alsoWrite(prev, cfg)
+		patches = append(patches, more...)
+		for _, k := range keys {
+			if !slices.Contains(changed, k) {
+				changed = append(changed, k)
+			}
+		}
+	}
 	var extra map[string]any
 	if ed.extra != nil {
 		extra = ed.extra(cfg)
@@ -453,7 +470,7 @@ func (s *Server) commitConfigEdit(w http.ResponseWriter, r *http.Request, ed con
 		prev:           prev,
 		cfg:            cfg,
 		changed:        changed,
-		patches:        editPatches(ed, prev, cfg, statErr == nil),
+		patches:        patches,
 		etag:           current,
 		needsConfirm:   changedNeedsConfirm(changed),
 		secretWarnings: secretWarningsFor(changedLeafValues(&cfg, changed)),

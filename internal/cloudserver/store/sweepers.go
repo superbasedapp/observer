@@ -70,6 +70,11 @@ var sweepers = []sweeper{
 		site: "cmd/observer-cloud", cadence: "at start, then hourly (the end of each community materialization pass)",
 	},
 	{
+		// Private fork: the usage-telemetry lane's retention (migration 0160).
+		method: "SweepTelemetry", run: sweeperLoop, process: "serve",
+		site: "cmd/observer-cloud", cadence: "hourly",
+	},
+	{
 		method: "SweepExpiredPoPReplay", run: sweeperLoop, process: "serve",
 		site: "cmd/observer-cloud", cadence: "every minute",
 	},

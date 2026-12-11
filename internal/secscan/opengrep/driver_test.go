@@ -62,17 +62,23 @@ func sarifDoc(results ...[3]string) string {
 
 // fake is the scripted engine: what each run prints and writes.
 type fake struct {
-	t        *testing.T
-	files    extruntest.Files
-	tree     secengine.TreeListing
-	written  map[string][]byte
-	version  string
-	exit     int
-	kill     extrun.KillReason
-	results  [][3]string
-	noCanary bool
-	scanned  []string
-	errors   []string
+	t       *testing.T
+	files   extruntest.Files
+	tree    secengine.TreeListing
+	written map[string][]byte
+	version string
+	exit    int
+	kill    extrun.KillReason
+	// stdoutOver marks the stdout bound as the one that was hit (the run's
+	// output was cut at its cap), as the runner's capture does. It rides on
+	// a kill (the runner stops a program that prints past its cap) and on a
+	// run that was not killed (the program ended on its own with its output
+	// cut), which is the classify table's last row.
+	stdoutOver bool
+	results    [][3]string
+	noCanary   bool
+	scanned    []string
+	errors     []string
 	// gitConfig is what `git config --get-regexp ^filter.` prints (the
 	// filter-driver check); empty prints nothing and exits 1. gitExit, when
 	// set, is its exit status.
@@ -108,10 +114,10 @@ func (f *fake) facts(p extrun.Plan) extrun.ExecFacts {
 		return extrun.ExecFacts{Stdout: []byte(f.version + "\n"), PeakChildren: -1}
 	}
 	if f.kill != extrun.KillNone {
-		return extrun.ExecFacts{KillReason: f.kill, Signaled: true, PeakChildren: -1}
+		return extrun.ExecFacts{KillReason: f.kill, Signaled: true, StdoutTruncated: f.stdoutOver, PeakChildren: -1}
 	}
 	if f.exit != 0 {
-		return extrun.ExecFacts{ExitCode: f.exit, PeakChildren: -1}
+		return extrun.ExecFacts{ExitCode: f.exit, StdoutTruncated: f.stdoutOver, PeakChildren: -1}
 	}
 	withCanary := slices.Contains(p.Args, canaryPath) && !f.noCanary
 	selfTest := withCanary && !slices.Contains(p.Args, ".") && !slices.ContainsFunc(p.Args, func(a string) bool { return strings.HasPrefix(a, "./") })
@@ -136,7 +142,7 @@ func (f *fake) facts(p extrun.Plan) extrun.ExecFacts {
 			f.written[out] = []byte(`{"version":"1.30.1","results":[],"errors":[` + strings.Join(errs, ",") + `],"paths":{"scanned":[` + strings.Join(scanned, ",") + `]}}`)
 		}
 	}
-	return extrun.ExecFacts{Stdout: []byte(sarifDoc(results...)), PeakChildren: -1}
+	return extrun.ExecFacts{Stdout: []byte(sarifDoc(results...)), StdoutTruncated: f.stdoutOver, PeakChildren: -1}
 }
 
 func (f *fake) env(ex *extruntest.Executor, st StateStore) Env {
@@ -296,6 +302,11 @@ func TestScanRefusals(t *testing.T) {
 		{"a crash", func(f *fake, _ *Env) { f.exit = 2 }, full(), secscan.OutcomeFailed, ReasonCrashed, 2},
 		{"an invalid rule file", func(f *fake, _ *Env) { f.exit = 7 }, full(), secscan.OutcomeFailed, ReasonConfig, 2},
 		{"the wall cap", func(f *fake, _ *Env) { f.kill = extrun.KillTimeout }, full(), secscan.OutcomeFailed, ReasonBudget, 2},
+		{"the stdout cap says so, with no results", func(f *fake, _ *Env) { f.kill, f.stdoutOver = extrun.KillOutputCap, true }, full(), secscan.OutcomeFailed, ReasonOutputCap, 2},
+		{"the error stream's cap stays a budget stop", func(f *fake, _ *Env) { f.kill = extrun.KillOutputCap }, full(), secscan.OutcomeFailed, ReasonBudget, 2},
+		{"output cut at the stdout bound with no kill, exit 0, says so", func(f *fake, _ *Env) { f.stdoutOver = true }, full(), secscan.OutcomeFailed, ReasonOutputCap, 2},
+		{"output cut at the stdout bound with no kill, exit 1, says so", func(f *fake, _ *Env) { f.stdoutOver, f.exit = true, 1 }, full(), secscan.OutcomeFailed, ReasonOutputCap, 2},
+		{"a crash outranks output cut at the stdout bound", func(f *fake, _ *Env) { f.stdoutOver, f.exit = true, 2 }, full(), secscan.OutcomeFailed, ReasonCrashed, 2},
 		{"exit 0 with no canary is unknown, never clean", func(f *fake, _ *Env) { f.noCanary, f.results = true, nil }, full(), secscan.OutcomeUnknown, "canary_not_reported", 2},
 		{"a diff base that is not a commit id", nil, secscan.Target{ProjectRoot: root, Scope: policy.FindingScopeDiff, BaseRev: "--upload-pack=x"}, secscan.OutcomeFailed, ReasonBadBase, 0},
 		{"an isolation provider that refuses", func(_ *fake, e *Env) {

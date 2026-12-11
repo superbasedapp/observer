@@ -27,6 +27,11 @@ const (
 	// SandboxAuto lets the daemon's selection table pick an offered,
 	// non-beta backend.
 	SandboxAuto = "auto"
+	// SandboxSandHold is the SandHold hosted backend's id
+	// (sandboxremote.VendorSandHold, pinned equal by cmd/observer's
+	// TestSandboxSandHoldMatchesVendor), the one backend a --profile is
+	// read for.
+	SandboxSandHold = "sandhold"
 )
 
 // Refusal codes. Closed: the attach socket carries them and the CLI maps
@@ -67,6 +72,11 @@ type Request struct {
 	Branch string
 	// Model is an optional model id for the tool.
 	Model string
+	// Profile is the SandHold sandbox profile for this launch, the same
+	// choice as the New Terminal picker's; "" takes the configured default
+	// ([terminal.sandbox.hosted.sandhold].template). Only a --sandbox
+	// sandhold launch takes one.
+	Profile string
 }
 
 // Normalized is a request that passed every validation row.
@@ -88,6 +98,7 @@ type Normalized struct {
 	Remote    string
 	Branch    string
 	Model     string
+	Profile   string
 }
 
 // Error is a refusal with a closed code and the field it concerns.
@@ -229,6 +240,20 @@ var validationRows = []validationRow{
 			return err
 		}
 		n.Model = model
+		return nil
+	}},
+	{"V10-profile-only-sandhold", func(r *Request, n *Normalized) *Error {
+		profile := strings.TrimSpace(r.Profile)
+		if profile == "" {
+			return nil
+		}
+		if n.Backend != SandboxSandHold {
+			return refuse(CodeInvalid, "profile", "--profile picks a SandHold sandbox profile, so it needs --sandbox sandhold.")
+		}
+		if err := plainField("profile", profile); err != nil {
+			return err
+		}
+		n.Profile = profile
 		return nil
 	}},
 }

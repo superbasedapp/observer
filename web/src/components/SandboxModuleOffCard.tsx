@@ -26,6 +26,10 @@ export function SandboxModuleOffCard({
   onTurnedOn,
   restartClass,
   initial,
+  title = "Sandbox isolation",
+  sub = "Run supported agents inside an isolation backend with an isolated home and an explicit workspace.",
+  offText = "Sandboxes and VMs is installed but turned off on this machine, so there is nothing to set yet. Turn it on here; this card then shows the sandbox settings, including the switch that enables sandboxed launches.",
+  blockedText = "Sandboxes and VMs is blocked on this machine, so sandbox settings cannot be changed here. Settings > Components says why.",
 }: {
   blocked: boolean;
   state: string;
@@ -36,6 +40,12 @@ export function SandboxModuleOffCard({
   restartClass?: Record<string, string | undefined>;
   /** The button's first state (tests render each one). */
   initial?: TurnOnState;
+  /** The card's title, sub line and two sentences, when another place
+   *  (Terminals > Sandboxes) shows it; the settings card's own by default. */
+  title?: string;
+  sub?: string;
+  offText?: string;
+  blockedText?: string;
 }) {
   const to = `${COMPONENTS_SETTINGS_PATH}?component=${encodeURIComponent(SANDBOX_MODULE_COMPONENT)}`;
   const [turnOn, setTurnOn] = useState<TurnOnState>(initial ?? { phase: "idle" });
@@ -57,15 +67,13 @@ export function SandboxModuleOffCard({
   };
   return (
     <ChartShell
-      title="Sandbox isolation"
-      sub="Run supported agents inside an isolation backend with an isolated home and an explicit workspace."
+      title={title}
+      sub={sub}
       right={<Pill variant="neutral">{blocked ? "blocked" : "turned off"}</Pill>}
     >
       <div className="space-y-2 p-1 text-[12px]" data-testid="sandbox-module-off">
         <p className="text-fg-2">
-          {blocked
-            ? "Sandboxes and VMs is blocked on this machine, so sandbox settings cannot be changed here. Settings > Components says why."
-            : "Sandboxes and VMs is installed but turned off on this machine, so there is nothing to set yet. Turn it on here; this card then shows the sandbox settings, including the switch that enables sandboxed launches."}
+          {blocked ? blockedText : offText}
           <HelpTooltip
             technical
             subject="the sandbox module"

@@ -393,7 +393,11 @@ def evaluate(body: Mapping[str, Any], req: Mapping[str, Any], bucket: Optional[R
     if allow.get("models"):
         # Every model the call may run on must be allowed; naming none is a deny.
         models = [m for m in [req.get("model") or ""] + list(req.get("models") or []) if go_trim_space(m or "")]
-        if not models or not all(allow_match(allow["models"], m) for m in models):
+        if not models:
+            # Naming none has its own reason (E2E-13), an end user's text: it names
+            # no developer step; the dashboard says to pass the model to admit().
+            return done("deny", "warn", "allow.model", "This request named no model, and this app allows only listed models.")
+        if not all(allow_match(allow["models"], m) for m in models):
             return done("deny", "warn", "allow.model", "This model is not allowed for this app.")
     if allow.get("providers") and not allow_match(allow["providers"], req.get("provider") or ""):
         return done("deny", "warn", "allow.provider", "This provider is not allowed for this app.")

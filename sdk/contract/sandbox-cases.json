@@ -1,0 +1,220 @@
+{
+  "_doc": "Sandboxes for your AI apps (component apps.sandbox, docs/sdk-sandbox.md; ledger rows SDKSBX-1 to SDKSBX-7 in docs/security.md). A backend-neutral API served by this machine's Observer node at /api/sdk/sandbox/* (cmd/observer/sdk_sandbox_routes.go): an app creates a box (sandbox.create({profile, minIsolation, network, ttl, runId})), writes files (box.writeFiles), runs a command or code with the output streamed or whole (box.run(argv | {code, runtime}, {stream, limits})), reads a file (box.readFile), extends the box's lifetime (box.extend({ttl})), stops the box (box.stop), or runs one piece of code in a one-shot box (sandbox.runCode). Every call carries an app token (Authorization: Bearer sbat1_..., scope sdk:sandbox) that a person minted for this one app with `observer apps sandbox token mint` or on the dashboard; an app never mints its own. The API names no backend: the node picks the sandbox backend by capability. Every SDK's tests read this file and run each case against a fake node: the SDK call (op and args in neutral names), the request the SDK must send (method, path, query, body; every request carries the auth header), the fake node's answer (status and body, or ndjson lines for a stream), and what the SDK must give back (result in wire names, or an error with code, status and message). Rules every SDK keeps: (1) the token comes from the call's option, else SUPERBASED_APP_TOKEN; the node from the option, else SUPERBASED_NODE_URL, else http://127.0.0.1:8081. With no token the SDK raises code no_app_token (status 0) and sends nothing. (2) The node must be loopback (127.0.0.1, ::1 or localhost, http or https): any other host raises code node_not_loopback (status 0) before any call, so the token never leaves this machine. The token is only ever sent in the Authorization header, never in a URL, and the SDK never logs it or puts it in an error message. (3) An answer that is not 2xx raises the SDK's SandboxError with the envelope's error as code, the HTTP status and the envelope's message. A body that is not the envelope gives code http_<status> with the body text as message, except a 404 that is not the envelope, which gives code sandbox_unsupported (the node has no sandbox routes: an older Observer, or a build without apps.sandbox). (4) A node that does not answer (connection refused, no route) raises code node_unreachable (status 0) with a message naming the node address and saying to start Observer (`observer start`). (5) A stream is NDJSON: stdout and stderr events carry data; the exit event carries the result (stdout and stderr empty in it: the SDK fills them from the events it saw); an error event raises SandboxError with its error and message and status 0. (6) writeFiles sends text as content and bytes as content_b64. (7) readFile answers the whole file's bytes (decoded from content_b64) and size, the file's byte length; the node never cuts a file: one over the asked max (default and ceiling 4 MiB) is refused with code too_large and status 413. (8) An option the caller did not pass is omitted from the body. (9) The SDK never sends an Origin, Referer, Sec-Fetch-Site, Sec-Fetch-Dest or Sec-Fetch-User header (the node refuses a browser by them) and never follows a redirect. (10) A run's exit_code is -1 whenever no real exit status was read: a result that carries no exit_code (a run that never started), or a run the SDK could not finish reading. A box that is gone when a run asks for it is a refusal with code not_found and status 404. (11) exec and runCode send env (a map of names to strings) only when the caller passed one. (12) The SDK's own timeouts sit above the node's: a create or one-shot run waits at least 6 minutes (the node gives a create up to 5), a run waits its wall_ms (600000 when not given) plus 60 seconds; when the SDK's own timeout fires it raises code timeout (status 0), never node_unreachable.",
+  "api_version": 1,
+  "auth": {
+    "header": "Authorization",
+    "local_scheme": "Bearer",
+    "token_env": "SUPERBASED_APP_TOKEN",
+    "token_prefix": "sbat1_",
+    "scope": "sdk:sandbox",
+    "node_env": "SUPERBASED_NODE_URL",
+    "default_node": "http://127.0.0.1:8081"
+  },
+  "prefixes": {"local": "/api/sdk/sandbox"},
+  "token": "sbat1_contractTOKENcontractTOKENcontractTOKEN00",
+  "node_checks": [
+    {"node": "http://127.0.0.1:8081", "ok": true},
+    {"node": "http://localhost:9000", "ok": true},
+    {"node": "https://[::1]:8443", "ok": true},
+    {"node": "http://192.168.1.5:8081", "ok": false},
+    {"node": "https://observer.example.com", "ok": false},
+    {"node": "http://127.0.0.1.example.com:8081", "ok": false},
+    {"node": "ftp://127.0.0.1:8081", "ok": false}
+  ],
+  "client_errors": [
+    {"name": "no_token", "token": "", "node": "http://127.0.0.1:8081", "expect": {"error": {"code": "no_app_token", "status": 0}}},
+    {"name": "not_loopback", "token": "sbat1_x", "node": "https://observer.example.com", "expect": {"error": {"code": "node_not_loopback", "status": 0}}},
+    {"name": "unreachable", "token": "sbat1_x", "node": "http://127.0.0.1:1", "expect": {"error": {"code": "node_unreachable", "status": 0}}}
+  ],
+  "cases": [
+    {
+      "name": "status",
+      "call": {"op": "status", "args": {}},
+      "request": {"method": "GET", "path": "/api/sdk/sandbox/status"},
+      "response": {"status": 200, "body": {"app_id": "app_1", "name": "contract-bot", "status": "active", "backend": "sandhold", "profiles_allowed": ["(default)"], "quota": {"boxes_at_once": 2, "runs_per_minute": 30, "box_minutes_per_day": 240}, "lifetime": {"default_seconds": 900, "max_seconds": 86400}, "api_version": 1}},
+      "expect": {"result": {"app_id": "app_1", "status": "active", "backend": "sandhold", "quota": {"boxes_at_once": 2, "runs_per_minute": 30, "box_minutes_per_day": 240}}}
+    },
+    {
+      "name": "create_all_options",
+      "call": {"op": "create", "args": {"profile": "py-data", "minIsolation": "container", "network": "internet", "ttl": 300, "runId": "run-7"}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes", "body": {"profile": "py-data", "min_isolation": "container", "network": "internet", "ttl_seconds": 300, "run_id": "run-7"}},
+      "response": {"status": 201, "body": {"box": {"id": "sbx-1", "profile": "py-data", "isolation": "userspace_kernel", "network": "internet", "expires_at": "2026-12-07T12:05:00Z", "max_expires_at": "2026-12-08T12:00:00Z", "run_id": "run-7", "backend": "sandhold"}, "api_version": 1}},
+      "expect": {"result": {"id": "sbx-1", "profile": "py-data", "isolation": "userspace_kernel", "network": "internet", "expires_at": "2026-12-07T12:05:00Z", "max_expires_at": "2026-12-08T12:00:00Z", "run_id": "run-7", "backend": "sandhold"}}
+    },
+    {
+      "name": "create_defaults_send_nothing",
+      "call": {"op": "create", "args": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes", "body": {}},
+      "response": {"status": 201, "body": {"box": {"id": "sbx-2", "network": "none", "backend": "sandhold"}, "api_version": 1}},
+      "expect": {"result": {"id": "sbx-2", "profile": "", "isolation": "", "network": "none", "expires_at": "", "max_expires_at": "", "run_id": "", "backend": "sandhold"}}
+    },
+    {
+      "name": "extend",
+      "call": {"op": "extend", "box": "sbx-1", "args": {"ttl": 900}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/extend", "body": {"ttl_seconds": 900}},
+      "response": {"status": 200, "body": {"box": {"id": "sbx-1", "network": "none", "expires_at": "2026-12-07T12:20:00Z", "max_expires_at": "2026-12-08T12:00:00Z", "backend": "sandhold"}, "api_version": 1}},
+      "expect": {"result": {"id": "sbx-1", "profile": "", "isolation": "", "network": "none", "expires_at": "2026-12-07T12:20:00Z", "max_expires_at": "2026-12-08T12:00:00Z", "run_id": "", "backend": "sandhold"}}
+    },
+    {
+      "name": "extend_default_sends_nothing",
+      "call": {"op": "extend", "box": "sbx-1", "args": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/extend", "body": {}},
+      "response": {"status": 200, "body": {"box": {"id": "sbx-1", "network": "none", "expires_at": "2026-12-07T12:20:00Z", "backend": "sandhold"}, "api_version": 1}},
+      "expect": {"result": {"id": "sbx-1", "profile": "", "isolation": "", "network": "none", "expires_at": "2026-12-07T12:20:00Z", "max_expires_at": "", "run_id": "", "backend": "sandhold"}}
+    },
+    {
+      "name": "error_lifetime_cap",
+      "call": {"op": "extend", "box": "sbx-1", "args": {"ttl": 900}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/extend", "body": {"ttl_seconds": 900}},
+      "response": {"status": 409, "body": {"error": "lifetime_cap", "message": "The box has reached its longest life (86400 seconds from its start). Create a new box.", "api_version": 1}},
+      "expect": {"error": {"code": "lifetime_cap", "status": 409, "message": "The box has reached its longest life (86400 seconds from its start). Create a new box."}}
+    },
+    {
+      "name": "write_files_text_and_bytes",
+      "call": {"op": "writeFiles", "box": "sbx-1", "args": {"files": [{"path": "main.py", "content": "print(1)\n"}, {"path": "data/b.bin", "bytes_b64": "AAEC"}]}},
+      "request": {"method": "PUT", "path": "/api/sdk/sandbox/boxes/sbx-1/files", "body": {"files": [{"path": "main.py", "content": "print(1)\n"}, {"path": "data/b.bin", "content_b64": "AAEC"}]}},
+      "response": {"status": 200, "body": {"written": 2, "api_version": 1}},
+      "expect": {"result": {"written": 2}}
+    },
+    {
+      "name": "read_file",
+      "call": {"op": "readFile", "box": "sbx-1", "args": {"path": "out/result.txt", "max": 1024}},
+      "request": {"method": "GET", "path": "/api/sdk/sandbox/boxes/sbx-1/files", "query": {"path": "out/result.txt", "max": "1024"}},
+      "response": {"status": 200, "body": {"path": "out/result.txt", "content_b64": "aGVsbG8=", "size": 5, "api_version": 1}},
+      "expect": {"result": {"content_b64": "aGVsbG8=", "size": 5}}
+    },
+    {
+      "name": "read_file_too_large",
+      "call": {"op": "readFile", "box": "sbx-1", "args": {"path": "out/big.bin"}},
+      "request": {"method": "GET", "path": "/api/sdk/sandbox/boxes/sbx-1/files", "query": {"path": "out/big.bin"}},
+      "response": {"status": 413, "body": {"error": "too_large", "message": "The file is larger than 4194304 bytes, the most one read returns. Split it in the box, or read a smaller file.", "api_version": 1}},
+      "expect": {"error": {"code": "too_large", "status": 413, "message": "The file is larger than 4194304 bytes, the most one read returns. Split it in the box, or read a smaller file."}}
+    },
+    {
+      "name": "run_argv_whole",
+      "call": {"op": "run", "box": "sbx-1", "args": {"argv": ["python3", "main.py"]}, "options": {"limits": {"wall_ms": 5000, "output_bytes": 4096}}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/exec", "body": {"argv": ["python3", "main.py"], "limits": {"wall_ms": 5000, "output_bytes": 4096}}},
+      "response": {"status": 200, "body": {"result": {"exit_code": 0, "outcome": "ok", "stdout": "1\n", "granted": {"wall_ms": 5000, "output_bytes": 4096}, "used": {"wall_ms": 120, "output_bytes": 2}, "exec_id": "sdkx_1"}, "api_version": 1}},
+      "expect": {"result": {"exit_code": 0, "outcome": "ok", "stdout": "1\n", "stderr": "", "stdout_truncated": false, "stderr_truncated": false, "granted": {"wall_ms": 5000, "output_bytes": 4096}, "used": {"wall_ms": 120, "output_bytes": 2}, "exec_id": "sdkx_1", "detail": ""}}
+    },
+    {
+      "name": "run_env",
+      "call": {"op": "run", "box": "sbx-1", "args": {"argv": ["printenv", "GREETING"]}, "options": {"env": {"GREETING": "hi"}}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/exec", "body": {"argv": ["printenv", "GREETING"], "env": {"GREETING": "hi"}}},
+      "response": {"status": 200, "body": {"result": {"exit_code": 0, "outcome": "ok", "stdout": "hi\n", "exec_id": "sdkx_5"}, "api_version": 1}},
+      "expect": {"result": {"exit_code": 0, "outcome": "ok", "stdout": "hi\n", "stderr": "", "stdout_truncated": false, "stderr_truncated": false, "granted": {}, "used": {}, "exec_id": "sdkx_5", "detail": ""}}
+    },
+    {
+      "name": "run_never_started",
+      "call": {"op": "run", "box": "sbx-1", "args": {"argv": ["true"]}, "options": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/exec", "body": {"argv": ["true"]}},
+      "response": {"status": 200, "body": {"result": {"outcome": "error", "detail": "The command could not be started.", "exec_id": "sdkx_6"}, "api_version": 1}},
+      "expect": {"result": {"exit_code": -1, "outcome": "error", "stdout": "", "stderr": "", "stdout_truncated": false, "stderr_truncated": false, "granted": {}, "used": {}, "exec_id": "sdkx_6", "detail": "The command could not be started."}}
+    },
+    {
+      "name": "run_box_gone",
+      "call": {"op": "run", "box": "sbx-1", "args": {"argv": ["true"]}, "options": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/exec", "body": {"argv": ["true"]}},
+      "response": {"status": 404, "body": {"error": "not_found", "message": "This app has no open box with that id.", "api_version": 1}},
+      "expect": {"error": {"code": "not_found", "status": 404, "message": "This app has no open box with that id."}}
+    },
+    {
+      "name": "run_stream_never_started",
+      "call": {"op": "run", "box": "sbx-1", "args": {"argv": ["true"]}, "options": {"stream": true}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/exec", "body": {"argv": ["true"], "stream": true}},
+      "response": {"status": 200, "ndjson": [{"type": "exit", "result": {"outcome": "error", "detail": "The command could not be started.", "exec_id": "sdkx_7"}}]},
+      "expect": {"events": [{"type": "exit", "data": ""}], "result": {"exit_code": -1, "outcome": "error", "stdout": "", "stderr": "", "stdout_truncated": false, "stderr_truncated": false, "granted": {}, "used": {}, "exec_id": "sdkx_7", "detail": "The command could not be started."}}
+    },
+    {
+      "name": "run_code_whole",
+      "call": {"op": "run", "box": "sbx-1", "args": {"code": "print(2)", "runtime": "python"}, "options": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/exec", "body": {"code": "print(2)", "runtime": "python"}},
+      "response": {"status": 200, "body": {"result": {"exit_code": 1, "outcome": "error", "stdout": "", "stderr": "Traceback\n", "exec_id": "sdkx_2"}, "api_version": 1}},
+      "expect": {"result": {"exit_code": 1, "outcome": "error", "stdout": "", "stderr": "Traceback\n", "stdout_truncated": false, "stderr_truncated": false, "granted": {}, "used": {}, "exec_id": "sdkx_2", "detail": ""}}
+    },
+    {
+      "name": "run_stream",
+      "call": {"op": "run", "box": "sbx-1", "args": {"argv": ["sh", "-c", "echo a; echo b >&2"]}, "options": {"stream": true}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/exec", "body": {"argv": ["sh", "-c", "echo a; echo b >&2"], "stream": true}},
+      "response": {"status": 200, "ndjson": [
+        {"type": "stdout", "data": "a\n"},
+        {"type": "stderr", "data": "b\n"},
+        {"type": "exit", "result": {"exit_code": 0, "outcome": "ok", "granted": {"wall_ms": 60000}, "used": {"wall_ms": 30}, "exec_id": "sdkx_3"}}
+      ]},
+      "expect": {
+        "events": [{"type": "stdout", "data": "a\n"}, {"type": "stderr", "data": "b\n"}, {"type": "exit", "data": ""}],
+        "result": {"exit_code": 0, "outcome": "ok", "stdout": "a\n", "stderr": "b\n", "stdout_truncated": false, "stderr_truncated": false, "granted": {"wall_ms": 60000}, "used": {"wall_ms": 30}, "exec_id": "sdkx_3", "detail": ""}
+      }
+    },
+    {
+      "name": "run_stream_error_event",
+      "call": {"op": "run", "box": "sbx-1", "args": {"argv": ["ls"]}, "options": {"stream": true}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes/sbx-1/exec", "body": {"argv": ["ls"], "stream": true}},
+      "response": {"status": 200, "ndjson": [{"type": "error", "error": "quota_exceeded", "message": "The app \"bot\" started 30 runs in the last minute, its limit. Wait a moment and try again."}]},
+      "expect": {"error": {"code": "quota_exceeded", "status": 0, "message": "The app \"bot\" started 30 runs in the last minute, its limit. Wait a moment and try again."}}
+    },
+    {
+      "name": "stop",
+      "call": {"op": "stop", "box": "sbx-1", "args": {}},
+      "request": {"method": "DELETE", "path": "/api/sdk/sandbox/boxes/sbx-1"},
+      "response": {"status": 200, "body": {"deleted": true, "api_version": 1}},
+      "expect": {"result": {"deleted": true}}
+    },
+    {
+      "name": "run_code_one_shot",
+      "call": {"op": "runCode", "args": {"code": "print(3)", "runtime": "python", "profile": "py-data", "network": "none", "files": [{"path": "in.csv", "content": "a,b\n"}], "limits": {"wall_ms": 10000}}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/run", "body": {"code": "print(3)", "runtime": "python", "profile": "py-data", "network": "none", "files": [{"path": "in.csv", "content": "a,b\n"}], "limits": {"wall_ms": 10000}}},
+      "response": {"status": 200, "body": {"result": {"exit_code": 0, "outcome": "ok", "stdout": "3\n", "exec_id": "sdkx_4"}, "api_version": 1}},
+      "expect": {"result": {"exit_code": 0, "outcome": "ok", "stdout": "3\n", "stderr": "", "stdout_truncated": false, "stderr_truncated": false, "granted": {}, "used": {}, "exec_id": "sdkx_4", "detail": ""}}
+    },
+    {
+      "name": "error_sandbox_off",
+      "call": {"op": "create", "args": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes", "body": {}},
+      "response": {"status": 404, "body": {"error": "sandbox_off", "message": "Sandboxes for AI apps are off on this machine. Turn on the apps.sandbox component (observer components add apps.sandbox) and a sandbox backend that can hold app boxes.", "api_version": 1}},
+      "expect": {"error": {"code": "sandbox_off", "status": 404, "message": "Sandboxes for AI apps are off on this machine. Turn on the apps.sandbox component (observer components add apps.sandbox) and a sandbox backend that can hold app boxes."}}
+    },
+    {
+      "name": "error_no_backend",
+      "call": {"op": "create", "args": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes", "body": {}},
+      "response": {"status": 503, "body": {"error": "no_backend", "message": "No sandbox backend on this machine can hold an app's boxes: list one in [terminal.sandbox].backends and connect it.", "api_version": 1}},
+      "expect": {"error": {"code": "no_backend", "status": 503, "message": "No sandbox backend on this machine can hold an app's boxes: list one in [terminal.sandbox].backends and connect it."}}
+    },
+    {
+      "name": "error_revoked",
+      "call": {"op": "create", "args": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes", "body": {}},
+      "response": {"status": 403, "body": {"error": "app_revoked", "message": "The app token of \"contract-bot\" was revoked. A person mints a new one.", "api_version": 1}},
+      "expect": {"error": {"code": "app_revoked", "status": 403, "message": "The app token of \"contract-bot\" was revoked. A person mints a new one."}}
+    },
+    {
+      "name": "error_consent_required",
+      "call": {"op": "create", "args": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes", "body": {}},
+      "response": {"status": 409, "body": {"error": "consent_required", "message": "The files and code of \"contract-bot\" would leave this machine for a node the person has not agreed to. A person agrees again with `observer apps sandbox token consent app_1`.", "api_version": 1}},
+      "expect": {"error": {"code": "consent_required", "status": 409, "message": "The files and code of \"contract-bot\" would leave this machine for a node the person has not agreed to. A person agrees again with `observer apps sandbox token consent app_1`."}}
+    },
+    {
+      "name": "error_quota",
+      "call": {"op": "create", "args": {}},
+      "request": {"method": "POST", "path": "/api/sdk/sandbox/boxes", "body": {}},
+      "response": {"status": 429, "body": {"error": "quota_exceeded", "message": "The app \"contract-bot\" already has 2 boxes open, its limit. Stop one before you create another.", "api_version": 1}},
+      "expect": {"error": {"code": "quota_exceeded", "status": 429, "message": "The app \"contract-bot\" already has 2 boxes open, its limit. Stop one before you create another."}}
+    },
+    {
+      "name": "error_not_envelope",
+      "call": {"op": "stop", "box": "sbx-9", "args": {}},
+      "request": {"method": "DELETE", "path": "/api/sdk/sandbox/boxes/sbx-9"},
+      "response": {"status": 502, "body": "Bad Gateway"},
+      "expect": {"error": {"code": "http_502", "status": 502, "message": "Bad Gateway"}}
+    },
+    {
+      "name": "error_unsupported_node",
+      "call": {"op": "status", "args": {}},
+      "request": {"method": "GET", "path": "/api/sdk/sandbox/status"},
+      "response": {"status": 404, "body": "404 page not found"},
+      "expect": {"error": {"code": "sandbox_unsupported", "status": 404}}
+    }
+  ]
+}

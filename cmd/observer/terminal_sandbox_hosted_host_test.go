@@ -503,6 +503,29 @@ func TestHostedHostLostCreate(t *testing.T) {
 	}
 }
 
+// TestHostedHostLostCreateSaysWhatHappened: a lost create whose label
+// list fails never says the box was deleted; the record stays as a
+// leftover and the answer says so.
+func TestHostedHostLostCreateSaysWhatHappened(t *testing.T) {
+	hh := newHostedHarness(t, sandboxremote.VendorE2B)
+	hh.client.loseCreate = true
+	hh.client.listErr = errors.New("list: 503")
+	hh.run.client, hh.run.start = hh.client, time.Now() // what drive sets before create
+	err := hh.run.create(context.Background())
+	if err == nil || strings.Contains(err.Error(), "deleted") || !strings.Contains(err.Error(), "kept as a leftover") {
+		t.Fatalf("create = %v, want a leftover, never \"deleted\"", err)
+	}
+	if recs := hostedLoadRecords(hh.run.plan.ObserverDir); len(recs) != 1 {
+		t.Errorf("the lost create's record must stay: %+v", recs)
+	}
+	hh2 := newHostedHarness(t, sandboxremote.VendorE2B)
+	hh2.client.loseCreate = true
+	hh2.run.client, hh2.run.start = hh2.client, time.Now()
+	if err := hh2.run.create(context.Background()); err == nil || !strings.Contains(err.Error(), "1 box(es) found under this run's label were deleted") {
+		t.Fatalf("create = %v, want the deletion said", err)
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
@@ -663,7 +686,7 @@ func TestHostedHostKeepsHelperPID(t *testing.T) {
 		t.Errorf("record extra %v", rec.Extra)
 	}
 	recs := hostedLoadRecords(hh.run.plan.ObserverDir)
-	if list := sandboxremote.Leftovers(recs, hostedLiveRuns(recs), time.Now()); len(list) != 0 {
+	if list := sandboxremote.Leftovers(recs, hostedLiveRuns(hh.run.plan.ObserverDir, recs), time.Now()); len(list) != 0 {
 		t.Errorf("a live run is listed as a leftover: %+v", list)
 	}
 	if c := hostedEndRun(t, hh, code); c != 5 {

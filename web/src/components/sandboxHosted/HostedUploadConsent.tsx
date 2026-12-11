@@ -33,6 +33,7 @@ export function HostedUploadConsentView({
   canAgree,
   err,
   onAgree,
+  agreedText = "You have agreed to what this launch sends. Press Start again.",
 }: {
   row: Pick<SandboxBackendAvail, "label">;
   state: CloneConsentState;
@@ -40,9 +41,11 @@ export function HostedUploadConsentView({
   canAgree: boolean;
   err: string | null;
   onAgree: () => void;
+  /** agreedText is the line once agreed (the dialog asks for Start again). */
+  agreedText?: string;
 }) {
   if (state.kind === "error") return <p className="mt-2 text-[10.5px] leading-relaxed text-warn">{state.message}</p>;
-  if (state.kind === "agreed") return <p className="mt-2 text-[10.5px] leading-relaxed text-fg-2">You have agreed to what this launch sends. Press Start again.</p>;
+  if (state.kind === "agreed") return <p className="mt-2 text-[10.5px] leading-relaxed text-fg-2">{agreedText}</p>;
   if (state.kind !== "ask") return null;
   return (
     <div className="mt-2">
@@ -66,6 +69,7 @@ export function HostedUploadConsent({
   folder,
   refreshKey,
   onAgreed,
+  agreedText,
 }: {
   row: SandboxBackendAvail;
   /** folder is the launch folder the agreement is recorded for. */
@@ -74,6 +78,8 @@ export function HostedUploadConsent({
   refreshKey: number;
   /** onAgreed runs once the agreement is recorded. */
   onAgreed: () => void;
+  /** agreedText replaces the dialog's "Press Start again" line. */
+  agreedText?: string;
 }) {
   const query = uploadConsentQuery(row.id, folder);
   const queryKey = query ? JSON.stringify(query) : "";
@@ -122,7 +128,7 @@ export function HostedUploadConsent({
 
   return (
     <>
-      <HostedUploadConsentView row={row} state={cloneConsentState(provider)} busy={busy} canAgree={!!answer?.confirm_token} err={err} onAgree={() => void agree()} />
+      <HostedUploadConsentView row={row} state={cloneConsentState(provider)} busy={busy} canAgree={!!answer?.confirm_token} err={err} onAgree={() => void agree()} agreedText={agreedText} />
       {!provider && err && <p className="mt-2 text-[10.5px] leading-relaxed text-warn">{err}</p>}
     </>
   );

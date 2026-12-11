@@ -646,3 +646,149 @@ func TestConsumerDriftIgnoresFilterSubjectOrder(t *testing.T) {
 		t.Fatal("a genuinely different filter set was judged equal")
 	}
 }
+
+// staleCacheConsumer reproduces the disagreement that made the org enrichment
+// outage invisible for eleven days: CachedInfo() — the upsert RESPONSE's copy of
+// the consumer info — reports a creation stamp the live durable does not have,
+// while a fresh Info() is truthful. That is what nats.go v1.53.1 does for a
+// durable restored from disk by an engine restart (observed on the embedded
+// broker: the response stamps Created at restore time, Info keeps the original
+// creation).
+//
+// Only the response cache lies here. Info() delegates untouched, so a caller that
+// reads the identity from the server gets the truth and a caller that trusts the
+// cached response gets a stamp that will never match what Fetch re-reads.
+type staleCacheConsumer struct {
+	jetstream.Consumer
+	restamped time.Time
+}
+
+func (c *staleCacheConsumer) CachedInfo() *jetstream.ConsumerInfo {
+	info := *c.Consumer.CachedInfo()
+	info.Created = c.restamped
+	return &info
+}
+
+// staleCacheJS hands out consumers whose response cache carries restamped. It
+// wraps every path Subscribe can obtain a handle through — probe, create,
+// update — because the invariant under test is about the READ-BACK, not about
+// which call won.
+type staleCacheJS struct {
+	jetstream.JetStream
+	restamp time.Time
+}
+
+func (j *staleCacheJS) wrap(c jetstream.Consumer, err error) (jetstream.Consumer, error) {
+	if err != nil {
+		return nil, err
+	}
+	return &staleCacheConsumer{Consumer: c, restamped: j.restamp}, nil
+}
+
+func (j *staleCacheJS) Consumer(ctx context.Context, stream, name string) (jetstream.Consumer, error) {
+	return j.wrap(j.JetStream.Consumer(ctx, stream, name))
+}
+
+func (j *staleCacheJS) CreateConsumer(ctx context.Context, stream string, cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+	return j.wrap(j.JetStream.CreateConsumer(ctx, stream, cfg))
+}
+
+func (j *staleCacheJS) UpdateConsumer(ctx context.Context, stream string, cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+	return j.wrap(j.JetStream.UpdateConsumer(ctx, stream, cfg))
+}
+
+func (j *staleCacheJS) CreateOrUpdateConsumer(ctx context.Context, stream string, cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+	return j.wrap(j.JetStream.CreateOrUpdateConsumer(ctx, stream, cfg))
+}
+
+// liveConsumerCreated reads a durable's creation stamp WITHOUT the response
+// cache, so it stays truthful while the wrapper is installed.
+func liveConsumerCreated(t *testing.T, js jetstream.JetStream, stream, name string) time.Time {
+	t.Helper()
+	c, err := js.Consumer(t.Context(), stream, name)
+	if err != nil {
+		t.Fatalf("read durable %q: %v", name, err)
+	}
+	info, err := c.Info(t.Context())
+	if err != nil {
+		t.Fatalf("info for durable %q: %v", name, err)
+	}
+	return info.Created
+}
+
+// TestSubscribePinsTheIdentityAFreshInfoReportsNotTheResponseCache is the
+// regression test for the eleven-day org enrichment outage. Fetch re-reads the
+// live consumer Info on EVERY pull, so the identity Subscribe pins at read-back
+// has to come from that same source. Snapshot it from the upsert response cache
+// instead and the very first Fetch of a restored durable fails closed with
+// "durable identity or global credit changed; reattach required" — forever,
+// because nothing above natslog re-Subscribes. The broker was healthy the whole
+// time, so the outage looked like a stalled producer.
+//
+// The poison is what makes this a real pin: on a durable that was never restored
+// the cached stamp and the live stamp agree, so a test against a healthy
+// consumer cannot tell the two sources apart.
+func TestSubscribePinsTheIdentityAFreshInfoReportsNotTheResponseCache(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		seed bool // the durable already exists: Subscribe attaches instead of creating
+	}{
+		{name: "durable created by this subscribe", seed: false},
+		{name: "durable attached by this subscribe", seed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			log := newTestLog(t, Options{AckWait: time.Minute})
+			raw := log.js
+			spec := telemetrylog.ConsumerSpec{Name: "readback", MaxAckPending: 1, AckWait: time.Minute}
+			if _, err := log.Publish(t.Context(), rec("org", telemetrylog.PushSubject("org"), "d1", "payload", nil)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.seed {
+				if _, err := log.Subscribe(t.Context(), spec); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// A fixed stamp an embedded broker can never have minted (a server
+			// that booted inside the test window), so it disagrees with the live
+			// durable whether or not one existed before this Subscribe.
+			restamp := time.Date(2001, time.September, 9, 1, 46, 40, 0, time.UTC)
+			log.js = &staleCacheJS{JetStream: raw, restamp: restamp}
+
+			c, err := log.Subscribe(t.Context(), spec)
+			if err != nil {
+				t.Fatalf("Subscribe against a disagreeing response cache: %v", err)
+			}
+			// The poison is live: the response cache really does disagree now, so
+			// a pass below cannot be an accident of an equal stamp.
+			cached, err := log.js.Consumer(t.Context(), log.opts.Stream, spec.Name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cached.CachedInfo().Created; !got.Equal(restamp) {
+				t.Fatalf("the response cache was not poisoned: %s", got)
+			}
+			live := liveConsumerCreated(t, raw, log.opts.Stream, spec.Name)
+			if live.Equal(restamp) {
+				t.Fatal("the live durable carries the poisoned stamp; the test proves nothing")
+			}
+
+			nc, ok := c.(*natsConsumer)
+			if !ok {
+				t.Fatalf("Subscribe returned %T, want *natsConsumer", c)
+			}
+			if !nc.consumerCreated.Equal(live) {
+				t.Errorf("handle pinned the response cache's stamp %s, want the live %s",
+					nc.consumerCreated, live)
+			}
+			// The outage itself: the first Fetch must deliver, not demand a
+			// reattach that no caller above this layer can satisfy.
+			got, err := c.Fetch(t.Context(), 8, 2*time.Second)
+			if err != nil {
+				t.Fatalf("first Fetch after read-back: %v", err)
+			}
+			if len(got) != 1 || string(got[0].Record().Payload) != "payload" {
+				t.Fatalf("Fetch delivered n=%d, want the 1 published record", len(got))
+			}
+		})
+	}
+}

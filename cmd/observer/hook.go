@@ -450,7 +450,7 @@ func newHookCmd() *cobra.Command {
 			runHookInvocation(cmd.Context(), args, configPath, maxRuntime, exit)
 		},
 	}
-	cmd.Flags().BoolVar(&bridgeSentinel, hookbridgeSentinelFlagName, false, "set by `observer hook-bridge`: map every exit code other than 0 and 2 to the bridge's sentinel (internal/hookbridge)")
+	cmd.Flags().BoolVar(&bridgeSentinel, hookbridgeSentinelFlagName, false, "set by 'observer hook-bridge': map every exit code other than 0 and 2 to the bridge's sentinel (internal/hookbridge)")
 	_ = cmd.Flags().MarkHidden(hookbridgeSentinelFlagName)
 	cmd.Flags().BoolVar(&cloudPluginEntry, strings.TrimPrefix(cloudsession.PluginLaunchFlag, "--"), false, "set by the superbased plugin's cloud launcher: this hook is one of the plugin's cloud entries (internal/cloudsession posture.go)")
 	_ = cmd.Flags().MarkHidden(strings.TrimPrefix(cloudsession.PluginLaunchFlag, "--"))

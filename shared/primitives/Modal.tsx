@@ -4,7 +4,8 @@ import clsx from "clsx";
 import { X, type LucideIcon } from "lucide-react";
 import { Icon } from "./Icon";
 import { DUR, prefersReducedMotion } from "../lib/motion";
-import { focusableWithin, trapTarget } from "../lib/focusTrap";
+import { focusableWithin, restoreFocusAfterOverlay, trapTarget } from "../lib/focusTrap";
+import { overlayPointerEvents } from "../lib/overlayPassthrough";
 import { lockScroll } from "../lib/scrollLock";
 import { overlayClosesOn } from "../lib/overlayEscape";
 import { STABLE_SCROLL_Y } from "../lib/scroll";
@@ -88,11 +89,9 @@ export function Modal({
     return () => {
       cancelAnimationFrame(id);
       unlock();
-      const active = document.activeElement;
-      const ours = active === document.body || (card != null && card.contains(active));
-      if (ours && opener && opener.isConnected && (card == null || !card.contains(opener))) {
-        opener.focus({ preventScroll: true });
-      }
+      // Same rule as SlideOver: back to the opener while focus is ours, else
+      // (opener gone) to the page heading / main.
+      restoreFocusAfterOverlay(card, opener);
     };
   }, [open, render]);
 
@@ -137,7 +136,9 @@ export function Modal({
         "fixed inset-0 grid grid-cols-[minmax(0,1fr)] place-items-center",
         fullOnPhone ? "p-0 sm:p-6" : "p-4 sm:p-6",
       )}
-      style={{ zIndex }}
+      // A closing dialog (mounted through its exit transition) takes no
+      // clicks, so a click right after a close reaches the page (E2E-7).
+      style={{ zIndex, pointerEvents: overlayPointerEvents(open) }}
     >
       <div
         aria-hidden

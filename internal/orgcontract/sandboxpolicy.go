@@ -112,6 +112,11 @@ type SandboxManagedPolicyV1 struct {
 	// openshellorg.go): DATA only, built by the server per caller, served
 	// only to a node that advertised SandboxCapabilityOrgOpenShell.
 	OrgOpenShell *SandboxManagedOrgOpenShellV1 `json:"org_openshell,omitempty"`
+	// HostedSandHold is the organization's SandHold node (sandholdorg.go):
+	// data only, narrowing only, served only to a node that advertised
+	// SandboxCapabilityHostedSandHold (the body is closed, so an older node
+	// would refuse the whole body for it).
+	HostedSandHold *SandboxManagedSandHoldV1 `json:"hosted_sandhold,omitempty"`
 }
 
 // SandboxCapabilitySignInSeedForbid is the token a node sends when it
@@ -552,23 +557,30 @@ func (p SandboxManagedPolicyV1) Validate() error {
 			return err
 		}
 	}
+	return p.validateSections()
+}
+
+// validateSections checks the body's nested sections, each optional, in
+// a fixed order (the first failure is the one reported).
+func (p SandboxManagedPolicyV1) validateSections() error {
+	var checks []func() error
 	if p.Node != nil {
-		if err := p.Node.validate(); err != nil {
-			return err
-		}
+		checks = append(checks, p.Node.validate)
 	}
-	if e := p.HostedE2B; e != nil {
-		if err := e.validate(); err != nil {
-			return err
-		}
+	if p.HostedE2B != nil {
+		checks = append(checks, p.HostedE2B.validate)
 	}
-	if s := p.InstallScripts; s != nil {
-		if err := s.validate(); err != nil {
-			return err
-		}
+	if p.InstallScripts != nil {
+		checks = append(checks, p.InstallScripts.validate)
 	}
-	if o := p.OrgOpenShell; o != nil {
-		if err := o.validate(); err != nil {
+	if p.OrgOpenShell != nil {
+		checks = append(checks, p.OrgOpenShell.validate)
+	}
+	if p.HostedSandHold != nil {
+		checks = append(checks, p.HostedSandHold.validate)
+	}
+	for _, check := range checks {
+		if err := check(); err != nil {
 			return err
 		}
 	}

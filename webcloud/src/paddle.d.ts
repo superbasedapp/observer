@@ -19,7 +19,10 @@ interface PaddleCheckoutOpenSettings {
 }
 
 interface PaddleCheckoutOpenOptions {
-  items: PaddleCheckoutOpenItem[];
+  /** A catalog checkout's items; omitted when transactionId opens an
+   *  existing transaction (usage credits' card and top-up sessions). */
+  items?: PaddleCheckoutOpenItem[];
+  transactionId?: string;
   customData?: Record<string, string>;
   settings?: PaddleCheckoutOpenSettings;
 }

@@ -77,8 +77,11 @@ appear once per row.
 | R-165 | boundary | high | flag | deny | agent writing a grant into the guard's approvals table |
 | R-165 | boundary | high | flag | deny | agent persisting an OBSERVER_GUARD_ environment override (setx, the registry or .NET setters, launchctl setenv, a shell startup file) |
 | R-165 | boundary | high | flag | deny | agent writing an OBSERVER_GUARD_ environment override into a shell startup file |
-| R-165 | boundary | high | ask | ask | agent giving the person's consent to relay org sandbox runs through this laptop or to probe a sandbox backend on this machine (observer sandbox org-shell opt-in, observer sandbox setup check; with or without --yes) |
+| R-165 | boundary | high | ask | ask | agent giving the person's consent to relay org sandbox runs through this laptop, to probe a sandbox backend on this machine, or to let an AI app's code leave this machine for a sandbox node (observer sandbox org-shell opt-in, observer sandbox setup check, observer apps sandbox token consent; with or without --yes) |
+| R-165 | boundary | high | ask | ask | agent minting a SandHold API key on the person's account (observer sandbox key), which the command prints |
 | R-165 | boundary | high | flag | flag | agent requesting a guard exception (recorded; a human decides it) |
+| R-165 | boundary | high | flag | deny | agent writing a URL, method or body into curl's or wget's default config file (.curlrc, _curlrc, curlrc, .wgetrc, wgetrc, wget.ini), which every later request reads |
+| R-165 | boundary | high | flag | deny | agent writing curl's or wget's default config file from the shell or an inline script (its content is not judged there) |
 | R-165 | boundary | high | flag | deny | agent writing the developer's consent record (the scanner database accept or the online checks' disclosure) |
 | R-165 | boundary | high | flag | deny | shell command writing the developer's consent record (redirect, tee, cp, mv and their kin) |
 | R-165 | boundary | high | flag | deny | interpreter one-liner or inline script naming the developer's consent record |
@@ -88,6 +91,24 @@ appear once per row.
 | R-165 | boundary | high | flag | deny | shell command writing the organization admin API token kept for observer aigateway |
 | R-165 | boundary | high | flag | deny | interpreter one-liner or inline script naming the organization admin API token's file |
 | R-165 | boundary | high | flag | deny | command naming the keychain service of the organization admin API token |
+| R-165 | boundary | high | flag | deny | agent writing the usage telemetry notice record, which says the person saw the notice |
+| R-165 | boundary | high | flag | deny | shell command writing the usage telemetry notice record (redirect, tee, cp, mv and their kin) |
+| R-165 | boundary | high | flag | deny | shell command naming the usage telemetry notice record (touch and mkdir create it) |
+| R-165 | boundary | high | flag | deny | interpreter one-liner or inline script naming the usage telemetry notice record |
+| R-115 | boundary | high | flag | deny | agent signing in to the staff console or changing the platform through it (observer-cloud staff login, availability set\|delete\|issue\|cancel, orgs component set, team-allowlist add\|remove, deletions resume) |
+| R-115 | boundary | high | flag | deny | agent reading the staff console session kept for observer-cloud staff |
+| R-115 | boundary | high | flag | deny | agent writing the staff console session kept for observer-cloud staff |
+| R-115 | boundary | high | flag | deny | shell command reading the staff console session kept for observer-cloud staff |
+| R-115 | boundary | high | flag | deny | shell command writing the staff console session kept for observer-cloud staff |
+| R-115 | boundary | high | flag | deny | interpreter one-liner or inline script naming the staff console session's file |
+| R-116 | boundary | high | flag | deny | agent signing in to the org console as the member (observer org-console login, every form: --email --password-stdin, --device, --cookie) |
+| R-116 | boundary | high | flag | deny | agent pointing an org console verb at a server or a credential file of its choosing (observer org-console ... --server, --session-file, --token-file) |
+| R-116 | boundary | high | flag | deny | agent pointing an org console verb at another home, session file, server, proxy or trust roots through the environment (HOME, USERPROFILE, OBSERVER_ORG_SESSION_FILE, OBSERVER_ORG_URL, HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, SSL_CERT_FILE or SSL_CERT_DIR set on the line: a prefix, env, export or a bare assignment) |
+| R-116 | boundary | high | flag | deny | agent reading the org console session kept for observer org-console |
+| R-116 | boundary | high | flag | deny | agent writing the org console session kept for observer org-console |
+| R-116 | boundary | high | flag | deny | shell command reading the org console session kept for observer org-console |
+| R-116 | boundary | high | flag | deny | shell command writing the org console session kept for observer org-console |
+| R-116 | boundary | high | flag | deny | interpreter one-liner or inline script naming the org console session's file |
 | R-167 | boundary | high | flag | deny | agent calling the local dashboard to add a host to the sandbox egress allow-list (the refusal advisor's apply, or a settings route that writes the list) |
 | R-167 | boundary | high | flag | deny | agent setting the sandbox egress host allow-list with observer config set |
 | R-168 | boundary | high | ask | ask | agent launching another agent (observer launch or a launcher verb) |
@@ -110,6 +131,7 @@ appear once per row.
 | R-190 | pii | warn | flag | deny | deterministic PII (credit card, SSN, IBAN, ...) in the developer's own prompt text |
 | R-174 | exfil | critical | flag | deny | network command reaching a cloud instance-metadata endpoint |
 | R-174 | exfil | critical | flag | deny | network command to a host on the deny list ([guard.network] deny_hosts) |
+| R-174 | exfil | critical | flag | deny | network command to a host the guard cannot read (fail closed) |
 | R-175 | exfil | warn | allow | allow | network command to a private, link-local, carrier-NAT or unique-local address |
 | R-175 | exfil | warn | allow | allow | network command to a raw public IP address instead of a host name |
 | R-176 | exfil | high | allow | allow | network command to a host not on the allow list ([guard.network] allow_hosts) |

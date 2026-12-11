@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/sandboxrelayd"
+	"github.com/marmutapp/superbased-observer/internal/sandboxremote/relaymux"
 )
 
 // fakeGuestPTY is a fake guest PTY for the keeper: agent is the agent's end of
@@ -259,5 +261,75 @@ func TestGuestAttachKeeperKey(t *testing.T) {
 	}
 	if _, err := os.Lstat(guestAttachSocket(empty, "run-b")); err == nil {
 		t.Fatal("a keeper with no key home serves a socket")
+	}
+}
+
+// TestGuestAttachSendsTheAgentsExitHome (round 3, SHOULD 1): the attach
+// verb, bridged to a keeper whose agent exits, sends that status home
+// inside the authenticated channel, the only place the home side reads the
+// agent's end from (Host.AgentExit). Without the send the home side would
+// read every agent end as a lost attach.
+func TestGuestAttachSendsTheAgentsExitHome(t *testing.T) {
+	key := bytes.Repeat([]byte{9}, 32)
+	box, k, sock := startKeeper(t, key)
+	relaySecret := bytes.Repeat([]byte{4}, 32)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	hc, gc := net.Pipe()
+	homeTerm, userTerm := net.Pipe()
+	t.Cleanup(func() { _ = userTerm.Close() })
+	go func() { _, _ = io.Copy(io.Discard, userTerm) }()
+	hostCh := make(chan *relaymux.Host, 1)
+	go func() {
+		h, err := relaymux.ServeHost(ctx, relaymux.NewDeadlineConn(relaymux.NewLineReader(hc), relaymux.NewLineWriter(hc), hc.Close), relaymux.HostOptions{
+			Options: relaymux.Options{RunID: "run-a", Secret: relaySecret}, Rand: rand.Reader,
+			Kinds: map[string]bool{}, PTY: homeTerm, AttachKey: key,
+			Dial: func(context.Context, string) (io.ReadWriteCloser, error) { return nil, errors.New("none") },
+		})
+		if err != nil {
+			t.Error(err)
+		}
+		hostCh <- h
+	}()
+	codeCh := make(chan int, 1)
+	go func() {
+		conn := relaymux.NewDeadlineConn(relaymux.NewLineReader(gc), relaymux.NewLineWriter(gc), gc.Close)
+		codeCh <- guestAttachOver(ctx, conn, "run-a", relaySecret, filepath.Dir(sock))
+	}()
+	h := <-hostCh
+	if h == nil {
+		t.Fatal("the home side did not start")
+	}
+	t.Cleanup(h.Close)
+	// Input reaching the agent means the keeper has made the attach its
+	// client, so the exit below is carried to it.
+	if _, err := userTerm.Write([]byte("ls\r")); err != nil {
+		t.Fatal(err)
+	}
+	readSome(t, box.agent, "ls\r")
+	if _, ok := h.AgentExit(); ok {
+		t.Fatal("the home side read an agent end before the agent exited")
+	}
+	k.exit(7)
+	select {
+	case code := <-codeCh:
+		if code != guestAttachAgentCode(7) {
+			t.Fatalf("the attach verb exited %d, want the agent's %d", code, guestAttachAgentCode(7))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach verb did not end with the agent")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if c, ok := h.AgentExit(); ok {
+			if c != 7 {
+				t.Fatalf("the home side read the agent's end as %d, want 7", c)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the agent's exit status never reached the home side inside the channel")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
