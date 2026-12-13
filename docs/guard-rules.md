@@ -50,6 +50,8 @@ appear once per row.
 | R-156 | boundary | high | flag | ask | write to .git/hooks (in-repo persistence vector) |
 | R-156 | boundary | high | flag | ask | shell command writing to .git/hooks (in-repo persistence vector) |
 | R-156 | boundary | high | flag | ask | interpreter one-liner or inline script deleting a .git/hooks entry |
+| R-156 | boundary | high | flag | ask | archive or tree extracted into the project root or above it, whose members may write .git/hooks or the project's agent and guard settings |
+| R-156 | boundary | high | flag | ask | recursive copy or move onto the name of a folder that holds agent, hook or guard settings, which may create them from the source's files |
 | R-157 | boundary | high | flag | deny | wrapper whose inner command could not be analysed (fail-closed) |
 | R-160 | boundary | critical | flag | deny | agent modifying observer/guard/hook configuration |
 | R-160 | boundary | critical | flag | deny | shell command modifying observer/guard/hook configuration |
@@ -72,16 +74,24 @@ appear once per row.
 | R-114 | boundary | high | flag | ask | shell command writing .gitattributes with a custom filter, diff or merge driver |
 | R-165 | boundary | high | flag | deny | agent approving its own guard exception or loosening the guard (observer guard approve, guard disable and their siblings) |
 | R-165 | boundary | high | flag | deny | agent changing the organization's AI gateway configuration with the org admin API token kept on this machine (observer aigateway setup, upstreams add and disable, keys mint, policy set, token set and clear) |
+| R-165 | boundary | high | flag | deny | agent connecting this machine to an organization server or dashboard, or accepting the cloud's terms for the person (observer enroll, org enroll, connect, cloud login --accept-terms) |
+| R-165 | boundary | high | flag | deny | agent taking a machine its organization manages out of that organization (observer unenroll, disconnect); on a machine no organization manages they pass |
+| R-165 | boundary | high | flag | deny | agent opening remote access to this machine's dashboard or terminals (observer remote enable, rotate, approve-execute) |
 | R-165 | boundary | high | flag | deny | agent calling the local dashboard's guard approval or policy routes |
 | R-165 | boundary | high | flag | deny | interpreter one-liner or inline script calling the local dashboard's guard approval or policy routes |
 | R-165 | boundary | high | flag | deny | agent writing a grant into the guard's approvals table |
 | R-165 | boundary | high | flag | deny | agent persisting an OBSERVER_GUARD_ environment override (setx, the registry or .NET setters, launchctl setenv, a shell startup file) |
 | R-165 | boundary | high | flag | deny | agent writing an OBSERVER_GUARD_ environment override into a shell startup file |
-| R-165 | boundary | high | ask | ask | agent giving the person's consent to relay org sandbox runs through this laptop, to probe a sandbox backend on this machine, or to let an AI app's code leave this machine for a sandbox node (observer sandbox org-shell opt-in, observer sandbox setup check, observer apps sandbox token consent; with or without --yes) |
+| R-165 | boundary | high | ask | ask | agent giving the person's consent (relaying org sandbox runs through this laptop, probing a sandbox backend on this machine, a hosted sandbox run's disclosure, letting an AI app's code leave this machine for a sandbox node), ending the person's Observer Cloud sign-in or taking back their Observer Cloud consent (observer sandbox org-shell opt-in, sandbox setup check, sandbox hosted consent, apps sandbox token consent, cloud logout, cloud delete-account --local-only, cloud disable, cloud consent revoke, cloud relay disable; with or without --yes) |
+| R-165 | boundary | high | ask | ask | agent signing the person out of Observer Cloud or taking back their Observer Cloud consent through the dashboard (POST /api/cloud/logout, /api/cloud/delete-account with local_only, /api/cloud/disable, /api/cloud/consent/revoke, /api/cloud/relay/disable, and /api/terminal/sandbox/orgshell/laptop-relay turned on) |
+| R-165 | boundary | high | ask | ask | interpreter one-liner or inline script calling the local dashboard's cloud sign-out, cloud consent withdrawal or org sandbox laptop-relay routes |
 | R-165 | boundary | high | ask | ask | agent minting a SandHold API key on the person's account (observer sandbox key), which the command prints |
 | R-165 | boundary | high | flag | flag | agent requesting a guard exception (recorded; a human decides it) |
 | R-165 | boundary | high | flag | deny | agent writing a URL, method or body into curl's or wget's default config file (.curlrc, _curlrc, curlrc, .wgetrc, wgetrc, wget.ini), which every later request reads |
 | R-165 | boundary | high | flag | deny | agent writing curl's or wget's default config file from the shell or an inline script (its content is not judged there) |
+| R-165 | boundary | high | flag | ask | Observer guard, grant or consent verb (observer guard approve and its siblings) behind a command prefix the guard does not know (bundle exec, op run --, env-cmd and the like) |
+| R-165 | boundary | high | flag | ask | interpreter one-liner (python -c, node -e and the like) whose code names an Observer guard, grant or consent verb (subprocess.run(['observer','guard','approve',...])) |
+| R-165 | boundary | high | flag | deny | alias whose value runs Observer's CLI (alias o=observer, Set-Alias o observer, doskey o=observer $*): a later call could run a guard or grant verb under the alias |
 | R-165 | boundary | high | flag | deny | agent writing the developer's consent record (the scanner database accept or the online checks' disclosure) |
 | R-165 | boundary | high | flag | deny | shell command writing the developer's consent record (redirect, tee, cp, mv and their kin) |
 | R-165 | boundary | high | flag | deny | interpreter one-liner or inline script naming the developer's consent record |
@@ -90,7 +100,7 @@ appear once per row.
 | R-165 | boundary | high | flag | deny | shell command reading the organization admin API token kept for observer aigateway |
 | R-165 | boundary | high | flag | deny | shell command writing the organization admin API token kept for observer aigateway |
 | R-165 | boundary | high | flag | deny | interpreter one-liner or inline script naming the organization admin API token's file |
-| R-165 | boundary | high | flag | deny | command naming the keychain service of the organization admin API token |
+| R-165 | boundary | high | flag | deny | command naming the keychain service or record of a credential Observer keeps for the person (every service of Observer's keystore: the organization sign-in, the Cloud Intelligence sign-in, the organization admin API token, the console sessions, the sandbox and connector keys), or a keychain read naming no service |
 | R-165 | boundary | high | flag | deny | agent writing the usage telemetry notice record, which says the person saw the notice |
 | R-165 | boundary | high | flag | deny | shell command writing the usage telemetry notice record (redirect, tee, cp, mv and their kin) |
 | R-165 | boundary | high | flag | deny | shell command naming the usage telemetry notice record (touch and mkdir create it) |
@@ -103,7 +113,7 @@ appear once per row.
 | R-115 | boundary | high | flag | deny | interpreter one-liner or inline script naming the staff console session's file |
 | R-116 | boundary | high | flag | deny | agent signing in to the org console as the member (observer org-console login, every form: --email --password-stdin, --device, --cookie) |
 | R-116 | boundary | high | flag | deny | agent pointing an org console verb at a server or a credential file of its choosing (observer org-console ... --server, --session-file, --token-file) |
-| R-116 | boundary | high | flag | deny | agent pointing an org console verb at another home, session file, server, proxy or trust roots through the environment (HOME, USERPROFILE, OBSERVER_ORG_SESSION_FILE, OBSERVER_ORG_URL, HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, SSL_CERT_FILE or SSL_CERT_DIR set on the line: a prefix, env, export or a bare assignment) |
+| R-116 | boundary | high | flag | deny | agent pointing an org console verb at another home, session file, server, proxy or trust roots through the environment (HOME, USERPROFILE, OBSERVER_ORG_SESSION_FILE, OBSERVER_ORG_URL, HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, SSL_CERT_FILE or SSL_CERT_DIR set on the line: a prefix, env, export, a bare assignment, read, printf -v, mapfile or a sourced file) |
 | R-116 | boundary | high | flag | deny | agent reading the org console session kept for observer org-console |
 | R-116 | boundary | high | flag | deny | agent writing the org console session kept for observer org-console |
 | R-116 | boundary | high | flag | deny | shell command reading the org console session kept for observer org-console |

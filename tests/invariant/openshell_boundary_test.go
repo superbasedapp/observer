@@ -137,6 +137,9 @@ var openShellLiteralFiles = []string{
 	"cmd/observer-org/supportbundle.go",
 	"internal/orgserver/db/pgmigrations/gen/controlshadow/manifest.go",
 	"internal/orgserver/chat/admin_orgshell.go",
+	// The assistant's generated navigation table (make navigation): it copies
+	// the page labels people see in web2, never a capability decision.
+	"internal/orgserver/chat/navigation_gen.go",
 	// The org gateway's live-check probe (lane G5, G-L1 and G-L2): its own
 	// module against the tagged SDK, never linked into a product binary.
 	"scripts/sandbox/g-l2/",

@@ -91,6 +91,11 @@ var sweepers = []sweeper{
 		site: "cmd/observer-cloud", cadence: "every minute",
 	},
 	{
+		// Fork review CLD-4: the sign-up record outbox's 90 days (0171).
+		method: "SweepExpiredSignupRecords", run: sweeperLoop, process: "serve",
+		site: "cmd/observer-cloud", cadence: "hourly",
+	},
+	{
 		method: "SweepRetention", run: sweeperLoop, process: "serve",
 		site: "cmd/observer-cloud", cadence: "hourly",
 	},

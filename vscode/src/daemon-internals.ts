@@ -130,3 +130,21 @@ export function decideMode(mode: DaemonMode, live: LockInfo[]): ModeDecision {
   }
   return { action: 'spawn' };
 }
+
+/** The daemon's usage telemetry kill switch (internal/config KillSwitchEnv). */
+export const TELEMETRY_KILL_SWITCH_ENV = 'OBSERVER_TELEMETRY';
+
+/**
+ * daemonSpawnEnv is the environment for a daemon this extension starts
+ * (TEL-S2). When VS Code's telemetry setting (`telemetry.telemetryLevel`,
+ * read as `vscode.env.isTelemetryEnabled`) is off, the daemon starts with
+ * OBSERVER_TELEMETRY=off, so it sends no usage telemetry. When it is on, the
+ * inherited environment is kept as it is: a person's own OBSERVER_TELEMETRY
+ * stays in force, and the daemon follows its own consent. A daemon this
+ * extension did not start keeps its own environment.
+ */
+export function daemonSpawnEnv(base: NodeJS.ProcessEnv, vscodeTelemetryEnabled: boolean): NodeJS.ProcessEnv {
+  const env = { ...base };
+  if (!vscodeTelemetryEnabled) env[TELEMETRY_KILL_SWITCH_ENV] = 'off';
+  return env;
+}

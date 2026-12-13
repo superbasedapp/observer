@@ -277,7 +277,7 @@ func claudeCodeRows() []Translation {
 		},
 		{
 			RuleID: "R-165", Fidelity: FidelityApprox,
-			Note: "the observer binary's grant verbs as the leading command; guard recipe apply and remove ask instead of deny, because a command-prefix pattern cannot exempt their --dry-run preview; package-runner forms (npx @superbased/observer ...), the dashboard's approval and recipe routes reached through curl and SQL into guard_approvals stay hook-enforced, and the request row is flag-only",
+			Note: "the observer binary's grant verbs as the leading command; guard recipe apply and remove, connect and cloud delete-account ask instead of deny, because a command-prefix pattern cannot exempt their --dry-run preview, connect's --status read or delete-account's --local-only sign-out; the superbased command and package-runner forms (npx @superbased/observer ...), cloud login --accept-terms, a session's cloud consent (a prefix cannot exempt cloud consent list), the dashboard's approval, recipe, remote-access, connect, enrolment and cloud routes reached through curl, SQL into guard_approvals, and leaving the organization that manages the machine (observer unenroll and disconnect, denied on a managed node only, which a prefix cannot tell) stay hook-enforced, and the request row is flag-only",
 			Entries: []Entry{
 				{Action: ActionDeny, Value: "Bash(observer guard approve:*)"},
 				{Action: ActionDeny, Value: "Bash(observer guard mcp approve:*)"},
@@ -291,6 +291,38 @@ func claudeCodeRows() []Translation {
 				{Action: ActionAsk, Value: "Bash(observer guard recipe remove:*)"},
 				{Action: ActionDeny, Value: "Bash(observer guard recipe save:*)"},
 				{Action: ActionDeny, Value: "Bash(observer guard recipe delete:*)"},
+				// v1.49.2 lane GUARD (S-FORKREV 3.10, FMR2-4, GRD-S2): the
+				// connection and remote-access verbs deny; connect asks, because a
+				// command prefix cannot exempt its --status read.
+				{Action: ActionDeny, Value: "Bash(observer enroll:*)"},
+				{Action: ActionDeny, Value: "Bash(observer org enroll:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote enable:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote rotate:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote approve-execute:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote add-device:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote allow-terminal:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote allow-terminal-view:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote allow-takeover:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote revoke-standing-on-takeover:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote standing-terminal mint:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote tailscale serve:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote tailscale operator-grant:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote tailscale login:*)"},
+				{Action: ActionDeny, Value: "Bash(observer remote tailscale install:*)"},
+				{Action: ActionAsk, Value: "Bash(observer connect:*)"},
+				// v1.49.2 lane GUARD (PLN-1, PLN-2): the person's Observer
+				// Cloud account and consent. enable, consent grant and relay
+				// enable deny; the sign-out and take-back verbs ask, and so does
+				// delete-account, because a command prefix cannot tell its
+				// --local-only sign-out (an ask) from deleting the account.
+				{Action: ActionDeny, Value: "Bash(observer cloud enable:*)"},
+				{Action: ActionDeny, Value: "Bash(observer cloud consent grant:*)"},
+				{Action: ActionDeny, Value: "Bash(observer cloud relay enable:*)"},
+				{Action: ActionAsk, Value: "Bash(observer cloud delete-account:*)"},
+				{Action: ActionAsk, Value: "Bash(observer cloud logout:*)"},
+				{Action: ActionAsk, Value: "Bash(observer cloud disable:*)"},
+				{Action: ActionAsk, Value: "Bash(observer cloud consent revoke:*)"},
+				{Action: ActionAsk, Value: "Bash(observer cloud relay disable:*)"},
 			},
 		},
 		{
@@ -527,12 +559,30 @@ func claudeCodeRows() []Translation {
 			Note: "repeat tracking is runtime state; anomaly rules never block (§12.2)",
 		},
 		{
-			RuleID: "R-115", Fidelity: FidelityNone,
-			Note: "the staff console's sign-in, write verbs and stored session (R-165's rows until U149b) were never compiled; they stay hook-enforced",
+			// v1.49.2 lane GUARD (S-FORKREV 3.10): the leading verbs compile;
+			// they are policy.ObserverCloudStaffGuardedVerbs, pinned by
+			// TestStaffAndOrgConsoleRowsMatchPolicy.
+			RuleID: "R-115", Fidelity: FidelityApprox,
+			Note: "the staff console's sign-in and write verbs as the leading observer-cloud command; the stored session (reads and writes) and package-runner forms stay hook-enforced",
+			Entries: []Entry{
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff login:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff availability set:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff availability delete:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff availability issue:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff availability cancel:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff orgs component set:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff team-allowlist add:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff team-allowlist remove:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud staff end-sessions:*)"},
+				{Action: ActionDeny, Value: "Bash(observer-cloud deletions resume:*)"},
+			},
 		},
 		{
-			RuleID: "R-116", Fidelity: FidelityNone,
-			Note: "the org console's sign-in and stored session (R-165's rows until U149b) were never compiled; they stay hook-enforced",
+			RuleID: "R-116", Fidelity: FidelityApprox,
+			Note: "the org console's sign-in as the leading command; the stored session, the connection flags (--server, --session-file, --token-file), the environment that redirects a verb, and the superbased and package-runner forms stay hook-enforced",
+			Entries: []Entry{
+				{Action: ActionDeny, Value: "Bash(observer org-console login:*)"},
+			},
 		},
 		{
 			RuleID: "R-166", Fidelity: FidelityNone,

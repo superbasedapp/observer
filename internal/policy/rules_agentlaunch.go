@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -360,17 +361,17 @@ func launchVerb(cfg *Config, word string) bool {
 // package; the deprecated `observer observer ...` alias group included),
 // unless it only prints help.
 func matchAgentLaunchCLI(ctx *MatchContext, cmd *Command) (bool, string) {
-	args, ok := observerArgs(cmd)
+	var cfg *Config
+	if ctx != nil {
+		cfg = ctx.Cfg
+	}
+	args, ok := observerArgsWith(cmd, func(w string) bool { return launchVerb(cfg, w) })
 	if !ok {
 		return false, ""
 	}
 	words := cliWords(args)
 	if len(words) > 0 && words[0] == "observer" {
 		words = words[1:] // the deprecated alias group repeats every verb
-	}
-	var cfg *Config
-	if ctx != nil {
-		cfg = ctx.Cfg
 	}
 	if launchHelpOnly(cfg, args) {
 		return false, ""
@@ -496,7 +497,7 @@ func cobraPositions(args, path []string, limit int, work *int) (out [][]int, ok 
 		return nil, true
 	}
 	for _, w := range path {
-		if !slices.Contains(args, w) {
+		if !slices.ContainsFunc(args, func(a string) bool { return a == w || cobraKind(a) == cobraWild }) {
 			return nil, true // a path word the line does not hold
 		}
 	}
@@ -520,7 +521,7 @@ func cobraPositions(args, path []string, limit int, work *int) (out [][]int, ok 
 			out = append(out, slices.Clone(taken))
 			return
 		}
-		firsts, done := cobraFirstWords(args, taken, path[j], work)
+		firsts, done := cobraFirstWords(args, taken, path[j], cobraKnownLevels[strings.Join(path[:j], " ")], work)
 		if !done {
 			ok = false
 			return
@@ -574,15 +575,34 @@ const (
 	// at that level takes no value, any other flag (one the level does not
 	// know included) takes the next argument.
 	cobraEither
+	// cobraWild is a word the shell may expand into another word, several
+	// or none (cobraWildWord): it may be the subcommand word of the level,
+	// whichever that is, a flag, or nothing (review P3, v1.49.2 lane GUARD
+	// round 3, deny-biased).
+	cobraWild
 )
+
+// cobraWildWord reports an argument the guard cannot read as one literal
+// word: "" (what the lexer leaves of a command substitution, `observer
+// cloud $(echo delete-account)`, and an empty word cobra skips), or a word
+// with a parameter, arithmetic or command expansion ($, a backtick; `$V`,
+// `delete-account${IFS}--yes`), a cmd.exe variable (%), a glob (*, ?, [:
+// `delete-accoun?` names the file of that name the line made) or a brace
+// list ({: `{delete-account,}`). A literal $ or % quoted in such a word
+// reads the same; the guard only denies more for it.
+func cobraWildWord(a string) bool {
+	return a == "" || strings.ContainsAny(a, "$`%*?[{")
+}
 
 // cobraKind classifies a for cobraFirstWords.
 func cobraKind(a string) cobraArg {
 	switch {
 	case a == "--":
 		return cobraEnd
-	case a == "" || a == "-":
-		return cobraAlone // cobra reads neither as a word or a flag
+	case a == "-":
+		return cobraAlone // cobra reads it as neither a word nor a flag
+	case !strings.HasPrefix(a, "-") && cobraWildWord(a):
+		return cobraWild
 	case !strings.HasPrefix(a, "-"):
 		return cobraWord
 	case strings.Contains(a, "="):
@@ -598,13 +618,56 @@ func cobraKind(a string) cobraArg {
 	}
 }
 
+// cobraKnownLevels are the levels of cobra's Find whose flag set, as Find
+// reads it, is known here, keyed by the level's subcommand path ("" is the
+// root; v1.49.2 lane GUARD, D2-2). At such a level a flag of cobraEither is
+// read the one way cobra's stripFlags reads it: a boolean the level declares
+// takes no value, and any other flag takes the next argument (stripFlags
+// gives one to a flag the level does not know, and the help flag is not
+// declared until after Find). Elsewhere it is read both ways (deny-biased).
+// The root declares only observerRootFlags at Find (its persistent
+// --no-crossmount); `security scan`'s level is its own flags and the ones it
+// inherits (securityScanLevel), so in `security scan --artifacts image driver`
+// --artifacts takes image and the line scans the directory driver.
+// cmd/observer TestGuardKnownLevelsMatchCobra pins each entry to the
+// command's flag set as Find reads it.
+var cobraKnownLevels = map[string]*cliFlags{
+	"":              &observerRootFlags,
+	"security scan": &securityScanLevel,
+}
+
+// CobraKnownLevels returns the levels cobraKnownLevels declares, each with
+// its boolean and value flags sorted, for cmd/observer's pin.
+func CobraKnownLevels() map[string][2][]string {
+	out := make(map[string][2][]string, len(cobraKnownLevels))
+	for k, f := range cobraKnownLevels {
+		out[k] = [2][]string{slices.Sorted(maps.Keys(f.boolean)), slices.Sorted(maps.Keys(f.value))}
+	}
+	return out
+}
+
+// cobraKindAt is cobraKind at a level whose flags may be known
+// (cobraKnownLevels): there a flag of cobraEither is a boolean the level
+// declares (read alone) or takes the next argument.
+func cobraKindAt(a string, level *cliFlags) cobraArg {
+	k := cobraKind(a)
+	if k != cobraEither || level == nil {
+		return k
+	}
+	if level.boolean[a] {
+		return cobraAlone
+	}
+	return cobraValue
+}
+
 // cobraFirstWords returns the positions at which one level of cobra's Find
 // could take w as its first subcommand word: args without the positions in
 // taken (the path's words earlier levels took out, ascending) read from
-// their start, each flag of cobraEither read both ways, every bare word
-// before the found one taken as a flag's value. It reads one argument per
-// unit of work; done is false when work runs out.
-func cobraFirstWords(args []string, taken []int, w string, work *int) (out []int, done bool) {
+// their start, each flag of cobraEither read both ways unless the level's
+// flags are known (level, from cobraKnownLevels; nil when not), every bare
+// word before the found one taken as a flag's value. It reads one argument
+// per unit of work; done is false when work runs out.
+func cobraFirstWords(args []string, taken []int, w string, level *cliFlags, work *int) (out []int, done bool) {
 	next := func(i int) int {
 		for i++; slices.Contains(taken, i); i++ {
 		}
@@ -622,11 +685,14 @@ func cobraFirstWords(args []string, taken []int, w string, work *int) (out []int
 		if !at {
 			continue
 		}
-		switch cobraKind(args[i]) {
+		switch cobraKindAt(args[i], level) {
 		case cobraWord:
 			if args[i] == w {
 				out = append(out, i)
 			}
+		case cobraWild:
+			out = append(out, i)
+			here, after = true, true
 		case cobraAlone:
 			here = true
 		case cobraValue:

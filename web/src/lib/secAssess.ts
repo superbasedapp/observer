@@ -110,6 +110,10 @@ export type AssessKind = {
   disabled_code?: string;
   /** Observer runs the kind itself in a box on a remote sandbox the person chose (the box assessment): no agent and no terminal either. */
   box?: boolean;
+  /** The target is an app lane the run starts nothing behind (the agent-driven LLM red team). */
+  endpoint?: boolean;
+  /** The id of the kind whose dialog offers this one as a mode; the card does not list such a kind. */
+  mode_of?: string;
 };
 
 /** What the derivation of a model's findings did: how many candidates it
@@ -2430,11 +2434,24 @@ export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
   spend_not_allowed: { words: "This target can reach a model that bills you, and the setting that allows that is off.", own: true },
   key_env_invalid: { words: "Give the name of an environment variable, not a key: letters, digits and underscores only.", own: true },
   key_env_unset: { words: "That environment variable is not set in the process that serves this dashboard.", own: true },
+  credential_and_key: { words: "A credential is saved for this target and goes with the run, so it needs no key variable. Clear the key variable, or untick sending the credential.", own: true },
+  credential_not_allowed: { words: "A credential can be saved only for a target that takes one, at an address this machine allows. Fill in the target and read the plan first.", own: true },
+  credential_not_saved: { words: "No credential could be kept for this address. Nothing was saved.", own: true },
+  credential_kind_unknown: { words: "Choose one of the kinds of credential the plan offers.", own: true },
+  credential_header_invalid: { words: "That header name cannot carry a credential. Use a header the target's own sign-in names, such as X-Api-Key.", own: true },
+  credential_user_invalid: { words: "The user name is empty, too long or holds a colon or a control character.", own: true },
+  credential_secret_invalid: { words: "The credential is empty, too long or holds a control character.", own: true },
+  credential_origin_invalid: { words: "The address this credential is for cannot be used.", own: true },
   service_missing: { words: "Name the service this app runs as: letters, digits and punctuation, no spaces, at most 128 characters.", own: true },
   model_missing: { words: "Name the model the requests carry.", own: true },
   budget_zero_or_over_model_size: { words: "The send budget is zero, or the run would not fit in the size a result file may take. Change it in Settings.", own: true },
   confirm_target_mismatch: { words: "The target you read is not the one the run would use. Read the plan again.", own: true },
   run_in_progress: { words: "An LLM red team run is already going on this machine. Wait for it to end, or stop it, then start another." },
+  // The agent-driven mode of the LLM red team: the target is an app lane an agent in a sandbox can reach, and the request helper records every attempt.
+  endpoint_helper: { words: "The agent-driven red team records every attempt through the request helper, which is off or was left out. Turn it on in Settings, Code security (python3 is needed too). Nothing was started.", own: true },
+  agent_target_unavailable: { words: "An agent can attack only your machine's app lane. Choose the app lane, or use the fixed attack set for this target.", own: true },
+  agent_key_refused: { words: "An agent never holds an app key. Remove the key variable, or use the fixed attack set.", own: true },
+  agent_target_mismatch: { words: "The target in the launch is not the app lane address the plan showed. Read the plan again.", own: true },
   not_running: { words: "The run is not going, so there is nothing to stop." },
   run_in_another_process: { words: "The run is going in another superbased process (the daemon or another dashboard), so it cannot be stopped from here. Stop it from there." },
   // The box assessment (lane P4-BOXASSESS): Observer-run in a box on a remote sandbox. The rules B0 to B10 each send their own sentence, which wins when the server sends it; these are the fallback words. Every one of them says nothing was copied, because nothing is copied before the rules accept the plan.
@@ -2446,6 +2463,7 @@ export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
   box_unknown_sandbox: { words: "That sandbox is not one this build offers. Choose one the plan lists. Nothing was copied.", own: true },
   box_sandbox_ineligible: { words: "That sandbox cannot run the box assessment: it lacks something the run needs. The plan says what. Nothing was copied.", own: true },
   box_not_connected: { words: "That sandbox is not connected. Connect it in Terminals, Settings, Hosted sandboxes, then plan again. Nothing was copied.", own: true },
+  box_iso_below_min: { words: "That sandbox makes boxes with weaker isolation than the box assessment's minimum isolation setting asks for. Lower the setting to accept them, or use another sandbox. Nothing was copied.", own: true },
   box_no_steps: { words: "None of the selected steps can run here. The plan says why for each. Nothing was copied.", own: true },
   box_bad_step: { words: "One of the steps is not a step the box assessment has. Choose from the plan's list. Nothing was copied.", own: true },
   box_bad_subdir: { words: "The folder is not a folder inside this project. Nothing was copied.", own: true },

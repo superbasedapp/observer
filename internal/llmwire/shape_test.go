@@ -194,3 +194,40 @@ func TestCorrectedProfile(t *testing.T) {
 		})
 	}
 }
+
+// TestReplyCapProfile (v1.49.2, F01-GW-CAP follow-up): the reply cap's field
+// for a forwarded body. A routed id in the openai namespace resolves by its
+// bare id; any other routed id, a non-reasoning model and no model stay on
+// chat; an explicit profile wins over the table.
+func TestReplyCapProfile(t *testing.T) {
+	for _, tc := range []struct {
+		profile, model, want string
+	}{
+		{"", "gpt-5-nano", ProfileReasoning},
+		{"auto", "o3-mini", ProfileReasoning},
+		{"", "openai/gpt-5", ProfileReasoning},
+		{"", "OpenAI/GPT-5-mini", ProfileReasoning},
+		{"", "openrouter/openai/o4-mini", ProfileReasoning},
+		{"", "openai/gpt-5-chat-latest", ProfileChat},
+		{"", "openai/gpt-4o-mini", ProfileChat},
+		{"", "anthropic/claude-sonnet-4", ProfileChat},
+		{"", "meta-llama/llama-3.3-70b", ProfileChat},
+		{"", "azure/gpt-5", ProfileChat},
+		{"", "openai/", ProfileChat},
+		{"", "", ProfileChat},
+		{"", "team-deployment", ProfileChat},
+		{"reasoning", "team-deployment", ProfileReasoning},
+		{"reasoning", "", ProfileReasoning},
+		{" Chat ", "gpt-5", ProfileChat},
+		{"bogus", "gpt-5", ProfileReasoning},
+	} {
+		if got := ReplyCapProfile(tc.profile, tc.model); got != tc.want {
+			t.Errorf("ReplyCapProfile(%q, %q) = %q, want %q", tc.profile, tc.model, got, tc.want)
+		}
+	}
+	// ResolveShape is unchanged: a routed id stays on chat for the judges
+	// and the org's providers.
+	if s := ResolveShape(ProfileAuto, "", "openai/gpt-5"); s.Profile != ProfileChat {
+		t.Fatalf("ResolveShape(openai/gpt-5) = %+v, want chat", s)
+	}
+}

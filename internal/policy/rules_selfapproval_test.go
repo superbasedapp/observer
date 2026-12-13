@@ -72,6 +72,12 @@ func TestSelfApprovalRuleR165(t *testing.T) {
 			target: `& "C:\Program Files\SuperBased\observer.exe" security code rules import .\pack`, wantRule: "R-165", wantEnforce: DecisionDeny,
 		},
 		sh("security code rules list is a read", `observer security code rules list`, "", 0),
+		// L2: the person's Observer Cloud account: deleting it is denied,
+		// signing out (and the local-only clear) is asked about
+		// (TestSelfApprovalOrgShellOptIn's cases, the ask rows' test).
+		sh("cloud delete-account", `observer cloud delete-account --yes`, "R-165", DecisionDeny),
+		sh("cloud delete-account via npx", `npx -y @superbased/observer cloud delete-account --yes`, "R-165", DecisionDeny),
+		sh("cloud status is a read", `observer cloud status`, "", 0),
 		sh("security code install-opengrep only prints", `observer security code install-opengrep`, "", 0),
 		sh("security code status is a read", `observer security code status`, "", 0),
 		sh("flag value before the subcommand", `observer --config /tmp/c.toml guard approve R-101 --global`, "R-165", DecisionDeny),

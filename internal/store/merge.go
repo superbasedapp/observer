@@ -77,6 +77,32 @@ func fidelityForSource(source string) turnmerge.Fidelity {
 	}
 }
 
+// ttftRankBySource maps a persisted source tag to the rank of its
+// time_to_first_token_ms figure (turnmerge.TimingRank), which orders sources
+// differently from fidelityForSource: a tool's own export times the first
+// token, the proxy times the first upstream byte of an SSE response, and a
+// span or envelope reports a figure that only fills an empty column. A source
+// not listed here ranks like the proxy, the same default fidelityForSource
+// takes. Data table, one row per source.
+var ttftRankBySource = map[string]turnmerge.TimingRank{
+	SourceCCOTel:     turnmerge.TimingFirstToken,
+	SourceNativeOTel: turnmerge.TimingFirstToken,
+	SourceProxy:      turnmerge.TimingFirstByte,
+	SourceProxyTurn:  turnmerge.TimingFirstByte,
+	SourceJSONL:      turnmerge.TimingReported,
+	SourceObsSDK:     turnmerge.TimingReported,
+	SourceObsOTLP:    turnmerge.TimingReported,
+	SourceAgentOTel:  turnmerge.TimingReported,
+}
+
+// ttftRankForSource resolves a source tag's timing rank (ttftRankBySource).
+func ttftRankForSource(source string) turnmerge.TimingRank {
+	if r, ok := ttftRankBySource[source]; ok {
+		return r
+	}
+	return turnmerge.TimingFirstByte
+}
+
 // mergeTurnRow holds the existing api_turns columns that participate in
 // cross-source merge, plus its id and source for the precedence decision.
 type mergeTurnRow struct {
@@ -99,8 +125,10 @@ type mergeTurnRow struct {
 //     coverage-gap fill.
 //   - An existing row → the observation is merged per turnmerge precedence:
 //     authoritative token/cost fields take the higher fidelity (equal → MAX);
-//     enrichment fields (ttft, total_response_ms, stop_reason) fill only if
-//     absent. action is ActionUpdate when something changed, else
+//     enrichment fields (total_response_ms, stop_reason) fill only if
+//     absent; time to first token also fills, and a source whose timing
+//     ranks higher (ttftRankBySource: a native export over the proxy's
+//     first byte) replaces it. action is ActionUpdate when something changed, else
 //     ActionNoChange.
 //
 // NOTE (Phase-3 hardening): the read-modify-write is not yet wrapped in a
@@ -255,7 +283,11 @@ var mergeOnlyRules = []mergeOnlyRule{
 // may apply it: when the matching mergeOnlyRules row forbids the
 // authoritative block, the block is replaced by the existing row's values
 // and the rank by the existing rank, so turnmerge changes enrichment only.
+// Its timing rank is always the lowest, so its time to first token only
+// fills an empty column.
 func mergeOnlyIncoming(existing, incoming turnmerge.Turn) turnmerge.Turn {
+	// A span's timing only fills an empty column, whatever its source ranks.
+	incoming.TTFTRank = turnmerge.TimingUnknown
 	for _, r := range mergeOnlyRules {
 		if !r.match(existing.Fidelity, incoming.Fidelity) {
 			continue
@@ -293,6 +325,7 @@ func turnFromAPITurn(t models.APITurn) turnmerge.Turn {
 		TimeToFirstTokenMS:    t.TimeToFirstTokenMS,
 		TotalResponseMS:       t.TotalResponseMS,
 		StopReason:            t.StopReason,
+		TTFTRank:              ttftRankForSource(t.Source),
 	}
 }
 
@@ -331,6 +364,11 @@ func (s *Store) loadMergeTurn(ctx context.Context, requestID string) (*mergeTurn
 	r.source = src.String
 	r.turn.RequestID = requestID
 	r.turn.Fidelity = fidelityForSource(r.source)
+	// The rank follows the persisted tag, which after a merge names the
+	// row's fidelity, not where its time to first token came from: a proxy
+	// row that took a native figure reads back as first-byte. That only lets
+	// a later native figure replace it again, never a lower source.
+	r.turn.TTFTRank = ttftRankForSource(r.source)
 	return &r, nil
 }
 

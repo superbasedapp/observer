@@ -92,6 +92,10 @@ type Env struct {
 	HomeDir string
 	// GOOS and GOARCH select the Platforms cells.
 	GOOS, GOARCH string
+	// Installed is the absolute path of Observer's guided install of the
+	// pinned release ("" when none): a regular file there is used before any
+	// osv-scanner on the PATH.
+	Installed string
 	// InventorySink receives every parsed scan's package inventory (the
 	// project SBOM's source), with the driver id; nil keeps it nowhere.
 	InventorySink func(root, driver string, pkgs []depscan.Package)
@@ -108,13 +112,29 @@ func (d *Driver) Row() secscan.DriverRow { return depscan.OSVRow() }
 
 // resolve finds the binary without starting anything.
 func (d *Driver) resolve() (string, bool) {
-	if d.env.Runner == nil || d.env.Runner.Resolve == nil {
+	return ResolveBinary(d.env.Runner, d.env.Installed)
+}
+
+// ResolveBinary finds osv-scanner without starting anything: Observer's guided
+// install at installed when a regular file (not a symlink) is there, else a
+// separately installed one through the runner's resolver (Spec). Every caller that
+// runs osv-scanner finds it this one way.
+func ResolveBinary(r *extrun.Runner, installed string) (string, bool) {
+	if r == nil {
 		return "", false
 	}
-	r := d.env.Runner.Resolve(Spec)
-	switch r.Verdict {
+	if installed != "" && r.Inspect != nil {
+		if f, err := r.Inspect(installed); err == nil && f.Exists && !f.Symlink && f.Regular {
+			return installed, true
+		}
+	}
+	if r.Resolve == nil {
+		return "", false
+	}
+	res := r.Resolve(Spec)
+	switch res.Verdict {
 	case toolresolve.VerdictOK, toolresolve.VerdictOKOffPath, toolresolve.VerdictShadowed:
-		return r.Bin, r.Bin != ""
+		return res.Bin, res.Bin != ""
 	}
 	return "", false
 }

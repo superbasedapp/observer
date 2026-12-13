@@ -27,6 +27,17 @@ const PHONE = { width: 375, height: 812 };
 /** The words that read as a clearance: one shared list, read by the Go test and the unit tests too. */
 const BANNED = clearanceRegExp(parseClearanceList(readFileSync(new URL("../../internal/secassess/testdata/clearance_words.json", import.meta.url), "utf8")));
 
+/** renderedText is the words of a Markdown report as the dialog shows them: no heading marks, bullets, bars, delimiter rows or backticks, and runs of white space as one space. */
+function renderedText(md: string): string {
+  return md
+    .split("\n")
+    .filter((l) => !/^[\s|:-]*-[\s|:-]*$/.test(l))
+    .map((l) => l.replace(/^\s*#{1,6}\s+/, "").replace(/^\s*[-*]\s+/, "").replace(/\|/g, " ").replace(/`/g, ""))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 /** What the page must never print in a sentence: a settings key, a command line, a step id or an isolation id. */
 const NO_PLUMBING = /security\.assessments\.|observer config|observer start|--sandbox|\bsast\b|\bhw_vm\b|\buserspace_kernel\b|config\.toml/;
 
@@ -247,14 +258,15 @@ test.describe("the report", () => {
     await runRow(page, "found3").getByRole("button", { name: "Read report" }).click();
     const text = page.getByTestId("assess-report-text");
     await expect(text).toBeVisible();
-    const t = await text.innerText();
-    const limits = t.indexOf("## What this does not show");
+    // The report is shown formatted: its sections are headings, and the limits are the list under theirs.
+    const headings = await text.getByRole("heading", { level: 2 }).allInnerTexts();
+    const limits = headings.indexOf("What this does not show");
     expect(limits, "the limits section is there").toBeGreaterThan(0);
-    expect(limits, "the limits come before the findings").toBeLessThan(t.indexOf("## Findings"));
-    expect(t.indexOf("## Result by step"), "and after the steps").toBeLessThan(limits);
-    const entries = t.slice(limits, t.indexOf("## Findings")).split("\n").filter((l) => l.startsWith("- "));
-    expect(entries).toHaveLength(7);
-    expect(entries.join("\n")).toContain("Files in a language the rules do not cover are copied but not looked at.");
+    expect(limits, "the limits come before the findings").toBeLessThan(headings.indexOf("Findings"));
+    expect(headings.indexOf("Result by step"), "and after the steps").toBeLessThan(limits);
+    const entries = text.locator("h2", { hasText: "What this does not show" }).locator("xpath=following-sibling::ul[1]/li");
+    await expect(entries).toHaveCount(7);
+    expect((await entries.allInnerTexts()).join("\n")).toContain("Files in a language the rules do not cover are copied but not looked at.");
     // The plan lists the same seven.
     await page.keyboard.press("Escape");
     await openPlan(page);
@@ -267,7 +279,7 @@ test.describe("the report", () => {
     await runRow(page, "found3").getByRole("button", { name: "Read report" }).click();
     const dialog = page.getByTestId("assess-report");
     await expect(dialog).toBeVisible();
-    await expect(page.getByTestId("assess-report-text")).toContainText("# Box assessment: app");
+    await expect(page.getByTestId("assess-report-text").getByRole("heading", { level: 1, name: "Box assessment: app" })).toBeVisible();
     const all = await page.getByRole("dialog").innerText();
     expect(all).toMatch(/app · Scan this code in a sandbox box, Dec 1, 2026, \d\d:\d\d/);
     expect(all).not.toContain(".observer/assessments/");
@@ -302,7 +314,7 @@ test.describe("the report", () => {
     const wire = await mount(page);
     await runRow(page, "none41").getByRole("button", { name: "Read report" }).click();
     const shown = await page.getByTestId("assess-report-text").innerText();
-    expect(shown.replace(/\s+/g, " ").trim()).toBe((boxReport("none41") ?? "").replace(/\s+/g, " ").trim());
+    expect(shown.replace(/\s+/g, " ").trim()).toBe(renderedText(boxReport("none41") ?? ""));
     // The dev server mounts every effect twice (React strict mode), so the run is named once or twice, never another run.
     expect([...new Set(wire.reports)]).toEqual([BOX_ID.none41]);
   });

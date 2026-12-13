@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -241,20 +243,7 @@ func (r *assessBoxRun) runSteps(ctx context.Context) {
 			r.h.Start(step)
 		}
 		started := r.now()
-		var raw dashapi.BoxStepRaw
-		spec, inBox := boxScanEngines[step]
-		switch {
-		case step == string(secassess.BoxSecrets):
-			raw = r.runSecrets(ctx)
-		case inBox:
-			raw = r.runScanStep(ctx, step, spec)
-		case step == string(secassess.BoxTests) || step == string(secassess.BoxDAST):
-			raw = r.runRunBoxStep(ctx, step)
-		case step == string(secassess.BoxReview):
-			raw = r.runReview(ctx)
-		default:
-			raw = boxNotRun(step, "not_installed")
-		}
+		raw := r.runStep(ctx, step)
 		raw.Step = step
 		r.noteFindings(step, raw)
 		// A step that ran the project's code says how long that code took (the box's
@@ -266,6 +255,40 @@ func (r *assessBoxRun) runSteps(ctx context.Context) {
 			r.h.Done(raw)
 		}
 	}
+}
+
+// runStep runs one step and returns its answer, through guardStep.
+func (r *assessBoxRun) runStep(ctx context.Context, step string) dashapi.BoxStepRaw {
+	return guardStep(step, func() dashapi.BoxStepRaw {
+		spec, inBox := boxScanEngines[step]
+		switch {
+		case step == string(secassess.BoxSecrets):
+			return r.runSecrets(ctx)
+		case inBox:
+			return r.runScanStep(ctx, step, spec)
+		case step == string(secassess.BoxTests) || step == string(secassess.BoxDAST):
+			return r.runRunBoxStep(ctx, step)
+		case step == string(secassess.BoxReview):
+			return r.runReview(ctx)
+		}
+		return boxNotRun(step, "not_installed")
+	})
+}
+
+// guardStep runs one step's work. A panic in it (the model review's reply handling and
+// the programs' output readers parse text a box or a model chose) is that step's own
+// end: it reads as not run for box_failed, with one plain sentence, and the run goes on
+// with its other steps and deletes its boxes as it always does. The panic's text is
+// logged on this machine and never put in the report.
+func guardStep(step string, work func() dashapi.BoxStepRaw) (raw dashapi.BoxStepRaw) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Warn("security assessments: a box step stopped on an internal error", "step", step, "panic", fmt.Sprint(p))
+			raw = boxNotRun(step, "box_failed")
+			raw.Notes = []string{"The step stopped on an internal error in Observer, so it has no result."}
+		}
+	}()
+	return work()
 }
 
 // boxNotRun is a step that did not start, with its closed reason.

@@ -169,7 +169,7 @@ func (s *Server) handleTerminalUninstall(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if s.opts.ToolInstalls == nil {
-		writeErrStatus(w, errors.New("this dashboard runs without the install record (run via `observer start`)"), http.StatusNotImplemented)
+		writeErrStatus(w, errors.New(unavailableHereWords("uninstall", "runs without the install record")), http.StatusNotImplemented)
 		return
 	}
 	body, ok := decodeToolInstallAction(w, r)
@@ -203,7 +203,7 @@ func (s *Server) handleTerminalInstallForget(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if s.opts.ToolInstalls == nil {
-		writeErrStatus(w, errors.New("this dashboard runs without the install record (run via `observer start`)"), http.StatusNotImplemented)
+		writeErrStatus(w, errors.New(s.launcherRefusal("forgetting an install", "runs without the install record")), http.StatusNotImplemented)
 		return
 	}
 	body, ok := decodeToolInstallAction(w, r)

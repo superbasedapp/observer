@@ -2,8 +2,10 @@ package telemetrygate
 
 import "strings"
 
-// Facts are the local inputs Decide reads. The caller gathers them; nothing
-// here touches the environment, the disk or the network.
+// Facts are the inputs Decide reads: the local facts, plus what the
+// telemetry server last answered, which the running daemon remembers. The
+// caller gathers them; nothing here touches the environment, the disk or the
+// network.
 type Facts struct {
 	// KillSwitch: OBSERVER_TELEMETRY is set to anything but "" or "on".
 	KillSwitch bool
@@ -28,6 +30,26 @@ type Facts struct {
 	// NoticeRecorded: the one-time notice was shown to the person (a
 	// terminal, the dashboard or VS Code) and recorded as shown.
 	NoticeRecorded bool
+
+	// Server is what the telemetry server last answered this daemon (the
+	// zero value: not asked). Only the running daemon knows it; every other
+	// process leaves it zero and decides on the local facts alone.
+	Server ServerFacts
+}
+
+// ServerFacts are the telemetry server's last answers. A server answer only
+// ever lowers or pauses what the local facts allow; it never turns telemetry
+// on and never raises the tier (TEL-4).
+type ServerFacts struct {
+	// Checked: the daemon asked the server for its consent ceiling and got
+	// an answer, Ceiling (max_tier: "off" while the server's kill switch is
+	// engaged). An unreadable answer leaves the previous one in force.
+	Checked bool
+	Ceiling string
+	// Stopped: the server's last answer told this install to stop (403,
+	// 410). It lasts until the consent or the config changes or the daemon
+	// restarts.
+	Stopped bool
 }
 
 // Rule names the row that decided.
@@ -42,6 +64,8 @@ const (
 	RuleSignInUnknown     Rule = "sign_in_unknown"
 	RuleAboveDefault      Rule = "tier_needs_consent"
 	RuleNoticePending     Rule = "notice_pending"
+	RuleStoppedByServer   Rule = "stopped_by_server"
+	RulePausedByServer    Rule = "paused_by_server"
 	RuleOnByConsent       Rule = "on_by_consent"
 	RuleOnByDefault       Rule = "on_by_default"
 )
@@ -50,10 +74,14 @@ const (
 type Decision struct {
 	// On: telemetry may collect, stage and send at Tier.
 	On bool
-	// Tier is the tier in force: the configured tier when On, else "off".
+	// Tier is the tier in force: the configured tier when On (lowered to
+	// what the server's ceiling admits, once the server answered), else
+	// "off".
 	Tier string
 	// Rule is the row that decided.
 	Rule Rule
+	// Limited: On, but the server's ceiling lowers the configured tier.
+	Limited bool
 }
 
 // Consented reports whether the person recorded a consent for the tier in
@@ -85,9 +113,19 @@ var rows = []row{
 	// tier): deep and enrichment run only on the person's recorded consent
 	// for that tier (TEL-4), never because the config file says so.
 	{rule: RuleAboveDefault, when: func(f Facts) bool { return aboveDefault[normalize(f.Tier)] && !f.Consented() }},
-	// No batch before the notice was shown and recorded. A recorded consent
-	// counts as shown: the consent act shows the disclosure first.
-	{rule: RuleNoticePending, when: func(f Facts) bool { return !f.NoticeRecorded && !f.Consented() }},
+	// No batch before the notice of this version was shown and recorded,
+	// whatever the consent state (v1.49.2 review R2-M1, operator ruling): a
+	// consent recorded under an older notice (1.49.1 wrote notice 3 with it)
+	// does not stand for the current one. The consent act of this version
+	// records the current notice itself, so it never waits here.
+	{rule: RuleNoticePending, when: func(f Facts) bool { return !f.NoticeRecorded }},
+	// The server's answers come after every local row: they say why a
+	// machine whose own settings allow telemetry is not sending now. A stop
+	// answer lasts until the person changes something or a restart; a
+	// ceiling of off (the server paused ingest) lasts until the server
+	// answers with a higher one, which the daemon asks for every cycle.
+	{rule: RuleStoppedByServer, when: func(f Facts) bool { return f.Server.Stopped }},
+	{rule: RulePausedByServer, when: func(f Facts) bool { return f.Server.Checked && Clamp(f.Tier, f.Server.Ceiling) == off }},
 	{rule: RuleOnByConsent, when: Facts.Consented, on: true},
 	{rule: RuleOnByDefault, when: func(Facts) bool { return true }, on: true},
 }
@@ -101,6 +139,11 @@ func Decide(f Facts) Decision {
 		d := Decision{On: r.on, Tier: off, Rule: r.rule}
 		if r.on {
 			d.Tier = normalize(f.Tier)
+			if f.Server.Checked {
+				clamped := Clamp(d.Tier, f.Server.Ceiling)
+				d.Limited = clamped != d.Tier
+				d.Tier = clamped
+			}
 		}
 		return d
 	}
@@ -126,7 +169,9 @@ var ruleText = map[Rule]string{
 	RuleAboveDefault:      "off: the deep and enrichment tiers run only on your recorded consent (observer telemetry consent deep or enrichment, or the switch in Settings, Account)",
 	RuleSignedInNoConsent: "off: this machine is signed in to SuperBased Cloud, so usage telemetry waits for your consent (observer telemetry consent baseline, or the switch in Settings, Account)",
 	RuleSignInUnknown:     "off: the SuperBased Cloud sign-in on this machine could not be read, so usage telemetry waits for your consent (observer telemetry consent baseline, or the switch in Settings, Account)",
-	RuleNoticePending:     "waiting: nothing is collected or sent until the notice has been shown to you (start the daemon in a terminal, open the dashboard, or run observer telemetry consent baseline or off)",
+	RuleNoticePending:     "waiting: nothing is collected or sent until this version's notice has been shown to you, even if you turned telemetry on before (start the daemon in a terminal, open the dashboard, or run observer telemetry consent with the tier you want; observer telemetry consent off turns it off)",
+	RuleStoppedByServer:   "stopped: the telemetry server refused this install, so nothing is sent until you change the consent or the config, or restart Observer",
+	RulePausedByServer:    "paused: the telemetry server is not accepting usage telemetry right now, so nothing is collected or sent; Observer asks again every cycle and resumes on its own",
 	RuleOnByConsent:       "on: you turned it on",
 	RuleOnByDefault:       "on by default (not signed in to SuperBased Cloud); turn it off with observer telemetry consent off",
 }

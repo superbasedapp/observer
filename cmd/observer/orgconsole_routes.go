@@ -496,7 +496,6 @@ var orgConsoleRoutes = []string{
 	"POST /api/org/me/connections/attempts",
 	"DELETE /api/org/me/connections/{id}",
 	"GET /api/org/me/device",
-	"POST /api/org/me/device/approve",
 	"POST /api/org/me/device/deny",
 	"PUT /api/org/me/display-name",
 	"DELETE /api/org/me/intel-consent",

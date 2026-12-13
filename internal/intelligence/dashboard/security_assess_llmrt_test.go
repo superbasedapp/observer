@@ -294,8 +294,8 @@ func TestSecurityAssessUnavailableWordsNameNoCommand(t *testing.T) {
 	for name, words := range map[string]string{
 		"box assessment":     boxUnavailableWords,
 		"LLM red team":       llmrtUnavailableWords,
-		"no launcher":        securityAssessNoLauncherWords("launch"),
-		"no launcher (stop)": securityAssessNoLauncherWords("stop"),
+		"no launcher":        (&Server{}).noLauncherWords("launch"),
+		"no launcher (stop)": (&Server{}).noLauncherWords("stop"),
 	} {
 		if loc := command.FindString(words); loc != "" {
 			t.Errorf("%s: names %q: %q", name, loc, words)

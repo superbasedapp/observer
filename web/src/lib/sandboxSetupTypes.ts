@@ -83,6 +83,9 @@ export type SandboxSetupStep = {
   prereq: string;
   kind: SandboxSetupKind | string;
   label: string;
+  /** The step as an instruction ("Select the backend's module"): what a
+   *  surface says when this is the next step. An older daemon omits it. */
+  todo?: string;
   state: SandboxSetupStepState | string;
   class: SandboxSetupClass | string;
   channel: SandboxSetupChannel | string;
@@ -139,7 +142,7 @@ export type SandboxSetupSummary = {
   blocked?: string;
   /** Why the backend's setup is beta (a label only, never a gate). */
   beta?: string;
-  /** The next step's label. */
+  /** The next step, as a step to take. */
   next?: string;
 };
 

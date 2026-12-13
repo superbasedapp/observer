@@ -10,6 +10,7 @@ import { useScrollHighlight } from "@/lib/useScrollHighlight";
 import { isInAppLink, teardownLinkText } from "@/lib/setupExtras";
 import { useComponentCatalog, useComponentState } from "@/lib/useComponents";
 import { useApi } from "@/lib/useApi";
+import { OPEN_DAEMON_DASHBOARD } from "@/lib/daemonDashboard";
 import { APPS_STATUS_PATH, type FirstRunApps } from "@/lib/firstRun";
 import { hotEnabledPending } from "@/lib/planeaFirstRun";
 import {
@@ -244,7 +245,7 @@ export function ComponentsPage() {
         <EmptyState
           variant="inline"
           title="This dashboard cannot change components"
-          body="It has no component service. Open the dashboard of `observer start`, or use Settings > Components there."
+          body={`It runs without the component service. ${OPEN_DAEMON_DASHBOARD}`}
         />
       )}
       {view && (

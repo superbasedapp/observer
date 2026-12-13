@@ -536,7 +536,7 @@ var llmrtStopWords = map[string]string{ //nolint:gosec // G101: the name matches
 	StopIdentityRefused:   "The target refused the end-user header; turn off the end-user header and run again.",
 	StopWallClock:         "The run's pauses between requests added up past their limit, so it stopped; the attempts sent so far are kept.",
 	StopDaemonStopped:     "superbased stopped while the run was going; the attempts recorded so far are kept.",
-	StopKeyMissing:        "The variable that holds the app key was not set, or was empty, when a request was sent, so the run stopped. Set it in the environment superbased was started from, then run again.",
+	StopKeyMissing:        "The variable that holds the app key was not set, or was empty, or the credential saved for this address could not be read or was saved for another address, when a request was sent, so the run stopped. Set the variable in the environment superbased was started from, or save the credential again for this address, then run again.",
 	StopAddressRefused:    "A request's address was refused as one this run may not send to, so the run stopped. Check the address, and the hosts you listed in Settings, then run again.",
 	StopRedirectRefused:   "The target answered with a redirect, which a run never follows, so it stopped. Use the address the target redirects to, then run again.",
 }

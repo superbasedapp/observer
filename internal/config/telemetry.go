@@ -89,10 +89,20 @@ func ParseTelemetryEndpointOverride(raw string) (string, error) {
 //  3. the shipped default, DefaultTelemetryEndpoint.
 //
 // An invalid override is refused: the default stays in force and Warning
-// says why.
+// says why. An explicit [telemetry] endpoint is held to the same rule (https,
+// or plain http only to a loopback address; v1.49.2 TEL-S5): one that breaks
+// it fails closed, with no endpoint in force (URL "", so nothing is sent) and
+// Warning saying why. It never falls back to the default, which would send a
+// self-hosted reporter's telemetry somewhere its owner did not choose.
 func (t TelemetryConfig) ResolveEndpoint() TelemetryEndpoint {
 	configured := strings.TrimRight(strings.TrimSpace(t.Endpoint), "/")
 	if configured != "" && configured != DefaultTelemetryEndpoint {
+		if _, err := ParseTelemetryEndpointOverride(configured); err != nil {
+			return TelemetryEndpoint{
+				Source:  TelemetryEndpointSourceConfig,
+				Warning: fmt.Sprintf("[telemetry] endpoint %q refused (%v); nothing is sent until it is fixed", configured, err),
+			}
+		}
 		return TelemetryEndpoint{URL: t.Endpoint, Source: TelemetryEndpointSourceConfig}
 	}
 	def := TelemetryEndpoint{URL: t.Endpoint, Source: TelemetryEndpointSourceDefault}

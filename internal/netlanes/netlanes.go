@@ -85,7 +85,7 @@ var Lanes = []Lane{
 	// telemetry rail, on by default at the content-free baseline tier.
 	{
 		ID: "usage-telemetry", Name: "Usage telemetry",
-		Sends:     "content-free counters (activity, token totals, tool counts, error classes, per prompt the model family, sizes and a label set on this machine); no prompt or output text, paths, project names or commands",
+		Sends:     "content-free counters (activity, token totals, tool counts, error classes, per prompt the model family, sizes and a label set on this machine); at the default baseline tier no prompt or output text, paths, project names or commands; the Diagnostics (deep) tier, only if you consent to it, may add shortened, scrubbed command lines (this version sends none yet)",
 		To:        "SuperBased Cloud (cloud.superbased.app, or the [telemetry] endpoint you set), or the reporter you registered",
 		When:      "in batches while the daemon runs; on by default on a machine not signed in to SuperBased Cloud, once the one-time notice has been shown to you; a signed-in machine sends only after you consent",
 		Default:   DefaultOn,

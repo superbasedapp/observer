@@ -53,6 +53,8 @@ import {
   stepButtonRuns,
   stepCopyText,
   stepTakesInput,
+  stepTodo,
+  summaryFromPlan,
   summaryOptionLabel,
   summarySetUp,
   unknownStepHint,
@@ -492,6 +494,23 @@ test("headline: blocked, ready and the next step", () => {
   assert.equal(planHeadline(plan({ ready: true, next: -1 })), "Bubblewrap is set up and runs here.");
   assert.equal(planHeadline(plan({})), "Bubblewrap is not set up yet. Next: bubblewrap.");
   assert.equal(planHeadline(plan({ next: -1 })), "Bubblewrap is not set up yet.");
+});
+
+test("headline and summary: the next step reads as a step to take (v1.49.2 N11)", () => {
+  const p = plan({
+    steps: [
+      step({ prereq: "component", kind: "component", label: "The backend's module selected", todo: "Select the backend's module" }),
+      step({ label: "Bubblewrap (bwrap) 0.4.0 or newer", todo: "Install Bubblewrap (bwrap) 0.4.0 or newer" }),
+    ],
+    next: 0,
+  });
+  assert.equal(planHeadline(p), "Bubblewrap is not set up yet. Next: Select the backend's module.");
+  assert.equal(stepTodo(p.steps[1]), "Install Bubblewrap (bwrap) 0.4.0 or newer");
+  const rows = summaryFromPlan([{ backend: "bwrap", label: "Bubblewrap", ready: false, next: "The backend's module selected" }], p);
+  assert.equal(rows[0].next, "Select the backend's module");
+  assert.equal(summaryOptionLabel(rows[0]), "Bubblewrap (next: Select the backend's module)");
+  // An older daemon sends no todo: the label stands in.
+  assert.equal(stepTodo(step({ label: "bubblewrap" })), "bubblewrap");
 });
 
 const backend = (over: Partial<SandboxBackendAvail>): SandboxBackendAvail => ({

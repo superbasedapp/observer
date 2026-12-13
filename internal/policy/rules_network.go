@@ -220,6 +220,12 @@ func netEffective(cmd *Command) *Command {
 	if len(cmd.ArgvLiterals) == len(cmd.Argv) {
 		cp.ArgvLiterals = cmd.ArgvLiterals[1:]
 	}
+	cp.subArgs = nil
+	for _, i := range cmd.subArgs {
+		if i > 1 {
+			cp.subArgs = append(cp.subArgs, i-1)
+		}
+	}
 	cp.Base = canonicalBase(applet, cmd.Dialect)
 	return &cp
 }
@@ -322,7 +328,16 @@ var posixHostSpecs = map[string]hostOptSpec{
 			"--retry-delay", "--retry-max-time", "--sasl-authzid", "--service-name", "--speed-limit", "--speed-time", "--stderr",
 			"--telnet-option", "--tftp-blksize", "--time-cond", "--tls-max", "--tls13-ciphers", "--tlsauthtype", "--tlspassword",
 			"--tlsuser", "--trace", "--trace-ascii", "--trace-config", "--unix-socket", "--upload-file", "--url-query", "--user",
-			"--user-agent", "--variable", "--write-out"),
+			"--user-agent", "--variable", "--write-out",
+			// curl 7.68 to 8.18 options the table missed (round 5, review
+			// R4-S1: `--etag-save FILE` read FILE as a URL) and the valued
+			// options curl added after 8.5 (--ech 8.8; --ip-tos,
+			// --keepalive-cnt, --vlan-priority 8.9; --ssl-sessions 8.12;
+			// --upload-flags 8.13; --sigalgs 8.14; --parallel-max-host 8.16;
+			// --knownhosts 8.17). A curl that does not know one refuses the
+			// line.
+			"--etag-compare", "--etag-save", "--socks5-gssapi-service", "--ech", "--ip-tos", "--keepalive-cnt",
+			"--vlan-priority", "--ssl-sessions", "--upload-flags", "--sigalgs", "--parallel-max-host", "--knownhosts"),
 		hostOpts: map[string]func(string, urlSpelling) []string{
 			"--url": operandHosts, "-x": operandHosts, "--proxy": operandHosts, "--preproxy": operandHosts,
 			"--proxy1.0": operandHosts, "--socks4": operandHosts, "--socks4a": operandHosts, "--socks5": operandHosts,

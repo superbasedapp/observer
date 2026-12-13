@@ -277,6 +277,14 @@ type sandboxJSON struct {
 	ToolboxProxyURL string            `json:"toolboxProxyUrl"`
 	AutoDestroyAt   string            `json:"autoDestroyAt"`
 	Snapshot        string            `json:"snapshot"`
+	// NetworkBlockAll, NetworkAllowList and SandboxClass are what the box really
+	// got (Sandbox.networkBlockAll, networkAllowList and sandboxClass in the main
+	// API; the live smoke of 2026-11-11 logged networkBlockAll and sandboxClass on
+	// a started box). Only Posture reads them; a field the answer leaves out reads
+	// as not reported.
+	NetworkBlockAll  *bool  `json:"networkBlockAll"`
+	NetworkAllowList string `json:"networkAllowList"`
+	SandboxClass     string `json:"sandboxClass"`
 }
 
 // BoxName derives the sandbox name from a run id: a retried or lost create
@@ -480,6 +488,47 @@ func (c *Client) Get(ctx context.Context, id string) (sandboxremote.BoxInfo, err
 		out.Name = id
 	}
 	return c.info(out), nil
+}
+
+var _ sandboxremote.PostureReader = (*Client)(nil)
+
+// Posture reads a running sandbox back (GET /sandbox/{id}): the network the vendor
+// applied and the sandbox class it runs in. networkBlockAll true is no network; an
+// allow list (IPv4 CIDRs, not hosts) is limited with its hosts unknown; false with
+// no list is the organization's own tier policy, read as open (the widest it may
+// be). The container class is a container; a class Observer does not know reads as
+// not reported, never as a default, so the box assessment refuses the box.
+func (c *Client) Posture(ctx context.Context, id string) (sandboxremote.Posture, error) {
+	var s sandboxJSON
+	if err := c.doJSON(ctx, request{method: http.MethodGet, url: c.apiURL("/sandbox/"+url.PathEscape(id), nil)}, nil, &s); err != nil {
+		return sandboxremote.Posture{}, err
+	}
+	if s.State == stateDestroyed {
+		return sandboxremote.Posture{}, fmt.Errorf("daytona: %s is destroyed: %w", id, sandboxremote.ErrNotFound)
+	}
+	p := sandboxremote.Posture{}
+	switch {
+	case s.NetworkBlockAll == nil:
+	case *s.NetworkBlockAll:
+		p.Network = "none"
+	case strings.TrimSpace(s.NetworkAllowList) != "":
+		p.Network = "limited"
+	default:
+		p.Network = "open"
+	}
+	if strings.EqualFold(strings.TrimSpace(s.SandboxClass), "container") {
+		p.Isolation = vocab.ClassContainer
+	}
+	block := "not reported"
+	if s.NetworkBlockAll != nil {
+		block = strconv.FormatBool(*s.NetworkBlockAll)
+	}
+	class := strings.TrimSpace(s.SandboxClass)
+	if class == "" {
+		class = "not reported"
+	}
+	p.Described = "Daytona sandbox class " + class + ", networkBlockAll " + block
+	return p, nil
 }
 
 // listPage bounds a list page (the spec allows 1 to 200, default 100).

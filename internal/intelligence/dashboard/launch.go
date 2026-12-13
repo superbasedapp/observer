@@ -940,7 +940,7 @@ func (s *Server) handleTerminalLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.opts.LaunchManager == nil {
-		http.Error(w, "launch unavailable - this dashboard runs without the embedded-terminal launcher (run via `observer start`)", http.StatusServiceUnavailable)
+		http.Error(w, s.noLauncherWords("launch"), http.StatusServiceUnavailable)
 		return
 	}
 	var body terminalLaunchRequest
@@ -1497,7 +1497,7 @@ func (s *Server) handleTerminalPreflight(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if s.opts.ToolPreflight == nil {
-		writeErrStatus(w, errors.New("preflight unavailable - this dashboard runs without the tool-resolution seam (run via `observer start`)"), http.StatusNotImplemented)
+		writeErrStatus(w, errors.New("preflight unavailable - this dashboard cannot look up installed tools. Open the dashboard the Observer daemon serves."), http.StatusNotImplemented)
 		return
 	}
 	tool := strings.TrimSpace(r.URL.Query().Get("tool"))

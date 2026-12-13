@@ -20,12 +20,14 @@ var (
 // guardVerdict is the enforce-mode guard's verdict on one shell command: the
 // rule that decided and its decision ("" and 0 when nothing matched). The
 // command tree is built first, as the guard's own process builds it, so the
-// remote console verbs it registers are known.
+// remote console verbs it registers are known. The engine judges a node an
+// organization manages, the strictest node, so the rows that stop a line
+// only there (the managed-leave rows) are judged too.
 func guardVerdict(t *testing.T, line string) (string, policy.Decision) {
 	t.Helper()
 	guardEngineOnce.Do(func() {
 		newRootCmd()
-		guardEngineVal, guardEngineErr = policy.New(policy.Config{Mode: policy.ModeEnforce, Home: "/home/u"})
+		guardEngineVal, guardEngineErr = policy.New(policy.Config{Mode: policy.ModeEnforce, Home: "/home/u", ManagedNode: func() bool { return true }})
 	})
 	if guardEngineErr != nil {
 		t.Fatal(guardEngineErr)

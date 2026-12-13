@@ -26,6 +26,7 @@ func TestKindTable(t *testing.T) {
 		{CSPMReadonly, "cspm", true, SandboxOptional, TargetNone, []string{FileReport, FileSARIF, FileCommands}, "Your cloud session", false},
 		{IASTInstrumentedTests, "iast", true, SandboxOptional, TargetNone, []string{FileReport, FileSARIF}, "Partial", false},
 		{LLMRedTeam, "llmrt", true, SandboxNA, TargetEndpoint, []string{FileReport, FileAssessment}, "Run by superbased", true},
+		{LLMRedTeamAgent, "llmrta", true, SandboxRequired, TargetRequired, []string{FileReport, FileAssessment}, "Sandboxed", false},
 		{BoxAssessment, "box", true, SandboxNA, TargetNone, []string{FileReport, FileSARIF}, "Run by superbased, in a box", false},
 		{RASP, "rasp", false, SandboxNA, TargetNone, nil, "Not agent-shaped", false},
 	}

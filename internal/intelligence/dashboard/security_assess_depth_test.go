@@ -320,6 +320,31 @@ func TestSecurityAssessAuditDetailsAreContentFree(t *testing.T) {
 	if !strings.Contains(i, "derived 2 of 5 (no_location 2, under_min_band 1, duplicate 0, over_cap 0, over_ceiling 0)") || len(i) > 480 {
 		t.Errorf("import detail = %q", i)
 	}
+	if strings.Contains(i, "already held") {
+		t.Errorf("an import that left nothing out says it did: %q", i)
+	}
+}
+
+// TestSecurityAssessImportDetailCountsFindingsAlreadyHeld: a box assessment import that
+// left findings out because a scan on this machine already holds them says how many, in
+// the same content-free line (a count, never a finding, a path or a rule).
+func TestSecurityAssessImportDetailCountsFindingsAlreadyHeld(t *testing.T) {
+	got := securityAssessImportDetail("0123456789abcdef", secassesssvc.ImportRecord{
+		Outcome: "imported", Findings: 4, New: 3, WithLineage: 1, Known: 7,
+	})
+	want := "run 0123456789abcdef outcome imported; 4 findings, 3 new, 1 with lineage; 7 already held from a scan on this machine"
+	if got != want {
+		t.Errorf("import detail = %q, want %q", got, want)
+	}
+	// The count rides beside the derived counts without displacing them.
+	both := securityAssessImportDetail("0123456789abcdef", secassesssvc.ImportRecord{
+		Outcome: "imported", Known: 2, Derived: &secassesssvc.DerivedRecord{Considered: 5, Kept: 2},
+	})
+	for _, frag := range []string{"2 already held from a scan on this machine", "derived 2 of 5"} {
+		if !strings.Contains(both, frag) {
+			t.Errorf("import detail %q lacks %q", both, frag)
+		}
+	}
 }
 
 // TestSecurityAssessPresetsResolve: every preset the settings offer resolves in

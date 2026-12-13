@@ -69,7 +69,7 @@ func serveAttach(_ context.Context, ln net.Listener, _ attachSocketHost, _ *slog
 // buildTerminalSurfaces builds no terminal stack: every surface is the
 // honest disabled zero value and close is a no-op.
 func buildTerminalSurfaces(context.Context, config.Config, *sql.DB, *slog.Logger, *nodeFeaturesHandle) (terminalSurfaces, error) {
-	return terminalSurfaces{close: func() {}}, nil
+	return terminalSurfaces{close: func() {}, launchOff: dashapi.LaunchOffNotBuilt}, nil
 }
 
 // wireRemoteExecuteTier has no terminal stack to arm.

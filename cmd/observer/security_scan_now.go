@@ -86,7 +86,7 @@ func securityScanNowDash(configPath string, database *sql.DB) *dashapi.SecurityS
 		// The managed-node lookup is built once (it caches its own answer).
 		var managed func() bool
 		if database != nil {
-			managed = managedTenancyLookup(store.New(database))
+			managed = codeSecurityManagedLookup(store.New(database))
 		}
 		seam.Online = func(ctx context.Context) dashapi.SecurityScanOnline {
 			return scanNowOnline(ctx, configPath, managed)

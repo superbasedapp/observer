@@ -24,7 +24,6 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/secscan/depscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvscanner"
-	"github.com/marmutapp/superbased-observer/internal/toolresolve"
 )
 
 // security_assess_box_sca.go runs the existing osv-scanner driver inside the box (Q4,
@@ -214,20 +213,14 @@ func init() {
 	boxScanEngines["sca"] = boxScanEngine{avail: (*boxWire).scaAvail, run: boxRunSCA}
 }
 
-// boxOSVInstalled finds osv-scanner on this machine the way the local scan does (a
-// separately installed program on PATH, never a shim) and checks it is the pinned
-// linux amd64 build, the only one a box can run.
+// boxOSVInstalled finds osv-scanner on this machine the way the local scan does
+// (Observer's guided install first, else a separately installed program on PATH,
+// never a shim) and checks it is the pinned linux amd64 build, the only one a box
+// can run.
 func boxOSVInstalled() (bin, digest, code, why string) {
-	r := extrunhost.NewRunner(extrunhost.Options{})
-	res := r.Resolve(osvscanner.Spec)
-	bin = res.Bin
-	switch res.Verdict {
-	case toolresolve.VerdictOK, toolresolve.VerdictOKOffPath, toolresolve.VerdictShadowed:
-	default:
-		bin = ""
-	}
-	if bin == "" {
-		return "", "", "not_installed", "osv-scanner is not installed on this machine (observer security scan install-osv-scanner shows how)."
+	bin, ok := osvscanner.ResolveBinary(extrunhost.NewRunner(extrunhost.Options{}), osvInstalledPath())
+	if !ok {
+		return "", "", "not_installed", "osv-scanner is not installed on this machine. Install it here, or with observer security scan install-osv-scanner."
 	}
 	sum, err := iacProbeHashes.hash(fileSHA256Of, os.Stat)(bin)
 	if err != nil {
@@ -266,10 +259,24 @@ func (w *boxWire) scaIn(cfg config.Config, ecos []string) (boxSCAIn, string, str
 	return boxSCAIn{Installed: bin, Digest: digest, Store: st, Exports: exports}, "", ""
 }
 
-// scaAvail is the plan's word for the step: the program and the sample's data.
+// scaAvail is the plan's word for the step: the program and the sample's data. When
+// the components are selected and the program is missing or not the pinned build,
+// the step names osv-scanner's install, which the dialog offers on a linux amd64
+// machine (the pinned download, D-766 lifted for v1.49.2).
 func (w *boxWire) scaAvail(cfg config.Config) dashapi.BoxEngineFact {
 	if _, code, why := w.scaIn(cfg, nil); code != "" {
-		return dashapi.BoxEngineFact{Code: code, Reason: why}
+		f := dashapi.BoxEngineFact{Code: code, Reason: why}
+		snap := componentSnapshotForConfig(cfg)
+		if securitySelected(snap, depscan.OSVComponent) && securitySelected(snap, securityDepsComponent) {
+			if _, _, osvCode, _ := boxOSVInstalled(); osvCode != "" {
+				f.Reason = "A box runs only the pinned osv-scanner " + depscan.OSVScannerMinVersion + " linux amd64 release binary (osv-scanner_linux_amd64, sha256 " + depscan.OSVScannerLinuxAMD64 + "), and this machine does not have it."
+				if boxHostIsBoxBuild() {
+					f.Install = dashapi.BoxInstallOSV
+					f.Reason += " Install it here, or with observer security scan install-osv-scanner."
+				}
+			}
+		}
+		return f
 	}
 	return dashapi.BoxEngineFact{Available: true}
 }

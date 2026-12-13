@@ -181,7 +181,7 @@ func (m *memStaffStore) StartStaffSession(_ context.Context, in store.StartStaff
 	expires := in.Now.Add(in.TTL)
 	principal := store.StaffPrincipal{
 		StaffID: u.StaffID, DisplayName: u.DisplayName, Role: u.Role, CSRFHash: memHash(csrf),
-		AssertedAt: in.Now, ExpiresAt: expires,
+		AssertedAt: in.Now, ExpiresAt: expires, Method: staffauth.MethodWebAuthn,
 	}
 	m.sessions[memHash(raw)] = &memSession{p: principal}
 	m.log(staffauth.Actor(in.StaffID), staffauth.VerbSessionStarted, "", "assertion", "ok", in.Now)

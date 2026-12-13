@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/marmutapp/superbased-observer/internal/fsatomic"
 	"github.com/marmutapp/superbased-observer/internal/secassess"
 )
 
@@ -126,7 +125,7 @@ func (d *SideData) Put(runID, name string, data []byte) error {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if err := fsatomic.WriteFile(p, data, fsatomic.Options{TempPattern: ".side-*.tmp"}); err != nil {
+	if err := writeFileAtomic(p, data, ".side-*.tmp"); err != nil {
 		return fmt.Errorf("secassesssvc.SideData.Put: %w", err)
 	}
 	return nil

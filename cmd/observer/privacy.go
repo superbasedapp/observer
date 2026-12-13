@@ -307,6 +307,39 @@ func urlHost(raw string) string {
 	return u.Host
 }
 
+// privacyTelemetryDecision is the telemetry decision the usage-telemetry row
+// reports (telemetry_gate.go): the notice, a sign-in's consent and the kill
+// switch count, not only the two config keys (v1.49.2 FMR1-3, node e2e F6).
+// It reads the small telemetry records beside the store and, only when the
+// answer depends on it, whether this machine is signed in; never the
+// network. A var so tests can set it.
+var privacyTelemetryDecision = telemetryDecision
+
+// usageTelemetryRow is the usage-telemetry egress row. Active is this
+// process's decision on the local facts; the running daemon also folds in
+// the telemetry server's answer (`observer telemetry show`).
+func usageTelemetryRow(cfg config.Config) privacyEgress {
+	dec := privacyTelemetryDecision(cfg)
+	return privacyEgress{
+		// The usage telemetry rail (internal/telemetry,
+		// cmd/observer/telemetry_loop.go): content-free baseline tier on
+		// by default when not signed in, after a one-time notice.
+		Name: "usage telemetry",
+		Gate: "[telemetry].enabled = true AND a tier above off AND OBSERVER_TELEMETRY unset or \"on\" AND the one-time notice shown to you; " +
+			"on a machine not signed in to SuperBased Cloud it is on by default at the content-free baseline tier, on a signed-in machine only after you consent (`observer telemetry consent`). " +
+			"The telemetry server can lower the tier or pause it, never raise it",
+		Active: dec.On,
+		Detail: fmt.Sprintf("Sends a batch of content-free usage events about every 15 minutes (the published telemetry contract: event names, counts, sizes, timings) to %s at your tier. "+
+			"At the baseline tier it never sends prompt or output text, code, file contents, file paths, project names or commands; the Diagnostics (deep) tier, only after you consent to it, may add shortened, scrubbed command lines (this version sends none yet). "+
+			"A one-time notice says so before the first batch. Off with the dashboard switch (Settings, Account), `observer telemetry consent off`, OBSERVER_TELEMETRY=off, or [telemetry] enabled = false; an organization's policy cannot turn it on or change it. "+
+			"Each prompt cycle carries a label (your prompt, a system nudge or a tool call) that a local classifier assigns on this machine, and a turn id (made on this machine from a random key; it only ties the parts of one prompt together); the prompt text is never sent for it. "+
+			"The install is identified by an id derived from a key this machine makes only for usage telemetry (no account); `observer telemetry data` shows what the server holds and `observer telemetry delete --yes` removes it. "+
+			"`observer telemetry link` says whether the server offers linking your machines. A node registered with a self-hosted reporter sends there instead. "+
+			"Now, on this machine's settings: %s.",
+			cfg.Telemetry.ResolveEndpoint().Describe(), dec.Rule.Text()),
+	}
+}
+
 // pricingFeedRow is the [pricing.feed] egress row (T-931): the default-on
 // background fetch of the signed public price table, which runs only on a
 // node that is not enrolled with an org server. Active reflects the config
@@ -327,6 +360,29 @@ func pricingFeedRow(cfg config.Config) privacyEgress {
 		Name:   "pricing feed",
 		Gate:   fmt.Sprintf("[pricing.feed].enabled = true AND [pricing.feed].auto = true (both on by default) AND this node is not enrolled with an org server (an enrolled node gets prices from the org rail; enrolment is not checked by this report). Fires automatically at daemon start and every [pricing.feed].poll_interval_hours (now %d), no operator action needed", hours),
 		Active: fc.Enabled && fc.Auto && pricingFeedInBuild(),
+		Detail: detail,
+	}
+}
+
+// packageListsInBuild reports whether package checks are compiled in.
+func packageListsInBuild() bool {
+	omitted := components.Omitted()
+	return !slices.Contains(omitted, "security") && !slices.Contains(omitted, "security.deps")
+}
+
+// packageListsRow is the package list download egress row, the default-on
+// lane "Package list downloads" (internal/netlanes): node e2e F6 found the
+// first list left it out while the lane list and the closing paragraph
+// counted it.
+func packageListsRow(cfg config.Config) privacyEgress {
+	detail := "Plain GET requests for the signed package index (public files; no package of yours is named) from superbased.app, every 6 hours while package checks are on, verified against a key compiled into the binary before use. A node managed by an organization fetches it from its org server instead. Turn it off with [security.deps] index_download = false; package checks then use the index already on disk."
+	if !packageListsInBuild() {
+		detail = "Not in this build (package checks are compiled out): nothing is fetched. " + detail
+	}
+	return privacyEgress{
+		Name:   "package list downloads",
+		Gate:   "package checks in the build AND [security.deps].index_download = true (on by default) - fires automatically every 6 hours, no operator action needed",
+		Active: packageListsInBuild() && cfg.Security.Deps.IndexDownload,
 		Detail: detail,
 	}
 }
@@ -370,11 +426,11 @@ func routingProbeRow(cfg config.Config) privacyEgress {
 
 // buildPrivacyEgress lists every outbound-network capability compiled into
 // this binary. Each row states its gate in plain language and whether the
-// loaded config currently arms it. Three rows run automatically on a default
+// loaded config currently arms it. Four rows run automatically on a default
 // install, and none carries session content: the pricing feed fetch
-// (standalone nodes only), the TLS pre-warm HEAD requests at proxy startup,
-// and usage telemetry at the content-free baseline tier (the package list
-// download is a lane in the "Every network lane" section). Every other row
+// (standalone nodes only), the package list download, the TLS pre-warm HEAD
+// requests at proxy startup, and usage telemetry at the content-free
+// baseline tier (not signed in, after the one-time notice). Every other row
 // forwards your own AI tool's traffic or needs an explicit opt-in.
 func buildPrivacyEgress(cfg config.Config) []privacyEgress {
 	orgPushDetail := "Pushes rollup rows (hashed by default; raw content only under a local [org_client.share].full_content/admin_managed opt-in - the org admin can never flip this remotely) and polls the org policy bundle. The same poll also fetches the org's dashboard announcement, if any - a GET on the connection this cycle already opens, no extra request and nothing sent about you; it can only put dismissible text in your dashboard banner, there is no acknowledgment wire back, and [dashboard].org_announcements = false silences it locally. Stated plainly, because it is inherent to any fetch and not something a client-side switch can remove: the server can SEE the request - that your enrolled node polled, and when - exactly as it sees the push. There is no read receipt (whether a banner was shown or dismissed is never reported), but the poll itself is observable to the org you enrolled with. The same cycle also fetches this node's own signed BUDGET policy (GET /api/agent/budget) when [org_client] is on - one more conditional GET on the same already-open connection to the same already-enrolled host, sending nothing about you beyond the bearer that identifies the node. What comes BACK is your effective cap; what goes back UP is an enum-only posture row (enforcement point / guard mode / where the numbers came from / last fetch state / proxy-only coverage) carrying no cap value and no team label. Set [guard.budget].from_org = false and the org's numbers are never applied."
@@ -488,9 +544,10 @@ func buildPrivacyEgress(cfg config.Config) []privacyEgress {
 		// chatgpt.com + api.openai.com, see internal/config's Default()).
 		// One of the four automatic, on-by-default outbound calls; the
 		// others are the pricing feed row below (T-931), the package list
-		// download (the "Every network lane" section) and usage telemetry.
+		// download row and usage telemetry.
 		prewarmRow(cfg),
 		pricingFeedRow(cfg),
+		packageListsRow(cfg),
 		routingProbeRow(cfg),
 		{
 			// Signed-in personal cloud intelligence (cmd/observer/cloud.go):
@@ -500,15 +557,7 @@ func buildPrivacyEgress(cfg config.Config) []privacyEgress {
 			Active: cfg.Cloud.BaseURL != "",
 			Detail: "Uploads exactly the bytes `observer cloud preview` showed for a consented session to the hosted cloud service and pulls the enrichment results back. Nothing uploads without the preview-then-consent step.",
 		},
-		{
-			// The usage telemetry rail (internal/telemetry,
-			// cmd/observer/telemetry_loop.go): content-free baseline tier on
-			// by default since Step 5.7 (telemetry plan), with a one-time notice.
-			Name:   "usage telemetry",
-			Gate:   "[telemetry].enabled = true AND a tier above off (default: on at the content-free baseline tier; turn off with `observer telemetry consent off`) AND OBSERVER_TELEMETRY unset or \"on\"",
-			Active: cfg.Telemetry.Enabled && cfg.Telemetry.EffectiveTier() != "off",
-			Detail: fmt.Sprintf("Sends a batch of content-free usage events about every 15 minutes (the published telemetry contract: event names, counts, sizes, timings; never prompt or output text, code, file contents, file paths, project names or commands) to %s at your consented tier. On by default at the content-free baseline tier; a one-time notice says so before the first batch. You can see and compare your linked machines on that server (`observer telemetry link`). Off with the dashboard switch (Settings, Account), `observer telemetry consent off`, OBSERVER_TELEMETRY=off, or [telemetry] enabled = false; an organization's policy cannot turn it on or change it. Each prompt cycle carries a label (your prompt, a system nudge or a tool call) that a local classifier assigns on this machine; the prompt text is never sent for it. The install is identified by an id derived from this machine's cloud device key (no account); `observer telemetry data` shows what the server holds and `observer telemetry delete --yes` removes it. A node registered with a self-hosted reporter sends there instead.", cfg.Telemetry.ResolveEndpoint().Describe()),
-		},
+		usageTelemetryRow(cfg),
 		{
 			// F2: internal/guard/notify/egress.go is the single egress
 			// worker for every guard-cloud call; cmd/observer/start.go
@@ -582,8 +631,9 @@ outbound call it can make, each with the condition that has to be true
 before it fires.
 
 This command makes no network calls itself and reads no external state
-beyond your config file - it's a report on what the binary CAN do given
-its current configuration, not a live traffic capture.
+beyond your config file and the small telemetry records beside your
+database - it's a report on what the binary CAN do given its current
+configuration, not a live traffic capture.
 
 Your session content (prompts, code, responses, file contents) never leaves
 this machine on this product's behalf without your explicit consent. Four
@@ -594,9 +644,10 @@ row), the package list download while package checks are on (every 6 hours;
 see "Package list downloads" under "Every network lane") and the TLS pre-warm
 HEAD requests the proxy fires at startup against [proxy].prewarm_targets (see
 the "TLS pre-warm" row). The fourth is usage telemetry at the content-free
-baseline tier: event names, counts, sizes and timings about every 15 minutes,
-never prompt or output text, code or file paths (see the "usage telemetry"
-row; 'observer telemetry consent off' turns it off). Every other outbound row below is either forwarding a request your own
+baseline tier, on by default on a machine not signed in to SuperBased Cloud,
+after a one-time notice: event names, counts, sizes and timings about every
+15 minutes, never prompt or output text, code, file paths or commands (see
+the "usage telemetry" row; 'observer telemetry consent off' turns it off). Every other outbound row below is either forwarding a request your own
 AI tool already made, or something you explicitly configured, consented to,
 or clicked.
 
@@ -671,9 +722,10 @@ func writePrivacyText(w io.Writer, report privacyReport) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Four automatic calls run by default, none carrying session content: the")
 	fmt.Fprintln(w, "pricing feed fetch, the package list download, the TLS pre-warm HEAD")
-	fmt.Fprintln(w, "requests and content-free usage telemetry above ('observer telemetry")
-	fmt.Fprintln(w, "consent off' turns telemetry off). Everything else needs an explicit")
-	fmt.Fprintln(w, "opt-in or your own tool's request.")
+	fmt.Fprintln(w, "requests and content-free usage telemetry above (on a machine not signed")
+	fmt.Fprintln(w, "in to SuperBased Cloud, after a one-time notice; 'observer telemetry")
+	fmt.Fprintln(w, "consent off' turns it off). Everything else needs an explicit opt-in or")
+	fmt.Fprintln(w, "your own tool's request.")
 	fmt.Fprintf(w, "Full detail: %s\n", report.DocsURL)
 }
 

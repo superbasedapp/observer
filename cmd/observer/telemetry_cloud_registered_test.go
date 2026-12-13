@@ -195,14 +195,29 @@ func TestTelemetryOwnActionsHonourKillSwitchAndRecord(t *testing.T) {
 		}
 	})
 
-	t.Run("on: a data read marks the record held", func(t *testing.T) {
+	t.Run("on and never registered: nothing held, no request (M4)", func(t *testing.T) {
 		s := &recordingCloudServer{}
 		cfg := registeredHome(t, s, "baseline")
+		if _, err := telemetryOwnData(ctx, false); !errors.Is(err, errTelemetryNothingHeld) {
+			t.Errorf("data: %v", err)
+		}
+		if _, err := telemetryLinkLeave(ctx, cfg); !errors.Is(err, errTelemetryNothingHeld) {
+			t.Errorf("leave: %v", err)
+		}
+		if got := s.seen(); len(got) != 0 {
+			t.Errorf("requests: %v", got)
+		}
+	})
+
+	t.Run("on and registered: a data read reaches the server", func(t *testing.T) {
+		s := &recordingCloudServer{}
+		cfg := registeredHome(t, s, "baseline")
+		markTelemetryCloudRegistered(cfg, time.Now())
 		if _, err := telemetryOwnData(ctx, false); err != nil {
 			t.Fatal(err)
 		}
-		if !telemetryCloudRegistered(cfg) {
-			t.Error("not marked registered after reaching the server")
+		if len(s.seen()) == 0 || !telemetryCloudRegistered(cfg) {
+			t.Errorf("requests %v, registered %v", s.seen(), telemetryCloudRegistered(cfg))
 		}
 	})
 }
@@ -253,7 +268,7 @@ func TestTelemetryCloudSenderMarksRegistered(t *testing.T) {
 	s := &recordingCloudServer{}
 	cfg := registeredHome(t, s, "baseline")
 	database := telemetryLoopTestDB(t)
-	c := telemetry.NewCollector(database, telemetry.CollectorConfig{Tier: contract.TierBaseline, ClientVersion: "test"})
+	c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{Tier: contract.TierBaseline, ClientVersion: "test"})
 	sender, err := newCloudSender(cfg, func() string { return contract.TierBaseline }, c, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
@@ -266,5 +281,22 @@ func TestTelemetryCloudSenderMarksRegistered(t *testing.T) {
 	}
 	if !s.saw("POST /v1/telemetry/exchange") || !telemetryCloudRegistered(cfg) {
 		t.Errorf("exchange %v, registered %v", s.seen(), telemetryCloudRegistered(cfg))
+	}
+}
+
+// TestTelemetryConsentRaiseMovesTheWatermark: the consent act itself moves
+// the watermark on a raise (error to baseline here, which needs no server
+// step), so the higher tier starts from the consent even before the daemon
+// sees it (TEL-S10 ruling).
+func TestTelemetryConsentRaiseMovesTheWatermark(t *testing.T) {
+	s := &recordingCloudServer{}
+	cfg := registeredHome(t, s, "error")
+	t0 := time.Now().Add(-48 * time.Hour).UTC().Truncate(time.Second)
+	telemetryMarkPermitted(cfg, t0, "error")
+	if _, err := applyTelemetryConsentChange("baseline", telemetryViaConsent); err != nil {
+		t.Fatal(err)
+	}
+	if from, permitted, ok := readTelemetryWatermark(cfg); !ok || permitted || !from.After(t0) {
+		t.Fatalf("after the raise: record %v permitted %v ok %v; want a not-permitted record after %v", from, permitted, ok, t0)
 	}
 }

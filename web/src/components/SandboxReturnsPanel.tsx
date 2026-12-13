@@ -1,10 +1,12 @@
 // SandboxReturnsPanel is the Terminals page's "Changes from sandboxed runs"
 // (lane RETURNS): the work sandboxed runs brought back, and the person's
 // choices for it. A hosted run's changes come home as a saved diff: the panel
-// shows its files and a read-only preview, and offers "Open as a branch"
-// (a new branch of the folder's repository; the folder itself is not
-// touched) when the diff's starting point is a commit, else the file and the
-// command to apply it by hand. A local copy run's commits come back on their
+// shows its files and a read-only preview, and, when the diff's starting
+// point is a commit, "Apply to my folder" (straight into the folder, staged,
+// when it is clean and at that commit; else the branch, and the folder is not
+// touched) and "Open as a branch" (a new branch of the folder's repository),
+// else the file and the command to apply it by hand. A run's own terminal
+// panel shows the same row once the run ends (SandboxRunReturn.tsx). A local copy run's commits come back on their
 // own when the run ends; the panel says where, and offers "Remove the copy"
 // (the server removes it only when everything in it is known to be safe
 // elsewhere, and says why not otherwise). Every action is the person's click:
@@ -19,6 +21,7 @@ import { fmtBytes, fmtRelative, fmtShortId } from "@/lib/format";
 import { writeClipboard } from "@/lib/clipboard";
 import {
   actionError,
+  applyResultLine,
   bulkResultLines,
   copyTotals,
   diffPreviewLines,
@@ -29,6 +32,7 @@ import {
   removeSafeLabel,
   sizeLabel,
   sourceLabel,
+  type ApplyResult,
   type CopyBulkResult,
   type DiffLineKind,
   type DiffPreview,
@@ -53,12 +57,12 @@ const btn =
 const btnAccent =
   "rounded-2 border border-accent/50 bg-accent/15 px-2 py-0.5 text-[11px] text-accent hover:bg-accent/25 disabled:opacity-50";
 
-async function post<T>(path: string, run: string): Promise<T> {
+async function post<T>(path: string, run: string, extra?: Record<string, unknown>): Promise<T> {
   try {
     return await fetchJSON<T>(path, undefined, {
       method: "POST",
       headers: await localConfirmHeaders(),
-      body: JSON.stringify({ run }),
+      body: JSON.stringify({ ...extra, run }),
     });
   } catch (e) {
     if (e instanceof ApiError) throw new Error(actionError(e.body, e.message));
@@ -178,13 +182,16 @@ function RemoveSafeCopies({ local, onChanged }: { local: LocalReturn[]; onChange
   );
 }
 
-function HostedDiffRow({ d, onChanged }: { d: HostedDiff; onChanged: () => void }) {
+// HostedDiffRow is one saved diff and its choices; the run's own terminal
+// panel renders it too, once the run ends (SandboxRunReturn.tsx).
+export function HostedDiffRow({ d, onChanged }: { d: HostedDiff; onChanged: () => void }) {
   const offer = hostedDiffOffer(d);
   const [preview, setPreview] = useState<DiffPreview | null>(null);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [made, setMade] = useState<string | null>(null);
+  const [applied, setApplied] = useState<ApplyResult | null>(null);
   const [armed, setArmed] = useState(false);
   const [copied, setCopied] = useState(false);
 
@@ -208,6 +215,23 @@ function HostedDiffRow({ d, onChanged }: { d: HostedDiff; onChanged: () => void 
     try {
       const out = await post<{ branch: string }>(`${RETURNS}/branch`, d.run);
       setMade(out.branch);
+      onChanged();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  // "Apply to my folder": the server applies the checked diff straight in
+  // when the folder is clean and at the commit the box started from, else
+  // opens it as the branch and leaves the folder as it is. Never silent:
+  // this is the person's confirmed click, and the result says which.
+  async function apply() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const out = await post<ApplyResult>(`${RETURNS}/branch`, d.run, { apply: true });
+      setApplied(out);
       onChanged();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -263,12 +287,26 @@ function HostedDiffRow({ d, onChanged }: { d: HostedDiff; onChanged: () => void 
         <button type="button" className={btn} onClick={toggle} aria-expanded={open}>
           {open ? "Hide changes" : "Show changes"}
         </button>
-        {offer.canBranch && (
-          <button type="button" className={btnAccent} disabled={busy} onClick={branch}>
+        {offer.canApply && !applied && (
+          <ConfirmButton
+            variant="primary"
+            armedVariant="primary"
+            size="sm"
+            disabled={busy}
+            loading={busy}
+            onConfirm={() => void apply()}
+            confirmLabel="Apply to your folder now?"
+            armedNote={`Checked first. When ${d.root ?? "the folder"} is clean and at the commit the box started from, the changes go straight in, staged and not committed. Otherwise they open as a new branch and your folder is not touched.`}
+          >
+            Apply to my folder
+          </ConfirmButton>
+        )}
+        {offer.canBranch && !applied && (
+          <button type="button" className={offer.canApply ? btn : btnAccent} disabled={busy} onClick={branch}>
             {busy ? "Opening…" : "Open as a branch"}
           </button>
         )}
-        {offer.canBranch && offer.branch && !made && (
+        {offer.canBranch && offer.branch && !made && !applied && (
           <span className="text-fg-3">
             Creates <span className="font-mono">{offer.branch}</span>
           </span>
@@ -288,6 +326,11 @@ function HostedDiffRow({ d, onChanged }: { d: HostedDiff; onChanged: () => void 
           </button>
         )}
       </div>
+      {applied && (
+        <div className={`mt-2 ${applied.applied ? "text-success" : "text-fg-1"}`} role="status">
+          {applyResultLine(applied)}
+        </div>
+      )}
       {made && (
         <div className="mt-2 text-success" role="status">
           Opened as the branch <span className="font-mono">{made}</span>. Your folder and its current branch are unchanged.

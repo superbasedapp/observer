@@ -22,6 +22,13 @@ release tag).
 ### Changed
 - The Get Started walkthrough opens with sign-in; no account is still
   needed for anything else.
+- When VS Code's telemetry setting (`telemetry.telemetryLevel`) is off,
+  the daemon the extension starts sends no usage telemetry
+  (`OBSERVER_TELEMETRY=off`). A daemon you started yourself keeps its own
+  setting.
+- Recording the usage telemetry notice and turning telemetry off from
+  the notice send the dashboard's confirm token, which the daemon now
+  requires on every telemetry change.
 
 ## [1.8.1] — 2026-06-03
 

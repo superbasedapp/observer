@@ -6,13 +6,16 @@ import type { RestartStatus } from "./useDaemonRestart";
 //
 // The daemon IS the proxy on its port, so the dialog says what a restart
 // does to a coding session routed through it, with the live count from GET
-// /api/admin/restart. It does not automate the route OFF/ON dance (lane L5
-// B-R2: that needs the route writers to run before the self re-exec and
-// again in the new process once its proxy serves, which lives in the start
-// path, not here). The dialog says so, gives the practical way to avoid a
-// dropped request (restart between turns), and names the shipped
-// `observer service restart` (lane sr-restart) together with why it runs from
-// a terminal the daemon did not start.
+// /api/admin/restart. Since L-168 a restart hands the proxy's listening
+// socket itself to the new process where the daemon can (listener_handover
+// on the same report, Unix): requests in flight finish first (up to 30
+// seconds), the port never closes and nothing is taken off the AI tools'
+// config, so a routed session does not notice. Where it cannot, the daemon
+// takes the proxy routes it wrote off for the restart and puts them back
+// once the new process answers (internal/service DecideStopRoutes), and a
+// request in flight may drop; the dialog then gives the practical way to
+// avoid that (restart between turns). restartCardNote is the same fact in
+// one line for Settings > Health's Restart daemon control (v1.49.2 N10).
 
 /** RestartConfirm is what a caller says about its own restart: the dialog's
  *  question and the one line on why (pending config, a new binary). */
@@ -61,18 +64,40 @@ export function restartConfirmBody(lead: string, status: RestartStatus | null, u
     return out;
   }
   const n = status.proxy_recent_requests ?? 0;
-  if (n > 0) {
-    out.push(
-      `A coding session is routing through this daemon right now (${n} request${n === 1 ? "" : "s"} in the last minute). ` +
-        "Restarting drops its in-flight proxy requests.",
-    );
-    out.push(
-      "To avoid that, restart between turns: the new process answers in about a second. " +
-        "This restart does not take the proxy route off first. `observer service restart` does " +
-        "(route off, restart, route on); run it in a terminal the daemon did not start, because it restarts the daemon from outside it.",
-    );
-  } else {
+  if (n === 0) {
     out.push("No proxied requests in the last minute, so no coding session should notice.");
+    return out;
   }
+  const routing = `A coding session is routing through this daemon right now (${n} request${n === 1 ? "" : "s"} in the last minute).`;
+  if (status.listener_handover === true) {
+    out.push(
+      `${routing} The proxy keeps its port open across the restart: requests in flight finish first (up to 30 seconds), ` +
+        "and new ones wait for the new process, so the session should not notice.",
+    );
+    return out;
+  }
+  out.push(`${routing} Restarting may drop a proxied request in flight.`);
+  out.push(
+    status.listener_handover === false
+      ? "To avoid that, restart between turns: the new process answers in about a second. This daemon cannot keep its proxy port open " +
+          "across a restart, so the proxy routes it wrote come off until the new process answers and are put back then. " +
+          "Routes your organization maintains on this machine stay on, as do all of them when that cannot be read."
+      : "To avoid that, restart between turns: the new process answers in about a second.",
+  );
   return out;
+}
+
+/** restartCardNote is the line beside Settings > Health's Restart daemon
+ *  button: what a restart does to the proxy, by whether this daemon hands
+ *  its listening socket over (GET /api/admin/restart listener_handover,
+ *  L-168). null or no field (the report not read yet, an older daemon, a
+ *  remote view) gives the cautious line. */
+export function restartCardNote(status: RestartStatus | null): string {
+  if (status?.listener_handover === true) {
+    return "Restarts in place in about a second. The proxy keeps its port open: requests in flight finish first, and new ones wait for the new process.";
+  }
+  if (status?.listener_handover === false) {
+    return "Restarts in place in about a second. This daemon cannot keep its proxy port open across a restart, so a proxied request in flight may drop.";
+  }
+  return "Restarts in place in about a second. A proxied request in flight may drop.";
 }

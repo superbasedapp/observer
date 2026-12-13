@@ -11,6 +11,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/attachsock"
 	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/db"
 	"github.com/marmutapp/superbased-observer/internal/db/dbtemplate"
 	"github.com/marmutapp/superbased-observer/internal/termsession"
@@ -52,13 +53,14 @@ func TestBuildTerminalSurfacesGating(t *testing.T) {
 		attach      bool
 		wantLaunch  bool
 		wantAttach  bool
+		wantOff     dashapi.LaunchOff // why no launcher (v1.49.2 S2)
 	}{
 		// The decoupling under test: dashboard-launch gate OFF, attach ON → the
 		// attach host still serves, and no launch manager is wired.
-		{"gate off, attach on", false, true, false, true},
-		{"gate on, attach off", true, false, true, false},
-		{"both on", true, true, true, true},
-		{"both off", false, false, false, false},
+		{"gate off, attach on", false, true, false, true, dashapi.LaunchOffSwitch},
+		{"gate on, attach off", true, false, true, false, dashapi.LaunchOffUnknown},
+		{"both on", true, true, true, true, dashapi.LaunchOffUnknown},
+		{"both off", false, false, false, false, dashapi.LaunchOffSwitch},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,6 +80,9 @@ func TestBuildTerminalSurfacesGating(t *testing.T) {
 			}
 			if got := surfaces.attachHost != nil; got != tc.wantAttach {
 				t.Errorf("attachHost present = %v, want %v", got, tc.wantAttach)
+			}
+			if surfaces.launchOff != tc.wantOff {
+				t.Errorf("launchOff = %q, want %q", surfaces.launchOff, tc.wantOff)
 			}
 		})
 	}

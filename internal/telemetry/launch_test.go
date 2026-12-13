@@ -1,4 +1,4 @@
-package telemetry
+package telemetry_test
 
 import (
 	"context"
@@ -37,6 +37,7 @@ func TestDeriveTagsInAppLaunches(t *testing.T) {
 		}
 	}
 	c := testCollector(t, database, contract.TierBaseline)
+	afterHourCloses(c)
 	if _, err := c.Derive(ctx); err != nil {
 		t.Fatalf("Derive: %v", err)
 	}

@@ -90,11 +90,14 @@ func TestAppsEnableAppsOnlyParity(t *testing.T) {
 			}
 		})
 	}
-	// A daemon with no writer answers 501 with the CLI fallback.
+	// A daemon with no writer answers 501 naming the dashboard to open
+	// (never a command, v1.49.2).
 	f := newFirstRunFixture(t, true)
 	listeningApps().bind(f.server)
-	if rr := f.post(t, "/api/apps/enable", `{"apps_only":true}`); rr.Code != http.StatusNotImplemented || !strings.Contains(rr.Body.String(), "observer apps on --app-only") {
+	if rr := f.post(t, "/api/apps/enable", `{"apps_only":true}`); rr.Code != http.StatusNotImplemented {
 		t.Fatalf("no writer: %d %s", rr.Code, rr.Body.String())
+	} else {
+		checkUnavailableWords(t, "no writer", rr.Body.String())
 	}
 }
 

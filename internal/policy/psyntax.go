@@ -118,6 +118,7 @@ func (lx *lexer) psHereString() bool {
 	if !ok {
 		return false
 	}
+	lx.qopen = append(lx.qopen, lx.cur.Len())
 	for k := bs; k < be; k++ {
 		if q == '\'' {
 			lx.writeLit(lx.src[k])
@@ -281,6 +282,9 @@ type psArgScan struct {
 	comment byte
 	// stop reports the stop-parsing token `--%` earlier on the line.
 	stop bool
+	// exprParen reports that the `(` just stepped is glued to an
+	// expression opener (psExprOpener): its pipeline runs.
+	exprParen bool
 }
 
 // step reads the byte at s[i], which the substitution pass is about to
@@ -335,11 +339,25 @@ func (a *psArgScan) step(s string, i int) bool {
 		if a.argument() {
 			return true
 		}
+		a.exprParen = !a.stop && a.cur.inWord && psExprOpener(string(a.cur.word))
 		a.open(a.cur.keyParens || a.keyword())
 	default:
 		a.wordByte(c)
 	}
 	return false
+}
+
+// takeExprSub reports the end j of the expression parenthesis the scan
+// just stepped (exprParen: `@(...)`, `[void](...)`), whose pipeline
+// s[i+1:j] is read as one more line (psExprOpener). A nil scan (a line
+// that is not PowerShell) takes nothing, and neither does a parenthesis
+// that is never closed.
+func (a *psArgScan) takeExprSub(s string, i int) (j int, ok bool) {
+	if a == nil || !a.exprParen {
+		return 0, false
+	}
+	a.exprParen = false
+	return psParenEnd(s, i)
 }
 
 // argument reports whether a `(` at the scan's position opens an argument:
@@ -353,6 +371,41 @@ func (a *psArgScan) argument() bool {
 		atValue = ok && v == ""
 	}
 	return !a.stop && !st.keyParens && atValue && st.words > 0 && !a.keyword()
+}
+
+// psExprOpener reports a word in progress that a glued `(` turns into an
+// expression of the pipeline inside the parentheses: the array
+// subexpression `@`, the negations `!` and `-not`, the unary comma, and
+// one or more type literals (a cast, `[void]`, `[string[]]`). Such a
+// pipeline runs wherever it stands, the statement's first word included,
+// as `$(...)`'s does; psArgScan.exprParen records it so the substitution
+// pass reads the inside as one more line while the text stays as it was
+// (an `@(...)` argument list is still read by the launcher and splat rows)
+// (review P8, v1.49.2 lane GUARD round 6).
+func psExprOpener(w string) bool {
+	switch w {
+	case "@", "!", "-not", ",":
+		return true
+	}
+	if len(w) < 3 || w[0] != '[' || w[len(w)-1] != ']' {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(w); i++ {
+		switch w[i] {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+		if depth == 0 && i+1 < len(w) && w[i+1] != '[' {
+			return false
+		}
+	}
+	return depth == 0
 }
 
 // keyword reports whether the statement in progress is led by, or has just

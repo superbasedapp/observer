@@ -157,6 +157,7 @@ func ResolveGoverned(sec config.ComponentsConfig, compiled []string, g Governed)
 	var issues []string
 	removes := s.Remove
 	distro := strings.TrimSpace(sec.Distro)
+	kept := retiredOnly(sec)
 	if g.OrgManaged {
 		if distro != "" {
 			s.Ignored = append(s.Ignored, "distro "+distro)
@@ -197,7 +198,7 @@ func ResolveGoverned(sec config.ComponentsConfig, compiled []string, g Governed)
 		c, ok := components.Get(id)
 		switch {
 		case !ok:
-			issues = append(issues, fmt.Sprintf("[components] add: %q is not a component (observer components list shows the ids)", id))
+			issues = append(issues, unknownComponentIssue("add", id, kept))
 			continue
 		case c.Binary != components.BinaryNode:
 			issues = append(issues, fmt.Sprintf("[components] add: %q is an org server component, not a node one", id))
@@ -209,7 +210,7 @@ func ResolveGoverned(sec config.ComponentsConfig, compiled []string, g Governed)
 		c, ok := components.Get(id)
 		switch {
 		case !ok:
-			issues = append(issues, fmt.Sprintf("[components] remove: %q is not a component (observer components list shows the ids)", id))
+			issues = append(issues, unknownComponentIssue("remove", id, kept))
 			continue
 		case c.Binary != components.BinaryNode:
 			issues = append(issues, fmt.Sprintf("[components] remove: %q is an org server component, not a node one", id))
@@ -420,4 +421,43 @@ func contains(xs []string, x string) bool {
 		}
 	}
 	return false
+}
+
+// unknownComponentIssue words a [components] list entry that names no
+// catalog row: a retired id (components.Retired) says when it was retired
+// and what the config upgrade does with it (config-migrate step 7: removes
+// it, or, where kept is true, keeps it), any other id that it is not a
+// component (v1.49.2 D2-8).
+func unknownComponentIssue(list, id string, kept bool) string {
+	release, ok := components.Retired(id)
+	switch {
+	case ok && kept:
+		return fmt.Sprintf("[components] %s: %q was retired in %s and selects nothing; the config upgrade keeps it because it is the block's only selection, and removing it would change which modules run on an organization-managed node", list, id, release)
+	case ok:
+		return fmt.Sprintf("[components] %s: %q was retired in %s and selects nothing; the config upgrade removes it (observer config migrate)", list, id, release)
+	}
+	return fmt.Sprintf("[components] %s: %q is not a component (observer components list shows the ids)", list, id)
+}
+
+// retiredOnly reports whether the block's whole selection is retired ids:
+// no distro, and at least one add or remove entry, every one retired.
+// Config-migrate step 7 keeps such a block as it is: dropping the ids
+// would leave it unconfigured, and on an org-managed node only a
+// configured block lets the organization's opt-in modules run
+// (Snapshot.BlockSelects), so the upgrade would switch them off. The
+// distro is read untrimmed, as ComponentsConfig.Configured and step 7
+// read it: a whitespace-only distro is a selection, so step 7 removes
+// the ids and the wording must say so (v1.49.2 R3-N4).
+func retiredOnly(sec config.ComponentsConfig) bool {
+	if sec.Distro != "" || len(sec.Add)+len(sec.Remove) == 0 {
+		return false
+	}
+	for _, list := range [][]string{sec.Add, sec.Remove} {
+		for _, id := range list {
+			if _, ok := components.Retired(id); !ok {
+				return false
+			}
+		}
+	}
+	return true
 }

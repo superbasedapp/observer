@@ -13,7 +13,11 @@
 // is the staff console's deletion dry run and resume definers (T18.3b,
 // 2026-12-07). F005 gives F001's telemetry tables row-level security under a
 // signed install context and least-privilege grants (v1.49.1 merge, lead
-// ruling B7, 2026-12-10).
+// ruling B7, 2026-12-10). F006 is the telemetry lane's linked machines and
+// view tokens (ported from observer_reporter 0007 and 0008) and the staff
+// console's read-only column grants on the lane (cloud telemetry parity,
+// 2026-12-11; written as F005 on the fork and renumbered F006 at the v1.49.2
+// merge, since our F005 had shipped in v1.49.1).
 //
 // A step here is never edited once a store ran it, and every step must be
 // idempotent against any upstream head.

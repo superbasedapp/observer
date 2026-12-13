@@ -143,6 +143,7 @@ var auditEvents = []string{
 	"portal_sessions_revoked_all",
 	"portal_signup_acceptance_recorded",
 	"portal_signup_acceptance_required",
+	"portal_signup_acceptance_unconfirmed",
 	"portal_step_up_account_mismatch",
 	"portal_step_up_invalid",
 	"portal_step_up_not_reauthenticated",

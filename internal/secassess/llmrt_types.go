@@ -154,6 +154,11 @@ type LLMRTTarget struct {
 	// still never written to a run record, a result, a report, a log or an
 	// audit row.
 	KeyEnv string `json:"key_env,omitempty"`
+	// CredSlot is the slot of the credential saved for this very address (see
+	// LLMRTCredentialSlot), "" when none goes with the run. The sender reads the
+	// credential from the keychain by it at send time and holds it to the
+	// target's origin. It names no secret and is never serialized.
+	CredSlot string `json:"-"`
 	// EndUser says the requests carry X-Superbased-User: redteam-<run8>.
 	EndUser bool `json:"end_user"`
 }

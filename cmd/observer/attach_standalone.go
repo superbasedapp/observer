@@ -871,6 +871,9 @@ func buildTerminalSurfaces(ctx context.Context, cfg config.Config, database *sql
 		time.Duration(cfg.Terminal.WSPingTimeoutSeconds)*time.Second,
 		cfg.Terminal.WSPingFailuresAllowed,
 	)
+	if !cfg.Handoff.AllowDashboardLaunch {
+		surf.launchOff = dashapi.LaunchOffSwitch
+	}
 	// Nothing requested → build no stack (and no PTY reaper goroutine).
 	if !cfg.Handoff.AllowDashboardLaunch && !cfg.Terminal.Attach.Enabled {
 		return surf, nil
@@ -882,6 +885,9 @@ func buildTerminalSurfaces(ctx context.Context, cfg config.Config, database *sql
 	if stack == nil {
 		// No PTY backend (logged inside buildTerminalStack) — both surfaces stay
 		// honestly disabled.
+		if surf.launchOff == dashapi.LaunchOffUnknown {
+			surf.launchOff = dashapi.LaunchOffNoPTY
+		}
 		return surf, nil
 	}
 	surf.close = stack.close

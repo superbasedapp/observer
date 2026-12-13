@@ -170,3 +170,56 @@ func TestUpsertTurnByRequestID_EmptyRequestIDAlwaysInserts(t *testing.T) {
 		t.Fatalf("keyless turns wrongly deduped: count=%d", count)
 	}
 }
+
+// TestUpsertTurnByRequestID_NativeFirstTokenReplacesProxyFirstByte pins the
+// one enrichment field a higher timing rank replaces (ttftRankBySource): the
+// proxy's row carries its time to the first upstream byte of an SSE
+// response, a native export's time to the first token replaces it, and a
+// later own-agent span's reported time does not.
+func TestUpsertTurnByRequestID_NativeFirstTokenReplacesProxyFirstByte(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+
+	proxy := baseTurn("req-ttft", SourceProxy)
+	proxy.InputTokens, proxy.OutputTokens, proxy.CostUSD = 1000, 200, 0.42
+	proxy.TimeToFirstTokenMS, proxy.StopReason = 40, "end_turn"
+	if _, err := s.InsertAPITurn(ctx, proxy); err != nil {
+		t.Fatalf("proxy insert: %v", err)
+	}
+
+	native := baseTurn("req-ttft", SourceCCOTel)
+	native.InputTokens, native.OutputTokens = 999, 199
+	native.TimeToFirstTokenMS, native.StopReason = 320, "tool_use"
+	if act, _, err := s.UpsertTurnByRequestID(ctx, native); err != nil || act != turnmerge.ActionUpdate {
+		t.Fatalf("native merge: act=%v err=%v", act, err)
+	}
+	count, row, source := readTurnByRequestID(t, s, "req-ttft")
+	if count != 1 || row.TimeToFirstTokenMS != 320 {
+		t.Fatalf("native first-token time not taken: count=%d row=%+v", count, row)
+	}
+	if row.InputTokens != 1000 || row.OutputTokens != 200 || row.CostUSD != 0.42 || row.StopReason != "end_turn" || source != SourceProxy {
+		t.Fatalf("only the first-token time may move: row=%+v source=%q", row, source)
+	}
+
+	agent := baseTurn("req-ttft", SourceAgentOTel)
+	agent.TimeToFirstTokenMS = 90
+	if act, _, err := s.UpsertTurnByRequestID(ctx, agent); err != nil || act != turnmerge.ActionNoChange {
+		t.Fatalf("own-agent span: act=%v err=%v", act, err)
+	}
+	if _, row, _ = readTurnByRequestID(t, s, "req-ttft"); row.TimeToFirstTokenMS != 320 {
+		t.Fatalf("a reported time replaced the native one: %+v", row)
+	}
+}
+
+// TestTTFTRankBySourceCoversEverySource keeps the timing table in step with
+// the source tags: every tag fidelityForSource knows has a timing row.
+func TestTTFTRankBySourceCoversEverySource(t *testing.T) {
+	for _, src := range []string{SourceProxy, SourceCCOTel, SourceNativeOTel, SourceJSONL, SourceObsSDK, SourceObsOTLP, SourceAgentOTel, SourceProxyTurn} {
+		if _, ok := ttftRankBySource[src]; !ok {
+			t.Errorf("source %q has no ttftRankBySource row", src)
+		}
+	}
+	if got := ttftRankForSource(""); got != turnmerge.TimingFirstByte {
+		t.Errorf("legacy empty source ranks %v, want first byte (the proxy)", got)
+	}
+}

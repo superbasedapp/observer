@@ -195,7 +195,7 @@ func openCodeRows() []Translation {
 		},
 		{
 			RuleID: "R-165", Fidelity: FidelityApprox,
-			Note: "the observer binary's grant verbs as the leading command; guard recipe apply and remove ask instead of deny, because a command pattern cannot exempt their --dry-run preview; package-runner forms, the dashboard's approval and recipe routes reached through curl and SQL into guard_approvals stay hook-enforced, and the request row is flag-only",
+			Note: "the observer binary's grant verbs as the leading command; guard recipe apply and remove, connect and cloud delete-account ask instead of deny, because a command pattern cannot exempt their --dry-run preview, connect's --status read or delete-account's --local-only sign-out; the superbased command and package-runner forms, cloud login --accept-terms, a session's cloud consent (a pattern cannot exempt cloud consent list), the dashboard's approval, recipe, remote-access, connect, enrolment and cloud routes reached through curl, SQL into guard_approvals, and leaving the organization that manages the machine (observer unenroll and disconnect, denied on a managed node only, which a prefix cannot tell) stay hook-enforced, and the request row is flag-only",
 			Entries: []Entry{
 				{Action: ActionDeny, Value: "observer guard approve*"},
 				{Action: ActionDeny, Value: "observer guard mcp approve*"},
@@ -209,6 +209,38 @@ func openCodeRows() []Translation {
 				{Action: ActionAsk, Value: "observer guard recipe remove*"},
 				{Action: ActionDeny, Value: "observer guard recipe save*"},
 				{Action: ActionDeny, Value: "observer guard recipe delete*"},
+				// v1.49.2 lane GUARD (S-FORKREV 3.10, FMR2-4, GRD-S2): the
+				// connection and remote-access verbs deny; connect asks, because a
+				// command prefix cannot exempt its --status read.
+				{Action: ActionDeny, Value: "observer enroll*"},
+				{Action: ActionDeny, Value: "observer org enroll*"},
+				{Action: ActionDeny, Value: "observer remote enable*"},
+				{Action: ActionDeny, Value: "observer remote rotate*"},
+				{Action: ActionDeny, Value: "observer remote approve-execute*"},
+				{Action: ActionDeny, Value: "observer remote add-device*"},
+				{Action: ActionDeny, Value: "observer remote allow-terminal*"},
+				{Action: ActionDeny, Value: "observer remote allow-terminal-view*"},
+				{Action: ActionDeny, Value: "observer remote allow-takeover*"},
+				{Action: ActionDeny, Value: "observer remote revoke-standing-on-takeover*"},
+				{Action: ActionDeny, Value: "observer remote standing-terminal mint*"},
+				{Action: ActionDeny, Value: "observer remote tailscale serve*"},
+				{Action: ActionDeny, Value: "observer remote tailscale operator-grant*"},
+				{Action: ActionDeny, Value: "observer remote tailscale login*"},
+				{Action: ActionDeny, Value: "observer remote tailscale install*"},
+				{Action: ActionAsk, Value: "observer connect*"},
+				// v1.49.2 lane GUARD (PLN-1, PLN-2): the person's Observer
+				// Cloud account and consent. enable, consent grant and relay
+				// enable deny; the sign-out and take-back verbs ask, and so does
+				// delete-account, because a command prefix cannot tell its
+				// --local-only sign-out (an ask) from deleting the account.
+				{Action: ActionDeny, Value: "observer cloud enable*"},
+				{Action: ActionDeny, Value: "observer cloud consent grant*"},
+				{Action: ActionDeny, Value: "observer cloud relay enable*"},
+				{Action: ActionAsk, Value: "observer cloud delete-account*"},
+				{Action: ActionAsk, Value: "observer cloud logout*"},
+				{Action: ActionAsk, Value: "observer cloud disable*"},
+				{Action: ActionAsk, Value: "observer cloud consent revoke*"},
+				{Action: ActionAsk, Value: "observer cloud relay disable*"},
 			},
 		},
 		{
@@ -347,8 +379,30 @@ func openCodeRows() []Translation {
 		{RuleID: "B-612", Fidelity: FidelityNone, Note: "weekly usage-window utilization is runtime state; limit enforcement is the proxy's (§12.1)"},
 		{RuleID: "B-613", Fidelity: FidelityNone, Note: "weekly usage-window utilization is runtime state; limit enforcement is the proxy's (§12.1)"},
 		{RuleID: "A-610", Fidelity: FidelityNone, Note: "repeat tracking is runtime state; anomaly rules never block (§12.2)"},
-		{RuleID: "R-115", Fidelity: FidelityNone, Note: "the staff console's sign-in, write verbs and stored session (R-165's rows until U149b) were never compiled; they stay hook-enforced"},
-		{RuleID: "R-116", Fidelity: FidelityNone, Note: "the org console's sign-in and stored session (R-165's rows until U149b) were never compiled; they stay hook-enforced"},
+		{
+			// v1.49.2 lane GUARD (S-FORKREV 3.10): the claude-code table's split.
+			RuleID: "R-115", Fidelity: FidelityApprox,
+			Note: "the staff console's sign-in and write verbs as the leading observer-cloud command; the stored session (reads and writes) and package-runner forms stay hook-enforced",
+			Entries: []Entry{
+				{Action: ActionDeny, Value: "observer-cloud staff login*"},
+				{Action: ActionDeny, Value: "observer-cloud staff availability set*"},
+				{Action: ActionDeny, Value: "observer-cloud staff availability delete*"},
+				{Action: ActionDeny, Value: "observer-cloud staff availability issue*"},
+				{Action: ActionDeny, Value: "observer-cloud staff availability cancel*"},
+				{Action: ActionDeny, Value: "observer-cloud staff orgs component set*"},
+				{Action: ActionDeny, Value: "observer-cloud staff team-allowlist add*"},
+				{Action: ActionDeny, Value: "observer-cloud staff team-allowlist remove*"},
+				{Action: ActionDeny, Value: "observer-cloud staff end-sessions*"},
+				{Action: ActionDeny, Value: "observer-cloud deletions resume*"},
+			},
+		},
+		{
+			RuleID: "R-116", Fidelity: FidelityApprox,
+			Note: "the org console's sign-in as the leading command; the stored session, the connection flags (--server, --session-file, --token-file), the environment that redirects a verb, and the superbased and package-runner forms stay hook-enforced",
+			Entries: []Entry{
+				{Action: ActionDeny, Value: "observer org-console login*"},
+			},
+		},
 		{RuleID: "R-166", Fidelity: FidelityNone, Note: "the protected path classes are opt-in node config, and this table is static, so R-166 stays hook-enforced"},
 		{RuleID: "A-613", Fidelity: FidelityNone, Note: "evasion tracking is runtime state on the watcher ingest path; anomaly rules never block (§12.2)"},
 	}

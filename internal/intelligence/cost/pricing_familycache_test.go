@@ -249,8 +249,8 @@ func TestFamilyListFollowsTableChanges(t *testing.T) {
 // TestTableExactKeysOnlyGrow pins the premise Table.families rests on: keys
 // are only ever added to a Table's exact map, so its key set has changed
 // exactly when len(exact) has. It walks the syntax of every non-test file of
-// the package and allows a use of a `.exact` selector only in the forms that
-// cannot remove a key or let another name hold the map:
+// the package (scanExactUses) and allows a use of a `.exact` selector only in
+// the forms that cannot remove a key or let another name hold the map:
 //
 //   - a key read or write, x.exact[k] (an index write only adds or sets);
 //   - len(x.exact), and familyKeys(x.exact) (whose own map parameter is
@@ -263,16 +263,29 @@ func TestFamilyListFollowsTableChanges(t *testing.T) {
 //
 // Anything else fails: delete, clear, maps.*, any other call or conversion,
 // any other assignment (multi-assign included) to or from x.exact, taking
-// its address, returning it, or a Table literal that sets exact to anything
-// but an empty map. The match is on the field name, syntactically, so it is
-// strict: a new use in a new form must be added here with its reason.
+// its address, returning it, or a composite literal that sets exact to
+// anything but an empty map. The match is on the field name, syntactically,
+// so it is strict: a new use in a new form must be added here with its
+// reason.
+//
+// Literals (v1.49.2 lane WATCHPROJ D2-6): until v1.49.2 only a literal
+// spelled Table{...} was checked, so a Table literal with an elided type
+// ([]Table{{exact: m}}, map[k]*Table{"a": {exact: m}}) or written through an
+// alias or a defined type (type T = Table; T{exact: m}) set exact unseen.
+// Every composite literal's keyed `exact:` element is now checked whatever
+// its type (except a map literal's key, which is an expression), and a
+// literal whose type resolves to Table (through aliases, defined types,
+// generic named types with their type arguments, the element type of an
+// enclosing slice, array or map literal, and pointer elision) must be keyed. TestTableExactKeysOnlyGrowSeesEveryLiteralForm
+// feeds the walk each form.
 func TestTableExactKeysOnlyGrow(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	checked, familyKeysSeen := 0, false
+	var parsed []*ast.File
+	lines := map[string][]string{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
@@ -285,11 +298,86 @@ func TestTableExactKeysOnlyGrow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		lines := strings.Split(string(src), "\n")
-		report := func(n ast.Node, why string) {
-			pos := fset.Position(n.Pos())
-			t.Errorf("%s:%d: %s: %s", filepath.ToSlash(f), pos.Line, why, strings.TrimSpace(lines[pos.Line-1]))
+		parsed = append(parsed, file)
+		lines[f] = strings.Split(string(src), "\n")
+	}
+	checked, familyKeysSeen := scanExactUses(parsed, func(n ast.Node, why string) {
+		pos := fset.Position(n.Pos())
+		t.Errorf("%s:%d: %s: %s", filepath.ToSlash(pos.Filename), pos.Line, why, strings.TrimSpace(lines[pos.Filename][pos.Line-1]))
+	})
+	if checked == 0 {
+		t.Fatal("no use of exact found: the scan is not looking at the package")
+	}
+	if !familyKeysSeen {
+		t.Fatal("familyKeys not found: update the allowed callees in exactUse")
+	}
+}
+
+// TestTableExactKeysOnlyGrowSeesEveryLiteralForm feeds scanExactUses one
+// small file per way of writing a Table literal (v1.49.2 D2-6) and checks
+// that each form that sets exact to anything but an empty map, or that is
+// positional, is reported, and that the allowed forms are not.
+func TestTableExactKeysOnlyGrowSeesEveryLiteralForm(t *testing.T) {
+	cases := []struct {
+		name, src string
+		reported  bool
+	}{
+		{"named type", `var _ = &Table{exact: m}`, true},
+		{"named type, empty map", `var _ = &Table{exact: map[string]Pricing{}}`, false},
+		{"elided slice element", `var _ = []Table{{exact: m}}`, true},
+		{"elided array element", `var _ = [2]Table{{}, {exact: m}}`, true},
+		{"elided indexed array element", `var _ = [...]Table{3: {exact: m}}`, true},
+		{"elided pointer element", `var _ = []*Table{{exact: m}}`, true},
+		{"elided map value", `var _ = map[string]Table{"a": {exact: m}}`, true},
+		{"elided pointer map value", `var _ = map[string]*Table{"a": {exact: m}}`, true},
+		{"nested elision", `var _ = [][]Table{{{exact: m}}}`, true},
+		{"map of slices", `var _ = map[string][]*Table{"a": {{exact: m}}}`, true},
+		{"elided, empty map", `var _ = []Table{{exact: map[string]Pricing{}}}`, false},
+		{"alias", "type tableAlias = Table\nvar _ = tableAlias{exact: m}", true},
+		{"alias of an alias", "type a1 = Table\ntype a2 = a1\nvar _ = &a2{exact: m}", true},
+		{"defined type", "type tableCopy Table\nvar _ = tableCopy{exact: m}", true},
+		{"parenthesised alias", "type tableParen = (Table)\nvar _ = tableParen{exact: m}", true},
+		{"alias declared in a function", "func f() { type local = Table; _ = local{exact: m} }", true},
+		{"slice of an alias", "type tableAlias = Table\nvar _ = []tableAlias{{exact: m}}", true},
+		{"named slice type", "type tables []Table\nvar _ = tables{{exact: m}}", true},
+		{"named map type", "type byName map[string]*Table\nvar _ = byName{\"a\": {exact: m}}", true},
+		{"any struct with an exact field", `var _ = struct{ exact map[string]Pricing }{exact: m}`, true},
+		{"positional", `var _ = Table{m}`, true},
+		{"positional, elided", `var _ = []Table{{m}}`, true},
+		{"positional, alias", "type tableAlias = Table\nvar _ = tableAlias{m}", true},
+		{"positional, named slice type", "type tables []Table\nvar _ = tables{{m}}", true},
+		{"positional, generic named slice of Table", "type tl[T any] []Table\nvar _ = tl[int]{{m}}", true},
+		{"positional, generic slice of a type parameter", "type ts[T any] []T\nvar _ = ts[Table]{{m}}", true},
+		{"positional, generic map of two type parameters", "type tm[K comparable, V any] map[K]*V\nvar _ = tm[string, Table]{\"a\": {m}}", true},
+		{"positional, nested generic types", "type inner[T any] []T\ntype outer[T any] []inner[T]\nvar _ = outer[Table]{{{m}}}", true},
+		{"positional, generic alias", "type ga[T any] = []T\nvar _ = ga[Table]{{m}}", true},
+		{"keyed, generic slice of a type parameter", "type ts[T any] []T\nvar _ = ts[Table]{{exact: m}}", true},
+		{"a generic slice of another type", "type ts[T any] []T\nvar _ = ts[int]{1, 2}", false},
+		{"a map literal keyed by a variable named exact", `var _ = map[string]int{exact: 1}`, false},
+		{"elided map literal keyed by a variable named exact", `var _ = []map[string]int{{exact: 1}}`, false},
+		{"a positional literal of another type", `var _ = []int{1, 2}`, false},
+	}
+	for _, tc := range cases {
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "probe.go", "package cost\n\n"+tc.src+"\n", parser.SkipObjectResolution)
+		if err != nil {
+			t.Fatalf("%s: parse: %v", tc.name, err)
 		}
+		var why []string
+		scanExactUses([]*ast.File{file}, func(_ ast.Node, w string) { why = append(why, w) })
+		if got := len(why) > 0; got != tc.reported {
+			t.Errorf("%s: reported = %v (%v), want %v", tc.name, got, why, tc.reported)
+		}
+	}
+}
+
+// scanExactUses is TestTableExactKeysOnlyGrow's walk over parsed files: it
+// reports every use of a field named exact, and every composite literal,
+// that the rules above do not allow. It returns how many uses it checked and
+// whether it found familyKeys.
+func scanExactUses(files []*ast.File, report func(ast.Node, string)) (checked int, familyKeysSeen bool) {
+	decls := collectTypeDecls(files)
+	for _, file := range files {
 		var stack []ast.Node
 		ast.Inspect(file, func(n ast.Node) bool {
 			if n == nil {
@@ -306,18 +394,24 @@ func TestTableExactKeysOnlyGrow(t *testing.T) {
 					}
 				}
 			case *ast.CompositeLit:
-				if id, ok := n.Type.(*ast.Ident); ok && id.Name == "Table" {
-					for _, el := range n.Elts {
-						kv, ok := el.(*ast.KeyValueExpr)
-						if !ok {
+				typ := decls.resolve(decls.literalType(stack))
+				if _, isMap := typ.(*ast.MapType); isMap {
+					// The keys of a map literal are expressions, not fields.
+					break
+				}
+				isTable := decls.isTable(typ)
+				for _, el := range n.Elts {
+					kv, ok := el.(*ast.KeyValueExpr)
+					if !ok {
+						if isTable {
 							report(el, "a positional Table literal cannot be checked")
-							continue
 						}
-						if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "exact" {
-							checked++
-							if !isEmptyPricingMap(kv.Value) {
-								report(kv, "a Table literal sets exact to something other than an empty map")
-							}
+						continue
+					}
+					if k, ok := kv.Key.(*ast.Ident); ok && k.Name == "exact" {
+						checked++
+						if !isEmptyPricingMap(kv.Value) {
+							report(kv, "a composite literal sets exact to something other than an empty map")
 						}
 					}
 				}
@@ -336,11 +430,199 @@ func TestTableExactKeysOnlyGrow(t *testing.T) {
 			return true
 		})
 	}
-	if checked == 0 {
-		t.Fatal("no use of exact found: the scan is not looking at the package")
+	return checked, familyKeysSeen
+}
+
+// typeDecls maps each type name the files declare (at any scope: the walk
+// is syntactic, so a name declared twice keeps every declaration) to the
+// declarations it has, alias or defined type, generic or not.
+type typeDecls map[string][]typeDecl
+
+// typeDecl is one declaration of a type name: its type parameters, in
+// order (none for a type that is not generic), and the type it is declared
+// as.
+type typeDecl struct {
+	params []string
+	typ    ast.Expr
+}
+
+func collectTypeDecls(files []*ast.File) typeDecls {
+	d := typeDecls{}
+	for _, file := range files {
+		ast.Inspect(file, func(n ast.Node) bool {
+			if ts, ok := n.(*ast.TypeSpec); ok {
+				var params []string
+				if ts.TypeParams != nil {
+					for _, field := range ts.TypeParams.List {
+						for _, name := range field.Names {
+							params = append(params, name.Name)
+						}
+					}
+				}
+				d[ts.Name.Name] = append(d[ts.Name.Name], typeDecl{params: params, typ: ts.Type})
+			}
+			return true
+		})
 	}
-	if !familyKeysSeen {
-		t.Fatal("familyKeys not found: update the allowed callees in exactUse")
+	return d
+}
+
+// resolve follows a type name through the files' declarations to the first
+// declaration that is not itself a declared name (a slice, array, map,
+// struct or pointer type), and returns e unchanged when it names nothing
+// declared (Table itself is a struct and resolves to its struct type). An
+// instantiated generic type (tl[Table], tm[string, Table]) resolves to its
+// declaration with the type arguments put in place of the type parameters.
+// Parentheses are dropped on the way.
+func (d typeDecls) resolve(e ast.Expr) ast.Expr {
+	for range 64 { // a declaration cycle cannot type-check; bound it anyway
+		e = unparen(e)
+		name, args := typeName(e)
+		if name == "" {
+			return e
+		}
+		next := ast.Expr(nil)
+		for _, decl := range d[name] {
+			r := unparen(decl.typ)
+			if r == nil {
+				continue
+			}
+			if len(decl.params) > 0 && len(decl.params) == len(args) {
+				m := make(map[string]ast.Expr, len(args))
+				for i, p := range decl.params {
+					m[p] = args[i]
+				}
+				r = substTypeParams(r, m)
+			}
+			next = r
+			if n, _ := typeName(r); n == "" {
+				break
+			}
+		}
+		if next == nil {
+			return e
+		}
+		e = next
+	}
+	return e
+}
+
+// typeName returns the name e spells and its type arguments: a plain name
+// (Table) has none, an instantiated generic type (tl[int], tm[K, V]) has
+// its arguments. It returns "" when e is not a name.
+func typeName(e ast.Expr) (string, []ast.Expr) {
+	switch t := unparen(e).(type) {
+	case *ast.Ident:
+		return t.Name, nil
+	case *ast.IndexExpr:
+		if id, ok := unparen(t.X).(*ast.Ident); ok {
+			return id.Name, []ast.Expr{t.Index}
+		}
+	case *ast.IndexListExpr:
+		if id, ok := unparen(t.X).(*ast.Ident); ok {
+			return id.Name, t.Indices
+		}
+	}
+	return "", nil
+}
+
+// substTypeParams returns e with each type parameter named in m replaced by
+// its argument, through the type forms an element type can take on the way
+// to a literal (parentheses, pointers, slices, arrays, maps and nested
+// instantiations). Other forms are returned as they are.
+func substTypeParams(e ast.Expr, m map[string]ast.Expr) ast.Expr {
+	switch t := e.(type) {
+	case *ast.Ident:
+		if r, ok := m[t.Name]; ok {
+			return r
+		}
+	case *ast.ParenExpr:
+		return &ast.ParenExpr{X: substTypeParams(t.X, m)}
+	case *ast.StarExpr:
+		return &ast.StarExpr{X: substTypeParams(t.X, m)}
+	case *ast.ArrayType:
+		return &ast.ArrayType{Len: t.Len, Elt: substTypeParams(t.Elt, m)}
+	case *ast.MapType:
+		return &ast.MapType{Key: substTypeParams(t.Key, m), Value: substTypeParams(t.Value, m)}
+	case *ast.IndexExpr:
+		return &ast.IndexExpr{X: t.X, Index: substTypeParams(t.Index, m)}
+	case *ast.IndexListExpr:
+		idx := make([]ast.Expr, len(t.Indices))
+		for i, x := range t.Indices {
+			idx[i] = substTypeParams(x, m)
+		}
+		return &ast.IndexListExpr{X: t.X, Indices: idx}
+	}
+	return e
+}
+
+// isTable reports whether the type expression e (already resolved) is
+// Table: the name Table itself, or any name whose declarations lead to it.
+func (d typeDecls) isTable(e ast.Expr) bool {
+	if id, ok := unparen(e).(*ast.Ident); ok && id.Name == "Table" {
+		return true
+	}
+	for _, decl := range d["Table"] {
+		if e == unparen(decl.typ) {
+			return true
+		}
+	}
+	return false
+}
+
+// literalType returns the type expression of the composite literal at the
+// top of stack: its own type, or for a literal with an elided type the
+// element (or, as a map key, the key) type of the enclosing literal, found
+// through d's declarations, with the pointer of an elided &T dropped. nil
+// when it cannot be derived.
+func (d typeDecls) literalType(stack []ast.Node) ast.Expr {
+	lit, ok := stack[len(stack)-1].(*ast.CompositeLit)
+	if !ok {
+		return nil
+	}
+	if lit.Type != nil {
+		return lit.Type
+	}
+	i := len(stack) - 2
+	asKey := false
+	if i >= 0 {
+		if kv, ok := stack[i].(*ast.KeyValueExpr); ok {
+			asKey = kv.Key == lit
+			i--
+		}
+	}
+	if i < 0 {
+		return nil
+	}
+	if _, ok := stack[i].(*ast.CompositeLit); !ok {
+		return nil
+	}
+	var elem ast.Expr
+	switch t := d.resolve(d.literalType(stack[:i+1])).(type) {
+	case *ast.ArrayType:
+		elem = t.Elt
+	case *ast.MapType:
+		elem = t.Value
+		if asKey {
+			elem = t.Key
+		}
+	default:
+		return nil
+	}
+	elem = unparen(elem)
+	if star, ok := elem.(*ast.StarExpr); ok {
+		elem = star.X
+	}
+	return elem
+}
+
+func unparen(e ast.Expr) ast.Expr {
+	for {
+		p, ok := e.(*ast.ParenExpr)
+		if !ok {
+			return e
+		}
+		e = p.X
 	}
 }
 

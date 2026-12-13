@@ -1236,15 +1236,24 @@ var sandboxSetupNextLines = []struct {
 	// A step Observer is running now says so, never that Observer does not
 	// do it.
 	{"in_flight", func(_ string, st dashapi.SandboxSetupStep) (string, bool) {
-		return st.Label + " (running now)", st.State == "in_flight"
+		return sandboxSetupStepTodo(st.Todo, st.Label) + " (running now)", st.State == "in_flight"
 	}},
 	{"command", func(backend string, st dashapi.SandboxSetupStep) (string, bool) {
 		cmd := sandboxSetupNextCommand(backend, st)
 		return cmd, cmd != ""
 	}},
 	{"not_ours", func(_ string, st dashapi.SandboxSetupStep) (string, bool) {
-		return st.Label + " (Observer does not do this step)", true
+		return sandboxSetupStepTodo(st.Todo, st.Label) + " (Observer does not do this step)", true
 	}},
+}
+
+// sandboxSetupStepTodo is how a surface names a next step: its imperative
+// (Step.Todo), or its label where there is none (v1.49.2 N11).
+func sandboxSetupStepTodo(todo, label string) string {
+	if todo != "" {
+		return todo
+	}
+	return label
 }
 
 // sandboxSetupNextLine is the Next line's text for st.
@@ -1254,7 +1263,7 @@ func sandboxSetupNextLine(backend string, st dashapi.SandboxSetupStep) string {
 			return line
 		}
 	}
-	return st.Label
+	return sandboxSetupStepTodo(st.Todo, st.Label)
 }
 
 // renderSandboxSetupRecords is `setup records` in plain text.

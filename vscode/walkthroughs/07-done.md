@@ -42,5 +42,5 @@ sends this machine's name, OS and Observer version to start the request;
 nothing about your AI sessions is sent until you approve in your browser.
 The `observer` it runs sends content-free usage telemetry by default
 (counts, sizes and timings; never text, code or file paths) to
-cloud.superbased.app about every 15 minutes, so you can see and compare your linked machines there, and `observer telemetry
+cloud.superbased.app about every 15 minutes (where the telemetry server offers it, you can link your machines), and `observer telemetry
 consent off` turns it off.

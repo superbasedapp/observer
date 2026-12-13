@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"sort"
@@ -198,8 +199,8 @@ func TestPublishWorkflowIsATrustedPublisher(t *testing.T) {
 		names = append(names, n)
 	}
 	sort.Strings(names)
-	if strings.Join(names, ",") != "npm,plan,pypi,pypi_sdk" {
-		t.Fatalf("publish.yml jobs are %v, want exactly plan, npm, pypi and pypi_sdk", names)
+	if strings.Join(names, ",") != "npm,plan,pypi,pypi_retry,pypi_sdk,pypi_sdk_retry" {
+		t.Fatalf("publish.yml jobs are %v, want exactly plan, npm, pypi, pypi_retry, pypi_sdk and pypi_sdk_retry", names)
 	}
 	plan := doc.Jobs["plan"]
 	if len(plan.Permissions) != 1 || plan.Permissions["contents"] != "read" {
@@ -208,7 +209,7 @@ func TestPublishWorkflowIsATrustedPublisher(t *testing.T) {
 	if plan.If != "github.repository == 'superbasedapp/observer'" {
 		t.Errorf("the plan job is gated %q, want it to run only on superbasedapp/observer", plan.If)
 	}
-	for job, env := range map[string]string{"npm": "npm", "pypi": "pypi", "pypi_sdk": "pypi"} {
+	for job, env := range map[string]string{"npm": "npm", "pypi": "pypi", "pypi_retry": "pypi", "pypi_sdk": "pypi", "pypi_sdk_retry": "pypi"} {
 		j := doc.Jobs[job]
 		want := map[string]string{"contents": "read", "id-token": "write"}
 		if len(j.Permissions) != len(want) {
@@ -324,12 +325,16 @@ func TestPublishWorkflowIsATrustedPublisher(t *testing.T) {
 	// PyPI: one job per project, each fetch, verify, exactly one upload with
 	// the PyPI action (trusted publishing, attestations, skip-existing; the
 	// action does not support a second run in one job), then the fallback.
+	// Each project's second attempt (D2-12) is a job of its own with the
+	// same steps.
 	for job, c := range map[string]struct {
 		ids []string
 		dir string
 	}{
-		"pypi":     {[]string{"pypi_fetch", "pypi_verify", "pypi_upload", "pypi_fallback"}, "publish-dist/observer/"},
-		"pypi_sdk": {[]string{"pypi_sdk_fetch", "pypi_sdk_verify", "pypi_sdk_upload", "pypi_sdk_fallback"}, "publish-dist/sdk/"},
+		"pypi":           {[]string{"pypi_fetch", "pypi_verify", "pypi_upload", "pypi_fallback"}, "publish-dist/observer/"},
+		"pypi_retry":     {[]string{"pypi_retry_fetch", "pypi_retry_verify", "pypi_retry_upload", "pypi_retry_fallback"}, "publish-dist/observer/"},
+		"pypi_sdk":       {[]string{"pypi_sdk_fetch", "pypi_sdk_verify", "pypi_sdk_upload", "pypi_sdk_fallback"}, "publish-dist/sdk/"},
+		"pypi_sdk_retry": {[]string{"pypi_sdk_retry_fetch", "pypi_sdk_retry_verify", "pypi_sdk_retry_upload", "pypi_sdk_retry_fallback"}, "publish-dist/sdk/"},
 	} {
 		j := doc.Jobs[job]
 		for i := 1; i < len(c.ids); i++ {
@@ -689,6 +694,16 @@ case "$1" in
     case "${field}" in
       dist.integrity)
         f="${S}/pub/$(key "${spec}")"
+        # STUB_NPM_VIEW_LAG=<name>:<n>: once name is published, its first n
+        # views still answer as if it were not (the view lags the registry).
+        if [ -f "${f}" ] && [ -n "${STUB_NPM_VIEW_LAG:-}" ] && [ "${STUB_NPM_VIEW_LAG%:*}" = "${spec%@*}" ]; then
+          n=$(cat "${S}/viewlag" 2>/dev/null || echo 0)
+          if [ "${n}" -lt "${STUB_NPM_VIEW_LAG##*:}" ]; then
+            echo $((n + 1)) > "${S}/viewlag"
+            echo "lagged ${spec}" >> "${STUB_LOG}"
+            echo "npm error code E404" >&2; exit 1
+          fi
+        fi
         if [ -f "${f}" ]; then cat "${f}"; echo; else echo "npm error code E404" >&2; exit 1; fi
         ;;
       dist-tags.*)
@@ -707,13 +722,38 @@ case "$1" in
     pj=$(tar -xzOf "${file}" package/package.json)
     name=$(printf '%s' "${pj}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).name))')
     version=$(printf '%s' "${pj}" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).version))')
+    # npm never publishes over a version it holds.
+    if [ -f "${S}/pub/$(key "${name}@${version}")" ]; then
+      echo "over ${name}@${version}" >> "${STUB_LOG}"
+      echo "npm error code E403" >&2
+      echo "npm error 403 403 Forbidden - PUT https://registry.npmjs.org/${name} - You cannot publish over the previously published versions: ${version}." >&2
+      exit 1
+    fi
     if [ -n "${STUB_NPM_REFUSE:-}" ] && [ "${STUB_NPM_REFUSE}" = "${name}" ]; then
+      echo "refused ${name}@${version}" >> "${STUB_LOG}"
       echo "npm error code E404 Not Found - PUT https://registry.npmjs.org/${name}" >&2
       exit 1
+    fi
+    # STUB_NPM_FLAKY=<name>:<n>: the first n publishes of name fail at the
+    # transparency log, before the upload (a Rekor outage).
+    if [ -n "${STUB_NPM_FLAKY:-}" ] && [ "${STUB_NPM_FLAKY%:*}" = "${name}" ]; then
+      n=$(cat "${S}/flaky" 2>/dev/null || echo 0)
+      if [ "${n}" -lt "${STUB_NPM_FLAKY##*:}" ]; then
+        echo $((n + 1)) > "${S}/flaky"
+        echo "flaky ${name}@${version}" >> "${STUB_LOG}"
+        echo "npm error code TLOG_CREATE_ENTRY_ERROR" >&2
+        echo "npm error error creating tlog entry - (502) Bad Gateway" >&2
+        exit 1
+      fi
     fi
     node -e 'process.stdout.write("sha512-"+require("crypto").createHash("sha512").update(require("fs").readFileSync(process.argv[1])).digest("base64"))' "${file}" > "${S}/pub/$(key "${name}@${version}")"
     printf '%s' "${version}" > "${S}/tags/$(key "${name}").${tag}"
     echo "publish ${name}@${version} ${flags}" >> "${STUB_LOG}"
+    # STUB_NPM_PUT_THEN_FAIL=<name>: the upload lands but npm exits non-zero.
+    if [ -n "${STUB_NPM_PUT_THEN_FAIL:-}" ] && [ "${STUB_NPM_PUT_THEN_FAIL}" = "${name}" ]; then
+      echo "npm error network socket hang up" >&2
+      exit 1
+    fi
     ;;
   dist-tag)
     [ "$2" = add ] || { echo "stub npm: unexpected dist-tag $2" >&2; exit 2; }
@@ -882,26 +922,28 @@ func (f *pubFixture) env(extra map[string]string) map[string]string {
 		sdk = "true"
 	}
 	env := map[string]string{
-		"PATH":                f.bin + string(os.PathListSeparator) + os.Getenv("PATH"),
-		"RUNNER_TEMP":         f.runner,
-		"GITHUB_WORKSPACE":    f.workspace,
-		"GITHUB_REPOSITORY":   "superbasedapp/observer",
-		"GITHUB_STEP_SUMMARY": filepath.Join(f.runner, "summary.md"),
-		"STUB_RELEASE_DIR":    f.release,
-		"STUB_NPM_STATE":      f.state,
-		"STUB_LOG":            f.logf,
-		"STUB_NPM_REFUSE":     "",
-		"TAG":                 f.tag,
-		"VERSION":             f.version,
-		"SHORT_VERSION":       f.short,
-		"DIST_TAG":            f.distTag,
-		"CHANNEL":             f.channel,
-		"NPM":                 "true",
-		"PYPI":                "true",
-		"SDK":                 sdk,
-		"SDK_VERSION":         pubSdkVersion,
-		"INSTALL_SH":          "",
-		"PUBLISH_VERIFIER":    "",
+		"PATH":                   f.bin + string(os.PathListSeparator) + os.Getenv("PATH"),
+		"RUNNER_TEMP":            f.runner,
+		"GITHUB_WORKSPACE":       f.workspace,
+		"GITHUB_REPOSITORY":      "superbasedapp/observer",
+		"GITHUB_STEP_SUMMARY":    filepath.Join(f.runner, "summary.md"),
+		"STUB_RELEASE_DIR":       f.release,
+		"STUB_NPM_STATE":         f.state,
+		"STUB_LOG":               f.logf,
+		"STUB_NPM_REFUSE":        "",
+		"STUB_NPM_FLAKY":         "",
+		"STUB_NPM_PUT_THEN_FAIL": "",
+		"TAG":                    f.tag,
+		"VERSION":                f.version,
+		"SHORT_VERSION":          f.short,
+		"DIST_TAG":               f.distTag,
+		"CHANNEL":                f.channel,
+		"NPM":                    "true",
+		"PYPI":                   "true",
+		"SDK":                    sdk,
+		"SDK_VERSION":            pubSdkVersion,
+		"INSTALL_SH":             "",
+		"PUBLISH_VERIFIER":       "",
 	}
 	for k, v := range extra {
 		env[k] = v
@@ -1264,6 +1306,142 @@ func TestPublishNpmJobEndToEnd(t *testing.T) {
 		if n := len(f.calls("publish ")); n != 2 {
 			t.Errorf("want the two packages before the refusal published, got %d", n)
 		}
+		if n := len(f.calls("refused ")); n != 1 {
+			t.Errorf("a refusal (E404) was tried %d times, want once: no wait changes it", n)
+		}
+	})
+
+	// D2-12: a publish that fails at Sigstore (provenance is signed before
+	// the upload) is tried again after each wait, per package.
+	const flaky = "@superbased/observer-darwin-x64"
+	t.Run("a publish that fails at the transparency log is tried again, then the rest follow", func(t *testing.T) {
+		f := newPubFixture(t, "v1.43.0")
+		f.mustRun("fetch", nil)
+		f.mustRun("verify", nil)
+		out, _, err := f.run("npm", map[string]string{"STUB_NPM_FLAKY": flaky + ":2", "NPM_PUBLISH_RETRY_WAITS": "0 0 0"})
+		if err != nil {
+			t.Fatalf("two transient failures, three retries: the step failed: %v\n%s", err, out)
+		}
+		if n := len(f.calls("flaky ")); n != 2 {
+			t.Errorf("want 2 failed attempts, got %d", n)
+		}
+		if n := len(f.calls("publish ")); n != 7 {
+			t.Errorf("want the seven observer packages published, got %d", n)
+		}
+		if !strings.Contains(out, "::warning::npm publish of "+flaky+"@1.43.0 failed (attempt 1") ||
+			!strings.Contains(out, "failed (attempt 2") || strings.Contains(out, "failed (attempt 3") {
+			t.Errorf("the retries are not announced once per failed attempt:\n%s", out)
+		}
+	})
+
+	t.Run("when every attempt fails the step fails and nothing after the package is published", func(t *testing.T) {
+		f := newPubFixture(t, "v1.43.0")
+		f.mustRun("fetch", nil)
+		f.mustRun("verify", nil)
+		out, _, err := f.run("npm", map[string]string{"STUB_NPM_FLAKY": flaky + ":9", "NPM_PUBLISH_RETRY_WAITS": "0 0"})
+		if err == nil {
+			t.Fatalf("a publish that never got past Sigstore passed:\n%s", out)
+		}
+		if n := len(f.calls("flaky ")); n != 3 {
+			t.Errorf("want 3 attempts (two waits), got %d", n)
+		}
+		if n := len(f.calls("publish ")); n != 2 {
+			t.Errorf("want only the two packages before it published, got %d", n)
+		}
+		if !strings.Contains(out, "::error::npm publish of "+flaky+"@1.43.0 failed 3 time(s)") {
+			t.Errorf("no error naming the package and the attempts:\n%s", out)
+		}
+		if !strings.Contains(f.summary(), "| `"+flaky+"` | 1.43.0 | NOT published: see the log |") {
+			t.Errorf("the summary does not record the package as not published:\n%s", f.summary())
+		}
+		// The rerun: the two already published are skipped, the rest go out.
+		f.mustRun("npm", nil)
+		if n := len(f.calls("publish ")); n != 7 {
+			t.Errorf("the rerun did not finish the release: %d publishes", n)
+		}
+	})
+
+	t.Run("a publish that lands but exits non-zero counts as published", func(t *testing.T) {
+		f := newPubFixture(t, "v1.43.0")
+		f.mustRun("fetch", nil)
+		f.mustRun("verify", nil)
+		out, _, err := f.run("npm", map[string]string{"STUB_NPM_PUT_THEN_FAIL": flaky, "NPM_PUBLISH_RETRY_WAITS": "0 0 0"})
+		if err != nil {
+			t.Fatalf("the registry holds the bytes, yet the step failed: %v\n%s", err, out)
+		}
+		if n := len(f.calls("publish " + flaky + "@")); n != 1 {
+			t.Errorf("a publish that landed was tried again (%d)", n)
+		}
+		if !strings.Contains(out, "::notice::npm publish of "+flaky+"@1.43.0 exited 1, but npm holds these exact bytes: published.") {
+			t.Errorf("no notice for the publish that landed:\n%s", out)
+		}
+	})
+
+	t.Run("a publish that landed but npm view does not show yet counts as published", func(t *testing.T) {
+		f := newPubFixture(t, "v1.43.0")
+		f.mustRun("fetch", nil)
+		f.mustRun("verify", nil)
+		// The upload lands and npm exits non-zero; the view lags behind it,
+		// so the retry is refused as a publish over the version (NIT 2).
+		out, _, err := f.run("npm", map[string]string{
+			"STUB_NPM_PUT_THEN_FAIL": flaky, "STUB_NPM_VIEW_LAG": flaky + ":3",
+			"NPM_PUBLISH_RETRY_WAITS": "0 0 0", "NPM_VIEW_LAG_WAITS": "0 0 0",
+		})
+		if err != nil {
+			t.Fatalf("the registry holds the bytes, yet the step failed: %v\n%s", err, out)
+		}
+		if n := len(f.calls("publish " + flaky + "@")); n != 1 {
+			t.Errorf("want the one publish that landed, got %d", n)
+		}
+		if n := len(f.calls("over " + flaky + "@")); n != 1 {
+			t.Errorf("want one retry refused as a publish over the version, got %d", n)
+		}
+		if !strings.Contains(out, "::notice::npm says "+flaky+"@1.43.0 is already published, but npm view does not show it yet") ||
+			!strings.Contains(out, "::notice::npm publish of "+flaky+"@1.43.0 exited 1, but npm holds these exact bytes: published.") {
+			t.Errorf("no notice for the lagging view and the publish that landed:\n%s", out)
+		}
+		if n := len(f.calls("publish ")); n != 7 {
+			t.Errorf("want the seven observer packages published, got %d", n)
+		}
+	})
+
+	t.Run("a view that never shows a version npm says it holds fails clearly", func(t *testing.T) {
+		f := newPubFixture(t, "v1.43.0")
+		f.mustRun("fetch", nil)
+		f.mustRun("verify", nil)
+		out, _, err := f.run("npm", map[string]string{
+			"STUB_NPM_PUT_THEN_FAIL": flaky, "STUB_NPM_VIEW_LAG": flaky + ":99",
+			"NPM_PUBLISH_RETRY_WAITS": "0 0 0", "NPM_VIEW_LAG_WAITS": "0 0",
+		})
+		if err == nil {
+			t.Fatalf("a version npm view never showed passed:\n%s", out)
+		}
+		if !strings.Contains(out, "::error::npm says "+flaky+"@1.43.0 is already published, but npm view still does not show it") ||
+			strings.Contains(out, "a retry cannot change that") {
+			t.Errorf("the error does not say the view lags:\n%s", out)
+		}
+		// One view after each failed publish, then one per lag wait.
+		if n := len(f.calls("lagged " + flaky + "@")); n != 4 {
+			t.Errorf("want 4 views of the lagging version (two after the publishes, two waits), got %d", n)
+		}
+		if n := len(f.calls("publish ")); n != 3 {
+			t.Errorf("want only the packages up to it published, got %d", n)
+		}
+	})
+
+	t.Run("a wait that is not a number of seconds is refused", func(t *testing.T) {
+		f := newPubFixture(t, "v1.43.0")
+		f.mustRun("fetch", nil)
+		f.mustRun("verify", nil)
+		if out, _, err := f.run("npm", map[string]string{"NPM_PUBLISH_RETRY_WAITS": "30 2m"}); err == nil || !strings.Contains(out, "2m is not a number of seconds") {
+			t.Errorf("a malformed wait was accepted: %v\n%s", err, out)
+		}
+		if out, _, err := f.run("npm", map[string]string{"NPM_VIEW_LAG_WAITS": "10 1h"}); err == nil || !strings.Contains(out, "NPM_VIEW_LAG_WAITS: 1h is not a number of seconds") {
+			t.Errorf("a malformed view wait was accepted: %v\n%s", err, out)
+		}
+		if n := len(f.calls("publish ")); n != 0 {
+			t.Errorf("published %d packages with a malformed wait", n)
+		}
 	})
 
 	t.Run("the failure fallback lists the hand publish in dependency order", func(t *testing.T) {
@@ -1530,5 +1708,103 @@ func TestNpmPackCheck(t *testing.T) {
 	out, err := build(t, true)
 	if err == nil || !strings.Contains(out, "lacks bin/superbased.js") {
 		t.Fatalf("superbased packed without bin/superbased.js passed: %v\n%s", err, out)
+	}
+}
+
+// TestPublishPypiSecondAttempt (v1.49.2, D2-12): a failed PyPI upload, most
+// often a Sigstore or PyPI outage, is tried once more after a wait, in a job
+// of its own because the PyPI action does not support a second run in one
+// job. The first attempt's upload step continues on error and says so in a
+// job output; the second attempt runs exactly then, repeats the first
+// attempt's steps byte for byte (the action still signs every file before it
+// uploads any, so nothing reaches PyPI without its attestation), and fails
+// the run when it fails too.
+func TestPublishPypiSecondAttempt(t *testing.T) {
+	doc, raw := loadPublishWorkflow(t)
+	var extra struct {
+		Jobs map[string]struct {
+			Outputs map[string]string `yaml:"outputs"`
+			Steps   []struct {
+				ID              string `yaml:"id"`
+				ContinueOnError any    `yaml:"continue-on-error"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &extra); err != nil {
+		t.Fatal(err)
+	}
+	continues := func(job, id string) any {
+		for _, s := range extra.Jobs[job].Steps {
+			if s.ID == id {
+				return s.ContinueOnError
+			}
+		}
+		t.Fatalf("%s has no step %s", job, id)
+		return nil
+	}
+	for _, c := range []struct{ first, pre, retry, rpre string }{
+		{"pypi", "pypi", "pypi_retry", "pypi_retry"},
+		{"pypi_sdk", "pypi_sdk", "pypi_sdk_retry", "pypi_sdk_retry"},
+	} {
+		up := c.pre + "_upload"
+		if v := continues(c.first, up); v != true {
+			t.Errorf("%s: continue-on-error is %v, want true (the failure goes to %s)", up, v, c.retry)
+		}
+		if v := continues(c.retry, c.rpre+"_upload"); v != nil {
+			t.Errorf("%s_upload: continue-on-error is %v; the second attempt must fail the run", c.rpre, v)
+		}
+		if got, want := extra.Jobs[c.first].Outputs["upload"], "${{ steps."+up+".outcome }}"; got != want {
+			t.Errorf("the %s job's output upload is %q, want %q", c.first, got, want)
+		}
+		// The first attempt names the hand-off between its upload and its
+		// fallback, and only when the upload failed.
+		fj := doc.Jobs[c.first]
+		h := publishStep(t, doc, c.pre+"_handoff")
+		if h.If != "steps."+up+".outcome == 'failure'" || !strings.Contains(h.Run, "::warning::") || !strings.Contains(h.Run, c.retry) {
+			t.Errorf("%s_handoff: if %q, run %q", c.pre, h.If, h.Run)
+		}
+		if a, b, f := publishStepIndex(fj, up), publishStepIndex(fj, c.pre+"_handoff"), publishStepIndex(fj, c.pre+"_fallback"); a >= b || b >= f {
+			t.Errorf("%s: the hand-off is at %d, want between the upload (%d) and the fallback (%d)", c.first, b, a, f)
+		}
+		// The second attempt: after the first, exactly when its upload
+		// failed, never after a cancel.
+		rj := doc.Jobs[c.retry]
+		if n := needsOf(rj); len(n) != 2 || !contains(n, "plan") || !contains(n, c.first) {
+			t.Errorf("the %s job needs %v, want [plan %s]", c.retry, n, c.first)
+		}
+		if want := "${{ !cancelled() && needs." + c.first + ".outputs.upload == 'failure' }}"; rj.If != want {
+			t.Errorf("the %s job runs on %q, want %q", c.retry, rj.If, want)
+		}
+		if strings.Contains(raw, "needs: [plan, "+c.retry+"]") || strings.Contains(raw, "needs."+c.retry+".outputs") {
+			t.Errorf("a job chains after %s: the second attempt is the last", c.retry)
+		}
+		// It waits first, a bounded number of seconds.
+		w := publishStep(t, doc, c.rpre+"_wait")
+		secs, err := strconv.Atoi(w.Env["WAIT"])
+		if err != nil || secs < 60 || secs > 900 {
+			t.Errorf("%s_wait waits %q seconds, want a number from 60 to 900", c.rpre, w.Env["WAIT"])
+		}
+		if !strings.Contains(w.Run, `sleep "${WAIT}"`) {
+			t.Errorf("%s_wait does not sleep WAIT seconds: %q", c.rpre, w.Run)
+		}
+		if a, b := publishStepIndex(rj, c.rpre+"_wait"), publishStepIndex(rj, c.rpre+"_fetch"); a < 1 || a >= b {
+			t.Errorf("%s: the wait is at %d, want after the checkout and before the fetch (%d)", c.retry, a, b)
+		}
+		cmd := exec.Command("bash", "-c", w.Run)
+		cmd.Env = append(os.Environ(), "WAIT=0")
+		if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "::notice::") {
+			t.Errorf("%s_wait with WAIT=0: %v\n%s", c.rpre, err, out)
+		}
+		// The same fetch, verify, upload and fallback as the first attempt.
+		for _, suf := range []string{"fetch", "verify", "upload", "fallback"} {
+			a, b := publishStep(t, doc, c.pre+"_"+suf), publishStep(t, doc, c.rpre+"_"+suf)
+			if a.Name != b.Name || a.Uses != b.Uses || a.Run != b.Run || a.If != b.If ||
+				!reflect.DeepEqual(a.Env, b.Env) || !reflect.DeepEqual(a.With, b.With) {
+				t.Errorf("%s_%s differs from %s_%s: the second attempt must repeat the first", c.rpre, suf, c.pre, suf)
+			}
+		}
+		if !reflect.DeepEqual(fj.Permissions, rj.Permissions) {
+			t.Errorf("the %s job's permissions %v differ from %s's %v", c.retry, rj.Permissions, c.first, fj.Permissions)
+		}
 	}
 }

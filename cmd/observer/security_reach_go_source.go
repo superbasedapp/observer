@@ -157,7 +157,7 @@ var (
 	errReachSourceNotSelected = fmt.Errorf("the %s component is not selected: add it under [components] (observer components status)", reachGoComponent)
 	errReachSourceNotOptedIn  = errors.New("this project is not opted in to the Go source check: you run `observer security scan reach enable` (or use the Scanners card); an agent cannot")
 	errReachSourceNoDatabase  = errors.New("the Go OSV database is not installed: accept and refresh the databases first (`observer security scan db accept`, `observer security scan --refresh-db`)")
-	errReachSourceNoScanner   = errors.New("osv-scanner is not installed: the Go source check runs osv-scanner's call analysis (`observer security scan install-osv-scanner` shows how to install it)")
+	errReachSourceNoScanner   = errors.New("osv-scanner is not installed: the Go source check runs osv-scanner's call analysis (`observer security scan install-osv-scanner` installs the pinned release)")
 )
 
 // reachSourceIsolationRefusal is the refusal of a run with no isolation
@@ -187,7 +187,7 @@ func (e *depsScanEnv) runReachSource(ctx context.Context, opts reachSourceOption
 		return rep, errReachSourceNoDatabase
 	}
 	probe := reachSourceHooks.newRunner(nil)
-	bin, ok := resolveBin(probe, osvscanner.Spec)
+	bin, ok := osvscanner.ResolveBinary(probe, osvInstalledPath())
 	if !ok {
 		return rep, errReachSourceNoScanner
 	}

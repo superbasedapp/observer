@@ -116,10 +116,10 @@ func TestSelfApprovalSDKSandboxLimitsBodySources(t *testing.T) {
 		sh("curl --variable from a file on the keys route", `curl -X PUT `+keys+` --variable k@patch.json -d '{"patches":[]}'`, "R-165", DecisionDeny),
 		sh("curl --variable set inline", `curl -X PUT `+editor+` --variable body='{"apps":1}' -d '{"home_mode":"tmpfs"}'`, "", 0),
 		// curl -K/--config: options (a method, a body) from a file.
-		sh("curl -K with a GET-looking line", `curl -K req.cfg `+editor, "R-165", DecisionDeny),
-		sh("curl --config= with a GET-looking line", `curl --config=req.cfg `+editor, "R-165", DecisionDeny),
-		sh("curl -K - from a heredoc", "curl -K - <<EOF\nurl = \""+editor+"\"\nrequest = PUT\ndata = \"@cfg.json\"\nEOF", "R-165", DecisionDeny),
-		sh("curl -K on the keys route", `curl --config req.cfg `+keys, "R-165", DecisionDeny),
+		sh("curl -K with a GET-looking line", `curl -K req.cfg `+editor, "R-152", DecisionDeny),
+		sh("curl --config= with a GET-looking line", `curl --config=req.cfg `+editor, "R-152", DecisionDeny),
+		sh("curl -K - from a heredoc", "curl -K - <<EOF\nurl = \""+editor+"\"\nrequest = PUT\ndata = \"@cfg.json\"\nEOF", "R-152", DecisionDeny),
+		sh("curl -K on the keys route", `curl --config req.cfg `+keys, "R-152", DecisionDeny),
 		sh("curl -q is a GET", `curl -q `+editor, "", 0),
 		// A short cluster that ends in -d.
 		sh("curl -sd raising an app limit", `curl -sd '{"apps":{"boxes_at_once":50}}' -X PUT `+editor, "R-165", DecisionDeny),
@@ -153,7 +153,7 @@ func TestSelfApprovalSDKSandboxLimitsBodySources(t *testing.T) {
 		ps("Invoke-RestMethod with PSDefaultParameterValues", `$PSDefaultParameterValues['Invoke-RestMethod:Method']='Put'; Invoke-RestMethod -Uri `+editor+` -Body '{"home_mode":"tmpfs"}'`, "R-165", DecisionDeny),
 		ps("Invoke-RestMethod GET is a read", `Invoke-RestMethod -Uri `+editor, "", 0),
 		// wget: --config, -e and its option prefixes.
-		sh("wget --config", `wget --config=req.rc `+editor, "R-165", DecisionDeny),
+		sh("wget --config", `wget --config=req.rc `+editor, "R-152", DecisionDeny),
 		sh("wget -e with the app block", `wget -e method=PUT -e 'bodydata={"apps":{"backend":"sandhold"}}' `+editor, "R-165", DecisionDeny),
 		sh("wget -e without the app block", `wget -e method=PUT -e 'bodydata={"home_mode":"tmpfs"}' `+editor, "", 0),
 		sh("wget option prefixes with the app block", `wget --meth=PUT --body-d='{"apps":{"backend":"sandhold"}}' `+editor, "R-165", DecisionDeny),

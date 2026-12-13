@@ -14,7 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/marmutapp/superbased-observer/internal/fsatomic"
 	"github.com/marmutapp/superbased-observer/internal/secassess"
 )
 
@@ -714,7 +713,7 @@ func (s *Store) write(f file, keepID string) error {
 			return err
 		}
 	}
-	return fsatomic.WriteFile(s.path, data, fsatomic.Options{TempPattern: ".secassess-*.tmp"})
+	return writeFileAtomic(s.path, data, ".secassess-*.tmp")
 }
 
 // All returns every recorded run, oldest first. An unreadable record holds

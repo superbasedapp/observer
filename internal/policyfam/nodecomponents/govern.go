@@ -46,6 +46,10 @@ const (
 type Facts struct {
 	// Managed: a managed-tenancy enrolment (govern ConsentMode managed).
 	Managed bool
+	// OwnerManaged: the organization is the developer's own (a personal
+	// organization, managed by its owner; govern.Grant.OwnerManaged). Its
+	// owner decides the components, as on an individual node.
+	OwnerManaged bool
 	// Live: the enrolment grant is in force for this identity
 	// (internal/govern.Resolve says so: not expired, key pin and identity
 	// match, not offboarded).
@@ -72,6 +76,7 @@ type sourceRule struct {
 // sourceRules is the ordered table (CLAUDE.md #5), one test row each.
 var sourceRules = []sourceRule{
 	{name: "not a managed enrolment", source: SourceLocal, match: func(f Facts) bool { return !f.Managed }},
+	{name: "the developer's own organization (owner-managed)", source: SourceLocal, match: func(f Facts) bool { return f.OwnerManaged }},
 	{name: "grant not live (expired, identity changed, offboarded)", source: SourceDormant, match: func(f Facts) bool { return !f.Live }},
 	{name: "grant lacks components.govern", source: SourceUnauthorized, match: func(f Facts) bool { return !f.Authorized }},
 	{name: "current verified policy", source: SourcePolicy, match: func(f Facts) bool { return f.HavePolicy }},
@@ -94,10 +99,11 @@ func SelectSource(f Facts) (Source, string) {
 // signature, key-pin and generation checks of the policy-resource rail and
 // of the grant live outside this pure package).
 type Inputs struct {
-	// Managed, Live and Authorized: see Facts.
-	Managed    bool
-	Live       bool
-	Authorized bool
+	// Managed, OwnerManaged, Live and Authorized: see Facts.
+	Managed      bool
+	OwnerManaged bool
+	Live         bool
+	Authorized   bool
 	// Current is the current verified policy, or nil.
 	Current *PolicySpec
 	// LastKnownGood is the last policy that verified, or nil.
@@ -140,6 +146,7 @@ type Outcome struct {
 func Govern(in Inputs) Outcome {
 	f := Facts{
 		Managed:           in.Managed,
+		OwnerManaged:      in.OwnerManaged,
 		Live:              in.Live,
 		Authorized:        in.Authorized,
 		HavePolicy:        in.Current != nil,

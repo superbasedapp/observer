@@ -24,7 +24,7 @@ func boxFindings(n int) []BoxFinding {
 func TestPrepareSARIFBoxKeepsEveryResult(t *testing.T) {
 	for _, n := range []int{1, 1000, 1001, 1500, 12000} {
 		t.Run(fmt.Sprintf("%d findings", n), func(t *testing.T) {
-			data, total, unwritable := BoxSARIF([]BoxStepResult{{Step: BoxSAST, Status: BoxStatusFound, Engine: "opengrep", Findings: boxFindings(n)}})
+			data, total, unwritable := BoxSARIF([]BoxStepResult{{Step: BoxSAST, Status: BoxStatusFound, Engine: "opengrep", Findings: boxFindings(n)}}, nil)
 			if total != n || unwritable != 0 {
 				t.Fatalf("BoxSARIF wrote %d (unwritable %d), want %d", total, unwritable, n)
 			}

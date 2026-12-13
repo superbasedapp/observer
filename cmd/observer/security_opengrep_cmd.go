@@ -94,7 +94,7 @@ func openCodeEnv(ctx context.Context, configPath string) (*codeEnv, error) {
 		return nil, err
 	}
 	e := &codeEnv{cfg: cfg, resolved: resolved, st: store.New(database), secDir: secposture.LayoutFor(resolved).Dir, cleanup: cleanup, snap: componentSnapshotForConfig(cfg), configPath: configPath}
-	if lk := managedTenancyLookup(e.st); lk != nil {
+	if lk := codeSecurityManagedLookup(e.st); lk != nil {
 		e.managed = lk()
 	}
 	cs := codeRulesStore(resolved)

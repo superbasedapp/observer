@@ -123,8 +123,11 @@ drift	-	docs/openapi/,docs/adapter-parity.md,docs/adapter-settings-reference.md,
 #   change that touches only a dated doc runs this check alone. git-index: the
 #   generator lists the folders with git ls-files.
 drift:docs-index	-	docs/plans/,docs/audits/,docs/handovers/,tools/docsindexgen/,Makefile.private,go:./tools/docsindexgen	git-index	15	make verify-docs-index
-# website-tests: ci-private.yml's website worker tests.
-website-tests	-	website/	node	60	node --test --test-reporter=spec website/tools/test/*.test.mjs
+# website-tests: ci-private.yml's website worker tests. CHANGELOG.md:
+#   accuracy-download-pending.test.mjs reads its newest dated heading, and a
+#   carried gate narrows a CHANGELOG-only change (v1.49.2 lane RELCI round 3;
+#   cipkgs' TestCommandRowsDeclareTheRootFilesTheyRead).
+website-tests	-	website/,CHANGELOG.md	node	60	node --test --test-reporter=spec website/tools/test/*.test.mjs
 # harness-gateway: the hosted assistant's harness sidecar suite (the release
 #   workflow's harness image job, npm-release.yml: npm ci, then npm test). It
 #   includes the e2e tests that drive the pinned claude-agent-sdk CLI, the
@@ -258,7 +261,11 @@ drift:readmes	-	docs/distribution/,npm/observer/README.md,npm/superbased/README.
 #   cannot answer (a cloud worker's allowlist proxy answers it 403), the
 #   public repository's tags over git ls-remote on github.com, then runs
 #   website/tools/accuracy-check.mjs over the site and its canonical sources.
-website-accuracy	-	website/,CHANGELOG.md,CLAUDE.md,docs/mcp-tools.md,internal/intelligence/cost/pricing.go,npm/observer/,pypi/observer/README.md,vscode/README.md,vscode/package.json,vscode/walkthroughs/,scripts/ci/website-accuracy.sh	node	30	bash scripts/ci/website-accuracy.sh
+#   README.md and docs/distribution/README-body.md are Check B4's files: a
+#   carried gate narrows a change to either (D2-15 for the root README), so
+#   the row must name them (v1.49.2 lane RELCI round 3, review M1; cipkgs'
+#   TestWebsiteAccuracyRowDeclaresWhatTheCheckReads).
+website-accuracy	-	website/,CHANGELOG.md,CLAUDE.md,README.md,docs/distribution/README-body.md,docs/mcp-tools.md,internal/intelligence/cost/pricing.go,npm/observer/,pypi/observer/README.md,vscode/README.md,vscode/package.json,vscode/walkthroughs/,scripts/ci/website-accuracy.sh	node	30	bash scripts/ci/website-accuracy.sh
 # model-pricing-pg: ci-private.yml's model-pricing-pg job (the model-pricing
 #   module's ./internal/observerexport/... against a live PostgreSQL,
 #   failing on a PRICING_DSN skip), in scripts/ci/model-pricing-pg.sh with a

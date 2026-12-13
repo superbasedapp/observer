@@ -58,13 +58,15 @@ export type ConfigMigrateReply = {
   skip_reason: string;
   from_version: number;
   to_version: number;
-  changes: { kind: string; from?: string; to?: string; note?: string }[];
+  changes: { kind: string; from?: string; to?: string; item?: string; note?: string }[];
 };
 
 /** migrateChangeWords renders one change as the CLI does. */
 export function migrateChangeWords(c: ConfigMigrateReply["changes"][number]): string {
-  if (c.kind === "rename") return `${c.from} -> ${c.to}${c.note ? ` (${c.note})` : ""}`;
-  if (c.kind === "remove") return `${c.from} removed${c.note ? ` (${c.note})` : ""}`;
+  const why = c.note ? ` (${c.note})` : "";
+  if (c.kind === "rename") return `${c.from} -> ${c.to}${why}`;
+  if (c.kind === "remove") return `${c.from} removed${why}`;
+  if (c.kind === "remove-item") return `${c.item} removed from ${c.from}${why}`;
   return c.note ?? c.kind;
 }
 
@@ -74,3 +76,15 @@ export function migrateNeeded(r: ConfigMigrateReply): boolean {
 }
 
 export type ServiceCapture = { command: string; output: string; exit_code: number };
+
+/** GET /api/service/status: the capture, or available=false with the reason
+ *  where this machine has no service manager Observer can use (a normal
+ *  state, answered 200 since v1.49.2; an older daemon answered 409 and sends
+ *  no available field). */
+export type ServiceStatus = ServiceCapture & { available?: boolean; code?: string; reason?: string };
+
+/** serviceManagerMissing reports a status answer that says there is no
+ *  service manager here; an older daemon's answer (no field) is not one. */
+export function serviceManagerMissing(s: ServiceStatus | null | undefined): boolean {
+  return s?.available === false;
+}

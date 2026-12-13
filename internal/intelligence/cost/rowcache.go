@@ -31,6 +31,22 @@ import (
 // returned. The dedup/reconcile/price steps then run unchanged on a private
 // copy — cached slices are never handed out.
 //
+// OPEN UNTIL (v1.49.2, lane WATCHPROJ D2-7). The dashboard bounds most windows
+// with Until = time.Now() taken when the request starts, so a key holding the
+// exact Until never matched the next request, or even the next panel of the
+// same page a second later: the Projects page read its 30-day window three
+// times in a row at 4.1-4.3 s each on a seeded store. A bounded window whose
+// Until is no older than rowCacheOpenUntilSlack is now keyed as open-ended: it
+// is read with the same SQL text and an upper bound past every stored
+// timestamp (rowCacheOpenUntilBound), so the plan and the row order are the
+// ones the request's own SQL gets, and each request cuts the rows at its own
+// Until in memory (timestamp < until, the SQL's own comparison). The result is
+// exact for the same reason the suffix filter is: the fingerprint moves on any
+// insert or delete, so the cached rows are the rows the table holds. A window
+// that ended earlier (a report on a past month) keeps an exact-Until key, so
+// it never reads the rows after it. An all-time read keeps its exact key too:
+// its plan, and so its row order, is the one the allTime flag separates.
+//
 // FRESHNESS. An entry is reused only while ALL of:
 //   - the data fingerprint is unchanged: MAX(rowid) and COUNT(*) of
 //     api_turns, token_usage and sessions, plus MAX(rowid) of projects. Any
@@ -114,8 +130,23 @@ func loadRowFingerprint(ctx context.Context, db *sql.DB) (rowFingerprint, bool) 
 	return fp, true
 }
 
+// rowCacheOpenUntilSlack is how far before now a bounded window's Until may
+// lie and still be read open-ended (see the OPEN UNTIL paragraph above). A
+// minute covers a request whose Until was taken when it started and whose
+// panels load over the next seconds.
+const rowCacheOpenUntilSlack = time.Minute
+
+// rowCacheOpenUntil is rowCacheKey.until for a window read open-ended.
+const rowCacheOpenUntil = "open"
+
+// rowCacheOpenUntilBound is the Until an open-ended read binds: later than
+// any timestamp a row can carry (every stored timestamp starts with a year
+// below 9999), so the read returns every row from since on.
+var rowCacheOpenUntilBound = time.Date(9999, time.December, 31, 23, 59, 59, 999999999, time.UTC)
+
 // rowCacheKey is one loader query shape: everything that goes into the SQL
-// except the window's lower bound. allTime separates "no lower bound" loads
+// except the window's lower bound, and except its upper bound for a window
+// read open-ended (until == rowCacheOpenUntil). allTime separates "no lower bound" loads
 // (planned as a plain table scan, i.e. rowid order) from bounded ones
 // (planned through the timestamp index, i.e. timestamp order), so a filtered
 // suffix is only ever taken from an entry with the same row order.
@@ -149,6 +180,9 @@ type rowCache struct {
 	now func() time.Time
 	// afterFunc schedules the expiry sweep; nil means time.AfterFunc.
 	afterFunc func(time.Duration, func()) *time.Timer
+	// maxRows is the largest result kept; 0 means rowCacheMaxRows (tests
+	// lower it).
+	maxRows int
 }
 
 func (c *rowCache) clock() time.Time {
@@ -191,28 +225,39 @@ func (c *rowCache) sweep() {
 }
 
 // load returns the loader's rows for since, from the cache when a fresh entry
-// covers the window and from load() otherwise. The returned slice is always a
-// private copy the caller may mutate.
-func (c *rowCache) load(k rowCacheKey, since time.Time, fp rowFingerprint, load func() ([]rawRow, error)) ([]rawRow, error) {
+// covers the window and from load() otherwise. For an open-ended key the rows
+// are also cut at until (an exact-Until key's load already bound it in SQL).
+// The returned slice is always a private copy the caller may mutate.
+func (c *rowCache) load(k rowCacheKey, since, until time.Time, fp rowFingerprint, load func() ([]rawRow, error)) ([]rawRow, error) {
 	sinceStr := ""
 	if !since.IsZero() {
 		sinceStr = since.UTC().Format(time.RFC3339Nano)
+	}
+	untilStr := ""
+	if k.until == rowCacheOpenUntil {
+		untilStr = until.UTC().Format(time.RFC3339Nano)
 	}
 	s := c.slot(k)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := c.clock()
 	if s.valid && s.fp == fp && !now.Before(s.at) && now.Sub(s.at) < rowCacheTTL && s.since <= sinceStr {
-		return filterRowsSince(s.rows, sinceStr), nil
+		return filterRowsWindow(s.rows, sinceStr, untilStr), nil
 	}
 	rows, err := load()
 	if err != nil {
 		s.valid, s.rows = false, nil
 		return nil, err
 	}
-	if len(rows) > rowCacheMaxRows {
+	maxRows := c.maxRows
+	if maxRows == 0 {
+		maxRows = rowCacheMaxRows
+	}
+	if len(rows) > maxRows {
 		s.valid, s.rows = false, nil
-		return rows, nil
+		// Not kept, so these rows are this call's alone: an open-ended read
+		// is cut at the request's Until in place, without a copy.
+		return cutRowsUntil(rows, untilStr), nil
 	}
 	s.valid, s.since, s.rows, s.fp, s.at = true, sinceStr, rows, fp, now
 	after := c.afterFunc
@@ -220,35 +265,59 @@ func (c *rowCache) load(k rowCacheKey, since time.Time, fp rowFingerprint, load 
 		after = time.AfterFunc
 	}
 	after(rowCacheTTL+time.Second, c.sweep)
-	return filterRowsSince(rows, sinceStr), nil
+	return filterRowsWindow(rows, sinceStr, untilStr), nil
 }
 
-// filterRowsSince copies the rows whose timestamp is >= sinceStr, in order.
-// The comparison is Go's byte-wise string order, which is exactly SQLite's
-// BINARY collation on the TEXT timestamp column the SQL filter compares.
-func filterRowsSince(rows []rawRow, sinceStr string) []rawRow {
+// filterRowsWindow copies the rows whose timestamp is >= sinceStr and, when
+// untilStr is set, < untilStr, in order. An empty bound filters nothing. The
+// comparison is Go's byte-wise string order, which is exactly SQLite's BINARY
+// collation on the TEXT timestamp column the SQL filter compares.
+func filterRowsWindow(rows []rawRow, sinceStr, untilStr string) []rawRow {
+	keep := func(ts string) bool {
+		if sinceStr != "" && strings.Compare(ts, sinceStr) < 0 {
+			return false
+		}
+		return untilStr == "" || strings.Compare(ts, untilStr) < 0
+	}
 	n := len(rows)
-	if sinceStr != "" {
+	if sinceStr != "" || untilStr != "" {
 		n = 0
 		for i := range rows {
-			if strings.Compare(rows[i].ts, sinceStr) >= 0 {
+			if keep(rows[i].ts) {
 				n++
 			}
 		}
 	}
 	out := make([]rawRow, 0, n)
 	for i := range rows {
-		if sinceStr != "" && strings.Compare(rows[i].ts, sinceStr) < 0 {
-			continue
+		if keep(rows[i].ts) {
+			out = append(out, rows[i])
 		}
-		out = append(out, rows[i])
+	}
+	return out
+}
+
+// cutRowsUntil drops, in place, the rows whose timestamp is >= untilStr
+// (nothing when untilStr is empty), keeping the order. Only for rows no one
+// else holds: the backing array is reused.
+func cutRowsUntil(rows []rawRow, untilStr string) []rawRow {
+	if untilStr == "" {
+		return rows
+	}
+	out := rows[:0]
+	for i := range rows {
+		if strings.Compare(rows[i].ts, untilStr) < 0 {
+			out = append(out, rows[i])
+		}
 	}
 	return out
 }
 
 // rowCacheKeyFor builds the cache key for one loader kind, or reports that
-// this load shape is not cached.
-func rowCacheKeyFor(db *sql.DB, kind string, opts Options, since time.Time) (rowCacheKey, bool) {
+// this load shape is not cached. now is the cache's clock: a bounded window
+// whose Until is no older than rowCacheOpenUntilSlack before it is keyed
+// open-ended.
+func rowCacheKeyFor(db *sql.DB, kind string, opts Options, since, now time.Time) (rowCacheKey, bool) {
 	if len(opts.SessionIDs) > 0 {
 		return rowCacheKey{}, false
 	}
@@ -261,7 +330,11 @@ func rowCacheKeyFor(db *sql.DB, kind string, opts Options, since time.Time) (row
 		tool:        opts.Tool,
 		model:       opts.Model,
 	}
-	if !opts.Until.IsZero() {
+	switch {
+	case opts.Until.IsZero():
+	case !since.IsZero() && !opts.Until.Before(now.Add(-rowCacheOpenUntilSlack)):
+		k.until = rowCacheOpenUntil
+	default:
 		k.until = opts.Until.UTC().Format(time.RFC3339Nano)
 	}
 	return k, true

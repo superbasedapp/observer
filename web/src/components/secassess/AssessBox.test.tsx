@@ -403,6 +403,30 @@ test("a box step that says how many files were copied shows the server's words b
   assert.doesNotMatch(t, banned);
 });
 
+test("a box run with files that were not unpacked lists them under their spelled-out names and says it is incomplete; one with none shows nothing new", () => {
+  const unscanned = {
+    total: 3,
+    words: "The assessment is incomplete: 3 files of the repository were not scanned.",
+    note: "Only the first 2 are listed by name; the other 1 are counted and not named.",
+    files: [
+      { name: "src/a<U+005C>b.py", why: "its name holds a backslash" },
+      { name: "src/c<U+0001>d.py", why: "its name holds a control character or DEL" },
+    ],
+  };
+  const html = render(<AssessRunsList runs={[run({ box: boxRun({ unscanned }) })]} importAvailable={true} onReport={() => {}} />);
+  const t = text(html);
+  assert.match(html, /data-testid="assess-run-box-unscanned"/);
+  assert.match(t, /The assessment is incomplete: 3 files of the repository were not scanned\./);
+  // The names are the server's spelled-out ones, printed as text (never as markup).
+  assert.match(html, /<code[^>]*>src\/a&lt;U\+005C&gt;b\.py<\/code>: its name holds a backslash\./);
+  assert.match(html, /<code[^>]*>src\/c&lt;U\+0001&gt;d\.py<\/code>: its name holds a control character or DEL\./);
+  assert.match(t, /Only the first 2 are listed by name; the other 1 are counted and not named\./);
+  assert.match(t, /The assessment is incomplete\. /); // the end line says it too
+  const none = render(<AssessRunsList runs={[run({ box: boxRun() })]} importAvailable={true} onReport={() => {}} />);
+  assert.doesNotMatch(none, /assess-run-box-unscanned/);
+  assert.doesNotMatch(text(none), /incomplete/);
+});
+
 test("a box the sandbox did not report deleted points the person to the leftover list", () => {
   const html = render(<AssessRunsList runs={[run({ box: boxRun({ boxes_gone: false, box_leftover: true }) })]} importAvailable={true} onReport={() => {}} />);
   const t = text(html);

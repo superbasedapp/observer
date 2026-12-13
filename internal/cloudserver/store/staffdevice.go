@@ -38,10 +38,15 @@ const (
 	// StaffDeviceInterval is the polling interval the CLI is told; a poll
 	// sooner than this (less a second of slack) is answered slow_down.
 	StaffDeviceInterval = 3 * time.Second
-	// StaffDeviceMaxLive bounds the sign-ins waiting on the staff console
-	// (staff are few; nothing legitimate starts more), and
-	// StaffDeviceMaxLivePerNetwork those one network may have waiting.
-	StaffDeviceMaxLive           = 50
+	// StaffDeviceMaxLive bounds the sign-ins waiting on the staff console,
+	// and StaffDeviceMaxLivePerNetwork those one network may have waiting.
+	// The start route is unauthenticated, so the global bound is set well
+	// above what staff use: at 50 (the fork's value) ten networks could hold
+	// every slot and lock staff out of the CLI (fork review CLD-1 NIT); at
+	// 1000 it takes 200, and a waiting row costs one small row for 10
+	// minutes. User codes stay unguessable at this count: a lookup needs a
+	// signed-in staff session and hits 1000 in 20^8.
+	StaffDeviceMaxLive           = 1000
 	StaffDeviceMaxLivePerNetwork = 5
 	// staffDeviceSweepBatch bounds the expired grants one start removes.
 	staffDeviceSweepBatch = 100

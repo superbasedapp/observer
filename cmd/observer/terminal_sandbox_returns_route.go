@@ -27,9 +27,11 @@ import (
 // sandboxed runs" panel's routes (lane RETURNS, audit items H6 and L1):
 // one owner-local list of the work sandboxed runs brought back (a hosted
 // run's saved diff, a local copy run's returned commits, a worktree run's
-// kept branch), a read-only preview of a saved diff, and three actions, each
-// the person's click: open a saved diff as a branch, remove a saved diff,
-// remove a local copy. Every route is Local and answers 404 while the
+// kept branch), a read-only preview of a saved diff, and the actions, each
+// the person's click: open a saved diff as a branch or apply it to its folder
+// (the branch route with "apply": true, v1.49.2), finish a run in a remote
+// box so its diff comes back (terminal_sandbox_returns_finish.go), remove a
+// saved diff, remove a local copy. Every route is Local and answers 404 while the
 // sandbox module is off; the actions need the confirm token, and guard rule
 // R-165 denies an agent's POST to any of them (rules_selfapproval.go), so an
 // agent cannot apply its own diff or remove the copy that holds its work.
@@ -146,19 +148,28 @@ func sandboxReturnsRoutes(configPath string) []dashapi.ExtraRoute {
 			h(w, r, obs, managed)
 		}
 	}
-	action := func(do func(ctx context.Context, observerDir, managedRoot, id string) (any, int, error)) http.HandlerFunc {
+	type actionFunc = func(ctx context.Context, observerDir, managedRoot, id string) (any, int, error)
+	// actionOr is one action route; onApply, when set, is what the body's
+	// "apply": true asks for instead (the branch route's "Apply to my
+	// folder": straight in when the folder is clean, else the branch).
+	actionOr := func(do, onApply actionFunc) http.HandlerFunc {
 		return gate(func(w http.ResponseWriter, r *http.Request, obs, managed string) {
 			if !hostedConfirmed(w, r) {
 				return
 			}
 			var body struct {
-				Run string `json:"run"`
+				Run   string `json:"run"`
+				Apply bool   `json:"apply"`
 			}
 			if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil || strings.TrimSpace(body.Run) == "" {
 				http.Error(w, "a run id is required", http.StatusBadRequest)
 				return
 			}
-			out, code, err := do(r.Context(), obs, managed, strings.TrimSpace(body.Run))
+			act := do
+			if body.Apply && onApply != nil {
+				act = onApply
+			}
+			out, code, err := act(r.Context(), obs, managed, strings.TrimSpace(body.Run))
 			if err != nil {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(code)
@@ -169,6 +180,7 @@ func sandboxReturnsRoutes(configPath string) []dashapi.ExtraRoute {
 			_ = json.NewEncoder(w).Encode(out)
 		})
 	}
+	action := func(do actionFunc) http.HandlerFunc { return actionOr(do, nil) }
 	return []dashapi.ExtraRoute{
 		{Pattern: "GET " + sandboxReturnsPath, Capability: dashapi.CapabilityLocal, Handler: gate(func(w http.ResponseWriter, r *http.Request, obs, managed string) {
 			tok := hostedConfirmToken(w, r)
@@ -191,7 +203,9 @@ func sandboxReturnsRoutes(configPath string) []dashapi.ExtraRoute {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(map[string]any{"run": run, "text": text, "cut": cut, "files": hostedDiffFiles(r.Context(), obs, run)})
 		})},
-		{Pattern: "POST " + sandboxReturnsBranchPath, Capability: dashapi.CapabilityLocal, Handler: action(openHostedDiffBranch)},
+		{Pattern: "POST " + sandboxReturnsBranchPath, Capability: dashapi.CapabilityLocal, Handler: actionOr(openHostedDiffBranch, applyHostedDiff)},
+		// Finish and bring the changes back (terminal_sandbox_returns_finish.go).
+		{Pattern: "POST " + sandboxReturnsFinishPath, Capability: dashapi.CapabilityLocal, Handler: action(finishHostedRun)},
 		{Pattern: "POST " + sandboxReturnsRemoveDiffPath, Capability: dashapi.CapabilityLocal, Handler: action(removeHostedDiff)},
 		{Pattern: "POST " + sandboxReturnsRemoveCopyPath, Capability: dashapi.CapabilityLocal, Handler: action(func(ctx context.Context, obs, managed, id string) (any, int, error) {
 			v, err := removeSandboxCopy(ctx, obs, managed, id)
@@ -355,6 +369,34 @@ func openHostedDiffBranch(ctx context.Context, observerDir, _, run string) (any,
 		return offer, http.StatusConflict, errors.New("the folder the files were sent from is not recorded")
 	}
 	res, err := sandboxOpenDiffBranch(ctx, rec.Root, diffPath, run, rec.Base.Commit)
+	if err != nil {
+		return offer, http.StatusConflict, err
+	}
+	return res, http.StatusOK, nil
+}
+
+// applyHostedDiff is "Apply to my folder" (the branch route with "apply":
+// true): the same facts as "Open as a branch" decide whether the diff's
+// start is a commit; then the changes go straight into the folder when it is
+// clean and at that commit, else they open as the branch and the folder is
+// not touched (sandboxApplyDiff).
+func applyHostedDiff(ctx context.Context, observerDir, _, run string) (any, int, error) {
+	if !returnsRunIDOK(run) {
+		return nil, http.StatusBadRequest, errors.New("a run id is required")
+	}
+	diffPath, _ := hostedDiffPaths(observerDir, run)
+	offer := map[string]string{"apply_command": workspace.DiffApplyCommand(diffPath), "path": diffPath}
+	rec, ok := readHostedDiffRecord(observerDir, run)
+	if !ok {
+		return offer, http.StatusConflict, errors.New("this diff was saved without the facts that say which commit it starts from, so it is not applied for you; apply the file yourself")
+	}
+	if v := workspace.DecideDiffBase(rec.Base.facts()); !v.Exact {
+		return offer, http.StatusConflict, errors.New("it is not applied for you: " + v.Reason + "; apply the file yourself")
+	}
+	if !filepath.IsAbs(rec.Root) {
+		return offer, http.StatusConflict, errors.New("the folder the files were sent from is not recorded")
+	}
+	res, err := sandboxApplyDiff(ctx, rec.Root, diffPath, run, rec.Base.Commit)
 	if err != nil {
 		return offer, http.StatusConflict, err
 	}

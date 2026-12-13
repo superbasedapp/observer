@@ -99,6 +99,19 @@ var observerRouteVerbs = []observerRouteVerb{
 	{path: []string{"update", "auto-apply", "set"}, method: "PUT", route: "/api/update/auto-apply", flags: dashVerbFlags(true, nil, "--auto-apply")},
 	// R-165 and R-167 read the body (--data)
 	{path: []string{"sandbox", "config", "set"}, method: "PUT", route: "/api/terminal/sandbox/config", flags: dashVerbFlags(true, nil)},
+	// R-165/deny (GRD-S2, v1.49.2 lane GUARD): the Remote settings' verbs
+	// that open access. `standing-terminal revoke` only closes it, and the
+	// status verbs only read.
+	{path: []string{"remote", "add-device"}, method: "POST", route: "/api/remote/add-device", flags: dashVerbFlags(true, nil)},
+	{path: []string{"remote", "allow-terminal"}, method: "POST", route: "/api/remote/allow-terminal", flags: dashVerbFlags(true, nil, "--allow")},
+	{path: []string{"remote", "allow-terminal-view"}, method: "POST", route: "/api/remote/allow-terminal-view", flags: dashVerbFlags(true, nil, "--allow")},
+	{path: []string{"remote", "allow-takeover"}, method: "POST", route: "/api/remote/allow-remote-takeover", flags: dashVerbFlags(true, nil, "--allow")},
+	{path: []string{"remote", "revoke-standing-on-takeover"}, method: "POST", route: "/api/remote/standing-revoke-on-takeover", flags: dashVerbFlags(true, nil, "--revoke")},
+	{path: []string{"remote", "standing-terminal", "mint"}, method: "POST", route: "/api/remote/standing-terminal/mint", flags: dashVerbFlags(true, nil)},
+	{path: []string{"remote", "tailscale", "serve"}, method: "POST", route: "/api/remote/tailscale/serve", flags: dashVerbFlags(true, nil)},
+	{path: []string{"remote", "tailscale", "operator-grant"}, method: "POST", route: "/api/remote/tailscale/operator-grant", flags: dashVerbFlags(true, nil)},
+	{path: []string{"remote", "tailscale", "login"}, method: "POST", route: "/api/remote/tailscale/login", flags: dashVerbFlags(true, nil)},
+	{path: []string{"remote", "tailscale", "install"}, method: "POST", route: "/api/remote/tailscale/install", flags: dashVerbFlags(true, nil)},
 }
 
 // apiCallFlags are the flags of `observer api <method>` (cmd/observer
@@ -259,6 +272,18 @@ func observerAPIViews(cmd *Command, args []string, bodies []routeBody) []routeVi
 			}
 		case strings.HasPrefix(w, "/") && !slices.Contains(paths, w):
 			paths = append(paths, w)
+		case strings.ContainsAny(w, "$`"), w == "" && len(cmd.lostArgs) > 0:
+			// A path operand the shell expands or a substitution gives
+			// (`observer api post "$P"`, `"$(echo /api/guard/approvals)"`):
+			// the CLI only reaches the local dashboard, so it is read as
+			// an expanded dashboard path, which is any route (v1.49.2
+			// lane 3, V1492-GUARD-30).
+			if w == "" {
+				w = "$SUBSTITUTION"
+			}
+			if p := "/" + w; !slices.Contains(paths, p) {
+				paths = append(paths, p)
+			}
 		}
 	}
 	if len(methods) == 0 {
@@ -306,14 +331,18 @@ func cliOperands(rest []string, f cliFlags) []string {
 
 // curlView is the curl line that sends method and route (with data as its
 // body when the CLI line gave one; a body the matchers cannot read, @file or -,
-// reads as a body that may lower, as it does on a curl line).
+// reads as a body that may lower, as it does on a curl line). It starts with
+// -q because the Observer CLI's HTTP client reads no curl config file
+// (curlSkipsConfig), and with --noproxy '*' because it never sends a loopback
+// request through a proxy (curlRefusesProxies): what the CLI line spells is
+// what it sends.
 func curlView(from *Command, method, route, data string, hasData bool) *Command {
-	argv := []string{"curl", "-X", method}
+	argv := []string{"curl", "-q", "--noproxy", "*", "-X", method}
 	if hasData {
 		argv = append(argv, "-d", data)
 	}
 	argv = append(argv, observerRouteHost+route)
-	return &Command{Base: "curl", Argv: argv, Raw: strings.Join(argv, " "), Dialect: from.Dialect, Depth: from.Depth}
+	return &Command{Base: "curl", Argv: argv, Raw: strings.Join(argv, " "), Dialect: from.Dialect, Depth: from.Depth, hadSub: from.hadSub}
 }
 
 // matchHTTPViews judges cmd with one, then every curl line cmd sends as an

@@ -241,8 +241,21 @@ func runOpencodeLauncher(opts opencodeLauncherOptions) error {
 	if gateErr != nil {
 		return gateErr
 	}
+	// The version decides which config files OpenCode reads (the Zen key
+	// check) and the OpenCode 2 argv rules: asked once, and only for a launch
+	// the proxy gate lets through (opencode_v2.go).
+	major := opencodeMajor(opencodeVersionOf(bin))
 	if outcome == envProxyGateNeutralize {
 		env, preset = childBase, true
+		// The proxy is down and the launch goes unrouted; on a node whose
+		// organization enforces egress or admission a keyless launch would
+		// send free Zen around the proxy, so it does not start (ZEN-3).
+		if keyed, _ := zenpass.Keyed(opencodeZenKeyFacts(env, opts.dir, major)); !keyed {
+			if pass := opencodeZenPassVerdict(context.Background(), cfg); pass.Refused {
+				msg := opencodeZenRefusal(pass.Reason)
+				return newVisibleLauncherError(errors.New(msg), msg)
+			}
+		}
 	} else {
 		env, baseURL, preset = prepareOpencodeEnv(childBase, proxyURL)
 		if preset {
@@ -260,14 +273,34 @@ func runOpencodeLauncher(opts opencodeLauncherOptions) error {
 		// Keyed or free (opencode_zen.go): a Zen key configured for this
 		// launch keeps the lane; without one Zen's free tier refuses any
 		// relayed request, so it is passed through unopened.
-		keyed, why := zenpass.Keyed(opencodeZenKeyFacts(env, opts.dir))
+		// With the pass-through off ([proxy] zen_pass_through, ZEN-3) a
+		// keyless launch keeps only the openai route: the proxy would refuse
+		// the tunnel. On a managed node whose organization enforces egress
+		// or admission (operator ruling for v1.49.2) a keyless launch does
+		// not start: free Zen would go through the unread tunnel or around
+		// the proxy.
+		keyed, why := zenpass.Keyed(opencodeZenKeyFacts(env, opts.dir, major))
 		var zenRouted bool
-		if keyed {
-			env, zenRouted = prepareOpencodeZenRoute(env, proxyURL, openaiBase)
+		notice := ""
+		if !keyed {
+			pass := opencodeZenPassVerdict(context.Background(), cfg)
+			switch {
+			case pass.Refused:
+				msg := opencodeZenRefusal(pass.Reason)
+				return newVisibleLauncherError(errors.New(msg), msg)
+			case pass.On:
+				env, zenRouted = prepareOpencodeZenPass(env, proxyURL, openaiBase, opencodeLaunchModel(opts.opencodeArgs))
+			default:
+				env = opencodeOpenAIContent(env, openaiBase)
+				notice = opencodeZenPassOffNotice(pass.Reason)
+			}
 		} else {
-			env, zenRouted = prepareOpencodeZenPass(env, proxyURL, openaiBase, opencodeLaunchModel(opts.opencodeArgs))
+			env, zenRouted = prepareOpencodeZenRoute(env, proxyURL, openaiBase)
 		}
-		fmt.Fprintln(opts.stderr, opencodeZenNotice(keyed, zenRouted, why))
+		if notice == "" {
+			notice = opencodeZenNotice(keyed, zenRouted, why)
+		}
+		fmt.Fprintln(opts.stderr, notice)
 
 		if opencodeContentShadowsRoute(env, proxyURL) {
 			// CLI-2: the caller's config content decides the openai
@@ -297,7 +330,7 @@ func runOpencodeLauncher(opts opencodeLauncherOptions) error {
 	// OpenCode 2: --standalone, and the picked model through the config
 	// content (opencode_v2.go).
 	launcherContent := outcome != envProxyGateNeutralize && !opencodeCallerContent(childBase)
-	args, env := opencodeAdaptV2(bin, opts.opencodeArgs, env, launcherContent, opts.stderr)
+	args, env := opencodeAdaptV2(major, opts.opencodeArgs, env, launcherContent, opts.stderr)
 	child := exec.Command(bin, args...) //nolint:gosec // user-launched tool, args are theirs
 	if !preset {
 		env = withOTelRouteMarker(env, "opencode") // T-536: this run's export is proxied

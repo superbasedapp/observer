@@ -3292,6 +3292,23 @@
       "help": "Maps a lane id to the upstream host of a local CODING AGENT's own provider (Plane B), selected by the same `/up/<id>/` prefix but kept OUT of the Upstreams lane table: an agent lane only picks the upstream host, the request keeps pid-derived session attribution, gets no hosted-app admission or obs-trace synthesis, and is not part of the gateway.providers lane policy. A same-id [proxy.upstreams] lane wins. Default: OpenCodeZenLane -> https://opencode.ai/zen (OpenCode's built-in Zen provider; `observer opencode` points it here). The loader merges map keys over the default."
     },
     {
+      "path": "proxy.zen_pass_through",
+      "field_path": "Proxy.ZenPassThrough",
+      "kind": "bool",
+      "go_type": "bool",
+      "owner": "github.com/marmutapp/superbased-observer/internal/config.ProxyConfig",
+      "field": "ZenPassThrough",
+      "block": "proxy",
+      "table": "proxy",
+      "tier": "plain",
+      "restart": "restart",
+      "section": "proxy",
+      "prominence": "advanced",
+      "secret": false,
+      "doc": "ZenPassThrough turns on the keyless OpenCode Zen pass-through: a CONNECT\ntunnel to opencode.ai that the proxy forwards unopened, so OpenCode's\nfree Zen models work without a Zen key (internal/proxy/passthrough.go).\nDefault true, which is how it shipped. Off, the proxy refuses every\ntunnel and `observer opencode` sends no HTTPS_PROXY on a keyless launch,\nso the free Zen models go straight to opencode.ai, unseen. It needs the\nOpenCodeZenLane agent lane as well. Read at daemon start (fork review\nZEN-3). A local switch only: no org pin sets it in this release.",
+      "help": "Turns on the keyless OpenCode Zen pass-through: a CONNECT tunnel to opencode.ai that the proxy forwards unopened, so OpenCode's free Zen models work without a Zen key (internal/proxy/passthrough.go). Default true, which is how it shipped. Off, the proxy refuses every tunnel and `observer opencode` sends no HTTPS_PROXY on a keyless launch, so the free Zen models go straight to opencode.ai, unseen. It needs the OpenCodeZenLane agent lane as well. Read at daemon start. A local switch only: no org pin sets it in this release."
+    },
+    {
       "path": "proxy.auto_default_lane",
       "field_path": "Proxy.AutoDefaultLane",
       "kind": "string",

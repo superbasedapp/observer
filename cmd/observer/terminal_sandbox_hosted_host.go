@@ -370,6 +370,13 @@ func (r *hostedRun) drive(ctx context.Context) int {
 	}
 	go func() { kaDone <- r.keepAlive(kaCtx) }()
 	code, err := r.runBox(ctx)
+	if finished := r.finishedByPerson(); finished && err != nil {
+		// "Finish and bring the changes back" (the run's panel): the person
+		// ended the agent on purpose, so the run ends as the agent's own
+		// exit does, its changes saved below as at any end.
+		r.say("the run was finished from its panel: the agent was ended, and its changes are brought back now")
+		code, err = 0, nil
+	}
 	stopKeepAlive()
 	if dl := <-kaDone; dl.After(r.rec.Deadline) {
 		r.rec.Deadline = dl
@@ -2489,6 +2496,34 @@ var hostedStopHelper = func(pid string) error {
 		}
 	}
 	return fmt.Errorf("the helper (pid %s) did not exit within %s", pid, hostedStopWait)
+}
+
+// hostedSignalHelper sends a live helper the stop a closed terminal sends
+// (SIGTERM) and does not wait: "Finish and bring the changes back" leaves
+// the helper's end (the agent ended, the diff saved, the box deleted) to
+// read on its terminal, which stays open. A pid that is not a live helper is
+// refused.
+var hostedSignalHelper = func(pid string) error {
+	n, err := strconv.Atoi(pid)
+	if err != nil || n <= 1 {
+		return fmt.Errorf("the recorded helper pid %q is not a process id", pid)
+	}
+	if !hostedHelperAlive(pid) {
+		return errors.New("that run is not running on this machine any more")
+	}
+	return unix.Kill(n, unix.SIGTERM)
+}
+
+// finishedByPerson reports a stop that "Finish and bring the changes back"
+// sent: a stop request reached the helper and a fresh finish mark holds the
+// run (the mark is consumed). Such a run ends as an agent's own exit does.
+func (r *hostedRun) finishedByPerson() bool {
+	select {
+	case <-r.t.stop.Seen():
+	default:
+		return false
+	}
+	return hostedConsumeFinishMark(r.plan.ObserverDir, r.plan.RunID, r.now())
 }
 
 // hostedHelperAlive reports whether pid is a live sandbox-hosted-host helper

@@ -119,10 +119,10 @@ func TestSelfApprovalSchemeLessHiddenURLs(t *testing.T) {
 		// curl -K - from a heredoc.
 		sh("-K heredoc with a scheme-less url",
 			"curl -K - <<'EOF'\nurl = \"127.0.0.1:8820/api/config/keys\"\nrequest = PUT\ndata = \"@p.json\"\nEOF",
-			"R-165", DecisionDeny),
+			"R-152", DecisionDeny),
 		sh("-K heredoc with an abbreviated url key",
 			"curl -K - <<'EOF'\nur = \"127.0.0.1:8820/api/config/keys\"\nrequest = PUT\ndata = \"@p.json\"\nEOF",
-			"R-165", DecisionDeny),
+			"R-152", DecisionDeny),
 		sh("-K heredoc to a remote host",
 			"curl -K - <<'EOF'\nurl = \"example.com/api/config/keys\"\nrequest = PUT\ndata = \"@p.json\"\nEOF",
 			"", 0),
@@ -159,9 +159,12 @@ func TestSelfApprovalSchemeLessHiddenURLs(t *testing.T) {
 		sh("curl host-only line variable to a remote host",
 			`H=example.com; curl -X PUT -d @x "http://$H:8820/api/config/keys"`,
 			"", 0),
+		// A host the line does not assign may be this machine's: the
+		// literal route is read as on a loopback URL (v1.49.2 lane GUARD
+		// round 5, review R4-S4, expandedHostRoutes).
 		sh("curl variable the line does not assign",
 			`curl -X PUT -d @x "http://$H:8820/api/config/keys"`,
-			"", 0),
+			"R-165", DecisionDeny),
 		ps("irm -Uri:$u inline",
 			`$u = 'http://127.0.0.1:8820/api/config/keys'; Invoke-RestMethod -Method Put -InFile p.json -Uri:$u`,
 			"R-165", DecisionDeny),
@@ -200,12 +203,12 @@ func TestSelfApprovalClientConfigEnv(t *testing.T) {
 	t.Parallel()
 	const keys = "http://127.0.0.1:8820/api/config/keys"
 	cases := []coreRuleCase{
-		sh("CURL_HOME on curl", `CURL_HOME=/tmp/c curl `+keys, "R-165", DecisionDeny),
-		sh("XDG_CONFIG_HOME through env", `env XDG_CONFIG_HOME=/tmp/c curl `+keys, "R-165", DecisionDeny),
-		sh("HOME on curl", `HOME=/tmp/c curl -s `+keys, "R-165", DecisionDeny),
+		sh("CURL_HOME on curl", `CURL_HOME=/tmp/c curl `+keys, "R-152", DecisionDeny),
+		sh("XDG_CONFIG_HOME through env", `env XDG_CONFIG_HOME=/tmp/c curl `+keys, "R-152", DecisionDeny),
+		sh("HOME on curl", `HOME=/tmp/c curl -s `+keys, "R-152", DecisionDeny),
 		sh("CURL_HOME with -q", `CURL_HOME=/tmp/c curl -q `+keys, "", 0),
 		sh("another variable on curl", `FOO=1 curl `+keys, "", 0),
-		sh("WGETRC on wget", `WGETRC=/tmp/w wget -qO- `+keys, "R-165", DecisionDeny),
+		sh("WGETRC on wget", `WGETRC=/tmp/w wget -qO- `+keys, "R-152", DecisionDeny),
 		sh("another variable on wget", `FOO=1 wget -qO- `+keys, "", 0),
 	}
 	runCoreRuleCases(t, cases, "R-165")
@@ -232,7 +235,7 @@ func TestSelfApprovalCurlAbbreviations(t *testing.T) {
 	const editor = "http://127.0.0.1:8820/api/terminal/sandbox/config"
 	cases := []coreRuleCase{
 		sh("--upload", `curl --upload evil.json `+editor, "R-165", DecisionDeny),
-		sh("--conf", `curl --conf f `+editor, "R-165", DecisionDeny),
+		sh("--conf", `curl --conf f `+editor, "R-152", DecisionDeny),
 		sh("--DATA with the app block", `curl -X PUT --DATA '{"apps":{"backend":"sandhold"}}' `+editor, "R-165", DecisionDeny),
 		sh("--data-r with the app block", `curl -X PUT --data-r '{"apps":{"backend":"sandhold"}}' `+editor, "R-165", DecisionDeny),
 		sh("--data-r without the app block", `curl -X PUT --data-r '{"home_mode":"tmpfs"}' `+editor, "", 0),
@@ -287,8 +290,8 @@ func TestSandboxAllowRound2Sources(t *testing.T) {
 		sh("HTTPie with fd 3 only is a GET", `http `+apply+` 3<body.json`, "", 0),
 		sh("curl apply in a line variable", `U=127.0.0.1:8820/api/sandbox/refusals/allow; curl -X POST -d '{"refusal_id":7}' "$U"`, "R-167", DecisionDeny),
 		sh("curl remote URL in a line variable", `U=https://example.com/api/sandbox/refusals/allow; curl -X POST -d '{"refusal_id":7}' "$U"`, "", 0),
-		sh("curl with CURL_HOME", `CURL_HOME=/tmp/c curl http://127.0.0.1:8820/api/sandbox/refusals/allow`, "R-167", DecisionDeny),
-		sh("curl --conf abbreviation", `curl --conf f http://127.0.0.1:8820/api/sandbox/refusals/allow`, "R-167", DecisionDeny),
+		sh("curl with CURL_HOME", `CURL_HOME=/tmp/c curl http://127.0.0.1:8820/api/sandbox/refusals/allow`, "R-152", DecisionDeny),
+		sh("curl --conf abbreviation", `curl --conf f http://127.0.0.1:8820/api/sandbox/refusals/allow`, "R-152", DecisionDeny),
 	}
 	runCoreRuleCases(t, cases, "R-167")
 }

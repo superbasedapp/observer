@@ -83,9 +83,25 @@ func telemetryServerDoc(raw json.RawMessage) any {
 	return string(raw)
 }
 
+// errNoCloudTelemetryLane: this build has no cloud telemetry lane. It is
+// declared here, in every build, so the routes can answer it as "not in this
+// build" (501) and not as a server failure (GATE-FIX-C); only a build
+// without the lane (telemetry_cloudlane_omit.go) returns it.
+var errNoCloudTelemetryLane = errors.New("this build has no cloud telemetry lane (cloud.intelligence omitted); register with a self-hosted reporter: observer telemetry register")
+
+// telemetryFailure is the status and code for a telemetry action that
+// failed: a lane this build does not have is 501 not_in_build; anything
+// else came from the telemetry server, or could not reach it, and is 502.
+func telemetryFailure(err error) (int, string) {
+	if errors.Is(err, errNoCloudTelemetryLane) {
+		return http.StatusNotImplemented, "not_in_build"
+	}
+	return http.StatusBadGateway, ""
+}
+
 // telemetryOwnError answers a failed own-data action: the two local
 // refusals (TEL-2: nothing held, the kill switch) are 409 with their code,
-// anything else came from the telemetry server and is 502.
+// the rest as telemetryFailure says.
 func telemetryOwnError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errTelemetryNothingHeld):
@@ -93,7 +109,8 @@ func telemetryOwnError(w http.ResponseWriter, err error) {
 	case errors.Is(err, errTelemetryKillSwitch):
 		telemetryJSONError(w, http.StatusConflict, err.Error(), "kill_switch")
 	default:
-		telemetryJSONError(w, http.StatusBadGateway, err.Error(), "")
+		status, code := telemetryFailure(err)
+		telemetryJSONError(w, status, err.Error(), code)
 	}
 }
 
@@ -145,7 +162,8 @@ func telemetryResetIDHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	msg, err := telemetryResetID(r.Context(), req.Confirm)
 	if err != nil {
-		telemetryJSONError(w, http.StatusBadGateway, err.Error(), "")
+		status, code := telemetryFailure(err)
+		telemetryJSONError(w, status, err.Error(), code)
 		return
 	}
 	telemetryRuntimeChanged()

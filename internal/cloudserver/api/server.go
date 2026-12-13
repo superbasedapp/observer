@@ -93,6 +93,24 @@ type Options struct {
 	// SBCI_TELEMETRY_NEW_INSTALLS_PER_HOUR env value, else 1000; negative
 	// disables the cap (tests only).
 	TelemetryNewInstallsPerHour int
+	// TelemetryLane turns on what the private fork's usage-telemetry lane
+	// adds (SBCI_TELEMETRY_LANE=1; telemetry.go): linked machines, view
+	// tokens, /me/telemetry/ and /machines/ on the customer handler, the
+	// tier ceiling (TelemetryMaxTier) and config's "features", and the
+	// Telemetry screen on the staff console. Off by default: those routes are
+	// absent (404) and the seven device routes this cloud served before the
+	// lane merged (config, exchange, ingest, consent, the self view and
+	// delete, revoke) answer exactly as they did; the operator kill switch,
+	// not this switch, pauses them.
+	TelemetryLane bool
+	// TelemetryMaxTier is the highest tier an anonymous telemetry install may
+	// hold (SBCI_TELEMETRY_MAX_TIER; private fork, decision 2026-12-11 as the
+	// one sharing ladder: anonymous installs have only the baseline rung).
+	// "" or an unknown value is baseline; "off" admits nothing above off.
+	// Exchange answers, ingest and consent are capped at it while
+	// TelemetryLane is on; with the lane off there is no ceiling, as before
+	// the lane merged.
+	TelemetryMaxTier string
 	// SharedRateLimiter is the atomic cross-replica counter backend. Production
 	// normally lets New discover the Postgres implementation on Store; this
 	// field is useful for tests and alternate shared backends. RateLimit controls
@@ -414,6 +432,12 @@ type Server struct {
 	rootRedirectURL string
 
 	telemetryNewInstallsPerHour int
+	// telemetryLane is Options.TelemetryLane; telemetryGuard is the lane's
+	// failed sign-in guard (telemetryguard.go), nil while the lane is off.
+	telemetryLane  bool
+	telemetryGuard *telemetryGuard
+	// telemetryMaxTier is Options.TelemetryMaxTier, normalized.
+	telemetryMaxTier string
 
 	// oidc serves the platform OIDC issuer; nil ⇒ /oauth2 is not mounted.
 	oidc *oidchttp.Handler
@@ -489,6 +513,7 @@ func New(o Options) *Server {
 		portalSessionIdleTTL: o.PortalSessionIdleTTL,
 
 		telemetryNewInstallsPerHour: telemetryInstallCap(o.TelemetryNewInstallsPerHour),
+		telemetryLane:               o.TelemetryLane,
 
 		portalHost: NormalizeHost(o.PortalHost),
 		apiHost:    NormalizeHost(o.APIHost),
@@ -518,6 +543,10 @@ func New(o Options) *Server {
 	if s.log == nil {
 		s.log = slog.Default()
 	}
+	if s.telemetryLane {
+		s.telemetryGuard = newTelemetryGuard(s.now)
+	}
+	s.telemetryMaxTier = telemetryCeilingTier(o.TelemetryMaxTier)
 	if s.clockSkew <= 0 {
 		s.clockSkew = 60 * time.Second
 	}
@@ -672,18 +701,11 @@ func (s *Server) Handler() http.Handler {
 	// RelayEnabled.
 	s.mountRelay(mux)
 
-	// Pseudonymous baseline-telemetry lane (0042; telemetry plan Step 5.2). The
-	// device key alone authenticates: exchange is per-IP capped like the other
-	// auth-bootstrap endpoints; every other route is behind
-	// authenticateTelemetry (telemetry token + PoP + per-install replay + cap),
-	// a credential that never resolves on the account plane and vice versa.
-	mux.Handle("GET /v1/telemetry/config", s.rateLimitIP(http.HandlerFunc(s.handleTelemetryConfig)))
-	mux.Handle("POST /v1/telemetry/exchange", s.rateLimitIP(http.HandlerFunc(s.handleTelemetryExchange)))
-	mux.Handle("POST /v1/telemetry/ingest", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryIngest)))
-	mux.Handle("POST /v1/telemetry/consent", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryConsent)))
-	mux.Handle("GET /v1/telemetry/me", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetrySelf)))
-	mux.Handle("DELETE /v1/telemetry/me", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryDelete)))
-	mux.Handle("POST /v1/telemetry/revoke", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryRevoke)))
+	// Pseudonymous baseline-telemetry lane (0042; telemetry plan Step 5.2;
+	// telemetry.go): the device routes always, and the private fork's linked
+	// machines, view tokens and the person's own pages only while
+	// Options.TelemetryLane is on (SBCI_TELEMETRY_LANE=1).
+	s.mountTelemetry(mux)
 
 	// --- Portal (app.superbased.app) — the signed-in-free BROWSER surface.
 	// Cookie-auth + double-submit CSRF (portalAuth), NOT the device PoP path.
@@ -696,6 +718,9 @@ func (s *Server) Handler() http.Handler {
 	// capped, exactly like the other unauthenticated auth-bootstrap endpoints.
 	// It is dark until PortalWorkOSEnabled (see portalWorkOSReady).
 	mux.Handle("GET /portal/auth/workos/start", s.rateLimitIP(http.HandlerFunc(s.handleWorkOSStart)))
+	// The sign-up page's one-time acceptance nonce (CLD-3): a start that
+	// records a sign-up acceptance must carry it (signup_nonce.go).
+	mux.Handle("POST /portal/auth/signup/acceptance", s.rateLimitIP(http.HandlerFunc(s.handleSignupAcceptance)))
 	mux.Handle("GET "+workOSCallbackPath, s.rateLimitIP(http.HandlerFunc(s.handleWorkOSCallback)))
 	// The signed-out bootstrap (F12): which sign-in surface should the SPA
 	// render? It is deliberately unauthenticated — a browser holding no session

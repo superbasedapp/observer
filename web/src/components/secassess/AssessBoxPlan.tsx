@@ -47,7 +47,9 @@ import {
   type BoxForm,
   type BoxProfileOffer,
 } from "@/lib/secAssessBox";
+import { boxInstallsNeeded } from "@/lib/secAssessBoxInstall";
 import { BoxHostsSection, BoxMinutesLine, BoxProfilesSection, BoxReviewSection, BoxRunInputs, BoxSourceSection } from "./AssessBoxExtra";
+import { BoxInstallAll, BoxStepInstall, useBoxInstalls } from "./AssessBoxInstall";
 import { AssessSettingLink } from "./AssessSettingLink";
 import { SubHeading } from "./modelParts";
 
@@ -153,6 +155,13 @@ export function AssessBoxPlan({
   const noSteps = box !== undefined && stepChoices.every((s) => !s.checked);
   const checkedSteps = stepChoices.filter((s) => s.checked).map((s) => s.id);
   const repoSource = form.source === "repo";
+  // A step whose program is missing offers its install beside the reason; the plan is read again when one ends (and once more after
+  // the machine's facts are read afresh, a few seconds later).
+  const installs = useBoxInstalls(boxInstallsNeeded(box?.steps, checkedSteps), () => {
+    read.reload();
+    window.setTimeout(() => read.reload(), 4500);
+  });
+  const stepInstall = new Map((box?.steps ?? []).map((s) => [s.id, s.install]));
 
   // A plan opened to choose a smaller folder puts the keyboard there as soon as the field exists.
   const folderShown = !!box && box.available && box.enabled;
@@ -193,6 +202,7 @@ export function AssessBoxPlan({
   const unavailableWhy = plan?.reason || BOX_UNAVAILABLE_FALLBACK;
   const footerWhy = unavailable ? ASSESS_REFUSED_ABOVE : waiting;
   const sandboxFix = boxFixFor(plan?.code) === "sandboxes" && !!box && box.available && box.enabled;
+  const isolationFix = boxFixFor(plan?.code) === "isolation" && !!box && box.available && box.enabled;
 
   // After a start that was held or refused the keyboard stays in the dialog, on the reason beside the button.
   useEffect(() => {
@@ -300,6 +310,11 @@ export function AssessBoxPlan({
                       </GatedLink>
                     </p>
                   )}
+                  {isolationFix && (
+                    <p className="m-0" data-testid="assess-box-reason-isolation-link">
+                      <AssessSettingLink settingKey={BOX_ISOLATION_SETTING} />
+                    </p>
+                  )}
                 </>
               )}
             </div>
@@ -392,9 +407,13 @@ export function AssessBoxPlan({
             <BoxSourceSection box={box} form={form} set={set} />
 
             <section aria-labelledby="box-steps" className="space-y-2" data-testid="assess-box-steps">
-              <h3 id="box-steps" className="m-0 text-[12px] font-medium text-fg-2">
-                Steps
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="box-steps" className="m-0 text-[12px] font-medium text-fg-2">
+                  Steps
+                </h3>
+                <BoxInstallAll installs={installs} />
+              </div>
+              {installs.panel}
               <ul className="m-0 list-none space-y-1.5 p-0">
                 {stepChoices.map((s) => (
                   <li key={s.id}>
@@ -416,6 +435,12 @@ export function AssessBoxPlan({
                         )}
                       </span>
                     </label>
+                    {/* Beside the reason but outside the label: a button may not sit inside a checkbox's label. */}
+                    {s.why !== "" && (
+                      <div className="pl-6">
+                        <BoxStepInstall installs={installs} id={stepInstall.get(s.id)} stepId={s.id} />
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>

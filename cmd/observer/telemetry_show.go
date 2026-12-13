@@ -76,8 +76,22 @@ func printTelemetryShow(out io.Writer, cfg config.Config, d telemetrySettingsVie
 		}
 		fmt.Fprintf(out, "state:         %s\n", reason)
 		fmt.Fprintln(out, "source:        the running daemon")
+		// The telemetry server's last answer to the daemon (node e2e F3):
+		// a pause or stop shows here and under state, never as "on".
+		if line := telemetryShowServerLine(d); line != "" {
+			fmt.Fprintf(out, "server:        %s\n", line)
+		}
+		if line := telemetryShowPauseDroppedLine(d); line != "" {
+			fmt.Fprintf(out, "dropped:       %s\n", line)
+		}
+		if d.Active && d.EffectiveTier != "" && d.EffectiveTier != d.Tier {
+			fmt.Fprintf(out, "sending at:    %s (the server's ceiling)\n", d.EffectiveTier)
+		}
 		ep := config.TelemetryEndpoint{URL: d.Endpoint, Source: d.EndpointSource}
 		fmt.Fprintf(out, "endpoint:      %s\n", ep.Describe())
+		if d.EndpointWarning != "" {
+			fmt.Fprintf(out, "WARN:          %s\n", d.EndpointWarning)
+		}
 	} else {
 		fmt.Fprintf(out, "state:         %s\n", telemetryDecision(cfg).Rule.Text())
 		fmt.Fprintln(out, "source:        this shell (the running daemon's state could not be read)")
@@ -124,4 +138,44 @@ func printTelemetryShow(out io.Writer, cfg config.Config, d telemetrySettingsVie
 	if hint != "" {
 		fmt.Fprintln(out, "\n"+hint)
 	}
+}
+
+// telemetryShowPauseDroppedLine says how many staged events the telemetry
+// server's ceiling dropped before they were sent ("" when none).
+func telemetryShowPauseDroppedLine(d telemetrySettingsView) string {
+	if d.PauseDropped <= 0 {
+		return ""
+	}
+	at := ""
+	if d.PauseDroppedAt != "" {
+		at = ", last " + d.PauseDroppedAt
+	}
+	noun := "events"
+	if d.PauseDropped == 1 {
+		noun = "event"
+	}
+	return fmt.Sprintf("%d staged %s not sent: the telemetry server paused or limited usage telemetry before they were sent%s", d.PauseDropped, noun, at)
+}
+
+// telemetryShowServerLine is the daemon's record of the telemetry server's
+// last answer in words ("" when the daemon has not asked it yet).
+func telemetryShowServerLine(d telemetrySettingsView) string {
+	sv := d.Server
+	switch {
+	case sv.Stopped:
+		return "refused this install (it asked it to stop)"
+	case !sv.Checked:
+		return ""
+	}
+	at := ""
+	if sv.CheckedAt != "" {
+		at = " (asked " + sv.CheckedAt + ")"
+	}
+	switch {
+	case sv.Paused:
+		return "paused: not accepting usage telemetry now, highest tier " + nonEmpty(sv.MaxTier, "off") + at + "; asked again every cycle"
+	case sv.Limited:
+		return "accepts up to " + sv.MaxTier + at
+	}
+	return "accepting, highest tier " + sv.MaxTier + at
 }

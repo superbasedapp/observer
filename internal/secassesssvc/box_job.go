@@ -91,6 +91,10 @@ type BoxHooks struct {
 	// before any file goes in; the record names the box ("scan", "run", "fetch" or
 	// "review").
 	Posture func(p secassess.BoxPostureRecord)
+	// Unscanned reports the files of a fetched repository the unpack did not write; the
+	// record keeps them at once, so a run cut off still says its assessment is
+	// incomplete.
+	Unscanned func(u secassess.BoxUnscanned)
 }
 
 // BoxExecOut is what Execute returns.
@@ -279,6 +283,7 @@ func safeExecute(ctx context.Context, d BoxDeps, in BoxExecIn, h BoxHooks) (out 
 func runBox(ctx context.Context, job *runnerJob, l BoxLaunch, rec Run, raw []secassess.BoxStepRaw, d BoxDeps) {
 	var mu sync.Mutex
 	lost := false
+	var keptUnscanned *secassess.BoxUnscanned // the job's own copy of the files that were not scanned
 	save := func() {
 		mu.Lock()
 		cp := append([]secassess.BoxStepRaw(nil), raw...)
@@ -298,14 +303,16 @@ func runBox(ctx context.Context, job *runnerJob, l BoxLaunch, rec Run, raw []sec
 			}
 		}
 	}
-	mutate := func(fn func(b *BoxRecord)) {
-		_, _, _ = d.Runs.Mutate(l.RunID, func(r *Run) error {
+	mutateErr := func(fn func(b *BoxRecord)) error {
+		_, _, err := d.Runs.Mutate(l.RunID, func(r *Run) error {
 			if r.Box != nil {
 				fn(r.Box)
 			}
 			return nil
 		})
+		return err
 	}
+	mutate := func(fn func(b *BoxRecord)) { _ = mutateErr(fn) }
 	hooks := BoxHooks{
 		Start: func(step secassess.BoxStep) { mutate(func(b *BoxRecord) { b.Current = string(step) }) },
 		Done: func(s secassess.BoxStepRaw) {
@@ -334,6 +341,30 @@ func runBox(ctx context.Context, job *runnerJob, l BoxLaunch, rec Run, raw []sec
 				}
 				b.More = append(b.More, cp)
 			})
+		},
+		Unscanned: func(u secassess.BoxUnscanned) {
+			// The record never holds a raw name: the names are spelled out and bounded here,
+			// by count and by size, whatever the executor handed over (capBox does it again,
+			// and keeps nothing for a value that names no file).
+			cp := secassess.NewBoxUnscanned(u.Total, u.Files)
+			if cp.Any() {
+				// The job keeps its own copy: the result is built from it whatever the record
+				// managed to hold, so a write that fails cannot make the run read complete.
+				mu.Lock()
+				keptUnscanned = &cp
+				mu.Unlock()
+			}
+			err := mutateErr(func(b *BoxRecord) { b.Unscanned = &cp })
+			if err == nil || !cp.Any() {
+				return
+			}
+			// The record would not take the list: it takes the count alone (a few bytes), so
+			// a restart pass still says the assessment is incomplete.
+			d.logf("security assessments: the files that were not scanned were not recorded with their names", "error", err.Error())
+			count := secassess.BoxUnscanned{Total: cp.Total}
+			if err := mutateErr(func(b *BoxRecord) { b.Unscanned = &count }); err != nil {
+				d.logf("security assessments: the count of files that were not scanned was not recorded", "error", err.Error())
+			}
 		},
 	}
 	out, panicked := safeExecute(ctx, d, BoxExecIn{RunID: l.RunID, ProjectRoot: l.ProjectRoot, Request: l.Request, Steps: l.Steps, Nonce: rec.Box.Nonce, Extra: l.Extra}, hooks)
@@ -364,9 +395,16 @@ func runBox(ctx context.Context, job *runnerJob, l BoxLaunch, rec Run, raw []sec
 	mu.Lock()
 	final := append([]secassess.BoxStepRaw(nil), raw...)
 	wasLost := lost
+	kept := keptUnscanned
 	mu.Unlock()
 	if wasLost && rec.Box != nil {
 		rec.Box.CheckpointLost = true
+	}
+	if kept != nil && rec.Box != nil {
+		// The job's copy is the whole list the hook was given (bounded), whatever the record
+		// held: the report, the findings file and the step notes are built from it.
+		cp := *kept
+		rec.Box.Unscanned = &cp
 	}
 	updated, err := FinishBox(fctx, d, l.ProjectRoot, rec, final, out, stop, stop == secassess.StopDaemonStopped, d.now())
 	if err != nil {
@@ -374,6 +412,15 @@ func runBox(ctx context.Context, job *runnerJob, l BoxLaunch, rec Run, raw []sec
 	}
 	if d.OnEnd != nil {
 		d.OnEnd(fctx, updated)
+	}
+}
+
+// keepUnscannedCount puts the count of the files that were not scanned on a record that
+// holds none: the record could not take the list while the job ran, so the run row and the
+// import's check still say the run is incomplete. A record that holds the files is left alone.
+func keepUnscannedCount(rec *BoxRecord, u *secassess.BoxUnscanned) {
+	if u.Any() && !rec.Unscanned.Any() {
+		rec.Unscanned = &secassess.BoxUnscanned{Total: u.Total}
 	}
 }
 
@@ -425,6 +472,9 @@ func FinishBox(ctx context.Context, d BoxDeps, projectRoot string, run Run, raw 
 			}
 		}
 	}
+	// A repository file the fetch unpack did not write was never scanned: the result says
+	// the assessment is incomplete (the report, each step that answered, the run row).
+	secassess.BoxNoteUnscanned(steps, b.Unscanned)
 	if b.CheckpointLost && interrupted && len(steps) > 0 {
 		steps[0].Notes = append(steps[0].Notes, "the checkpoint of this run was too large to keep in full, so a step finished before the run was cut off may be missing here")
 	}
@@ -440,11 +490,11 @@ func FinishBox(ctx context.Context, d BoxDeps, projectRoot string, run Run, raw 
 		RunID: run.ID, Project: run.ProjectName, Provider: b.Provider, Subdir: b.Subdir, Files: b.Files, Bytes: b.Bytes, Excluded: b.Excluded,
 		Steps: steps, Posture: posture, Started: b.StartedAt, Ended: now, StopWhy: stopWhy, Interrupted: interrupted,
 		BoxesDeleted: out.BoxesGone, BoxLeftover: out.BoxLeftover,
-		MoreBoxes: more, Source: b.Source, Repo: b.Repo, Commit: b.Commit,
+		MoreBoxes: more, Source: b.Source, Repo: b.Repo, Commit: b.Commit, Unscanned: b.Unscanned,
 		ShowUSD: b.ShowUSD, ExtraHosts: out.ExtraHosts, ExtraHostsOff: b.ExtraHostsOff,
 	}
 	md := secassess.BoxReportMarkdown(doc, d.Redact)
-	sarif, _, unwritable := secassess.BoxSARIF(steps)
+	sarif, _, unwritable := secassess.BoxSARIF(steps, b.Unscanned)
 	var werr error
 	if projectRoot != "" {
 		werr = WriteBoxFiles(projectRoot, run.ID, []byte(md), sarif)
@@ -485,6 +535,7 @@ func FinishBox(ctx context.Context, d BoxDeps, projectRoot string, run Run, raw 
 		r.Box.BoxesGone, r.Box.BoxLeftover = out.BoxesGone, out.BoxLeftover
 		r.Box.Findings, r.Box.Unwritable = kept, unwritable
 		r.Box.CheckpointLost = b.CheckpointLost
+		keepUnscannedCount(r.Box, b.Unscanned)
 		if posture != nil {
 			cp := *posture
 			r.Box.Posture = &cp

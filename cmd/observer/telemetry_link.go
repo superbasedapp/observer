@@ -161,7 +161,9 @@ func writeTelemetryLinkCode(cfg config.Config, code string) error {
 
 func removeTelemetryLinkCode(cfg config.Config) { _ = os.Remove(telemetryLinkCodePath(cfg)) }
 
-// telemetryLinkWebURL is the server's linked-machines page.
+// telemetryLinkWebURL is the server's linked-machines page. It is shown only
+// once the server says it serves linking (telemetryLinkLane), so copy never
+// points at a page the server does not have (node e2e F5).
 func telemetryLinkWebURL(cfg config.Config, path string) string {
 	if path == "" {
 		path = "/machines"
@@ -172,14 +174,18 @@ func telemetryLinkWebURL(cfg config.Config, path string) string {
 func newTelemetryLinkCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "link",
-		Short: "Link this machine with your other machines to see and compare them together",
-		Long: "Link your machines so they show together, in Observer and on the telemetry\n" +
-			"server's web page (cloud.superbased.app/machines by default), from any device.\n" +
+		Short: "Link this machine with your other machines, where the telemetry server offers it",
+		Long: "Link your machines so they show together, in Observer and, where the telemetry\n" +
+			"server has one, on its web page. It works only where the telemetry server offers\n" +
+			"linking; with no subcommand it says whether it does.\n" +
 			"`link new` makes a link code on one machine; `link join <code>` on each other\n" +
-			"machine adds it. The code lets a machine join and lets a browser see your\n" +
-			"machines' content-free usage counts; it cannot send, change or delete anything.\n" +
-			"`link new` again replaces the code (the old one stops working), `link remove\n" +
-			"<install id>` takes another machine out, `link leave` unlinks this one.\n" +
+			"machine adds it. Anyone who has the code can see your machines' content-free\n" +
+			"usage counts in a browser and join from a machine of their own. A machine that\n" +
+			"joins is linked like this one: it can replace the code, remove machines and\n" +
+			"make a group view token, so share the code only with people who may see your\n" +
+			"usage. `link new` again replaces the code (the old one stops working), `link\n" +
+			"remove <install id>` takes another machine out (the server may replace the code\n" +
+			"too), `link leave` unlinks this one.\n" +
 			"With no subcommand it shows the linked machines. Needs usage telemetry on.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -250,15 +256,28 @@ func newTelemetryLinkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			before := readTelemetryLinkCode(cfg)
 			v, err := telemetryLinkRemove(cmd.Context(), cfg, strings.TrimSpace(args[0]))
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Removed %s. If it joined with a code you did not mean to share, run `observer telemetry link new` to replace the code.\n", args[0])
+			fmt.Fprintln(cmd.OutOrStdout(), telemetryLinkRemovedLine(args[0], before, v.Code))
 			return printTelemetryLink(cmd.OutOrStdout(), v, nil)
 		},
 	})
 	return cmd
+}
+
+// telemetryLinkRemovedLine is what `link remove` prints. A server that
+// replaces the code with a removal (cloud.superbased.app since v1.49.2) sends
+// the new one, so the removed machine cannot come back with the code it
+// held; a server that does not keeps the old code, and the line says how to
+// replace it.
+func telemetryLinkRemovedLine(installID, before, after string) string {
+	if after != "" && after != before {
+		return fmt.Sprintf("Removed %s. The link code was replaced, so the old one no longer works; your other machines stay linked.", installID)
+	}
+	return fmt.Sprintf("Removed %s. If it joined with a code you did not mean to share, run `observer telemetry link new` to replace the code.", installID)
 }
 
 // printTelemetryLink writes the linked machines as a table. An

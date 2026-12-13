@@ -34,7 +34,7 @@ observer start                    # run the local daemon
 Captured events are written to the local `~/.observer/observer.db`; the hook
 commands themselves make no network calls. (The Observer daemon itself sends
 content-free usage telemetry by default (counts, sizes and timings; never text,
-code or file paths) to cloud.superbased.app about every 15 minutes, so you can see and compare your linked machines there, and
+code or file paths) to cloud.superbased.app about every 15 minutes (where the telemetry server offers it, you can link your machines), and
 `observer telemetry consent off` turns it off; `observer privacy` lists every outbound call. Sharing captured
 content with an org is a separate, opt-in Teams configuration this plugin does
 not touch.)

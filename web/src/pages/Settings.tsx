@@ -970,6 +970,10 @@ function SettingsHeader({
         icon={navIcon("settings")}
         title="Settings"
         helpId="tab.settings"
+        // Below sm the buttons stack under the subtitle instead of
+        // squeezing it into a narrow column (v1.49.2 N8, the AI apps
+        // pages' U-32 fix).
+        className="flex-col sm:flex-row"
         sub={
           <>
             View and edit the live <code className="font-mono text-fg-2">config.toml</code>.

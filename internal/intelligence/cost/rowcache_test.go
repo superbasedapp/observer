@@ -64,6 +64,11 @@ func TestRowCacheSummaryMatchesUncached(t *testing.T) {
 
 			e := NewEngine(config.IntelligenceConfig{})
 			clock := func() time.Time { return now }
+			// The cache's own clock sits inside the seeded rows (they run to
+			// base+40h), so a window ending at "now" has rows after its Until
+			// that the open-ended read must cut (v1.49.2 D2-7).
+			cacheNow := base.Add(30 * time.Hour)
+			e.rows.now = func() time.Time { return cacheNow }
 			cases := []rowCacheCase{}
 			windows := []struct {
 				name         string
@@ -74,6 +79,11 @@ func TestRowCacheSummaryMatchesUncached(t *testing.T) {
 				{"narrower", base.Add(30*time.Hour + 7*time.Minute), time.Time{}},
 				{"all-time", time.Time{}, time.Time{}},
 				{"bounded", base.Add(10 * time.Hour), base.Add(25 * time.Hour)},
+				{"until-now", base.Add(2 * time.Hour), cacheNow},
+				{"until-now-narrower", base.Add(12 * time.Hour), cacheNow.Add(-20 * time.Second)},
+				{"until-at-slack-edge", base.Add(3 * time.Hour), cacheNow.Add(-rowCacheOpenUntilSlack)},
+				{"until-ahead", base.Add(12 * time.Hour), cacheNow.Add(6 * time.Hour)},
+				{"until-on-a-row", base.Add(2 * time.Hour), base.Add(29*time.Hour + 30*time.Minute)},
 			}
 			filters := []struct {
 				name string
@@ -197,5 +207,148 @@ func TestRowCacheFreshness(t *testing.T) {
 	}
 	if s.TotalTokens.Input != 4500 {
 		t.Fatalf("unmarked context input = %d, want 4500 (uncached read)", s.TotalTokens.Input)
+	}
+}
+
+// TestRowCacheKeyForUntil pins how a load's Until shapes its cache key
+// (v1.49.2 lane WATCHPROJ D2-7): a bounded window that ends no earlier than
+// rowCacheOpenUntilSlack before now is open-ended, so the next request's
+// later Until finds it; an older Until and an all-time read keep an exact
+// key.
+func TestRowCacheKeyForUntil(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	since := now.Add(-30 * 24 * time.Hour)
+	exact := func(u time.Time) string { return u.UTC().Format(time.RFC3339Nano) }
+	cases := []struct {
+		name         string
+		since, until time.Time
+		want         string
+	}{
+		{"no until", since, time.Time{}, ""},
+		{"until now", since, now, rowCacheOpenUntil},
+		{"until a second ago", since, now.Add(-time.Second), rowCacheOpenUntil},
+		{"until at the slack edge", since, now.Add(-rowCacheOpenUntilSlack), rowCacheOpenUntil},
+		{"until just past the slack", since, now.Add(-rowCacheOpenUntilSlack - time.Nanosecond), exact(now.Add(-rowCacheOpenUntilSlack - time.Nanosecond))},
+		{"until in the future", since, now.Add(24 * time.Hour), rowCacheOpenUntil},
+		{"a past month", since, now.Add(-7 * 24 * time.Hour), exact(now.Add(-7 * 24 * time.Hour))},
+		{"all time until now", time.Time{}, now, exact(now)},
+	}
+	for _, tc := range cases {
+		k, ok := rowCacheKeyFor(nil, "jsonl", Options{Until: tc.until}, tc.since, now)
+		if !ok {
+			t.Fatalf("%s: not cacheable", tc.name)
+		}
+		if k.until != tc.want {
+			t.Errorf("%s: key until = %q, want %q", tc.name, k.until, tc.want)
+		}
+	}
+	if _, ok := rowCacheKeyFor(nil, "jsonl", Options{Until: now, SessionIDs: []string{"s"}}, since, now); ok {
+		t.Error("a session-scoped load is cacheable, want never cached")
+	}
+}
+
+// TestRowCacheOpenUntilServesTheNextRequest is the D2-7 behaviour: a page
+// that bounds its window with a fresh Until = now on every request reuses
+// the previous request's read (an in-place UPDATE stays invisible inside the
+// TTL, which only a cache hit can explain), still cuts rows at its own Until,
+// and still re-reads on an insert. A window that ended before the slack keeps
+// its exact key.
+func TestRowCacheOpenUntilServesTheNextRequest(t *testing.T) {
+	ctx := WithRowCache(context.Background())
+	database := openTestDB(t)
+	base := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+	f := seedSession(t, database, "/p/a", "s1", "claude-code")
+	insertAPITurnWithRequestID(t, database, f, base, "claude-sonnet-4-5", 1000, 100, "r1")
+
+	e := NewEngine(config.IntelligenceConfig{})
+	var mu sync.Mutex
+	clock := base.Add(time.Hour)
+	now := func() time.Time { mu.Lock(); defer mu.Unlock(); return clock }
+	e.rows.now = now
+	e.rows.afterFunc = func(time.Duration, func()) *time.Timer { return nil }
+	advance := func(d time.Duration) { mu.Lock(); clock = clock.Add(d); mu.Unlock() }
+	total := func(until time.Time) int64 {
+		t.Helper()
+		s, err := e.Summary(ctx, database, Options{Since: base.Add(-time.Hour), Until: until, GroupBy: GroupByNone, Source: SourceProxy, Now: now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.TotalTokens.Input
+	}
+	update := func(n int) {
+		t.Helper()
+		if _, err := database.ExecContext(context.Background(), `UPDATE api_turns SET input_tokens = ? WHERE request_id = 'r1'`, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if got := total(now()); got != 1000 {
+		t.Fatalf("input = %d, want 1000", got)
+	}
+	update(2000)
+	advance(2 * time.Second)
+	if got := total(now()); got != 1000 {
+		t.Fatalf("next request with a later Until: input = %d, want the cached 1000 (an Until of now must not miss)", got)
+	}
+	// A row after this request's Until is read by the open-ended load but
+	// cut from the result; the insert moves the fingerprint, so the read is
+	// fresh (and sees the UPDATE).
+	insertAPITurnWithRequestID(t, database, f, now().Add(10*time.Minute), "claude-sonnet-4-5", 500, 50, "r2")
+	if got := total(now()); got != 2000 {
+		t.Fatalf("after an insert past Until: input = %d, want 2000 (fresh read, the later row cut)", got)
+	}
+	if got := total(now().Add(time.Hour)); got != 2500 {
+		t.Fatalf("Until past the later row: input = %d, want 2500 (served from the same read)", got)
+	}
+	// A window that ended long ago keeps an exact key: two different past
+	// Untils are two reads.
+	past := base.Add(time.Minute)
+	if got := total(past); got != 2000 {
+		t.Fatalf("past window: input = %d, want 2000", got)
+	}
+	update(3000)
+	if got := total(past.Add(time.Second)); got != 3000 {
+		t.Fatalf("another past Until: input = %d, want 3000 (a fresh read, not the open entry)", got)
+	}
+}
+
+// TestRowCacheOverCapOpenReadIsCut pins the over-cap path of an open-ended
+// key (v1.49.2 D2-7): a read too large to keep is not stored, and the rows
+// after the request's own Until, which the open-ended read includes, are
+// cut from what it returns, the same as the cached path cuts them.
+func TestRowCacheOverCapOpenReadIsCut(t *testing.T) {
+	base := time.Date(2026, 5, 20, 12, 0, 0, 0, time.UTC)
+	c := &rowCache{
+		now:       func() time.Time { return base },
+		afterFunc: func(time.Duration, func()) *time.Timer { return nil },
+		maxRows:   3,
+	}
+	ts := func(d time.Duration) string { return base.Add(d).Format(time.RFC3339Nano) }
+	loads := 0
+	load := func() ([]rawRow, error) {
+		loads++
+		return []rawRow{{ts: ts(-3 * time.Minute)}, {ts: ts(-2 * time.Minute)}, {ts: ts(-time.Minute)}, {ts: ts(0)}, {ts: ts(time.Minute)}}, nil
+	}
+	since := base.Add(-time.Hour)
+	k, ok := rowCacheKeyFor(nil, "proxy", Options{Since: since, Until: base}, since, base)
+	if !ok || k.until != rowCacheOpenUntil {
+		t.Fatalf("key = %+v, %v: want an open-ended key", k, ok)
+	}
+	for pass := 1; pass <= 2; pass++ {
+		rows, err := c.load(k, since, base, rowFingerprint{}, load)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows) != 3 {
+			t.Fatalf("pass %d: %d rows, want the 3 before Until (the one at Until and the one after cut)", pass, len(rows))
+		}
+		for _, r := range rows {
+			if r.ts >= ts(0) {
+				t.Errorf("pass %d: row at %s is not before Until", pass, r.ts)
+			}
+		}
+		if loads != pass {
+			t.Errorf("pass %d: %d loads, want %d: an over-cap read is never kept", pass, loads, pass)
+		}
 	}
 }

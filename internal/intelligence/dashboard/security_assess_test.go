@@ -91,7 +91,7 @@ func TestSecurityAssessList(t *testing.T) {
 	if code := getAssessJSON(t, s.handleSecurityAssess, "/api/security/assessments", &out); code != http.StatusOK {
 		t.Fatalf("list: %d", code)
 	}
-	if len(out.Kinds) != 9 || !out.Launch || len(out.Runs) != 0 || out.ImportAvailable {
+	if len(out.Kinds) != 10 || !out.Launch || len(out.Runs) != 0 || out.ImportAvailable {
 		t.Fatalf("list = %+v", out)
 	}
 	byID := map[string]securityAssessKindJS{}
@@ -125,7 +125,7 @@ func TestSecurityAssessList(t *testing.T) {
 	getAssessJSON(t, bare.handleSecurityAssess, "/api/security/assessments", &out)
 	for _, k := range out.Kinds {
 		switch k.ID {
-		case "pentest_local", "red_team_local", "pentest_retest":
+		case "pentest_local", "red_team_local", "pentest_retest", "llm_red_team_agent":
 			if k.BlockedCode != secassess.CodeSandboxUnavailable || k.Blocked == "" {
 				t.Errorf("%s without a probe: %+v", k.ID, k)
 			}
@@ -401,7 +401,7 @@ func TestSecurityAssessLaunch(t *testing.T) {
 		w := postAssess(t, s2.handleSecurityAssessLaunch, "/api/security/assessments/launch", map[string]any{
 			"assessment": "threat_model", "project_root_hash": secposture.ProjectRootHash(root2), "run_id": "3fa9c2d17b0e4a56", "tool": "claude-code",
 		}, true)
-		if w.Code != http.StatusServiceUnavailable || strings.TrimSpace(w.Body.String()) != securityAssessNoLauncherWords("launch") {
+		if w.Code != http.StatusServiceUnavailable || strings.TrimSpace(w.Body.String()) != s2.noLauncherWords("launch") {
 			t.Errorf("%d %q", w.Code, w.Body.String())
 		}
 	})

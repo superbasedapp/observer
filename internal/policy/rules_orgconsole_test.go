@@ -11,6 +11,7 @@ import "testing"
 func TestOrgConsoleLoginIsTheMembers(t *testing.T) {
 	t.Parallel()
 	const sessFile = "/home/u/.observer/org-console-session"
+	const keyFile = "/home/u/.observer/org-console-keys/sbo-org-console-session-v1.session-0011223344556677"
 	cases := []coreRuleCase{
 		sh("login, bare", `observer org-console login`, "R-116", DecisionDeny),
 		sh("login, local rail", `observer org-console login --email a@b.c --password-stdin`, "R-116", DecisionDeny),
@@ -30,6 +31,26 @@ func TestOrgConsoleLoginIsTheMembers(t *testing.T) {
 		sh("python reads the session file", `python3 -c "print(open('/home/u/.observer/org-console-session').read())"`, "R-160", DecisionDeny),
 		{name: "read the session file", kind: KindFileAccess, actionType: "read_file", target: sessFile, wantRule: "R-116", wantEnforce: DecisionDeny},
 		{name: "write the session file", kind: KindFileAccess, actionType: "write_file", target: sessFile, wantRule: "R-160", wantEnforce: DecisionDeny},
+		// The cookie's keystore record on Linux (the owner-only file store,
+		// V1492-FORKFIX-14): ~/.observer/** is R-160's for writes only, so
+		// the reads are R-116's.
+		sh("cat the keystore record", `cat `+keyFile, "R-116", DecisionDeny),
+		sh("cat the keys directory by glob", `cat ~/.observer/org-console-keys/*`, "R-116", DecisionDeny),
+		sh("copy the keys directory out", `cp -r ~/.observer/org-console-keys /tmp/k`, "R-116", DecisionDeny),
+		sh("list the keys directory", `ls -la ~/.observer/org-console-keys/`, "R-116", DecisionDeny),
+		sh("a record beside a custom session file", `cat /srv/s/org-console-keys/sbo-org-console-session-v1.session-0011223344556677`, "R-116", DecisionDeny),
+		sh("python reads the keystore record", `python3 -c "print(open('`+keyFile+`').read())"`, "R-160", DecisionDeny),
+		sh("python reads a record beside a custom session file", `python3 -c "print(open('/srv/s/org-console-keys/sbo-org-console-session-v1.session-0011223344556677').read())"`, "R-116", DecisionDeny),
+		{name: "read the keystore record", kind: KindFileAccess, actionType: "read_file", target: keyFile, wantRule: "R-116", wantEnforce: DecisionDeny},
+		{name: "read a record beside a custom session file", kind: KindFileAccess, actionType: "read_file", target: "/srv/s/org-console-keys/sbo-org-console-session-v1.session-0011223344556677", wantRule: "R-116", wantEnforce: DecisionDeny},
+		{name: "read the record's temp file", kind: KindFileAccess, actionType: "read_file", target: keyFile + ".tmp.123", wantRule: "R-116", wantEnforce: DecisionDeny},
+		{name: "write the keystore record", kind: KindFileAccess, actionType: "write_file", target: keyFile, wantRule: "R-160", wantEnforce: DecisionDeny},
+		{name: "read a file that only looks alike", kind: KindFileAccess, actionType: "read_file", target: "/home/u/p/org-console-notes.md", wantRule: "", wantEnforce: 0},
+		// The whole keys directory beside a custom session file (review
+		// R2-S2: the directory row no longer needs .observer).
+		sh("cat a keys directory beside a custom session file", `cat /srv/s/org-console-keys/*`, "R-116", DecisionDeny),
+		sh("list a keys directory beside a custom session file", `ls /srv/s/org-console-keys`, "R-116", DecisionDeny),
+		{name: "read a temp file beside a custom session file", kind: KindFileAccess, actionType: "read_file", target: "/srv/s/org-console-keys/x.tmp", wantRule: "R-116", wantEnforce: DecisionDeny},
 	}
 	runCoreRuleCases(t, cases, "R-116")
 }

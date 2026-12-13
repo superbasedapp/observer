@@ -190,8 +190,9 @@ Click any session to open its detail view. Four of its tabs:
 SuperBased needs no account. On a machine not signed in to SuperBased Cloud, usage telemetry is on
 by default: after a one-time notice, it sends content-free counts, sizes and timings (never prompt or
 output text, code, file paths, project names or commands) to cloud.superbased.app about every 15
-minutes. A machine signed in to SuperBased Cloud sends it only after you consent; on such a machine the
-install id comes from the same device key as the sign-in, so the two can be connected. Turn it off with
+minutes. A machine signed in to SuperBased Cloud sends it only after you consent. The install id comes
+from a key this machine makes only for usage telemetry, so it shares no identifier with a SuperBased
+Cloud sign-in on the same machine. Turn it off with
 `observer telemetry consent off`, the switch in Settings, Account, or `OBSERVER_TELEMETRY=off`. It sends
 no crash reports, and it never uploads your session content without your explicit consent. It stores
 paths, commands and short excerpts, scrubs secrets before anything is written, and binds the proxy

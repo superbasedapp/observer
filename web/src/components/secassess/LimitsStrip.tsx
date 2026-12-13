@@ -18,11 +18,11 @@ const SEVERITY_ORDER: readonly { severity: ModelIssue["severity"]; title: string
   { severity: "warn", title: "Warnings", tone: "neutral" },
 ];
 
-export function LimitsStrip({ record, auditLine }: { record: ModelRecord; /** The run's git check line, when the run has one. */ auditLine?: { text: string; tone: Tone } | null }) {
+export function LimitsStrip({ record, kind, auditLine }: { record: ModelRecord; /** The run's kind id: a kind that words a limit in its own terms reads its own. */ kind?: string; /** The run's git check line, when the run has one. */ auditLine?: { text: string; tone: Tone } | null }) {
   const lines = howCheckedLines(record);
   const issues = record.result?.report?.issues ?? [];
   const more = record.result?.report?.issues_more ?? 0;
-  const limits = limitsFor(record.contract);
+  const limits = limitsFor(record.contract, kind);
   return (
     <div className="min-w-0 space-y-4" data-testid="assess-limits">
       <div className="space-y-1.5">

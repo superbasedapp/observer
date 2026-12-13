@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/keystore"
 	"github.com/marmutapp/superbased-observer/internal/policy"
 )
 
@@ -113,8 +114,15 @@ func TestStaffDeviceLoginWritesAndLogout(t *testing.T) {
 	}
 	raw, _ := os.ReadFile(sess)
 	var stored staffSessionFile
-	if json.Unmarshal(raw, &stored) != nil || stored.Session != "sess-raw" || stored.CSRFToken != "csrf-raw" || stored.BaseURL != srv.URL || stored.StaffID == "" {
+	if json.Unmarshal(raw, &stored) != nil || stored.BaseURL != srv.URL || stored.StaffID == "" || stored.SecretRecord == "" {
 		t.Fatalf("stored session %s", raw)
+	}
+	// The secrets are in the keystore, not in the file (fork review CLD-2).
+	if strings.Contains(string(raw), "sess-raw") || strings.Contains(string(raw), "csrf-raw") {
+		t.Fatalf("the session file holds a secret: %s", raw)
+	}
+	if loaded, err := readStaffSession(sess); err != nil || loaded.Session != "sess-raw" || loaded.CSRFToken != "csrf-raw" {
+		t.Fatalf("readStaffSession = %+v, %v", loaded, err)
 	}
 
 	sf := "--session-file=" + sess
@@ -199,6 +207,9 @@ func TestStaffDeviceLoginWritesAndLogout(t *testing.T) {
 	}
 	if _, err := os.Stat(sess); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("session file after logout: %v", err)
+	}
+	if _, err := openStaffKeystore(sess).Get(stored.SecretRecord); !errors.Is(err, keystore.ErrNotFound) {
+		t.Fatalf("keystore record after logout: %v", err)
 	}
 	// A console that does not answer is exit 5.
 	srv.Close()

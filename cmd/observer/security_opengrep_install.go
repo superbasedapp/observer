@@ -465,7 +465,7 @@ func codeBlockedWords(reason string) string {
 	case codeBlockMirrorFetch:
 		return "this is a managed node and its org mirror could not be reached for the engine; nothing is installed from any other place (" + reason + ")"
 	case secengine.BlockManagedNoMirror:
-		return "this is a managed node: its engine comes only from the org mirror, and the managed pull in force does not name it (" + reason + ")"
+		return secengine.ManagedNoMirrorWords + " (" + reason + ")"
 	case secengine.BlockSourceNotAllowed:
 		return "the org's floors do not allow this source for scanners (" + reason + ")"
 	case secengine.BlockPinOwed:

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/adapter"
@@ -142,6 +143,27 @@ func candidateRoots(h crossmount.HomeRoot) []string {
 // Shape: filename is exactly "audit.jsonl" AND the path contains a
 // "local_<uuid>/" segment AND it sits under a Cowork sessions root.
 func (a *Adapter) IsSessionFile(path string) bool {
+	return isSessionFileUnder(path, a.WatchPaths)
+}
+
+// SessionFileMatcher implements adapter.SessionFileMatcher: IsSessionFile
+// with WatchPaths resolved once for the pass. WatchPaths enumerates every
+// home's candidate roots (a filepath.Glob for the MSIX package) and folds
+// them by identity (an os.Stat and a filepath.EvalSymlinks per root) on
+// every call, so a walk that tested each file through IsSessionFile
+// repeated that per audit.jsonl. The roots are resolved at the first name
+// of the audit.jsonl shape, as IsSessionFile resolves them only then.
+func (a *Adapter) SessionFileMatcher() func(path string) bool {
+	roots := sync.OnceValue(a.WatchPaths)
+	return func(path string) bool {
+		return isSessionFileUnder(path, roots)
+	}
+}
+
+// isSessionFileUnder is the one rule both IsSessionFile and
+// SessionFileMatcher apply. roots is only called for a name of the
+// audit.jsonl shape.
+func isSessionFileUnder(path string, roots func() []string) bool {
 	if filepath.Base(path) != "audit.jsonl" {
 		return false
 	}
@@ -152,7 +174,7 @@ func (a *Adapter) IsSessionFile(path string) bool {
 	if !strings.HasPrefix(parent, "local_") {
 		return false
 	}
-	return adapter.UnderAnyWatchRoot(path, a.WatchPaths())
+	return adapter.UnderAnyWatchRoot(path, roots())
 }
 
 // actionMap translates Cowork tool names — which mirror Claude Code's

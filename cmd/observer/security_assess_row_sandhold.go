@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -50,8 +51,13 @@ func init() {
 type sandholdBoxSetup struct{ c *sandhold.Client }
 
 // Facts reads the run and fetch profiles, each review provider's key and review
-// profile. A node without secrets answers the secret list with a refusal: every key then
-// reads as absent.
+// profile. A node with no secrets route (an older node: the list is answered not found,
+// not allowed or not implemented) has no keys: every key then reads as absent. Any other
+// failure of the secret list (a refused sign-in, a node error, no answer) is carried as
+// ReviewErr and the keys are left unread, never read as absent: a plan that holds the
+// model review says the setup could not be read (box_setup_unreadable) instead of
+// sending the person to create a key that may already be there. Only the review uses
+// the list, so a plan of tests, the app scan or a repository fetch is not refused for it.
 func (s sandholdBoxSetup) Facts(ctx context.Context) (dashapi.BoxSetup, error) {
 	profs, err := s.c.ListProfiles(ctx)
 	if err != nil {
@@ -66,9 +72,28 @@ func (s sandholdBoxSetup) Facts(ctx context.Context) (dashapi.BoxSetup, error) {
 			out.Fetch = sandholdBoxProfileOf(p)
 		}
 	}
-	secrets, _ := s.c.ListSecrets(ctx)
+	secrets, err := s.c.ListSecrets(ctx)
+	if err != nil && !sandholdNoSecretsRoute(err) {
+		out.ReviewErr = fmt.Sprintf("read the sandbox's secrets: %v", err)
+		return out, nil
+	}
 	out.Review = sandholdBoxReviewFacts(secrets, profs)
 	return out, nil
+}
+
+// sandholdNoSecretsRoute says the node has no secret list at all: it answered the route
+// not found, not allowed or not implemented. Only that reads as "no keys"; a node that
+// has the route and failed to answer does not.
+func sandholdNoSecretsRoute(err error) bool {
+	var ae *sandhold.APIError
+	if !errors.As(err, &ae) {
+		return false
+	}
+	switch ae.Status {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	}
+	return false
 }
 
 // sandholdBoxProfileOf is a profile as a plan reads it. The network is the one a box

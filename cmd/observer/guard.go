@@ -71,7 +71,7 @@ func buildCLIGuard(configPath string) (config.Config, *guard.Guard, error) {
 		return config.Config{}, nil, fmt.Errorf("load config: %w", err)
 	}
 	home, _ := os.UserHomeDir()
-	g, err := guard.New(guard.Options{Config: cfg.Guard, Home: home})
+	g, err := guard.New(guard.Options{Config: cfg.Guard, Home: home, NodePorts: guardNodePorts(cfg)})
 	if err != nil {
 		return cfg, nil, fmt.Errorf("construct guard: %w", err)
 	}

@@ -105,6 +105,8 @@ var noBareUSDAllow = map[string]noBareUSDEntry{
 		"dollars; no developer surface renders it."},
 	"internal/policy/budget_display.go": {reason: "the ONE owner of the dollar budget and session-spend templates; " +
 		"BudgetReasonWithoutDollars / CostConditionReasonWithoutDollars render the token view."},
+	"internal/policy/rules_selfapproval.go": {reason: "not money: the guard reads a PowerShell splat (@rest) as the " +
+		"variable it names ($rest)."},
 	"internal/remoteauth/argon2.go": {reason: "not money: the PHC string format ($argon2id$...)."},
 	"internal/sandboxremote/vendors.go": {reason: "a remote sandbox vendor's compute list price for box-minutes, " +
 		"labelled an estimate; it is not model spend, so the token display has nothing to re-denominate it into."},

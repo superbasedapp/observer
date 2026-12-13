@@ -98,9 +98,16 @@ func TestScanIngestsFixtureFile(t *testing.T) {
 	}
 }
 
+// TestWatchPicksUpAppendedLines: lines appended to a session file after
+// the initial scan read it are read through fsnotify. The test waits on
+// events, not on a wall-clock budget (v1.49.2 D2-5: a 2 s budget for the
+// initial scan failed at load average 20 to 40): the root's fsnotify
+// registration, since a line appended before it raises no event the
+// watcher sees (setup runs no poller), and each committed ingest.
 func TestWatchPicksUpAppendedLines(t *testing.T) {
 	t.Parallel()
 	w, s, root := setup(t)
+	ev := hookWatchEvents(w)
 
 	// Seed with the first two lines of the fixture, so we have a valid
 	// tool_use followed by a tool_result pair.
@@ -108,20 +115,12 @@ func TestWatchPicksUpAppendedLines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Split into lines.
-	var l1End int
-	for i, b := range body {
-		if b == '\n' {
-			if l1End == 0 {
-				l1End = i + 1
-				continue
-			}
-			// Second newline: keep lines 1+2 initially.
-			path := writeJSONL(t, root, "grow.jsonl", body[:i+1])
-			_ = path
-			break
-		}
+	first := bytes.IndexByte(body, '\n')
+	second := first + 1 + bytes.IndexByte(body[first+1:], '\n')
+	if first < 0 || second <= first {
+		t.Fatal("the fixture has fewer than two lines")
 	}
+	p := writeJSONL(t, root, "grow.jsonl", body[:second+1])
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -129,44 +128,40 @@ func TestWatchPicksUpAppendedLines(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- w.Watch(ctx) }()
 
-	// Wait for the initial scan to finish.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	ev.waitRegistered(t, root)
+	ev.waitIngest(t, eventGuard, func() bool {
 		n, _ := s.CountActions(ctx)
-		if n >= 1 {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	if n, _ := s.CountActions(ctx); n < 1 {
-		t.Fatalf("initial scan did not ingest: %d", n)
-	}
+		return n >= 1
+	}, "the initial scan did not ingest the seeded lines")
 
 	// Append the rest.
-	p := filepath.Join(root, "grow.jsonl")
-	if err := os.WriteFile(p, body, 0o600); err != nil {
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(body[second+1:]); err != nil {
+		f.Close()
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
 
-	deadline = time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		n, _ := s.CountActions(ctx)
-		if n >= 4 {
-			break
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
 	// After the full fixture lands: user_prompt (line 1) +
 	// claudecode.assistant_text (line 2 text block) + Read (line 2
 	// tool_use) + Bash (line 4 tool_use) = 4 actions.
+	ev.waitIngest(t, eventGuard, func() bool {
+		n, _ := s.CountActions(ctx)
+		return n >= 4
+	}, "watch did not pick up the appended lines")
 	if n, _ := s.CountActions(ctx); n != 4 {
-		t.Errorf("watch did not pick up new lines: actions=%d want 4", n)
+		t.Errorf("actions=%d want 4", n)
 	}
 
 	cancel()
 	select {
 	case <-done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(eventGuard):
 		t.Fatal("watcher did not exit")
 	}
 }

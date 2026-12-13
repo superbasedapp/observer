@@ -987,6 +987,10 @@ func budgetRootSet(roots []string) map[string]struct{} {
 }
 
 func (w *Watcher) walkBudgetRoot(ctx context.Context, a adapter.Adapter, root string, report *budgetCaptureReport) {
+	// One matcher for the walk, as the other walks use (walkSessionFiles):
+	// an adapter whose IsSessionFile resolves its roots per call resolves
+	// them once here.
+	isSession := adapter.MatcherFor(a)
 	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if ctx != nil && ctx.Err() != nil {
 			report.incomplete = true
@@ -1038,7 +1042,7 @@ func (w *Watcher) walkBudgetRoot(ctx context.Context, a adapter.Adapter, root st
 			report.recordDirectory(path)
 			return nil
 		}
-		if !a.IsSessionFile(path) {
+		if !isSession(path) {
 			return nil
 		}
 		sourceKey := budgetCaptureSourceKey(a, path)

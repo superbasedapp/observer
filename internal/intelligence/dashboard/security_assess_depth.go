@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
@@ -90,6 +91,15 @@ func securityAssessResolveSets(s secassesssvc.RunSets) (frameworks, extras, cate
 	return pick(secassess.FrameworkPresets, s.Frameworks), pick(secassess.MethodExtraPresets, s.MethodExtras), pick(secassess.CategoryPresets, s.Categories)
 }
 
+// securityAssessKindCategories is the test categories a run is held to: the ones
+// the kind names (the agent-driven LLM red team's), else the settings' preset.
+func securityAssessKindCategories(k secassess.Kind, preset []string) []string {
+	if len(k.Categories) > 0 {
+		return append([]string(nil), k.Categories...)
+	}
+	return preset
+}
+
 // securityAssessPromptInput is the ONE place a prompt's input is assembled, for
 // the plan and for the launch alike (G16): given the same settings and the same
 // ticks the two builds are byte-identical, and the digest check tells the
@@ -102,6 +112,7 @@ func securityAssessPromptInput(k secassess.Kind, runID, name string, target *sec
 	in := secassess.PromptInput{Kind: k.ID, RunID: runID, ProjectName: name, Target: target, Relax: relax, TimeBoxMinutes: lim.Minutes}
 	if k.ModelContract() {
 		in.Frameworks, in.MethodExtras, in.Categories = securityAssessResolveSets(securityAssessSetsOf(a))
+		in.Categories = securityAssessKindCategories(k, in.Categories)
 		in.SelfCheck = a.PromptSelfcheck
 		in.Binary = secassess.BinaryFacts{Path: securityAssessObserverPath(), Backend: backend}
 	}
@@ -176,6 +187,9 @@ func securityAssessModelLimitsView(k secassess.Kind, a config.SecurityAssessment
 	} else if !k.Retest {
 		// A retest replays stored requests and tests no category.
 		js.Categories = a.PTCategories
+		if len(k.Categories) > 0 {
+			js.Categories = strings.Join(k.Categories, ", ")
+		}
 	}
 	return js
 }
@@ -215,6 +229,9 @@ func (s *Server) securityAssessValidateOptions(run secassesssvc.Run) secassess.V
 		sets = *run.Sets
 	}
 	o.Frameworks, o.MethodExtras, o.Categories = securityAssessResolveSets(sets)
+	if k, ok := secassess.KindByID(run.Kind); ok {
+		o.Categories = securityAssessKindCategories(k, o.Categories)
+	}
 	// What Observer keeps is redacted when it is written, whatever
 	// display_redaction says, with the developer's own extra patterns too.
 	o.Redact = scrub.NewWithExtra(cfg.Observer.Secrets.ExtraPatterns).String
@@ -238,6 +255,11 @@ func securityAssessRefBudget(a config.SecurityAssessmentsConfig) secassesssvc.Re
 // outcome words and counts, never a finding, a path or any text from the model.
 func securityAssessImportDetail(runID string, rec secassesssvc.ImportRecord) string {
 	d := fmt.Sprintf("run %s outcome %s; %d findings, %d new, %d with lineage", runID, rec.Outcome, rec.Findings, rec.New, rec.WithLineage)
+	if rec.Known > 0 {
+		// A box assessment's dependency and infrastructure findings a scan on this machine
+		// already holds are left out of the import; the audit line says how many.
+		d += fmt.Sprintf("; %d already held from a scan on this machine", rec.Known)
+	}
 	if x := rec.Derived; x != nil {
 		d += fmt.Sprintf("; derived %d of %d (no_location %d, under_min_band %d, duplicate %d, over_cap %d, over_ceiling %d)",
 			x.Kept, x.Considered, x.NoLocation, x.UnderMinBand, x.Duplicate, x.OverCap, x.OverCeiling)

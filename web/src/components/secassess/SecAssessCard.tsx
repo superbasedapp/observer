@@ -17,7 +17,7 @@ import {
 } from "@/lib/secAssess";
 import { cardKinds, retestKindOf, type RetestRequest } from "@/lib/secAssessRetest";
 import { HONEST_LIMITS } from "@/lib/secAssessModel";
-import { BOX_ENABLED_SETTING, BOX_KIND, BOX_SANDBOXES_LINK, BOX_SANDBOXES_PATH, boxFixFor } from "@/lib/secAssessBox";
+import { BOX_ENABLED_SETTING, BOX_ISOLATION_SETTING, BOX_KIND, BOX_SANDBOXES_LINK, BOX_SANDBOXES_PATH, boxFixFor } from "@/lib/secAssessBox";
 import { GatedLink } from "@/components/GatedLink";
 import { AssessBoxPlan } from "./AssessBoxPlan";
 import { AssessLLMRTPlan } from "./AssessLLMRTPlan";
@@ -46,7 +46,7 @@ const RUNNER_POLL_MS = 3_000;
 const LLMRT_BOUNDARY = HONEST_LIMITS.find((l) => l.id === "l21")?.text ?? "";
 
 /** What the box assessment sends and what it does not, said on its row before anything is started. */
-const BOX_BOUNDARY = "A copy of your project goes to the sandbox provider you choose, and only after you read the plan and confirm it. The scanner reads the code and never runs it; a scan that reports nothing does not show there is nothing.";
+const BOX_BOUNDARY = "A copy of your project goes to the sandbox provider you choose, and only after you read the plan and confirm it. The scan box has no network and never runs the code. The tests and the app scan run the project's own code in a separate run box, and a model review sends files to the model provider you pick. A scan that reports nothing does not show there is nothing.";
 
 function KindRow({
   kind,
@@ -110,6 +110,12 @@ function KindRow({
                 <>
                   {" "}
                   <AssessSettingLink settingKey={BOX_ENABLED_SETTING} />
+                </>
+              )}
+              {kind.box && boxFixFor(kind.disabled_code) === "isolation" && (
+                <>
+                  {" "}
+                  <AssessSettingLink settingKey={BOX_ISOLATION_SETTING} />
                 </>
               )}
               {kind.box && boxFixFor(kind.disabled_code) === "sandboxes" && (

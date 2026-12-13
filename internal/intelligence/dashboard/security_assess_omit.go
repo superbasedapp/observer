@@ -45,7 +45,15 @@ func (s *Server) handleSecurityAssessDeleteData(w http.ResponseWriter, _ *http.R
 	writeCompiledOut(w, "security")
 }
 
+func (s *Server) handleSecurityAssessLLMRTCredential(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
 func (s *Server) handleSecurityAssessBoxProfiles(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+func (s *Server) handleSecurityAssessBoxNuclei(w http.ResponseWriter, _ *http.Request) {
 	writeCompiledOut(w, "security")
 }
 

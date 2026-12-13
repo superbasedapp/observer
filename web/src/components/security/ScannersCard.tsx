@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { projectPickerOptions } from "@/lib/securityComponents";
 import { Button, Card, Modal, Pill, Select } from "@/components/primitives";
 import { CopyOnClick } from "@/components/CopyOnClick";
 import { fetchJSON } from "@/lib/api";
+import { useApi } from "@/lib/useApi";
+import { OSV_SCANNER_ROUTE, osvScannerLine, osvScannerStage, type OSVScannerResponse } from "@/lib/osvScannerInstall";
 import { securityPost } from "@/lib/codeSecurityExceptions";
 import type { ConfigKeysDryRun, ConfigKeysResponse } from "@/lib/configSchema";
 import { putConfigKeys, type ConfigKeysBase } from "@/lib/configKeysPut";
@@ -45,9 +47,10 @@ import { ProjectPicker, ReachSourceRow, type ReachSourceProject } from "@/compon
 // (lane OS-2 T, plan section 6.7), the exploit data with FIRST's EPSS
 // citation (plan section 14.7 item 5), the build artifact folders of a
 // project (M3L-2 item 4: off until the developer switches each on), then the
-// drivers and the language databases. The osv-scanner row carries "How to
+// drivers and the language databases. The osv-scanner row carries its Install (the
+// pinned release, downloaded on the developer's accept; D-766 lifted for v1.49.2) and "How to
 // install" (the vendor's ways, the offer `observer security scan
-// install-osv-scanner` prints; Observer installs nothing itself, D-766).
+// install-osv-scanner --how` prints).
 //
 // Every accept is a human click on this owner-local surface: a dialog that
 // shows the accept's own text (the same words the CLI shows) before the
@@ -176,6 +179,7 @@ export function ScannersCard({
                     </span>
                   ))}
                   {d.note}
+                  {d.component === "security.scan.osv" && d.compiled ? <OSVScannerInstallRow onChanged={onChanged} /> : null}
                   {(() => {
                     const offer = osvInstallFor(d.component, data.osv_install);
                     return offer ? <OSVInstallHelp offer={offer} /> : null;
@@ -215,6 +219,60 @@ export function ScannersCard({
         ) : null}
       </div>
     </Card>
+  );
+}
+
+/**
+ * OSVScannerInstallRow is the osv-scanner row's guided install: the pinned
+ * release, one consent naming its size and sha256, then the download's progress
+ * and, if it failed, why. On a machine an organization manages, or a platform with
+ * no pinned download, it says why instead of offering a button. The box
+ * assessment dialog installs through the same route.
+ */
+function OSVScannerInstallRow({ onChanged }: { onChanged: () => void }) {
+  const [watching, setWatching] = useState(false);
+  const q = useApi<OSVScannerResponse>(OSV_SCANNER_ROUTE, undefined, [], { refreshMs: watching ? 2000 : 0 });
+  const st = q.data?.status;
+  const running = !!st?.installing;
+  useEffect(() => {
+    if (watching && st && !running) {
+      setWatching(false);
+      onChanged();
+    } else if (running) {
+      setWatching(true);
+    }
+  }, [running, st?.installed]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!st) return null;
+  const stage = osvScannerStage(st);
+  return (
+    <div className="mt-1 space-y-1" data-testid="osv-scanner-install">
+      <p className={`m-0 ${stage === "installed" ? "text-success" : stage === "installing" ? "text-fg-2" : "text-fg-3"}`} data-testid="osv-scanner-install-line">
+        {osvScannerLine(st)}
+      </p>
+      {stage === "ready" && st.sha256 ? (
+        <AcceptControl
+          testid="osv-scanner-install-open"
+          open="Install osv-scanner..."
+          title={`Install osv-scanner ${st.version}?`}
+          subtitle={`${st.asset ?? "The pinned release"}${st.about ? `, ${st.about}` : ""}`}
+          text={st.consent_text ?? ""}
+          extra={<p className="m-0 break-all text-fg-3">{`sha256 ${st.sha256}`}</p>}
+          note="The same install is `observer security scan install-osv-scanner`. An agent cannot accept it for you."
+          acceptLabel="Accept and install"
+          route={OSV_SCANNER_ROUTE}
+          body={{ sha256: st.sha256 }}
+          onChanged={() => {
+            setWatching(true);
+            q.reload();
+          }}
+        />
+      ) : null}
+      {st.last_error && stage !== "installing" ? (
+        <p role="alert" className="m-0 text-danger" data-testid="osv-scanner-install-error">
+          {`The last install failed: ${st.last_error}`}
+        </p>
+      ) : null}
+    </div>
   );
 }
 

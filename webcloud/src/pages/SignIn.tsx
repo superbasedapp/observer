@@ -1,7 +1,7 @@
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ApiError, getAuthConfig, getAuthModeHint, login } from "../api";
+import { ApiError, getAuthConfig, getAuthModeHint, login, signupAcceptanceNonce } from "../api";
 import type { AuthConfig } from "../api";
 import { loadConsent } from "../consent";
 import { AuthShell } from "../components/AuthShell";
@@ -15,8 +15,10 @@ import {
   acceptanceText,
   autoStarts,
   countdownText,
+  needsAcceptance,
   otherVariant,
   signInErrorNotice,
+  signUpLabel,
   signedOut,
   startUrl,
   switchAccountUrl,
@@ -225,12 +227,41 @@ export function SignIn({ variant = "sign-in" }: { variant?: SignInVariant }) {
     };
   }, []);
 
-  // Starts the hosted sign-in (or sign-up) redirect. The path is the
-  // server's contract and keeps the broker name; the label the developer
-  // reads does not.
-  function startHosted(v: SignInVariant) {
+  // Whether a sign-up here records an acceptance (signInModel.needsAcceptance):
+  // then the page waits for the click that says so (autoStarts) and every
+  // button that starts a sign-up says "Accept and create an account".
+  const needs = needsAcceptance(terms.docs, terms.accept);
+
+  // leave sends the browser to the server start for a variant. accepted is
+  // true only for a click on a button that says the person accepts the
+  // documents; nothing else carries the acceptance (v1.49.2 lead ruling). A
+  // sign-up that carries it first asks the server for this page's one-time
+  // nonce, which the start needs before it records the acceptance; if that
+  // fails the page stays and says so rather than leaving without it.
+  async function leave(v: SignInVariant, replace: boolean, accepted: boolean) {
     setRedirecting(true);
-    window.location.assign(startUrl(v, returnToHere(), terms.accept));
+    const accept = accepted ? terms.accept : null;
+    let nonce: string | null = null;
+    if (v === "sign-up" && accept) {
+      try {
+        nonce = await signupAcceptanceNonce(accept);
+      } catch {
+        setRedirecting(false);
+        setError("Could not start creating your account. Reload the page and try again.");
+        return;
+      }
+    }
+    const to = startUrl(v, returnToHere(), accept, nonce);
+    if (replace) window.location.replace(to);
+    else window.location.assign(to);
+  }
+
+  // Starts the hosted sign-in (or sign-up) redirect from a button the person
+  // chose. The path is the server's contract and keeps the broker name; the
+  // label the developer reads does not. A sign-up button's label says it
+  // accepts the documents whenever the sign-up records them (signUpLabel).
+  function startHosted(v: SignInVariant) {
+    void leave(v, false, true);
   }
 
   // "Sign in with a different account": a sign-in the provider must answer
@@ -246,27 +277,29 @@ export function SignIn({ variant = "sign-in" }: { variant?: SignInVariant }) {
   // that leaves again).
   useEffect(() => {
     // Not when the server sent the visitor back with a notice to read.
-    if (mode === "workos" && autoStarts(variant) && !hasNotice) {
+    if (mode === "workos" && autoStarts(variant, needs) && !hasNotice) {
       setCountdown(AUTO_START_SECONDS);
     }
-  }, [mode, variant, hasNotice]);
+  }, [mode, variant, hasNotice, needs]);
 
   useEffect(() => {
     if (countdown === null) return;
     if (countdown <= 0) {
-      setRedirecting(true);
-      window.location.replace(startUrl(variant, returnToHere(), terms.accept));
+      setCountdown(null);
+      // The countdown never carries an acceptance (it runs only when the
+      // sign-up records none; this keeps it so).
+      void leave(variant, true, false);
       return;
     }
     const tick = window.setTimeout(() => setCountdown((c) => (c === null ? null : c - 1)), 1000);
     return () => window.clearTimeout(tick);
   }, [countdown, variant, terms.accept]);
 
-  // Continue now: the same replace the countdown ends with.
+  // Continue now: the same replace the countdown ends with, and like it
+  // carrying no acceptance.
   function continueNow() {
     setCountdown(null);
-    setRedirecting(true);
-    window.location.replace(startUrl(variant, returnToHere(), terms.accept));
+    void leave(variant, true, false);
   }
 
   async function onSubmit(e: FormEvent) {
@@ -378,13 +411,20 @@ export function SignIn({ variant = "sign-in" }: { variant?: SignInVariant }) {
                 {pending}
               </Notice>
             )}
+            {error && <Notice tone="danger">{error}</Notice>}
             <Button
               variant="primary"
               className={SIGN_IN_BUTTON}
               loading={redirecting}
               onClick={() => startHosted(variant)}
             >
-              {redirecting ? text.busy : afterSignOut ? SIGNED_OUT_COPY.primary : text.primary}
+              {redirecting
+                ? text.busy
+                : afterSignOut
+                  ? SIGNED_OUT_COPY.primary
+                  : variant === "sign-up"
+                    ? signUpLabel(needs)
+                    : text.primary}
             </Button>
             {afterSignOut && (
               <Button
@@ -404,7 +444,7 @@ export function SignIn({ variant = "sign-in" }: { variant?: SignInVariant }) {
                 disabled={redirecting}
                 onClick={() => startHosted(other)}
               >
-                {text.otherAction}
+                {other === "sign-up" ? signUpLabel(needs) : text.otherAction}
               </Button>
             </div>
             <AcceptanceNote terms={terms} />

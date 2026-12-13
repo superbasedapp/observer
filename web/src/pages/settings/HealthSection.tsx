@@ -26,7 +26,9 @@ import { IntegrityCheckCard } from "./IntegrityCheckCard";
 import { UpdateRollbackControls } from "./UpdateRollbackControls";
 import { useApi } from "@/lib/useApi";
 import { useTileVisible } from "@/lib/useComponents";
-import { useDaemonRestart } from "@/lib/useDaemonRestart";
+import { useDaemonRestart, type RestartStatus } from "@/lib/useDaemonRestart";
+import { restartCardNote } from "@/lib/restartConfirm";
+import { isRemoteView } from "@/lib/remote";
 import { integrityHealthRow } from "@/lib/integrity";
 import { isUpdateAvailable, useUpdateCheck } from "@/lib/version";
 import { npmUpdateCommand } from "@/lib/npmCommand";
@@ -93,9 +95,13 @@ export function HealthSection({ icon }: { icon?: LucideIcon }) {
 // DaemonCard — on-demand "Restart daemon" control (usability follow-up). The
 // same graceful shutdown + self re-exec the pending-config banner uses, always
 // reachable so the operator can load a freshly-built binary without dropping to
-// the CLI. Honest about the cost + the standalone-dashboard 501.
+// the CLI. Honest about the cost + the standalone-dashboard 501: the line
+// beside the button says whether this daemon keeps its proxy port open across
+// the restart (the owner-local restart report, never read through a remote
+// view; v1.49.2 N10).
 function DaemonCard() {
   const { restarting, error, restart } = useDaemonRestart();
+  const report = useApi<RestartStatus>(isRemoteView() ? null : "/api/admin/restart");
   if (restarting) {
     return (
       <RestartOverlay
@@ -122,10 +128,7 @@ function DaemonCard() {
         >
           Restart daemon
         </Button>
-        <span className="text-[11.5px] text-fg-3">
-          Graceful shutdown + self re-exec (~1s). One in-flight proxied request
-          may drop.
-        </span>
+        <span className="text-[11.5px] text-fg-3">{restartCardNote(report.data)}</span>
       </div>
       {error && (
         <p className="mt-2 text-[11.5px] text-danger">

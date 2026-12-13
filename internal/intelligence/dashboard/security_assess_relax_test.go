@@ -215,6 +215,9 @@ func TestSecurityAssessPlanRelaxRoutes(t *testing.T) {
 			h.rules[secassess.RuleScanner] = dashapi.RuleRelaxationFact{Lock: "untouched", Decision: "flag", Known: true}
 		}, secassess.RouteNotNeeded, "", "session"},
 		{"project scope is an individual option", relaxOn + "relaxation_scope = \"project\"\n", nil, secassess.RouteSelf, "", "project"},
+		{"owner-managed (your own organization) reads as an individual node: the tick is the consent, project scope is offered", relaxOn + "relaxation_scope = \"project\"\n", func(h *relaxHarness) {
+			h.s.opts.Governance = func(context.Context) govern.Effective { return govern.Effective{Managed: true, OwnerManaged: true} }
+		}, secassess.RouteSelf, "", "project"},
 		{"managed, locked, enrolled: the organization decides", relaxOn, func(h *relaxHarness) {
 			h.managed(true)
 			h.rules[secassess.RuleScanner] = dashapi.RuleRelaxationFact{Lock: "locked", Decision: "ask", Known: true}

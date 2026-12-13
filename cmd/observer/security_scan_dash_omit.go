@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
@@ -10,4 +11,4 @@ import (
 
 // scannerDBDash has no seam without the security.deps component: the
 // dashboard's accept route answers 404.
-func scannerDBDash(string, *sql.DB) *dashapi.ScannerDB { return nil }
+func scannerDBDash(context.Context, string, *sql.DB) *dashapi.ScannerDB { return nil }

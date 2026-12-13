@@ -44,6 +44,7 @@ import {
   type AssessRun,
   type AssessTicks,
 } from "@/lib/secAssess";
+import { SANDBOX_RETURN_WORDS } from "@/lib/secAssessFix";
 import { retestChoices, retestTargetSuggestion, type RetestRequest } from "@/lib/secAssessRetest";
 import { AssessBeforeStart } from "./AssessBeforeStart";
 import { AssessObjectiveField } from "./AssessObjectiveField";
@@ -659,6 +660,12 @@ export function AssessPlanDialog({
                     Next you pick the agent. The launch policy and your organization&apos;s rules apply as for any new terminal. The agent
                     writes its report and findings into .observer/assessments/{data.run_id}/; you read and import them from the run.
                   </p>
+                  {/* Only a kind that leaves the sandbox to the New terminal dialog can end up in a hosted box. */}
+                  {kind?.sandbox === "optional" && (
+                    <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-sandbox-return">
+                      {SANDBOX_RETURN_WORDS}
+                    </p>
+                  )}
                 </section>
               ) : (
                 needsTarget && (

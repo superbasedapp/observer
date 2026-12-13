@@ -19,7 +19,10 @@ import {
   probeWords,
   shareLines,
   shortFingerprint,
+  telemetryConsentRow,
+  TELEMETRY_CONSENT_OWNER,
   type ConsentInputs,
+  type TelemetryConsentLike,
 } from "./you.ts";
 
 const label = (p: string) => p.toUpperCase();
@@ -117,6 +120,80 @@ test("consentRows: records, grant, seed and dev container", () => {
   const ng = consentRows({ ...none, grant: { state: "ungoverned" }, provenance: { consents: [] } }, label);
   assert.equal(byId(ng, "org-grant").state, "not_given");
   assert.equal(byId(ng, "change-records").state, "not_given");
+});
+
+// F8: usage telemetry, the one sharing on by default, is in the list, with
+// its level and what is really sent, and a way to turn it off.
+const tel: TelemetryConsentLike = {
+  tier: "baseline",
+  active: true,
+  local_active: true,
+  effective_tier: "baseline",
+  rule: "on_by_default",
+  reason: "on by default (not signed in to SuperBased Cloud); turn it off with observer telemetry consent off",
+  consented: false,
+  kill_switch: false,
+  server: { checked: true, checked_at: "2026-12-11T10:00:00Z", max_tier: "deep", paused: false, limited: false, stopped: false },
+};
+
+test("consentRows: usage telemetry is listed first, and only when read", () => {
+  assert.equal(consentRows(none, label).some((r) => r.id === "usage-telemetry"), false, "a caller that does not read it adds no row");
+  const unread = consentRows({ ...none, telemetry: null }, label);
+  assert.equal(unread[0]!.id, "usage-telemetry");
+  assert.equal(unread[0]!.state, "unreadable");
+  const rows = consentRows({ ...none, telemetry: tel }, label);
+  assert.equal(rows[0]!.id, "usage-telemetry");
+  assert.equal(rows[0]!.title, "Usage telemetry");
+});
+
+test("telemetryConsentRow: on by default, with its level and a link to turn it off", () => {
+  const r = telemetryConsentRow(tel);
+  assert.equal(r.state, "on_by_default");
+  assert.equal(r.status, "On by default. Level: Standard");
+  assert.equal(r.owner, TELEMETRY_CONSENT_OWNER);
+  assert.equal(r.owner, "/settings?section=enrolment#telemetry");
+  assert.equal(r.ownerLabel, "Turn off in Settings");
+  assert.equal(r.withdraw, undefined, "turned off on its card, which runs the consent act");
+});
+
+test("telemetryConsentRow: on by your consent", () => {
+  const r = telemetryConsentRow({ ...tel, tier: "deep", effective_tier: "deep", rule: "on_by_consent", consented: true });
+  assert.equal(r.state, "given");
+  assert.equal(r.status, "On by your consent. Level: Diagnostics");
+});
+
+test("telemetryConsentRow: paused by the server is never on, and shows the reason", () => {
+  const r = telemetryConsentRow({
+    ...tel,
+    active: false,
+    effective_tier: "off",
+    rule: "paused_by_server",
+    reason: "paused: the telemetry server is not accepting usage telemetry right now; it resumes on its own.",
+    server: { ...tel.server!, max_tier: "off", paused: true },
+  });
+  assert.equal(r.state, "on_by_default", "the setting is still on");
+  assert.equal(r.status, "Paused by the telemetry server. Your setting: on, Standard");
+  assert.equal(r.detail, "Paused: the telemetry server is not accepting usage telemetry right now; it resumes on its own");
+  assert.doesNotMatch(r.status!, /^On/);
+  assert.equal(r.ownerLabel, "Turn off in Settings");
+});
+
+test("telemetryConsentRow: stopped, lowered, off, and an older daemon", () => {
+  const stopped = telemetryConsentRow({ ...tel, active: false, effective_tier: "off", rule: "stopped_by_server", reason: "stopped: restart Observer to try again" });
+  assert.match(stopped.status!, /^Stopped: the telemetry server refused this install/);
+  assert.equal(stopped.detail, "Stopped: restart Observer to try again");
+  const lowered = telemetryConsentRow({ ...tel, tier: "deep", effective_tier: "baseline", rule: "on_by_consent", server: { ...tel.server!, limited: true } });
+  assert.equal(lowered.status, "On by your consent. Level: Standard, lowered by the telemetry server from Diagnostics");
+  const off = telemetryConsentRow({ ...tel, tier: "off", active: false, local_active: false, effective_tier: "off", rule: "tier_off", reason: "off: the consent tier is off" });
+  assert.equal(off.state, "not_given");
+  assert.equal(off.status, "Off");
+  assert.equal(off.ownerLabel, undefined);
+  const killed = telemetryConsentRow({ ...tel, active: false, local_active: false, rule: "kill_switch", kill_switch: true });
+  assert.match(killed.detail!, /OBSERVER_TELEMETRY/);
+  // A daemon before v1.49.2 reports only its local answer: not shown as on.
+  const older = telemetryConsentRow({ tier: "baseline", active: true, rule: "on_by_consent", consented: true, kill_switch: false });
+  assert.equal(older.status, "Your setting: on, Standard");
+  assert.match(older.detail!, /does not report whether the telemetry server accepts it/);
 });
 
 test("accounts: label and multi-account flag", () => {

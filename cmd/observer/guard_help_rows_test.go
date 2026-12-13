@@ -71,6 +71,7 @@ func guardHelpTargets(t *testing.T) []guardHelpTarget {
 		{[]string{"telemetry", "view-token", "create"}, nil},
 		{[]string{"telemetry", "view-token", "revoke"}, nil},
 		{[]string{"telemetry", "nudge-scan"}, []string{"--apply"}},
+		{[]string{"telemetry", "data"}, []string{"--force"}},
 		{[]string{"sandbox", "oci", "devcontainer", "accept"}, nil},
 		{[]string{"cloud-session", "init"}, nil},
 		{[]string{"cloud-session", "remove"}, nil},
@@ -79,7 +80,24 @@ func guardHelpTargets(t *testing.T) []guardHelpTarget {
 		{[]string{"security", "assess", "box"}, nil},
 		{[]string{"security", "assess", "box", "profiles"}, []string{"--create"}},
 		{[]string{"security", "assess", "box", "install-nuclei"}, nil},
+		// v1.49.2 lane GUARD: enrolment and connect (FMR2 deferred 4), and
+		// the remote access verbs (GRD-S2). cloud login --accept-terms
+		// (GRD-S3) is addCloudGuardHelpTargets'.
+		{[]string{"enroll"}, []string{"https://o.example", "tok"}},
+		{[]string{"org", "enroll"}, []string{"https://o.example", "tok"}},
+		{[]string{"connect"}, []string{"acme"}},
+		{[]string{"unenroll"}, nil},
+		{[]string{"disconnect"}, nil},
+		{[]string{"org", "unenroll"}, nil},
+		{[]string{"remote", "enable"}, []string{"--tailscale"}},
+		{[]string{"remote", "rotate"}, nil},
+		{[]string{"remote", "approve-execute"}, nil},
 	} {
+		if slices.Equal(r.path, []string{"telemetry", "data"}) && !telemetryDataHasForce() {
+			// Lane TELEM's --force is not in this tree yet: the row reads it,
+			// cobra cannot parse it (TestTelemetryForceIsThePersons covers it).
+			continue
+		}
 		add(r.path, r.need)
 	}
 	// The org console's verbs share one flag set per (method is GET,
@@ -213,6 +231,15 @@ var guardHelpNotExempt = map[string]string{
 // names one says nothing about help, so the pin skips it.
 var guardHelpReadFlags = map[string][]string{
 	"security assess box": {"--plan"},
+	// connect --status prints; --identity-only only signs in (v1.49.2 lane
+	// GUARD). TestGuardNarrowedRowsMatchCobra pins how the row reads them.
+	"connect": {"--status", "--identity-only"},
+	// unenroll --plan prints what leaving would retire (the v1.49.2 lead
+	// ruling's managed-leave rows); disconnect and the hidden org unenroll
+	// are the same command.
+	"unenroll":     {"--plan"},
+	"disconnect":   {"--plan"},
+	"org unenroll": {"--plan"},
 }
 
 // namesFlag reports whether args name one of flags, bare or with "=".

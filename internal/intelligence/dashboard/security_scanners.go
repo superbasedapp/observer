@@ -86,9 +86,10 @@ type securityScannersResponse struct {
 	// database; absent when the seam carries none.
 	Image any `json:"image,omitempty"`
 	// OSVInstall is the osv-scanner row's "How to install": the vendor's
-	// own ways, the same offer `observer security scan install-osv-scanner`
-	// prints (dashapi.OSVScannerInstall, decision D-766: Observer installs
-	// nothing itself); absent in a build without security.scan.osv.
+	// own ways, the same offer `observer security scan install-osv-scanner
+	// --how` prints (dashapi.OSVScannerInstall); absent in a build without
+	// security.scan.osv. Observer's own install of the pinned release is
+	// /api/security/scanners/osv-scanner (D-766 lifted for v1.49.2).
 	OSVInstall *dashapi.OSVScannerInstall `json:"osv_install,omitempty"`
 }
 
@@ -111,7 +112,7 @@ func (s *Server) handleSecurityScanners(w http.ResponseWriter, r *http.Request) 
 	// below), never at a terminal (dashboard CLI parity plan, B-CS3).
 	osvNote := "Not in this build: dependencies it would scan show as not scanned."
 	if osvDriverCompiled {
-		osvNote = "A separately installed osv-scanner, never bundled. If it is not installed, no process starts and dependencies show as not scanned; How to install lists the vendor's ways (Observer installs nothing itself)."
+		osvNote = "osv-scanner, not bundled: Install downloads the pinned release on your accept, or How to install lists the vendor's ways. If it is not installed, no process starts and dependencies show as not scanned."
 		offer := dashapi.NewOSVScannerInstall(depscan.OSVScannerMinVersion, depscan.OSVScannerLinuxAMD64)
 		resp.OSVInstall = &offer
 	}

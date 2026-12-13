@@ -51,7 +51,7 @@ func TestTelemetrySignInUnreadableFailsClosed(t *testing.T) {
 	if telemetryShouldStart(cfg) {
 		t.Fatal("telemetry would start with the sign-in unreadable and no consent")
 	}
-	if _, f := telemetryDecisionShown(cfg); !f.SignInUnknown || f.SignedIn {
+	if f := telemetryDecisionShown(cfg).Facts; !f.SignInUnknown || f.SignedIn {
 		t.Fatalf("shown facts %+v, want the sign-in unknown, not signed in", f)
 	}
 

@@ -45,7 +45,7 @@ func codeEnvForDash(configPath string, database *sql.DB) (*codeEnv, error) {
 	e := &codeEnv{cfg: cfg, resolved: resolved, secDir: secposture.LayoutFor(resolved).Dir, snap: snap, configPath: configPath, cleanup: func() {}}
 	if database != nil {
 		e.st = store.New(database)
-		if lk := managedTenancyLookup(e.st); lk != nil {
+		if lk := codeSecurityManagedLookup(e.st); lk != nil {
 			e.managed = lk()
 		}
 	}

@@ -9,6 +9,7 @@ import { useApi } from "@/lib/useApi";
 import {
   FIX_NEXT_WORDS,
   FIX_TASK_WORDS,
+  SANDBOX_RETURN_WORDS,
   assessFixPlanPath,
   fixChooseBlock,
   fixErrorWords,
@@ -194,6 +195,9 @@ export function AssessFixDialog({
               <TaskPromptBlock text={data.prompt} testId="assess-fix-prompt" />
               <p className="m-0 text-[11.5px] text-fg-2" data-testid="assess-fix-next">
                 {FIX_NEXT_WORDS}
+              </p>
+              <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-fix-return">
+                {SANDBOX_RETURN_WORDS}
               </p>
               <p className="m-0 text-[11.5px] text-fg-3">{FIX_TASK_WORDS}</p>
             </section>

@@ -7,16 +7,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/telemetry/contract"
 )
-
-// httpClient is the package-default transport client; tests inject their
-// own via Transport.Client.
-var httpClient = &http.Client{Timeout: 30 * time.Second}
 
 // ErrServerStop marks a server answer that tells this install to stop
 // sending (403: no consent or no such install; 410: gone). The loop stops
@@ -24,20 +18,17 @@ var httpClient = &http.Client{Timeout: 30 * time.Second}
 // restarts (TEL-S4); it never retries such an answer on a timer.
 var ErrServerStop = errors.New("the telemetry server asked this install to stop sending")
 
+// HTTP statuses the stop answer is made of (403 Forbidden, 410 Gone). The
+// collector holds no HTTP client (TEL-S9): the reporter transport lives in
+// internal/telemetry/reporterhttp, so the two codes are spelled here.
+const (
+	statusForbidden = 403
+	statusGone      = 410
+)
+
 // StopStatus reports whether an HTTP status is a stop answer (ErrServerStop).
 func StopStatus(status int) bool {
-	return status == http.StatusForbidden || status == http.StatusGone
-}
-
-// Transport posts envelopes to the central ingest. Endpoint comes from the
-// resolved config; token from the install-token file.
-type Transport struct {
-	// Endpoint is the ingest base URL (no trailing slash).
-	Endpoint string
-	// Token is the bearer install token ("" only before registration).
-	Token string
-	// Client overrides the HTTP client (tests).
-	Client *http.Client
+	return status == statusForbidden || status == statusGone
 }
 
 // IngestResponse is the POST /v1/ingest body (plan §D3 / server Accepted).
@@ -46,61 +37,6 @@ type IngestResponse struct {
 	LastSeq    int64 `json:"last_seq"`
 	Duplicate  bool  `json:"duplicate"`
 	RetryAfter int   `json:"retry_after,omitempty"`
-}
-
-// Send builds the gzip JSON body for one envelope and posts it. It returns
-// the server's ack so the caller can advance its watermark, and maps HTTP
-// failure modes onto the closed error vocabulary (plan §D3).
-func (t *Transport) Send(ctx context.Context, env *contract.Envelope) (*IngestResponse, error) {
-	wire, err := EncodeEnvelope(env)
-	if err != nil {
-		return nil, fmt.Errorf("telemetry.Send: %w", err)
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.Endpoint+"/v1/ingest", bytes.NewReader(wire))
-	if err != nil {
-		return nil, fmt.Errorf("telemetry.Send: request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Content-Encoding", "gzip")
-	if t.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+t.Token)
-	}
-	client := t.Client
-	if client == nil {
-		client = httpClient
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("telemetry.Send: post: %w", err)
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, fmt.Errorf("telemetry.Send: body: %w", err)
-	}
-	switch {
-	case resp.StatusCode == http.StatusOK:
-		var acc IngestResponse
-		if err := json.Unmarshal(body, &acc); err != nil {
-			return nil, fmt.Errorf("telemetry.Send: ack decode: %w", err)
-		}
-		return &acc, nil
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return nil, fmt.Errorf("telemetry.Send: %w (http 429)", contract.ErrRateLimited)
-	case resp.StatusCode == http.StatusUnauthorized:
-		return nil, fmt.Errorf("telemetry.Send: %w (http 401)", contract.ErrInstallRevoked)
-	case resp.StatusCode == http.StatusForbidden:
-		return nil, fmt.Errorf("telemetry.Send: %w: %w (http 403)", ErrServerStop, contract.ErrConsentMissing)
-	case resp.StatusCode == http.StatusGone:
-		return nil, fmt.Errorf("telemetry.Send: %w (http 410)", ErrServerStop)
-	case resp.StatusCode >= 400 && resp.StatusCode < 500:
-		// Schema rejections (bad_json, bad_schema) are permanent for this
-		// batch — the caller drops it rather than retrying forever.
-		return nil, fmt.Errorf("telemetry.Send: %w (http %d: %s)", contract.ErrBadSchema, resp.StatusCode, truncateErr(body))
-	default:
-		return nil, fmt.Errorf("telemetry.Send: server error http %d: %s", resp.StatusCode, truncateErr(body))
-	}
 }
 
 // EncodeEnvelope is the wire body for one envelope: JSON, gzip-compressed,
@@ -125,15 +61,6 @@ func EncodeEnvelope(env *contract.Envelope) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// truncateErr bounds a server error body for the local log only (never
-// uploaded anywhere).
-func truncateErr(b []byte) string {
-	if len(b) > 200 {
-		return string(b[:200]) + "…"
-	}
-	return string(b)
-}
-
 // BuildEnvelope assembles one contract envelope from the staged rows above
 // the DURABLE send watermark (last_ack_seq, read here — never passed in, so
 // a caller cannot accidentally re-select acked rows), cut so the COMPRESSED
@@ -148,48 +75,31 @@ func (c *Collector) BuildEnvelope(ctx context.Context) (*contract.Envelope, int6
 	if err != nil {
 		return nil, 0, err
 	}
-	rows, err := c.db.QueryContext(ctx, `
-		SELECT seq, event, payload, created_at
-		FROM telemetry_staged
-		WHERE install_id = ? AND seq > ?
-		ORDER BY seq`, iid, lastAck)
+	rows, err := c.store.StagedAfter(ctx, iid, lastAck)
 	if err != nil {
 		return nil, 0, fmt.Errorf("telemetry.BuildEnvelope: list: %w", err)
 	}
-	defer rows.Close()
 	var events []contract.Event
 	var maxSeq int64
-	for rows.Next() {
-		var seq int64
-		var event, payload, created string
-		if err := rows.Scan(&seq, &event, &payload, &created); err != nil {
-			return nil, 0, fmt.Errorf("telemetry.BuildEnvelope: scan: %w", err)
-		}
+	for _, r := range rows {
 		var fields map[string]any
-		if err := json.Unmarshal([]byte(payload), &fields); err != nil {
+		if err := json.Unmarshal([]byte(r.Payload), &fields); err != nil {
 			// A malformed staged row (bug, not data) is dropped honestly:
 			// counted into dropped_count, never uploaded.
-			if _, uerr := c.db.ExecContext(ctx,
-				`DELETE FROM telemetry_staged WHERE seq = ?`, seq); uerr == nil {
-				_, _ = c.db.ExecContext(ctx,
-					`UPDATE telemetry_state SET dropped_count = dropped_count + 1 WHERE id = 1`)
-			}
+			_ = c.store.DropStaged(ctx, r.Seq)
 			continue
 		}
 		events = append(events, contract.Event{
-			Event: event, EventVersion: 1,
+			Event: r.Event, EventVersion: 1,
 			SchemaVersion:  SchemaVersion,
-			TS:             created,
+			TS:             r.CreatedAt,
 			InstallID:      iid,
-			Seq:            seq,
-			Classification: classificationFor(event),
-			Purpose:        purposeFor(event),
+			Seq:            r.Seq,
+			Classification: classificationFor(r.Event),
+			Purpose:        purposeFor(r.Event),
 			Fields:         fields,
 		})
-		maxSeq = seq
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, fmt.Errorf("telemetry.BuildEnvelope: rows: %w", err)
+		maxSeq = r.Seq
 	}
 	if len(events) == 0 {
 		return nil, lastAck, nil
@@ -264,9 +174,8 @@ func measureLen(env *contract.Envelope) (rawLen, gzLen int, err error) {
 // dedup window (idempotent re-derives) and age out via the bounds
 // enforcement, never re-sent.
 func (c *Collector) LastAckSeq(ctx context.Context) (int64, error) {
-	var acked int64
-	if err := c.db.QueryRowContext(ctx,
-		`SELECT COALESCE(last_ack_seq, 0) FROM telemetry_state WHERE id = 1`).Scan(&acked); err != nil {
+	acked, err := c.store.LastAckSeq(ctx)
+	if err != nil {
 		return 0, fmt.Errorf("telemetry.LastAckSeq: %w", err)
 	}
 	return acked, nil
@@ -275,12 +184,11 @@ func (c *Collector) LastAckSeq(ctx context.Context) (int64, error) {
 // Ack advances the watermark after a 200 (plan §D3: the client stores
 // last_seq; the server dedupes on batch_uuid so a crash between send and
 // ack replays the batch idempotently). Acked rows are NOT deleted: the
-// derive dedup map reads staged rows within the lookback window, and the
-// bounds enforcement evicts them honestly once they age out.
+// bounds enforcement evicts them once they age out. Derive no longer needs
+// them for dedup: each event's identity record outlives its staged row
+// (telemetry_stage_keys, TEL-S10).
 func (c *Collector) Ack(ctx context.Context, lastSeq int64) error {
-	if _, err := c.db.ExecContext(ctx,
-		`UPDATE telemetry_state SET last_ack_seq = MAX(last_ack_seq, ?), last_batch_at = ? WHERE id = 1`,
-		lastSeq, c.now().UTC().Format(time.RFC3339)); err != nil {
+	if err := c.store.Ack(ctx, lastSeq, c.now().UTC().Format(time.RFC3339)); err != nil {
 		return fmt.Errorf("telemetry.Ack: %w", err)
 	}
 	return nil

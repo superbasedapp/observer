@@ -2,7 +2,10 @@ package freebuff
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/models"
@@ -145,4 +148,40 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// TestReadChatMessagesCapped: a chat-messages.json over the cap is refused
+// rather than read whole; one at the cap is read (fork review 3.12 NIT).
+func TestReadChatMessagesCapped(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "chat-messages.json")
+	for _, tc := range []struct {
+		name    string
+		size    int
+		limit   int64
+		wantErr bool
+	}{
+		{"under the cap", 10, 16, false},
+		{"at the cap", 16, 16, false},
+		{"over the cap", 17, 16, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(p, []byte(strings.Repeat("x", tc.size)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			b, err := readChatMessagesCapped(p, tc.limit)
+			if tc.wantErr {
+				if !errors.Is(err, errChatMessagesTooLarge) {
+					t.Fatalf("err = %v, want errChatMessagesTooLarge", err)
+				}
+				return
+			}
+			if err != nil || len(b) != tc.size {
+				t.Fatalf("read %d bytes, err %v; want %d", len(b), err, tc.size)
+			}
+		})
+	}
+	if maxChatMessagesBytes != 50<<20 {
+		t.Fatalf("maxChatMessagesBytes = %d, want the watcher's 50 MB default", maxChatMessagesBytes)
+	}
 }

@@ -51,31 +51,12 @@ func sandboxOpenDiffBranch(ctx context.Context, repo, diffFile, runID, base stri
 	ctx, cancel := context.WithTimeout(ctx, sandboxDiffBranchTimeout)
 	defer cancel()
 	res := sandboxDiffBranchResult{Repo: repo}
-	if dir, refused := gitview.HostGitRefused(repo); refused {
-		return res, fmt.Errorf("host git was refused in %s before, so it is not run there now", dir)
-	}
-	tmp, err := os.MkdirTemp("", "observer-diff-branch-*")
-	if err != nil {
-		return res, fmt.Errorf("make a temporary folder: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(tmp) }()
-	if resolved, rerr := filepath.EvalSymlinks(tmp); rerr == nil {
-		tmp = resolved
-	}
-	// One copy of the diff, so every step reads the same bytes.
-	diff := filepath.Join(tmp, "run.diff")
-	if err := copyCappedNoFollow(diffFile, diff, int64(sandbox.MaxStagedDiff)); err != nil {
-		return res, err
-	}
-	plan, err := workspace.PlanDiffBranch(workspace.DiffBranchRequest{Repo: repo, DiffPath: diff, TempDir: tmp, RunID: runID, Base: base})
+	d, done, err := sandboxDiffSetup(ctx, repo, diffFile, runID, base)
+	defer done()
 	if err != nil {
 		return res, err
 	}
-	res.Ref, res.Branch = plan.Ref, workspace.DiffBranchName(plan.Ref)
-	d := diffBranchRun{
-		plan: plan, repo: repo, base: base, short: base[:min(len(base), 12)],
-		run: func(s workspace.GitStep) ([]byte, error) { return sandboxDiffGit(ctx, s) },
-	}
+	res.Ref, res.Branch = d.plan.Ref, workspace.DiffBranchName(d.plan.Ref)
 	if res.Files, err = d.check(res.Branch); err != nil {
 		return res, err
 	}
@@ -89,11 +70,122 @@ func sandboxOpenDiffBranch(ctx context.Context, repo, diffFile, runID, base stri
 	return res, nil
 }
 
+// sandboxDiffSetup is what every use of a saved diff starts with: host git
+// not refused in repo, a fresh owner-only temporary folder holding one copy
+// of the diff (so every step reads the same bytes), and the plan. done
+// removes the folder and is always safe to call.
+func sandboxDiffSetup(ctx context.Context, repo, diffFile, runID, base string) (diffBranchRun, func(), error) {
+	done := func() {}
+	if dir, refused := gitview.HostGitRefused(repo); refused {
+		return diffBranchRun{}, done, fmt.Errorf("host git was refused in %s before, so it is not run there now", dir)
+	}
+	tmp, err := os.MkdirTemp("", "observer-diff-branch-*")
+	if err != nil {
+		return diffBranchRun{}, done, fmt.Errorf("make a temporary folder: %w", err)
+	}
+	done = func() { _ = os.RemoveAll(tmp) }
+	if resolved, rerr := filepath.EvalSymlinks(tmp); rerr == nil {
+		tmp = resolved
+	}
+	diff := filepath.Join(tmp, "run.diff")
+	if err := copyCappedNoFollow(diffFile, diff, int64(sandbox.MaxStagedDiff)); err != nil {
+		return diffBranchRun{}, done, err
+	}
+	plan, err := workspace.PlanDiffBranch(workspace.DiffBranchRequest{Repo: repo, DiffPath: diff, TempDir: tmp, RunID: runID, Base: base})
+	if err != nil {
+		return diffBranchRun{}, done, err
+	}
+	return diffBranchRun{
+		plan: plan, repo: repo, base: base, short: base[:min(len(base), 12)],
+		run: func(s workspace.GitStep) ([]byte, error) { return sandboxDiffGit(ctx, s) },
+	}, done, nil
+}
+
+// sandboxApplyDiffResult is what one "Apply to my folder" did: the changes
+// went into the folder (Applied), or, when the folder was not exactly the
+// commit the box started from, they were opened as a branch instead (Branch,
+// with Why) and the folder was not touched.
+type sandboxApplyDiffResult struct {
+	Applied bool   `json:"applied"`
+	Repo    string `json:"repo"`
+	Files   int    `json:"files"`
+	Branch  string `json:"branch,omitempty"`
+	Ref     string `json:"ref,omitempty"`
+	Commit  string `json:"commit,omitempty"`
+	Why     string `json:"why,omitempty"`
+}
+
+// sandboxApplyDiff is "Apply to my folder" of the saved diff at diffFile:
+// straight into repo's working tree (staged) when the folder is clean and at
+// base, after every check "open as a branch" runs (the paths, the files the
+// diff starts from, the temporary index, gitlinks and symlinks); else the
+// branch, and the folder is left as it is. A refusal names the check and
+// changes nothing.
+func sandboxApplyDiff(ctx context.Context, repo, diffFile, runID, base string) (sandboxApplyDiffResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, sandboxDiffBranchTimeout)
+	defer cancel()
+	res := sandboxApplyDiffResult{Repo: repo}
+	d, done, err := sandboxDiffSetup(ctx, repo, diffFile, runID, base)
+	defer done()
+	if err != nil {
+		return res, err
+	}
+	if why := d.folderNotAtBase(); why != "" {
+		done()
+		b, err := sandboxOpenDiffBranch(ctx, repo, diffFile, runID, base)
+		if err != nil {
+			return res, fmt.Errorf("%s, so the changes were to open as a branch, and that was refused: %w", why, err)
+		}
+		res.Branch, res.Ref, res.Commit, res.Files, res.Why = b.Branch, b.Ref, b.Commit, b.Files, why
+		return res, nil
+	}
+	d.intoFolder = true
+	if res.Files, err = d.check(""); err != nil {
+		return res, err
+	}
+	if _, err := d.applyChecked(); err != nil {
+		return res, err
+	}
+	// Read again right before the write: a change made since the first
+	// read leaves the folder alone (git apply also refuses to overwrite one).
+	if why := d.folderNotAtBase(); why != "" {
+		return res, fmt.Errorf("%s since the check, so nothing was changed; apply again, or open the changes as a branch", why)
+	}
+	// Best effort: a refusal below for stale stat data alone would be wrong,
+	// and git apply still refuses any real local change.
+	_, _ = d.run(d.plan.RefreshIndex())
+	if _, err := d.run(d.plan.ApplyToFolder()); err != nil {
+		return res, fmt.Errorf("the changes could not be put into %s, so nothing was changed (open them as a branch instead): %w", repo, err)
+	}
+	res.Applied = true
+	return res, nil
+}
+
+// folderNotAtBase says why the folder is not exactly the commit the box
+// started from ("" when it is: HEAD is the base and `git status` is empty).
+func (d diffBranchRun) folderNotAtBase() string {
+	head, err := d.run(d.plan.HeadCommit())
+	if err != nil || strings.TrimSpace(string(head)) != d.base {
+		return fmt.Sprintf("your folder is no longer at commit %s, which the box started from", d.short)
+	}
+	st, err := d.run(d.plan.WorkStatus())
+	if err != nil {
+		return "your folder's git status could not be read"
+	}
+	if len(strings.TrimSpace(string(st))) > 0 {
+		return "your folder has changes of its own (or files git does not track)"
+	}
+	return ""
+}
+
 // diffBranchRun is one "open as a branch" between its plan and its end.
 type diffBranchRun struct {
 	plan              workspace.DiffBranchPlan
 	repo, base, short string
 	run               func(workspace.GitStep) ([]byte, error)
+	// intoFolder: the checked tree goes into the folder ("Apply to my
+	// folder"), so no branch is created and an existing one does not refuse.
+	intoFolder bool
 }
 
 // check runs every check before anything is applied: the base is in the
@@ -104,7 +196,7 @@ func (d diffBranchRun) check(branch string) (int, error) {
 	if _, err := d.run(d.plan.VerifyBase()); err != nil {
 		return 0, fmt.Errorf("commit %s, which the box started from, is not in %s", d.short, d.repo)
 	}
-	if _, err := d.run(d.plan.RefExists()); err == nil {
+	if _, err := d.run(d.plan.RefExists()); err == nil && !d.intoFolder {
 		return 0, fmt.Errorf("the branch %s already exists in %s; it is never moved", branch, d.repo)
 	}
 	if _, err := d.run(d.plan.SeedIndex()); err != nil {

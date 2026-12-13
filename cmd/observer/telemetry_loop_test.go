@@ -91,7 +91,7 @@ func TestRunTelemetryLoopHonoursConsentLoweredWhileRunning(t *testing.T) {
 			}
 			t.Parallel()
 			database := telemetryLoopTestDB(t)
-			c := telemetry.NewCollector(database, telemetry.CollectorConfig{
+			c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{
 				Tier: contract.TierUsage, ClientVersion: "test",
 			})
 			ctx := context.Background()
@@ -166,7 +166,7 @@ func TestApplyTelemetryConsentDropsStagedRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := telemetry.NewCollector(database, telemetry.CollectorConfig{Tier: contract.TierUsage, ClientVersion: "test"})
+	c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{Tier: contract.TierUsage, ClientVersion: "test"})
 	if _, err := c.Derive(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestApplyTelemetryConsentDropsStagedRows(t *testing.T) {
 // dedup key prevents re-staging and the watermark prevents re-sending).
 func TestRunTelemetryLoopSendsOnceAndAcks(t *testing.T) {
 	database := telemetryLoopTestDB(t)
-	c := telemetry.NewCollector(database, telemetry.CollectorConfig{
+	c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{
 		Tier: contract.TierUsage, ClientVersion: "test",
 	})
 	ctx := context.Background()
@@ -274,7 +274,7 @@ func TestRunTelemetryLoopSendsOnceAndAcks(t *testing.T) {
 // making progress.
 func TestRunTelemetryLoopDropsPermanentlyRejectedBatch(t *testing.T) {
 	database := telemetryLoopTestDB(t)
-	c := telemetry.NewCollector(database, telemetry.CollectorConfig{
+	c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{
 		Tier: contract.TierUsage, ClientVersion: "test",
 	})
 	ctx := context.Background()

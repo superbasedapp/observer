@@ -1,14 +1,18 @@
 package dashapi
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
-// OSVScannerInstall is the guided vendor install offer of osv-scanner (the
-// security.scan.osv driver, decision D-766): the vendor's own channels,
-// shown for the developer to run. Observer runs none of them. It is the one
-// owner of the offer: `observer security scan install-osv-scanner` prints
-// Text(), and the Code security page's Scanners card shows the same ways
-// under the osv-scanner row's "How to install" (GET
-// /api/security/scanners), so the two never drift.
+// OSVScannerInstall is the vendor install offer of osv-scanner (the
+// security.scan.osv driver): the vendor's own channels, shown for the
+// developer to run. Observer runs none of them; its own guided install of the
+// pinned release (D-766 lifted by the operator for v1.49.2) is OSVScannerStatus.
+// It is the one owner of the offer: `observer security scan install-osv-scanner
+// --how` prints Text(), and the Code security page's Scanners card shows the same
+// ways under the osv-scanner row's "How to install" (GET /api/security/scanners),
+// so the two never drift.
 type OSVScannerInstall struct {
 	// Intro is the sentence before the ways; DocsURL the vendor's
 	// installation page.
@@ -38,7 +42,7 @@ const osvScannerModule = "github.com/google/osv-scanner/v2/cmd/osv-scanner"
 func NewOSVScannerInstall(version, linuxAMD64SHA256 string) OSVScannerInstall {
 	tag := "v" + strings.TrimPrefix(version, "v")
 	return OSVScannerInstall{
-		Intro:   "osv-scanner is not bundled with Observer. To use the security.scan.osv driver, install it yourself from the vendor",
+		Intro:   "osv-scanner is not bundled with Observer. Install the pinned release with Install, or install it yourself from the vendor",
 		DocsURL: "https://google.github.io/osv-scanner/installation/",
 		Ways: []OSVScannerInstallWay{
 			{Label: "With Go", Command: "go install " + osvScannerModule + "@" + tag},
@@ -48,7 +52,7 @@ func NewOSVScannerInstall(version, linuxAMD64SHA256 string) OSVScannerInstall {
 				Note: "check it against the release's osv-scanner_SHA256SUMS; linux amd64 sha256 " + linuxAMD64SHA256,
 			},
 		},
-		Outro: "Observer installs nothing by itself. Until osv-scanner is on this machine, the driver starts no process and every project's dependencies show as \"not scanned\".",
+		Outro: "Observer downloads osv-scanner only when you accept its install. Until osv-scanner is on this machine, the driver starts no process and every project's dependencies show as \"not scanned\".",
 	}
 }
 
@@ -89,4 +93,42 @@ func lowerFirst(s string) string {
 		return s
 	}
 	return strings.ToLower(s[:1]) + s[1:]
+}
+
+// OSVScannerStatus is osv-scanner's guided install as GET
+// /api/security/scanners/osv-scanner answers it: the pinned release a download
+// fetches on this platform, whether the pinned build is installed, the install job,
+// and, on a machine that may not download it, why. The Scanners card and the box
+// assessment dialog both read it.
+type OSVScannerStatus struct {
+	Version string `json:"version"`
+	// Asset is the release file this platform downloads ("" when none is pinned
+	// for it); URL its address and SHA256 its reviewed digest.
+	Asset  string `json:"asset,omitempty"`
+	URL    string `json:"url,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+	// Bytes caps the download; About is the size the consent names.
+	Bytes int64  `json:"bytes,omitempty"`
+	About string `json:"about,omitempty"`
+	// Installed: the guided install holds the pinned build. Unverified: a file
+	// is there that is not the pin (an install replaces it).
+	Installed  bool `json:"installed"`
+	Unverified bool `json:"unverified,omitempty"`
+	// Elsewhere is another osv-scanner this machine finds (the PATH), "" when
+	// none; the guided install is used before it once installed.
+	Elsewhere string `json:"elsewhere,omitempty"`
+	// Path is where the guided install puts the program.
+	Path       string `json:"path,omitempty"`
+	Installing bool   `json:"installing"`
+	LastError  string `json:"last_error,omitempty"`
+	// Blocked says why this machine may not download it ("" when it may).
+	Blocked     string `json:"blocked,omitempty"`
+	ConsentText string `json:"consent_text,omitempty"`
+}
+
+// OSVScannerPinChanged refuses an accept of a pin that is not the current one.
+type OSVScannerPinChanged struct{ SHA256 string }
+
+func (e *OSVScannerPinChanged) Error() string {
+	return fmt.Sprintf("the osv-scanner pin changed; accept the current one (sha256 %s)", e.SHA256)
 }

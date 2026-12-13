@@ -69,6 +69,9 @@ export interface HomeMachineView {
   headline: string;
   /** openUrl opens the dashboard the newest machine connected to (a button). */
   openUrl: string | null;
+  /** note says why there is no button yet: the dashboard the newest machine
+   * connected to is being set up (the card polls until it is ready). */
+  note: string | null;
 }
 
 interface HomeMachineRule {
@@ -98,22 +101,45 @@ export function machinesSignedInLabel(count: number): string {
   return count === 1 ? "1 machine is signed in." : `${count} machines are signed in.`;
 }
 
+/** machineOpenUrl is the machine card's Open target: the server's open_url
+ * for the dashboard the newest machine connected to (sent only once that
+ * dashboard is active), else the personal dashboard's (personalUrl, set only
+ * once it is active) when that machine has no dashboard ("Not now") or the
+ * personal one; a team still being set up opens nothing. */
+function machineOpenUrl(newest: ConnectHome["recent"][number], personalUrl: string | null): string | null {
+  if (newest.open_url) return newest.open_url;
+  return newest.target?.kind === "team" ? null : personalUrl;
+}
+
+/** HOME_MACHINE_SETTING_UP is the machine card's note while the dashboard
+ * its newest machine connected to is being set up, per dashboard kind. */
+export const HOME_MACHINE_SETTING_UP: Readonly<Record<"personal" | "team", string>> = {
+  personal: "Your online dashboard is being set up. This card updates by itself.",
+  team: "The team dashboard is being set up. This card updates by itself.",
+};
+
 /** homeMachineView decides the machine card. personalUrl is the personal
  * dashboard's Open target, used when the newest machine was signed in with
- * "Not now" (no dashboard of its own). */
+ * "Not now" (no dashboard of its own) or to a personal dashboard the server
+ * sent no address for yet (machineOpenUrl). */
 export function homeMachineView(home: ConnectHome | null, personalUrl: string | null): HomeMachineView {
   const state = homeMachineState(home);
   switch (state) {
     case "loading":
-      return { state, showInstall: false, poll: true, headline: "", openUrl: null };
+      return { state, showInstall: false, poll: true, headline: "", openUrl: null, note: null };
     case "connected": {
       const newest = home!.recent[0];
+      const openUrl = machineOpenUrl(newest, personalUrl);
+      const settingUp = openUrl === null && newest.target !== null && newest.target_state === "provisioning";
       return {
         state,
         showInstall: false,
-        poll: false,
+        // While its dashboard is being set up the card re-reads the
+        // machines, which carry the address once it is ready.
+        poll: settingUp,
         headline: `Connected: ${newest.machine_name}`,
-        openUrl: newest.open_url ?? personalUrl,
+        openUrl,
+        note: settingUp && newest.target ? HOME_MACHINE_SETTING_UP[newest.target.kind] : null,
       };
     }
     case "signed_in":
@@ -123,10 +149,11 @@ export function homeMachineView(home: ConnectHome | null, personalUrl: string | 
         poll: false,
         headline: machinesSignedInLabel(home!.devices),
         openUrl: personalUrl,
+        note: null,
       };
     case "waiting":
     default:
-      return { state: "waiting", showInstall: true, poll: true, headline: CONNECT_FIRST.waiting, openUrl: null };
+      return { state: "waiting", showInstall: true, poll: true, headline: CONNECT_FIRST.waiting, openUrl: null, note: null };
   }
 }
 
@@ -232,10 +259,23 @@ export interface DashboardCard {
   button: string;
   href: string;
   /** "external" opens a new tab; "portal" is a path inside this portal
-   * (the router's own, under /portal). */
-  opens: "external" | "portal";
+   * (the router's own, under /portal); "wait" shows no button: the
+   * dashboard is still being set up and its address would answer 404, so
+   * the card shows its waiting line and the page re-reads the request. */
+  opens: "external" | "portal" | "wait";
   /** note sits under the button. */
   note?: string;
+  /** waiting is the line shown instead of the button while opens is
+   * "wait". */
+  waiting?: string;
+  /** ready is the polite status line that replaces waiting once the server
+   * says the dashboard is active (target_state "active"), and only then
+   * (the page shows it only after it waited). */
+  ready?: string;
+  /** ended is the neutral line that replaces waiting when a wait ends with
+   * the dashboard not active (unavailable, or no state): TARGET_WAIT_ENDED.
+   * Set on the online card whenever ready is not. */
+  ended?: string;
 }
 
 /** PORTAL_HOME is the personal online dashboard's home in this portal. */
@@ -254,12 +294,59 @@ function httpsOnly(raw: string | undefined): string | null {
   }
 }
 
+/** ONLINE_WAITING is the online card's line while its dashboard is being
+ * set up, per dashboard kind. */
+export const ONLINE_WAITING: Readonly<Record<"personal" | "team", string>> = {
+  personal: "Your online dashboard is being set up. This usually takes a few seconds; this page updates by itself.",
+  team: "The team dashboard is being set up. This usually takes a few seconds; this page updates by itself.",
+};
+
+/** TARGET_WAIT_SLOW is the line that replaces a waiting line once the wait
+ * has run past TARGET_WAIT_RULES' first row (about 2 minutes). */
+export const TARGET_WAIT_SLOW = "This is taking longer than usual. Home shows its progress.";
+
+/** TARGET_WAIT_ENDED is the neutral line once a wait ends without the
+ * dashboard being active: it was parked or suspended while the page waited,
+ * or the server sent no state. Never "ready" beside a link that may 404. */
+export const TARGET_WAIT_ENDED = "Home shows its progress.";
+
+/** ONLINE_READY is the online card's status line once the server says its
+ * dashboard is active, per dashboard kind. */
+export const ONLINE_READY: Readonly<Record<"personal" | "team", string>> = {
+  personal: "Your online dashboard is ready.",
+  team: "The team dashboard is ready.",
+};
+
+interface OnlineCardRule {
+  opens: DashboardCard["opens"];
+  match: (v: Pick<ConnectRequestView, "target_state">, href: string | null) => boolean;
+}
+
+// How the online card opens its dashboard, walked top-down, first match
+// wins. A dashboard the server says is being set up (a new personal
+// dashboard whose tenant is still being created) gets no link at all: its
+// address answers 404 until it exists. Every other state (active,
+// unavailable, or none sent by an older server) keeps the link as before.
+const ONLINE_CARD_RULES: OnlineCardRule[] = [
+  { opens: "wait", match: (v) => v.target_state === "provisioning" },
+  { opens: "external", match: (_v, href) => href !== null },
+  { opens: "portal", match: () => true },
+];
+
+/** onlineOpens walks ONLINE_CARD_RULES. */
+function onlineOpens(v: Pick<ConnectRequestView, "target_state">, href: string | null): DashboardCard["opens"] {
+  return ONLINE_CARD_RULES.find((r) => r.match(v, href))?.opens ?? "portal";
+}
+
 /** connectedDashboards is the approved page's two cards: the local dashboard
  * on the machine just connected (everything, in full, kept there) and the
  * online one (the personal or team dashboard's own address when the server
- * sent a usable one, else this portal's home). null before approval or
- * when nothing was connected. */
-export function connectedDashboards(v: Pick<ConnectRequestView, "status" | "target" | "open_url">): DashboardCard[] | null {
+ * sent a usable one, else this portal's home; no link while the server says
+ * the dashboard is still being set up). null before approval or when
+ * nothing was connected. */
+export function connectedDashboards(
+  v: Pick<ConnectRequestView, "status" | "target" | "open_url" | "target_state">,
+): DashboardCard[] | null {
   if (connectPageState(v) !== "connected" || !v.target) return null;
   const local: DashboardCard = {
     id: "local",
@@ -272,17 +359,28 @@ export function connectedDashboards(v: Pick<ConnectRequestView, "status" | "targ
   };
   const kind = v.target.kind;
   // The dashboard's own address when the server sent a usable one (the
-  // personal dashboard's, or the team's); else this portal's home.
+  // personal dashboard's, or the team's) and it is ready; else this
+  // portal's home; nothing while it is being set up.
   const onlineUrl = httpsOnly(v.open_url);
+  const opens = onlineOpens(v, onlineUrl);
   const online: DashboardCard = {
     id: "online",
     title: kind === "team" ? `${onlineDashboardLabel(kind)}: ${v.target.display_name || v.target.slug}` : onlineDashboardLabel(kind),
     role: asSentence(onlineRole(kind)),
     button: kind === "team" ? "Open the team dashboard" : "Open your online dashboard",
-    href: onlineUrl ?? PORTAL_HOME,
-    opens: onlineUrl ? "external" : "portal",
+    href: opens === "external" && onlineUrl ? onlineUrl : opens === "portal" ? PORTAL_HOME : "",
+    opens,
   };
+  if (v.target_state === "active") online.ready = ONLINE_READY[kind];
+  else online.ended = TARGET_WAIT_ENDED;
+  if (opens === "wait") online.waiting = ONLINE_WAITING[kind];
   return [local, online];
+}
+
+/** dashboardsWaiting says whether a card waits for its dashboard, so the
+ * page re-reads the request until it is ready. */
+export function dashboardsWaiting(cards: readonly DashboardCard[] | null): boolean {
+  return cards?.some((c) => c.opens === "wait") ?? false;
 }
 
 /** ChoicePosition is where a dashboard's name sits: a label of its own (the

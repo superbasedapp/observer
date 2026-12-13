@@ -44,7 +44,11 @@ func newRunCmd() *cobra.Command {
 			"or when --no-filter is set.\n" +
 			"\n" +
 			"Use -- to separate observer flags from the wrapped command:\n" +
-			"    observer run --quiet -- git --no-pager log -n5",
+			"    observer run --quiet -- git --no-pager log -n5\n" +
+			"\n" +
+			"Leading NAME=value and NAME+=value words set the command's environment,\n" +
+			"as a shell's do:\n" +
+			"    observer run -- GOFLAGS+=' -count=1' go test ./...",
 		Args:          cobra.MinimumNArgs(1),
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -91,6 +95,13 @@ type runStats struct {
 }
 
 func runRun(ctx context.Context, argv []string, opts runOptions) error {
+	// Leading NAME=value and NAME+=value words are the command's environment,
+	// as a shell reads them (runPrefixEnv); only assignments run nothing.
+	env, argv := runPrefixEnv(os.Environ(), argv, opts.stderr)
+	if len(argv) == 0 {
+		return nil
+	}
+
 	// Open without the integrity probe (the db.Open default): `observer run` wraps
 	// individual shell commands on the hook path — a short-lived open per
 	// command, exactly like the claude-code hooks (cmd/observer/hook.go). The
@@ -142,6 +153,7 @@ func runRun(ctx context.Context, argv []string, opts runOptions) error {
 
 	start := time.Now()
 	child := exec.Command(argv[0], argv[1:]...) //nolint:gosec // G204: argv is the command the user explicitly asked `observer run` to wrap.
+	child.Env = env
 	child.Stdout = stdoutSink
 	child.Stderr = opts.stderr
 	child.Stdin = os.Stdin

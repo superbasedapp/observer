@@ -96,6 +96,7 @@ test("isSetupReason: the free-text scan step reasons and the edges", () => {
     ["not selected (security.scan.scalibr or security.scan.osv)", true],
     ["Opengrep is not installed", true],
     ["trivy is not installed", true],
+    ["Opengrep is not installed: your organization manages this machine (managed_node_uses_org_mirror)", true],
     ["not in this build", true],
     ["not in this process", true],
     ["no database in this process", true],

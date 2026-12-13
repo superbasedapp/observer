@@ -343,6 +343,11 @@ var forbiddenCacheTables = []string{
 	// read these rows.
 	"telemetry_staged",
 	"telemetry_state",
+	// TEL-S10 (agent migration 271): the collector's durable dedup record
+	// (the (event, dedup_key) identities already staged) and its derive
+	// state. Local identity keys only; written by internal/store/telemetry.go.
+	"telemetry_stage_keys",
+	"telemetry_derive_state",
 	"cache_segments",
 	"cache_entries",
 	// cache_events STAYS here after the enterprise-first per-event timeline

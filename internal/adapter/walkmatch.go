@@ -2,7 +2,7 @@ package adapter
 
 // SessionFileMatcher is implemented by an adapter whose IsSessionFile
 // resolves its watch roots on every call: WatchPaths folds the roots by
-// directory identity (DedupRootsByIdentity: an os.Stat and an
+// directory identity (DedupRootsByIdentity: an os.Stat and a
 // filepath.EvalSymlinks per root). A caller about to test many paths in
 // one pass, such as the watcher walking one root, asks for a matcher once
 // and tests each path with it, so the roots are resolved once a pass

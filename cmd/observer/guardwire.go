@@ -250,6 +250,9 @@ func buildGuardForStore(ctx context.Context, cfg config.Config, st *store.Store,
 		// one. Resolved from the org's SIGNED enrolment grant, the
 		// same input `observer org status` reports.
 		ManagedTenancy: managedTenancy,
+		// The node's own dashboard and proxy ports, for R-165's
+		// expanded-path reading (v1.49.2 lane GUARD round 5, review R4-S2).
+		NodePorts: guardNodePorts(cfg),
 		// CG-16: block texts name the CLI where the Security page is hidden.
 		ApprovalPageHidden: approvalPageHiddenLookup(cfg, storeOpenerFor(st), nil),
 		OnPolicyState: func(ps guard.PolicyState) {
@@ -601,6 +604,14 @@ func preSendPromptLookup(st *store.Store, logger *slog.Logger) guard.PromptPreSe
 }
 
 func managedTenancyLookup(st *store.Store) func() bool {
+	return tenancyLookup(st, func(e govern.Effective) bool { return e.Managed })
+}
+
+// tenancyLookup is managedTenancyLookup's cached reader with the managed
+// test injected: pick reads the resolved governance (code security's
+// variant, codeSecurityManagedLookup, also reads OwnerManaged). The cache,
+// the error rule and the conservative default are the same for both.
+func tenancyLookup(st *store.Store, pick func(govern.Effective) bool) func() bool {
 	if st == nil {
 		return nil
 	}
@@ -641,7 +652,7 @@ func managedTenancyLookup(st *store.Store) func() bool {
 			// Unenrolled, or a tombstoned generation: an individual node.
 			resolved, ok = false, true
 		default:
-			resolved, ok = govern.Resolve(govern.Delivered{}, grant, live, time.Now().UTC()).Managed, true
+			resolved, ok = pick(govern.Resolve(govern.Delivered{}, grant, live, time.Now().UTC())), true
 		}
 
 		mu.Lock()

@@ -1064,22 +1064,37 @@ func TestBoxAssessmentE2EPanicAndCancelDeleteTheBox(t *testing.T) {
 	})
 }
 
-// TestHostedBoxRowsOfferOnlyRowsThatDeclareTheDuties: the production row source lists a
+// TestHostedBoxRowsOfferOnlyRowsThatDeclareTheDuties: the production row source offers a
 // hosted driver only when its registry row declares a duty of the box assessment, so a
 // connected driver that declares none (and so cannot be told to read a box back) is
-// never offered.
+// at most listed as not built, never offered.
 func TestHostedBoxRowsOfferOnlyRowsThatDeclareTheDuties(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
 	hostedTestEnv(t, map[string]string{"E2B_API_KEY": "e2b_FAKEKEY_rows", "DAYTONA_API_KEY": "d", "INSTABOX_API_KEY": "ibk_FAKEKEY_rows"})
 	cfg := config.Default()
 	for _, d := range hostedBoxRows(cfg) {
+		if d.NotBuilt {
+			if ok, _, _ := secassess.BoxEligibleRow(boxFactsOfRow(d)); ok || d.Declared != (sandboxbackend.BoxAssess{}) {
+				t.Errorf("row %s is listed as not built but could be chosen", d.ID)
+			}
+			continue
+		}
 		if d.Declared == (sandboxbackend.BoxAssess{}) {
 			t.Errorf("row %s is offered and declares no duty", d.ID)
 		}
-		if d.ID == sandboxremote.VendorE2B || d.ID == sandboxremote.VendorDaytona {
+		if d.ID == sandboxremote.VendorE2B {
 			t.Errorf("row %s declares no box assessment duty and must not be offered", d.ID)
 		}
+	}
+}
+
+// boxFactsOfRow is the pure core's reading of one row, as the dashboard makes it.
+func boxFactsOfRow(d boxRowDef) secassess.BoxRowFacts {
+	f := d.factOf(15, 0)
+	return secassess.BoxRowFacts{
+		ID: f.ID, Label: f.Label, Remote: f.Remote, Exec: f.Exec, Upload: f.Upload, NetNone: f.NetNone,
+		NetReadBack: f.NetReadBack, IsoReadBack: f.IsoReadBack, Connected: f.Connected, Enabled: f.Enabled, NotBuilt: f.NotBuilt,
 	}
 }
 

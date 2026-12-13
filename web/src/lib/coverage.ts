@@ -16,6 +16,7 @@
 
 import { historyBadge, type FirstRunHistory, type FirstRunProbe, type FirstRunResponse, type Tone } from "./firstRun.ts";
 import type { ToolStatusRow, ToolsStatusResponse, ToolWiring } from "./types";
+import { NO_CAPTURE_HERE } from "./daemonDashboard.ts";
 
 /** The coverage read: the first-run model with every supported tool listed. */
 export const COVERAGE_PATH = "/api/firstrun";
@@ -246,7 +247,7 @@ const NEXT_RULES: ReadonlyArray<{ name: string; when: (r: CoverageRow) => boolea
   {
     name: "watcher not running",
     when: (r) => r.history?.state === "not_running",
-    step: () => ({ kind: "note", detail: "Start superbased with observer start to capture this tool." }),
+    step: () => ({ kind: "note", detail: NO_CAPTURE_HERE }),
   },
   {
     name: "hooks not registered",

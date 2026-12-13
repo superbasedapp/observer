@@ -109,9 +109,9 @@ func RunImport(ctx context.Context, in ImportInput) (ImportRecord, error) {
 		}
 		return rec, ErrNoFindingsFile
 	}
-	seam := in.Seam
+	seam, keepAll := in.Seam, false
 	if k, ok := secassess.KindByID(in.Run.Kind); ok && k.KeepAllResults {
-		seam = in.SeamUncapped
+		seam, keepAll = in.SeamUncapped, true
 	}
 	if seam == nil {
 		rec.Outcome, rec.Reason = string(secassess.ImportUnavailable), ReasonSeamUnavailable
@@ -148,6 +148,12 @@ func RunImport(ctx context.Context, in ImportInput) (ImportRecord, error) {
 	}
 	prep, err := secassess.PrepareSARIF(data, secassess.ID(in.Run.Kind), in.Run.ID)
 	rec.Prepared, rec.PrepRefused, rec.Dropped, rec.Truncated = prep.Kept, prep.Refused, prep.Dropped, prep.Truncated
+	if importedNothing(keepAll, prep, err, in.Run) {
+		// Observer's own empty file of an incomplete assessment that kept no finding, over a
+		// record that says so: nothing is handed on, and that is an import that happened.
+		rec.Outcome = string(secassess.ImportDone)
+		return rec, nil
+	}
 	if err != nil {
 		rec.Outcome = string(secassess.ImportFailed)
 		switch {
@@ -177,6 +183,19 @@ func RunImport(ctx context.Context, in ImportInput) (ImportRecord, error) {
 	rec.Refused = counts.Refused
 	rec.Truncated = rec.Truncated || counts.Truncated
 	return rec, nil
+}
+
+// importedNothing says the file is the empty one Observer writes for an incomplete
+// assessment that kept no finding, and that the run's own record says the same: a kind
+// whose file Observer wrote itself, a file with no result of any kind that carries
+// Observer's own marker (Prepared.OwnEmpty), and a run that kept no finding and has files
+// that were not scanned. Any other empty file, a file whose results were all refused, a
+// file an agent wrote and an empty file over a run that kept findings is a failed import.
+func importedNothing(keepAll bool, prep secassess.Prepared, err error, run Run) bool {
+	if !keepAll || !errors.Is(err, secassess.ErrNoPreparable) || !prep.HoldsNoResult() || !prep.OwnEmpty {
+		return false
+	}
+	return run.Box != nil && run.Box.Findings == 0 && run.Box.Unscanned.Any()
 }
 
 // DerivedRecord is what the derivation of a model's findings did, as plain

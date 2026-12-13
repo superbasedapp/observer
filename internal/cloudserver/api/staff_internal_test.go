@@ -78,6 +78,9 @@ func newStaffHarness(t *testing.T, verifier staffauth.Verifier, portalHost strin
 		Now:                clock.Now,
 		StaffWebAuthn:      verifier,
 		StaffBaseURL:       staffTestOrigin,
+		// Private fork: the telemetry lane on, so the whole route table
+		// (its Telemetry screen included) is mounted and audited.
+		TelemetryLane: true,
 	})
 	mem := newMemStaffStore()
 	srv.staff.db = mem

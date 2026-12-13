@@ -21,23 +21,16 @@ const (
 
 // inAppSessions returns the set of session ids with an established in-app
 // launch correlation.
-func inAppSessions(ctx context.Context, tx sqlTx) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT DISTINCT session_id FROM terminal_run_session WHERE confidence >= ?`,
-		termcore.MinLinkConfidence)
+func inAppSessions(ctx context.Context, tx DeriveTx) (map[string]bool, error) {
+	ids, err := tx.InAppSessions(ctx, termcore.MinLinkConfidence)
 	if err != nil {
 		return nil, fmt.Errorf("telemetry: in-app sessions: %w", err)
 	}
-	defer rows.Close()
-	out := map[string]bool{}
-	for rows.Next() {
-		var sid string
-		if err := rows.Scan(&sid); err != nil {
-			return nil, fmt.Errorf("telemetry: in-app sessions: %w", err)
-		}
+	out := make(map[string]bool, len(ids))
+	for _, sid := range ids {
 		out[sid] = true
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func launchTag(inApp map[string]bool, sessionID string) string {

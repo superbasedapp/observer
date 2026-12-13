@@ -313,6 +313,13 @@ func TestDialogLaunchBodiesStartPastTheSandboxRules(t *testing.T) {
 	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
 	for name, blob := range fixtures {
 		t.Run(name, func(t *testing.T) {
+			// The agent-driven LLM red team needs the LLM red team switched on and its seam wired
+			// (the lane address is part of the body): its harness stands in for the plain server.
+			s, lm, root, hash, runs := s, lm, root, hash, runs
+			if name == string(secassess.LLMRedTeamAgent) {
+				h, _ := llmrtHarness(t, "")
+				s, lm, root, hash, runs = h.s, h.lm, h.root, h.hash, h.runs
+			}
 			dec := json.NewDecoder(bytes.NewReader(blob))
 			dec.DisallowUnknownFields()
 			var req securityAssessLaunchRequest

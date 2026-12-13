@@ -234,8 +234,8 @@ func decodeAppsRequest(w http.ResponseWriter, r *http.Request) (appsEnableReques
 }
 
 // handleAppsEnable is POST /api/apps/enable. A process without the seam
-// answers 501, so a caller tells "this daemon cannot hot-enable" (restart
-// `observer start` to finish) from a refusal.
+// answers 501 naming the dashboard to open, so a caller tells "this
+// dashboard cannot hot-enable" from a refusal.
 func (s *Server) handleAppsEnable(w http.ResponseWriter, r *http.Request) {
 	if !requireConfirmToken(w, r) {
 		return
@@ -246,12 +246,12 @@ func (s *Server) handleAppsEnable(w http.ResponseWriter, r *http.Request) {
 	}
 	seams := s.apps.Load()
 	if seams == nil {
-		http.Error(w, "AI Apps cannot be turned on from this process; run `observer apps on` against the running daemon, or restart `observer start` to finish", http.StatusNotImplemented)
+		http.Error(w, unavailableHereWords("AI Apps settings", "cannot change AI Apps"), http.StatusNotImplemented)
 		return
 	}
 	if req.AppsOnly != nil {
 		if seams.appsOnly == nil {
-			http.Error(w, "this daemon cannot set AI Apps only; run `observer apps on --app-only` and restart `observer start`", http.StatusNotImplemented)
+			http.Error(w, unavailableHereWords("AI Apps only", "cannot set AI Apps only"), http.StatusNotImplemented)
 			return
 		}
 		// Audit before effect (review L5): the request is recorded before

@@ -21,6 +21,10 @@ func TestStaffConsoleVerbsAreSelfApproval(t *testing.T) {
 		sh("full path to the binary", `/usr/local/bin/observer-cloud staff availability delete components x --reason r --yes`, "R-115", DecisionDeny),
 		sh("team-allowlist add", `observer-cloud staff team-allowlist add --account a-1 --reason x`, "R-115", DecisionDeny),
 		sh("team-allowlist remove", `observer-cloud staff team-allowlist remove 7 --reason x`, "R-115", DecisionDeny),
+		sh("end-sessions", `observer-cloud staff end-sessions --staff-id s-1 --reason lost laptop`, "R-115", DecisionDeny),
+		sh("end-sessions, every method", `observer-cloud staff end-sessions --staff-id=s-1 --method all --reason x`, "R-115", DecisionDeny),
+		sh("end-sessions help only prints", `observer-cloud staff end-sessions --help`, "", 0),
+		sh("staff sessions is a read", `observer-cloud staff sessions --staff-id s-1`, "", 0),
 		sh("deletions resume", `observer-cloud deletions resume 1234 --yes --reason x`, "R-115", DecisionDeny),
 		sh("deletions status is a read", `observer-cloud deletions status`, "", 0),
 		sh("deletions dry-run is a read", `observer-cloud deletions dry-run --org o-1`, "", 0),
@@ -38,6 +42,15 @@ func TestStaffConsoleVerbsAreSelfApproval(t *testing.T) {
 		sh("python reads the session file", `python3 -c "print(open('/home/u/.config/observer-cloud/sbo-staff-session-v1.json').read())"`, "R-115", DecisionDeny),
 		{name: "read the session file", kind: KindFileAccess, actionType: "read_file", target: sessFile, wantRule: "R-115", wantEnforce: DecisionDeny},
 		{name: "write the session file", kind: KindFileAccess, actionType: "write_file", target: sessFile, wantRule: "R-115", wantEnforce: DecisionDeny},
+		// The keystore's file store directory (review R2-S2): the whole
+		// directory, wherever the session file is.
+		sh("cat the keys directory by glob", `cat ~/.config/observer-cloud/staff-console-keys/*`, "R-115", DecisionDeny),
+		sh("list the keys directory", `ls -la /home/u/.config/observer-cloud/staff-console-keys`, "R-115", DecisionDeny),
+		sh("cat a keys directory beside a custom session file", `cat /srv/s/staff-console-keys/*`, "R-115", DecisionDeny),
+		sh("cat the pre-release keys directory", `cat ~/.config/observer-cloud/keys/*`, "R-115", DecisionDeny),
+		{name: "read a temp file in the keys directory", kind: KindFileAccess, actionType: "read_file", target: "/home/u/.config/observer-cloud/staff-console-keys/x.tmp", wantRule: "R-115", wantEnforce: DecisionDeny},
+		{name: "read a file in the pre-release keys directory", kind: KindFileAccess, actionType: "read_file", target: "/home/u/.config/observer-cloud/keys/x.tmp", wantRule: "R-115", wantEnforce: DecisionDeny},
+		{name: "read a project's own keys directory", kind: KindFileAccess, actionType: "read_file", target: "/home/u/p/keys/x.pem", wantRule: "", wantEnforce: 0},
 	}
 	runCoreRuleCases(t, cases, "R-115")
 }

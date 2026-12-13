@@ -113,6 +113,7 @@ export type ConfigKeyPath =
   "proxy.prewarm_targets" |
   "proxy.upstreams" |
   "proxy.agent_upstreams" |
+  "proxy.zen_pass_through" |
   "proxy.auto_default_lane" |
   "proxy.org_route.mode" |
   "proxy.org_route.primary" |

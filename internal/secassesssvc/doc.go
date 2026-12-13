@@ -7,9 +7,11 @@
 //
 // It has no HTTP and no dashboard types: the dashboard's routes
 // (internal/intelligence/dashboard/security_assess.go) call it through the
-// functions here and hand it plain values. It imports the standard library,
-// internal/secassess (the pure core) and internal/fsatomic only, so it adds
-// no edge to the security component or to security.dast.
+// functions here and hand it plain values. It imports the standard library and
+// internal/secassess (the pure core) only, so it adds no edge to the security
+// component or to security.dast, and links no network package on any OS (its
+// atomic file writer is atomicfile.go, not internal/fsatomic, whose Windows
+// build links golang.org/x/sys/windows and so net).
 //
 // The run record is a file, not a table, for the internal/secfixstate reasons:
 // nothing joins against it, a lost file only loses the history (the findings

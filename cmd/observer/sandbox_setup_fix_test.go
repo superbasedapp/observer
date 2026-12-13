@@ -157,6 +157,36 @@ func TestSandboxSetupSummaryUnconfirmed(t *testing.T) {
 	}
 }
 
+// TestSandboxSetupSummaryNextIsAStep (v1.49.2 N11): the summary's next step
+// reads as a step to take ("Install Bubblewrap ..."), never as the state the
+// checklist ticks ("Bubblewrap (bwrap) 0.4.0 or newer"), and the plan's steps
+// carry that wording to the dashboard.
+func TestSandboxSetupSummaryNextIsAStep(t *testing.T) {
+	requireComponents(t, sandboxComponent)
+	r := newSetupRig(t, setupBaseConfig)
+	sums, err := r.svc.Summary(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bw dashapi.SandboxSetupSummary
+	for _, s := range sums {
+		if s.Backend == sandboxbackend.BackendBwrap {
+			bw = s
+		}
+	}
+	want, _ := sandboxsetup.Lookup("bwrap")
+	if bw.Next != want.Todo || bw.Next == want.Label {
+		t.Fatalf("bwrap next = %q, want the step %q", bw.Next, want.Todo)
+	}
+	plan, err := r.svc.Plan(context.Background(), sandboxbackend.BackendBwrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Next < 0 || plan.Steps[plan.Next].Todo != want.Todo {
+		t.Fatalf("plan next step = %+v", plan)
+	}
+}
+
 // TestSandboxSetupDefaultBackendUndo (D-7): undoing Enable on the default
 // backend with nothing else listed is refused with a sentence, and the file
 // is not touched.

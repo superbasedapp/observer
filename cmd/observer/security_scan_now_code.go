@@ -8,6 +8,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/secengine"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
 )
 
@@ -26,6 +27,11 @@ func init() {
 			}
 			defer e.cleanup()
 			if !codeEngineInstalled(ctx, e) {
+				// A blocked install says why (a managed node whose org
+				// server provides no mirror), never a bare "not installed".
+				if p := secengine.PlanInstall(e.installInput(ctx)); p.Blocked != "" {
+					return false, "Opengrep is not installed: " + codeBlockedWords(p.Blocked)
+				}
 				return false, "Opengrep is not installed"
 			}
 			return true, ""

@@ -180,8 +180,8 @@ func (s *Store) WithAccount(ctx context.Context, accountID string, fn func(ctx c
 		if err := s.SetAccountContext(ctx, tx, accountID); err != nil {
 			return fmt.Errorf("cloudserver/store.WithAccount: set tenant: %w", err)
 		}
-		if _, err := tx.Exec(ctx, tenantctx.KindTelemetryInstall.ClearLocalSQL()); err != nil {
-			return fmt.Errorf("cloudserver/store.WithAccount: clear telemetry install: %w", err)
+		if err := clearTelemetryContexts(ctx, tx, "WithAccount"); err != nil {
+			return err
 		}
 		return fn(ctx, tx)
 	})
@@ -197,15 +197,44 @@ func (s *Store) WithTelemetryInstall(ctx context.Context, installID string, fn f
 	if installID == "" {
 		return errors.New("cloudserver/store.WithTelemetryInstall: empty installID")
 	}
-	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, s.appRole.setLocalRoleSQL()); err != nil {
-			return fmt.Errorf("cloudserver/store.WithTelemetryInstall: set role: %w", err)
-		}
-		if err := clearAndAssertNoTenantTx(ctx, tx, "WithTelemetryInstall"); err != nil {
-			return err
-		}
+	return s.telemetryTx(ctx, "WithTelemetryInstall", func(ctx context.Context, tx pgx.Tx) error {
 		if err := s.SetTelemetryInstallContext(ctx, tx, installID); err != nil {
 			return fmt.Errorf("cloudserver/store.WithTelemetryInstall: set install: %w", err)
+		}
+		return fn(ctx, tx)
+	})
+}
+
+// withTelemetryView runs fn in a READ ONLY transaction as the store's
+// application role under the view-token context of tokenHash alone (fork
+// step F006): the telemetry tables show only the installs, batches and events
+// telemetry_view_scope returns for that token now, and nothing is writable.
+// tokenHash is always the hash of the token a bearer presented.
+func (s *Store) withTelemetryView(ctx context.Context, tokenHash string, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return s.telemetryTx(ctx, "withTelemetryView", func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET TRANSACTION READ ONLY`); err != nil {
+			return fmt.Errorf("cloudserver/store.withTelemetryView: read only: %w", err)
+		}
+		if err := s.SetTelemetryViewContext(ctx, tx, tokenHash); err != nil {
+			return err
+		}
+		return fn(ctx, tx)
+	})
+}
+
+// telemetryTx runs fn as the store's application role with NO account and
+// NO telemetry context: fn sets the telemetry contexts it has proved (an
+// install a verified device key or token names, the view token a bearer
+// presented, the link group a code or a membership names; fork steps F005
+// and F006), so every telemetry row it reaches is one of theirs. Until it
+// sets one, every telemetry table matches no row.
+func (s *Store) telemetryTx(ctx context.Context, caller string, fn func(ctx context.Context, tx pgx.Tx) error) error {
+	return s.inTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, s.appRole.setLocalRoleSQL()); err != nil {
+			return fmt.Errorf("cloudserver/store.%s: set role: %w", caller, err)
+		}
+		if err := clearAndAssertNoTenantTx(ctx, tx, caller); err != nil {
+			return err
 		}
 		return fn(ctx, tx)
 	})
@@ -271,12 +300,12 @@ func clearAndAssertNoTenantTx(ctx context.Context, tx pgx.Tx, caller string) err
 	if _, err := tx.Exec(ctx, tenantctx.KindAccount.ClearLocalSQL()); err != nil {
 		return fmt.Errorf("cloudserver/store.%s: clear tenant: %w", caller, err)
 	}
-	// The telemetry-install context too (F005): a session-level
-	// sbci.telemetry_install left on a pooled connection must not open an
-	// install's rows to a system transaction. set_config(..., '', true) is
+	// The telemetry contexts too (install F005, view token and link group
+	// F006): a session-level value left on a pooled connection must not open
+	// telemetry rows to a system transaction. set_config(..., '', true) is
 	// itself the guarantee, so no read-back is needed.
-	if _, err := tx.Exec(ctx, tenantctx.KindTelemetryInstall.ClearLocalSQL()); err != nil {
-		return fmt.Errorf("cloudserver/store.%s: clear telemetry install: %w", caller, err)
+	if err := clearTelemetryContexts(ctx, tx, caller); err != nil {
+		return err
 	}
 	var noTenant bool
 	if err := tx.QueryRow(ctx, `SELECT sbci_current_account() IS NULL`).Scan(&noTenant); err != nil {

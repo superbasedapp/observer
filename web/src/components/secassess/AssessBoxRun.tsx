@@ -15,6 +15,7 @@ import {
   boxStatusLabel,
   boxStatusTone,
   boxStepLine,
+  boxUnscannedOf,
 } from "@/lib/secAssessBox";
 
 // AssessBoxRun is a box run's part of its row on the runs list (lane
@@ -43,6 +44,7 @@ export function BoxRunDetail({ run }: { run: AssessRun }) {
   const hosts = boxExtraHostsRunLine(b);
   const cleanup = boxCleanupLine(b);
   const leftOut = boxLeftOutLine(run.import);
+  const unscanned = boxUnscannedOf(b);
   return (
     <div className="space-y-1" data-testid="assess-run-box">
       <div className="text-[11.5px] text-fg-2" data-testid="assess-run-progress">
@@ -56,6 +58,19 @@ export function BoxRunDetail({ run }: { run: AssessRun }) {
       {!running && (
         <div className="text-[11.5px] text-fg-2" data-testid="assess-run-box-end">
           {boxEndLine(b)}
+        </div>
+      )}
+      {unscanned && (
+        <div className="space-y-0.5 text-[11.5px] text-warn" data-testid="assess-run-box-unscanned">
+          <div>{unscanned.words}</div>
+          <ul className="m-0 list-none space-y-0.5 p-0" aria-label="Files that were not scanned" data-testid="assess-run-box-unscanned-files">
+            {unscanned.files.map((f, i) => (
+              <li key={`${i}:${f.name}`}>
+                <code className="break-all font-mono text-[11px] text-fg-1">{f.name}</code>: {f.why}.
+              </li>
+            ))}
+          </ul>
+          {unscanned.note && <div>{unscanned.note}</div>}
         </div>
       )}
       {source && (

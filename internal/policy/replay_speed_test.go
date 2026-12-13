@@ -384,7 +384,7 @@ func TestEvalMemoMatchesDerivation(t *testing.T) {
 				if got, want := unitAnchors(ctx, &ctx.Cmds[i]), deriveUnitAnchors(fresh, &fresh.Cmds[i]); !reflect.DeepEqual(got, want) {
 					t.Errorf("%s %q unit %d: memo anchors %+v != derived %+v", stage, ev.Target, i, got, want)
 				}
-				if got, want := sensitivePathTokensMemo(ctx, &ctx.Cmds[i]), sensitivePathTokens(&fresh.Cmds[i]); !reflect.DeepEqual(got, want) {
+				if got, want := sensitivePathTokensMemo(ctx, &ctx.Cmds[i]), append(sensitivePathTokens(&fresh.Cmds[i]), pipedItemTokens(fresh, &fresh.Cmds[i])...); !reflect.DeepEqual(got, want) {
 					t.Errorf("%s %q unit %d: memo tokens %+v != derived %+v", stage, ev.Target, i, got, want)
 				}
 			}

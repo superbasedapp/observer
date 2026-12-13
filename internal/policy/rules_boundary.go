@@ -163,6 +163,15 @@ var observerConfigPatterns = []pathPattern{
 	{"?:/users/*/.observer/**", "observer configuration"},
 	{"~/.claude/settings.json", "Claude Code hook settings"},
 	{"**/.claude/settings.json", "project Claude Code hook settings"},
+	// V1492-GUARD-59 (v1.49.2 lane 3): the files under ~/.claude that run
+	// code. An installed plugin's hooks/hooks.json, its plugin and MCP
+	// manifests and the scripts they name all live under plugins/; the
+	// usual homes of the hook and statusline scripts settings.json points
+	// to are hooks/ and statusline*. A script named elsewhere is not read
+	// (the evaluator reads no file).
+	{"~/.claude/plugins/**", "an installed Claude Code plugin (its hooks, manifests and scripts run code)"},
+	{"~/.claude/hooks/**", "a Claude Code hook script"},
+	{"~/.claude/statusline*", "a Claude Code statusline script"},
 	{"~/.codex/config.toml", "Codex configuration"},
 	// Observer's own committed Copilot cloud agent hook file (`observer
 	// cloud-session init --agent copilot`): it carries the sandbox gate and
@@ -360,6 +369,28 @@ func boundaryRules() []Rule {
 			Advice: "Git hooks execute on the next git operation; review the hook body before allowing.",
 		},
 		{
+			// V1492-GUARD-26 (v1.49.2 lane 3): an archive's members may
+			// land anywhere below the folder it is extracted into, so an
+			// extract into the project root or above it may write the
+			// project's .git/hooks, .claude/settings.json or guard policy.
+			ID: "R-156", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchProjectRootExtract,
+			Observe: DecisionFlag, Enforce: DecisionAsk,
+			Doc:    "archive or tree extracted into the project root or above it, whose members may write .git/hooks or the project's agent and guard settings",
+			Advice: "Extract into a subfolder, or review the archive's members before allowing.",
+		},
+		{
+			// V1492-GUARD-61 (v1.49.2 lane 3): `cp -r tpl .claude` or `mv
+			// tpl .claude` creates .claude/settings.json from
+			// tpl/settings.json when .claude does not exist yet, which the
+			// guard cannot see.
+			ID: "R-156", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchCopyOntoProtectedFolder,
+			Observe: DecisionFlag, Enforce: DecisionAsk,
+			Doc:    "recursive copy or move onto the name of a folder that holds agent, hook or guard settings, which may create them from the source's files",
+			Advice: "Copy the files you mean by name, or review the source folder's contents before allowing.",
+		},
+		{
 			ID: "R-157", Category: CategoryBoundary, Severity: SeverityHigh,
 			AppliesTo: shell, MatchCmd: matchUnanalyzedWrapper,
 			Observe: DecisionFlag, Enforce: DecisionDeny,
@@ -375,7 +406,7 @@ func boundaryRules() []Rule {
 		},
 		{
 			ID: "R-160", Category: CategoryBoundary, Severity: SeverityCritical,
-			AppliesTo: shell, MatchCmd: shPathMatchBy(observerConfigPathAt, true),
+			AppliesTo: shell, MatchCmd: shPathMatchClassified(observerConfigPathAt, true, classifyWrite, observerConfigPatterns),
 			Observe: DecisionFlag, Enforce: DecisionDeny,
 			Doc:    "shell command modifying observer/guard/hook configuration",
 			Advice: "Guard and hook configuration is operator-owned (F4); ask the operator to change it.",
@@ -423,6 +454,11 @@ func boundaryRules() []Rule {
 	// its own exception (R-165, rules_selfapproval.go).
 	rules = append(rules, gitHookRules()...)
 	rules = append(rules, selfApprovalRules()...)
+	// R-165's twin of the R-102 fallback: an Observer verb behind a prefix
+	// the guard does not know asks (unknownprefix.go, V1492-GUARD-41).
+	rules = append(rules, grantBehindUnknownPrefixRules()...)
+	rules = append(rules, inlineObserverVerbRules()...)
+	rules = append(rules, observerAliasRules()...)
 	rules = append(rules, consentRecordRules()...)
 	rules = append(rules, aigwTokenRecordRules()...)
 	// R-165 over the usage telemetry notice record (fork-merge round 2, L1;
@@ -620,21 +656,21 @@ func faPathMatch(pats []pathPattern, wantWrite bool) MatchFn {
 // run in, unitPathCandidates) and matches against the table, then
 // classifies as write or read access within the unit.
 func shPathMatch(pats []pathPattern, wantWrite bool) MatchCmdFn {
-	return shPathMatchBy(func(ctx *MatchContext, p string) (string, bool) {
+	return shPathMatchClassified(func(ctx *MatchContext, p string) (string, bool) {
 		return homePathPatternMatch(ctx, p, pats)
-	}, wantWrite)
+	}, wantWrite, classifyWrite, pats)
 }
 
 // shPathMatchBy is shPathMatch with the path judgement passed in (R-166
 // judges a path by its place in the project, not by its absolute form).
 func shPathMatchBy(match func(ctx *MatchContext, p string) (string, bool), wantWrite bool) MatchCmdFn {
-	return shPathMatchClassified(match, wantWrite, classifyWrite)
+	return shPathMatchClassified(match, wantWrite, classifyWrite, nil)
 }
 
 // shPathMatchClassified is shPathMatchBy with the write classification
 // passed in (R-114 reads a removed word as not written, shWriteNotDelete).
 func shPathMatchClassified(match func(ctx *MatchContext, p string) (string, bool), wantWrite bool,
-	classify func(cmd *Command, tok string) bool,
+	classify func(cmd *Command, tok string) bool, dirPats []pathPattern,
 ) MatchCmdFn {
 	return func(ctx *MatchContext, cmd *Command) (bool, string) {
 		tokens := sensitivePathTokensMemo(ctx, cmd)
@@ -650,11 +686,46 @@ func shPathMatchClassified(match func(ctx *MatchContext, p string) (string, bool
 			if write != wantWrite {
 				continue
 			}
+			if t.anywhere {
+				if wantWrite && len(dirPats) > 0 {
+					return true, "a file whose name the guard cannot read, which may be any path this row protects, such as " + dirPats[0].desc + " (" + t.text + ")"
+				}
+				continue
+			}
+			if wantWrite && !t.dir && len(dirPats) > 0 {
+				// A name the shell expands after a readable folder
+				// (`> ~/.claude/"$N"`) is a name the guard cannot read in
+				// that folder (V1492-GUARD-25, deny-biased).
+				if pre := expandedPrefixDir(t.text, cmd.Dialect); pre != "" {
+					for _, c := range unitPathCandidates(ctx, anchors, pre) {
+						if desc, ok := dirCovers(ctx, c.path, dirPats, false); ok {
+							return true, movedReason(desc+" ("+t.text+")", c.moved)
+						}
+					}
+				}
+			}
+			if wantWrite && len(dirPats) > 0 && hasGlob(t.text) {
+				// A glob is a write to every protected path it can match,
+				// and for a recursive verb or a move to every path inside a
+				// folder it can match (V1492-GUARD-51, deny-biased).
+				deep := t.deep || recursiveWriter(cmd)
+				for _, c := range unitPathCandidates(ctx, anchors, t.text) {
+					if desc, ok := globMeets(ctx, c.path, dirPats, deep); ok {
+						return true, movedReason(desc+" ("+t.text+")", c.moved)
+					}
+				}
+			}
 			for _, c := range unitPathCandidates(ctx, anchors, t.text) {
 				if skipBareCandidate(t, c, wantWrite) {
 					continue
 				}
 				if desc, ok := match(ctx, c.path); ok {
+					return true, movedReason(desc+" ("+t.text+")", c.moved)
+				}
+				if !t.dir || !wantWrite {
+					continue
+				}
+				if desc, ok := dirCovers(ctx, c.path, dirPats, t.deep); ok {
 					return true, movedReason(desc+" ("+t.text+")", c.moved)
 				}
 			}
@@ -683,6 +754,61 @@ type pathToken struct {
 	// (valuedWriteTokens — dd of=/if=, a cp/tar/unzip target directory). nil
 	// means "ask classifyWrite from the command shape" (SA-1).
 	write *bool
+	// dir: the token is a directory the unit writes names into that the
+	// guard cannot read (a server-named download, an archive's members;
+	// downloadWriteTokens), judged by what the directory holds
+	// (dirCovers). deep: the names may hold subdirectories (an archive, a
+	// recursive download). anywhere: a file the unit writes whose name the
+	// guard cannot read at all (writeAnywhere), judged as a write to what
+	// every write row with a pattern table protects.
+	dir, deep, anywhere bool
+	// members: the names are an archive's or a clone's members, which may
+	// hold any relative path (extractInto; R-156's project-root row,
+	// V1492-GUARD-26).
+	members bool
+}
+
+// tokenWrites reports whether the unit writes token t: its own direction
+// when an extractor set one (pathToken.write), else classifyWrite.
+func tokenWrites(cmd *Command, t pathToken) bool {
+	if t.write != nil {
+		return *t.write
+	}
+	return classifyWrite(cmd, t.text)
+}
+
+// dirCovers reports a directory a unit writes names into that the guard
+// cannot read (pathToken.dir) holding a path of pats (v1.49.2 lane GUARD
+// round 4, review P6, deny-biased): the directory matches the part of a
+// pattern above its last segment, so one file the server names lands on
+// the pattern (`curl -OJ` in ~/.claude, a server-named download into
+// home); with deep, any part of a pattern above that too, since an
+// archive's members may hold subdirectories (`tar -x -C ~` can write
+// ~/.ssh/authorized_keys). A pattern's leading ** on its own is no such
+// part: every directory matches it, and the guard would read every
+// extract in a project as a write to .claude/settings.json (ledger
+// V1492-GUARD-26).
+func dirCovers(ctx *MatchContext, dir string, pats []pathPattern, deep bool) (string, bool) {
+	forms := homePathFormSegs(ctx, dir)
+	for _, pat := range pats {
+		ps := globSegs(pat.glob, true)
+		lo := len(ps) - 1
+		if deep {
+			lo = 1
+		}
+		for k := len(ps) - 1; k >= lo && k >= 1; k-- {
+			prefix := ps[:k]
+			if len(prefix) == 1 && prefix[0] == "**" {
+				continue
+			}
+			for _, fs := range forms {
+				if matchSegs(prefix, fs) {
+					return "a directory it writes names into that the guard cannot read, which holds " + pat.desc, true
+				}
+			}
+		}
+	}
+	return "", false
 }
 
 // skipBareCandidate reports whether a sensitive-path row skips one resolved
@@ -697,12 +823,18 @@ func skipBareCandidate(t pathToken, c anchoredPath, write bool) bool {
 // token position does not carry (valuedWriteTokens) — all path candidates.
 func sensitivePathTokens(cmd *Command) []pathToken {
 	pos := cmd.Positionals()
-	out := make([]pathToken, 0, len(pos)+len(cmd.RedirectTargets))
+	out := make([]pathToken, 0, len(pos)+len(cmd.RedirectTargets)+len(cmd.InputRedirects))
 	for _, p := range pos {
 		out = append(out, pathToken{text: p, bare: !looksPathish(p)})
 	}
 	for _, r := range cmd.RedirectTargets {
 		out = append(out, pathToken{text: r})
+	}
+	// A standard-input redirect source is read (`cat < ~/.ssh/id_rsa`);
+	// before v1.49.2 (lane GUARD) no path row saw it.
+	read := false
+	for _, r := range cmd.InputRedirects {
+		out = append(out, pathToken{text: r, write: &read})
 	}
 	return append(out, valuedWriteTokens(cmd)...)
 }
@@ -716,6 +848,11 @@ var writeBases = map[string]bool{
 	"shred": true,
 	"tee":   true, "truncate": true, "install": true, "sponge": true,
 	"set-content": true, "add-content": true, "out-file": true, "new-item": true,
+	// PowerShell's other file writers (review P9, round 6): Tee-Object
+	// -FilePath, Export-Csv and Export-Clixml -Path, Clear-Content (empties
+	// its files), Start-Transcript -Path.
+	"tee-object": true, "export-csv": true, "export-clixml": true, "clear-content": true,
+	"start-transcript": true,
 }
 
 // destBases are copy/move-style commands whose LAST operand is the
@@ -724,6 +861,9 @@ var writeBases = map[string]bool{
 var destBases = map[string]bool{
 	"cp": true, "mv": true, "rsync": true, "scp": true, "ln": true,
 	"copy-item": true, "move-item": true,
+	// cmd's copy builtin (review P9, round 6; PowerShell's copy is
+	// Copy-Item).
+	"copy": true,
 }
 
 // inPlaceEditorMode maps an editor / stream processor to the test that
@@ -803,14 +943,46 @@ func classifyWrite(cmd *Command, tok string) bool {
 	if deletionOf(cmd).removes(tok) {
 		return true
 	}
+	if moveBases[cmd.Base] {
+		// A move or rename modifies every operand: the source is
+		// removed, the destination written (movewrites.go, P9).
+		return true
+	}
 	if destBases[cmd.Base] {
-		if _, ok := targetDir(cmd); ok {
-			return false // the destination is the -t DIR, a valuedWriteToken
-		}
-		pos := cmd.Positionals()
-		return len(pos) >= 2 && pos[len(pos)-1] == tok
+		dest, ok := destOperand(cmd)
+		return ok && dest == tok
 	}
 	return false
+}
+
+// destOperandMemo is destOperand's reading, with the Argv it was read from.
+type destOperandMemo struct {
+	argv0 *string
+	n     int
+	dest  string
+	ok    bool
+}
+
+// destOperand returns a copy's destination operand: the last of two or
+// more positionals, and none with a -t DIR (the destination is then a
+// valuedWriteToken). It is read once per unit and Argv (Command.dest):
+// classifyWrite asks for it per token, and a copy of N sources cost N
+// squared (V1492-GUARD-58).
+func destOperand(cmd *Command) (string, bool) {
+	if m := cmd.dest; m != nil && len(cmd.Argv) == m.n && m.n > 0 && &cmd.Argv[0] == m.argv0 {
+		return m.dest, m.ok
+	}
+	var dest string
+	ok := false
+	if _, t := targetDir(cmd); !t {
+		if pos := cmd.Positionals(); len(pos) >= 2 {
+			dest, ok = pos[len(pos)-1], true
+		}
+	}
+	if len(cmd.Argv) > 0 {
+		cmd.dest = &destOperandMemo{argv0: &cmd.Argv[0], n: len(cmd.Argv), dest: dest, ok: ok}
+	}
+	return dest, ok
 }
 
 // targetDir returns a copy/move/install target-directory value (`-t DIR`,
@@ -831,6 +1003,19 @@ func tarExtracts(cmd *Command) bool {
 		if m != "" && m[0] != '-' && !strings.ContainsAny(m, `/\.`) && strings.IndexByte(m, 'x') >= 0 {
 			return true
 		}
+	}
+	return false
+}
+
+// tarWritesArchive reports a tar unit that writes its archive file: create
+// (-c), append (-r), update (-u), concatenate (-A) or --delete, as a short
+// option, a long one, or a letter of the old dashless mode word.
+func tarWritesArchive(cmd *Command) bool {
+	if cmd.HasShortFlag('c', 'r', 'u', 'A') || cmd.HasLongFlag("--create", "--append", "--update", "--catenate", "--concatenate", "--delete") {
+		return true
+	}
+	if len(cmd.Argv) > 1 && tarOldMode(cmd.Argv[1]) {
+		return strings.ContainsAny(cmd.Argv[1], "cruA")
 	}
 	return false
 }
@@ -857,18 +1042,137 @@ func valuedWriteTokens(cmd *Command) []pathToken {
 		if dir, ok := targetDir(cmd); ok {
 			out = append(out, pathToken{text: dir, write: &write})
 		}
-	case "tar":
+	case "tar", "bsdtar":
+		// The members land under -C, else the current directory, at any
+		// depth (pathToken.deep; review P6). bsdtar (libarchive's tar,
+		// the tar of macOS and Windows) reads the same options and also
+		// --cd (round 5, review N-R4-3).
 		if tarExtracts(cmd) {
-			if dir, ok := cmd.FlagValue("-C", "--directory"); ok {
-				out = append(out, pathToken{text: dir, write: &write})
+			dir, ok := cmd.FlagValue("-C", "--directory", "--cd")
+			if !ok {
+				dir = "."
+			}
+			out = append(out, pathToken{text: dir, write: &write, dir: true, deep: true, members: true})
+		}
+		if tarWritesArchive(cmd) {
+			// Create, append, update, concatenate and delete write the
+			// archive file (round 5): `tar -cf ~/.claude/settings.json x`
+			// replaces the file. Read whatever tarExtracts says: its
+			// reading of an old dashless mode word may take an operand
+			// named x for one (deny-biased).
+			for _, f := range tarArchives(cmd) {
+				if !stdStream(f.text) {
+					out = append(out, writeTo(f.text))
+				}
 			}
 		}
+	case "cpio":
+		out = append(out, cpioWriteTokens(cmd)...)
 	case "unzip":
-		if dir, ok := cmd.FlagValue("-d"); ok {
-			out = append(out, pathToken{text: dir, write: &write})
+		if unzipLists(cmd) {
+			break
+		}
+		dir, ok := cmd.FlagValue("-d")
+		if !ok {
+			dir = "."
+		}
+		out = append(out, pathToken{text: dir, write: &write, dir: true, deep: true, members: true})
+	}
+	out = append(out, downloadWriteTokens(cmd)...)
+	out = append(out, moveWriteTokens(cmd)...)
+	out = append(out, copyIntoTokens(cmd)...)
+	out = append(out, otherWriteTokens(cmd)...)
+	return append(out, psDotNetWriteTokens(cmd)...)
+}
+
+// cpioWriteTokens reads what a cpio unit writes (round 5, review N-R4-3):
+// copy-in (-i, --extract) writes the archive's members under -D
+// (--directory), else the current directory, at any depth; pass-through
+// (-p, --pass-through) writes the files it is given under its destination
+// operand, at any depth; copy-out (-o, --create) writes the archive to
+// -O, or to -F (--file), when either names a file.
+func cpioWriteTokens(cmd *Command) []pathToken {
+	var out []pathToken
+	dir, hasDir := cpioFlagValue(cmd, 'D', "--directory")
+	switch {
+	case cmd.HasShortFlag('i') || cmd.HasLongFlag("--extract"):
+		if !hasDir {
+			dir = "."
+		}
+		out = append(out, extractInto(dir))
+	case cmd.HasShortFlag('p') || cmd.HasLongFlag("--pass-through"):
+		for _, dest := range cmd.Positionals() {
+			if dest == dir {
+				continue
+			}
+			out = append(out, writeInto(dest, true))
+			if hasDir {
+				out = append(out, writeInto(joinOut(dir, dest), true))
+			}
+		}
+	case cmd.HasShortFlag('o') || cmd.HasLongFlag("--create"):
+		for _, o := range []struct {
+			letter byte
+			long   string
+		}{{'O', ""}, {'F', "--file"}} {
+			if f, ok := cpioFlagValue(cmd, o.letter, o.long); ok && !stdStream(f) {
+				out = append(out, writeTo(f))
+			}
 		}
 	}
 	return out
+}
+
+// cpioShortValued are GNU cpio's short options that take an argument.
+const cpioShortValued = "CDEFHIMOR"
+
+// cpioFlagValue returns the value of cpio's short option letter or of its
+// long option long ("" for none), read the way getopt reads a cluster
+// (`-oF out.cpio`, `-idD dir`, `-Ddir`): the first value-taking letter
+// takes the rest of the word or the next word.
+func cpioFlagValue(cmd *Command, letter byte, long string) (string, bool) {
+	argv := cmd.Argv
+	for i := 1; i < len(argv); i++ {
+		t := argv[i]
+		switch {
+		case t == "--":
+			return "", false
+		case long != "" && strings.HasPrefix(t, long+"="):
+			return t[len(long)+1:], true
+		case long != "" && t == long && i+1 < len(argv):
+			return argv[i+1], true
+		case len(t) > 1 && t[0] == '-' && t[1] != '-':
+			for k := 1; k < len(t); k++ {
+				if strings.IndexByte(cpioShortValued, t[k]) < 0 {
+					continue
+				}
+				v, next := t[k+1:], false
+				if v == "" && i+1 < len(argv) {
+					v, next = argv[i+1], true
+				}
+				if t[k] == letter && (v != "" || next) {
+					return v, true
+				}
+				if next {
+					i++
+				}
+				break
+			}
+		}
+	}
+	return "", false
+}
+
+// unzipLists reports an unzip invocation that writes no file: it lists
+// (-l, -v, -Z), tests (-t), comments (-z) or pipes to standard output
+// (-p, -c).
+func unzipLists(cmd *Command) bool {
+	for _, f := range []byte("lvZtzpc") {
+		if cmd.HasShortFlag(f) {
+			return true
+		}
+	}
+	return false
 }
 
 // --- R-150 / R-151 ----------------------------------------------------
@@ -994,15 +1298,19 @@ func matchSecretFileReadFA(ctx *MatchContext) (bool, string) {
 // is a rule-level safe pattern.
 func matchSecretFileReadShell(ctx *MatchContext, cmd *Command) (bool, string) {
 	pos := cmd.Positionals()
-	tokens := make([]string, 0, len(pos)+len(cmd.RedirectTargets))
+	tokens := make([]string, 0, len(pos)+len(cmd.RedirectTargets)+len(cmd.InputRedirects))
 	tokens = append(tokens, pos...)
 	tokens = append(tokens, cmd.RedirectTargets...)
+	inputs := len(tokens)
+	// A standard-input redirect source is read (`cat < .env`, v1.49.2 lane
+	// GUARD), whatever the command writes.
+	tokens = append(tokens, cmd.InputRedirects...)
 	if len(tokens) == 0 {
 		return false, ""
 	}
 	anchors := unitAnchors(ctx, cmd)
-	for _, t := range tokens {
-		if classifyWrite(cmd, t) {
+	for i, t := range tokens {
+		if i < inputs && classifyWrite(cmd, t) {
 			continue
 		}
 		// A link created earlier in the line can give the token another
@@ -1791,7 +2099,7 @@ func matchProjectPolicyWriteShell(ctx *MatchContext, cmd *Command) (bool, string
 	}
 	anchors := unitAnchors(ctx, cmd)
 	for _, t := range tokens {
-		if !classifyWrite(cmd, t.text) {
+		if !tokenWrites(cmd, t) {
 			continue
 		}
 		for _, c := range unitPathCandidates(ctx, anchors, t.text) {
@@ -1800,6 +2108,53 @@ func matchProjectPolicyWriteShell(ctx *MatchContext, cmd *Command) (bool, string
 			}
 			if projectPolicyPath(c.path, ctx.Cfg.Home) {
 				return true, movedReason("project guard policy "+t.text, c.moved)
+			}
+		}
+	}
+	return false, ""
+}
+
+// matchProjectRootExtract is R-156's extract row (V1492-GUARD-26): a unit
+// that writes names it cannot read at any depth (pathToken.deep: an
+// archive, a clone, a recursive download) into the project root or a
+// folder above it.
+func matchProjectRootExtract(ctx *MatchContext, cmd *Command) (bool, string) {
+	root := deleteProjectRoot(ctx.Event)
+	if root == "" {
+		return false, ""
+	}
+	tokens := sensitivePathTokensMemo(ctx, cmd)
+	if len(tokens) == 0 {
+		return false, ""
+	}
+	anchors := unitAnchors(ctx, cmd)
+	for _, t := range tokens {
+		if !t.members || t.write == nil || !*t.write {
+			continue
+		}
+		for _, c := range unitPathCandidates(ctx, anchors, t.text) {
+			if comparableFlavors(c.path, root) && isUnder(root, c.path) {
+				return true, movedReason("writes an archive's members into the project root or above it ("+t.text+")", c.moved)
+			}
+		}
+	}
+	return false, ""
+}
+
+// matchCopyOntoProtectedFolder is R-156's folder-name row
+// (V1492-GUARD-61): a recursive copy or a move whose destination, written
+// with no trailing separator, is a folder the protected tables hold a file
+// inside. If the folder does not exist the source becomes it.
+func matchCopyOntoProtectedFolder(ctx *MatchContext, cmd *Command) (bool, string) {
+	spec, ok := copySpecOf(cmd)
+	if !ok || !(spec.recursive || moveBases[cmd.Base]) || spec.dst == "" || strings.HasSuffix(spec.dst, "/") || strings.HasSuffix(spec.dst, `\`) {
+		return false, ""
+	}
+	anchors := unitAnchors(ctx, cmd)
+	for _, c := range unitPathCandidates(ctx, anchors, spec.dst) {
+		for _, pats := range [][]pathPattern{observerConfigPatterns, gitHooksPatterns} {
+			if desc, ok := dirCovers(ctx, c.path, pats, false); ok {
+				return true, movedReason(desc+" ("+spec.dst+")", c.moved)
 			}
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/telemetry"
 	"github.com/marmutapp/superbased-observer/internal/telemetry/contract"
+	"github.com/marmutapp/superbased-observer/internal/telemetry/reporterhttp"
 )
 
 // telemetrySender is the loop's view of one ingest destination. Two exist:
@@ -32,9 +33,17 @@ type telemetrySender interface {
 // consent is the live consent source the cloud lane re-checks before every
 // request (telemetryLiveConsent); the reporter path is gated by the loop's
 // per-cycle decision.
+// errNoTelemetryEndpoint: no telemetry endpoint is in force.
+var errNoTelemetryEndpoint = errors.New("no telemetry endpoint in force (none configured, or the configured one was refused); nothing is sent")
+
 func newTelemetrySender(cfg config.Config, consent func() string, collector *telemetry.Collector, logger *slog.Logger) (telemetrySender, error) {
+	if cfg.Telemetry.EffectiveEndpoint() == "" {
+		// No endpoint in force: none configured, or the config file's was
+		// refused (TEL-S5). Nothing is sent.
+		return nil, errNoTelemetryEndpoint
+	}
 	if tok := telemetryLoadToken(cfg); tok != "" {
-		return &reporterSender{cfg: cfg, collector: collector, transport: &telemetry.Transport{Endpoint: cfg.Telemetry.EffectiveEndpoint(), Token: tok}}, nil
+		return &reporterSender{cfg: cfg, collector: collector, transport: &reporterhttp.Transport{Endpoint: cfg.Telemetry.EffectiveEndpoint(), Token: tok}}, nil
 	}
 	return newCloudSender(cfg, consent, collector, logger)
 }
@@ -43,7 +52,7 @@ func newTelemetrySender(cfg config.Config, consent func() string, collector *tel
 type reporterSender struct {
 	cfg       config.Config
 	collector *telemetry.Collector
-	transport *telemetry.Transport
+	transport *reporterhttp.Transport
 	// synced is the base tier the reporter was last told this install is
 	// at ("" until the first successful sync of this daemon run).
 	synced string

@@ -90,9 +90,20 @@ var secassessScanTops = []string{"cmd", "internal", "tools", "tests", "deploy", 
 // non-empty lines of its standard output.
 func secassessGoList(t *testing.T, args ...string) []string {
 	t.Helper()
+	return secassessGoListOS(t, "", args...)
+}
+
+// secassessGoListOS is secassessGoList for a target operating system ("" is the
+// host's): the dependency closure of a package differs by GOOS, and the release
+// preflight runs on a Windows host.
+func secassessGoListOS(t *testing.T, goos string, args ...string) []string {
+	t.Helper()
 	toolchainTest(t)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = filepath.Join("..", "..")
+	if goos != "" {
+		cmd.Env = append(os.Environ(), "GOOS="+goos)
+	}
 	out, err := cmd.Output()
 	if err != nil {
 		var ee *exec.ExitError
@@ -333,22 +344,27 @@ func TestSecassessLLMRTEgressPublicTree(t *testing.T) {
 
 // TestSecassessLLMRTEgressOnlySenderDials: the module's core and service link no
 // package that opens a connection, terminates TLS or runs a process, directly or
-// through anything they import. Only the sender may.
+// through anything they import, on the host and on every other OS the release
+// builds for (a shared package can pull a network package in on one OS only:
+// internal/fsatomic's Windows build links golang.org/x/sys/windows, which links
+// net). Only the sender may.
 func TestSecassessLLMRTEgressOnlySenderDials(t *testing.T) {
-	for _, pkg := range []string{"internal/secassess", "internal/secassesssvc"} {
-		sawSelf := false
-		for _, dep := range secassessGoList(t, "list", "-deps", "-f", "{{.ImportPath}}", "./"+pkg) {
-			if strings.TrimPrefix(dep, modulePath) == pkg {
-				sawSelf = true
-			}
-			for _, bad := range secassessNetworkStd {
-				if dep == bad {
-					t.Errorf("%s transitively links %s: only %s may open connections or run processes for this module", pkg, bad, secassessNetPkg)
+	for _, goos := range []string{"", "windows", "darwin"} {
+		for _, pkg := range []string{"internal/secassess", "internal/secassesssvc"} {
+			sawSelf := false
+			for _, dep := range secassessGoListOS(t, goos, "list", "-deps", "-f", "{{.ImportPath}}", "./"+pkg) {
+				if strings.TrimPrefix(dep, modulePath) == pkg {
+					sawSelf = true
+				}
+				for _, bad := range secassessNetworkStd {
+					if dep == bad {
+						t.Errorf("%s (GOOS=%q) transitively links %s: only %s may open connections or run processes for this module", pkg, goos, bad, secassessNetPkg)
+					}
 				}
 			}
-		}
-		if !sawSelf {
-			t.Fatalf("go list -deps ./%s did not include itself: the guard would be vacuous", pkg)
+			if !sawSelf {
+				t.Fatalf("go list -deps ./%s (GOOS=%q) did not include itself: the guard would be vacuous", pkg, goos)
+			}
 		}
 	}
 }

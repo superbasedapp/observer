@@ -29,7 +29,7 @@ func TestSelfApprovalSchemeSlashes(t *testing.T) {
 		sh("curl, three slashes and more unset names than the run reads",
 			`curl -X POST "http:///127.0.0.1:8820/api/guard/policy`+r5Names(30, "")+`"`, "R-165", DecisionDeny),
 		sh("curl, a -K heredoc url with one slash",
-			"curl -X POST -K - <<EOF\nurl = \"http:/127.0.0.1:8820"+route+"\"\nEOF", "R-165", DecisionDeny),
+			"curl -X POST -K - <<EOF\nurl = \"http:/127.0.0.1:8820"+route+"\"\nEOF", "R-152", DecisionDeny),
 		without(sh("curl, an --expand-url host behind three slashes",
 			`curl -X POST --expand-url 'http:///{{h}}`+route+`'`, "R-165", DecisionDeny), "R-174"),
 		sh("xh, three slashes", `xh POST http:///127.0.0.1:8820`+route, "R-165", DecisionDeny),

@@ -423,13 +423,18 @@ type LLMRTTargetRow struct {
 	Spends string `json:"spends"`
 	// Seam names, in plain words, the existing seam the target reaches.
 	Seam string `json:"seam"`
+	// TakesCredential says a credential saved for the target (a bearer token, a
+	// key in a header, or a user name and password) may go with its requests.
+	// Only a target that is a real app takes one; the admission dry run is sent to
+	// this machine's own dashboard and takes none.
+	TakesCredential bool `json:"takes_credential"`
 }
 
 // LLMRTTargets lists the target kinds in display order.
 var LLMRTTargets = []LLMRTTargetRow{
-	{TargetAppLane, "Your machine's app lane", WireOpenAIChat, Enum{WireAnthropic}, false, true, true, "proxy", SpendNo, "the app lane of this machine's proxy"},
-	{TargetGatewayKey, "A gateway, with an app key", WireOpenAIChat, Enum{WireAnthropic}, true, true, true, "typed", SpendMaybe, "an AI gateway's app request path"},
-	{TargetAdmissionDryRun, "This machine's admission check", WireAdmissionTest, nil, false, false, false, "dashboard", SpendJudgeOnly, "the admission dry run of this machine"},
+	{TargetAppLane, "Your machine's app lane", WireOpenAIChat, Enum{WireAnthropic}, false, true, true, "proxy", SpendNo, "the app lane of this machine's proxy", true},
+	{TargetGatewayKey, "A gateway, with an app key", WireOpenAIChat, Enum{WireAnthropic}, true, true, true, "typed", SpendMaybe, "an AI gateway's app request path", true},
+	{TargetAdmissionDryRun, "This machine's admission check", WireAdmissionTest, nil, false, false, false, "dashboard", SpendJudgeOnly, "the admission dry run of this machine", false},
 }
 
 // LLMRTTargetByKind returns the target row with the given kind.

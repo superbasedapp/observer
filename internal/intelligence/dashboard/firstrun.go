@@ -511,7 +511,7 @@ var historyRules = []struct {
 		name:   "no watcher in this process",
 		when:   func(f historyFacts) bool { return !f.watcherRunning },
 		state:  "not_running",
-		reason: "The background watcher is not running in this process. Run observer start to capture history.",
+		reason: "The background watcher is not running in this dashboard's process, so no history is captured here. " + openDaemonDashboard,
 	},
 	{
 		name:   "capture turned off",

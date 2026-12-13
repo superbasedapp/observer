@@ -328,6 +328,10 @@ func newStaffServeCmd() *cobra.Command {
 			if err := checkLogin(log, "staff serve", m, staffLoginRules, !cfg.devFallback && !cfg.loopback); err != nil {
 				return err
 			}
+			// Every fork step this image embeds must be applied (review S8).
+			if err := requireForkSteps(ctx, "staff serve", s.WithStaff); err != nil {
+				return err
+			}
 			edgeSecret, err := resolveStaffEdgeSecret(os.Getenv, os.ReadFile, cfg.loopback)
 			if err != nil {
 				return err
@@ -336,8 +340,14 @@ func newStaffServeCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("observer-cloud staff serve: %w", err)
 			}
+			telemetryLane, err := telemetryLaneConfig(os.Getenv)
+			if err != nil {
+				return err
+			}
 			apiServer := api.New(api.Options{
-				Store:               s,
+				Store: s,
+				// Private fork: the Telemetry screen (SBCI_TELEMETRY_LANE=1).
+				TelemetryLane:       telemetryLane,
 				Logger:              log,
 				Edge:                edge,
 				StaffWebAuthn:       passkey.New(),

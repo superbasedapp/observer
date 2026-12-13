@@ -78,6 +78,8 @@ var orgNonConsoleRoutes = []struct{ prefix, reason string }{
 	{"/saml/", "SAML browser protocol endpoints"},
 	{"/enrol/idp", "server-rendered IdP enrolment pages for a machine's browser"},
 	{"/sandbox/openshell/approve", "server-rendered OpenShell device approval page"},
+	{"/api/org/me/cli-session", "the pasted-cookie exchange `org-console login --cookie` makes (v1.49.2 review R2-S3); it is part of login, not a verb of its own"},
+	{"/api/org/me/device/approve", "approving a CLI sign-in is done on the console's page in a browser (the server refuses a request without the browser's Sec-Fetch-Site: same-origin, v1.49.2 ORG-S4), so it is not a CLI verb"},
 	{"/healthz", "liveness probe"},
 	{"/readyz", "readiness probe"},
 	{"/metrics", "Prometheus exposition"},

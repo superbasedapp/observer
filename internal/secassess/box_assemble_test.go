@@ -36,7 +36,7 @@ func TestBoxAssembleKeepsEveryFinding(t *testing.T) {
 			t.Fatalf("finding %d missing from report.md", i)
 		}
 	}
-	data, total, bad := BoxSARIF(res)
+	data, total, bad := BoxSARIF(res, nil)
 	if total != 7000 || bad != 0 {
 		t.Fatalf("sarif total=%d unwritable=%d", total, bad)
 	}
@@ -125,7 +125,7 @@ func TestBoxAssembleOutputCapReadsAsItsOwnWords(t *testing.T) {
 	if strings.Contains(BoxReasonWords(BoxReasonOutputCap), "smaller folder") {
 		t.Error("the reason's words carry the advice: it is a sentence of its own")
 	}
-	data, total, _ := BoxSARIF([]BoxStepResult{r})
+	data, total, _ := BoxSARIF([]BoxStepResult{r}, nil)
 	if total != 0 {
 		t.Errorf("findings.sarif holds %d results of a step that listed none (%d bytes)", total, len(data))
 	}
@@ -183,7 +183,7 @@ func TestBoxReportNamesTheProviderAndTheDelete(t *testing.T) {
 
 func TestBoxSARIFReportsAnUnwritableFindingInsteadOfSkippingIt(t *testing.T) {
 	res := []BoxStepResult{{Step: BoxSAST, Status: BoxStatusFound, Findings: []BoxFinding{boxTestFinding(1), {RuleID: "", Path: ""}}}}
-	_, total, bad := BoxSARIF(res)
+	_, total, bad := BoxSARIF(res, nil)
 	if total != 1 || bad != 1 {
 		t.Fatalf("total=%d unwritable=%d", total, bad)
 	}

@@ -54,6 +54,12 @@ func TestEligibleRules(t *testing.T) {
 				f.Backends[i].Available = false
 			}
 		}, "E7", CodeSandboxUnavailable, "No sandbox backend is available"},
+		{"E7 a turned-on remote backend is named with the reason", PentestLocal, func(f *Facts, _ *Request) {
+			f.Backends = []BackendFact{
+				{ID: "bwrap", Label: "Bubblewrap", Local: true, Reason: "bwrap is not on PATH.", Tiers: []string{"proxy_only"}},
+				{ID: "daytona", Label: "Daytona", Enabled: true, Beta: true, Reason: "this backend does not offer the host tier"},
+			}
+		}, "E7", CodeSandboxUnavailable, "Bubblewrap (bwrap) cannot be used: it is not available (bwrap is not on PATH). Daytona is turned on, but cannot run this assessment: it runs on a remote provider, so it cannot reach your app on this machine"},
 		{"E7 tool cannot be sandboxed", PentestLocal, func(f *Facts, _ *Request) {
 			f.ToolSandboxable, f.ToolSandboxReason = false, "state dirs not grounded"
 		}, "E7", CodeSandboxUnavailable, "state dirs not grounded"},
@@ -67,7 +73,15 @@ func TestEligibleRules(t *testing.T) {
 		{"E9 grounded backend not full capture", PentestLocal, func(f *Facts, _ *Request) { f.Backends[1].FullCapture = false }, "E9", CodeBackendNotGrounded, "grounded"},
 		{"E9 grounded backend lacks the tier", PentestLocal, func(f *Facts, _ *Request) { f.Backends[1].Tiers = []string{"internet"} }, "E9", CodeBackendNotGrounded, "grounded"},
 		{"E9 grounded backend hosted", PentestLocal, func(f *Facts, _ *Request) { f.Backends[1].Local = false }, "E9", CodeBackendNotGrounded, "grounded"},
-		{"E9 a named backend that is not grounded", PentestLocal, func(_ *Facts, r *Request) { r.Backend = "oci-runc" }, "E9", CodeBackendNotGrounded, "oci-runc is not one this assessment can use"},
+		{"E9 a named backend that is not grounded", PentestLocal, func(_ *Facts, r *Request) { r.Backend = "oci-runc" }, "E9", CodeBackendNotGrounded, "oci-runc is not one this assessment can use: it does not give the box a private loopback of its own"},
+		{"E9 a named remote backend", PentestLocal, func(f *Facts, r *Request) {
+			f.Backends = append(f.Backends, BackendFact{ID: "daytona", Label: "Daytona", Available: true, Tiers: []string{"proxy_only"}, FullCapture: true})
+			r.Backend = "daytona"
+		}, "E9", CodeBackendNotGrounded, "daytona is not one this assessment can use: it runs on a remote provider"},
+		{"E9 a turned-on remote backend is named with the reason", PentestLocal, func(f *Facts, _ *Request) {
+			f.Backends[1].Available, f.Backends[1].Reason = false, "not on PATH"
+			f.Backends = append(f.Backends, BackendFact{ID: "daytona", Label: "Daytona", Enabled: true, Available: true, Tiers: []string{"proxy_only"}, FullCapture: true})
+		}, "E9", CodeBackendNotGrounded, "Bubblewrap (bwrap) cannot be used: it is not available (not on PATH). Daytona is turned on, but cannot run this assessment: it runs on a remote provider"},
 		{"E10 a clone workspace", PentestLocal, func(_ *Facts, r *Request) { r.WorkspaceSource = "clone-local" }, "E10", CodeSourceNotLive, "live workspace"},
 		{"E10 live unavailable", RedTeamLocal, func(f *Facts, _ *Request) { f.SourceLiveAvailable = false }, "E10", CodeSourceNotLive, "not available"},
 	}
@@ -199,6 +213,39 @@ func TestAutoBackend(t *testing.T) {
 			v := Eligible(PentestLocal, f, r)
 			if c.want != "" && (!v.OK || v.Backend != c.want) {
 				t.Errorf("E9 chose %q (ok %v rule %s), want %q", v.Backend, v.OK, v.Rule, c.want)
+			}
+		})
+	}
+}
+
+// TestBackendWhyNot: one row per reason of the table, in table order. A remote
+// row is told it runs remotely before it is told anything about its tiers, and an
+// eligible row has no reason (backendEligible is exactly that).
+func TestBackendWhyNot(t *testing.T) {
+	ok := BackendFact{ID: "bwrap", Available: true, Local: true, Tiers: []string{"proxy_only"}, FullCapture: true}
+	cases := []struct {
+		name   string
+		mutate func(b *BackendFact)
+		want   string
+	}{
+		{"W1 a remote row", func(b *BackendFact) { b.ID, b.Local, b.Beta, b.Available = "daytona", false, true, false }, "it runs on a remote provider, so it cannot reach your app on this machine or return the result files"},
+		{"W2 a local row with no private loopback", func(b *BackendFact) { b.ID = "oci-runc" }, "it does not give the box a private loopback of its own"},
+		{"W3 not available, with the probe's reason", func(b *BackendFact) { b.Available, b.Reason = false, "bwrap is not on PATH." }, "it is not available (bwrap is not on PATH)"},
+		{"W3 not available, no reason", func(b *BackendFact) { b.Available = false }, "it is not available here"},
+		{"W4 beta", func(b *BackendFact) { b.Beta = true }, "it is still in beta, and this assessment never runs on a beta backend"},
+		{"W5 not full capture", func(b *BackendFact) { b.FullCapture = false }, "it does not capture the agent's work fully on the proxy only network tier"},
+		{"W6 lacks the tier", func(b *BackendFact) { b.Tiers = []string{"internet"} }, "it does not offer the proxy only network tier"},
+		{"eligible", func(*BackendFact) {}, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			b := ok
+			c.mutate(&b)
+			if got := backendWhyNot(b, false); got != c.want {
+				t.Errorf("backendWhyNot = %q, want %q", got, c.want)
+			}
+			if eligible := backendEligible(b, false); eligible != (c.want == "") {
+				t.Errorf("backendEligible = %v for %q", eligible, c.want)
 			}
 		})
 	}

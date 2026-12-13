@@ -75,3 +75,44 @@ func TestSessionFileMatcherResolvesRootsOncePerPass(t *testing.T) {
 		t.Errorf("names without the rollout shape resolved the roots (%d lookups), want none", got)
 	}
 }
+
+// TestSessionFileMatcherServesOnePass pins the adapter's half of the rule "a
+// walk matcher serves one pass" (v1.49.2 D2-4, WATCHER-POLL r3 N10): the
+// roots a matcher resolved belong to its own pass, and the next pass's
+// matcher resolves them again, so CODEX_HOME set or moved between two walks
+// is seen by the next walk. A matcher kept on the adapter, or roots cached
+// across matchers, would hide the relocation until the daemon restarted.
+// The watcher's half (one matcher per walk, never reused) is
+// internal/watcher's TestWalkMatcherServesOneWalk.
+func TestSessionFileMatcherServesOnePass(t *testing.T) {
+	t.Parallel()
+	first := filepath.Join(t.TempDir(), "codex-first")
+	second := filepath.Join(t.TempDir(), "codex-second")
+	var home atomic.Value
+	home.Store(first)
+	a := New()
+	a.getenv = func(k string) string {
+		if k == "CODEX_HOME" {
+			return home.Load().(string)
+		}
+		return ""
+	}
+	inFirst := filepath.Join(first, "sessions", "2026", "12", "11", "rollout-a.jsonl")
+	inSecond := filepath.Join(second, "sessions", "2026", "12", "11", "rollout-b.jsonl")
+
+	pass1 := adapter.MatcherFor(a)
+	if !pass1(inFirst) || pass1(inSecond) {
+		t.Fatalf("pass 1: matcher(first) = %v, matcher(second) = %v, want true, false", pass1(inFirst), pass1(inSecond))
+	}
+	home.Store(second)
+	pass2 := adapter.MatcherFor(a)
+	if !pass2(inSecond) {
+		t.Error("pass 2: the next pass's matcher did not see the relocated CODEX_HOME")
+	}
+	if pass2(inFirst) {
+		t.Error("pass 2: the next pass's matcher still matched the old CODEX_HOME")
+	}
+	if !pass1(inFirst) || pass1(inSecond) {
+		t.Error("pass 1's matcher changed its roots mid-pass, want the roots it resolved")
+	}
+}

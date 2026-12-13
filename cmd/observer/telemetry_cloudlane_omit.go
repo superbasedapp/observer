@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"log/slog"
 
 	"github.com/spf13/cobra"
@@ -17,8 +16,6 @@ import (
 // telemetry_cloudlane_omit.go stands in for the cloud telemetry lane in a build
 // without cloud.intelligence: no cloud package is linked. Telemetry still works
 // against a self-hosted reporter (`observer telemetry register`).
-
-var errNoCloudTelemetryLane = errors.New("this build has no cloud telemetry lane (cloud.intelligence omitted); register with a self-hosted reporter: observer telemetry register")
 
 func newCloudSender(config.Config, func() string, *telemetry.Collector, *slog.Logger) (telemetrySender, error) {
 	return nil, errNoCloudTelemetryLane
@@ -34,9 +31,10 @@ func resetCloudTelemetryID(context.Context, config.Config, *telemetry.Collector)
 	return errNoCloudTelemetryLane
 }
 
-// The stand-ins take the real verbs' flags (--full, --yes), so the line the
-// privacy report and the docs give (`observer telemetry delete --yes`)
-// answers errNoCloudTelemetryLane in this build, not an unknown-flag error.
+// The stand-ins take the real verbs' flags (data's --full and --force,
+// delete's --yes), so the line the privacy report and the docs give
+// (`observer telemetry delete --yes`) answers errNoCloudTelemetryLane in this
+// build, not an unknown-flag error.
 
 func newTelemetryDataCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -45,6 +43,7 @@ func newTelemetryDataCmd() *cobra.Command {
 		RunE:  func(*cobra.Command, []string) error { return errNoCloudTelemetryLane },
 	}
 	cmd.Flags().Bool("full", false, "include every stored event (no cloud lane in this build)")
+	cmd.Flags().Bool("force", false, "ask the server without a record of sending (no cloud lane in this build)")
 	return cmd
 }
 

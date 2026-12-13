@@ -88,15 +88,15 @@ type signupDocument struct {
 // "Last updated" date; the Privacy Policy's "Policy version"). Observer
 // publishes no DPA, so none is listed; adding one is one row (doc "dpa").
 var signupDocuments = []signupDocument{
-	{Doc: "terms", Version: "2026-12-03", Title: "Terms of Service", URL: "https://superbased.app/terms"},
-	{Doc: "privacy", Version: "4", Title: "Privacy Policy", URL: "https://superbased.app/privacy"},
+	{Doc: "terms", Version: "2026-12-13", Title: "Terms of Service", URL: "https://superbased.app/terms"},
+	{Doc: "privacy", Version: "5", Title: "Privacy Policy", URL: "https://superbased.app/privacy"},
 }
 
 // signupAcceptParam is the start route's acceptance parameter.
 const signupAcceptParam = "accept"
 
 // SignupAccept is the canonical acceptance list of the current documents
-// ("terms:2026-12-03,privacy:4"): what the sign-up page sends back.
+// ("terms:2026-12-13,privacy:5"): what the sign-up page sends back.
 func SignupAccept() string {
 	parts := make([]string, len(signupDocuments))
 	for i, d := range signupDocuments {
@@ -292,8 +292,9 @@ const signupSendTimeout = 20 * time.Second
 // sendSignupAfterSignIn sends the account's queued sign-up record, if any,
 // in the background: only while central billing is on. The org is the
 // account's personal org (made here when the server makes it at sign-in;
-// otherwise the record waits for it). Errors are logged; a refusal for
-// good (4xx) drops the record, anything else keeps it for the next sign-in.
+// otherwise the record waits for it). Errors are logged; a refusal of the
+// record itself (signupRefusalDrops) drops it, anything else keeps it for
+// the next sign-in.
 func (s *Server) sendSignupAfterSignIn(accountID string) {
 	if s.centralBilling == nil || accountID == "" || s.store == nil {
 		return
@@ -307,6 +308,18 @@ func (s *Server) sendSignupAfterSignIn(accountID string) {
 			s.log.Error("cloudserver/api: send sign-up record to central billing", "err", err)
 		}
 	}()
+}
+
+// signupRefusalDrops lists the statuses at which central billing refused
+// the record itself (its contract's api-signup-refused: 400 bad_signal), so
+// sending the same record again can only fail again and it is dropped.
+// Every other refusal keeps the record for the next sign-in: 401 or 403 (a
+// key or permission set up wrong), 404 or 405 (a wrong base URL), 408 or
+// 429 (load), a 3xx (the client follows no redirect) and 5xx. The 90-day
+// retention (SignupSignalRetention, the hourly sweeper) drops it in the end.
+var signupRefusalDrops = map[int]bool{
+	http.StatusBadRequest:          true,
+	http.StatusUnprocessableEntity: true,
 }
 
 func (s *Server) sendSignup(ctx context.Context, accountID string) error {
@@ -334,7 +347,7 @@ func (s *Server) sendSignup(ctx context.Context, accountID string) error {
 	}
 	err = s.centralBilling.RecordSignup(ctx, org.OrgID, acc, sig)
 	var refused *CentralBillingRefusal
-	if err != nil && !(errors.As(err, &refused) && refused.Status >= 400 && refused.Status < 500 && refused.Status != 401 && refused.Status != 429) {
+	if err != nil && !(errors.As(err, &refused) && signupRefusalDrops[refused.Status]) {
 		return err // kept: retried at the next sign-in
 	}
 	if cerr := s.store.ClearSignupRecord(ctx, accountID); cerr != nil {

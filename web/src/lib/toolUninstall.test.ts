@@ -109,6 +109,11 @@ test("uninstallErrorMessage maps statuses and keeps the server's 409 sentence", 
   assert.match(uninstallErrorMessage(403, "disabled"), /Allow guided install and uninstall" in Terminals > Settings/);
   assert.match(uninstallErrorMessage(404, ""), /no record/);
   assert.equal(uninstallErrorMessage(409, "the install record changed"), "the install record changed");
+  // v1.49.2 S2: the 501 keeps the server's sentence (the forget route names
+  // its own action and why the launcher is missing); empty falls back.
+  const forget501 = "forgetting an install unavailable - dashboard launch is off on this machine.";
+  assert.equal(uninstallErrorMessage(501, forget501), forget501);
+  assert.match(uninstallErrorMessage(501, ""), /^Uninstall unavailable - /);
 });
 
 test("exit 0 with no binary is its own warn outcome with a remedy, uninstall kept (T-034j)", () => {

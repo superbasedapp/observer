@@ -3,6 +3,7 @@ package cost
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -725,20 +726,26 @@ func (e *Engine) loadRows(ctx context.Context, db *sql.DB, opts Options, since t
 	if useCache {
 		fp, useCache = loadRowFingerprint(ctx, db)
 	}
-	cachedLoad := func(kind string, load func() ([]rawRow, error)) ([]rawRow, error) {
+	cachedLoad := func(kind string, load func(Options) ([]rawRow, error)) ([]rawRow, error) {
 		if applyVerdicts {
 			kind += ":auto" // verdict-applied rows differ from single-source ones
 		}
 		if useCache {
-			if k, ok := rowCacheKeyFor(db, kind, opts, since); ok {
-				return e.rows.load(k, since, fp, load)
+			if k, ok := rowCacheKeyFor(db, kind, opts, since, e.rows.clock()); ok {
+				// A window that ends at about now is read open-ended and
+				// cut at its Until in memory (rowCacheKey.until).
+				readOpts := opts
+				if k.until == rowCacheOpenUntil {
+					readOpts.Until = rowCacheOpenUntilBound
+				}
+				return e.rows.load(k, since, opts.Until, fp, func() ([]rawRow, error) { return load(readOpts) })
 			}
 		}
-		return load()
+		return load(opts)
 	}
 
 	if opts.Source == SourceProxy || opts.Source == SourceAuto {
-		proxy, err := cachedLoad("proxy", func() ([]rawRow, error) { return e.loadProxyRows(ctx, db, opts, since, applyVerdicts) })
+		proxy, err := cachedLoad("proxy", func(o Options) ([]rawRow, error) { return e.loadProxyRows(ctx, db, o, since, applyVerdicts) })
 		if err != nil {
 			return nil, err
 		}
@@ -754,7 +761,7 @@ func (e *Engine) loadRows(ctx context.Context, db *sql.DB, opts Options, since t
 	}
 
 	if opts.Source == SourceJSONL || opts.Source == SourceAuto {
-		jsonl, err := cachedLoad("jsonl", func() ([]rawRow, error) { return e.loadJSONLRows(ctx, db, opts, since, applyVerdicts) })
+		jsonl, err := cachedLoad("jsonl", func(o Options) ([]rawRow, error) { return e.loadJSONLRows(ctx, db, o, since, applyVerdicts) })
 		// (A transcript-only read still drops paired output-only shadow
 		// rows - loadJSONLRows applies that one verdict either way.)
 		if err != nil {
@@ -909,7 +916,23 @@ func (e *Engine) loadProxyRows(ctx context.Context, db *sql.DB, opts Options, si
 // request-id duplicate, a paired output-only shadow row, a row the
 // session-cumulative reconciliation dropped - is not read; without it (a
 // transcript-only read) only the paired output-only shadow rows are dropped.
+//
+// Project paths. A load filtered by project or tool joins sessions and
+// projects per row, as it always did. An unfiltered load (the Projects list,
+// /api/cost, the Analysis panels: every row of the window) reads token_usage
+// alone and resolves each distinct session's project path afterwards with
+// one query (resolveSessionProjectPaths), the same LEFT JOIN rule: on a
+// seeded store of 412k in-window rows the per-row join cost about 0.75 us of
+// the 5.3 us a row took (v1.49.2 lane WATCHPROJ D2-7).
 func (e *Engine) loadJSONLRows(ctx context.Context, db *sql.DB, opts Options, since time.Time, applyVerdicts bool) ([]rawRow, error) {
+	joinSessions := opts.ProjectID != 0 || opts.ProjectRoot != "" || opts.Tool != ""
+	projectExpr, joins := `''`, ``
+	if joinSessions {
+		projectExpr = `COALESCE(p.root_path, '')`
+		joins = `
+	      LEFT JOIN sessions s ON s.id = tu.session_id
+	      LEFT JOIN projects p ON p.id = s.project_id`
+	}
 	q := `SELECT COALESCE(tu.model, ''), COALESCE(tu.input_tokens, 0),
 	             COALESCE(tu.output_tokens, 0), COALESCE(tu.cache_read_tokens, 0),
 	             COALESCE(tu.cache_creation_tokens, 0),
@@ -918,13 +941,11 @@ func (e *Engine) loadJSONLRows(ctx context.Context, db *sql.DB, opts Options, si
 	             COALESCE(tu.web_search_requests, 0),
 	             COALESCE(tu.estimated_cost_usd, 0),
 	             tu.timestamp, tu.session_id,
-	             COALESCE(p.root_path, ''), tu.tool,
+	             ` + projectExpr + `, tu.tool,
 	             COALESCE(tu.reliability, 'unknown'),
 	             COALESCE(tu.source_event_id, ''),
 	             COALESCE(tu.fast, 0)
-	      FROM token_usage tu
-	      LEFT JOIN sessions s ON s.id = tu.session_id
-	      LEFT JOIN projects p ON p.id = s.project_id`
+	      FROM token_usage tu` + joins
 	var where []string
 	var args []any
 	if applyVerdicts {
@@ -998,7 +1019,64 @@ func (e *Engine) loadJSONLRows(ctx context.Context, db *sql.DB, opts Options, si
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("cost.Summary: jsonl rows: %w", err)
 	}
-	return out.rows(), nil
+	res := out.rows()
+	if !joinSessions {
+		if err := resolveSessionProjectPaths(ctx, db, res); err != nil {
+			return nil, err
+		}
+	}
+	return res, nil
+}
+
+// sessionProjectPathsSQL maps session ids (a JSON array bound as the one
+// argument) to their project's root path: the LEFT JOIN loadJSONLRows' scoped
+// form runs per row. CROSS JOIN keeps the id list as the outer loop, so each
+// id is one primary-key seek of sessions.
+const sessionProjectPathsSQL = `SELECT s.id, COALESCE(p.root_path, '')
+	  FROM json_each(?) AS j
+	 CROSS JOIN sessions s ON s.id = j.value
+	  LEFT JOIN projects p ON p.id = s.project_id`
+
+// resolveSessionProjectPaths fills projectPath on rows read without the
+// sessions/projects join, with the value that join gives: the session's
+// project root, or an empty path for a session with no sessions row or no
+// project.
+func resolveSessionProjectPaths(ctx context.Context, db *sql.DB, rows []rawRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, 64)
+	seen := make(map[string]struct{}, 64)
+	for i := range rows {
+		if _, ok := seen[rows[i].sessionID]; !ok {
+			seen[rows[i].sessionID] = struct{}{}
+			ids = append(ids, rows[i].sessionID)
+		}
+	}
+	arg, err := json.Marshal(ids)
+	if err != nil {
+		return fmt.Errorf("cost.Summary: session ids: %w", err)
+	}
+	q, err := db.QueryContext(ctx, sessionProjectPathsSQL, string(arg))
+	if err != nil {
+		return fmt.Errorf("cost.Summary: session projects: %w", err)
+	}
+	defer q.Close()
+	paths := make(map[string]string, len(ids))
+	for q.Next() {
+		var id, path string
+		if err := q.Scan(&id, &path); err != nil {
+			return fmt.Errorf("cost.Summary: session projects scan: %w", err)
+		}
+		paths[id] = path
+	}
+	if err := q.Err(); err != nil {
+		return fmt.Errorf("cost.Summary: session projects rows: %w", err)
+	}
+	for i := range rows {
+		rows[i].projectPath = paths[rows[i].sessionID]
+	}
+	return nil
 }
 
 // SummaryCallTool is the tool a summary_calls row is reported under: the

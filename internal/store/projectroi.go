@@ -357,34 +357,44 @@ func (s *Store) LoadProjectSpendTurns(ctx context.Context, engine *cost.Engine, 
 	return turns, unpricedCount, nil
 }
 
-// loadProjectSessionsQuery is the query text loadProjectSessionsUnion
-// binds — extracted to a const so TestLoadProjectSessionsUnionIndexPlan
-// can EXPLAIN QUERY PLAN the EXACT text this function issues (the same
-// discipline migration 129's own pin test uses).
+// loadProjectSessionsQuery is the query text LoadProjectSessions binds,
+// extracted to a const so tests/invariant's
+// TestProjectActivityIndexesAreUsed can EXPLAIN QUERY PLAN the exact text
+// this function issues.
 //
-// ONE UNION of distinct in-window activity session ids (F8/finding #4 of
-// the 2026-09-22 rework) replaces the prior four correlated `EXISTS`
-// probes. Each EXISTS forced SQLite to re-plan and re-execute a
-// correlated subquery per candidate session row; on a large corpus the
-// actions/file_changes probes could only lean on migration 129's
-// idx_actions_project_type_ts by its LEADING project_id column (this
-// query binds no action_type), effectively scanning every action for
-// the project and filtering timestamp row-by-row. A single UNION lets
-// each source table be scanned ONCE via its own dedicated index
-// (migration 130) and produces a small distinct session-id set the
-// outer sessions scan then probes by primary key — one shared query
-// shape instead of four independent per-row subqueries.
+// A session qualifies when it started in the window, or when it carries
+// in-window activity in any of five tables. Two shapes, by whether the
+// table can be scoped to the project before it is read:
 //
-// summary_calls (previously MISSED entirely — a pre-window session with
-// only an in-window rolling-summary call was silently omitted even
-// though that spend is already included in the window's headline
-// total) is now a fifth UNION arm. api_turns/token_usage/summary_calls
-// bind no project_id of their own (api_turns.project_id is NULL on
-// every row of every grounded install — the same COALESCE(at.project_id,
-// s.project_id) reality internal/intelligence/cost/summary.go's
-// loadProxyRows documents); the outer `s.project_id = ?` filter on the
-// joined sessions row is what actually scopes them to this project, so
-// these three arms filter by timestamp only.
+//   - actions and file_changes carry project_id, so their arms are one
+//     UNION of in-window session ids read through migration 130's
+//     (project_id, <event time>, session_id) indexes: bounded by the
+//     project's own activity.
+//   - api_turns, token_usage and summary_calls carry no usable project_id
+//     (api_turns.project_id is NULL on every row of every grounded install;
+//     the cost engine's loadProxyRows documents the same COALESCE). Until
+//     v1.49.2 they were UNION arms too, which read EVERY in-window row of
+//     the three tables for every project: 1.0-1.2 s per call on a seeded
+//     store with 412k in-window token_usage rows, the same for a project
+//     with no sessions at all (lane WATCHPROJ D2-7). They are now
+//     correlated EXISTS probes run per candidate session of this project,
+//     each one seek of migration 147's (session_id, timestamp) indexes
+//     (summary_calls: its session_id index; a session has few calls): 54 ms
+//     for the busiest seeded project, 0 ms for an empty one. The cost now
+//     follows the project's all-time session count, not the window's row
+//     count: every session of the project not matched by an earlier arm
+//     costs up to three seeks, so a project with tens of thousands of
+//     sessions pays tens of thousands of seeks per call.
+//
+// The result is the same set: s.id IN (SELECT session_id FROM t WHERE w)
+// and EXISTS (SELECT 1 FROM t WHERE t.session_id = s.id AND w) agree for a
+// non-NULL s.id, which a sessions primary key always is
+// (TestLoadProjectSessionsMatchesTheUnionForm pins it against the v1.49.1
+// text).
+//
+// summary_calls is an arm of its own (2026-09-22 rework finding #4): a
+// pre-window session with only an in-window rolling-summary call is still
+// listed, since that spend is in the window's headline total.
 const loadProjectSessionsQuery = `
 	SELECT id, tool, started_at, COALESCE(ended_at, '')
 	  FROM sessions s
@@ -397,23 +407,20 @@ const loadProjectSessionsQuery = `
 	       UNION
 	       SELECT session_id FROM file_changes
 	        WHERE project_id = ? AND saved_at >= ? AND saved_at < ? AND session_id IS NOT NULL
-	       UNION
-	       SELECT session_id FROM api_turns
-	        WHERE timestamp >= ? AND timestamp < ? AND session_id IS NOT NULL
-	       UNION
-	       SELECT session_id FROM token_usage
-	        WHERE timestamp >= ? AND timestamp < ?
-	       UNION
-	       SELECT session_id FROM summary_calls
-	        WHERE timestamp >= ? AND timestamp < ? AND session_id IS NOT NULL
 	     )
+	     OR EXISTS (SELECT 1 FROM api_turns at
+	                 WHERE at.session_id = s.id AND at.timestamp >= ? AND at.timestamp < ?)
+	     OR EXISTS (SELECT 1 FROM token_usage tu
+	                 WHERE tu.session_id = s.id AND tu.timestamp >= ? AND tu.timestamp < ?)
+	     OR EXISTS (SELECT 1 FROM summary_calls sc
+	                 WHERE sc.session_id = s.id AND sc.timestamp >= ? AND sc.timestamp < ?)
 	   )
 	 ORDER BY s.started_at`
 
-// loadProjectSessionsQueryNoSummaryCalls is loadProjectSessionsQuery with
-// the summary_calls UNION arm removed, for a legacy DB predating
-// migration 016 (mirrors loadSummaryCallRows' own "no such table"
-// degrade in internal/intelligence/cost/summary.go).
+// loadProjectSessionsQueryNoSummaryCalls is loadProjectSessionsQuery
+// without the summary_calls probe, for a legacy DB predating migration 016
+// (mirrors loadSummaryCallRows' own "no such table" degrade in
+// internal/intelligence/cost/summary.go).
 const loadProjectSessionsQueryNoSummaryCalls = `
 	SELECT id, tool, started_at, COALESCE(ended_at, '')
 	  FROM sessions s
@@ -426,13 +433,11 @@ const loadProjectSessionsQueryNoSummaryCalls = `
 	       UNION
 	       SELECT session_id FROM file_changes
 	        WHERE project_id = ? AND saved_at >= ? AND saved_at < ? AND session_id IS NOT NULL
-	       UNION
-	       SELECT session_id FROM api_turns
-	        WHERE timestamp >= ? AND timestamp < ? AND session_id IS NOT NULL
-	       UNION
-	       SELECT session_id FROM token_usage
-	        WHERE timestamp >= ? AND timestamp < ?
 	     )
+	     OR EXISTS (SELECT 1 FROM api_turns at
+	                 WHERE at.session_id = s.id AND at.timestamp >= ? AND at.timestamp < ?)
+	     OR EXISTS (SELECT 1 FROM token_usage tu
+	                 WHERE tu.session_id = s.id AND tu.timestamp >= ? AND tu.timestamp < ?)
 	   )
 	 ORDER BY s.started_at`
 

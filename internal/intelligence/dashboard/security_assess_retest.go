@@ -89,7 +89,7 @@ func (s *Server) securityAssessRetestGroundOf(in securityAssessGroundIn, default
 	case in.Choices.RetestOf == "" || !ok:
 		g.code, g.reason = codeRetestRunUnknown, reasonRetestRunUnknown
 		return g
-	case of.ProjectRootHash != in.Hash || secassess.Contract(of.Contract) != secassess.ContractPentest || !of.IsStarted():
+	case of.ProjectRootHash != in.Hash || secassess.Contract(of.Contract) != secassess.ContractPentest || !of.IsStarted() || securityAssessEndpointRun(of):
 		g.code, g.reason = codeRetestRunMismatch, reasonRetestRunMismatch
 		return g
 	}

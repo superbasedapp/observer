@@ -194,6 +194,12 @@ type Prereq struct {
 	ID    string
 	Kind  Kind
 	Label string
+	// Todo is the prerequisite as a step a person takes, in the imperative
+	// ("Install Bubblewrap (bwrap) 0.4.0 or newer"), where Label states the
+	// condition a checklist ticks ("Bubblewrap (bwrap) 0.4.0 or newer").
+	// Every surface that names the NEXT step says Todo (v1.49.2 N11: the
+	// set-up list read "next: The backend's module selected").
+	Todo string
 	// Detect says how the prerequisite is detected.
 	Detect Detect
 	// Remedies are walked top-down; the first matching the host and family
@@ -352,7 +358,10 @@ type Step struct {
 	Prereq string
 	Kind   Kind
 	Label  string
-	State  StepState
+	// Todo is the prerequisite's imperative (Prereq.Todo): what the
+	// surfaces say when this is the next step.
+	Todo  string
+	State StepState
 	// Class is after the input's switches: elevated becomes guide when
 	// AllowElevated is false, a pinned download becomes guide with an owed
 	// pin or no source, everything becomes guide when AllowInstall is false.

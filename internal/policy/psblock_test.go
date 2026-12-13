@@ -2,6 +2,7 @@ package policy
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,9 +84,15 @@ func TestQuotedBlockIsNotParsed(t *testing.T) {
 // find -exec is not read as code.
 func TestScriptBlocksOnlyInPowerShell(t *testing.T) {
 	t.Parallel()
+	// find -exec runs its argv (review P8, round 6), so the line yields
+	// the exec'd rm one level down; its `{}` is a word of that argv, never
+	// a script block.
 	for _, c := range ParseCommand(`find . -name '*.tmp' -exec rm {} \;`, DialectPosix) {
-		if c.Depth != 0 {
-			t.Errorf("posix line produced a nested unit: %+v", c)
+		if c.scriptBlock || c.inScriptBlock {
+			t.Errorf("posix line produced a script-block unit: %+v", c)
+		}
+		if c.Depth != 0 && !slices.Equal(c.Argv, []string{"rm", "{}"}) {
+			t.Errorf("posix line produced a nested unit other than the exec'd argv: %+v", c)
 		}
 	}
 	var sawInner bool

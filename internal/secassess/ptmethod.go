@@ -370,17 +370,27 @@ func PentestSetupLines(in PTSetupInput) []string {
 		"Accounts: create your own test accounts through the app's registration route or its seed command and list them in target.accounts (label and role only, never a password or token). Never use a real credential.",
 		"Environment: start the app with `env -i` and only the variables you pass explicitly; never source .env* or .envrc files and never open an .env* or key file anywhere in the project; use the values in .env.example or the project's own test configuration. Copy any local database file into the box's private /tmp and never into the project; do not point HOME at a folder in the run directory. If the app cannot start without real credentials, say so in the report and stop.",
 	)
-	if in.EnvFiles > 0 {
-		shown, known := secretModeNamesFiles[in.SecretMode]
-		if !known || shown {
-			files, them := fmt.Sprintf("%d environment files (.env*) were", in.EnvFiles), "them"
-			if in.EnvFiles == 1 {
-				files, them = "1 environment file (.env*) was", "it"
-			}
-			out = append(out, files+" found at the top level of the project folder (nested ones are not counted) and the box can read "+them+". Do not open "+them+".")
-		}
+	if l := PentestEnvFilesLine(in.EnvFiles, in.SecretMode); l != "" {
+		out = append(out, l)
 	}
 	return out
+}
+
+// PentestEnvFilesLine is the prompt line that names the environment files the
+// box can read ("" when there are none, or when the secret mode hides them and
+// the prompt carries no word of the mode, decision D32).
+func PentestEnvFilesLine(envFiles int, secretMode string) string {
+	if envFiles <= 0 {
+		return ""
+	}
+	if shown, known := secretModeNamesFiles[secretMode]; known && !shown {
+		return ""
+	}
+	files, them := fmt.Sprintf("%d environment files (.env*) were", envFiles), "them"
+	if envFiles == 1 {
+		files, them = "1 environment file (.env*) was", "it"
+	}
+	return files + " found at the top level of the project folder (nested ones are not counted) and the box can read " + them + ". Do not open " + them + "."
 }
 
 // PTLimitInput carries the request limits.

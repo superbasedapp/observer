@@ -45,3 +45,28 @@ func TestBlockSelectsOnlyWhatTheBlockNames(t *testing.T) {
 		t.Error("an org-managed node keeps the block-exists rule")
 	}
 }
+
+// TestRetiredSoleSelectionKeepsTheManagedBlock pins why config-migrate
+// step 7 keeps a retired id that is the [components] block's only
+// selection (v1.49.2 D2-8, the lead's ruling, round 3): on an org-managed
+// node that block is what lets the organization's opt-in modules run, and
+// the empty block the strip would leave switches them off.
+func TestRetiredSoleSelectionKeepsTheManagedBlock(t *testing.T) {
+	managed := Governed{OrgManaged: true}
+	optIn := []string{"terminals.sandbox.seatbelt", "terminals.sandbox.openshell-org", "isolation.seal"}
+	for _, id := range components.RetiredIDs() {
+		kept := ResolveGoverned(config.ComponentsConfig{Add: []string{id}}, nil, managed)
+		stripped := ResolveGoverned(config.ComponentsConfig{}, nil, managed)
+		if !kept.Configured || stripped.Configured {
+			t.Fatalf("%s: Configured kept=%v stripped=%v, want true and false", id, kept.Configured, stripped.Configured)
+		}
+		for _, opt := range optIn {
+			if !kept.BlockSelects(opt) {
+				t.Errorf("%s: the kept block must select %s on a managed node", id, opt)
+			}
+			if stripped.BlockSelects(opt) {
+				t.Errorf("%s: the stripped block must not select %s (that is the change the keep avoids)", id, opt)
+			}
+		}
+	}
+}

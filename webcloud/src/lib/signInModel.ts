@@ -31,14 +31,26 @@ const START_SCREEN: Readonly<Record<SignInVariant, string | null>> = {
  * it is a safe /portal/ path (connectModel.safeReturnTo; the server checks it
  * again). A sign-up also carries accept: the documents' list the page showed
  * (the server's auth-config signup_accept), which the server records with the
- * new account; without it the server refuses to create one. */
-export function startUrl(variant: SignInVariant, returnTo: string | null, accept?: string | null): string {
+ * new account; without it the server refuses to create one. With it goes
+ * accept_nonce, the one-time nonce this page asked the server for
+ * (api.signupAcceptanceNonce): the server takes the acceptance only with
+ * the nonce its cookie in this browser holds, so a link made elsewhere
+ * cannot accept for anyone. */
+export function startUrl(
+  variant: SignInVariant,
+  returnTo: string | null,
+  accept?: string | null,
+  acceptNonce?: string | null,
+): string {
   const q = new URLSearchParams();
   const screen = START_SCREEN[variant];
   if (screen) q.set("screen_hint", screen);
   const back = safeReturnTo(returnTo);
   if (back) q.set("return_to", back);
-  if (variant === "sign-up" && accept) q.set("accept", accept);
+  if (variant === "sign-up" && accept) {
+    q.set("accept", accept);
+    if (acceptNonce) q.set("accept_nonce", acceptNonce);
+  }
   const qs = q.toString();
   return qs ? `${WORKOS_START_PATH}?${qs}` : WORKOS_START_PATH;
 }
@@ -110,6 +122,26 @@ export function documentLabel(d: SignupDocument): string {
   return /^\d{4}-\d{2}-\d{2}$/.test(d.version) ? `${d.title} (${d.version})` : `${d.title} (version ${d.version})`;
 }
 
+/** needsAcceptance says whether a sign-up here records an acceptance: the
+ * server named the documents, or the list a sign-up start carries back
+ * (auth-config signup_documents / signup_accept). An older server names
+ * neither. */
+export function needsAcceptance(docs: readonly SignupDocument[], accept: string | null): boolean {
+  return docs.length > 0 || Boolean(accept);
+}
+
+/** ACCEPT_AND_CREATE is the label of every button that starts a sign-up
+ * carrying the acceptance. A new account's acceptance of the Terms needs
+ * that click (v1.49.2 lead ruling): nothing starts a sign-up carrying it on
+ * its own, and the button says what choosing it does. */
+export const ACCEPT_AND_CREATE = "Accept and create an account";
+
+/** signUpLabel is the label of a button that starts a sign-up: the
+ * acceptance label when the sign-up records one, else the variant's own. */
+export function signUpLabel(needs: boolean): string {
+  return needs ? ACCEPT_AND_CREATE : SIGN_IN_COPY["sign-up"].primary;
+}
+
 /** acceptanceText is the line the create-an-account action carries: what the
  * person accepts by creating the account. Empty when the server named no
  * documents (an older server). */
@@ -122,9 +154,11 @@ export function acceptanceText(docs: readonly SignupDocument[]): string {
 
 /** SIGNALS_TEXT is the sign-up signal disclosure, shown when the server keeps
  * them (auth-config signup_signals): Rahul, 2026-12-06, balance provider
- * security with user transparency. */
+ * security with user transparency. The prefix is a /24 or /48 network, kept
+ * and sent as it is (not hashed; v1.49.2 CLD-4), and the outbox's hourly
+ * sweeper drops it at 90 days. */
 export const SIGNALS_TEXT =
-  "To stop free-trial abuse, a hashed network prefix (never your full IP address) and your browser family are kept for 90 days.";
+  "To stop free-trial abuse, your network prefix (never your full IP address) and your browser family are kept for at most 90 days.";
 
 /** otherVariant is the variant the page's second action starts. */
 export function otherVariant(v: SignInVariant): SignInVariant {
@@ -132,18 +166,21 @@ export function otherVariant(v: SignInVariant): SignInVariant {
 }
 
 /** autoStarts says whether the page leaves for the provider by itself once
- * it knows browser sign-in is on: only the create-an-account entry does
- * (and the page does not when the server sent the visitor back with a notice
- * to read, signInErrorNotice) (a
- * "Get started" link should land on the sign-up screen, not on a button).
+ * it knows browser sign-in is on: only the create-an-account entry does, and
+ * only when the sign-up records no acceptance (needsAcceptance false, an
+ * older server). Where it records one, a new account's acceptance needs a
+ * click on ACCEPT_AND_CREATE (v1.49.2 lead ruling), so the page waits for
+ * it. The page also does not leave when the server sent the visitor back
+ * with a notice to read (signInErrorNotice). (A
+ * "Get started" link should land on the sign-up screen, not on a button.)
  * It counts down AUTO_START_SECONDS first, saying where it is going, with
  * "Continue now" and "Stay on this page"; an instant hand-off flashed the
  * console and then a page without superbased's name, which read as a glitch
  * (operator, 2026-11-18). The page leaves with location.replace, so Back
  * from the provider returns to the page before it, never to a page that
  * leaves again. */
-export function autoStarts(v: SignInVariant): boolean {
-  return v === "sign-up";
+export function autoStarts(v: SignInVariant, needs: boolean): boolean {
+  return v === "sign-up" && !needs;
 }
 
 /** AUTO_START_SECONDS is the create-an-account entry's countdown before it
@@ -196,7 +233,7 @@ const SIGN_IN_ERROR_NOTICES: Readonly<Record<string, SignInErrorNotice>> = {
   // (internal/cloudserver/api/signup.go): sent to the sign-up page.
   acceptance_required: {
     title: "One more step to create your account.",
-    body: "Read the terms below, then choose Create an account. No account was created yet.",
+    body: `Read the terms below, then choose ${ACCEPT_AND_CREATE}. No account was created yet.`,
   },
   // A confirm-it's-you step finished after the console session it was for
   // had ended (signed out in another tab, or revoked): nothing was changed.

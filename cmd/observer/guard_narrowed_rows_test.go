@@ -35,6 +35,14 @@ type narrowedRow struct {
 	inBuild func() bool
 }
 
+// telemetryDataHasForce reports whether this tree's `observer telemetry
+// data` has lane TELEM's --force (the guard row reads it whether or not it
+// is here; the cobra pins compare once it is).
+func telemetryDataHasForce() bool {
+	c, _, err := newRootCmd().Find([]string{"telemetry", "data"})
+	return err == nil && c.Name() == "data" && c.Flags().Lookup("force") != nil
+}
+
 // keepsBase reports whether selecting base keeps every code security
 // component this build runs, by the binary's own list.
 func keepsBase(base string) bool {
@@ -90,9 +98,46 @@ var guardNarrowedRows = []narrowedRow{
 		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "plan") }, omitTag: "sbo_omit_security",
 	},
 	{
+		path: []string{"security", "scan", "install-osv-scanner"}, desc: "downloads and installs the pinned osv-scanner release", narrow: []string{"--how"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "how") }, omitTag: "sbo_omit_security_scan_osv",
+	},
+	{
 		path: []string{"security", "assess", "box"}, desc: "gives the person's consent", narrow: []string{"--consent"},
 		ops:  [][]string{{}},
 		acts: func(fs *pflag.FlagSet, _ []string) bool { return boolSet(fs, "consent") }, omitTag: "sbo_omit_security",
+	},
+	// v1.49.2 lane GUARD (D2-1): the box's other ticks. A line that also
+	// gives an earlier tick is that earlier row's (the guard names the
+	// first row that holds), so each acts only without one.
+	{
+		path: []string{"security", "assess", "box"}, desc: "the project's own code runs in a box", narrow: []string{"--run-confirm"},
+		ops: [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool {
+			return boolSet(fs, "run-confirm") && !boolSet(fs, "consent")
+		},
+		omitTag: "sbo_omit_security",
+	},
+	{
+		path: []string{"security", "assess", "box"}, desc: "an active scan of the app runs inside the box", narrow: []string{"--dast-accept"},
+		ops: [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool {
+			return boolSet(fs, "dast-accept") && !boolSet(fs, "consent") && !boolSet(fs, "run-confirm")
+		},
+		omitTag: "sbo_omit_security",
+	},
+	{
+		path: []string{"security", "assess", "box"}, desc: "selected files of the project go to the review model's provider", narrow: []string{"--review-confirm"},
+		ops: [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool {
+			return boolSet(fs, "review-confirm") && !boolSet(fs, "consent") && !boolSet(fs, "run-confirm") && !boolSet(fs, "dast-accept")
+		},
+		omitTag: "sbo_omit_security",
+	},
+	{
+		path: []string{"security", "assess", "box", "profiles"}, desc: "creates the box assessment's sandbox profiles", narrow: []string{"--create"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return boolSet(fs, "create") }, omitTag: "sbo_omit_security",
 	},
 	{
 		path: []string{"security", "deps", "disclosure"}, desc: "accepts the online package checks", narrow: []string{"--accept"},
@@ -202,6 +247,71 @@ var guardNarrowedRows = []narrowedRow{
 		ops:  [][]string{{}},
 		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "dry-run") },
 	},
+	// v1.49.2 lane GUARD (D2-1): nudge-scan saves its suggestions only
+	// with --apply.
+	{
+		path: []string{"telemetry", "nudge-scan"}, desc: "saves prompt-pattern suggestions", narrow: []string{"--apply"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return boolSet(fs, "apply") },
+	},
+	// v1.49.2 lane GUARD round 5 (lane TELEM's review R3-M1): data asks
+	// the server without a record of sending only with --force. The flag is
+	// lane TELEM's; until it is in this tree the row has no line that acts.
+	{
+		path: []string{"telemetry", "data"}, desc: "without a record of sending", narrow: []string{"--force"},
+		ops:     [][]string{{}},
+		acts:    func(fs *pflag.FlagSet, _ []string) bool { return boolSet(fs, "force") },
+		inBuild: telemetryDataHasForce,
+	},
+	// v1.49.2 lane GUARD (FMR2 deferred 4): connect connects unless it only
+	// prints its status, or only signs in (--identity-only, which a
+	// --reconsent overrides: runConnect runs the reconsent first).
+	{
+		path: []string{"connect"}, desc: "connects this machine to a dashboard or team", narrow: []string{"--status", "--identity-only", "--reconsent"},
+		ops: [][]string{{"acme"}, {}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool {
+			return !boolSet(fs, "status") && (!boolSet(fs, "identity-only") || boolSet(fs, "reconsent"))
+		},
+	},
+	// v1.49.2 lead ruling (option b): leaving the organization that manages
+	// this machine is the person's unless --plan, which only prints the
+	// conferred -> retired table. The hidden `org unenroll` is the same
+	// command.
+	{
+		path: []string{"unenroll"}, desc: "takes this machine out of the organization that manages it", narrow: []string{"--plan"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "plan") },
+	},
+	{
+		path: []string{"disconnect"}, desc: "takes this machine out of the organization that manages it", narrow: []string{"--plan"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "plan") },
+	},
+	{
+		path: []string{"org", "unenroll"}, desc: "takes this machine out of the organization that manages it", narrow: []string{"--plan"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "plan") },
+	},
+	// GRD-S3: cloud login accepts the cloud's terms only with --accept-terms.
+	{
+		path: []string{"cloud", "login"}, desc: "accepts the superbased cloud's Terms of Service", narrow: []string{"--accept-terms"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return boolSet(fs, "accept-terms") }, omitTag: "sbo_omit_cloud_intelligence",
+	},
+	// PLN-1 (Rahul Raj's L2 row): cloud delete-account deletes the account
+	// unless --local-only, which only clears this machine's sign-in.
+	{
+		path: []string{"cloud", "delete-account"}, desc: "deletes the person's Observer Cloud account", narrow: []string{"--local-only"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "local-only") }, omitTag: "sbo_omit_cloud_intelligence",
+	},
+	// PLN-2: cloud consent itself records a session's upload consent; a line
+	// that lands on its grant, list or revoke subcommand is theirs.
+	{
+		path: []string{"cloud", "consent"}, desc: "records the person's consent that a session's evidence is uploaded",
+		ops:  [][]string{{}},
+		acts: func(*pflag.FlagSet, []string) bool { return true }, omitTag: "sbo_omit_cloud_intelligence",
+	},
 }
 
 // TestGuardNarrowedRowsMatchCobra pins the R-165 rows narrowed by a flag or
@@ -222,7 +332,8 @@ var guardNarrowedRows = []narrowedRow{
 // subcommand's, and never denied as the row's (`security scan image alpine
 // --dockerfile D`).
 func TestGuardNarrowedRowsMatchCobra(t *testing.T) {
-	e, err := policy.New(policy.Config{Mode: policy.ModeEnforce, Home: "/home/u"})
+	// A managed node: the managed-leave rows deny only there.
+	e, err := policy.New(policy.Config{Mode: policy.ModeEnforce, Home: "/home/u", ManagedNode: func() bool { return true }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -430,4 +541,70 @@ func isSubcommandOf(c, parent *cobra.Command) bool {
 		}
 	}
 	return false
+}
+
+// narrowedRowExempt are the narrowed CLI rows TestGuardNarrowedRowsMatchCobra
+// does not pin, each with where it is pinned instead.
+var narrowedRowExempt = map[string]string{
+	// The connection row reads its flags on every org-console verb, not one
+	// command's parse: internal/policy TestOrgConsoleConnectionFlagsAreTheMembers
+	// and the help pin (TestGuardVerbRowsHelpMatchesCobra) cover it.
+	"org-console": "R-116 over every org-console verb",
+	// call's row is deny-biased by design (GRD-S1): a line whose method it
+	// cannot read is a write (`call --server post /x` sends nothing, cobra
+	// taking post as the server), so it cannot equal the command's parse
+	// line for line. internal/policy's GRD-S1 rows (rules_routeverbs_test.go)
+	// and the help pin cover it.
+	"org-console call": "deny-biased method reading (GRD-S1)",
+}
+
+// TestGuardNarrowedRowsCoverPolicy pins guardNarrowedRows to the guard's
+// narrowed rows both ways (D2-1, v1.49.2 lane GUARD): every R-165 row a
+// flag or an operand narrows (policy.NarrowedVerbRows) has an entry, or a
+// reasoned exemption, and every entry names such a row (its path, and a
+// phrase of its verdict detail). A narrowed row added to the guard without
+// a pin, or an entry left after its row went, fails here.
+func TestGuardNarrowedRowsCoverPolicy(t *testing.T) {
+	rows := policy.NarrowedVerbRows()
+	if len(rows) == 0 {
+		t.Fatal("the guard exports no narrowed rows")
+	}
+	pinned := func(r policy.NarrowedVerbRow) bool {
+		for _, e := range guardNarrowedRows {
+			if slices.Equal(e.path, r.Path) && strings.Contains(r.Desc, e.desc) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, r := range rows {
+		key := strings.Join(r.Path, " ")
+		if _, ok := narrowedRowExempt[key]; ok {
+			continue
+		}
+		if r.Rule != "R-165" {
+			t.Errorf("observer %s (%s): a narrowed %s row; TestGuardNarrowedRowsMatchCobra pins R-165 rows only, so exempt it with a reason", key, r.Desc, r.Rule)
+			continue
+		}
+		if !pinned(r) {
+			t.Errorf("observer %s (%s): a narrowed R-165 row with no entry in guardNarrowedRows", key, r.Desc)
+		}
+	}
+	for _, e := range guardNarrowedRows {
+		found := false
+		for _, r := range rows {
+			if slices.Equal(e.path, r.Path) && strings.Contains(r.Desc, e.desc) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("guardNarrowedRows: observer %s (%q) names no narrowed row of the guard", strings.Join(e.path, " "), e.desc)
+		}
+	}
+	for key := range narrowedRowExempt {
+		if !slices.ContainsFunc(rows, func(r policy.NarrowedVerbRow) bool { return strings.Join(r.Path, " ") == key }) {
+			t.Errorf("narrowedRowExempt: observer %s is no narrowed row of the guard", key)
+		}
+	}
 }

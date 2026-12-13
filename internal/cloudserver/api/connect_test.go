@@ -105,8 +105,10 @@ type connectView struct {
 		Kind       string `json:"kind"`
 		ShareLevel string `json:"share_level"`
 	} `json:"target"`
-	OpenURL   string `json:"open_url"`
-	OnlineURL string `json:"online_url"`
+	OpenURL     string `json:"open_url"`
+	OnlineURL   string `json:"online_url"`
+	TargetReady *bool  `json:"target_ready"`
+	TargetState string `json:"target_state"`
 }
 
 var userCodeShape = regexp.MustCompile(`^[BCDFGHJKLMNPQRSTVWXZ]{4}-[0-9]{4}$`)
@@ -325,6 +327,12 @@ func TestConnectApprovePersonalDeliversSignIn(t *testing.T) {
 	if !strings.HasPrefix(after.OpenURL, "https://u-") || !strings.HasSuffix(after.OpenURL, "."+orgsTenantDomain+"/") || after.OnlineURL != after.OpenURL {
 		t.Fatalf("approved view open_url=%q online_url=%q, want https://u-...%s/", after.OpenURL, after.OnlineURL, orgsTenantDomain)
 	}
+	// NEWORG: the personal dashboard was created by the view a moment ago and
+	// its tenant does not exist yet, so the view says it is not ready (the
+	// page waits instead of offering an address that answers 404).
+	if after.TargetReady == nil || *after.TargetReady || after.TargetState != "provisioning" {
+		t.Fatalf("approved view target_ready = %v target_state = %q, want false and provisioning while the personal dashboard is being set up", after.TargetReady, after.TargetState)
+	}
 
 	first := m.poll(c.RequestID)
 	if first.Status != "approved" || first.Target == nil || first.Target.Kind != "personal" ||
@@ -368,18 +376,118 @@ func TestConnectApprovePersonalDeliversSignIn(t *testing.T) {
 		t.Fatalf("another account's view: status=%d", resp.StatusCode)
 	}
 
-	// The account home sees the machine.
-	resp = pc.get("/portal/api/connect/machines")
-	var home struct {
+	// The account home sees the machine, with no Open address while the
+	// personal dashboard is being set up.
+	type homeJSON struct {
 		Devices int `json:"devices"`
 		Recent  []struct {
 			RequestID   string `json:"request_id"`
 			MachineName string `json:"machine_name"`
+			OpenURL     string `json:"open_url"`
+			OnlineURL   string `json:"online_url"`
+			TargetState string `json:"target_state"`
 		} `json:"recent"`
 	}
+	var home homeJSON
+	resp = pc.get("/portal/api/connect/machines")
 	decode(t, resp, &home)
 	if home.Devices != 1 || len(home.Recent) != 1 || home.Recent[0].RequestID != c.RequestID || home.Recent[0].MachineName != "studio-mac" {
 		t.Fatalf("home = %+v", home)
+	}
+	if home.Recent[0].OpenURL != "" || home.Recent[0].OnlineURL != "" || home.Recent[0].TargetState != "provisioning" {
+		t.Fatalf("home offered %q (target_state %q) for a dashboard still being set up", home.Recent[0].OpenURL, home.Recent[0].TargetState)
+	}
+
+	// The page waits only for a dashboard that is really being set up: each
+	// other state is "unavailable" (no wait, no "a few seconds"), and only an
+	// active one carries the home's address. Each step is one org state.
+	ctx := context.Background()
+	steps := []struct {
+		name, sql, state string
+		ready            bool
+	}{
+		{"waitlisted", `UPDATE org_outbox SET last_error_class='refused:capacity_waitlist' WHERE org_id=$1::uuid`, "provisioning", false},
+		{"parked", `UPDATE org_outbox SET state='failed', done_at=now() WHERE org_id=$1::uuid`, "unavailable", false},
+		{"active (the create was acked)", `UPDATE orgs SET status='active' WHERE org_id=$1::uuid`, "active", true},
+		{"suspended", `UPDATE orgs SET status='suspended' WHERE org_id=$1::uuid`, "unavailable", false},
+		{"pending deletion", `UPDATE orgs SET status='pending_deletion' WHERE org_id=$1::uuid`, "unavailable", false},
+		{"active again", `UPDATE orgs SET status='active' WHERE org_id=$1::uuid`, "active", true},
+	}
+	for _, st := range steps {
+		if _, err := h.pool.Exec(ctx, st.sql, personal.OrgID); err != nil {
+			t.Fatalf("%s: %v", st.name, err)
+		}
+		v := getConnectView(t, pc, c.RequestID)
+		if v.TargetReady == nil || *v.TargetReady != st.ready || v.TargetState != st.state || v.OpenURL != after.OpenURL {
+			t.Fatalf("%s: view target_ready %v target_state %q open_url %q, want %v %q", st.name, v.TargetReady, v.TargetState, v.OpenURL, st.ready, st.state)
+		}
+		home = homeJSON{}
+		decode(t, pc.get("/portal/api/connect/machines"), &home)
+		want := ""
+		if st.ready {
+			want = after.OpenURL
+		}
+		if len(home.Recent) != 1 || home.Recent[0].TargetState != st.state || home.Recent[0].OpenURL != want || home.Recent[0].OnlineURL != want {
+			t.Fatalf("%s: home = %+v, want target_state %q open_url %q", st.name, home, st.state, want)
+		}
+	}
+}
+
+// TestConnectStateReadErrorKeepsTheWait pins NEWORG round 3 (R2-S1): a
+// dashboard state that cannot be read never ends the page's wait. GET
+// answers a 5xx (the page's wait reads it again); the approve POST, whose
+// approval is already committed, answers target_ready false with no
+// target_state (an SDK key's page waits; the machine page acts as with an
+// older server); the home row loses its state and link. The read is made to
+// fail by renaming the create-status function in this test's own database.
+func TestConnectStateReadErrorKeepsTheWait(t *testing.T) {
+	h := newPlaneHarness(t, api.PersonalPlaneServing)
+	m := newConnectMachine(t, h)
+	c := m.create("")
+	pc := h.portalLogin(t, "connect-dora")
+	personal := getConnectView(t, pc, c.RequestID).Choices[0]
+
+	ctx := context.Background()
+	breakRead := func(from, to string) {
+		t.Helper()
+		if _, err := h.pool.Exec(ctx, `ALTER FUNCTION `+from+`(uuid) RENAME TO `+to); err != nil {
+			t.Fatalf("rename %s: %v", from, err)
+		}
+	}
+	breakRead("sbci_portal_org_create_status", "sbci_portal_org_create_status_off")
+
+	resp := approveConnect(t, pc, c.RequestID, map[string]string{
+		"target_org_id": personal.OrgID, "disclosure_version": personal.Disclosure.Version, "disclosure_sha256": personal.Disclosure.SHA256,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("approve with an unreadable state: status=%d body=%s (the approval is committed; the answer must not fail)", resp.StatusCode, readAll(resp))
+	}
+	var after connectView
+	decode(t, resp, &after)
+	if after.Status != "approved" || after.TargetReady == nil || *after.TargetReady || after.TargetState != "" {
+		t.Fatalf("approve view with an unreadable state: status %q target_ready %v target_state %q, want approved, false and none", after.Status, after.TargetReady, after.TargetState)
+	}
+	if resp := pc.get("/portal/api/connect/requests/" + c.RequestID); resp.StatusCode < 500 {
+		t.Fatalf("GET view with an unreadable state: status=%d body=%s, want a 5xx the page reads again", resp.StatusCode, readAll(resp))
+	}
+	var home struct {
+		Recent []struct {
+			OpenURL     string `json:"open_url"`
+			TargetState string `json:"target_state"`
+		} `json:"recent"`
+	}
+	resp = pc.get("/portal/api/connect/machines")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("home with an unreadable state: status=%d body=%s, want the list", resp.StatusCode, readAll(resp))
+	}
+	decode(t, resp, &home)
+	if len(home.Recent) != 1 || home.Recent[0].TargetState != "" || home.Recent[0].OpenURL != "" {
+		t.Fatalf("home with an unreadable state = %+v, want the row with no state and no link", home)
+	}
+
+	breakRead("sbci_portal_org_create_status_off", "sbci_portal_org_create_status")
+	if v := getConnectView(t, pc, c.RequestID); v.TargetReady == nil || *v.TargetReady || v.TargetState != "provisioning" {
+		t.Fatalf("view once the state reads again: target_ready %v target_state %q, want false and provisioning", v.TargetReady, v.TargetState)
 	}
 }
 
@@ -396,6 +504,9 @@ func TestConnectNotNowAndDecline(t *testing.T) {
 	p := m.poll(c.RequestID)
 	if p.Status != "approved" || p.Target != nil || p.ConsentReceiptID != nil || p.SignIn == nil {
 		t.Fatalf("not now poll = %+v (signed in, nothing sent)", p)
+	}
+	if v := getConnectView(t, pc, c.RequestID); v.TargetReady != nil || v.TargetState != "" || v.OpenURL != "" {
+		t.Fatalf("not now view: target_ready %v target_state %q open_url %q, want none (no dashboard)", v.TargetReady, v.TargetState, v.OpenURL)
 	}
 	if n := countRows(t, h, `SELECT count(*) FROM connect_consents WHERE account_id=$1::uuid`, pc.accountID); n != 0 {
 		t.Fatalf("not now wrote %d consent receipts", n)
@@ -478,6 +589,10 @@ func TestConnectTeamTargetIsFullDetail(t *testing.T) {
 	resp = approveConnect(t, pc, c.RequestID, map[string]string{"target_org_id": pick.OrgID, "disclosure_version": pick.Version, "disclosure_sha256": pick.SHA})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("approve team status=%d body=%s", resp.StatusCode, readAll(resp))
+	}
+	// A team is offered only once active, so its dashboard is ready at once.
+	if v := getConnectView(t, pc, c.RequestID); v.TargetReady == nil || !*v.TargetReady || v.TargetState != "active" || v.OpenURL == "" {
+		t.Fatalf("approved team view: target_ready %v target_state %q open_url %q", v.TargetReady, v.TargetState, v.OpenURL)
 	}
 	p := m.poll(c.RequestID)
 	if p.Target == nil || p.Target.Kind != "team" || p.Target.ShareLevel != "full" || p.Target.Slug != "acme-conn" || p.SignIn == nil {

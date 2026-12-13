@@ -1504,7 +1504,7 @@ export function SandboxSettingsCard() {
               />
             )}
             <SandboxContentCard />
-            <SandboxOrgShellCard />
+            <SandboxOrgShellCard view={componentState.data?.view} />
             <SandboxCredentialsPanel
               value={draft.readopt}
               view={componentState.data?.view}

@@ -24,6 +24,17 @@ const (
 	// MinWaitlistFloor is the lowest configurable waitlist floor: below it a
 	// full host would be asked again faster than capacity can change.
 	MinWaitlistFloor = time.Minute
+	// SoonRetryDelay is the fixed delay before an ActionRetrySoon row is due
+	// again (a create waiting for the issuer's pass to store its first
+	// entitlements document, when the resolver has no on-demand issuer,
+	// NEWORG). The dispatcher's poll interval (5 s) rounds it up: the row
+	// goes out on the next tick after it is due.
+	SoonRetryDelay = 2 * time.Second
+	// SoonRetryAttempts bounds the fixed delay: after this many attempts a
+	// cause that was expected to clear within seconds has not, and the row
+	// backs off as an ActionRetry does, counted from the end of the fast
+	// window (so the first slow delay is Backoff(1)).
+	SoonRetryAttempts = 15
 )
 
 // DelayOptions are the configurable parts of the retry schedule. The zero
@@ -82,6 +93,7 @@ var delayRules = []struct {
 	delay  func(attempts int, jitter float64, o DelayOptions) time.Duration
 }{
 	{ActionRetry, func(attempts int, jitter float64, _ DelayOptions) time.Duration { return Backoff(attempts, jitter) }},
+	{ActionRetrySoon, soonDelay},
 	{ActionRetryNewRequest, shortBackoff},
 	{ActionWaitlist, waitlistBackoff},
 }
@@ -90,6 +102,15 @@ var delayRules = []struct {
 // capped at BackoffCap.
 func waitlistBackoff(attempts int, jitter float64, o DelayOptions) time.Duration {
 	return min(max(Backoff(attempts, jitter), o.waitlistFloor()), BackoffCap)
+}
+
+// soonDelay is SoonRetryDelay for the first SoonRetryAttempts attempts, then
+// Backoff counted from the end of that window.
+func soonDelay(attempts int, jitter float64, _ DelayOptions) time.Duration {
+	if attempts <= SoonRetryAttempts {
+		return SoonRetryDelay
+	}
+	return Backoff(attempts-SoonRetryAttempts, jitter)
 }
 
 // shortBackoff is Backoff capped at RetryNewRequestCap.

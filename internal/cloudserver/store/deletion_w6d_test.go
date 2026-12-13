@@ -232,6 +232,11 @@ var deletionDisposition = map[string]string{
 	"telemetry_batches":    "excluded",
 	"telemetry_events":     "excluded",
 	"telemetry_quarantine": "excluded",
+	// Fork step F006: linked machines and view tokens, keyed by the same
+	// install ids; DELETE /v1/telemetry/me removes the install's rows.
+	"telemetry_link_groups":  "excluded",
+	"telemetry_link_members": "excluded",
+	"telemetry_view_tokens":  "excluded",
 	// Fork track F002 (sign-up acceptance): the acceptance is a legal
 	// record (retained like consent_events); the queued billing record
 	// holds a network prefix and is purged.

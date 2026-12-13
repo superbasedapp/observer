@@ -36,6 +36,7 @@ var notBuildOutKeys = map[string]string{
 	"proxy.app_lanes.include_usage":            appLaneKeyReason,
 	"proxy.app_lanes.models":                   appLaneKeyReason,
 	"proxy.app_lanes.worst_case_output_tokens": appLaneKeyReason,
+	"proxy.zen_pass_through":                   "the keyless OpenCode Zen pass-through switch (fork review ZEN-3): a coding-agent proxy setting, not Plane A",
 
 	"terminal.sandbox.apps.backend":              sdkSandboxKeyReason,
 	"terminal.sandbox.apps.box_minutes_per_day":  sdkSandboxKeyReason,

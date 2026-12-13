@@ -4,7 +4,12 @@
 // same code as `observer telemetry consent`: purge, server consent sync,
 // "collected from" watermark) and takes effect at once, with no restart.
 // Linking: one machine makes a link code, the others paste it; the linked
-// machines then show together here and on the telemetry server's web page.
+// machines then show together here. The link section asks the server first
+// and says so when the server does not offer linking (F5).
+//
+// The switch shows the person's own setting; the "Sending" line shows what
+// the daemon really does (F3): a server pause, refusal or lower level is
+// never shown as plain "on".
 
 import { useState } from "react";
 import { Activity, Copy, ExternalLink, Link2 } from "lucide-react";
@@ -12,26 +17,26 @@ import { Button, Card, ConfirmButton, Icon, Pill, SegmentedControl, Toggle } fro
 import { useApi } from "@/lib/useApi";
 import { fmtInt, fmtRelative } from "@/lib/format";
 import {
+  TELEMETRY_LEVELS,
   TELEMETRY_LINK_PATH,
   TELEMETRY_SETTINGS_PATH,
   cleanLinkCode,
   endpointHost,
   machineSystem,
-  telemetryPost,
+  pauseDroppedLine,
+  sendingLine,
+  telemetryEffective,
+  tierLabel,
   type TelemetryLinkView,
+  type TelemetrySending,
   type TelemetrySettings,
   type TelemetryTier,
 } from "@/lib/telemetryApi";
+import { telemetryPost } from "@/lib/telemetryWrite";
 import { TelemetryControls } from "./TelemetryControls";
 import { TelemetryViewTokens } from "./TelemetryViewTokens";
 
 type Line = { tone: "success" | "danger" | "warn"; text: string } | null;
-
-const LEVELS: { value: Exclude<TelemetryTier, "off">; label: string; about: string }[] = [
-  { value: "baseline", label: "Standard", about: "Content-free counts, sizes and timings. The default." },
-  { value: "enrichment", label: "Enrichment", about: "Reserved for more sharing you opt in to. Today it sends what Standard sends." },
-  { value: "deep", label: "Diagnostics", about: "Standard plus shortened, scrubbed command lines and tool arguments, kept 90 days. Only after its own disclosure." },
-];
 
 export function UsageTelemetryCard({ readOnly = false }: { readOnly?: boolean }) {
   const st = useApi<TelemetrySettings>(TELEMETRY_SETTINGS_PATH);
@@ -52,7 +57,9 @@ export function UsageTelemetryCard({ readOnly = false }: { readOnly?: boolean })
       const warn = out.warnings?.length ? ` ${out.warnings.join(" ")}` : "";
       setLine({
         tone: warn ? "warn" : "success",
-        text: (tier === "off" ? "Usage telemetry is off. Nothing more is sent." : "Usage telemetry is on.") + warn,
+        // The setting, not the sending: the Sending line shows whether the
+        // telemetry server accepts it.
+        text: (tier === "off" ? "Usage telemetry is off. Nothing more is sent." : "Your setting is on.") + warn,
       });
       setDeepAsk(false);
     } catch (e: unknown) {
@@ -74,7 +81,10 @@ export function UsageTelemetryCard({ readOnly = false }: { readOnly?: boolean })
     );
   }
 
-  const on = !!s?.active;
+  // on is the person's own setting (the switch); eff.sending is what the
+  // daemon does now.
+  const eff = s ? telemetryEffective(s) : null;
+  const on = !!eff?.localOn;
   const host = endpointHost(s?.endpoint);
   const level = (s && s.tier !== "off" ? s.tier : "baseline") as Exclude<TelemetryTier, "off">;
   return (
@@ -94,17 +104,29 @@ export function UsageTelemetryCard({ readOnly = false }: { readOnly?: boolean })
         )
       }
     >
-      <div className="space-y-3 text-[12px]" data-testid="usage-telemetry-card" data-state={on ? "on" : "off"}>
+      <div
+        className="space-y-3 text-[12px]"
+        data-testid="usage-telemetry-card"
+        data-state={on ? "on" : "off"}
+        data-sending={eff?.sending ?? ""}
+      >
         <p className="text-fg-2">
-          With usage telemetry on, your machines and your usage show on <span className="font-medium">{host}</span>: link
-          your other machines below to see them together from any device and compare sessions, prompts, tool calls and
-          tokens over time.
+          Usage telemetry sends content-free usage counts from this machine to{" "}
+          <span className="font-medium">{host}</span>. When that server offers it, you can link your other machines
+          below.
         </p>
         <p className="text-fg-3">
-          It sends only content-free counts, sizes and timings, about every 15 minutes, never prompts, code, file paths or
-          project names. It is tied to an install id made on this machine, not to your name or email. An organization's
-          policy cannot turn it on or change it.
+          At the Standard level it sends only content-free counts, sizes and timings, about every 15 minutes, never
+          prompt or output text, code, file contents, file paths, project names or commands. Diagnostics may add
+          shortened, scrubbed command lines; this version sends none yet. It is tied to an install id made on this
+          machine, not to your name or email. An organization's policy cannot turn it on or change it.
         </p>
+        {s && <TelemetryState settings={s} />}
+        {s?.endpoint_warning && (
+          <p className="text-warn" role="alert" data-testid="telemetry-endpoint-warning">
+            {s.endpoint_warning}
+          </p>
+        )}
         {s?.kill_switch && (
           <p className="text-warn">OBSERVER_TELEMETRY is set in the daemon's environment, which keeps usage telemetry off until it is removed and Observer restarts.</p>
         )}
@@ -119,9 +141,9 @@ export function UsageTelemetryCard({ readOnly = false }: { readOnly?: boolean })
                 if (v === "deep") setDeepAsk(true);
                 else void setTier(v);
               }}
-              options={LEVELS.map((l) => ({ value: l.value, label: l.label }))}
+              options={TELEMETRY_LEVELS.map((l) => ({ value: l.value, label: l.label }))}
             />
-            <p className="text-[11px] text-fg-3">{LEVELS.find((l) => l.value === level)?.about}</p>
+            <p className="text-[11px] text-fg-3">{TELEMETRY_LEVELS.find((l) => l.value === level)?.about}</p>
           </div>
         )}
         {deepAsk && s && (
@@ -152,6 +174,47 @@ export function UsageTelemetryCard({ readOnly = false }: { readOnly?: boolean })
         <TelemetryControls settings={s} readOnly={readOnly} onChanged={st.reload} />
       </div>
     </Card>
+  );
+}
+
+const SENDING_TONE: Record<TelemetrySending, string> = {
+  sending: "text-success",
+  limited: "text-warn",
+  paused: "text-warn",
+  stopped: "text-danger",
+  waiting: "text-fg-2",
+  unknown: "text-fg-2",
+  off: "text-fg-2",
+};
+
+/** TelemetryState shows the person's own setting next to what the daemon
+ *  really sends, and the daemon's reason when it is not plain on or off. */
+export function TelemetryState({ settings }: { settings: TelemetrySettings }) {
+  const e = telemetryEffective(settings);
+  // The reason says why it is not plain on: a server pause or refusal, a
+  // lower level, a wait, or what keeps it off (the kill switch has its own
+  // line above). Before the server's first answer the daemon's reason is
+  // the local one ("on: ..."), so it is not shown under "Not sending yet".
+  const showReason = e.reason !== "" && e.sending !== "sending" && e.sending !== "unknown" && !e.unchecked && !settings.kill_switch;
+  const dropped = pauseDroppedLine(settings);
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1" data-testid="telemetry-state">
+      <dt className="text-fg-3">Your setting</dt>
+      <dd className="text-fg-1">{e.localOn ? `On, ${tierLabel(e.ownTier)}` : "Off"}</dd>
+      <dt className="text-fg-3">Sending</dt>
+      <dd className={SENDING_TONE[e.sending]} role="status">
+        {sendingLine(e)}
+        {showReason && <span className="mt-0.5 block text-fg-3">{e.reason}</span>}
+      </dd>
+      {dropped && (
+        <>
+          <dt className="text-fg-3">Dropped</dt>
+          <dd className="text-fg-2" data-testid="telemetry-pause-dropped">
+            {dropped}
+          </dd>
+        </>
+      )}
+    </dl>
   );
 }
 
@@ -228,9 +291,10 @@ function LinkedMachines({ on, readOnly }: { on: boolean; readOnly: boolean }) {
             <p className="text-fg-3">This machine is linked. Its link code was made or replaced on another machine; make a new one here to copy it.</p>
           ) : (
             <p className="text-fg-3">
-              Make a link code here and paste it on your other machines, or paste a code from one of them. The code shows
-              your machines' usage counts on {endpointHost(v.endpoint)} and lets your machines join; it cannot change or
-              delete anything.
+              Make a link code here and paste it on your other machines, or paste a code from one of them. Anyone who has
+              the code can see your machines' usage counts on {endpointHost(v.endpoint)} and join from a machine of their
+              own, and a machine that joins can replace the code, remove machines and open their usage with a view token.
+              Share it only with people who may see your usage.
             </p>
           )}
           <div className="flex flex-wrap items-center gap-2">

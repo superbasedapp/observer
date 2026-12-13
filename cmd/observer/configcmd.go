@@ -106,7 +106,7 @@ func configMigrate(path string, dryRun bool) (res migrate.Result, exists bool, e
 	if err != nil {
 		return migrate.Result{}, true, fmt.Errorf("read %s: %w", path, err)
 	}
-	res, err = migrate.Apply(string(body))
+	res, err = config.MigrateText(string(body))
 	return res, true, err
 }
 
@@ -125,18 +125,44 @@ func printMigrateReport(out io.Writer, path string, res migrate.Result, dry bool
 		verb = "would migrate"
 	}
 	fmt.Fprintf(out, "%s %s (config_version %d → %d):\n", verb, path, res.FromVersion, res.ToVersion)
-	for _, c := range res.Changes {
+	writeMigrateChanges(out, res.Changes)
+	if !dry {
+		fmt.Fprintf(out, "backup written to %s.bak\n", path)
+	}
+}
+
+// reportAutoMigrate writes what the daemon's automatic migration at start
+// did: a warning when it failed or skipped the file, nothing when the file
+// was current, else the versions, the backup and one line per change.
+func reportAutoMigrate(out io.Writer, path string, res migrate.Result, err error) {
+	switch {
+	case err != nil:
+		fmt.Fprintf(out, "WARN config auto-migrate failed for %s: %v (continuing)\n", path, err)
+	case res.Skipped:
+		fmt.Fprintf(out, "WARN config auto-migrate skipped %s: %s\n", path, res.SkipReason)
+	case res.Migrated:
+		fmt.Fprintf(out, "migrated config %s (config_version %d → %d); backup at %s.bak\n",
+			path, res.FromVersion, res.ToVersion, path)
+		writeMigrateChanges(out, res.Changes)
+	}
+}
+
+// writeMigrateChanges writes one line per applied change, the same words
+// for `observer config migrate` and the daemon's automatic migration at
+// start (v1.49.2 N9: start used to print only a count, so a removed
+// section such as [aggregate_share] went unnamed).
+func writeMigrateChanges(out io.Writer, changes []migrate.Change) {
+	for _, c := range changes {
 		switch c.Kind {
 		case "rename":
 			fmt.Fprintf(out, "  • %s → %s (%s)\n", c.From, c.To, c.Note)
 		case "remove":
 			fmt.Fprintf(out, "  • %s removed (%s)\n", c.From, c.Note)
+		case "remove-item":
+			fmt.Fprintf(out, "  • %s removed from %s (%s)\n", c.Item, c.From, c.Note)
 		case "stamp":
 			fmt.Fprintf(out, "  • %s\n", c.Note)
 		}
-	}
-	if !dry {
-		fmt.Fprintf(out, "backup written to %s.bak\n", path)
 	}
 }
 

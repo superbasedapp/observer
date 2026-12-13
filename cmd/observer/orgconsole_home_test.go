@@ -37,7 +37,7 @@ func TestOrgConsoleSessionIgnoresHomeConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	sess := filepath.Join(realHome, ".observer", "org-console-session")
-	if err := os.WriteFile(sess, []byte(formatOrgConsoleSession("sbo_org_session=member-session", originA)), 0o600); err != nil {
+	if err := writeOrgConsoleSessionStore(sess, orgConsoleSession{CookieName: "sbo_org_session", Value: "member-session", Origin: originA}); err != nil {
 		t.Fatal(err)
 	}
 	evil := t.TempDir()

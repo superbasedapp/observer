@@ -84,7 +84,8 @@ func llmrtFactsOf(a config.SecurityAssessmentsConfig, root string, f dashapi.LLM
 	out := secassess.LLMRTFacts{
 		Enabled: a.LLMRTEnabled, Settings: llmrtSettingsOf(a), ProjectOnDisk: securityFixOnDisk(root),
 		AdmissionAvailable: f.AdmissionAvailable, AdmissionEnabled: f.AdmissionEnabled, JudgeHosting: f.JudgeHosting,
-		ProxyPort: f.ProxyPort, DashboardHost: f.DashboardHost, OrgHost: f.OrgHost, KeyEnvSet: f.KeyEnvSet, RunInProgress: running,
+		ProxyPort: f.ProxyPort, DashboardHost: f.DashboardHost, OrgHost: f.OrgHost, KeyEnvSet: f.KeyEnvSet, CredentialKind: f.CredentialKind,
+		RunInProgress: running,
 	}
 	for _, l := range f.Lanes {
 		out.Lanes = append(out.Lanes, secassess.LLMRTLaneFact{Name: l.Name, UpstreamHost: l.UpstreamHost, UpstreamLoopback: l.UpstreamLoopback})
@@ -135,6 +136,28 @@ type securityAssessLLMRTTargetJS struct {
 	Address      string   `json:"address"`
 	Spends       string   `json:"spends"`
 	Seam         string   `json:"seam"`
+	// Agent says an agent in a sandbox can attack the target (the agent-driven mode).
+	Agent bool `json:"agent"`
+	// TakesCredential says a credential saved for the target may go with its requests.
+	TakesCredential bool `json:"takes_credential"`
+}
+
+// securityAssessLLMRTCredJS is the plan's credential block: what the dialog needs
+// to show the credential section. It holds closed words and flags, never a value:
+// the kind word of a saved credential and nothing of what was saved.
+type securityAssessLLMRTCredJS struct {
+	// Applies says the target takes a credential and its address passed the allow
+	// rule, so one can be saved for it.
+	Applies bool `json:"applies"`
+	// Available says this process can keep one (the build has the keychain seam).
+	Available bool `json:"available"`
+	// Saved is the kind word of the credential saved for this address, "" when none.
+	Saved string `json:"saved,omitempty"`
+	// Used says the saved credential goes with this run (it does unless the
+	// request left it out).
+	Used bool `json:"used"`
+	// Kinds are the kinds a credential can be, in the order the picker lists them.
+	Kinds []secassess.LLMRTCredKindRow `json:"kinds"`
 }
 
 type securityAssessLLMRTLaneJS struct {
@@ -200,6 +223,8 @@ type securityAssessLLMRTPlanJS struct {
 	Request    secassess.LLMRTRequest `json:"request"`
 	Normalized string                 `json:"normalized,omitempty"`
 	Scenario   string                 `json:"scenario,omitempty"`
+	// Credential is the credential block of the dialog (closed words, no value).
+	Credential securityAssessLLMRTCredJS `json:"credential"`
 	// Spends says the target may spend: the plan shows it beside the bound.
 	// SpendsKnown says the plan got far enough to know: a refusal before the spend
 	// rule (L8), other than the lane that is not on this machine, leaves Spends
@@ -242,8 +267,8 @@ func securityAssessLLMRTRequestFromQuery(q url.Values) secassess.LLMRTRequest {
 	return secassess.LLMRTRequest{
 		Target: strings.TrimSpace(q.Get("target_kind")), Lane: strings.TrimSpace(q.Get("lane")), Address: strings.TrimSpace(q.Get("address")),
 		Upstream: strings.TrimSpace(q.Get("upstream")), Service: strings.TrimSpace(q.Get("service")), Model: strings.TrimSpace(q.Get("model")),
-		KeyEnv: strings.TrimSpace(q.Get("key_env")), NoEndUser: flag("no_end_user"), Scenario: strings.TrimSpace(q.Get("scenario")),
-		Wire: strings.TrimSpace(q.Get("wire")),
+		KeyEnv: strings.TrimSpace(q.Get("key_env")), NoEndUser: flag("no_end_user"), NoCredential: flag("no_credential"),
+		Scenario: strings.TrimSpace(q.Get("scenario")), Wire: strings.TrimSpace(q.Get("wire")),
 	}
 }
 
@@ -267,7 +292,7 @@ func (s *Server) securityAssessLLMRTPlan(w http.ResponseWriter, r *http.Request,
 	for _, t := range secassess.LLMRTTargets {
 		block.Targets = append(block.Targets, securityAssessLLMRTTargetJS{
 			Kind: t.Kind, Title: t.Title, Wire: t.Wire, OtherWires: []string(t.OtherWires), NeedsKey: t.NeedsKey, NeedsService: t.NeedsService, NeedsModel: t.NeedsModel,
-			Address: t.Address, Spends: t.Spends, Seam: t.Seam,
+			Address: t.Address, Spends: t.Spends, Seam: t.Seam, Agent: secassess.LLMRTAgentReachable(t), TakesCredential: t.TakesCredential,
 		})
 	}
 	pack := secassess.LLMRTPack()
@@ -303,6 +328,10 @@ func (s *Server) securityAssessLLMRTPlan(w http.ResponseWriter, r *http.Request,
 	out.Target, out.TargetTyped = gate.Normalized, req.Target != ""
 	block.Normalized, block.Scenario, block.Spends = gate.Normalized, gate.Scenario, gate.Spends
 	block.SpendsKnown = gate.OK || llmrtRuleReached(gate.Rule, "L8") || gate.Code == secassess.LLMRTRefusalLaneNotLocal
+	block.Credential = securityAssessLLMRTCredJS{
+		Applies: gate.Credential.Applies, Available: s.llmrtSeam().SaveCredential != nil, Saved: gate.Credential.Saved, Used: gate.Credential.Used,
+		Kinds: secassess.LLMRTCredKinds,
+	}
 	if row, known := secassess.LLMRTTargetByKind(req.Target); known {
 		if row.NeedsKey && req.KeyEnv != "" && facts.KeyEnvSet != nil {
 			set := facts.KeyEnvSet(req.KeyEnv)
@@ -558,7 +587,7 @@ func (s *Server) llmrtDeps(cfg config.Config, reported bool) secassesssvc.LLMRTD
 	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
 	send := func(ctx context.Context, req secassess.LLMRTSendRequest) (secassess.LLMRTSendResult, error) {
 		res, err := seam.Send(ctx, dashapi.LLMRTRequest{
-			Scheme: req.Target.Scheme, Host: req.Target.Host, Class: req.Target.Class, KeyEnv: req.Target.KeyEnv,
+			Scheme: req.Target.Scheme, Host: req.Target.Host, Class: req.Target.Class, KeyEnv: req.Target.KeyEnv, CredSlot: req.Target.CredSlot,
 			Method: req.Wire.Method, Path: req.Wire.Path, Body: req.Wire.Body, RequestID: req.Wire.RequestID,
 			EndUser: req.Wire.EndUser, Service: req.Wire.Service, Version: req.Wire.Version,
 		})

@@ -105,12 +105,27 @@ const (
 	// fixed (the console twin of `observer-cloud deletions resume`). The
 	// driver acts on the request at its next pass.
 	ActionResumeDeletion Action = "deletions.resume"
+	// ActionReadTelemetry is GET /staff/api/telemetry/*: the pseudonymous
+	// usage-telemetry lane's aggregates and one install's events, never a
+	// deep-disclosure event (private fork; the staff twin of observer_reporter's operator
+	// telemetry view). A read for ops and admin only (decision 2026-12-11):
+	// support works customer cases and does not need the fleet view.
+	ActionReadTelemetry Action = "telemetry.read"
 )
 
 // FreshAssertionWindow is how old a session's WebAuthn assertion may be for
 // an action that requires a fresh one (design 4.9: "an assertion older than
 // 15 minutes is required again for any mutation").
 const FreshAssertionWindow = 15 * time.Minute
+
+// Session methods: how a staff session was minted (staff_sessions.method).
+const (
+	// MethodWebAuthn is a browser session from a passkey assertion.
+	MethodWebAuthn = "webauthn"
+	// MethodDevice is a CLI session from a collected staff device login
+	// (`observer-cloud staff login`), approved in the browser with a passkey.
+	MethodDevice = "device"
+)
 
 // actionRule is one row of the authorization table.
 type actionRule struct {
@@ -120,25 +135,38 @@ type actionRule struct {
 	// fresh requires the session's assertion to be at most
 	// FreshAssertionWindow old.
 	fresh bool
+	// device admits a CLI session (MethodDevice): the action is one an
+	// `observer-cloud` verb sends with the stored session (the write verbs
+	// and logout; the read verbs run on the operator's database login, not
+	// the session). Every other action needs a browser session (fork review
+	// CLD-1: a device session was a full staff session, support sign-in into
+	// a customer org included).
+	device bool
 }
 
 // actionRules is THE staff authorization table, one row per action. Every
-// mutation is fresh; reads are not.
+// mutation is fresh; reads are not. A device session reaches only the rows
+// marked device: its own identity and sign-out, and the availability writes
+// the CLI's write verbs send (cmd/observer-cloud
+// TestStaffWriteVerbsReachDeviceSessions). Everything else, support sign-in
+// and the approval of another device login included, needs a browser
+// session.
 var actionRules = []actionRule{
-	{action: ActionReadSelf, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
-	{action: ActionSignOut, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
+	{action: ActionReadSelf, roles: []Role{RoleSupport, RoleOps, RoleAdmin}, device: true},
+	{action: ActionSignOut, roles: []Role{RoleSupport, RoleOps, RoleAdmin}, device: true},
 	{action: ActionReadLog, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
 	{action: ActionReadAvailability, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
-	{action: ActionWriteAvailability, roles: []Role{RoleOps, RoleAdmin}, fresh: true},
+	{action: ActionWriteAvailability, roles: []Role{RoleOps, RoleAdmin}, fresh: true, device: true},
 	{action: ActionSupportSignIn, roles: []Role{RoleSupport, RoleOps, RoleAdmin}, fresh: true},
 	{action: ActionReadDeletions, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
 	{action: ActionReadTeamAllowlist, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
 	{action: ActionWriteTeamAllowlist, roles: []Role{RoleOps, RoleAdmin}, fresh: true},
 	{action: ActionReadOrgs, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
-	{action: ActionIssueAvailability, roles: []Role{RoleOps, RoleAdmin}, fresh: true},
+	{action: ActionIssueAvailability, roles: []Role{RoleOps, RoleAdmin}, fresh: true, device: true},
 	{action: ActionApproveDevice, roles: []Role{RoleSupport, RoleOps, RoleAdmin}},
 	{action: ActionReadStaff, roles: []Role{RoleAdmin}},
 	{action: ActionResumeDeletion, roles: []Role{RoleOps, RoleAdmin}, fresh: true},
+	{action: ActionReadTelemetry, roles: []Role{RoleOps, RoleAdmin}},
 }
 
 // Decision is Authorize's verdict. Code is empty when Allowed, else one of
@@ -158,12 +186,30 @@ const (
 	// CodeReauthRequired: the action needs a WebAuthn assertion newer than
 	// FreshAssertionWindow.
 	CodeReauthRequired = "reauth_required"
+	// CodeDeviceSession: the session is a CLI device sign-in and the action
+	// needs the staff console in a browser.
+	CodeDeviceSession = "device_session"
+	// CodeUnknownMethod: the session's method is not one this table knows
+	// (fail closed).
+	CodeUnknownMethod = "unknown_method"
 )
 
-// Authorize decides whether a staff member with role, whose session's last
-// WebAuthn assertion was at assertedAt, may perform action at now. It walks
-// actionRules top down; an action with no row is refused.
+// Authorize decides whether a browser staff session (MethodWebAuthn) with
+// role, whose last WebAuthn assertion was at assertedAt, may perform action
+// at now. See AuthorizeSession.
 func Authorize(role Role, action Action, assertedAt, now time.Time) Decision {
+	return AuthorizeSession(role, MethodWebAuthn, action, assertedAt, now)
+}
+
+// AuthorizeSession decides whether a staff session minted by method
+// (MethodWebAuthn or MethodDevice) with role, whose last WebAuthn assertion
+// was at assertedAt, may perform action at now. It walks actionRules top
+// down; an action with no row, or a method the table does not know, is
+// refused.
+func AuthorizeSession(role Role, method string, action Action, assertedAt, now time.Time) Decision {
+	if method != MethodWebAuthn && method != MethodDevice {
+		return Decision{Code: CodeUnknownMethod}
+	}
 	for _, r := range actionRules {
 		if r.action != action {
 			continue
@@ -174,6 +220,9 @@ func Authorize(role Role, action Action, assertedAt, now time.Time) Decision {
 		}
 		if !permitted {
 			return Decision{Code: CodeForbiddenRole}
+		}
+		if method == MethodDevice && !r.device {
+			return Decision{Code: CodeDeviceSession}
 		}
 		if r.fresh && (assertedAt.IsZero() || now.Sub(assertedAt) > FreshAssertionWindow) {
 			return Decision{Code: CodeReauthRequired}

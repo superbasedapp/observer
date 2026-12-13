@@ -132,6 +132,8 @@ func boxFactsOf(root string, f dashapi.BoxFacts, running, extraHostsOff bool) se
 		out.Rows = append(out.Rows, secassess.BoxRowFacts{
 			ID: r.ID, Label: r.Label, Remote: r.Remote, Exec: r.Exec, Upload: r.Upload, NetNone: r.NetNone,
 			NetReadBack: r.NetReadBack, IsoReadBack: r.IsoReadBack, Connected: r.Connected,
+			Enabled: r.Enabled, NotBuilt: r.NotBuilt, IsoFixed: r.IsoFixed, IsoRank: r.IsoRank, IsoName: r.IsoClass,
+			AskIsoRank: f.MinIsoRank, AskIsoName: f.MinIsoClass,
 			MemoryMiB: r.MemoryMiB, Minutes: r.Minutes, LimitRefused: r.LimitRefused,
 			DailyMinutes: r.DailyMinutes, UsedMinutes: r.UsedMinutes, Setup: boxSetupFactsOf(r.Setup),
 		})
@@ -150,7 +152,7 @@ func boxProfileFactOf(p dashapi.BoxProfile) secassess.BoxProfileFact {
 // boxSetupFactsOf turns a row's saved-profile facts into the pure core's.
 func boxSetupFactsOf(s dashapi.BoxSetup) secassess.BoxSetupFacts {
 	out := secassess.BoxSetupFacts{
-		Offered: s.Offered, ReadErr: s.ReadErr, Run: boxProfileFactOf(s.Run), Fetch: boxProfileFactOf(s.Fetch),
+		Offered: s.Offered, ReadErr: s.ReadErr, ReviewErr: s.ReviewErr, Run: boxProfileFactOf(s.Run), Fetch: boxProfileFactOf(s.Fetch),
 		PlaceholderPrefix: s.PlaceholderPrefix,
 	}
 	if len(s.Review) > 0 {
@@ -230,6 +232,10 @@ type securityAssessBoxStepJS struct {
 	Selected bool   `json:"selected"`
 	Runs     bool   `json:"runs"`
 	Reason   string `json:"reason,omitempty"`
+	// Install names the guided install that would put the step's program on this
+	// machine ("opengrep", "trivy", "osv-scanner", "nuclei"), when one applies; the
+	// dialog offers it beside the reason.
+	Install string `json:"install,omitempty"`
 }
 
 type securityAssessBoxRowJS struct {
@@ -300,6 +306,10 @@ type securityAssessBoxPlanJS struct {
 	ExtraHosts secassess.BoxHostsGate    `json:"extra_hosts"`
 	// RemoteCloneAllowed says the settings let a box clone a repository.
 	RemoteCloneAllowed bool `json:"remote_clone_allowed"`
+	// App is the app scan's start command and port guessed from the project's own
+	// files, which the dialog offers as editable defaults (absent when none was
+	// found).
+	App *dashapi.BoxAppSuggestion `json:"app,omitempty"`
 	// Consent are the sentences the person ticks (present only for a plan the rules
 	// accept).
 	Consent  []string                    `json:"consent"`
@@ -331,15 +341,22 @@ func (s *Server) securityAssessBoxPlan(w http.ResponseWriter, r *http.Request, o
 			Selected: slices.Contains(req.Steps, string(st.ID)),
 		})
 	}
-	facts, raw, ok := s.securityAssessBoxFacts(ctx, root, req)
-	if !ok {
+	if s.boxSeam() == nil {
 		out.OK, out.Code, out.Reason = false, codeBoxUnavailable, boxUnavailableWords
 		writeJSON(w, out)
 		return
 	}
 	block.Available = true
+	// The switch is read before the machine is: with the box assessment off, nothing
+	// reads the sandbox rows, their saved profiles or keys, or the project's folder.
 	if !a.BoxEnabled {
 		out.OK, out.Rule, out.Code, out.Reason = false, "B0", secassess.BoxRefusalOff, secassess.BoxOffWords()
+		writeJSON(w, out)
+		return
+	}
+	facts, raw, ok := s.securityAssessBoxFacts(ctx, root, req)
+	if !ok {
+		out.OK, out.Code, out.Reason = false, codeBoxUnavailable, boxUnavailableWords
 		writeJSON(w, out)
 		return
 	}
@@ -353,6 +370,10 @@ func (s *Server) securityAssessBoxPlan(w http.ResponseWriter, r *http.Request, o
 	block.Upload = securityAssessBoxUploadJS{Files: raw.ManifestCount, Bytes: raw.ManifestBytes, Excluded: raw.ManifestExcluded, Refused: raw.ManifestRefused}
 	block.Scope = raw.ScopeKey
 	block.RemoteCloneAllowed = raw.RemoteCloneAllowed
+	if raw.App.Start != "" || raw.App.Port != 0 {
+		app := raw.App
+		block.App = &app
+	}
 	block.Provider = gate.Row.Label
 	block.Minutes = gate.Minutes
 	block.DailyMinutes, block.UsedMinutes = gate.Row.DailyMinutes, gate.Row.UsedMinutes
@@ -385,6 +406,9 @@ func (s *Server) securityAssessBoxPlan(w http.ResponseWriter, r *http.Request, o
 		}
 		if e, known := facts.Engines[secassess.BoxStep(st.ID)]; st.Engine != "" && st.Reason == "" && (!known || !e.Available) {
 			st.Reason = e.Reason
+		}
+		if e, known := raw.Engines[st.ID]; known && !e.Available && st.Selected && !st.Runs {
+			st.Install = e.Install
 		}
 	}
 	if gate.OK {
@@ -484,16 +508,23 @@ func (s *Server) securityAssessBoxCheck(ctx context.Context, body securityAssess
 	}
 	a := s.securityAssessConfig().Security.Assessments
 	req := boxWithDefaults(*body.Box, a)
-	facts, _, ok := s.securityAssessBoxFacts(ctx, ref.Root, req)
-	if !ok {
+	unavailable := func() (boxLaunchCheck, func(http.ResponseWriter)) {
 		return refused(func(w http.ResponseWriter) {
 			writeSecurityAssessRefusal(w, http.StatusServiceUnavailable, "", codeBoxUnavailable, boxUnavailableWords)
 		})
 	}
+	if s.boxSeam() == nil {
+		return unavailable()
+	}
+	// The switch is read before the machine is (see securityAssessBoxPlan).
 	if !a.BoxEnabled {
 		return refused(func(w http.ResponseWriter) {
 			writeSecurityAssessRefusal(w, http.StatusConflict, "B0", secassess.BoxRefusalOff, secassess.BoxOffWords())
 		})
+	}
+	facts, _, ok := s.securityAssessBoxFacts(ctx, ref.Root, req)
+	if !ok {
+		return unavailable()
 	}
 	gate := secassess.BoxEligible(facts, req, true)
 	if !gate.OK {
@@ -563,6 +594,9 @@ func (s *Server) boxDeps(cfg config.Config, reported bool, gate secassess.BoxGat
 			Done:    func(raw dashapi.BoxStepRaw) { h.Done(boxStepRawPriced(raw, s.boxReviewCost)) },
 			Upload:  h.Upload,
 			Posture: func(p dashapi.BoxPosture) { h.Posture(boxPostureOf(p)) },
+			Unscanned: func(u dashapi.BoxUnscanned) {
+				h.Unscanned(boxUnscannedOf(u))
+			},
 		})
 		res := secassesssvc.BoxExecOut{StopWhy: out.StopWhy, BoxesGone: out.BoxesGone, BoxLeftover: out.BoxLeftover, RefRoot: out.RefRoot}
 		if out.Posture != nil {
@@ -711,6 +745,9 @@ func securityAssessBoxEndDetail(run secassesssvc.Run) string {
 		" findings=" + strconv.Itoa(r.Findings) + " phase=" + securityAssessAuditWord(r.Phase) +
 		" boxes_deleted=" + securityAssessOnOff(r.BoxesGone) + " box_leftover=" + securityAssessOnOff(r.BoxLeftover) +
 		" boxes=" + strconv.Itoa(1+len(r.More)) + " extra_hosts=" + securityAssessOnOff(!r.ExtraHostsOff && len(r.ExtraHosts) > 0)
+	if r.Unscanned.Any() {
+		d += " unscanned=" + strconv.Itoa(r.Unscanned.Total)
+	}
 	if run.Validation != nil {
 		d += " validation=" + securityAssessAuditWord(run.Validation.State)
 	}
@@ -810,6 +847,11 @@ type securityAssessBoxJS struct {
 	Results       []securityAssessBoxResultJS `json:"results,omitempty"`
 	StopWhy       string                      `json:"stop_why,omitempty"`
 	StopWords     string                      `json:"stop_words,omitempty"`
+	// Unscanned is set when files of a fetched repository were not unpacked: the
+	// assessment is incomplete. Words is the sentence, Files the first names (spelled
+	// out) each with its reason in words, Note says when the list holds fewer than
+	// Total.
+	Unscanned *securityAssessBoxUnscannedJS `json:"unscanned,omitempty"`
 	// BoxesGone says every box the run made is confirmed deleted; BoxLeftover says a
 	// box could not be confirmed deleted (it is in the leftover list of Terminals >
 	// Settings > Hosted sandboxes).
@@ -820,6 +862,46 @@ type securityAssessBoxJS struct {
 	CheckpointLost bool       `json:"checkpoint_lost,omitempty"`
 	StartedAt      time.Time  `json:"started_at"`
 	EndedAt        *time.Time `json:"ended_at,omitempty"`
+}
+
+// securityAssessBoxUnscannedJS is the incomplete-assessment part of a box run's row.
+type securityAssessBoxUnscannedJS struct {
+	Total int                                `json:"total"`
+	Words string                             `json:"words"`
+	Note  string                             `json:"note,omitempty"`
+	Files []securityAssessBoxUnscannedFileJS `json:"files"`
+}
+
+// securityAssessBoxUnscannedFileJS is one file that was not unpacked: its name,
+// spelled out, and why in words.
+type securityAssessBoxUnscannedFileJS struct {
+	Name string `json:"name"`
+	Why  string `json:"why"`
+}
+
+// boxUnscannedOf is the core's value for what the daemon reported (the names are
+// spelled out there; the core spells them out again, which changes nothing).
+func boxUnscannedOf(u dashapi.BoxUnscanned) secassess.BoxUnscanned {
+	files := make([]secassess.BoxUnscannedFile, 0, len(u.Files))
+	for _, f := range u.Files {
+		files = append(files, secassess.BoxUnscannedFile{Name: f.Name, Why: f.Why})
+	}
+	return secassess.NewBoxUnscanned(u.Total, files)
+}
+
+// boxUnscannedView is the run row's words for a run with files that were not
+// unpacked; nil for a run with none. The names are spelled out here too (a record
+// from any source is shown the same way).
+func boxUnscannedView(u *secassess.BoxUnscanned) *securityAssessBoxUnscannedJS {
+	if !u.Any() {
+		return nil
+	}
+	v := &securityAssessBoxUnscannedJS{Total: u.Total, Words: secassess.BoxUnscannedWords(*u), Note: secassess.BoxUnscannedListNote(*u), Files: []securityAssessBoxUnscannedFileJS{}}
+	for _, f := range u.Files {
+		name, _ := secassess.BoxEscapePath(f.Name)
+		v.Files = append(v.Files, securityAssessBoxUnscannedFileJS{Name: name, Why: secassess.BoxUnscannedWhy(f.Why)})
+	}
+	return v
 }
 
 // securityAssessBoxView is the box part of a run's row, nil for a run that is not
@@ -836,7 +918,7 @@ func securityAssessBoxView(r secassesssvc.Run, reg *secassesssvc.Runners, usd bo
 		Files: b.Files, Bytes: b.Bytes, Excluded: b.Excluded, Minutes: b.Minutes, Posture: b.Posture, More: slices.Clone(b.More),
 		ExtraHostsOff: b.ExtraHostsOff, Results: boxResultsView(b.Results, usd, boxProviderTitle(b.ReviewModel)), StopWhy: b.StopWhy,
 		StopWords: secassess.BoxStopWords(b.StopWhy), BoxesGone: b.BoxesGone, BoxLeftover: b.BoxLeftover, Findings: b.Findings,
-		Unwritable: b.Unwritable, CheckpointLost: b.CheckpointLost, StartedAt: b.StartedAt,
+		Unwritable: b.Unwritable, CheckpointLost: b.CheckpointLost, StartedAt: b.StartedAt, Unscanned: boxUnscannedView(b.Unscanned),
 	}
 	for _, h := range b.ExtraHosts {
 		if e, ok := secassess.BoxExtraHostOf(h); ok {

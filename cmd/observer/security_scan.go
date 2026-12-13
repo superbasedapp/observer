@@ -158,7 +158,7 @@ func openDepsScanEnv(ctx context.Context, configPath string) (*depsScanEnv, erro
 	st := store.New(database)
 	dir := secposture.LayoutFor(resolved).Dir
 	e := &depsScanEnv{cfg: cfg, st: st, dir: dir, db: osvdb.Open(filepath.Join(dir, "osv")), cleanup: cleanup, logger: newLogger(cfg.Observer.LogLevel)}
-	if lk := managedTenancyLookup(st); lk != nil {
+	if lk := codeSecurityManagedLookup(st); lk != nil {
 		e.managed = lk()
 	}
 	e.configPath = configPath

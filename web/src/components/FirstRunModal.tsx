@@ -17,6 +17,7 @@ import {
   TruncatedPath,
 } from "@/components/primitives";
 import { useApi } from "@/lib/useApi";
+import { OPEN_DAEMON_DASHBOARD } from "@/lib/daemonDashboard";
 import { fetchJSON, localConfirmHeaders } from "@/lib/api";
 import {
   FIRST_RUN_PATH,
@@ -154,7 +155,7 @@ export function FirstRunBody({
           body={
             view.watcherRunning
               ? "Install or open a supported tool, such as Claude Code, Codex or Cursor, and run it once. Its sessions show up here by themselves."
-              : "The background watcher is not running here. Start superbased with observer start, then run one of your AI tools."
+              : `The background watcher is not running here, so nothing is captured. ${OPEN_DAEMON_DASHBOARD}`
           }
         >
           <div className="mt-3 flex justify-center">

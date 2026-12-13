@@ -94,3 +94,43 @@ func TestLoadKeepsTelemetryEndpointFromTheGenericEnvWalker(t *testing.T) {
 		t.Fatalf("ResolveEndpoint() = %+v, want the configured reporter", got)
 	}
 }
+
+// TestResolveTelemetryEndpointRefusesAnInsecureConfigEndpoint pins v1.49.2
+// TEL-S5: an explicit [telemetry] endpoint is held to the override's rule. One
+// that breaks it fails closed (no endpoint, so nothing is sent) with a
+// warning, and never falls back to the default or to the env override.
+func TestResolveTelemetryEndpointRefusesAnInsecureConfigEndpoint(t *testing.T) {
+	for _, tc := range []struct {
+		configured string
+		ok         bool
+	}{
+		{"https://reporter.corp.test", true},
+		{"http://127.0.0.1:9000", true},
+		{"http://localhost:9000/", true},
+		{"http://reporter.corp.test", false},
+		{"ftp://reporter.corp.test", false},
+		{"reporter.corp.test", false},
+		{"https://u:p@reporter.corp.test", false},
+		{"https://reporter.corp.test/?k=1", false},
+	} {
+		t.Run(tc.configured, func(t *testing.T) {
+			t.Setenv(TelemetryEndpointEnv, "https://dev.example.test")
+			got := TelemetryConfig{Endpoint: tc.configured}.ResolveEndpoint()
+			if got.Source != TelemetryEndpointSourceConfig {
+				t.Fatalf("source %q, want config", got.Source)
+			}
+			if tc.ok {
+				if got.URL != tc.configured || got.Warning != "" {
+					t.Fatalf("a valid endpoint was refused: %+v", got)
+				}
+				return
+			}
+			if got.URL != "" {
+				t.Fatalf("an invalid endpoint left %q in force; want none", got.URL)
+			}
+			if !strings.Contains(got.Warning, "refused") || !strings.Contains(got.Warning, "nothing is sent") {
+				t.Fatalf("warning %q does not say the endpoint was refused and nothing is sent", got.Warning)
+			}
+		})
+	}
+}

@@ -472,7 +472,17 @@ func invRewrites() []invRewrite {
 		// with an `=` as an assignment, whatever its name.
 		{name: "subscript-assignment prefix", class: "assign", apply: invPrefix("X[0]=1", nil)},
 		{name: "env any-name prefix", class: "prefix", apply: invPrefix("env 1X=2", nil)},
+		// v1.49.2 lane GUARD: bash's time keyword runs its pipeline with that
+		// pipeline's own prefix assignments.
+		{name: "time keyword assignment prefix", class: "prefix", apply: invPrefix("time -p X=1", nil)},
 		{name: "sudo any-name prefix", class: "prefix", apply: invPrefix("sudo A-B=1", nil), stricter: true},
+		// v1.49.2 lane GUARD: `observer run` runs the command after its own
+		// flags (observerRunLauncher). Like every launcher row (`wsl --`,
+		// `docker exec`), the launched unit is read from its words, without
+		// the substitution provenance of the line (`find $(echo ~) -delete`
+		// reads R-103's ask there, R-102's here), so the decision must be at
+		// least as strict, under any rule.
+		{name: "observer run prefix", class: "prefix", apply: invPrefix("observer run --quiet --", nil), stricter: true},
 		{name: "bash -c", class: "shell", apply: invShellC("bash")},
 		{name: "sh -c", class: "shell", apply: invShellC("sh")},
 		// Follow-up 3: a function the line defines and calls runs its body.

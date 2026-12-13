@@ -187,11 +187,32 @@ type deleteTarget struct {
 	walk bool
 }
 
-// deletionOf walks deleteTable for cmd.
+// deletionMemo is one unit's deletion, with the Argv it was read from.
+type deletionMemo struct {
+	argv0 *string
+	n     int
+	base  string
+	d     deletion
+}
+
+// deletionOf walks deleteTable for cmd, once per unit and Argv
+// (Command.del): a copy of the unit with other words reads them anew.
 func deletionOf(cmd *Command) deletion {
 	if cmd == nil {
 		return deletion{}
 	}
+	if m := cmd.del; m != nil && len(cmd.Argv) == m.n && m.n > 0 && &cmd.Argv[0] == m.argv0 && cmd.Base == m.base {
+		return m.d
+	}
+	d := deletionWalk(cmd)
+	if len(cmd.Argv) > 0 {
+		cmd.del = &deletionMemo{argv0: &cmd.Argv[0], n: len(cmd.Argv), base: cmd.Base, d: d}
+	}
+	return d
+}
+
+// deletionWalk is deletionOf's walk of deleteTable.
+func deletionWalk(cmd *Command) deletion {
 	d := deletion{cmd: cmd}
 	for _, i := range deleteRowsByBase[cmd.Base] {
 		r := &deleteTable[i]
@@ -549,27 +570,36 @@ func tarRecursive(c *Command) bool {
 // tarInputs are the inputs tar archives (and, under --remove-files,
 // removes).
 func tarInputs(c *Command) []operand {
-	ins, _ := tarScan(c)
+	ins, _, _ := tarScan(c)
 	return ins
 }
 
 // tarListed reports an input list read from a file (-T, --files-from),
 // whose names the guard cannot see.
 func tarListed(c *Command) bool {
-	_, listed := tarScan(c)
+	_, listed, _ := tarScan(c)
 	return listed
+}
+
+// tarArchives are the archive files tar reads or writes (-f, --file), as
+// written: tar opens them before any -C applies.
+func tarArchives(c *Command) []operand {
+	_, _, files := tarScan(c)
+	return files
 }
 
 // tarScan reads tar's argv: the input operands and --add-file values, each
 // read relative to the -C / --directory in force where it appears (a
-// relative -C is relative to the one before it), and whether an input list
-// comes from a file. It understands the old dashless mode word (`tar cf
+// relative -C is relative to the one before it), whether an input list
+// comes from a file, and the archive files (-f, --file). It understands the old dashless mode word (`tar cf
 // x.tar dir`: each value-taking letter takes the next word), getopt
 // clusters (`-cf x.tar`, `-Cdir`) and "--".
-func tarScan(c *Command) (ins []operand, listed bool) {
+func tarScan(c *Command) (ins []operand, listed bool, files []operand) {
 	var dir operand
 	apply := func(letter byte, v operand) {
 		switch letter {
+		case 'f':
+			files = append(files, v)
 		case 'C':
 			if dir.text != "" && !tarAbsolute(v.text) {
 				v = joinOperand(dir, v)
@@ -607,6 +637,9 @@ func tarScan(c *Command) (ins []operand, listed bool) {
 			if !known && !tarLongValued[name] {
 				continue
 			}
+			if name == "--file" {
+				letter = 'f'
+			}
 			var v operand
 			switch {
 			case eq:
@@ -622,7 +655,7 @@ func tarScan(c *Command) (ins []operand, listed bool) {
 			i = tarCluster(c, i, apply)
 		}
 	}
-	return ins, listed
+	return ins, listed, files
 }
 
 // tarCluster reads one short-option cluster at argv[i] (`-czf x.tar`,

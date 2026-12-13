@@ -195,6 +195,8 @@ var cmdVarRef = regexp.MustCompile(`%[^%\s"]+%|![^!\s"]+!`)
 var clientConfigEnv = map[string]map[string]bool{
 	"curl": setOf("CURL_HOME", "XDG_CONFIG_HOME", "HOME", "APPDATA", "USERPROFILE"),
 	"wget": setOf("WGETRC", "SYSTEM_WGETRC", "HOME"),
+	// aria2c reads $XDG_CONFIG_HOME/aria2/aria2.conf, else ~/.aria2/aria2.conf.
+	"aria2c": setOf("HOME", "XDG_CONFIG_HOME"),
 }
 
 // envConfigSet reports an assignment on cmd's own environment (Command.Env:
@@ -287,6 +289,9 @@ type curlOption struct {
 	expand bool
 	val    string
 	hasVal bool
+	// arg is the argv index of the word the value is in (>= 1), and off
+	// the byte offset of the value in it (`--write-out=F`, `-wF`).
+	arg, off int
 }
 
 // curlShortNames maps the curl short options the reader names to their
@@ -437,12 +442,14 @@ func curlOptions(cmd *Command) []curlOption {
 			}
 			if n, v, ok := strings.Cut(name, "="); ok {
 				o.name, o.val, o.hasVal = curlLongName(n), v, true
+				o.arg, o.off = i+1, len(t)-len(v)
 			} else {
 				o.name = curlLongName(name)
 				valued := spec.longValued["--"+o.name] || spec.hostOpts["--"+o.name] != nil
 				if valued && i+1 < len(args) {
 					i++
 					o.val, o.hasVal = args[i], true
+					o.arg = i + 1
 				}
 			}
 			out = append(out, o)
@@ -455,11 +462,14 @@ func curlOptions(cmd *Command) []curlOption {
 			}
 			if strings.IndexByte(spec.shortValued, t[k]) >= 0 {
 				o.val, o.hasVal = t[k+1:], true
+				o.arg, o.off = i+1, k+1
 				if o.val == "" {
 					o.hasVal = i+1 < len(args)
+					o.off = 0
 					if o.hasVal {
 						i++
 						o.val = args[i]
+						o.arg = i + 1
 					}
 				}
 				out = append(out, o)
@@ -509,6 +519,81 @@ func curlBodyTexts(cmd *Command) []string {
 		}
 	}
 	return texts
+}
+
+// curlBodyMayDiffer reports a curl unit whose request may carry another
+// body than the body text its line spells out, or none (v1.49.2 lane GUARD
+// round 3, review M1): --next or -: starts an operation of its own with its
+// own body (none unless it gives one); -G or --get moves the data into the
+// URL's query and sends no body; --request-target sends the request to
+// another path than the URL's; a Content-Length or Transfer-Encoding header
+// the line sets can cut the body or change how it is framed, and a header
+// read from a file, or expanded from a variable, may be one. A body read as
+// an exemption (a top-level dry_run or local_only that is true) never holds
+// for such a unit.
+func curlBodyMayDiffer(cmd *Command) bool {
+	if cmd.Base != "curl" && !psBareCurl(cmd) {
+		return false
+	}
+	for _, o := range curlOptions(cmd) {
+		switch o.name {
+		case "next", "-:", "get", "request-target":
+			return true
+		case "-H", "header":
+			if !o.hasVal || curlHeaderFrames(o) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// curlHeaderFrames reports a -H/--header value that is, or may be, a
+// Content-Length or Transfer-Encoding header: curl sends `Name: value`,
+// removes the header for `Name:` and sends it empty for `Name;`
+// (docs/cmdline-opts/header.md). A value read from a file (`@file`) or
+// built from a variable may hold one.
+func curlHeaderFrames(o curlOption) bool {
+	v := strings.TrimSpace(strings.Trim(strings.TrimSpace(o.val), `'"`))
+	if strings.HasPrefix(v, "@") || (o.expand && strings.Contains(v, "{{")) || strings.ContainsAny(v, "$`") {
+		return true
+	}
+	if i := strings.IndexAny(v, ":;"); i >= 0 {
+		v = v[:i]
+	}
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "content-length", "transfer-encoding":
+		return true
+	}
+	return false
+}
+
+// curlRequestTargets returns the path a curl unit's --request-target sends
+// in place of each URL's own (review P2): curl keeps the URL's host and
+// port, so the request reaches this machine's dashboard at the target's
+// path. An origin-form target (`/api/...`) and an absolute-form one (a
+// URL, whose path Go's server reads) are read as paths; a target the guard
+// cannot read (built from a variable) is unresolved and fails closed on a
+// write. An asterisk or an authority names no route.
+func curlRequestTargets(cmd *Command) []loopbackPath {
+	var out []loopbackPath
+	for _, o := range curlOptions(cmd) {
+		if o.name != "request-target" {
+			continue
+		}
+		if !o.hasVal || (o.expand && strings.Contains(o.val, "{{")) || strings.ContainsAny(o.val, "$`") {
+			out = append(out, loopbackPath{path: "/", why: "a --request-target the guard cannot read"})
+			continue
+		}
+		t := strings.ToLower(strings.TrimSpace(strings.Trim(o.val, `'"`)))
+		switch {
+		case strings.HasPrefix(t, "/"):
+			out = append(out, newLoopbackPath("http://127.0.0.1"+t, false))
+		case strings.HasPrefix(t, "http://") || strings.HasPrefix(t, "https://"):
+			out = append(out, newLoopbackPath(t, false))
+		}
+	}
+	return out
 }
 
 // curlVariableContents returns the content of every `--variable

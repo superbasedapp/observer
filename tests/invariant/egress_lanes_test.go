@@ -129,12 +129,14 @@ var egressLanes = []egressLane{
 		// three packages: this one sends batches to a self-hosted reporter,
 		// cmd/observer makes the reporter's register and consent calls, and
 		// internal/cloudgateway carries everything sent to SuperBased Cloud.
-		ID: "telemetry.rail", Pkg: "internal/telemetry", Kind: egressRemote,
-		Reaches: "one of two destinations, never both. (1) SuperBased Cloud at [telemetry].endpoint (default https://cloud.superbased.app), through internal/cloudgateway under this machine's cloud device key, no account: GET /v1/auth/nonce, POST /v1/telemetry/exchange (the first one creates the server's record for this machine), GET /v1/telemetry/config, POST /v1/telemetry/ingest (content-free batches), POST /v1/telemetry/consent, GET and DELETE /v1/telemetry/me, POST /v1/telemetry/revoke, GET, POST and DELETE /v1/telemetry/link, POST /v1/telemetry/link/join, DELETE /v1/telemetry/link/machines/{id}, GET, POST and DELETE /v1/telemetry/view-tokens. " +
+		// TEL-S9 moved the batch transport out of internal/telemetry (now
+		// pure: no net/http, no database/sql) into this small subpackage.
+		ID: "telemetry.rail", Pkg: "internal/telemetry/reporterhttp", Kind: egressRemote,
+		Reaches: "one of two destinations, never both. (1) SuperBased Cloud at [telemetry].endpoint (default https://cloud.superbased.app), through internal/cloudgateway under a key made from this machine's cloud device key for usage telemetry only (TEL-S3; the device key itself only to settle a record a 1.49.1 install left under it), no account: GET /v1/auth/nonce, POST /v1/telemetry/exchange (the first send creates the server's record for this machine; the person's own actions ask the server never to create one), GET /v1/telemetry/config, POST /v1/telemetry/ingest (content-free batches), POST /v1/telemetry/consent, GET and DELETE /v1/telemetry/me, POST /v1/telemetry/revoke, GET, POST and DELETE /v1/telemetry/link, POST /v1/telemetry/link/join, DELETE /v1/telemetry/link/machines/{id}, GET, POST and DELETE /v1/telemetry/view-tokens. " +
 			"(2) A self-hosted reporter at [telemetry].endpoint, once `observer telemetry register` stored an install token: POST /v1/register (from cmd/observer, the register command), POST /v1/ingest and GET /v1/consent/config (from this package), POST /v1/consent and POST or DELETE /v1/consent/deep (from cmd/observer, a consent change)",
 		Triggers: []egressTrigger{trigDaemonLoop, trigUserCommand, trigUserAction},
-		Gate: "the one telemetry decision (internal/telemetrygate), asked before every send: nothing while the OBSERVER_TELEMETRY kill switch is on, [telemetry].enabled is false or the tier is off; on a machine not signed in to SuperBased Cloud it is on by default at the content-free baseline tier, but only after the one-time notice was shown to the person and recorded (a terminal, the dashboard or VS Code); on a signed-in machine it sends only with a consent the person recorded (`observer telemetry consent` or the dashboard switch); a tier above baseline always needs a recorded consent, and the server's ceiling can only lower the tier. " +
-			"The person's own actions (data, delete, view tokens, linking) never create the server's record while telemetry is off, and stop under the kill switch, except deleting a record the server holds; `consent off` on a machine the server holds nothing for stays local",
+		Gate: "the one telemetry decision (internal/telemetrygate), asked before every send: nothing while the OBSERVER_TELEMETRY kill switch is on, [telemetry].enabled is false or the tier is off; on a machine not signed in to SuperBased Cloud it is on by default at the content-free baseline tier, but only after the one-time notice was shown to the person and recorded (a terminal, the dashboard or VS Code); on a signed-in machine it sends only with a consent the person recorded (`observer telemetry consent` or the dashboard switch); a tier above baseline always needs a recorded consent, and the server's ceiling can only lower the tier or pause sending (asked again every cycle). A configured endpoint must be https, or http on loopback. " +
+			"The person's own actions (data, delete, withdraw, view tokens, link status, leave and remove) never create the server's record, and stop under the kill switch, except deleting a record the server holds; `consent off` on a machine the server holds nothing for stays local",
 		Pins: []string{"telemetry_egress_test.go"},
 	},
 	{
@@ -253,12 +255,14 @@ var egressLanes = []egressLane{
 		Pins:     []string{"sandbox_remote_egress_test.go"},
 	},
 	// Sandbox setup's pinned download (sandbox installation lifecycle plan
-	// sections 3.5 and 8, lane sbxinstall-download, decision O2=B).
+	// sections 3.5 and 8, lane sbxinstall-download, decision O2=B), reused
+	// since v1.49.2 for the box assessment's app scan program (nuclei) and for
+	// osv-scanner's guided install (D-766 lifted by the operator for v1.49.2).
 	{
 		ID: "sandbox.setup.net", Pkg: "internal/sandboxsetupnet", Kind: egressRemote,
-		Reaches:  "the pinned vendor release asset of a sandbox host tool (today the Cloud Hypervisor v54.0 static binary) on github.com, redirects followed only to release-assets.githubusercontent.com and objects.githubusercontent.com, over HTTPS on port 443 to that exact host allow-list, the body capped at the pin's size, no cookies; nothing about a project or the person is sent (the URL names the version and the platform's asset)",
+		Reaches:  "the pinned vendor release asset of a sandbox host tool (today the Cloud Hypervisor v54.0 static binary) the pinned nuclei 3.11.1 linux amd64 release zip the box assessment's app scan runs inside a run box, and the pinned osv-scanner 2.6.0 linux amd64 release binary (the dependency scan's engine, the build a box runs), on github.com, redirects followed only to release-assets.githubusercontent.com and objects.githubusercontent.com, over HTTPS on port 443 to that exact host allow-list, the body capped at the pin's size, no cookies; nothing about a project or the person is sent (the URL names the version and the platform's asset)",
 		Triggers: []egressTrigger{trigUserAction, trigUserCommand},
-		Gate:     "a person's click on a pinned download step, or `observer sandbox setup run`: [terminal.launch].allow_install, the per-step consent (the pin's version, sha256 and size echoed by the run request), the module (terminals.sandbox compiled in and active); never on a managed node (decision O3: the org mirror only, no mirror kind yet); linked only into the cmd layer",
+		Gate:     "a person's click on a pinned download step, or `observer sandbox setup run`: [terminal.launch].allow_install, the per-step consent (the pin's version, sha256 and size echoed by the run request), the module (terminals.sandbox compiled in and active); for nuclei, a person's Install in the box assessment dialog (an owner-local confirm-token POST to /api/security/dast/nuclei echoing the pinned sha256, denied to an agent by R-165) or `observer security assess box install-nuclei`, with the security and sandbox modules compiled in, the zip checked against the pinned size and sha256 before anything is unpacked; for osv-scanner, a person's Install on the Scanners card or in the box assessment dialog (an owner-local confirm-token POST to /api/security/scanners/osv-scanner echoing the pinned sha256) or `observer security scan install-osv-scanner`, with the security, dependency-scan and sandbox modules compiled in, the binary's sha256 checked before it is written; never on a managed node (decision O3: the org mirror only, no mirror kind yet; an owner-managed machine reads as individual); linked only into the cmd layer",
 		Pins:     []string{"sandboxsetup_egress_test.go"},
 	},
 	{
@@ -540,6 +544,7 @@ var egressLanes = []egressLane{
 	{ID: "processobs.bridge", Pkg: "internal/processobs/bridge", Kind: egressListen, Reaches: "the cross-OS process-capture listener and pipe transport"},
 	{ID: "remotecfg", Pkg: "internal/remotecfg", Kind: egressListen, Reaches: "a loopback port probe while arming remote access"},
 	{ID: "proxy.handover", Pkg: "internal/listenhandover", Kind: egressListen, Reaches: "the API proxy's own listening socket: bound or adopted on the configured proxy address, duplicated and passed across the daemon's in-place re-exec so a restart keeps the port answering (L-168); never dials"},
+	{ID: "proxy.tunnel", Pkg: "internal/tunnelpipe", Kind: egressListen, Reaches: "the proxy's opaque tunnels (the OpenCode Zen pass-through and the hosted box relay): copies bytes both ways between the connection the proxy accepted and the one proxy.upstream dialed, with idle, lifetime and wind-down limits (v1.49.2, ZEN-1/ZEN-2); opens no connection itself"},
 
 	// --- address-only: types and parsing, no connection --------------------
 	{ID: "config", Pkg: "internal/config", Kind: egressAddress, Reaches: "host and port validation"},

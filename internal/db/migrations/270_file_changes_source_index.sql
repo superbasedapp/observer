@@ -1,0 +1,36 @@
+-- 270_file_changes_source_index.sql: a source-leading index on file_changes
+-- for the reads that filter on where a row came from (v1.49.2 lane
+-- WATCHPROJ, item D2-7).
+--
+-- WHY. The Projects list asks, for every project, whether an editor has ever
+-- reported a save there (store.LoadProjectListExtras, the "human LOC" column):
+--
+--   SELECT DISTINCT project_id FROM file_changes WHERE source IN (?, ?)
+--
+-- with source = 'editor' and 'editor-echo'. No index led with source, so
+-- SQLite walked the whole of idx_file_changes_project_created and read every
+-- row's source from the table: about 340 ms a Projects request at 300,000
+-- file_changes rows, 1.4 s at 1.2 million.
+--
+-- WHY saved_at SECOND. Two other reads filter on source AND a saved_at
+-- window: LoadLOCSummary's human-capture count (source IN (...) AND saved_at
+-- >= ?) and LoadEditorRowsPending (source = ? AND saved_at >= ? ORDER BY
+-- saved_at), which runs after every ingest batch that wrote AI rows. A node
+-- has no ANALYZE statistics, so the planner takes any index that leads with
+-- source over idx_file_changes_saved_at. With (source, project_id) both reads
+-- walked every editor row of all time, and on a node whose VS Code extension
+-- reports saves (observer.loc.reportSaves, on by default) that is most rows:
+-- at 1.2 million rows, half of them editor saves, the summary went from 4 ms
+-- to 860 ms and the per-batch read from 0.03 ms to 800 ms. With (source,
+-- saved_at, project_id) both seek the window (0.6 ms and 0.03 ms there) and
+-- the Projects list reads the editor rows from the index alone (94 ms).
+-- tests/invariant/migrations_pin_test.go (TestProjectActivityIndexesAreUsed)
+-- pins all three plans.
+--
+-- Index-only: no column, no table, no wire shape change. file_changes is
+-- NODE-LOCAL; no paired server migration, no privacy-sentinel change (no new
+-- table name). Agent migrations 264-269 are reserved for feat/skill-controls
+-- (docs/plans/v1492/README.md).
+
+CREATE INDEX IF NOT EXISTS idx_file_changes_source_saved
+    ON file_changes(source, saved_at, project_id);

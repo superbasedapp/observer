@@ -46,7 +46,11 @@ type tenantContext struct {
 	// KindTelemetryInstall) with the same key; the kinds' domains differ, so
 	// neither token verifies as the other.
 	install *tenantctx.Signer
-	key     []byte
+	// view and link sign the telemetry view-token and link-group contexts
+	// (KindTelemetryView, KindTelemetryLink; fork step F006), same key.
+	view *tenantctx.Signer
+	link *tenantctx.Signer
+	key  []byte
 	// auto is true for the process-random key: the Store installs it itself.
 	auto bool
 	// err is a construction failure; every tenant transaction returns it.
@@ -62,24 +66,34 @@ func newAutoTenantContext() *tenantContext {
 	if _, err := rand.Read(key); err != nil {
 		return &tenantContext{err: fmt.Errorf("cloudserver/store: tenant context key: %w", err)}
 	}
-	signer, install, err := newTenantSigners(key)
+	t, err := newTenantSigners(key)
 	if err != nil {
 		return &tenantContext{err: fmt.Errorf("cloudserver/store: tenant context key: %w", err)}
 	}
-	return &tenantContext{signer: signer, install: install, key: key, auto: true}
+	t.auto = true
+	return t
 }
 
-// newTenantSigners returns the account and telemetry-install signers of key.
-func newTenantSigners(key []byte) (account, install *tenantctx.Signer, err error) {
-	account, err = tenantctx.NewSigner(tenantctx.KindAccount, key, 0, nil)
-	if err != nil {
-		return nil, nil, err
+// newTenantSigners returns a context holding every kind's signer of key: the
+// account kind and the three telemetry kinds.
+func newTenantSigners(key []byte) (*tenantContext, error) {
+	t := &tenantContext{key: append([]byte(nil), key...)}
+	for _, k := range []struct {
+		kind tenantctx.Kind
+		dst  **tenantctx.Signer
+	}{
+		{tenantctx.KindAccount, &t.signer},
+		{tenantctx.KindTelemetryInstall, &t.install},
+		{tenantctx.KindTelemetryView, &t.view},
+		{tenantctx.KindTelemetryLink, &t.link},
+	} {
+		sg, err := tenantctx.NewSigner(k.kind, key, 0, nil)
+		if err != nil {
+			return nil, err
+		}
+		*k.dst = sg
 	}
-	install, err = tenantctx.NewSigner(tenantctx.KindTelemetryInstall, key, 0, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	return account, install, nil
+	return t, nil
 }
 
 // SetTenantContextKey makes key (tenantctx.MinKeyBytes to MaxKeyBytes) the
@@ -88,11 +102,11 @@ func newTenantSigners(key []byte) (account, install *tenantctx.Signer, err error
 // already hold this one (InstallTenantContextKey, run by `observer-cloud
 // migrate`). Call it at bootstrap, before any transaction.
 func (s *Store) SetTenantContextKey(key []byte) error {
-	signer, install, err := newTenantSigners(key)
+	t, err := newTenantSigners(key)
 	if err != nil {
 		return fmt.Errorf("cloudserver/store.SetTenantContextKey: %w", err)
 	}
-	s.tenant = &tenantContext{signer: signer, install: install, key: append([]byte(nil), key...)}
+	s.tenant = t
 	return nil
 }
 
@@ -213,19 +227,58 @@ func (s *Store) SetAccountContext(ctx context.Context, tx pgx.Tx, accountID stri
 // installID (tenantctx KindTelemetryInstall): the six telemetry tables then
 // show and take exactly that install's rows (cloud fork-track step F005).
 func (s *Store) SetTelemetryInstallContext(ctx context.Context, tx pgx.Tx, installID string) error {
+	return s.setTelemetryContext(ctx, tx, "SetTelemetryInstallContext", func(t *tenantContext) *tenantctx.Signer { return t.install }, installID)
+}
+
+// SetTelemetryViewContext sets the telemetry view-token context of tx to
+// tokenHash (tenantctx KindTelemetryView, the 64 lower-case hex of
+// HashViewToken): the installs, batches and events of that token's live
+// scope (telemetry_view_scope) become readable, nothing writable (fork step
+// F006).
+func (s *Store) SetTelemetryViewContext(ctx context.Context, tx pgx.Tx, tokenHash string) error {
+	return s.setTelemetryContext(ctx, tx, "SetTelemetryViewContext", func(t *tenantContext) *tenantctx.Signer { return t.view }, tokenHash)
+}
+
+// SetTelemetryLinkContext sets the telemetry link-group context of tx to
+// groupID (tenantctx KindTelemetryLink, a canonical UUID): that group's row,
+// its members and their installs, batches and events become readable, the
+// group's row writable and its members removable (fork step F006).
+func (s *Store) SetTelemetryLinkContext(ctx context.Context, tx pgx.Tx, groupID string) error {
+	return s.setTelemetryContext(ctx, tx, "SetTelemetryLinkContext", func(t *tenantContext) *tenantctx.Signer { return t.link }, strings.ToLower(groupID))
+}
+
+// setTelemetryContext mints the token of one telemetry kind for subject and
+// sets it on tx, for that transaction only.
+func (s *Store) setTelemetryContext(ctx context.Context, tx pgx.Tx, caller string, pick func(*tenantContext) *tenantctx.Signer, subject string) error {
 	t := s.tenant
-	if t == nil || t.err != nil || t.install == nil {
+	if t == nil || t.err != nil || pick(t) == nil {
 		if t != nil && t.err != nil {
-			return fmt.Errorf("cloudserver/store.SetTelemetryInstallContext: %w", t.err)
+			return fmt.Errorf("cloudserver/store.%s: %w", caller, t.err)
 		}
-		return errors.New("cloudserver/store.SetTelemetryInstallContext: no tenant context signer")
+		return fmt.Errorf("cloudserver/store.%s: no tenant context signer", caller)
 	}
-	query, token, err := t.install.Step(installID)
+	query, token, err := pick(t).Step(subject)
 	if err != nil {
-		return fmt.Errorf("cloudserver/store.SetTelemetryInstallContext: %w", err)
+		return fmt.Errorf("cloudserver/store.%s: %w", caller, err)
 	}
 	if _, err := tx.Exec(ctx, query, token); err != nil {
-		return fmt.Errorf("cloudserver/store.SetTelemetryInstallContext: %w", err)
+		return fmt.Errorf("cloudserver/store.%s: %w", caller, err)
+	}
+	return nil
+}
+
+// telemetryKinds are the three telemetry context kinds; every transaction
+// opener clears the ones it does not set.
+var telemetryKinds = []tenantctx.Kind{tenantctx.KindTelemetryInstall, tenantctx.KindTelemetryView, tenantctx.KindTelemetryLink}
+
+// clearTelemetryContexts clears every telemetry context on tx (a
+// transaction-scoped set_config(..., ”, true), which overrides any
+// session-level value for the life of tx).
+func clearTelemetryContexts(ctx context.Context, tx pgx.Tx, caller string) error {
+	for _, k := range telemetryKinds {
+		if _, err := tx.Exec(ctx, k.ClearLocalSQL()); err != nil {
+			return fmt.Errorf("cloudserver/store.%s: clear %s: %w", caller, k, err)
+		}
 	}
 	return nil
 }

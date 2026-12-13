@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -65,6 +66,7 @@ const (
 	unanalyzedLauncherTarget  = "launcher target not statically recoverable"
 	unanalyzedLauncherFanOut  = "launcher readings exceeded the fan-out bound"
 	unanalyzedExpansionBudget = "nested expansion exceeded the unit budget"
+	unanalyzedRunnerReadings  = "an environment runner's options gave too many readings"
 )
 
 // parseState carries the per-parse recursion state: the unwrap depth
@@ -288,6 +290,28 @@ type Command struct {
 	// nothing but a command substitution: an empty word whose value the
 	// guard cannot know (unit.lost; NF-2, R-102).
 	lostArgs []int
+	// del is deletionOf's reading of this unit, kept for the Argv it was
+	// read from (V1492-GUARD-57: every token of a long find line asked
+	// for it again).
+	del *deletionMemo
+	// dest is destOperand's reading of this unit (V1492-GUARD-58).
+	dest *destOperandMemo
+	// subArgs lists the argv indices (>= 1) of the words a command
+	// substitution was stripped out of, whole or in part (unit.subbed):
+	// part of such a word's value is unknown (`-w "%output{$(x)}"`; v1.49.2
+	// lane GUARD round 5).
+	subArgs []int
+	// lostProgram marks a unit whose program word was nothing but a command
+	// substitution (`$(which observer) guard approve x`): the parser drops
+	// that empty word, so Argv[0] is the first argument of a program whose
+	// name the guard cannot know (argvLostProgram; review P3, v1.49.2 lane
+	// GUARD round 3).
+	lostProgram bool
+	// viaRunner marks a unit whose environment runner was stripped
+	// (`uv run cd x`, runnerwrappers.go): the runner runs the command in a
+	// child process, so a directory change there does not move the
+	// shell's (unitSeq.add).
+	viaRunner bool
 	// procSubIn marks a unit that reads a process substitution as its input
 	// or an operand (`bash <(curl ...)`, `bash < <(curl ...)`), and
 	// procSubSrc the first unit of that substitution. Both are lexer facts;
@@ -610,6 +634,18 @@ func ParseCommand(raw string, dialect Dialect) []Command {
 	return settleDefinitions(parseDepth(raw, dialect, newParseState()))
 }
 
+// parseForRules is ParseCommand as the guard's rules read a line: the same
+// units, plus each unit once more with the variables the line itself
+// assigns filled in (appendLineFills, V1492-GUARD-55). Readers that count or
+// classify units (the git write classifiers) keep ParseCommand.
+func parseForRules(raw string, dialect Dialect) []Command {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	st := newParseState()
+	return settleDefinitions(appendLineFills(parseDepth(raw, dialect, st), st))
+}
+
 // ParseArgv parses a pre-split argument vector (boundaries that
 // receive argv rather than a command string) through the same
 // wrapper-strip / unwrap pipeline as ParseCommand. Command
@@ -650,9 +686,14 @@ func ParseArgv(argv []string, dialect Dialect) []Command {
 // lexers, before wrapper stripping and unwrapping.
 type unit struct {
 	words []string
-	// lits and qbr run parallel to words (ptoken.lit, ptoken.qbr).
+	// pathRun: the unit is another reading of an environment runner's
+	// command, which the runner starts from PATH (runnerwrappers.go).
+	pathRun bool
+	// lits, qbr and qopen run parallel to words (ptoken.lit, ptoken.qbr,
+	// ptoken.qopen).
 	lits      [][]int
 	qbr       [][]int
+	qopen     [][]int
 	redirects []string
 	// inputs are the standard-input redirect sources (Command.InputRedirects).
 	inputs []string
@@ -684,6 +725,12 @@ type unit struct {
 	// lost lists the indices in words of the words that were nothing but
 	// a command substitution (ptoken.subWord).
 	lost []int
+	// subbed lists the indices in words of the words a command
+	// substitution was stripped out of, whole or in part (ptoken.partSub).
+	subbed []int
+	// progSub records that buildUnits dropped an unquoted substitution
+	// standing as the unit's command word (see Command.lostProgram).
+	progSub bool
 	// procSubIn / procSubSrc: see Command.procSubIn.
 	procSubIn, procSubSrc bool
 }
@@ -766,11 +813,16 @@ func parseDepth(raw string, dialect Dialect, st parseState) []Command {
 	if dialect != DialectCmd && (!ps || psInert) {
 		raw, restore = shieldQuotedHeredocBodies(raw)
 	}
+	var calls []string
+	if ps && !psInert {
+		raw, calls = psCallExpressions(raw)
+	}
 	raw, subs, tickSpan := stripSubstitutionsOpts(raw, stripOpts{mark: true, psEscape: ps, psTicks: ps && st.psTicks, psParens: ps})
 	raw = restore(raw)
 	for k := range subs {
 		subs[k] = restore(subs[k])
 	}
+	subs = append(subs, calls...)
 	atLimit := st.depth >= maxUnwrapDepth && len(subs) > 0
 	if atLimit {
 		subs = nil
@@ -809,6 +861,16 @@ func parseDepth(raw string, dialect Dialect, st parseState) []Command {
 	sst.cur, sst.curPos = seq, -1
 	for _, sub := range subs {
 		out = appendSubstitutionUnits(out, parseDepth(sub, dialect, sst), sst.depth)
+		// cmd has no substitution of its own: a backquoted span is the
+		// command of a `for /f "usebackq"` set, which cmd runs through
+		// cmd /c and so under its quote rule (cmdRunLine, review R6-M3).
+		if line, ok := cmdRunLine(sub); ok && dialect == DialectCmd {
+			lst := st
+			lst.cur, lst.curPos = seq, -1
+			var alt []Command
+			appendNestedLine(line, dialect, lst, &alt)
+			out = appendSubstitutionUnits(out, alt, sst.depth)
+		}
 	}
 	if ps && tickSpan && !st.psTicks {
 		out = appendPSTickReading(orig, st, out)
@@ -904,19 +966,55 @@ func appendSubstitutionUnits(out, sub []Command, depth int) []Command {
 // processUnit turns one lexed unit into a Command (plus any nested
 // Commands its payloads unwrap into) and appends them to out.
 func processUnit(u unit, dialect Dialect, st parseState, out *[]Command) {
-	words, defines := stripLeadingKeywords(u.words, dialect)
+	kwWords := u.words
+	if dialect == DialectCmd {
+		var line string
+		if u, line = cmdForCommandUnit(u); line != "" {
+			appendNestedLine(line, dialect, st, out)
+		}
+		kwWords = cmdIfWords(u)
+	}
+	rest, defines := stripLeadingKeywords(kwWords, dialect)
+	words := u.words[len(u.words)-len(rest):]
 	if defines && st.cur != nil {
 		st.cur.definesFunc = true
 	}
 	if len(words) == 0 {
-		return
+		if len(u.redirects) == 0 && len(u.inputs) == 0 {
+			return
+		}
+		// A redirection with no command (`> path`, `>> path`, `X=1 >
+		// path`, `< path`): the shell opens the file all the same (`>`
+		// creates or truncates it), as it does for the null command `:`.
+		// The unit was dropped, so no rule over a redirect target saw it
+		// (S-FMR2 deferred 3, v1.49.2 lane GUARD); it is read as `:` with
+		// the unit's redirections.
+		u.words = append(slices.Clone(u.words), ":")
+		words = []string{":"}
 	}
+	processWords(u, words, dialect, st, out, true)
+}
+
+// processWords builds the Command of a unit whose leading keywords are
+// stripped (words, a suffix of u.words) and its nested, script-block and
+// other units. runners: environment runners are stripped as wrappers
+// (runnerwrappers.go); when one is, the unit is read once more with them
+// kept, as it read before (the runner's own command: `uv run --with x`
+// installs x, secfeed's install reader reads it), so every reader sees
+// both and the stricter verdict wins. That reading is one level down, as
+// the runner's other readings are: a reader of the unit before a pipe
+// stage at the same depth (pipedScript, the fetch-into-interpreter shape)
+// still finds the command the runner runs.
+func processWords(u unit, words []string, dialect Dialect, st parseState, out *[]Command, runners bool) {
 	chdir := wrapperChdir(words, dialect)
-	stripped, wrappers, sudo := stripWrappers(words, dialect)
+	readings := stripWrapperReadings(words, dialect, runners)
+	stripped, wrappers, sudo := readings.rest, readings.wrappers, readings.sudo
+	readings.pathRun = readings.pathRun || u.pathRun
 	if len(stripped) == 0 {
 		// A bare wrapper ("sudo" with nothing after it) — keep the
 		// original words so the unit is still visible.
 		stripped, wrappers, sudo = words, nil, false
+		readings.alts, readings.overflow, readings.runner = nil, false, false
 	}
 	raw := strings.Join(u.words, " ")
 	// stripAssignments and stripWrappers only drop leading words, so the
@@ -947,21 +1045,103 @@ func processUnit(u unit, dialect Dialect, st parseState, out *[]Command) {
 		stdinHeredoc:     u.stdinHeredoc,
 		stdinHeredocs:    u.stdinHeredocs,
 		stdinDup:         u.stdinDup,
-		Env:              unitEnv(u.words, len(stripped)),
+		Env:              unitEnv(u.words, len(stripped), dialect),
 		seq:              st.cur,
 		seqPos:           st.curPos,
 		chdir:            chdir,
 		hadSub:           u.hadSub,
 		lostArgs:         argvLost(u.lost, len(u.words), len(stripped)),
+		subArgs:          argvLost(u.subbed, len(u.words), len(stripped)),
+		lostProgram:      u.progSub || argvLostProgram(u.lost, len(u.words), len(stripped)),
 		procSubIn:        u.procSubIn,
 		procSubSrc:       u.procSubSrc,
+		viaRunner:        readings.runner,
 	}
 	nested := analyzeNested(&cmd, st)
+	if runners {
+		// A shell reading its commands from a pipe producer whose text the
+		// line spells out (pipedshell.go, V1492-GUARD-21).
+		nested = append(nested, pipedShellUnits(&cmd, u, *out, st)...)
+	}
 	// PowerShell script blocks passed as arguments are code too
 	// (psblock.go, T-388); additive to whatever analyzeNested unwrapped.
 	nested = append(nested, unwrapScriptBlocks(&cmd, st)...)
+	alts := runnerAltUnits(&cmd, u, readings, st)
 	*out = append(*out, cmd)
+	// An environment runner starts its command from PATH, where a
+	// PowerShell alias does not apply: `uv run rm -rf $HOME` runs rm.exe,
+	// not Remove-Item. The runner may itself hand the command back to the
+	// shell (gsudo), so both readings are kept and the stricter wins.
+	if readings.pathRun && dialect == DialectPowerShell {
+		if prog := canonicalProgram(stripped[0], dialect); prog != cmd.Base {
+			path := cmd
+			path.Base = prog
+			*out = append(*out, path)
+		}
+	}
+	if readings.runner {
+		processWords(u, words, dialect, st.deeper(), out, false)
+	}
 	*out = append(*out, nested...)
+	// An environment runner whose options the guard cannot read may start
+	// its command elsewhere: each other reading is one more unit, one
+	// level down (runnerwrappers.go).
+	for _, a := range alts {
+		processUnit(a, dialect, st.deeper(), out)
+	}
+	// A PowerShell assignment runs its right-hand side, a foreach its
+	// collection and a hash entry its value: the unit is kept (the
+	// environment rules read `$env:X = ...` from it) and the command is
+	// read as one more unit (statementforms.go, P8 and R6-M2), charged
+	// against the expansion budget (a value holding the next is read in
+	// turn, so an exhausted budget fails CLOSED). The runner-kept reading
+	// (runners false) is the same unit again and does not read it twice.
+	if dialect == DialectPowerShell && runners {
+		// The unit as written first: a hash entry glued to its key
+		// (`b=cmd`) reads as an environment assignment to the keyword
+		// strip. Then from its first command word (`{ $r = cmd`).
+		v, nested, ok := psStatementUnit(u)
+		if !ok && len(words) < len(u.words) {
+			v, nested, ok = psStatementUnit(u.suffix(len(u.words)-len(words), 0))
+		}
+		if ok {
+			vst := st
+			if nested {
+				vst = st.deeper()
+			}
+			why := ""
+			switch {
+			case vst.depth > maxUnwrapDepth:
+				why = unanalyzedNestingLimit
+			case !vst.afford(1):
+				why = unanalyzedExpansionBudget
+			}
+			if why != "" {
+				text := strings.Join(v.words, " ")
+				*out = append(*out, Command{Argv: []string{text}, Raw: text, Dialect: dialect, Depth: st.depth, Unanalyzed: why})
+				return
+			}
+			processUnit(v, dialect, vst, out)
+		}
+	}
+}
+
+// argLostSub reports that a command substitution was stripped out of argv
+// word i, whole or in part (Command.subArgs).
+func (c *Command) argLostSub(i int) bool {
+	return slices.Contains(c.subArgs, i)
+}
+
+// argvLostProgram reports that the word just before argv (stripped with
+// the unit's leading assignments and wrappers) was nothing but a command
+// substitution: the program word the shell runs.
+func argvLostProgram(lost []int, words, n int) bool {
+	for _, p := range lost {
+		if p-(words-n) == -1 {
+			return true
+		}
+	}
+	return false
 }
 
 // argvLost maps a unit's lost-word indices (unit.lost) onto its argv, the
@@ -988,13 +1168,18 @@ func argvLost(lost []int, words, n int) []int {
 // name or a word list, and terminators (`fi`, `done`, `esac`, `}`) end a
 // unit without starting one, so neither kind is stripped (a POSIX function
 // header is dropped whole instead, posixFuncDefHeader). The cmd dialect
-// is absent on purpose: its `if` and `for` take conditions and variables
-// before the command, and its parenthesised blocks already split into
-// units at the lexer.
+// lists only `do` and `else`: its `if` takes a condition before the
+// command (cmdIfConditionLen strips it), its `for` a variable and a set
+// (the lexer splits the parenthesised set into its own unit, so `do` then
+// leads the unit of the command it runs), and its parenthesised blocks
+// already split into units at the lexer. PowerShell's `return` runs the
+// pipeline after it (review P8, v1.49.2 lane GUARD round 6), and so do
+// `throw` and `exit`, the same grammar (review R6-M2, round 7).
 var leadingKeywords = map[Dialect]map[string]bool{
 	DialectPosix: setOf("{", "!", "if", "then", "elif", "else", "while", "until", "do"),
 	DialectPowerShell: setOf("{", "if", "elseif", "else", "while", "do", "until", "try",
-		"finally", "begin", "process", "end"),
+		"finally", "begin", "process", "end", "return", "throw", "exit"),
+	DialectCmd: setOf("do", "else"),
 }
 
 // stripLeadingKeywords drops leading environment assignments, leading
@@ -1003,7 +1188,10 @@ var leadingKeywords = map[Dialect]map[string]bool{
 // word is first, in any order (`if FOO=1 rm ...`, `! { rm ...`, `f() { rm
 // ...`, `function f { g() { rm ...`). defines reports that a header was
 // dropped: the words left are the first command of the function's body,
-// read as if it ran, because the line can call the function.
+// read as if it ran, because the line can call the function. A POSIX
+// `coproc [NAME]` (stripCoproc) and a cmd `if` with its condition
+// (cmdIfConditionLen) lead to a command the same way; a cmd keyword may
+// carry the `@` that turns echo off for one command (`@if`, `@do`).
 func stripLeadingKeywords(words []string, dialect Dialect) (rest []string, defines bool) {
 	kw := leadingKeywords[dialect]
 	posix := dialect == "" || dialect == DialectPosix
@@ -1019,7 +1207,21 @@ func stripLeadingKeywords(words []string, dialect Dialect) (rest []string, defin
 			words, defines = words[n:], true
 			continue
 		}
-		if !kw[strings.ToLower(words[0])] {
+		if posix {
+			var ok bool
+			if words, ok = stripCoproc(words); ok {
+				continue
+			}
+		}
+		w := strings.ToLower(words[0])
+		if dialect == DialectCmd {
+			w = strings.TrimLeft(w, "@")
+			if w == "if" {
+				words = words[cmdIfConditionLen(words):]
+				continue
+			}
+		}
+		if !kw[w] {
 			return words, defines
 		}
 		words = words[1:]
@@ -1090,14 +1292,47 @@ func stripAssignments(words []string) []string {
 // are not assignments and are skipped, so prefix assignments and `env`
 // wrapper operands are both kept, in order, each spelled NAME=value
 // (canonicalAssign).
-func unitEnv(words []string, argvLen int) []string {
+//
+// The two are read by their own rules. A word the shell reads (the prefix
+// in front of the first other word, or a word after a wrapper that takes no
+// assignments, read deny-biased as the shell's) follows bash: NAME+=value
+// appends, NAME[sub]=value names NAME. An operand of a wrapper that takes
+// assignments (wrapperSpec.assignments: env(1), sudo) is the variable the
+// text before its `=` names: `env HOME+=/x cmd` sets one named `HOME+` and
+// `env HOME[0]=/x cmd` one named `HOME[0]`, and HOME is left as it was, so
+// only a plain NAME=value operand names NAME (NODE-F12 follow-up 4, v1.49.2
+// lane GUARD: such a word read as HOME made R-116 deny a line that changes
+// no org-console variable).
+func unitEnv(words []string, argvLen int, dialect Dialect) []string {
 	if argvLen > len(words) {
 		return nil
 	}
 	var env []string
+	prefix := true
+	var operands *wrapperSpec // the assignment-taking wrapper whose operands follow
+	takesValue := false
 	for _, w := range words[:len(words)-argvLen] {
-		if isEnvAssign(w) {
+		if prefix && isEnvAssign(w) {
 			env = append(env, canonicalAssign(w))
+			continue
+		}
+		prefix = false
+		switch {
+		case takesValue:
+			takesValue = false
+		case operands != nil && len(w) > 1 && w[0] == '-':
+			takesValue = operands.argFlags[w]
+		case operands != nil && strings.IndexByte(w, '=') >= 0:
+			if name, _, appends, ok := splitEnvAssign(w); ok && !appends && w[len(name)] == '=' {
+				env = append(env, w)
+			}
+		case isEnvAssign(w):
+			env = append(env, canonicalAssign(w))
+		default:
+			operands = nil
+			if spec, ok := posixWrappers[canonicalBase(w, dialect)]; ok && spec.assignments {
+				operands = &spec
+			}
 		}
 	}
 	return env
@@ -1222,6 +1457,15 @@ type wrapperSpec struct {
 	// ("env FOO=1 cmd"): every word with an `=` before the command,
 	// whatever its name (isWrapperAssign).
 	assignments bool
+	// prefixAssignments marks a wrapper that is also a shell reserved word
+	// in front of a pipeline (bash's `time [-p] [--]`): the pipeline's
+	// command may carry its own prefix assignments, which the shell applies
+	// to it (`time X=1 cmd` runs cmd with X set), so a word that is one
+	// (isEnvAssign) is skipped to find the command. Before this `time
+	// X=1 observer guard disable` took `X=1` as the command and was allowed
+	// (found by lane GUARD, v1.49.2). GNU time would try to run `X=1`; the
+	// keyword reading is the deny-biased one.
+	prefixAssignments bool
 	// lineFlags are flags whose value is a SHELL LINE the wrapper runs
 	// (`flock FILE -c LINE`, `su -c LINE`, `script -c LINE`). A wrapper
 	// that meets one is not stripped: it stays the unit's command and
@@ -1296,8 +1540,8 @@ var posixWrappers = map[string]wrapperSpec{
 		"--on-active", "--on-boot", "--on-startup", "--on-unit-active", "--on-unit-inactive", "--on-calendar",
 		"--timer-property", "--path-property", "--socket-property", "--expand-environment")},
 	// GNU time (/usr/bin/time) takes a format and an output file; the
-	// bash keyword takes only -p.
-	"time":    {argFlags: setOf("-f", "-o", "--format", "--output")},
+	// bash keyword takes only -p, and its pipeline's prefix assignments.
+	"time":    {argFlags: setOf("-f", "-o", "--format", "--output"), prefixAssignments: true},
 	"stdbuf":  {argFlags: setOf("-i", "-o", "-e", "--input", "--output", "--error")},
 	"command": {},
 	"builtin": {},
@@ -1438,13 +1682,45 @@ func isSetarchArch(w string) bool { return setarchArchs[strings.ToLower(w)] }
 // and ALLOWED under cmd, a dialect asymmetry with no defensible
 // reading (measured 2026-07-27; docs/security.md H5).
 //
-// ONLY the privilege wrappers are listed. posixWrappers must NOT be
-// reused wholesale here: cmd's `timeout` is a SLEEP, not a wrapper,
-// and `start` is a launcher with its own syntax (launcher.go).
+// Only the privilege wrappers and `call` are listed. posixWrappers must
+// NOT be reused wholesale here: cmd's `timeout` is a SLEEP, not a wrapper,
+// and `start` is a launcher with its own syntax (launcher.go). `call` runs
+// the command it names (a batch file, a program, a builtin) and returns
+// (v1.49.2 lane GUARD round 4, review R3-S3: `call observer guard approve
+// x` was read as a command named call).
 var cmdWrappers = map[string]wrapperSpec{
 	"sudo":  {assignments: true, argFlags: setOf("-u", "--user")},
 	"doas":  {argFlags: setOf("-u")},
 	"gsudo": {argFlags: setOf("-u", "--user", "-i", "--integrity")},
+	"call":  {},
+}
+
+// cmdPosixWrappers are the POSIX wrappers a cmd line can run as
+// programs: Git for Windows, MSYS2 and Cygwin put coreutils' and
+// util-linux's on PATH (ledger V1492-GUARD-56, v1.49.2 lane GUARD lane-3).
+// `timeout` is left out: System32's timeout.exe, a sleep, comes first on
+// Windows' PATH. The shells' builtins (time, command, builtin, exec) are
+// not programs there.
+var cmdPosixWrappers = setOf("env", "nice", "nohup", "flock", "setsid", "stdbuf")
+
+// cmdWrapperTable is the wrapper table of the cmd dialect: cmdWrappers,
+// then cmdPosixWrappers' POSIX rows.
+var cmdWrapperTable = func() map[string]wrapperSpec {
+	out := maps.Clone(cmdWrappers)
+	for name := range cmdPosixWrappers {
+		if _, ok := out[name]; !ok {
+			out[name] = posixWrappers[name]
+		}
+	}
+	return out
+}()
+
+// wrapperTable returns the wrapper table of dialect.
+func wrapperTable(dialect Dialect) map[string]wrapperSpec {
+	if dialect == DialectCmd {
+		return cmdWrapperTable
+	}
+	return posixWrappers
 }
 
 // privilegeWrappers are the wrappers that set Command.Sudo — the
@@ -1462,27 +1738,63 @@ var privilegeWrappers = map[string]bool{
 // lineTail) is not stripped: it stays the command, and analyzeNested
 // parses its line.
 func stripWrappers(words []string, dialect Dialect) (rest, wrappers []string, sudo bool) {
-	table := posixWrappers
-	if dialect == DialectCmd {
-		table = cmdWrappers
-	}
+	r := stripWrapperReadings(words, dialect, true)
+	return r.rest, r.wrappers, r.sudo
+}
+
+// wrapperReadings is what stripWrapperReadings read off a unit's leading
+// wrappers: the command's argv (rest), the wrappers stripped, whether one
+// escalates, and the other places an environment runner's command may
+// begin (runnerwrappers.go; overflow when there were too many).
+type wrapperReadings struct {
+	rest, wrappers []string
+	sudo           bool
+	alts           []runnerReading
+	overflow       bool
+	// pathRun: an environment runner starts the command from PATH.
+	pathRun bool
+	// runner: an environment runner was stripped.
+	runner bool
+}
+
+// stripWrapperReadings strips a unit's leading wrappers (stripWrappers)
+// and, when runners is set, its environment runners (runnerWrappers, every
+// dialect), keeping the runners' other readings. With runners unset it
+// stops at the first runner, as it did before they were read.
+func stripWrapperReadings(words []string, dialect Dialect, runners bool) wrapperReadings {
+	table := wrapperTable(dialect)
+	var r wrapperReadings
 	for len(words) > 0 {
 		base := canonicalBase(words[0], dialect)
 		spec, ok := table[base]
 		if !ok {
-			break
+			rs, isRunner := runnerSpecFor(base)
+			if !isRunner || !runners {
+				break
+			}
+			ra := readRunnerArgs(words[1:], rs)
+			if !ra.ok || ra.hasLine || ra.tail == nil {
+				break
+			}
+			r.wrappers = append(r.wrappers, base+" "+ra.verb)
+			r.pathRun, r.runner = true, true
+			r.alts = append(r.alts, ra.alts...)
+			r.overflow = r.overflow || ra.overflow
+			words = ra.tail
+			continue
 		}
 		args := readWrapperArgs(words[1:], spec)
 		if args.hasLine {
 			break
 		}
-		wrappers = append(wrappers, base)
+		r.wrappers = append(r.wrappers, base)
 		if privilegeWrappers[base] {
-			sudo = true
+			r.sudo = true
 		}
 		words = args.tail
 	}
-	return words, wrappers, sudo
+	r.rest = words
+	return r
 }
 
 // consumeWrapperArgs skips a wrapper's own flags/operands and returns
@@ -1528,7 +1840,7 @@ func readWrapperArgs(rest []string, spec wrapperSpec) wrapperArgs {
 			default:
 				rest = rest[1:]
 			}
-		case spec.assignments && isWrapperAssign(w):
+		case spec.assignments && isWrapperAssign(w), spec.prefixAssignments && isEnvAssign(w):
 			rest = rest[1:]
 		case spec.leadingOperand && !tookOperand && (spec.operandIf == nil || spec.operandIf(w)):
 			tookOperand = true
@@ -1618,11 +1930,16 @@ func isDecimal(s string) bool {
 // wrapperShellLine returns the shell line a wrapper unit runs
 // (`flock FILE -c LINE`, `su -c LINE`, `watch LINE`), when it runs one.
 func wrapperShellLine(cmd *Command) (string, bool) {
-	if cmd.Dialect == DialectCmd || len(cmd.Argv) < 2 {
+	if len(cmd.Argv) < 2 {
 		return "", false
 	}
-	spec, ok := posixWrappers[cmd.Base]
+	spec, ok := wrapperTable(cmd.Dialect)[cmd.Base]
 	if !ok {
+		// An environment runner's line option (`mise exec -c LINE`).
+		if rs, isRunner := runnerSpecFor(cmd.Base); isRunner {
+			ra := readRunnerArgs(cmd.Argv[1:], rs)
+			return ra.line, ra.ok && ra.hasLine
+		}
 		return "", false
 	}
 	args := readWrapperArgs(cmd.Argv[1:], spec)
@@ -1635,6 +1952,12 @@ func wrapperShellLine(cmd *Command) (string, bool) {
 // unwrapLauncher marks a launched command.
 func unwrapWrapperLine(cmd *Command, line string, st parseState) []Command {
 	nested := unwrapPayload(cmd, line, DialectPosix, "shell", st)
+	if cmd.Dialect == DialectCmd {
+		// A cmd line's wrapper is a POSIX program (Git for Windows, MSYS2)
+		// whose line its own shell runs, but a runner may hand it to
+		// cmd.exe: read it both ways, the stricter kept (V1492-GUARD-56).
+		nested = append(nested, unwrapPayload(cmd, line, DialectCmd, "cmd", st)...)
+	}
 	sudo := cmd.Sudo || privilegeWrappers[cmd.Base]
 	for i := range nested {
 		nested[i].Wrappers = append([]string{cmd.Base}, nested[i].Wrappers...)
@@ -1647,6 +1970,19 @@ func unwrapWrapperLine(cmd *Command, line string, st parseState) []Command {
 // prefix and drive letter stripped, lowercased, known executable
 // extensions stripped, PowerShell aliases resolved within that dialect.
 func canonicalBase(word string, dialect Dialect) string {
+	return canonicalName(word, dialect, true)
+}
+
+// canonicalProgram is canonicalBase for a word started from PATH by
+// another program (an environment runner, runnerwrappers.go): the
+// program's name, never a PowerShell alias.
+func canonicalProgram(word string, dialect Dialect) string {
+	return canonicalName(word, dialect, false)
+}
+
+// canonicalName is canonicalBase, with PowerShell aliases resolved only
+// when aliases is set.
+func canonicalName(word string, dialect Dialect, aliases bool) string {
 	b := word
 	if i := strings.LastIndexAny(b, `/\`); i >= 0 {
 		b = b[i+1:]
@@ -1658,6 +1994,11 @@ func canonicalBase(word string, dialect Dialect) string {
 		b = b[2:]
 	}
 	b = strings.ToLower(b)
+	if dialect == DialectCmd {
+		// cmd's `@` turns echo off for the one command; it is not part
+		// of the program's name (`@observer ...`, `do @rm ...`).
+		b = strings.TrimLeft(b, "@")
+	}
 	hadExt := false
 	for _, ext := range [...]string{".exe", ".com", ".bat", ".cmd"} {
 		if t, ok := strings.CutSuffix(b, ext); ok {
@@ -1667,7 +2008,7 @@ func canonicalBase(word string, dialect Dialect) string {
 	// A word naming an executable file is never a PowerShell alias:
 	// PowerShell resolves aliases for bare names only, and `curl.exe` is
 	// the real curl, not Invoke-WebRequest (FR-SEC-10, review 2026-11-22).
-	if dialect == DialectPowerShell && !hadExt {
+	if dialect == DialectPowerShell && !hadExt && aliases {
 		if canon, ok := psAliases[b]; ok {
 			return canon
 		}
@@ -1752,6 +2093,21 @@ func analyzeNested(cmd *Command, st parseState) []Command {
 			return nil
 		}
 		return unwrapPayload(cmd, strings.Join(cmd.Argv[1:], " "), cmd.Dialect, "shell", st)
+	case cmd.Base == "trap" && cmd.Dialect != DialectPowerShell && cmd.Dialect != DialectCmd:
+		// The trap's action is a shell line run when the signal comes
+		// (statementforms.go, P8).
+		payload, ok := trapPayload(cmd)
+		if !ok {
+			return nil
+		}
+		return unwrapPayload(cmd, payload, cmd.Dialect, "shell", st)
+	case len(execArgvRanges(cmd)) > 0:
+		// find -exec / fd -x run their argv per result, like xargs.
+		var out []Command
+		for _, r := range execArgvRanges(cmd) {
+			out = append(out, unwrapArgvRange(cmd, r[0], r[1], st)...)
+		}
+		return out
 	case cmd.Base == "invoke-expression" || cmd.Base == "iex":
 		// PowerShell's eval. `iex` canonicalizes to
 		// `invoke-expression` only in the PowerShell dialect, so the
@@ -1776,6 +2132,9 @@ func analyzeNested(cmd *Command, st parseState) []Command {
 		}
 		return unwrapPayload(cmd, payload, DialectCmd, "cmd", st)
 	default:
+		if line, ok := npmCallLine(cmd); ok {
+			return unwrapNpmCallLine(cmd, line, st)
+		}
 		if line, ok := wrapperShellLine(cmd); ok {
 			return unwrapWrapperLine(cmd, line, st)
 		}
@@ -1786,6 +2145,29 @@ func analyzeNested(cmd *Command, st parseState) []Command {
 		}
 		return nil
 	}
+}
+
+// appendNestedLine parses line, a command line another reading of the unit
+// or line at st runs, one level down (as unwrapPayload does a payload) and
+// appends its units to out. The depth limit and the expansion budget fail
+// closed: a unit carrying the text and the reason is appended instead.
+func appendNestedLine(line string, dialect Dialect, st parseState, out *[]Command) {
+	why := ""
+	switch {
+	case st.depth >= maxUnwrapDepth:
+		why = unanalyzedNestingLimit
+	case !st.afford(1):
+		why = unanalyzedExpansionBudget
+	}
+	if why != "" {
+		text := strings.TrimSpace(line)
+		if text == "" {
+			text = line
+		}
+		*out = append(*out, Command{Argv: []string{text}, Raw: text, Dialect: dialect, Depth: st.depth, Unanalyzed: why})
+		return
+	}
+	*out = append(*out, parseDepth(line, dialect, st.deeper())...)
 }
 
 // unwrapPayload either recursively parses a nested payload under the
@@ -2435,12 +2817,18 @@ type ptoken struct {
 	// separate list from lit because a double-quoted '$' still expands
 	// while a double-quoted brace is plain text.
 	qbr []int
+	// qopen lists the byte offsets in text where a quoted string (single,
+	// double or a PowerShell here-string) opened: a PowerShell right-hand
+	// side that starts at one is a string expression, not a command
+	// (psAssignmentUnit).
+	qopen []int
 	// subWord marks a word that was nothing but command substitutions
 	// (`$(x)`, `"$(x)"`): its text is empty and its value unknown (NF-2).
 	// synth marks the empty word the lexer made for an UNQUOTED one, which
 	// used to leave no word at all (NF-6); buildUnits keeps it only in
-	// argument position.
-	subWord, synth bool
+	// argument position. partSub marks a word a substitution was stripped
+	// out of, whole or in part (`x$(y)z`): its text holds the rest.
+	subWord, synth, partSub bool
 }
 
 // lexSpec parametrizes lexLine per dialect.
@@ -2515,6 +2903,8 @@ type lexer struct {
 	lits []int
 	// qbr collects the current word's quoted-brace offsets (ptoken.qbr).
 	qbr []int
+	// qopen collects the current word's quote-open offsets (ptoken.qopen).
+	qopen []int
 	// sub records a substitution marker read into the current word
 	// (ptoken.subWord).
 	sub bool
@@ -2530,14 +2920,14 @@ func (lx *lexer) flush() {
 			// A whole unquoted word that was a command substitution: it
 			// keeps its place as an empty word, as the quoted `"$(x)"`
 			// always did (NF-2, NF-6).
-			lx.toks = append(lx.toks, ptoken{subWord: true, synth: true})
+			lx.toks = append(lx.toks, ptoken{subWord: true, synth: true, partSub: true})
 		}
 		return
 	}
 	w := lx.cur.String()
-	lits, qbr := lx.lits, lx.qbr
+	lits, qbr, qopen := lx.lits, lx.qbr, lx.qopen
 	lx.cur.Reset()
-	lx.lits, lx.qbr = nil, nil
+	lx.lits, lx.qbr, lx.qopen = nil, nil, nil
 	lx.has = false
 	lx.digit = false
 	if lx.spec.stopParse && w == "--%" {
@@ -2553,7 +2943,7 @@ func (lx *lexer) flush() {
 		lx.i = len(lx.src)
 		return
 	}
-	lx.toks = append(lx.toks, ptoken{text: w, lit: lits, qbr: qbr, subWord: sub && lx.lostValue(w)})
+	lx.toks = append(lx.toks, ptoken{text: w, lit: lits, qbr: qbr, qopen: qopen, subWord: sub && lx.lostValue(w), partSub: sub})
 }
 
 // lostValue reports whether a word that read a substitution marker is
@@ -2641,9 +3031,11 @@ func (lx *lexer) run() {
 			// consumed: a PowerShell here-string (one quoted word) or
 			// comment, or a POSIX `$'...'` / `$"`
 		case spec.singleQuote && c == '\'':
+			lx.qopen = append(lx.qopen, lx.cur.Len())
 			lx.inS, lx.has = true, true
 			lx.i++
 		case c == '"':
+			lx.qopen = append(lx.qopen, lx.cur.Len())
 			lx.inD, lx.has = true, true
 			lx.i++
 		case spec.escape != 0 && c == spec.escape:
@@ -2843,6 +3235,13 @@ func (lx *lexer) scanAmp() {
 		lx.i += 2
 		lx.op(">")
 	default:
+		lx.flush()
+		if n := len(lx.toks); lx.spec.psSyntax && n > 0 && lx.toks[n-1].op && lx.toks[n-1].text == "|" {
+			// `| & Remove-Item`: the call operator after a pipe starts the
+			// piped stage; it does not end the pipeline (V1492-GUARD-61).
+			lx.i++
+			return
+		}
 		lx.op(";")
 		lx.i++
 	}
@@ -2864,20 +3263,23 @@ func (lx *lexer) redirFD() string {
 		return ""
 	}
 	lx.cur.Reset()
-	lx.lits, lx.qbr = nil, nil
+	lx.lits, lx.qbr, lx.qopen = nil, nil, nil
 	lx.has = false
 	lx.digit = false
 	return w
 }
 
-// scanRedirect handles '>': ">>", ">", and fd-duplication forms
+// scanRedirect handles '>': ">>", ">", ">|" and fd-duplication forms
 // (">&2"), dropping a descriptor prefix ("2>", "{fd}>", redirFD) from the
 // pending word.
 func (lx *lexer) scanRedirect() {
 	s := lx.src
 	lx.redirFD()
 	lx.i++
-	if lx.i < len(s) && s[lx.i] == '>' {
+	if lx.i < len(s) && (s[lx.i] == '>' || s[lx.i] == '|') {
+		// ">>" appends; ">|" truncates even under noclobber. Before ">|"
+		// was read, its "|" was a pipe and the file the command after it
+		// (S-FMR2 deferred 3, v1.49.2 lane GUARD).
 		lx.i++
 	}
 	if lx.i < len(s) && s[lx.i] == '&' {
@@ -3073,7 +3475,9 @@ func buildUnits(toks []ptoken, bodies []heredocBody) []unit {
 			// An unquoted substitution standing as the command word or
 			// as a redirect operand keeps its old reading: no word. A
 			// here-string that is one is recorded as an empty word (its
-			// text is unknown: no JSON value).
+			// text is unknown: no JSON value). One standing as the
+			// command word is recorded (unit.progSub): the next word is
+			// then an argument of a program the guard cannot name.
 			pend.takeSubstitution(&cur)
 			continue
 		}
@@ -3083,9 +3487,13 @@ func buildUnits(toks []ptoken, bodies []heredocBody) []unit {
 		if t.subWord {
 			cur.lost = append(cur.lost, len(cur.words))
 		}
+		if t.partSub {
+			cur.subbed = append(cur.subbed, len(cur.words))
+		}
 		cur.words = append(cur.words, t.text)
 		cur.lits = append(cur.lits, t.lit)
 		cur.qbr = append(cur.qbr, t.qbr)
+		cur.qopen = append(cur.qopen, t.qopen)
 	}
 	flush()
 	return units
@@ -3132,13 +3540,18 @@ func (p *pendingOperands) take(u *unit, word string) bool {
 	return true
 }
 
-// takeSubstitution handles an unquoted command substitution in operand
-// position: a pending here-string records it as an empty word; any other
-// pending operator keeps waiting for the next word, as before.
+// takeSubstitution handles an unquoted command substitution that
+// buildUnits gives no word: a pending here-string records it as an empty
+// word; any other pending operator keeps waiting for the next word, as
+// before; with none pending it stood as the command word, which the unit
+// records (unit.progSub).
 func (p *pendingOperands) takeSubstitution(u *unit) {
-	if p.here {
+	switch {
+	case p.here:
 		u.herestrings = append(u.herestrings, "")
 		p.here = false
+	case !p.any():
+		u.progSub = true
 	}
 }
 
@@ -3204,6 +3617,9 @@ func stripSubstitutionsOpts(s string, o stripOpts) (string, []string, bool) {
 		c := s[i]
 		// argParen: the byte opens a PowerShell argument (NF-1, psArgScan).
 		argParen := args != nil && !inS && !inD && args.step(s, i)
+		// `@(...)`, `[void](...)`: the text is kept and the pipeline
+		// inside is read as one more line (psExprOpener).
+		st.takeExpr(args, i)
 		switch {
 		case inS:
 			st.out.WriteByte(c)
@@ -3257,6 +3673,33 @@ type stripScan struct {
 	out      strings.Builder
 	subs     []string
 	tickSpan bool
+	// taken is the end of the outermost expression parenthesis taken so
+	// far (takeExprSub). Its text stays on the line, so the scan goes on
+	// through it, but what it holds is read when its pipeline is read as
+	// its own line (keep).
+	taken int
+}
+
+// keep appends sub, found at s[i], to the substitutions to read, unless it
+// lies inside an expression parenthesis already taken: that one's own
+// line holds it and reads it there. Reading it here too made each nested
+// level read every level inside it again, which is exponential in the
+// nesting depth (`@(@(@(...)))`, review R6-M6, v1.49.2 lane GUARD round
+// 7); now each substitution is read once.
+func (st *stripScan) keep(i int, sub ...string) {
+	if i < st.taken {
+		return
+	}
+	st.subs = append(st.subs, sub...)
+}
+
+// takeExpr keeps the pipeline of an expression parenthesis that opens at
+// s[i] (psArgScan.takeExprSub) as one more line, and records its end.
+func (st *stripScan) takeExpr(args *psArgScan, i int) {
+	if j, ok := args.takeExprSub(st.s, i); ok {
+		st.keep(i, st.s[i+1:j])
+		st.taken = max(st.taken, j)
+	}
 }
 
 // opensDollarQuote reports a POSIX `$` run at s[i] that a quote follows
@@ -3286,7 +3729,7 @@ func (st *stripScan) hereString(i int) int {
 	st.out.WriteString(s[i:bs])
 	st.out.WriteString(body)
 	st.out.WriteString(s[be:next])
-	st.subs = append(st.subs, bsubs...)
+	st.keep(i, bsubs...)
 	st.tickSpan = st.tickSpan || bt
 	return next
 }
@@ -3324,7 +3767,7 @@ func (st *stripScan) tickSpanAt(i int) int {
 		st.out.WriteByte(s[i])
 		return i + 1
 	}
-	st.subs = append(st.subs, s[i+1:i+1+j])
+	st.keep(i, s[i+1:i+1+j])
 	st.tickSpan = true
 	st.mark()
 	return i + 1 + j + 1
@@ -3341,7 +3784,7 @@ func (st *stripScan) parenArg(i int) (next int, ok bool) {
 		st.out.WriteByte(st.s[i])
 		return i + 1, false
 	}
-	st.subs = append(st.subs, st.s[i+1:j])
+	st.keep(i, st.s[i+1:j])
 	st.mark()
 	return j + 1, true
 }
@@ -3365,7 +3808,7 @@ func (st *stripScan) dollarParen(i int) int {
 		st.out.WriteByte(s[i])
 		return i + 1
 	}
-	st.subs = append(st.subs, s[i+2:j-1])
+	st.keep(i, s[i+2:j-1])
 	st.mark()
 	return j
 }

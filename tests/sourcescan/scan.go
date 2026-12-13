@@ -174,14 +174,18 @@ var keystoreServiceMark = []byte(`bo-`)
 var keystoreService = regexp.MustCompile(`(?i)(KeystoreService|ServiceName|KeychainID)\b[^"\n]*"(sbo-[a-z0-9-]+-v[0-9]+)"`)
 
 // KeystoreServices scans cmd/ and internal/ under root (no test file, no
-// path holding "orgserver") for declared keychain service names and returns
+// path holding "orgserver", nothing under cmd/observer-cloud: the server
+// binaries' own keychain entries, such as the observer-cloud staff CLI's
+// session, are not the observer binary's to list or uninstall) for declared
+// keychain service names and returns
 // one row per service: the name and the last file (module-relative, in
 // walk order) that declares it. Sorted by name.
 func KeystoreServices(root string) ([][]string, error) {
 	seen := map[string]string{}
 	for _, dir := range []string{"cmd", "internal"} {
 		_ = filepath.WalkDir(filepath.Join(root, dir), func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || strings.Contains(p, "orgserver") {
+			if err != nil || d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") || strings.Contains(p, "orgserver") ||
+				strings.Contains(filepath.ToSlash(p), "cmd/observer-cloud/") {
 				return nil
 			}
 			b, rerr := os.ReadFile(p) //nolint:gosec // G304: the repository's own sources

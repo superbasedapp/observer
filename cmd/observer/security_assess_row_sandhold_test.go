@@ -32,6 +32,8 @@ type shEdgeNode struct {
 	// names one is answered 400 in the node's own words.
 	refuse []string
 	puts   []shEdgePut
+	// secretsStatus, when set, is the status the secret list answers with (and no list).
+	secretsStatus int
 }
 
 type shEdgePut struct {
@@ -56,6 +58,9 @@ func (n *shEdgeNode) client(t *testing.T) *sandhold.Client {
 				list = append(list, p)
 			}
 			_ = json.NewEncoder(w).Encode(list)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/secrets" && n.secretsStatus != 0:
+			w.WriteHeader(n.secretsStatus)
+			_, _ = io.WriteString(w, `{"error":"the secret list is not available"}`)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/secrets":
 			_ = json.NewEncoder(w).Encode(map[string]any{"secrets": n.secrets})
 		case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/profiles/"):
@@ -158,6 +163,61 @@ func TestSandholdBoxSetupFactsReadsTheProfilesAsThePlanNeedsThem(t *testing.T) {
 		if f.SecretExists || f.Profile.Exists || len(f.Linked) != 0 {
 			t.Fatalf("provider %s has a key or a profile on a node with neither: %+v", id, f)
 		}
+	}
+}
+
+// TestSandholdBoxSetupFactsReturnsAFailedSecretList: a secret list that failed is not an
+// empty one. The words become the setup's ReviewErr and the keys stay unread, so a plan
+// that holds the model review is refused (box_setup_unreadable) instead of reading every
+// key as absent; the profiles still read, and a plan with no review is not refused for it.
+// A node with no secrets route at all has no keys, and that is still read as none.
+func TestSandholdBoxSetupFactsReturnsAFailedSecretList(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		wantErr bool
+	}{
+		{"a node error", http.StatusInternalServerError, true},
+		{"signed out", http.StatusUnauthorized, true},
+		{"not allowed to list them", http.StatusForbidden, true},
+		{"no secrets route", http.StatusNotFound, false},
+		{"route not allowed", http.StatusMethodNotAllowed, false},
+		{"route not implemented", http.StatusNotImplemented, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := &shEdgeNode{
+				profiles: map[string]map[string]any{
+					secassess.BoxProfileRun: shEdgeProfile(secassess.BoxProfileRun, "2Gi", []string{"proxy.golang.org"}, nil),
+				},
+				secretsStatus: tc.status,
+			}
+			facts, err := sandholdBoxSetup{c: n.client(t)}.Facts(context.Background())
+			if err != nil {
+				t.Fatalf("the secret list is the review's alone, so its failure is not the setup's: %v", err)
+			}
+			if tc.wantErr {
+				// The keys are unread (never read as absent) and the plan that holds the
+				// review is refused with the words; the profiles still read.
+				if !strings.Contains(facts.ReviewErr, "read the sandbox's secrets") || len(facts.Review) != 0 {
+					t.Fatalf("a failed secret list was read as no keys: facts = %+v", facts)
+				}
+				if !facts.Offered || !facts.Run.Exists {
+					t.Errorf("the profiles were not read beside the failed secret list: %+v", facts)
+				}
+				return
+			}
+			if facts.ReviewErr != "" {
+				t.Fatalf("a node with no secrets route is not an unreadable setup: %q", facts.ReviewErr)
+			}
+			if !facts.Offered || !facts.Run.Exists {
+				t.Errorf("the profiles were not read: %+v", facts)
+			}
+			for id, f := range facts.Review {
+				if f.SecretExists {
+					t.Errorf("provider %s reads as having a key on a node with no secret list", id)
+				}
+			}
+		})
 	}
 }
 

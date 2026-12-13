@@ -28,6 +28,46 @@ const (
 	OSVScannerLinuxAMD64  = "ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108"
 )
 
+// OSVScannerAsset is one pinned osv-scanner release binary the guided install
+// downloads (v1.49.2: D-766 lifted by the operator, so Observer installs the pinned
+// release itself on a person's accept): the asset's name on the vendor's release,
+// its sha256, which fixes the bytes, and a cap on the download's size.
+type OSVScannerAsset struct {
+	GOOS, GOARCH string
+	// Name is the asset's file name on the release (osv-scanner_linux_amd64).
+	Name string
+	// SHA256 is the reviewed digest (lowercase hex).
+	SHA256 string
+	// MaxBytes caps the download; the sha256 is the check of the bytes.
+	MaxBytes int64
+	// About is the size the consent names (JSP-8's measurement).
+	About string
+}
+
+// URL is the asset's download address on the vendor's release.
+func (a OSVScannerAsset) URL() string {
+	return "https://github.com/google/osv-scanner/releases/download/v" + OSVScannerMinVersion + "/" + a.Name
+}
+
+// osvScannerAssets is the pin table, one row per platform the guided install
+// offers. linux amd64 is the build a box runs; another platform joins with its own
+// reviewed digest (the vendor's osv-scanner_SHA256SUMS), never a digest read at
+// install time.
+var osvScannerAssets = []OSVScannerAsset{
+	{GOOS: "linux", GOARCH: "amd64", Name: "osv-scanner_linux_amd64", SHA256: OSVScannerLinuxAMD64, MaxBytes: 80 << 20, About: "about 58 MB"},
+}
+
+// OSVScannerAssetFor is the pinned asset of a platform, false when the guided
+// install offers none there.
+func OSVScannerAssetFor(goos, goarch string) (OSVScannerAsset, bool) {
+	for _, a := range osvScannerAssets {
+		if a.GOOS == goos && a.GOARCH == goarch {
+			return a, true
+		}
+	}
+	return OSVScannerAsset{}, false
+}
+
 // NotIsolatedPrefix starts the run note of a SCALIBR child that ran
 // without an isolation provider (ledger SECP-8: the child then has the
 // network); the CLI labels such a run "not isolated".

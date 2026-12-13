@@ -155,9 +155,10 @@ crash reports are sent: your sessions leave your computer only when you connect.
 not signed in to SuperBased Cloud, usage telemetry is on by default: after a one-time notice,
 superbased sends content-free usage counts (counts, sizes and timings; never text, code or file
 paths) to cloud.superbased.app about every 15 minutes. A computer signed in to SuperBased Cloud
-sends it only after you consent, and its install id comes from the same device key as the sign-in,
-so the two can be connected. Leaving it on helps us improve superbased, and where the
-telemetry server offers it you can see and compare your linked machines there. To turn it off,
+sends it only after you consent. From version 1.49.2 the install id comes from a key this computer
+makes only for usage telemetry, so it shares no identifier with a SuperBased Cloud sign-in on the
+same computer. Leaving it on helps us improve superbased, and where the telemetry server offers it
+you can link your machines. To turn it off,
 use the switch in Settings, Account, run `observer telemetry consent off`, or start Observer with
 `OBSERVER_TELEMETRY=off`. superbased stores paths, commands and short excerpts, scrubs secrets before writing, and
 binds the proxy and dashboard to `127.0.0.1` by default. The proxy forwards your own requests,

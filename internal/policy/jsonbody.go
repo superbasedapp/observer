@@ -308,8 +308,13 @@ func jsonStringJudged(judge func(string) bool) func(*jsonNode) bool {
 // top-level member key (as encoding/json matches it) is present and every
 // occurrence of it is the boolean true. Anything else, an undecodable
 // body, a duplicate that is not true, the key nested in another field or
-// spelled in a header, is false.
+// spelled in a header, is false; so is a curl unit whose request may carry
+// another body than its line spells out (curlBodyMayDiffer: --next, -G,
+// --request-target, a Content-Length or Transfer-Encoding header).
 func bodyTopLevelTrue(cmd *Command, key string) bool {
+	if curlBodyMayDiffer(cmd) {
+		return false
+	}
 	if bodyTextExpands(cmd) {
 		// The shell may turn the text into another body (`"$X"` or a
 		// substitution can add a later "dry_run": false, which the

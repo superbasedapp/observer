@@ -24,8 +24,15 @@ import (
 //     started with some earlier environment, so this launch's proxy route
 //     (OPENAI_BASE_URL, the Zen lane in OPENCODE_CONFIG_CONTENT) would not
 //     apply. --standalone runs a private server as this launch's own child.
+//     The root `opencode` command declares it in 2.4.3 and 2.5.1 (read from
+//     the published @opencode/cli-linux-x64 binaries, 2026-12-11, fork review
+//     NIT: its params spread the {standalone, server} pair, "Run with a
+//     private server instead of the background service"); not run live.
 //
 // OpenCode 1 (opencode-ai, 1.19.6 and earlier) keeps its argv unchanged.
+// The launcher asks the binary its version once per launch
+// (opencodeVersionOf, at most opencodeVersionTimeout) and passes the major
+// version to both the Zen key check and opencodeAdaptV2.
 
 // opencodeSubcommands are OpenCode 2's verbs (`opencode --help`, 2.4.3): a
 // launch that names one is not the interactive interface.
@@ -49,9 +56,18 @@ func opencodeMajor(version string) int {
 	return n
 }
 
+// opencodeVersionTimeout bounds the one `opencode --version` a launch runs.
+// A warm answer takes well under a second, but a first start of OpenCode 2
+// on a slow disk can take several, and a probe that runs out reads as an
+// unknown version (major 0): the key check then reads config as OpenCode 2
+// does, the wider of the two, but the OpenCode 2 argv rules are not applied.
+// So the bound stays generous (v1.49.2 round 2, review NIT); it only costs
+// time when the binary hangs.
+const opencodeVersionTimeout = 15 * time.Second
+
 // opencodeVersionOf asks the binary its version (a seam for tests).
 var opencodeVersionOf = func(bin string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), opencodeVersionTimeout)
 	defer cancel()
 	out, _ := exec.CommandContext(ctx, bin, "--version").Output() //nolint:gosec // the resolved tool binary
 	return string(out)
@@ -125,10 +141,10 @@ func opencodeWithModel(env []string, model string, launcherSet bool) (out []stri
 }
 
 // opencodeAdaptV2 applies the OpenCode 2 rules to a launch's argv and env
-// (a no-op for OpenCode 1). launcherSet says the launcher wrote
-// OPENCODE_CONFIG_CONTENT itself (the Zen route).
-func opencodeAdaptV2(bin string, args, env []string, launcherSet bool, stderr io.Writer) ([]string, []string) {
-	if opencodeMajor(opencodeVersionOf(bin)) < 2 {
+// (a no-op for OpenCode 1 or an unknown version, major < 2). launcherSet says
+// the launcher wrote OPENCODE_CONFIG_CONTENT itself (the Zen route).
+func opencodeAdaptV2(major int, args, env []string, launcherSet bool, stderr io.Writer) ([]string, []string) {
+	if major < 2 {
 		return args, env
 	}
 	args, model := opencodeV2Args(args)

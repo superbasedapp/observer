@@ -17,6 +17,7 @@ func TestSelectSourceTable(t *testing.T) {
 		want Source
 	}{
 		{"individual node", Facts{HavePolicy: true, Live: true, Authorized: true}, SourceLocal},
+		{"the developer's own organization decides locally", with(live, func(f *Facts) { f.OwnerManaged = true; f.HavePolicy = true }), SourceLocal},
 		{"offboarded or expired managed grant goes dormant (row 11)", with(live, func(f *Facts) { f.Live = false; f.HavePolicy = true }), SourceDormant},
 		{"live grant without components.govern", with(live, func(f *Facts) { f.Authorized = false; f.HavePolicy = true }), SourceUnauthorized},
 		{"current verified policy", with(live, func(f *Facts) { f.HavePolicy = true; f.HaveLastKnownGood = true; f.HaveInitial = true }), SourcePolicy},

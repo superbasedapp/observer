@@ -59,9 +59,18 @@ func NormalizeHost(h string) string {
 // (Handler) enforces. It is built once per Handler() call from the
 // already-normalized configured hosts.
 func (s *Server) canonicalHostRules() []hostRule {
+	// Private fork: the telemetry lane's pages call /v1 on their own origin,
+	// so they live on the API host too (telemetry.go). With the lane off they
+	// are not mounted and the rules are inert, as before the lane merged.
+	laneHost := ""
+	if s.telemetryLane {
+		laneHost = s.apiHost
+	}
 	return []hostRule{
 		{prefix: "/portal", host: s.portalHost},
 		{prefix: "/v1", host: s.apiHost},
+		{prefix: "/me", host: laneHost},
+		{prefix: "/machines", host: laneHost},
 		// Getting started v2: the approve and verify URLs redirect into the
 		// console, so they belong to the portal host (connect.go).
 		{prefix: "/connect", host: s.portalHost},

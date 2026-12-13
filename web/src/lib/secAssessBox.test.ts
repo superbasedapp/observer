@@ -71,6 +71,7 @@ import {
   boxStepChoices,
   boxStepLine,
   boxStepsAfterToggle,
+  boxUnscannedOf,
   boxUploadLine,
   type BoxForm,
   type BoxPlan,
@@ -324,6 +325,18 @@ test("how a run ended says why, counts what was reported and names a result the 
   assert.match(boxEndLine(boxRun({ unwritable: 3 })), /3 could not be written to the result files/);
   assert.match(boxEndLine(boxRun({ checkpoint_lost: true })), /checkpoint was too large/);
   assert.match(boxEndLine(boxRun({ phase: "running" })), /Stop ends the run, deletes the box/);
+});
+
+test("a run with files that were not unpacked says its assessment is incomplete; a run with none says nothing new", () => {
+  const none = boxRun();
+  assert.equal(boxUnscannedOf(none), null);
+  assert.equal(boxUnscannedOf(boxRun({ unscanned: { total: 0, words: "", files: [] } })), null);
+  assert.doesNotMatch(boxEndLine(none), /incomplete/);
+  const u = { total: 2, words: "The assessment is incomplete: 2 files of the repository were not scanned.", files: [{ name: "a<U+005C>b.py", why: "its name holds a backslash" }] };
+  assert.deepEqual(boxUnscannedOf(boxRun({ unscanned: u })), u);
+  assert.match(boxEndLine(boxRun({ unscanned: u })), /The assessment is incomplete\.$/);
+  // A run still going does not claim it.
+  assert.doesNotMatch(boxEndLine(boxRun({ phase: "running", unscanned: u })), /incomplete/);
 });
 
 test("a count of findings is never printed as zero for a step that gave no answer (BX-2)", () => {

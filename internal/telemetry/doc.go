@@ -16,6 +16,12 @@
 // The server's consent floor (GET /v1/consent/config) can only DOWNGRADE
 // what a node sends, never upgrade — enforced here, not by trust.
 //
+// Purity (TEL-S9): this package holds no SQL and no HTTP client. Every read
+// and write of the node database goes through the Store seam (seam.go),
+// implemented by internal/store.TelemetryStore and injected at
+// NewCollector; the self-hosted reporter transport lives in
+// internal/telemetry/reporterhttp. imports_test.go pins both.
+//
 // Privacy shape: every field in a derived event is a closed-vocabulary
 // string, a count, or a duration — there is no free-text field in the base
 // tier by construction. Deep-tier events are only derived from data the

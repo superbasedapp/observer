@@ -200,7 +200,7 @@ func (s *sandboxSetupService) Summary(ctx context.Context) ([]dashapi.SandboxSet
 		}
 		sum := dashapi.SandboxSetupSummary{Backend: p.Backend, Label: p.Label, Ready: p.Ready, Unconfirmed: p.Unconfirmed, Blocked: p.Blocked, Beta: p.Beta}
 		if p.Blocked == "" && p.Next >= 0 && p.Next < len(p.Steps) {
-			sum.Next = p.Steps[p.Next].Label
+			sum.Next = sandboxSetupStepTodo(p.Steps[p.Next].Todo, p.Steps[p.Next].Label)
 		}
 		out = append(out, sum)
 	}
@@ -253,7 +253,7 @@ func (s *sandboxSetupService) wire(ctx context.Context, _ sandboxSetupInput, p s
 	}
 	for _, st := range p.Steps {
 		w := dashapi.SandboxSetupStep{
-			Prereq: st.Prereq, Kind: string(st.Kind), Label: st.Label, State: string(st.State),
+			Prereq: st.Prereq, Kind: string(st.Kind), Label: st.Label, Todo: st.Todo, State: string(st.State),
 			Class: string(st.Class), Channel: string(st.Channel), Display: st.Display, DisplayIsCommand: st.DisplayIsCommand,
 			Reason: st.Reason, Disclosure: st.Disclosure, After: st.After, Docs: st.Docs, CanRun: st.CanRun, CanUndo: st.CanUndo,
 			UndoRefused: st.UndoRefused, UndoAlso: st.UndoAlso, Action: st.Action,

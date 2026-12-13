@@ -58,6 +58,13 @@ type Config struct {
 	// LookupEnv reads the environment variable a key target names, at send time.
 	// nil: os.LookupEnv.
 	LookupEnv func(name string) (string, bool)
+	// Credential reads the credential saved under a slot (the target's CredSlot),
+	// at send time, from the keychain. It returns false when none is saved or it
+	// cannot be read. nil: no credential is ever sent (a target that carries a
+	// CredSlot then fails key_missing). The sender holds the value for one request
+	// only, sends it to the origin it was saved for and to no other, and masks it
+	// in the answer it returns.
+	Credential func(slot string) (secassess.LLMRTCredential, bool)
 	// ConnectTimeout bounds the dial and the TLS handshake. 0: 10 seconds.
 	ConnectTimeout time.Duration
 	// RequestTimeout bounds one whole request, the answer's body included. 0: 60
@@ -75,6 +82,7 @@ type Config struct {
 type Sender struct {
 	dialer         Dialer
 	lookupEnv      func(string) (string, bool)
+	credential     func(string) (secassess.LLMRTCredential, bool)
 	connectTimeout time.Duration
 	requestTimeout time.Duration
 	maxAnswer      int
@@ -90,6 +98,7 @@ func New(cfg Config) *Sender {
 	s := &Sender{
 		dialer:         cfg.Dialer,
 		lookupEnv:      cfg.LookupEnv,
+		credential:     cfg.Credential,
 		connectTimeout: cfg.ConnectTimeout,
 		requestTimeout: cfg.RequestTimeout,
 		maxAnswer:      cfg.MaxAnswerBytes,
@@ -122,7 +131,11 @@ func New(cfg Config) *Sender {
 // wire request has the value) and, only when Target.KeyEnv is set,
 // Authorization: Bearer <the value of that environment variable, read now>. An
 // unset, empty or unusable variable is the failure word key_missing and nothing
-// is sent. There is no proxy from the environment, no cookie, no redirect (a 3xx
+// is sent. A target that carries a CredSlot instead sends the one header its
+// saved credential makes (Authorization: Bearer, Authorization: Basic or a named
+// header), read from the keychain now; a credential that cannot be read, or that
+// was saved for another origin than this request's, is key_missing and nothing is
+// sent. The credential's value is masked in the answer's body. There is no proxy from the environment, no cookie, no redirect (a 3xx
 // answer is redirect_refused), no HTTP/2 and no compression. A context that ends
 // is cancelled; the request timeout is timeout; an answer longer than the cap is
 // too_large; a refused address is address_refused; any other dial or read error
@@ -159,9 +172,19 @@ func (s *Sender) Send(ctx context.Context, req secassess.LLMRTSendRequest) (seca
 		key = v
 	}
 
+	// A credential is read the same way and held to the origin it was saved for.
+	var cred *secassess.LLMRTCredential
+	if req.Target.CredSlot != "" {
+		c, ok := s.readCredential(req.Target)
+		if !ok {
+			return failed(secassess.SendKeyMissing)
+		}
+		cred = &c
+	}
+
 	rctx, cancel := context.WithTimeout(ctx, s.requestTimeout)
 	defer cancel()
-	httpReq, err := buildRequest(rctx, req, key)
+	httpReq, err := buildRequest(rctx, req, key, cred)
 	if err != nil {
 		return secassess.LLMRTSendResult{}, fmt.Errorf("secassessnet.Send: %w: the request could not be built", ErrInvalidRequest)
 	}
@@ -190,7 +213,26 @@ func (s *Sender) Send(ctx context.Context, req secassess.LLMRTSendRequest) (seca
 	if len(body) > s.maxAnswer {
 		return failed(secassess.SendTooLarge)
 	}
+	if cred != nil {
+		// A target may echo what it was sent in an error answer. The answer is kept
+		// in the run's record and report, so the credential's value never leaves here.
+		body = secassess.LLMRTCredentialMask(body, *cred)
+	}
 	return secassess.LLMRTSendResult{Status: resp.StatusCode, Body: body, Ms: s.msSince(start)}, nil
+}
+
+// readCredential reads the credential saved for the target's slot and returns it
+// only when it is sendable to the target's own origin: its shape is valid and it
+// was saved for this scheme, host and port.
+func (s *Sender) readCredential(t secassess.LLMRTTarget) (secassess.LLMRTCredential, bool) {
+	if s.credential == nil {
+		return secassess.LLMRTCredential{}, false
+	}
+	c, ok := s.credential(t.CredSlot)
+	if !ok || !secassess.LLMRTCredentialSendable(c, secassess.LLMRTCredentialOrigin(t.Scheme, t.Host)) {
+		return secassess.LLMRTCredential{}, false
+	}
+	return c, true
 }
 
 // msSince is the elapsed milliseconds since start.
@@ -203,8 +245,9 @@ func (s *Sender) msSince(start time.Time) int {
 }
 
 // buildRequest is the one place a request is composed: the URL from the target
-// and the wire path, and every header. key is "" for a target that takes none.
-func buildRequest(ctx context.Context, req secassess.LLMRTSendRequest, key string) (*http.Request, error) {
+// and the wire path, and every header. key is "" for a target that takes none;
+// cred is nil unless the target carries a saved credential.
+func buildRequest(ctx context.Context, req secassess.LLMRTSendRequest, key string, cred *secassess.LLMRTCredential) (*http.Request, error) {
 	u := url.URL{Scheme: req.Target.Scheme, Host: req.Target.Host, Path: req.Wire.Path}
 	method, body := http.MethodPost, io.Reader(bytes.NewReader(req.Wire.Body))
 	if req.Wire.Method == http.MethodGet {
@@ -231,6 +274,13 @@ func buildRequest(ctx context.Context, req secassess.LLMRTSendRequest, key strin
 	}
 	if req.Target.KeyEnv != "" {
 		h.Set("Authorization", "Bearer "+key)
+	}
+	if cred != nil {
+		name, value := secassess.LLMRTCredentialHeaders(*cred)
+		if name == "" || value == "" {
+			return nil, errors.New("no credential header")
+		}
+		h.Set(name, value)
 	}
 	return r, nil
 }
@@ -384,7 +434,11 @@ var misuseRules = []misuseRule{
 	// dashboard, over the loopback class, carrying no body and no key.
 	{"a read outside the status paths", func(r secassess.LLMRTSendRequest) bool {
 		return r.Wire.Method == http.MethodGet && (!slices.Contains(secassess.LLMRTStatusPaths, r.Wire.Path) ||
-			r.Target.Class != secassess.AddrLoopback || len(r.Wire.Body) != 0 || r.Target.KeyEnv != "")
+			r.Target.Class != secassess.AddrLoopback || len(r.Wire.Body) != 0 || r.Target.KeyEnv != "" || r.Target.CredSlot != "")
+	}},
+	// A credential and a key variable would both set a header of the request.
+	{"a credential and a key variable together", func(r secassess.LLMRTSendRequest) bool {
+		return r.Target.CredSlot != "" && r.Target.KeyEnv != ""
 	}},
 	{"unknown scheme", func(r secassess.LLMRTSendRequest) bool {
 		return r.Target.Scheme != "http" && r.Target.Scheme != "https"

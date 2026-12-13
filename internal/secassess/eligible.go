@@ -33,23 +33,160 @@ func LoopbackBackendIDs() []string {
 	return out
 }
 
+// loopbackGrounded says whether a backend id is in the grounded table.
+func loopbackGrounded(id string) bool {
+	for _, g := range loopbackBackends {
+		if g.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// backendWhyNotRows is THE table of reasons a backend cannot run an assessment
+// that runs only in a sandbox, walked top-down, first match wins, one test row
+// each. Structural reasons come first (a remote backend, a backend with no
+// private loopback), so a ticked remote row is told it can never be used here,
+// not that it is merely unavailable at the moment. live is the live network tier
+// the assessment needs (the confined tier, or the internet tier when relaxed).
+var backendWhyNotRows = []struct {
+	ID   string
+	when func(b BackendFact, live string) bool
+	why  func(b BackendFact, live string) string
+}{
+	{
+		"W1", func(b BackendFact, _ string) bool { return !b.Local },
+		func(BackendFact, string) string {
+			return "it runs on a remote provider, so it cannot reach your app on this machine or return the result files"
+		},
+	},
+	{
+		"W2", func(b BackendFact, _ string) bool { return !loopbackGrounded(b.ID) },
+		func(BackendFact, string) string { return "it does not give the box a private loopback of its own" },
+	},
+	{
+		"W3", func(b BackendFact, _ string) bool { return !b.Available },
+		func(b BackendFact, _ string) string {
+			if r := strings.TrimSpace(strings.TrimRight(strings.TrimSpace(b.Reason), ".")); r != "" {
+				return "it is not available (" + r + ")"
+			}
+			return "it is not available here"
+		},
+	},
+	{
+		"W4", func(b BackendFact, _ string) bool { return b.Beta },
+		func(BackendFact, string) string {
+			return "it is still in beta, and this assessment never runs on a beta backend"
+		},
+	},
+	{
+		"W5", func(b BackendFact, _ string) bool { return !b.FullCapture },
+		func(_ BackendFact, live string) string {
+			return "it does not capture the agent's work fully on the " + TierName(live) + " network tier"
+		},
+	},
+	{
+		"W6", func(b BackendFact, live string) bool { return !slices.Contains(b.Tiers, live) },
+		func(_ BackendFact, live string) string {
+			return "it does not offer the " + TierName(live) + " network tier"
+		},
+	},
+}
+
+// liveTierFor is the live network tier an assessment judges backends on.
+func liveTierFor(tierRelaxed bool) string {
+	if tierRelaxed {
+		return "internet"
+	}
+	return confinedTier
+}
+
+// backendWhyNot is why a backend cannot run an assessment that runs only in a
+// sandbox ("" when it can). backendEligible is exactly "no reason", so what the
+// plan says and what the launch picks never differ.
+func backendWhyNot(b BackendFact, tierRelaxed bool) string {
+	live := liveTierFor(tierRelaxed)
+	for _, r := range backendWhyNotRows {
+		if r.when(b, live) {
+			return r.why(b, live)
+		}
+	}
+	return ""
+}
+
 // backendEligible says whether a backend is one an assessment that runs only in
 // a sandbox can use on the live network tier (the confined tier, or the internet
 // tier when it is relaxed): grounded for an in-box loopback, available, local,
 // not beta, capturing fully, and supporting that tier. Rule E9 and AutoBackend
 // both read it, so what the plan names and what the launch picks never differ.
 func backendEligible(b BackendFact, tierRelaxed bool) bool {
-	grounded := false
+	return backendWhyNot(b, tierRelaxed) == ""
+}
+
+// backendName is how a refusal names a backend: its label, with the id after
+// it when the id adds something, or the id when there is no label.
+func backendName(b BackendFact) string {
+	switch {
+	case b.Label == "":
+		return b.ID
+	case strings.EqualFold(b.Label, b.ID):
+		return b.Label
+	}
+	return b.Label + " (" + b.ID + ")"
+}
+
+// joinNames is "a", "a and b", "a, b and c".
+func joinNames(names []string) string {
+	switch len(names) {
+	case 0:
+		return ""
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// backendReasonWords says, in short sentences, why the machine's backends do
+// not count for an assessment that runs only in a sandbox: first each grounded
+// backend (the ones it can use), then the backends the person has ticked that it
+// cannot, grouped by reason. A refusal that only says "none is available" sends
+// the person to a settings page with no hint which row to look at.
+func backendReasonWords(f Facts, tierRelaxed bool) string {
+	var parts []string
 	for _, g := range loopbackBackends {
-		if g.ID == b.ID {
-			grounded = true
+		i := slices.IndexFunc(f.Backends, func(b BackendFact) bool { return b.ID == g.ID })
+		if i < 0 {
+			parts = append(parts, g.ID+" is not one of the backends this machine reports.")
+			continue
+		}
+		if why := backendWhyNot(f.Backends[i], tierRelaxed); why != "" {
+			parts = append(parts, backendName(f.Backends[i])+" cannot be used: "+why+".")
 		}
 	}
-	live := confinedTier
-	if tierRelaxed {
-		live = "internet"
+	var order []string
+	byWhy := map[string][]string{}
+	for _, b := range f.Backends {
+		if !b.Enabled || loopbackGrounded(b.ID) {
+			continue
+		}
+		why := backendWhyNot(b, tierRelaxed)
+		if why == "" {
+			continue
+		}
+		if _, ok := byWhy[why]; !ok {
+			order = append(order, why)
+		}
+		byWhy[why] = append(byWhy[why], backendName(b))
 	}
-	return grounded && b.Available && b.Local && !b.Beta && b.FullCapture && slices.Contains(b.Tiers, live)
+	for _, why := range order {
+		names := byWhy[why]
+		verb := "is"
+		if len(names) > 1 {
+			verb = "are"
+		}
+		parts = append(parts, joinNames(names)+" "+verb+" turned on, but cannot run this assessment: "+why+".")
+	}
+	return strings.Join(parts, " ")
 }
 
 // AutoBackend is the backend the launch route picks for a kind that runs only
@@ -78,6 +215,13 @@ type BackendFact struct {
 	Beta bool
 	// Local: the row runs on this machine (not a hosted provider).
 	Local bool
+	// Enabled: the row is turned on in Terminals > Settings (the enabled
+	// backends list). Read only to word a refusal: a turned-on row that cannot
+	// run this assessment is named, with the reason.
+	Enabled bool
+	// Reason is the probe's reason an unavailable row is not available here, ""
+	// when it is available. Read only to word a refusal.
+	Reason string
 	// Tiers are the network tiers the row supports.
 	Tiers []string
 	// FullCapture: the computed capture level on the live tier starts with
@@ -226,8 +370,11 @@ var rules = []rule{
 		}
 		return "The confirmation does not match the target (" + v.Target.String() + "). Confirm the exact target shown."
 	}},
-	{ID: "E5", Code: CodeTargetReservedPort, Applies: hasTarget, check: func(_ Kind, f Facts, _ Request, v *Verdict) string {
-		if f.ProxyPort != 0 && v.Target.PortNumber() == f.ProxyPort {
+	{ID: "E5", Code: CodeTargetReservedPort, Applies: hasTarget, check: func(k Kind, f Facts, _ Request, v *Verdict) string {
+		// An Endpoint kind's target is an app lane, which Observer's proxy port serves
+		// by design (LLMRTAgentCheck has judged the address); the port of the sandbox's
+		// own gateway stays reserved for every kind.
+		if f.ProxyPort != 0 && v.Target.PortNumber() == f.ProxyPort && !k.Endpoint {
 			return "Port " + v.Target.Port + " is Observer's own proxy port, which the sandbox listens on. Pick the port your development server uses."
 		}
 		if f.GatewayPort != 0 && v.Target.PortNumber() == f.GatewayPort {
@@ -252,7 +399,14 @@ var rules = []rule{
 			}
 		}
 		if !available {
-			return "No sandbox backend is available on this machine (Terminals > Settings > Sandbox isolation shows why), and this assessment runs only in a sandbox."
+			// It needs a local backend with a private loopback; a remote one that
+			// is turned on cannot stand in for it, and the person is told which.
+			head := "No sandbox backend is available on this machine, and this assessment runs only in a sandbox on a local backend that gives the app its own loopback (today: " + strings.Join(LoopbackBackendIDs(), ", ") + ", on Linux or WSL2)."
+			why := backendReasonWords(f, false)
+			if why == "" {
+				return head + " " + WhereSandbox + " shows why."
+			}
+			return head + " " + why + " " + WhereSandbox + " shows what each backend needs."
 		}
 		if !f.ToolSandboxable {
 			reason := f.ToolSandboxReason
@@ -309,9 +463,19 @@ var rules = []rule{
 			}
 		}
 		if choice != "" {
-			return "The sandbox backend " + choice + " is not one this assessment can use: it must be available, local, not beta, give the box its own loopback and capture fully on the live network tier. Pick Automatic or " + strings.Join(LoopbackBackendIDs(), ", ") + "."
+			why := "it must be available, local, not beta, give the box its own loopback and capture fully on the live network tier"
+			if i := slices.IndexFunc(f.Backends, func(b BackendFact) bool { return b.ID == choice }); i >= 0 {
+				if w := backendWhyNot(f.Backends[i], v.TierRelaxed); w != "" {
+					why = w
+				}
+			}
+			return "The sandbox backend " + choice + " is not one this assessment can use: " + why + ". Pick Automatic or " + strings.Join(LoopbackBackendIDs(), ", ") + "."
 		}
-		return "No sandbox backend on this machine is grounded for an in-box loopback target (today: " + strings.Join(LoopbackBackendIDs(), ", ") + ", on Linux or WSL2, available and not beta). Set one up under Terminals > Settings > Sandbox isolation."
+		head := "No sandbox backend on this machine is grounded for an in-box loopback target (today: " + strings.Join(LoopbackBackendIDs(), ", ") + ", on Linux or WSL2, available and not beta)."
+		if why := backendReasonWords(f, v.TierRelaxed); why != "" {
+			head += " " + why
+		}
+		return head + " Set one up under " + WhereSandbox + "."
 	}},
 	{ID: "E10", Code: CodeSourceNotLive, Applies: needsSandbox, check: func(_ Kind, f Facts, r Request, _ *Verdict) string {
 		src := strings.TrimSpace(r.WorkspaceSource)

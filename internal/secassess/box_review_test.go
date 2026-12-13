@@ -478,7 +478,7 @@ func TestBoxAssembleReviewKeepsOnlyWhatTheModelWasShown(t *testing.T) {
 		t.Errorf("status words %q", got)
 	}
 	// It writes no SARIF: a review is not a finding.
-	if data, n, _ := BoxSARIF(res); n != 0 || data != nil {
+	if data, n, _ := BoxSARIF(res, nil); n != 0 || data != nil {
 		t.Errorf("a review reached findings.sarif: %d %s", n, data)
 	}
 }

@@ -8,8 +8,10 @@ import { InstallCommands } from "./InstallCommands";
 // MachineCard - the account home's machine card (Getting started v2). With
 // no machine yet it is "Connect your first machine": the commands and the
 // live "Waiting for a machine..." line (the page polls). Once a machine
-// connects it flips to "Connected: <machine>" with Open your dashboard. The
-// decision is connectModel's homeMachineView; this file renders it.
+// connects it flips to "Connected: <machine>" with Open your dashboard (or,
+// while that dashboard is being set up, a note and no button; the page polls
+// until it is ready). The decision is connectModel's homeMachineView; this
+// file renders it.
 
 export interface MachineCardProps {
   view: HomeMachineView;
@@ -41,6 +43,12 @@ export function MachineCard({ view, initialTab }: MachineCardProps) {
         <p role="status" aria-live="polite" className="text-[13px] font-semibold text-fg-0">
           {view.headline}
         </p>
+        {view.note && (
+          <p className="inline-flex items-center gap-2 text-[12px] leading-snug text-fg-2" data-testid="machine-card-note">
+            <LiveDot />
+            {view.note}
+          </p>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           {view.openUrl && (
             <Button variant="primary" size="sm" iconRight={ExternalLink} href={view.openUrl} target="_blank" rel="noopener">

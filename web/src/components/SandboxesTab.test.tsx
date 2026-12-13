@@ -208,10 +208,11 @@ test("places: a node whose component is off, a problem, and a build without Sand
   assert.doesNotMatch(problem, /Read where your account stands/);
   const missing = renderToStaticMarkup(<PlacesView probe={probe} place={null} placeMissing placeMissingInBuild />);
   assert.match(missing, /not part of this build/);
-  // The standalone `observer dashboard` serves no SandHold routes: it says
-  // where the card is, not that the build lacks it.
+  // A dashboard without the SandHold routes names the dashboard to open
+  // (never a command, v1.49.2), not that the build lacks it.
   const standalone = renderToStaticMarkup(<PlacesView probe={probe} place={null} placeMissing />);
-  assert.match(standalone, /run `observer start`/);
+  assert.match(standalone, /Open the dashboard the Observer daemon serves\./);
+  assert.doesNotMatch(standalone, /observer start/);
   assert.doesNotMatch(standalone, /not part of this build/);
 });
 

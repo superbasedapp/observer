@@ -1047,7 +1047,13 @@ var registry = map[string]Capability{
 		Term:               Terminal{PTYOwner: PTYGuestHelper, Resize: ResizeGuest, Reattach: ReattachNone, RelayReattach: RelaySeparateStream, Transport: TransportExecStdio},
 		Net:                hostedNet(vocab.SourceClaimed),
 		LifetimeCapSeconds: 86400,
-		Note:               "Daytona sandboxes (containers) on Daytona's machines, through Daytona's REST API and SSH access from Go (no SDK); beta: built from Daytona's documentation; one client-level smoke ran with a key on 2026-11-11, the register (REM-1 to REM-12 and REM-DAY-1 to REM-DAY-3) is owed. On the internet tier the box's network is your Daytona organization's tier policy (essential services only on Tier 1 and 2). No reattach.",
+		// The client runs commands (exec over SSH), writes and reads files (the
+		// toolbox) and reads a box's networkBlockAll and sandboxClass back
+		// (daytona.Client implements sandboxremote.PostureReader), so the box
+		// assessment may use this row. Its boxes are containers, so a run needs
+		// box_min_isolation at container.
+		BoxAssess: BoxAssess{Exec: true, Upload: true, NetReadBack: true, IsoReadBack: true},
+		Note:      "Daytona sandboxes (containers) on Daytona's machines, through Daytona's REST API and SSH access from Go (no SDK); beta: built from Daytona's documentation; one client-level smoke ran with a key on 2026-11-11, the register (REM-1 to REM-12 and REM-DAY-1 to REM-DAY-3) is owed. On the internet tier the box's network is your Daytona organization's tier policy (essential services only on Tier 1 and 2). No reattach.",
 	}, 86400, daytonaDocSource, "2026-11-11"),
 	// sandhold (SandHold notes 41 D2 and D3): a SandHold node the user
 	// connected by browser sign-in (`observer sandbox connect <node-url>`).

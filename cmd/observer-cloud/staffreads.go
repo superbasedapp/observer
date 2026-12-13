@@ -52,6 +52,12 @@ var staffReadVerbs = []staffReadVerb{
 	{Path: "orgs show", Short: "one org in full (console Orgs screen)", Route: "/staff/api/orgs/{id}", IDArg: "org-id"},
 	{Path: "orgs components", Short: "an org's components and their reach (console Orgs screen)", Route: "/staff/api/orgs/{id}/components", IDArg: "org-id"},
 	{Path: "assistant", Short: "the setup assistant's host reports (console Setup assistant screen)", Route: "/staff/api/assistant"},
+	// The telemetry lane's screen (private fork; served while
+	// SBCI_TELEMETRY_LANE=1, else 404).
+	{Path: "telemetry overview", Short: "the usage-telemetry lane's installs, events by day, event mix and quarantine (console Telemetry screen)", Route: "/staff/api/telemetry/overview", Query: []string{"from", "to", "install"}},
+	{Path: "telemetry models", Short: "the usage-telemetry lane's models, tokens, top tools and adapters (console Telemetry screen)", Route: "/staff/api/telemetry/models", Query: []string{"from", "to", "install"}},
+	{Path: "telemetry errors", Short: "the usage-telemetry lane's errors by class, surface and day (console Telemetry screen)", Route: "/staff/api/telemetry/errors", Query: []string{"from", "to", "install"}},
+	{Path: "telemetry install", Short: "one telemetry install: posture, link group, batches and events (console Telemetry screen)", Route: "/staff/api/telemetry/install", Query: []string{"from", "to", "install", "batch_page", "batch_per_page", "event_page", "event_per_page", "event"}},
 }
 
 // staffReadCall answers one read; tests replace it.
@@ -72,6 +78,7 @@ var staffReadCall = func(ctx context.Context, path string) (int, []byte, error) 
 		StaffHost:                    os.Getenv(envStaffHost),
 		StaffSupportIssuer:           strings.TrimSpace(os.Getenv(envStaffSupportIss)),
 		StaffAvailabilityExceptReach: exceptReach,
+		TelemetryLane:                telemetryLaneOn(os.Getenv),
 	})
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	rec := httptest.NewRecorder()

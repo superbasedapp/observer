@@ -145,9 +145,16 @@ func assembleObserved(res *BoxStepResult, raw BoxStepRaw, redact func(string) st
 		if len(res.Findings) == BoxMaxObservedFindings {
 			break
 		}
-		if k, _, ok := cleanBoxFinding(f, redact); ok {
-			res.Findings = append(res.Findings, k)
+		k, _, ok := cleanBoxFinding(f, redact)
+		if !ok {
+			addDropped(res, "malformed")
+			continue
 		}
+		boxShowFindingPath(res, &k)
+		res.Findings = append(res.Findings, k)
+	}
+	if res.SuspiciousPaths > 0 && len(res.Notes) < BoxMaxNotes {
+		res.Notes = append(res.Notes, boxSuspiciousNote(res.SuspiciousPaths, "finding"))
 	}
 	res.EngineCanary, res.DaemonCanary = BoxCanaryNA, BoxCanaryNA
 }
@@ -196,24 +203,35 @@ func assembleScan(res *BoxStepResult, raw BoxStepRaw, in BoxAssembleIn, redact f
 		if cut {
 			res.CutMessages++
 		}
+		boxShowFindingPath(res, &k)
 		kept = append(kept, k)
 	}
 	res.Findings = kept
+	if res.SuspiciousPaths > 0 && len(res.Notes) < BoxMaxNotes {
+		res.Notes = append(res.Notes, boxSuspiciousNote(res.SuspiciousPaths, "finding"))
+	}
 	res.Status = BoxStatusNoneReported
 	if len(kept) > 0 {
 		res.Status = BoxStatusFound
-		if raw.EngineOutcome == "findings" && raw.EngineReason == BoxReasonPartial && len(res.Notes) < BoxMaxNotes {
-			// The findings are real, but the engine said part of the project was not
-			// matched in full: a file with no finding listed may not have been checked.
-			res.Notes = append(res.Notes, "Part of the project's files could not be matched in full, so a file with no finding listed here may not have been checked.")
-		}
 	}
 	if len(kept) == 0 && len(res.Dropped) > 0 {
 		// Everything the box reported was malformed or cited places the files do not
 		// have: that is not a scan with nothing to say.
 		res.Status, res.Reason = BoxStatusUnknown, "references_refused"
 	}
+	if raw.EngineReason == BoxReasonPartial && (raw.EngineOutcome == "findings" || raw.EngineOutcome == "clean") &&
+		(res.Status == BoxStatusFound || res.Status == BoxStatusNoneReported) && len(res.Notes) < BoxMaxNotes {
+		// The step counts, but it said part of the project was not matched in full (a
+		// file too large or binary for the secret detectors, or part of a file the
+		// engine could not match): a file with no finding listed may not have been
+		// checked, whether or not any finding is listed.
+		res.Notes = append(res.Notes, BoxPartialNote)
+	}
 }
+
+// BoxPartialNote is the sentence a counted step carries when it said part of the
+// project's files were not matched in full.
+const BoxPartialNote = "Part of the project's files could not be matched in full, so a file with no finding listed here may not have been checked."
 
 func addDropped(res *BoxStepResult, why string) {
 	if res.Dropped == nil {
@@ -223,11 +241,13 @@ func addDropped(res *BoxStepResult, why string) {
 }
 
 // cleanBoxFinding cleans one finding's texts and bounds its numbers; a finding with
-// no rule id or no place is refused. The second result says the message was cut to
-// BoxMaxMessage.
+// no rule id or no structurally valid place is refused. The path stays RAW here (the
+// reference check opens the file by it); the caller ends with boxShowFindingPath. The
+// second result says the message was cut to BoxMaxMessage.
 func cleanBoxFinding(f BoxFinding, redact func(string) string) (BoxFinding, bool, bool) {
 	f.RuleID = CleanText(f.RuleID, 120)
 	f.Path = cleanBoxPath(f.Path)
+	f.SuspiciousPath = false // Observer's own flag: a box cannot set it
 	if f.RuleID == "" || f.Path == "" {
 		return f, false, false
 	}
@@ -253,26 +273,6 @@ func cleanBoxFinding(f BoxFinding, redact func(string) string) (BoxFinding, bool
 	}
 	f.CWE = cwe
 	return f, cut, true
-}
-
-// cleanBoxPath keeps a project-relative slash path with no "..", no absolute start,
-// no backslash and no control character. A path over 4096 bytes is refused (it is
-// counted as malformed and the report says so), not cut.
-func cleanBoxPath(p string) string {
-	if p == "" || len(p) > 4096 || strings.HasPrefix(p, "/") || strings.ContainsAny(p, "\\\x00") {
-		return ""
-	}
-	for _, seg := range strings.Split(p, "/") {
-		if seg == ".." || seg == "" {
-			return ""
-		}
-	}
-	for _, r := range p {
-		if r < 0x20 || r == 0x7f {
-			return ""
-		}
-	}
-	return p
 }
 
 func boxHex(s string, n int) string {

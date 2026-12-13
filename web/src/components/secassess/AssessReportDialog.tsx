@@ -4,11 +4,15 @@ import { TitleWithHelp } from "@/components/HelpInd";
 import { fmtDateTime } from "@/lib/format";
 import { assessReportError, assessReportPath, assessRunLabel, type AssessRun } from "@/lib/secAssess";
 import { REDACTION_WRITER_BOX, redactionNote } from "@/lib/secAssessModel";
+import { ReportMarkdown } from "./ReportMarkdown";
 
-// AssessReportDialog shows a run's report.md as plain text. The server reads
-// it through its confined reader (a regular file inside the run folder, size
-// capped) and serves it as text/plain, so what the agent wrote is displayed
-// as characters and never interpreted as markup or followed as a link.
+// AssessReportDialog shows a run's report.md as formatted text (headings,
+// lists, tables, code). The server reads it through its confined reader (a
+// regular file inside the run folder, size capped), hides the secrets it
+// recognises and serves the result as text/plain. That hidden-secrets text is
+// what is rendered, by ReportMarkdown, which builds elements only: a tag in the
+// report is shown as characters, an image is not loaded, and a link is only
+// followed for http, https and mailto.
 
 type ReportState = { kind: "loading" } | { kind: "text"; text: string; note: string } | { kind: "error"; words: string };
 
@@ -90,12 +94,7 @@ export function AssessReportDialog({ run, onClose }: { run: AssessRun | null; on
         )}
         {state.kind === "text" && (
           <div className="space-y-2">
-            <pre
-              className="m-0 max-h-[60vh] overflow-auto whitespace-pre-wrap break-words rounded-2 border border-line-2 bg-bg-2 p-3 font-mono text-[11.5px] leading-relaxed text-fg-1"
-              data-testid="assess-report-text"
-            >
-              {state.text}
-            </pre>
+            <ReportMarkdown text={state.text} />
             {state.note && (
               <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-report-redaction">
                 {state.note}

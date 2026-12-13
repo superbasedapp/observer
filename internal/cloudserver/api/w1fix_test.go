@@ -116,7 +116,8 @@ func TestTwoOriginBrowserSignIn(t *testing.T) {
 	hc := newBrowser(t)
 
 	// 1) Start, on the portal host.
-	resp := getAs(t, hc, h.srv.URL, "/portal/auth/workos/start?accept="+url.QueryEscape(api.SignupAccept()), twoOriginPortalHost)
+	nonce := signupNonce(t, hc, h.srv.URL, twoOriginPortalHost)
+	resp := getAs(t, hc, h.srv.URL, "/portal/auth/workos/start?accept="+url.QueryEscape(api.SignupAccept())+"&accept_nonce="+url.QueryEscape(nonce), twoOriginPortalHost)
 	if resp.StatusCode != http.StatusFound {
 		t.Fatalf("start on the portal host: status=%d body=%s, want 302", resp.StatusCode, readAll(resp))
 	}

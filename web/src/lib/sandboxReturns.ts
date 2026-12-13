@@ -80,6 +80,10 @@ export type HostedDiffOffer = {
   status: ReturnStatus;
   /** "Open as a branch" is offered (it may still be refused on the click). */
   canBranch: boolean;
+  /** "Apply to my folder" is offered: the diff's start is a commit, so the
+   *  server can check it and put it into a clean folder (or open the branch
+   *  when the folder is not clean). */
+  canApply?: boolean;
   /** The branch the click creates, shown before it. */
   branch?: string;
   /** What "Copy" puts on the clipboard when no branch is offered: the
@@ -99,8 +103,9 @@ export function hostedDiffOffer(d: HostedDiff): HostedDiffOffer {
   }
   if (d.exact) {
     return {
-      status: { label: "Ready to open as a branch", tone: "info", detail: excludedNote(d.excluded) },
+      status: { label: "Ready to apply or open as a branch", tone: "info", detail: excludedNote(d.excluded) },
       canBranch: true,
+      canApply: true,
       branch: d.branch,
     };
   }
@@ -306,3 +311,38 @@ export function bulkResultLines(r: CopyBulkResult): string[] {
 export function hasAnything(p: ReturnsPage | null | undefined): boolean {
   return !!p && (p.hosted.length > 0 || p.local.length > 0);
 }
+
+/** What "Apply to my folder" did (cmd/observer sandboxApplyDiffResult). */
+export type ApplyResult = {
+  applied: boolean;
+  repo: string;
+  files: number;
+  branch?: string;
+  why?: string;
+};
+
+/** applyResultLine says what "Apply to my folder" did, in plain words: the
+ *  changes are in the folder (staged), or the folder was not exactly where
+ *  the box started, so they were opened as a branch and the folder was left
+ *  as it was. */
+export function applyResultLine(r: ApplyResult): string {
+  const files = r.files === 1 ? "1 file" : `${r.files} files`;
+  if (r.applied) {
+    return `Applied to ${r.repo}: ${files} changed, staged and not committed. Review them with git diff --staged, then commit.`;
+  }
+  const why = r.why ? `${r.why.charAt(0).toUpperCase()}${r.why.slice(1)}` : "Your folder was not where the box started";
+  return `${why}, so the changes were opened as the branch ${r.branch ?? ""} instead, and your folder was not touched. Merge that branch when you are ready; git shows any conflict with your own changes then.`;
+}
+
+/** The words of a run in a remote box, on its own terminal panel
+ *  (components/SandboxRunReturn.tsx). */
+export const RUN_RETURN_WORDS = {
+  live: "This agent works on an uploaded copy in the sandbox. Its changes come back to your folder only when the run ends: finish it here when the agent is done, then review them and apply them.",
+  nudge: "The agent looks done.",
+  finish: "Finish and bring the changes back",
+  finishArmed: "End the agent and bring its changes back?",
+  finishNote: "The agent is ended in the box, its changes are saved as a diff, and the box is deleted. Nothing is applied to your folder until you choose.",
+  finishing: "Finishing: the agent is being ended, its changes saved and the box deleted. The terminal shows each step.",
+  ended: "The run ended. Its changes are below: review them, then apply them to your folder.",
+  none: "The run ended and no saved changes are listed for it: the agent changed nothing, or the diff could not be saved (the terminal says which).",
+} as const;

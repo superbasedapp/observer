@@ -18,6 +18,7 @@ import type { OrgIntelStatusResponse } from "@/lib/orgIntel";
 import type { PackageLookupResponse } from "@/lib/packageLookup";
 import type { ProvenanceResponse } from "@/lib/codeSecurityExceptions";
 import type { GrantReport } from "@/lib/enrolment";
+import { TELEMETRY_SETTINGS_PATH, type TelemetrySettings } from "@/lib/telemetryApi";
 import type { StatuslineStatus, LoginStartStatus, BrowserCaptureStatus } from "@/lib/setupExtras";
 import type {
   CloudGrantsResponse,
@@ -354,12 +355,14 @@ function ConsentsCard() {
   const prov = useApi<ProvenanceResponse>("/api/security/provenance");
   const grant = useApi<GrantReport>("/api/enrolment/grant");
   const sandbox = useApi<SandboxConfigReply>("/api/terminal/sandbox/config");
+  const telemetry = useApi<TelemetrySettings>(TELEMETRY_SETTINGS_PATH);
   const [busy, setBusy] = useState<string | null>(null);
   const [armed, setArmed] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const settled = ![intel, grants, lookup, prov, grant, sandbox].some((a) => a.loading && !a.data);
+  const settled = ![intel, grants, lookup, prov, grant, sandbox, telemetry].some((a) => a.loading && !a.data);
   const rows = consentRows(
     {
+      telemetry: telemetry.data ?? null,
       intel: intel.data?.status ?? null,
       cloud: grants.data?.receipts ?? null,
       lookup: lookup.data?.status ?? null,
@@ -409,7 +412,7 @@ function ConsentsCard() {
   }
 
   return (
-    <Card id="you-consents" title="Consents" sub="Everything you have agreed to, in one list. You can take back a consent here when its page allows it; agreeing happens on the page that explains it.">
+    <Card id="you-consents" title="Consents" sub="Everything you have agreed to, and usage telemetry, which is on by default when this machine is not signed in to SuperBased Cloud, in one list. You can take back a consent here when its page allows it; agreeing happens on the page that explains it.">
       {err && (
         <Callout tone="danger" title="Could not withdraw">
           {err}
@@ -421,10 +424,16 @@ function ConsentsCard() {
             <div className="min-w-0">
               <div className="text-fg-0">{r.title}</div>
               <div className="text-[11px] text-fg-3">
-                {r.state === "given" && `Agreed${r.since ? ` ${fmtDateTime(r.since)}` : ""}${r.detail ? `. ${r.detail}` : ""}`}
-                {r.state === "not_given" && `Not agreed${r.detail ? `. ${r.detail}` : ""}`}
-                {r.state === "unreadable" && (settled ? "could not read" : "reading")}
-                {r.state === "see_page" && (r.detail ?? "Status is shown on its own page")}
+                {r.status && r.state !== "unreadable" ? (
+                  `${r.status}${r.detail ? `. ${r.detail}` : ""}`
+                ) : (
+                  <>
+                    {r.state === "given" && `Agreed${r.since ? ` ${fmtDateTime(r.since)}` : ""}${r.detail ? `. ${r.detail}` : ""}`}
+                    {r.state === "not_given" && `Not agreed${r.detail ? `. ${r.detail}` : ""}`}
+                    {r.state === "unreadable" && (settled ? "could not read" : "reading")}
+                    {r.state === "see_page" && (r.detail ?? "Status is shown on its own page")}
+                  </>
+                )}
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -433,13 +442,13 @@ function ConsentsCard() {
                   {armed === r.id ? "Click again to withdraw" : "Withdraw"}
                 </Button>
               )}
-              <ManageLink to={r.owner}>{r.state === "given" ? "Details" : "Open"}</ManageLink>
+              <ManageLink to={r.owner}>{r.ownerLabel ?? (r.state === "given" ? "Details" : "Open")}</ManageLink>
             </div>
           </li>
         ))}
       </ul>
       <p className="pt-2 text-[11px] text-fg-3">
-        Withdrawing the vulnerability database download, the sign-in seed, signed change records and the organization grant happens on their own pages
+        Turning off usage telemetry (in Settings, Account) and withdrawing the vulnerability database download, the sign-in seed, signed change records and the organization grant happen on their own pages
         (the grant ends when you leave the organization).
       </p>
     </Card>

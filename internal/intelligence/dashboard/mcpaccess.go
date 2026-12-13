@@ -15,7 +15,7 @@ type mcpAccessUnavailable struct {
 }
 
 // mcpAccessNotWiredReason is the Reason of the unavailable body.
-const mcpAccessNotWiredReason = "MCP access status is served by the observer daemon (observer start); this dashboard process has no relay"
+var mcpAccessNotWiredReason = unavailableHereWords("MCP access status", "runs without the MCP relay")
 
 // handleMCPAccessStatus serves GET /api/mcp-access/status - the node
 // Security page's "MCP access" section and the VS Code "MCP access" status

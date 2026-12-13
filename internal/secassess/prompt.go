@@ -94,6 +94,10 @@ type PromptInput struct {
 	// requests the task asks the agent to replay. Required for a retest kind and
 	// read only by one.
 	Replay *RetestBasis
+	// Endpoint is what the task says about the app behind an Endpoint kind's
+	// target: the request format of its lane, the model and the service. Required
+	// for such a kind and read only by one.
+	Endpoint *LLMRTAgentApp
 }
 
 // PromptSHA256 is the digest of a prompt: the plan response carries it and the
@@ -168,7 +172,9 @@ func writePromptHead(b *strings.Builder, k Kind, in PromptInput) {
 	b.WriteString("\n")
 	b.WriteString(k.Role + "\n\n")
 
-	if k.Target == TargetRequired {
+	if k.Target == TargetRequired && k.Endpoint {
+		writeEndpointTarget(b, in)
+	} else if k.Target == TargetRequired {
 		b.WriteString("TARGET (confirmed by the developer):\n")
 		fmt.Fprintf(b, "  %s\n", in.Target.String())
 		b.WriteString("This address is on the sandbox's own loopback; start the project's development server so that it listens there.\n\n")
@@ -211,7 +217,12 @@ func writeBoundaries(b *strings.Builder, k Kind, in PromptInput, fill *strings.R
 			fmt.Fprintf(b, "%d. %s\n", i+1, line)
 		}
 	}
-	if k.Probing {
+	if k.Probing && k.Endpoint {
+		// The app is already running behind its lane: there is nothing to start and
+		// no tool of a web test to take stock of.
+		writeEndpointApp(b, in)
+		writeHelper(b, k, in, fill)
+	} else if k.Probing {
 		writeSetup(b, in, fill)
 		writeHelper(b, k, in, fill)
 		if !k.Retest {
@@ -237,7 +248,9 @@ func writeStepsSection(b *strings.Builder, k Kind, in PromptInput, fill *strings
 	if len(k.Method) > 0 {
 		b.WriteString("\nRISK RATING:\n" + BandMethodText + "\n")
 	}
-	if k.Probing && !k.Retest {
+	if k.Probing && k.Endpoint {
+		writeLLMRTAgentBrief(b)
+	} else if k.Probing && !k.Retest {
 		writeProbingMethod(b, in)
 	}
 	if k.Retest {
@@ -335,8 +348,11 @@ func writeHelper(b *strings.Builder, k Kind, in PromptInput, fill *strings.Repla
 	}
 	b.WriteString("\nREQUEST HELPER (Observer wrote it into your run directory):\n")
 	lines := PentestHelperLines(ResultPaths(in.RunID).Dir)
-	if k.Retest {
+	switch {
+	case k.Retest:
 		lines = RetestHelperLines(ResultPaths(in.RunID).Dir)
+	case k.Endpoint:
+		lines = EndpointHelperLines(ResultPaths(in.RunID).Dir)
 	}
 	for _, l := range lines {
 		fmt.Fprintf(b, "- %s\n", fill.Replace(l))

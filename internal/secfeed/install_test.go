@@ -328,6 +328,16 @@ func TestCommandPrivateShapes(t *testing.T) {
 		// v1.49.1 node e2e F1: an append (NAME+=value) names NAME.
 		{"CARGO_HOME+=/tmp/c cargo add serde", "", true, false, "cargo:serde"},
 		{"export NPM_CONFIG_REGISTRY+=https://x.example/ && npm i y", "", true, true, "npm:y"},
+		// NODE-F12 follow-up 6 (v1.49.2 lane GUARD): declare and typeset
+		// words name NAME through += and a subscript too.
+		{"declare NPM_CONFIG_REGISTRY+=https://x.example/ && npm i y", "", true, true, "npm:y"},
+		{"declare -x NPM_CONFIG_REGISTRY+=https://x.example/ && npm i y", "", true, true, "npm:y"},
+		{"typeset PIP_INDEX_URL+=https://x.example/simple; pip install y", "", true, true, "pypi:y"},
+		{"declare -x CARGO_HOME+=/tmp/c && cargo add serde", "", true, false, "cargo:serde"},
+		{"declare GOPRIVATE[0]=corp.example && go get corp.example/x", "", true, true, "go:corp.example/x"},
+		// Negative: another name, and env(1)'s operand names its text.
+		{"declare FOO+=x && npm i y", "", false, false, "npm:y"},
+		{"env NPM_CONFIG_REGISTRY+=https://x.example/ npm i y", "", false, false, "npm:y"},
 		// NF-2: a substituted word (kept as an empty word) before the verb.
 		{"npm $(echo --silent) config set registry https://x.example/ && npm i y", "", true, true, "npm:y"},
 		{"pip $(echo -q) config set global.index-url https://x.example/simple && pip install y", "", true, true, "pypi:y"},

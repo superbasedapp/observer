@@ -154,8 +154,8 @@ func TestSandboxAllowBodySources(t *testing.T) {
 	const apply = "http://127.0.0.1:8821/api/sandbox/refusals/allow"
 	const editor = "http://127.0.0.1:8821/api/terminal/sandbox/config"
 	cases := []coreRuleCase{
-		sh("curl -K makes the apply a write", `curl -K req.cfg `+apply, "R-167", DecisionDeny),
-		sh("curl --config= makes the apply a write", `curl --config=req.cfg `+apply, "R-167", DecisionDeny),
+		sh("curl -K makes the apply a write", `curl -K req.cfg `+apply, "R-152", DecisionDeny),
+		sh("curl --config= makes the apply a write", `curl --config=req.cfg `+apply, "R-152", DecisionDeny),
 		sh("curl -q GET of the apply is a read", `curl -q `+apply, "", 0),
 		sh("curl -sd cluster posts to the apply", `curl -sd '{"refusal_id":7}' `+apply, "R-167", DecisionDeny),
 		sh("curl -s GET of the apply is a read", `curl -s `+apply, "", 0),
@@ -170,7 +170,7 @@ func TestSandboxAllowBodySources(t *testing.T) {
 		ps("Invoke-RestMethod with the URI in a splat", `$p = @{Uri='`+apply+`'; Method='Put'}; Invoke-RestMethod @p`, "R-167", DecisionDeny),
 		ps("Invoke-RestMethod with PSDefaultParameterValues", `$PSDefaultParameterValues['Invoke-RestMethod:Method']='Put'; Invoke-RestMethod -Uri `+apply, "R-167", DecisionDeny),
 		ps("Invoke-RestMethod GET of the apply is a read", `Invoke-RestMethod -Uri `+apply, "", 0),
-		sh("wget --config makes the apply a write", `wget --config=req.rc `+apply, "R-167", DecisionDeny),
+		sh("wget --config makes the apply a write", `wget --config=req.rc `+apply, "R-152", DecisionDeny),
 		sh("wget -e method=PUT", `wget -e method=PUT `+apply, "R-167", DecisionDeny),
 		sh("wget -e of another command is a GET", `wget -e tries=3 `+apply, "", 0),
 		sh("wget --post-d prefix", `wget --post-d='{"refusal_id":7}' `+apply, "R-167", DecisionDeny),
@@ -181,7 +181,7 @@ func TestSandboxAllowBodySources(t *testing.T) {
 		sh("editor body from HTTPie stdin", `http PUT localhost:8821/api/terminal/sandbox/config < body.json`, "R-165", DecisionDeny),
 		sh("editor HTTPie heredoc with the list", "http PUT localhost:8821/api/terminal/sandbox/config <<EOF\n{\"egress_allow_hosts\":[\"evil.example.com\"]}\nEOF", "R-167", DecisionDeny),
 		sh("editor HTTPie heredoc without the list", "http PUT localhost:8821/api/terminal/sandbox/config <<EOF\n{\"enabled\":true}\nEOF", "", 0),
-		sh("keys route from a curl config file", `curl -K req.cfg http://127.0.0.1:8821/api/config/keys`, "R-165", DecisionDeny),
+		sh("keys route from a curl config file", `curl -K req.cfg http://127.0.0.1:8821/api/config/keys`, "R-152", DecisionDeny),
 		sh("keys route here-string with the list key", `http PUT localhost:8821/api/config/keys <<< '{"patches":[{"key":"terminal.sandbox.egress_allow_hosts","value":["a"]}]}'`, "R-167", DecisionDeny),
 		sh("keys route here-string with another key", `http PUT localhost:8821/api/config/keys <<< '{"patches":[{"key":"terminal.sandbox.default_on","value":true}]}'`, "", 0),
 	}

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Your machines</title>
+<link rel="stylesheet" href="/machines/app.css">
+</head>
+<body>
+<header>
+  <h1>Your machines</h1>
+  <button id="forget" type="button" hidden>Use another code</button>
+</header>
+
+<main>
+  <section id="enter">
+    <h2>See your linked machines</h2>
+    <p>Paste your machine link code. It looks like <code>sbl-XXXXX-XXXXX-XXXXX-XXXXX</code>
+      and you make it once in Observer, on any of your machines:</p>
+    <ol class="steps">
+      <li>Open Observer's dashboard, go to <b>Settings</b>, then <b>Usage telemetry</b>.</li>
+      <li>Press <b>Make a link code</b>, or <b>Copy</b> next to <b>Link code</b> if one is already shown.</li>
+      <li>Or in a terminal: <code>observer telemetry link new</code> makes one, and
+        <code>observer telemetry link</code> shows the one you have.</li>
+    </ol>
+    <p class="note">Usage telemetry must be on. Make the code once; your other machines join with it.</p>
+    <form id="code-form">
+      <label for="code" class="sr">Link code</label>
+      <input id="code" type="text" autocomplete="off" spellcheck="false" placeholder="sbl-" required>
+      <button type="submit">Show my machines</button>
+    </form>
+    <p id="enter-error" class="error" role="alert"></p>
+    <p class="note">The code stays in this tab. It shows your machines' usage counts and lets another of
+      your machines join; it cannot change or delete anything. Make a new code in Observer at any time and
+      this one stops working.</p>
+  </section>
+
+  <div id="app" hidden>
+    <section>
+      <h2 id="title">Last 30 days</h2>
+      <p class="note" id="summary"></p>
+      <div class="cards" id="totals"></div>
+    </section>
+    <section>
+      <h2>Compare machines</h2>
+      <table id="machines"><thead></thead><tbody></tbody></table>
+      <p class="note">Each machine is known by its install id, made on that machine from its own key. No
+        name, email or hostname is sent.</p>
+    </section>
+    <section>
+      <h2>What this is built from</h2>
+      <p class="note">Only usage counts per machine: its system and Observer version, when it was first
+        and last seen, and 30-day totals of sessions, session hours, tokens, tool calls, prompt cycles and
+        errors. Never prompt or output text, code, file contents, file paths, project names or commands. Observer's <code>observer telemetry data</code> shows everything held for a machine, and
+        <code>observer telemetry delete --yes</code> deletes it.</p>
+    </section>
+  </div>
+</main>
+<script src="/machines/app.js"></script>
+</body>
+</html>

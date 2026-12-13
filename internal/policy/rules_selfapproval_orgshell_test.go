@@ -29,6 +29,12 @@ func TestSelfApprovalOrgShellOptIn(t *testing.T) {
 		{name: "opt-out only takes the consent away", line: `observer sandbox org-shell opt-out`},
 		{name: "status is a read", line: `observer sandbox org-shell status`},
 		{name: "npx of another package", line: `npx other-tool sandbox org-shell opt-in --yes`},
+		// L2 (2026-12-06): the other ask rows, the person's Observer Cloud
+		// sign-in (consentAskVerbs); deleting the account is a deny row.
+		{name: "cloud logout", line: `observer cloud logout`, hit: true},
+		{name: "cloud logout --all-hosts, flag first", line: `observer --config /tmp/c.toml cloud logout --all-hosts`, hit: true},
+		{name: "cloud delete-account --local-only", line: `observer cloud delete-account --local-only`, hit: true},
+		{name: "cloud status", line: `observer cloud status`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"sync"
 	"time"
 
@@ -26,6 +27,24 @@ import (
 // ErrTelemetryNotConsented: the live telemetry consent is off (tier off, loop
 // disabled, or the kill switch engaged). Nothing was sent.
 var ErrTelemetryNotConsented = errors.New("cloudgateway: telemetry consent is off; nothing sent")
+
+// ErrTelemetryNotRegistered: an own-data action found that the server holds
+// no telemetry install for this machine's key. Own* actions ask the server
+// not to create one (v1.49.2 N1), so nothing was created either.
+var ErrTelemetryNotRegistered = errors.New("cloudgateway: the telemetry server holds no install for this machine")
+
+// own marks ctx so an exchange made for an own-data action never creates the
+// install it asks about.
+func own(ctx context.Context) context.Context { return cloudclient.WithoutTelemetryCreate(ctx) }
+
+// ownErr turns the server's not_registered answer into
+// ErrTelemetryNotRegistered, keeping the server's error in the chain.
+func ownErr(err error) error {
+	if status, code, ok := cloudclient.TelemetryErrorCode(err); ok && status == http.StatusNotFound && code == cloudclient.TelemetryNotRegisteredCode {
+		return fmt.Errorf("%w (%w)", ErrTelemetryNotRegistered, err)
+	}
+	return err
+}
 
 // TelemetryConsent reports the live telemetry tier the user consented to
 // ("off" when the rail must not send). It is called before every egress.
@@ -113,26 +132,30 @@ func (l *TelemetryLane) Send(ctx context.Context, gzBody []byte) (cloudclient.Te
 	return l.client.Ingest(ctx, gzBody)
 }
 
-// OwnData returns what the server holds for this install (ungated: see above).
+// OwnData returns what the server holds for this install (ungated: see
+// above). Like every Own* action it never creates the install:
+// ErrTelemetryNotRegistered when the server holds none.
 func (l *TelemetryLane) OwnData(ctx context.Context, full bool) (json.RawMessage, error) {
-	return l.client.Self(ctx, full)
+	raw, err := l.client.Self(own(ctx), full)
+	return raw, ownErr(err)
 }
 
 // OwnDelete deletes everything the server holds for this install (ungated).
 func (l *TelemetryLane) OwnDelete(ctx context.Context) (json.RawMessage, error) {
-	return l.client.Delete(ctx)
+	raw, err := l.client.Delete(own(ctx))
+	return raw, ownErr(err)
 }
 
 // OwnRevoke revokes this install server-side (ungated; rotation step one).
 func (l *TelemetryLane) OwnRevoke(ctx context.Context) error {
-	return l.client.Revoke(ctx)
+	return ownErr(l.client.Revoke(own(ctx)))
 }
 
 // OwnWithdraw tells the server the user withdrew telemetry consent (tier
 // off), which also purges any deep-only events (ungated: it is the user's
 // own withdrawal, made after the local consent already reads off).
 func (l *TelemetryLane) OwnWithdraw(ctx context.Context) error {
-	return l.client.SetTier(ctx, "off", "")
+	return ownErr(l.client.SetTier(own(ctx), "off", ""))
 }
 
 // TelemetryErrorCode returns the HTTP status and the server's closed-vocabulary
@@ -188,17 +211,20 @@ func (l *TelemetryLane) LinkJoin(ctx context.Context, code string) (cloudclient.
 
 // OwnLinkState reads this install's link group (ungated).
 func (l *TelemetryLane) OwnLinkState(ctx context.Context) (cloudclient.TelemetryLinkState, error) {
-	return l.client.LinkState(ctx)
+	st, err := l.client.LinkState(own(ctx))
+	return st, ownErr(err)
 }
 
 // OwnLinkLeave takes this install out of its group (ungated).
 func (l *TelemetryLane) OwnLinkLeave(ctx context.Context) (cloudclient.TelemetryLinkState, error) {
-	return l.client.LinkLeave(ctx)
+	st, err := l.client.LinkLeave(own(ctx))
+	return st, ownErr(err)
 }
 
 // OwnLinkRemove removes another machine from this install's group (ungated).
 func (l *TelemetryLane) OwnLinkRemove(ctx context.Context, installID string) (cloudclient.TelemetryLinkState, error) {
-	return l.client.LinkRemove(ctx, installID)
+	st, err := l.client.LinkRemove(own(ctx), installID)
+	return st, ownErr(err)
 }
 
 // View tokens (T27): a person's own read-only key to their usage telemetry
@@ -230,21 +256,87 @@ func (l *TelemetryLane) OwnViewSupported(ctx context.Context) (bool, error) {
 
 // OwnViewTokenCreate mints a view token for this install (ungated).
 func (l *TelemetryLane) OwnViewTokenCreate(ctx context.Context, scope string, ttl time.Duration) (cloudclient.TelemetryViewMint, error) {
-	return l.client.ViewTokenCreate(ctx, scope, ttl)
+	m, err := l.client.ViewTokenCreate(own(ctx), scope, ttl)
+	return m, ownErr(err)
 }
 
 // OwnViewTokens lists this install's view tokens (ungated).
 func (l *TelemetryLane) OwnViewTokens(ctx context.Context) (cloudclient.TelemetryViewTokens, error) {
-	return l.client.ViewTokenList(ctx)
+	list, err := l.client.ViewTokenList(own(ctx))
+	return list, ownErr(err)
 }
 
 // OwnViewTokenRevoke revokes one view token, or all when id is "" (ungated).
 func (l *TelemetryLane) OwnViewTokenRevoke(ctx context.Context, id string) (int, error) {
-	return l.client.ViewTokenRevoke(ctx, id)
+	n, err := l.client.ViewTokenRevoke(own(ctx), id)
+	return n, ownErr(err)
 }
 
 // OwnConfig reads the server's telemetry posture without the consent gate,
 // for status screens shown while telemetry is off. It sends no install data.
 func (l *TelemetryLane) OwnConfig(ctx context.Context) (cloudclient.TelemetryServerConfig, error) {
 	return l.client.Config(ctx)
+}
+
+// Removing what a v1.49.1 install sent (TEL-S3). Up to v1.49.1 the telemetry
+// lane signed with the device key itself, so the telemetry server held the
+// same key thumbprint as a SuperBased Cloud sign-in on that machine. v1.49.2
+// signs with a key derived from it; the record under the old key is deleted
+// once, by the caller, through this lane.
+
+// LegacyTelemetryLane reaches the telemetry server with the device key
+// itself, only to delete what an earlier version sent under it. It never
+// creates an install, and it has no consent gate: deleting is the person's
+// own removal of data already sent.
+type LegacyTelemetryLane struct {
+	client *cloudclient.TelemetryClient
+}
+
+// LegacyTelemetry returns the lane that signs with the device key itself.
+// The device key must already exist (a machine with none never sent under
+// it): ErrTelemetryNotRegistered otherwise, with nothing created.
+func (g *Gateway) LegacyTelemetry() (*LegacyTelemetryLane, error) {
+	if g.opts.BaseURL == "" {
+		return nil, ErrNoBaseURL
+	}
+	if _, err := g.cred.LoadDeviceKey(); err != nil {
+		return nil, fmt.Errorf("%w (no device key: %w)", ErrTelemetryNotRegistered, err)
+	}
+	c, err := cloudclient.NewTelemetry(cloudclient.TelemetryOptions{
+		BaseURL:         g.opts.BaseURL,
+		Cred:            g.cred,
+		LegacyDeviceKey: true,
+		HTTPClient:      g.opts.HTTPClient,
+		Clock:           g.now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("cloudgateway: build the legacy telemetry client: %w", err)
+	}
+	return &LegacyTelemetryLane{client: c}, nil
+}
+
+// OwnDelete deletes everything the server holds under the device key itself.
+// ErrTelemetryNotRegistered when it holds nothing; a revoked record answers
+// the server's 403 install_revoked (it can no longer be reached, and ages out).
+func (l *LegacyTelemetryLane) OwnDelete(ctx context.Context) (json.RawMessage, error) {
+	raw, err := l.client.Delete(own(ctx))
+	return raw, ownErr(err)
+}
+
+// OwnWithdraw records tier off on the record under the device key itself,
+// which purges its deep-only events (what `consent off` did in v1.49.1).
+func (l *LegacyTelemetryLane) OwnWithdraw(ctx context.Context) error {
+	return ownErr(l.client.SetTier(own(ctx), "off", ""))
+}
+
+// OwnRevoke revokes the record under the device key itself (what reset-id
+// did in v1.49.1): it can no longer upload, and its history ages out.
+func (l *LegacyTelemetryLane) OwnRevoke(ctx context.Context) error {
+	return ownErr(l.client.Revoke(own(ctx)))
+}
+
+// OwnData returns what the server holds under the device key itself.
+func (l *LegacyTelemetryLane) OwnData(ctx context.Context, full bool) (json.RawMessage, error) {
+	raw, err := l.client.Self(own(ctx), full)
+	return raw, ownErr(err)
 }

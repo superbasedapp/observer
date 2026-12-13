@@ -22,6 +22,9 @@ const (
 	acctB = "0f3a9c1e-aaaa-4bbb-8ccc-ddddeeeeffff"
 	instA = "inst-0123456789ab"
 	instB = "inst-ba9876543210"
+	viewA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	viewB = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	linkA = "7d1e0c2a-1111-4222-8333-444455556666"
 )
 
 // testClock is the fixed clock of the native tests.
@@ -37,6 +40,10 @@ func subjectFor(t *testing.T, k Kind) string {
 		return acctA
 	case KindTelemetryInstall:
 		return instA
+	case KindTelemetryView:
+		return viewA
+	case KindTelemetryLink:
+		return linkA
 	default:
 		t.Fatalf("no test subject for %s", k)
 		return ""
@@ -56,6 +63,8 @@ func TestKindTable(t *testing.T) {
 		{kind: KindOrg, name: "org", setting: "sbo.tenant", domain: ""},
 		{kind: KindAccount, name: "account", setting: "sbci.account_id", domain: "sbci-account-v1\n"},
 		{kind: KindTelemetryInstall, name: "telemetry_install", setting: "sbci.telemetry_install", domain: "sbci-telemetry-install-v1\n"},
+		{kind: KindTelemetryView, name: "telemetry_view", setting: "sbci.telemetry_view", domain: "sbci-telemetry-view-v1\n"},
+		{kind: KindTelemetryLink, name: "telemetry_link", setting: "sbci.telemetry_link", domain: "sbci-telemetry-link-v1\n"},
 	}
 	kinds := Kinds()
 	if len(kinds) != len(cases) {
@@ -75,7 +84,7 @@ func TestKindTable(t *testing.T) {
 			t.Errorf("%s: ClearLocalSQL %q, want %q", c.name, c.kind.ClearLocalSQL(), want)
 		}
 	}
-	for _, bad := range []Kind{0, 4, 255} {
+	for _, bad := range []Kind{0, 6, 255} {
 		if bad.Valid() || bad.Setting() != "" || bad.SetLocalSQL() != "" || bad.ClearLocalSQL() != "" {
 			t.Errorf("kind %d is treated as valid", bad)
 		}
@@ -147,6 +156,8 @@ func TestSubjectRules(t *testing.T) {
 		KindOrg:              common,
 		KindAccount:          append(append([]struct{ row, subject string }{}, common...), struct{ row, subject string }{row: "not a lower-case canonical UUID", subject: strings.ToUpper(acctA)}),
 		KindTelemetryInstall: append(append([]struct{ row, subject string }{}, common...), struct{ row, subject string }{row: "not a telemetry install id", subject: strings.ToUpper(instA)}),
+		KindTelemetryView:    append(append([]struct{ row, subject string }{}, common...), struct{ row, subject string }{row: "not a view token hash", subject: strings.ToUpper(viewA)}),
+		KindTelemetryLink:    append(append([]struct{ row, subject string }{}, common...), struct{ row, subject string }{row: "not a lower-case canonical UUID", subject: strings.ToUpper(linkA)}),
 	}
 	for _, k := range Kinds() {
 		spec, err := k.spec()
@@ -197,6 +208,26 @@ func TestSubjectRules(t *testing.T) {
 	} {
 		if err := KindTelemetryInstall.CheckSubject(bad); !errors.Is(err, ErrInvalidContext) {
 			t.Errorf("telemetry_install CheckSubject(%q) = %v", bad, err)
+		}
+	}
+	if err := KindTelemetryView.CheckSubject(viewB); err != nil {
+		t.Errorf("telemetry_view CheckSubject(%q) = %v", viewB, err)
+	}
+	for _, bad := range []string{
+		acctA, instA, viewA[:63], viewA + "0", viewA[:63] + "g", viewA[:63] + "A", "x" + viewA[1:] + "x",
+	} {
+		if err := KindTelemetryView.CheckSubject(bad); !errors.Is(err, ErrInvalidContext) {
+			t.Errorf("telemetry_view CheckSubject(%q) = %v", bad, err)
+		}
+	}
+	if err := KindTelemetryLink.CheckSubject(acctB); err != nil {
+		t.Errorf("telemetry_link CheckSubject(%q) = %v", acctB, err)
+	}
+	for _, bad := range []string{
+		instA, viewA, "{" + linkA + "}", strings.ReplaceAll(linkA, "-", ""), linkA[:35] + "g", linkA + "0",
+	} {
+		if err := KindTelemetryLink.CheckSubject(bad); !errors.Is(err, ErrInvalidContext) {
+			t.Errorf("telemetry_link CheckSubject(%q) = %v", bad, err)
 		}
 	}
 }

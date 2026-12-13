@@ -205,6 +205,8 @@ func (s *Server) boxReviewBlock(req secassess.BoxRequest, setup secassess.BoxSet
 			pj.Key, pj.KeyWords = "unsupported", "These models answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them."
 		case !known:
 			pj.Key, pj.KeyWords = "unread", "Add the model review step to read where the key for "+p.Host+" stands on the node."
+		case setup.ReviewErr != "":
+			pj.Key, pj.KeyWords = "unread", "The sandbox's secrets could not be read, so where the key for "+p.Host+" stands is not known: "+secassess.CleanText(setup.ReviewErr, 200)
 		case !rf.SecretExists:
 			pj.Key, pj.KeyWords = "missing", "The node has no secret named "+p.Secret+". Add it in the sandbox provider's portal (Secrets) with your key, bound to "+p.Host+"."
 		case !rf.SecretBound:

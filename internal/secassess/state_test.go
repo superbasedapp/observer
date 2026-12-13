@@ -94,7 +94,7 @@ func TestStateOfModel(t *testing.T) {
 // keep the SARIF contract (empty).
 func TestKindContracts(t *testing.T) {
 	want := map[ID]Contract{
-		ThreatModel: ContractThreatModel, PentestLocal: ContractPentest, RedTeamLocal: ContractPentest, PentestRetest: ContractRetest, LLMRedTeam: ContractLLMRT,
+		ThreatModel: ContractThreatModel, PentestLocal: ContractPentest, RedTeamLocal: ContractPentest, PentestRetest: ContractRetest, LLMRedTeam: ContractLLMRT, LLMRedTeamAgent: ContractPentest,
 	}
 	for _, k := range Kinds() {
 		if got := k.Contract; got != want[k.ID] {

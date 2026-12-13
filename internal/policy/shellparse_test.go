@@ -131,8 +131,19 @@ func TestParseCommand_AppendAssignments(t *testing.T) {
 		{"two appends", "HTTPS_PROXY+=http://127.0.0.1:9 SSL_CERT_FILE+=/tmp/ca.crt observer org-console members get", "observer", []string{"HTTPS_PROXY=${HTTPS_PROXY}http://127.0.0.1:9", "SSL_CERT_FILE=${SSL_CERT_FILE}/tmp/ca.crt"}},
 		{"empty append", "X+= git push --force origin main", "git", []string{"X=${X}"}},
 		{"array append of one word", "X+=(a) rm -rf /", "rm", []string{"X=${X}(a)"}},
-		{"append under env", "env X+=1 observer guard disable", "observer", []string{"X=${X}1"}},
-		{"append under sudo", "sudo X+=1 rm -rf /", "rm", []string{"X=${X}1"}},
+		// NODE-F12 follow-up 4 (v1.49.2): env(1) and sudo set the variable
+		// the text before `=` names, so `X+=1` sets one named `X+` and
+		// `X[0]=1` one named `X[0]`; neither names X.
+		{"append under env names X+", "env X+=1 observer guard disable", "observer", nil},
+		{"append under sudo names X+", "sudo X+=1 rm -rf /", "rm", nil},
+		{"subscript under env names X[0]", "env X[0]=1 observer guard disable", "observer", nil},
+		{"plain under env", "env X=1 Y+=2 Z=3 observer guard disable", "observer", []string{"X=1", "Z=3"}},
+		{"plain under sudo after a value flag", "sudo -u root X=1 rm -rf /", "rm", []string{"X=1"}},
+		{"prefix then env", "X+=1 env Y+=2 Z=3 make", "make", []string{"X=${X}1", "Z=3"}},
+		{"env inside the prefix's wrapper", "nice -n 5 env Y+=2 make", "make", nil},
+		// The bash keyword time runs its pipeline with that pipeline's prefix.
+		{"append after time", "time X+=1 rm -rf /", "rm", []string{"X=${X}1"}},
+		{"assignment after time -p --", "time -p -- X=1 observer guard disable", "observer", []string{"X=1"}},
 		{"append after a keyword", "if X+=1 rm -rf /; then :; fi", "rm", []string{"X=${X}1"}},
 		{"append inside a subshell", "(X+=1 git push --force origin main)", "git", []string{"X=${X}1"}},
 		{"double plus is a command", "X++=1 observer guard disable", "x++=1", nil},

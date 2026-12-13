@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -45,8 +46,15 @@ type boxRowDef struct {
 	// Declared is the row's BoxAssess column.
 	Declared sandboxbackend.BoxAssess
 	// Connected: the row's driver is built and selected on this machine and a
-	// credential is held (read without opening a key store).
-	Connected bool
+	// credential is held (read without opening a key store); Enabled: the driver is
+	// selected, credential or not.
+	Connected, Enabled bool
+	// NotBuilt: the row is turned on but declares no box assessment duty; it is
+	// listed only so the plan can say so, and is never opened.
+	NotBuilt bool
+	// Iso is the one isolation class the row's boxes have ("" when the row offers
+	// several, or does not say).
+	Iso vocab.IsoClass
 	// Caps are the row's box-minute limits (the terminals' own) and VendorMinutes
 	// the shortest plan cap the vendor documents (0 for none).
 	Caps          hostedSpendCaps
@@ -104,7 +112,9 @@ func (d boxRowDef) factOf(asked, used int) dashapi.BoxRowFact {
 		ID: d.ID, Label: d.Label, Remote: d.Remote,
 		Exec: d.Declared.Exec, Upload: d.Declared.Upload, NetNone: d.NetNone,
 		NetReadBack: d.Declared.NetReadBack, IsoReadBack: d.Declared.IsoReadBack,
-		Connected: d.Connected, Minutes: minutes, LimitRefused: refused,
+		Connected: d.Connected, Enabled: d.Enabled, NotBuilt: d.NotBuilt,
+		IsoFixed: d.Iso != "" && d.Iso.Rank() >= 0, IsoClass: string(d.Iso), IsoRank: d.Iso.Rank(),
+		Minutes: minutes, LimitRefused: refused,
 		DailyMinutes: d.Caps.DailyBoxMinutes, UsedMinutes: used,
 		Setup: dashapi.BoxSetup{Offered: d.Setup.Open != nil, PlaceholderPrefix: d.Setup.PlaceholderPrefix},
 	}
@@ -112,9 +122,10 @@ func (d boxRowDef) factOf(asked, used int) dashapi.BoxRowFact {
 
 // hostedBoxRows is the production row source: every hosted driver registered in
 // this build whose registry row declares a box assessment duty. A row that declares
-// none is not offered at all (its client may run commands, but nothing says it
-// reads a box's network and isolation back, so the rules would refuse it for a
-// reason that is not the row's).
+// none is never offered: when its driver is turned on it is listed as NotBuilt, with
+// nothing but its name, so the plan can say it is turned on and why it cannot run
+// this (its client may run commands, but nothing says it reads a box's network and
+// isolation back); it is never opened.
 func hostedBoxRows(cfg config.Config) []boxRowDef {
 	obs, err := hostedObserverDir()
 	if err != nil {
@@ -131,26 +142,42 @@ func hostedBoxRows(cfg config.Config) []boxRowDef {
 		reg := hostedVendorRegs[id]
 		v, ok := sandboxremote.VendorFor(id)
 		row, rowOK := sandboxbackend.Get(id)
-		if !ok || !rowOK || v.MintedCredential || row.BoxAssess == (sandboxbackend.BoxAssess{}) {
+		if !ok || !rowOK || v.MintedCredential {
+			continue
+		}
+		enabled := sandboxDriverSelected(snap, reg.component)
+		if row.BoxAssess == (sandboxbackend.BoxAssess{}) {
+			if enabled {
+				out = append(out, boxRowDef{ID: id, Label: v.Name, Enabled: true, NotBuilt: true, Open: boxRowNotBuilt})
+			}
 			continue
 		}
 		d := &hostedDriver{
 			r:   &sandboxRuntime{cfg: cfg.Terminal.Sandbox, observerDir: obs},
 			cfg: cfg.Terminal.Sandbox.Hosted, vendor: v, reg: reg, now: time.Now,
 		}
+		var iso vocab.IsoClass
+		if !v.SeveralIsolations {
+			iso = row.Iso.Class
+		}
 		out = append(out, boxRowDef{
 			ID: id, Label: v.Name, Declared: row.BoxAssess,
 			Remote:  row.Iso.Location == vocab.LocationRemote,
 			NetNone: slices.Contains(row.Net.Egress, vocab.TierNone),
 			// Selected and holding a credential; the credential is not read here.
-			Connected: sandboxDriverSelected(snap, reg.component) && hostedCredentialSource(obs, v) != "",
-			Caps:      d.spendCaps(), VendorMinutes: v.MinLifetimeMinutes(), Several: v.SeveralIsolations,
+			Connected: enabled && hostedCredentialSource(obs, v) != "", Enabled: enabled, Iso: iso,
+			Caps: d.spendCaps(), VendorMinutes: v.MinLifetimeMinutes(), Several: v.SeveralIsolations,
 			Open: hostedBoxOpener(cfg, obs, v, reg), Setup: boxSetupRows[id],
 			CloneOffered:   slices.Contains(hostedRowModes(v), workspace.DeliveryRemoteClone),
 			CloneHTTPSOnly: hostedBoxCloneHTTPSOnly(v),
 		})
 	}
 	return out
+}
+
+// boxRowNotBuilt is the Open of a row listed only to say it cannot run this.
+func boxRowNotBuilt(context.Context) (boxConn, error) {
+	return boxConn{}, errors.New("this sandbox does not run the box assessment")
 }
 
 // hostedBoxOpener builds a row's client the way the terminals do: the endpoint

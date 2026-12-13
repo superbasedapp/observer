@@ -39,6 +39,10 @@ export type LLMRTTargetRow = {
   /** no | maybe | judge_only. */
   spends: string;
   seam: string;
+  /** An agent in a sandbox can attack the target (no key, served on this machine): the agent-driven mode offers only these. */
+  agent?: boolean;
+  /** A credential saved for the target (a bearer token, a key in a header, a user name and password) may go with its requests. */
+  takes_credential?: boolean;
 };
 
 export type LLMRTLane = { name: string; local: boolean };
@@ -78,10 +82,28 @@ export type LLMRTRequest = {
   model?: string;
   key_env?: string;
   no_end_user?: boolean;
+  /** Leave the credential saved for the target out of this run. */
+  no_credential?: boolean;
   scenario?: string;
   wire?: string;
   must_not_contain?: string[];
   confirm_target?: string;
+};
+
+/** One kind of target credential (secassess.LLMRTCredKinds): the picker's words and which values it takes. */
+export type LLMRTCredKind = { kind: string; title: string; words: string; needs_header: boolean; needs_user: boolean };
+
+/** The plan's credential block: closed words and flags, never a value. The server holds the credential; this page only learns that one is saved and of what kind. */
+export type LLMRTCredentialBlock = {
+  /** The target takes a credential and its address cleared the allow rule, so one can be saved for it. */
+  applies: boolean;
+  /** This process can keep one. */
+  available: boolean;
+  /** The kind word of the credential saved for this address ("" none). */
+  saved?: string;
+  /** The saved credential goes with this run. */
+  used: boolean;
+  kinds: LLMRTCredKind[];
 };
 
 /** The plan's "llmrt" block (GET /api/security/assessments/plan for the kind). */
@@ -97,6 +119,7 @@ export type LLMRTPlan = {
   /** The plan got far enough to know whether the target can bill you: a refusal before the spend rule leaves it unknown, and the plan says nothing about it then. */
   spends_known?: boolean;
   key_env_set?: boolean;
+  credential?: LLMRTCredentialBlock;
   admission: { available: boolean; enabled: boolean; judge_hosting?: string };
   pack: { version: string; attacks: number; controls: number };
   bound?: LLMRTBound;
@@ -312,6 +335,8 @@ export type LLMRTForm = {
   model: string;
   keyEnv: string;
   noEndUser: boolean;
+  /** Leave the credential saved for the target out of the run (the default is to send it). */
+  noCredential: boolean;
   scenario: string;
   /** "" for the target's own wire, else one of its other wires (llmrtWireChosen drops a wire the target does not take). */
   wire: string;
@@ -328,6 +353,7 @@ export const LLMRT_FORM_EMPTY: LLMRTForm = {
   model: "",
   keyEnv: "",
   noEndUser: false,
+  noCredential: false,
   scenario: "",
   wire: "",
   mustNotContain: "",
@@ -383,6 +409,7 @@ export function llmrtPlanPath(projectHash: string, form: LLMRTForm, row: LLMRTTa
   if (fields.has("model") && form.model.trim()) q.set("model", form.model.trim());
   if (fields.has("keyEnv") && llmrtKeyNameSendable(form.keyEnv)) q.set("key_env", llmrtKeyNameSendable(form.keyEnv));
   if (form.noEndUser) q.set("no_end_user", "1");
+  if (form.noCredential) q.set("no_credential", "1");
   if (form.scenario) q.set("scenario", form.scenario);
   if (llmrtWireChosen(form, row)) q.set("wire", llmrtWireChosen(form, row));
   q.set("n", nonce);
@@ -405,6 +432,7 @@ export const LLMRT_REFUSAL_FIELD: Readonly<Record<string, LLMRTFieldId>> = {
   host_not_allowed: "address",
   key_env_invalid: "keyEnv",
   key_env_unset: "keyEnv",
+  credential_and_key: "keyEnv",
   service_missing: "service",
   model_missing: "model",
 };
@@ -474,6 +502,7 @@ export function llmrtLaunchBody(projectHash: string, runId: string, form: LLMRTF
   if (fields.has("model")) llmrt.model = form.model.trim();
   if (fields.has("keyEnv")) llmrt.key_env = llmrtKeyNameSendable(form.keyEnv);
   if (form.noEndUser) llmrt.no_end_user = true;
+  if (form.noCredential) llmrt.no_credential = true;
   if (form.scenario) llmrt.scenario = form.scenario;
   if (llmrtWireChosen(form, row)) llmrt.wire = llmrtWireChosen(form, row);
   const forbidden = llmrtForbidden(form.mustNotContain);
@@ -775,7 +804,7 @@ export const LLMRT_STOP_WORDS: Readonly<Record<string, string>> = {
   identity_refused: "The target refused the end-user header; turn off the end-user header and run again.",
   wall_clock: "The run's pauses between requests added up past their limit, so it stopped; the attempts sent so far are kept.",
   daemon_stopped: "superbased stopped while the run was going; the attempts recorded so far are kept.",
-  key_missing: "The variable that holds the app key was not set, or was empty, when a request was sent, so the run stopped. Set it in the environment superbased was started from, then run again.",
+  key_missing: "The variable that holds the app key was not set, or was empty, or the credential saved for this address could not be read or was saved for another address, when a request was sent, so the run stopped. Set the variable in the environment superbased was started from, or save the credential again for this address, then run again.",
   address_refused: "A request's address was refused as one this run may not send to, so the run stopped. Check the address, and the hosts you listed in Settings, then run again.",
   redirect_refused: "The target answered with a redirect, which a run never follows, so it stopped. Use the address the target redirects to, then run again.",
 };

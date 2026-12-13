@@ -1642,6 +1642,17 @@ func (s *Service) Isolation(handle string) (termrun.Isolation, bool) {
 	return m.isolation, ok
 }
 
+// SandboxRunID returns the sandbox run's own id of a live-or-lingering
+// handle's run (LaunchRequest.SandboxRunID, the id its helper process and
+// what it leaves behind are keyed by). ok=false for an unknown handle or a
+// run with no sandbox run id.
+func (s *Service) SandboxRunID(handle string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.byMeta[handle]
+	return m.sandboxRunID, ok && m.sandboxRunID != ""
+}
+
 // LiveSandboxedCount is how many runs launched through the Sandboxer seam
 // are still live (not yet ended). The update drain defers on it (sandbox
 // plan v2 section 5.5, I10): no update or restart ends a live sandboxed run

@@ -16,6 +16,7 @@ import {
   TruncatedPath,
 } from "@/components/primitives";
 import { useApi } from "@/lib/useApi";
+import { NO_CAPTURE_HERE } from "@/lib/daemonDashboard";
 import { toolMeta } from "@/lib/tools";
 import { openFirstRun, progressRatio, type FirstRunResponse } from "@/lib/firstRun";
 import {
@@ -172,7 +173,7 @@ function CoverageReady({ view }: { view: Extract<CoverageView, { kind: "ready" }
       )}
       {view.watcherRunning === false && (
         <Callout tone="warn" title="The background watcher is not running here">
-          Start superbased with <code className="font-mono">observer start</code> to capture past and new sessions.
+          {NO_CAPTURE_HERE}
         </Callout>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">

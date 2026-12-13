@@ -126,7 +126,7 @@ func openIaCEnv(ctx context.Context, configPath string, id seciac.EngineID) (*ia
 		return nil, err
 	}
 	e := &iacEnv{id: id, cfg: cfg, resolved: resolved, st: store.New(database), secDir: secposture.LayoutFor(resolved).Dir, snap: componentSnapshotForConfig(cfg), configPath: configPath, cleanup: cleanup}
-	if lk := managedTenancyLookup(e.st); lk != nil {
+	if lk := codeSecurityManagedLookup(e.st); lk != nil {
 		e.managed = lk()
 	}
 	e.manifest = loadIaCManifest(iacContentStore(resolved), iacTrust(), id)

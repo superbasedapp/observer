@@ -157,10 +157,11 @@ var launchers = map[string]launcherSpec{
 // launcherWrapperNames is the set of names launchers records on
 // Command.Wrappers, derived from the table so the two can never drift.
 var launcherWrapperNames = func() map[string]bool {
-	m := make(map[string]bool, len(launchers))
+	m := make(map[string]bool, len(launchers)+1)
 	for _, spec := range launchers {
 		m[spec.name] = true
 	}
+	m[observerRunWrapperName] = true // observerRunLauncher's row
 	return m
 }()
 
@@ -178,13 +179,17 @@ func viaLauncher(cmd *Command) bool {
 	return false
 }
 
-// launcherFor returns the launcher row for a parsed unit.
+// launcherFor returns the launcher row for a parsed unit: a row of
+// launchers keyed by its base, or `observer run` (observerRunLauncher),
+// which an Observer binary name or a package runner reaches.
 func launcherFor(cmd *Command) (launcherSpec, bool) {
 	if len(cmd.Argv) < 2 {
 		return launcherSpec{}, false
 	}
-	spec, ok := launchers[cmd.Base]
-	return spec, ok
+	if spec, ok := launchers[cmd.Base]; ok {
+		return spec, true
+	}
+	return observerRunLauncher(cmd)
 }
 
 // unwrapLauncher resolves a launcher unit into the launched

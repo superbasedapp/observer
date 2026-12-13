@@ -18,7 +18,10 @@
 #   - pushes them to the enterprise registry under ONE non-release tag `demo-<sha9>`
 #     (never a v* tag, never the stable / edge channel tags, never an existing tag);
 #   - keyless-signs each BY DIGEST with the same pinned cosign as the release workflows, and
-#     attests the observer-mcpgw SBOMs the way agent-access-images.yml does;
+#     attests the observer-mcpgw SBOMs the way agent-access-images.yml does, every signing
+#     call through scripts/ci/sigstore-retry.sh taken from THIS workflow's commit
+#     (github.workflow_sha, checked out to .workflow-ref), so a ref older than the wrapper
+#     still signs;
 #   - mirrors the STOCK agentgateway sidecar the requested commit pins (AGENTGATEWAY_IMAGE)
 #     into the same registry BY DIGEST, the way agent-access-images.yml's agentgateway_mirror
 #     does: upstream identity + provenance verified, SBOM'd, CVE-gated (report-only here),
@@ -155,6 +158,21 @@ jobs:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
+      # The signing wrapper comes from this workflow's own commit, not from the
+      # requested ref, which may predate it (v1.49.2 lane RELCI round 3, review
+      # S2): a pre-v1.49.2 commit would otherwise push demo-<sha9> and then fail
+      # to sign it, leaving a tag the demo host refuses and this workflow will
+      # not overwrite.
+      - name: Check out the signing wrapper from this workflow's commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-ref
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/sigstore-retry.sh
+          sparse-checkout-cone-mode: false
+
       - name: Build context from git archive of the commit
         run: |
           set -euo pipefail
@@ -216,7 +234,7 @@ jobs:
           REF: ${{ env.ENTERPRISE_REGISTRY }}/observer-org@${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          cosign sign --yes "$REF"
+          bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign sign --yes "$REF"
           cosign verify "$REF" --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$OIDC_ISSUER" >/dev/null
           echo "signed $REF"
@@ -245,6 +263,21 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
+
+      # The signing wrapper comes from this workflow's own commit, not from the
+      # requested ref, which may predate it (v1.49.2 lane RELCI round 3, review
+      # S2): a pre-v1.49.2 commit would otherwise push demo-<sha9> and then fail
+      # to sign it, leaving a tag the demo host refuses and this workflow will
+      # not overwrite.
+      - name: Check out the signing wrapper from this workflow's commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-ref
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/sigstore-retry.sh
+          sparse-checkout-cone-mode: false
 
       - name: Build context from git archive of the commit
         run: |
@@ -366,10 +399,10 @@ jobs:
           REF: ${{ env.ENTERPRISE_REGISTRY }}/observer-mcpgw@${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          cosign sign --yes "$REF"
+          bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign sign --yes "$REF"
           for base in observer-mcpgw observer-mcpgw-arm64; do
-            cosign attest --yes --type spdxjson --predicate "sbom/${base}.spdx.json" "$REF"
-            cosign attest --yes --type cyclonedx --predicate "sbom/${base}.cdx.json" "$REF"
+            bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign attest --yes --type spdxjson --predicate "sbom/${base}.spdx.json" "$REF"
+            bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign attest --yes --type cyclonedx --predicate "sbom/${base}.cdx.json" "$REF"
           done
           cosign verify "$REF" --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$OIDC_ISSUER" >/dev/null
@@ -400,6 +433,21 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
+
+      # The signing wrapper comes from this workflow's own commit, not from the
+      # requested ref, which may predate it (v1.49.2 lane RELCI round 3, review
+      # S2): a pre-v1.49.2 commit would otherwise push demo-<sha9> and then fail
+      # to sign it, leaving a tag the demo host refuses and this workflow will
+      # not overwrite.
+      - name: Check out the signing wrapper from this workflow's commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-ref
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/sigstore-retry.sh
+          sparse-checkout-cone-mode: false
 
       - name: Build context from git archive of the commit
         run: |
@@ -466,7 +514,7 @@ jobs:
           REF: ${{ env.ENTERPRISE_REGISTRY }}/observer-devnode@${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          cosign sign --yes "$REF"
+          bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign sign --yes "$REF"
           cosign verify "$REF" --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$OIDC_ISSUER" >/dev/null
           echo "signed $REF"
@@ -497,6 +545,21 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
+
+      # The signing wrapper comes from this workflow's own commit, not from the
+      # requested ref, which may predate it (v1.49.2 lane RELCI round 3, review
+      # S2): a pre-v1.49.2 commit would otherwise push demo-<sha9> and then fail
+      # to sign it, leaving a tag the demo host refuses and this workflow will
+      # not overwrite.
+      - name: Check out the signing wrapper from this workflow's commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-ref
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/sigstore-retry.sh
+          sparse-checkout-cone-mode: false
 
       - name: Build context from git archive of the commit
         run: |
@@ -558,7 +621,7 @@ jobs:
           REF: ${{ env.ENTERPRISE_REGISTRY }}/observer-cloud@${{ steps.push.outputs.digest }}
         run: |
           set -euo pipefail
-          cosign sign --yes "$REF"
+          bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign sign --yes "$REF"
           cosign verify "$REF" --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$OIDC_ISSUER" >/dev/null
           echo "signed $REF"
@@ -592,6 +655,21 @@ jobs:
         with:
           ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
+
+      # The signing wrapper comes from this workflow's own commit, not from the
+      # requested ref, which may predate it (v1.49.2 lane RELCI round 3, review
+      # S2): a pre-v1.49.2 commit would otherwise push demo-<sha9> and then fail
+      # to sign it, leaving a tag the demo host refuses and this workflow will
+      # not overwrite.
+      - name: Check out the signing wrapper from this workflow's commit
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .workflow-ref
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/sigstore-retry.sh
+          sparse-checkout-cone-mode: false
 
       - name: Install cosign (pinned, retried)
         # Byte-identical to npm-release.yml's install script.
@@ -690,10 +768,10 @@ jobs:
           REF: ${{ steps.copy.outputs.repository }}@${{ steps.copy.outputs.digest }}
         run: |
           set -euo pipefail
-          cosign sign --yes "$REF"
-          cosign attest --yes --type spdxjson --predicate sbom/agentgateway.spdx.json "$REF"
-          cosign attest --yes --type cyclonedx --predicate sbom/agentgateway.cdx.json "$REF"
-          cosign attest --yes --type "$AGW_SOURCE_SBOM_TYPE" --predicate sbom/agentgateway-cargo-lock.cdx.json "$REF"
+          bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign sign --yes "$REF"
+          bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign attest --yes --type spdxjson --predicate sbom/agentgateway.spdx.json "$REF"
+          bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign attest --yes --type cyclonedx --predicate sbom/agentgateway.cdx.json "$REF"
+          bash .workflow-ref/scripts/ci/sigstore-retry.sh cosign attest --yes --type "$AGW_SOURCE_SBOM_TYPE" --predicate sbom/agentgateway-cargo-lock.cdx.json "$REF"
           cosign verify "$REF" --certificate-identity-regexp "$CERT_IDENTITY_REGEXP" \
             --certificate-oidc-issuer "$OIDC_ISSUER" >/dev/null
           echo "counter-signed + attested $REF"

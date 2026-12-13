@@ -1062,7 +1062,7 @@ func matchGitAttributesWrite(ctx *MatchContext) (bool, string) {
 func matchGitAttributesShell(ctx *MatchContext, cmd *Command) (bool, string) {
 	anchors := unitAnchors(ctx, cmd)
 	for _, t := range sensitivePathTokensMemo(ctx, cmd) {
-		if !classifyWrite(cmd, t.text) {
+		if !tokenWrites(cmd, t) {
 			continue
 		}
 		for _, c := range unitPathCandidates(ctx, anchors, t.text) {
@@ -1089,7 +1089,7 @@ func shWriteNotDelete(pats []pathPattern) MatchCmdFn {
 			return false
 		}
 		return classifyWrite(cmd, tok)
-	})
+	}, pats)
 }
 
 // gitHookRules returns the R-112, R-113 and R-114 rows (appended to the

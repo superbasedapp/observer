@@ -16,6 +16,12 @@ import {
   sdkKeyAfter,
   connectPageState,
   connectedDashboards,
+  dashboardsWaiting,
+  HOME_MACHINE_SETTING_UP,
+  ONLINE_READY,
+  ONLINE_WAITING,
+  TARGET_WAIT_ENDED,
+  TARGET_WAIT_SLOW,
   PORTAL_HOME,
   homeMachineState,
   homeMachineView,
@@ -86,6 +92,48 @@ test("waiting shows the commands and polls; a connected machine flips it with an
   // "Not now" left no dashboard: Open goes to the personal dashboard.
   const notNow = homeMachineView(home({ devices: 1, recent: [machine("laptop")] }), "https://u-p.superbased.app/");
   assert.equal(notNow.openUrl, "https://u-p.superbased.app/");
+
+  // The server sends a machine's open_url only once its dashboard is active
+  // (NEWORG). A personal one with none yet falls back to the personal
+  // dashboard's own Open target, itself set only once it is active (so
+  // nothing while it is being set up); a team still being set up opens
+  // nothing, never the personal dashboard in its place.
+  const target = (kind: "personal" | "team") => ({ org_id: "o", slug: kind === "team" ? "acme" : "u-p", kind, display_name: "D", share_level: "summary" as const });
+  const toPersonal = { ...machine("studio"), target: target("personal") };
+  assert.equal(homeMachineView(home({ devices: 1, recent: [toPersonal] }), null).openUrl, null);
+  assert.equal(homeMachineView(home({ devices: 1, recent: [toPersonal] }), "https://u-p.superbased.app/").openUrl, "https://u-p.superbased.app/");
+  const toTeam = { ...machine("studio"), target: target("team") };
+  assert.equal(homeMachineView(home({ devices: 1, recent: [toTeam] }), "https://u-p.superbased.app/").openUrl, null);
+  const toTeamReady = { ...machine("studio", "https://acme.superbased.app/"), target: target("team") };
+  assert.equal(homeMachineView(home({ devices: 1, recent: [toTeamReady] }), "https://u-p.superbased.app/").openUrl, "https://acme.superbased.app/");
+
+  // A dashboard still being set up says so and polls; any other state with
+  // no address (unavailable, or none sent) says nothing and does not poll.
+  const settingUp = homeMachineView(home({ devices: 1, recent: [{ ...toPersonal, target_state: "provisioning" as const }] }), null);
+  assert.equal(settingUp.openUrl, null);
+  assert.equal(settingUp.note, HOME_MACHINE_SETTING_UP.personal);
+  assert.equal(settingUp.poll, true);
+  const teamSettingUp = homeMachineView(home({ devices: 1, recent: [{ ...toTeam, target_state: "provisioning" as const }] }), "https://u-p.superbased.app/");
+  assert.equal(teamSettingUp.openUrl, null);
+  assert.equal(teamSettingUp.note, HOME_MACHINE_SETTING_UP.team);
+  assert.equal(teamSettingUp.poll, true);
+  for (const recent of [
+    { ...toTeam, target_state: "unavailable" as const },
+    { ...toPersonal, target_state: "unavailable" as const },
+    toPersonal,
+    { ...toTeamReady, target_state: "active" as const },
+    machine("laptop"),
+  ]) {
+    const v = homeMachineView(home({ devices: 1, recent: [recent] }), null);
+    assert.equal(v.note, null, JSON.stringify(recent));
+    assert.equal(v.poll, false, JSON.stringify(recent));
+  }
+  // Provisioning but the personal dashboard already carries a link: no note.
+  const linked = homeMachineView(home({ devices: 1, recent: [{ ...toPersonal, target_state: "provisioning" as const }] }), "https://u-p.superbased.app/");
+  assert.equal(linked.note, null);
+  for (const line of Object.values(HOME_MACHINE_SETTING_UP)) {
+    assert.match(line, /being set up\. This card updates by itself\.$/);
+  }
 
   assert.equal(homeMachineView(home({ devices: 1 }), null).headline, "1 machine is signed in.");
   assert.equal(homeMachineView(home({ devices: 3 }), null).headline, "3 machines are signed in.");
@@ -190,6 +238,62 @@ test("after approval the page shows both dashboards, each with its role", () => 
   assert.equal(connectedDashboards({ status: "pending", target: null }), null);
   assert.equal(connectedDashboards({ status: "approved", target: null }), null);
   assert.equal(connectedDashboards({ status: "declined", target: null }), null);
+});
+
+test("an online dashboard still being set up gets no link: one case per online card rule", () => {
+  const personal = { org_id: "p", slug: "u-abc", kind: "personal" as const, display_name: "Sam", share_level: "summary" as const };
+  const team = { org_id: "o", slug: "acme", kind: "team" as const, display_name: "Acme", share_level: "full" as const };
+  const url = "https://u-abc.superbased.app/";
+  const cases: {
+    name: string;
+    v: Parameters<typeof connectedDashboards>[0];
+    opens: "external" | "portal" | "wait";
+    href: string;
+    waiting?: string;
+  }[] = [
+    // wait: the server says the dashboard is being set up (its address would 404).
+    { name: "personal, being set up", v: { status: "approved", target: personal, open_url: url, target_state: "provisioning" }, opens: "wait", href: "", waiting: ONLINE_WAITING.personal },
+    { name: "team, being set up", v: { status: "approved", target: team, open_url: "https://acme.superbased.app/", target_state: "provisioning" }, opens: "wait", href: "", waiting: ONLINE_WAITING.team },
+    { name: "being set up, no address", v: { status: "approved", target: personal, target_state: "provisioning" }, opens: "wait", href: "", waiting: ONLINE_WAITING.personal },
+    // external: active, unavailable (suspended, on its way out, a parked
+    // create: never "a few seconds", the link as before) or an older server
+    // with no state, with a usable address.
+    { name: "personal, active", v: { status: "approved", target: personal, open_url: url, target_state: "active" }, opens: "external", href: url },
+    { name: "team, unavailable", v: { status: "approved", target: team, open_url: "https://acme.superbased.app/", target_state: "unavailable" }, opens: "external", href: "https://acme.superbased.app/" },
+    { name: "an older server (no state)", v: { status: "approved", target: personal, open_url: url }, opens: "external", href: url },
+    // portal: no usable address.
+    { name: "active, no address", v: { status: "approved", target: personal, target_state: "active" }, opens: "portal", href: PORTAL_HOME },
+    { name: "unavailable, no address", v: { status: "approved", target: personal, target_state: "unavailable" }, opens: "portal", href: PORTAL_HOME },
+  ];
+  for (const c of cases) {
+    const cards = connectedDashboards(c.v);
+    assert.ok(cards, c.name);
+    const online = cards[1];
+    assert.equal(online.opens, c.opens, c.name);
+    assert.equal(online.href, c.href, c.name);
+    assert.equal(online.waiting, c.waiting, c.name);
+    // "ready" only when the server says active; any other end of a wait
+    // gets the neutral line (never "ready" beside a link that may 404).
+    const active = c.v.target_state === "active";
+    assert.equal(online.ready, active ? (c.v.target?.kind === "team" ? ONLINE_READY.team : ONLINE_READY.personal) : undefined, c.name);
+    assert.equal(online.ended, active ? undefined : TARGET_WAIT_ENDED, c.name);
+    assert.equal(dashboardsWaiting(cards), c.opens === "wait", c.name);
+    // The local dashboard is on the machine itself and never waits.
+    assert.equal(cards[0].opens, "external", c.name);
+  }
+  assert.equal(dashboardsWaiting(null), false);
+  const dashes = new RegExp(`[${String.fromCharCode(0x2013)}${String.fromCharCode(0x2014)}]`);
+  for (const line of Object.values(ONLINE_WAITING)) {
+    assert.match(line, /being set up/);
+    assert.match(line, /updates by itself\.$/);
+    assert.doesNotMatch(line, dashes, "no dashes in copy");
+  }
+  for (const line of [...Object.values(ONLINE_READY), TARGET_WAIT_SLOW, TARGET_WAIT_ENDED, ...Object.values(HOME_MACHINE_SETTING_UP)]) {
+    assert.doesNotMatch(line, dashes, "no dashes in copy");
+  }
+  assert.equal(TARGET_WAIT_SLOW, "This is taking longer than usual. Home shows its progress.");
+  assert.equal(TARGET_WAIT_ENDED, "Home shows its progress.");
+  assert.match(ONLINE_READY.personal, /^Your online dashboard is ready\.$/);
 });
 
 test("the connected line still lets the person close the page", () => {

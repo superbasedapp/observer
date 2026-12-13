@@ -147,6 +147,9 @@ var features = []feature{
 	// The Terminals > Sandboxes tab (lane SANDHOLD-P5-TAB): where runs can
 	// go, the SandHold advisor and plan, the Apps card and recent runs.
 	{"SANDBOXES_TAB", "components/SandboxesTab", "SandboxesTab", "terminals.sandbox"},
+	// A hosted sandboxed run's return in its terminal (lane hostret): the
+	// diff and apply step LaunchTerminal shows when the run has changes.
+	{"SANDBOX_RUN_RETURN", "components/SandboxRunReturn", "SandboxRunReturn", "terminals.sandbox"},
 }
 
 // packages maps an npm package that only a component's pages and features

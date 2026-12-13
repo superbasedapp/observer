@@ -73,3 +73,44 @@ func TestSessionFileMatcherResolvesRootsOncePerPass(t *testing.T) {
 		t.Errorf("a name that is not .jsonl resolved the roots (%d lookups), want none", got)
 	}
 }
+
+// TestSessionFileMatcherServesOnePass pins the adapter's half of the rule "a
+// walk matcher serves one pass" (v1.49.2 D2-4, WATCHER-POLL r3 N10): the
+// roots a matcher resolved belong to its own pass, and the next pass's
+// matcher resolves them again, so CLAUDE_CONFIG_DIR set or moved between
+// two walks is seen by the next walk. A matcher kept on the adapter, or
+// roots cached across matchers, would hide the relocation until the daemon
+// restarted. The watcher's half (one matcher per walk, never reused) is
+// internal/watcher's TestWalkMatcherServesOneWalk.
+func TestSessionFileMatcherServesOnePass(t *testing.T) {
+	t.Parallel()
+	first := filepath.Join(t.TempDir(), "claude-first")
+	second := filepath.Join(t.TempDir(), "claude-second")
+	var dir atomic.Value
+	dir.Store(first)
+	a := New()
+	a.getenv = func(k string) string {
+		if k == "CLAUDE_CONFIG_DIR" {
+			return dir.Load().(string)
+		}
+		return ""
+	}
+	inFirst := filepath.Join(first, "projects", "p", "a.jsonl")
+	inSecond := filepath.Join(second, "projects", "p", "b.jsonl")
+
+	pass1 := adapter.MatcherFor(a)
+	if !pass1(inFirst) || pass1(inSecond) {
+		t.Fatalf("pass 1: matcher(first) = %v, matcher(second) = %v, want true, false", pass1(inFirst), pass1(inSecond))
+	}
+	dir.Store(second)
+	pass2 := adapter.MatcherFor(a)
+	if !pass2(inSecond) {
+		t.Error("pass 2: the next pass's matcher did not see the relocated CLAUDE_CONFIG_DIR")
+	}
+	if pass2(inFirst) {
+		t.Error("pass 2: the next pass's matcher still matched the old CLAUDE_CONFIG_DIR")
+	}
+	if !pass1(inFirst) || pass1(inSecond) {
+		t.Error("pass 1's matcher changed its roots mid-pass, want the roots it resolved")
+	}
+}

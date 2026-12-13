@@ -3,12 +3,15 @@
 // JSP-8): the configurable alternative to the linked SCALIBR driver and the
 // developer distro's planned default (D-766).
 //
-// It is never bundled. It resolves a separately installed osv-scanner
-// through the injected shared runner (internal/extrun, toolresolve with the
-// command-wrapping shim exclusion); when none is installed it starts no
-// process and reports the project's dependencies "not scanned"
-// (not_installed), never clean, and the caller offers the guided vendor
-// install (InstallOffer); nothing is installed by this package.
+// It is never bundled. It resolves osv-scanner through ResolveBinary:
+// Observer's guided install of the pinned release first (Env.Installed, the
+// download the person accepts on the Scanners card, the box assessment dialog or
+// `observer security scan install-osv-scanner`; D-766 lifted by the operator for
+// v1.49.2), else a separately installed one through the injected shared runner
+// (internal/extrun, toolresolve with the command-wrapping shim exclusion). When
+// neither is there it starts no process and reports the project's dependencies
+// "not scanned" (not_installed), never clean. This package downloads and installs
+// nothing itself; the cmd layer does, through the sandbox.setup.net lane.
 //
 // When installed it runs with the flags of OSVScannerFlags: always
 // `scan source -r --offline --no-call-analysis=all --format json

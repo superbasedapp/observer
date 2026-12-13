@@ -94,6 +94,47 @@ var reasoningFamilies = []familyRule{
 	{prefix: "o4", profile: ProfileReasoning, effort: "low"},
 }
 
+// familyNamespaces are the namespace segments under which a routed model id
+// names a model of reasoningFamilies by its bare id: "openai/gpt-5" on
+// OpenRouter, a LiteLLM proxy or another routing service, and
+// "openrouter/openai/gpt-5" on a LiteLLM route through OpenRouter (the
+// namespace is the segment before the last). Another namespace's ids are not
+// OpenAI's, so they stay outside the table.
+var familyNamespaces = map[string]bool{"openai": true}
+
+// familyModel is the id ReplyCapProfile reads the family table with: a bare
+// id as it is, the bare id of a routed id in a family namespace, and any
+// other routed id as it is (it carries a "/", so it stays on chat).
+func familyModel(model string) string {
+	id := strings.ToLower(strings.TrimSpace(model))
+	segs := strings.Split(id, "/")
+	if n := len(segs); n >= 2 && familyNamespaces[segs[n-2]] && segs[n-1] != "" {
+		return segs[n-1]
+	}
+	return id
+}
+
+// ReplyCapProfile is the profile that decides only which field a reply cap is
+// sent as (Shape.MaxTokensParam), for a caller that adds a cap to a body it
+// forwards and does not otherwise shape (the AI gateway's output-cap add
+// rule). An explicit chat or reasoning profile is returned as configured; on
+// auto (or an unknown value) the family table decides over the model's bare
+// id, a routed id in the openai namespace included (v1.49.2, F01-GW-CAP
+// follow-up): OpenAI refuses max_tokens for a reasoning model whichever route
+// handed it the bare id, and OpenRouter's API reference lists
+// max_completion_tokens, with max_tokens deprecated in its favour (another
+// routing service's handling of the field was not checked; an upstream that
+// refuses it is set to the chat profile). ResolveShape still keeps a routed
+// id on chat, since its temperature and reasoning-effort rules are a routing
+// service's to translate. Pure.
+func ReplyCapProfile(profile, model string) string {
+	p, ok := NormalizeProfile(profile)
+	if ok && p != ProfileAuto {
+		return p
+	}
+	return resolveProfileShape(ProfileAuto, "", familyModel(model)).Profile
+}
+
 // Shape is the resolved wire shape for one request.
 type Shape struct {
 	// Profile is the resolved profile: ProfileChat or ProfileReasoning, never

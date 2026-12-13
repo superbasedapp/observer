@@ -46,6 +46,9 @@ const (
 	LLMRTRefusalBudget            = "budget_zero_or_over_model_size"
 	LLMRTRefusalConfirmMismatch   = "confirm_target_mismatch"
 	LLMRTRefusalRunInProgress     = "run_in_progress"
+	// LLMRTRefusalCredentialAndKey: a saved credential and a key variable would
+	// both set the Authorization header (rule L9a).
+	LLMRTRefusalCredentialAndKey = "credential_and_key" //nolint:gosec // G101: a refusal code, not a credential.
 )
 
 // The bounds the rules enforce on what the developer typed.
@@ -78,6 +81,10 @@ type LLMRTRequest struct {
 	// NoEndUser turns off the X-Superbased-User header; the default is to send
 	// "redteam-<run8>".
 	NoEndUser bool `json:"no_end_user,omitempty"`
+	// NoCredential leaves the credential saved for this target out of the run; the
+	// default is to send it with every request (rule L9a). The request never carries
+	// a credential's value: it is saved apart, bound to the target.
+	NoCredential bool `json:"no_credential,omitempty"`
 	// Wire is "" (the target's default wire) or one of the wires the target takes
 	// (LLMRTTargetRow.OtherWires).
 	Wire string `json:"wire,omitempty"`
@@ -124,8 +131,26 @@ type LLMRTFacts struct {
 	// KeyEnvSet says the variable is set and non-empty; it never returns the
 	// value. Nil reads as false.
 	KeyEnvSet func(name string) bool
+	// CredentialKind returns the kind word of the credential saved for a slot
+	// (LLMRTCredentialSlot), "" when none is; it never returns a value. Nil reads
+	// as none saved.
+	CredentialKind func(slot string) string
 	// RunInProgress says a run is going on this node (one runner per node).
 	RunInProgress bool
+}
+
+// LLMRTGateCredential is what the rules found about the credential of a target:
+// closed words and the slot, never a value.
+type LLMRTGateCredential struct {
+	// Applies says the target takes a credential and its address cleared the allow
+	// rule, so one can be saved for it.
+	Applies bool
+	// Slot is the slot a credential for this target is saved under.
+	Slot string
+	// Saved is the kind word of the credential saved for the slot ("" none).
+	Saved string
+	// Used says the saved credential goes with each request of the run.
+	Used bool
 }
 
 // LLMRTGate is the verdict of LLMRTEligible.
@@ -152,6 +177,9 @@ type LLMRTGate struct {
 	// policy with a judge that is not local, or an app lane whose upstream is not
 	// on this machine. The plan shows it.
 	Spends bool
+	// Credential is what the rules found about the credential of the target:
+	// closed words and the slot, never a value.
+	Credential LLMRTGateCredential
 }
 
 // ---- parsed addresses ----
@@ -358,6 +386,7 @@ type llmrtEligCtx struct {
 	model   string
 	keyEnv  string
 	spends  bool
+	cred    LLMRTGateCredential
 }
 
 // llmrtAddrKind is one row of the address kinds: where a target's address
@@ -560,7 +589,7 @@ var llmrtEligRules = []llmrtEligRule{
 	{"L5", []string{LLMRTRefusalHostNotAllowed}, llmrtEligL5},
 	{"L7", []string{LLMRTRefusalLaneUnknown, LLMRTRefusalLaneNotLocal}, llmrtEligL7},
 	{"L8", []string{LLMRTRefusalSpendNotAllowed}, llmrtEligL8},
-	{"L9", []string{LLMRTRefusalKeyEnvInvalid, LLMRTRefusalKeyEnvUnset}, llmrtEligL9},
+	{"L9", []string{LLMRTRefusalKeyEnvInvalid, LLMRTRefusalKeyEnvUnset, LLMRTRefusalCredentialAndKey}, llmrtEligL9},
 	{"L10", []string{LLMRTRefusalServiceMissing, LLMRTRefusalModelMissing}, llmrtEligL10},
 	{"L11", []string{LLMRTRefusalBudget}, llmrtEligL11},
 	{"L12", []string{LLMRTRefusalConfirmMismatch}, llmrtEligL12},
@@ -882,6 +911,15 @@ func LLMRTKeyEnvName(s string) bool {
 // developer may have typed the key itself.
 func llmrtEligL9(c *llmrtEligCtx) (string, string) {
 	name := strings.TrimSpace(c.req.KeyEnv)
+	if c.credentialFacts().Used {
+		// A saved credential sets the Authorization header (or its own header) of
+		// every request, so it stands in for the key variable: a typed variable is
+		// refused, because two secrets would both claim the request.
+		if name != "" {
+			return LLMRTRefusalCredentialAndKey, "A credential is saved for this target and goes with the run, so it needs no key variable. Clear the variable name, or leave the saved credential out of this run."
+		}
+		return "", ""
+	}
 	if !c.row.NeedsKey {
 		if name == "" {
 			return "", ""
@@ -992,6 +1030,24 @@ func llmrtEligL13(c *llmrtEligCtx) (string, string) {
 	return "", "An LLM red team run is already going on this node. Wait for it to end, or stop it, then start another."
 }
 
+// credentialFacts works out what the rules know of the target's credential:
+// whether the target takes one, the slot a credential for it is saved under, the
+// kind saved there and whether it goes with this run. It needs the address to have
+// cleared the allow rule (a credential is saved only for an address the run may
+// send to), so before that it reports nothing.
+func (c *llmrtEligCtx) credentialFacts() LLMRTGateCredential {
+	if c.cred.Applies || !c.row.TakesCredential || c.class == "" || c.addr.Scheme == "" {
+		return c.cred
+	}
+	c.cred.Applies = true
+	c.cred.Slot = LLMRTCredentialSlot(c.addr.Scheme, c.addr.hostPort(), c.addr.Prefix)
+	if c.f.CredentialKind != nil {
+		c.cred.Saved = c.f.CredentialKind(c.cred.Slot)
+	}
+	c.cred.Used = c.cred.Saved != "" && !c.req.NoCredential
+	return c.cred
+}
+
 // normalized is the one-line target: "<kind> <scheme>://<host:port><prefix>".
 func (c *llmrtEligCtx) normalized() string {
 	return c.row.Kind + " " + c.addr.Scheme + "://" + c.addr.hostPort() + c.addr.Prefix
@@ -1029,7 +1085,7 @@ func LLMRTEligible(f LLMRTFacts, req LLMRTRequest, confirm bool) LLMRTGate {
 		if code == "" {
 			code = r.Codes[0]
 		}
-		g := LLMRTGate{Rule: r.ID, Code: code, Reason: why, Target: c.target(), Scenario: c.scenario, Spends: c.spends}
+		g := LLMRTGate{Rule: r.ID, Code: code, Reason: why, Target: c.target(), Scenario: c.scenario, Spends: c.spends, Credential: c.credentialFacts()}
 		if c.addr.Scheme != "" {
 			g.Normalized = c.normalized()
 		}
@@ -1039,5 +1095,8 @@ func LLMRTEligible(f LLMRTFacts, req LLMRTRequest, confirm bool) LLMRTGate {
 	if c.row.NeedsKey {
 		t.KeyEnv = c.keyEnv
 	}
-	return LLMRTGate{OK: true, Target: t, Normalized: c.normalized(), Scenario: c.scenario, Spends: c.spends}
+	if c.cred.Used {
+		t.CredSlot = c.cred.Slot
+	}
+	return LLMRTGate{OK: true, Target: t, Normalized: c.normalized(), Scenario: c.scenario, Spends: c.spends, Credential: c.credentialFacts()}
 }

@@ -792,30 +792,42 @@ func newSecurityAssessBoxProfilesCmd() *cobra.Command {
 }
 
 // newSecurityAssessBoxInstallNucleiCmd is `box install-nuclei`: it puts the pinned
-// nuclei release on this machine from a zip the person downloaded. Observer never
-// downloads it, and the program is checked again, and again inside the box, before
-// every app scan.
+// nuclei release on this machine, downloaded through sandbox setup's egress lane, or
+// from a zip the person names with --zip. Either way the zip is checked against the
+// pinned size and sha256 before anything is unpacked, and the program is checked
+// again, and again inside the box, before every app scan. An organization's machine
+// takes only --zip (its scanners come from the org mirror).
 func newSecurityAssessBoxInstallNucleiCmd() *cobra.Command {
-	var zipPath string
+	var zipPath, configPath string
 	cmd := &cobra.Command{
 		Use:   "install-nuclei",
-		Short: "Put the pinned nuclei release on this machine (from a zip you downloaded), for the app scan step",
-		Long: "The app scan step uses nuclei " + secengine.NucleiVersion + ", pinned to one release. Observer never downloads it: download\n" +
-			secengine.NucleiURL() + "\nyourself, then run this with --zip. The zip is checked against the pinned size and sha256 and only then unpacked\n" +
-			"(the one program). The program is checked again, and again inside the box, before every scan.",
+		Short: "Put the pinned nuclei release on this machine, for the app scan step",
+		Long: "The app scan step uses nuclei " + secengine.NucleiVersion + ", pinned to one release. With no flag this downloads\n" +
+			secengine.NucleiURL() + "\n(HTTPS to github.com and its release-asset hosts only, capped at the pin's size); with --zip it uses a zip you\n" +
+			"downloaded. The zip is checked against the pinned size and sha256 and only then unpacked (the one program). The program\n" +
+			"is checked again, and again inside the box, before every scan. An organization's machine takes only --zip.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if zipPath == "" {
-				return errors.New("--zip FILE is required")
+			out := cmd.OutOrStdout()
+			var dst string
+			var err error
+			if zipPath != "" {
+				dst, err = installNuclei(zipPath)
+			} else {
+				if why := boxNucleiBlockedFor(cmd.Context(), configPath); why != "" {
+					return errors.New(why)
+				}
+				fmt.Fprintln(out, nucleiConsentText())
+				dst, err = downloadNuclei(cmd.Context())
 			}
-			dst, err := installNuclei(zipPath)
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "nuclei %s installed at %s\n", secengine.NucleiVersion, dst)
+			fmt.Fprintf(out, "nuclei %s installed at %s\n", secengine.NucleiVersion, dst)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&zipPath, "zip", "", "the downloaded "+secengine.NucleiAsset)
+	cmd.Flags().StringVar(&zipPath, "zip", "", "use this downloaded "+secengine.NucleiAsset+" instead of downloading it")
+	cmd.Flags().StringVar(&configPath, "config", "", "config file path (default: the usual lookup)")
 	return cmd
 }

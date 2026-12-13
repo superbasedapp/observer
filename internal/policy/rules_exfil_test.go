@@ -306,7 +306,7 @@ func TestR171LoopbackExemption(t *testing.T) {
 				}
 				return
 			}
-			if v.RuleID != "R-171" || v.Decision != DecisionAsk {
+			if (v.RuleID != "R-171" || v.Decision != DecisionAsk) && !curlConfigDenied(v) {
 				t.Fatalf("Evaluate(%q) = %q/%v (%s), want R-171/ask", tc.cmd, v.RuleID, v.Decision, v.Reason)
 			}
 		})

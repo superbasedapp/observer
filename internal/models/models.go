@@ -2008,7 +2008,13 @@ type APITurn struct {
 	// compress or drop). Persisted into the compression_events table
 	// (migration 009) by store.InsertAPITurn so the dashboard can
 	// break down savings by mechanism. Empty when compression skipped.
-	CompressionEvents  []CompressionEvent
+	CompressionEvents []CompressionEvent
+	// TimeToFirstTokenMS is, on a proxy row, the time from the request
+	// reaching the proxy to the first upstream body byte of an SSE
+	// response (0 for a buffered response or a WebSocket turn). That is not
+	// the first token: a stream's first event usually carries no token.
+	// Native sources (Codex, OTLP exports) set their own first-token
+	// figure, which replaces the proxy's on a merge (store ttftRankBySource).
 	TimeToFirstTokenMS int64
 	TotalResponseMS    int64
 	StopReason         string

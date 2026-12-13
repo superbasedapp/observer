@@ -5,9 +5,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +19,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/secassess"
+	"github.com/marmutapp/superbased-observer/internal/secassesscred"
 	"github.com/marmutapp/superbased-observer/internal/secassessnet"
 )
 
@@ -41,8 +44,14 @@ const llmrtFactsTTL = 3 * time.Second
 // port. It is fixed for the process's life: a config save does not move the
 // proxy, so a reload of the file never changes it.
 func dashboardLLMRT(ctx context.Context, cfg config.Config, configPath string, proxyPort int) *dashapi.LLMRT {
-	w := &llmrtWire{ctx: ctx, cfg: cfg, configPath: configPath, proxyPort: proxyPort}
-	return &dashapi.LLMRT{Ctx: ctx, Facts: w.facts, Send: w.send, StartToken: llmrtStartToken}
+	w := &llmrtWire{
+		ctx: ctx, cfg: cfg, configPath: configPath, proxyPort: proxyPort,
+		creds: secassesscred.New(filepath.Join(filepath.Dir(cfg.Observer.DBPath), "secassess-cred"), slog.Default()),
+	}
+	return &dashapi.LLMRT{
+		Ctx: ctx, Facts: w.facts, Send: w.send, StartToken: llmrtStartToken,
+		SaveCredential: w.saveCredential, ClearCredential: w.clearCredential,
+	}
 }
 
 type llmrtWire struct {
@@ -53,6 +62,10 @@ type llmrtWire struct {
 	// (llmrtProxyPort), 0 when nothing binds it; never [proxy].port of a config
 	// read later.
 	proxyPort int
+
+	// creds is the keychain store of the credentials saved for targets, opened
+	// lazily on the first read or write (secassesscred).
+	creds *secassesscred.Store
 
 	mu      sync.Mutex
 	sender  *secassessnet.Sender
@@ -79,7 +92,7 @@ func (w *llmrtWire) senderFor(timeout time.Duration) *secassessnet.Sender {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.sender == nil || w.timeout != timeout {
-		w.sender, w.timeout = secassessnet.New(secassessnet.Config{RequestTimeout: timeout}), timeout
+		w.sender, w.timeout = secassessnet.New(secassessnet.Config{RequestTimeout: timeout, Credential: w.creds.Get}), timeout
 	}
 	return w.sender
 }
@@ -89,7 +102,7 @@ func (w *llmrtWire) senderFor(timeout time.Duration) *secassessnet.Sender {
 func (w *llmrtWire) send(ctx context.Context, r dashapi.LLMRTRequest) (dashapi.LLMRTResult, error) {
 	timeout := time.Duration(w.current().Security.Assessments.LLMRTRequestTimeoutSeconds) * time.Second
 	res, err := w.senderFor(timeout).Send(ctx, secassess.LLMRTSendRequest{
-		Target: secassess.LLMRTTarget{Scheme: r.Scheme, Host: r.Host, Class: r.Class, KeyEnv: r.KeyEnv},
+		Target: secassess.LLMRTTarget{Scheme: r.Scheme, Host: r.Host, Class: r.Class, KeyEnv: r.KeyEnv, CredSlot: r.CredSlot},
 		Wire: secassess.LLMRTWireRequest{
 			Method: r.Method, Path: r.Path, Body: r.Body, RequestID: r.RequestID, EndUser: r.EndUser, Service: r.Service, Version: r.Version,
 		},
@@ -113,6 +126,7 @@ func (w *llmrtWire) facts(ctx context.Context) dashapi.LLMRTFacts {
 	f := dashapi.LLMRTFacts{
 		ProxyPort: w.proxyPort, DashboardHost: llmrtDashboardHost(cfg), OrgHost: llmrtOrgHost(cfg),
 		Lanes: llmrtLanes(cfg, w.proxyPort), KeyEnvSet: func(name string) bool { v, ok := os.LookupEnv(name); return ok && v != "" },
+		CredentialKind: w.creds.Kind,
 	}
 	w.readAdmission(ctx, &f)
 	w.mu.Lock()
@@ -120,6 +134,15 @@ func (w *llmrtWire) facts(ctx context.Context) dashapi.LLMRTFacts {
 	w.mu.Unlock()
 	return f
 }
+
+// saveCredential keeps a credential for one target in the keychain. The value
+// goes from the dashboard route into the keychain and nowhere else.
+func (w *llmrtWire) saveCredential(slot string, c dashapi.LLMRTCredential) error {
+	return w.creds.Save(slot, secassess.LLMRTCredential{Kind: c.Kind, Header: c.Header, User: c.User, Secret: c.Secret, Origin: c.Origin})
+}
+
+// clearCredential removes the credential saved for one target.
+func (w *llmrtWire) clearCredential(slot string) error { return w.creds.Clear(slot) }
 
 // readAdmission reads GET /api/obs/admission/status and /policy of this
 // machine's own dashboard through the Sender (loopback class, no body, no key).

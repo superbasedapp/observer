@@ -1,5 +1,7 @@
 package policy
 
+import "strings"
+
 // PER-EVALUATION MEMO (demo bug #14, R3-5).
 //
 // One Evaluate asks every row of the table about the same command units, and
@@ -34,6 +36,26 @@ type evalMemo struct {
 	// unit (round 9: R-165's guard-environment row read the whole line
 	// once per unit): 0 not yet read, 1 no, 2 yes.
 	targetGuardEnv int8
+	// lineProxyEnv is the curl proxy variables an export on the line sets
+	// (lineProxyExports), read once for every curl unit.
+	lineProxyEnv   []string
+	lineProxyEnvOK bool
+	// targetLower is strings.ToLower(Event.Target), read once
+	// (lowerTarget).
+	targetLower   string
+	targetLowerOK bool
+}
+
+// lowerTarget returns the event's line lowercased, memoized.
+func (ctx *MatchContext) lowerTarget() string {
+	m := ctx.memo()
+	if !m.targetLowerOK {
+		m.targetLowerOK = true
+		if ctx.Event != nil {
+			m.targetLower = strings.ToLower(ctx.Event.Target)
+		}
+	}
+	return m.targetLower
 }
 
 // targetNamesGuardEnv reports namesGuardEnv(Event.Target), memoized.
@@ -120,10 +142,10 @@ func unitAnchors(ctx *MatchContext, cmd *Command) []deleteAnchor {
 func sensitivePathTokensMemo(ctx *MatchContext, cmd *Command) []pathToken {
 	f := ctx.unitFactsFor(cmd)
 	if f == nil {
-		return sensitivePathTokens(cmd)
+		return append(sensitivePathTokens(cmd), pipedItemTokens(ctx, cmd)...)
 	}
 	if !f.tokensOK {
-		f.tokens, f.tokensOK = sensitivePathTokens(cmd), true
+		f.tokens, f.tokensOK = append(sensitivePathTokens(cmd), pipedItemTokens(ctx, cmd)...), true
 	}
 	return f.tokens
 }

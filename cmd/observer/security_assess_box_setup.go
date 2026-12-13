@@ -87,6 +87,10 @@ func (w *boxWire) readSetup(ctx context.Context, d boxRowDef) dashapi.BoxSetup {
 		return out
 	}
 	got.Offered, got.PlaceholderPrefix = true, d.Setup.PlaceholderPrefix
+	if got.ReviewErr != "" {
+		// The setup's own words for a failed secret list: the credential comes out here.
+		got.ReviewErr = boxSetupWords(errors.New(got.ReviewErr), conn)
+	}
 	return got
 }
 

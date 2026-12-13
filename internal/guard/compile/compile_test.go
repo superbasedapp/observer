@@ -150,8 +150,10 @@ var claudeCodeExpect = map[string]rowExpect{
 	"R-112": {entries: 8, deny: 8}, "R-113": {}, "R-114": {entries: 17, deny: 11},
 	// R-165: the four grant verbs deny; the four guard recipe writes (CFG-7)
 	// ask for apply and remove (a prefix cannot exempt --dry-run) and deny for
-	// save and delete.
-	"R-165": {entries: 8, deny: 6},
+	// save and delete; the fifteen connection and remote-access verbs deny and
+	// connect asks (v1.49.2 lane GUARD); the Observer Cloud verbs: enable,
+	// consent grant and relay enable deny, the other five ask (PLN-1, PLN-2).
+	"R-165": {entries: 32, deny: 24},
 	// The sandbox host allow-list (OpenShell lane N5).
 	"R-167": {entries: 1, deny: 1},
 	// R-168 (lane cli-2): `observer launch` and `observer terminals confirm` ask natively; launcher verbs stay hook-enforced.
@@ -176,8 +178,11 @@ var claudeCodeExpect = map[string]rowExpect{
 	"B-626": {}, "B-627": {}, "B-628": {}, "B-629": {},
 	"T-501": {}, "T-502": {}, "T-503": {}, "T-504": {}, "T-505": {},
 	"B-601": {}, "B-602": {}, "A-610": {},
+	// The staff console's ten verbs and the org console's sign-in deny
+	// (v1.49.2 lane GUARD, S-FORKREV 3.10); their sessions stay hook-only.
+	"R-115": {entries: 10, deny: 10}, "R-116": {entries: 1, deny: 1},
 	// Opt-in core rules (D-761): node config and runtime state.
-	"R-115": {}, "R-116": {}, "R-166": {}, "A-613": {},
+	"R-166": {}, "A-613": {},
 }
 
 var openCodeExpect = map[string]rowExpect{
@@ -190,8 +195,8 @@ var openCodeExpect = map[string]rowExpect{
 	"R-160": {}, "R-161": {}, "R-162": {}, "R-163": {},
 	// The core agent-behaviour rules (D-761).
 	"R-112": {entries: 8, deny: 8}, "R-113": {}, "R-114": {entries: 3, deny: 3},
-	// R-165: the same split as the claude-code table (CFG-7).
-	"R-165": {entries: 8, deny: 6},
+	// R-165: the same split as the claude-code table (CFG-7, v1.49.2).
+	"R-165": {entries: 32, deny: 24},
 	// The sandbox host allow-list (OpenShell lane N5).
 	"R-167": {entries: 1, deny: 1},
 	// R-168 (lane cli-2): `observer launch` and `observer terminals confirm` ask natively; launcher verbs stay hook-enforced.
@@ -204,8 +209,11 @@ var openCodeExpect = map[string]rowExpect{
 	"R-304": {}, "R-305": {}, "R-306": {}, "R-307": {},
 	"T-501": {}, "T-502": {}, "T-503": {}, "T-504": {}, "T-505": {},
 	"B-601": {}, "B-602": {}, "A-610": {},
+	// The staff console's ten verbs and the org console's sign-in deny
+	// (v1.49.2 lane GUARD, S-FORKREV 3.10); their sessions stay hook-only.
+	"R-115": {entries: 10, deny: 10}, "R-116": {entries: 1, deny: 1},
 	// Opt-in core rules (D-761): node config and runtime state.
-	"R-115": {}, "R-116": {}, "R-166": {}, "A-613": {},
+	"R-166": {}, "A-613": {},
 	"B-603": {}, "B-604": {}, "B-610": {}, "B-611": {}, "B-612": {}, "B-613": {},
 	// Token-denominated budget rows (org-budget plan §3.3c): runtime state
 	// like their $ siblings, so no native dialect can express them either.

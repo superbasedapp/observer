@@ -2,6 +2,7 @@ package cloudclient
 
 import (
 	"crypto/ed25519"
+	"crypto/hkdf"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -73,4 +74,28 @@ func idempotencyKey(deviceThumbprint, cloudSessionID, feature, schemaVersion, up
 		h.Write([]byte{0x1f}) // unit separator: unambiguous field boundary
 	}
 	return "sbo-idem-" + b64.EncodeToString(h.Sum(nil))
+}
+
+// telemetryKeyInfo domain-separates the telemetry key derivation. Changing it
+// gives every machine a new telemetry install.
+const telemetryKeyInfo = "sbo-telemetry-key.v1"
+
+// telemetryDevice derives the key the usage-telemetry lane signs with from the
+// device key (v1.49.2 TEL-S3): HKDF-SHA256 over the device key's seed, no
+// salt, info telemetryKeyInfo. The telemetry server sees only the derived
+// public key, whose thumbprint shares nothing with the device key's, so it and
+// the SuperBased Cloud account plane never hold one identifier for the same
+// machine. It is deterministic, so it needs no storage of its own, and a new
+// device key (reset-id) gives a new telemetry key.
+func telemetryDevice(d device) (device, error) {
+	seed, err := hkdf.Key(sha256.New, d.priv.Seed(), nil, telemetryKeyInfo, ed25519.SeedSize)
+	if err != nil {
+		return device{}, fmt.Errorf("cloudclient: derive the telemetry key: %w", err)
+	}
+	priv := ed25519.NewKeyFromSeed(seed)
+	pub, ok := priv.Public().(ed25519.PublicKey)
+	if !ok {
+		return device{}, fmt.Errorf("cloudclient: telemetry key has no ed25519 public half")
+	}
+	return device{priv: priv, pub: pub, thumbprint: cloudpop.Thumbprint(pub)}, nil
 }

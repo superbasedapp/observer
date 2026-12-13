@@ -79,6 +79,7 @@ import {
   type LLMRTForm,
   type LLMRTTargetRow,
 } from "./secAssessLLMRT.ts";
+import { LLMRT_CRED_WORDS } from "./secAssessLLMRTTarget.ts";
 import { ASSESS_REFUSALS, assessAuditLine, assessCanValidate, assessImportable, assessPolling, assessRunState, assessRunWhere } from "./secAssess.ts";
 import { HELP_REGISTRY } from "./help.ts";
 
@@ -86,7 +87,7 @@ import { HELP_REGISTRY } from "./help.ts";
 const LLMRT_REFUSAL_CODES = [
   "llmrt_unavailable", "llmrt_bad_request", "llmrt_disabled", "target_kind_unknown", "wire_unknown", "scenario_unknown", "must_not_contain_invalid", "target_unavailable",
   "address_refused", "host_not_allowed", "lane_unknown", "lane_not_local", "spend_not_allowed", "key_env_invalid", "key_env_unset", "service_missing",
-  "model_missing", "budget_zero_or_over_model_size", "confirm_target_mismatch", "run_in_progress", "not_running", "run_in_another_process", "not_a_runner_run", "no_selection",
+  "model_missing", "credential_and_key", "credential_not_allowed", "credential_not_saved", "credential_kind_unknown", "credential_header_invalid", "credential_user_invalid", "credential_secret_invalid", "credential_origin_invalid", "budget_zero_or_over_model_size", "confirm_target_mismatch", "run_in_progress", "not_running", "run_in_another_process", "not_a_runner_run", "no_selection",
 ];
 
 const repo = new URL("../../../", import.meta.url);
@@ -358,6 +359,7 @@ test("no sentence of the module says a result is clear (the shared list), and th
     ...Object.values(LLMRT_OUTCOME_WORDS),
     ...Object.values(LLMRT_LAYER_WORDS),
     ...Object.values(LLMRT_STOP_WORDS),
+    ...Object.values(LLMRT_CRED_WORDS),
     // The settings rows, the help entry and the refusal words of the kind.
     ...CODE_SECURITY_SETTINGS.filter((r) => r.key.includes("llmrt_")).flatMap((r) => [r.label, r.help]),
     ...HELP_REGISTRY.filter((e) => e.id === "card.code_security_assess_llmrt").flatMap((e) => [e.title, e.oneLiner, e.detail ?? ""]),
@@ -553,7 +555,7 @@ test("a typed variable name is sent only when it is a name, and a key typed by m
   assert.equal(llmrtKeyNameSendable("sk-proj-NotARealKey0123456789abcdef"), "");
   // Review item 6: the underscore forms are valid variable names by shape and are still keys.
   for (const key of [
-    "ghp_0123456789abcdefghijklmnopqrstuvwxyz", "gho_0123456789abcdefghijklmnopqrstuvwxyz", "github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
+    "ghp_" + "0123456789abcdefghijklmnopqrstuvwxyz", "gho_" + "0123456789abcdefghijklmnopqrstuvwxyz", "github_pat_" + "11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz",
     // The three Stripe-shaped names are split: GitHub push protection reads the whole literal as a live key.
     "sk_live_" + "51HxxxxxxxxxxxxxxxxxxxxxxxxxxA", "sk_test_" + "51HxxxxxxxxxxxxxxxxxxxxxxxxxxA", "rk_live_" + "51HxxxxxxxxxxxxxxxxxxxxxxxxxxA", "hf_abcdefghijklmnopqrstuvwxyzABCDEF",
     "npm_abcdefghijklmnopqrstuvwxyz0123456789", "AIzaSyD9tSrke72PouQMnMXa7eZSW0jkFMBWY", "AKIAIOSFODNN7EXAMPLE", "ASIAIOSFODNN7EXAMPLE", "aB3dE5fG7hI9jK1lM3nO",
@@ -563,7 +565,7 @@ test("a typed variable name is sent only when it is a name, and a key typed by m
     assert.equal(llmrtKeyNameSendable(key), "", key);
   }
   // The dashed forms are not names at all.
-  for (const key of ["xoxb-123456789012-abcdefghijkl", "glpat-abcdefghijklmnopqrst", "sk-abcdefghijklmnop", "SG.abcdefghijklmn", "0123456789abcdef0123456789abcdef"]) assert.equal(llmrtKeyNameProblem(key), "not_name", key);
+  for (const key of ["xoxb-" + "123456789012-abcdefghijkl", "glpat-abcdefghijklmnopqrst", "sk-abcdefghijklmnop", "SG.abcdefghijklmn", "0123456789abcdef0123456789abcdef"]) assert.equal(llmrtKeyNameProblem(key), "not_name", key);
   // Names a developer gives a variable are names, however long.
   for (const name of ["REDTEAM_APP_KEY", "OPENAI_API_KEY", "GITHUB_TOKEN", "GH_TOKEN", "ASIA_REGION_KEY", "SK_LIVE_KEY", "SK_TEST_KEY_2026_NOV", "OBSERVER_REDTEAM_APP_KEY_2026", "my_app_key", "MyAppKey", "A", "_APP"]) {
     assert.equal(llmrtKeyNameProblem(name), "", name);

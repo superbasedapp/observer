@@ -111,7 +111,7 @@ func boxWriteReview(b *strings.Builder, d BoxDoc, redact func(string) string) {
 		cs := append([]BoxReviewComment(nil), r.Comments...)
 		sort.SliceStable(cs, func(i, j int) bool { return boxSeverityRank(cs[i].Severity) < boxSeverityRank(cs[j].Severity) })
 		for _, c := range cs {
-			fmt.Fprintf(b, "- `%s:%d` (%s, the model's rating) %s\n", boxFence(c.Path), c.Line, boxCell(c.Severity), boxCell(redact(c.Text)))
+			fmt.Fprintf(b, "- `%s:%d` (%s, the model's rating) %s\n", boxFencePath(c.Path), c.Line, boxCell(c.Severity), boxCell(redact(c.Text)))
 		}
 		if len(cs) > 0 {
 			b.WriteString("\n")
@@ -145,7 +145,7 @@ func boxWriteReview(b *strings.Builder, d BoxDoc, redact func(string) string) {
 			fmt.Fprintf(b, "- and %d more\n", len(r.Seen)-40)
 			break
 		}
-		fmt.Fprintf(b, "- `%s`\n", boxFence(s.Path))
+		fmt.Fprintf(b, "- `%s`\n", boxFencePath(s.Path))
 	}
 	if len(r.Seen) > 0 {
 		b.WriteString("\n")

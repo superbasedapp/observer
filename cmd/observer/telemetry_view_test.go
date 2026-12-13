@@ -109,6 +109,9 @@ func viewHome(t *testing.T, f *fakeViewServer, tier string) (config.Config, stri
 	}
 	if tier != "off" {
 		recordTelemetryNoticeForTest(t, cfg)
+		// The machine has sent its first batch: view tokens act on a
+		// record the server holds (M4).
+		markTelemetryCloudRegistered(cfg, time.Now())
 	}
 	return cfg, srv.URL
 }
@@ -252,6 +255,7 @@ func TestTelemetryViewOffMakesNoCall(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeViewServer{feature: true}
 			cfg, _ := viewHome(t, f, tc.tier)
+			clearTelemetryCloudRegistered(cfg) // a machine that never sent
 			if tc.kill {
 				t.Setenv(config.KillSwitchEnv, "off")
 			}

@@ -19,7 +19,8 @@
 //     whose output went over the 32 MiB bound);
 //   - step reasons (free text): cmd/observer/security_scan_now_*.go
 //     ("not selected (<component>)", "Opengrep is not installed",
-//     "<engine> is not installed", "not in this build", "no database in
+//     "<engine> is not installed" (either may add ": <why the install is
+//     blocked>"), "not in this build", "no database in
 //     this process"), and the job's "not in this process".
 //
 // Pure: no fetch, no React (scannerProblems.test.ts runs under node --test).
@@ -97,7 +98,9 @@ export const REASON_RULES: readonly ReasonRule[] = [
   // Needs setting up: one step the person takes once.
   {
     reasons: ["not_installed"],
-    pattern: / is not installed$/i,
+    // "<engine> is not installed", or with the blocked install's reason
+    // after a colon ("Opengrep is not installed: your organization ...").
+    pattern: / is not installed(:|$)/i,
     kind: "setup",
     phrase: "is not installed",
     action: TO_SCANNERS("Install it or turn it off"),

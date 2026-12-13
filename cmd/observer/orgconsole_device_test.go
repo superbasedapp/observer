@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -63,8 +64,11 @@ func TestOrgConsoleLoginDevice(t *testing.T) {
 	}
 	b, rerr := os.ReadFile(sess)
 	st, serr := os.Stat(sess)
-	if rerr != nil || serr != nil || st.Mode().Perm() != 0o600 || string(b) != "__Host-sbo_org_session=sess-raw\norigin=https://org.example\n" {
+	if rerr != nil || serr != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o600) || string(b) != formatOrgConsoleSession(orgConsoleSession{CookieName: "__Host-sbo_org_session", Record: orgConsoleSessionRecord(sess), Origin: "https://org.example", Via: orgConsoleViaDevice}) {
 		t.Fatalf("session file %q %v %v", b, rerr, serr)
+	}
+	if stored, err := readOrgConsoleSession(sess); err != nil || stored.Value != "sess-raw" {
+		t.Fatalf("stored session %+v (%v)", stored, err)
 	}
 	if len(paths) != 3 {
 		t.Fatalf("requests %v", paths)

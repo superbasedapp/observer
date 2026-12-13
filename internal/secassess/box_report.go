@@ -74,6 +74,10 @@ type BoxFinding struct {
 	Line    int      `json:"line"`
 	EndLine int      `json:"end_line,omitempty"`
 	CWE     []string `json:"cwe,omitempty"`
+	// SuspiciousPath says the file name held a hidden or direction-changing character
+	// (a control, a zero-width or bidirectional one) and Path is the name spelled out
+	// (<U+202E>). Only Observer sets it; a box cannot.
+	SuspiciousPath bool `json:"suspicious_path,omitempty"`
 }
 
 // BoxStepResult is one step's result as the daemon judged it.
@@ -100,6 +104,10 @@ type BoxStepResult struct {
 	// CutMessages counts kept findings whose message was longer than the bound
 	// Observer keeps for a text that came from a box and was cut to it.
 	CutMessages int `json:"cut_messages,omitempty"`
+	// SuspiciousPaths counts the kept findings (the review step: comments) about a file
+	// whose name was spelled out. They are kept and counted like any other; the count
+	// is not a drop.
+	SuspiciousPaths int `json:"suspicious_paths,omitempty"`
 	// Files is how many files the step read (0 when the engine did not say);
 	// FilesGiven is how many it was given and Skipped how many it did not read, by
 	// closed reason (BoxSkip*). When the step read fewer than it was given, its status
@@ -347,6 +355,10 @@ type BoxDoc struct {
 	// box could not be confirmed deleted and is in the leftover list.
 	BoxesDeleted bool
 	BoxLeftover  bool
+	// Unscanned is the files of a fetched repository the unpack did not write (nil, or
+	// no file, for a run with none): the assessment is incomplete, and the report names
+	// each file spelled out.
+	Unscanned *BoxUnscanned
 }
 
 // BoxReasonWords is the sentence of a closed reason code.
@@ -581,6 +593,7 @@ func BoxReportMarkdown(d BoxDoc, redact func(string) string) string {
 	var b strings.Builder
 	boxWriteHead(&b, d)
 	boxWriteSteps(&b, d)
+	boxWriteUnscanned(&b, d)
 	// The limits come before the findings: a report can list thousands of findings, and the
 	// words that say what a scan does not show belong where the reader starts.
 	boxWriteLimits(&b, d)
@@ -625,6 +638,9 @@ func boxWriteHead(b *strings.Builder, d BoxDoc) {
 	b.WriteString(".\n\n")
 	if d.Interrupted || (d.StopWhy != "" && d.StopWhy != "finished") {
 		b.WriteString("**This run did not finish: " + BoxReasonWords(d.StopWhy) + ". The results below are partial; a step that did not run says so.**\n\n")
+	}
+	if d.Unscanned.Any() {
+		b.WriteString("**" + BoxUnscannedWords(*d.Unscanned) + " They are listed below.**\n\n")
 	}
 	b.WriteString("## What this is\n\n")
 	to := "a box on the remote sandbox you chose"
@@ -703,7 +719,10 @@ func boxWriteFindings(b *strings.Builder, d BoxDoc, redact func(string) string) 
 		}
 		fmt.Fprintf(b, "### %s\n\n", boxCell(boxStepTitle(r.Step)))
 		for _, f := range r.Findings {
-			loc := f.Path
+			// The place is never passed through boxFence/CleanText: they delete format
+			// characters and would show another name. It is printed spelled out.
+			shown, susp := BoxEscapePath(f.Path)
+			loc := shown
 			if f.Line > 0 {
 				loc += ":" + strconv.Itoa(f.Line)
 			}
@@ -711,7 +730,11 @@ func boxWriteFindings(b *strings.Builder, d BoxDoc, redact func(string) string) 
 			if f.Message != "" {
 				msg = " " + strings.NewReplacer("\n", " ", "\r", " ").Replace(CleanText(redact(f.Message), boxNoCap))
 			}
-			fmt.Fprintf(b, "- `%s` at `%s` (%s).%s\n", boxFence(f.RuleID), boxFence(loc), boxCell(f.Level), msg)
+			flag := ""
+			if susp || f.SuspiciousPath {
+				flag = " (suspicious file name)"
+			}
+			fmt.Fprintf(b, "- `%s` at `%s` (%s).%s%s\n", boxFence(f.RuleID), loc, boxCell(f.Level), msg, flag)
 		}
 		b.WriteString("\n")
 	}
@@ -816,8 +839,24 @@ type boxSarifLog struct {
 }
 
 type boxSarifRun struct {
-	Tool    boxSarifTool     `json:"tool"`
-	Results []boxSarifResult `json:"results"`
+	Tool boxSarifTool `json:"tool"`
+	// Invocations is written only for an assessment that is incomplete (BoxUnscanned),
+	// so a run with none is byte for byte what it was.
+	Invocations []boxSarifInvocation `json:"invocations,omitempty"`
+	Results     []boxSarifResult     `json:"results"`
+}
+
+// boxSarifInvocation is the one invocation a run carries when files of the repository
+// were not scanned: executionSuccessful is written even when false (a consumer that
+// never reads report.md reads it here).
+type boxSarifInvocation struct {
+	ExecutionSuccessful bool                   `json:"executionSuccessful"`
+	Notifications       []boxSarifNotification `json:"toolExecutionNotifications,omitempty"`
+}
+
+type boxSarifNotification struct {
+	Level   string       `json:"level"`
+	Message boxSarifText `json:"message"`
 }
 
 type boxSarifTool struct {
@@ -871,13 +910,23 @@ type boxSarifRegion struct {
 // result is how many results it holds; the third how many findings it could not
 // write (a finding with no rule id or no place; cleaning already refuses those, so
 // a non-zero count means a caller bug, and it is reported, never skipped silently).
-func BoxSARIF(steps []BoxStepResult) (data []byte, total, unwritable int) {
+//
+// When files of the repository were not scanned (unscanned, nil for a run with none)
+// every run says so itself: invocations[0].executionSuccessful is false and one
+// warning in toolExecutionNotifications gives the count, the reason and the names (up
+// to BoxUnscannedKeep, spelled out), because a SARIF consumer never reads report.md.
+// The findings are not touched. An incomplete run that kept no finding still writes
+// the file, as one run with an empty results array and the same invocation, because a
+// consumer that finds no file reads "nothing found"; a complete run that kept none
+// writes no file, as it always did.
+func BoxSARIF(steps []BoxStepResult, unscanned *BoxUnscanned) (data []byte, total, unwritable int) {
 	log := boxSarifLog{Version: "2.1.0", Schema: "https://json.schemastore.org/sarif-2.1.0.json"}
+	incomplete := boxSarifIncomplete(unscanned)
 	for _, s := range steps {
 		if s.Status != BoxStatusFound || len(s.Findings) == 0 {
 			continue
 		}
-		run := boxSarifRun{Tool: boxSarifTool{Driver: boxSarifDriver{Name: orWordBox(s.Engine, string(s.Step)), SemanticVer: s.Version}}}
+		run := boxSarifRun{Tool: boxSarifTool{Driver: boxSarifDriver{Name: orWordBox(s.Engine, string(s.Step)), SemanticVer: s.Version}}, Invocations: incomplete}
 		seen := map[string]bool{}
 		fs := append([]BoxFinding(nil), s.Findings...)
 		sort.SliceStable(fs, func(i, j int) bool {
@@ -908,7 +957,7 @@ func BoxSARIF(steps []BoxStepResult) (data []byte, total, unwritable int) {
 			}
 			run.Results = append(run.Results, boxSarifResult{
 				RuleID: f.RuleID, Level: orWordBox(f.Level, "warning"), Message: boxSarifText{Text: CleanText(orWordBox(f.Message, f.RuleID), boxNoCap)},
-				Locations: []boxSarifLocWrap{{Physical: boxSarifPhysical{Artifact: boxSarifArtifact{URI: f.Path}, Region: reg}}},
+				Locations: []boxSarifLocWrap{{Physical: boxSarifPhysical{Artifact: boxSarifArtifact{URI: boxFencePath(f.Path)}, Region: reg}}},
 			})
 			total++
 		}
@@ -917,7 +966,10 @@ func BoxSARIF(steps []BoxStepResult) (data []byte, total, unwritable int) {
 		}
 	}
 	if total == 0 {
-		return nil, 0, unwritable
+		if !unscanned.Any() {
+			return nil, 0, unwritable
+		}
+		log.Runs = []boxSarifRun{{Tool: boxSarifTool{Driver: boxSarifDriver{Name: boxSarifOwnTool}}, Invocations: incomplete, Results: []boxSarifResult{}}}
 	}
 	out, err := json.Marshal(log)
 	if err != nil {
@@ -925,6 +977,10 @@ func BoxSARIF(steps []BoxStepResult) (data []byte, total, unwritable int) {
 	}
 	return out, total, unwritable
 }
+
+// boxSarifOwnTool names the one run of an incomplete assessment that kept no finding: no
+// scanner is the author of a file that holds no result.
+const boxSarifOwnTool = "observer-assessment"
 
 func cweTags(ids []string) []string {
 	out := make([]string, 0, len(ids))

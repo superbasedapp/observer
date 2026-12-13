@@ -78,3 +78,21 @@ func TestTelemetryLinkOnServerWithoutLane(t *testing.T) {
 		t.Fatalf("err %v, reason %q", err, v.Reason)
 	}
 }
+
+// TestTelemetryLinkRemovedLine: a removal that brought a new code says so;
+// one that kept the old code says how to replace it.
+func TestTelemetryLinkRemovedLine(t *testing.T) {
+	const a, b = "sbl-AAAAA-AAAAA-AAAAA-AAAAA", "sbl-BBBBB-BBBBB-BBBBB-BBBBB"
+	for _, tc := range []struct {
+		before, after, want string
+	}{
+		{a, b, "The link code was replaced"},
+		{"", b, "The link code was replaced"},
+		{a, a, "run `observer telemetry link new`"},
+		{a, "", "run `observer telemetry link new`"},
+	} {
+		if got := telemetryLinkRemovedLine("inst-1", tc.before, tc.after); !strings.Contains(got, tc.want) {
+			t.Errorf("before %q after %q: %q, want %q", tc.before, tc.after, got, tc.want)
+		}
+	}
+}

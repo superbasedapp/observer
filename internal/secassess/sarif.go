@@ -50,6 +50,17 @@ type Prepared struct {
 	// Truncated: more usable results existed than MaxKeptResults. It is never set
 	// for a kind that keeps every result (Kind.KeepAllResults).
 	Truncated bool
+	// OwnEmpty: the file is the one BoxSARIF writes for an incomplete assessment that kept
+	// no finding (exactly one run by Observer's own tool name, an empty results array and
+	// an invocation that says it did not succeed). Nothing else is.
+	OwnEmpty bool
+}
+
+// HoldsNoResult says the file the preparation read had no result of any kind: none kept,
+// none refused and none the parse could not read. It is how a file with an empty results
+// array differs from one whose every result was refused.
+func (p Prepared) HoldsNoResult() bool {
+	return p.Kept == 0 && p.Dropped == 0 && len(p.Refused) == 0
 }
 
 type inLog struct {
@@ -67,10 +78,29 @@ type inRule struct {
 type inRun struct {
 	Tool struct {
 		Driver struct {
+			Name  string   `json:"name"`
 			Rules []inRule `json:"rules"`
 		} `json:"driver"`
 	} `json:"tool"`
+	Invocations []struct {
+		ExecutionSuccessful *bool `json:"executionSuccessful"`
+	} `json:"invocations"`
 	Results []json.RawMessage `json:"results"`
+}
+
+// ownEmptyRun says the runs are the file BoxSARIF writes for an incomplete assessment
+// that kept no finding: one run, Observer's own tool name, a results array that is there
+// and empty, and one invocation with executionSuccessful false written out.
+func ownEmptyRun(runs []inRun) bool {
+	if len(runs) != 1 {
+		return false
+	}
+	r := runs[0]
+	if r.Tool.Driver.Name != boxSarifOwnTool || r.Results == nil || len(r.Results) != 0 || len(r.Invocations) != 1 {
+		return false
+	}
+	ok := r.Invocations[0].ExecutionSuccessful
+	return ok != nil && !*ok
 }
 
 type inResult struct {
@@ -529,6 +559,7 @@ func PrepareSARIF(data []byte, kind ID, runID string) (Prepared, error) {
 		p.addRun(run)
 	}
 	if len(p.results) == 0 {
+		p.out.OwnEmpty = ownEmptyRun(log.Runs)
 		return p.out, ErrNoPreparable
 	}
 	doc := outLog{Schema: "https://json.schemastore.org/sarif-2.1.0.json", Version: "2.1.0", Runs: []outRun{{Results: p.results}}}

@@ -74,15 +74,11 @@ func TestOpencodeWithModel(t *testing.T) {
 
 // TestOpencodeAdaptV1Unchanged: OpenCode 1 keeps its argv and env.
 func TestOpencodeAdaptV1Unchanged(t *testing.T) {
-	old := opencodeVersionOf
-	t.Cleanup(func() { opencodeVersionOf = old })
-	opencodeVersionOf = func(string) string { return "1.19.6\n" }
-	args, env := opencodeAdaptV2("opencode", []string{"--model", "a/b"}, []string{"PATH=/bin"}, false, io.Discard)
+	args, env := opencodeAdaptV2(opencodeMajor("1.19.6\n"), []string{"--model", "a/b"}, []string{"PATH=/bin"}, false, io.Discard)
 	if !slices.Equal(args, []string{"--model", "a/b"}) || len(env) != 1 {
 		t.Errorf("v1 changed: %q %q", args, env)
 	}
-	opencodeVersionOf = func(string) string { return "opencode v2.4.3\n" }
-	args, env = opencodeAdaptV2("opencode", []string{"--model", "a/b"}, []string{"PATH=/bin"}, false, io.Discard)
+	args, env = opencodeAdaptV2(opencodeMajor("opencode v2.4.3\n"), []string{"--model", "a/b"}, []string{"PATH=/bin"}, false, io.Discard)
 	if !slices.Equal(args, []string{"--standalone"}) || !strings.Contains(strings.Join(env, " "), `"model":"a/b"`) {
 		t.Errorf("v2: %q %q", args, env)
 	}

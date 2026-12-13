@@ -2,7 +2,11 @@
 // login` prints this page's address with its code. The page shows the code,
 // the program and the address that asked, and approves only with a new
 // passkey assertion of the signed-in staff member; the CLI then acts as that
-// member. A code nobody here started is refused with Deny.
+// member. A code nobody here started is refused with Deny. A sign-in asked
+// from another network is approved only after the staff member types the
+// code their own terminal shows: the link that opened this page carries the
+// code, so someone who sent the link cannot get it approved from the page
+// alone (fork review CLD-1).
 
 import { useEffect, useState } from "react";
 import { KeyRound, MonitorSmartphone, ShieldX } from "lucide-react";
@@ -13,6 +17,7 @@ import { ErrorState } from "@shared/primitives/ErrorState";
 import { PageHeader } from "@shared/primitives/PageHeader";
 import { Pill } from "@shared/primitives/Pill";
 import { approveDevice, denyDevice, getDevicePending, needsPasskey, type DeviceGrantView } from "../api";
+import { typedCodeMatches } from "../lib/deviceCode";
 import { passkeyErrorText } from "../lib/webauthn";
 import { useStaff } from "../session";
 
@@ -30,10 +35,12 @@ export function DeviceApprove() {
   const [grant, setGrant] = useState<DeviceGrantView | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [typed, setTyped] = useState("");
 
   async function look(c: string) {
     setErr(null);
     setGrant(null);
+    setTyped("");
     if (!c.trim()) return;
     try {
       setGrant(await getDevicePending(c.trim()));
@@ -51,7 +58,8 @@ export function DeviceApprove() {
     if (!grant) return;
     setBusy(true);
     setErr(null);
-    const run = () => (kind === "approve" ? approveDevice(navigator.credentials, grant.user_code) : denyDevice(grant.user_code));
+    const confirm = grant.same_network ? "" : typed;
+    const run = () => (kind === "approve" ? approveDevice(navigator.credentials, grant.user_code, confirm) : denyDevice(grant.user_code));
     try {
       try {
         setGrant(await run());
@@ -114,13 +122,38 @@ export function DeviceApprove() {
           ) : grant.status === "denied" ? (
             <p className="mt-3 text-[12px] text-fg-2">Refused. The CLI gets nothing.</p>
           ) : (
-            <div className="mt-3 flex flex-wrap gap-2">
-              <Button size="sm" variant="primary" iconLeft={KeyRound} loading={busy} onClick={() => void act("approve")}>
-                Approve with my passkey
-              </Button>
-              <Button size="sm" variant="ghost" iconLeft={ShieldX} disabled={busy} onClick={() => void act("deny")}>
-                Deny
-              </Button>
+            <div className="mt-3 flex flex-col gap-3">
+              {!grant.same_network && (
+                <div className="flex flex-col gap-2 text-[12px] text-fg-2">
+                  <p>
+                    This sign-in was asked from another network. If you started it, type the code your terminal shows. If you did not, deny
+                    it.
+                  </p>
+                  <input
+                    className="w-48 rounded-md border border-line-2 bg-bg-2 px-2 py-1 font-mono uppercase"
+                    aria-label="The code your terminal shows"
+                    autoComplete="off"
+                    placeholder="Code from your terminal"
+                    value={typed}
+                    onChange={(e) => setTyped(e.target.value)}
+                  />
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  iconLeft={KeyRound}
+                  loading={busy}
+                  disabled={!grant.same_network && !typedCodeMatches(typed, grant.user_code)}
+                  onClick={() => void act("approve")}
+                >
+                  Approve with my passkey
+                </Button>
+                <Button size="sm" variant="ghost" iconLeft={ShieldX} disabled={busy} onClick={() => void act("deny")}>
+                  Deny
+                </Button>
+              </div>
             </div>
           )}
         </Card>

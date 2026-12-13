@@ -1,4 +1,4 @@
 {
   "available": false,
-  "reason": "MCP access status is served by the observer daemon (observer start); this dashboard process has no relay"
+  "reason": "MCP access status unavailable - this dashboard runs without the MCP relay. Open the dashboard the Observer daemon serves."
 }

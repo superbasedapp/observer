@@ -59,6 +59,11 @@ var staffConsoleParity = map[string]staffParityRow{
 	"POST /staff/api/device/approve/begin":  {Exempt: "the approval of a CLI sign-in (WebAuthn ceremony), browser only"},
 	"POST /staff/api/device/approve/finish": {Exempt: "the approval of a CLI sign-in (WebAuthn ceremony), browser only"},
 	"POST /staff/api/device/deny":           {Exempt: "refusing a CLI sign-in on its approval page, browser only"},
+	// The telemetry lane's screen (private fork).
+	"GET /staff/api/telemetry/overview": {Verb: "staff telemetry overview"},
+	"GET /staff/api/telemetry/models":   {Verb: "staff telemetry models"},
+	"GET /staff/api/telemetry/errors":   {Verb: "staff telemetry errors"},
+	"GET /staff/api/telemetry/install":  {Verb: "staff telemetry install"},
 }
 
 // staffConsoleRoutes reads staffRoutes' patterns from staff.go: every

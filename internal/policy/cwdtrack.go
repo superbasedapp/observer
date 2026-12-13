@@ -168,6 +168,11 @@ type seqStep struct {
 	// whose commands share its standard input. The HTTP body reader reads
 	// the three (stdinFromLine, SELFAPPR-BODY-1).
 	stdin, execStdin, group bool
+	// unreadEnv records a unit that may set any variable from code the
+	// guard does not read: a sourced file, or an eval of an expansion or a
+	// declaration of a substitution (evalsUnreadCode). The config-file
+	// readers read it as setting every config variable (V1492-GUARD-40).
+	unreadEnv bool
 }
 
 // unitSeq is the step sequence of one parsed line (one parseDepth call).
@@ -213,6 +218,10 @@ type unitSeq struct {
 	// assigns (lineEnvValues), read once per line for every unit and rule
 	// that asks (round 9, MUST-6). Guarded by varsMu.
 	envVals map[envMemoKey]*envValMemo
+	// curlCfg is whether the line's own steps assign one of curl's config
+	// directory names (assignsCurlConfig), read once per line for every
+	// curl unit; curlCfgDone once it is set. Guarded by varsMu.
+	curlCfg, curlCfgDone bool
 }
 
 // cwdEnv is what frame replay needs from the evaluation.
@@ -301,7 +310,13 @@ func (s *unitSeq) add(u unit, cmds []Command) {
 		st.decls = append(st.decls, lineVarDecls(&cmds[0])...)
 		st.decls = append(st.decls, cmds[0].Env...)
 		st.env = cmds[0].Env
+		st.unreadEnv = sourceBases[cmds[0].Base] || evalsUnreadCode(&cmds[0])
 		classifyStep(&st, &cmds[0])
+		if cmds[0].viaRunner && movesDir[st.kind] {
+			// `uv run cd x` changes the directory of the runner's child,
+			// not the shell's; a link or a copy it makes is still made.
+			st.kind, st.arg, st.argUnknown = stepOther, operand{}, false
+		}
 		// An evaluator's payload, and a PowerShell script block
 		// (psblock.go), run in the caller's shell: a directory change or
 		// link inside them persists but is not modelled.
@@ -1631,20 +1646,29 @@ var chdirWrapperFlags = map[string]map[string]bool{
 // wrapperChdir returns the directories a unit's leading wrappers run it
 // in, outermost first (`env -C a sudo -D b cmd`).
 func wrapperChdir(words []string, dialect Dialect) []operand {
-	table := posixWrappers
-	if dialect == DialectCmd {
-		table = cmdWrappers
-	}
+	table := wrapperTable(dialect)
 	var dirs []operand
 	for len(words) > 0 {
 		base := canonicalBase(words[0], dialect)
 		spec, ok := table[base]
-		if !ok {
-			break
+		var rest []string
+		flags := chdirWrapperFlags[base]
+		switch rs, isRunner := runnerSpecFor(base); {
+		case ok:
+			rest = consumeWrapperArgs(words[1:], spec)
+		case isRunner:
+			// An environment runner (runnerwrappers.go): its directory
+			// options (`uv run --directory d`, `conda run --cwd d`).
+			ra := readRunnerArgs(words[1:], rs)
+			if !ra.ok || ra.tail == nil {
+				return dirs
+			}
+			rest, flags = ra.tail, rs.chdir
+		default:
+			return dirs
 		}
-		rest := consumeWrapperArgs(words[1:], spec)
 		own := words[1 : len(words)-len(rest)]
-		if flags := chdirWrapperFlags[base]; flags != nil {
+		if flags != nil {
 			for i := 0; i < len(own); i++ {
 				t := own[i]
 				name, val, hasEq := strings.Cut(t, "=")

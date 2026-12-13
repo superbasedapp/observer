@@ -25,7 +25,16 @@ import sys
 import tempfile
 from pathlib import Path
 
-CONTRACT_VERSION = "1.3.0"
+CONTRACT_VERSION = "1.4.0"
+# 1.4.0: counter fields are integers in [0, MAX_COUNTER] (COUNTERS).
+MAX_COUNTER = 1_000_000_000_000
+COUNTERS = {
+    "tool_use": ["count"],
+    "token_use": ["cache_read", "tokens_in", "tokens_out"],
+    "session_end": ["duration_ms"],
+    "batch_meta": ["dropped_count", "retry_count"],
+    "prompt_cycle": ["end_to_end_duration_ms", "input_size", "output_size"],
+}
 ENVELOPE_VERSION = "v1"
 SCHEMA_VERSION = "2026-09-14T00:00:00Z"
 
@@ -171,6 +180,7 @@ def main() -> int:
     doc = {"contract_version": CONTRACT_VERSION, "envelope_version": ENVELOPE_VERSION,
            "schema_version": SCHEMA_VERSION,
            "max_uncompressed_bytes": 1 << 20, "max_argv_len": 120,
+           "max_counter": MAX_COUNTER, "counters": COUNTERS,
            "deep_disclosure_digest": deep_disclosure_digest(),
            "vocabularies": VOCABS, "events": EVENTS, "tiers": TIERS,
            "fields": FIELDS, "ident_pattern": IDENT_PATTERN,

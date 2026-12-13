@@ -300,6 +300,10 @@ func Open(ctx context.Context, opts Options) (*sql.DB, error) {
 	}
 	if err := runMigrationsWait(ctx, database, migrationLockWait(busy)); err != nil {
 		_ = database.Close()
+		if errors.Is(err, errPlannerForkStore) {
+			// The refusal tells the user to move the file aside: name it.
+			return nil, fmt.Errorf("db.Open %s: %w", opts.Path, err)
+		}
 		return nil, err
 	}
 	// Migration 034 (v1.8.0) added denormalized SHA256 hash columns for
@@ -764,6 +768,12 @@ func runMigrationsTracks(ctx context.Context, db *sql.DB, lockWait time.Duration
 	// authoritative locked path and the concurrent-first-migration race the
 	// lock guards against is unaffected. A pre-ledger database takes the
 	// locked path exactly once, to record its ledger.
+	//
+	// A store the observer_planner fork wrote is refused first, here too:
+	// its records can make the plan read as complete (forklineage.go, PLN-5).
+	if err := refusePlannerFork(ctx, db); err != nil {
+		return err
+	}
 	if plan, err := sqliteledger.Plan(ctx, db, embedded, late); err == nil && plan.Noop() && !forkTrackPending(ctx, db, forkTrack) {
 		return nil
 	}

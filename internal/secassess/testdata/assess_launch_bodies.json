@@ -45,5 +45,20 @@
       "F-5"
     ],
     "tool": "claude-code"
+  },
+  "llm_red_team_agent": {
+    "assessment": "llm_red_team_agent",
+    "project_root_hash": "h1",
+    "run_id": "20261114-ab12cd",
+    "target": "http://127.0.0.1:8820/up/support-bot",
+    "confirm_target": "http://127.0.0.1:8820/up/support-bot",
+    "llmrt": {
+      "target": "app_lane",
+      "confirm_target": "app_lane http://127.0.0.1:8820/up/support-bot",
+      "lane": "support-bot",
+      "service": "support-bot",
+      "model": "mock-1"
+    },
+    "tool": "claude-code"
   }
 }

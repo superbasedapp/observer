@@ -139,6 +139,21 @@ type Config struct {
 // Issuer issues and enqueues entitlements documents.
 type Issuer struct {
 	cfg Config
+	// ensureSlot is a one-slot lock that serializes Ensure in this process
+	// and, unlike sync.Mutex, gives up when its caller's context ends. It
+	// closes one race, the first document (NEWORG): the periodic pass and
+	// the dispatcher's on-demand call (CreateResolver.Issue) run on
+	// different goroutines, and the second to take the slot reads the
+	// first's document back and finds it current, so an org's first
+	// document is signed once. It does not make a pass's org view fresh:
+	// IssueOnce plans each org from a page read before it takes the slot,
+	// so a team whose launch document was issued after that read can be
+	// issued its floor again until the next pass (ledger V1492-NEWORG-2,
+	// v1.50).
+	ensureSlot chan struct{}
+	// waitHook, set by tests only (export_test.go), runs when Ensure finds
+	// the slot taken, just before it waits.
+	waitHook func()
 }
 
 // New builds an Issuer.
@@ -158,8 +173,29 @@ func New(cfg Config) (*Issuer, error) {
 	if cfg.MaxSignAttempts <= 0 {
 		cfg.MaxSignAttempts = DefaultMaxSignAttempts
 	}
-	return &Issuer{cfg: cfg}, nil
+	return &Issuer{cfg: cfg, ensureSlot: make(chan struct{}, 1)}, nil
 }
+
+// lock takes ensureSlot, or returns ctx's error once ctx ends first.
+func (i *Issuer) lock(ctx context.Context) error {
+	select {
+	case i.ensureSlot <- struct{}{}:
+		return nil
+	default:
+	}
+	if i.waitHook != nil {
+		i.waitHook()
+	}
+	select {
+	case i.ensureSlot <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// unlock gives ensureSlot back.
+func (i *Issuer) unlock() { <-i.ensureSlot }
 
 // Outcome is what Ensure did for one org.
 type Outcome string
@@ -228,8 +264,13 @@ func (i *Issuer) IssueOnce(ctx context.Context) (Stats, error) {
 }
 
 // Ensure issues a document for org when its stored document does not carry
-// the plan its PlanSource names.
+// the plan its PlanSource names. Calls are serialized (ensureSlot); a call
+// whose ctx ends while it waits returns ctx's error and issues nothing.
 func (i *Issuer) Ensure(ctx context.Context, org store.OrgEntitlementView) (Outcome, error) {
+	if err := i.lock(ctx); err != nil {
+		return "", fmt.Errorf("entitlementwork.Ensure: wait: %w", err)
+	}
+	defer i.unlock()
 	kind, ok := KindFor(org.Kind)
 	if !ok || !slices.Contains(issuableStatuses, pc.TenantState(org.Status)) {
 		return OutcomeSkipped, nil
@@ -275,8 +316,9 @@ func carries(doc pc.EntitlementDocument, kind entitlements.Kind, plan Plan) bool
 // EnsureOrg is Ensure for one org read by id: the dispatcher's post-create
 // pass (hostclient.DispatcherConfig.AfterCreate), which issues the new
 // tenant's launch document as soon as its create is acked (W14-D1a) instead
-// of at the issuer's next pass. An org that no longer exists (or is purged)
-// is skipped.
+// of at the issuer's next pass, and the create's own first document when
+// none is stored yet (CreateResolver.Issue, NEWORG). An org that no longer
+// exists (or is purged) is skipped.
 func (i *Issuer) EnsureOrg(ctx context.Context, orgID string) (Outcome, error) {
 	org, err := i.cfg.Store.OrgForEntitlements(ctx, orgID)
 	if errors.Is(err, store.ErrNotFound) {

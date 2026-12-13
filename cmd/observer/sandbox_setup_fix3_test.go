@@ -225,8 +225,10 @@ func TestSandboxSetupNextLineRows(t *testing.T) {
 		st   dashapi.SandboxSetupStep
 		want string
 	}{
-		{"in_flight", dashapi.SandboxSetupStep{Label: "The sandbox image, pulled by digest", State: "in_flight", Class: "terminal"}, "The sandbox image, pulled by digest (running now)"},
+		{"in_flight", dashapi.SandboxSetupStep{Label: "The sandbox image, pulled by digest", Todo: "Pull the sandbox image by digest", State: "in_flight", Class: "terminal"}, "Pull the sandbox image by digest (running now)"},
 		{"command", dashapi.SandboxSetupStep{Prereq: "oci-image", Label: "x", State: "missing", CanRun: true}, "observer sandbox setup run oci-runc --step oci-image"},
+		{"not_ours", dashapi.SandboxSetupStep{Label: "Your user can reach Docker's socket", Todo: "Give your user access to Docker's socket", State: "blocked", Class: "never"}, "Give your user access to Docker's socket (Observer does not do this step)"},
+		// A daemon older than v1.49.2 sends no todo: the label stands in.
 		{"not_ours", dashapi.SandboxSetupStep{Label: "Your user can reach Docker's socket", State: "blocked", Class: "never"}, "Your user can reach Docker's socket (Observer does not do this step)"},
 	}
 	covered := map[string]bool{}

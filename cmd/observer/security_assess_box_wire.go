@@ -6,12 +6,14 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/sandboxremote"
 	vocab "github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 	"github.com/marmutapp/superbased-observer/internal/secassess"
 	"github.com/marmutapp/superbased-observer/internal/store"
@@ -40,11 +42,15 @@ import (
 const boxFactsTTL = 4 * time.Second
 
 // dashboardBox builds the seam. ctx is the daemon's root context; database reads
-// whether the node is managed (an org's rule pack and pins hold then).
+// whether the node is managed (an org's rule pack and pins hold then). An
+// owner-managed machine (the developer's own personal organization) reads as an
+// individual node here, as it does for the rest of code security
+// (codeSecurityManagedLookup): the engine decisions this value feeds are the same
+// ones, so a box assessment installs and runs engines on the developer's own consent.
 func dashboardBox(ctx context.Context, cfg config.Config, configPath string, database *sql.DB) *dashapi.Box {
 	var managed func() bool
 	if database != nil {
-		managed = managedTenancyLookup(store.New(database))
+		managed = codeSecurityManagedLookup(store.New(database))
 	}
 	return newBoxWire(ctx, cfg, configPath, managed, hostedBoxRows).seam()
 }
@@ -75,6 +81,11 @@ type boxWire struct {
 
 	mu    sync.Mutex
 	cache map[string]boxFactsEntry
+
+	// The app scan program's install job (security_assess_box_nuclei_get.go).
+	nucMu      sync.Mutex
+	nucRunning bool
+	nucErr     string
 }
 
 func newBoxWire(ctx context.Context, cfg config.Config, configPath string, managed func() bool, rows boxRowSource) *boxWire {
@@ -86,6 +97,7 @@ func (w *boxWire) seam() *dashapi.Box {
 	return &dashapi.Box{
 		Ctx: w.ctx, Facts: w.facts, Run: w.runBoxAssessment, Cleanup: w.cleanup, StartToken: llmrtStartToken,
 		OfferProfiles: w.offerProfiles, OfferReviewProfile: w.offerReviewProfile,
+		NucleiStatus: w.nucleiStatus, InstallNuclei: w.installNucleiJob,
 	}
 }
 
@@ -155,7 +167,7 @@ func (w *boxWire) facts(ctx context.Context, q dashapi.BoxQuery) dashapi.BoxFact
 func (w *boxWire) readFacts(ctx context.Context, q dashapi.BoxQuery) dashapi.BoxFacts {
 	cfg := w.liveConfig()
 	a := cfg.Security.Assessments
-	f := dashapi.BoxFacts{Engines: map[string]dashapi.BoxEngineFact{}, MinIsoRank: vocab.IsoClass(a.BoxMinIsolation).Rank()}
+	f := dashapi.BoxFacts{Engines: map[string]dashapi.BoxEngineFact{}, MinIsoRank: vocab.IsoClass(a.BoxMinIsolation).Rank(), MinIsoClass: a.BoxMinIsolation}
 	now := time.Now()
 	obs, obsErr := hostedObserverDir()
 	needSetup := secassess.BoxNeedsSetup(q.Steps, q.RepoURL)
@@ -195,7 +207,39 @@ func (w *boxWire) readFacts(ctx context.Context, q dashapi.BoxQuery) dashapi.Box
 		} else {
 			f.ManifestCount, f.ManifestBytes, f.ManifestExcluded, f.ScopeKey = m.Count, m.Bytes, len(m.Excluded), m.ScopeKey
 			f.GoModules = boxGoModulesAt(real)
+			f.App = boxAppGuessAt(real, m)
 		}
 	}
 	return f
+}
+
+// boxAppGuessAt guesses the app scan's start command and port from the copy's own
+// files: only the fixed names of secassess.BoxAppFiles that the copy holds are read,
+// each capped, and only the presence of secassess.BoxAppMarkers is checked. No file
+// that may carry a secret (.env and the like) is named, so none is read.
+func boxAppGuessAt(real string, m sandboxremote.Manifest) dashapi.BoxAppSuggestion {
+	size := make(map[string]int64, len(m.Files))
+	for _, f := range m.Files {
+		size[f.Path] = f.Size
+	}
+	in := secassess.BoxAppInput{Files: map[string]string{}, Present: map[string]bool{}}
+	for _, name := range secassess.BoxAppMarkers {
+		_, in.Present[name] = size[name]
+	}
+	for _, name := range secassess.BoxAppFiles {
+		n, ok := size[name]
+		if !ok || n > secassess.BoxAppFileMax {
+			continue
+		}
+		p := filepath.Join(real, filepath.FromSlash(name))
+		if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() || fi.Size() > secassess.BoxAppFileMax {
+			continue
+		}
+		b, err := os.ReadFile(p) //nolint:gosec // G304: a fixed project-relative name the copy holds, size-checked above
+		if err == nil && int64(len(b)) <= secassess.BoxAppFileMax {
+			in.Files[name] = string(b)
+		}
+	}
+	g := secassess.BoxGuessApp(in)
+	return dashapi.BoxAppSuggestion{Start: g.Start, Port: g.Port, From: g.From}
 }

@@ -74,6 +74,11 @@ type securityAssessKindJS struct {
 	// the list of assessments (the retest).
 	Exercise bool `json:"exercise,omitempty"`
 	FromRun  bool `json:"from_run,omitempty"`
+	// Endpoint says the target is an app lane the run starts nothing behind; ModeOf
+	// names the kind whose dialog offers this one as a mode (the card list leaves
+	// such a kind out).
+	Endpoint bool   `json:"endpoint,omitempty"`
+	ModeOf   string `json:"mode_of,omitempty"`
 	// Runner says Observer runs the kind itself (no agent, no terminal, no
 	// sandbox); Disabled is why a runner kind cannot be planned now ("" when it
 	// can), so the card says so without a plan read.
@@ -346,6 +351,7 @@ func (s *Server) securityAssessFacts(av SandboxAvailability, probed bool, root, 
 	for _, b := range av.Backends {
 		f.Backends = append(f.Backends, secassess.BackendFact{
 			ID: b.ID, Label: b.Label, Available: b.Available, Beta: b.Beta, Local: b.Location == "local",
+			Enabled: b.Enabled, Reason: b.Reason,
 			Tiers: b.Egress, FullCapture: strings.HasPrefix(b.CaptureByTier[capTier], "full"),
 			MasksSecrets: b.MasksWorkspaceSecrets,
 		})
@@ -373,7 +379,7 @@ func securityAssessKindOf(k secassess.Kind) securityAssessKindJS {
 	return securityAssessKindJS{
 		ID: string(k.ID), Title: k.Title, Summary: k.Summary, Mode: k.Mode, Launchable: k.Launchable,
 		Reason: k.Reason, Pointer: k.Pointer, Sandbox: string(k.Sandbox), Target: string(k.Target), Files: files, Note: k.Note,
-		Exercise: k.Exercise, FromRun: k.FromRun(), Runner: k.Runner(), Box: k.Box(),
+		Exercise: k.Exercise, FromRun: k.FromRun(), Runner: k.Runner(), Box: k.Box(), Endpoint: k.Endpoint, ModeOf: string(k.ModeOf),
 	}
 }
 
@@ -608,6 +614,12 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
+	var app *secassess.LLMRTAgentApp
+	if k.Endpoint {
+		if app, ok = s.securityAssessEndpointPlan(w, r, &out, &src, ref.Root); !ok {
+			return
+		}
+	}
 	av, probed := s.securityAssessProbe(ctx)
 	facts := s.securityAssessFacts(av, probed, ref.Root, "")
 	req := secassess.Request{Kind: k.ID, Sandbox: true, Plan: true}
@@ -624,7 +636,7 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 	ground := s.securityAssessGround(ctx, st, securityAssessGroundIn{
 		Kind: k, Root: ref.Root, Hash: q.Get("project"), RunID: out.RunID, Choices: src.choices, Cfg: assessCfg, Tier: facts.Tier,
 		TargetPort:      securityAssessTypedPort(src.typed),
-		DefaultFindings: src.held == nil,
+		DefaultFindings: src.held == nil, Endpoint: app,
 	})
 	if k.Target == secassess.TargetRequired {
 		req.Target = securityAssessPlanTarget(&out, ground, ref.Root, src.typed)
@@ -854,13 +866,6 @@ func writeSecurityAssessRefusal(w http.ResponseWriter, status int, rule, code, r
 	writeJSONStatus(w, status, map[string]string{"error": reason, "code": code, "rule": rule})
 }
 
-// securityAssessNoLauncherWords is the plain-text refusal of a launch, a fix launch or a stop
-// ("launch", "stop") on a dashboard that has no embedded-terminal launcher. It names the dashboard to
-// open and no command to type, as boxUnavailableWords does (the copy rule of docs/app-design-system.md).
-func securityAssessNoLauncherWords(verb string) string {
-	return verb + " unavailable - this dashboard runs without the embedded-terminal launcher. Open the dashboard the Observer daemon serves."
-}
-
 // The refusals of a launch whose request helper could not be put into the run
 // folder; the task says the files are there, so the run does not start without
 // them. codeHelperExists is the folder already holding a different probe.py or
@@ -911,6 +916,8 @@ type securityAssessLaunch struct {
 	sel       securityAssessSelection
 	verdict   secassess.Verdict
 	grants    map[string]accessgrant.Held
+	// app is what an Endpoint kind's launch learned about the app behind its target.
+	app *secassess.LLMRTAgentApp
 	// limits are the time box, deadline action and audit switch in force; cfg is
 	// the [security.assessments] block the launch read once.
 	limits securityAssessLimits
@@ -941,7 +948,7 @@ func (s *Server) handleSecurityAssessLaunch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if s.opts.LaunchManager == nil {
-		http.Error(w, securityAssessNoLauncherWords("launch"), http.StatusServiceUnavailable)
+		http.Error(w, s.noLauncherWords("launch"), http.StatusServiceUnavailable)
 		return
 	}
 	l, ok := s.securityAssessLaunchParse(w, r)
@@ -1092,6 +1099,9 @@ func (s *Server) securityAssessLaunchDecide(ctx context.Context, w http.Response
 		}
 	}
 	l.facts = securityAssessFactsRelaxed(facts, l.relax)
+	if l.kind.Endpoint && !s.securityAssessEndpointLaunch(ctx, w, l) {
+		return false
+	}
 	l.verdict = secassess.Eligible(l.kind.ID, l.facts, securityAssessEligibilityRequest(l.kind, body, sel.Tier))
 	if !l.verdict.OK {
 		writeSecurityAssessRefusal(w, http.StatusConflict, l.verdict.Rule, l.verdict.Code, l.verdict.Reason)
@@ -1120,7 +1130,7 @@ func (s *Server) securityAssessLaunchDecide(ctx context.Context, w http.Response
 		choices = securityAssessHeldChoices(l.prior)
 	}
 	l.ground = s.securityAssessGround(ctx, l.st, securityAssessGroundIn{
-		Kind: l.kind, Root: l.ref.Root, Hash: body.ProjectRootHash, RunID: body.RunID, Choices: choices, Cfg: l.cfg, Tier: l.facts.Tier, TargetPort: l.verdict.Target.PortNumber(),
+		Kind: l.kind, Root: l.ref.Root, Hash: body.ProjectRootHash, RunID: body.RunID, Choices: choices, Cfg: l.cfg, Tier: l.facts.Tier, TargetPort: l.verdict.Target.PortNumber(), Endpoint: l.app,
 	})
 	l.ground.resolveMask(s.securityAssessMaskCap(l.facts, l.verdict.Backend))
 	if code, reason := l.ground.refusal(true); code != "" {

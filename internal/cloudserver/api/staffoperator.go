@@ -36,6 +36,10 @@ var staffOperatorReads = map[string]bool{
 	"GET /staff/api/assistant":             true,
 	"GET /staff/api/deletions":             true,
 	"GET /staff/api/team-allowlist":        true,
+	"GET /staff/api/telemetry/overview":    true,
+	"GET /staff/api/telemetry/models":      true,
+	"GET /staff/api/telemetry/errors":      true,
+	"GET /staff/api/telemetry/install":     true,
 }
 
 // StaffOperatorReadPatterns lists the routes StaffOperatorHandler serves.
@@ -55,7 +59,7 @@ func (s *Server) StaffOperatorHandler() http.Handler {
 	s.mountStaff(http.NewServeMux())
 	mux := http.NewServeMux()
 	for _, rt := range staffRoutes {
-		if !staffOperatorReads[rt.pattern] {
+		if !staffOperatorReads[rt.pattern] || !s.staffRouteOn(rt) {
 			continue
 		}
 		mux.Handle(rt.pattern, staffNoStore(s.staffOperator(rt.handler(s))))

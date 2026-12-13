@@ -96,7 +96,7 @@ func TestTelemetryNoBatchLeavesBeforeNoticeRecorded(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			database := telemetryLoopTestDB(t)
-			c := telemetry.NewCollector(database, telemetry.CollectorConfig{Tier: contract.TierBaseline, ClientVersion: "test"})
+			c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{Tier: contract.TierBaseline, ClientVersion: "test"})
 			srv, all, ingest := countingServer(t)
 			cfg := gateLoopConfig(t, srv, tc.reporter)
 			cfgPath := telemetryLoopConfigFile(t, contract.TierBaseline)
@@ -142,7 +142,7 @@ func TestTelemetrySignedInSendsOnlyWithConsent(t *testing.T) {
 	t.Cleanup(func() { telemetrySignedIn = orig })
 
 	database := telemetryLoopTestDB(t)
-	c := telemetry.NewCollector(database, telemetry.CollectorConfig{Tier: contract.TierBaseline, ClientVersion: "test"})
+	c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{Tier: contract.TierBaseline, ClientVersion: "test"})
 	srv, all, ingest := countingServer(t)
 	cfg := gateLoopConfig(t, srv, true)
 	recordTelemetryNoticeForTest(t, cfg)
@@ -270,7 +270,7 @@ func TestTelemetryLoopStopsOnStopAnswer(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 			database := telemetryLoopTestDB(t)
-			c := telemetry.NewCollector(database, telemetry.CollectorConfig{Tier: contract.TierBaseline, ClientVersion: "test"})
+			c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{Tier: contract.TierBaseline, ClientVersion: "test"})
 			cfg := gateLoopConfig(t, srv, true)
 			recordTelemetryNoticeForTest(t, cfg)
 			cfgPath := telemetryLoopConfigFile(t, contract.TierBaseline)

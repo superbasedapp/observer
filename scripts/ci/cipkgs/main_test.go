@@ -398,16 +398,25 @@ func TestPathReadersFindTheKnownReaders(t *testing.T) {
 // for none), runs the top-level test, example or fuzz target called name.
 func selects(t *testing.T, flag, name string) bool {
 	t.Helper()
+	return selector(t, flag)(name)
+}
+
+// selector compiles flag once and returns the test-name predicate selects
+// applies, for a caller matching many names against one flag.
+func selector(t *testing.T, flag string) func(string) bool {
+	t.Helper()
 	switch {
 	case flag == "":
-		return true
+		return func(string) bool { return true }
 	case strings.HasPrefix(flag, "-run="):
-		return regexp.MustCompile(strings.TrimPrefix(flag, "-run=")).MatchString(name)
+		re := regexp.MustCompile(strings.TrimPrefix(flag, "-run="))
+		return re.MatchString
 	case strings.HasPrefix(flag, "-skip="):
-		return !regexp.MustCompile(strings.TrimPrefix(flag, "-skip=")).MatchString(name)
+		re := regexp.MustCompile(strings.TrimPrefix(flag, "-skip="))
+		return func(n string) bool { return !re.MatchString(n) }
 	}
 	t.Fatalf("unexpected flag %q", flag)
-	return false
+	return nil
 }
 
 func TestIsSplitTestName(t *testing.T) {
@@ -543,16 +552,27 @@ func TestSplitTableRows(t *testing.T) {
 		if len(names) < k {
 			t.Errorf("%s: %d tests cannot fill %d parts", f[0], len(names), k)
 		}
+		// One flag and one compiled matcher per part: rebuilding the flag
+		// and recompiling its pattern for every test name made this test
+		// quadratic in the package's test count (68 s of the package's
+		// 102 s on 2026-12-11, and the package passed Go's default 10
+		// minute -timeout in a WSL run; v1.49.2 lane RELCI).
 		counts := make([]int, k)
+		flags := make([]string, k)
+		match := make([]func(string) bool, k)
+		for i := 0; i < k; i++ {
+			flags[i] = splitFlag(names, i, k)
+			match[i] = selector(t, flags[i])
+		}
 		for _, n := range names {
 			for i := 0; i < k; i++ {
-				if selects(t, splitFlag(names, i, k), n) {
+				if match[i](n) {
 					counts[i]++
 				}
 			}
 		}
 		for i := 0; i < k; i++ {
-			if l := len(splitFlag(names, i, k)); l > 16*1024 {
+			if l := len(flags[i]); l > 16*1024 {
 				t.Errorf("%s part %d: pattern is %d bytes", f[0], i, l)
 			}
 			if counts[i] < len(names)/(3*k) {

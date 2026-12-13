@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/marmutapp/superbased-observer/internal/adapter"
 	"github.com/marmutapp/superbased-observer/internal/git"
@@ -71,10 +72,31 @@ func (a *Adapter) WatchPaths() []string {
 // session's tool ID would cause data attribution bugs we'd discover
 // late. Logs a warning at parse time so the rejection is visible.
 func (a *Adapter) IsSessionFile(path string) bool {
+	return isSessionFileUnder(path, a.WatchPaths)
+}
+
+// SessionFileMatcher implements adapter.SessionFileMatcher: IsSessionFile
+// with WatchPaths resolved once for the pass. WatchPaths resolves the Xcode
+// Gemini home on every call and, where it exists (macOS), folds the roots
+// by identity (an os.Stat and a filepath.EvalSymlinks per root), so a walk
+// that tested each file through IsSessionFile repeated that per chat file.
+// The roots are resolved at the first name of a session shape, as
+// IsSessionFile resolves them only then.
+func (a *Adapter) SessionFileMatcher() func(path string) bool {
+	roots := sync.OnceValue(a.WatchPaths)
+	return func(path string) bool {
+		return isSessionFileUnder(path, roots)
+	}
+}
+
+// isSessionFileUnder is the one rule both IsSessionFile and
+// SessionFileMatcher apply. roots is only called for a path of a session
+// shape.
+func isSessionFileUnder(path string, roots func() []string) bool {
 	if classifyPath(path) == classifyOther {
 		return false
 	}
-	return adapter.UnderAnyWatchRoot(path, a.WatchPaths())
+	return adapter.UnderAnyWatchRoot(path, roots())
 }
 
 type pathKind int

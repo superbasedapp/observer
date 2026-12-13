@@ -1,8 +1,6 @@
 package telemetry
 
 import (
-	"context"
-	"database/sql"
 	"fmt"
 	"runtime"
 	"strings"
@@ -39,14 +37,6 @@ const SchemaVersion = "2026-09-14T00:00:00Z"
 func runtimeOS() string { return runtime.GOOS }
 
 func runtimeArch() string { return runtime.GOARCH }
-
-// sqlTx is the transaction interface the derive helpers take — *sql.Tx in
-// production, a stub in tests.
-type sqlTx interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
 
 // adapterName maps the open local sessions.tool vocabulary onto the
 // contract's closed adapter vocabulary; unknown names bucket to other

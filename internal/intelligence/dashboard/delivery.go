@@ -42,7 +42,7 @@ const (
 )
 
 // errDeliveryUnavailable is the 503 body when no service is wired.
-var errDeliveryUnavailable = errors.New("the delivery service is not running in this process; restart the daemon with `observer start`")
+var errDeliveryUnavailable = errors.New("the delivery service is not running in this dashboard process. Open the dashboard the Observer daemon serves.")
 
 // writeDeliveryErr maps a service error to its status and closed kind.
 func writeDeliveryErr(w http.ResponseWriter, err error) {

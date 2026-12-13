@@ -224,7 +224,7 @@ func TestBoxObservedStepsKeepEvidenceNeverAResult(t *testing.T) {
 		t.Fatalf("not run: %+v", res[2])
 	}
 	// An observed finding is evidence, never a SARIF result a scan's importer could count.
-	if data, n, _ := BoxSARIF(res); n != 0 || data != nil {
+	if data, n, _ := BoxSARIF(res, nil); n != 0 || data != nil {
 		t.Fatalf("observed findings reached the SARIF file: %s", data)
 	}
 	md := BoxReportMarkdown(BoxDoc{RunID: "r1", Steps: res, BoxesDeleted: true}, nil)

@@ -27,12 +27,16 @@ import (
 
 // securityAssessTenancy reads the node's tenancy from the governance handle
 // the guard reads too. No provider wired reads as unresolved, which is treated
-// as managed.
+// as managed. A machine linked to the developer's own organization (a personal
+// one, govern.Effective.OwnerManaged) reads as an individual node, as the rest
+// of code security reads it (cmd/observer codeSecurityManagedLookup): the
+// developer is its administrator, so their tick is the consent and nothing asks
+// them to "ask your administrator". A team organization's node stays managed.
 func (s *Server) securityAssessTenancy(ctx context.Context) secassess.Tenancy {
 	if s.opts.Governance == nil {
 		return secassess.TenancyUnresolved
 	}
-	if s.opts.Governance(ctx).Managed {
+	if e := s.opts.Governance(ctx); e.Managed && !e.OwnerManaged {
 		return secassess.TenancyManaged
 	}
 	return secassess.TenancyIndividual

@@ -128,7 +128,7 @@ func (s *Server) handleAssistantSetupLaunch(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if s.opts.LaunchManager == nil {
-		http.Error(w, "launch unavailable - this dashboard runs without the embedded-terminal launcher (run via `observer start`)", http.StatusServiceUnavailable)
+		http.Error(w, s.noLauncherWords("launch"), http.StatusServiceUnavailable)
 		return
 	}
 	var body terminalLaunchRequest

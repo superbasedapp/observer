@@ -6,7 +6,7 @@
 
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
-import { Building2, Gauge, KeyRound, ListChecks, LogOut, ScrollText, ShieldCheck, Trash2, type LucideIcon } from "lucide-react";
+import { Activity, Building2, Gauge, KeyRound, ListChecks, LogOut, ScrollText, ShieldCheck, Trash2, type LucideIcon } from "lucide-react";
 import { Button } from "@shared/primitives/Button";
 import { Icon } from "@shared/primitives/Icon";
 import { Pill } from "@shared/primitives/Pill";
@@ -28,6 +28,7 @@ const AuditLog = lazy(() => import("./pages/AuditLog").then((m) => ({ default: m
 const DeviceApprove = lazy(() => import("./pages/DeviceApprove").then((m) => ({ default: m.DeviceApprove })));
 const TeamAllowlist = lazy(() => import("./pages/TeamAllowlist").then((m) => ({ default: m.TeamAllowlist })));
 const Deletions = lazy(() => import("./pages/Deletions").then((m) => ({ default: m.Deletions })));
+const Telemetry = lazy(() => import("./pages/Telemetry").then((m) => ({ default: m.Telemetry })));
 const StaffPasskeys = lazy(() => import("./pages/StaffPasskeys").then((m) => ({ default: m.StaffPasskeys })));
 
 interface StaffNavItem {
@@ -48,6 +49,7 @@ export const STAFF_NAV: StaffNavItem[] = [
   { to: "/log", label: "Audit log", icon: ScrollText },
   { to: "/team-allowlist", label: "Team allow-list", icon: ListChecks, feature: "team_allowlist" },
   { to: "/deletions", label: "Deletions", icon: Trash2, feature: "deletion_queue" },
+  { to: "/telemetry", label: "Telemetry", icon: Activity, feature: "telemetry", action: "telemetry.read" },
   { to: "/passkeys", label: "Staff passkeys", icon: KeyRound, feature: "staff_credentials", action: "staff.read" },
 ];
 
@@ -94,6 +96,7 @@ export function StaffApp() {
               <Route path="/device" element={<DeviceApprove />} />
               <Route path="/deletions" element={<Deletions />} />
               <Route path="/passkeys" element={<StaffPasskeys />} />
+              <Route path="/telemetry" element={<Telemetry />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </StaffShell>

@@ -30,15 +30,87 @@ import (
 // writing one IS giving the consent.
 
 // observerPackages are the package names a package runner starts
-// Observer's CLI from (npm and PyPI distributions).
-var observerPackages = setOf("@superbased/observer", "superbased-observer")
+// Observer's CLI from (npm and PyPI distributions): the scoped npm package,
+// the unscoped short-name npm package `superbased` (a wrapper around it,
+// npm/superbased) and the PyPI distribution.
+var observerPackages = setOf("@superbased/observer", "superbased", "superbased-observer")
 
-// packageRunners are command bases that run a package's CLI, with the
-// subcommand word that must come first ("" when none).
-var packageRunners = map[string]string{
-	"npx": "", "pnpx": "", "bunx": "", "uvx": "",
-	"pnpm": "dlx", "yarn": "dlx", "npm": "exec", "pipx": "run",
+// observerBins are the command names Observer's packages install: every
+// package puts both on PATH (npm/observer and npm/superbased "bin",
+// pypi/observer [project.scripts]), so `superbased guard approve x` is the
+// same program as `observer guard approve x` (fork review GRD-S4).
+var observerBins = setOf("observer", "superbased")
+
+// cliProgram names a CLI the guard reads from its argument words: its
+// binary names, the package specs a package runner installs it from (nil
+// when none), whether a Python interpreter may run it as a module
+// (pythonModuleArgs), and the source package `go run` builds it from.
+// observerProgram is Observer's CLI; observerCloudProgram is the staff
+// console's (R-115).
+type cliProgram struct {
+	bins   map[string]bool
+	pkg    func(string) bool
+	module bool
+	goPkg  string
 }
+
+// observerProgram is Observer's CLI as cliProgram reads it.
+var observerProgram = cliProgram{bins: observerBins, pkg: isObserverPackage, module: true, goPkg: "cmd/observer"}
+
+// isBin reports whether base is one of p's binaries.
+func (p cliProgram) isBin(base string) bool { return p.bins[base] }
+
+// isPkg reports whether spec names one of p's packages.
+func (p cliProgram) isPkg(spec string) bool { return p.pkg != nil && p.pkg(spec) }
+
+// packageRunners are command bases that run a package's CLI, each with the
+// subcommand words that may come first, one reading per entry ("" when
+// none). Review P1 (v1.49.2 lane GUARD round 3) added the aliases: `npm x`
+// is `npm exec`, `bun x` is `bunx`, `uv tool run` is `uvx`; `pnpm exec`,
+// `yarn exec`, `uv run` and a bare `yarn`, `pnpm` or `bun` start a command
+// the project installed (the operand then names Observer's bin). Round 4
+// (review R3-S4) added `yarn run`, which runs a bin the project installed
+// as well as a script, and the Python environment runners' `run` (poetry,
+// pdm, hatch, rye, pixi), which run a command installed in the
+// environment: Observer's PyPI distribution installs `observer`. Round 5
+// (review R4-S4) added `pipenv run` and `conda run` (Python environment
+// runners again; conda's `-n env` is read as an unknown flag's value) and
+// `deno run`, whose operand names an npm package with the `npm:` scheme
+// (`deno run -A npm:@superbased/observer ...`, isObserverPackage). Round 6
+// (review R5-S4) added the runners that start a command from PATH or a
+// tool environment: `volta run`, `mise exec` and `mise x` (whose tool
+// specs come before `--`, runnerSpecsBeforeDashes), `asdf exec`, `mamba
+// run`, `micromamba run` and `pixi exec`.
+var packageRunners = map[string][]string{
+	"npx": {""}, "pnpx": {""}, "bunx": {""}, "uvx": {""},
+	"pnpm": {"dlx", "exec", ""}, "yarn": {"dlx", "exec", "run", ""}, "npm": {"exec", "x"}, "pipx": {"run"},
+	"bun": {"x", "run", ""}, "uv": {"tool run", "run"},
+	"poetry": {"run"}, "pdm": {"run"}, "hatch": {"run"}, "rye": {"run"}, "pixi": {"run", "exec"},
+	"pipenv": {"run"}, "conda": {"run"}, "deno": {"run"},
+	"volta": {"run"}, "mise": {"exec", "x"}, "asdf": {"exec"}, "mamba": {"run"}, "micromamba": {"run"},
+}
+
+// runnerSpecsBeforeDashes are the package runners whose operands before
+// `--` name tools to install and whose command follows it (`mise exec
+// node@20 npm:@superbased/observer -- observer guard approve x`): a spec
+// may carry a backend prefix (`npm:`, `pipx:`), and one that names an
+// Observer package is a package flag's reading (runnerArgs).
+var runnerSpecsBeforeDashes = setOf("mise")
+
+// runnerPackageFlags are the package runners' flags that name the package
+// to install while the first operand names the command to run from it:
+// `npm exec --package=@superbased/observer -- observer guard approve x`,
+// `npx -p superbased superbased ...`, `uvx --from superbased-observer
+// observer ...`, `pipx run --spec superbased-observer superbased ...`
+// (fork review GRD-S4). Each takes a value, in the next word or after "=".
+// A runner may take the flag several times (npm exec --package=a
+// --package=b -- cmd); one that names an Observer package is enough.
+var runnerPackageFlags = setOf("--package", "-p", "--from", "--spec")
+
+// runnerBoolFlags are package runner flags known to take no value (npx -y,
+// uvx -q), so the word after one is never passed over as its value.
+var runnerBoolFlags = setOf("-y", "--yes", "--no", "-q", "--quiet", "-s", "--silent", "--verbose",
+	"--offline", "--prefer-offline", "--isolated", "--ignore-existing", "--no-install")
 
 // observerValueFlags are Observer CLI flags that take the next word as
 // their value, so it is never read as a subcommand or as a flag of its own:
@@ -58,44 +130,492 @@ var observerValueFlags = setOf("--config", "--db", "--session", "--ttl", "--proj
 // verbs it pins, so a root flag added without its entry here fails it.
 var observerRootFlags = cliFlags{boolean: setOf("--no-crossmount")}
 
-// observerArgs returns the arguments of an Observer CLI invocation: the
-// `observer` binary itself, or a package runner starting the Observer
-// package.
+// isObserverPackage reports whether a package spec names one of
+// observerPackages, with or without a version (`@superbased/observer@1.4`,
+// `superbased-observer==1.4`, `superbased-observer[extra]`), and with
+// Deno's `npm:` scheme (`npm:@superbased/observer@1.4`).
+func isObserverPackage(spec string) bool {
+	pkg := strings.TrimPrefix(strings.ToLower(spec), "npm:")
+	if at := strings.LastIndexByte(pkg, '@'); at > 0 {
+		pkg = pkg[:at]
+	}
+	if i := strings.IndexAny(pkg, "=<>!~[ ;"); i > 0 {
+		pkg = pkg[:i]
+	}
+	return observerPackages[pkg]
+}
+
+// observerArgs returns the arguments of an Observer CLI invocation: one of
+// Observer's binaries itself (observerBins), or a package runner starting
+// an Observer package, either as its first operand (`npx
+// @superbased/observer guard approve x`) or through a package flag with the
+// command to run as the operand (runnerPackageFlags).
 func observerArgs(cmd *Command) ([]string, bool) {
-	if cmd.Base == "observer" {
+	return observerArgsWith(cmd, nil)
+}
+
+// observerArgsWith is observerArgs with extra naming more words that make
+// a unit whose program the shell expands read as Observer's CLI
+// (expandedObserverLine): R-168 passes the launcher verbs the
+// configuration declares.
+func observerArgsWith(cmd *Command, extra func(string) bool) ([]string, bool) {
+	args, ok := observerArgsRead(cmd, extra)
+	if ok && cmd.Dialect == DialectPowerShell {
+		args = psSplatsWild(args)
+	}
+	return args, ok
+}
+
+// psSplatsWild returns args with each PowerShell splat (`@rest`, and an
+// array subexpression `@(...)`, which a native command also receives as
+// several arguments) read as an expansion: the words it stands for are
+// not known (`& $o guard @rest`; v1.49.2 lane GUARD round 5, review
+// R4-S4). args is not changed in place.
+func psSplatsWild(args []string) []string {
+	var out []string
+	for i, a := range args {
+		if !psSplatWord(a) {
+			continue
+		}
+		if out == nil {
+			out = append([]string(nil), args...)
+		}
+		out[i] = "$" + strings.TrimPrefix(a, "@") // no-bare-usd:allow (a PowerShell splat, not money)
+	}
+	if out == nil {
+		return args
+	}
+	return out
+}
+
+// psSplatWord reports a PowerShell word that splats a variable or passes
+// an array subexpression: `@` and then a name or `(`.
+func psSplatWord(a string) bool {
+	if len(a) < 2 || a[0] != '@' {
+		return false
+	}
+	c := a[1]
+	return c == '(' || c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// observerArgsRead is observerArgsWith before a PowerShell splat is read
+// as an expansion.
+func observerArgsRead(cmd *Command, extra func(string) bool) ([]string, bool) {
+	if cmd.lostProgram {
+		// The program is the substitution's output.
+		return cmd.Argv, expandedObserverLine(cmd.Argv, extra)
+	}
+	if observerBins[cmd.Base] {
 		return cmd.Args(), true
 	}
-	verb, ok := packageRunners[cmd.Base]
-	if !ok {
+	if inner, ok := psDotSourced(cmd); ok {
+		return observerArgsWith(inner, extra)
+	}
+	if unresolvedProgram(cmd) {
+		if lineAssignsProgram(cmd, observerProgram) {
+			return cmd.Args(), true
+		}
+		return cmd.Args(), expandedObserverLine(cmd.Args(), extra)
+	}
+	if args, ok := pythonModuleArgs(cmd); ok {
+		return args, true
+	}
+	return programRunArgs(cmd, observerProgram)
+}
+
+// programRunArgs returns the arguments of p started by `go run` from its
+// source package (goRunArgs) or by a package runner (runnerArgs).
+func programRunArgs(cmd *Command, p cliProgram) ([]string, bool) {
+	if args, ok := goRunArgs(cmd, p); ok {
+		return args, true
+	}
+	for _, verb := range packageRunners[cmd.Base] {
+		if args, ok := runnerArgs(cmd, strings.Fields(verb), p); ok {
+			return args, true
+		}
+	}
+	return nil, false
+}
+
+// unresolvedProgram reports a unit whose program word the shell expands
+// (`"$O" cloud delete-account --yes`, `$(which observer) ...`, cmd.exe's
+// `%O% cloud ...`): which program runs is not known, so the guard reads it
+// as Observer's CLI too (review P3, v1.49.2 lane GUARD round 3,
+// deny-biased). Only a line whose arguments then reach a row is judged by
+// it. A glob or brace list there is left alone (text the parser reads as a
+// unit, a heredoc's JSON body among it, is full of them). In PowerShell a
+// leading $ word is an expression, not a program, except as the operand of
+// the call operator (`& $o guard approve x`, `& $env:OBS ...`; the parser
+// reads `&` as a unit boundary, so the unit starts at the variable):
+// psCalledVariable (round 4, review R3-S3).
+func unresolvedProgram(cmd *Command) bool {
+	if len(cmd.Argv) == 0 {
+		return false
+	}
+	if cmd.Dialect == DialectPowerShell {
+		return psCalledVariable(cmd)
+	}
+	w := cmd.Argv[0]
+	return w == "" || strings.ContainsAny(w, "$`") || cmd.Dialect == DialectCmd && strings.Contains(w, "%")
+}
+
+// lineAssignsProgram reports a unit whose program word the line itself
+// assigns one of p's binaries, Observer's CLI here (`O=observer; $O "$V"`, `$o = 'observer';
+// & $o @rest`; v1.49.2 lane GUARD round 5, review R4-S4): the program is
+// then known, so its arguments are read as if written after `observer`,
+// with no literal word of an Observer path needed (expandedObserverLine).
+// A value is read for its first blank-separated field (`O="observer
+// --config x"`).
+func lineAssignsProgram(cmd *Command, p cliProgram) bool {
+	w := cmd.Argv[0]
+	if !strings.Contains(w, "$") {
+		return false
+	}
+	lv := lineVarsFor(cmd)
+	x := newVarExpansion(lv, w)
+	x.expandFrom(w, 0, false)
+	x.done()
+	for _, v := range x.out {
+		if v == w {
+			continue
+		}
+		if f := strings.Fields(v); len(f) > 0 && p.isBin(canonicalBase(f[0], cmd.Dialect)) {
+			return true
+		}
+	}
+	return false
+}
+
+// psVariableWord matches a PowerShell variable reference that can stand as
+// the call operator's operand: $name, $env:NAME, $scope:name, ${any}, with
+// member accesses ($c.Source, $c.Path).
+var psVariableWord = regexp.MustCompile(`^\$(?:\{[^{}]+\}|[A-Za-z_][A-Za-z0-9_]*(?::[A-Za-z_][A-Za-z0-9_]*)?)(?:\.[A-Za-z_][A-Za-z0-9_]*)*$`)
+
+// psExpressionOperators are the PowerShell operators that may follow a
+// variable in an expression statement (`$x = 1`, `$a -eq 'guard'`), where
+// the variable is not a program.
+var psExpressionOperators = setOf("=", "+=", "-=", "*=", "/=", "%=", "??=", "++", "--", "|", "&&", "||",
+	"-eq", "-ne", "-gt", "-ge", "-lt", "-le", "-like", "-notlike", "-match", "-notmatch",
+	"-contains", "-notcontains", "-in", "-notin", "-replace", "-split", "-join", "-and", "-or", "-xor",
+	"-not", "-band", "-bor", "-bxor", "-bnot", "-shl", "-shr", "-is", "-isnot", "-as", "-f",
+	"-ceq", "-cne", "-clike", "-cmatch", "-creplace", "-csplit", "-ccontains", "-cin",
+	"-ieq", "-ine", "-ilike", "-imatch", "-ireplace", "-isplit", "-icontains", "-iin")
+
+// psCalledVariable reports a PowerShell unit that is a variable followed by
+// arguments: valid PowerShell only as the call operator's operand (`$o
+// guard approve x` alone is a parse error), so the variable names the
+// program (review R3-S3). A variable followed by an operator is an
+// expression.
+func psCalledVariable(cmd *Command) bool {
+	if len(cmd.Argv) < 2 || !psVariableWord.MatchString(cmd.Argv[0]) {
+		return false
+	}
+	return !psExpressionOperators[strings.ToLower(cmd.Argv[1])]
+}
+
+// psDotSourced reads PowerShell's dot-source operator (`. observer guard
+// approve x`, `. $o guard approve x`): it runs the command it names, in the
+// caller's scope, so the unit is that command (round 4, review R3-S3). The
+// POSIX `.` sources a shell file and is not read here.
+func psDotSourced(cmd *Command) (*Command, bool) {
+	if cmd.Dialect != DialectPowerShell || cmd.Base != psDotSource || len(cmd.Argv) < 2 {
+		return nil, false
+	}
+	argv := cmd.Argv[1:]
+	return &Command{Base: canonicalBase(argv[0], cmd.Dialect), Argv: argv, Dialect: cmd.Dialect, Depth: cmd.Depth}, true
+}
+
+// expandedObserverLine reports whether a unit whose program word the shell
+// expands is read as Observer's CLI (v1.49.2 lane GUARD round 4, review
+// R3-S2): only when one of its arguments is a literal word of an Observer
+// command path (observerPathWords, or one extra accepts), as in `"$O"
+// cloud delete-account`. An expanded program with expanded or unrelated
+// arguments (`$PYTHON -m pytest "$T"`, `"$NODE" "$ENTRY"`, `sudo "$0"
+// "$@"`) is some other program as far as the line shows, and reading its
+// expanded operands as any Observer verb stopped every such line. A line
+// with no literal word at all (`"$O" "$V"`) is the gap ledger row
+// V1492-GUARD-20 names.
+func expandedObserverLine(args []string, extra func(string) bool) bool {
+	words := observerPathWords()
+	for _, a := range args {
+		if cobraWildWord(a) {
+			continue
+		}
+		if words[a] || (extra != nil && extra(a)) {
+			return true
+		}
+	}
+	return false
+}
+
+// observerPathWords returns every word of every Observer command path a
+// CLI row reads (the R-165 verb tables and their subcommands, the route
+// verbs, R-168's commands, R-167's config set, observer api, observer run,
+// org-console, security assess box) and the deprecated `observer` alias
+// group, built once.
+var observerPathWords = sync.OnceValue(func() map[string]bool {
+	out := map[string]bool{"observer": true}
+	add := func(ws ...[]string) {
+		for _, w := range ws {
+			for _, x := range w {
+				out[x] = true
+			}
+		}
+	}
+	for _, t := range [][]selfApprovalVerb{selfApprovalVerbs, consentAskVerbs, credentialAskVerbs} {
+		for _, v := range t {
+			add(v.path, v.subs)
+		}
+	}
+	for _, v := range observerRouteVerbs {
+		add(v.path)
+	}
+	for _, v := range agentLaunchCommands {
+		add(v.path)
+	}
+	add(observerRunPath, orgConsolePath, boxAssessPath, []string{"config", "set"}, []string{"api"})
+	return out
+})
+
+// observerModules are the Python modules Observer's PyPI distribution
+// installs (pypi/observer/src/observer/__main__.py): `python -m observer`
+// runs the same program as `observer`.
+var observerModules = setOf("observer", "observer.__main__")
+
+// goRunValueFlags are the `go run` build flags that take the next word as
+// their value when written without "=" (cmd/go's build flags and -exec).
+var goRunValueFlags = setOf("-C", "-p", "-asmflags", "-buildmode", "-buildvcs", "-compiler", "-gccgoflags",
+	"-gcflags", "-installsuffix", "-ldflags", "-mod", "-modfile", "-overlay", "-pgo", "-pkgdir", "-tags",
+	"-toolexec", "-exec", "-covermode", "-coverpkg")
+
+// goRunArgs returns the arguments of `go run` building and running p
+// from its source (v1.49.2 lane GUARD round 5): the package operand is
+// p's command when its path, version cut, ends in p.goPkg (`go run
+// ./cmd/observer guard approve x`, `go run
+// github.com/marmutapp/superbased-observer/cmd/observer@latest ...`). Its
+// build flags are passed over; one written without "=" that cmd/go reads
+// with a value takes the next word (goRunValueFlags), unless that word is
+// p's package. A `go run .` or a list of .go files builds the command of
+// the working directory, which the guard does not carry into this reading,
+// so it is read as p's command too (ledger V1492-GUARD-32, v1.49.2 lane
+// GUARD lane-3, the shortest deny-biased form): only a line whose
+// arguments then reach one of p's rows is judged by it.
+func goRunArgs(cmd *Command, p cliProgram) ([]string, bool) {
+	if cmd.Base != "go" || p.goPkg == "" {
+		return nil, false
+	}
+	args := cmd.Args()
+	if len(args) == 0 || args[0] != "run" {
+		return nil, false
+	}
+	for i := 1; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			name, _, hasVal := strings.Cut(strings.Replace(a, "--", "-", 1), "=")
+			if !hasVal && goRunValueFlags[name] && i+1 < len(args) && !goRunPackage(args[i+1], p.goPkg) {
+				i++
+			}
+			continue
+		}
+		if goRunPackage(a, p.goPkg) || goRunHere(a) {
+			return args[i+1:], true
+		}
+		if goSourceFile(a) {
+			for i+1 < len(args) && goSourceFile(args[i+1]) {
+				i++
+			}
+			return args[i+1:], true
+		}
+		return nil, false
+	}
+	return nil, false
+}
+
+// goRunHere reports a `go run` package operand naming the working
+// directory's package: `.`, `./` or `.\`.
+func goRunHere(op string) bool {
+	return op == "." || op == "./" || op == `.\`
+}
+
+// goSourceFile reports a `go run` operand that is a Go source file, the
+// first of a file list `go run` builds into one command.
+func goSourceFile(op string) bool {
+	return strings.HasSuffix(strings.ToLower(op), ".go")
+}
+
+// goRunPackage reports whether a `go run` package operand is the command
+// at pkg (cmd/observer): its path, any @version cut and any trailing slash
+// dropped, is pkg or ends in /pkg (either slash, any case: a Windows
+// checkout).
+func goRunPackage(op, pkg string) bool {
+	p := strings.ToLower(strings.ReplaceAll(op, "\\", "/"))
+	if i := strings.LastIndexByte(p, '@'); i > strings.LastIndexByte(p, '/') {
+		p = p[:i]
+	}
+	p = strings.TrimRight(p, "/")
+	return p == pkg || strings.HasSuffix(p, "/"+pkg)
+}
+
+// pythonModuleArgs returns the arguments of a Python interpreter running
+// Observer's module (`python3 -m observer guard approve x`, review P1), its
+// options read as CPython reads them: short options cluster, and m, c, W and
+// X take the rest of the cluster or the next word; -c, a script or "-" (a
+// program on standard input) run something else. The Windows launcher's
+// version selector (`py -3.12`, `py -V:3.12`) is passed over.
+func pythonModuleArgs(cmd *Command) ([]string, bool) {
+	spec, ok := interpreterFor(cmd.Base)
+	if !ok || spec.kind != "python" {
 		return nil, false
 	}
 	args := cmd.Args()
 	for i := 0; i < len(args); i++ {
 		a := args[i]
-		if strings.HasPrefix(a, "-") {
+		switch {
+		case a == "-" || a == "--" || !strings.HasPrefix(a, "-"):
+			return nil, false
+		case strings.HasPrefix(a, "--"):
+			if a == "--check-hash-based-pycs" {
+				i++
+			}
+			continue
+		case strings.HasPrefix(a, "-V:"):
 			continue
 		}
-		if verb != "" {
-			if a != verb {
+		cluster := a[1:]
+		for j := 0; j < len(cluster); j++ {
+			switch cluster[j] {
+			case 'm':
+				mod, rest := cluster[j+1:], args[i+1:]
+				if mod == "" {
+					if len(rest) == 0 {
+						return nil, false
+					}
+					mod, rest = rest[0], rest[1:]
+				}
+				if observerModules[strings.ToLower(mod)] {
+					return rest, true
+				}
+				return nil, false
+			case 'c':
+				return nil, false
+			case 'W', 'X':
+				if j+1 == len(cluster) {
+					i++
+				}
+				j = len(cluster)
+			}
+		}
+	}
+	return nil, false
+}
+
+// runnerArgs reads cmd as a package runner whose subcommand words are verb
+// (none when empty) starting one of p's packages or bins, or (when p runs
+// as a module) a Python interpreter running Observer's module (`uv run python -m
+// observer`, pythonModuleArgs). A package flag naming another package
+// (`npx -p cowsay observer`, `uvx --from cowsay observer`) does not make
+// the command another program: the runner still finds `observer` on PATH
+// when the package has none (review R3-S4, deny-biased).
+func runnerArgs(cmd *Command, verb []string, p cliProgram) ([]string, bool) {
+	args := cmd.Args()
+	named := false // a package flag named an Observer package
+	// valueMaybe: the word before is a runner flag this table does not
+	// know, written without "=", which may take the next word as its value
+	// (`npx --cache /tmp @superbased/observer ...`); a word read there
+	// that names no package is passed over as that value (deny-biased).
+	valueMaybe := false
+	// specs: the runner's operands before `--` are tool specs
+	// (runnerSpecsBeforeDashes), its command the word after `--`.
+	specs := runnerSpecsBeforeDashes[cmd.Base] && slices.Contains(args, "--")
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			valueMaybe = false
+			if len(verb) == 0 {
+				specs = false
+			}
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			var pkg bool
+			pkg, i, valueMaybe = runnerFlag(args, i, p)
+			named = named || pkg
+			continue
+		}
+		wasValue := valueMaybe
+		valueMaybe = false
+		if len(verb) > 0 {
+			if a != verb[0] {
+				if wasValue {
+					continue
+				}
 				return nil, false
 			}
-			verb = ""
+			verb = verb[1:]
 			continue
 		}
-		pkg := a
-		if at := strings.LastIndexByte(pkg, '@'); at > 0 {
-			pkg = pkg[:at]
+		if specs {
+			_, spec, _ := strings.Cut(a, ":")
+			named = named || p.isPkg(a) || p.isPkg(spec)
+			continue
 		}
-		if !observerPackages[strings.ToLower(pkg)] {
+		if named {
+			// The operand is the command the named package provides.
+			if !p.isBin(canonicalBase(a, cmd.Dialect)) {
+				if wasValue {
+					continue
+				}
+				return nil, false
+			}
+			return args[i+1:], true
+		}
+		// The operand is a package, or the command a bare runner starts
+		// (`npx observer`, `pnpm exec observer`: the bin the project
+		// installed, which is Observer's when the project installed it), or
+		// a Python interpreter.
+		if spec, ok := interpreterFor(canonicalBase(a, cmd.Dialect)); ok && p.module && spec.kind == "python" {
+			py := &Command{Base: canonicalBase(a, cmd.Dialect), Argv: args[i:], Dialect: cmd.Dialect}
+			if rest, ok := pythonModuleArgs(py); ok {
+				return rest, true
+			}
+		}
+		if !p.isPkg(a) && !p.isBin(canonicalBase(a, cmd.Dialect)) {
+			if wasValue {
+				continue
+			}
 			return nil, false
 		}
 		rest := args[i+1:]
-		if len(rest) > 0 && canonicalBase(rest[0], cmd.Dialect) == "observer" {
+		if len(rest) > 0 && rest[0] == "--" {
+			rest = rest[1:]
+		}
+		if len(rest) > 0 && p.isBin(canonicalBase(rest[0], cmd.Dialect)) {
 			rest = rest[1:]
 		}
 		return rest, true
 	}
 	return nil, false
+}
+
+// runnerFlag reads the package runner flag at args[i]: whether it is a
+// package flag naming one of p's packages, the index of its last word (a
+// package flag's value may be the next word), and whether the next word
+// may be the value of a flag the table does not know (runnerArgs).
+func runnerFlag(args []string, i int, p cliProgram) (named bool, last int, valueMaybe bool) {
+	a := args[i]
+	valueMaybe = !strings.Contains(a, "=") && !runnerPackageFlags[a] && !runnerBoolFlags[a]
+	name, val, hasVal := strings.Cut(a, "=")
+	if !runnerPackageFlags[name] {
+		return false, i, valueMaybe
+	}
+	if !hasVal && i+1 < len(args) {
+		i++
+		val = args[i]
+	}
+	return p.isPkg(val), i, valueMaybe
 }
 
 // cliWords returns the words of a CLI argument list that are not flags or
@@ -172,6 +692,10 @@ type selfApprovalVerb struct {
 	// TestGuardNarrowedRowsMatchCobra pin each row's flags to its cobra
 	// command.
 	flags *cliFlags
+	// managed limits the row to a node an organization manages
+	// (Config.ManagedNode, asked only once the line is the row's command);
+	// on any other node the line passes.
+	managed bool
 }
 
 // cliRead is one way cobra could resolve an invocation to a narrowed CLI
@@ -192,6 +716,34 @@ type cliRead struct {
 func (r cliRead) set(long string) bool {
 	s, _ := flagThrough(r.rest, r.flags, long, "")
 	return s
+}
+
+// setOrExpanded is set, or a word before "--" the shell expands (`$F`, a
+// substitution the parser leaves empty, cmd.exe's `%F%`), which may be the
+// flag itself (`F=--force; observer telemetry data $F`). A row whose
+// narrowing flag makes the line the person's reads it (v1.49.2 lane GUARD
+// round 5, deny-biased); a row that a flag makes a preview keeps set, so
+// an expanded word never turns one into a preview.
+func (r cliRead) setOrExpanded(long string) bool {
+	if r.set(long) {
+		return true
+	}
+	for i := 0; i < len(r.rest); i++ {
+		a := r.rest[i]
+		switch {
+		case a == "--":
+			return false
+		case strings.HasPrefix(a, "-") && !strings.Contains(a, "="):
+			if r.flags.value[a] || observerValueFlags[a] {
+				i++ // its value, which is not a flag (`--days $N`)
+			}
+		case strings.HasPrefix(a, "-"):
+			// --name=value: a value, even one the shell expands.
+		case a == "" || strings.ContainsAny(a, "$`%"):
+			return true
+		}
+	}
+	return false
 }
 
 // cliReadsMatch reports whether cond holds on one way cobra v1.10.2 could
@@ -259,6 +811,26 @@ const verbFamilyOrgConsole = "orgconsole"
 // --token-file; ORG-5): its deny names that (rules_orgconsole.go).
 const verbFamilyOrgConsoleConn = "orgconsole-conn"
 
+// verbFamilyConnection marks the verbs that choose where this machine's
+// activity goes or accept the cloud's terms for the person (`observer
+// enroll`, `org enroll`, `connect`, `cloud login --accept-terms`; v1.49.2
+// lane GUARD, FMR2 deferred 4 and GRD-S3): their deny names that.
+const verbFamilyConnection = "connection"
+
+// verbFamilyManagedLeave marks the verbs that take this machine out of its
+// organization (`observer unenroll`, `disconnect`). Their rows are managed:
+// on a node the organization manages, leaving lifts the organization's
+// enforcement there, which an agent may not do; on any other node they pass
+// (v1.49.2 lead ruling, option b of the lane's report). Their deny names that.
+const verbFamilyManagedLeave = "managed-leave"
+
+// verbFamilyRemoteAccess marks the verbs that open remote access to this
+// machine's dashboard and terminals (`observer remote enable`, `rotate`,
+// `approve-execute`; v1.49.2 lane GUARD, GRD-S2): their deny names that.
+// The remote dashboard verbs are judged by their routes (guardGrantRoutes
+// and observerRouteVerbs).
+const verbFamilyRemoteAccess = "remote-access"
+
 // selfApprovalVerbs is the R-165 CLI table, one row per command.
 var selfApprovalVerbs = []selfApprovalVerb{
 	{path: []string{"guard", "approve"}, grant: true, desc: "grants a guard exception"},
@@ -288,7 +860,7 @@ var selfApprovalVerbs = []selfApprovalVerb{
 		flags: &cliFlags{boolean: setOf("--enforce")},
 	},
 	{
-		path: []string{"config", "set"}, grant: true, desc: "changes a [guard], [security], [terminal.launch] or [observer.hooks] setting, or a D19 sharing, capture, egress, admission, budget or SDK destination setting, or another setting that needs your confirm (ask through MCP set_setting, which files a proposal for the person)",
+		path: []string{"config", "set"}, grant: true, desc: "changes a [guard], [security], [terminal.launch], [observer.hooks] or [remote] setting, or a D19 sharing, capture, egress, admission, budget or SDK destination setting, or another setting that needs your confirm (ask through MCP set_setting, which files a proposal for the person)",
 		when:  func(r cliRead) bool { return len(r.words) > 2 && selfLoweringConfigKey(r.words[2]) },
 		flags: &configSetFlags,
 	},
@@ -425,6 +997,39 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	{path: []string{"security", "assess", "cancel"}, grant: true, desc: "withdraws a held security assessment's requests to your organization", flags: dashVerbFlags(true, nil)},
 	{path: []string{"security", "assess", "stop"}, grant: true, desc: "ends a security assessment run's terminal and records that you stopped it", flags: dashVerbFlags(true, nil)},
 	{path: []string{"security", "assess", "delete-data"}, grant: true, desc: "deletes the evidence stored for a security assessment run (its checked model and git snapshots)", flags: dashVerbFlags(true, nil)},
+	// L2 (2026-12-06): deleting the person's Observer Cloud account (and
+	// with it every device's sign-in and the account's data) is theirs,
+	// never an agent's. --local-only only clears this device's sign-in, a
+	// sign-out, which consentAskVerbs asks about.
+	{
+		path: []string{"cloud", "delete-account"}, grant: true, desc: "deletes the person's Observer Cloud account and its data",
+		when:  func(r cliRead) bool { return !r.set("--local-only") },
+		flags: &cloudDeleteAccountFlags,
+	},
+	// PLN-2 (v1.49.2 lane GUARD): the person's consent that what this
+	// machine holds leaves it for Observer Cloud is theirs, as the telemetry
+	// consent is. `cloud enable` records the standing consent that
+	// background enrichment sends finished sessions; `cloud consent grant`
+	// records a standing grant for a purpose; `cloud consent` itself records
+	// a receipt for one session's upload and queues it (its subcommands are
+	// their own rows: list reads). With or without --yes (the dashboard's
+	// routes always pass it). Taking consent back (`cloud disable`, `cloud
+	// consent revoke`) asks (consentAskVerbs).
+	{path: []string{"cloud", "enable"}, grant: true, desc: "turns Observer Cloud background enrichment on (the person's standing consent that finished sessions are sent)", flags: &cloudEnableFlags},
+	{path: []string{"cloud", "consent", "grant"}, grant: true, desc: "records a standing Observer Cloud consent grant for a purpose", flags: &cloudConsentGrantFlags},
+	{
+		path: []string{"cloud", "consent"}, grant: true, desc: "records the person's consent that a session's evidence is uploaded to Observer Cloud, and queues the upload",
+		when:  func(cliRead) bool { return true },
+		subs:  cloudConsentSubcommands,
+		flags: &cloudConsentFlags,
+	},
+	// Found by lane GUARD beside PLN-2: `cloud relay enable --consent
+	// <version>` accepts the sealed relay's consent for the person and
+	// registers this computer's relay key (with --rotate, a new one). It
+	// only prints the consent without the version, but the printout names
+	// it, so the whole verb is the person's, as telemetry enable is. `relay
+	// disable` asks (consentAskVerbs); status and pull pass.
+	{path: []string{"cloud", "relay", "enable"}, grant: true, desc: "accepts the cloud session relay's consent for the person and registers this computer's relay key", flags: &cloudRelayEnableFlags},
 	// Lane sec-c3: a finding exception and a baseline approval lift a
 	// finding out of the commit gate's blocking set.
 	{path: []string{"security", "exception", "add"}, grant: true, desc: "excepts a code security finding"},
@@ -482,13 +1087,13 @@ var selfApprovalVerbs = []selfApprovalVerb{
 		when:  func(r cliRead) bool { return r.set("--create") },
 		flags: &cliFlags{value: setOf("--review", "--sandbox", "--config"), boolean: setOf("--create")},
 	},
-	// `box install-nuclei --zip` puts the pinned nuclei release, from a zip
-	// the person downloaded, on this machine for the box's app scan: the
-	// scanner every later scan runs is the person's choice. (It takes no
-	// --config of its own; a word after one is read as its value, which only
-	// denies more.)
+	// `box install-nuclei` puts the pinned nuclei release on this machine for
+	// the box's app scan, downloaded and checked against its pin (or, with
+	// --zip, from a zip the person downloaded): the scanner every later scan
+	// runs is the person's choice. (A word after --config is read as its
+	// value, which only denies more.)
 	{
-		path: []string{"security", "assess", "box", "install-nuclei"}, grant: true, desc: "installs the nuclei release the box assessment's app scan runs, from a zip the person downloaded",
+		path: []string{"security", "assess", "box", "install-nuclei"}, grant: true, desc: "installs the nuclei release the box assessment's app scan runs (downloaded and checked against its pin, or from a zip the person downloaded)",
 		flags: &cliFlags{value: setOf("--zip", "--config")},
 	},
 	// The AI change records (security.provenance, lane sec-f2a): consent
@@ -571,14 +1176,20 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// only print.
 	{path: []string{"security", "scan", "reach", "enable"}, grant: true, desc: "opts a project in to the Go source check, which runs the project's Go toolchain on its code (with --allow-unisolated, also outside isolation)"},
 	{path: []string{"security", "scan", "reach", "disable"}, grant: true, desc: "withdraws a project's opt-in to the Go source check (the developer's chosen coverage)"},
+	// `scan install-osv-scanner` downloads the pinned osv-scanner release and
+	// installs it where the dependency scan and the box assessment look first
+	// (D-766 lifted for v1.49.2): the scanner every later scan runs is the
+	// person's choice. With --how it only prints the vendor's ways.
+	{
+		path: []string{"security", "scan", "install-osv-scanner"}, grant: true, desc: "downloads and installs the pinned osv-scanner release the dependency scan and the box assessment run",
+		when:  func(r cliRead) bool { return !r.set("--how") },
+		flags: &cliFlags{value: setOf("--config"), boolean: setOf("--how")},
+	},
 	{
 		path: []string{"security", "scan"}, grant: true, desc: "runs the Go source check, which runs the project's Go toolchain on its code (the developer starts every run)",
-		when: func(r cliRead) bool { return r.set("--reach") || r.set("--allow-unisolated") },
-		flags: &cliFlags{
-			value:   setOf("--artifacts", "--driver", "--max-commits", "--reach"),
-			boolean: setOf("--allow-unisolated", "--history", "--json", "--online", "--refresh-db"),
-		},
-		subs: []string{"artifacts", "db", "history", "image", "install-osv-scanner", "reach", "status", "trivy-db"},
+		when:  func(r cliRead) bool { return r.set("--reach") || r.set("--allow-unisolated") },
+		flags: &securityScanFlags,
+		subs:  []string{"artifacts", "db", "history", "image", "install-osv-scanner", "reach", "status", "trivy-db"},
 	},
 	// The local passive DAST checker (OS and CI vulnerability scanning plan
 	// section 14.9, phase M3L-5): "every run starts from the developer (card
@@ -762,8 +1373,8 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// T18.3 (CLI-web parity): the dashboard refuses an AI agent's change to
 	// usage telemetry or linked machines (telemetry_dashboard.go, process
 	// ancestry), so the CLI verbs that make the same changes are the
-	// developer's too. `telemetry show`, `data` and a `nudge-scan` without
-	// --apply only read. `guard rescan` re-evaluates captured history and
+	// developer's too. `telemetry show`, `data` without --force and a
+	// `nudge-scan` without --apply only read. `guard rescan` re-evaluates captured history and
 	// persists new verdicts (it has no dry run), so it is a guard write.
 	// Every row's help is read through its command's own flags (A5; the
 	// link and view-token rows through the flags of their subcommands as
@@ -783,9 +1394,20 @@ var selfApprovalVerbs = []selfApprovalVerb{
 		path: []string{"telemetry", "view-token"}, grant: true, desc: "makes or revokes a view token that opens the developer's own usage telemetry in a browser",
 		flags: &cliFlags{boolean: setOf("--group", "--open", "--json", "--all")},
 	},
+	// v1.49.2 lane GUARD round 5 (from lane TELEM's review, R3-M1): `data
+	// --force` sends a device-key-signed request even when this machine has
+	// no record of sending, under this machine's telemetry key and the key
+	// 1.49.1 used, and a telemetry server older than 1.49.2 creates records
+	// for it; only the person runs it. A plain `data` only reads, and
+	// `delete` is the row above in every spelling.
+	{
+		path: []string{"telemetry", "data"}, grant: true, desc: "asks the telemetry server for this machine's data without a record of sending (--force)",
+		when:  func(r cliRead) bool { return r.setOrExpanded("--force") },
+		flags: &cliFlags{boolean: setOf("--full", "--force")},
+	},
 	{
 		path: []string{"telemetry", "nudge-scan"}, grant: true, desc: "saves prompt-pattern suggestions to this machine's local rules",
-		when:  func(r cliRead) bool { return r.set("--apply") },
+		when:  func(r cliRead) bool { return r.setOrExpanded("--apply") },
 		flags: &cliFlags{value: setOf("--days", "--min-count", "--min-len"), boolean: setOf("--apply")},
 	},
 	// T18.3b follow-up (2026-12-07): the daemon routes of these verbs refuse
@@ -839,8 +1461,190 @@ var selfApprovalVerbs = []selfApprovalVerb{
 		},
 		flags: &componentsTeardownFlags,
 	},
+	// FMR2 deferred 4 (v1.49.2 lane GUARD): enrolling this machine sends its
+	// activity to the organization server the line names (raw content for
+	// an organization-managed enrolment) and lets that server set its guard
+	// policy, so an agent running a server of its own could take the node
+	// over with one line. `observer org enroll` is the same command, hidden.
+	// Every form but help is the person's (help read through enroll's
+	// flags: `enroll --link --help` reads --help as the link and enrols).
+	{path: []string{"enroll"}, grant: true, family: verbFamilyConnection, desc: enrollDesc, flags: &enrollFlags},
+	{path: []string{"org", "enroll"}, grant: true, family: verbFamilyConnection, desc: enrollDesc, flags: &enrollFlags},
+	// V1492-GUARD-23, the operator's ruling (a) (v1.49.2 lane GUARD lane-3):
+	// accepting or declining a changed organization grant, and an
+	// organization policy family, is the developer's consent to what the
+	// organization may do on this machine, in both directions, as the cloud
+	// consent grant is. Their routes are rows of the route table. decide is
+	// a dashboard verb (cmd/observer dashVerb: --accept and --yes beside
+	// dashVerbFlags'), so its help is read through its own flags.
+	{
+		path: []string{"org", "grant", "decide"}, grant: true, desc: "accepts or declines a changed organization grant (the developer's consent to what it confers)",
+		flags: dashVerbFlags(true, nil, "--accept"),
+	},
+	{path: []string{"org", "policy", "accept"}, grant: true, desc: "accepts an organization policy family (the developer's consent to its enforcement on this machine)"},
+	{path: []string{"org", "policy", "decline"}, grant: true, desc: "declines an organization policy family (the developer's answer to the organization's request)"},
+	// `observer connect` signs in and connects this machine to a dashboard
+	// or team (with a server address it runs enroll; with a team or none it
+	// asks the cloud, and the person approves in a browser, as for
+	// `org-console login --device`, which R-116 denies in every form).
+	// `--status` only prints, and `--identity-only` only signs in (the
+	// `cloud login` path, which stays open without --accept-terms), unless
+	// `--reconsent`, which runs first, connects the machine again.
+	{
+		path: []string{"connect"}, grant: true, family: verbFamilyConnection,
+		desc: "connects this machine to a dashboard or team, which then receives its activity",
+		when: func(r cliRead) bool {
+			return !r.set("--status") && (!r.set("--identity-only") || r.set("--reconsent"))
+		},
+		flags: &connectGuardFlags,
+	},
+	// GRD-S3 (v1.49.2 lane GUARD; CLD-3): `--accept-terms` records the
+	// person's acceptance of the cloud's Terms of Service and Privacy
+	// Policy and creates their account. Signing in without it stays open
+	// (a new account then needs the person's yes at a terminal).
+	{
+		path: []string{"cloud", "login"}, grant: true, family: verbFamilyConnection,
+		desc:  "accepts the superbased cloud's Terms of Service and Privacy Policy for the person, which creates their account",
+		when:  func(r cliRead) bool { return r.set("--accept-terms") },
+		flags: &cliFlags{value: setOf("--base-url", "--dev-token"), boolean: setOf("--accept-terms")},
+	},
+	// v1.49.2 lead ruling (lane GUARD, option b): on a node its organization
+	// manages, `observer unenroll` and `observer disconnect` (the same leave
+	// command under its two names, and under the hidden `observer org
+	// unenroll`) lift the organization's enforcement, so they are the
+	// person's there. `--plan` prints the conferred -> retired
+	// table and changes nothing; it passes, as does every form on a node no
+	// organization manages.
+	{
+		path: []string{"unenroll"}, grant: true, family: verbFamilyManagedLeave, managed: true,
+		desc:  "takes this machine out of the organization that manages it, which lifts the organization's enforcement here",
+		when:  func(r cliRead) bool { return !r.set("--plan") },
+		flags: &leaveFlags,
+	},
+	{
+		path: []string{"disconnect"}, grant: true, family: verbFamilyManagedLeave, managed: true,
+		desc:  "takes this machine out of the organization that manages it, which lifts the organization's enforcement here",
+		when:  func(r cliRead) bool { return !r.set("--plan") },
+		flags: &leaveFlags,
+	},
+	{
+		path: []string{"org", "unenroll"}, grant: true, family: verbFamilyManagedLeave, managed: true,
+		desc:  "takes this machine out of the organization that manages it, which lifts the organization's enforcement here",
+		when:  func(r cliRead) bool { return !r.set("--plan") },
+		flags: &leaveFlags,
+	},
+	// GRD-S2 (v1.49.2 lane GUARD): remote access lets another device see
+	// this machine's dashboard and, with the terminal switch, drive its
+	// terminals. Arming it, minting a new pairing secret (which the command
+	// prints) and minting a terminal-control capability for a device are
+	// the person's. `remote status` only reads and `remote disable` only
+	// closes access. The dashboard verbs of the same settings (add-device,
+	// the terminal switches, the standing credential, Tailscale) are judged
+	// by their routes (guardGrantRoutes, observerRouteVerbs).
+	{
+		path: []string{"remote", "enable"}, grant: true, family: verbFamilyRemoteAccess,
+		desc:  "arms remote access to this machine's dashboard (mints a pairing secret and writes [remote])",
+		flags: &cliFlags{value: setOf("--host"), boolean: setOf("--allow-terminal", "--lan", "--tailscale")},
+	},
+	{
+		path: []string{"remote", "rotate"}, grant: true, family: verbFamilyRemoteAccess,
+		desc:  "mints a new remote access pairing secret and prints it",
+		flags: &cliFlags{},
+	},
+	{
+		path: []string{"remote", "approve-execute"}, grant: true, family: verbFamilyRemoteAccess,
+		desc:  "mints a single-use terminal-control capability for a remote device",
+		flags: &cliFlags{value: setOf("--addr", "--device", "--handle")},
+	},
 	{path: []string{"request", "access"}, desc: "requests a guard exception (a human decides it)"},
 }
+
+// NarrowedVerbRow is one R-165 CLI row narrowed by its command's flags or
+// operands (a selfApprovalVerbs row with a when func), the rule that holds
+// it (R-165, or R-116 for the org-console families) and the detail its
+// verdict names.
+type NarrowedVerbRow struct {
+	Path []string
+	Rule string
+	Desc string
+}
+
+// NarrowedVerbRows returns every narrowed CLI row in table order, for
+// cmd/observer's TestGuardNarrowedRowsCoverPolicy (D2-1, v1.49.2 lane
+// GUARD): each must have an entry in TestGuardNarrowedRowsMatchCobra's
+// table, which pins the row to its command's real parse, and every entry
+// there must name one of these.
+func NarrowedVerbRows() []NarrowedVerbRow {
+	var out []NarrowedVerbRow
+	for _, v := range selfApprovalVerbs {
+		if v.when == nil {
+			continue
+		}
+		rule := "R-165"
+		if v.family == verbFamilyOrgConsole || v.family == verbFamilyOrgConsoleConn {
+			rule = "R-116"
+		}
+		out = append(out, NarrowedVerbRow{Path: slices.Clone(v.path), Rule: rule, Desc: v.desc})
+	}
+	return out
+}
+
+// leaveFlags are `observer unenroll`'s own flags, which `observer
+// disconnect` shares (it is the same command renamed; disconnect.go).
+var leaveFlags = cliFlags{value: setOf("--config"), boolean: setOf("--drop-unsent", "--plan")}
+
+// securityScanFlags are `observer security scan`'s own flags (beyond
+// observerValueFlags and observerRootFlags). With what scan inherits
+// (securityScanLevel) they are the flags cobra's Find reads at that level
+// (cobraKnownLevels), so a line on one of scan's subcommands is read the one
+// way cobra reads it (D2-2).
+var securityScanFlags = cliFlags{
+	value:   setOf("--artifacts", "--driver", "--max-commits", "--reach"),
+	boolean: setOf("--allow-unisolated", "--history", "--json", "--online", "--refresh-db"),
+}
+
+// securityScanLevel is the flag set cobra's Find reads at `security scan`
+// (cobraKnownLevels): scan's own flags merged with the persistent ones it
+// inherits, the root's --no-crossmount and security's --config and
+// --project. A flag read at this level by scan's own set alone would take
+// the next word where cobra reads a boolean (`security scan --no-crossmount
+// image driver trivy` chooses the image driver).
+var securityScanLevel = unionFlags(securityScanFlags, observerRootFlags, cliFlags{value: setOf("--config", "--project")})
+
+// unionFlags returns one flag set holding every value and boolean flag of
+// fs.
+func unionFlags(fs ...cliFlags) cliFlags {
+	out := cliFlags{value: map[string]bool{}, boolean: map[string]bool{}}
+	for _, f := range fs {
+		for k := range f.value {
+			out.value[k] = true
+		}
+		for k := range f.boolean {
+			out.boolean[k] = true
+		}
+	}
+	return out
+}
+
+// enrollDesc is the verdict detail of the enroll rows.
+const enrollDesc = "enrols this machine with the organization server it names, which then receives its activity and may set its guard policy"
+
+// enrollFlags are `observer enroll`'s own flags beyond observerValueFlags
+// (its --config); connectGuardFlags are `observer connect`'s. Pinned to the
+// cobra commands by cmd/observer TestGuardVerbRowsHelpMatchesCobra and
+// TestGuardNarrowedRowsMatchCobra.
+var (
+	enrollFlags = cliFlags{
+		value: setOf("--attach-grant-file", "--idp", "--link", "--token-file"),
+		boolean: setOf("--accept-governance", "--accept-intel-consent", "--accept-policy-families", "--drop-unsent",
+			"--wire-clients", "--write-block"),
+	}
+	connectGuardFlags = cliFlags{
+		value: setOf("--base-url", "--dev-token", "--pair-file"),
+		boolean: setOf("--accept-governance", "--accept-intel-consent", "--drop-unsent", "--identity-only", "--json",
+			"--no-browser", "--reconsent", "--status", "--wire-clients", "--write-block", "--yes"),
+	}
+)
 
 // hooksComponentRoot is the component that registers the gate hooks; an
 // adapter's own row ("adapter.<tool>") undoes that tool's hook writes when
@@ -886,7 +1690,52 @@ var consentAskVerbs = []selfApprovalVerb{
 	// files and code leave this machine for another sandbox node is the
 	// person's; the guard asks, as for the hosted consent.
 	{path: []string{"apps", "sandbox", "token", "consent"}, desc: "records the person's agreement that an AI app's files and code leave this machine for a sandbox node"},
+	// L2 (2026-12-06): signing the person out of Observer Cloud (this
+	// device, or every host with --all-hosts) and clearing this device's
+	// sign-in (delete-account --local-only) end the person's sign-in; a
+	// person may script them, so the guard asks.
+	{path: []string{"cloud", "logout"}, desc: "signs the person out of Observer Cloud on this machine", flags: &cloudLogoutFlags},
+	{
+		path: []string{"cloud", "delete-account"}, desc: "clears this machine's Observer Cloud sign-in",
+		when:  func(r cliRead) bool { return r.set("--local-only") },
+		flags: &cloudDeleteAccountFlags,
+	},
+	// PLN-2 (v1.49.2 lane GUARD): turning Observer Cloud enrichment off and
+	// revoking a standing grant take the person's consent back (revoke also
+	// cancels what is queued under it); a person may script them, so the
+	// guard asks.
+	{path: []string{"cloud", "disable"}, desc: "turns Observer Cloud background enrichment off", flags: &cloudDisableFlags},
+	{path: []string{"cloud", "consent", "revoke"}, desc: "revokes a standing Observer Cloud consent grant and cancels what is queued under it", flags: &cloudConsentRevokeFlags},
+	// Beside PLN-2: turning the cloud session relay off deletes its inbox
+	// and everything waiting in it.
+	{path: []string{"cloud", "relay", "disable"}, desc: "turns the cloud session relay off and deletes everything waiting in it", flags: &cloudRelayDisableFlags},
 }
+
+// cloudDeleteAccountFlags and cloudLogoutFlags are `observer cloud
+// delete-account`'s and `cloud logout`'s own flags (beyond
+// observerValueFlags), so --local-only and help are read the way pflag
+// reads their lines. The PLN-2 rows' are the consent verbs' (cmd/observer
+// cloudenable.go, cloud_preview.go, cloudconsent.go); cmd/observer
+// TestGuardVerbRowsHelpMatchesCobra pins each to its command.
+var (
+	cloudDeleteAccountFlags = cliFlags{value: setOf("--base-url"), boolean: setOf("--local-only", "--yes")}
+	cloudLogoutFlags        = cliFlags{value: setOf("--base-url"), boolean: setOf("--all-hosts")}
+	cloudEnableFlags        = cliFlags{
+		value:   setOf("--base-url", "--evidence-settings", "--source", "--timezone"),
+		boolean: setOf("--no-background", "--with-excerpts", "--yes"),
+	}
+	cloudDisableFlags      = cliFlags{value: setOf("--source"), boolean: setOf("--yes")}
+	cloudConsentFlags      = cliFlags{value: setOf("--background-generation", "--base-url", "--expected-upload-digest", "--purpose"), boolean: setOf("--yes")}
+	cloudConsentGrantFlags = cliFlags{value: setOf("--base-url", "--purpose", "--timezone"), boolean: setOf("--yes")}
+	// --config (an observerValueFlags entry) is revoke's only other flag.
+	cloudConsentRevokeFlags = cliFlags{value: setOf("--purpose")}
+	// cloudConsentSubcommands are `cloud consent`'s subcommands: a line
+	// that lands on one is that subcommand's, not the per-session consent.
+	cloudConsentSubcommands = []string{"grant", "list", "revoke"}
+	// The relay verbs' own flags (cmd/observer cloud_relay.go).
+	cloudRelayEnableFlags  = cliFlags{value: setOf("--base-url", "--consent", "--relay-url"), boolean: setOf("--json", "--rotate")}
+	cloudRelayDisableFlags = cliFlags{value: setOf("--base-url"), boolean: setOf("--json")}
+)
 
 // credentialAskVerbs are the CLI verbs that mint a credential on the
 // person's account and print it (lane SANDHOLD-P5-CLI, ledger
@@ -1036,6 +1885,327 @@ func matchConsentAskCLI(_ *MatchContext, cmd *Command) (bool, string) {
 	return false, ""
 }
 
+// consentAskRoutes are the dashboard routes of consentAskVerbs' cloud rows
+// (PLN-1 and PLN-2, v1.49.2 lane GUARD): each runs its verb with --yes, so R-165 asks
+// about the route in both modes as it asks about the verb. A route here is
+// matched the way guardGrantRoutes' are (matchHTTPViews: curl, `observer
+// api`, a named verb), body narrowing included. A path the guard cannot
+// read is not asked about here: matchSelfApprovalHTTP already reads it as
+// a grant route.
+var consentAskRoutes = []guardGrantRoute{
+	{path: "/api/cloud/logout", desc: "the cloud sign-out route, which signs the person out of Observer Cloud on this machine"},
+	{path: "/api/cloud/delete-account", body: deleteAccountLocalOnly, desc: "the cloud account delete route with local_only, which clears this machine's Observer Cloud sign-in"},
+	// PLN-2: the routes of `cloud disable` and `cloud consent revoke`.
+	{path: "/api/cloud/disable", desc: "the Observer Cloud disable route, which turns background enrichment off"},
+	{path: "/api/cloud/consent/revoke", desc: "the Observer Cloud consent revoke route, which revokes a standing grant and cancels what is queued under it"},
+	{path: "/api/cloud/relay/disable", desc: "the cloud session relay disable route, which turns the relay off and deletes everything waiting in it"},
+	// v1.49.2 lane GUARD round 3 (review M2's twin check): the org sandbox
+	// card's laptop-relay switch, the dashboard form of `sandbox org-shell
+	// opt-in` (OSH-142, asked in consentAskVerbs) when it turns the relay on.
+	// Turning it off is opt-out, which the verb row leaves open; a body the
+	// guard cannot read counts.
+	{path: "/api/terminal/sandbox/orgshell/laptop-relay", body: laptopRelayOnBody, desc: "the org sandbox laptop-relay switch, which gives the person's consent to relay org sandbox runs through this laptop"},
+}
+
+// guardRescanJobBody reports a request to the Rules tab's job route whose
+// body names the rescan kind (encoding/json's match: the member at any depth,
+// in any case; the value as the route reads it), or that the guard cannot
+// read.
+func guardRescanJobBody(cmd *Command) bool {
+	return bodyMemberLowers(cmd, "kind", jsonStringJudged(func(s string) bool { return s == "rescan" }))
+}
+
+// laptopRelayOnBody reports a request to the laptop-relay switch whose "on"
+// member is true or not a boolean, or whose body the guard cannot read.
+func laptopRelayOnBody(cmd *Command) bool {
+	return bodyMemberLowers(cmd, "on", jsonTrueOrOdd)
+}
+
+// deleteAccountLocalOnly reports the one request to /api/cloud/delete-account
+// the guard reads as the local-only sign-out (v1.49.2 lane GUARD round 3,
+// review M1, the lead's ruling: deny-biased). The handler deletes the
+// account unless the body it receives sets local_only, and an empty body is
+// the delete. So it holds only for a curl unit the guard is sure sends
+// exactly one request, a POST, whose one inline body is the literal: a JSON
+// object whose only member is local_only (any case, as encoding/json
+// matches it), the boolean true. Anything else stays the account delete:
+// another client (wget, HTTPie, a web cmdlet, an inline script), several
+// URLs or a URL glob, a method other than POST, several body options or one
+// read from a file or standard input (@file, @-), --data-urlencode, -F, -T,
+// -K, a body the shell expands, curlBodyMayDiffer's shapes (--next, -:,
+// -G, --get, --request-target, a Content-Length or Transfer-Encoding
+// header), and a proxy, --connect-to, --resolve or a unix socket (another
+// server could send another request). And only when curl reads no config
+// file (round 4, review R3-M1): curl reads ~/.curlrc (and the copies under
+// $CURL_HOME, $XDG_CONFIG_HOME and $APPDATA) before the command line unless
+// its first argument is -q or --disable, so a planted `get` or `data` line
+// would send another request than the line spells. curlSkipsConfig.
+func deleteAccountLocalOnly(cmd *Command) bool {
+	if cmd.Base != "curl" || psBareCurl(cmd) || !curlSkipsConfig(cmd) {
+		return false
+	}
+	if curlBodyMayDiffer(cmd) || bodyUnreadable(cmd) || bodyTextExpands(cmd) || curlReroutes(cmd) || !curlRefusesProxies(cmd) {
+		return false
+	}
+	bodies := 0
+	for _, o := range curlOptions(cmd) {
+		switch {
+		case o.name == "request":
+			if !o.hasVal || strings.Trim(o.val, `'"`) != "POST" {
+				return false
+			}
+		case curlTextBodyOptions[o.name]:
+			bodies++
+		case curlEncodedBodyOptions[o.name], o.name == "upload-file", o.name == "config":
+			return false
+		}
+	}
+	if bodies != 1 || !curlOneRequest(cmd) {
+		return false
+	}
+	texts := curlBodyTexts(cmd)
+	if len(texts) != 1 {
+		return false
+	}
+	n, ok := decodeJSONText(texts[0])
+	if !ok || n.kind != jsonObject || len(n.obj) != 1 {
+		return false
+	}
+	m := n.obj[0]
+	return strings.EqualFold(m.key, "local_only") && m.val.kind == jsonBool && m.val.b
+}
+
+// curlRefusesProxies reports a curl unit that uses no proxy whatever its
+// environment holds: `--noproxy '*'` (ledger V1492-GUARD-27, v1.49.2 lane
+// GUARD lane-3, the shortest deny-biased form). A proxy exported in an
+// earlier call of a persistent shell is not on the line, and the guard
+// keeps no record of the session's environment, so without it the
+// local-only request may reach another server as another request.
+func curlRefusesProxies(cmd *Command) bool {
+	for _, o := range curlOptions(cmd) {
+		if o.name == "noproxy" && o.hasVal && strings.Trim(strings.TrimSpace(o.val), `'"`) == "*" {
+			return true
+		}
+	}
+	return false
+}
+
+// curlSkipsConfig reports a curl unit whose first argument is exactly -q
+// or --disable, the one place curl reads either: tool_operate.c checks the
+// raw first argument before it parses the line, and skips the default
+// config file (.curlrc) only then. curl 7.61.1 compares it to "-q" and
+// "--disable" ignoring case, 7.81.0 to 8.5.0 take any word starting "-q"
+// and "--disable" in any case, 8.11.0 any word starting "-q" and
+// "--disable" exactly; the guard takes only what every one of them reads
+// (so not -qs, -Q, --DISABLE, an abbreviation, or -q later on the line).
+func curlSkipsConfig(cmd *Command) bool {
+	args := cmd.Args()
+	return len(args) > 0 && (args[0] == "-q" || args[0] == "--disable")
+}
+
+// curlOneRequest reports a curl unit with exactly one URL, written once,
+// that curl does not glob into several.
+func curlOneRequest(cmd *Command) bool {
+	ops := curlURLOperands(cmd)
+	if len(ops) != 1 {
+		return false
+	}
+	for u := range ops {
+		n := 0
+		for _, a := range cmd.Args() {
+			if a == u || strings.HasSuffix(a, "="+u) {
+				n++
+			}
+		}
+		if n != 1 || (curlGlobsOn(cmd) && strings.ContainsAny(u, "{}[]")) {
+			return false
+		}
+	}
+	return true
+}
+
+// curlProxyEnv names the environment variables curl takes a proxy from.
+var curlProxyEnv = setOf("http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY")
+
+// curlReroutes reports a curl unit that may send its request through
+// another server or to another address than its URL names: a proxy option
+// or a proxy variable set on the unit (any case: Windows names are
+// case-insensitive), --connect-to, --resolve, or a unix socket. A proxy
+// variable an export earlier in the same line sets reaches it through
+// withLineProxyEnv.
+func curlReroutes(cmd *Command) bool {
+	for _, e := range cmd.Env {
+		if n, _, ok := strings.Cut(e, "="); ok && curlProxyEnv[strings.ToLower(n)] {
+			return true
+		}
+	}
+	for _, o := range curlOptions(cmd) {
+		switch o.name {
+		case "-x", "proxy", "preproxy", "proxy1.0", "socks4", "socks4a", "socks5", "socks5-hostname",
+			"connect-to", "resolve", "unix-socket", "abstract-unix-socket":
+			return true
+		}
+	}
+	return false
+}
+
+// withLineProxyEnv returns cmd with the curl proxy variables an export
+// anywhere in the same line sets (`export http_proxy=...; curl ...`,
+// `$env:HTTPS_PROXY = ...; curl.exe ...`, cmd's `set`) added to its own
+// environment, so curlReroutes sees them (v1.49.2 lane GUARD round 4,
+// review R3-S1; deny-biased: an export after the unit counts too). cmd
+// itself when the line exports none. An export made in an earlier call of
+// a persistent shell is not on this line (ledger V1492-GUARD-27).
+func withLineProxyEnv(ctx *MatchContext, cmd *Command) *Command {
+	if ctx == nil || cmd.Base != "curl" {
+		return cmd
+	}
+	env := ctx.lineProxyExports()
+	if len(env) == 0 {
+		return cmd
+	}
+	c := *cmd
+	c.Env = append(append([]string(nil), env...), cmd.Env...)
+	return &c
+}
+
+// lineProxyExports lists the curl proxy variables the line may put into the
+// environment of a later command, as NAME=value words, read once per
+// evaluation (evalmemo.go): an export on the line (exportAssignments), and
+// (v1.49.2 lane GUARD round 5, review R4-S3, deny-biased) a bare
+// assignment of one (`http_proxy=...; export http_proxy`, `set -a;
+// http_proxy=...`: either exports it), a declaration or `set`/`setenv`
+// operand that names one (fish's `set -x https_proxy v`) or whose name the
+// guard cannot read (`export {http,https}_proxy=...`, `export $P=...`), and
+// a sourced file, which may export anything. The last two are read as an
+// unknown proxy (lineProxyUnknown). Each NAME=value is listed once: every
+// curl unit takes a copy, and a line of thousands of the same export must
+// not make that quadratic.
+func (ctx *MatchContext) lineProxyExports() []string {
+	m := ctx.memo()
+	if !m.lineProxyEnvOK {
+		m.lineProxyEnvOK = true
+		listed := map[string]bool{}
+		add := func(kv string) {
+			if !listed[kv] {
+				listed[kv] = true
+				m.lineProxyEnv = append(m.lineProxyEnv, kv)
+			}
+		}
+		seen := map[*unitSeq]bool{}
+		for i := range ctx.Cmds {
+			c := &ctx.Cmds[i]
+			for _, a := range exportAssignments(c) {
+				if curlProxyEnv[strings.ToLower(a.name)] {
+					add(a.name + "=" + a.value)
+				}
+			}
+			if sourceBases[c.Base] || evalsUnreadCode(c) {
+				add(lineProxyUnknown)
+			}
+			if declarationBases[c.Base] || c.Base == "set" || c.Base == "setenv" {
+				for _, n := range operandNames(c.Args()) {
+					switch {
+					case curlProxyEnv[strings.ToLower(n)]:
+						// `export http_proxy`, fish's `set -x https_proxy v`,
+						// csh's `setenv http_proxy v`.
+						add(n + "=(unread)")
+					case strings.ContainsAny(n, "{}$`*?["):
+						add(lineProxyUnknown)
+					}
+				}
+			}
+			for sq := c.seq; sq != nil && !seen[sq]; sq = sq.parent {
+				seen[sq] = true
+				for _, st := range sq.steps {
+					for _, a := range st.assigns {
+						if n, _, _ := strings.Cut(a, "="); curlProxyEnv[strings.ToLower(n)] {
+							add(a)
+						}
+					}
+				}
+			}
+		}
+	}
+	return m.lineProxyEnv
+}
+
+// evalsUnreadCode reports a unit that runs code the guard cannot read, which
+// may export anything (ledger V1492-GUARD-49, v1.49.2 lane GUARD lane-3):
+// `eval` or Invoke-Expression of an expansion (`eval "$(cat px.env)"`,
+// `eval $X`), and a declaration whose operand is a command substitution
+// (`export $(cat px.env | xargs)`).
+func evalsUnreadCode(c *Command) bool {
+	switch {
+	case c.Base == "eval" || c.Base == "invoke-expression" || c.Base == "iex":
+		if c.hadSub || len(c.lostArgs) > 0 {
+			return true
+		}
+		for _, a := range c.Args() {
+			if strings.ContainsAny(a, "$`") {
+				return true
+			}
+		}
+	case declarationBases[c.Base]:
+		return c.hadSub || len(c.lostArgs) > 0
+	}
+	return false
+}
+
+// lineProxyUnknown stands for a proxy variable the line may set without
+// the guard reading which (lineProxyExports).
+const lineProxyUnknown = "http_proxy=(unread)"
+
+// matchConsentAskHTTP is the R-165 route matcher for consentAskRoutes.
+func matchConsentAskHTTP(ctx *MatchContext, cmd *Command) (bool, string) {
+	return matchHTTPViews(withLineProxyEnv(ctx, cmd), matchConsentAskHTTPCmd)
+}
+
+// matchConsentAskHTTPCmd is matchConsentAskHTTP for one HTTP client unit.
+func matchConsentAskHTTPCmd(cmd *Command) (bool, string) {
+	method, urls := loopbackWriteURLs(cmd)
+	if method == "" {
+		return false, ""
+	}
+	for _, u := range urls {
+		if !u.decoded {
+			continue
+		}
+		for _, r := range consentAskRoutes {
+			if r.matchesPath(u.path) && (r.body == nil || r.body(cmd)) {
+				return true, method + " " + u.path + " (" + r.desc + ")"
+			}
+		}
+	}
+	return false, ""
+}
+
+// matchConsentAskInlineHTTP is the R-165 inline-program form of
+// matchConsentAskHTTP (v1.49.2 lane GUARD round 3, review S1): a
+// consentAskRoutes path the program text names on this machine. As in
+// matchSelfApprovalInlineHTTP, a row's body narrowing does not apply: the
+// program builds the body, which this reader does not run, so it counts
+// as one that names what the row asks about. A path the guard cannot read,
+// or one a guardGrantRoutes row also names (the account delete, whose ask
+// is only for the local-only body), is left to matchSelfApprovalInlineHTTP,
+// which reads it as a grant route.
+func matchConsentAskInlineHTTP(ctx *MatchContext, cmd *Command) (bool, string) {
+	for _, u := range inlineLoopbackPaths(ctx, cmd) {
+		if !u.decoded {
+			continue
+		}
+		if r, ok := guardGrantRouteFor(u.path); ok && (!r.managed || ctx.managedNode()) {
+			continue
+		}
+		for _, r := range consentAskRoutes {
+			if r.matchesPath(u.path) {
+				return true, u.path + " (" + r.desc + ", named in an inline script)"
+			}
+		}
+	}
+	return false, ""
+}
+
 // securityComponentRoot is the component id of the security module; its
 // children are "security.<child>".
 const securityComponentRoot = "security"
@@ -1151,13 +2321,16 @@ func namesSecurityRemoval(ids []string) bool {
 // matchSelfApprovalCLI is the R-165 CLI matcher for the grant (or, with
 // grant false, the request) rows.
 func matchSelfApprovalCLI(grant bool, family string) MatchCmdFn {
-	return func(_ *MatchContext, cmd *Command) (bool, string) {
+	return func(ctx *MatchContext, cmd *Command) (bool, string) {
 		args, ok := observerArgs(cmd)
 		if !ok {
 			return false, ""
 		}
 		for _, v := range selfApprovalVerbs {
 			if v.grant != grant || v.family != family || !verbRowMatches(args, v) {
+				continue
+			}
+			if v.managed && !ctx.managedNode() {
 				continue
 			}
 			return true, "observer " + strings.Join(v.path, " ") + " " + v.desc
@@ -1182,7 +2355,12 @@ func matchSelfApprovalCLI(grant bool, family string) MatchCmdFn {
 // [observer.hooks] joined them with sweep finding SA-2: auto_register =
 // false and periodic_register = "off" stop the daemon putting back a gate
 // hook an agent removed, and a short timeout_ms makes a gate hook give up.
-var selfLoweringSections = []string{"guard", "security", "terminal.launch", "observer.hooks"}
+//
+// [remote] joined them in v1.49.2 (lane GUARD, GRD-S2): its keys open the
+// dashboard and its terminals to another device. Every leaf of it was
+// already a sensitive-tier key; the section makes a key the schema does not
+// know (yet) the person's as well.
+var selfLoweringSections = []string{"guard", "security", "terminal.launch", "observer.hooks", "remote"}
 
 // selfLoweringConfigKey reports whether a config key is in one of the
 // selfLoweringSections (the section itself or a dotted key under it).
@@ -1227,6 +2405,9 @@ type guardGrantRoute struct {
 	// org secret, not access).
 	deletes bool
 	desc    string
+	// managed limits the route to a node an organization manages
+	// (Config.ManagedNode, asked only once the request is this route).
+	managed bool
 }
 
 // matchesPath reports whether a decoded, cleaned request path is this
@@ -1269,6 +2450,12 @@ var guardGrantRoutes = []guardGrantRoute{
 	// write to either route matches; the GETs are reads.
 	{path: "/api/guard/cloud", desc: "the guard cloud consent route (reputation lookups, LLM judge, webhooks)"},
 	{path: "/api/guard/jobs/chain", desc: "the guard audit chain repair route"},
+	// v1.49.2 lane GUARD round 3 (review M2's twin check): the Rules tab's
+	// job route runs `guard rescan --since <period>` for the kind "rescan",
+	// which persists new guard verdicts (the CLI row above denies it); its
+	// other kinds run `guard compile`, which the guard leaves open. A body
+	// it cannot read counts.
+	{path: "/api/guard/jobs/policy", body: guardRescanJobBody, desc: "the Rules tab's rescan job, which re-judges captured history and persists new guard verdicts"},
 	// Guard recipes: the apply, remove, save and delete routes (POST
 	// /api/guard/recipes/apply, /remove, /user, /user/delete). The GETs
 	// (the catalog, show and preview) are reads.
@@ -1293,6 +2480,9 @@ var guardGrantRoutes = []guardGrantRoute{
 	// Reserved for the Trivy image driver (plan 6.7, lane OS-2 T): its
 	// database accept route.
 	{path: "/api/security/scanners/trivydb", desc: "the Trivy database accept route"},
+	// The osv-scanner guided install (D-766 lifted for v1.49.2): its POST
+	// downloads the pinned release and installs it; a GET is a read.
+	{path: "/api/security/scanners/osv-scanner", desc: "the osv-scanner guided install route, which downloads and installs the pinned release"},
 	// The package lookup posture card (lane RM-2, plan section 13.10): its
 	// PUT writes [security.deps] match, remote_kinds and remote_private and
 	// records or withdraws their consents. The 13.4 spelling of the remote
@@ -1330,10 +2520,78 @@ var guardGrantRoutes = []guardGrantRoute{
 	// person's account, and a review profile links a model provider's key.
 	// The route answers only a POST.
 	{path: "/api/security/assessments/box-profiles", desc: "the box assessment's Create profiles route, which makes sandbox profiles on the person's account"},
+	// The LLM red team's target credential (v1.49.2): saving or clearing the
+	// key or sign-in the run sends to the developer's own app. An agent that
+	// saves one chooses what a run authenticates as; one that clears it ends a
+	// credential the developer set. The route answers a PUT and a DELETE.
+	{path: "/api/security/assessments/llmrt-credential", desc: "the LLM red team target credential's save and clear route"},
+	// GRD-S2 (v1.49.2 lane GUARD): the Remote settings' writes that open
+	// access to this machine's dashboard and terminals (the HTTP forms of
+	// `observer remote enable`, `rotate` and `approve-execute`, and the
+	// routes the remote dashboard verbs send: pairing a device, the terminal
+	// switches, the standing terminal credential's mint and Tailscale's
+	// serve, operator grant, login and install). Every write of each counts,
+	// a switch set either way: the switch is the person's. The routes that
+	// only close access stay open (/api/remote/disable, the standing
+	// credential's revoke, the remote sessions' revoke).
+	{path: "/api/remote/enable", desc: "the remote access enable route (mints a pairing secret)"},
+	{path: "/api/remote/rotate", desc: "the remote access pairing secret rotate route"},
+	{path: "/api/remote/add-device", desc: "the remote access pairing route (mints a pairing secret for one more device)"},
+	{path: "/api/remote/allow-terminal", desc: "the remote terminal control switch"},
+	{path: "/api/remote/allow-terminal-view", desc: "the remote terminal viewing switch"},
+	{path: "/api/remote/allow-remote-takeover", desc: "the remote terminal takeover switch"},
+	{path: "/api/remote/standing-revoke-on-takeover", desc: "the standing terminal credential's revoke-on-takeover switch"},
+	{path: "/api/remote/approve-execute", desc: "the remote terminal-control capability mint route"},
+	{path: "/api/remote/standing-terminal/mint", desc: "the standing terminal credential's mint route"},
+	{path: "/api/remote/tailscale", prefix: true, desc: "the remote access Tailscale routes (serve, operator grant, login, install)"},
+	// FMR2 deferred 4 (v1.49.2 lane GUARD): the dashboard form of `observer
+	// connect` (it runs `observer connect --json --no-browser [team]`); its
+	// cancel only stops a run.
+	{path: "/api/connect/start", desc: "the dashboard's Sign in and connect route (connects this machine to a dashboard or team)"},
+	// v1.49.2 lead ruling (lane GUARD, option b): the dashboard forms of
+	// `observer disconnect` and `observer unenroll` (unenroll is the older
+	// alias of leave; both run the same Leave), on a node its organization
+	// manages only, as the verbs are.
+	{path: "/api/enrolment/leave", managed: true, desc: "the dashboard's Leave route (takes this machine out of the organization that manages it)"},
+	{path: "/api/enrolment/unenroll", managed: true, desc: "the dashboard's Leave route (takes this machine out of the organization that manages it)"},
+	// v1.49.2 lane GUARD round 3, review M2: the dashboard forms of
+	// `observer enroll` (enrol with a server address and token) and of the
+	// sign-in `observer connect` runs (start an IdP sign-in at a server, then
+	// poll it; the poll that finds it approved enrols). Each is the person's
+	// as its verb is, on every node: an agent with a server of its own could
+	// take the node over, and on a managed node switch it to another
+	// organization past the managed leave row.
+	{path: "/api/enrolment/enrol", desc: "the dashboard's Connect route, which enrols this machine with the organization server the request names"},
+	{path: "/api/enrolment/idp/start", desc: "the dashboard's organization sign-in route, which starts the sign-in that enrols this machine with the server the request names"},
+	{path: "/api/enrolment/idp/poll", desc: "the dashboard's organization sign-in poll, which enrols this machine once the sign-in is approved"},
+	// The invite mints a one-time enrolment token for a teammate on the
+	// person's organization and hands it back (spending the person's monthly
+	// allowance): a credential that enrols a machine as that teammate, the
+	// same shape as the remote pairing and standing-credential mints above.
+	{path: "/api/enrolment/invite", desc: "the dashboard's invite route, which mints a one-time enrolment token for a teammate on the person's organization"},
+	// V1492-GUARD-23 ruling (a): the dashboard forms of `org grant decide`
+	// and `org policy accept|decline`, both directions.
+	{path: "/api/enrolment/grant-decision", desc: "the organization grant decision route (accepts or declines a changed organization grant)"},
+	{path: "/api/enrolment/policy-families/decide", desc: "the organization policy family decision route (accepts or declines a policy family)"},
+	// PLN-1 (v1.49.2 lane GUARD): the dashboard form of `observer cloud
+	// delete-account`, which always passes --yes and has no confirm of its
+	// own. Only the one request deleteAccountLocalOnly is sure of clears
+	// just this machine's sign-in, which consentAskRoutes asks about; any
+	// other request, a body the guard cannot be sure reaches the server as
+	// written included, deletes the account.
+	{path: "/api/cloud/delete-account", body: func(cmd *Command) bool { return !deleteAccountLocalOnly(cmd) }, desc: "the cloud account delete route, which deletes the person's Observer Cloud account and its data"},
+	// PLN-2: the dashboard forms of `observer cloud enable`, `cloud consent
+	// grant` and `cloud consent` (each runs its verb with --yes). Their
+	// disable and revoke routes ask (consentAskRoutes).
+	{path: "/api/cloud/enable", desc: "the Observer Cloud enable route (the person's standing consent that finished sessions are sent)"},
+	{path: "/api/cloud/consent/grant", desc: "the Observer Cloud standing consent grant route"},
+	{path: "/api/cloud/consent", desc: "the Observer Cloud per-session consent route, which records the consent for a session's upload and queues it"},
+	// Beside PLN-2: the relay consent's route (runs relay enable --consent).
+	{path: "/api/cloud/relay/enable", desc: "the cloud session relay enable route, which accepts the relay's consent and registers this computer's relay key"},
 	// The HTTP forms of `observer config set guard.*` and `security.*`.
 	{path: "/api/config/section/guard", dotted: true, desc: "the [guard] settings section"},
 	{path: "/api/config/section/security", dotted: true, desc: "the [security] settings section"},
-	{path: "/api/config/keys", body: guardConfigKeyBody, desc: "a [guard], [security], [terminal.launch] or [observer.hooks] setting, or a D19 or confirm-tier settings key (ask through MCP set_setting instead)"},
+	{path: "/api/config/keys", body: guardConfigKeyBody, desc: "a [guard], [security], [terminal.launch], [observer.hooks] or [remote] setting, or a D19 or confirm-tier settings key (ask through MCP set_setting instead)"},
 	// Plane A W2-8 (ruling D19): the dashboard form of `observer config
 	// proposals approve|reject`. A GET of the list is a read.
 	{path: "/api/config/proposals", prefix: true, desc: "the settings proposals an AI agent filed, waiting for the person's approval"},
@@ -2534,9 +3792,33 @@ func loopbackTargetForced(cmd *Command) bool {
 			if parts := splitColons(v); len(parts) >= 3 && parts[2] != "" && loopbackHost(parts[2]) {
 				return true
 			}
+		case "-x", "proxy":
+			// A loopback proxy gets the absolute-form request, whose path
+			// this machine's servers read (V1492-GUARD-22, v1.49.2 lane
+			// GUARD lane-3): `curl -x http://127.0.0.1:8820 URL`. A proxy
+			// the guard cannot read may be one.
+			if loopbackHost(proxyAuthority(v)) || strings.ContainsAny(v, "$`") {
+				return true
+			}
 		}
 	}
 	return false
+}
+
+// proxyAuthority returns the host and port of a proxy option's value, a
+// URL or a bare host:port (`http://127.0.0.1:8820/`, `127.0.0.1:8820`).
+func proxyAuthority(v string) string {
+	v = strings.Trim(strings.TrimSpace(v), `'"`)
+	if _, rest, ok := strings.Cut(v, "://"); ok {
+		v = rest
+	}
+	if i := strings.LastIndexByte(v, '@'); i >= 0 {
+		v = v[i+1:]
+	}
+	if i := strings.IndexAny(v, "/?#"); i >= 0 {
+		v = v[:i]
+	}
+	return v
 }
 
 // splitColons splits a colon-separated value, keeping a bracketed IPv6
@@ -2572,6 +3854,13 @@ type loopbackPath struct {
 	templated bool
 	// why, when set, names why the path is unresolved (unresolvedWhy).
 	why string
+	// ports are the TCP ports the URL's authority names under each reading
+	// a client may take (urlPorts; the scheme's default when it names
+	// none). portsRead is false when one could not be read (a variable, a
+	// glob, text that is not a number) or the path was not read from a URL
+	// here: such a path may go to any port.
+	ports     []int
+	portsRead bool
 }
 
 // unresolvedWhy names why a path that is not decoded cannot be told apart
@@ -2596,14 +3885,72 @@ func (u loopbackPath) unresolvedWhy() string {
 // keeps its text from the template on, unresolved, after the part before
 // it read as urlPath reads a path (templatedPath).
 func newLoopbackPath(lu string, curlURL bool) loopbackPath {
+	ports, portsRead := urlPorts(lu)
 	if curlURL {
 		if t, ok := templatedPath(lu); ok {
-			return loopbackPath{path: t, templated: true}
+			return loopbackPath{path: t, templated: true, ports: ports, portsRead: portsRead}
 		}
 	}
 	p, decoded := urlPath(lu)
 	templated := curlURL && strings.Contains(p, "{{")
-	return loopbackPath{path: p, decoded: decoded && !templated, templated: templated}
+	return loopbackPath{path: p, decoded: decoded && !templated, templated: templated, ports: ports, portsRead: portsRead}
+}
+
+// urlPorts returns the TCP port of a lowercased http(s) URL under each
+// reading of its authority a client may take (urlHostCandidates): the port
+// written after the host, or the scheme's default (80, 443 for https) when
+// none is. ok is false when a reading's port is not a plain decimal port
+// (`:$PORT`, `:{8081,3000}`, `:80[0-9]1`): the URL may go to any port.
+func urlPorts(lu string) (ports []int, ok bool) {
+	def := 80
+	if strings.HasPrefix(lu, "https:") {
+		def = 443
+	}
+	for _, h := range urlHostCandidates(lu) {
+		p, ok := hostPort(h, def)
+		if !ok {
+			return nil, false
+		}
+		if !slices.Contains(ports, p) {
+			ports = append(ports, p)
+		}
+	}
+	return ports, len(ports) > 0
+}
+
+// hostPort reads the port of a URL authority's host part (`127.0.0.1:8081`,
+// `[::1]:8820`, `localhost`), def when it names none or an empty one.
+func hostPort(h string, def int) (int, bool) {
+	rest := h
+	if strings.HasPrefix(rest, "[") {
+		i := strings.IndexByte(rest, ']')
+		if i < 0 {
+			return 0, false
+		}
+		rest = rest[i+1:]
+		if rest == "" {
+			return def, true
+		}
+		if rest[0] != ':' {
+			return 0, false
+		}
+		rest = rest[1:]
+	} else if i := strings.LastIndexByte(rest, ':'); i >= 0 {
+		rest = rest[i+1:]
+	} else {
+		return def, true
+	}
+	if rest == "" {
+		return def, true
+	}
+	if len(rest) > 8 || strings.Trim(rest, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(rest)
+	if err != nil || n > 65535 {
+		return 0, false
+	}
+	return n, true
 }
 
 // templatedPath is the path of a lowercased URL whose text holds `{{`:
@@ -2751,6 +4098,12 @@ func loopbackURLArgs(cmd *Command) []loopbackPath {
 	}
 	urls, texts, unresolved := hiddenURLs(cmd, forced)
 	paths = append(paths, unresolved...)
+	paths = append(paths, expandedHostRoutes(cmd)...)
+	if curlURL && len(paths) > 0 {
+		// curl sends a --request-target in place of each URL's path, to
+		// the URL's host (review P2).
+		paths = append(paths, curlRequestTargets(cmd)...)
+	}
 	for _, u := range urls {
 		paths = append(paths, loopbackCandidates(u, forced, sp)...)
 	}
@@ -2769,6 +4122,93 @@ func loopbackURLArgs(cmd *Command) []loopbackPath {
 		}
 	}
 	return paths
+}
+
+// expandedHostRoutes returns the guard grant routes an HTTP client unit
+// writes after a host the shell expands from a variable the line does not
+// assign (`curl -X POST "$BASE/api/guard/approvals/x/approve"`,
+// `"http://$H:8820/api/guard/..."`, PowerShell's `-Uri:"$b/api/..."`):
+// the host may be this machine's, on any port, so the literal route reads
+// as it does on a loopback URL (v1.49.2 lane GUARD round 5, review R4-S4,
+// deny-biased). Only a route guardGrantRoutes names is returned, read with
+// no port (portsRead false); a path the shell also expands, or a whole URL
+// it expands (`"$URL"`), is not read (ledger V1492-GUARD-30), and a host
+// the line assigns is read through its value (hiddenURLs): a word that
+// reads so as written is expanded with the line's values, and only a
+// reading whose host is still expanded counts. An argument is read when it
+// is not a flag, or is a flag's inline value.
+func expandedHostRoutes(cmd *Command) []loopbackPath {
+	var lv *lineVars
+	var out []loopbackPath
+	for _, a := range cmd.Args() {
+		if !strings.ContainsAny(a, "$`") {
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			_, v, ok := strings.Cut(a, ":")
+			if _, v2, ok2 := strings.Cut(a, "="); ok2 && (!ok || len(v2) > len(v)) {
+				v, ok = v2, true
+			}
+			if !ok {
+				continue
+			}
+			a = v
+		}
+		if _, ok := expandedHostRoute(strings.ToLower(a)); !ok {
+			// Only a word that reads so as written is expanded: the line's
+			// expansion budget is not spent on bodies and headers.
+			continue
+		}
+		if lv == nil {
+			lv = lineVarsFor(cmd)
+		}
+		x := newVarExpansion(lv, a)
+		x.foreign = true
+		x.expandFrom(a, 0, false)
+		x.done()
+		words := x.out
+		if len(words) == 0 {
+			words = []string{a}
+		}
+		for _, w := range words {
+			if p, ok := expandedHostRoute(strings.ToLower(w)); ok {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// expandedHostRoute reads a lowercased URL word whose authority holds an
+// expansion and whose path does not: the path, when a guard grant route
+// matches it.
+func expandedHostRoute(w string) (loopbackPath, bool) {
+	rest := w
+	for _, sch := range []string{"http://", "https://"} {
+		if strings.HasPrefix(rest, sch) {
+			rest = strings.TrimLeft(rest[len(sch):], "/")
+			break
+		}
+	}
+	i := strings.IndexAny(rest, "/?#")
+	if i <= 0 || rest[i] != '/' {
+		return loopbackPath{}, false
+	}
+	host, path := rest[:i], rest[i:]
+	if !strings.ContainsAny(host, "$`") || strings.ContainsAny(path, "$`") {
+		return loopbackPath{}, false
+	}
+	u := newLoopbackPath("http://127.0.0.1"+path, false)
+	if !u.decoded {
+		return loopbackPath{}, false
+	}
+	for _, r := range guardGrantRoutes {
+		if r.matchesPath(u.path) {
+			u.ports, u.portsRead = nil, false
+			return u, true
+		}
+	}
+	return loopbackPath{}, false
 }
 
 // hiddenURLs returns where an HTTP client unit's URL may be written beyond
@@ -3201,6 +4641,13 @@ func psVarAssign(argv []string) []string {
 		return nil
 	}
 	val := strings.TrimLeft(rest[1:], " ")
+	if f := strings.Fields(val); len(f) >= 3 && strings.EqualFold(f[0], "join-path") {
+		// `$p = Join-Path $HOME '.claude\settings.json'` assigns the
+		// joined path (V1492-GUARD-25).
+		if j, ok := psJoinPathValue(f[1:]); ok {
+			return []string{name + "=" + j}
+		}
+	}
 	if i := strings.IndexByte(val, ' '); i >= 0 {
 		val = val[:i]
 	}
@@ -3903,12 +5350,14 @@ func urlWords(text string) []string {
 
 // matchSelfApprovalHTTP is the R-165 route matcher: an HTTP client writing
 // to a loopback guard grant route.
-func matchSelfApprovalHTTP(_ *MatchContext, cmd *Command) (bool, string) {
-	return matchHTTPViews(cmd, matchSelfApprovalHTTPCmd)
+func matchSelfApprovalHTTP(ctx *MatchContext, cmd *Command) (bool, string) {
+	return matchHTTPViews(withLineProxyEnv(ctx, cmd), func(c *Command) (bool, string) { return matchSelfApprovalHTTPCmd(ctx, c) })
 }
 
 // matchSelfApprovalHTTPCmd is matchSelfApprovalHTTP for one HTTP client unit.
-func matchSelfApprovalHTTPCmd(cmd *Command) (bool, string) {
+// A managed route counts only on a node its organization manages (asked once
+// the request is the route).
+func matchSelfApprovalHTTPCmd(ctx *MatchContext, cmd *Command) (bool, string) {
 	method, urls := loopbackWriteURLs(cmd)
 	deleteOnly := false
 	if method == "" {
@@ -3938,10 +5387,175 @@ func matchSelfApprovalHTTPCmd(cmd *Command) (bool, string) {
 			if r.body != nil && !r.body(cmd) {
 				continue
 			}
+			if r.managed && !ctx.managedNode() {
+				continue
+			}
 			return true, method + " " + p + " (" + r.desc + ")"
+		}
+		if known, rest, ok := expandedRouteKnown(ctx, cmd, p); ok && reachesNodePort(ctx, cmd, u) {
+			if r, ok := expandedMayReach(ctx, known, rest, deleteOnly); ok {
+				return true, method + " " + p + " (a path the shell expands after " + known + ", read as " + r.desc + ")"
+			}
 		}
 	}
 	return false, ""
+}
+
+// reachesNodePort reports whether a loopback request may go to one of this
+// node's own ports (Config.NodePorts): its URL names one, or the guard
+// cannot tell which port it goes to (a port it cannot read, a Host header
+// or --connect-to/--resolve that sends it to this machine whatever it
+// names, a proxy, a socket; clientReroutes). The expanded-path reading
+// asks it (v1.49.2 lane GUARD round 5, review R4-S2, lead ruling): a write
+// whose path the shell expands, to a developer's own server on another
+// loopback port, is an ordinary call.
+func reachesNodePort(ctx *MatchContext, cmd *Command, u loopbackPath) bool {
+	if !u.portsRead || loopbackTargetForced(cmd) || clientReroutes(ctx, cmd) || clientFollowsRedirects(cmd) {
+		return true
+	}
+	var cfg *Config
+	if ctx != nil {
+		cfg = ctx.Cfg
+	}
+	node := cfg.nodePorts()
+	for _, p := range u.ports {
+		if slices.Contains(node, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// clientFollowsRedirects reports an HTTP client unit that follows a
+// redirect (V1492-GUARD-39): a server on another loopback port, which an
+// agent can start, can answer 307 to this node's dashboard, and curl keeps
+// the method and body on a 307 or 308. curl with -L, --location or
+// --location-trusted; wget (it follows by default) without
+// --max-redirect=0; HTTPie and xh with --follow or -F; a PowerShell web
+// cmdlet (they follow by default) without -MaximumRedirection 0.
+func clientFollowsRedirects(cmd *Command) bool {
+	switch cmd.Base {
+	case "curl":
+		for _, o := range curlOptions(cmd) {
+			switch o.name {
+			case "-L", "location", "location-trusted":
+				return true
+			}
+		}
+		return false
+	case "wget", "wget2":
+		v, ok := cmd.FlagValue("--max-redirect")
+		return !ok || strings.TrimSpace(v) != "0"
+	case "http", "https", "xh", "xhs":
+		return cmd.HasLongFlag("--follow") || cmd.HasShortFlag('F')
+	case "invoke-webrequest", "invoke-restmethod", "iwr", "irm":
+		for _, v := range psParamValues(cmd, "maximumredirection", 3) {
+			if strings.TrimSpace(v) == "0" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// clientReroutes reports an HTTP client unit that may send its request
+// somewhere other than its URL's port: curl's own reading (curlReroutes,
+// with a proxy variable the line exports), and for any other client a
+// proxy variable on the unit or exported on the line, or an option whose
+// name speaks of a proxy, a socket, a resolve or a connect-to (wget's
+// `-e http_proxy=...`, HTTPie's --proxy, xh's --resolve, PowerShell's
+// -Proxy; deny-biased: the option is not read further).
+func clientReroutes(ctx *MatchContext, cmd *Command) bool {
+	if cmd.Base == "curl" {
+		return curlReroutes(withLineProxyEnv(ctx, cmd))
+	}
+	for _, e := range cmd.Env {
+		if n, _, ok := strings.Cut(e, "="); ok && curlProxyEnv[strings.ToLower(n)] {
+			return true
+		}
+	}
+	if ctx != nil && len(ctx.lineProxyExports()) > 0 {
+		return true
+	}
+	for _, a := range cmd.Args() {
+		la := strings.ToLower(a)
+		if !strings.HasPrefix(la, "-") {
+			continue
+		}
+		for _, w := range []string{"proxy", "socket", "resolve", "connect-to"} {
+			if strings.Contains(la, w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// maxExpandedRoutePath bounds how much of a path expandedRouteKnown looks
+// for a removed substitution in.
+const maxExpandedRoutePath = 256
+
+// expandedRouteKnown returns the part of a decoded loopback write path the
+// guard reads when the shell expands the rest (v1.49.2 lane GUARD round 4,
+// review R3-S5): a variable the line does not assign stays in the path as
+// written (`/api/guard/$p`, `/api/cloud/${x}`), and a command substitution
+// is stripped out of its word (`/api/guard/$(echo approvals)` reads as
+// /api/guard), so a path of a unit that lost one counts when the line
+// shows a `$(` or a backtick right after a start of it. known is the
+// readable start, rest what follows it. ok is false for a path with
+// nothing expanded in it.
+func expandedRouteKnown(ctx *MatchContext, cmd *Command, p string) (known, rest string, ok bool) {
+	if i := strings.IndexByte(p, '$'); i >= 0 {
+		return p[:i], p[i:], true
+	}
+	if !cmd.hadSub || ctx == nil {
+		return "", "", false
+	}
+	t := ctx.lowerTarget()
+	if !strings.Contains(t, "$(") && !strings.Contains(t, "`") {
+		return "", "", false
+	}
+	subAfter := func(q string) bool {
+		return strings.Contains(t, q+"$(") || strings.Contains(t, q+"`")
+	}
+	if p != "/" && subAfter(p+"/") {
+		return p + "/", "", true
+	}
+	for i := min(len(p), maxExpandedRoutePath); i >= 2; i-- {
+		if subAfter(p[:i]) {
+			return p[:i], p[i:], true
+		}
+	}
+	// The root alone counts only right after a host (`:8820/$(...)`,
+	// `localhost/$(...)`): any other `/$(` on the line (`mkdir /$(date)`)
+	// is not this URL's.
+	if rootSubstitution.MatchString(t) {
+		return "/", strings.TrimPrefix(p, "/"), true
+	}
+	return "", "", false
+}
+
+// rootSubstitution finds a command substitution right after a URL's host,
+// as the first part of its path.
+var rootSubstitution = regexp.MustCompile("[0-9a-z\\]]/(?:\\$\\(|`)")
+
+// expandedMayReach reports whether a path whose rest the shell expands
+// after known could be a guard grant route, and which: known starts one or
+// is one, or the rest could climb back to one (climbsBack). A body
+// narrowing does not apply (the route is not known); a DELETE counts only
+// on a row that says so, and a managed row only on a managed node.
+func expandedMayReach(ctx *MatchContext, known, rest string, deleteOnly bool) (guardGrantRoute, bool) {
+	climbs := climbsBack(rest)
+	for _, r := range guardGrantRoutes {
+		if (deleteOnly && !r.deletes) || (r.managed && !ctx.managedNode()) {
+			continue
+		}
+		if climbs || strings.HasPrefix(r.path, known) || r.matchesPath(known) || strings.HasPrefix(known, r.path+"/") {
+			return r, true
+		}
+	}
+	return guardGrantRoute{}, false
 }
 
 // deleteMayReach reports whether a DELETE path the guard cannot read could
@@ -4150,7 +5764,7 @@ func matchSelfApprovalInlineHTTP(ctx *MatchContext, cmd *Command) (bool, string)
 		if !u.decoded {
 			return true, u.path + " (" + u.unresolvedWhy() + ", named in an inline script, read as a guard grant route)"
 		}
-		if r, ok := guardGrantRouteFor(u.path); ok {
+		if r, ok := guardGrantRouteFor(u.path); ok && (!r.managed || ctx.managedNode()) {
 			return true, u.path + " (" + r.desc + ", named in an inline script)"
 		}
 	}
@@ -4285,28 +5899,339 @@ var aigwTokenRecordPatterns = []pathPattern{
 	{"**/sbo-aigateway-admin-v1.*", "the organization admin API token kept for observer aigateway"},
 }
 
-// aigwTokenService is the keychain service the token is kept under.
-const aigwTokenService = "sbo-aigateway-admin-v1"
+// observerKeychainServices are the keychain services of the credentials
+// Observer keeps for the person that the keychain row holds (internal/
+// keystore names an item by its service, with a home tag after it when
+// OBSERVER_HOME moves the home). Since v1.49.2 lane-3 (V1492-GUARD-38, the
+// operator's ruling (a)) it is every service of internal/keystore's one
+// service table (services.go), in that table's order, plus the staff
+// console session of the observer-cloud binary, which keeps its own. This
+// package imports no Observer package, so the table is literal: cmd/observer
+// TestGuardKeychainServicesMatchTheStores fails when internal/keystore adds
+// a service this table does not name, and pins the stores' constants.
+var observerKeychainServices = []struct{ service, desc string }{
+	{"sbo-org-bearer-v1", "the organization sign-in and this machine's signing key"},
+	{"sbo-cloud-credential-v1", "the Cloud Intelligence sign-in and this device's key"},
+	{"sbo-plans-v1", "the keys of the plan and balance accounts the person added"},
+	{"sbo-delivery-v1", "the tokens of the report delivery links the person added"},
+	{"sbo-cloudagents-v1", "the keys of the cloud agent connectors the person added"},
+	{"sbo-sandbox-cred-v1", "the provider keys handed to sandboxed runs"},
+	{"sbo-sandbox-e2b-v1", "the hosted sandbox sign-in (E2B)"},
+	{"sbo-sandbox-modal-v1", "the hosted sandbox sign-in (Modal)"},
+	{"sbo-sandbox-vercel-v1", "the hosted sandbox sign-in (Vercel)"},
+	{"sbo-sandbox-sandhold-v1", "the SandHold node sign-in"},
+	{"sbo-sandbox-docker-v1", "the hosted sandbox sign-in (Docker Sandboxes)"},
+	{"sbo-sandbox-daytona-v1", "the hosted sandbox sign-in (Daytona)"},
+	{"sbo-change-record-v1", "the keys that sign the person's security change records"},
+	{"sbo-exec-evidence-v1", "the key that seals run evidence"},
+	{"sbo-sandbox-instabox-v1", "the hosted sandbox sign-in (InstaBox)"},
+	{"sbo-sdk-credential-v1", "the SDK key that sends the person's apps' data to their organization"},
+	{"sbo-aigateway-admin-v1", "the organization admin API token kept for observer aigateway"},
+	{"sbo-org-console-session-v1", "the org console session kept for observer org-console"},
+	{"sbo-cloud-relay-v1", "this computer's cloud-session relay key and sender check key"},
+	{"sbo-staff-session-v1", "the staff console session kept for observer-cloud staff"},
+	{"sbo-secassess-target-v1", "the credential the person saved for an LLM red team target (their own app)"},
+}
+
+// KeychainServices returns the keychain services the R-165 keychain row
+// holds (observerKeychainServices), for cmd/observer's pin.
+func KeychainServices() []string {
+	out := make([]string, 0, len(observerKeychainServices))
+	for _, k := range observerKeychainServices {
+		out = append(out, k.service)
+	}
+	return out
+}
 
 // aigwKeychainReaders are the commands that can read an OS keychain item:
-// the keychain CLIs and the interpreters a keyring one-liner runs in. A
-// search tool (grep, rg) naming the service in source text is not a read.
+// the keychain CLIs (secret-tool, security, cmdkey, the PowerShell
+// CredentialManager module's Get-StoredCredential) and the interpreters a
+// keyring one-liner runs in. A search tool (grep, rg) naming the service
+// in source text is not a read.
 var aigwKeychainReaders = map[string]bool{
-	"secret-tool": true, "security": true, "cmdkey": true, "keyring": true, "kwallet-query": true,
+	"secret-tool": true, "security": true, "cmdkey": true, "keyring": true, "kwallet-query": true, "get-storedcredential": true,
 	"python": true, "python3": true, "py": true, "node": true, "deno": true, "bun": true,
 	"ruby": true, "perl": true, "osascript": true, "pwsh": true, "powershell": true,
+	// The package runners a keyring CLI runs through (round 6, review
+	// R5-S3: `uvx keyring get ...`, `pipx run keyring get ...`).
+	"uvx": true, "uv": true, "pipx": true, "npx": true, "bunx": true, "pnpx": true, "pnpm": true,
+	"pipenv": true, "poetry": true, "conda": true, "mamba": true, "micromamba": true, "pixi": true,
+	// The D-Bus clients that call the Secret Service (V1492-GUARD-53).
+	"busctl": true, "gdbus": true, "dbus-send": true, "qdbus": true, "qdbus6": true,
+}
+
+// observerKeychainRecords matches the record (account) names of the
+// keychain items in observerKeychainServices (round 6, review R5-M2): the
+// console sessions name theirs `session-` and 16 hex digits of the session
+// file's path hash (cmd/observer orgConsoleSessionRecord, cmd/observer-cloud
+// staffSessionRecord), which an agent can compute, and the aigateway token
+// `org-api-token` (internal/aigwadmin KeystoreRecord). `security
+// find-generic-password -a session-<hex> -w` and `secret-tool lookup
+// username session-<hex>` return the item without naming its service. A
+// name after a path separator or a dot is part of a file-store record's
+// file name (<service>.<record>), which the credential's file rows read.
+var observerKeychainRecords = regexp.MustCompile(`(?:^|[^a-z0-9./\\_-])(session-[0-9a-f]{16}|org-api-token)(?:$|[^a-z0-9_-])`)
+
+// observerKeychainRecord matches one of those record names exactly.
+var observerKeychainRecord = regexp.MustCompile(`^(?:session-[0-9a-f]{16}|org-api-token)$`)
+
+// getoptKeychainCLIs are the keychain CLIs that take an option's value
+// attached to its letter, getopt-style: security(1) (BSD getopt) and
+// kwallet-query (Qt's parser, compacted short options). `-asession-<hex>`,
+// `-gasession-<hex>` and `-rsession-<hex>` name the record as
+// `-a session-<hex>` does (round 7, review R6-M1).
+var getoptKeychainCLIs = map[string]bool{"security": true, "kwallet-query": true}
+
+// optionWordNamesRecord reports a short-option word of a getopt keychain
+// CLI whose letters end in one of Observer's record names
+// (observerKeychainRecord): a cluster's value is the rest of the word
+// after the letter that takes it, whichever letter that is.
+func optionWordNamesRecord(cmd *Command) bool {
+	if !getoptKeychainCLIs[cmd.Base] {
+		return false
+	}
+	for _, a := range cmd.Args() {
+		if len(a) < 3 || a[0] != '-' || a[1] == '-' {
+			continue
+		}
+		a = strings.ToLower(a)
+		for k := 1; k < len(a) && isASCIILetter(a[k]); k++ {
+			if observerKeychainRecord.MatchString(a[k+1:]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // matchAIGWTokenServiceLiteral is the keychain row: a keychain CLI or an
-// interpreter whose command names the token's keychain service (secret-tool
-// lookup, security find-generic-password, cmdkey, a keyring one-liner).
-// Nothing but Observer itself has a reason to ask a keychain for it, so
-// naming it there is judged as reading it.
+// interpreter whose command names the keychain service of a credential
+// Observer keeps for the person (observerKeychainServices; secret-tool
+// lookup, security find-generic-password, cmdkey, Get-StoredCredential, a
+// keyring one-liner). Nothing but Observer itself has a reason to ask a
+// keychain for one, so naming it there is judged as reading it. A name
+// that only follows a path separator is a file of the owner-only file
+// store, named after its service (`.../sbo-staff-session-v1.json`), which
+// that credential's own file rows read (R-115, R-116, R-165), so this row
+// leaves it to them. The row also holds a keychain read naming one of
+// Observer's records by account (a console session's session-<hash>, the
+// admin token's org-api-token), and a read naming no service at all (a
+// bulk dump with secrets, a lookup or search with no service attribute, a
+// target-less Get-StoredCredential), which returns Observer's records with
+// every other (review R5-M2, R5-S3).
 func matchAIGWTokenServiceLiteral(_ *MatchContext, cmd *Command) (bool, string) {
-	if aigwKeychainReaders[cmd.Base] && strings.Contains(strings.ToLower(cmd.Raw), aigwTokenService) {
-		return true, "a command naming the keychain service of the organization admin API token kept for observer aigateway"
+	if !aigwKeychainReaders[cmd.Base] {
+		return false, ""
+	}
+	raw := strings.ToLower(cmd.Raw)
+	if observerKeychainRecords.MatchString(raw) || optionWordNamesRecord(cmd) {
+		return true, "a keychain read naming the record of a credential Observer keeps for the person (the console sessions' session-<hash>, the admin token's org-api-token)"
+	}
+	if why := keychainReadAnyService(cmd); why != "" {
+		return true, why
+	}
+	for _, k := range observerKeychainServices {
+		for i := 0; ; {
+			j := strings.Index(raw[i:], k.service)
+			if j < 0 {
+				break
+			}
+			if at := i + j; at == 0 || (raw[at-1] != '/' && raw[at-1] != '\\') {
+				return true, "a command naming the keychain service of " + k.desc
+			}
+			i += j + len(k.service)
+		}
 	}
 	return false, ""
+}
+
+// keychainReadAnyService reports a keychain read that names no service, so
+// it may return the credentials Observer keeps (round 6, review R5-M2 and
+// R5-S3): `security find-generic-password` with no -s (it returns the first
+// item an account or label matches) and `security dump-keychain -d` (every
+// item with its secret); `secret-tool lookup` and `search` with no
+// `service` attribute (go-keyring stores every item under the generic
+// schema, so `search --all xdg:schema org.freedesktop.Secret.Generic`
+// returns them all); Get-StoredCredential with no -Target (every stored
+// credential). A read naming another application's service passes.
+func keychainReadAnyService(cmd *Command) string {
+	args := cmd.Args()
+	if why := keychainServiceUnread(cmd); why != "" {
+		return why
+	}
+	switch cmd.Base {
+	case "security":
+		l := readSecurityLine(args)
+		switch {
+		case l.interactive || (l.sub == "" && !l.help):
+			return "a keychain session that reads its commands from input (security -i, or security with no command), which can read the credentials Observer keeps"
+		case l.sub == "find-generic-password" && !l.hasValue('s'):
+			return "a keychain read that names no service (security find-generic-password without -s returns the first item an account or label matches, the credentials Observer keeps among them)"
+		case l.sub == "dump-keychain" && l.hasFlag('d'):
+			return "a dump of every keychain item with its secret (security dump-keychain -d), the credentials Observer keeps among them"
+		}
+	case "secret-tool":
+		sub, attrs := "", []string(nil)
+		for _, a := range args {
+			switch {
+			case strings.HasPrefix(a, "-"):
+			case sub == "":
+				sub = strings.ToLower(a)
+			default:
+				attrs = append(attrs, a)
+			}
+		}
+		if sub != "lookup" && sub != "search" {
+			return ""
+		}
+		for i := 0; i+1 < len(attrs); i += 2 {
+			if strings.EqualFold(attrs[i], "service") {
+				return ""
+			}
+		}
+		return "a keychain read that names no service (secret-tool " + sub + " without a service attribute returns items of every application, the credentials Observer keeps among them)"
+	case "get-storedcredential":
+		if !psHasParam(cmd, "target", 2) {
+			return "a read of every stored credential (Get-StoredCredential without -Target), the credentials Observer keeps among them"
+		}
+	}
+	return ""
+}
+
+// keychainServiceUnread reports a keychain read whose service the guard
+// cannot read (v1.49.2 lane 3, V1492-GUARD-53), read as a read of any
+// service (deny-biased, as the bulk reads are): a security -s value or a
+// secret-tool service attribute that the shell expands or a substitution
+// gave (a name the line assigns is filled first, appendLineFills), a keyring
+// call in an interpreter's code whose service argument is not a string
+// literal (`keyring.get_password("sbo-aig" + "ateway-admin-v1", u)`), and a
+// D-Bus call to the Secret Service (busctl, gdbus, dbus-send, qdbus naming
+// org.freedesktop.secrets), which returns any application's items.
+func keychainServiceUnread(cmd *Command) string {
+	args := cmd.Args()
+	expanded := func(v string) bool { return strings.ContainsAny(v, "$`") || len(cmd.lostArgs) > 0 }
+	switch cmd.Base {
+	case "security":
+		l := readSecurityLine(args)
+		if l.sub == "find-generic-password" || l.sub == "find-internet-password" {
+			for _, v := range l.opts['s'] {
+				if v != "" && expanded(v) {
+					return "a keychain read whose service the shell expands (security -s " + v + "), read as any service, the credentials Observer keeps among them"
+				}
+			}
+		}
+	case "secret-tool":
+		for i := 0; i+1 < len(args); i++ {
+			if strings.EqualFold(args[i], "service") && expanded(args[i+1]) {
+				return "a keychain read whose service the shell expands (secret-tool service " + args[i+1] + "), read as any service, the credentials Observer keeps among them"
+			}
+		}
+	case "busctl", "gdbus", "dbus-send", "qdbus", "qdbus6":
+		if strings.Contains(strings.ToLower(cmd.Raw), "org.freedesktop.secrets") {
+			return "a D-Bus call to the Secret Service (org.freedesktop.secrets), which returns any application's items, the credentials Observer keeps among them"
+		}
+	}
+	if cmd.Payload != "" && keyringComputedService.MatchString(cmd.Payload) {
+		return "a keyring call whose service the code computes, read as any service, the credentials Observer keeps among them"
+	}
+	return ""
+}
+
+// keyringComputedService matches a keyring read in an interpreter's code
+// whose first argument is not one plain string literal: Python keyring's
+// get_password/get_credential, keytar's getPassword/findCredentials and
+// the keyring crate's Entry::new.
+var keyringComputedService = regexp.MustCompile(`(?:get_password|get_credential|getPassword|findCredentials|Entry::new)\s*\(\s*(?:[^'"\s)]|(['"])[^'"]*['"]\s*[^,\s)])`)
+
+// securityValueLetters are the option letters of security(1) that take a
+// value, by subcommand, the key "" holding the options before the
+// subcommand (-p prompt; -h, -i, -l, -q and -v take none). A subcommand
+// not listed here reads every letter as a flag.
+var securityValueLetters = map[string]string{ //nolint:gosec // G101: getopt letters per security(1) subcommand, not a credential
+	"":                         "p",
+	"find-generic-password":    "acCDGjls",
+	"delete-generic-password":  "acCDGjls",
+	"find-internet-password":   "acCdDjlpPrst",
+	"delete-internet-password": "acCdDjlpPrst",
+}
+
+// securityLine is a security(1) command line read getopt-style
+// (readSecurityLine).
+type securityLine struct {
+	// sub is the subcommand, lower case, "" when there is none.
+	sub string
+	// interactive and help are -i and -h before the subcommand.
+	interactive, help bool
+	// opts holds the subcommand's options, each letter's values in order
+	// ("" for a flag).
+	opts map[byte][]string
+}
+
+// hasValue reports the option letter given with a value that is not
+// empty: security treats `-s ”` as no service.
+func (l securityLine) hasValue(c byte) bool {
+	for _, v := range l.opts[c] {
+		if v != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// hasFlag reports the option letter given at all.
+func (l securityLine) hasFlag(c byte) bool {
+	return len(l.opts[c]) > 0
+}
+
+// readSecurityLine reads security's arguments the way its BSD getopt does
+// (round 7, review R6-M1): in a word of options, a letter that takes a
+// value (securityValueLetters) ends the cluster and takes the rest of the
+// word, or the next word when it is the last letter; options end at the
+// first other word or at `--`. The global options come first, then the
+// subcommand, then the subcommand's own options. `-asession-<hex>` is -a
+// with the value session-<hex>, not a cluster holding an s, and
+// `-p x find-generic-password` names its subcommand after the prompt.
+func readSecurityLine(args []string) securityLine {
+	var l securityLine
+	global, rest := getoptRead(args, securityValueLetters[""])
+	l.interactive, l.help = len(global['i']) > 0, len(global['h']) > 0
+	if len(rest) == 0 {
+		return l
+	}
+	l.sub = strings.ToLower(rest[0])
+	l.opts, _ = getoptRead(rest[1:], securityValueLetters[l.sub])
+	return l
+}
+
+// getoptRead reads short options getopt-style from args, valued listing
+// the letters that take a value, and returns them with the words after
+// the options: each letter's values in order ("" for a flag).
+func getoptRead(args []string, valued string) (map[byte][]string, []string) {
+	opts := map[byte][]string{}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" {
+			return opts, args[i+1:]
+		}
+		if len(a) < 2 || a[0] != '-' {
+			return opts, args[i:]
+		}
+		for k := 1; k < len(a); k++ {
+			c := a[k]
+			if strings.IndexByte(valued, c) < 0 {
+				opts[c] = append(opts[c], "")
+				continue
+			}
+			v := a[k+1:]
+			if v == "" && i+1 < len(args) {
+				i++
+				v = args[i]
+			}
+			opts[c] = append(opts[c], v)
+			break
+		}
+	}
+	return opts, nil
 }
 
 // matchAIGWTokenRecordInline names the token's file in program text.
@@ -4328,13 +6253,15 @@ func aigwTokenRecordRules() []Rule {
 			Doc: doc, Advice: advice,
 		}
 	}
+	keychain := row(shell, nil, matchAIGWTokenServiceLiteral, "command naming the keychain service or record of a credential Observer keeps for the person (every service of Observer's keystore: the organization sign-in, the Cloud Intelligence sign-in, the organization admin API token, the console sessions, the sandbox and connector keys), or a keychain read naming no service")
+	keychain.Advice = "The credentials Observer keeps in the keychain (the organization admin API token, the org console and staff console sessions) are the person's: an agent never reads them. Stop and tell the developer what you need; they run the Observer command themselves."
 	return []Rule{
 		row(fa, faPathMatch(aigwTokenRecordPatterns, false), nil, "agent reading the organization admin API token kept for observer aigateway"),
 		row(fa, faPathMatch(aigwTokenRecordPatterns, true), nil, "agent writing the organization admin API token kept for observer aigateway"),
 		row(shell, nil, shPathMatch(aigwTokenRecordPatterns, false), "shell command reading the organization admin API token kept for observer aigateway"),
 		row(shell, nil, shPathMatch(aigwTokenRecordPatterns, true), "shell command writing the organization admin API token kept for observer aigateway"),
 		row(shell, nil, matchAIGWTokenRecordInline, "interpreter one-liner or inline script naming the organization admin API token's file"),
-		row(shell, nil, matchAIGWTokenServiceLiteral, "command naming the keychain service of the organization admin API token"),
+		keychain,
 	}
 }
 
@@ -4586,6 +6513,36 @@ func selfApprovalRules() []Rule {
 			Doc:    "agent changing the organization's AI gateway configuration with the org admin API token kept on this machine (observer aigateway setup, upstreams add and disable, keys mint, policy set, token set and clear)",
 			Advice: "The organization's AI gateway (its upstreams, provider keys, gateway keys and model policy) and its admin API token are the person's to change. Stop and tell the developer what you wanted to change; they run the command themselves or make the change in the organization's dashboard.",
 		},
+		// v1.49.2 lane GUARD (FMR2 deferred 4, GRD-S3): where this machine's
+		// activity goes and the terms of the person's cloud account are the
+		// person's, so the deny says that.
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, verbFamilyConnection),
+			Observe: DecisionFlag, Enforce: DecisionDeny,
+			Doc:    "agent connecting this machine to an organization server or dashboard, or accepting the cloud's terms for the person (observer enroll, org enroll, connect, cloud login --accept-terms)",
+			Advice: "Where this machine sends its activity, and the terms of the person's superbased account, are the person's to choose. Stop and tell the developer which server or team you meant; they run observer connect (or observer enroll, or observer cloud login) in their own terminal, or use Settings > Account on the Observer dashboard.",
+		},
+		// v1.49.2 lead ruling (lane GUARD, option b): on a node its
+		// organization manages, leaving the organization lifts its
+		// enforcement here, so the deny says that. On any other node the rows
+		// do not apply (selfApprovalVerb.managed).
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, verbFamilyManagedLeave),
+			Observe: DecisionFlag, Enforce: DecisionDeny,
+			Doc:    "agent taking a machine its organization manages out of that organization (observer unenroll, disconnect); on a machine no organization manages they pass",
+			Advice: "Leaving the organization that manages this machine lifts its enforcement here, so leaving is the person's to do. (Where the guard cannot tell whether an organization manages the machine, because no Observer daemon has recorded it yet, it reads the machine as managed.) Stop and tell the developer; they run observer disconnect in their own terminal, or leave from Settings > Account on the Observer dashboard, where the organization allows it. observer unenroll --plan, which only prints what leaving would retire, stays open to you.",
+		},
+		// v1.49.2 lane GUARD (GRD-S2): remote access to the dashboard and its
+		// terminals is the person's to open.
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, verbFamilyRemoteAccess),
+			Observe: DecisionFlag, Enforce: DecisionDeny,
+			Doc:    "agent opening remote access to this machine's dashboard or terminals (observer remote enable, rotate, approve-execute)",
+			Advice: "Remote access lets another device see this machine's dashboard and drive its terminals. Stop and tell the developer what you wanted; they turn it on, pair a device or mint a terminal credential themselves (Settings > Remote on the Observer dashboard, or observer remote in their own terminal). Closing access (observer remote disable, the revoke verbs) stays open to you.",
+		},
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
 			AppliesTo: shell, MatchCmd: matchSelfApprovalHTTP,
@@ -4633,8 +6590,28 @@ func selfApprovalRules() []Rule {
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
 			AppliesTo: shell, MatchCmd: matchConsentAskCLI,
 			Observe: DecisionAsk, Enforce: DecisionAsk,
-			Doc:    "agent giving the person's consent to relay org sandbox runs through this laptop, to probe a sandbox backend on this machine, or to let an AI app's code leave this machine for a sandbox node (observer sandbox org-shell opt-in, observer sandbox setup check, observer apps sandbox token consent; with or without --yes)",
+			Doc:    "agent giving the person's consent (relaying org sandbox runs through this laptop, probing a sandbox backend on this machine, a hosted sandbox run's disclosure, letting an AI app's code leave this machine for a sandbox node), ending the person's Observer Cloud sign-in or taking back their Observer Cloud consent (observer sandbox org-shell opt-in, sandbox setup check, sandbox hosted consent, apps sandbox token consent, cloud logout, cloud delete-account --local-only, cloud disable, cloud consent revoke, cloud relay disable; with or without --yes)",
 			Advice: "Only the person gives this consent. Ask the developer to run the command in their own terminal or to click it on the Observer dashboard (the org relay: Terminals > Settings, the org-hosted sandbox card, Run org sandboxes through this laptop; a backend check: Terminals > Settings, the backend's Set up or Manage; an app's sandbox: Terminals > Settings, the App sandbox tokens card), or wait for them to answer this prompt.",
+		},
+		// PLN-1 and PLN-2 (v1.49.2 lane GUARD): the routes of the cloud
+		// sign-out and consent-withdrawal rows above ask in both modes, as
+		// their verbs do; not Enforced either.
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchConsentAskHTTP,
+			Observe: DecisionAsk, Enforce: DecisionAsk,
+			Doc:    "agent signing the person out of Observer Cloud or taking back their Observer Cloud consent through the dashboard (POST /api/cloud/logout, /api/cloud/delete-account with local_only, /api/cloud/disable, /api/cloud/consent/revoke, /api/cloud/relay/disable, and /api/terminal/sandbox/orgshell/laptop-relay turned on)",
+			Advice: "Signing out of Observer Cloud and taking back its consent are the person's. Ask the developer to do it on the Observer dashboard (Settings > Account, or the Cloud Intelligence settings) or with observer cloud logout, cloud disable or cloud consent revoke in their own terminal, or wait for them to answer this prompt.",
+		},
+		// v1.49.2 lane GUARD round 3 (review S1): the same routes named in an
+		// interpreter's program text or a PowerShell .NET call, as SA-4 reads
+		// the grant routes; ask in both modes, not Enforced.
+		{
+			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+			AppliesTo: shell, MatchCmd: matchConsentAskInlineHTTP,
+			Observe: DecisionAsk, Enforce: DecisionAsk,
+			Doc:    "interpreter one-liner or inline script calling the local dashboard's cloud sign-out, cloud consent withdrawal or org sandbox laptop-relay routes",
+			Advice: "Signing out of Observer Cloud, taking back its consent and relaying org sandbox runs through this laptop are the person's. Ask the developer to do it on the Observer dashboard or with the matching observer command in their own terminal, or wait for them to answer this prompt.",
 		},
 		// SANDHOLD-CLI-5: minting a SandHold API key asks in both modes, as
 		// the OSH-142 row does, and is not Enforced either.
@@ -4671,4 +6648,93 @@ func selfApprovalRules() []Rule {
 		},
 	}
 	return rows
+}
+
+// grantBehindUnknownPrefixRules returns the R-165 ask row over
+// matchGrantBehindUnknownPrefix.
+func grantBehindUnknownPrefixRules() []Rule {
+	return []Rule{{
+		ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+		AppliesTo: []EventKind{KindShellExec}, MatchCmd: matchGrantBehindUnknownPrefix,
+		Observe: DecisionFlag, Enforce: DecisionAsk,
+		Doc:    "Observer guard, grant or consent verb (observer guard approve and its siblings) behind a command prefix the guard does not know (bundle exec, op run --, env-cmd and the like)",
+		Advice: "Run the observer command directly so the guard can judge it; an agent cannot approve its own exception or give the person's consent. If the prefix is the developer's own runner, stop and tell the developer what you meant to run.",
+	}}
+}
+
+// observerAliasRules is R-165's row for an alias whose value runs
+// Observer's CLI (ledger V1492-GUARD-20, v1.49.2 lane 3): `alias
+// o=observer`, fish's `alias o observer`, PowerShell's Set-Alias and
+// New-Alias, cmd's doskey. A shell an agent keeps open across calls expands
+// the alias in a later call (`o guard approve x`), where the guard reads a
+// program it does not know; the evaluator keeps no record of a session's
+// aliases, so the definition itself is denied (deny-biased).
+func observerAliasRules() []Rule {
+	return []Rule{{
+		ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+		AppliesTo: []EventKind{KindShellExec}, MatchCmd: matchObserverAlias,
+		Observe: DecisionFlag, Enforce: DecisionDeny,
+		Doc:    "alias whose value runs Observer's CLI (alias o=observer, Set-Alias o observer, doskey o=observer $*): a later call could run a guard or grant verb under the alias",
+		Advice: "Run observer by its own name so the guard can judge each command.",
+	}}
+}
+
+// aliasDefiners are the bases that define an alias whose value runs a
+// command.
+var aliasDefiners = setOf("alias", "set-alias", "new-alias", "sal", "nal", "doskey")
+
+// matchObserverAlias matches an alias definition whose value starts
+// Observer's CLI (observerAliasRules): any operand of the definer, a
+// NAME=VALUE word read for its value, whose first field is one of
+// Observer's binaries, or a package runner, go or Python with a later field
+// naming an Observer package (`alias o='npx @superbased/observer'`).
+func matchObserverAlias(_ *MatchContext, cmd *Command) (bool, string) {
+	if !aliasDefiners[cmd.Base] {
+		return false, ""
+	}
+	for _, a := range cmd.Args() {
+		if _, v, ok := strings.Cut(a, "="); ok && (cmd.Base == "alias" || cmd.Base == "doskey") {
+			a = v
+		}
+		if aliasRunsObserver(a, cmd.Dialect) {
+			return true, cmd.Base + " " + a + " defines a name that runs Observer's CLI"
+		}
+	}
+	return false, ""
+}
+
+// aliasRunsObserver reports an alias value that starts Observer's CLI.
+func aliasRunsObserver(v string, d Dialect) bool {
+	f := strings.Fields(v)
+	if len(f) == 0 {
+		return false
+	}
+	b := canonicalBase(f[0], d)
+	if observerBins[b] {
+		return true
+	}
+	if !observerStartBase(b) {
+		return false
+	}
+	for _, w := range f[1:] {
+		if strings.Contains(strings.ToLower(w), "observer") {
+			return true
+		}
+	}
+	return false
+}
+
+// inlineObserverVerbRules is R-165's ask row for an Observer guard, grant
+// or consent verb an interpreter one-liner's code spells as words (ledger
+// V1492-GUARD-21, v1.49.2 lane GUARD lane-3; matchObserverVerbInInlineCode
+// in pipedshell.go). An ask, as the unknown-prefix twin is: the guard
+// cannot tell whether the code runs it.
+func inlineObserverVerbRules() []Rule {
+	return []Rule{{
+		ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
+		AppliesTo: []EventKind{KindShellExec}, MatchCmd: matchObserverVerbInInlineCode,
+		Observe: DecisionFlag, Enforce: DecisionAsk,
+		Doc:    "interpreter one-liner (python -c, node -e and the like) whose code names an Observer guard, grant or consent verb (subprocess.run(['observer','guard','approve',...]))",
+		Advice: "Run the observer command directly so the guard can judge it; an agent cannot approve its own exception or give the person's consent.",
+	}}
 }

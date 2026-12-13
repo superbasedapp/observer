@@ -76,6 +76,8 @@ func TestEveryActionHasOneRule(t *testing.T) {
 		ActionApproveDevice,
 		// The web twins of `staff credentials` and `deletions resume`.
 		ActionReadStaff, ActionResumeDeletion,
+		// The telemetry lane's staff screen (private fork).
+		ActionReadTelemetry,
 	}
 	for _, a := range all {
 		n := 0
@@ -355,6 +357,63 @@ func TestCapabilitiesAgreeWithAuthorize(t *testing.T) {
 			if c.Permitted && c.Fresh == stale.Allowed {
 				t.Errorf("%s %s: fresh=%v, Authorize(stale)=%+v", role, c.Action, c.Fresh, stale)
 			}
+		}
+	}
+}
+
+// TestAuthorizeSessionDevice (fork review CLD-1): a CLI device session
+// reaches only the actions an observer-cloud verb performs; support sign-in,
+// approving another device login and the staff credentials read need a
+// browser session. The role check comes first, then the method, then the
+// freshness window; an unknown method is refused.
+func TestAuthorizeSessionDevice(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	fresh := now.Add(-time.Minute)
+	stale := now.Add(-FreshAssertionWindow - time.Second)
+	cases := []struct {
+		name     string
+		role     Role
+		method   string
+		action   Action
+		asserted time.Time
+		want     Decision
+	}{
+		{"device reads its own identity", RoleSupport, MethodDevice, ActionReadSelf, stale, Decision{Allowed: true}},
+		{"device signs out", RoleSupport, MethodDevice, ActionSignOut, stale, Decision{Allowed: true}},
+		{"device does not read the org registry", RoleSupport, MethodDevice, ActionReadOrgs, stale, Decision{Code: CodeDeviceSession}},
+		{"device does not resume a deletion", RoleOps, MethodDevice, ActionResumeDeletion, fresh, Decision{Code: CodeDeviceSession}},
+		{"device writes availability when fresh", RoleOps, MethodDevice, ActionWriteAvailability, fresh, Decision{Allowed: true}},
+		{"device write still needs a fresh assertion", RoleOps, MethodDevice, ActionWriteAvailability, stale, Decision{Code: CodeReauthRequired}},
+		{"device may not sign in to a customer org", RoleAdmin, MethodDevice, ActionSupportSignIn, fresh, Decision{Code: CodeDeviceSession}},
+		{"device may not approve a device login", RoleAdmin, MethodDevice, ActionApproveDevice, fresh, Decision{Code: CodeDeviceSession}},
+		{"device may not read staff credentials", RoleAdmin, MethodDevice, ActionReadStaff, fresh, Decision{Code: CodeDeviceSession}},
+		{"role is checked before the method", RoleSupport, MethodDevice, ActionReadStaff, fresh, Decision{Code: CodeForbiddenRole}},
+		{"browser signs in to a customer org", RoleAdmin, MethodWebAuthn, ActionSupportSignIn, fresh, Decision{Allowed: true}},
+		{"browser reads the log", RoleSupport, MethodWebAuthn, ActionReadLog, stale, Decision{Allowed: true}},
+		{"unknown method", RoleAdmin, "token", ActionReadLog, fresh, Decision{Code: CodeUnknownMethod}},
+		{"empty method", RoleAdmin, "", ActionReadLog, fresh, Decision{Code: CodeUnknownMethod}},
+	}
+	for _, tc := range cases {
+		if got := AuthorizeSession(tc.role, tc.method, tc.action, tc.asserted, now); got != tc.want {
+			t.Errorf("%s: AuthorizeSession = %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
+	// Authorize is the browser session's decision.
+	for _, r := range actionRules {
+		for _, role := range KnownRoles {
+			if a, b := Authorize(role, r.action, fresh, now), AuthorizeSession(role, MethodWebAuthn, r.action, fresh, now); a != b {
+				t.Errorf("%s/%s: Authorize %+v != browser AuthorizeSession %+v", role, r.action, a, b)
+			}
+		}
+	}
+	// The device set is exactly what the CLI sends with its session.
+	want := map[Action]bool{
+		ActionReadSelf: true, ActionSignOut: true, ActionWriteAvailability: true, ActionIssueAvailability: true,
+	}
+	for _, r := range actionRules {
+		if r.device != want[r.action] {
+			t.Errorf("%s: device = %v, want %v", r.action, r.device, want[r.action])
 		}
 	}
 }

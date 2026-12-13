@@ -143,6 +143,7 @@ var cloudEgressLanes = []cloudEgressLane{
 	// --- listen-only: serves, never dials ----------------------------------
 	{ID: "cloud.oidchttp", Pkg: "internal/cloudserver/oidcissuer/oidchttp", Kind: egressListen, Reaches: "the platform OIDC issuer's /oauth2 routes"},
 	{ID: "cloud.webcloud", Pkg: "webcloud", Kind: egressListen, Reaches: "the embedded portal single-page app"},
+	{ID: "cloud.telemetryweb", Pkg: "internal/cloudserver/telemetryweb", Kind: egressListen, Reaches: "the embedded /me/telemetry/ and /machines/ pages of the usage-telemetry lane (served by serve on the API host; 404 unless SBCI_TELEMETRY_LANE=1)"},
 	{ID: "cloud.metricshttp", Pkg: "internal/cloudserver/cloudmetricshttp", Kind: egressListen, Reaches: "the optional Prometheus /metrics listener of serve and worker (SBCI_METRICS_LISTEN; empty, the default, opens nothing; its own socket, never the public mux; tests/invariant/cloud_metrics_listener_test.go)"},
 
 	// --- address-only: types and parsing, no connection --------------------

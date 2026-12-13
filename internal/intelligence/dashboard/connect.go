@@ -17,7 +17,7 @@ import (
 // handleConnectStatus answers the status, or 501 when not wired.
 func (s *Server) handleConnectStatus(w http.ResponseWriter, r *http.Request) {
 	if s.opts.ConnectStatus == nil {
-		http.Error(w, "the connect status is not wired on this dashboard (run `observer start`, or `observer connect --status` in a terminal)", http.StatusNotImplemented)
+		http.Error(w, unavailableHereWords("connect status", "cannot read this machine's connection"), http.StatusNotImplemented)
 		return
 	}
 	writeJSON(w, s.opts.ConnectStatus(r.Context(), s.connectIdentity()))

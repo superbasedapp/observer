@@ -41,6 +41,7 @@ func TestRetryDelay(t *testing.T) {
 		want   time.Duration
 	}{
 		{ActionRetry, Backoff(10, 0)},
+		{ActionRetrySoon, SoonRetryDelay},
 		{ActionRetryNewRequest, RetryNewRequestCap},
 		{ActionWaitlist, Backoff(10, 0)},
 		{ActionAck, 0},
@@ -59,6 +60,40 @@ func TestRetryDelay(t *testing.T) {
 	}
 	if got := RetryDelay(ActionWaitlist, 30, 0.999); got > BackoffCap {
 		t.Errorf("a waitlisted retry waits %s, above the cap %s", got, BackoffCap)
+	}
+}
+
+// TestRetryDelaySoon: a "not ready yet" retry (a new org's create waiting for
+// its first entitlements document, NEWORG) waits SoonRetryDelay, without
+// jitter, for its first SoonRetryAttempts attempts; after that it backs off as
+// a plain retry does, counted from the end of the fast window. The configured
+// waitlist floor does not touch it.
+func TestRetryDelaySoon(t *testing.T) {
+	t.Parallel()
+	if SoonRetryDelay > 5*time.Second || SoonRetryDelay <= 0 {
+		t.Fatalf("SoonRetryDelay = %s, want a few seconds at most", SoonRetryDelay)
+	}
+	cases := []struct {
+		name     string
+		attempts int
+		jitter   float64
+		want     time.Duration
+	}{
+		{"first attempt", 1, 0, SoonRetryDelay},
+		{"no jitter in the window", 1, 0.999, SoonRetryDelay},
+		{"clamped low", 0, 0, SoonRetryDelay},
+		{"last fast attempt", SoonRetryAttempts, 0.5, SoonRetryDelay},
+		{"first slow attempt", SoonRetryAttempts + 1, 0, Backoff(1, 0)},
+		{"later slow attempt", SoonRetryAttempts + 4, 0.5, Backoff(4, 0.5)},
+		{"far past the window", SoonRetryAttempts + 40, 0.999, Backoff(40, 0.999)},
+	}
+	for _, tc := range cases {
+		if got := RetryDelay(ActionRetrySoon, tc.attempts, tc.jitter); got != tc.want {
+			t.Errorf("%s: RetryDelay(retry_soon, %d, %v) = %s, want %s", tc.name, tc.attempts, tc.jitter, got, tc.want)
+		}
+		if got := RetryDelayWith(ActionRetrySoon, tc.attempts, tc.jitter, DelayOptions{WaitlistFloor: 5 * time.Minute}); got != tc.want {
+			t.Errorf("%s: the waitlist floor changed a soon retry to %s", tc.name, got)
+		}
 	}
 }
 

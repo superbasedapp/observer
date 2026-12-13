@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"runtime"
 
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/policy"
@@ -40,6 +41,11 @@ func init() {
 					return false, "not selected (" + iacComponent(id) + ")"
 				}
 				if !iacEngineInstalled(ctx, e) {
+					// A blocked install says why (a managed node whose org
+					// server provides no mirror), never a bare "not installed".
+					if p := seciac.PlanInstall(e.installInput(ctx)); p.Blocked != "" {
+						return false, string(id) + " is not installed: " + seciac.BlockedWords(id, p.Blocked, runtime.GOOS, runtime.GOARCH)
+					}
 					return false, string(id) + " is not installed"
 				}
 				return true, ""

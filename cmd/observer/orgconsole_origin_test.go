@@ -43,31 +43,57 @@ func TestOrgConsoleOrigin(t *testing.T) {
 	}
 }
 
-// TestOrgConsoleSessionFileFormat pins what a session file holds: the
-// cookie, then the origin it was signed in at; a file an older CLI wrote
-// (the cookie alone) reads with no origin.
+// TestOrgConsoleSessionFileFormat pins what a session file holds and how
+// strictly it is read: a v2 file (no secret: the cookie's name, its
+// keystore record, the origin, how it was obtained, each line once), or a
+// file an older CLI wrote (the cookie, then at most one origin= line). Any
+// other line, or a line twice, refuses the file (S-FMR2 "Deferred" 5:
+// before, the last origin= line won, so an appended line rebound the
+// session to another server).
 func TestOrgConsoleSessionFileFormat(t *testing.T) {
 	t.Parallel()
+	v2 := formatOrgConsoleSession(orgConsoleSession{CookieName: "sbo_org_session", Record: "session-0011223344556677", Origin: "https://org.example", Via: orgConsoleViaPassword})
+	if v2 != orgConsoleSessionHeader+"\ncookie=sbo_org_session\nrecord=session-0011223344556677\norigin=https://org.example\nvia=password\n" {
+		t.Fatalf("v2 file %q", v2)
+	}
 	cases := []struct {
-		in, name, value, origin string
-		ok                      bool
+		name, in                   string
+		cookie, value, origin, rec string
+		legacy                     bool
+		refused                    string // the error names this
 	}{
-		{formatOrgConsoleSession("sbo_org_session=abc", "https://org.example"), "sbo_org_session", "abc", "https://org.example", true},
-		{"__Host-sbo_org_session=x\r\norigin=http://127.0.0.1:8443\r\n", "__Host-sbo_org_session", "x", "http://127.0.0.1:8443", true},
-		{"sbo_org_session=old\n", "sbo_org_session", "old", "", true},
-		{"no-equals\n", "", "", "", false},
-		{"=x\norigin=https://org.example\n", "", "", "", false},
-		{"", "", "", "", false},
+		{name: "v2", in: v2, cookie: "sbo_org_session", origin: "https://org.example", rec: "session-0011223344556677"},
+		{name: "v2 CRLF", in: strings.ReplaceAll(v2, "\n", "\r\n"), cookie: "sbo_org_session", origin: "https://org.example", rec: "session-0011223344556677"},
+		{name: "v2 no origin", in: orgConsoleSessionHeader + "\ncookie=c\nrecord=r\n", cookie: "c", rec: "r"},
+		{name: "v2 two origins", in: v2 + "origin=https://evil.example\n", refused: "two origin= lines"},
+		{name: "v2 two records", in: v2 + "record=session-ffff\n", refused: "two record= lines"},
+		{name: "v2 an unknown line", in: v2 + "server=https://evil.example\n", refused: "server="},
+		{name: "v2 a bare line", in: v2 + "junk\n", refused: "does not write"},
+		{name: "v2 no record", in: orgConsoleSessionHeader + "\ncookie=c\n", refused: "no keystore record"},
+		{name: "v2 no cookie", in: orgConsoleSessionHeader + "\nrecord=r\n", refused: "no cookie"},
+		{name: "legacy", in: "sbo_org_session=old\n", cookie: "sbo_org_session", value: "old", legacy: true},
+		{name: "legacy with origin", in: "__Host-sbo_org_session=x\r\norigin=http://127.0.0.1:8443\r\n", cookie: "__Host-sbo_org_session", value: "x", origin: "http://127.0.0.1:8443", legacy: true},
+		{name: "legacy two origins (the last no longer wins)", in: "sbo_org_session=old\norigin=https://org.example\norigin=https://evil.example\n", refused: "two origin= lines"},
+		{name: "legacy an unknown line", in: "sbo_org_session=old\nserver=https://evil.example\n", refused: "server="},
+		{name: "no equals", in: "no-equals\n", refused: "name=value"},
+		{name: "no name", in: "=x\norigin=https://org.example\n", refused: "name=value"},
+		{name: "empty", in: "", refused: "empty"},
 	}
 	for _, tc := range cases {
-		c, origin, ok := parseOrgConsoleSession([]byte(tc.in))
-		if ok != tc.ok {
-			t.Errorf("%q: ok %v, want %v", tc.in, ok, tc.ok)
+		s, err := parseOrgConsoleSession([]byte(tc.in))
+		if tc.refused != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.refused) {
+				t.Errorf("%s: %+v (%v), want a refusal naming %q", tc.name, s, err, tc.refused)
+			}
 			continue
 		}
-		if ok && (c.Name != tc.name || c.Value != tc.value || origin != tc.origin) {
-			t.Errorf("%q: %s=%s origin %q, want %s=%s origin %q", tc.in, c.Name, c.Value, origin, tc.name, tc.value, tc.origin)
+		if err != nil || s.CookieName != tc.cookie || s.Value != tc.value || s.Origin != tc.origin || s.Record != tc.rec || s.Legacy != tc.legacy {
+			t.Errorf("%s: %+v (%v)", tc.name, s, err)
 		}
+	}
+	// A refused line's value never reaches the error text.
+	if _, err := parseOrgConsoleSession([]byte("sbo_org_session=old\nsecretish=hunter2-value\n")); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("the error %v shows a refused line's value", err)
 	}
 }
 
@@ -173,9 +199,10 @@ func TestOrgConsoleSessionOriginBinding(t *testing.T) {
 		t.Fatalf("login sent %v", got)
 	}
 	b, err := os.ReadFile(sess)
-	if err != nil || string(b) != "sbo_org_session=member-session\norigin="+originA+"\n" {
+	if err != nil || string(b) != formatOrgConsoleSession(orgConsoleSession{CookieName: "sbo_org_session", Record: orgConsoleSessionRecord(sess), Origin: originA, Via: orgConsoleViaPassword}) {
 		t.Fatalf("session file %q (%v)", b, err)
 	}
+	current := orgConsoleSession{CookieName: "sbo_org_session", Value: "member-session", Origin: originA, Via: orgConsoleViaPassword}
 
 	type step struct {
 		name    string
@@ -203,15 +230,15 @@ func TestOrgConsoleSessionOriginBinding(t *testing.T) {
 		{name: "an explicit --session-file follows the same rule", args: at(other.URL, "--session-file", sess), exit: dashExitUsage, refused: true},
 		{name: "a write is refused elsewhere the same way", args: []string{"org-console", "call", "post", "/api/org/x", "--yes", "--server=" + other.URL}, exit: dashExitUsage, refused: true},
 	}
-	current := "sbo_org_session=member-session\norigin=" + originA + "\n"
 	for _, st := range steps {
 		enrolled = st.enroll
 		t.Setenv("OBSERVER_ORG_URL", st.env)
-		content := current
 		if st.file != "" {
-			content = st.file
+			err = os.WriteFile(sess, []byte(st.file), 0o600)
+		} else {
+			err = writeOrgConsoleSessionStore(sess, current)
 		}
-		if err := os.WriteFile(sess, []byte(content), 0o600); err != nil {
+		if err != nil {
 			t.Fatal(err)
 		}
 		code, msg := run("", st.args...)

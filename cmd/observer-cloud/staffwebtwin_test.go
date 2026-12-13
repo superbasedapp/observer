@@ -29,6 +29,8 @@ var staffWebTwins = map[string]staffWebTwin{
 	"staff serve":                         {Exempt: "daemon: it is the staff console's own server"},
 	"staff enrol":                         {Exempt: "trust: creates a staff member and prints the one-time code their first passkey is registered with; it is the staff console's trust root, run by the box operator with the staff database login, so a stolen staff session cannot mint staff members"},
 	"staff revoke-credential":             {Exempt: "trust: the staff console's only recovery path for a lost or stolen passkey (it ends every session that passkey signed in); it must work when no passkey does, so it runs on the box with the staff database login"},
+	"staff sessions":                      {Exempt: "trust: lists a staff member's live sessions beside end-sessions, on the box with the staff database login; the browser shows its own session at /staff/api/me"},
+	"staff end-sessions":                  {Exempt: "trust: ends a staff member's sessions (a lost laptop holding a CLI sign-in) without revoking a passkey; like revoke-credential it must work when no passkey does, so it runs on the box with the staff database login"},
 	"staff login":                         {Exempt: "trust: the CLI's own staff device login; its web side is the approval page /staff/device (a passkey assertion)"},
 	"staff logout":                        {Exempt: "trust: revokes the CLI's own staff device session and deletes its file; the browser signs out with its own session"},
 	"signer document build":               {Exempt: "trust: builds and signs the availability document with the signer's key on the signer host; the staff console issues it through the signer (staff availability issue) and never holds the key"},

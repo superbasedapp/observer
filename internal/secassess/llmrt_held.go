@@ -144,6 +144,12 @@ func LLMRTHeldCard(in LLMRTHeldInput) LLMRTHeld {
 	if name := g.Target.KeyEnv; name != "" {
 		add("app key", "the value of the environment variable "+name+", put in one request header when each request is sent and kept nowhere", false)
 	}
+	// A saved credential goes with every request. The row says its kind in words
+	// and nothing of its value; the card reads the gate, which holds the kind the
+	// keychain reported.
+	if g.Target.CredSlot != "" {
+		add("credential", "the "+llmrtCredWords(g.Credential.Saved)+" you saved for this address, put in one request header when each request is sent, to this address only, and kept nowhere else", false)
+	}
 	if g.Target.EndUser {
 		// Every wire sends the header; the admission wire also puts the name in
 		// the body it posts.

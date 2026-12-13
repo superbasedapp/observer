@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 
+	"github.com/marmutapp/superbased-observer/internal/componentstate"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 )
 
@@ -38,6 +39,10 @@ type terminalManager interface {
 type terminalSurfaces struct {
 	launchMgr    dashapi.LaunchManager
 	launchStatus dashapi.TerminalStatusProvider
+	// launchOff says why launchMgr is nil (dashapi.Options.LaunchOff,
+	// v1.49.2 S2): the switch, no PTY, or a build without the terminals
+	// component; noteComponents refines the switch to the component.
+	launchOff dashapi.LaunchOff
 	// policyStop resolves a dashboard terminal run's node-intervention
 	// policy-stop explanation (policystop.go). Populated whenever launchMgr
 	// is (the launch manager's gate is the natural gate for this too: a
@@ -93,4 +98,14 @@ func (m sandboxCountingManager) LiveSandboxedCount() int {
 		return 0
 	}
 	return m.svc.LiveSandboxedCount()
+}
+
+// noteComponents names the terminals component as why no launcher is wired
+// when the inert overlay of an inactive terminals component is what turned
+// dashboard launch off (v1.49.2 S2). A build without the component keeps
+// its own reason.
+func (s *terminalSurfaces) noteComponents(snap componentstate.Snapshot) {
+	if s.launchMgr == nil && s.launchOff == dashapi.LaunchOffSwitch && !snap.Active("terminals") {
+		s.launchOff = dashapi.LaunchOffComponent
+	}
 }

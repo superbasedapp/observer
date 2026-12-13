@@ -20,6 +20,13 @@
 //   - No batch leaves before the notice was shown to the person and recorded
 //     (a recorded consent counts: the person read the disclosure to give it).
 //
+// After the local rows come the telemetry server's last answers, which only
+// the running daemon knows (Facts.Server): a stop answer (403, 410) and a
+// consent ceiling of off (the server paused ingest). They never turn
+// telemetry on or raise its tier; they say why a machine whose own settings
+// allow telemetry is not sending now, so every status surface shows the
+// effective state (v1.49.2, node e2e F3).
+//
 // The package is pure: no database, network, file or environment access
 // (pinned by imports_test.go). Higher tiers (enrichment, deep) always need a
 // recorded consent in any case; the consent command enforces that, and the

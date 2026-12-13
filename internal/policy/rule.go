@@ -79,6 +79,12 @@ type MatchContext struct {
 	evalMemo *evalMemo
 }
 
+// managedNode reports Config.ManagedNode's answer for this evaluation
+// (true with no context or configuration: fail closed, review N3).
+func (m *MatchContext) managedNode() bool {
+	return m == nil || m.Cfg.managedNode()
+}
+
 // MatchFn is an event-scoped matcher: it inspects the whole
 // MatchContext and reports whether the rule hits, plus a bounded
 // human-readable detail naming the specific target/command for the

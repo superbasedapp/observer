@@ -15,7 +15,8 @@ import (
 // sees nothing a Windows process writes, so the poller is the only live
 // path) one stat costs 2 to 4 ms (about 2 ms on an idle host, a p50 of
 // 4 ms measured on a loaded one): 6,726 rows took about 13 s a pass against
-// a 2 s tick, and a write to an active session waited for the whole pass. The planner below picks, per tick, the files worth checking:
+// a 2 s tick, and a write to an active session waited for the whole pass.
+// The planner below picks, per tick, the files worth checking:
 //
 //   - HOT files every tick: a file with any sign of activity within
 //     pollHotQuiet (its cursor moved, a stat saw a recent modification

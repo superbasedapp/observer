@@ -203,6 +203,10 @@ var rules = []rule{
 	{prefix: "proxy.org_route.mode", exact: true, enum: []string{"", "gateway"}},
 	{prefix: "proxy.force_chatgpt_http", exact: true, prominence: ProminenceAdvanced},
 	{prefix: "proxy.prewarm_targets", exact: true, prominence: ProminenceAdvanced},
+	// The keyless OpenCode Zen pass-through (fork review ZEN-3): an opaque
+	// tunnel no prompt check sees. Plain while it only matches what shipped;
+	// raising it to Sensitive needs its internal/policy row with it.
+	{prefix: "proxy.zen_pass_through", exact: true, prominence: ProminenceAdvanced},
 	// OSH-R-009: proxy client authentication. The token file path is T2 (it
 	// names a credential); the switches change who may use the proxy.
 	{prefix: "proxy.require_client_auth", exact: true, tier: TierSensitive, prominence: ProminenceAdvanced},

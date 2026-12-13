@@ -22,6 +22,28 @@ const (
 	FidelityProxyExact
 )
 
+// TimingRank ranks how close a source's time_to_first_token_ms comes to the
+// first token, which is not the same order as Fidelity: the proxy counts
+// tokens exactly, but its timing is the first upstream byte of an SSE
+// response, while a tool's own export times the first token. Like Fidelity
+// it is resolved AT THE BOUNDARY from the source; this package compares the
+// numbers only.
+type TimingRank int
+
+const (
+	// TimingUnknown is the zero value; treat as the lowest rank.
+	TimingUnknown TimingRank = iota
+	// TimingReported is a figure an SDK span, an own agent or a JSONL
+	// envelope reported. It only fills an empty column.
+	TimingReported
+	// TimingFirstByte is the proxy's time from the request reaching it to
+	// the first upstream body byte of an SSE response.
+	TimingFirstByte
+	// TimingFirstToken is the tool's own time to the first token (a native
+	// OTel export). Highest rank.
+	TimingFirstToken
+)
+
 // Turn is the merge-relevant view of an API turn. It is intentionally a subset
 // of models.APITurn: only the fields that participate in cross-source dedup.
 // The store boundary converts models.APITurn <-> Turn. RequestID is the dedup
@@ -44,10 +66,16 @@ type Turn struct {
 
 	// Enrichment block — fields the proxy/JSONL paths typically lack that a
 	// native source fills. Column-merged fill-if-absent regardless of
-	// fidelity; an existing non-zero/non-empty value is never overwritten.
+	// fidelity; an existing non-zero/non-empty value is never overwritten,
+	// except TimeToFirstTokenMS, which a strictly higher TTFTRank replaces
+	// (classRankedEnrichment).
 	TimeToFirstTokenMS int64
 	TotalResponseMS    int64
 	StopReason         string
+
+	// TTFTRank ranks TimeToFirstTokenMS (TimingRank). Merge carries the
+	// rank of the figure it kept.
+	TTFTRank TimingRank
 }
 
 // Action is the persistence decision Merge reaches.
@@ -94,26 +122,32 @@ const (
 	classAuthoritative fieldClass = iota
 	// classEnrichment: fill only when the existing value is the zero value.
 	classEnrichment
+	// classRankedEnrichment: fill when the existing value is the zero value,
+	// and replace it when the incoming value is non-zero and its timing rank
+	// is strictly higher. An equal or lower rank only fills.
+	classRankedEnrichment
 )
 
 // int64Rule binds one int64 field to its precedence class via a pointer accessor.
+// rank is set only for classRankedEnrichment and points at the field's rank.
 type int64Rule struct {
 	name  string
 	class fieldClass
 	ptr   func(*Turn) *int64
+	rank  func(*Turn) *TimingRank
 }
 
 // int64Rules is the ordered precedence table for int64 fields, walked top-down.
 // Adding a field here is the ONLY change needed to fold it into the merge.
 var int64Rules = []int64Rule{
-	{"input_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.InputTokens }},
-	{"output_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.OutputTokens }},
-	{"cache_read_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.CacheReadTokens }},
-	{"cache_creation_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.CacheCreationTokens }},
-	{"cache_creation_1h_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.CacheCreation1hTokens }},
-	{"web_search_requests", classAuthoritative, func(t *Turn) *int64 { return &t.WebSearchRequests }},
-	{"time_to_first_token_ms", classEnrichment, func(t *Turn) *int64 { return &t.TimeToFirstTokenMS }},
-	{"total_response_ms", classEnrichment, func(t *Turn) *int64 { return &t.TotalResponseMS }},
+	{"input_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.InputTokens }, nil},
+	{"output_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.OutputTokens }, nil},
+	{"cache_read_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.CacheReadTokens }, nil},
+	{"cache_creation_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.CacheCreationTokens }, nil},
+	{"cache_creation_1h_tokens", classAuthoritative, func(t *Turn) *int64 { return &t.CacheCreation1hTokens }, nil},
+	{"web_search_requests", classAuthoritative, func(t *Turn) *int64 { return &t.WebSearchRequests }, nil},
+	{"time_to_first_token_ms", classRankedEnrichment, func(t *Turn) *int64 { return &t.TimeToFirstTokenMS }, func(t *Turn) *TimingRank { return &t.TTFTRank }},
+	{"total_response_ms", classEnrichment, func(t *Turn) *int64 { return &t.TotalResponseMS }, nil},
 }
 
 // Merge collapses an incoming observation into the existing row for the same
@@ -142,6 +176,8 @@ func Merge(existing *Turn, incoming Turn) Result {
 			didChange = applyAuthoritativeInt(dst, src, existing.Fidelity, incoming.Fidelity)
 		case classEnrichment:
 			didChange = applyEnrichmentInt(dst, src)
+		case classRankedEnrichment:
+			didChange = applyRankedEnrichmentInt(dst, src, r.rank(&merged), *r.rank(&incoming))
 		}
 		if didChange {
 			changed = append(changed, r.name)
@@ -213,6 +249,25 @@ func applyEnrichmentInt(dst *int64, src int64) bool {
 		return true
 	}
 	return false
+}
+
+// applyRankedEnrichmentInt fills *dst like applyEnrichmentInt, and also
+// replaces a non-zero *dst when src is non-zero and its rank is strictly
+// higher than *dstRank. When it moves *dst it moves *dstRank to srcRank, so
+// the merged row carries the rank of the figure it kept.
+func applyRankedEnrichmentInt(dst *int64, src int64, dstRank *TimingRank, srcRank TimingRank) bool {
+	if src == 0 {
+		return false
+	}
+	if *dst != 0 && srcRank <= *dstRank {
+		return false
+	}
+	*dstRank = srcRank
+	if *dst == src {
+		return false
+	}
+	*dst = src
+	return true
 }
 
 // applyEnrichmentString is applyEnrichmentInt for StopReason.

@@ -101,6 +101,19 @@
 //	                        the server refuses to start without it (lane
 //	                        CCP-INT), and a relay put with no rate-limit
 //	                        backend is refused 503
+//	SBCI_TELEMETRY_LANE=1   turn on the pseudonymous usage-telemetry lane
+//	                        (private fork): /v1/telemetry/* (device-key intake,
+//	                        linked machines, view tokens), /v1/link/view,
+//	                        /v1/me/telemetry/*, the pages /me/telemetry/ and
+//	                        /machines/, and on staff serve the Telemetry
+//	                        screen (/staff/api/telemetry/*). OFF BY DEFAULT:
+//	                        every lane route is absent (404) and clients keep
+//	                        their unsent telemetry. Any value but 1 or 0
+//	                        refuses to start
+//	SBCI_TELEMETRY_MAX_TIER the highest tier an anonymous telemetry install may
+//	                        hold: baseline (DEFAULT), enrichment, error, deep
+//	                        or off. Consent above it is refused 403
+//	                        tier_above_ceiling; an unknown tier refuses to start
 //	SBCI_PORTAL_WORKOS=1    activate the portal's WorkOS browser sign-in leg
 //	                        (/portal/auth/workos/*). DARK BY DEFAULT: unset, those
 //	                        routes answer an honest 501 and browser sign-in stays

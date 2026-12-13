@@ -17,6 +17,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/guard"
 	"github.com/marmutapp/superbased-observer/internal/platform/crossmount"
+	"github.com/marmutapp/superbased-observer/internal/sandboxvocab"
 	"github.com/marmutapp/superbased-observer/internal/store"
 	"github.com/marmutapp/superbased-observer/internal/termlease"
 	"github.com/marmutapp/superbased-observer/internal/termrun"
@@ -1062,6 +1063,12 @@ func (a *launchManagerAdapter) Snapshot() []dashapi.LaunchInfo {
 		}
 		if iso, ok := a.svc.Isolation(s.ID); ok && info.Sandboxed {
 			info.Isolation = launchIsolationFor(iso)
+			// A run in a remote box brings its changes back only at its end,
+			// as a saved diff keyed by the sandbox run's own id: the run's
+			// panel says so and offers to finish it (SandboxRunReturn.tsx).
+			if sid, ok := a.svc.SandboxRunID(s.ID); ok && info.Isolation != nil && iso.CaptureOrigin == string(sandboxvocab.OriginRemoteSandbox) {
+				info.Isolation.ReturnsRun = sid
+			}
 			if runID, ok := a.svc.RunIDForHandle(s.ID); ok {
 				relayPillHealth(info.Isolation, runID)
 				if info.Isolation != nil && a.boxWords != nil {

@@ -1207,6 +1207,9 @@ func TestSenderRejectsMisuse(t *testing.T) {
 			r.Wire.Path = "/api/obs/admission/status"
 			r.Target.KeyEnv = "APP_KEY_VAR"
 		}, "a read outside the status paths"},
+		{"a credential slot with a key variable", func(r *secassess.LLMRTSendRequest) {
+			r.Target.CredSlot, r.Target.KeyEnv = "c0123456789abcdef0123456789abcdef", "APP_KEY_VAR"
+		}, "a credential and a key variable together"},
 		{"unknown scheme", func(r *secassess.LLMRTSendRequest) { r.Target.Scheme = "ftp" }, "unknown scheme"},
 		{"plain http to an organization's address", func(r *secassess.LLMRTSendRequest) {
 			r.Target.Scheme, r.Target.Class, r.Target.Host = "http", secassess.AddrOrg, "gateway.example.org:8443"

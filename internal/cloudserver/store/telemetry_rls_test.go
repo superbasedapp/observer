@@ -21,7 +21,9 @@ import (
 // v1.49.1 fork-merge lead ruling B7): the six telemetry tables are scoped by a
 // signed install context (tenantctx KindTelemetryInstall, checked by
 // sbci_current_telemetry_install()), the account tables' mechanism under a
-// kind of its own.
+// kind of its own. F006 adds the link and view-token tables under the same
+// install context, and two more signed contexts (KindTelemetryView,
+// KindTelemetryLink) for the reads a view token and a link group open.
 
 // telemetryTables are the six tables F001 creates and F005 scopes.
 var telemetryTables = []string{
@@ -111,35 +113,117 @@ func TestTelemetryInstallIsolation(t *testing.T) {
 	}
 }
 
-// TestTelemetryTablesAreScopedLikeTenantTables pins F005's shape: each table
-// has row-level security enabled and forced and exactly the one install
-// policy; the worker, the aggregator and PUBLIC hold nothing on any of them;
-// the lane's roles hold exactly the verbs the store uses.
+// telemetryLinkTables are the three tables F006 creates and scopes.
+var telemetryLinkTables = []string{"telemetry_link_groups", "telemetry_link_members", "telemetry_view_tokens"}
+
+// The policy texts, as pg_get_expr prints them.
+const (
+	polInstall = "(install_id = sbci_current_telemetry_install())"
+	polView    = "(install_id IN ( SELECT s.install_id\n   FROM telemetry_view_scope(sbci_current_telemetry_view(), now()) s(install_id)))"
+	polLink    = "(install_id IN ( SELECT m.install_id\n   FROM telemetry_link_members m\n  WHERE (m.group_id = sbci_current_telemetry_link())))"
+	polGroup   = "(group_id = sbci_current_telemetry_link())"
+)
+
+// TestTelemetryTablesAreScopedLikeTenantTables pins the shape F005 and F006
+// give the lane: each table has row-level security enabled and forced and
+// exactly the policies below (F005's one install policy, F006's view-token,
+// link-group and staff reads); the worker, the aggregator and PUBLIC hold
+// nothing on any of them; the lane's roles hold exactly the verbs the store
+// uses.
 func TestTelemetryTablesAreScopedLikeTenantTables(t *testing.T) {
 	pool := cloudtestpg.NewDB(t)
 	ctx := context.Background()
 	want := map[string][]string{
-		"telemetry_installs":   {"DELETE", "INSERT", "SELECT", "UPDATE"},
-		"telemetry_tokens":     {"DELETE", "INSERT", "SELECT", "UPDATE"},
-		"telemetry_pop_replay": {"DELETE", "INSERT", "SELECT", "UPDATE"},
-		"telemetry_batches":    {"DELETE", "INSERT", "SELECT"},
-		"telemetry_events":     {"DELETE", "INSERT", "SELECT"},
-		"telemetry_quarantine": {"DELETE", "INSERT", "SELECT"},
+		"telemetry_installs":     {"DELETE", "INSERT", "SELECT", "UPDATE"},
+		"telemetry_tokens":       {"DELETE", "INSERT", "SELECT", "UPDATE"},
+		"telemetry_pop_replay":   {"DELETE", "INSERT", "SELECT", "UPDATE"},
+		"telemetry_batches":      {"DELETE", "INSERT", "SELECT"},
+		"telemetry_events":       {"DELETE", "INSERT", "SELECT"},
+		"telemetry_quarantine":   {"DELETE", "INSERT", "SELECT"},
+		"telemetry_link_groups":  {"DELETE", "INSERT", "SELECT", "UPDATE"},
+		"telemetry_link_members": {"DELETE", "INSERT", "SELECT", "UPDATE"},
+		"telemetry_view_tokens":  {"DELETE", "INSERT", "SELECT", "UPDATE"},
 	}
-	for _, table := range telemetryTables {
+	// policy name -> "command|roles|USING|WITH CHECK" (command: * all, r select,
+	// a insert, w update, d delete).
+	install := func(table string) map[string]string {
+		return map[string]string{table + "_install": "*|public|" + polInstall + "|" + polInstall}
+	}
+	reads := func(table string) map[string]string {
+		m := install(table)
+		m[table+"_view"] = "r|sbci_api,sbci_app|" + polView + "|"
+		m[table+"_link"] = "r|sbci_api,sbci_app|" + polLink + "|"
+		m[table+"_staff"] = "r|sbci_staff|true|"
+		return m
+	}
+	wantPolicies := map[string]map[string]string{
+		"telemetry_installs":   reads("telemetry_installs"),
+		"telemetry_tokens":     install("telemetry_tokens"),
+		"telemetry_pop_replay": install("telemetry_pop_replay"),
+		"telemetry_batches":    reads("telemetry_batches"),
+		"telemetry_events": func() map[string]string {
+			// Staff never reads a deep-disclosure event (review S2).
+			m := reads("telemetry_events")
+			m["telemetry_events_staff"] = "r|sbci_staff|(NOT deep_only)|"
+			return m
+		}(),
+		"telemetry_quarantine": func() map[string]string {
+			m := install("telemetry_quarantine")
+			m["telemetry_quarantine_staff"] = "r|sbci_staff|true|"
+			return m
+		}(),
+		"telemetry_link_groups": {
+			"telemetry_link_groups_link":  "*|sbci_api,sbci_app|" + polGroup + "|" + polGroup,
+			"telemetry_link_groups_staff": "r|sbci_staff|true|",
+		},
+		"telemetry_link_members": func() map[string]string {
+			// The install reads and leaves its own membership; it writes one
+			// only into the group of the link context too (review S6).
+			joinCheck := "((install_id = sbci_current_telemetry_install()) AND (group_id = sbci_current_telemetry_link()))"
+			m := map[string]string{
+				"telemetry_link_members_install_read":  "r|sbci_api,sbci_app|" + polInstall + "|",
+				"telemetry_link_members_install_leave": "d|sbci_api,sbci_app|" + polInstall + "|",
+				"telemetry_link_members_install_join":  "a|sbci_api,sbci_app||" + joinCheck,
+				"telemetry_link_members_install_move":  "w|sbci_api,sbci_app|" + polInstall + "|" + joinCheck,
+			}
+			m["telemetry_link_members_link_read"] = "r|sbci_api,sbci_app|" + polGroup + "|"
+			m["telemetry_link_members_link_remove"] = "d|sbci_api,sbci_app|" + polGroup + "|"
+			m["telemetry_link_members_staff"] = "r|sbci_staff|true|"
+			return m
+		}(),
+		"telemetry_view_tokens": install("telemetry_view_tokens"),
+	}
+	for _, table := range append(append([]string{}, telemetryTables...), telemetryLinkTables...) {
 		var enabled, forced bool
-		var policies []string
-		if err := pool.QueryRow(ctx, `
-			SELECT c.relrowsecurity, c.relforcerowsecurity,
-			       coalesce(array_agg(p.polname || '=' || pg_get_expr(p.polqual, p.polrelid) || '|' || pg_get_expr(p.polwithcheck, p.polrelid) ORDER BY p.polname) FILTER (WHERE p.polname IS NOT NULL), '{}')
-			  FROM pg_class c LEFT JOIN pg_policy p ON p.polrelid = c.oid
-			 WHERE c.oid = $1::regclass
-			 GROUP BY 1, 2`, table).Scan(&enabled, &forced, &policies); err != nil {
+		if err := pool.QueryRow(ctx, `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = $1::regclass`, table).Scan(&enabled, &forced); err != nil {
 			t.Fatalf("%s: %v", table, err)
 		}
-		check := "(install_id = sbci_current_telemetry_install())"
-		if !enabled || !forced || len(policies) != 1 || policies[0] != table+"_install="+check+"|"+check {
-			t.Errorf("%s: rls %v forced %v policies %v", table, enabled, forced, policies)
+		if !enabled || !forced {
+			t.Errorf("%s: rls %v forced %v", table, enabled, forced)
+		}
+		rows, err := pool.Query(ctx, `
+			SELECT p.polname, p.polcmd::text,
+			       array_to_string(ARRAY(SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r)::text END
+			                               FROM unnest(p.polroles) r ORDER BY 1), ','),
+			       coalesce(pg_get_expr(p.polqual, p.polrelid), ''), coalesce(pg_get_expr(p.polwithcheck, p.polrelid), '')
+			  FROM pg_policy p WHERE p.polrelid = $1::regclass`, table)
+		if err != nil {
+			t.Fatalf("%s: %v", table, err)
+		}
+		got := map[string]string{}
+		for rows.Next() {
+			var name, cmd, roles, qual, check string
+			if err := rows.Scan(&name, &cmd, &roles, &qual, &check); err != nil {
+				t.Fatal(err)
+			}
+			got[name] = cmd + "|" + roles + "|" + qual + "|" + check
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(wantPolicies[table]) {
+			t.Errorf("%s policies:\n got %v\nwant %v", table, got, wantPolicies[table])
 		}
 		for _, role := range []string{"sbci_api", "sbci_app"} {
 			var got []string
@@ -163,25 +247,32 @@ func TestTelemetryTablesAreScopedLikeTenantTables(t *testing.T) {
 			}
 		}
 	}
-	var owner string
-	var secDef bool
-	var config []string
-	if err := pool.QueryRow(ctx, `SELECT pg_get_userbyid(proowner), prosecdef, proconfig FROM pg_proc WHERE oid = 'sbci_current_telemetry_install()'::regprocedure`).Scan(&owner, &secDef, &config); err != nil {
-		t.Fatal(err)
-	}
-	if owner != "sbci_defs" || !secDef || len(config) != 1 || config[0] != "search_path=pg_catalog, pg_temp" {
-		t.Fatalf("sbci_current_telemetry_install(): owner %q definer %v config %v", owner, secDef, config)
-	}
-	// Only the check function reads the setting (the account rule of
-	// TestTenantContextKeyPosture, for the install kind).
-	var readers []string
-	if err := pool.QueryRow(ctx, `
-		SELECT coalesce(array_agg(p.oid::regprocedure::text), '{}') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-		 WHERE n.nspname = 'public' AND p.prosrc LIKE '%sbci.telemetry_install%' AND p.proname <> 'sbci_current_telemetry_install'`).Scan(&readers); err != nil {
-		t.Fatal(err)
-	}
-	if len(readers) != 0 {
-		t.Fatalf("these read the install setting directly instead of sbci_current_telemetry_install(): %v", readers)
+	// Each context check is a definer owned by sbci_defs with a pinned
+	// search path, and is the only function that reads its setting (the
+	// account rule of TestTenantContextKeyPosture, for each telemetry kind).
+	for fn, setting := range map[string]string{
+		"sbci_current_telemetry_install": "sbci.telemetry_install",
+		"sbci_current_telemetry_view":    "sbci.telemetry_view",
+		"sbci_current_telemetry_link":    "sbci.telemetry_link",
+	} {
+		var owner string
+		var secDef bool
+		var config []string
+		if err := pool.QueryRow(ctx, `SELECT pg_get_userbyid(proowner), prosecdef, proconfig FROM pg_proc WHERE oid = ($1 || '()')::regprocedure`, fn).Scan(&owner, &secDef, &config); err != nil {
+			t.Fatalf("%s: %v", fn, err)
+		}
+		if owner != "sbci_defs" || !secDef || len(config) != 1 || config[0] != "search_path=pg_catalog, pg_temp" {
+			t.Fatalf("%s(): owner %q definer %v config %v", fn, owner, secDef, config)
+		}
+		var readers []string
+		if err := pool.QueryRow(ctx, `
+			SELECT coalesce(array_agg(p.oid::regprocedure::text), '{}') FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+			 WHERE n.nspname = 'public' AND p.prosrc LIKE '%' || $1 || '%' AND p.proname <> $2`, setting, fn).Scan(&readers); err != nil {
+			t.Fatal(err)
+		}
+		if len(readers) != 0 {
+			t.Fatalf("these read %s directly instead of %s(): %v", setting, fn, readers)
+		}
 	}
 }
 

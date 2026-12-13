@@ -15,8 +15,86 @@ import (
 	"strings"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/telemetryweb"
 	"github.com/marmutapp/superbased-observer/internal/telemetry/contract"
 )
+
+// mountTelemetry registers the lane. The seven device routes (config,
+// exchange, ingest, consent, the self view and delete, revoke) are what the
+// cloud has served since migration 0042 and mount always, exactly as before
+// the private fork's lane merged; the operator kill switch, not the lane
+// switch, pauses them. Everything the fork's lane adds (linked machines,
+// view tokens, the person's own pages, /machines/) mounts only while
+// Options.TelemetryLane is on (SBCI_TELEMETRY_LANE=1): with it off those
+// routes are absent (404), what a cloud that never had them answers, and a
+// client that asks for them backs off (cmd/observer telemetry_loop.go). Every
+// pattern is a literal so retired.go's structural test can read it.
+//
+// The device key alone authenticates: config and exchange are per-IP capped
+// like the other auth-bootstrap endpoints; every device route is behind
+// authenticateTelemetry (telemetry token + PoP + per-install replay + cap), a
+// credential that never resolves on the account plane and vice versa. A
+// view token (telemetry_view.go) and a link code (telemetry_link.go) are
+// per-IP capped and pass the failed sign-in guard (telemetryguard.go).
+func (s *Server) mountTelemetry(mux *http.ServeMux) {
+	mux.Handle("GET /v1/telemetry/config", s.rateLimitIP(http.HandlerFunc(s.handleTelemetryConfig)))
+	mux.Handle("POST /v1/telemetry/exchange", s.rateLimitIP(http.HandlerFunc(s.handleTelemetryExchange)))
+	mux.Handle("POST /v1/telemetry/ingest", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryIngest)))
+	mux.Handle("POST /v1/telemetry/consent", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryConsent)))
+	mux.Handle("GET /v1/telemetry/me", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetrySelf)))
+	mux.Handle("DELETE /v1/telemetry/me", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryDelete)))
+	mux.Handle("POST /v1/telemetry/revoke", s.authenticateTelemetry(http.HandlerFunc(s.handleTelemetryRevoke)))
+	if !s.telemetryLane {
+		return
+	}
+
+	// Linked machines (telemetry_link.go).
+	mux.Handle("GET /v1/telemetry/link", s.authenticateTelemetry(http.HandlerFunc(s.handleLinkState)))
+	mux.Handle("POST /v1/telemetry/link", s.authenticateTelemetry(http.HandlerFunc(s.handleLinkIssue)))
+	mux.Handle("POST /v1/telemetry/link/join", s.authenticateTelemetry(http.HandlerFunc(s.handleLinkJoin)))
+	mux.Handle("DELETE /v1/telemetry/link", s.authenticateTelemetry(http.HandlerFunc(s.handleLinkLeave)))
+	mux.Handle("DELETE /v1/telemetry/link/machines/{install}", s.authenticateTelemetry(http.HandlerFunc(s.handleLinkRemove)))
+	mux.Handle("POST /v1/link/view", s.rateLimitIP(http.HandlerFunc(s.handleLinkView)))
+	mux.Handle("GET /machines", telemetryweb.Machines())
+	mux.Handle("GET /machines/", telemetryweb.Machines())
+
+	// View tokens: the install mints, lists and revokes them; the browser
+	// reads its own telemetry with one (telemetry_view.go).
+	mux.Handle("GET /v1/telemetry/view-tokens", s.authenticateTelemetry(http.HandlerFunc(s.handleViewTokenList)))
+	mux.Handle("POST /v1/telemetry/view-tokens", s.authenticateTelemetry(http.HandlerFunc(s.handleViewTokenMint)))
+	mux.Handle("DELETE /v1/telemetry/view-tokens", s.authenticateTelemetry(http.HandlerFunc(s.handleViewTokenRevoke)))
+	mux.Handle("DELETE /v1/telemetry/view-tokens/{id}", s.authenticateTelemetry(http.HandlerFunc(s.handleViewTokenRevoke)))
+	mux.Handle("GET /v1/me/telemetry/scope", s.authView(s.handleUserScope))
+	mux.Handle("GET /v1/me/telemetry/overview", s.authView(s.handleUserOverview))
+	mux.Handle("GET /v1/me/telemetry/models", s.authView(s.handleUserModels))
+	mux.Handle("GET /v1/me/telemetry/errors", s.authView(s.handleUserErrors))
+	mux.Handle("GET /v1/me/telemetry/events", s.authView(s.handleUserEvents))
+	mux.Handle("GET /v1/me/telemetry/compare", s.authView(s.handleUserCompare))
+	mux.Handle("GET /v1/me/telemetry/export", s.authView(s.handleUserExport))
+	mux.Handle("GET /v1/me/telemetry/tokens", s.authView(s.handleUserTokens))
+	mux.Handle("DELETE /v1/me/telemetry/tokens/{id}", s.authView(s.handleUserTokenRevoke))
+	mux.Handle("DELETE /v1/me/telemetry/token", s.authView(s.handleUserTokenRevoke))
+	mux.Handle("GET /me/telemetry", telemetryweb.Me())
+	mux.Handle("GET /me/telemetry/", telemetryweb.Me())
+}
+
+// telemetryFeatures is what GET /v1/telemetry/config lists in "features":
+// the optional lane capabilities this server serves. The client offers
+// linking and "Open my telemetry" only when they are listed.
+var telemetryFeatures = []string{telemetryLinkFeature, telemetryViewFeature}
+
+// telemetryAtoi reads a positive decimal query value, def when absent or
+// not a plain number.
+func telemetryAtoi(v string, def int) int {
+	if v == "" || len(v) > 9 {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}
 
 // The pseudonymous baseline-telemetry lane (migration 0160; telemetry plan Step
 // 5.2, revised 2026-10-17). A machine proves possession of its cloud device key
@@ -79,6 +157,10 @@ type telemetryExchangeRequest struct {
 	DevicePublicKey string `json:"device_public_key"` // base64url, raw 32 bytes
 	Nonce           string `json:"nonce"`
 	Signature       string `json:"signature"` // base64url Ed25519 over telemetrySigningInput
+	// NoCreate asks the server not to register this device key if it has
+	// never seen it: a client reading or deleting its own data sets it, so
+	// asking never creates what it asks about (404 not_registered instead).
+	NoCreate bool `json:"no_create,omitempty"`
 }
 
 type telemetryExchangeResponse struct {
@@ -115,13 +197,30 @@ func (s *Server) handleTelemetryExchange(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusUnauthorized, "unauthorized", "device signature invalid")
 		return
 	}
+	// While the kill switch is engaged no new install is created: an install
+	// the server already holds may still exchange (to read, delete or revoke
+	// its data), but a new device key waits until telemetry resumes. A switch
+	// that cannot be read counts as engaged.
+	paused, perr := s.store.TelemetryPaused(ctx)
+	if perr != nil {
+		s.log.Error("cloudserver/api: telemetry kill switch", "err", perr)
+		paused = true
+	}
 	res, err := s.store.TelemetryExchange(ctx, store.TelemetryExchangeInput{
 		PublicKey:          pub,
 		RawNonce:           req.Nonce,
 		NewInstallsPerHour: s.telemetryNewInstallsPerHour,
+		NoCreate:           req.NoCreate || paused,
 		Now:                s.now(),
 	})
 	switch {
+	case errors.Is(err, store.ErrTelemetryInstallUnknown) && req.NoCreate:
+		writeErr(w, http.StatusNotFound, "not_registered", "this device key holds no telemetry install")
+		return
+	case errors.Is(err, store.ErrTelemetryInstallUnknown):
+		w.Header().Set("Retry-After", "3600")
+		writeErr(w, http.StatusServiceUnavailable, "telemetry_paused", "telemetry is paused; no new installs are created")
+		return
 	case errors.Is(err, store.ErrNonceInvalid):
 		writeErr(w, http.StatusUnauthorized, "nonce_invalid", "nonce invalid, expired, or already used")
 		return
@@ -137,11 +236,17 @@ func (s *Server) handleTelemetryExchange(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusInternalServerError, "internal", "exchange failed")
 		return
 	}
+	// The stored tier as it is with the lane off (the answer before the lane
+	// merged); read at the lane's ceiling with it on.
+	tier := res.Tier
+	if s.telemetryLane {
+		tier = s.telemetryCeiling(res.Tier)
+	}
 	writeJSON(w, http.StatusOK, telemetryExchangeResponse{
 		Token:           res.Token,
 		InstallID:       res.InstallID,
 		Thumbprint:      res.Thumbprint,
-		Tier:            res.Tier,
+		Tier:            tier,
 		ExpiresAt:       res.ExpiresAt.UTC().Format("2006-01-02T15:04:05Z07:00"),
 		ContractVersion: contract.Version,
 	})
@@ -305,7 +410,7 @@ func (s *Server) handleTelemetryIngest(w http.ResponseWriter, r *http.Request) {
 		s.refuseTelemetry(ctx, w, p.InstallID, "install_mismatch", len(raw), http.StatusForbidden, "envelope install_id does not match the token's install")
 		return
 	}
-	tier := contract.EffectiveTier(p.Tier)
+	tier := s.telemetryCeiling(p.Tier)
 	for i := range env.Events {
 		if !contract.TierAllows(tier, env.Events[i].Event) {
 			s.refuseTelemetry(ctx, w, p.InstallID, contract.ErrConsentMissing.Error(), len(raw), http.StatusForbidden,
@@ -353,6 +458,10 @@ func (s *Server) handleTelemetryConsent(w http.ResponseWriter, r *http.Request) 
 	var req telemetryConsentRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", "invalid JSON body")
+		return
+	}
+	if s.telemetryLane && contract.ValidTier(req.Tier) && !contract.TierCovers(s.telemetryMaxTier, req.Tier) {
+		writeErr(w, http.StatusForbidden, "tier_above_ceiling", "this server admits installs up to "+s.telemetryMaxTier)
 		return
 	}
 	purged, err := s.store.SetTelemetryTier(r.Context(), p.InstallID, req.Tier, req.DeepDigest)
@@ -430,6 +539,28 @@ func (s *Server) handleTelemetryRevoke(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"install_id": p.InstallID, "revoked": true})
 }
 
+// telemetryCeilingTier normalizes Options.TelemetryMaxTier: baseline unless
+// it names a contract tier.
+func telemetryCeilingTier(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" || !contract.ValidTier(v) {
+		return contract.TierBaseline
+	}
+	return contract.EffectiveTier(v)
+}
+
+// telemetryCeiling caps an install's stored tier at the server's ceiling
+// (as observer_reporter's ceiling): an install that consented higher under
+// another ceiling is read at this one. The ceiling is the lane's: with the
+// lane off the tier is the stored one, as before the lane merged.
+func (s *Server) telemetryCeiling(tier string) string {
+	tier = contract.EffectiveTier(tier)
+	if !s.telemetryLane || contract.TierCovers(s.telemetryMaxTier, tier) {
+		return tier
+	}
+	return s.telemetryMaxTier
+}
+
 // handleTelemetryConfig is the public posture read: the contract version the
 // server speaks and the highest tier it currently admits ("off" while the
 // operator kill switch is active). It returns no install data.
@@ -440,14 +571,24 @@ func (s *Server) handleTelemetryConfig(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "internal", "could not read the telemetry switch")
 		return
 	}
+	// With the lane off the answer is the one this route gave before the lane
+	// merged (deep, no features); the lane brings its ceiling and lists what
+	// it serves.
 	maxTier := contract.TierDeep
+	if s.telemetryLane {
+		maxTier = s.telemetryMaxTier
+	}
 	if paused {
 		maxTier = contract.TierOff
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		"contract_version": contract.Version,
 		"max_tier":         maxTier,
 		"paused":           paused,
 		"default_tier":     contract.TierBaseline,
-	})
+	}
+	if s.telemetryLane {
+		body["features"] = telemetryFeatures
+	}
+	writeJSON(w, http.StatusOK, body)
 }

@@ -350,6 +350,19 @@ type BoxRowFacts struct {
 	NetReadBack, IsoReadBack bool
 	// Connected: this machine holds the credential the row needs.
 	Connected bool
+	// Enabled: the row's driver is turned on on this machine (credential or not), so a
+	// refusal names it as turned on.
+	Enabled bool
+	// NotBuilt: the row is turned on but declares no box assessment duty (its client
+	// is not known to read a box's network and isolation back).
+	NotBuilt bool
+	// IsoFixed: the row makes boxes of one isolation class only, IsoName of rank
+	// IsoRank; AskIsoName and AskIsoRank are the weakest class the settings accept
+	// (box_min_isolation). A fixed class below the ask is refused before any box is
+	// made: every box the row made would be deleted at the read-back.
+	IsoFixed            bool
+	IsoRank, AskIsoRank int
+	IsoName, AskIsoName string
 	// MemoryMiB is the memory a box on this row will have (0 when the row does not
 	// say).
 	MemoryMiB int
@@ -397,6 +410,11 @@ type BoxSetupFacts struct {
 	// ReadErr is why the facts could not be read ("" when they were, or were not
 	// needed): a plan that needs them is refused with it, never planned blind.
 	ReadErr string
+	// ReviewErr is why the sandbox's secret list (the keys the model review needs) could
+	// not be read while the profiles could: a plan that holds the review step is
+	// refused with it, a plan that does not (tests, the app scan, a repository fetch)
+	// needs no key and is planned as usual.
+	ReviewErr string
 	// Run and Fetch are the two profiles.
 	Run, Fetch BoxProfileFact
 	// Review are the facts about each provider's key and review profile, by provider
@@ -415,6 +433,7 @@ const (
 	BoxRefusalSeveralRows    = "box_several_sandboxes"
 	BoxRefusalUnknownRow     = "box_unknown_sandbox"
 	BoxRefusalRowIneligible  = "box_sandbox_ineligible"
+	BoxRefusalIsoBelowMin    = "box_iso_below_min"
 	BoxRefusalNoSteps        = "box_no_steps"
 	BoxRefusalBadStep        = "box_bad_step"
 	BoxRefusalBadSubdir      = "box_bad_subdir"
@@ -449,10 +468,22 @@ const (
 func BoxEligibleRow(f BoxRowFacts) (ok bool, code, reason string) {
 	for _, r := range boxRowRules {
 		if !r.holds(f) {
-			return false, r.code, strings.ReplaceAll(r.say, "{row}", boxRowName(f))
+			return false, r.code, boxRowSay(r.say, f)
 		}
 	}
 	return true, "", ""
+}
+
+// boxRowWhyNot is the reason a row cannot run the box assessment, said of "it" so a
+// sentence can name the row first ("Daytona is turned on, but cannot run the box
+// assessment: it ..."); "" when it can.
+func boxRowWhyNot(f BoxRowFacts) (code, why string) {
+	for _, r := range boxRowRules {
+		if !r.holds(f) {
+			return r.code, boxRowSay(strings.Replace(r.say, "{row}", "it", 1), f)
+		}
+	}
+	return "", ""
 }
 
 func boxRowName(f BoxRowFacts) string {
@@ -470,6 +501,10 @@ var boxRowRules = []struct {
 	holds func(BoxRowFacts) bool
 	say   string
 }{
+	{
+		BoxRefusalRowIneligible, func(f BoxRowFacts) bool { return !f.NotBuilt },
+		"{row} is not one the box assessment runs on yet: Observer does not read back the network and isolation of its boxes. Use a sandbox the plan lists as able to run it.",
+	},
 	{
 		BoxRefusalRowIneligible, func(f BoxRowFacts) bool { return f.Remote },
 		"{row} runs boxes on this machine, and the box assessment is for a remote sandbox whose box the files are copied into; use a hosted row.",
@@ -495,9 +530,40 @@ var boxRowRules = []struct {
 		"{row} does not report the isolation a box really got, so it cannot be told that the box is as isolated as asked, and the box assessment will not run without that.",
 	},
 	{
+		BoxRefusalIsoBelowMin, func(f BoxRowFacts) bool { return !f.IsoFixed || f.IsoRank >= f.AskIsoRank },
+		"{row} makes {iso} boxes, weaker than the {ask} isolation the box assessment's minimum isolation setting asks for, so every box it made would be deleted before a file went in. Set that setting to {iso} in Settings to accept its boxes, or use a sandbox that makes {ask} boxes.",
+	},
+	{
 		BoxRefusalNotConnected, func(f BoxRowFacts) bool { return f.Connected },
 		"{row} is not connected on this machine (Terminals > Settings > Hosted sandboxes).",
 	},
+}
+
+// boxOneOf is "a", "a or b", "one of a, b or c".
+func boxOneOf(names []string) string {
+	switch len(names) {
+	case 0:
+		return "a hosted sandbox"
+	case 1:
+		return names[0]
+	case 2:
+		return names[0] + " or " + names[1]
+	}
+	return "one of " + strings.Join(names[:len(names)-1], ", ") + " or " + names[len(names)-1]
+}
+
+// boxRowSay fills a row rule's sentence for one row.
+func boxRowSay(say string, f BoxRowFacts) string {
+	iso, ask := boxIsoWord(f.IsoName), boxIsoWord(f.AskIsoName)
+	return strings.NewReplacer("{row}", boxRowName(f), "{iso}", iso, "{ask}", ask).Replace(say)
+}
+
+// boxIsoWord is an isolation class as a sentence says it.
+func boxIsoWord(class string) string {
+	if c := CleanText(class, 40); c != "" {
+		return c
+	}
+	return "unnamed"
 }
 
 // BoxPickRow chooses the row a run uses. want is the row id the person named ("" for
@@ -518,20 +584,34 @@ func BoxPickRow(rows []BoxRowFacts, want string) (BoxRowFacts, BoxGate) {
 		return BoxRowFacts{}, boxRefuse("B2", BoxRefusalUnknownRow, "The sandbox "+CleanText(want, 60)+" is not one this build offers.")
 	}
 	var fit []BoxRowFacts
-	var firstWhy, firstCode string
+	var firstCode string
+	var on, offered []string
 	for _, r := range rows {
-		if ok, code, why := BoxEligibleRow(r); ok {
+		if ok, _, _ := BoxEligibleRow(r); ok {
 			fit = append(fit, r)
-		} else if firstWhy == "" && r.Connected {
-			firstCode, firstWhy = code, why
+			continue
+		}
+		if !r.NotBuilt {
+			offered = append(offered, boxRowName(r))
+		}
+		if r.Enabled || r.Connected {
+			code, why := boxRowWhyNot(r)
+			if firstCode == "" {
+				firstCode = code
+			}
+			on = append(on, boxRowName(r)+" is turned on, but cannot run the box assessment: "+why)
 		}
 	}
 	switch len(fit) {
 	case 1:
 		return fit[0], BoxGate{OK: true}
 	case 0:
-		if firstWhy != "" {
-			return BoxRowFacts{}, boxRefuse("B2", firstCode, firstWhy)
+		if len(on) > 0 {
+			// Every turned-on row says its own reason and what to change.
+			return BoxRowFacts{}, boxRefuse("B2", firstCode, strings.Join(on, " "))
+		}
+		if len(offered) > 0 {
+			return BoxRowFacts{}, boxRefuse("B2", BoxRefusalNoRow, "No sandbox that can run the box assessment is turned on. Turn on and connect "+boxOneOf(offered)+" in Terminals > Settings > Hosted sandboxes, then plan again.")
 		}
 		return BoxRowFacts{}, boxRefuse("B2", BoxRefusalNoRow, "No sandbox that can run the box assessment is set up: connect a hosted sandbox row that can make a box with no network and report what it made (Terminals > Settings > Hosted sandboxes).")
 	}

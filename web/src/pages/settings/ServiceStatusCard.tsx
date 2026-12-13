@@ -3,7 +3,7 @@ import { RefreshCw } from "lucide-react";
 import { Button, Card, Select } from "@/components/primitives";
 import { apiReason, fetchJSON } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
-import { SERVICE_LOGS_PATH, SERVICE_STATUS_PATH, type ServiceCapture } from "@/lib/cliTwinsMisc";
+import { SERVICE_LOGS_PATH, SERVICE_STATUS_PATH, serviceManagerMissing, type ServiceCapture, type ServiceStatus } from "@/lib/cliTwinsMisc";
 
 // ServiceStatusCard - Settings > Health "Background service": the web twin of
 // `observer service status` and `observer service logs` (T18.3). Both are
@@ -11,12 +11,15 @@ import { SERVICE_LOGS_PATH, SERVICE_STATUS_PATH, type ServiceCapture } from "@/l
 // the daemon's own unit. Logs are read once per click, never followed;
 // `observer service logs -f` follows on the command line. Starting, stopping
 // and restarting stay on the command line: this page is served by that
-// daemon.
+// daemon. A machine with no service manager Observer can use (a daemon
+// started by hand, Windows outside WSL) is a normal state: the status read
+// says so with the reason, and the card offers no logs (v1.49.2 N5).
 
 const LINE_CHOICES = ["100", "200", "500", "1000"];
 
 export function ServiceStatusCard() {
-  const status = useApi<ServiceCapture>(SERVICE_STATUS_PATH);
+  const status = useApi<ServiceStatus>(SERVICE_STATUS_PATH);
+  const missing = serviceManagerMissing(status.data);
   const [lines, setLines] = useState("200");
   const [logs, setLogs] = useState<ServiceCapture | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,7 +50,15 @@ export function ServiceStatusCard() {
     >
       <div className="space-y-3 text-[12px]">
         {status.error && <p className="text-fg-3">{apiReason(status.error)}</p>}
-        {status.data && (
+        {missing && (
+          <div className="space-y-1">
+            <p className="text-fg-2">The daemon does not run as a background service on this machine.</p>
+            {status.data?.reason && (
+              <pre className="whitespace-pre-wrap break-words rounded-2 bg-bg-3 p-2 font-mono text-[10.5px] text-fg-3">{status.data.reason}</pre>
+            )}
+          </div>
+        )}
+        {status.data && !missing && (
           <div className="space-y-1">
             <div className="text-[11px] text-fg-3">
               <code className="font-mono">{status.data.command}</code>
@@ -58,14 +69,16 @@ export function ServiceStatusCard() {
             </pre>
           </div>
         )}
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="w-28">
-            <Select label="Log lines" value={lines} onChange={(e) => setLines(e.target.value)} options={LINE_CHOICES} />
+        {!missing && (
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="w-28">
+              <Select label="Log lines" value={lines} onChange={(e) => setLines(e.target.value)} options={LINE_CHOICES} />
+            </div>
+            <Button size="sm" variant="secondary" loading={busy} onClick={() => void readLogs()}>
+              Show logs
+            </Button>
           </div>
-          <Button size="sm" variant="secondary" loading={busy} onClick={() => void readLogs()}>
-            Show logs
-          </Button>
-        </div>
+        )}
         {err && (
           <p role="alert" className="text-danger">
             {err}

@@ -28,7 +28,8 @@ const (
 	VerbCredentialRevoked Verb = "credential.revoked" //nolint:gosec // G101: an audit verb name, not a credential
 	// VerbSessionStarted: a verified assertion minted a staff session.
 	VerbSessionStarted Verb = "session.started"
-	// VerbSessionEnded: a staff member signed out.
+	// VerbSessionEnded: a staff member signed out, or the operator ended
+	// their sessions (`observer-cloud staff end-sessions`).
 	VerbSessionEnded Verb = "session.ended"
 	// VerbAvailabilitySet: a staff member wrote an availability input.
 	VerbAvailabilitySet Verb = "availability.set"

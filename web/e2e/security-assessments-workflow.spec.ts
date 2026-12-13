@@ -227,7 +227,7 @@ test("the guardrails section names the kind it is for, and a tick is a consent t
 
 // ---------------------------------------------------------------- results
 
-test("Read report opens the report as plain text, says how many places were hidden, and closes on Escape with focus back on the button", async ({ page }) => {
+test("Read report opens the report as formatted text, says how many places were hidden, and closes on Escape with focus back on the button", async ({ page }) => {
   await mount(page);
   const row = runRow(page, ID.ptChecked);
   const button = row.getByRole("button", { name: "Read report" });

@@ -912,6 +912,31 @@ export async function downloadExport(exportId: string): Promise<void> {
 }
 
 /**
+ * signupAcceptanceNonce asks the server for the sign-up page's one-time
+ * acceptance nonce (POST /portal/auth/signup/acceptance). The server also
+ * sets it in an HttpOnly cookie; the start link carries it back as
+ * accept_nonce, and the server records the acceptance only when the two
+ * match. accept is the documents' list the page showed.
+ */
+export async function signupAcceptanceNonce(accept: string): Promise<string> {
+  const res = await fetch("/portal/auth/signup/acceptance", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ accept }),
+  });
+  if (!res.ok) {
+    throw await parseError(res);
+  }
+  const body = (await res.json()) as { accept_nonce?: string };
+  if (!body.accept_nonce) {
+    throw new ApiError(res.status, "invalid_response", "the server sent no sign-up nonce");
+  }
+  return body.accept_nonce;
+}
+
+/**
  * getAuthConfig probes the unauthenticated /portal/api/auth-config endpoint
  * so the sign-in page can render the deployment's actual auth surface
  * (WorkOS button, dev-auth form, or an honest "not enabled yet" notice)
@@ -2039,10 +2064,21 @@ export interface ConnectRequestView {
   client?: string;
   client_version?: string;
   project_name?: string;
-  /** target_ready says whether the chosen dashboard is active yet (sdk_key
-   * only; a new personal dashboard is set up after the approval). */
+  /** target_ready says whether the chosen dashboard is active yet, for any
+   * approved request with a target. An older server sends it for an SDK key
+   * only. false with no target_state when an answer could not read the
+   * dashboard's state (a GET answers a 5xx instead, read again by the wait). */
   target_ready?: boolean;
+  /** target_state is the chosen dashboard's state, sent with target_ready:
+   * "provisioning" while it is being set up (a new personal dashboard is
+   * set up after the approval, and its address answers 404 until then),
+   * "active", or "unavailable" for anything else (suspended, on its way
+   * out, a parked create). */
+  target_state?: ConnectTargetState;
 }
+
+/** ConnectTargetState is a connect target's state (target_state). */
+export type ConnectTargetState = "provisioning" | "active" | "unavailable";
 
 /** ConnectMachine is one recent approval on the account home. */
 export interface ConnectMachine {
@@ -2051,8 +2087,12 @@ export interface ConnectMachine {
   os: string;
   approved_at: string;
   target: ConnectTarget | null;
-  /** open_url opens the dashboard the machine connected to (server-built). */
+  /** open_url opens the dashboard the machine connected to (server-built),
+   * sent once that dashboard is active. */
   open_url?: string;
+  /** target_state is that dashboard's state (absent with no dashboard, or
+   * when the server could not read it). */
+  target_state?: ConnectTargetState;
 }
 
 /** ConnectHome is GET /portal/api/connect/machines. */

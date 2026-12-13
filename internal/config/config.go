@@ -2030,6 +2030,9 @@ func Default() Config {
 			AgentUpstreams:  map[string]string{OpenCodeZenLane: "https://opencode.ai/zen"},
 			ClientTokenFile: DefaultProxyClientTokenFile,
 			AppLanes:        ProxyAppLanesConfig{Budget: AppLaneBudgetEnforce, IncludeUsage: true},
+			// The keyless Zen pass-through, on as shipped (fork review
+			// ZEN-3 added the switch; the default is the operator's call).
+			ZenPassThrough: true,
 		},
 		Compression: CompressionConfig{
 			Shell: ShellConfig{

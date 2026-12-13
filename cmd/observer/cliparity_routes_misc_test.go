@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -106,10 +107,27 @@ func TestCLITwinServiceRoutes(t *testing.T) {
 	launchdAvailable = func() bool { return false }
 
 	systemdAvailable = func() bool { return false }
+	// No service manager is a normal state: the status read answers 200
+	// with available=false and the reason (v1.49.2 N5), never a 409 a
+	// browser logs as an error; the click-only logs read keeps the 409.
 	rr := httptest.NewRecorder()
 	serviceStatusHandler(rr, httptest.NewRequest("GET", "/api/service/status", nil))
-	if rr.Code != 409 || !strings.Contains(rr.Body.String(), "no_service_manager") {
+	var view map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &view); rr.Code != 200 || err != nil {
 		t.Fatalf("no systemd: %d %s", rr.Code, rr.Body.String())
+	}
+	if view["available"] != false || view["code"] != "no_service_manager" || !strings.Contains(fmt.Sprint(view["reason"]), "no supported service manager") {
+		t.Fatalf("no systemd: want available=false with the reason, got %s", rr.Body.String())
+	}
+	// A capture keeps the verb's fields flat beside available=true.
+	b, _ := json.Marshal(serviceStatusView{serviceCapture: serviceCapture{Command: "systemctl --user status x", Output: "ok", ExitCode: 3}, Available: true})
+	if got := string(b); got != `{"command":"systemctl --user status x","output":"ok","exit_code":3,"available":true}` {
+		t.Errorf("status shape: %s", got)
+	}
+	rr = httptest.NewRecorder()
+	serviceLogsHandler(rr, httptest.NewRequest("GET", "/api/service/logs", nil))
+	if rr.Code != 409 || !strings.Contains(rr.Body.String(), "no_service_manager") {
+		t.Fatalf("no systemd logs: %d %s", rr.Code, rr.Body.String())
 	}
 
 	systemdAvailable = func() bool { return true }

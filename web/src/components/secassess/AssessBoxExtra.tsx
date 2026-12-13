@@ -1,7 +1,8 @@
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Button, Input, Select } from "@/components/primitives";
 import {
   BOX_EXTRA_HOSTS_SETTING,
+  boxAppPrefill,
   boxExtraHostsWords,
   boxFetchWords,
   boxProfilesMissing,
@@ -10,6 +11,7 @@ import {
   boxReviewProvider,
   boxRunReachWords,
   boxRunsCode,
+  type BoxAppSuggestion,
   type BoxForm,
   type BoxPlan,
 } from "@/lib/secAssessBox";
@@ -87,6 +89,15 @@ export function BoxSourceSection({ box, form, set }: { box: BoxPlan; form: BoxFo
 export function BoxRunInputs({ box, steps, form, set }: { box: BoxPlan; steps: readonly string[]; form: BoxForm; set: BoxFormSetter }) {
   const tests = steps.includes("tests");
   const dast = steps.includes("dast");
+  // The plan's guess fills the app scan's fields the person has not typed in; a field they typed in is left alone.
+  const applied = useRef<BoxAppSuggestion | undefined>(undefined);
+  const guess = box.app;
+  useEffect(() => {
+    if (!dast) return;
+    const next = boxAppPrefill(form, guess, applied.current);
+    applied.current = guess;
+    if (next) set(next);
+  }, [dast, guess?.start, guess?.port]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!tests && !dast) return null;
   return (
     <section className="space-y-2" data-testid="assess-box-run-inputs">
@@ -108,6 +119,11 @@ export function BoxRunInputs({ box, steps, form, set }: { box: BoxPlan; steps: r
           <Input label="Command that starts the app" mono value={form.appStart ?? ""} placeholder="python3 app.py" autoComplete="off" spellCheck={false} onChange={(e) => set({ appStart: e.target.value })} data-testid="assess-box-app-start" />
           <Input label="Port it listens on" mono value={form.appPort ?? ""} placeholder="8000" inputMode="numeric" autoComplete="off" onChange={(e) => set({ appPort: e.target.value })} data-testid="assess-box-app-port" />
           <Input label="Path to start from (optional)" mono value={form.appPath ?? ""} placeholder="/" autoComplete="off" spellCheck={false} onChange={(e) => set({ appPath: e.target.value })} data-testid="assess-box-app-path" />
+          {guess?.from && (
+            <p className="m-0 text-[11.5px] text-fg-3 sm:col-span-2" data-testid="assess-box-app-from">
+              Filled in from {guess.from}. Change either field if the app starts another way.
+            </p>
+          )}
         </div>
       )}
       {boxRunsCode(steps) && (

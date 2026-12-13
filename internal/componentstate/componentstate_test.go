@@ -106,6 +106,30 @@ func TestResolveTable(t *testing.T) {
 			issueParts: []string{`"nope" is not a component`, `"also-nope" is not a component`},
 		},
 		{
+			name:       "a retired id beside another selection is named as retired and removed",
+			sec:        config.ComponentsConfig{Add: []string{"egress.aggregate-share", "codeintel"}, Remove: []string{"egress.aggregate-share"}},
+			compiled:   full,
+			active:     []string{"codeintel"},
+			issueParts: []string{`add: "egress.aggregate-share" was retired in v1.49.1`, `remove: "egress.aggregate-share" was retired in v1.49.1`, "the config upgrade removes it"},
+		},
+		{
+			name:       "a retired id that is the block's only selection is named as kept, with why",
+			sec:        config.ComponentsConfig{Add: []string{"egress.aggregate-share"}, Remove: []string{"egress.aggregate-share"}},
+			compiled:   full,
+			active:     []string{"codeintel"},
+			issueParts: []string{`add: "egress.aggregate-share" was retired in v1.49.1`, "the config upgrade keeps it because it is the block's only selection", "would change which modules run"},
+		},
+		{
+			// A whitespace-only distro makes the block configured
+			// (ComponentsConfig.Configured reads it untrimmed), so step 7
+			// removes the id, and the issue must say so (v1.49.2 R3-N4).
+			name:       "a retired id beside a whitespace-only distro is named as removed",
+			sec:        config.ComponentsConfig{Distro: "  ", Add: []string{"egress.aggregate-share"}},
+			compiled:   full,
+			active:     []string{"codeintel"},
+			issueParts: []string{`add: "egress.aggregate-share" was retired in v1.49.1`, "the config upgrade removes it"},
+		},
+		{
 			name:       "server ids are refused",
 			sec:        config.ComponentsConfig{Add: []string{"org.saml"}},
 			compiled:   full,
@@ -392,5 +416,27 @@ func TestNotActiveCarriesSettingsLink(t *testing.T) {
 	}
 	if line := s.RefusalLine("remote"); !strings.Contains(line, "`observer components add remote --yes`") {
 		t.Fatalf("refusal line does not name the command that applies: %s", line)
+	}
+}
+
+// TestRetiredIDsAreNotCalledUnknown: every retired component id, in either
+// list, is named as retired with its release, never as "not a component"
+// (v1.49.2 D2-8).
+func TestRetiredIDsAreNotCalledUnknown(t *testing.T) {
+	for _, id := range components.RetiredIDs() {
+		release, _ := components.Retired(id)
+		s := Resolve(config.ComponentsConfig{Add: []string{id}, Remove: []string{id}}, fullCompiled())
+		retired := 0
+		for _, is := range s.Issues {
+			if strings.Contains(is, "is not a component") {
+				t.Errorf("%s called unknown: %q", id, is)
+			}
+			if strings.Contains(is, "was retired in "+release) {
+				retired++
+			}
+		}
+		if retired != 2 {
+			t.Errorf("%s: %d retired issue(s), want 2 (add and remove): %q", id, retired, s.Issues)
+		}
 	}
 }

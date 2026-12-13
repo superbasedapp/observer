@@ -41,6 +41,7 @@ func TestJudgeRules(t *testing.T) {
 		class  string
 	}{
 		{"not_sent_invalid", Answer{Kind: AnswerNotSent, Reason: "build", Permanent: true}, ActionPark, "bad_intent"},
+		{"not_sent_soon", Answer{Kind: AnswerNotSent, Reason: "resolve:entitlements_not_issued", Soon: true}, ActionRetrySoon, "not_sent:resolve:entitlements_not_issued"},
 		{"not_sent", Answer{Kind: AnswerNotSent, Reason: "resolve"}, ActionRetry, "not_sent:resolve"},
 		{"transport", Answer{Kind: AnswerTransport, Reason: "timeout"}, ActionRetry, "transport:timeout"},
 		{"unverified", Answer{Kind: AnswerUnverified, Reason: "signature", Body: createOK, HTTPStatus: 200}, ActionRetry, "unverified:signature"},

@@ -5,6 +5,7 @@
 // firstRun.test.ts.
 
 import type { ToolWiring } from "./types";
+import { NO_CAPTURE_HERE } from "./daemonDashboard.ts";
 //
 // What the dialog shows is the daemon's own work made visible: the AI tools
 // found on this machine and how far the watcher's first pass over their
@@ -387,7 +388,7 @@ export function headline(d: FirstRunResponse): { headline: string; detail: strin
     case "not_running":
       return {
         headline: "The background watcher is not running here",
-        detail: "Start superbased with observer start to capture past and new sessions.",
+        detail: NO_CAPTURE_HERE,
       };
     default:
       return { headline: "Starting history capture", detail: `${found}${across} captured so far.` };

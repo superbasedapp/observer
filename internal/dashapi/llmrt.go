@@ -28,7 +28,32 @@ type LLMRT struct {
 	// job with it, so the daemon and a standalone dashboard that share one run
 	// record tell a live owner from a dead one. Nil: the platform has none.
 	StartToken func(pid int) (string, bool)
+	// SaveCredential keeps the credential a developer saved for one target in the
+	// OS keychain, under the slot the plan named, bound to the origin it was saved
+	// for. ClearCredential removes it. Both are plain strings across the seam and
+	// neither ever returns a value. Nil: this build keeps no credentials.
+	SaveCredential  func(slot string, c LLMRTCredential) error
+	ClearCredential func(slot string) error
 }
+
+// LLMRTCredential is a credential on its way into the keychain. Kind is "bearer",
+// "header" or "basic"; Origin is scheme://host:port the credential may be sent to.
+// It is never printed, logged, returned or written to a record: the dashboard
+// route hands it to SaveCredential and drops it.
+type LLMRTCredential struct {
+	Kind   string
+	Header string
+	User   string
+	Secret string
+	Origin string
+}
+
+// String shows the kind and nothing else, so a credential formatted by mistake
+// prints no value.
+func (c LLMRTCredential) String() string { return "credential(" + c.Kind + ")" }
+
+// GoString shows the kind and nothing else.
+func (c LLMRTCredential) GoString() string { return c.String() }
 
 // LLMRTFacts are the plain facts about this machine a plan reads.
 type LLMRTFacts struct {
@@ -51,6 +76,9 @@ type LLMRTFacts struct {
 	// KeyEnvSet says an environment variable is set and non-empty; it never
 	// returns the value.
 	KeyEnvSet func(name string) bool
+	// CredentialKind returns the kind word of the credential saved under a slot, ""
+	// when none is; it never returns a value. It is read live, never cached.
+	CredentialKind func(slot string) string
 }
 
 // LLMRTLane is one app lane of this machine.
@@ -73,6 +101,10 @@ type LLMRTRequest struct {
 	// KeyEnv is the NAME of the environment variable holding an app key ("" for a
 	// target that takes none).
 	KeyEnv string
+	// CredSlot is the slot of the credential saved for this target ("" for none).
+	// The sender reads it from the keychain at send time and sends it to the
+	// target's own origin only.
+	CredSlot string
 	// Method is "" or "POST", or "GET" for the two read-only status paths.
 	Method string
 	// Path is the full request path; Body the JSON body.

@@ -220,6 +220,50 @@ func TestDispatchOutcomes(t *testing.T) {
 	}
 }
 
+// TestDispatchSoonRefusalRetriesShortly: a typed refusal marked RetrySoon
+// (a new org's create whose first entitlements document is not stored yet,
+// NEWORG) keeps its class and is due again after hostapi.SoonRetryDelay, not
+// the exponential backoff; once the fast window is spent it backs off. A
+// refusal that is not marked keeps the backoff.
+func TestDispatchSoonRefusalRetriesShortly(t *testing.T) {
+	t.Parallel()
+	soon := &hostclient.ResolveError{Reason: "entitlements_not_issued", RetrySoon: true}
+	cases := []struct {
+		name     string
+		err      error
+		attempts int // the row's attempts before this one
+		class    string
+		delay    time.Duration
+	}{
+		{"soon, first attempt", soon, 0, "not_sent:resolve:entitlements_not_issued", hostapi.SoonRetryDelay},
+		{"soon, wrapped", fmt.Errorf("wrapped: %w", soon), 3, "not_sent:resolve:entitlements_not_issued", hostapi.SoonRetryDelay},
+		{"soon, window spent", soon, hostapi.SoonRetryAttempts, "not_sent:resolve:entitlements_not_issued", hostapi.Backoff(1, 0)},
+		{"not marked", &hostclient.ResolveError{Reason: "owner_identity_unavailable"}, 0, "not_sent:resolve:owner_identity_unavailable", hostapi.Backoff(1, 0)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ms := newMemStore()
+			ms.addOrg(provisioning(orgA))
+			ms.enqueue(must(t)(hostapi.CreateTenantIntent(orgA, "Acme")))
+			ms.rows[0].Attempts = tc.attempts
+			tr := &scripted{answer: func(hostclient.Host, hostapi.Request) hostapi.Answer {
+				return hostapi.Answer{Kind: hostapi.AnswerTransport, Reason: "unexpected_send"}
+			}}
+			if st, err := newDispatcher(t, ms, tr, resolver{err: tc.err}).DispatchOnce(context.Background()); err != nil || st.Retried != 1 {
+				t.Fatalf("DispatchOnce = %+v, %v", st, err)
+			}
+			row := ms.row(orgA)
+			if row.state != "pending" || row.errClass != tc.class || !row.nextAt.Equal(testNow.Add(tc.delay)) {
+				t.Fatalf("row state %q class %q due %s, want pending %q due now+%s", row.state, row.errClass, row.nextAt.Sub(testNow), tc.class, tc.delay)
+			}
+			if n := len(tr.requests()); n != 0 {
+				t.Fatalf("%d requests sent for an unresolved create", n)
+			}
+		})
+	}
+}
+
 // TestDispatchPerOrgOrder: a later intent of an org waits for the earlier
 // one; another org's intent is not held up.
 func TestDispatchPerOrgOrder(t *testing.T) {

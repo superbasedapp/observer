@@ -5,14 +5,30 @@
 // dashboard), the laptop-relay opt-in with its disclosure, the member's
 // hold-on-end preference, the last explicit check, and the member's own
 // held sessions (discard, fetch, and the resume command). It renders nothing
-// on a node the organization offers no gateway to. Every write goes through
+// on a node the organization offers no gateway to, and it asks for nothing
+// until the org-hosted OpenShell driver is selected: the daemon answers its
+// routes 404 while no hosted driver is active, which a default node showed
+// as a console error on every visit (v1.49.2 N5). Every write goes through
 // an owner-local route with the hosted panel's confirm token; no route
 // returns a grant handle or a token.
 
 import { useState } from "react";
 import { ConfirmButton, ErrorState, InlineLoading } from "@/components/primitives";
 import { fetchJSON } from "@/lib/api";
+import type { ComponentsView } from "@/lib/componentState";
 import { useApi } from "@/lib/useApi";
+
+/** ORG_SHELL_COMPONENT is the org-hosted OpenShell driver's component. */
+export const ORG_SHELL_COMPONENT = "terminals.sandbox.openshell-org";
+
+/** orgShellDriverSelected applies the daemon's opt-in rule
+ *  (sandboxDriverSelected) to the org-hosted OpenShell driver: a configured
+ *  [components] block with the driver active. A view not loaded yet selects
+ *  nothing, so the card never asks before it knows. */
+export function orgShellDriverSelected(view: ComponentsView | undefined): boolean {
+  if (!view || !view.configured) return false;
+  return view.components.some((c) => c.id === ORG_SHELL_COMPONENT && c.state === "active");
+}
 
 type Published = {
   FrontURL: string;
@@ -55,8 +71,8 @@ type HeldBox = {
   source: string;
 };
 
-export function SandboxOrgShellCard() {
-  const status = useApi<OrgShellStatus>("/api/terminal/sandbox/orgshell");
+export function SandboxOrgShellCard({ view }: { view: ComponentsView | undefined }) {
+  const status = useApi<OrgShellStatus>(orgShellDriverSelected(view) ? "/api/terminal/sandbox/orgshell" : null);
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState<string | null>(null);
 
@@ -78,6 +94,7 @@ export function SandboxOrgShellCard() {
     }
   }
 
+  if (!orgShellDriverSelected(view)) return null;
   if (status.loading && !status.data) return <InlineLoading label="Reading your organization's sandbox status" />;
   if (status.error && !status.data) return null; // no hosted driver active: nothing to show
   return <SandboxOrgShellView data={status.data} busy={busy} err={err} post={(p, b, k) => void post(p, b, k)} />;

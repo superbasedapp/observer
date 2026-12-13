@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"runtime"
 	"strings"
 
 	"github.com/marmutapp/superbased-observer/internal/boxexec"
@@ -174,6 +175,12 @@ func (s *boxSession) uploadBytes(ctx context.Context, dir string, files map[stri
 
 // fileSHA256Of hashes a local file.
 func fileSHA256Of(p string) (string, error) { return filehash.SHA256(p) }
+
+// boxHostIsBoxBuild says this machine's own scanner builds are the linux amd64 ones a
+// box runs, so a guided install here makes a program a box can use. It lives here, with
+// the box's core, because the Opengrep, Trivy and osv-scanner steps all read it and any
+// one of them may be compiled out.
+func boxHostIsBoxBuild() bool { return runtime.GOOS == "linux" && runtime.GOARCH == "amd64" }
 
 // boxFindingOf turns a normalized finding of a driver into what the seam carries:
 // a place, a rule and a level, and the closed reference ids; the finding's own text

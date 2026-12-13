@@ -81,7 +81,18 @@ func TestBoxWordsReadAsNoClearance(t *testing.T) {
 	d3.StopWhy, d3.Posture = BoxStopPostureRefused, &BoxPostureRecord{Network: "open", Code: BoxRefusalPostureNetwork, Reason: "wider than asked"}
 	d3.Steps = []BoxStepResult{{Step: BoxSAST, Status: BoxStatusNotRun, Reason: "posture_refused"}}
 	d4.BoxesDeleted, d4.BoxLeftover, d4.Interrupted, d4.Steps = false, true, true, []BoxStepResult{none}
-	for _, d := range []BoxDoc{d1, d2, d3, d4} {
+	// A run whose repository had files that were not unpacked: the report, and every
+	// sentence of that part, read as no clearance either.
+	d5 := base
+	u := NewBoxUnscanned(900, []BoxUnscannedFile{{Name: "a\\b", Why: BoxUnscannedBackslash}})
+	d5.Unscanned, d5.Steps = &u, []BoxStepResult{found, none}
+	BoxNoteUnscanned(d5.Steps, d5.Unscanned)
+	for _, why := range []string{BoxUnscannedControl, BoxUnscannedBackslash, BoxUnscannedTooLong, BoxUnscannedUnsafe, "future_reason"} {
+		add(BoxUnscannedWhy(why))
+	}
+	add(BoxUnscannedWords(u), BoxUnscannedWords(BoxUnscanned{Total: 1}), BoxUnscannedListNote(u), BoxUnscannedStepNote(1), BoxUnscannedStepNote(5))
+	add(BoxUnscannedSARIFText(u), BoxUnscannedSARIFText(BoxUnscanned{Total: 1}), BoxUnscannedSARIFText(threeUnscanned()), BoxUnscannedListNote(BoxUnscanned{Total: 5}))
+	for _, d := range []BoxDoc{d1, d2, d3, d4, d5} {
 		md := BoxReportMarkdown(d, nil)
 		// The finding's own text is the scanner's, not ours: screen the report with the
 		// finding lines removed.

@@ -31,7 +31,19 @@ func TestDecide(t *testing.T) {
 		{"sign-in unreadable, notice not recorded: the sign-in row decides", with(func(f *Facts) { f.SignInUnknown = true; f.NoticeRecorded = false }), false, "off", RuleSignInUnknown},
 		{"sign-in unreadable with a recorded consent: on", with(func(f *Facts) { f.SignInUnknown = true; f.ConsentTier = "baseline" }), true, "baseline", RuleOnByConsent},
 		{"notice not recorded: waits", with(func(f *Facts) { f.NoticeRecorded = false }), false, "off", RuleNoticePending},
-		{"notice not recorded, consent recorded: on", with(func(f *Facts) { f.NoticeRecorded = false; f.ConsentTier = "baseline" }), true, "baseline", RuleOnByConsent},
+		// A recorded consent does not stand for the current notice (v1.49.2
+		// review R2-M1): a 1.49.1 consent, signed in or not, at any tier,
+		// waits until this version's notice is recorded.
+		{"notice not recorded, consent recorded: waits", with(func(f *Facts) { f.NoticeRecorded = false; f.ConsentTier = "baseline" }), false, "off", RuleNoticePending},
+		{"signed in, consent recorded, notice not recorded: waits", with(func(f *Facts) { f.SignedIn = true; f.NoticeRecorded = false; f.ConsentTier = "baseline" }), false, "off", RuleNoticePending},
+		{"sign-in unreadable, consent recorded, notice not recorded: waits", with(func(f *Facts) { f.SignInUnknown = true; f.NoticeRecorded = false; f.ConsentTier = "baseline" }), false, "off", RuleNoticePending},
+		{"deep consent recorded, notice not recorded: waits", with(func(f *Facts) { f.Tier = "deep"; f.ConsentTier = "deep"; f.NoticeRecorded = false }), false, "off", RuleNoticePending},
+		{"enrichment consent recorded, notice not recorded: waits", with(func(f *Facts) { f.Tier = "enrichment"; f.ConsentTier = "enrichment"; f.NoticeRecorded = false }), false, "off", RuleNoticePending},
+		{"notice pending wins over a server pause of a consent", with(func(f *Facts) {
+			f.NoticeRecorded = false
+			f.ConsentTier = "baseline"
+			f.Server = ServerFacts{Checked: true, Ceiling: "off"}
+		}), false, "off", RuleNoticePending},
 		{"signed in and notice not recorded: the sign-in row decides", with(func(f *Facts) { f.SignedIn = true; f.NoticeRecorded = false }), false, "off", RuleSignedInNoConsent},
 		{"unsigned default with the notice recorded: on", base, true, "baseline", RuleOnByDefault},
 		{"unsigned, deep consent recorded: on at deep", with(func(f *Facts) { f.Tier = "deep"; f.ConsentTier = "deep" }), true, "deep", RuleOnByConsent},
@@ -40,6 +52,21 @@ func TestDecide(t *testing.T) {
 		{"deep with a baseline consent: off", with(func(f *Facts) { f.Tier = "deep"; f.ConsentTier = "baseline" }), false, "off", RuleAboveDefault},
 		{"signed in at deep without consent: the sign-in row decides", with(func(f *Facts) { f.Tier = "deep"; f.SignedIn = true }), false, "off", RuleSignedInNoConsent},
 		{"error tier is within the default: on", with(func(f *Facts) { f.Tier = "error" }), true, "error", RuleOnByDefault},
+		// The server's answers (v1.49.2, node e2e F3): after every local row.
+		{"server ceiling off pauses the default", with(func(f *Facts) { f.Server = ServerFacts{Checked: true, Ceiling: "off"} }), false, "off", RulePausedByServer},
+		{"server ceiling off pauses a recorded consent", with(func(f *Facts) { f.ConsentTier = "baseline"; f.Server = ServerFacts{Checked: true, Ceiling: "off"} }), false, "off", RulePausedByServer},
+		{"unknown server ceiling reads off: paused", with(func(f *Facts) { f.Server = ServerFacts{Checked: true, Ceiling: "loud"} }), false, "off", RulePausedByServer},
+		{"server ceiling deep keeps baseline", with(func(f *Facts) { f.Server = ServerFacts{Checked: true, Ceiling: "deep"} }), true, "baseline", RuleOnByDefault},
+		{"server ceiling baseline lowers a deep consent", with(func(f *Facts) {
+			f.Tier = "deep"
+			f.ConsentTier = "deep"
+			f.Server = ServerFacts{Checked: true, Ceiling: "baseline"}
+		}), true, "baseline", RuleOnByConsent},
+		{"server not asked: the local facts decide", with(func(f *Facts) { f.Server = ServerFacts{Ceiling: "off"} }), true, "baseline", RuleOnByDefault},
+		{"server stop answer stops", with(func(f *Facts) { f.Server = ServerFacts{Stopped: true} }), false, "off", RuleStoppedByServer},
+		{"a local off row wins over the server's answer", with(func(f *Facts) { f.Tier = "off"; f.Server = ServerFacts{Checked: true, Ceiling: "off"} }), false, "off", RuleTierOff},
+		{"notice pending wins over the server's answer", with(func(f *Facts) { f.NoticeRecorded = false; f.Server = ServerFacts{Stopped: true} }), false, "off", RuleNoticePending},
+		{"kill switch wins over the server's answer", with(func(f *Facts) { f.KillSwitch = true; f.Server = ServerFacts{Checked: true, Ceiling: "deep"} }), false, "off", RuleKillSwitch},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -153,5 +180,31 @@ func TestAdmits(t *testing.T) {
 		if AboveDefault(tier) != want {
 			t.Errorf("AboveDefault(%q) = %v", tier, !want)
 		}
+	}
+}
+
+// TestDecideLimited: Limited is set exactly when the server's ceiling lowers
+// the tier of an On decision.
+func TestDecideLimited(t *testing.T) {
+	base := Facts{Enabled: true, Tier: "deep", ConsentTier: "deep", NoticeRecorded: true}
+	for _, tc := range []struct {
+		name    string
+		server  ServerFacts
+		tier    string
+		limited bool
+	}{
+		{"not asked", ServerFacts{}, "deep", false},
+		{"ceiling deep", ServerFacts{Checked: true, Ceiling: "deep"}, "deep", false},
+		{"ceiling baseline", ServerFacts{Checked: true, Ceiling: "baseline"}, "baseline", true},
+		{"ceiling error", ServerFacts{Checked: true, Ceiling: "error"}, "error", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := base
+			f.Server = tc.server
+			d := Decide(f)
+			if !d.On || d.Tier != tc.tier || d.Limited != tc.limited {
+				t.Fatalf("Decide = %+v, want on tier=%s limited=%v", d, tc.tier, tc.limited)
+			}
+		})
 	}
 }

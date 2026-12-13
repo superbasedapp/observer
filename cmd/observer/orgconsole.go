@@ -354,33 +354,6 @@ var orgConsoleEnrolledURL = func() string {
 	return strings.TrimSpace(cfg.OrgClient.OrgServerURL)
 }
 
-// orgConsoleSessionOriginKey is the line of a session file that records
-// the origin of the org server the session was signed in at.
-const orgConsoleSessionOriginKey = "origin="
-
-// formatOrgConsoleSession is a session file's content: the cookie
-// (name=value), then the origin the session was signed in at.
-func formatOrgConsoleSession(cookie, origin string) string {
-	return cookie + "\n" + orgConsoleSessionOriginKey + origin + "\n"
-}
-
-// parseOrgConsoleSession reads a session file: its first line is the
-// cookie (name=value) and an origin= line the origin it was signed in at
-// ("" in a file an older CLI wrote, which records none).
-func parseOrgConsoleSession(b []byte) (cookie *http.Cookie, origin string, ok bool) {
-	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
-	name, value, found := strings.Cut(strings.TrimSpace(lines[0]), "=")
-	if !found || name == "" || value == "" {
-		return nil, "", false
-	}
-	for _, l := range lines[1:] {
-		if o, has := strings.CutPrefix(strings.TrimSpace(l), orgConsoleSessionOriginKey); has {
-			origin = o
-		}
-	}
-	return &http.Cookie{Name: name, Value: value}, origin, true //nolint:gosec // G124: a request cookie the CLI sends back; Secure, HttpOnly and SameSite are Set-Cookie attributes
-}
-
 // checkOrgConsoleCredentialOrigin is ORG-5 (GRD-4): the CLI sends a
 // credential (a stored console session or an org API token) only to the
 // origin its session was signed in at (recorded, "" for a token or a
@@ -445,18 +418,17 @@ func resolveOrgConsoleConn(fl *orgConsoleFlags) (orgConsoleConn, error) {
 		if p == "" {
 			return c, nil
 		}
-		b, err := os.ReadFile(p) //nolint:gosec // G304: the member's own session file
-		if err != nil {
+		if _, err := os.Stat(p); err != nil {
 			if fl.sessionFile != "" {
 				return c, usagef("--session-file: %v", err)
 			}
 			return c, nil // no credential: public routes still answer, the rest say 401
 		}
-		cookie, origin, ok := parseOrgConsoleSession(b)
-		if !ok {
-			return c, usagef("session file %s is not name=value", p)
+		sess, err := readOrgConsoleSession(p)
+		if err != nil {
+			return c, usagef("%v", err)
 		}
-		c.cookie, recorded, what = cookie, origin, "stored console session"
+		c.cookie, recorded, what = sess.Cookie(), sess.Origin, "stored console session"
 	}
 	if c.token != "" || c.cookie != nil {
 		if err := checkOrgConsoleCredentialOrigin(base, recorded, what); err != nil {
@@ -780,8 +752,10 @@ func remoteVerbFlags(cmd *cobra.Command) (value, boolean []string) {
 // newOrgConsoleLoginCmd is `org-console login`: a console session for this
 // CLI. On the local rail it signs in with email and password (POST
 // /api/org/local-login, the sign-in page's own call); for an SSO rail it
-// stores the session cookie of a browser sign-in (--cookie, from the
-// browser's cookie store), since OIDC/SAML sign-in is a browser redirect.
+// takes the session cookie of a browser sign-in (--cookie, from the
+// browser's cookie store), since OIDC/SAML sign-in is a browser redirect,
+// and stores the CLI's own session the org server swaps it for
+// (orgConsoleCookieLogin), or --device has the browser approve one.
 func newOrgConsoleLoginCmd() *cobra.Command {
 	fl := &orgConsoleFlags{}
 	var email, cookie, client string
@@ -795,7 +769,9 @@ func newOrgConsoleLoginCmd() *cobra.Command {
 			"                         session is yours (your role), never counts as a recent\n" +
 			"                         sign-in for step-up, and lasts at most a browser session.\n" +
 			"  --email --password-stdin  the local rail.\n" +
-			"  --cookie name=value    store a browser session cookie.\n\n" + dashExitCodesHelp,
+			"  --cookie name=value    a browser session cookie: the org server swaps it for\n" +
+			"                         a session of the CLI's own (the browser stays signed\n" +
+			"                         in), which cannot approve a CLI sign-in.\n\n" + dashExitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			out := fl.sessionFile
@@ -828,7 +804,7 @@ func newOrgConsoleLoginCmd() *cobra.Command {
 				if err != nil {
 					return orgConsoleUsage(cmd, err)
 				}
-				return writeOrgConsoleSession(cmd, out, name+"="+value, base)
+				return orgConsoleCookieLogin(cmd, base, out, name, value)
 			}
 			if email == "" || !passwordStdin {
 				return dashUsageError(cmd, "login needs --email and --password-stdin (local rail), or --cookie (SSO rail)")
@@ -846,7 +822,10 @@ func newOrgConsoleLoginCmd() *cobra.Command {
 			if err != nil {
 				return orgConsoleUsage(cmd, err)
 			}
-			body, _ := json.Marshal(map[string]string{"email": email, "password": pw}) //nolint:errchkjson // two strings
+			// "client": "cli" marks the session as the CLI's, so the org
+			// server never lets it approve a device sign-in (an older
+			// server ignores it).
+			body, _ := json.Marshal(map[string]string{"email": email, "password": pw, "client": "cli"}) //nolint:errchkjson // three strings
 			resp, hdr, err := orgConsoleCall(cmd.Context(), orgConsoleConn{base: base}, http.MethodPost, "/api/org/local-login", body)
 			if err != nil {
 				return dashCallFailed(cmd, err)
@@ -856,7 +835,7 @@ func newOrgConsoleLoginCmd() *cobra.Command {
 			}
 			for _, sc := range (&http.Response{Header: hdr}).Cookies() {
 				if strings.HasSuffix(sc.Name, "sbo_org_session") && sc.Value != "" {
-					if err := writeOrgConsoleSession(cmd, out, sc.Name+"="+sc.Value, base); err != nil {
+					if err := writeOrgConsoleSession(cmd, out, sc.Name, sc.Value, base, orgConsoleViaPassword); err != nil {
 						return err
 					}
 					return dashPrintFrom(cmd, resp, "", "the org server")
@@ -888,7 +867,7 @@ var orgConsoleDeviceSleep = func(ctx context.Context, d time.Duration) error {
 }
 
 // orgConsoleDeviceLogin is `org-console login --device` (L3): the org
-// server's device login (internal/orgserver/orgdevice_handlers.go). It starts
+// server's device login (internal/orgserver/orgdevice). It starts
 // a sign-in, prints the console page and code, polls until the member
 // approves or refuses it in the browser, and stores the console session the
 // server hands over once, like `login` does.
@@ -950,7 +929,7 @@ func orgConsoleDeviceLogin(cmd *cobra.Command, base, out, client string) error {
 				fmt.Fprintln(cmd.ErrOrStderr(), "observer: the org server's answer has no console session")
 				return exitErr(dashExitFailed)
 			}
-			if err := writeOrgConsoleSession(cmd, out, name+"="+value, base); err != nil {
+			if err := writeOrgConsoleSession(cmd, out, name, value, base, orgConsoleViaDevice); err != nil {
 				return err
 			}
 			b, _ := json.Marshal(map[string]string{ //nolint:errchkjson // strings
@@ -976,40 +955,65 @@ func orgConsoleDeviceLogin(cmd *cobra.Command, base, out, client string) error {
 	}
 }
 
-// writeOrgConsoleSession stores the session cookie 0600 with the origin of
-// base, the org server it was signed in at (ORG-5: the CLI sends the
-// session only there or to the enrolled org server).
-func writeOrgConsoleSession(cmd *cobra.Command, path, line, base string) error {
+// writeOrgConsoleSession stores the session: the cookie in the keystore,
+// the rest in path with the origin of base, the org server it was signed in
+// at (ORG-5: the CLI sends the session only there or to the enrolled org
+// server), and how it was obtained (orgconsole_sessionstore.go).
+func writeOrgConsoleSession(cmd *cobra.Command, path, name, value, base, via string) error {
 	origin, err := orgConsoleOrigin(base)
 	if err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "observer: %v\n", err)
 		return exitErr(dashExitFailed)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := writeOrgConsoleSessionStore(path, orgConsoleSession{CookieName: name, Value: value, Origin: origin, Via: via}); err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "observer: %v\n", err)
 		return exitErr(dashExitFailed)
 	}
-	if err := os.WriteFile(path, []byte(formatOrgConsoleSession(line, origin)), 0o600); err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "observer: %v\n", err)
-		return exitErr(dashExitFailed)
-	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "console session stored in %s\n", path)
+	fmt.Fprintf(cmd.ErrOrStderr(), "console session stored (the cookie in the %s keystore, the rest in %s)\n", openOrgConsoleKeystore(path).Backend(), path)
 	return nil
 }
 
-// newOrgConsoleLogoutCmd is `org-console logout`: forget the session file.
+// newOrgConsoleLogoutCmd is `org-console logout`: end this CLI's console
+// session at the org server, then forget it here (ORG-S2: before v1.49.2 it
+// only deleted the file and the session lived on at the server until it
+// expired). If the server cannot be reached the session is kept, so logout
+// can be run again; --local-only forgets it here anyway.
 func newOrgConsoleLogoutCmd() *cobra.Command {
-	var sessionFile string
+	fl := &orgConsoleFlags{}
+	var localOnly bool
 	cmd := &cobra.Command{
 		Use:   "logout",
-		Short: "Forget this CLI's console session",
+		Short: "Sign this CLI's console session out at the organization server and forget it",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			p := sessionFile
+			p := fl.sessionFile
 			if p == "" {
 				p = orgConsoleSessionPath()
 			}
-			if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if p == "" {
+				return dashUsageError(cmd, "no home directory for the session file; pass --session-file")
+			}
+			sess, err := readOrgConsoleSession(p)
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				fmt.Fprintln(cmd.ErrOrStderr(), "no console session stored")
+				return nil
+			case err != nil:
+				// Unreadable (not one the CLI wrote, or its secret is gone):
+				// nothing to send, so forget what is here.
+				if rerr := removeOrgConsoleSession(p, orgConsoleSessionRecordOf(p)); rerr != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "observer: %v\n", rerr)
+					return exitErr(dashExitFailed)
+				}
+				fmt.Fprintf(cmd.ErrOrStderr(), "observer: %v\nconsole session forgotten here; it could not be signed out at the server\n", err)
+				return nil
+			}
+			if !localOnly {
+				if code := orgConsoleRevokeOwnSession(cmd, fl, sess); code != 0 {
+					return exitErr(code)
+				}
+			}
+			if err := removeOrgConsoleSession(p, sess); err != nil {
 				fmt.Fprintf(cmd.ErrOrStderr(), "observer: %v\n", err)
 				return exitErr(dashExitFailed)
 			}
@@ -1017,8 +1021,100 @@ func newOrgConsoleLogoutCmd() *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&sessionFile, "session-file", "", "session file (default ~/.observer/org-console-session)")
+	cmd.Flags().StringVar(&fl.sessionFile, "session-file", "", "session file (default ~/.observer/org-console-session)")
+	cmd.Flags().StringVar(&fl.server, "server", "", "org server base URL (default: where the session was signed in)")
+	cmd.Flags().StringVar(&fl.configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
+	cmd.Flags().BoolVar(&localOnly, "local-only", false, "forget the session here without signing it out at the server (it then lasts until it expires)")
 	return cmd
+}
+
+// orgConsoleSessionRecordOf is the keystore record a session file at p
+// would use, for forgetting an unreadable one.
+func orgConsoleSessionRecordOf(p string) orgConsoleSession {
+	return orgConsoleSession{Record: orgConsoleSessionRecord(p)}
+}
+
+// orgConsoleRevokeOwnSession signs sess out at the org server it was
+// signed in at: it finds the session marked current in My profile >
+// Sessions (GET /api/org/me/sessions) and ends it (DELETE
+// /api/org/me/sessions/{id}). It returns 0 when the session is ended or was
+// already over (401), or the exit code to stop with: the session is then
+// kept, so logout can run again.
+func orgConsoleRevokeOwnSession(cmd *cobra.Command, fl *orgConsoleFlags, sess orgConsoleSession) int {
+	base := fl.server
+	if base == "" {
+		base = sess.Origin
+	}
+	if base == "" {
+		base = orgConsoleEnrolledURL()
+	}
+	if base == "" {
+		fmt.Fprintln(cmd.ErrOrStderr(), "observer: the session records no org server and this machine is not enrolled; pass --server, or --local-only to forget it here")
+		return dashExitUsage
+	}
+	probe := &orgConsoleFlags{server: base, configPath: fl.configPath}
+	b, err := orgConsoleBase(probe)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "observer: %v\n", err)
+		return dashExitUsage
+	}
+	if err := checkOrgConsoleCredentialOrigin(b, sess.Origin, "stored console session"); err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "observer: %v\n", err)
+		return dashExitUsage
+	}
+	conn := orgConsoleConn{base: b, cookie: sess.Cookie()}
+	ctx := cmd.Context()
+	keep := func(why string) int {
+		fmt.Fprintf(cmd.ErrOrStderr(), "observer: %s; the session is kept: run logout again, or pass --local-only to forget it here (it then lasts at the server until it expires)\n", why)
+		return dashExitUpstream
+	}
+	resp, _, err := orgConsoleCall(ctx, conn, http.MethodGet, "/api/org/me/sessions", nil)
+	if err != nil {
+		return keep(err.Error())
+	}
+	if resp.Status == http.StatusUnauthorized {
+		fmt.Fprintln(cmd.ErrOrStderr(), "the session had already ended at the server")
+		return 0
+	}
+	if resp.Status != http.StatusOK {
+		return keep(fmt.Sprintf("the org server answered %d to the session list", resp.Status))
+	}
+	var list struct {
+		Sessions []struct {
+			ID      string `json:"id"`
+			Current bool   `json:"current"`
+		} `json:"sessions"`
+	}
+	if json.Unmarshal(resp.Body, &list) != nil {
+		return keep("the org server's session list is not readable")
+	}
+	id := ""
+	for _, row := range list.Sessions {
+		if row.Current {
+			id = row.ID
+		}
+	}
+	if id == "" {
+		// A session from before the server kept a list: only "sign out
+		// everywhere" ends it.
+		fmt.Fprintln(cmd.ErrOrStderr(), "the org server does not list this session, so it cannot be signed out on its own; it lasts until it expires (sign out everywhere: `observer org-console me sessions revoke-others --yes`)")
+		return 0
+	}
+	resp, _, err = orgConsoleCall(ctx, conn, http.MethodDelete, "/api/org/me/sessions/"+url.PathEscape(id), nil)
+	if err != nil {
+		return keep(err.Error())
+	}
+	switch resp.Status {
+	case http.StatusOK, http.StatusNotFound, http.StatusUnauthorized:
+	default:
+		return keep(fmt.Sprintf("the org server answered %d to the sign-out", resp.Status))
+	}
+	msg := "signed out at the org server"
+	if sess.Via == orgConsoleViaCookie {
+		msg += " (it was the browser session you copied the cookie from, so that browser is signed out too)"
+	}
+	fmt.Fprintln(cmd.ErrOrStderr(), msg)
+	return 0
 }
 
 // newOrgConsoleRoutesCmd is `org-console routes`: the parity table.

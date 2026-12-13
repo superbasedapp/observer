@@ -25,8 +25,9 @@ import (
 // (osvdb.RecordConsent) and the same gate the daemon walks
 // (depsDownloadGate).
 
-// scannerDBDash returns the seam for the config at configPath.
-func scannerDBDash(configPath string, database *sql.DB) *dashapi.ScannerDB {
+// scannerDBDash returns the seam for the config at configPath; ctx is the daemon's
+// root context, which a background install (osv-scanner's) runs under.
+func scannerDBDash(ctx context.Context, configPath string, database *sql.DB) *dashapi.ScannerDB {
 	open := func() (*depsScanEnv, bool, error) {
 		cfg, err := config.Load(config.LoadOptions{GlobalPath: configPath})
 		if err != nil {
@@ -42,7 +43,7 @@ func scannerDBDash(configPath string, database *sql.DB) *dashapi.ScannerDB {
 		e.remoteConsent, e.remotePrivate = osvdb.ReadRemoteConsent(dir, depsRecordKey(dir)), osvdb.ReadRemotePrivateConsent(dir, depsRecordKey(dir))
 		e.configPath, e.logger = configPath, slog.Default()
 		if database != nil {
-			if lk := managedTenancyLookup(store.New(database)); lk != nil {
+			if lk := codeSecurityManagedLookup(store.New(database)); lk != nil {
 				e.managed = lk()
 			}
 		}
@@ -158,6 +159,12 @@ func scannerDBDash(configPath string, database *sql.DB) *dashapi.ScannerDB {
 			return acceptTrivyDBDash(e)
 		}
 	}
+	// osv-scanner's guided install (v1.49.2, D-766 lifted).
+	var managed func() bool
+	if database != nil {
+		managed = codeSecurityManagedLookup(store.New(database))
+	}
+	wireOSVScannerDash(ctx, seam, managed)
 	return seam
 }
 

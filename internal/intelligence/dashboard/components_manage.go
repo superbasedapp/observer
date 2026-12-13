@@ -321,7 +321,7 @@ func (s *Server) componentsOr503(w http.ResponseWriter) ComponentsService {
 	if s.opts.Components == nil {
 		writeJSONStatus(w, http.StatusServiceUnavailable, map[string]string{
 			"error":   "components_unavailable",
-			"message": "This dashboard has no component service. Run `observer components` from a terminal, or open the dashboard of `observer start`.",
+			"message": unavailableHereWords("Component changes", "runs without the component service"),
 		})
 		return nil
 	}

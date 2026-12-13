@@ -49,7 +49,8 @@ func TestToolDoctorRunsTheInjectedBuilder(t *testing.T) {
 }
 
 // TestToolDoctorRefusals: only a registry tool id runs, only on GET; a build
-// without the seam says so with the CLI command; a builder error is honest.
+// without the seam names the dashboard to open (never a command, v1.49.2); a
+// builder error is honest.
 func TestToolDoctorRefusals(t *testing.T) {
 	server := newServerWithFakeExec(t, newFakeExec(&fakeExecResult{}))
 	get := func(path string) *httptest.ResponseRecorder {
@@ -57,8 +58,10 @@ func TestToolDoctorRefusals(t *testing.T) {
 		server.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, path, nil))
 		return rr
 	}
-	if rr := get("/api/health/doctor/tool?tool=cursor"); rr.Code != http.StatusNotImplemented || !strings.Contains(rr.Body.String(), "observer doctor cursor") {
+	if rr := get("/api/health/doctor/tool?tool=cursor"); rr.Code != http.StatusNotImplemented {
 		t.Fatalf("nil seam = %d %s", rr.Code, rr.Body.String())
+	} else {
+		checkUnavailableWords(t, "nil seam", rr.Body.String())
 	}
 	called := false
 	server.opts.ToolDoctor = func(context.Context, config.Config, *sql.DB, string) (diag.Report, error) {

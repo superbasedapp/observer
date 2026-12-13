@@ -22,6 +22,22 @@
 # Under `latest`, a version older than the current `latest` fails before it is
 # published: a re-run of an old release never moves `latest` back.
 # Appends a table to $GITHUB_STEP_SUMMARY when that is set.
+#
+# A failed publish is tried again, per package, after each wait of
+# NPM_PUBLISH_RETRY_WAITS (seconds, default "30 120 300": four attempts over
+# about eight minutes; v1.49.2 D2-12). --provenance signs through Sigstore
+# (Fulcio, then the Rekor transparency log) before the upload, so an attempt
+# that failed there published nothing, and a Rekor outage is the failure this
+# is for. Between attempts the registry is asked again: the same bytes mean
+# the publish went through after all, different bytes fail as above. A
+# refusal no wait changes (npm error code E401, E403, E404, ENEEDAUTH or
+# EOTP: no trusted publisher, no permission) is not retried. When every
+# attempt failed the script fails, nothing after the package is published,
+# and re-running the job resumes at it. One refusal is asked about again:
+# npm's "cannot publish over" says the registry holds the version, so when
+# npm view does not show it yet it is asked again after each wait of
+# NPM_VIEW_LAG_WAITS (default "10 30 60"), and the same bytes count as
+# published (v1.49.2 review NIT 2).
 set -euo pipefail
 
 [ $# -eq 3 ] || { echo "usage: scripts/publish-npm.sh <dir> <observer|sdk> <dist-tag>" >&2; exit 2; }
@@ -40,6 +56,69 @@ integrity() {
 }
 # newer A B: A is a strictly newer version than B.
 newer() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }
+
+read -r -a waits <<< "${NPM_PUBLISH_RETRY_WAITS-30 120 300}"
+for w in "${waits[@]}"; do
+  [[ "${w}" =~ ^[0-9]+$ ]] || { echo "publish-npm.sh: NPM_PUBLISH_RETRY_WAITS: ${w} is not a number of seconds" >&2; exit 2; }
+done
+# How long to wait for npm view to show a version npm says it holds.
+read -r -a view_waits <<< "${NPM_VIEW_LAG_WAITS-10 30 60}"
+for w in "${view_waits[@]}"; do
+  [[ "${w}" =~ ^[0-9]+$ ]] || { echo "publish-npm.sh: NPM_VIEW_LAG_WAITS: ${w} is not a number of seconds" >&2; exit 2; }
+done
+log=$(mktemp)
+trap 'rm -f "${log}"' EXIT
+
+# publish NAME VERSION FILE WANT: npm publish with the bounded retries above;
+# 0 once the registry holds WANT for NAME@VERSION.
+publish() {
+  local name=$1 version=$2 file=$3 want=$4 attempt=0 rc have w
+  while :; do
+    attempt=$((attempt + 1))
+    rc=0
+    npm publish "${file}" --access public --tag "${dist_tag}" --provenance </dev/null 2>&1 | tee "${log}" || rc=$?
+    [ "${rc}" -ne 0 ] || return 0
+    have=$(npm view "${name}@${version}" dist.integrity 2>/dev/null </dev/null || true)
+    if [ "${have}" = "${want}" ]; then
+      echo "::notice::npm publish of ${name}@${version} exited ${rc}, but npm holds these exact bytes: published."
+      return 0
+    fi
+    # npm refuses a version the registry already holds ("cannot publish
+    # over"), and npm view can lag behind that: an earlier attempt landed
+    # but exited non-zero, and the view still answered empty. Ask the view
+    # again for a while before calling the refusal a failure.
+    if [ -z "${have}" ] && grep -q 'cannot publish over' "${log}"; then
+      for w in "${view_waits[@]}"; do
+        echo "::notice::npm says ${name}@${version} is already published, but npm view does not show it yet; asking again in ${w}s."
+        sleep "${w}"
+        have=$(npm view "${name}@${version}" dist.integrity 2>/dev/null </dev/null || true)
+        [ -z "${have}" ] || break
+      done
+      if [ "${have}" = "${want}" ]; then
+        echo "::notice::npm publish of ${name}@${version} exited ${rc}, but npm holds these exact bytes: published."
+        return 0
+      fi
+      if [ -z "${have}" ]; then
+        echo "::error::npm says ${name}@${version} is already published, but npm view still does not show it. Nothing after it was published; re-run the job once npm view shows it (the same bytes are skipped)."
+        return 1
+      fi
+    fi
+    if [ -n "${have}" ]; then
+      echo "::error::${name}@${version} is on npm with DIFFERENT bytes after a failed publish (npm ${have}, release ${want}). Nothing after it was published."
+      return 1
+    fi
+    if grep -Eq 'code (E401|E403|E404|ENEEDAUTH|EOTP)\b' "${log}"; then
+      echo "::error::npm refused ${name}@${version} (attempt ${attempt}); a retry cannot change that. Nothing after it was published."
+      return 1
+    fi
+    if [ "${attempt}" -gt "${#waits[@]}" ]; then
+      echo "::error::npm publish of ${name}@${version} failed ${attempt} time(s); nothing after it was published. Provenance is signed through Sigstore before the upload, so the failed attempts published nothing: re-run the job once Sigstore answers (status.sigstore.dev)."
+      return 1
+    fi
+    echo "::warning::npm publish of ${name}@${version} failed (attempt ${attempt}, exit ${rc}); trying again in ${waits[attempt - 1]}s. Nothing was published: provenance is signed before the upload."
+    sleep "${waits[attempt - 1]}"
+  done
+}
 
 {
   echo "## npm: the ${kind} packages"
@@ -74,6 +153,9 @@ while IFS=$'\t' read -r name version file k <&3; do
       exit 1
     fi
   fi
-  npm publish "${file}" --access public --tag "${dist_tag}" --provenance </dev/null
+  if ! publish "${name}" "${version}" "${file}" "${want}"; then
+    echo "| \`${name}\` | ${version} | NOT published: see the log |" >> "${summary}"
+    exit 1
+  fi
   echo "| \`${name}\` | ${version} | published under \`${dist_tag}\` |" >> "${summary}"
 done 3< plan.tsv

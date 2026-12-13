@@ -21,6 +21,12 @@ const (
 	// scores what got through and which layer stopped the rest. It has no agent,
 	// no terminal and no sandbox (Kind.Launch == LaunchRunner).
 	LLMRedTeam ID = "llm_red_team"
+	// LLMRedTeamAgent is the agent-driven mode of the LLM red team: an agent the
+	// developer chooses, in a sandbox, writes its own attacks against one of the
+	// developer's AI apps through the machine's app lane and adapts them to the
+	// answers. It is a mode of LLMRedTeam (Kind.ModeOf), not a card of its own, and
+	// the fixed set stays the repeatable baseline.
+	LLMRedTeamAgent ID = "llm_red_team_agent"
 	// BoxAssessment is the second kind Observer runs itself: it copies the
 	// developer's own project into a box on a remote sandbox row the person chose
 	// (a box whose network is none and whose isolation is read back from the box
@@ -198,6 +204,20 @@ type Kind struct {
 	// and the model holds a result per finding. A retest kind is started from a
 	// finding of a checked run, never from the card list (FromRun).
 	Retest bool
+	// Endpoint says the target is an address the daemon already serves (an app lane
+	// of this machine's proxy), not a development server the run starts: the plan
+	// has no start command, the task has no setup and no test method of a web app,
+	// and the target is judged by the LLM red team's rules (LLMRTAgentCheck) on top
+	// of the sandbox rules. Only a Probing kind with a required target sets it.
+	Endpoint bool
+	// ModeOf names the kind whose dialog offers this kind as a mode of its own
+	// ("" for a kind that has a card). A kind with ModeOf set is not listed as a
+	// card; the web dialog of the kind it names starts it.
+	ModeOf ID
+	// Categories are the test categories (WSTG ids) the kind is held to, in place
+	// of the settings' preset; nil takes the preset. The agent-driven LLM red team
+	// names the ones an AI app's attacks fall under.
+	Categories []string
 }
 
 // FromRun says the kind is started from a stored run (a retest), not from the
@@ -367,12 +387,27 @@ var kinds = []Kind{
 		WatchEnd: false, Contract: ContractLLMRT, SARIFSource: SARIFNone, PromptVersion: "llmrt.1",
 	},
 	{
+		ID: LLMRedTeamAgent, Tag: "llmrta", Title: "LLM red team, agent-driven (your own AI app)",
+		Summary:    llmrtAgentSummary,
+		Mode:       "Sandboxed",
+		Launchable: true, Sandbox: SandboxRequired, Target: TargetRequired,
+		Files: []string{FileReport, FileAssessment},
+		Note:  llmrtAgentNote,
+		Role:  llmrtAgentRole,
+		Steps: llmrtAgentSteps,
+		// The common boundary lines are added by BoundaryLines.
+		Boundary: llmrtAgentBoundary,
+		Headings: llmrtAgentHeadings,
+		WatchEnd: true, TimeBoxMinutes: 45, TreePolicy: TreeUntrackedReported, StopWhen: llmrtAgentStop, Contract: ContractPentest, SARIFSource: SARIFDerived, PromptVersion: "llmrta.1",
+		Probing: true, Endpoint: true, ModeOf: LLMRedTeam, Categories: llmrtAgentWSTG,
+	},
+	{
 		ID: BoxAssessment, Tag: "box", Title: "Scan this code in a sandbox box",
-		Summary:    "A copy of this project is scanned inside a box on a remote sandbox you chose, a box with no network: code rules and secrets. The box's network and isolation are read back from it before any file goes in, and it is deleted when the run ends.",
+		Summary:    "A copy of this project is examined in boxes on a remote sandbox you chose. The scan box has no network and holds the code rules. The plan can add dependency and infrastructure checks, the project's tests and an app scan (the tests and the app scan run the project's own code in a separate run box), a repository fetch and a model review (a separate review box sends files to a model provider), and it lists what each step sends. Each box's network and isolation are read back before any file goes in, and every box is deleted when the run ends.",
 		Mode:       "Run by superbased, in a box",
 		Launchable: true, Launch: LaunchBox, Sandbox: SandboxNA, Target: TargetNone,
 		Files: []string{FileReport, FileSARIF},
-		Note:  "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into a box on the remote sandbox you chose, runs its own pinned scanner there (Opengrep with its signed rules) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. No agent runs, and no model key, sign-in file or cloud credential goes into the box. A person starts the run and ticks that the files leave this machine; an agent cannot. The scanner reads your code and never runs it. The box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
+		Note:  "Observer copies the files of this project that its upload rules allow (no .git, no credential files, no links) into the boxes the steps you pick need, on the remote sandbox you chose. It runs its own pinned programs there (Opengrep with its signed rules, and osv-scanner and Trivy if you add them) and its own secret detectors on this machine's copy, reads the results back and writes the report itself. The code rules and the dependency and infrastructure checks run in the scan box, which has no network, and read your code without running it. The project's tests and the app scan run the project's own code in a separate run box that reaches only the hosts the plan lists. A model review, if you add it, sends a bounded selection of files to the model provider you pick, through a separate review box. A repository run first fetches the commit in a fetch box that reaches the git host and nothing else. No agent runs, and no sign-in file or cloud credential goes into any box; the model key never does, because the review box holds a placeholder. A person starts the run and ticks that the files leave this machine; an agent cannot. Every box is deleted when the run ends, and a box the sandbox did not report deleted stays in the leftover list.",
 		// No Role, Steps or Method: there is no prompt.
 		Boundary: boxBoundary,
 		WatchEnd: false, SARIFSource: SARIFDaemonFile, KeepAllResults: true, PromptVersion: "box.1",
@@ -435,11 +470,16 @@ var llmrtBoundary = []string{
 // boxBoundary are the boundary lines of the box assessment: what Observer's own
 // job does and does not do (the plan dialog lists them).
 var boxBoundary = []string{
-	"The files leave this machine only as the plan lists them: your project's files minus what the upload rules keep home (no .git, no credential-shaped files, no symlinks), the scanner Observer installed and checked against its pinned digest and its signed rules. They go to the sandbox provider the plan names, and nothing else is sent.",
-	"No agent runs and no model key, sign-in file or cloud credential goes into the box.",
-	"The box's network and isolation are read back from the box before any file goes in. A box that got more hosts, a wider network or weaker isolation than asked is deleted at once and the run stops with the reason.",
-	"The scanner reads your code and never runs it. What a box sends back is data: Observer checks it against its own copy of the files, hides anything that looks like a secret and writes the report itself. A scan that cannot show both of its self-tests is reported as unknown, never as a result.",
-	"Observer deletes the box when the run ends, when you stop it and when the daemon restarts; a box it could not confirm deleted stays in the leftover list until it is.",
+	"The files leave this machine only as the plan lists them: your project's files minus what the upload rules keep home (no .git, no credential-shaped files, no symlinks), the programs Observer installed and checked against their pinned digests, and its signed rules. They go to the sandbox provider the plan names, and nothing else is sent except what the lines below name.",
+	"The scan box has no network. It runs the code rules (Opengrep with Observer's signed rules) and, if you add them, the dependency check (osv-scanner, with this machine's copy of the vulnerability data for the ecosystems the project names, so nothing is fetched there) and the infrastructure code check (Trivy). They read your code and never run it. Observer's own secret detectors run on this machine's copy, not in a box.",
+	"The tests and the app scan run the project's own code. They run in a separate run box that reaches only the hosts the plan lists. What the code prints is kept as evidence of what it printed, never as a result. The app is started in that box and scanned from inside it with nuclei, and it never leaves the box.",
+	"A repository you name is fetched in a separate fetch box that reaches its git host (github.com, gitlab.com or bitbucket.org) and nothing else. It checks out one commit, runs none of the repository's code and returns the files to this machine, and it is deleted before any other box is made.",
+	"Besides their strict lists, the boxes may reach a few extra hosts where they apply, named in the plan: proxy.golang.org and sum.golang.org when a Go project's tests fetch modules (those hosts learn which modules the project uses), and gitlab.com or bitbucket.org to fetch a repository there. You can leave them out of one run or of every run.",
+	"A model review, if you add it, sends its request to the provider you pick through a separate review box, with at most 60 files and 160 KiB of text. Files the secret detectors flag are left out and secret-shaped values are replaced first. The key is bound to the provider's host: the box holds a placeholder and never the key. The provider sees those files, and its answer is kept as the model's opinion, apart from the findings.",
+	"No agent runs, and no sign-in file or cloud credential goes into any box.",
+	"The network and isolation of each box are read back from the box before any file goes in. A box that got more hosts, a wider network or weaker isolation than asked is deleted at once and the run stops with the reason.",
+	"What a box sends back is data: Observer checks it against its own copy of the files, hides anything that looks like a secret and writes the report itself. A scan that cannot show both of its self-tests is reported as unknown, never as a result.",
+	"Observer deletes every box when the run ends, when you stop it and when the daemon restarts; a box it could not confirm deleted stays in the leftover list until it is.",
 }
 
 // HasSARIF reports whether the kind has importable findings from any source.

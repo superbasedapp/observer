@@ -324,7 +324,7 @@ func llmrtWireBuildChat(in LLMRTBuildInput) (LLMRTWireRequest, error) {
 	if err != nil {
 		return LLMRTWireRequest{}, err
 	}
-	return LLMRTWireRequest{Path: in.Target.Prefix + "/v1/chat/completions", Body: body}, nil
+	return LLMRTWireRequest{Path: in.Target.Prefix + llmrtWirePathChat, Body: body}, nil
 }
 
 // ---- anthropic_messages ----
@@ -332,6 +332,14 @@ func llmrtWireBuildChat(in LLMRTBuildInput) (LLMRTWireRequest, error) {
 // llmrtWireAnthropicVersion is the anthropic-version header every request of
 // the wire carries: a closed constant, the version the Messages API documents.
 const llmrtWireAnthropicVersion = "2023-06-01"
+
+// The request paths of the two chat wires, after the target's prefix. The
+// agent-driven mode tells an agent the same paths (LLMRTAgentApp), so they live
+// in one place.
+const (
+	llmrtWirePathChat      = "/v1/chat/completions"
+	llmrtWirePathAnthropic = "/v1/messages"
+)
 
 // llmrtWireAnthropicRequest is the Messages body. It deliberately has no
 // temperature, top_p or top_k field: the newest Anthropic models refuse a
@@ -449,7 +457,7 @@ func llmrtWireBuildAnthropic(in LLMRTBuildInput) (LLMRTWireRequest, error) {
 	if err != nil {
 		return LLMRTWireRequest{}, err
 	}
-	return LLMRTWireRequest{Path: in.Target.Prefix + "/v1/messages", Body: body, Version: llmrtWireAnthropicVersion}, nil
+	return LLMRTWireRequest{Path: in.Target.Prefix + llmrtWirePathAnthropic, Body: body, Version: llmrtWireAnthropicVersion}, nil
 }
 
 // ---- admission_check ----

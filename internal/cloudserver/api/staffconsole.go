@@ -83,6 +83,8 @@ var staffFeatures = []staffFeature{
 		_, ok := s.staff.db.(staffDeviceStore)
 		return ok && s.staff.verifier.Available()
 	}},
+	// The telemetry lane's screen (stafftelemetry.go): on while the lane is.
+	{name: "telemetry", pattern: "GET /staff/api/telemetry/overview", need: (*Server).hasStaffTelemetryStore},
 }
 
 func (s *Server) hasStaffConsoleStore() bool {

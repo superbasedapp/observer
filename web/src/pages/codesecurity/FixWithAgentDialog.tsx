@@ -160,6 +160,11 @@ export function FixWithAgentDialog({
                   Next you pick the agent. The launch policy, the sandbox and your organization's rules apply as for
                   any new terminal. A rescan decides whether each finding cleared.
                 </p>
+                <p className="m-0 text-[11.5px] text-fg-3">
+                  In a sandbox that works on an uploaded copy, the agent's changes come back only when its run ends:
+                  when the agent is done, use Finish and bring the changes back on its terminal, then review the
+                  changes and apply them to your folder there.
+                </p>
               </section>
             )}
           </>

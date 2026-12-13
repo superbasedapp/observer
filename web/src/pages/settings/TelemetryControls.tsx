@@ -13,7 +13,8 @@
 import { useState, type ReactNode } from "react";
 import { Database, KeyRound, RefreshCw, ScanSearch, Server, Trash2, type LucideIcon } from "lucide-react";
 import { Button, ConfirmButton, Icon, Input, Toggle } from "@/components/primitives";
-import { telemetryPost, type TelemetrySettings } from "@/lib/telemetryApi";
+import { type TelemetrySettings } from "@/lib/telemetryApi";
+import { telemetryPost } from "@/lib/telemetryWrite";
 
 type Line = { tone: "success" | "danger" | "warn"; text: string } | null;
 

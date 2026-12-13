@@ -27,8 +27,10 @@ import (
 //	                                               limited, bounded live count:
 //	                                               device_code (secret), user_code
 //	staff  GET  /staff/api/device/pending           who is asking (address, client, same network)
-//	staff  POST /staff/api/device/approve/begin     {user_code}: assertion options for a
-//	                                               ceremony bound to THIS grant and member
+//	staff  POST /staff/api/device/approve/begin     {user_code[, confirm_code]}: assertion
+//	                                               options for a ceremony bound to THIS
+//	                                               grant and member; from another network
+//	                                               the approver types the code too
 //	staff  POST /staff/api/device/approve/finish    {user_code, credential}: verified
 //	                                               assertion by the signed-in member's own
 //	                                               passkey; approves, logs device.approved
@@ -39,8 +41,11 @@ import (
 // What stops an attacker:
 //   - Phishing (someone starts a login and sends the code): the approval page
 //     shows the asking address, the client name and whether it is the
-//     approver's own network; the approval needs the approver's passkey
-//     (user verification required) in a ceremony bound to that one grant;
+//     approver's own network; from another network the approver must type
+//     the code their own terminal shows (a link carries the code, so the
+//     page cannot approve from it alone); the approval needs the approver's
+//     passkey (user verification required) in a ceremony bound to that one
+//     grant;
 //     the session is the approver's own (their role, their name on every
 //     staff_actions row), lives at most as long as a browser session from
 //     the same assertion, and is revocable (sign-out; revoking the passkey).
@@ -56,7 +61,9 @@ import (
 //   - Guessing user codes: 20^8 codes, at most store.StaffDeviceMaxLive live,
 //     lookups only for signed-in staff under the per-member budget.
 //   - Flooding: the code route is limited per IP (the staff surface's
-//     anonymous budget) and per network, with a global live bound.
+//     anonymous budget) and per network, with a global live bound high enough
+//     (store.StaffDeviceMaxLive) that a few networks cannot hold every slot
+//     and lock staff out of the CLI.
 
 // staffDeviceStore is the store seam of the device login. The production
 // store implements it; a store that does not answers the routes
@@ -77,7 +84,7 @@ const (
 	// read like digits (the F003 CHECK).
 	staffUserCodeAlphabet = "BCDFGHJKLMNPQRSTVWXZ"
 	// staffDeviceMethod is the session method a collected grant mints.
-	staffDeviceMethod = "device"
+	staffDeviceMethod = staffauth.MethodDevice
 )
 
 // staffDeviceLimiter limits code starts per network: 6 a minute, a burst of 3
@@ -92,15 +99,33 @@ type staffDeviceBucket struct {
 	at     time.Time
 }
 
+// staffDeviceLimiterKeys bounds the networks the limiter tracks.
+const staffDeviceLimiterKeys = 10000
+
 func (l *staffDeviceLimiter) allow(key string, now time.Time) bool {
 	const perMinute, burst = 6.0, 3.0
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.m == nil || len(l.m) > 10000 {
+	if l.m == nil {
 		l.m = map[string]*staffDeviceBucket{}
 	}
 	b, ok := l.m[key]
 	if !ok {
+		if len(l.m) >= staffDeviceLimiterKeys {
+			// Drop the buckets that have refilled: a full bucket is the
+			// same as no bucket, so nothing is forgotten. Wiping the whole
+			// map (the old rule) let a spray of new networks reset a
+			// throttled one. When every tracked network is still spending,
+			// a new one waits for a bucket to refill.
+			for k, v := range l.m {
+				if v.tokens+now.Sub(v.at).Minutes()*perMinute >= burst {
+					delete(l.m, k)
+				}
+			}
+			if len(l.m) >= staffDeviceLimiterKeys {
+				return false
+			}
+		}
 		b = &staffDeviceBucket{tokens: burst, at: now}
 		l.m[key] = b
 	}
@@ -369,7 +394,9 @@ func (s *Server) handleStaffDeviceToken(w http.ResponseWriter, r *http.Request) 
 }
 
 // staffDeviceApprover admits a browser staff session (a device session
-// cannot approve another device login).
+// cannot approve another device login). staffAuth already refuses a device
+// session on these routes (the table's ActionApproveDevice row is browser
+// only); this is the handlers' own check of the same rule.
 func staffDeviceApprover(w http.ResponseWriter, r *http.Request) (staffPrincipal, bool) {
 	p, _ := staffPrincipalFrom(r.Context())
 	if p.Method == staffDeviceMethod {
@@ -425,8 +452,13 @@ func (s *Server) handleStaffDevicePending(w http.ResponseWriter, r *http.Request
 
 // staffDeviceCodeBody is the approve/begin and deny body.
 type staffDeviceCodeBody struct {
-	UserCode   string          `json:"user_code"`
-	Credential json.RawMessage `json:"credential,omitempty"`
+	UserCode string `json:"user_code"`
+	// ConfirmCode is the code the approver typed from their own terminal.
+	// approve/begin requires it when the sign-in was asked from another
+	// network than the approver's (fork review CLD-1): a link someone sent
+	// carries the code, so the page cannot approve from the link alone.
+	ConfirmCode string          `json:"confirm_code,omitempty"`
+	Credential  json.RawMessage `json:"credential,omitempty"`
 }
 
 func readStaffDeviceBody(w http.ResponseWriter, r *http.Request, needCredential bool) (staffDeviceCodeBody, string, bool) {
@@ -447,6 +479,33 @@ func readStaffDeviceBody(w http.ResponseWriter, r *http.Request, needCredential 
 	return body, code, true
 }
 
+// staffDeviceConfirmed answers false (and writes the refusal) when the
+// waiting sign-in code was asked from another network than the approver's
+// and confirm, the code the approver typed, is not that code. A sign-in from
+// the approver's own network needs no typed code. A code that is not waiting
+// is not_found, as the pending view answers it.
+func (s *Server) staffDeviceConfirmed(w http.ResponseWriter, r *http.Request, ds staffDeviceStore, code, confirm string, now time.Time) bool {
+	g, err := ds.StaffDeviceGrantByUserCode(r.Context(), code, now)
+	if errors.Is(err, store.ErrNotFound) {
+		writeErr(w, http.StatusNotFound, "not_found", "no sign-in is waiting with that code (codes last 10 minutes and work once)")
+		return false
+	}
+	if err != nil {
+		s.log.Error("cloudserver/api: staff device confirm", "err", err)
+		writeErr(w, http.StatusInternalServerError, "internal", "could not read the sign-in")
+		return false
+	}
+	ip, _ := rateLimitKey(r)
+	if g.Network == staffNetworkOf(ip) {
+		return true
+	}
+	if typed := normStaffUserCode(confirm); typed == "" || typed != g.UserCode {
+		writeErr(w, http.StatusBadRequest, "confirm_code", "this sign-in was asked from another network: type the code your own terminal shows to approve it")
+		return false
+	}
+	return true
+}
+
 func (s *Server) handleStaffDeviceApproveBegin(w http.ResponseWriter, r *http.Request) {
 	ds, ok := s.staffDevice(w)
 	if !ok || !s.staffWebAuthnReady(w) {
@@ -456,11 +515,14 @@ func (s *Server) handleStaffDeviceApproveBegin(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	_, code, ok := readStaffDeviceBody(w, r, false)
+	body, code, ok := readStaffDeviceBody(w, r, false)
 	if !ok {
 		return
 	}
 	now := s.now()
+	if !s.staffDeviceConfirmed(w, r, ds, code, body.ConfirmCode, now) {
+		return
+	}
 	var g store.StaffDeviceGrant
 	challenge, ok := s.startStaffCeremony(w, now, func(raw string, challenge []byte) error {
 		var err error
@@ -562,7 +624,10 @@ func (s *Server) handleStaffDeviceDeny(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	p, _ := staffPrincipalFrom(r.Context())
+	p, ok := staffDeviceApprover(w, r)
+	if !ok {
+		return
+	}
 	_, code, ok := readStaffDeviceBody(w, r, false)
 	if !ok {
 		return

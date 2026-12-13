@@ -293,6 +293,15 @@ type Options struct {
 	// is tunnelled unopened, and a tunnel to the Zen API host is recorded as
 	// a free Zen call. Off: every CONNECT is refused.
 	ZenPassThrough bool
+	// ZenPassRefusal, when set, is asked on every CONNECT the switch lets
+	// through: a non-empty answer refuses the tunnel and is the plain why
+	// (the organization enforces egress or admission, or its policy could
+	// not be read; v1.49.2 ZEN-3, cmd/observer opencode_zen.go). It is also
+	// asked on every tick of an open tunnel (every 500 ms; review R2-S4),
+	// which then closes at its next 30 s pause, and outright 30 s after the
+	// refusal, so it must be cheap (the daemon's reads the grant at most
+	// every 5 s). Nil refuses nothing.
+	ZenPassRefusal func() string
 	// ZenPassThroughDial dials a pass-through tunnel's destination; nil is
 	// the default dialer, which refuses any address that is not public
 	// (internal/ipclass). Tests point it at a local server.
@@ -724,9 +733,12 @@ type Proxy struct {
 	localUpstreams map[string]*url.URL
 	// agentUpstreams is Options.AgentUpstreams parsed (immutable after New).
 	agentUpstreams map[string]*url.URL
-	// zenPass is Options.ZenPassThrough; zenDial its dialer.
-	zenPass bool
-	zenDial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// zenPass is Options.ZenPassThrough; zenDial its dialer; zenTunnels the
+	// open tunnels a stopping proxy waits for (passthrough.go).
+	zenPass    bool
+	zenRefusal func() string
+	zenDial    func(ctx context.Context, network, addr string) (net.Conn, error)
+	zenTunnels zenTunnelSet
 	// routeLanes are the node-local route lanes managed route maintenance
 	// installs (routelanes.go). Hot: SetRouteLanes swaps the whole map.
 	routeLanes atomic.Pointer[map[string]*url.URL]
@@ -995,6 +1007,7 @@ func New(opts Options) (*Proxy, error) {
 		localUpstreams:      localUpstreams,
 		agentUpstreams:      agentUpstreams,
 		zenPass:             opts.ZenPassThrough,
+		zenRefusal:          opts.ZenPassRefusal,
 		zenDial:             opts.ZenPassThroughDial,
 		keyPools:            buildKeyPools(opts.KeyPools),
 		guard:               opts.Guard,
@@ -1454,6 +1467,15 @@ func (p *Proxy) Serve(ctx context.Context, ln net.Listener, addr string) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), proxyShutdownGrace)
 		defer cancel()
+		// The OpenCode Zen pass-through's tunnels are hijacked connections
+		// Shutdown does not track: they wind down within the same grace
+		// (passthrough.go, fork review ZEN-1).
+		tunnelsDone := make(chan struct{})
+		go func() {
+			defer close(tunnelsDone)
+			p.shutdownTunnels(shutdownCtx)
+		}()
+		defer func() { <-tunnelsDone }()
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			// T-553: the grace ran out with requests still in flight (a
 			// long streamed turn). Shutdown never cancels them, so they
@@ -2757,11 +2779,12 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 
 	if isStream {
 		var captured []byte
+		var firstChunkAt time.Time
 		upstreamDone := true
 		if outRefused {
 			captured = readUpstreamForUsage(resp.Body)
 		} else {
-			captured, upstreamDone = p.teeStreamGuarded(r.Context(), w, resp.Body, outRelay)
+			captured, upstreamDone, firstChunkAt = p.teeStreamGuarded(r.Context(), w, resp.Body, outRelay)
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 			// Upstream returned an error status. The captured body might
@@ -2782,7 +2805,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 			captureNetwork(resp.StatusCode, captured, true, 0, turn.RequestID, "", nil, resp.Header)
 			return
 		}
-		turn := p.buildStreamTurn(provider, reqShape, captured, resp.Header, start, sessionID)
+		turn := p.buildStreamTurn(provider, reqShape, captured, resp.Header, start, firstChunkAt, sessionID)
 		stampTurn(&turn)
 		var apiTurnID int64
 		switch {
@@ -2861,7 +2884,9 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	if !isStream && looksLikeSSE(respBody) {
 		// Non-2xx error already handled above; skip to the success path.
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-			turn := p.buildStreamTurn(provider, reqShape, respBody, resp.Header, start, sessionID)
+			// A buffered body (read whole, not teed) has no first-chunk
+			// time: TimeToFirstTokenMS stays unset rather than faked.
+			turn := p.buildStreamTurn(provider, reqShape, respBody, resp.Header, start, time.Time{}, sessionID)
 			stampTurn(&turn)
 			var apiTurnID int64
 			switch {
@@ -4319,12 +4344,19 @@ func (p *Proxy) buildTurn(
 // buildStreamTurn constructs an APITurn from a captured SSE exchange. The
 // request shape carries message/tool counts; the captured body carries the
 // accurate token counts and stop_reason from the stream's terminal events.
+// firstChunkAt is when the first upstream body bytes arrived (teeStream),
+// zero for a body that was buffered rather than teed (the sniffed-SSE
+// fallback); it becomes TimeToFirstTokenMS only when set, so the column is
+// asserted only from a real streamed observation. It is the time to the
+// first upstream byte from the request reaching the proxy, not to the first
+// token.
 func (p *Proxy) buildStreamTurn(
 	provider string,
 	req requestShape,
 	captured []byte,
 	respHeader http.Header,
 	start time.Time,
+	firstChunkAt time.Time,
 	sessionID string,
 ) models.APITurn {
 	result := parseSSEStream(captured, provider)
@@ -4335,6 +4367,10 @@ func (p *Proxy) buildStreamTurn(
 	requestID := result.RequestID
 	if requestID == "" {
 		requestID = respHeader.Get("X-Request-Id")
+	}
+	ttft := int64(0)
+	if !firstChunkAt.IsZero() {
+		ttft = firstChunkAt.Sub(start).Milliseconds()
 	}
 	return models.APITurn{
 		SessionID:             sessionID,
@@ -4350,6 +4386,7 @@ func (p *Proxy) buildStreamTurn(
 		MessageCount:          req.MessageCount,
 		ToolUseCount:          req.ToolUseCount,
 		SystemPromptHash:      req.SystemPromptHash,
+		TimeToFirstTokenMS:    ttft,
 		TotalResponseMS:       p.now().Sub(start).Milliseconds(),
 		StopReason:            result.StopReason,
 		// See buildTurn() above. Anthropic speed:"fast" rides the request

@@ -174,7 +174,7 @@ func boxOpenRegular(realRoot, rel string) (*os.File, error) {
 		return nil, fmt.Errorf("%q is not a path inside the project", rel)
 	}
 	abs := filepath.Join(realRoot, filepath.FromSlash(rel))
-	li, err := os.Lstat(abs)
+	li, err := os.Lstat(abs) //nolint:gosec // G703: abs is under the project's real root and rel passed boxSafeRel; Lstat follows no link
 	if err != nil {
 		return nil, err
 	}

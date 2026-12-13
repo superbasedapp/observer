@@ -411,6 +411,12 @@ type Options struct {
 	// pattern mirrors BuildHandoff: the dashboard never imports
 	// internal/termsession.
 	LaunchManager LaunchManager
+	// LaunchOff says why LaunchManager is nil when the process built (or
+	// tried to build) the terminal stack: the launch switch is off, the
+	// terminals component is not selected or not in this build, or the
+	// platform has no PTY. The zero value says nothing is known, and the
+	// refusals then name the daemon's dashboard (v1.49.2 S2).
+	LaunchOff LaunchOff
 	// TerminalStatus, when non-nil, backs the F4 agent-status surface
 	// (GET /api/terminal/<handle>/status + GET /ws/terminal/status). Nil is the
 	// honest disabled state (503 / the WS closes).

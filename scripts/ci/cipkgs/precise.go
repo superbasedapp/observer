@@ -232,20 +232,20 @@ func owningPkg(c string, pkgDirs map[string]bool) string {
 // (testdata/**): carryRules exempts it from that row. The rest of testdata/
 // stays a shared input.
 var carryStampRules = []stampRule{
-	{"CHANGELOG.md", []string{"CHANGELOG.md"}, false},
-	{"PROGRESS.md", []string{"PROGRESS.md"}, false},
-	{"docs/**", []string{"docs"}, false},
-	{"website/**", []string{"website"}, false},
-	{"npm/**", []string{"npm"}, false},
-	{"pypi/**", []string{"pypi"}, false},
-	{"plugins/**", []string{"plugins"}, false},
-	{"vscode/package.json", []string{"vscode"}, false},
-	{"browser-extension/manifest.json", []string{"browser-extension"}, false},
-	{"charts/**", []string{"charts"}, false},
-	{"harness-gateway/package.json", []string{"harness-gateway"}, false},
-	{"harness-gateway/package-lock.json", []string{"harness-gateway"}, false},
-	{"testdata/wirecompat/**", []string{"wirecompat"}, false},
-	{"tests/invariant/testdata/shipped-migrations.json", []string{"shipped-migrations.json"}, false},
+	{"CHANGELOG.md", []string{"CHANGELOG.md"}, false, false},
+	{"PROGRESS.md", []string{"PROGRESS.md"}, false, false},
+	{"docs/**", []string{"docs"}, false, false},
+	{"website/**", []string{"website"}, false, false},
+	{"npm/**", []string{"npm"}, false, false},
+	{"pypi/**", []string{"pypi"}, false, false},
+	{"plugins/**", []string{"plugins"}, false, false},
+	{"vscode/package.json", []string{"vscode"}, false, false},
+	{"browser-extension/manifest.json", []string{"browser-extension"}, false, false},
+	{"charts/**", []string{"charts"}, false, false},
+	{"harness-gateway/package.json", []string{"harness-gateway"}, false, false},
+	{"harness-gateway/package-lock.json", []string{"harness-gateway"}, false, false},
+	{"testdata/wirecompat/**", []string{"wirecompat"}, false, false},
+	{"tests/invariant/testdata/shipped-migrations.json", []string{"shipped-migrations.json"}, false, false},
 	// The web, web2, webcloud and shared trees (v1.49 gate speed,
 	// 2026-12-04): a carried gate answered ALL for them, so every change
 	// that touched a dashboard source was a full gate. Their readers are
@@ -261,29 +261,64 @@ var carryStampRules = []stampRule{
 	// round 3 measured 30 to 40 packages by the word, of 1,297). A
 	// path-shaped-literal-only rule was declined as unsound: a bare tree
 	// word in a table can be a directory joined to a root later.
-	{"web/**", []string{"web"}, true},
-	{"web2/**", []string{"web2"}, true},
-	{"webcloud/**", []string{"webcloud"}, true},
-	{"shared/**", []string{"shared"}, true},
+	{"web/**", []string{"web"}, true, false},
+	{"web2/**", []string{"web2"}, true, false},
+	{"webcloud/**", []string{"webcloud"}, true, false},
+	{"shared/**", []string{"shared"}, true, false},
+	// A markdown file at the repository root (v1.49.2, D2-15): PRIVACY.md,
+	// SECURITY.md, README.md and the like answered ALL, so a one-line
+	// policy edit was a full gate. Their readers name them by their own
+	// name: tests/invariant's privacy-claims check lists "PRIVACY.md" and
+	// "SECURITY.md" in a table joined to the root later, which a path
+	// literal cannot see. So the word is the file's own base name (self)
+	// and naming it selects a package with no walk (nameOnly); "*.md"
+	// matches the root only (matchRule splits on "/"). It covers only a
+	// file no other row names (CHANGELOG.md and PROGRESS.md keep their
+	// rows) and that unreadRules does not list (CLAUDE.md, AGENTS.md and
+	// the spec stay unread: nothing). A root file of another kind
+	// (LICENSE, a Dockerfile, package.json) still answers ALL.
+	{"*.md", nil, true, true},
 }
 
 // stampRule is one row of carryStampRules: the files it covers, the bare
-// literals that name its root to a directory walk (walkReaders), and
-// whether naming one selects a package without a walk (nameOnly).
+// literals that name its root to a directory walk (walkReaders), whether
+// naming one selects a package without a walk (nameOnly), and whether the
+// word is instead the changed file's own base name (self: a row for files
+// no other row names and unreadRules does not list).
 type stampRule struct {
 	pattern  string
 	words    []string
 	nameOnly bool
+	self     bool
+}
+
+// stampMatches returns the carryStampRules rows matching c, a self row's
+// words resolved to c's base name. A self row applies only when no other
+// row matches c and unreadRules does not list it.
+func stampMatches(c string) []stampRule {
+	var res, self []stampRule
+	for _, r := range carryStampRules {
+		if !matchRule(r.pattern, c) {
+			continue
+		}
+		if r.self {
+			self = append(self, stampRule{r.pattern, []string{path.Base(c)}, r.nameOnly, true})
+			continue
+		}
+		res = append(res, r)
+	}
+	if len(res) == 0 && !anyRule(unreadRules, c) {
+		res = self
+	}
+	return res
 }
 
 // stampWords returns the walk words of the carryStampRules rows matching c
 // (nil when none does).
 func stampWords(c string) []string {
 	var res []string
-	for _, r := range carryStampRules {
-		if matchRule(r.pattern, c) {
-			res = append(res, r.words...)
-		}
+	for _, r := range stampMatches(c) {
+		res = append(res, r.words...)
 	}
 	return res
 }
@@ -292,8 +327,8 @@ func stampWords(c string) []string {
 // matching c: naming one selects a package with no walk.
 func nameOnlyWords(c string) []string {
 	var res []string
-	for _, r := range carryStampRules {
-		if r.nameOnly && matchRule(r.pattern, c) {
+	for _, r := range stampMatches(c) {
+		if r.nameOnly {
 			res = append(res, r.words...)
 		}
 	}

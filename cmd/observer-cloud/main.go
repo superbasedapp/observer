@@ -648,8 +648,9 @@ func newServeCmd() *cobra.Command {
 			}
 			// Ruling A3: the customer process serves no staff route, never
 			// holds the staff login, and its own login cannot become
-			// sbci_staff (refused in the split posture).
-			if err := checkServeIsNotStaff(ctx, log, s, os.Getenv); err != nil {
+			// sbci_staff (refused in the split posture). Every fork step
+			// this image embeds must be applied (review S8).
+			if err := checkServeStartup(ctx, log, s, os.Getenv); err != nil {
 				return err
 			}
 
@@ -821,7 +822,10 @@ func newServeCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			relayOn, relayHost, err := relayServeConfig(os.Getenv)
+			// The sealed relay's switch and host, and (private fork) the
+			// usage-telemetry lane's switch (SBCI_TELEMETRY_LANE=1;
+			// telemetrylane.go), off by default.
+			lanes, err := serveLaneSwitches(os.Getenv)
 			if err != nil {
 				return err
 			}
@@ -863,8 +867,10 @@ func newServeCmd() *cobra.Command {
 				// Lane CCP-C: the sealed cloud-session relay. Dark unless
 				// SBCI_RELAY=1; SBCI_RELAY_HOST fences its put route to one name
 				// (relay.superbased.app).
-				RelayEnabled:        relayOn,
-				RelayHost:           relayHost,
+				RelayEnabled:        lanes.relayOn,
+				TelemetryLane:       lanes.telemetry,
+				TelemetryMaxTier:    lanes.telemetryMaxTier,
+				RelayHost:           lanes.relayHost,
 				DeviceRenewIdle:     renewIdle,
 				DeviceRenewOff:      renewOff,
 				PortalWorkOSEnabled: workosBrowserLeg,
@@ -1000,10 +1006,19 @@ func startServeSweepers(ctx context.Context, s *store.Store, log *slog.Logger) {
 				// months; deep-only 90 days), quarantine (30 days), idle installs.
 				if r, err := s.SweepTelemetry(ctx, time.Now()); err != nil {
 					log.Warn("observer-cloud: telemetry sweep failed", "err", err)
-				} else if r.Events+r.DeepEvents+r.Batches+r.Quarantine+r.IdleInstalls > 0 {
+				} else if r.Events+r.DeepEvents+r.Batches+r.Quarantine+r.IdleInstalls+r.ViewTokens+r.EmptyGroups > 0 {
 					log.Info("observer-cloud: telemetry sweep",
 						"events", r.Events, "deep_events", r.DeepEvents, "batches", r.Batches,
-						"quarantine", r.Quarantine, "idle_installs", r.IdleInstalls)
+						"quarantine", r.Quarantine, "idle_installs", r.IdleInstalls,
+						"view_tokens", r.ViewTokens, "empty_link_groups", r.EmptyGroups)
+				}
+				// CLD-4: the sign-up record outbox (network prefix and browser
+				// family, central billing only) is kept at most 90 days, for
+				// accounts that never sign in again too.
+				if n, err := s.SweepExpiredSignupRecords(ctx, time.Now()); err != nil {
+					log.Warn("observer-cloud: sign-up record sweep failed", "err", err)
+				} else if n > 0 {
+					log.Info("observer-cloud: sign-up record sweep", "deleted", n)
 				}
 				if r, err := s.SweepRetention(ctx, time.Now()); err != nil {
 					log.Warn("observer-cloud: retention sweep failed", "err", err)

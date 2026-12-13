@@ -113,6 +113,7 @@ func TestTelemetryOpsRegisterAndReset(t *testing.T) {
 	}
 	req := httptest.NewRequest("POST", "/api/telemetry/register", strings.NewReader(`{"code":"  `+enrollCode+` "}`))
 	req.Header.Set("Content-Type", "application/json")
+	withTelemetryConfirm(req)
 	mux.ServeHTTP(rec, req)
 	if rec.Code != 200 {
 		t.Fatalf("register: %d %s", rec.Code, rec.Body.String())
@@ -145,13 +146,14 @@ func TestTelemetryOpsRegisterAndReset(t *testing.T) {
 	if compiledOut("cloud.intelligence") {
 		// A build without cloud intelligence has no cloud lane: data and
 		// delete answer that, with no network call, whether or not the
-		// server holds a record (telemetry_cloudlane_omit.go, D-535).
+		// server holds a record (telemetry_cloudlane_omit.go, D-535), as
+		// 501 not_in_build, never 502 (GATE-FIX-C).
 		for _, c := range []struct{ method, path, ctype, body string }{
 			{"GET", "/api/telemetry/data", "", ""},
 			{"POST", "/api/telemetry/delete", "application/json", `{"confirm":true}`},
 		} {
 			code, res := callTelemetryRoute(t, routes, c.method, c.path, c.ctype, c.body)
-			if msg, _ := res["error"].(string); code != http.StatusBadGateway || !strings.Contains(msg, "no cloud telemetry lane") {
+			if msg, _ := res["error"].(string); code != http.StatusNotImplemented || res["code"] != "not_in_build" || !strings.Contains(msg, "no cloud telemetry lane") {
 				t.Errorf("%s %s without the cloud lane: %d %v", c.method, c.path, code, res)
 			}
 		}

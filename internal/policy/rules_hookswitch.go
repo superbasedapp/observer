@@ -340,7 +340,7 @@ func hookSwitchWrites(ctx *MatchContext, cmd *Command, withInline bool) []switch
 	var out []switchWrite
 	anchors := unitAnchors(ctx, cmd)
 	for _, t := range sensitivePathTokensMemo(ctx, cmd) {
-		if !classifyWrite(cmd, t.text) {
+		if !tokenWrites(cmd, t) {
 			continue
 		}
 		for _, c := range unitPathCandidates(ctx, anchors, t.text) {

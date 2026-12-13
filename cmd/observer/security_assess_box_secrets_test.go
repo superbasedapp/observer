@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -97,6 +98,34 @@ func TestBoxSecretsStepCountsTheFilesItDidNotRead(t *testing.T) {
 	if !reflect.DeepEqual(res.Skipped, want) || res.Files != 3 || res.FilesGiven != 5 {
 		t.Fatalf("result = files %d of %d, skipped %v; the counts did not reach the result", res.Files, res.FilesGiven, res.Skipped)
 	}
+	// Files the detectors did not read are a partial look, not a whole one: the step
+	// still counts (none_reported, with the counts above), and its notes carry the
+	// partial-coverage sentence beside the two that name the skipped files.
+	if raw.EngineReason != secassess.BoxReasonPartial {
+		t.Errorf("reason = %q, want %q", raw.EngineReason, secassess.BoxReasonPartial)
+	}
+	if !slices.Contains(res.Notes, secassess.BoxPartialNote) {
+		t.Errorf("notes = %q, want the partial-coverage sentence", res.Notes)
+	}
+}
+
+// TestBoxSecretsStepWithAFindingAndASkippedFileSaysTheLookWasPartial: a secret found in
+// one file and another file too large to read is a finding (it is listed) with the same
+// partial-coverage sentence, because a file with no finding listed may not have been read.
+func TestBoxSecretsStepWithAFindingAndASkippedFileSaysTheLookWasPartial(t *testing.T) {
+	big := bytes.Repeat([]byte("a"), boxSecretsMaxFile+1)
+	r := boxSecretsRun(t, map[string][]byte{
+		"leak.env": []byte(boxSecretsCanaryText("fedcba9876543210")),
+		"big.txt":  big,
+	}, []string{"leak.env", "big.txt"}, nil, nil)
+	raw := r.runSecrets(context.Background())
+	res := boxSecretsAssembled(raw)
+	if res.Status != secassess.BoxStatusFound || len(res.Findings) != 1 {
+		t.Fatalf("status = %q (%q) with %d findings, want found with one", res.Status, res.Reason, len(res.Findings))
+	}
+	if !slices.Contains(res.Notes, secassess.BoxPartialNote) {
+		t.Errorf("notes = %q, want the partial-coverage sentence", res.Notes)
+	}
 }
 
 // TestBoxSecretsStepWithAFileItCouldNotOpenIsUnknownAndSaysHowMuchWasRead: a file the step
@@ -130,8 +159,12 @@ func TestBoxSecretsStepThatReadEveryFileKeepsTheOlderWords(t *testing.T) {
 	if raw.Files != 2 || raw.FilesGiven != 2 || raw.Skipped != nil {
 		t.Fatalf("read %d of %d, skipped %v; want 2 of 2 and none skipped", raw.Files, raw.FilesGiven, raw.Skipped)
 	}
-	if got := secassess.BoxStatusWords(boxSecretsAssembled(raw)); got != "no findings reported" {
+	res := boxSecretsAssembled(raw)
+	if got := secassess.BoxStatusWords(res); got != "no findings reported" {
 		t.Fatalf("words = %q, want the plain status", got)
+	}
+	if raw.EngineReason != "" || slices.Contains(res.Notes, secassess.BoxPartialNote) {
+		t.Errorf("a step that read every file says its look was partial: reason %q, notes %q", raw.EngineReason, res.Notes)
 	}
 }
 

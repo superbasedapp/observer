@@ -1,4 +1,5 @@
 import type { ToolInstallRecord } from "./types.ts";
+import { OPEN_DAEMON_DASHBOARD } from "./daemonDashboard.ts";
 
 // Pure copy + decision helpers for the dashboard-install record and its
 // Uninstall (New terminal dialog strip + Settings > Connected tools). The
@@ -141,7 +142,8 @@ export function installRecordView(rec: ToolInstallRecord): InstallRecordView {
 // into copy. Status dispatch is correct here for the same reason it is on the
 // install route (toolInstall.ts): each status names one blocker. The server's
 // own sentence is kept for the 409s, which carry the specific reason (a stale
-// record, a channel with no uninstall, a setup terminal already running).
+// record, a channel with no uninstall, a setup terminal already running), and
+// for the 501, which names the action refused and why.
 export function uninstallErrorMessage(status: number, reason: string): string {
   switch (status) {
     case 503:
@@ -153,7 +155,9 @@ export function uninstallErrorMessage(status: number, reason: string): string {
     case 404:
       return "This dashboard has no record of installing this tool, so it will not uninstall it.";
     case 501:
-      return "This dashboard runs without the install record (run superbased with `observer start`).";
+      // The server's sentence says which action and why (the forget route
+      // names the launcher's reason since v1.49.2 S2); this is the fallback.
+      return reason || `Uninstall unavailable - this dashboard runs without the install record. ${OPEN_DAEMON_DASHBOARD}`;
     default:
       return reason || "The uninstall could not be started.";
   }

@@ -134,10 +134,19 @@ func (w *boxWire) opengrepIn(cfg config.Config) (boxOpengrepIn, string, string) 
 	return in, "", ""
 }
 
-// opengrepAvail is the plan's word for the step.
+// opengrepAvail is the plan's word for the step. When the component is selected and
+// the program is missing, the code rules' guided install is named, on a machine whose
+// own build is the one a box runs.
 func (w *boxWire) opengrepAvail(cfg config.Config) dashapi.BoxEngineFact {
 	if _, code, why := w.opengrepIn(cfg); code != "" {
-		return dashapi.BoxEngineFact{Code: code, Reason: why}
+		f := dashapi.BoxEngineFact{Code: code, Reason: why}
+		installed := codeInstalledPath()
+		fi, err := os.Lstat(installed)
+		if boxHostIsBoxBuild() && codeScanSelected(componentSnapshotForConfig(cfg)) && (installed == "" || err != nil || !fi.Mode().IsRegular()) {
+			f.Install = dashapi.BoxInstallOpengrep
+			f.Reason = "Opengrep is not installed on this machine. Install it here, or with observer security code install."
+		}
+		return f
 	}
 	return dashapi.BoxEngineFact{Available: true}
 }

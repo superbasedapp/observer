@@ -442,6 +442,9 @@ func boxCheckReview(sf BoxSetupFacts, req BoxRequest) (BoxReviewGate, *boxRefusa
 	if p.Free {
 		return refuse("B14", BoxRefusalReviewUnsupported, p.Title+" answer only the client the provider ships, and a request made from a box is refused, so a review box cannot call them. Pick a model that needs a key, bound to its host in a secret the sandbox holds.")
 	}
+	if sf.ReviewErr != "" {
+		return refuse("B15", BoxRefusalSetupUnreadable, "The sandbox's secrets could not be read, so the plan cannot tell whether the key for "+p.Title+" is there: "+CleanText(sf.ReviewErr, 200))
+	}
 	rf, known := sf.Review[p.ID]
 	switch {
 	case !known || !rf.SecretExists:

@@ -97,7 +97,7 @@ func (s *Server) registerCloudAccountRoutes(reg func(pattern string, cap Capabil
 }
 
 // cloudAccountUnavailable is the 503 copy when no runner is wired.
-const cloudAccountUnavailable = "cloud account actions are not available on this dashboard (no `observer cloud` runner is wired - run `observer start`, or use `observer cloud login` / `observer cloud logout` / `observer cloud sync` in a terminal)"
+var cloudAccountUnavailable = unavailableHereWords("cloud account actions", "runs without the cloud account runner")
 
 // cloudAccountSeams returns the seams when the action routes can work.
 func (s *Server) cloudAccountSeams(w http.ResponseWriter) (*CloudAccountSeams, bool) {

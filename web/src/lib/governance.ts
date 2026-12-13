@@ -99,6 +99,13 @@ export type Governance = {
   // transparency banner (T8). Absent on a pre-managed build, which reads as
   // false — the individual / BYO default.
   managed?: boolean;
+  // owner_managed is true on a MANAGED machine whose organization is the
+  // developer's own (govern.Effective.OwnerManaged: a personal organization,
+  // its only admin and its only developer the same person). The banner says
+  // "linked to <org>, your own organization" there instead of naming an
+  // organization that controls the machine. Absent on a team machine and on
+  // an older daemon, which keep the team wording.
+  owner_managed?: boolean;
   hidden_sections: string[];
   read_only_sections: string[];
   hidden_settings: string[];
@@ -385,4 +392,11 @@ export function governedOrgLabel(gov: Governance | null | undefined): string {
 // false for every individual / BYO node, which is the default.
 export function isManaged(gov: Governance | null | undefined): boolean {
   return !!gov?.managed;
+}
+
+// isOwnerManaged reports whether this managed machine's organization is the
+// developer's own (owner_managed). False on every team and individual
+// machine, and whenever isManaged is false.
+export function isOwnerManaged(gov: Governance | null | undefined): boolean {
+  return isManaged(gov) && !!gov?.owner_managed;
 }

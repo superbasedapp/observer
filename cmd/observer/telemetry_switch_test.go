@@ -106,11 +106,22 @@ func callTelemetryRoute(t *testing.T, routes []dashapi.ExtraRoute, method, path,
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	if method == http.MethodPost {
+		withTelemetryConfirm(req)
+	}
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	out := map[string]any{}
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec.Code, out
+}
+
+// withTelemetryConfirm adds the dashboard's confirm token (header and
+// cookie), as the web app and the CLI send it.
+func withTelemetryConfirm(req *http.Request) {
+	const token = "test-confirm-token"
+	req.Header.Set(cliTwinConfirmHeader, token)
+	req.AddCookie(&http.Cookie{Name: cliTwinConfirmCookie, Value: token})
 }
 
 func TestTelemetryDashboardSwitch(t *testing.T) {
@@ -163,9 +174,15 @@ func TestTelemetryDashboardSwitch(t *testing.T) {
 		t.Errorf("an unreachable server should warn: %v", res)
 	}
 
-	// A raise above baseline needs the server: refused, rolled back.
+	// A raise above baseline needs the server: refused, rolled back. With
+	// no server reachable that is 502; a build with no cloud lane answers
+	// 501 not_in_build (GATE-FIX-C).
+	wantRefused := http.StatusBadGateway
+	if compiledOut("cloud.intelligence") {
+		wantRefused = http.StatusNotImplemented
+	}
 	code, _ = callTelemetryRoute(t, routes, "POST", "/api/telemetry/consent", "application/json", `{"tier":"enrichment"}`)
-	if code != http.StatusBadGateway || load().Telemetry.EffectiveTier() != contract.TierBaseline {
+	if code != wantRefused || load().Telemetry.EffectiveTier() != contract.TierBaseline {
 		t.Fatalf("enrichment with no server: %d, tier %q", code, load().Telemetry.EffectiveTier())
 	}
 	// Deep needs the disclosure digest; usage/error are not offered.
@@ -250,7 +267,7 @@ func fakeReporter(t *testing.T) (*httptest.Server, *atomic.Int64) {
 // sending with no restart. Before, only a lowering was applied live.
 func TestRunTelemetryLoopAppliesRaiseWhileRunning(t *testing.T) {
 	database := telemetryLoopTestDB(t)
-	c := telemetry.NewCollector(database, telemetry.CollectorConfig{Tier: contract.TierOff, ClientVersion: "test"})
+	c := telemetry.NewCollector(telemetryStoreFor(database), telemetry.CollectorConfig{Tier: contract.TierOff, ClientVersion: "test"})
 	srv, sends := fakeReporter(t)
 	cfg := config.Config{}
 	cfg.Observer.DBPath = filepath.Join(t.TempDir(), "obs.db")
@@ -335,4 +352,54 @@ func TestSuperviseTelemetryStartsWhenTurnedOn(t *testing.T) {
 	cancel()
 	<-done
 	_ = sends
+}
+
+// TestTelemetryWritesNeedTheConfirmToken pins TEL-S7 (v1.49.2): every POST
+// on the telemetry card's routes checks the dashboard's double-submit
+// confirm token, not only the JSON content type and the caller, so a page
+// on another origin cannot change telemetry or linked machines.
+func TestTelemetryWritesNeedTheConfirmToken(t *testing.T) {
+	cfgPath := switchHome(t, "tier = \"baseline\"\nenabled = true\n")
+	recordTelemetryNoticeForConfigFile(t, cfgPath)
+	mux := http.NewServeMux()
+	var posts []string
+	for _, r := range telemetryDashboardRoutes(nil) {
+		mux.Handle(r.Pattern, r.Handler)
+		if strings.HasPrefix(r.Pattern, "POST ") {
+			posts = append(posts, strings.TrimPrefix(r.Pattern, "POST "))
+		}
+	}
+	if len(posts) < 10 {
+		t.Fatalf("only %d POST routes found: %v", len(posts), posts)
+	}
+	for _, p := range posts {
+		for name, set := range map[string]func(*http.Request){
+			"no token":    func(*http.Request) {},
+			"header only": func(r *http.Request) { r.Header.Set(cliTwinConfirmHeader, "abc") },
+			"cookie only": func(r *http.Request) { r.AddCookie(&http.Cookie{Name: cliTwinConfirmCookie, Value: "abc"}) },
+			"mismatched token": func(r *http.Request) {
+				r.Header.Set(cliTwinConfirmHeader, "abc")
+				r.AddCookie(&http.Cookie{Name: cliTwinConfirmCookie, Value: "abd"})
+			},
+		} {
+			req := httptest.NewRequest(http.MethodPost, p, strings.NewReader(`{"tier":"off","confirm":true}`))
+			req.Header.Set("Content-Type", "application/json")
+			set(req)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			var res map[string]any
+			_ = json.Unmarshal(rec.Body.Bytes(), &res)
+			if rec.Code != http.StatusForbidden || res["code"] != "confirm_token" {
+				t.Errorf("POST %s (%s): %d %v, want 403 confirm_token", p, name, rec.Code, res)
+			}
+		}
+	}
+	// Nothing changed: the consent is still baseline.
+	cfg, err := config.Load(config.LoadOptions{GlobalPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Telemetry.EffectiveTier(); got != contract.TierBaseline {
+		t.Errorf("tier = %q after refused writes, want baseline", got)
+	}
 }

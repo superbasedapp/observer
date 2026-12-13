@@ -19,6 +19,10 @@ type SandboxSetupStep struct {
 	// Kind is sandboxsetup.Kind.
 	Kind  string `json:"kind"`
 	Label string `json:"label"`
+	// Todo is the step in the imperative ("Select the backend's module"),
+	// what a surface says when this is the next step; Label is the
+	// condition a checklist ticks. Omitted by an older daemon.
+	Todo string `json:"todo,omitempty"`
 	// State is sandboxsetup.StepState (done, missing, unknown, blocked,
 	// not_applicable, in_flight, not_allowed).
 	State string `json:"state"`
@@ -114,7 +118,8 @@ type SandboxSetupSummary struct {
 	Blocked     string `json:"blocked,omitempty"`
 	// Beta is why the backend's setup is beta ("" when it is not).
 	Beta string `json:"beta,omitempty"`
-	// Next is the next step's label ("" when ready, unconfirmed or blocked).
+	// Next is the next step as a step to take (its Todo, else its label;
+	// "" when ready, unconfirmed or blocked).
 	Next string `json:"next,omitempty"`
 }
 

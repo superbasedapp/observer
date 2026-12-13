@@ -187,13 +187,20 @@ func TestCLIDeclaredFlagsAndPerLevelReach(t *testing.T) {
 		{"aigateway policy set, --token-stdin above", `observer --token-stdin policy aigateway set p.json`, "R-165", DecisionDeny},
 		{"aigateway upstreams add, --token-stdin above", `observer --token-stdin upstreams aigateway add up-1`, "R-165", DecisionDeny},
 		{"aigateway upstreams disable, --token-stdin above", `observer --token-stdin upstreams aigateway disable up-1`, "R-165", DecisionDeny},
-		// S1: more than maxCobraReadings ways.
-		{"verbRowMatches past the cap, help", `observer ` + past("--zz sandbox", 70) + `use -h`, "R-165", DecisionDeny},
-		{"verbRowMatches past the cap, dry run", `observer ` + past("--zz sandbox", 70) + `use --dry-run`, "R-165", DecisionDeny},
-		{"helpThrough past the cap", `observer ` + past("--no-browser sandbox", 70) + `connect -h`, "R-165", DecisionDeny},
-		{"launchRowReached past the cap", `observer ` + past("--keep-workspaces benchmark", 70) + `run spec.toml`, "R-168", DecisionAsk},
-		{"launch help past the cap", `observer ` + past("--keep-workspaces benchmark", 70) + `run spec.toml --confirm-spend -h`, "R-168", DecisionAsk},
-		{"connect help within the cap", `observer ` + past("--no-browser sandbox", 30) + `connect -h`, "", 0},
+		// S1: more than maxCobraReadings ways. The ways are at the group's
+		// level, whose flags are not known here (a flag there is read both
+		// ways); the root's are (cobraKnownLevels, D2-2), so the root reads
+		// each line one way.
+		{"verbRowMatches past the cap, help", `observer sandbox ` + past("--yes use", 70) + `-h`, "R-165", DecisionDeny},
+		{"verbRowMatches past the cap, dry run", `observer sandbox ` + past("--yes use", 70) + `--dry-run`, "R-165", DecisionDeny},
+		{"helpThrough past the cap", `observer sandbox ` + past("--no-browser connect", 70) + `-h`, "R-165", DecisionDeny},
+		{"launchRowReached past the cap", `observer benchmark ` + past("--keep-workspaces run", 70) + `spec.toml`, "R-168", DecisionAsk},
+		{"launch help past the cap", `observer benchmark ` + past("--keep-workspaces run", 70) + `spec.toml --confirm-spend -h`, "R-168", DecisionAsk},
+		{"use help within the cap", `observer sandbox ` + past("--yes use", 30) + `-h`, "", 0},
+		{"use dry run within the cap", `observer sandbox ` + past("--yes use", 30) + `--dry-run`, "", 0},
+		{"connect help within the cap", `observer sandbox ` + past("--no-browser connect", 30) + `-h`, "", 0},
+		{"connect help within the cap, root flags", `observer ` + past("--no-browser sandbox", 30) + `connect -h`, "", 0},
+		{"launch within the cap", `observer benchmark ` + past("--keep-workspaces run", 30) + `spec.toml`, "", 0},
 		// One way, but more arguments than the walk's work budget
 		// (maxCobraReachWork) reads.
 		{"helpThrough past the work budget", `observer ` + past("--no-browser", maxCobraReachWork+10) + `sandbox connect -h`, "R-165", DecisionDeny},

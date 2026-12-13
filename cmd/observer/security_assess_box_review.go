@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/extrun"
@@ -296,11 +297,14 @@ func (r *assessBoxRun) prepareReview(ctx context.Context, choice secassess.BoxRe
 			text = red
 			prep.redacted++
 		}
-		if total+int64(len(text)) > secassess.BoxReviewMaxBytes {
+		// The file's name is shown in the prompt too, and spelled out it can be much longer
+		// than the raw one: it counts against the same budget as the text.
+		cost, fits := secassess.BoxReviewCharge(total, len(text), pick.Path)
+		if !fits {
 			prep.skipped[secassess.SkipOverBudget]++
 			continue
 		}
-		total += int64(len(text))
+		total += cost
 		files = append(files, secassess.BoxReviewFile{Path: pick.Path, Text: text, Truncated: trunc})
 		prep.seen = append(prep.seen, dashapi.BoxReviewSeen{Path: pick.Path, Lines: secassess.BoxReviewLines(text)})
 	}
@@ -380,7 +384,8 @@ func boxRecentFiles(ctx context.Context, root string, commits int) map[string]bo
 }
 
 // readReviewHead reads the first max bytes of one regular file (no link followed); ""
-// for a file that cannot be read or is binary.
+// for a file that cannot be read or is binary. It cuts at max with no regard for a
+// character: its text only feeds signals (which files to look at), and is never sent.
 func readReviewHead(root, rel string, max int64) string {
 	data, err := boxReadRegular(root, rel, max)
 	if err != nil {
@@ -415,12 +420,27 @@ func readReviewFile(root, rel string, max int64) (text string, trunc, ok bool) {
 	}
 	s := string(data)
 	if trunc {
-		s = secassess.BoxReviewCut(s, len(s))
+		s = trimPartialRune(s)
 	}
 	if !isValidReviewText(s) {
 		return "", false, false
 	}
 	return s, trunc, true
+}
+
+// trimPartialRune takes a character cut in two off the end of s: a cut made at a byte
+// count can land inside one, so up to utf8.UTFMax-1 bytes. A string that ends on a whole
+// character is returned as it is. Stray invalid bytes at the end are taken off the same
+// way, up to that many (the text is then valid); more than that, or invalid bytes
+// anywhere but the end, leave the string invalid and the caller refuses it.
+func trimPartialRune(s string) string {
+	for i := 0; i < utf8.UTFMax-1 && len(s) > 0; i++ {
+		if r, size := utf8.DecodeLastRuneInString(s); r != utf8.RuneError || size != 1 {
+			break
+		}
+		s = s[:len(s)-1]
+	}
+	return s
 }
 
 // isValidReviewText: valid UTF-8 (a file in another encoding is not reviewed).

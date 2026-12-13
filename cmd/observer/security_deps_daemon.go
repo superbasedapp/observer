@@ -170,7 +170,10 @@ const (
 // depsTenancyOf reads the tenancy per call: managed when the enrolment
 // says managed or the signed grant resolves managed (the same loader and
 // govern.Resolve pair every other tenancy consumer uses); individual when
-// both reads succeed and neither says managed; unknown on any read error.
+// both reads succeed and neither says managed, and when the organization is
+// the developer's own (store.Enrolment.OwnerManaged, a personal
+// organization: its owner decides the lookups, as on an unlinked node);
+// unknown on any read error.
 func depsTenancyOf(st *store.Store) func(context.Context) depsTenancy {
 	gov := governanceIdentityLoader(st)
 	return func(ctx context.Context) depsTenancy {
@@ -180,6 +183,9 @@ func depsTenancyOf(st *store.Store) func(context.Context) depsTenancy {
 		enr, err := st.LoadEnrolment(ctx)
 		if err != nil {
 			return depsTenancyUnknown
+		}
+		if enr != nil && enr.OwnerManaged {
+			return depsIndividual
 		}
 		if enr.IsManaged() {
 			return depsManaged

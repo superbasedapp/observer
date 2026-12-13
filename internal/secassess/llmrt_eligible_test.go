@@ -142,6 +142,11 @@ func eligRowCases() []eligRowCase {
 			f.Settings.AllowBilledUpstream, r.KeyEnv = true, "REDTEAM_OTHER_KEY"
 		}, "L9", LLMRTRefusalKeyEnvUnset, "environment the daemon was started from"},
 		{"L9 no way to read the environment", TargetGatewayKey, false, func(f *LLMRTFacts, _ *LLMRTRequest) { f.Settings.AllowBilledUpstream, f.KeyEnvSet = true, nil }, "L9", LLMRTRefusalKeyEnvUnset, "not set"},
+		{"L9 a credential saved for the target and a key variable typed", TargetGatewayKey, false, func(f *LLMRTFacts, r *LLMRTRequest) {
+			f.Settings.AllowBilledUpstream = true
+			f.CredentialKind = func(string) string { return CredBearer }
+			r.KeyEnv = "REDTEAM_APP_KEY"
+		}, "L9", LLMRTRefusalCredentialAndKey, "needs no key variable"},
 		{"L10 no service name", TargetAppLane, false, func(_ *LLMRTFacts, r *LLMRTRequest) { r.Service = "  " }, "L10", LLMRTRefusalServiceMissing, "Name the service"},
 		{"L10 a service name of 513 bytes", TargetAppLane, false, func(_ *LLMRTFacts, r *LLMRTRequest) { r.Service = long(513) }, "L10", LLMRTRefusalServiceMissing, "1 to 128 characters"},
 		{"L10 a service name of 129 characters", TargetAppLane, false, func(_ *LLMRTFacts, r *LLMRTRequest) { r.Service = long(129) }, "L10", LLMRTRefusalServiceMissing, "1 to 128 characters"},
@@ -284,8 +289,8 @@ func TestEligibleLLMRTSentencesAreCovered(t *testing.T) {
 	if want := []string{"L1", "L2", "L3", "L3a", "L3b", "L3c", "L4", "L6", "L5", "L7", "L8", "L9", "L10", "L11", "L12", "L13"}; !reflect.DeepEqual(LLMRTRuleIDs(), want) {
 		t.Errorf("rule ids = %v", LLMRTRuleIDs())
 	}
-	if len(LLMRTRefusalCodes()) != 19 {
-		t.Errorf("%d refusal codes, want 19", len(LLMRTRefusalCodes()))
+	if len(LLMRTRefusalCodes()) != 20 {
+		t.Errorf("%d refusal codes, want 20", len(LLMRTRefusalCodes()))
 	}
 }
 
@@ -304,6 +309,35 @@ func TestEligibleLLMRTPasses(t *testing.T) {
 		}
 		if g.Target.Label() != "127.0.0.1:8820/up/support-bot" {
 			t.Errorf("label %q", g.Target.Label())
+		}
+	})
+	t.Run("a credential saved for the lane goes with the run unless left out, and takes the place of a key variable", func(t *testing.T) {
+		slot := LLMRTCredentialSlot("http", "127.0.0.1:8820", "/up/support-bot")
+		f := eligTestFacts()
+		f.CredentialKind = func(s string) string {
+			if s == slot {
+				return CredBasic
+			}
+			return ""
+		}
+		g := LLMRTEligible(f, eligTestRequest(TargetAppLane), false)
+		if !g.OK || g.Target.CredSlot != slot || !g.Credential.Used || g.Credential.Saved != CredBasic || g.Credential.Slot != slot {
+			t.Fatalf("gate = %+v", g)
+		}
+		r := eligTestRequest(TargetAppLane)
+		r.NoCredential = true
+		if g = LLMRTEligible(f, r, false); !g.OK || g.Target.CredSlot != "" || g.Credential.Used || !g.Credential.Applies || g.Credential.Saved != CredBasic {
+			t.Errorf("a run that leaves the credential out: %+v", g)
+		}
+		gw := eligTestGatewayFacts()
+		gw.CredentialKind = func(string) string { return CredBearer }
+		r = eligTestRequest(TargetGatewayKey)
+		r.KeyEnv = ""
+		if g = LLMRTEligible(gw, r, false); !g.OK || g.Target.KeyEnv != "" || g.Target.CredSlot == "" {
+			t.Errorf("a saved credential in place of a key variable: %+v", g)
+		}
+		if g = LLMRTEligible(f, eligTestRequest(TargetAdmissionDryRun), false); g.Credential.Applies || g.Target.CredSlot != "" {
+			t.Errorf("the admission dry run takes a credential: %+v", g)
 		}
 	})
 	t.Run("the gateway with an app key, the organization's own address", func(t *testing.T) {
@@ -546,7 +580,7 @@ var keyLikeCases = []string{
 	"AKIAIOSFODNN7EXAMPLE",
 	"ASIAIOSFODNN7EXAMPLE",
 	"sk-proj-NotARealKey0123456789abcdef",
-	"xoxb-123456789012-abcdefghijkl",
+	"xoxb-" + "123456789012-abcdefghijkl",
 	"aB3dE5fG7hI9jK1lM3nO",
 	"0123456789abcdef0123456789abcdef",
 	"gsk_abcdefghijklmnopqrstuvwxyz",

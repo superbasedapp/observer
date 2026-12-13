@@ -115,24 +115,38 @@ func (r *assessBoxRun) runSecrets(ctx context.Context) dashapi.BoxStepRaw {
 	if raw.EngineOutcome == "clean" && len(raw.Findings) > 0 {
 		raw.EngineOutcome = "findings"
 	}
+	if skippedLarge+skippedBinary > 0 && raw.EngineReason == "" && (raw.EngineOutcome == "clean" || raw.EngineOutcome == "findings") {
+		// A file too large or binary for the detectors was not read, so a step that
+		// reports nothing did not look at every file: the report says part of the
+		// project was not matched in full (the count above says how many).
+		raw.EngineReason = secassess.BoxReasonPartial
+	}
 	raw.Seconds = int(time.Since(start).Seconds())
 	// The counts travel as data (Files read of FilesGiven, Skipped by closed reason)
 	// to the run row, which words the step "no findings reported in N of M files";
 	// the notes below are the same facts for report.md.
 	raw.Skipped = boxSecretsSkipped(skippedLarge, skippedBinary, skippedUnread)
-	if skippedLarge > 0 {
-		raw.Notes = append(raw.Notes, strconv.Itoa(skippedLarge)+" files over 4 MiB were not read.")
+	raw.Notes = append(raw.Notes, boxSecretsNotes(skippedLarge, skippedBinary, skippedUnread, weak)...)
+	return raw
+}
+
+// boxSecretsNotes are the sentences report.md carries for what the step did not read or
+// list: the files skipped by closed reason, and the weaker hints it left out.
+func boxSecretsNotes(large, binary, unreadable, weak int) []string {
+	var notes []string
+	if large > 0 {
+		notes = append(notes, strconv.Itoa(large)+" files over 4 MiB were not read.")
 	}
-	if skippedBinary > 0 {
-		raw.Notes = append(raw.Notes, strconv.Itoa(skippedBinary)+" binary files were not read.")
+	if binary > 0 {
+		notes = append(notes, strconv.Itoa(binary)+" binary files were not read.")
 	}
-	if skippedUnread > 0 {
-		raw.Notes = append(raw.Notes, strconv.Itoa(skippedUnread)+" files could not be opened as plain files (a link, or a file that changed while it was read).")
+	if unreadable > 0 {
+		notes = append(notes, strconv.Itoa(unreadable)+" files could not be opened as plain files (a link, or a file that changed while it was read).")
 	}
 	if weak > 0 {
-		raw.Notes = append(raw.Notes, strconv.Itoa(weak)+" weaker hints (high-entropy strings the detectors do not treat as a secret by themselves) were not listed.")
+		notes = append(notes, strconv.Itoa(weak)+" weaker hints (high-entropy strings the detectors do not treat as a secret by themselves) were not listed.")
 	}
-	return raw
+	return notes
 }
 
 // boxSecretsSkipped is the step's skipped count by closed reason (secassess.BoxSkip*);

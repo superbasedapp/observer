@@ -145,6 +145,9 @@ type securityAssessGroundIn struct {
 	// replay in full (secassess.DefaultRetestIDs): the plan's first answer. A
 	// launch never does.
 	DefaultFindings bool
+	// Endpoint is what the task says about the app behind an Endpoint kind's
+	// target (the agent-driven LLM red team); nil for every other kind.
+	Endpoint *secassess.LLMRTAgentApp
 }
 
 // securityAssessGround is everything the plan and the launch learn about the
@@ -182,6 +185,8 @@ type securityAssessGround struct {
 	// probe is what the request helper does for this run (a kind that probes):
 	// on, off (the setting) or withheld (python3 is known to be absent).
 	probe secassesssvc.ProbePlan
+	// endpoint is the app behind an Endpoint kind's target.
+	endpoint *secassess.LLMRTAgentApp
 
 	// The digest the task carries.
 	mode      secassess.GroundingMode
@@ -250,7 +255,7 @@ func securityAssessGroundMode(a config.SecurityAssessmentsConfig) secassess.Grou
 
 // securityAssessGround builds the ground of one request, once.
 func (s *Server) securityAssessGround(ctx context.Context, st *store.Store, in securityAssessGroundIn) securityAssessGround {
-	g := securityAssessGround{kind: in.Kind, cfg: in.Cfg, mode: securityAssessGroundMode(in.Cfg)}
+	g := securityAssessGround{kind: in.Kind, cfg: in.Cfg, mode: securityAssessGroundMode(in.Cfg), endpoint: in.Endpoint}
 	k := in.Kind
 	if !k.Scopable && !k.Grounded && !k.Probing {
 		return g
@@ -272,9 +277,12 @@ func (s *Server) securityAssessGround(ctx context.Context, st *store.Store, in s
 		g.previousOptions(s, in)
 	}
 	if k.Probing {
-		g.starts = secassess.PlanStarts(g.facts)
-		g.start = secassess.SelectStart(g.starts, in.Choices.Start)
-		g.prepare = in.Choices.Prepare && g.start.Plan != nil && len(g.start.Plan.Prepare) > 0
+		// An app lane has nothing to start: its kind has no start command to plan.
+		if !k.Endpoint {
+			g.starts = secassess.PlanStarts(g.facts)
+			g.start = secassess.SelectStart(g.starts, in.Choices.Start)
+			g.prepare = in.Choices.Prepare && g.start.Plan != nil && len(g.start.Plan.Prepare) > 0
+		}
 		g.env = append([]string{}, g.facts.EnvFiles...)
 		g.tools = securityAssessToolsNow()
 		g.probe = secassesssvc.PlanProbe(in.Cfg.ProbeHelper, g.tools)
@@ -302,9 +310,11 @@ func (s *Server) securityAssessGround(ctx context.Context, st *store.Store, in s
 		}
 		g.secretIn = sm
 		g.secret = secassess.EffectiveSecretMode(sm)
-		g.notes = secassess.Preflight(g.facts, secassess.PreflightInput{
-			Tier: in.Tier, Start: g.start.Plan, PrepareChosen: g.prepare, TargetPort: in.TargetPort,
-		})
+		if !k.Endpoint {
+			g.notes = secassess.Preflight(g.facts, secassess.PreflightInput{
+				Tier: in.Tier, Start: g.start.Plan, PrepareChosen: g.prepare, TargetPort: in.TargetPort,
+			})
+		}
 	}
 	if k.Grounded {
 		g.grounding = secassess.RenderGrounding(secassess.GroundingInput{
@@ -375,6 +385,9 @@ func (g securityAssessGround) refusal(withScope bool) (code, reason string) {
 			return codeRetestHelper, reasonRetestHelper
 		}
 	}
+	if g.kind.Endpoint && g.probe.Mode != secassess.HelperOn {
+		return codeEndpointHelper, reasonEndpointHelper
+	}
 	if g.secret.Refuse {
 		if g.secret.Unreadable {
 			return codeFindingsUnreadable, secassess.ReasonFindingsUnreadable
@@ -411,6 +424,7 @@ func (g securityAssessGround) fill(in *secassess.PromptInput) {
 				in.Prepare = append(in.Prepare, strings.Join(step, " "))
 			}
 		}
+		in.Endpoint = g.endpoint
 		in.EnvFiles, in.SecretMode = len(g.env), g.secret.Effective
 		in.PaceRPS, in.RequestBudget = g.cfg.PentestPaceRPS, g.cfg.PentestRequestBudget
 		in.Tools = g.tools

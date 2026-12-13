@@ -400,6 +400,14 @@ func TestClassifyCarryStamps(t *testing.T) {
 		{"a stamp with go.mod is still a full gate", []string{"vscode/package.json", "go.mod"}, true, nil, nil},
 		{"a stamp with a file in no package and on no list is still a full gate", []string{"docs/security.md", "deploy/x.sh"}, true, nil, nil},
 		{"a tree whose name only starts with npm is not the npm tree", []string{"npmx/a.json"}, true, nil, nil},
+		// D2-15: a markdown file at the root selects its readers.
+		{"a root policy doc: its readers, not a full gate", []string{"PRIVACY.md"}, false, nil, []string{"PRIVACY.md"}},
+		{"root docs together", []string{"README.md", "SECURITY.md", "SUPPORT.md"}, false, nil, []string{"README.md", "SECURITY.md", "SUPPORT.md"}},
+		{"a root doc with the changelog", []string{"CHANGELOG.md", "PRIVACY.md"}, false, nil, []string{"CHANGELOG.md", "PRIVACY.md"}},
+		{"an unread root doc stays unread", []string{"CLAUDE.md", "AGENTS.md", "superbased-final-spec-v2.md"}, false, nil, nil},
+		{"a root file of another kind still answers ALL", []string{"LICENSE"}, true, nil, nil},
+		{"a root Dockerfile still answers ALL", []string{"PRIVACY.md", "Dockerfile.observer-org"}, true, nil, nil},
+		{"a markdown file below the root in no package and on no list still answers ALL", []string{"deploy/x.md"}, true, nil, nil},
 	}
 	for _, c := range cases {
 		cs, all, why := classifyCarry(c.changed, pkgs, notEmbedded)
@@ -576,6 +584,7 @@ func TestStampReadersFindTheKnownReaders(t *testing.T) {
 		testLit = "test literal"
 		srcLit  = "code literal"
 		walk    = "walk"
+		name    = "name literal" // a nameOnly word, no walk needed
 	)
 	// privateFile names, for a reader package that ships on the public tree,
 	// the one file of it that does the reading when scripts/release.sh drops
@@ -602,6 +611,8 @@ func TestStampReadersFindTheKnownReaders(t *testing.T) {
 		{"tests/invariant", "CHANGELOG.md", walk, "release_preflight_test.go"},
 		{"tests/invariant", "vscode/package.json", walk, ""},
 		{"tests/invariant", "pypi/observer/README.md", walk, ""},
+		{"tests/invariant", "PRIVACY.md", name, ""}, // privacy_claims_test.go's table of root docs
+		{"tests/invariant", "SECURITY.md", name, ""},
 	}
 	root := filepath.Join("..", "..", "..")
 	public := publictree.In(root)
@@ -643,6 +654,16 @@ func TestStampReadersFindTheKnownReaders(t *testing.T) {
 				t.Fatalf("%s: %v", r.reader, err)
 			}
 			found = walks && len(named) > 0
+		case name:
+			words := map[string]bool{}
+			for _, w := range nameOnlyWords(r.file) {
+				words[w] = true
+			}
+			_, named, err := walkFacts(dir, files, words)
+			if err != nil {
+				t.Fatalf("%s: %v", r.reader, err)
+			}
+			found = len(named) > 0
 		}
 		if !found {
 			t.Errorf("%s: the carry scan (%s) no longer sees it read %s", r.reader, r.how, r.file)
@@ -664,8 +685,11 @@ func TestStampRulesAreCarryOnly(t *testing.T) {
 		if anyRule(fallbackRules, f) && !strings.HasPrefix(f, "testdata/wirecompat/") {
 			t.Errorf("%s is a shared input (fallbackRules) other than testdata/wirecompat", r.pattern)
 		}
-		if len(r.words) == 0 {
+		if len(r.words) == 0 && !r.self {
 			t.Errorf("%s has no walk words", r.pattern)
+		}
+		if r.self && (len(r.words) != 0 || !r.nameOnly) {
+			t.Errorf("%s: a self row takes its word from the file and selects by name alone", r.pattern)
 		}
 	}
 	pkgs := map[string]bool{"tools/testrunner": true, "tools/gatedriver": true, "tools/testrunner/carry": true}
@@ -719,6 +743,35 @@ func TestWalkReadersNameOnly(t *testing.T) {
 		got, err := walkReaders(root, pkgs, c.files)
 		if err != nil || !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%v: %v %v, want %v", c.files, got, err, c.want)
+		}
+	}
+}
+
+// TestStampWordsRootDocs (D2-15): a root markdown file no other row names
+// is its own nameOnly word; a file another row names keeps that row's
+// words; an unread root file and a markdown file below the root get none.
+func TestStampWordsRootDocs(t *testing.T) {
+	cases := []struct {
+		file           string
+		words, nameOnl []string
+	}{
+		{"PRIVACY.md", []string{"PRIVACY.md"}, []string{"PRIVACY.md"}},
+		{"README.md", []string{"README.md"}, []string{"README.md"}},
+		{"CHANGELOG.md", []string{"CHANGELOG.md"}, nil},
+		{"PROGRESS.md", []string{"PROGRESS.md"}, nil},
+		{"CLAUDE.md", nil, nil},
+		{"kickstart-prompt.md", nil, nil},
+		{"docs/x.md", []string{"docs"}, nil},
+		{"deploy/x.md", nil, nil},
+		{"LICENSE", nil, nil},
+		{"web/README.md", []string{"web"}, []string{"web"}},
+	}
+	for _, c := range cases {
+		if got := stampWords(c.file); !reflect.DeepEqual(got, c.words) {
+			t.Errorf("stampWords(%s) = %v, want %v", c.file, got, c.words)
+		}
+		if got := nameOnlyWords(c.file); !reflect.DeepEqual(got, c.nameOnl) {
+			t.Errorf("nameOnlyWords(%s) = %v, want %v", c.file, got, c.nameOnl)
 		}
 	}
 }

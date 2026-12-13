@@ -13,7 +13,7 @@ import (
 // migration, so a stray file cannot slip in. It pins the numbered lineage
 // only: the private fork's telemetry lane (was 0160) is fork-owned track F001
 // (forkmigrations, sbci_fork_migrations) since 2026-11-29.
-const pinnedMaxVersion = 168 // 0166: portal sign-in time and provider session (STEPUP-3); 0167: earlier provider sessions (RV2-AU-3); 0168: usage credits (CREDITS-1..8)
+const pinnedMaxVersion = 171 // 0166: portal sign-in time and provider session (STEPUP-3); 0167: earlier provider sessions (RV2-AU-3); 0168: usage credits (CREDITS-1..8); 0171: sign-up record outbox sweep (CLD-4; 0169-0170 are TELEM's)
 
 func TestMaxEmbeddedVersionPin(t *testing.T) {
 	got, err := db.MaxEmbeddedVersion()

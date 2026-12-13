@@ -67,7 +67,7 @@ func (s *Server) enrolManagerOr501(w http.ResponseWriter) EnrolmentManager {
 	if s.opts.EnrolManager == nil {
 		writeJSONStatus(w, http.StatusNotImplemented, map[string]string{
 			"error":   "not_available",
-			"message": "enrolment management needs the full daemon (observer start); this dashboard process cannot change the enrolment",
+			"message": unavailableHereWords("Enrolment changes", "cannot change the enrolment"),
 		})
 		return nil
 	}

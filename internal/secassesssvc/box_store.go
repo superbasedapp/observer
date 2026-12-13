@@ -135,6 +135,11 @@ type BoxRecord struct {
 	// CheckpointLost says a checkpoint could not be kept in full, so a run cut off
 	// before its end may report fewer steps than it finished.
 	CheckpointLost bool `json:"checkpoint_lost,omitempty"`
+	// Unscanned is the files of a fetched repository the unpack did not write because of
+	// their names (nil for a run with none): the assessment is incomplete, and the names
+	// (spelled out) are in the report and on the run row. It is written as soon as the
+	// tree is unpacked.
+	Unscanned *secassess.BoxUnscanned `json:"unscanned,omitempty"`
 	// StartedAt and EndedAt bound the job.
 	StartedAt time.Time `json:"started_at"`
 	EndedAt   time.Time `json:"ended_at,omitzero"`
@@ -206,6 +211,18 @@ func capBox(b *BoxRecord) *BoxRecord {
 		o := *c.Owner
 		o.Start = clip(o.Start, maxField)
 		c.Owner = &o
+	}
+	if c.Unscanned.Any() {
+		// The count is kept whole; the names are spelled out and at most
+		// secassess.BoxUnscannedKeep of them are kept, each of a length a spelled-out
+		// name of 256 characters never exceeds.
+		u := secassess.NewBoxUnscanned(c.Unscanned.Total, c.Unscanned.Files)
+		for i := range u.Files {
+			u.Files[i].Name, u.Files[i].Why = clip(u.Files[i].Name, 2200), clip(u.Files[i].Why, 24)
+		}
+		c.Unscanned = &u
+	} else {
+		c.Unscanned = nil
 	}
 	return &c
 }

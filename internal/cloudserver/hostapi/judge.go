@@ -35,6 +35,12 @@ type Answer struct {
 	// Permanent marks a NotSent answer whose intent can never become a valid
 	// request (ErrBadIntent): retrying cannot help.
 	Permanent bool
+	// Soon marks a NotSent answer whose cause is expected to clear within
+	// seconds (a create waiting for the issuer's pass to store its first
+	// entitlements document): it is due again after SoonRetryDelay, not the
+	// exponential backoff (ActionRetrySoon). Its class is the same as a
+	// plain NotSent's.
+	Soon bool
 	// Body is the signed body of a verified answer.
 	Body []byte
 	// HTTPStatus is the status line's code, for logs only. It is not covered
@@ -52,6 +58,10 @@ const (
 	// ActionRetry: nothing is known to be wrong with the intent; send it
 	// again after the backoff.
 	ActionRetry Action = "retry"
+	// ActionRetrySoon: nothing was sent because something the request needs
+	// is expected within seconds (Answer.Soon); send it again after
+	// SoonRetryDelay rather than the exponential backoff.
+	ActionRetrySoon Action = "retry_soon"
 	// ActionRetryNewRequest: the 409 class (replayed, idempotency in
 	// progress): send it again as a new request, with a new nonce and the
 	// same idempotency key, after a short delay.
@@ -102,6 +112,11 @@ var answerRules = []answerRule{
 		name:   "not_sent_invalid",
 		match:  func(f answerFacts) bool { return f.a.Kind == AnswerNotSent && f.a.Permanent },
 		decide: fixed(ActionPark, "bad_intent"),
+	},
+	{
+		name:   "not_sent_soon",
+		match:  func(f answerFacts) bool { return f.a.Kind == AnswerNotSent && f.a.Soon },
+		decide: withReason(ActionRetrySoon, "not_sent:"),
 	},
 	{
 		name:   "not_sent",

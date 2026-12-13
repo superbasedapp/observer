@@ -612,34 +612,81 @@ final class Export {
   }
 
   /**
+   * A timeout in nanoseconds, never negative. One too long for a long (about
+   * 292 years) is the longest there is, not an error: {@code toNanos} would
+   * throw there, where the millisecond wait this replaced did not. The
+   * deadline is then {@code nanoTime() + Long.MAX_VALUE}, which wraps, and
+   * {@code deadline - nanoTime()} still counts down from it.
+   */
+  static long budgetNanos(Duration timeout) {
+    try {
+      return Math.max(0, timeout.toNanos());
+    } catch (ArithmeticException e) {
+      return timeout.isNegative() ? 0 : Long.MAX_VALUE;
+    }
+  }
+
+  /** The pause between two flush requests of one {@link #flushBounded} call. */
+  static final long FLUSH_RETRY_PAUSE_NANOS = TimeUnit.MILLISECONDS.toNanos(5);
+
+  /**
    * Flush, bounded. True only when every span was exported in time: the
    * OpenTelemetry Java batch processor reports a flush as done even when its
    * export failed, so a failure or a drop during the flush, or a span still
    * pending after it, makes it false.
+   *
+   * <p>A completed flush can also be one that never saw the spans ended
+   * since the previous flush: the batch processor's worker completes a flush
+   * request before it clears it, and a {@code forceFlush()} that comes in
+   * between is handed that already completed request (or plain success). So
+   * while a span handed before this call is neither exported nor dropped,
+   * the flush is asked for again within the same timeout. A span handed
+   * during the flush does not ask again: it only makes the result false, as
+   * before.
    */
   static boolean flushBounded(SpanProcessor p, Duration timeout) {
+    long budget = budgetNanos(timeout);
+    long deadline = System.nanoTime() + budget;
     long failedBefore;
     long droppedBefore;
+    long handedBefore;
     synchronized (STATS) {
       failedBefore = STATS.failedExports;
       droppedBefore = STATS.droppedSpans;
+      handedBefore = STATS.handedSpans;
     }
-    CompletableResultCode r;
-    try {
-      r = p.forceFlush();
-    } catch (RuntimeException e) {
-      return false;
-    }
-    r.join(Math.max(0, timeout.toMillis()), TimeUnit.MILLISECONDS);
-    if (!r.isDone()) {
-      noteTimeout("flush", timeout);
-      return false;
-    }
-    synchronized (STATS) {
-      return r.isSuccess()
-          && STATS.failedExports == failedBefore
-          && STATS.droppedSpans == droppedBefore
-          && STATS.pendingLocked() == 0;
+    while (true) {
+      CompletableResultCode r;
+      try {
+        r = p.forceFlush();
+      } catch (RuntimeException e) {
+        return false;
+      }
+      r.join(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+      if (!r.isDone()) {
+        noteTimeout("flush", timeout);
+        return false;
+      }
+      synchronized (STATS) {
+        if (!r.isSuccess() || STATS.failedExports != failedBefore || STATS.droppedSpans != droppedBefore) {
+          return false;
+        }
+        long pending = STATS.pendingLocked();
+        if (pending == 0) {
+          return true;
+        }
+        // The spans handed since this call began are at most
+        // handedSpans - handedBefore; any pending beyond them was handed
+        // before it, and the flush that just completed did not export it.
+        if (pending <= STATS.handedSpans - handedBefore) {
+          return false;
+        }
+      }
+      long left = deadline - System.nanoTime();
+      if (left <= 0) {
+        return false;
+      }
+      java.util.concurrent.locks.LockSupport.parkNanos(Math.min(FLUSH_RETRY_PAUSE_NANOS, left));
     }
   }
 

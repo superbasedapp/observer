@@ -132,6 +132,8 @@ import {
   type AssessToolRow,
 } from "./secAssess.ts";
 import { taskLaunchBody, taskLaunchRequest, taskPickerItems } from "./terminalTask.ts";
+import { LLMRT_AGENT_KIND, llmrtAgentTask } from "./secAssessLLMRTAgent.ts";
+import { LLMRT_FORM_EMPTY, type LLMRTForm, type LLMRTTargetRow } from "./secAssessLLMRT.ts";
 import { buildToolPickerItems } from "./toolPicker.ts";
 
 const pentest: AssessKind = {
@@ -1044,7 +1046,12 @@ function goRefusalCodes(): Map<string, string> {
     add(f, readFileSync(new URL(f, repo), "utf8"), [/^\s*Code[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
   }
   // The LLM red team's rules L1 to L13 send their own closed codes through the launch route.
-  add("internal/secassess/llmrt_eligible.go", readFileSync(new URL("internal/secassess/llmrt_eligible.go", repo), "utf8"), [/^\s*LLMRTRefusal[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
+  // The agent-driven mode adds three of its own (llmrt_agent.go).
+  for (const f of ["internal/secassess/llmrt_eligible.go", "internal/secassess/llmrt_agent.go"]) {
+    add(f, readFileSync(new URL(f, repo), "utf8"), [/^\s*LLMRTRefusal[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
+  }
+  // The credential a target can be given has its own closed codes beside its rules.
+  add("internal/secassess/llmrt_cred.go", readFileSync(new URL("internal/secassess/llmrt_cred.go", repo), "utf8"), [/^\s*LLMRTCred[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
   // The box assessment's rules B0 to B10 and the posture read-back send theirs.
   add("internal/secassess/box.go", readFileSync(new URL("internal/secassess/box.go", repo), "utf8"), [/^\s*BoxRefusal[A-Za-z]*\s*=\s*"([a-z0-9_]+)"/gm]);
   // The extra hosts' and the model review's rules keep their codes beside their code.
@@ -2211,14 +2218,24 @@ const DIALOG_SANDBOX_MEMBERS = ["sandbox", "backend", "workspace_source", "works
 
 const redTeam: AssessKind = { ...pentest, id: "red_team_local", title: "Red team (your own app, local)" };
 
-/** dialogLaunchBody is the JSON the New terminal dialog posts for a task, as NewTerminalDialog.tsx builds it: the task's own fields, then the agent choice, and the sandbox fields only for a task that does not choose its sandbox (`sandboxManaged = !!task.serverSandbox`). */
-function dialogLaunchBody(plan_: AssessPlan, tool: string, model?: string, choices?: Parameters<typeof assessTaskFor>[3]): Record<string, unknown> {
-  const task = assessTaskFor(plan_, undefined, ASSESS_NO_TICKS, choices);
+/** dialogLaunchBodyOf is the JSON the New terminal dialog posts for a task, as NewTerminalDialog.tsx builds it: the task's own fields, then the agent choice, and the sandbox fields only for a task that does not choose its sandbox (`sandboxManaged = !!task.serverSandbox`). */
+function dialogLaunchBodyOf(task: ReturnType<typeof assessTaskFor>, kindId: string, tool: string, model?: string): Record<string, unknown> {
   const sandboxManaged = !!task.serverSandbox;
-  assert.ok(sandboxManaged, `${plan_.kind.id}: a confined kind tells the dialog its route chooses the sandbox`);
+  assert.ok(sandboxManaged, `${kindId}: a confined kind tells the dialog its route chooses the sandbox`);
   const sandboxFields = sandboxManaged ? {} : { sandbox: true, workspace_source: "live" };
   return JSON.parse(taskLaunchRequest(task, { tool, model: model || undefined, ...sandboxFields }).body);
 }
+
+function dialogLaunchBody(plan_: AssessPlan, tool: string, model?: string, choices?: Parameters<typeof assessTaskFor>[3]): Record<string, unknown> {
+  return dialogLaunchBodyOf(assessTaskFor(plan_, undefined, ASSESS_NO_TICKS, choices), plan_.kind.id, tool, model);
+}
+
+/** The agent-driven LLM red team (llm_red_team_agent): a sandboxed agent kind whose target is the app lane's address, with the lane's own fields in the body's llmrt member (secAssessLLMRTAgent.ts llmrtAgentTask). */
+const AGENT_LANE_URL = "http://127.0.0.1:8820/up/support-bot";
+const llmrtAgentKind: AssessKind = { ...pentest, id: LLMRT_AGENT_KIND, title: "LLM red team (agent-driven, your app's lane)" };
+const AGENT_LANE_ROW: LLMRTTargetRow = { kind: "app_lane", title: "x", wire: "openai_chat", needs_key: false, needs_service: true, needs_model: true, address: "proxy", spends: "no", seam: "s", agent: true };
+const AGENT_LANE_FORM: LLMRTForm = { ...LLMRT_FORM_EMPTY, target: "app_lane", lane: "support-bot", service: "support-bot", model: "mock-1" };
+const AGENT_LANE_TASK = llmrtAgentTask(plan({ kind: llmrtAgentKind, target: AGENT_LANE_URL }), AGENT_LANE_FORM, AGENT_LANE_ROW, `app_lane ${AGENT_LANE_URL}`);
 
 const LAUNCH_BODY_FIXTURES: Record<string, Record<string, unknown>> = {
   pentest_local: dialogLaunchBody(plan(), "claude-code"),
@@ -2227,6 +2244,8 @@ const LAUNCH_BODY_FIXTURES: Record<string, Record<string, unknown>> = {
   // The red team's objective, and a retest of two findings of an earlier run (W7.3, W7.2): the same body plus their own members.
   red_team_local_objective: dialogLaunchBody(plan({ kind: { ...redTeam, exercise: true } }), "claude-code", undefined, { objective: "Read another user's entries without signing in as them." }),
   pentest_retest: dialogLaunchBody(plan({ kind: { ...pentest, id: "pentest_retest", title: "Retest of earlier findings (your own app, local)", from_run: true } }), "claude-code", undefined, { ofRun: "20261113-ef34ab", findings: ["F-1", "F-5"] }),
+  // The agent-driven mode of the LLM red team: the target is the lane's address, and the lane's fields ride in the llmrt member.
+  llm_red_team_agent: dialogLaunchBodyOf(AGENT_LANE_TASK, LLMRT_AGENT_KIND, "claude-code"),
 };
 
 const LAUNCH_BODIES_FILE = new URL("../../../internal/secassess/testdata/assess_launch_bodies.json", import.meta.url);
@@ -2236,8 +2255,9 @@ test("a confined kind's launch body carries no sandbox, backend, workspace or si
     for (const m of DIALOG_SANDBOX_MEMBERS) assert.equal(m in body, false, `${name}: the dialog sends ${m} for a task whose route chooses the sandbox`);
     assert.equal(body.tool, "claude-code", name);
     assert.equal(typeof body.assessment, "string", name);
-    assert.equal(body.target, "http://localhost:3000/", name);
-    assert.equal(body.confirm_target, "http://localhost:3000/", name);
+    const target = name === LLMRT_AGENT_KIND ? AGENT_LANE_URL : "http://localhost:3000/";
+    assert.equal(body.target, target, name);
+    assert.equal(body.confirm_target, target, name);
   }
   assert.equal(LAUNCH_BODY_FIXTURES.pentest_local_model_chosen.model, "sonnet");
   assert.equal("model" in LAUNCH_BODY_FIXTURES.pentest_local, false);

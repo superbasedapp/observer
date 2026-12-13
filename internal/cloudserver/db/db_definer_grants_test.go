@@ -29,10 +29,19 @@ var definerGrants = map[string][]string{
 	"sbci_community_cohort_size(text,text,integer,text)":                    {"sbci_aggregator"},
 	"sbci_community_windows()":                                              {"sbci_aggregator"},
 	"sbci_current_account()":                                                {"sbci_aggregator", "sbci_api", "sbci_app", "sbci_worker"},
-	"sbci_current_telemetry_install()":                                      {"sbci_api", "sbci_app"}, // F005 (B7): the telemetry tables' install context
-	"sbci_introspect_telemetry_token(text)":                                 {"sbci_api", "sbci_app"}, // F005 (B7): the ingest route's bearer lookup
-	"sbci_sweep_telemetry(timestamp with time zone)":                        {"sbci_api", "sbci_app"}, // F005 (B7): the serve sweeper's retention pass
-	"sbci_telemetry_installs_since(timestamp with time zone)":               {"sbci_api", "sbci_app"}, // F005 (B7): the first-sight install cap
+	"sbci_current_telemetry_install()":                                      {"sbci_api", "sbci_app", "sbci_staff"}, // F005 (B7): the telemetry tables' install context; F006 adds sbci_staff (F005's PUBLIC policies are evaluated for staff reads)
+	"sbci_current_telemetry_link()":                                         {"sbci_api", "sbci_app"},               // F006: the link-group context
+	"sbci_current_telemetry_view()":                                         {"sbci_api", "sbci_app"},               // F006: the view-token context
+	"sbci_sweep_telemetry_links(timestamp with time zone)":                  {"sbci_api", "sbci_app"},               // F006: retention of view tokens and empty link groups
+	"sbci_telemetry_link_group(text)":                                       {"sbci_api", "sbci_app"},               // F006: the group a link code names
+	"sbci_telemetry_view_token(text,timestamp with time zone)":              {"sbci_api", "sbci_app"},               // F006: a view token's bearer lookup
+	"sbci_touch_telemetry_view_token(text,timestamp with time zone)":        {"sbci_api", "sbci_app"},               // F006: a view token's last-use stamp, by its hash
+	"sbci_revoke_telemetry_view_token(text,timestamp with time zone)":       {"sbci_api", "sbci_app"},               // F006: a view token's sign-out, by its hash
+	"telemetry_view_scope(text,timestamp with time zone)":                   {"sbci_api", "sbci_app"},               // F006: the installs a view token may read
+	"sbci_introspect_telemetry_token(text)":                                 {"sbci_api", "sbci_app"},               // F005 (B7): the ingest route's bearer lookup
+	"sbci_sweep_telemetry(timestamp with time zone)":                        {"sbci_api", "sbci_app"},               // F005 (B7): the serve sweeper's retention pass
+	"sbci_sweep_signup_outbox(timestamp with time zone)":                    {"sbci_api", "sbci_app"},               // 0171 (CLD-4): the serve sweeper's sign-up record pass
+	"sbci_telemetry_installs_since(timestamp with time zone)":               {"sbci_api", "sbci_app"},               // F005 (B7): the first-sight install cap
 	"sbci_deletion_followup_check(uuid)":                                    {"sbci_app", "sbci_worker"},
 	"sbci_expire_org_usage_days(date)":                                      {"sbci_app", "sbci_worker"},
 	"sbci_find_identity_link(text,text)":                                    {"sbci_api", "sbci_app"},

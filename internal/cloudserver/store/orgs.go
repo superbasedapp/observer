@@ -159,9 +159,12 @@ type ProvisionOrgInput struct {
 
 // reservedOrgSlugs are names no org may take: platform hosts, auth and
 // support paths, and words that would read as Superbased's own (design 4.1:
-// the reserved list lives in Go, not SQL).
+// the reserved list lives in Go, not SQL). "aggregate" is the slug the
+// pooled org server reserves for its aggregate view
+// (internal/orgserver/tenantprov/rules.go, v1.49.2 D2-9): an org the cloud
+// sign-up created under it could never get a tenant there.
 var reservedOrgSlugs = map[string]bool{
-	"admin": true, "api": true, "app": true, "assets": true, "auth": true,
+	"admin": true, "aggregate": true, "api": true, "app": true, "assets": true, "auth": true,
 	"billing": true, "blog": true, "cdn": true, "cloud": true, "console": true,
 	"demo": true, "dev": true, "docs": true, "help": true, "id": true,
 	"login": true, "mail": true, "mcp": true, "oauth": true, "oauth2": true,

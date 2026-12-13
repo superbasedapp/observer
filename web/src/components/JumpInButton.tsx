@@ -3,6 +3,7 @@ import clsx from "clsx";
 import { LiveDot, Tooltip } from "@/components/primitives";
 import { fetchJSON } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
+import { OPEN_DAEMON_DASHBOARD } from "@/lib/daemonDashboard";
 import { useLaunchDock } from "@/components/LaunchDock";
 import type { DockSession } from "@/components/LaunchDock";
 import { pushToast } from "@/components/Toast";
@@ -131,7 +132,7 @@ export function JumpInButton({
 
   const relaunch = relaunchCommand(tool);
   const disabledTitle = fetchError
-    ? "Couldn't check whether this session is attachable - the dashboard's attach endpoint didn't respond. This is NOT a verdict that the session can't be joined; retry, or confirm `observer start` is running."
+    ? "Couldn't check whether this session is attachable - the dashboard's attach endpoint didn't respond. This is NOT a verdict that the session can't be joined. Retry here, or open the dashboard the Observer daemon serves."
     : loading
       ? "Checking whether this session is attachable…"
       : `Jump in unavailable - no live daemon-owned terminal is bound to this session. A terminal just launched from the dashboard can take ~30s to link; if the session is running in your own terminal, launch it with \`${relaunch}\` to make it joinable.`;
@@ -159,7 +160,7 @@ export function JumpInButton({
       launchSeat(live);
     } catch {
       pushToast(
-        "Couldn't reach the dashboard to jump in - check `observer start` is running.",
+        `Jump in unavailable - this dashboard did not answer. ${OPEN_DAEMON_DASHBOARD}`,
         "danger",
       );
     }

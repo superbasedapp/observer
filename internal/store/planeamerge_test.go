@@ -92,6 +92,25 @@ func TestMergeTurnByRequestIDEnrichesOnly(t *testing.T) {
 			}
 		}
 	}
+	// A gateway-rail row that already holds a time to first token keeps it:
+	// a span's time only fills an empty column (mergeOnlyIncoming), even
+	// against the proxy's first-byte figure.
+	if _, err := s.InsertAPITurn(ctx, models.APITurn{
+		RequestID: "req-timed", Source: SourceProxy, Provider: "anthropic", Model: "m",
+		InputTokens: 10, OutputTokens: 1, CostUSD: 0.01, Timestamp: now, UpstreamLane: "openrouter",
+		TimeToFirstTokenMS: 40,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if act, _, err := s.MergeTurnByRequestID(ctx, models.APITurn{
+		RequestID: "req-timed", Source: SourceObsOTLP, Provider: "anthropic", Model: "m", TimeToFirstTokenMS: 77,
+	}); err != nil || act != turnmerge.ActionNoChange {
+		t.Fatalf("span on a timed gateway row: act=%v err=%v", act, err)
+	}
+	var timed int64
+	if err := db.QueryRowContext(ctx, `SELECT time_to_first_token_ms FROM api_turns WHERE request_id = 'req-timed'`).Scan(&timed); err != nil || timed != 40 {
+		t.Fatalf("gateway row ttft = %d (err %v), want 40", timed, err)
+	}
 	for _, src := range sources {
 		for _, lane := range []string{"", "openrouter"} {
 			t.Run(src+"/lane="+lane, func(t *testing.T) {

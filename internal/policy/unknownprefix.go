@@ -1,6 +1,12 @@
 package policy
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+)
 
 // UNKNOWN COMMAND PREFIX FALLBACK (FR-SEC-7, review 2026-11-22; operator
 // ruling 2026-11-22: build it).
@@ -40,7 +46,7 @@ var fallbackKnownSources = []fallbackKnownSource{
 		return posix || cmd
 	}},
 	{"delete command (judged by R-101 directly)", func(b string) bool { return fallbackKnownDeleteBases[b] }},
-	{"command a rule keys on", func(b string) bool { return ruleKeyedBases[b] }},
+	{"command a rule keys on", func(b string) bool { return ruleKeyedBases[b] && !envRunnerOnlyBases[b] }},
 	// R-142 keys on the whole mkfs family by prefix (mkfs.ext4, mkfs.vfat).
 	{"filesystem creation (mkfs*)", func(b string) bool { return strings.HasPrefix(b, "mkfs") }},
 	{"interpreter", func(b string) bool { _, ok := interpreterFor(b); return ok }},
@@ -111,8 +117,13 @@ var fallbackTriggers = []fallbackTrigger{
 var nonExecutingBases = setOf(
 	"echo", "printf", "grep", "egrep", "fgrep", "rg", "git", "man", "which", "type", "apropos", "whatis",
 	"whereis", "history", "help", "info",
+	// A listing and a test runner take names, never a command (the round-7
+	// NIT, v1.49.2 lane GUARD lane-3: `ls observer guard approve x`, `pytest
+	// -k observer guard approve`).
+	"ls", "dir", "pytest",
 	// PowerShell and cmd spellings of the same.
 	"write-output", "write-host", "get-help", "get-command", "select-string", "findstr", "where",
+	"get-childitem",
 )
 
 // ruleKeyedBases is every base some rule switches on or looks up in its
@@ -120,6 +131,33 @@ var nonExecutingBases = setOf(
 // judge. Built from the rule tables themselves, plus the bases rules compare
 // against literally.
 var ruleKeyedBases = func() map[string]bool {
+	out := maps.Clone(ruleKeyedCoreBases)
+	for k := range packageRunners {
+		out[k] = true
+	}
+	return out
+}()
+
+// envRunnerOnlyBases are the environment runners (runnerWrappers) a rule
+// keys on only as package runners (packageRunners): what such a runner
+// runs is read by its row, so it is a command the guard knows only for a
+// unit its row read (fallbackSkip). Any other subcommand (`asdf env node
+// rm -rf ~`, a subcommand the row does not model) keeps the fallback: the
+// round-6 runner rows put these bases in packageRunners and, through it,
+// in ruleKeyedBases, and the R-102 ask behind such a subcommand was lost
+// (review R6-M5, v1.49.2 lane GUARD round 7).
+var envRunnerOnlyBases = func() map[string]bool {
+	out := map[string]bool{}
+	for k := range runnerWrappers {
+		if !ruleKeyedCoreBases[k] {
+			out[k] = true
+		}
+	}
+	return out
+}()
+
+// ruleKeyedCoreBases are ruleKeyedBases but for the package runners.
+var ruleKeyedCoreBases = func() map[string]bool {
 	out := setOf(
 		// The literal `Base ==` / `Base !=` comparisons and `switch
 		// cmd.Base` cases in the rule files (rules_*.go, security*.go,
@@ -127,7 +165,7 @@ var ruleKeyedBases = func() map[string]bool {
 		"aws", "az", "clear-disk", "cloudflared", "cmd", "code", "cp", "crontab", "curl",
 		"dbus-update-activation-environment", "dd", "declare", "diskpart", "docker", "docker-compose", "eval",
 		"export", "filter", "find", "format", "format-volume", "function", "gcloud", "gh", "git", "helm", "iex",
-		"invoke-expression", "kubectl", "launchctl", "mkfifo", "new-itemproperty", "npm", "observer",
+		"invoke-expression", "kubectl", "launchctl", "mkfifo", "new-itemproperty", "npm", "observer", "superbased",
 		"powershell", "pulumi", "pwsh", "reg", "schtasks", "set", "set-itemproperty", "setenv", "setx",
 		"socat", "systemctl", "terraform", "tofu", "typeset", "chmod", "chown", "invoke-restmethod",
 		"invoke-webrequest", "pnpm", "yarn", "twine", "cargo", "gem",
@@ -145,7 +183,6 @@ var ruleKeyedBases = func() map[string]bool {
 	add(keysOf(multicallBases))
 	add(keysOf(ncExecBases))
 	add(keysOf(networkCommandBases))
-	add(keysOf(packageRunners))
 	add(keysOf(packageScriptRunners))
 	add(keysOf(pipeInterpreterBases))
 	add(keysOf(psEnvItemCmdlets))
@@ -188,7 +225,22 @@ var fallbackSkip = []struct {
 	skip func(c *Command) bool
 }{
 	{"command the guard knows", func(c *Command) bool { return fallbackKnown(c.Base) }},
+	{"environment runner whose row read the unit", func(c *Command) bool {
+		return envRunnerOnlyBases[c.Base] && runnerReadUnit(c)
+	}},
 	{"script block parsed into nested units", func(c *Command) bool { return c.scriptBlock }},
+}
+
+// runnerReadUnit reports that cmd's environment runner row read its
+// arguments: the subcommand runs a command, and the row found the command
+// or the shell line it runs (readRunnerArgs).
+func runnerReadUnit(c *Command) bool {
+	spec, ok := runnerSpecFor(c.Base)
+	if !ok || len(c.Argv) < 2 {
+		return false
+	}
+	r := readRunnerArgs(c.Argv[1:], spec)
+	return r.ok && (r.tail != nil || r.hasLine)
 }
 
 // fallbackKnown reports whether base is a command the guard knows
@@ -235,6 +287,12 @@ func unknownPrefixUnit(cmd *Command, k int) Command {
 			sub.lostArgs = append(sub.lostArgs, i-k)
 		}
 	}
+	sub.subArgs = nil
+	for _, i := range cmd.subArgs {
+		if i > k {
+			sub.subArgs = append(sub.subArgs, i-k)
+		}
+	}
 	sub.Wrappers = append(append([]string(nil), cmd.Wrappers...), cmd.Base)
 	return sub
 }
@@ -253,14 +311,30 @@ func suffixIfParallel(s [][]int, n, k int) [][]int {
 // trigger word is a catastrophic command by that trigger's own rule
 // (fallbackTriggers). The detail names the unknown prefix.
 func matchDeleteBehindUnknownPrefix(ctx *MatchContext, cmd *Command) (bool, string) {
+	return matchBehindUnknownPrefix(ctx, cmd, fallbackTriggers)
+}
+
+// matchBehindUnknownPrefix walks cmd's later words for the first row of
+// triggers whose trigger names the word and whose matcher hits the unit
+// from that word on, when cmd is a unit the fallback re-judges
+// (fallbackApplies).
+func matchBehindUnknownPrefix(ctx *MatchContext, cmd *Command, triggers []fallbackTrigger) (bool, string) {
 	if !fallbackApplies(cmd) {
 		return false, ""
 	}
+	seen := 0
 	for k := 1; k < len(cmd.Argv); k++ {
 		base := canonicalBase(cmd.Argv[k], cmd.Dialect)
-		for _, r := range fallbackTriggers {
+		for _, r := range triggers {
 			if !r.trigger(base) {
 				continue
+			}
+			if seen++; seen > maxFallbackTriggers {
+				// Each position is judged over the words after it, so a
+				// line of many trigger words cost their square
+				// (V1492-GUARD-58); past the bound the row asks.
+				return true, "`" + excerpt(strings.TrimSpace(cmd.Argv[0])) + "` is not a command the guard knows, and more than " +
+					strconv.Itoa(maxFallbackTriggers) + " words after it can start a command a " + r.id + " row reads, too many to judge one by one"
 			}
 			sub := unknownPrefixUnit(cmd, k)
 			hit, why := r.match(ctx, &sub)
@@ -273,4 +347,122 @@ func matchDeleteBehindUnknownPrefix(ctx *MatchContext, cmd *Command) (bool, stri
 		}
 	}
 	return false, ""
+}
+
+// OBSERVER VERBS BEHIND AN UNKNOWN PREFIX (V1492-GUARD-41; review R6-S1,
+// the lead's ruling, v1.49.2 lane GUARD round 7).
+//
+// The runner rows read the prefixes the guard knows (runnerWrappers,
+// packageRunners), and like the wrapper table they will always lag:
+// `bundle exec`, `pyenv exec`, `rustup run stable`, `op run --`, `doppler
+// run --`, `cross-env A=1`, `env-cmd`, `chamber exec svc --`, `gdb
+// --args`, `valgrind`, `arch -x86_64`, `screen -dm`, `watchexec --`,
+// `entr` and the next one put `observer guard approve x` behind a word no
+// row reads. This is the R-102 fallback's twin for R-165: a unit whose Base
+// is a command the guard does not know (the same fallbackSkip table) is
+// re-judged from each later word that can start Observer's CLI, with
+// R-165's own deny and ask CLI rows. A hit is an ASK, never a deny: the
+// guard cannot tell whether the prefix runs its arguments. A word that
+// only quotes the command (`git commit -m 'observer guard approve x'`, `tmux
+// new 'observer ...'`) is one argument, not a later program word, so the
+// row does not read it: a runner that takes its command as one shell line
+// needs a row of its own (GUARD-41, the open class).
+
+// maxFallbackTriggers bounds the trigger positions one unit is judged from
+// (V1492-GUARD-58).
+const maxFallbackTriggers = 16
+
+// grantFallbackTriggers is the one row: a word that can start Observer's
+// CLI, judged by R-165's rows.
+var grantFallbackTriggers = []fallbackTrigger{
+	{
+		name: "Observer CLI", trigger: observerStartBase,
+		id: "R-165", match: matchObserverGrantRows, what: "Observer guard, grant or consent verb",
+	},
+}
+
+// observerStartBase reports a base that can start Observer's CLI: one of its
+// binaries, a package runner, `go` (go run ./cmd/observer) or a Python
+// interpreter (python -m observer). R-165's rows decide whether it does.
+func observerStartBase(b string) bool {
+	if observerBins[b] || len(packageRunners[b]) > 0 || b == "go" {
+		return true
+	}
+	spec, ok := interpreterFor(b)
+	return ok && spec.kind == "python"
+}
+
+// observerGrantRows are R-165's shell rows that deny or ask
+// (selfApprovalRules), built once: the matchers the twin row judges with.
+var observerGrantRows = sync.OnceValue(func() []MatchCmdFn {
+	var out []MatchCmdFn
+	for _, r := range selfApprovalRules() {
+		if r.ID != "R-165" || r.MatchCmd == nil || !slices.Contains(r.AppliesTo, KindShellExec) {
+			continue
+		}
+		if r.Enforce == DecisionDeny || r.Enforce == DecisionAsk {
+			out = append(out, r.MatchCmd)
+		}
+	}
+	return out
+})
+
+// matchObserverGrantRows reports the first of R-165's deny and ask shell
+// rows that hits cmd (observerGrantRows).
+func matchObserverGrantRows(ctx *MatchContext, cmd *Command) (bool, string) {
+	for _, m := range observerGrantRows() {
+		if hit, why := m(ctx, cmd); hit {
+			return true, why
+		}
+	}
+	return false, ""
+}
+
+// matchGrantBehindUnknownPrefix is the R-165 twin of the R-102 fallback
+// row: an Observer guard, grant or consent verb behind a command prefix the
+// guard does not know (grantFallbackTriggers).
+func matchGrantBehindUnknownPrefix(ctx *MatchContext, cmd *Command) (bool, string) {
+	if proseUnit(cmd) {
+		return false, ""
+	}
+	return matchBehindUnknownPrefix(ctx, cmd, grantFallbackTriggers)
+}
+
+// proseUnit reports a POSIX unit that reads as an English sentence, not a
+// command: a capitalized word of letters, then at least two lowercase
+// words of letters (a trailing `,`, `.`, `:` or `;` allowed), all before
+// any word that can start Observer's CLI (`ManagedNode not asked for
+// observer disconnect`, `Your organization lets you override this rule:
+// run observer guard prompt allow`). The round-7 NIT (v1.49.2 lane GUARD
+// lane-3): the argv-tail row asked about corpus prose. `Run observer guard
+// approve x` is not prose (the Observer word comes second) and still asks.
+func proseUnit(cmd *Command) bool {
+	if cmd.Dialect != DialectPosix || len(cmd.Argv) < 4 || !proseWord(cmd.Argv[0], true) {
+		return false
+	}
+	for _, w := range cmd.Argv[1:3] {
+		if !proseWord(w, false) || observerStartBase(canonicalBase(w, cmd.Dialect)) {
+			return false
+		}
+	}
+	return true
+}
+
+// proseWord reports a word of ASCII letters with an optional trailing
+// sentence mark: capitalized (an upper-case first letter and a lower-case
+// letter after it) when lead is set, all lower case otherwise.
+func proseWord(w string, lead bool) bool {
+	w = strings.TrimRight(w, ",.:;")
+	lower := false
+	for i := 0; i < len(w); i++ {
+		switch c := w[i]; {
+		case c >= 'a' && c <= 'z':
+			lower = true
+		case c >= 'A' && c <= 'Z' && lead:
+			// A capitalized word may hold more capitals (ManagedNode).
+		default:
+			return false
+		}
+	}
+	return lower && (!lead || (w[0] >= 'A' && w[0] <= 'Z'))
 }

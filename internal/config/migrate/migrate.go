@@ -11,13 +11,30 @@ type rename struct {
 	note string
 }
 
-// step is one versioned batch of renames. Applying every step whose
-// version is greater than the file's current config_version brings it
-// up to LatestVersion(). Add a new rename as a data row (a new step for
-// a new version), never new control flow.
+// itemRemoval drops one string element from a TOML array of strings: a
+// retired id a list key may still name. The array is edited in place
+// (arrays.go); a list Apply cannot read as a plain array of strings
+// Skips the run, like an unsafe scalar.
+type itemRemoval struct {
+	path  []string // the array key
+	value string   // the element to drop
+	note  string
+	// selection lists the keys that together say whether the enclosing
+	// block selects anything. The element stays when dropping it would
+	// leave every one of them empty: an empty block is a different
+	// posture from a block that names a retired id (step 7).
+	selection [][]string
+}
+
+// step is one versioned batch of renames and array-item removals.
+// Applying every step whose version is greater than the file's current
+// config_version brings it up to LatestVersion(). Add a new rename or
+// removal as a data row (a new step for a new version), never new
+// control flow.
 type step struct {
 	version int
 	renames []rename
+	items   []itemRemoval
 }
 
 // steps is the ordered migration registry. Order within a step matters
@@ -31,8 +48,8 @@ var steps = []step{
 		renames: []rename{
 			{from: k("compression", "code_graph", "enabled"), to: k("codeintel", "enabled"), note: "renamed to codeintel.enabled"},
 			{from: k("compression", "code_graph", "auto_index"), to: k("codeintel", "index", "on_start"), note: "renamed to codeintel.index.on_start"},
-			{from: k("compression", "code_graph", "auto_install"), to: nil, note: "removed (in-process index; no binary download)"},
-			{from: k("compression", "code_graph", "path"), to: nil, note: "removed (no external graph.db)"},
+			{from: k("compression", "code_graph", "auto_install"), to: nil, note: "in-process index; no binary download"},
+			{from: k("compression", "code_graph", "path"), to: nil, note: "no external graph.db"},
 			{from: k("intelligence", "code_graph", "enabled"), to: k("codeintel", "enabled"), note: "renamed to codeintel.enabled"},
 		},
 	},
@@ -52,7 +69,7 @@ var steps = []step{
 			// [codeintel].retention_days + [archive] pair replaces the job it
 			// claimed to do. See migrateRemovedCodeIntelKeys for the reasoning
 			// and docs/codeintel/configuration.md for the operator-facing note.
-			{from: k("codeintel", "index", "disk_budget_mb"), to: nil, note: "removed (never implemented; use codeintel.retention_days + [archive])"},
+			{from: k("codeintel", "index", "disk_budget_mb"), to: nil, note: "never implemented; use codeintel.retention_days + [archive]"},
 		},
 	},
 	{
@@ -70,11 +87,11 @@ var steps = []step{
 		// [codeintel] alongside the blocks.
 		version: 4,
 		renames: []rename{
-			{from: k("compression", "code_graph", "enabled"), to: nil, note: "removed (legacy block; codeintel.enabled is authoritative)"},
-			{from: k("compression", "code_graph", "auto_index"), to: nil, note: "removed (legacy block; codeintel.index.on_start is authoritative)"},
-			{from: k("compression", "code_graph", "auto_install"), to: nil, note: "removed (in-process index; no binary download)"},
-			{from: k("compression", "code_graph", "path"), to: nil, note: "removed (no external graph.db)"},
-			{from: k("intelligence", "code_graph", "enabled"), to: nil, note: "removed (legacy block; codeintel.enabled is authoritative)"},
+			{from: k("compression", "code_graph", "enabled"), to: nil, note: "legacy block; codeintel.enabled is authoritative"},
+			{from: k("compression", "code_graph", "auto_index"), to: nil, note: "legacy block; codeintel.index.on_start is authoritative"},
+			{from: k("compression", "code_graph", "auto_install"), to: nil, note: "in-process index; no binary download"},
+			{from: k("compression", "code_graph", "path"), to: nil, note: "no external graph.db"},
+			{from: k("intelligence", "code_graph", "enabled"), to: nil, note: "legacy block; codeintel.enabled is authoritative"},
 		},
 	},
 	{
@@ -116,11 +133,38 @@ var steps = []step{
 		// aggregate_consent tables (migration 062) stay in the database.
 		version: 6,
 		renames: []rename{
-			{from: k("aggregate_share", "enabled"), to: nil, note: "removed (anonymous monthly totals retired in v1.49.1)"},
-			{from: k("aggregate_share", "endpoint"), to: nil, note: "removed (anonymous monthly totals retired in v1.49.1)"},
-			{from: k("aggregate_share", "allow_custom_endpoint"), to: nil, note: "removed (anonymous monthly totals retired in v1.49.1)"},
+			{from: k("aggregate_share", "enabled"), to: nil, note: "anonymous monthly totals retired in v1.49.1"},
+			{from: k("aggregate_share", "endpoint"), to: nil, note: "anonymous monthly totals retired in v1.49.1"},
+			{from: k("aggregate_share", "allow_custom_endpoint"), to: nil, note: "anonymous monthly totals retired in v1.49.1"},
 		},
 	},
+	{
+		// The same rail's component id, egress.aggregate-share, left the
+		// catalog in v1.49.1 (internal/components retiredIDs). A
+		// [components] block that still adds or removes it draws a doctor
+		// warning at every start, so this step drops the id from both
+		// lists (v1.49.2 D2-8). The id stays where it is the block's only
+		// selection: dropping it would leave the block empty, the
+		// unconfigured posture, and on an org-managed node only a
+		// configured block lets the organization's opt-in modules run
+		// (componentstate BlockSelects), so the strip would switch them
+		// off at the next start. The id matches nothing either
+		// way, so keeping it changes nothing that runs; doctor says it is
+		// retired and why it is kept.
+		version: 7,
+		items: []itemRemoval{
+			{path: k("components", "add"), value: "egress.aggregate-share", note: "component retired in v1.49.1", selection: componentsSelection},
+			{path: k("components", "remove"), value: "egress.aggregate-share", note: "component retired in v1.49.1", selection: componentsSelection},
+		},
+	},
+}
+
+// componentsSelection is the [components] block's selection: the keys
+// config.ComponentsConfig.Configured reads.
+var componentsSelection = [][]string{
+	k("components", "distro"),
+	k("components", "add"),
+	k("components", "remove"),
 }
 
 // hollowTables are the tables Apply drops once a removal leaves them with
@@ -134,14 +178,19 @@ var hollowTables = [][]string{
 
 func k(segs ...string) []string { return segs }
 
+// droppedTargetSet is the note of a rename whose target the file already
+// set: the legacy key is dropped and the target stays as it was.
+const droppedTargetSet = "dropped; the target was already set"
+
 // configVersionPath is where the schema-version stamp lives.
 var configVersionPath = k("observer", "config_version")
 
 // Change records one applied edit for reporting.
 type Change struct {
-	From string // dotted source path
+	From string // dotted source path (the array key for "remove-item")
 	To   string // dotted target path; "" for a removal
-	Kind string // "rename" | "remove" | "stamp"
+	Kind string // "rename" | "remove" | "remove-item" | "stamp"
+	Item string // the element dropped from the array at From ("remove-item" only)
 	Note string
 }
 
@@ -191,11 +240,14 @@ func LatestVersion() int {
 // Apply migrates config.toml text. It reads the [observer]
 // config_version (absent ⇒ 0), applies every registry step newer than
 // that, and — only when ≥1 real edit is made — stamps config_version to
-// LatestVersion(). A pristine or already-current file is returned
-// unchanged (Migrated=false). If any required edit cannot be performed
-// by safe line surgery (a multiline/array/inline-table value), Apply
-// makes NO change and returns Skipped=true — a migration never
-// corrupts the file.
+// LatestVersion(), or to one below the lowest step whose item removal the
+// selection guard held (that step is not done yet). A pristine or
+// already-current file is returned unchanged (Migrated=false). If any
+// required edit cannot be performed by safe line surgery (a
+// multiline/array/inline-table value where a scalar is renamed or
+// removed, or a list an item removal cannot read as a plain array of
+// strings), Apply makes NO change and returns Skipped=true — a migration
+// never corrupts the file.
 func Apply(text string) (Result, error) {
 	doc := parseDocument(text)
 	from := 0
@@ -252,7 +304,7 @@ func Apply(text string) (Result, error) {
 			if satisfied[toKey] {
 				// Target already set (in file or by an earlier rename):
 				// drop the legacy source, keep the target authoritative.
-				changes = append(changes, Change{From: dottedPath(rn.from), To: toKey, Kind: "rename", Note: "dropped (target already set)"})
+				changes = append(changes, Change{From: dottedPath(rn.from), To: toKey, Kind: "rename", Note: droppedTargetSet})
 				continue
 			}
 			upserts = append(upserts, up{path: rn.to, rhs: doc.metas[idx].rhs})
@@ -261,14 +313,30 @@ func Apply(text string) (Result, error) {
 		}
 	}
 
-	if len(drop) == 0 && len(upserts) == 0 {
+	planned := planItemRemovals(doc, from, drop)
+	if planned.unsafeAt != "" {
+		res.Skipped = true
+		res.SkipReason = "unsafe value at " + planned.unsafeAt + " (not a plain array of strings); run `observer config migrate` manually"
+		res.Text = text
+		res.Changes = nil
+		return res, nil
+	}
+	items := planned.plans
+	changes = append(changes, planned.changes...)
+
+	if len(drop) == 0 && len(upserts) == 0 && len(items) == 0 {
 		// Nothing to do (no legacy keys present). Leave the file
 		// untouched — pristine configs are never rewritten.
 		return res, nil
 	}
 
-	// Execute: deletions first, then upserts (each into its table),
+	// Execute: array edits first (they rewrite lines in place and add
+	// whole emptied keys to drop, so every index is still the
+	// original's), then deletions, then upserts (each into its table),
 	// then clean up hollow legacy tables, then stamp the version.
+	for _, it := range items {
+		it.apply(doc, drop)
+	}
 	doc.removeIndices(drop)
 	for _, u := range upserts {
 		doc.upsertScalar(u.path, u.rhs)
@@ -276,12 +344,20 @@ func Apply(text string) (Result, error) {
 	for _, t := range hollowTables {
 		doc.dropEmptyTable(t)
 	}
-	doc.upsertScalar(configVersionPath, strconv.Itoa(latest))
-	changes = append(changes, Change{From: dottedPath(configVersionPath), Kind: "stamp", Note: "config_version = " + strconv.Itoa(latest)})
+	// A step the selection guard held is not done: stamp below it, so it
+	// runs again at a later start, when the block may select something
+	// else (v1.49.2 R3-N1). Every step finds its own legacy values, so the
+	// steps above it that ran now are no-ops then.
+	stamp := latest
+	if planned.held > 0 {
+		stamp = planned.held - 1
+	}
+	doc.upsertScalar(configVersionPath, strconv.Itoa(stamp))
+	changes = append(changes, Change{From: dottedPath(configVersionPath), Kind: "stamp", Note: "config_version = " + strconv.Itoa(stamp)})
 
 	res.Text = doc.render()
 	res.Changes = changes
-	res.ToVersion = latest
+	res.ToVersion = stamp
 	res.Migrated = res.Text != text
 	return res, nil
 }

@@ -7,7 +7,8 @@ import (
 
 // TestOSVScannerInstall pins the one install offer both surfaces show: the
 // reviewed release in every way that names a version, the pin beside the
-// release binary, the vendor's page, and the "installs nothing" sentence;
+// release binary, the vendor's page, and the sentence that Observer downloads
+// only on an accept;
 // Text() prints every way (the CLI form) and a "v" prefix is not doubled.
 func TestOSVScannerInstall(t *testing.T) {
 	const sha = "abc123"
@@ -20,7 +21,7 @@ func TestOSVScannerInstall(t *testing.T) {
 	}
 	for _, c := range cases {
 		o := NewOSVScannerInstall(c.version, sha)
-		if o.DocsURL == "" || !strings.Contains(o.Outro, "installs nothing") {
+		if o.DocsURL == "" || !strings.Contains(o.Outro, "only when you accept") {
 			t.Fatalf("%s: offer %+v", c.name, o)
 		}
 		if len(o.Ways) != 3 {
@@ -38,7 +39,7 @@ func TestOSVScannerInstall(t *testing.T) {
 		text := o.Text()
 		for _, want := range []string{
 			o.DocsURL, o.Ways[0].Command, o.Ways[1].Command, "(macOS or Linux with Homebrew)",
-			"a release binary from " + o.Ways[2].URL, sha, "installs nothing",
+			"a release binary from " + o.Ways[2].URL, sha, "only when you accept",
 		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s: text lacks %q:\n%s", c.name, want, text)

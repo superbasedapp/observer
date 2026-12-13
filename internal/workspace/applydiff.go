@@ -380,6 +380,39 @@ func (p DiffBranchPlan) VerifyRef() GitStep {
 	return p.git(nil, "rev-parse", "--verify", "--quiet", p.Ref+"^{commit}")
 }
 
+// "Apply to my folder" (v1.49.2) applies the same checked diff to the
+// person's working tree, but only when the folder is exactly the base: HEAD
+// is the base commit and `git status` shows nothing (no change, no file git
+// does not track, ignored files aside). Otherwise the caller opens the
+// branch instead and the folder is not touched.
+
+// HeadCommit reads the folder's HEAD commit.
+func (p DiffBranchPlan) HeadCommit() GitStep {
+	return p.git(nil, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
+}
+
+// WorkStatus reads the folder's status, NUL separated; empty means clean.
+// --no-optional-locks: reading it never rewrites the index.
+func (p DiffBranchPlan) WorkStatus() GitStep {
+	return p.git(nil, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+}
+
+// RefreshIndex refreshes the folder index's stat data (no content changes),
+// so ApplyToFolder does not refuse a file whose stat data alone is stale.
+func (p DiffBranchPlan) RefreshIndex() GitStep {
+	return p.git(nil, "update-index", "-q", "--refresh")
+}
+
+// ApplyToFolder applies the same diff bytes the checks read to the folder's
+// index and working tree (`git apply --index`: every hunk is checked before
+// any file is written, and it refuses a file that does not match the index
+// and a new file whose path already exists, an ignored file included). On a
+// folder at the base it yields exactly the checked tree, staged. A two-tree
+// read-tree was not used: it overwrites an ignored file in the way.
+func (p DiffBranchPlan) ApplyToFolder() GitStep {
+	return p.git(nil, "apply", "--index", "--", p.req.DiffPath)
+}
+
 // CheckDiffPaths checks every path of `git apply --numstat -z`'s answer
 // with the return's path rules and returns them (a rename's old and new
 // path both). Each record is "<added>\t<deleted>\t<path>" or, for a rename

@@ -25,6 +25,7 @@ import {
 } from "@/lib/secAssessModel";
 import { FIX_AFTER_END_WORDS, assessFixEnabled } from "@/lib/secAssessFix";
 import { retestsByFinding, type RetestRequest } from "@/lib/secAssessRetest";
+import { LLMRT_AGENT_KIND } from "@/lib/secAssessLLMRTAgent";
 import { AssessExercise } from "./AssessExercise";
 import { LLMRTPanel, LLMRT_TABS } from "./AssessLLMRTView";
 import { AssessRetestContext, RetestClosedNote, type AssessRetestContextValue } from "./AssessRetestLabel";
@@ -182,8 +183,8 @@ function Notices({ data, onShowChecked }: { data: AssessModelResponse; onShowChe
 }
 
 /** LimitsSummary is kept above the tabs whatever tab is open: what this view does not tell you, in a line or two, with a way to the full list on the last tab. */
-function LimitsSummary({ contract, onMore }: { contract: string; onMore: () => void }) {
-  const lines = limitsSummary(contract);
+function LimitsSummary({ contract, kind, onMore }: { contract: string; kind?: string; onMore: () => void }) {
+  const lines = limitsSummary(contract, kind);
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-2 border border-line-2 bg-bg-2 px-3 py-2" data-testid="assess-model-limits-summary">
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -357,7 +358,7 @@ export function AssessModelView({
         {data && rec && (
           <>
             <Notices data={data} onShowChecked={showChecked} />
-            <LimitsSummary contract={rec.contract} onMore={showChecked} />
+            <LimitsSummary contract={rec.contract} kind={run.kind} onMore={showChecked} />
             {hasModel && !fixCtx.enabled && (active === "threats" || active === "findings") && (
               <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-fix-after-end">
                 {FIX_AFTER_END_WORDS}
@@ -409,7 +410,7 @@ export function AssessModelView({
                 </TabPanel>
                 <TabPanel id="findings" active={active} idPrefix={TAB_PREFIX}>
                   <div className="space-y-3">
-                    {onRetest && report.state !== "invalid" ? (
+                    {onRetest && report.state !== "invalid" && run.kind !== LLMRT_AGENT_KIND ? (
                       <RetestAction run={run} doc={pt} vocab={data.vocab} onRetest={onRetest} closedNote={labelled ? <RetestClosedNote id={closedNoteId} /> : undefined} />
                     ) : (
                       labelled && <RetestClosedNote id={closedNoteId} />
@@ -449,7 +450,7 @@ export function AssessModelView({
             )}
 
             <TabPanel id="checked" active={active} idPrefix={TAB_PREFIX}>
-              <LimitsStrip record={rec} auditLine={audit} />
+              <LimitsStrip record={rec} kind={run.kind} auditLine={audit} />
             </TabPanel>
           </>
         )}

@@ -4967,6 +4967,11 @@ export type LaunchIsolation = {
   // class and egress_tier of such a run are the row's floor and the
   // launch's tier, not what the box got.
   node?: { isolation?: string; network?: string; runs_on?: string; pending?: boolean };
+  // returns_run is the sandbox run's own id when the run's changes come back
+  // only at its end, as a saved diff (a run in a remote box): the terminal's
+  // strip says so, offers to finish the run, then shows that diff
+  // (components/SandboxRunReturn.tsx).
+  returns_run?: string;
 };
 
 // SSHProfileInfo is one row of GET /api/terminal/ssh — an operator-authored

@@ -119,13 +119,139 @@ var upstreamCollisions = []forktrack.UpstreamStep{
 // store without it never ran the fork's steps.
 const forkProbeTable = "telemetry_staged"
 
+// Planner fork (observer_planner, v1.49.2 PLN-5). Rahul Raj's observer_planner
+// fork has node steps of its own (the Daily Briefing, analysis calls, turn
+// kinds, licence usage, router_decisions columns, the summaries index, then
+// the telemetry rail) and numbered them under upstream numbers too: 078-085,
+// 164-170, 212-218, 249-257 and 262-270, then, since 2026-11-29, a fork-owned
+// track F001-F009 recorded under this build's own keys (fork_migration:<n>).
+// This build reads a planner store's records as its own: fork_migration:1
+// and :2 (the planner's briefing_snapshots and analysis_calls) as its
+// telemetry steps, and the numbered records as upstream steps that ran, so
+// it would skip steps without a word. Only the planner knows its steps, so
+// nothing here can repair such a store: the runner refuses it before
+// anything runs and changes nothing, on every open (the daemon, the CLI and
+// each hook process: lead ruling, v1.49.2 round 3). A hook that opens the
+// database before it judges (the Codex and Cursor tool gates) then fails
+// closed on a node with guard enforcement in force; the Claude Code gates
+// judge without this open and lose only their record. The refusal says
+// what can be done today: keep using the
+// observer_planner build with that database, or stop every observer_planner
+// process and move the file aside with its -wal and -shm files, so this build
+// starts a fresh one (the moved file keeps its data; a planner process still
+// holding the database open would share its WAL with the fresh store, which
+// SQLite documents as corrupting). A store v1.49.1
+// already moved (its 262/263 records became fork_migration:1/2) is refused
+// too: those were the planner's steps, not this build's.
+//
+// A planner store is one that holds plannerProbeTable, which no step of this
+// build creates (TestPlannerProbeTableIsForkOnly). It is refused unless it
+// carries plannerRemapKey. That key is this build's PROPOSAL, pending the
+// fork maintainer (Rahul Raj): the record a planner build that has moved its
+// steps off this build's keys would write on the stores it remaps. No
+// observer_planner build writes it yet, so the refusal does not offer it.
+const (
+	plannerProbeTable = "briefing_snapshots"
+	plannerRemapKey   = "fork_migration_planner_remap"
+)
+
+// errPlannerForkStore is the refusal's sentinel; refusePlannerFork wraps it
+// with the shape it found.
+var errPlannerForkStore = errors.New("this store was written by the observer_planner fork")
+
+// plannerRecords is what refusePlannerFork reads of a planner store's
+// fork-track records.
+type plannerRecords struct {
+	trackStep1 bool // fork_migration:1 is recorded
+	track      bool // any fork_migration:<n> record or the transition marker
+}
+
+// plannerShapes names the shape of a planner store without plannerRemapKey,
+// walked top-down; the first row that matches names the refusal. Every such
+// store is refused, whatever its shape.
+var plannerShapes = []struct {
+	matches func(plannerRecords) bool
+	shape   string
+}{
+	{
+		matches: func(r plannerRecords) bool { return r.trackStep1 },
+		shape:   "it records fork_migration:1, a key the planner's own track and this build's telemetry step both use, so this build cannot tell whose step ran",
+	},
+	{
+		matches: func(r plannerRecords) bool { return !r.track },
+		shape:   "it has no fork-track record, so its numbered records (078-085, 164-170, 212-218, 249-257 or 262-270) read here as upstream steps that ran",
+	},
+	{
+		matches: func(plannerRecords) bool { return true },
+		shape:   "it holds fork-track records this build cannot attribute",
+	},
+}
+
+// queryer is what refusePlannerFork reads through: *sql.DB on the runner's
+// lock-free fast path, *sql.Conn inside the migration transaction.
+type queryer interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// refusePlannerFork returns an error wrapping errPlannerForkStore when q is
+// a planner store without plannerRemapKey, and nil otherwise. It only reads,
+// so runMigrations calls it before its fast path too: a planner store's
+// records can make the plan read as complete, and the fast path would then
+// return before reconcileForkLineage runs.
+func refusePlannerFork(ctx context.Context, q queryer) error {
+	var n int
+	if err := q.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, plannerProbeTable,
+	).Scan(&n); err != nil {
+		return fmt.Errorf("db.refusePlannerFork: probe: %w", err)
+	}
+	if n == 0 {
+		return nil
+	}
+	rows, err := q.QueryContext(ctx, `SELECT key FROM schema_meta WHERE key LIKE ?`, forktrack.LikePattern)
+	if err != nil {
+		return fmt.Errorf("db.refusePlannerFork: read records: %w", err)
+	}
+	defer rows.Close()
+	var r plannerRecords
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			return fmt.Errorf("db.refusePlannerFork: read records: %w", err)
+		}
+		if k == plannerRemapKey {
+			return nil
+		}
+		if step, ok := forktrack.ParseKey(k); ok || k == forktrack.TransitionKey {
+			r.track = true
+			r.trackStep1 = r.trackStep1 || step == 1
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("db.refusePlannerFork: read records: %w", err)
+	}
+	for _, s := range plannerShapes {
+		if s.matches(r) {
+			return fmt.Errorf("db.refusePlannerFork: %w (it holds %s and no %s record, and %s); nothing was changed. Keep using the observer_planner build with this database, or stop every observer_planner process and move the database file aside together with its -wal and -shm files (it keeps its data) so this build starts a fresh one",
+				errPlannerForkStore, plannerProbeTable, plannerRemapKey, s.shape)
+		}
+	}
+	return nil
+}
+
 // reconcileForkLineage repairs a store an older fork build migrated under
 // upstream numbers, inside the caller's migration transaction, so a failure
 // later in the batch rolls the repair back too: an old renumbered
 // generation is rewound to its base, and the last one (262/263) is moved to
 // the fork track. An upstream store, a store this build already reconciled
-// (it holds fork-track records), or a fresh database is untouched.
+// (it holds fork-track records), or a fresh database is untouched. A store
+// the observer_planner fork wrote is refused first (refusePlannerFork): its
+// fork-track records would otherwise read as this build's.
 func reconcileForkLineage(ctx context.Context, conn *sql.Conn) error {
+	if err := refusePlannerFork(ctx, conn); err != nil {
+		return err
+	}
 	started, err := forkTrackStarted(ctx, conn)
 	if err != nil {
 		return err

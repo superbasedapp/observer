@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/api"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/store"
 	"github.com/marmutapp/superbased-observer/internal/telemetry/contract"
 )
@@ -32,6 +33,12 @@ type telemetryClient struct {
 // the raw response (no assertions).
 func (h *harness) telemetryExchangeRaw(t *testing.T, pub ed25519.PublicKey, sign func(nonce string) []byte) *http.Response {
 	t.Helper()
+	return h.telemetryExchangeWith(t, pub, sign, false)
+}
+
+// telemetryExchangeWith is telemetryExchangeRaw with the no_create flag.
+func (h *harness) telemetryExchangeWith(t *testing.T, pub ed25519.PublicKey, sign func(nonce string) []byte, noCreate bool) *http.Response {
+	t.Helper()
 	cl := h.srv.Client()
 	resp, err := cl.Get(h.srv.URL + "/v1/auth/nonce")
 	if err != nil {
@@ -39,11 +46,15 @@ func (h *harness) telemetryExchangeRaw(t *testing.T, pub ed25519.PublicKey, sign
 	}
 	var nb struct{ Nonce string }
 	decode(t, resp, &nb)
-	body, _ := json.Marshal(map[string]string{
+	req := map[string]any{
 		"device_public_key": base64.RawURLEncoding.EncodeToString(pub),
 		"nonce":             nb.Nonce,
 		"signature":         base64.RawURLEncoding.EncodeToString(sign(nb.Nonce)),
-	})
+	}
+	if noCreate {
+		req["no_create"] = true
+	}
+	body, _ := json.Marshal(req)
 	resp, err = cl.Post(h.srv.URL+"/v1/telemetry/exchange", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("telemetry exchange: %v", err)
@@ -230,7 +241,9 @@ func telemetryErrCode(t *testing.T, resp *http.Response, want int) string {
 }
 
 func TestTelemetryIngestRefusals(t *testing.T) {
-	h := newTelemetryHarness(t)
+	// The deep rung needs a server that admits it (the default ceiling is
+	// baseline: TestTelemetryTierCeiling).
+	h := newTelemetryHarnessWith(t, func(o *api.Options) { o.TelemetryMaxTier = contract.TierDeep })
 	c := h.telemetryLogin(t)
 	other := h.telemetryLogin(t)
 	ctx := context.Background()
@@ -278,28 +291,60 @@ func TestTelemetryIngestRefusals(t *testing.T) {
 	}
 }
 
-// newTelemetryHarness is newHarness with the telemetry rail released: the
-// cloud fork-track step F001 seeds the rail's kill switch ACTIVE (lead ruling
-// B7), so a test that ingests releases it first, as the operator does at the
-// production roll.
+// newTelemetryHarness is newHarness with the telemetry lane on (it is off
+// by default: Options.TelemetryLane, SBCI_TELEMETRY_LANE) and the telemetry
+// rail released: the cloud fork-track step F001 seeds the rail's kill switch
+// ACTIVE (lead ruling B7), so a test that ingests releases it first, as the
+// operator does at the production roll.
 func newTelemetryHarness(t *testing.T) *harness {
 	t.Helper()
-	h := newHarness(t)
+	return newTelemetryHarnessWith(t, nil)
+}
+
+// newTelemetryHarnessWith is newTelemetryHarness with further option edits.
+func newTelemetryHarnessWith(t *testing.T, opts func(*api.Options)) *harness {
+	t.Helper()
+	return newTelemetryHarnessLane(t, true, opts)
+}
+
+// newTelemetryHarnessLane is newTelemetryHarnessWith with the lane switch
+// set to lane: the seven device routes serve either way (with the lane off
+// exactly as before the lane merged), so the tests that pin them run both.
+func newTelemetryHarnessLane(t *testing.T, lane bool, opts func(*api.Options)) *harness {
+	t.Helper()
+	h := newHarnessWith(t, harnessSetup{opts: func(o *api.Options) {
+		o.TelemetryLane = lane
+		if opts != nil {
+			opts(o)
+		}
+	}})
 	if err := h.store.SetKillSwitch(context.Background(), "global", "telemetry", false); err != nil {
 		t.Fatalf("release the telemetry kill switch: %v", err)
 	}
 	return h
 }
 
+// laneModes runs fn once with the lane off and once with it on.
+func laneModes(t *testing.T, fn func(t *testing.T, lane bool)) {
+	for _, lane := range []bool{false, true} {
+		t.Run(map[bool]string{false: "lane_off", true: "lane_on"}[lane], func(t *testing.T) { fn(t, lane) })
+	}
+}
+
 // TestTelemetryPausedOnAFreshStore pins the B7 seed: a store that has only
-// run its migrations takes no telemetry, and the config route says so, until
-// the operator releases the switch.
+// run its migrations takes no telemetry, creates no install (v1.49.2 N4), and
+// the config route says so, until the operator releases the switch.
 func TestTelemetryPausedOnAFreshStore(t *testing.T) {
-	h := newHarness(t)
-	c := h.telemetryLogin(t)
-	code := telemetryErrCode(t, c.ingest(goldenBody(t, c.installID, "0b5c3d1e-1111-4222-8333-444455557006", nil)), http.StatusServiceUnavailable)
+	laneModes(t, testTelemetryPausedOnAFreshStore)
+}
+
+func testTelemetryPausedOnAFreshStore(t *testing.T, lane bool) {
+	h := newHarnessWith(t, harnessSetup{opts: func(o *api.Options) { o.TelemetryLane = lane }})
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	sign := func(n string) []byte { return ed25519.Sign(priv, telemetrySigningInput(n, pub)) }
+	code := telemetryErrCode(t, h.telemetryExchangeRaw(t, pub, sign), http.StatusServiceUnavailable)
 	if code != "telemetry_paused" {
-		t.Fatalf("fresh store ingest code=%q, want telemetry_paused", code)
+		t.Fatalf("fresh store exchange code=%q, want telemetry_paused", code)
 	}
 	resp, err := h.srv.Client().Get(h.srv.URL + "/v1/telemetry/config")
 	if err != nil {
@@ -316,7 +361,11 @@ func TestTelemetryPausedOnAFreshStore(t *testing.T) {
 }
 
 func TestTelemetryKillSwitch(t *testing.T) {
-	h := newTelemetryHarness(t)
+	laneModes(t, testTelemetryKillSwitch)
+}
+
+func testTelemetryKillSwitch(t *testing.T, lane bool) {
+	h := newTelemetryHarnessLane(t, lane, nil)
 	c := h.telemetryLogin(t)
 	ctx := context.Background()
 	if err := h.store.SetKillSwitch(ctx, "global", "telemetry", true); err != nil {
@@ -350,4 +399,71 @@ func TestTelemetryRevokeBlocksTheKey(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("exchange after revoke status=%d; want 403", resp.StatusCode)
 	}
+}
+
+// TestTelemetryExchangeNoCreate pins v1.49.2 N1: an exchange that asks not to
+// create answers 404 not_registered for a key the server has never seen, and
+// leaves nothing behind, so reading or deleting your own data never registers
+// you. A key the server already holds still exchanges.
+func TestTelemetryExchangeNoCreate(t *testing.T) {
+	laneModes(t, testTelemetryExchangeNoCreate)
+}
+
+func testTelemetryExchangeNoCreate(t *testing.T, lane bool) {
+	h := newTelemetryHarnessLane(t, lane, nil)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	sign := func(n string) []byte { return ed25519.Sign(priv, telemetrySigningInput(n, pub)) }
+	for i := 0; i < 2; i++ { // the second asks again: the first left no row
+		if code := telemetryErrCode(t, h.telemetryExchangeWith(t, pub, sign, true), http.StatusNotFound); code != "not_registered" {
+			t.Fatalf("no_create exchange %d code=%q, want not_registered", i, code)
+		}
+	}
+	// A normal exchange registers the key; no_create then exchanges it.
+	if resp := h.telemetryExchangeRaw(t, pub, sign); resp.StatusCode != http.StatusOK {
+		t.Fatalf("create exchange status=%d body=%s", resp.StatusCode, readAll(resp))
+	}
+	resp := h.telemetryExchangeWith(t, pub, sign, true)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("no_create exchange of a held key status=%d body=%s", resp.StatusCode, readAll(resp))
+	}
+	_ = resp.Body.Close()
+}
+
+// TestTelemetryPausedCreatesNoInstall pins v1.49.2 N4: while the kill switch
+// is engaged a new device key gets 503 telemetry_paused and no install row,
+// while a key the server already holds still exchanges (so its owner can read,
+// delete or revoke what is held).
+func TestTelemetryPausedCreatesNoInstall(t *testing.T) {
+	laneModes(t, testTelemetryPausedCreatesNoInstall)
+}
+
+func testTelemetryPausedCreatesNoInstall(t *testing.T, lane bool) {
+	h := newTelemetryHarnessLane(t, lane, nil)
+	held := h.telemetryLogin(t)
+	ctx := context.Background()
+	if err := h.store.SetKillSwitch(ctx, "global", "telemetry", true); err != nil {
+		t.Fatalf("SetKillSwitch: %v", err)
+	}
+	// No batch is accepted while paused, the lane on or off.
+	if code := telemetryErrCode(t, held.ingest(goldenBody(t, held.installID, "0b5c3d1e-1111-4222-8333-444455557006", nil)), http.StatusServiceUnavailable); code != "telemetry_paused" {
+		t.Fatalf("paused ingest code=%q, want telemetry_paused", code)
+	}
+	if v, err := h.store.TelemetrySelfView(ctx, held.installID, false, 0); err != nil || v.Batches != 0 {
+		t.Fatalf("after a paused ingest the install holds %d batches (%v), want 0", v.Batches, err)
+	}
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	sign := func(n string) []byte { return ed25519.Sign(priv, telemetrySigningInput(n, pub)) }
+	if code := telemetryErrCode(t, h.telemetryExchangeRaw(t, pub, sign), http.StatusServiceUnavailable); code != "telemetry_paused" {
+		t.Fatalf("paused exchange of a new key code=%q, want telemetry_paused", code)
+	}
+	// Nothing was created: asking without create still finds no install.
+	if code := telemetryErrCode(t, h.telemetryExchangeWith(t, pub, sign, true), http.StatusNotFound); code != "not_registered" {
+		t.Fatalf("after a paused exchange, no_create code=%q, want not_registered", code)
+	}
+	heldSign := func(n string) []byte { return ed25519.Sign(held.priv, telemetrySigningInput(n, held.pub)) }
+	resp := h.telemetryExchangeRaw(t, held.pub, heldSign)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("paused exchange of a held key status=%d body=%s", resp.StatusCode, readAll(resp))
+	}
+	_ = resp.Body.Close()
 }

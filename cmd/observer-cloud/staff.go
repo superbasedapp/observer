@@ -30,14 +30,16 @@ import (
 // least two, a primary and a backup, each with its own code from `enrol
 // --staff-id`). A lost or compromised one is revoked with
 // `revoke-credential`, which also ends every session it signed in; the
-// replacement is registered with a fresh code.
+// replacement is registered with a fresh code. `sessions` and `end-sessions`
+// (staffsessions.go) list and end a member's sessions without touching a
+// passkey.
 func newStaffCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "staff",
 		Short: "the staff console: its process and the operator's passkey management",
 	}
 	cmd.AddCommand(newStaffServeCmd(), newStaffEnrolCmd(), newStaffCredentialsCmd(), newStaffRevokeCredentialCmd(),
-		newStaffTeamAllowlistCmd())
+		newStaffTeamAllowlistCmd(), newStaffSessionsCmd(), newStaffEndSessionsCmd())
 	// The console's read screens as operator verbs (staffreads.go).
 	installStaffReadVerbs(cmd)
 	// The console's writes through a staff device login (staffwrites.go).

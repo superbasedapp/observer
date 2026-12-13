@@ -38,7 +38,7 @@ func countResults(t *testing.T, b []byte) map[string]int {
 // A dependency is the same finding when the advisory and the file are the same; an
 // infrastructure finding also on the line. Code-rule findings are never touched.
 func TestBoxDropKnownDropsOnlyWhatALocalScanAlreadyHolds(t *testing.T) {
-	sarif, n, _ := BoxSARIF(knownSteps())
+	sarif, n, _ := BoxSARIF(knownSteps(), nil)
 	if n != 6 {
 		t.Fatalf("%d results written", n)
 	}
@@ -77,7 +77,7 @@ func TestBoxDropKnownDropsOnlyWhatALocalScanAlreadyHolds(t *testing.T) {
 }
 
 func TestBoxDropKnownEdges(t *testing.T) {
-	sarif, _, _ := BoxSARIF(knownSteps())
+	sarif, _, _ := BoxSARIF(knownSteps(), nil)
 	if out, n := BoxDropKnown(sarif, nil); n != 0 || string(out) != string(sarif) {
 		t.Errorf("nothing known: %d", n)
 	}
@@ -88,7 +88,7 @@ func TestBoxDropKnownEdges(t *testing.T) {
 		t.Errorf("a file in another shape is left alone: %d", n)
 	}
 	// Everything held: nothing is left to import.
-	only, _, _ := BoxSARIF([]BoxStepResult{{Step: BoxSCA, Status: BoxStatusFound, Engine: "osv-scanner", Findings: []BoxFinding{{RuleID: "GHSA-1", Path: "go.mod", Message: "m"}}}})
+	only, _, _ := BoxSARIF([]BoxStepResult{{Step: BoxSCA, Status: BoxStatusFound, Engine: "osv-scanner", Findings: []BoxFinding{{RuleID: "GHSA-1", Path: "go.mod", Message: "m"}}}}, nil)
 	if out, n := BoxDropKnown(only, []BoxKnown{{Step: BoxSCA, RuleID: "GHSA-1", Path: "go.mod"}}); n != 1 || out != nil {
 		t.Errorf("all known: %d %q", n, out)
 	}

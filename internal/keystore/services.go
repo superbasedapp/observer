@@ -32,6 +32,7 @@ var services = []ServiceInfo{
 		Records: []string{"device-signing-key", "workos-refresh", "sbo-api-token"},
 	},
 	{Service: "sbo-plans-v1", Purpose: "Keys for the plan and balance accounts you added", Owner: "/plans"},
+	{Service: "sbo-secassess-target-v1", Purpose: "The credential you saved for an LLM red team target (your own app)", Owner: "/code-security?tab=overview"},
 	{Service: "sbo-delivery-v1", Purpose: "Tokens for the report delivery links you added", Owner: "/settings?section=dashboard"},
 	{Service: "sbo-cloudagents-v1", Purpose: "Keys for the cloud agent connectors you added", Owner: "/settings?section=cloud"},
 	{Service: "sbo-sandbox-cred-v1", Purpose: "Provider keys handed to sandboxed runs", Owner: "/terminals"},
@@ -55,6 +56,7 @@ var services = []ServiceInfo{
 		Service: "sbo-aigateway-admin-v1", Purpose: "Your organization admin API token for setting up its AI gateway from the command line", Owner: "/settings?section=enrolment",
 		Records: []string{"org-api-token"},
 	},
+	{Service: "sbo-org-console-session-v1", Purpose: "Your organization console sign-in for the command line (observer org-console login)", Owner: "/settings?section=enrolment"},
 	{
 		Service: "sbo-cloud-relay-v1", Purpose: "This computer's cloud-session relay key and sender check key", Owner: "/settings?section=cloud",
 		Records: []string{"relay-private-key", "relay-sender-mac"},

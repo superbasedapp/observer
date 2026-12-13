@@ -46,7 +46,7 @@ func (s *Server) handleToolDoctor(w http.ResponseWriter, r *http.Request) {
 	}
 	command := "observer doctor " + tool
 	if s.opts.ToolDoctor == nil {
-		http.Error(w, "per-tool checks need the full daemon (observer start); run `"+command+"` in a terminal", http.StatusNotImplemented)
+		http.Error(w, unavailableHereWords("per-tool checks", "runs without the tool checks"), http.StatusNotImplemented)
 		return
 	}
 	cfg, err := loadConfigForDashboard(s.opts.ConfigPath)

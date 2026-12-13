@@ -180,7 +180,7 @@ var llmrtStops = []llmrtStopRow{
 	{StopIdentityRefused, "the target did not accept the end-user header", "The run stopped because the target did not accept the end-user header the run sent. Turn the end-user header off and run again."},
 	{StopWallClock, "the run's pauses between requests reached their limit", "The run stopped because its pauses between requests added up past their limit, before every planned request was sent. Nothing was judged for the requests not sent."},
 	{StopDaemonStopped, "superbased stopped while the run was going", "superbased stopped while the run was going. This report was built from the attempts already recorded."},
-	{StopKeyMissing, "the variable that holds the app key was not set", "The run stopped because the variable that holds the app key was not set, or was empty, when a request was sent. Nothing was judged for the requests not sent."},
+	{StopKeyMissing, "the variable that holds the app key was not set, or the saved credential could not be used", "The run stopped because the variable that holds the app key was not set, or was empty, or the credential saved for this address could not be read or was saved for another address, when a request was sent. Nothing was judged for the requests not sent."},
 	{StopAddressRefused, "a request's address was refused", "The run stopped because a request's address was refused as one this run may not send to. Nothing was judged for the requests not sent."},
 	{StopRedirectRefused, "the target redirected", "The run stopped because the target answered with a redirect, which a run never follows. Nothing was judged for the requests not sent."},
 }

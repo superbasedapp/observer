@@ -252,7 +252,7 @@ var cliWebTwins = map[string]cliWebTwin{
 	"sdk sign-out":                       {Page: "pages/settings/SdkDestinationCard.tsx", Route: "DELETE /api/sdk/credential"},
 	// "security actionlint" has its row in cliwebtwins_actionlint_test.go:
 	// the verb is compiled only with security.scan.actionlint.
-	"security assess box install-nuclei": {Exempt: "localfile: installs the nuclei engine from a release zip the developer downloaded to this machine (--zip FILE), after checking it against the pinned digest; the engine lands in the developer's own tool directory"},
+	"security assess box install-nuclei": {Page: "components/secassess/AssessBoxInstall.tsx", Route: "POST /api/security/dast/nuclei"},
 	"security assess check":              {Exempt: "machine: a dry-run lint of an assessment.json the agent writes during the run; the dashboard's validate records the run's stored copy (a different operation)"},
 	"security code install-opengrep":     {Page: "components/security/OpengrepScannerCard.tsx", Route: "GET /api/security/code/install"},
 	"security code scan":                 {Page: "pages/codesecurity/ScanDialog.tsx", Route: "POST /api/security/scan"},
@@ -275,7 +275,7 @@ var cliWebTwins = map[string]cliWebTwin{
 	"security scan artifacts enable":     {Page: "components/security/ArtifactFoldersRow.tsx", Route: "PUT /api/security/artifacts"},
 	"security scan db accept":            {Page: "components/security/ScannersCard.tsx", Route: "POST /api/security/scanners/db"},
 	"security scan image driver":         {Page: "components/security/ScannersCard.tsx", Route: "PUT /api/config/keys"},
-	"security scan install-osv-scanner":  {Page: "components/security/ScannersCard.tsx", Route: "GET /api/security/scanners"},
+	"security scan install-osv-scanner":  {Page: "components/security/ScannersCard.tsx", Route: "POST /api/security/scanners/osv-scanner"},
 	"security scan reach disable":        {Page: "components/security/ReachSourceRow.tsx", Route: "PUT /api/security/reach/go-source"},
 	"security scan reach enable":         {Page: "components/security/ReachSourceRow.tsx", Route: "PUT /api/security/reach/go-source"},
 	"security scan status":               {Page: "components/security/ScannersCard.tsx", Route: "GET /api/security/scanners"},

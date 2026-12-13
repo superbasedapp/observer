@@ -5,8 +5,8 @@
       "name": "archive",
       "dir": "internal/archivestore/migrations",
       "head": 3,
-      "ref": "v1.49.0",
-      "commit": "ca2c65dc7360e490e90cb631b02308c944f1ab6f",
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
       "steps": [
         {
           "file": "001_archive_codeintel.sql",
@@ -25,9 +25,9 @@
     {
       "name": "cloud",
       "dir": "internal/cloudserver/db/migrations",
-      "head": 167,
-      "ref": "v1.49.0",
-      "commit": "ca2c65dc7360e490e90cb631b02308c944f1ab6f",
+      "head": 168,
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
       "steps": [
         {
           "file": "0001_roles.sql",
@@ -508,6 +508,39 @@
         {
           "file": "0167_portal_earlier_provider_sessions.sql",
           "blob": "dd8b28a182106e372f30faac468dec6f22bfa392"
+        },
+        {
+          "file": "0168_usage_credits.sql",
+          "blob": "b1159fb736d1fe271ef154bf89b84f551340d12c"
+        }
+      ]
+    },
+    {
+      "name": "cloud-fork",
+      "dir": "internal/cloudserver/db/forkmigrations",
+      "head": 5,
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
+      "steps": [
+        {
+          "file": "F001_telemetry_lane.sql",
+          "blob": "97ec00046aaa456f8bf721442c2c1a03f72b6d2e"
+        },
+        {
+          "file": "F002_signup_acceptance.sql",
+          "blob": "b9893caae7be8ec33b00795e90be1a2ff79aa1d1"
+        },
+        {
+          "file": "F003_staff_device_login.sql",
+          "blob": "e20b96e0a19cc3251819c7c8e5b992d6e74a04cd"
+        },
+        {
+          "file": "F004_staff_deletion_resume.sql",
+          "blob": "53def4d95f2f2ff33d56bb9c0ab5f864a0f3e9d0"
+        },
+        {
+          "file": "F005_telemetry_install_rls.sql",
+          "blob": "5b3ce8a95efe9e5a64b55d335cea21ce69b466b3"
         }
       ]
     },
@@ -515,8 +548,8 @@
       "name": "edge-wal",
       "dir": "internal/edge/wal/migrations",
       "head": 1,
-      "ref": "v1.49.0",
-      "commit": "ca2c65dc7360e490e90cb631b02308c944f1ab6f",
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
       "steps": [
         {
           "file": "001_edge_wal.sql",
@@ -528,8 +561,8 @@
       "name": "node",
       "dir": "internal/db/migrations",
       "head": 263,
-      "ref": "v1.49.0",
-      "commit": "ca2c65dc7360e490e90cb631b02308c944f1ab6f",
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
       "steps": [
         {
           "file": "001_initial.sql",
@@ -1458,11 +1491,28 @@
       ]
     },
     {
+      "name": "node-fork",
+      "dir": "internal/db/forkmigrations",
+      "head": 2,
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
+      "steps": [
+        {
+          "file": "F001_telemetry_staging.sql",
+          "blob": "f882365ca76cfae16f283050dee95e17ce6d5ef7"
+        },
+        {
+          "file": "F002_telemetry_staged_dedup.sql",
+          "blob": "0757dfbd984a71b2347e686ceeecab9d12bb21f7"
+        }
+      ]
+    },
+    {
       "name": "obs",
       "dir": "internal/obs/store/migrations",
       "head": 30,
-      "ref": "v1.49.0",
-      "commit": "ca2c65dc7360e490e90cb631b02308c944f1ab6f",
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
       "steps": [
         {
           "file": "0001_init.sql",
@@ -1577,9 +1627,9 @@
     {
       "name": "org-pg",
       "dir": "internal/orgserver/db/pgmigrations",
-      "head": 696,
-      "ref": "v1.49.0",
-      "commit": "ca2c65dc7360e490e90cb631b02308c944f1ab6f",
+      "head": 705,
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
       "steps": [
         {
           "file": "0001_baseline.sql",
@@ -3140,6 +3190,83 @@
         {
           "file": "0696_gw_audit_request_c_idx.sql",
           "blob": "648b457fc6a44c1b3df4ad0f6f8c68e04d30b6a6"
+        },
+        {
+          "file": "0697_gw_provider_state.sql",
+          "blob": "f4b21fbe4c0ce54ae15ade87401f9858fead96d9"
+        },
+        {
+          "file": "0698_tenancy_policies.sql",
+          "blob": "d18381b95ac761f68d22d868a0971f998cb97024"
+        },
+        {
+          "file": "0699_sandbox_nodes.sql",
+          "blob": "eda0ae1fd5e9bd08683ec6225db6bc86178ac321"
+        },
+        {
+          "file": "0700_tenancy_policies.sql",
+          "blob": "584b1fd2ec5a7bb325e6f8456afc7f227c6e7690"
+        },
+        {
+          "file": "0701_obs_admission_models.sql",
+          "blob": "3c82171d63d6ddddf7c94dc584988c50131731d2"
+        },
+        {
+          "file": "0702_sandbox_usage.sql",
+          "blob": "68710d5ccc5fcad2a84487627fc5a4bad3396f84"
+        },
+        {
+          "file": "0703_tenancy_policies.sql",
+          "blob": "5d00b79886623086b3d1bef0ff78e4f29890ab95"
+        },
+        {
+          "file": "0704_sandbox_gateway_route.sql",
+          "blob": "f1f84b12836d40cd400025f6817844e13c5db4e9"
+        },
+        {
+          "file": "0705_tenancy_policies.sql",
+          "blob": "8732b7a79af35add3b94c1a27487304eb5e636b0"
+        }
+      ]
+    },
+    {
+      "name": "org-pg-fork",
+      "dir": "internal/orgserver/db/pgforkmigrations",
+      "head": 8,
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
+      "steps": [
+        {
+          "file": "F001_sandbox_nodes.sql",
+          "blob": "64cec714169c89c627ced4dad29ef81f8fd484d7"
+        },
+        {
+          "file": "F002_tenancy_policies.sql",
+          "blob": "d1fbb270b5c5426f96eabaf21ad835f38117c740"
+        },
+        {
+          "file": "F003_sandbox_nodes_org_key_idx.sql",
+          "blob": "997d1096ea3ba627945e8a996295840466b3197a"
+        },
+        {
+          "file": "F004_sandbox_nodes_org_pkey.sql",
+          "blob": "b64ece017b920fae50c0c15c55ca3f34167c0653"
+        },
+        {
+          "file": "F005_tenancy_policies.sql",
+          "blob": "f80718f00f7fb46d98df54972aaa29fb40a1ec6e"
+        },
+        {
+          "file": "F006_tenancy_policies.sql",
+          "blob": "e0b24cd7e40911de989a190fe729d2bf11aaa48c"
+        },
+        {
+          "file": "F007_tenancy_policies.sql",
+          "blob": "2c27779dccd473c595b2593d8198d7223da072cc"
+        },
+        {
+          "file": "F008_sandbox_nodes_upstream_shape.sql",
+          "blob": "9a85a16f88566a5f753c958a96574f88bf2bd51f"
         }
       ]
     },
@@ -3147,8 +3274,8 @@
       "name": "org-sqlite",
       "dir": "internal/orgserver/db/migrations",
       "head": 423,
-      "ref": "v1.49.0",
-      "commit": "ca2c65dc7360e490e90cb631b02308c944f1ab6f",
+      "ref": "v1.49.1",
+      "commit": "380ef4d2d6d81da6d0d0a25292867b52075c60bd",
       "steps": [
         {
           "file": "001_initial.sql",

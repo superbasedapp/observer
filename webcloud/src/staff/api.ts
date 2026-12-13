@@ -469,12 +469,108 @@ export interface DeviceGrantView {
 export const getDevicePending = (code: string) => request<DeviceGrantView>("GET", `/api/device/pending?user_code=${encodeURIComponent(code)}`);
 
 /** approveDevice runs the approval ceremony: options bound to the code, the
- *  browser's passkey prompt, the assertion back. */
-export async function approveDevice(creds: CredentialsContainer, code: string): Promise<DeviceGrantView> {
-  const begin = await request<{ publicKey: RequestOptionsJSON }>("POST", "/api/device/approve/begin", { user_code: code });
+ *  browser's passkey prompt, the assertion back. confirmCode is the code the
+ *  staff member typed from their own terminal; the server needs it when the
+ *  sign-in was asked from another network. */
+export async function approveDevice(creds: CredentialsContainer, code: string, confirmCode = ""): Promise<DeviceGrantView> {
+  const begin = await request<{ publicKey: RequestOptionsJSON }>("POST", "/api/device/approve/begin", {
+    user_code: code,
+    ...(confirmCode ? { confirm_code: confirmCode } : {}),
+  });
   const cred = (await creds.get({ publicKey: toRequestOptions(begin.publicKey) })) as unknown as CredentialLike | null;
   if (!cred) throw new Error("No passkey was chosen.");
   return request<DeviceGrantView>("POST", "/api/device/approve/finish", { user_code: code, credential: credentialToJSON(cred) });
 }
 
 export const denyDevice = (code: string) => request<DeviceGrantView>("POST", "/api/device/deny", { user_code: code });
+
+// ---- Telemetry screen (private fork; GET /staff/api/telemetry/*, action
+// telemetry.read, feature "telemetry": mounted only while the cloud's
+// usage-telemetry lane is on). Content-free summaries of the anonymous
+// usage lane: no device key, token or link code ever reaches this screen.
+
+export interface TelemetryFilter {
+  from?: string;
+  to?: string;
+  install?: string;
+}
+
+export interface TelemetryInstall {
+  install_id: string;
+  tier: string;
+  status: string;
+  created_at: string;
+  last_seen_at: string;
+  revoked_at: string | null;
+  client_version: string;
+  os: string;
+  arch: string;
+  events: number;
+  batches: number;
+  dropped_latest: number;
+  dropped_in_range: number;
+  retries_in_range: number;
+  link_group: string;
+}
+
+export interface TelemetryCount {
+  key: string;
+  count: number;
+}
+
+export interface TelemetryOverview {
+  filter: { from: string; to: string; install?: string };
+  totals: {
+    installs: number;
+    active: number;
+    silent: number;
+    revoked: number;
+    events: number;
+    batches: number;
+    quarantined: number;
+    dropped_in_range: number;
+    retries_in_range: number;
+    link_groups: number;
+    linked_installs: number;
+  };
+  installs: TelemetryInstall[] | null;
+  daily: { day: string; events: number; batches: number }[] | null;
+  event_mix: TelemetryCount[] | null;
+  quarantine: TelemetryCount[] | null;
+}
+
+export interface TelemetryModels {
+  models: { model: string; provider: string; cycles: number; p50_ms: number; p95_ms: number; avg_input_size: number; avg_output_size: number; avg_cache_pct: number }[] | null;
+  tokens: { model_tier: string; role: string; events: number; tokens_in: number; tokens_out: number; cache_read: number }[] | null;
+  tools: { tool: string; calls: number; events: number }[] | null;
+  adapters: { adapter: string; launch: string; sessions: number }[] | null;
+}
+
+export interface TelemetryErrors {
+  total: number;
+  rows: { error_class: string; surface: string; count: number; first_seen: string; last_seen: string }[] | null;
+}
+
+export interface TelemetryInstallPage {
+  install: TelemetryInstall;
+  link_group: { group: string; created_at: string; code_set_at: string; members: { install_id: string; joined_at: string; last_seen_at: string }[] } | null;
+  batches: { batch_uuid: string; received_at: string; contract_version: string; client_version: string; os: string; arch: string; event_count: number }[] | null;
+  batches_page: { page: number; per_page: number; total: number };
+  events: { seq: number; event: string; event_ts: string; received_at: string; fields: unknown }[] | null;
+  events_page: { page: number; per_page: number; total: number };
+}
+
+function telemetryQuery(f: TelemetryFilter & Record<string, string | number | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(f)) {
+    if (v !== undefined && v !== "") q.set(k, String(v));
+  }
+  const qs = q.toString();
+  return qs ? `?${qs}` : "";
+}
+
+export const getTelemetryOverview = (f: TelemetryFilter) => request<TelemetryOverview>("GET", `/api/telemetry/overview${telemetryQuery({ ...f })}`);
+export const getTelemetryModels = (f: TelemetryFilter) => request<TelemetryModels>("GET", `/api/telemetry/models${telemetryQuery({ ...f })}`);
+export const getTelemetryErrors = (f: TelemetryFilter) => request<TelemetryErrors>("GET", `/api/telemetry/errors${telemetryQuery({ ...f })}`);
+export const getTelemetryInstall = (f: TelemetryFilter & { event_page?: number; batch_page?: number; event?: string }) =>
+  request<TelemetryInstallPage>("GET", `/api/telemetry/install${telemetryQuery({ ...f })}`);

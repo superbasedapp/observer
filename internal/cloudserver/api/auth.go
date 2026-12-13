@@ -114,7 +114,7 @@ func (s *Server) handleExchange(w http.ResponseWriter, r *http.Request) {
 	// exactly the current documents' list.
 	if req.Accept != "" && req.Accept != SignupAccept() {
 		writeErr(w, http.StatusBadRequest, "acceptance_outdated",
-			"accept must be the current documents' list ("+SignupAccept()+"): run observer cloud login --accept-terms again")
+			"accept must be the current documents' list ("+SignupAccept()+"): run observer cloud login again and accept them")
 		return
 	}
 
@@ -138,7 +138,7 @@ func (s *Server) handleExchange(w http.ResponseWriter, r *http.Request) {
 		s.audit(ctx, "", "exchange_signup_acceptance_required")
 		writeJSON(w, http.StatusForbidden, signupRequiredBody{
 			Error: "no Observer Cloud account yet: creating one needs the " + signupDocumentsText() +
-				" accepted; read them, then run observer cloud login --accept-terms",
+				" accepted; run observer cloud login in a terminal to read and accept them",
 			Code: "acceptance_required", SignupAccept: SignupAccept(), SignupDocuments: signupDocuments,
 		})
 		return

@@ -16,13 +16,8 @@ import { BarChart3, ExternalLink } from "lucide-react";
 import { Button, ConfirmButton, Icon, Pill, SegmentedControl } from "@/components/primitives";
 import { useApi } from "@/lib/useApi";
 import { fmtRelative } from "@/lib/format";
-import {
-  TELEMETRY_VIEW_PATH,
-  endpointHost,
-  telemetryPost,
-  type TelemetryViewMinted,
-  type TelemetryViewState,
-} from "@/lib/telemetryApi";
+import { TELEMETRY_VIEW_PATH, endpointHost, type TelemetryViewMinted, type TelemetryViewState } from "@/lib/telemetryApi";
+import { telemetryPost } from "@/lib/telemetryWrite";
 
 type Line = { tone: "success" | "danger" | "warn"; text: string } | null;
 

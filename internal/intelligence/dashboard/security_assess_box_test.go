@@ -210,6 +210,11 @@ func TestSecurityAssessBoxIsOffByDefault(t *testing.T) {
 	if p.OK || p.Code != secassess.BoxRefusalOff || p.Box == nil || p.Box.Enabled || !p.Box.Available {
 		t.Fatalf("plan: ok=%v code=%s box=%+v", p.OK, p.Code, p.Box)
 	}
+	// A plan that asks for the steps and the repository that read the most (a box made
+	// from a saved profile, a repository fetch) is refused the same way.
+	if p := h.boxPlan("&steps=sast,tests,review&repo_url=https://github.com/example/app&commit=" + strings.Repeat("a", 40)); p.OK || p.Code != secassess.BoxRefusalOff {
+		t.Fatalf("plan with a repository: ok=%v code=%s", p.OK, p.Code)
+	}
 	code, body := h.boxLaunch("0123456789abcdef", consentedBox(nil))
 	if code != http.StatusConflict || body["code"] != secassess.BoxRefusalOff {
 		t.Fatalf("launch: %d %v", code, body)
@@ -219,6 +224,15 @@ func TestSecurityAssessBoxIsOffByDefault(t *testing.T) {
 	}
 	if _, recorded := h.runs.Get("0123456789abcdef"); recorded {
 		t.Error("a refused launch left a run record")
+	}
+	// With the switch off nothing reads the machine: not the list, not the plan with a
+	// folder and a repository, not the launch (the facts read lists the project's folder
+	// and the sandbox rows' saved profiles and keys).
+	f.mu.Lock()
+	asked := len(f.queries)
+	f.mu.Unlock()
+	if asked != 0 {
+		t.Errorf("the machine was read %d time(s) while the box assessment is off: %+v", asked, f.queries)
 	}
 }
 

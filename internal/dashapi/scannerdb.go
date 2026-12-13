@@ -401,4 +401,9 @@ type ScannerDB struct {
 	ReachSource    func(ctx context.Context, projectRoot string) (ReachSourceStatus, error)
 	SetReachSource func(ctx context.Context, projectRoot string, change ReachSourceChange) error
 	RunReachSource func(ctx context.Context, projectRoot string) error
+	// OSVScanner reads osv-scanner's guided install and InstallOSVScanner starts
+	// the pinned download for the sha256 the person accepted (GET and POST
+	// /api/security/scanners/osv-scanner, v1.49.2); nil answers 404.
+	OSVScanner        func(ctx context.Context) OSVScannerStatus
+	InstallOSVScanner func(ctx context.Context, sha256 string) error
 }

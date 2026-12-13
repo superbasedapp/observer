@@ -473,6 +473,11 @@ type LaunchIsolation struct {
 	// node's isolation tier, network and target, in its own words); nil
 	// for a run whose backend does not report one.
 	Node *BoxWords `json:"node,omitempty"`
+	// ReturnsRun is the sandbox run's own id when the run's changes come
+	// back only at its end, as a saved diff (a run in a remote box): the
+	// run's panel says so, offers "Finish and bring the changes back", and
+	// then shows that diff. An opaque id, no path; "" for every other run.
+	ReturnsRun string `json:"returns_run,omitempty"`
 }
 
 // BoxWords is what a node said it made for a run's box, in the node's own

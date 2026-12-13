@@ -44,6 +44,7 @@ internal/notify/sharecard/sharecard.go	marker
 internal/oneshot/render.go	marker
 internal/platformassistant/choice.go	marker
 internal/policy/budget_display.go	marker
+internal/policy/rules_selfapproval.go	marker
 internal/remoteauth/argon2.go	marker
 internal/sandboxremote/vendors.go	marker
 internal/secassess/box_review.go	marker

@@ -55,6 +55,19 @@ func TestTelemetryShowReportsTheRunningDaemon(t *testing.T) {
 	const daemonConsentOff = `{"tier":"off","enabled":true,"active":false,"kill_switch":false,"rule":"tier_off",` +
 		`"reason":"off: the consent tier is off","endpoint":"https://telemetry.example.test","endpoint_source":"default","live":true}`
 
+	// Node e2e F3: the server paused telemetry; the daemon says so.
+	const daemonPaused = `{"tier":"baseline","enabled":true,"active":false,"local_active":true,"effective_tier":"off",` +
+		`"kill_switch":false,"rule":"paused_by_server","reason":"paused: the telemetry server is not accepting usage telemetry right now",` +
+		`"server":{"checked":true,"checked_at":"2026-12-11T10:00:00Z","max_tier":"off","paused":true},` +
+		`"endpoint":"https://telemetry.example.test","endpoint_source":"default","live":true}`
+	// The server's ceiling lowers deep to baseline; the endpoint override
+	// was refused (NODE-F12 follow-up 8).
+	const daemonLimited = `{"tier":"deep","enabled":true,"active":true,"local_active":true,"effective_tier":"baseline",` +
+		`"kill_switch":false,"rule":"on_by_consent","reason":"on by your consent",` +
+		`"server":{"checked":true,"checked_at":"2026-12-11T10:00:00Z","max_tier":"baseline","limited":true},` +
+		`"endpoint":"https://telemetry.example.test","endpoint_source":"default",` +
+		`"endpoint_warning":"OBSERVER_TELEMETRY_ENDPOINT is not https; ignored","live":true}`
+
 	cases := []struct {
 		name      string
 		daemon    bool // a daemon serves this database
@@ -99,6 +112,23 @@ func TestTelemetryShowReportsTheRunningDaemon(t *testing.T) {
 			name: "daemon on, shell unset", daemon: true, status: 200, body: daemonOn,
 			want:    []string{"state:         on by default", "source:        the running daemon\n"},
 			wantNot: []string{"note:", "kill switch:", "Telemetry is off", "could not be read"},
+		},
+		{
+			name: "daemon paused by the server", daemon: true, status: 200, body: daemonPaused,
+			want: []string{
+				"state:         paused: the telemetry server is not accepting usage telemetry right now",
+				"server:        paused: not accepting usage telemetry now, highest tier off (asked 2026-12-11T10:00:00Z); asked again every cycle",
+			},
+			wantNot: []string{"sending at:", "WARN:", "Telemetry is off"},
+		},
+		{
+			name: "daemon limited by the server, endpoint refused", daemon: true, status: 200, body: daemonLimited,
+			want: []string{
+				"server:        accepts up to baseline (asked 2026-12-11T10:00:00Z)",
+				"sending at:    baseline (the server's ceiling)",
+				"WARN:          OBSERVER_TELEMETRY_ENDPOINT is not https; ignored",
+			},
+			wantNot: []string{"paused"},
 		},
 		{
 			name: "no daemon, shell kill switch set", shellKill: true,

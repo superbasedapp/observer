@@ -40,6 +40,13 @@ type Box struct {
 	// StartToken returns a token naming this start of process pid (its start time),
 	// as LLMRT.StartToken does.
 	StartToken func(pid int) (string, bool)
+	// NucleiStatus reads the app scan program's install state. InstallNuclei starts
+	// the pinned download, checks it and installs it, in the background; it is a
+	// person's action only (R-165) and refuses a pin other than the one the dialog
+	// showed (*BoxNucleiPinChanged), a machine that may not download it, and a second
+	// start while one runs. Nil in a build without the download.
+	NucleiStatus  func(ctx context.Context) BoxNucleiStatus
+	InstallNuclei func(ctx context.Context, sha256 string) error
 }
 
 // BoxQuery is what a plan asks the machine about.
@@ -77,8 +84,10 @@ type BoxFacts struct {
 	ManifestRefused  string
 	ScopeKey         string
 	// MinIsoRank is the rank of the weakest isolation the settings accept for the box
-	// (the ladder of internal/sandboxvocab, as a plain number).
-	MinIsoRank int
+	// (the ladder of internal/sandboxvocab, as a plain number), and MinIsoClass its
+	// name.
+	MinIsoRank  int
+	MinIsoClass string
 	// RemoteCloneAllowed: the settings let a box clone a repository at all and a row
 	// offers it; RepoHostListed: the plan's repository host is one the settings list.
 	RemoteCloneAllowed bool
@@ -86,6 +95,17 @@ type BoxFacts struct {
 	// GoModules: the project's folder (or the folder inside it) is a Go project whose
 	// tests fetch modules (secassess.BoxGoNeedsModules); false for a repository.
 	GoModules bool
+	// App is the app scan's start command and port guessed from the project's own
+	// files (secassess.BoxGuessApp), offered as editable defaults; zero for a
+	// repository or when nothing was found.
+	App BoxAppSuggestion
+}
+
+// BoxAppSuggestion is a guessed start command and port, and where they came from.
+type BoxAppSuggestion struct {
+	Start string `json:"start,omitempty"`
+	Port  int    `json:"port,omitempty"`
+	From  string `json:"from,omitempty"`
 }
 
 // BoxRowFact is one sandbox row.
@@ -99,6 +119,15 @@ type BoxRowFact struct {
 	// Connected: this machine holds the credential the row needs and the row is among
 	// the enabled sandboxes.
 	Connected bool
+	// Enabled: the row's driver is turned on on this machine, credential or not.
+	Enabled bool
+	// NotBuilt: the row is turned on but declares no box assessment duty.
+	NotBuilt bool
+	// IsoFixed: the row makes boxes of one isolation class only, IsoClass (of rank
+	// IsoRank on the sandbox vocabulary's ladder).
+	IsoFixed bool
+	IsoClass string
+	IsoRank  int
 	// MemoryMiB is the memory a box on the row will have (0 when the row does not
 	// say).
 	MemoryMiB int
@@ -147,6 +176,10 @@ type BoxSetup struct {
 	// ReadErr is why the facts could not be read ("" when they were, or were not
 	// needed).
 	ReadErr string
+	// ReviewErr is why the sandbox's secret list (the model review's keys) could not be
+	// read when the profiles could: only a plan that holds the review step is refused
+	// with it. "" when the list was read, or was not needed.
+	ReviewErr string
 	// Run and Fetch are the two profiles Observer offers; Review are the review
 	// profiles and keys by provider id.
 	Run, Fetch BoxProfile
@@ -161,6 +194,53 @@ type BoxEngineFact struct {
 	Available bool
 	Code      string
 	Reason    string
+	// Install names the guided install that would make the program available on
+	// this machine: BoxInstallOpengrep, BoxInstallTrivy, BoxInstallOSV or
+	// BoxInstallNuclei ("" when none applies, such as a component that is not
+	// selected).
+	Install string
+}
+
+// The guided installs a step's program can name.
+const (
+	BoxInstallOpengrep = "opengrep"
+	BoxInstallTrivy    = "trivy"
+	BoxInstallOSV      = "osv-scanner"
+	BoxInstallNuclei   = "nuclei"
+)
+
+// BoxNucleiStatus is the app scan program's install state on this machine: the pin a
+// download fetches, whether the verified program is there, the dashboard's install
+// job, and, when no download may happen here, why in words.
+type BoxNucleiStatus struct {
+	Version string `json:"version"`
+	URL     string `json:"url"`
+	SHA256  string `json:"sha256"`
+	Bytes   int64  `json:"bytes"`
+	// Installed: the verified program is on this machine. Unverified: a program is
+	// there that does not match the pin.
+	Installed  bool `json:"installed"`
+	Unverified bool `json:"unverified,omitempty"`
+	// Installing and LastError report the install job.
+	Installing bool   `json:"installing"`
+	LastError  string `json:"last_error,omitempty"`
+	// Blocked says why this machine may not download it (an organization's machine
+	// installs scanners from its own mirror); "" when it may.
+	Blocked string `json:"blocked,omitempty"`
+	// ConsentText is what the dialog shows before the download, the same words the
+	// command line shows.
+	ConsentText string `json:"consent_text"`
+}
+
+// BoxNucleiPinChanged is InstallNuclei's refusal when the pin in force is not the
+// one the dialog showed.
+type BoxNucleiPinChanged struct {
+	SHA256 string
+}
+
+// Error implements error.
+func (e *BoxNucleiPinChanged) Error() string {
+	return "the nuclei pin changed since the dialog was shown (now sha256 " + e.SHA256 + "); nothing was downloaded: review the new pin and accept again"
 }
 
 // BoxRunIn is one planned assessment, as the person confirmed it.
@@ -321,6 +401,23 @@ type BoxRunHooks struct {
 	Upload func(files int, bytes int64, excluded int)
 	// Posture reports what the box was read back as, before any file goes in.
 	Posture func(BoxPosture)
+	// Unscanned reports the files of a fetched repository the unpack did not write,
+	// once, as soon as the tree is unpacked (never called when there are none).
+	Unscanned func(BoxUnscanned)
+}
+
+// BoxUnscanned is the files of a fetched repository the unpack did not write because
+// of their names: Total is every one, Files the first ones by name (already spelled
+// out and cut, never raw).
+type BoxUnscanned struct {
+	Total int
+	Files []BoxUnscannedFile
+}
+
+// BoxUnscannedFile is one such file: its spelled-out name and the closed reason.
+type BoxUnscannedFile struct {
+	Name string
+	Why  string
 }
 
 // BoxRunOut is what Run returns.

@@ -33,20 +33,34 @@ type document struct {
 	lines      []string
 	metas      []meta
 	trailingNL bool
+	// bom is a UTF-8 byte order mark the text started with. It is not
+	// part of line 0 (a header there would not be recognized, v1.49.2
+	// R3-S1) and render writes it back, so nothing else changes.
+	bom string
 }
 
-// parseDocument splits text into lines and analyses table context.
+// utf8BOM is the UTF-8 encoding of U+FEFF. Windows editors (Notepad,
+// PowerShell 5.1's Set-Content and Out-File -Encoding utf8) start a file
+// with it; TOML decoders, BurntSushi's included, accept it there.
+const utf8BOM = "\xef\xbb\xbf"
+
+// parseDocument splits text into lines and analyses table context. A
+// leading byte order mark is set aside for render.
 func parseDocument(text string) *document {
+	bom := ""
+	if strings.HasPrefix(text, utf8BOM) {
+		bom, text = utf8BOM, text[len(utf8BOM):]
+	}
 	lines, trailing := SplitLines(text)
-	d := &document{lines: lines, trailingNL: trailing}
+	d := &document{lines: lines, trailingNL: trailing, bom: bom}
 	d.metas = analyze(lines)
 	return d
 }
 
 // render reassembles the document back into text, preserving the
-// original trailing-newline state.
+// original trailing-newline state and byte order mark.
 func (d *document) render() string {
-	return JoinLines(d.lines, d.trailingNL)
+	return d.bom + JoinLines(d.lines, d.trailingNL)
 }
 
 // SplitLines splits a TOML file's text into its physical lines and
@@ -257,15 +271,16 @@ func (d *document) removeIndices(drop map[int]bool) {
 func (d *document) upsertScalar(path []string, rhs string) {
 	leaf := path[len(path)-1]
 	table := path[:len(path)-1]
+	eol := d.eol()
 
 	if idx := d.findKey(path); idx >= 0 {
 		indent := leadingWS(d.lines[idx])
-		d.lines[idx] = indent + leaf + " = " + rhs
+		d.lines[idx] = indent + leaf + " = " + rhs + eol
 		d.reanalyze()
 		return
 	}
 
-	newLine := d.keyIndent(len(table)) + leaf + " = " + rhs
+	newLine := d.keyIndent(len(table)) + leaf + " = " + rhs + eol
 	if len(table) == 0 {
 		d.lines = append(d.lines, newLine)
 		d.reanalyze()
@@ -278,13 +293,30 @@ func (d *document) upsertScalar(path []string, rhs string) {
 	}
 	// Append a fresh table block at EOF, separated by a blank line, with
 	// the header indented by its nesting depth to match the file style.
-	header := d.headerIndent(len(table)) + "[" + strings.Join(table, ".") + "]"
-	block := []string{"", header, newLine}
+	header := d.headerIndent(len(table)) + "[" + strings.Join(table, ".") + "]" + eol
+	block := []string{eol, header, newLine}
 	if len(d.lines) == 0 {
 		block = block[1:] // no leading blank on an empty file
 	}
 	d.lines = append(d.lines, block...)
 	d.reanalyze()
+}
+
+// eol is what the document's own lines carry before their newline: "\r"
+// when most of them end in one (a CRLF file, as Notepad writes it), else
+// "". The lines upsertScalar writes carry it too, so an edit never mixes LF
+// lines into a CRLF file (v1.49.2 N4).
+func (d *document) eol() string {
+	cr := 0
+	for _, l := range d.lines {
+		if strings.HasSuffix(l, "\r") {
+			cr++
+		}
+	}
+	if cr*2 > len(d.lines) {
+		return "\r"
+	}
+	return ""
 }
 
 // indentUnit returns the file's prevailing single-level indentation

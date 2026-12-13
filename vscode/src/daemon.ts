@@ -15,6 +15,7 @@ import {
   DaemonMode,
   LockInfo,
   ModeDecision,
+  daemonSpawnEnv,
   dbDirDefault,
   decideMode,
   processAlive,
@@ -173,9 +174,17 @@ export class DaemonManager implements vscode.Disposable {
       String(this.state.proxyPort),
     ];
     output.appendLine(`Spawning ${this.binary.path} ${args.join(' ')}`);
+    // VS Code's telemetry setting reaches the daemon it starts (TEL-S2): off
+    // there starts it with OBSERVER_TELEMETRY=off. A change applies the next
+    // time this extension starts the daemon.
+    const telemetryEnabled = vscode.env.isTelemetryEnabled;
+    if (!telemetryEnabled) {
+      output.appendLine('VS Code telemetry is off: starting the daemon with OBSERVER_TELEMETRY=off');
+    }
     const child = spawn(this.binary.path, args, {
       detached: false,
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: daemonSpawnEnv(process.env, telemetryEnabled),
     });
     child.stdout?.on('data', (buf: Buffer) => {
       output.appendLine(`[daemon] ${buf.toString('utf8').trimEnd()}`);

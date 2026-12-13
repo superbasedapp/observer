@@ -423,6 +423,17 @@ func securityManagedFrom(eff govern.Effective) bool {
 	return eff.Managed && !eff.GrantRefused()
 }
 
+// codeSecurityManagedLookup is managedTenancyLookup for the code security
+// scanners (engine installs, the OSV database, the scan dialog's online
+// check): a node whose organization is the developer's own
+// (govern.Effective.OwnerManaged, a personal organization) reads as an
+// individual node, so it installs from the vendor release after the
+// developer's own consent. A team organization's node stays managed. The
+// guard keeps managedTenancyLookup.
+func codeSecurityManagedLookup(st *store.Store) func() bool {
+	return tenancyLookup(st, func(e govern.Effective) bool { return e.Managed && !e.OwnerManaged })
+}
+
 // securityNodeManaged resolves securityManagedFrom from the stored grant.
 func securityNodeManaged(ctx context.Context, st *store.Store, now time.Time) (bool, error) {
 	loader := governanceIdentityLoader(st)

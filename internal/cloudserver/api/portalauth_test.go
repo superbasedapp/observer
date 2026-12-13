@@ -278,9 +278,10 @@ func cookieNamed(resp *http.Response, name string) *http.Cookie {
 // startFlow performs GET /portal/auth/workos/start and returns the raw state
 // secret it minted (read out of the transaction cookie) plus the response.
 //
-// A login start carries the current sign-up acceptance (signup.go), as the
-// console's sign-up page sends it, so a test's new subject can create its
-// account; startFlowNoAccept starts without one.
+// A login start carries the current sign-up acceptance (signup.go) and the
+// page's one-time nonce (signup_nonce.go), as the console's sign-up page
+// sends them, so a test's new subject can create its account;
+// startFlowNoAccept starts without either.
 func (h *workosHarness) startFlow(t *testing.T, hc *http.Client, query string) (string, *http.Response) {
 	t.Helper()
 	if !strings.Contains(query, "purpose=step_up") && !strings.Contains(query, "accept=") {
@@ -288,9 +289,41 @@ func (h *workosHarness) startFlow(t *testing.T, hc *http.Client, query string) (
 		if strings.HasPrefix(query, "?") {
 			sep = "&"
 		}
-		query += sep + "accept=" + url.QueryEscape(api.SignupAccept())
+		query += sep + "accept=" + url.QueryEscape(api.SignupAccept()) +
+			"&accept_nonce=" + url.QueryEscape(signupNonce(t, hc, h.srv.URL, ""))
 	}
 	return h.startFlowNoAccept(t, hc, query)
+}
+
+// signupNonce is the sign-up page's request for its one-time acceptance
+// nonce, through hc (whose jar keeps the nonce cookie). host, when set, is
+// the Host the request names (the two-origin harness).
+func signupNonce(t *testing.T, hc *http.Client, base, host string) string {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"accept": api.SignupAccept()})
+	req, err := http.NewRequest(http.MethodPost, base+"/portal/auth/signup/acceptance", bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if host != "" {
+		req.Host = host
+	}
+	resp, err := hc.Do(req)
+	if err != nil {
+		t.Fatalf("signup acceptance: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("signup acceptance status=%d body=%s", resp.StatusCode, readAll(resp))
+	}
+	var out struct {
+		AcceptNonce string `json:"accept_nonce"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || out.AcceptNonce == "" {
+		t.Fatalf("signup acceptance answered no nonce: %v", err)
+	}
+	return out.AcceptNonce
 }
 
 // startFlowNoAccept is startFlow with the query exactly as given.

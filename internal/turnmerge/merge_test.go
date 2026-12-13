@@ -103,14 +103,104 @@ func TestMerge(t *testing.T) {
 			wantAction: ActionNoChange,
 		},
 		{
-			name: "enrichment never overwrites an existing non-zero value",
+			name: "enrichment never overwrites an existing non-zero value at an equal timing rank",
 			existing: &Turn{
 				RequestID: "req-1", Fidelity: FidelityProxyExact,
-				TimeToFirstTokenMS: 100, StopReason: "end_turn",
+				TimeToFirstTokenMS: 100, StopReason: "end_turn", TTFTRank: TimingFirstByte,
 			},
 			incoming: Turn{
 				RequestID: "req-1", Fidelity: FidelityNativeExact,
-				TimeToFirstTokenMS: 320, StopReason: "tool_use",
+				TimeToFirstTokenMS: 320, StopReason: "tool_use", TTFTRank: TimingFirstByte,
+			},
+			wantAction: ActionNoChange,
+		},
+		{
+			name: "a native first-token time replaces the proxy's first-byte time",
+			existing: &Turn{
+				RequestID: "req-1", Fidelity: FidelityProxyExact,
+				InputTokens: 1000, TimeToFirstTokenMS: 40, StopReason: "end_turn", TTFTRank: TimingFirstByte,
+			},
+			incoming: Turn{
+				RequestID: "req-1", Fidelity: FidelityNativeExact,
+				InputTokens: 999, TimeToFirstTokenMS: 320, StopReason: "tool_use", TTFTRank: TimingFirstToken,
+			},
+			wantAction:  ActionUpdate,
+			wantChanged: []string{"time_to_first_token_ms"},
+			check: func(t *testing.T, got Turn) {
+				if got.TimeToFirstTokenMS != 320 || got.TTFTRank != TimingFirstToken {
+					t.Fatalf("native first-token time not taken: %+v", got)
+				}
+				if got.InputTokens != 1000 || got.StopReason != "end_turn" || got.Fidelity != FidelityProxyExact {
+					t.Fatalf("only the first-token time may move: %+v", got)
+				}
+			},
+		},
+		{
+			name: "the proxy's first-byte time never replaces a native first-token time",
+			existing: &Turn{
+				RequestID: "req-1", Fidelity: FidelityNativeExact,
+				TimeToFirstTokenMS: 320, TTFTRank: TimingFirstToken,
+			},
+			incoming: Turn{
+				RequestID: "req-1", Fidelity: FidelityNativeExact,
+				TimeToFirstTokenMS: 40, TTFTRank: TimingFirstByte,
+			},
+			wantAction: ActionNoChange,
+		},
+		{
+			name: "a reported time only fills an empty column",
+			existing: &Turn{
+				RequestID: "req-1", Fidelity: FidelityProxyExact,
+				TimeToFirstTokenMS: 40, TTFTRank: TimingFirstByte,
+			},
+			incoming: Turn{
+				RequestID: "req-1", Fidelity: FidelityApprox,
+				TimeToFirstTokenMS: 90, TTFTRank: TimingReported,
+			},
+			wantAction: ActionNoChange,
+		},
+		{
+			name: "a reported time fills an empty column and carries its rank",
+			existing: &Turn{
+				RequestID: "req-1", Fidelity: FidelityProxyExact, TTFTRank: TimingFirstByte,
+			},
+			incoming: Turn{
+				RequestID: "req-1", Fidelity: FidelityApprox,
+				TimeToFirstTokenMS: 90, TTFTRank: TimingReported,
+			},
+			wantAction:  ActionUpdate,
+			wantChanged: []string{"time_to_first_token_ms"},
+			check: func(t *testing.T, got Turn) {
+				if got.TimeToFirstTokenMS != 90 || got.TTFTRank != TimingReported {
+					t.Fatalf("empty column not filled with its rank: %+v", got)
+				}
+			},
+		},
+		{
+			name: "a higher-ranked source with no time leaves the column alone",
+			existing: &Turn{
+				RequestID: "req-1", Fidelity: FidelityProxyExact,
+				TimeToFirstTokenMS: 40, TTFTRank: TimingFirstByte,
+			},
+			incoming: Turn{
+				RequestID: "req-1", Fidelity: FidelityNativeExact, TTFTRank: TimingFirstToken,
+			},
+			wantAction: ActionNoChange,
+			check: func(t *testing.T, got Turn) {
+				if got.TimeToFirstTokenMS != 40 || got.TTFTRank != TimingFirstByte {
+					t.Fatalf("a zero time moved the column or its rank: %+v", got)
+				}
+			},
+		},
+		{
+			name: "an equal native re-emit does not move the first-token time",
+			existing: &Turn{
+				RequestID: "req-1", Fidelity: FidelityNativeExact,
+				TimeToFirstTokenMS: 320, TTFTRank: TimingFirstToken,
+			},
+			incoming: Turn{
+				RequestID: "req-1", Fidelity: FidelityNativeExact,
+				TimeToFirstTokenMS: 330, TTFTRank: TimingFirstToken,
 			},
 			wantAction: ActionNoChange,
 		},

@@ -467,8 +467,10 @@ func (s *Server) registerRoutes(remote RemoteController) (*http.ServeMux, map[st
 	// reads (GET) and mutates config is classified WHOLE-route Local (bare
 	// pattern), NOT method-split. Go 1.22 method-prefixed patterns interact
 	// badly with the SPA "/" subtree catch-all here — an unregistered method on
-	// a method-split path falls through to "/" and returns the 200 SPA shell
-	// instead of the handler's own 405 (caught by TestSetup*_MethodNotAllowed).
+	// a method-split path falls through to "/" instead of reaching the
+	// handler's own 405 (caught by TestSetup*_MethodNotAllowed). There it got
+	// the 200 SPA shell; since v1.49.2 an /api/ path gets 404
+	// {"error":"not_found"} (webapp.Handler), still not a 405.
 	// Whole-route Local is strictly SAFER than the plan's split (the GET read is
 	// also refused remotely — fail-safe) and preserves each handler's method
 	// switch. Where the desired write tier is EXECUTE (not Local) — e.g. the
@@ -871,6 +873,9 @@ func (s *Server) registerActivityRoutes(reg routeRegFunc) {
 	// machine reach; it is a read-only compute, so View (auto-escalation is
 	// harmless here, §9.3).
 	reg("/api/privacy/scrub-test", CapabilityView, SectionPrivacy, s.handlePrivacyScrubTest)
+	// The network lanes the Privacy page lists (F7): the build's own table,
+	// read-only, nothing about this install, so View.
+	reg("/api/privacy/lanes", CapabilityView, SectionPrivacy, s.handlePrivacyLanes)
 	reg("/api/demo", CapabilityView, SectionSettings, s.handleDemo)
 	// demo start/stop flip the WHOLE install into/out of demo mode — a local
 	// owner-state toggle, never a remote viewer's to flip (Local, §9.3).
@@ -995,6 +1000,8 @@ func (s *Server) registerSecurityRoutes(reg routeRegFunc) {
 	reg("/api/security/assessments/cancel", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessCancel)
 	reg("/api/security/assessments/stop", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessStop)
 	reg("/api/security/assessments/delete-data", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessDeleteData)
+	// The credential saved for an LLM red team target (a keychain write; the value is never returned).
+	reg("/api/security/assessments/llmrt-credential", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessLLMRTCredential)
 	// The box assessment's profile offer (a person's action: R-165).
 	reg("/api/security/assessments/box-profiles", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessBoxProfiles)
 	reg("/api/security/assessments/validate", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessValidate)
@@ -1022,6 +1029,7 @@ func (s *Server) registerSecurityRoutes(reg routeRegFunc) {
 	// Trivy's database accept for the Trivy image driver (lane OS-2 T):
 	// owner-local like the OSV accept; the POST needs the confirm token.
 	reg("/api/security/scanners/trivydb", CapabilityLocal, SectionCodeSecurity.WithTab("scanners"), s.handleSecurityScannersTrivyDB)
+	reg("/api/security/scanners/osv-scanner", CapabilityLocal, SectionCodeSecurity.WithTab("scanners"), s.handleSecurityScannersOSV)
 	// The package lookup posture (lane RM-2, plan section 13.10): the
 	// Privacy page's card and first-run choice; owner-local like the
 	// accepts, the PUT needs the confirm token its GET mints.
@@ -1068,6 +1076,7 @@ func (s *Server) registerSecurityRoutes(reg routeRegFunc) {
 	reg("/api/security/dast", CapabilityLocal, SectionCodeSecurity.WithTab("scanners"), s.handleSecurityDAST)
 	reg("/api/security/dast/accept", CapabilityLocal, SectionCodeSecurity.WithTab("scanners"), s.handleSecurityDASTAccept)
 	reg("/api/security/dast/run", CapabilityLocal, SectionCodeSecurity.WithTab("scanners"), s.handleSecurityDASTRun)
+	reg("/api/security/dast/nuclei", CapabilityLocal, SectionCodeSecurity.WithTab("scanners"), s.handleSecurityAssessBoxNuclei)
 	// The Projects tab's "Export SBOM" (security.deps, plan section 3): a
 	// download naming the project's packages, owner-local.
 	reg("/api/security/sbom", CapabilityLocal, SectionCodeSecurity.WithTab("projects"), s.handleSecuritySBOM)

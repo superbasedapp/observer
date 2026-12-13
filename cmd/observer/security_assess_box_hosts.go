@@ -51,17 +51,19 @@ func boxWithout(hosts, drop []string) []string {
 
 // boxGoModulesAt says whether dir is a Go project whose tests fetch modules: a
 // go.mod (a regular file, read up to 1 MiB) that requires a module, and no
-// vendor/modules.txt. A link is not followed.
+// vendor/modules.txt. A link is not followed, in go.mod's own name or in a folder
+// below dir: the file is opened by boxOpenRegular, which checks the file and opens
+// it as one step (a swap between the check and the open is refused), the way the
+// upload and the review read a project file.
 func boxGoModulesAt(dir string) bool {
 	if dir == "" {
 		return false
 	}
-	p := filepath.Join(dir, "go.mod")
-	fi, err := os.Lstat(p) //nolint:gosec // G703: the project's own folder, from the daemon's project row; Lstat follows no link
-	if err != nil || !fi.Mode().IsRegular() {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
 		return false
 	}
-	f, err := os.Open(p) //nolint:gosec // G304: the project's own go.mod, a regular file checked above
+	f, err := boxOpenRegular(real, "go.mod")
 	if err != nil {
 		return false
 	}
@@ -70,7 +72,7 @@ func boxGoModulesAt(dir string) bool {
 	if err != nil {
 		return false
 	}
-	_, verr := os.Lstat(filepath.Join(dir, "vendor", "modules.txt")) //nolint:gosec // G703: as above, only whether it exists is read
+	_, verr := os.Lstat(filepath.Join(real, "vendor", "modules.txt")) //nolint:gosec // G703: the project's own folder, resolved above; only whether it exists is read
 	return secassess.BoxGoNeedsModules(b, verr == nil || !errors.Is(verr, os.ErrNotExist))
 }
 

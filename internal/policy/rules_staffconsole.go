@@ -1,6 +1,9 @@
 package policy
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // rules_staffconsole.go: R-115 over the staff console's CLI (L3, 2026-12-06;
 // its own id since U149b, 2026-12-09: the rows were R-165's, and one id's
@@ -77,6 +80,14 @@ var observerCloudStaffGuarded = []struct {
 		"removes an entry from the platform's team create allow-list",
 		cliFlags{value: setOf("--entry", "--reason")},
 	},
+	// The operator's end of a staff member's live sessions (staffsessions.go:
+	// the staff store login on the cloud box; v1.49.2 V1492-FORKFIX-7). The
+	// read twin `staff sessions` stays open.
+	{
+		[]string{"staff", "end-sessions"},
+		"ends a staff member's live console sessions",
+		cliFlags{value: setOf("--method", "--reason", "--staff-id")},
+	},
 	// The operator's resume of a blocked deletion (orgdeletion.go: the staff
 	// store login on the cloud box, the same resume the console's Deletions
 	// screen sends): the driver then purges or restores the org.
@@ -97,15 +108,82 @@ func ObserverCloudStaffGuardedVerbs() [][]string {
 	return out
 }
 
+// observerCloudProgram is the staff console's CLI as cliProgram reads it.
+// It ships as no package, so a runner reads it only as the bin a project
+// installed (`npx observer-cloud ...`).
+var observerCloudProgram = cliProgram{bins: setOf("observer-cloud"), goPkg: "cmd/observer-cloud"}
+
+// observerCloudArgs returns the arguments of an `observer-cloud`
+// invocation: the binary itself, a package runner or `go run` starting it
+// (programRunArgs), or a program the shell expands (unresolvedProgram)
+// that the line assigns the binary or that is followed by the literal word
+// staff, where every guarded path starts (v1.49.2 lane GUARD round 5,
+// review N-R4-1; the readers observerArgsWith has for Observer's CLI).
+func observerCloudArgs(cmd *Command) ([]string, bool) {
+	var args []string
+	switch {
+	case cmd.lostProgram:
+		args = cmd.Argv
+	case observerCloudProgram.isBin(cmd.Base):
+		return cmd.Args(), true
+	default:
+		if inner, ok := psDotSourced(cmd); ok {
+			return observerCloudArgs(inner)
+		}
+		if !unresolvedProgram(cmd) {
+			return programRunArgs(cmd, observerCloudProgram)
+		}
+		args = cmd.Args()
+		if lineAssignsProgram(cmd, observerCloudProgram) {
+			return args, true
+		}
+	}
+	if cmd.Dialect == DialectPowerShell {
+		args = psSplatsWild(args)
+	}
+	args = staffVerbExpanded(args)
+	return args, slices.Contains(args, "staff")
+}
+
+// staffVerbExpanded reads an argument the shell expands, followed by the
+// second word of a guarded staff path (`"$OC" "$V" end-sessions`), as
+// `staff` (v1.49.2 lane 3, V1492-GUARD-50): deny-biased, for a program the
+// shell expands too.
+func staffVerbExpanded(args []string) []string {
+	var out []string
+	for i, a := range args {
+		if i+1 < len(args) && strings.ContainsAny(a, "$`") && staffSecondWord(args[i+1]) {
+			if out == nil {
+				out = slices.Clone(args)
+			}
+			out[i] = "staff"
+		}
+	}
+	if out == nil {
+		return args
+	}
+	return out
+}
+
+// staffSecondWord reports the word after `staff` of a guarded path.
+func staffSecondWord(w string) bool {
+	for _, g := range observerCloudStaffGuarded {
+		if len(g.path) > 1 && g.path[1] == w {
+			return true
+		}
+	}
+	return false
+}
+
 // matchObserverCloudStaffCLI is the R-115 CLI matcher for the staff verbs:
-// `observer-cloud <guarded path>`, reading flags the way cobra may
-// (deny-biased); help only prints, read through the row's own flags
-// (helpThrough).
+// `observer-cloud <guarded path>` (observerCloudArgs), reading flags the
+// way cobra may (deny-biased); help only prints, read through the row's
+// own flags (helpThrough).
 func matchObserverCloudStaffCLI(_ *MatchContext, cmd *Command) (bool, string) {
-	if cmd.Base != "observer-cloud" {
+	args, ok := observerCloudArgs(cmd)
+	if !ok {
 		return false, ""
 	}
-	args := cmd.Args()
 	for _, g := range observerCloudStaffGuarded {
 		if cobraReachesPath(args, g.path) && !helpThrough(args, g.path, g.flags) {
 			return true, "observer-cloud " + strings.Join(g.path, " ") + " " + g.desc + ", which is the person's call"
@@ -115,9 +193,16 @@ func matchObserverCloudStaffCLI(_ *MatchContext, cmd *Command) (bool, string) {
 }
 
 // staffSessionRecordPatterns is the stored staff session
-// (cmd/observer-cloud staffSessionFileName).
+// (cmd/observer-cloud staffSessionFileName) and, on Linux, the keystore's
+// owner-only file store that holds its secrets: the staff-console-keys
+// directory beside the session file, wherever that is (cmd/observer-cloud
+// staffKeysDir; v1.49.2 V1492-FORKFIX-8). The whole directory is protected,
+// not only the record's name, and so is the keys/ directory a pre-release
+// build of v1.49.2 used at the default location.
 var staffSessionRecordPatterns = []pathPattern{
 	{"**/sbo-staff-session-v1.*", "the staff console session kept for observer-cloud staff"},
+	{"**/staff-console-keys/**", "the keystore directory that holds the staff console session's secrets"},
+	{"**/observer-cloud/keys/**", "the staff console keystore directory of a pre-release v1.49.2 build"},
 }
 
 // matchStaffSessionRecordInline names the session file in program text.

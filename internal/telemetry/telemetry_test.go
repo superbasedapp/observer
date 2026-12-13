@@ -1,19 +1,18 @@
-package telemetry
+package telemetry_test
 
 import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/db"
+	"github.com/marmutapp/superbased-observer/internal/store"
+	"github.com/marmutapp/superbased-observer/internal/telemetry"
 	"github.com/marmutapp/superbased-observer/internal/telemetry/contract"
 )
 
@@ -31,19 +30,33 @@ func openDB(t *testing.T) *sql.DB {
 	return database
 }
 
-func testCollector(t *testing.T, database *sql.DB, tier string) *Collector {
+func testCollector(t *testing.T, database *sql.DB, tier string) *telemetry.Collector {
 	t.Helper()
-	c := NewCollector(database, CollectorConfig{
+	return testCollectorCfg(t, database, telemetry.CollectorConfig{
 		Tier:          tier,
 		ClientVersion: "test-1.0.0",
 		BatchInterval: 15 * time.Minute,
 		MaxBatchBytes: 262144,
 	})
+}
+
+// testCollectorCfg builds a collector over the real store seam with cfg, a
+// deterministic clock (2026-09-25 12:00 UTC) and a fixed batch UUID.
+func testCollectorCfg(t *testing.T, database *sql.DB, cfg telemetry.CollectorConfig) *telemetry.Collector {
+	t.Helper()
+	c := telemetry.NewCollector(store.NewTelemetryStore(database), cfg)
 	// Deterministic clock + UUIDs.
 	base := time.Date(2026, 9, 25, 12, 0, 0, 0, time.UTC)
 	c.SetNow(func() time.Time { return base })
 	c.SetUUIDFunc(func() string { return "0b5c3d1e-1111-4222-8333-444455556666" })
 	return c
+}
+
+// afterHourCloses moves c's clock to 12:15, after the 11:00 hour the
+// seeded capture rows fall in has closed: counters stage closed hours only
+// (TEL-S10), from counterSettle after the hour ends.
+func afterHourCloses(c *telemetry.Collector) {
+	c.SetNow(func() time.Time { return time.Date(2026, 9, 25, 12, 15, 0, 0, time.UTC) })
 }
 
 // seedCapture inserts the local capture rows a derive pass reads: one
@@ -133,6 +146,7 @@ func TestDeriveMapsRealStoreVocabulary(t *testing.T) {
 	database := openDB(t)
 	seedCapture(t, database)
 	c := testCollector(t, database, contract.TierUsage)
+	afterHourCloses(c)
 	if _, err := c.Derive(context.Background()); err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -173,6 +187,7 @@ func TestDeriveUsageTierStagesExpectedShape(t *testing.T) {
 	database := openDB(t)
 	seedCapture(t, database)
 	c := testCollector(t, database, contract.TierUsage)
+	afterHourCloses(c)
 	res, err := c.Derive(context.Background())
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
@@ -230,6 +245,7 @@ func TestDerivePayloadsAreContractValid(t *testing.T) {
 	database := openDB(t)
 	seedCapture(t, database)
 	c := testCollector(t, database, contract.TierUsage)
+	afterHourCloses(c)
 	if _, err := c.Derive(context.Background()); err != nil {
 		t.Fatalf("Derive: %v", err)
 	}
@@ -263,9 +279,9 @@ func TestDerivePayloadsAreContractValid(t *testing.T) {
 			SeqStart:        1, SeqEnd: 1, ClientVersion: "t", OS: "linux", Arch: "amd64",
 			EventCount: 1, ClientTS: created,
 			Events: []contract.Event{{
-				Event: event, EventVersion: 1, SchemaVersion: SchemaVersion,
+				Event: event, EventVersion: 1, SchemaVersion: telemetry.SchemaVersion,
 				TS: created, InstallID: iid, Seq: 1,
-				Classification: classificationFor(event), Purpose: purposeFor(event),
+				Classification: telemetry.ClassificationFor(event), Purpose: telemetry.PurposeFor(event),
 				Fields: fields,
 			}},
 		}
@@ -279,6 +295,7 @@ func TestTierErrorOnlyStagesErrorsAndMeta(t *testing.T) {
 	database := openDB(t)
 	seedCapture(t, database)
 	c := testCollector(t, database, contract.TierError)
+	afterHourCloses(c)
 	res, err := c.Derive(context.Background())
 	if err != nil {
 		t.Fatalf("Derive: %v", err)
@@ -344,50 +361,13 @@ func TestPurgeAboveTier(t *testing.T) {
 	}
 }
 
-func TestStagingBoundsDropOldestAndCount(t *testing.T) {
-	database := openDB(t)
-	c := testCollector(t, database, contract.TierUsage)
-	ctx := context.Background()
-	if _, err := c.InstallID(ctx); err != nil {
-		t.Fatal(err)
-	}
-	// Stage MaxStagedEvents + 50 rows directly.
-	for i := 1; i <= MaxStagedEvents+50; i++ {
-		if _, err := database.ExecContext(ctx,
-			`INSERT INTO telemetry_staged (install_id, seq, event, payload, bytes, created_at)
-			 VALUES ('inst-0123456789ab', ?, 'day_active', '{}', 2, '2026-09-25T12:00:00Z')`, i); err != nil {
-			t.Fatal(err)
-		}
-	}
-	tx, err := database.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := c.enforceBounds(ctx, tx); err != nil {
-		t.Fatalf("enforceBounds: %v", err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	var n, dropped int64
-	if err := database.QueryRow(`SELECT COUNT(*) FROM telemetry_staged`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if err := database.QueryRow(`SELECT dropped_count FROM telemetry_state WHERE id = 1`).Scan(&dropped); err != nil {
-		t.Fatal(err)
-	}
-	if n != MaxStagedEvents {
-		t.Errorf("staged rows = %d, want ceiling %d", n, MaxStagedEvents)
-	}
-	if dropped != 50 {
-		t.Errorf("dropped_count = %d, want 50 (honest gap)", dropped)
-	}
-}
-
 func TestBuildEnvelopeCutsToByteCap(t *testing.T) {
 	database := openDB(t)
-	c := testCollector(t, database, contract.TierUsage)
-	c.cfg.MaxBatchBytes = 700 // tiny cap forces cutting
+	const maxBatch = 700 // tiny cap forces cutting
+	c := testCollectorCfg(t, database, telemetry.CollectorConfig{
+		Tier: contract.TierUsage, ClientVersion: "test-1.0.0",
+		BatchInterval: 15 * time.Minute, MaxBatchBytes: maxBatch,
+	})
 	ctx := context.Background()
 	iid, err := c.InstallID(ctx)
 	if err != nil {
@@ -410,15 +390,15 @@ func TestBuildEnvelopeCutsToByteCap(t *testing.T) {
 		// a cut-loop failure — re-check with the real cap logic.
 		t.Fatal("envelope nil: BuildEnvelope returned nothing for 20 staged rows")
 	}
-	raw, gz, err := measureLen(env)
+	raw, gz, err := telemetry.MeasureLen(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gz > c.cfg.MaxBatchBytes {
-		t.Errorf("compressed body %d > cap %d", gz, c.cfg.MaxBatchBytes)
+	if gz > maxBatch {
+		t.Errorf("compressed body %d > cap %d", gz, maxBatch)
 	}
-	if raw > maxUncompressedSend {
-		t.Errorf("raw body %d > cap %d", raw, maxUncompressedSend)
+	if raw > telemetry.MaxUncompressedSend {
+		t.Errorf("raw body %d > cap %d", raw, telemetry.MaxUncompressedSend)
 	}
 	if env.EventCount != len(env.Events) || env.SeqEnd != maxSeq {
 		t.Errorf("envelope bookkeeping wrong: count %d/len %d seqend %d/maxseq %d",
@@ -428,106 +408,6 @@ func TestBuildEnvelopeCutsToByteCap(t *testing.T) {
 	if err := contract.ValidateEnvelope(env); err != nil {
 		t.Fatalf("envelope invalid: %v", err)
 	}
-}
-
-func TestTransportSendAndAck(t *testing.T) {
-	database := openDB(t)
-	c := testCollector(t, database, contract.TierUsage)
-	ctx := context.Background()
-	iid, err := c.InstallID(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.ExecContext(ctx,
-		`INSERT INTO telemetry_staged (install_id, seq, event, payload, bytes, created_at)
-		 VALUES (?, 1, 'day_active', '{}', 2, '2026-09-25T12:00:00Z')`, iid); err != nil {
-		t.Fatal(err)
-	}
-	var gotAuth, gotEncoding string
-	var accepted int64 = 7
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/ingest" {
-			http.NotFound(w, r)
-			return
-		}
-		gotAuth = r.Header.Get("Authorization")
-		gotEncoding = r.Header.Get("Content-Encoding")
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"accepted": 1, "last_seq": accepted, "duplicate": false})
-	}))
-	t.Cleanup(srv.Close)
-
-	tr := &Transport{Endpoint: srv.URL, Token: "tok-1", Client: srv.Client()}
-	env, maxSeq, err := c.BuildEnvelope(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	acc, err := tr.Send(ctx, env)
-	if err != nil {
-		t.Fatalf("Send: %v", err)
-	}
-	if gotAuth != "Bearer tok-1" || gotEncoding != "gzip" {
-		t.Errorf("headers wrong: auth %q encoding %q", gotAuth, gotEncoding)
-	}
-	if acc.LastSeq != accepted || acc.Accepted != 1 {
-		t.Errorf("ack wrong: %+v", acc)
-	}
-	if err := c.Ack(ctx, acc.LastSeq); err != nil {
-		t.Fatal(err)
-	}
-	var acked int64
-	if err := database.QueryRow(`SELECT last_ack_seq FROM telemetry_state WHERE id = 1`).Scan(&acked); err != nil {
-		t.Fatal(err)
-	}
-	if acked != accepted {
-		t.Errorf("watermark = %d, want %d (maxSeq %d)", acked, accepted, maxSeq)
-	}
-}
-
-func TestTransportMapsHTTPErrors(t *testing.T) {
-	cases := []struct {
-		status  int
-		wantErr error
-	}{
-		{http.StatusTooManyRequests, contract.ErrRateLimited},
-		{http.StatusUnauthorized, contract.ErrInstallRevoked},
-		{http.StatusForbidden, contract.ErrConsentMissing},
-		{http.StatusBadRequest, contract.ErrBadSchema},
-		{http.StatusInternalServerError, nil}, // 5xx: not a closed-vocab error
-	}
-	for _, tc := range cases {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(tc.status)
-		}))
-		tr := &Transport{Endpoint: srv.URL, Client: srv.Client()}
-		env := &contract.Envelope{Events: []contract.Event{{Fields: map[string]any{}}}}
-		_, err := tr.Send(context.Background(), env)
-		srv.Close()
-		if tc.wantErr == nil {
-			if err == nil {
-				t.Errorf("http %d: want error, got nil", tc.status)
-			}
-			continue
-		}
-		if err == nil || !isContractErr(err, tc.wantErr) {
-			t.Errorf("http %d: want %v, got %v", tc.status, tc.wantErr, err)
-		}
-	}
-}
-
-func isContractErr(err, want error) bool {
-	for err != nil {
-		if errors.Is(err, want) {
-			return true
-		}
-		type unwrapper interface{ Unwrap() error }
-		u, ok := err.(unwrapper)
-		if !ok {
-			return false
-		}
-		err = u.Unwrap()
-	}
-	return false
 }
 
 // seedStaged inserts n synthetic staged rows for iid starting at seq start.
@@ -608,8 +488,11 @@ func TestLastAckSeqRoundTrip(t *testing.T) {
 // is sent anyway (the loop drops it on the server's rejection).
 func TestBuildEnvelopeCutsToUncompressedCap(t *testing.T) {
 	database := openDB(t)
-	c := testCollector(t, database, contract.TierUsage)
-	c.cfg.MaxBatchBytes = 10 << 20 // compressed cap never binds here
+	const maxBatch = 10 << 20 // compressed cap never binds here
+	c := testCollectorCfg(t, database, telemetry.CollectorConfig{
+		Tier: contract.TierUsage, ClientVersion: "test-1.0.0",
+		BatchInterval: 15 * time.Minute, MaxBatchBytes: maxBatch,
+	})
 	ctx := context.Background()
 	iid, err := c.InstallID(ctx)
 	if err != nil {
@@ -638,12 +521,12 @@ func TestBuildEnvelopeCutsToUncompressedCap(t *testing.T) {
 	if env.EventCount != 1 {
 		t.Errorf("EventCount = %d, want 1 (raw cap must cut the batch even when compressed size is tiny)", env.EventCount)
 	}
-	raw, gz, err := measureLen(env)
+	raw, gz, err := telemetry.MeasureLen(env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if gz > c.cfg.MaxBatchBytes || raw <= maxUncompressedSend {
-		t.Errorf("cut did not bind on raw: raw %d gz %d (caps %d/%d)", raw, gz, c.cfg.MaxBatchBytes, maxUncompressedSend)
+	if gz > maxBatch || raw <= telemetry.MaxUncompressedSend {
+		t.Errorf("cut did not bind on raw: raw %d gz %d (caps %d/%d)", raw, gz, maxBatch, telemetry.MaxUncompressedSend)
 	}
 }
 
@@ -759,6 +642,7 @@ func TestDeriveRespectsCollectFrom(t *testing.T) {
 		database := openDB(t)
 		seedCapture(t, database)
 		c := testCollector(t, database, contract.TierBaseline)
+		afterHourCloses(c)
 		if !collectFrom.IsZero() {
 			c.SetCollectFrom(collectFrom)
 		}
@@ -804,7 +688,7 @@ func TestDeriveRespectsCollectFrom(t *testing.T) {
 	if after[contract.EventTokenUse] != 0 || after[contract.EventError] != 0 {
 		t.Errorf("watermark 11:06: token/error events from 11:05 counted: %v", after)
 	}
-	// A watermark older than the look-back window changes nothing.
+	// A watermark older than every seeded row changes nothing.
 	old := events(time.Date(2026, 9, 25, 1, 0, 0, 0, time.UTC))
 	if old["tool_calls"] != all["tool_calls"] || old[contract.EventSessionEnd] != 1 {
 		t.Errorf("old watermark: %v, want the same as none: %v", old, all)

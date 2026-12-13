@@ -25,7 +25,8 @@ import (
 // through a STAFF DEVICE LOGIN (internal/cloudserver/api/staffdevice.go):
 //
 //	observer-cloud staff login         start a sign-in, print the console URL and
-//	                                   code, poll, store the session 0600
+//	                                   code, poll, store the session (its secrets
+//	                                   in the keystore, staffsessionstore.go)
 //	observer-cloud staff logout        revoke the session row, forget the file
 //	observer-cloud staff availability set|delete|issue|cancel
 //	observer-cloud staff orgs component set
@@ -96,18 +97,21 @@ func staffTransportExit(err error) int {
 // agent every read and write of it (pattern **/sbo-staff-session-v1.*).
 const staffSessionFileName = "sbo-staff-session-v1.json"
 
-// staffSessionFile is the stored device session.
+// staffSessionFile is the stored device session. Session and CSRFToken are
+// the secrets: they live in the keystore record SecretRecord and are empty in
+// the file (staffsessionstore.go).
 type staffSessionFile struct {
-	BaseURL     string `json:"base_url"`
-	CookieName  string `json:"cookie_name"`
-	Session     string `json:"session"`
-	CSRFToken   string `json:"csrf_token"`
-	CSRFHeader  string `json:"csrf_header"`
-	StaffID     string `json:"staff_id"`
-	DisplayName string `json:"display_name"`
-	Role        string `json:"role"`
-	FreshUntil  string `json:"fresh_until"`
-	ExpiresAt   string `json:"expires_at"`
+	BaseURL      string `json:"base_url"`
+	CookieName   string `json:"cookie_name"`
+	Session      string `json:"session,omitempty"`
+	CSRFToken    string `json:"csrf_token,omitempty"`
+	SecretRecord string `json:"secret_record,omitempty"`
+	CSRFHeader   string `json:"csrf_header"`
+	StaffID      string `json:"staff_id"`
+	DisplayName  string `json:"display_name"`
+	Role         string `json:"role"`
+	FreshUntil   string `json:"fresh_until"`
+	ExpiresAt    string `json:"expires_at"`
 }
 
 // defaultStaffSessionPath is <user config dir>/observer-cloud/<file>.
@@ -204,7 +208,8 @@ func newStaffLoginCmd() *cobra.Command {
 		Long: "Starts a staff device login: prints the staff console's approval page and a code.\n" +
 			"Open the page where you are signed in to the staff console, check the code and the\n" +
 			"address it shows, and approve with your passkey. The CLI then stores a staff session\n" +
-			"of yours (0600) for the write verbs: your role, your name in the action log, writes\n" +
+			"of yours for the write verbs (its secrets in the OS keychain, or on Linux an\n" +
+			"owner-only file store): your role, your name in the action log, writes\n" +
 			"for 15 minutes after the approval, at most a browser session's life.\n\n" + staffExitCodesHelp,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -296,44 +301,6 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-// writeStaffSession stores the session 0600 in a 0700 directory.
-func writeStaffSession(path string, f staffSessionFile) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(f, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
-}
-
-// readStaffSession loads the stored session.
-func readStaffSession(path string) (staffSessionFile, error) {
-	if path == "" {
-		path = defaultStaffSessionPath()
-	}
-	raw, err := os.ReadFile(path) //nolint:gosec // G304: the operator's own session file
-	if errors.Is(err, os.ErrNotExist) {
-		return staffSessionFile{}, fmt.Errorf("not signed in to the staff console: run `observer-cloud staff login` (no %s)", path)
-	}
-	if err != nil {
-		return staffSessionFile{}, err
-	}
-	var f staffSessionFile
-	if err := json.Unmarshal(raw, &f); err != nil || f.Session == "" || f.BaseURL == "" || f.CookieName == "" {
-		return staffSessionFile{}, fmt.Errorf("%s is not a staff session; run `observer-cloud staff login` again", path)
-	}
-	if f.CSRFHeader == "" {
-		f.CSRFHeader = "X-SBCI-Staff-CSRF"
-	}
-	return f, nil
-}
-
 // staffSessionCall sends one request with the stored session: the cookie, the
 // staff CSRF header on a write, JSON both ways.
 func staffSessionCall(ctx context.Context, f staffSessionFile, method, path string, body any) (int, []byte, error) {
@@ -373,7 +340,7 @@ func newStaffLogoutCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logout",
 		Short: "revoke this CLI's staff session and forget it",
-		Long:  "Signs the stored staff device session out (the console revokes its row) and\ndeletes the session file.\n\n" + staffExitCodesHelp,
+		Long:  "Signs the stored staff device session out (the console revokes its row) and\ndeletes the session file and its keystore record.\n\n" + staffExitCodesHelp,
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if sessionFile == "" {
@@ -391,7 +358,7 @@ func newStaffLogoutCmd() *cobra.Command {
 			if st != http.StatusNoContent && st != http.StatusUnauthorized {
 				return staffExit(staffExitForStatus(st), "staff logout: the staff console answered HTTP %d (the session file is kept)", st)
 			}
-			if err := os.Remove(sessionFile); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := removeStaffSession(sessionFile, f); err != nil {
 				return staffExit(staffExitFailed, "staff logout: %v", err)
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "staff session of %s revoked and %s removed\n", f.DisplayName, sessionFile)

@@ -234,6 +234,13 @@ func envEffect(word string) (private, custom bool) {
 // after them (export X=1 && npm i x; set X=1 & pip install x).
 var exportBases = set("export", "set", "declare", "typeset")
 
+// shellAssignBases are the exportBases that read their words as bash
+// assignment words (NAME+=value appends to NAME, NAME[sub]=value sets an
+// element of NAME), so a word is named by policy.CanonicalAssignment, the
+// guard's own reader. cmd's `set X+=1` sets a variable named `X+`, so set
+// keeps its words as written.
+var shellAssignBases = set("export", "declare", "typeset")
+
 // exportedEffect reads what a unit sets for the units after it: export,
 // set and declare words, and every shape policy.ExportedEnv reads
 // (PowerShell's `$env:NAME = "v"` with or without spaces, `Set-Item
@@ -244,7 +251,12 @@ func exportedEffect(c *policy.Command) (private, custom bool) {
 	}
 	words := policy.ExportedEnv(c)
 	if exportBases[c.Base] {
-		words = append(words, c.Argv[1:]...)
+		for _, w := range c.Argv[1:] {
+			if shellAssignBases[c.Base] {
+				w = policy.CanonicalAssignment(w) // NODE-F12 follow-up 6
+			}
+			words = append(words, w)
+		}
 	}
 	for _, w := range words {
 		p, cu := envEffect(w)

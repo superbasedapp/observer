@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>My telemetry</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header>
+  <h1>My telemetry</h1>
+  <nav id="nav" hidden>
+    <a href="#overview" data-view="overview">Overview</a>
+    <a href="#models" data-view="models">Models and tools</a>
+    <a href="#errors" data-view="errors">Errors</a>
+    <a href="#events" data-view="events">Events</a>
+    <a href="#reports" data-view="reports">Reports</a>
+    <a href="#tokens" data-view="tokens">Token</a>
+  </nav>
+  <span id="scope" class="scope" hidden></span>
+  <a class="side-link" href="guide/" title="This page, step by step">Guide</a>
+  <button id="signout" hidden title="Revokes this view token and clears it from this tab">Sign out</button>
+</header>
+
+<main>
+  <section id="signin">
+    <h2>Sign in</h2>
+    <p>This page shows the usage telemetry your own Observer sent: counts, sizes, timings
+      and labels (event, tool and model names), never your prompts, code or file contents. If
+      you turned on deep diagnostics, those events also carry a shortened command line, and
+      this page shows them to you. Only your machine, or the machines you linked, are shown.</p>
+    <p>Make a view token in Observer: the dashboard's <strong>Settings → Account → Usage
+      telemetry → Open my telemetry</strong> opens this page signed in, or run
+      <code>observer telemetry view-token create</code> and paste the token below.
+      It stays in this tab only. Sign out revokes it.</p>
+    <form id="signin-form" method="post" action="#">
+      <label for="token">View token</label>
+      <input id="token" type="password" autocomplete="off" spellcheck="false" required placeholder="sbv-…">
+      <button type="submit">Sign in</button>
+    </form>
+    <p id="signin-error" class="error" role="alert"></p>
+  </section>
+
+  <div id="app" hidden>
+    <form id="filter" class="filter">
+      <label>From <input id="f-from" type="date"></label>
+      <label>To <input id="f-to" type="date"></label>
+      <label>Machine <select id="f-install"><option value="">All my machines</option></select></label>
+      <button type="submit">Apply</button>
+      <span id="status" class="muted" role="status"></span>
+    </form>
+    <p id="load-error" class="error" role="alert"></p>
+
+    <div id="view-overview" class="view" hidden>
+      <div class="tiles" id="ov-tiles"></div>
+      <section>
+        <h2>My machines</h2>
+        <div class="scroll"><table id="ov-machines"><thead><tr>
+          <th>Machine</th><th>System</th><th>Tier</th><th>First seen</th><th>Last seen</th>
+          <th class="num">Active days</th><th class="num">Events</th><th class="num">Batches</th>
+        </tr></thead><tbody></tbody></table></div>
+      </section>
+      <section>
+        <h2>Events and batches by day</h2>
+        <div id="ov-chart" class="chart"></div>
+        <details><summary>Table</summary>
+          <div class="scroll"><table id="ov-daily"><thead><tr><th>Day</th><th class="num">Events</th><th class="num">Batches</th></tr></thead><tbody></tbody></table></div>
+        </details>
+      </section>
+      <section>
+        <h2>Event mix</h2>
+        <div class="scroll"><table id="ov-mix"><thead><tr><th>Event</th><th class="num">Count</th><th class="barcol"></th></tr></thead><tbody></tbody></table></div>
+      </section>
+    </div>
+
+    <div id="view-models" class="view" hidden>
+      <section>
+        <h2>Prompt cycles by model and provider</h2>
+        <p class="note">Duration is end to end per prompt cycle; sizes are input and output sizes; cache is the share of input served from cache.</p>
+        <div class="scroll"><table id="md-models"><thead><tr>
+          <th>Model</th><th>Provider</th><th class="num">Cycles</th><th class="num">Median</th><th class="num">p95</th>
+          <th class="num">Avg input</th><th class="num">Avg output</th><th class="num">Cache</th>
+        </tr></thead><tbody></tbody></table></div>
+      </section>
+      <section>
+        <h2>Tokens by model tier and role</h2>
+        <div class="scroll"><table id="md-tokens"><thead><tr>
+          <th>Model tier</th><th>Role</th><th class="num">Reports</th><th class="num">Tokens in</th><th class="num">Tokens out</th><th class="num">Cache read</th>
+        </tr></thead><tbody></tbody></table></div>
+      </section>
+      <div class="grid2">
+        <section>
+          <h2>Top tools</h2>
+          <div class="scroll"><table id="md-tools"><thead><tr><th>Tool</th><th class="num">Calls</th><th class="barcol"></th></tr></thead><tbody></tbody></table></div>
+        </section>
+        <section>
+          <h2>Sessions by adapter</h2>
+          <div class="scroll"><table id="md-adapters"><thead><tr><th>Adapter</th><th>Launch</th><th class="num">Sessions</th></tr></thead><tbody></tbody></table></div>
+        </section>
+      </div>
+    </div>
+
+    <div id="view-errors" class="view" hidden>
+      <div class="tiles" id="er-tiles"></div>
+      <section>
+        <h2>Errors by class and surface</h2>
+        <div class="scroll"><table id="er-rows"><thead><tr>
+          <th>Error class</th><th>Surface</th><th class="num">Count</th><th>First</th><th>Last</th>
+        </tr></thead><tbody></tbody></table></div>
+      </section>
+      <section>
+        <h2>Errors by day</h2>
+        <div id="er-chart" class="chart"></div>
+      </section>
+    </div>
+
+    <div id="view-events" class="view" hidden>
+      <section>
+        <h2>My events</h2>
+        <p class="note">Newest first. Fields are what the telemetry contract admits: counters, sizes, timings and labels from fixed lists.</p>
+        <label class="inline">Event <select id="ev-event"><option value="">All events</option></select></label>
+        <div class="scroll"><table id="ev-rows"><thead><tr>
+          <th>When</th><th>Machine</th><th class="num">Seq</th><th>Event</th><th>Fields</th>
+        </tr></thead><tbody></tbody></table></div>
+        <div class="pager" id="ev-pager"></div>
+      </section>
+    </div>
+
+    <div id="view-reports" class="view" hidden>
+      <section>
+        <h2>Compare two periods</h2>
+        <p class="note">Period A is the From and To above. Period B defaults to the same number of days just before it.</p>
+        <form id="cmp-form" class="filter">
+          <label>B from <input id="b-from" type="date"></label>
+          <label>B to <input id="b-to" type="date"></label>
+          <button type="submit">Compare</button>
+        </form>
+        <div class="scroll"><table id="cmp-totals" class="cmp"><thead><tr>
+          <th>Measure</th><th class="num" id="cmp-a">A</th><th class="num" id="cmp-b">B</th><th class="num">Change</th>
+        </tr></thead><tbody></tbody></table></div>
+      </section>
+      <div class="grid2">
+        <section>
+          <h2>Event mix, A against B</h2>
+          <div class="scroll"><table id="cmp-mix" class="cmp"><thead><tr><th>Event</th><th class="num">A</th><th class="num">B</th><th class="num">Change</th></tr></thead><tbody></tbody></table></div>
+        </section>
+        <section>
+          <h2>Models, A against B</h2>
+          <div class="scroll"><table id="cmp-models" class="cmp"><thead><tr><th>Model</th><th class="num">Cycles A</th><th class="num">Cycles B</th><th class="num">p95 A</th><th class="num">p95 B</th></tr></thead><tbody></tbody></table></div>
+        </section>
+      </div>
+      <section>
+        <h2>Per machine</h2>
+        <p class="note">Each of your machines in period A.</p>
+        <div class="scroll"><table id="cmp-machines"><thead><tr><th>Machine</th><th class="num">Active days</th><th class="num">Events</th><th class="num">Batches</th></tr></thead><tbody></tbody></table></div>
+      </section>
+      <section>
+        <h2>Export my data</h2>
+        <p class="note">Every event in the From–To range (and the machine and event chosen), oldest first. At most 100,000 events per file.</p>
+        <div class="actions">
+          <label class="inline">Event <select id="ex-event"><option value="">All events</option></select></label>
+          <button type="button" id="ex-csv">Download CSV</button>
+          <button type="button" id="ex-json">Download JSON</button>
+          <span id="ex-status" class="muted" role="status"></span>
+        </div>
+      </section>
+    </div>
+
+    <div id="view-tokens" class="view" hidden>
+      <section>
+        <h2>This view token</h2>
+        <p class="note">The token you are signed in with: what it shows, when it expires and when it was last used. Revoking it signs you out. This page cannot see or revoke your machine's other tokens; list and revoke those on the machine that made them: <code>observer telemetry view-token ls</code> and <code>revoke</code>.</p>
+        <div class="scroll"><table id="tk-rows"><thead><tr>
+          <th>Id</th><th>Scope</th><th>Status</th><th>Made</th><th>Expires</th><th>Last used</th><th></th>
+        </tr></thead><tbody></tbody></table></div>
+      </section>
+    </div>
+  </div>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

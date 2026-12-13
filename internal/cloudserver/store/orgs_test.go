@@ -50,6 +50,7 @@ func TestValidateOrgSlug(t *testing.T) {
 		{"reserved staff", "staff", store.OrgTeam, store.ErrOrgSlugReserved},
 		{"reserved relay", "relay", store.OrgTeam, store.ErrOrgSlugReserved},
 		{"reserved superbased", "superbased", store.OrgTeam, store.ErrOrgSlugReserved},
+		{"reserved aggregate (the pooled org server's)", "aggregate", store.OrgTeam, store.ErrOrgSlugReserved},
 		{"reserved prefix is not reserved", "www-acme", store.OrgTeam, nil},
 	}
 	for _, tc := range cases {

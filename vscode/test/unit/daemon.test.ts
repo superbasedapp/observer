@@ -10,6 +10,8 @@ import {
   decideMode,
   parseLockInfo,
   readLiveLocks,
+  daemonSpawnEnv,
+  TELEMETRY_KILL_SWITCH_ENV,
 } from '../../src/daemon-internals';
 
 describe('parseLockInfo', () => {
@@ -176,5 +178,22 @@ describe('readLiveLocks', () => {
     } finally {
       await fs.rm(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('daemonSpawnEnv (TEL-S2)', () => {
+  test('VS Code telemetry off starts the daemon with the kill switch', () => {
+    const env = daemonSpawnEnv({ PATH: '/bin' }, false);
+    assert.equal(env[TELEMETRY_KILL_SWITCH_ENV], 'off');
+    assert.equal(env.PATH, '/bin');
+  });
+  test('VS Code telemetry on keeps the inherited environment, a person\'s own switch included', () => {
+    assert.equal(daemonSpawnEnv({ PATH: '/bin' }, true)[TELEMETRY_KILL_SWITCH_ENV], undefined);
+    assert.equal(daemonSpawnEnv({ [TELEMETRY_KILL_SWITCH_ENV]: 'off' }, true)[TELEMETRY_KILL_SWITCH_ENV], 'off');
+  });
+  test('does not change the environment it was given', () => {
+    const base: NodeJS.ProcessEnv = { PATH: '/bin' };
+    daemonSpawnEnv(base, false);
+    assert.equal(base[TELEMETRY_KILL_SWITCH_ENV], undefined);
   });
 });

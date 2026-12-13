@@ -88,6 +88,9 @@ func (s *Store) WithStaff(ctx context.Context, fn func(ctx context.Context, tx p
 		if _, err := tx.Exec(ctx, tenantctx.KindAccount.ClearLocalSQL()); err != nil {
 			return fmt.Errorf("cloudserver/store.WithStaff: clear tenant: %w", err)
 		}
+		if err := clearTelemetryContexts(ctx, tx, "WithStaff"); err != nil {
+			return err
+		}
 		return fn(ctx, tx)
 	})
 }

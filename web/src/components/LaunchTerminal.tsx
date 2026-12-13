@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTerminalTheme } from "@/lib/terminalTheme";
 import type { TerminalThemePref } from "@shared/lib/terminalTheme";
@@ -32,6 +32,9 @@ import {
 } from "lucide-react";
 import { useMobileTerminal } from "@/lib/useMediaQuery";
 import { platformPrefLabel, useKeyPlatform } from "@/lib/keyPlatform";
+// The hosted run's return is the sandbox module's (a compgen feature row): null in a
+// build without the module, so the terminal renders no sandbox element there.
+import { SANDBOX_RUN_RETURN } from "@/lib/components.gen";
 import {
   NO_SOFT_MODS,
   TerminalKeyBar,
@@ -75,6 +78,10 @@ type Props = {
   tool: string;
   /** A sandboxed run's recorded isolation evidence, shown as the run pill. */
   isolation?: LaunchIsolation;
+  /** The fused agent status of this terminal (useTerminalStatuses), when
+   *  known: a run whose changes come back at its end says when the agent
+   *  looks done (SandboxRunReturn). */
+  agentStatus?: string;
   /** Kill the process + tear down the panel (destructive). */
   onClose: () => void;
   /** Collapse to the dock, keeping the ws + child process alive. */
@@ -237,6 +244,7 @@ export function LaunchTerminal({
   token,
   tool,
   isolation,
+  agentStatus,
   onClose,
   onMinimize,
   onStatus,
@@ -2491,6 +2499,11 @@ export function LaunchTerminal({
         >
           {policyStopMessage(policyStop)}
         </div>
+      )}
+      {SANDBOX_RUN_RETURN && isolation?.returns_run && !isRemote && (
+        <Suspense fallback={null}>
+          <SANDBOX_RUN_RETURN run={isolation.returns_run} ended={status === "exited"} agentStatus={agentStatus} />
+        </Suspense>
       )}
       {isRemote && (
         <RemoteControlBar

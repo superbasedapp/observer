@@ -92,9 +92,16 @@ type cloudSender struct {
 	logger    *slog.Logger
 }
 
-// prepare exchanges (first sight creates the server install), adopts the
+// prepare deletes what an earlier version sent under the device key itself
+// (TEL-S3: nothing is sent under the new key until that record is gone),
+// exchanges (first sight creates the server install), adopts the
 // server-derived install id locally, and makes the server hold the local tier.
 func (c *cloudSender) prepare(ctx context.Context) error {
+	if _, found, err := settleLegacyTelemetry(ctx, c.cfg, legacyDelete, false); err != nil {
+		return err
+	} else if found && c.logger != nil {
+		c.logger.Info("telemetry: deleted the record an earlier version sent under this machine's device key")
+	}
 	iid, err := c.lane.InstallID(ctx)
 	if err != nil {
 		return cloudStopErr(err)
@@ -189,7 +196,7 @@ func mapCloudTelemetryErr(err error) error {
 // reaching the server would create the record the person means to refuse.
 func cloudConsentSync(cfg config.Config, tier string) error {
 	off := contract.EffectiveTier(tier) == contract.TierOff
-	if off && !telemetryCloudRegistered(cfg) {
+	if off && !telemetryCloudRegistered(cfg) && !telemetryLegacyRecordPending(cfg) {
 		return nil
 	}
 	if config.TelemetryKillSwitchActive() {
@@ -206,7 +213,20 @@ func cloudConsentSync(cfg config.Config, tier string) error {
 	}
 	ctx := context.Background()
 	if off {
-		return lane.OwnWithdraw(ctx)
+		// A record an earlier version left under the device key itself is
+		// withdrawn too, as v1.49.1 would have (TEL-S3).
+		if _, _, err := settleLegacyTelemetry(ctx, cfg, legacyWithdraw, false); err != nil {
+			return err
+		}
+		if !telemetryCloudRegistered(cfg) {
+			return nil
+		}
+		err := lane.OwnWithdraw(ctx)
+		if errors.Is(err, cloudgateway.ErrTelemetryNotRegistered) {
+			clearTelemetryCloudRegistered(cfg) // nothing held: nothing to tell
+			return nil
+		}
+		return err
 	}
 	digest := ""
 	if tier == contract.TierDeep {

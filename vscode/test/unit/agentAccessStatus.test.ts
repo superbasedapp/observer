@@ -41,7 +41,7 @@ describe('agentAccessItem (fixtures)', () => {
   test('hidden: older daemon, no relay seam, relay disabled, not enrolled', () => {
     const cases: [AgentAccessResponse | null, RegExp][] = [
       [null, /older build/],
-      [fixture('unavailable'), /served by the observer daemon/],
+      [fixture('unavailable'), /runs without the MCP relay/],
       [fixture('disabled'), /relay is disabled/],
       [fixture('unenrolled'), /not enrolled/],
     ];

@@ -48,9 +48,9 @@ export function retestKindOf(kinds: readonly AssessKind[] | undefined): AssessKi
   return (kinds ?? []).find((k) => k.from_run === true);
 }
 
-/** cardKinds is the kinds the card's grid lists: every kind but the ones started from an earlier run, which are reached only from that run's model view. */
+/** cardKinds is the kinds the card's grid lists: every kind but the ones started from an earlier run, which are reached only from that run's model view, and the ones that are a mode of another kind (the agent-driven LLM red team), which that kind's dialog offers. */
 export function cardKinds(kinds: readonly AssessKind[] | undefined): AssessKind[] {
-  return (kinds ?? []).filter((k) => k.from_run !== true);
+  return (kinds ?? []).filter((k) => k.from_run !== true && !k.mode_of);
 }
 
 // ---- the picker: which findings a retest can replay ----

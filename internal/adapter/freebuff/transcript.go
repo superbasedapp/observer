@@ -25,7 +25,9 @@ package freebuff
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -127,7 +129,7 @@ func (a *Adapter) desktopDBForThread(ctx context.Context, sessID string, hints [
 // stream. Timestamps reuse the parser's convention: the chat dir name is
 // the only real anchor and messages are one second apart.
 func (a *Adapter) readCLIChatsTranscript(path string, builder *transcriptutil.Builder) ([]models.TranscriptMessage, error) {
-	data, err := os.ReadFile(path) //nolint:gosec // watched session file
+	data, err := readChatMessagesCapped(path, maxChatMessagesBytes)
 	if err != nil {
 		return nil, fmt.Errorf("freebuff.ReadTranscript: %w", err)
 	}
@@ -233,4 +235,35 @@ func userTextFromParts(parts []desktopPart) string {
 		}
 	}
 	return strings.Join(texts, "\n")
+}
+
+// maxChatMessagesBytes caps one chat-messages.json read for a transcript.
+// It is the watcher's default [observer.watch].max_file_size_mb (50 MB): a
+// file the watcher would not parse is not read whole on demand either (a
+// 174 MB chat file is on record, fork review section 3.12).
+const maxChatMessagesBytes int64 = 50 << 20
+
+// errChatMessagesTooLarge refuses a chat-messages.json over the cap.
+var errChatMessagesTooLarge = errors.New("chat-messages.json is larger than the 50 MB transcript read cap")
+
+// readChatMessagesCapped reads path whole, refusing a file over limit bytes
+// (checked on the open file and on the bytes read, so a file that grows
+// between the two is refused too).
+func readChatMessagesCapped(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // watched session file
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	if fi, err := f.Stat(); err == nil && fi.Size() > limit {
+		return nil, errChatMessagesTooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errChatMessagesTooLarge
+	}
+	return data, nil
 }

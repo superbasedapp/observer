@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -265,8 +266,8 @@ func TestContractDrift(t *testing.T) {
 	// Canonical expected values — copied identically into reporterd, the
 	// enterprise repo, and the individual repo. If any repo drifts, this test
 	// fails in that repo.
-	if Version != "1.3.0" {
-		t.Fatalf("Version = %q, want %q", Version, "1.3.0")
+	if Version != "1.4.0" {
+		t.Fatalf("Version = %q, want %q", Version, "1.4.0")
 	}
 	if EffectiveTier(TierUsage) != TierBaseline {
 		t.Fatalf("usage no longer normalizes to baseline — drift gate")
@@ -372,6 +373,21 @@ func TestVocabulariesMatchGolden(t *testing.T) {
 	if doc.EnvelopeVersion != EnvelopeVersion || doc.MaxUncompressedBytes != MaxUncompressedBytes || doc.MaxArgvLen != MaxArgvLen {
 		t.Errorf("envelope constants drifted: golden=%+v", doc)
 	}
+	if doc.MaxCounter != MaxCounter {
+		t.Errorf("max_counter drifted: code=%d golden=%d", int64(MaxCounter), doc.MaxCounter)
+	}
+	if len(doc.Counters) != len(CounterFields) {
+		t.Errorf("counters drifted: code=%v golden=%v", CounterFields, doc.Counters)
+	}
+	for ev, want := range doc.Counters {
+		got := append([]string(nil), CounterFields[ev]...)
+		sort.Strings(got)
+		w := append([]string(nil), want...)
+		sort.Strings(w)
+		if strings.Join(got, ",") != strings.Join(w, ",") {
+			t.Errorf("counter fields of %q drifted: code=%v golden=%v", ev, CounterFields[ev], want)
+		}
+	}
 
 	// Tier matrix: the golden's per-tier event lists must equal TierAllows.
 	for tier, events := range doc.Tiers {
@@ -432,6 +448,8 @@ type goldenDoc struct {
 	SchemaVersion        string                     `json:"schema_version"`
 	MaxUncompressedBytes int                        `json:"max_uncompressed_bytes"`
 	MaxArgvLen           int                        `json:"max_argv_len"`
+	MaxCounter           int64                      `json:"max_counter"`
+	Counters             map[string][]string        `json:"counters"`
 	DeepDisclosureDigest string                     `json:"deep_disclosure_digest"`
 	Vocabularies         map[string][]string        `json:"vocabularies"`
 	Events               map[string]goldenEventSpec `json:"events"`
@@ -608,5 +626,53 @@ func TestLaunchField(t *testing.T) {
 	bad.Events[0].Fields["launch"] = "in_app" // tool_use does not carry launch
 	if err := ValidateEnvelope(bad); !errors.Is(err, ErrBadSchema) {
 		t.Fatalf("launch on tool_use accepted: %v", err)
+	}
+}
+
+// TestCounterBounds (contract 1.4.0, v1.49.2 review S1): every counter field
+// is an integer in [0, MaxCounter]. The two probe values of the review,
+// fractional session_end.duration_ms 1.5 and a token count of 1e19, are
+// refused here, so they never reach a reader's bigint sum.
+func TestCounterBounds(t *testing.T) {
+	base := map[string]map[string]any{
+		EventToolUse:     {"tool_name": "shell", "count": 2},
+		EventTokenUse:    {"model_tier": "standard", "role": "assistant", "tokens_in": 10, "tokens_out": 5, "cache_read": 0},
+		EventSessionEnd:  {"adapter": "claudecode", "duration_ms": 240000, "outcome": "ok"},
+		EventBatchMeta:   {"dropped_count": 0, "retry_count": 0},
+		EventPromptCycle: {"model": "other", "provider": "other", "input_size": 280, "output_size": 120, "cache_percentage": 65, "end_to_end_duration_ms": 1580, "segment": "user_prompt"},
+	}
+	ev := func(name string, f map[string]any) *Event {
+		cp := map[string]any{}
+		for k, v := range base[name] {
+			cp[k] = v
+		}
+		for k, v := range f {
+			cp[k] = v
+		}
+		return &Event{Event: name, Fields: cp}
+	}
+	for name := range CounterFields {
+		if err := validateFields(ev(name, nil)); err != nil {
+			t.Fatalf("%s base fields rejected: %v", name, err)
+		}
+	}
+	for name, fields := range CounterFields {
+		for _, k := range fields {
+			top := float64(MaxCounter)
+			if name == EventToolUse {
+				top = MaxToolUseCount
+			}
+			if err := validateFields(ev(name, map[string]any{k: top})); err != nil {
+				t.Errorf("%s.%s = %v rejected: %v", name, k, top, err)
+			}
+			if err := validateFields(ev(name, map[string]any{k: int64(top)})); err != nil {
+				t.Errorf("%s.%s = int64 %v rejected: %v", name, k, top, err)
+			}
+			for _, bad := range []any{1.5, -1.0, top + 1, 1e19, "12"} {
+				if err := validateFields(ev(name, map[string]any{k: bad})); !errors.Is(err, ErrBadSchema) {
+					t.Errorf("%s.%s = %v: err = %v; want ErrBadSchema", name, k, bad, err)
+				}
+			}
+		}
 	}
 }

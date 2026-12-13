@@ -460,6 +460,17 @@ func (s *Server) handleWorkOSStart(w http.ResponseWriter, r *http.Request) {
 	in.PKCEVerifier = verifier
 	in.ForceReauth = forceReauth
 	if signupAccept != "" {
+		// The acceptance counts only from the sign-up page that showed the
+		// documents (signup_nonce.go, CLD-3): a crafted link carries no
+		// nonce this browser holds. The nonce is used once either way.
+		confirmed := s.signupNonceConfirmed(r, q)
+		s.setSignupNonceCookie(w, "", -1)
+		if !confirmed {
+			s.audit(r.Context(), "", "portal_signup_acceptance_unconfirmed")
+			writeErr(w, http.StatusBadRequest, "acceptance_unconfirmed",
+				"create the account from the sign-up page, which shows the documents you accept")
+			return
+		}
 		in.SignupAccept = signupAccept
 		in.SignupAcceptedAt = s.now()
 	}

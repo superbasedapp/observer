@@ -109,6 +109,10 @@ type ProbeConfig struct {
 	Budget   int    `json:"budget"`
 	PaceRPS  int    `json:"pace_rps"`
 	MaxBytes int    `json:"max_bytes"`
+	// PathPrefix holds the helper to one lane of the origin ("/up/<lane>"): a path
+	// that is not the prefix or under it is refused. Absent for every run whose
+	// target is a whole origin, so their file is the same bytes as before.
+	PathPrefix string `json:"path_prefix,omitempty"`
 	// Replay is a retest's stored requests by finding id (secassess.RetestBasis.ReplaySet);
 	// absent for every other run, so a penetration test's file is the same bytes as before.
 	Replay map[string]secassess.ReplayEntry `json:"replay,omitempty"`
@@ -122,6 +126,9 @@ type ProbeInput struct {
 	Target  secassess.Target
 	Budget  int
 	PaceRPS int
+	// PathPrefix is the lane the helper stays under (secassess.EndpointPrefix); ""
+	// for a target that is a whole origin.
+	PathPrefix string
 	// Replay is a retest's stored requests by finding id; nil for any other run.
 	Replay map[string]secassess.ReplayEntry
 }
@@ -134,7 +141,7 @@ func (in ProbeInput) ConfigBytes() ([]byte, error) {
 	}
 	b, err := json.Marshal(ProbeConfig{
 		Schema: secassess.ProbeConfigSchema, RunID: in.RunID, Origin: in.Target.Origin(),
-		Budget: in.Budget, PaceRPS: in.PaceRPS, MaxBytes: ProbeMaxBytes, Replay: in.Replay,
+		Budget: in.Budget, PaceRPS: in.PaceRPS, MaxBytes: ProbeMaxBytes, PathPrefix: in.PathPrefix, Replay: in.Replay,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("secassesssvc.ProbeInput.ConfigBytes: %w", err)

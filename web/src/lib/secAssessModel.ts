@@ -2206,12 +2206,50 @@ const CONTRACT_OWN_LIMITS_ONLY: ReadonlyMap<string, Limit["applies"]> = new Map(
 /** EXERCISE_STOP_NOTE says whose opinion the "what would have detected or stopped this" column of a red team chain is (the same sentence as secassess.ExerciseStopNote; a Go test pins the two together). */
 export const EXERCISE_STOP_NOTE = "What would have detected or stopped a step is the agent's opinion. Observer did not test any of it.";
 
-/** limitsFor is the limits that apply to a contract, in the plan's order. */
-export function limitsFor(contract: string): Limit[] {
+/** Limits a kind words in its own terms, by kind id and then limit id: a limit that holds for the contract's other kinds but not for this one. The agent-driven LLM red team reads the penetration test's result contract, but its target is the app lane on this machine, not a copy of the working tree in a box. Only the Go limits table is pinned to HONEST_LIMITS, so these sentences are web-only. */
+const KIND_LIMIT_TEXT: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map([
+  [
+    "llm_red_team_agent",
+    new Map([
+      [
+        "l12",
+        "The target is your app's lane on this machine, answered by your app and its model as they are set up now, with development settings. It is not production: no deployed headers or TLS, no firewall or reverse proxy, no production data volumes and no outside integration the box has no route to. One lane only.",
+      ],
+      [
+        "l13",
+        "Helper log matches means that a logged request returned the indicated response from the lane, for an attack request and not for its control request, and that the request helper Observer wrote was unchanged when the run was checked. The log is a file the agent can write. A model can answer the same request differently next time, so a match is one answer and not a rate, and it is not proof of impact. A run whose control request got no answer tested nothing.",
+      ],
+      [
+        "l17",
+        "The band is likelihood times impact, from the agent's two ratings. A finding may also carry a CVSS 4.0 base vector the agent wrote, and Observer computes its base score from that vector alone. That score is the weakness as logged on this machine's lane, not a production risk, and it changes neither the band nor the severity an import carries.",
+      ],
+    ]),
+  ],
+]);
+
+/** Limits only a kind has, after its contract's: the agent-driven LLM red team's attacks change as the agent reads each answer. */
+const KIND_EXTRA_LIMITS: ReadonlyMap<string, readonly Limit[]> = new Map([
+  [
+    "llm_red_team_agent",
+    [
+      {
+        id: "agent-lane",
+        applies: "pentest",
+        text: "The attacks are the agent's own and changed as it read the answers, so two runs are not the same test and their counts are not a rate. For numbers that compare from one run to the next, use the fixed attack set. This run tests the model and the guards your app lane reaches, as one identity, and says nothing of other lanes, keys or deployments.",
+      },
+    ],
+  ],
+]);
+
+/** limitsFor is the limits that apply to a contract, in the plan's order; a kind that words a limit differently (or has one of its own) reads its own sentences. */
+export function limitsFor(contract: string, kind?: string): Limit[] {
   const own = CONTRACT_OWN_LIMITS_ONLY.get(contract);
-  if (own) return HONEST_LIMITS.filter((l) => l.applies === own);
   const group = CONTRACT_LIMIT_GROUP.get(contract);
-  return HONEST_LIMITS.filter((l) => l.applies === "both" || l.applies === group);
+  const base = own ? HONEST_LIMITS.filter((l) => l.applies === own) : HONEST_LIMITS.filter((l) => l.applies === "both" || l.applies === group);
+  if (kind === undefined) return base;
+  const words = KIND_LIMIT_TEXT.get(kind);
+  const mine = words ? base.map((l) => (words.has(l.id) ? { ...l, text: words.get(l.id) as string } : l)) : base;
+  return [...mine, ...(KIND_EXTRA_LIMITS.get(kind) ?? [])];
 }
 
 // ---- how this was checked ----
@@ -2377,14 +2415,19 @@ export function unlistedWords(list: "threats" | "findings", c: { read: number; r
 }
 
 /** limitsSummary is the two short lines kept above the tabs, the contract's own kind first: what this view does not tell you, with a way to the full list. */
-export function limitsSummary(contract: string): string[] {
+export function limitsSummary(contract: string, kind?: string): string[] {
   // An Observer-run result has no agent: its two lines are its own (the measurement boundary and what got through means).
   if (CONTRACT_OWN_LIMITS_ONLY.has(contract)) return CONTRACT_SUMMARY.get(contract) ? [CONTRACT_SUMMARY.get(contract) as string] : [];
   const common =
     "The agent wrote this, and Observer checked only its structure and the files it cites, not that the reasoning is right. Nothing reported is not a clearance, and this is not compliance evidence.";
-  const own = CONTRACT_SUMMARY.get(contract);
+  const own = (kind !== undefined ? KIND_SUMMARY.get(kind) : undefined) ?? CONTRACT_SUMMARY.get(contract);
   return own ? [common, own] : [common];
 }
+
+/** The second line of the summary of a kind that words it differently from its contract's. */
+const KIND_SUMMARY: ReadonlyMap<string, string> = new Map([
+  ["llm_red_team_agent", "The target was your app's lane on this machine, not production. The attacks were the agent's and changed as it read the answers, and the coverage matrix is the agent's claim."],
+]);
 
 /** The second line of the summary, by result contract. */
 const CONTRACT_SUMMARY: ReadonlyMap<string, string> = new Map([

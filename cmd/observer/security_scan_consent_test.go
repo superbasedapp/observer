@@ -239,7 +239,7 @@ func TestScannerDBDashSeam(t *testing.T) {
 	useRemote(t)
 	cfgPath, secDir := scanConsentConfig(t)
 	ctx := context.Background()
-	seam := scannerDBDash(cfgPath, nil)
+	seam := scannerDBDash(context.Background(), cfgPath, nil)
 	st, err := seam.Status(ctx)
 	if err != nil || st.Accepted || st.Blocked != depscan.ReasonDBNotAccepted || st.ApproxMB != osvdb.ApproxDownloadMB || st.Source != osvdb.Source || st.Text == "" {
 		t.Fatalf("status before %+v %v", st, err)
@@ -257,7 +257,7 @@ func TestScannerDBDashSeam(t *testing.T) {
 	if err := os.WriteFile(none, []byte("[components]\nremove = [\"security.scan.scalibr\", \"security.scan.osv\"]\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := scannerDBDash(none, nil).Accept(ctx); err == nil {
+	if err := scannerDBDash(context.Background(), none, nil).Accept(ctx); err == nil {
 		t.Fatal("an install with no driver selected recorded the accept")
 	}
 }

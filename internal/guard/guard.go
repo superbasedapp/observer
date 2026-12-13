@@ -125,6 +125,13 @@ type Options struct {
 	// Called only on the rare blocking path and on read surfaces,
 	// never on the allow path.
 	ManagedTenancy func() bool
+	// NodePorts, when non-nil, returns the TCP ports this node's own
+	// dashboard and proxy listen on (policy.Config.NodePorts). R-165 reads a
+	// loopback write whose path the shell expands as a guard grant route
+	// only when it goes to one of them (v1.49.2 lane GUARD round 5, review
+	// R4-S2). Nil reads the shipped defaults (8081 and 8820). It is asked
+	// only once a line is such a write, never on the allow path.
+	NodePorts func() []int
 	// BlockNotice is the setting this guard's blocking verdicts are read
 	// in, which picks the human-first line that leads them (blocknotice.go).
 	// The zero value is the node-local wording (org override, request
@@ -205,6 +212,9 @@ type Guard struct {
 	// costDisplay resolves the developer cost display (budgetorigin.go,
 	// SetCostDisplay). nil = dollars.
 	costDisplay atomic.Pointer[func() string]
+
+	// nodePorts is Options.NodePorts, set once at construction.
+	nodePorts func() []int
 
 	// managedTenancy is Options.ManagedTenancy behind an
 	// atomic.Pointer so SetManagedTenancy can wire (or re-wire) it
@@ -507,6 +517,7 @@ func New(opts Options) (*Guard, error) {
 		watches:           make(map[string]configWatch),
 		blockNotice:       opts.BlockNotice,
 		fs:                newFSReaders(opts.ReplayFS),
+		nodePorts:         opts.NodePorts,
 	}
 	if g.readFile == nil {
 		g.readFile = os.ReadFile
@@ -958,6 +969,15 @@ func (g *Guard) newEngine(mode policy.Mode, extra []policy.Rule, overrides []pol
 		// (Module rule 1: scrub arrives as an injected func — policy
 		// imports zero observer packages).
 		SecretDetect: scrub.CertainSecretTypes,
+		// The R-165 managed-leave rows (observer unenroll, disconnect and
+		// the leave routes; v1.49.2 lead ruling) read the node's tenancy
+		// through the org lock's tenancy half: the wired lookup (the daemon,
+		// the dashboard), the daemon's MAC'd org lock (a hook process;
+		// orglock.go), or, with neither, managed, the conservative reading.
+		ManagedNode: g.orgLocksEveryRule,
+		// The R-165 expanded-path reading (review R4-S2) reads the node's
+		// own dashboard and proxy ports through the boundary's answer.
+		NodePorts: g.nodePorts,
 	})
 }
 

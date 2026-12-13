@@ -1,6 +1,6 @@
 {
   "name": "superbased",
-  "version": "1.49.1",
+  "version": "1.49.2",
   "mcpServers": {
     "observer": {
       "command": "observer",

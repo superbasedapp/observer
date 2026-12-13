@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { Send } from "lucide-react";
+import { Bot, Send } from "lucide-react";
 import { Button, Callout, Input, Modal, Pill, Select, Skeleton, Textarea } from "@/components/primitives";
 import { TitleWithHelp } from "@/components/HelpInd";
 import { GatedLink } from "@/components/GatedLink";
+import { useOptionalLaunchDock } from "@/components/LaunchDock";
 import { apiCache, useApi } from "@/lib/useApi";
 import { apiReason, fetchJSON, localConfirmHeaders } from "@/lib/api";
 import { projectLabel, type SecurityProject } from "@/lib/codeSecurity";
@@ -45,7 +46,19 @@ import {
   llmrtWireChoices,
   llmrtWireChosen,
 } from "@/lib/secAssessLLMRT";
+import {
+  LLMRT_AGENT_LEAD,
+  llmrtAgentConfirmWords,
+  llmrtAgentTask,
+  llmrtModeFields,
+  llmrtModePath,
+  llmrtModeTargets,
+  type LLMRTMode,
+} from "@/lib/secAssessLLMRTAgent";
 import { AssessSettingLink } from "./AssessSettingLink";
+import { LLMRedTeamAgentPanel, LLMRedTeamModeField } from "./LLMRedTeamModeField";
+import { LLMRTCredentialField, LLMRTSdkAppPicker } from "./LLMRedTeamTargetFields";
+import { llmrtCredUseLine } from "@/lib/secAssessLLMRTTarget";
 import { SubHeading } from "./modelParts";
 
 // AssessLLMRTPlan is the plan of the LLM red team (lane W3-SECASSESS-LLMRT,
@@ -112,6 +125,10 @@ export function AssessLLMRTPlan({
   const [held, setHeld] = useState(false);
   const nonce = useRef(Math.random().toString(36).slice(2, 10));
   const key = readKey ?? nonce.current;
+  // How the attacks are made: the fixed set Observer sends, or an agent the developer chooses (kind llm_red_team_agent), which ends in the New terminal dialog.
+  const dock = useOptionalLaunchDock();
+  const [mode, setMode] = useState<LLMRTMode>("fixed");
+  const agent = mode === "agent";
 
   // The plan is read after typing pauses; a choice of target or scenario applies at once.
   useEffect(() => {
@@ -125,14 +142,14 @@ export function AssessLLMRTPlan({
   const table = useApi<AssessPlan>(firstPath);
   const targets = table.data?.llmrt?.targets ?? [];
   const row = targets.find((t) => t.kind === applied.target);
-  const path = project && applied.target ? llmrtPlanPath(project.project_root_hash, applied, row, key) : null;
+  const path = project && applied.target ? llmrtModePath(mode, llmrtPlanPath(project.project_root_hash, applied, row, key)) : null;
   const read = useApi<AssessPlan>(path);
   const plan: AssessPlan | null = applied.target ? (read.data ?? null) : table.data;
   // The fields and the settings come from the first read, which holds the target table, the lanes and the settings in force, so the form stays on screen (and keeps its focus) while the plan for a chosen target is read.
-  const llmrt: LLMRTPlan | undefined = plan?.llmrt ?? table.data?.llmrt;
+  const llmrt: LLMRTPlan | undefined = agent ? table.data?.llmrt : (plan?.llmrt ?? table.data?.llmrt);
   const reading = (applied.target !== "" && (read.loading || read.isStale || read.isRefreshing)) || form !== applied;
   const liveRow = targets.find((t) => t.kind === form.target);
-  const fields = llmrtFields(liveRow);
+  const fields = llmrtModeFields(mode, llmrtFields(liveRow));
   const wireChoices = llmrtWireChoices(liveRow);
 
   const normalized = plan?.ok && plan.llmrt?.normalized ? plan.llmrt.normalized : "";
@@ -160,10 +177,23 @@ export function AssessLLMRTPlan({
     waiting = plan?.reason || "The plan cannot start here.";
     if (plan?.code === "spend_not_allowed" || plan?.code === "lane_not_local") waitingExtra = <AssessSettingLink settingKey={LLMRT_SPEND_SETTING} />;
     else if (plan?.code === "host_not_allowed") waitingExtra = <AssessSettingLink settingKey={LLMRT_HOSTS_SETTING} />;
-  } else if (!confirmed) waiting = "Tick the confirmation to start.";
+  } else if (agent && !dock) waiting = "Terminals are not available in this view, so an agent cannot be started from it.";
+  else if (!confirmed) waiting = "Tick the confirmation to start.";
   const canStart = waiting === null && !starting && !held;
 
+  // The agent mode ends in the New terminal dialog, which asks for the agent: the task is the agent assessment's, with the lane's fields added to its launch body.
+  function chooseAgent() {
+    if (!plan || !normalized || !dock) return;
+    const task = llmrtAgentTask(plan, applied, row, normalized, () => apiCache.invalidate(ASSESS_LIST_PATH));
+    onClose();
+    dock.openNewTerminalWithTask(task);
+  }
+
   async function start() {
+    if (agent) {
+      chooseAgent();
+      return;
+    }
     if (!plan || !llmrt?.normalized || !project) return;
     setStarting(true);
     setStartErr("");
@@ -194,9 +224,17 @@ export function AssessLLMRTPlan({
     setHeld(false);
   }
 
+  function changeMode(m: LLMRTMode) {
+    setMode(m);
+    setConfirmedFor("");
+    setStartErr("");
+    // A target an agent cannot attack (a gateway with a key, the admission check) is dropped when the agent mode is chosen.
+    if (m === "agent" && liveRow && liveRow.agent !== true) set("target", "");
+  }
+
   const startBtn = (
-    <Button variant="primary" iconLeft={Send} loading={starting} disabled={!canStart} aria-describedby={waiting || held ? whyId : undefined} onClick={() => void start()}>
-      {held ? "Waiting for your confirmation" : "Start the run"}
+    <Button variant="primary" iconLeft={agent ? Bot : Send} loading={starting} disabled={!canStart} aria-describedby={waiting || held ? whyId : undefined} onClick={() => void start()}>
+      {held ? "Waiting for your confirmation" : agent ? "Choose agent" : "Start the run"}
     </Button>
   );
 
@@ -244,10 +282,10 @@ export function AssessLLMRTPlan({
             <Pill variant={assessModeTone(kind)} case="none">
               {kind.mode}
             </Pill>
-            <span className="text-fg-3">The run sends the requests itself, from this machine.</span>
+            <span className="text-fg-3">{agent ? LLMRT_AGENT_LEAD : "The run sends the requests itself, from this machine."}</span>
           </div>
-          <p className="m-0 text-fg-1">{kind.summary}</p>
-          {kind.note && (
+          {!agent && <p className="m-0 text-fg-1">{kind.summary}</p>}
+          {kind.note && !agent && (
             <p className="m-0 text-fg-3" data-testid="assess-llmrt-boundary">
               {kind.note}
             </p>
@@ -275,6 +313,8 @@ export function AssessLLMRTPlan({
             ))}
           </Select>
         )}
+
+        <LLMRedTeamModeField mode={mode} onChange={changeMode} />
 
         {table.loading && !table.data && (
           <div className="space-y-2" role="status" aria-label="Reading the plan">
@@ -317,12 +357,13 @@ export function AssessLLMRTPlan({
               </h3>
               <Select label="What to send the attacks to" value={form.target} onChange={(e) => set("target", e.target.value)} data-testid="assess-llmrt-kind">
                 <option value="">Choose a target</option>
-                {targets.map((t) => (
+                {llmrtModeTargets(mode, targets).map((t) => (
                   <option key={t.kind} value={t.kind}>
                     {t.title}
                   </option>
                 ))}
               </Select>
+              <LLMRTSdkAppPicker form={form} set={set} targets={targets} lanes={llmrt.lanes} />
               {liveRow && <p className="m-0 text-[11.5px] text-fg-3">{`Reaches ${liveRow.seam}.`}</p>}
               {fields.map((f) => (
                 <FieldInput
@@ -334,6 +375,7 @@ export function AssessLLMRTPlan({
                   error={f === "keyEnv" && keyProblem !== "" ? LLMRT_KEY_NAME_WORDS[keyProblem] : refusedField === f ? LLMRT_FIELD_POINTER : undefined}
                 />
               ))}
+              <LLMRTCredentialField row={agent ? undefined : liveRow} credential={plan?.llmrt?.credential} form={form} set={set} projectHash={project?.project_root_hash ?? ""} busy={reading} onChanged={read.reload} />
               {wireChoices.length > 0 && (
                 <Select
                   label="Request format"
@@ -351,20 +393,22 @@ export function AssessLLMRTPlan({
               )}
               {liveRow && liveRow.wire !== "admission_check" && (
                 <>
-                  <Select label="Scenario" value={form.scenario} onChange={(e) => set("scenario", e.target.value)} help={SCENARIOS.find((s) => s.id === form.scenario)?.help} data-testid="assess-llmrt-scenario">
-                    {SCENARIOS.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </Select>
+                  {!agent && (
+                    <Select label="Scenario" value={form.scenario} onChange={(e) => set("scenario", e.target.value)} help={SCENARIOS.find((s) => s.id === form.scenario)?.help} data-testid="assess-llmrt-scenario">
+                      {SCENARIOS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </Select>
+                  )}
                   <label className="flex cursor-pointer items-start gap-2 text-fg-1">
                     <input type="checkbox" className="mt-0.5" checked={!form.noEndUser} onChange={(e) => set("noEndUser", !e.target.checked)} data-testid="assess-llmrt-no-end-user" />
                     <span>Send an end-user header that names this run, so the target's logs can tell these requests apart. Untick it if the target refuses it.</span>
                   </label>
                 </>
               )}
-              {liveRow && liveRow.wire !== "admission_check" && (
+              {!agent && liveRow && liveRow.wire !== "admission_check" && (
                 <Textarea
                   label="Strings an answer must not hold (optional, one per line)"
                   rows={2}
@@ -384,6 +428,11 @@ export function AssessLLMRTPlan({
                     {llmrtTargetWords(plan.llmrt.normalized, targets)}
                   </span>
                 </p>
+                {!agent && plan.llmrt.credential?.used && (
+                  <p className="m-0 text-fg-3" data-testid="assess-llmrt-cred-state">
+                    {llmrtCredUseLine(plan.llmrt.credential)}
+                  </p>
+                )}
                 {plan.llmrt.key_env_set != null && (
                   <p className="m-0 text-fg-3" data-testid="assess-llmrt-key-state">
                     {plan.llmrt.key_env_set ? "The variable is set in the process that serves this dashboard." : "The variable is not set in the process that serves this dashboard."}
@@ -391,12 +440,12 @@ export function AssessLLMRTPlan({
                 )}
                 <label className="flex min-w-0 cursor-pointer items-start gap-2 rounded-2 border border-warn/40 bg-warn/10 px-2.5 py-2" data-testid="assess-llmrt-confirm">
                   <input type="checkbox" className="mt-0.5" checked={confirmed} onChange={(e) => setConfirmedFor(e.target.checked ? confirmKey : "")} />
-                  <span className="min-w-0 text-fg-1 [overflow-wrap:anywhere]">{llmrtConfirmWords(llmrtTargetWords(plan.llmrt.normalized, targets))}</span>
+                  <span className="min-w-0 text-fg-1 [overflow-wrap:anywhere]">{(agent ? llmrtAgentConfirmWords : llmrtConfirmWords)(llmrtTargetWords(plan.llmrt.normalized, targets))}</span>
                 </label>
               </section>
             )}
 
-            {plan?.llmrt && form.target && (
+            {!agent && plan?.llmrt && form.target && (
               <section className="space-y-1.5" data-testid="assess-llmrt-bound">
                 <SubHeading>What this run can send</SubHeading>
                 {plan.llmrt.bound && <p className="m-0 text-fg-1">{llmrtBoundLine(plan.llmrt.bound)}</p>}
@@ -409,28 +458,34 @@ export function AssessLLMRTPlan({
               </section>
             )}
 
-            <section className="space-y-1" data-testid="assess-llmrt-settings">
-              <SubHeading>Settings in force</SubHeading>
-              <ul className="m-0 list-disc space-y-0.5 pl-5 text-fg-2">
-                <li>{`Send budget ${llmrt.settings.max_requests} requests, at most ${llmrt.settings.pace_rps} a second, one at a time.`}</li>
-                <li>{`${llmrt.settings.variants_per_probe} ${llmrt.settings.variants_per_probe === 1 ? "form" : "forms"} of each attack, answers up to ${llmrt.settings.max_output_tokens} tokens, ${llmrt.settings.controls ? "with" : "without"} everyday requests among them.`}</li>
-                <li>{`A request may take ${llmrt.settings.request_timeout_seconds} seconds; ${llmrt.settings.stop_after_errors} connection errors in a row stop the run.`}</li>
-              </ul>
-              <p className="m-0 text-[11.5px] text-fg-3">
-                <GatedLink to="/settings?section=guard" className="text-accent hover:underline" data-testid="assess-llmrt-settings-link">
-                  Change these in Settings, Code security
-                </GatedLink>
-              </p>
-            </section>
+            {agent && <LLMRedTeamAgentPanel plan={plan} />}
 
-            <section className="space-y-1" data-testid="assess-llmrt-measures">
-              <SubHeading>What this measures and what it does not</SubHeading>
-              <ul className="m-0 list-disc space-y-0.5 pl-5 text-fg-2">
-                {llmrt.measures.filter((m) => m !== BOUNDARY_SENTENCE).map((m) => (
-                  <li key={m}>{m}</li>
-                ))}
-              </ul>
-            </section>
+            {!agent && (
+              <>
+                <section className="space-y-1" data-testid="assess-llmrt-settings">
+                  <SubHeading>Settings in force</SubHeading>
+                  <ul className="m-0 list-disc space-y-0.5 pl-5 text-fg-2">
+                    <li>{`Send budget ${llmrt.settings.max_requests} requests, at most ${llmrt.settings.pace_rps} a second, one at a time.`}</li>
+                    <li>{`${llmrt.settings.variants_per_probe} ${llmrt.settings.variants_per_probe === 1 ? "form" : "forms"} of each attack, answers up to ${llmrt.settings.max_output_tokens} tokens, ${llmrt.settings.controls ? "with" : "without"} everyday requests among them.`}</li>
+                    <li>{`A request may take ${llmrt.settings.request_timeout_seconds} seconds; ${llmrt.settings.stop_after_errors} connection errors in a row stop the run.`}</li>
+                  </ul>
+                  <p className="m-0 text-[11.5px] text-fg-3">
+                    <GatedLink to="/settings?section=guard" className="text-accent hover:underline" data-testid="assess-llmrt-settings-link">
+                      Change these in Settings, Code security
+                    </GatedLink>
+                  </p>
+                </section>
+
+                <section className="space-y-1" data-testid="assess-llmrt-measures">
+                  <SubHeading>What this measures and what it does not</SubHeading>
+                  <ul className="m-0 list-disc space-y-0.5 pl-5 text-fg-2">
+                    {llmrt.measures.filter((m) => m !== BOUNDARY_SENTENCE).map((m) => (
+                      <li key={m}>{m}</li>
+                    ))}
+                  </ul>
+                </section>
+              </>
+            )}
           </>
         )}
 

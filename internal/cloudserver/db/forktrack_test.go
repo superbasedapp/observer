@@ -214,13 +214,15 @@ func TestCloudForkTrack(t *testing.T) {
 
 // wantForkFiles is the cloud fork track in order, and wantForkLabels each
 // step's recorded label (F003 is a contract step: its REVOKE; F005 is one:
-// its REVOKE of F001's grants and the row-level security it enables).
+// its REVOKE of F001's grants and the row-level security it enables; F006 is
+// one: its REVOKEs of PUBLIC's default privileges).
 var (
 	wantForkFiles = []string{
 		"F001_telemetry_lane.sql", "F002_signup_acceptance.sql", "F003_staff_device_login.sql",
 		"F004_staff_deletion_resume.sql", "F005_telemetry_install_rls.sql",
+		"F006_telemetry_link_view.sql",
 	}
-	wantForkLabels = map[int]string{1: "contract", 2: "expand", 3: "contract", 4: "contract", 5: "contract"}
+	wantForkLabels = map[int]string{1: "contract", 2: "expand", 3: "contract", 4: "contract", 5: "contract", 6: "contract"}
 )
 
 // migrateEntriesRetrying is migrateEntries with Migrate's transient-DDL retry:

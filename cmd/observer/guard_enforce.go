@@ -382,7 +382,7 @@ func runGuardReplay(ctx context.Context, cfg config.Config, st *store.Store, sin
 	sum := replaySummary{byRule: map[string]int{}, byDec: map[string]int{}}
 	home, _ := os.UserHomeDir()
 	roots, _ := st.ProjectRoots(ctx)
-	g, err := guard.New(guard.Options{Config: cfg.Guard, Home: home, KnownProjectRoots: roots})
+	g, err := guard.New(guard.Options{Config: cfg.Guard, Home: home, KnownProjectRoots: roots, NodePorts: guardNodePorts(cfg)})
 	if err != nil {
 		return sum, fmt.Errorf("construct guard: %w", err)
 	}

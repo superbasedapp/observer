@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/netlanes"
+	"github.com/marmutapp/superbased-observer/internal/telemetrygate"
 )
 
 // errPrivacyTestBoom is a sentinel used to assert config-load failures
@@ -269,8 +272,74 @@ func egressRowCompiled(name string) bool {
 		return !compiledOut("capture.proxy")
 	case "pricing feed":
 		return !compiledOut("egress.pricing-feed")
+	case "package list downloads":
+		return !compiledOut("security.deps")
 	}
 	return true
+}
+
+// stubPrivacyTelemetryOn makes the usage-telemetry row read the telemetry
+// decision as on (the notice recorded, not signed in), so a table test does
+// not depend on the records beside a store. TestUsageTelemetryRowFollowsTheDecision
+// runs the real decision.
+func stubPrivacyTelemetryOn(t *testing.T) {
+	t.Helper()
+	saved := privacyTelemetryDecision
+	t.Cleanup(func() { privacyTelemetryDecision = saved })
+	privacyTelemetryDecision = func(config.Config) telemetrygate.Decision {
+		return telemetrygate.Decision{On: true, Tier: "baseline", Rule: telemetrygate.RuleOnByDefault}
+	}
+}
+
+// TestUsageTelemetryRowFollowsTheDecision pins v1.49.2 FMR1-3 and node e2e
+// F6: the usage-telemetry row is on only when the telemetry decision is on
+// (the notice shown, the kill switch unset, a sign-in's consent), not on the
+// two config keys alone, and it names what the Diagnostics tier adds and the
+// gate's parts.
+func TestUsageTelemetryRowFollowsTheDecision(t *testing.T) {
+	t.Setenv(config.KillSwitchEnv, "")
+	saved := telemetrySignedIn
+	t.Cleanup(func() { telemetrySignedIn = saved })
+	telemetrySignedIn = func(config.Config) (bool, error) { return false, nil }
+
+	cfg := config.Default()
+	cfg.Observer.DBPath = filepath.Join(t.TempDir(), "observer.db")
+	row := usageTelemetryRow(cfg)
+	if row.Active {
+		t.Error("row active before the notice was shown")
+	}
+	if !strings.Contains(row.Detail, "notice") {
+		t.Errorf("detail does not say it waits for the notice: %q", row.Detail)
+	}
+	for _, want := range []string{"one-time notice", "signed-in machine only after you consent", "lower the tier or pause it"} {
+		if !strings.Contains(row.Gate, want) {
+			t.Errorf("gate %q does not name %q", row.Gate, want)
+		}
+	}
+	for _, want := range []string{"At the baseline tier it never sends", "Diagnostics (deep) tier", "command lines"} {
+		if !strings.Contains(row.Detail, want) {
+			t.Errorf("detail does not say %q", want)
+		}
+	}
+	if strings.Contains(row.Detail, "compare your linked machines") {
+		t.Error("detail still promises comparing linked machines (F5)")
+	}
+
+	if err := recordTelemetryNoticeShown(cfg, telemetryViaTerminal, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if row := usageTelemetryRow(cfg); !row.Active {
+		t.Errorf("row inactive after the notice: %q", row.Detail)
+	}
+	t.Setenv(config.KillSwitchEnv, "off")
+	if row := usageTelemetryRow(cfg); row.Active {
+		t.Error("row active with the kill switch set")
+	}
+	t.Setenv(config.KillSwitchEnv, "")
+	telemetrySignedIn = func(config.Config) (bool, error) { return true, nil }
+	if row := usageTelemetryRow(cfg); row.Active {
+		t.Error("row active on a signed-in machine without a recorded consent")
+	}
 }
 
 // TestBuildPrivacyEgressDefault pins the egress table against the
@@ -279,6 +348,7 @@ func egressRowCompiled(name string) bool {
 // baseline usage telemetry since Step 5.7) report active; every opt-in
 // feature, including the four new F2 rows, reports inactive.
 func TestBuildPrivacyEgressDefault(t *testing.T) {
+	stubPrivacyTelemetryOn(t)
 	cfg := config.Default()
 	rows := buildPrivacyEgress(cfg)
 
@@ -294,9 +364,10 @@ func TestBuildPrivacyEgressDefault(t *testing.T) {
 		"remote-access notify":                 false,
 		"TLS pre-warm":                         true,
 		"pricing feed":                         true,
+		"package list downloads":               true,
 		"routing upstream probe":               false,
 		"cloud intelligence":                   false,
-		"usage telemetry":                      true, // baseline on by default (Step 5.7)
+		"usage telemetry":                      true, // baseline on by default after the notice (stubbed on here)
 		"guard cloud webhooks":                 false,
 		"guard cloud LLM judge":                false,
 		"guard cloud reputation lookup":        false,
@@ -711,11 +782,13 @@ func TestBuildPrivacyEgressGatedRowsFlipActive(t *testing.T) {
 		},
 	}
 
+	stubPrivacyTelemetryOn(t)
 	alwaysOn := map[string]bool{
-		"proxy forwarding": true,
-		"TLS pre-warm":     true,
-		"pricing feed":     true,
-		"usage telemetry":  true, // baseline on by default (Step 5.7)
+		"proxy forwarding":       true,
+		"TLS pre-warm":           true,
+		"pricing feed":           true,
+		"package list downloads": true,
+		"usage telemetry":        true, // baseline on by default after the notice (stubbed on)
 	}
 
 	for _, tt := range tests {
@@ -752,9 +825,10 @@ func TestBuildPrivacyReportSchemaAndDocsURL(t *testing.T) {
 		t.Errorf("Sockets is empty")
 	}
 	// 16 on rel after the aggregate rail was retired (v1.49.1, L-476), plus
-	// the fork's two rows: cloud intelligence and usage telemetry.
-	if len(report.Egress) != 18 {
-		t.Errorf("Egress len = %d, want 18", len(report.Egress))
+	// the fork's two rows (cloud intelligence and usage telemetry) and the
+	// package list download (v1.49.2, node e2e F6).
+	if len(report.Egress) != 19 {
+		t.Errorf("Egress len = %d, want 19", len(report.Egress))
 	}
 }
 

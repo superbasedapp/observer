@@ -59,6 +59,10 @@ func TestResolveComponentGovernanceSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	withPolicy.Policy = &spec
+	// A personal organization: managed, authorized, no policy yet, but its
+	// owner is the developer, so local switches decide.
+	owner := managedGovernanceInputs(nodecomponents.Authority)
+	owner.Enrolment.OwnerManaged, owner.Grant.OwnerManaged = true, true
 
 	cases := []struct {
 		name    string
@@ -73,6 +77,7 @@ func TestResolveComponentGovernanceSources(t *testing.T) {
 		{"managed, grant without components.govern: pinned", managedGovernanceInputs(), true, nodecomponents.SourceUnauthorized},
 		{"managed, authorized, no policy yet: legacy pinned", managedGovernanceInputs(nodecomponents.Authority), true, nodecomponents.SourceLegacyPinned},
 		{"managed, authorized, verified policy", withPolicy, true, nodecomponents.SourcePolicy},
+		{"owner-managed (personal) organization: local", owner, false, nodecomponents.SourceLocal},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

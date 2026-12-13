@@ -41,6 +41,13 @@ const (
 	BlockRevoked          = "revoked"
 )
 
+// ManagedNoMirrorWords is BlockManagedNoMirror in words, shared by every
+// engine's blocked line and its Scan dialog row (Opengrep, Trivy, KICS). A
+// node of the developer's own organization is not managed here, so it never
+// reads this.
+const ManagedNoMirrorWords = "your organization manages this machine, so scanner engines come only from the organization's server. " +
+	"That server provides no scanner mirror, so nothing is installed. A hosted organization cannot provide one yet"
+
 // Where a plan's pin came from.
 const (
 	PinFromCompiled = "compiled"

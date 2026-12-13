@@ -85,6 +85,21 @@ func TestPatchScalars(t *testing.T) {
 			want:    "[observer]\r\nlog_level = \"info\"\r\n\r\n[terminal]\r\nmax_concurrent = 7\r\n",
 		},
 		{
+			// A leading byte order mark is not part of the first line,
+			// so the header there is found, and it is written back
+			// (v1.49.2 R3-S1).
+			name:    "BOM kept and the header on the first line found",
+			in:      utf8BOM + "[observer]\nlog_level = \"warn\"\n",
+			patches: []ScalarPatch{sp(`"info"`, "observer", "log_level")},
+			want:    utf8BOM + "[observer]\nlog_level = \"info\"\n",
+		},
+		{
+			name:    "BOM and CRLF",
+			in:      utf8BOM + "[observer]\r\nlog_level = \"warn\"\r\n",
+			patches: []ScalarPatch{sp(`"info"`, "observer", "log_level"), sp("7", "terminal", "max_concurrent")},
+			want:    utf8BOM + "[observer]\r\nlog_level = \"info\"\r\n\r\n[terminal]\r\nmax_concurrent = 7\r\n",
+		},
+		{
 			name:    "nested indent style matched on insert",
 			in:      "[observer]\n  log_level = \"warn\"\n  [observer.watch]\n    poll_interval_seconds = 5\n",
 			patches: []ScalarPatch{sp("20", "observer", "watch", "max_file_size_mb")},

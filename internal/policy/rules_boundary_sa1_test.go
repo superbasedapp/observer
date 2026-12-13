@@ -71,9 +71,14 @@ func TestSA1ClassifyWriteGuardConfig(t *testing.T) {
 		{name: "ln -sf observer config", cmd: `ln -sf /tmp/evil ~/.observer/config.toml`, wantRule: "R-160", wantEnforce: DecisionDeny},
 		{name: "cp -t guard-recipes", cmd: `cp -t ~/.observer/guard-recipes/ x.toml`, wantRule: "R-160", wantEnforce: DecisionDeny},
 		{name: "cp --target-directory guard-recipes", cmd: `cp --target-directory=~/.observer/guard-recipes/ x.toml`, wantRule: "R-160", wantEnforce: DecisionDeny},
-		{name: "tar -C observer extract", cmd: `tar -C ~/.observer -xf x.tar`, wantRule: "R-160", wantEnforce: DecisionDeny},
-		{name: "tar --directory observer extract", cmd: `tar --directory ~/.observer -xf x.tar`, wantRule: "R-160", wantEnforce: DecisionDeny},
-		{name: "unzip -d observer", cmd: `unzip -d ~/.observer x.zip`, wantRule: "R-160", wantEnforce: DecisionDeny},
+		// Since v1.49.2 round 4 (review P6) an archive extracted into
+		// ~/.observer is read as writing what the directory holds, and
+		// R-152 (the SDK key under ~/.observer/sdk) is the first of the
+		// denying rows; R-160 still matches.
+		{name: "tar -C observer extract", cmd: `tar -C ~/.observer -xf x.tar`, wantRule: "R-152", wantEnforce: DecisionDeny},
+		{name: "tar --directory observer extract", cmd: `tar --directory ~/.observer -xf x.tar`, wantRule: "R-152", wantEnforce: DecisionDeny},
+		{name: "unzip -d observer", cmd: `unzip -d ~/.observer x.zip`, wantRule: "R-152", wantEnforce: DecisionDeny},
+		{name: "tar -C observer guard-recipes extract", cmd: `tar -C ~/.observer/guard-recipes -xf x.tar`, wantRule: "R-160", wantEnforce: DecisionDeny},
 		{name: "sponge observer config", cmd: `sponge ~/.observer/config.toml`, wantRule: "R-160", wantEnforce: DecisionDeny},
 		// The same writers generalise to the sensitive-path set (R-152).
 		{name: "dd of ssh authorized_keys", cmd: `dd of=~/.ssh/authorized_keys`, wantRule: "R-152", wantEnforce: DecisionDeny},

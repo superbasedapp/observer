@@ -218,3 +218,16 @@ func TestSecurityFixLaunchRefusals(t *testing.T) {
 		})
 	}
 }
+
+// TestSecurityFixLaunchNoLauncherWords (v1.49.2): a fix launch on a
+// dashboard with no embedded-terminal launcher names the dashboard to open,
+// never a command.
+func TestSecurityFixLaunchNoLauncherWords(t *testing.T) {
+	s, _ := newTestServer(t)
+	rec := httptest.NewRecorder()
+	s.handleSecurityFixLaunch(rec, confirmedJSON("/api/security/fix/launch"))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status %d, want 503 (%s)", rec.Code, rec.Body.String())
+	}
+	checkUnavailableWords(t, "security fix launch", rec.Body.String())
+}

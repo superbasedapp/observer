@@ -104,7 +104,7 @@ var (
 // when the index is built, so each verdict is written down once.
 var prereqTable = []Prereq{
 	{
-		ID: "bwrap", Kind: KindProgram, Label: "Bubblewrap (bwrap) 0.4.0 or newer",
+		ID: "bwrap", Kind: KindProgram, Label: "Bubblewrap (bwrap) 0.4.0 or newer", Todo: "Install Bubblewrap (bwrap) 0.4.0 or newer",
 		Detect: Detect{Programs: []string{"bwrap"}, MinVersion: "0.4.0"},
 		Remedies: []Remedy{
 			// packages.ubuntu.com/noble/bubblewrap (0.9.0, /usr/bin/bwrap).
@@ -114,33 +114,33 @@ var prereqTable = []Prereq{
 		Shared: true,
 	},
 	{
-		ID: "userns", Kind: KindKernel, Label: "Unprivileged user and network namespaces",
+		ID: "userns", Kind: KindKernel, Label: "Unprivileged user and network namespaces", Todo: "Allow unprivileged user and network namespaces",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassNever, Channel: ChNone, Display: "This machine refuses unprivileged user namespaces (for example Ubuntu's kernel.apparmor_restrict_unprivileged_userns setting, or a container host). That is a kernel security setting Observer never changes; the docs explain the choices.", Docs: docsBwrap},
 		},
 	},
 	{
-		ID: "landlock-abi", Kind: KindKernel, Label: "Landlock in the running kernel, at the ABI the backend needs",
+		ID: "landlock-abi", Kind: KindKernel, Label: "Landlock in the running kernel, at the ABI the backend needs", Todo: "Run a kernel with the Landlock ABI the backend needs",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassNever, Channel: ChNone, Display: "The running kernel has no Landlock, or an older Landlock ABI than this backend needs (the check names the ABI it found). Upgrading the kernel is yours to do; Observer never changes it.", Docs: docsLandlock},
 		},
 		Shared: true,
 	},
 	{
-		ID: "kvm-device", Kind: KindKernel, Label: "A usable /dev/kvm (hardware virtualization)",
+		ID: "kvm-device", Kind: KindKernel, Label: "A usable /dev/kvm (hardware virtualization)", Todo: "Turn on hardware virtualization (/dev/kvm)",
 		Remedies: []Remedy{
 			{Hosts: hostsWSL2, Class: ClassNever, Channel: ChNone, Display: "WSL2 needs nested virtualization turned on in your Windows .wslconfig (nestedVirtualization=true) and a restart of WSL. Observer never writes that Windows-side file.", Docs: docsVMProbe, After: AfterReboot},
 			{Hosts: hostsNative, Class: ClassNever, Channel: ChNone, Display: "Turn on hardware virtualization (Intel VT-x or AMD-V) in the machine's firmware, or nested virtualization when this is a VM. Observer never touches firmware or the hypervisor.", Docs: docsVMProbe, After: AfterReboot},
 		},
 	},
 	{
-		ID: "kvm-group", Kind: KindGroup, Label: "Your user can open /dev/kvm",
+		ID: "kvm-group", Kind: KindGroup, Label: "Your user can open /dev/kvm", Todo: "Give your user access to /dev/kvm",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassNever, Channel: ChNone, Display: "Your user must be able to open /dev/kvm, usually through the kvm group. Group membership is yours to change: run sudo usermod -aG kvm $USER yourself, then sign out and in again.", Docs: docsVMProbe, After: AfterRelogin},
 		},
 	},
 	{
-		ID: "cloud-hypervisor", Kind: KindProgram, Label: "Cloud Hypervisor",
+		ID: "cloud-hypervisor", Kind: KindProgram, Label: "Cloud Hypervisor", Todo: "Install Cloud Hypervisor",
 		Detect: Detect{Programs: []string{"cloud-hypervisor"}, DriverBinary: true, PathKey: "terminal.sandbox.vm.cloud_hypervisor_path"},
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassAuto, Channel: ChPinned, Package: "cloud-hypervisor", Display: "Download Cloud Hypervisor's pinned static release binary into Observer's own tools directory and point cloud_hypervisor_path at it.", Docs: docsVM},
@@ -150,7 +150,7 @@ var prereqTable = []Prereq{
 		// The Debian and Ubuntu package installs /usr/libexec/virtiofsd, off
 		// PATH: the caller resolves it there too (the vm driver's own
 		// ConfinedVirtiofsd), or reads [terminal.sandbox.vm].virtiofsd_path.
-		ID: "virtiofsd", Kind: KindProgram, Label: "virtiofsd",
+		ID: "virtiofsd", Kind: KindProgram, Label: "virtiofsd", Todo: "Install virtiofsd",
 		Detect: Detect{Programs: []string{"virtiofsd"}, PathKey: "terminal.sandbox.vm.virtiofsd_path"},
 		Remedies: []Remedy{
 			// packages.ubuntu.com/noble/virtiofsd (1.10.0, /usr/libexec/virtiofsd).
@@ -161,7 +161,7 @@ var prereqTable = []Prereq{
 	{
 		// mkfs.ext4 and debugfs live in /usr/sbin, which a user's PATH may
 		// not hold: the caller resolves sbin too.
-		ID: "e2fsprogs", Kind: KindProgram, Label: "e2fsprogs (mkfs.ext4 and debugfs)",
+		ID: "e2fsprogs", Kind: KindProgram, Label: "e2fsprogs (mkfs.ext4 and debugfs)", Todo: "Install e2fsprogs (mkfs.ext4 and debugfs)",
 		Detect: Detect{Programs: []string{"mkfs.ext4", "debugfs"}},
 		Remedies: []Remedy{
 			// packages.ubuntu.com/noble/e2fsprogs (1.47.0, /usr/sbin/mkfs.ext4, /usr/sbin/debugfs).
@@ -170,14 +170,14 @@ var prereqTable = []Prereq{
 		},
 	},
 	{
-		ID: "vm-image-set", Kind: KindContent, Label: "The signed guest image set",
+		ID: "vm-image-set", Kind: KindContent, Label: "The signed guest image set", Todo: "Import the signed guest image set",
 		Detect: Detect{Content: []string{"sandbox.rootfs", "sandbox.guest_binary"}},
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassAuto, Channel: ChContent, Package: "sandbox.rootfs,sandbox.guest_binary", Display: "Import the signed guest image set (a root filesystem and the guest helper) from a directory, or fetch it once it is published.", Docs: docsVMImages},
 		},
 	},
 	{
-		ID: "container-engine", Kind: KindProgram, Label: "A container engine in this Linux (Podman or Docker Engine, not Docker Desktop)",
+		ID: "container-engine", Kind: KindProgram, Label: "A container engine in this Linux (Podman or Docker Engine, not Docker Desktop)", Todo: "Install a container engine in this Linux (Podman or Docker Engine, not Docker Desktop)",
 		Detect: Detect{Programs: []string{"podman|docker"}},
 		Remedies: []Remedy{
 			// packages.ubuntu.com/noble/podman (4.9.3). Rootless Podman needs no
@@ -189,14 +189,14 @@ var prereqTable = []Prereq{
 	{
 		// A rootless engine listens only once its socket is started; nothing
 		// else on the machine starts Podman's.
-		ID: "engine-socket", Kind: KindService, Label: "The container engine's socket (Podman's started for your user)",
+		ID: "engine-socket", Kind: KindService, Label: "The container engine's socket (Podman's started for your user)", Todo: "Start the container engine's socket",
 		Detect: Detect{EngineSocket: true},
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassTerminal, Channel: ChCommand, Argv: []string{"systemctl", "--user", "enable", "--now", "podman.socket"}, Display: "systemctl --user enable --now podman.socket", Docs: docsOCI, Disclosure: "This starts Podman's socket for your user now and at each login (a systemd user unit). It runs as you and needs no password."},
 		},
 	},
 	{
-		ID: "docker-engine", Kind: KindProgram, Label: "Docker Engine in this Linux (not Docker Desktop)",
+		ID: "docker-engine", Kind: KindProgram, Label: "Docker Engine in this Linux (not Docker Desktop)", Todo: "Install Docker Engine in this Linux (not Docker Desktop)",
 		Detect: Detect{Programs: []string{"docker"}},
 		Remedies: []Remedy{
 			// packages.ubuntu.com/noble/docker.io (29.1.3).
@@ -206,7 +206,7 @@ var prereqTable = []Prereq{
 		Shared: true,
 	},
 	{
-		ID: "docker-group", Kind: KindGroup, Label: "Your user can reach Docker's socket",
+		ID: "docker-group", Kind: KindGroup, Label: "Your user can reach Docker's socket", Todo: "Give your user access to Docker's socket",
 		Detect: Detect{DockerSocketAccess: true},
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassNever, Channel: ChNone, Display: "Your user needs access to Docker's socket. Being in the docker group is root-equivalent, so Observer never adds you: if you accept that, run sudo usermod -aG docker $USER yourself, then sign out and in again.", Docs: docsOCI, After: AfterRelogin, Disclosure: "Membership of the docker group is equivalent to root on this machine."},
@@ -214,14 +214,14 @@ var prereqTable = []Prereq{
 		Shared: true,
 	},
 	{
-		ID: "oci-allow-rootful", Kind: KindConfig, Label: "Rootful engine use allowed ([terminal.sandbox.oci].allow_rootful)",
+		ID: "oci-allow-rootful", Kind: KindConfig, Label: "Rootful engine use allowed ([terminal.sandbox.oci].allow_rootful)", Todo: "Allow rootful engine use ([terminal.sandbox.oci].allow_rootful)",
 		Detect: Detect{ConfigKey: "terminal.sandbox.oci.allow_rootful"},
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassAuto, Channel: ChConfig, Package: "terminal.sandbox.oci.allow_rootful", Display: "Allow this sandbox to use the rootful Docker engine (sets [terminal.sandbox.oci].allow_rootful).", Docs: docsRunsc, Disclosure: "A rootful engine runs the box's container under a root daemon; gVisor is the boundary between the agent and this kernel."},
 		},
 	},
 	{
-		ID: "oci-image", Kind: KindImage, Label: "The sandbox image, pulled by digest",
+		ID: "oci-image", Kind: KindImage, Label: "The sandbox image, pulled by digest", Todo: "Pull the sandbox image by digest",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassTerminal, Channel: ChOCIPull, Package: "oci", Display: "Pull the configured image by its digest (observer sandbox oci pull).", Docs: docsOCIImage},
 		},
@@ -230,65 +230,65 @@ var prereqTable = []Prereq{
 	{
 		// gVisor is not in the distributions' main repositories this session
 		// could confirm; the vendor's release is the documented route.
-		ID: "runsc", Kind: KindProgram, Label: "gVisor (runsc)",
+		ID: "runsc", Kind: KindProgram, Label: "gVisor (runsc)", Todo: "Install gVisor (runsc)",
 		Detect: Detect{Programs: []string{"runsc"}},
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassGuide, Channel: ChNone, Display: "Install gVisor's runsc from gVisor's own release instructions, then check again.", Docs: docsRunsc},
 		},
 	},
 	{
-		ID: "runsc-registered", Kind: KindService, Label: "runsc registered with Docker (host-uds open)",
+		ID: "runsc-registered", Kind: KindService, Label: "runsc registered with Docker (host-uds open)", Todo: "Register runsc with Docker (host-uds open)",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassElevated, Channel: ChCommand, Argv: []string{"sudo", "runsc", "install", "--", "--host-uds=open"}, Display: "sudo runsc install -- --host-uds=open", Docs: docsRunsc, After: AfterEngineRestart, Disclosure: "This edits /etc/docker/daemon.json to register runsc. Restart Docker afterwards (sudo systemctl restart docker), which stops every running container."},
 		},
 	},
 	{
-		ID: "openshell-pkg", Kind: KindProgram, Label: "OpenShell v0.1.6 (openshell and openshell-gateway, root-owned)",
+		ID: "openshell-pkg", Kind: KindProgram, Label: "OpenShell v0.1.6 (openshell and openshell-gateway, root-owned)", Todo: "Install OpenShell v0.1.6 (openshell and openshell-gateway, root-owned)",
 		Detect: Detect{Programs: []string{"openshell", "openshell-gateway"}, DriverBinary: true},
 		Remedies: []Remedy{
 			{Hosts: hostsNative, Class: ClassGuide, Channel: ChNone, Display: "Install OpenShell v0.1.6 (openshell and openshell-gateway) root-owned, as OpenShell's own instructions describe, then check again.", Docs: docsOpenShell},
 		},
 	},
 	{
-		ID: "openshell-supervisor", Kind: KindService, Label: "Your systemd user manager (managed gateway mode)",
+		ID: "openshell-supervisor", Kind: KindService, Label: "Your systemd user manager (managed gateway mode)", Todo: "Set up your systemd user manager (managed gateway mode)",
 		Remedies: []Remedy{
 			{Hosts: hostsNative, Class: ClassGuide, Channel: ChNone, Display: "Managed gateway mode runs the gateway under your systemd user manager, which needs XDG_RUNTIME_DIR; on a machine you do not stay signed in to, loginctl enable-linger $USER keeps it running.", Docs: docsOpenShellGw},
 		},
 	},
 	{
-		ID: "macos-12", Kind: KindOSVersion, Label: "macOS 12 or newer",
+		ID: "macos-12", Kind: KindOSVersion, Label: "macOS 12 or newer", Todo: "Upgrade to macOS 12 or newer",
 		Remedies: []Remedy{
 			{Hosts: hostsMac, Class: ClassNever, Channel: ChNone, Display: "Seatbelt needs macOS 12 or newer. Upgrading macOS is yours to do.", Docs: docsMac},
 		},
 	},
 	{
-		ID: "macos-sandbox-exec", Kind: KindProgram, Label: "macOS's built-in sandbox-exec",
+		ID: "macos-sandbox-exec", Kind: KindProgram, Label: "macOS's built-in sandbox-exec", Todo: "Repair macOS's built-in sandbox-exec",
 		Detect: Detect{Programs: []string{"sandbox-exec"}},
 		Remedies: []Remedy{
 			{Hosts: hostsMac, Class: ClassNever, Channel: ChNone, Display: "/usr/bin/sandbox-exec is part of macOS. When it is missing or not the system's own, the OS install is damaged; Observer never replaces it.", Docs: docsMac},
 		},
 	},
 	{
-		ID: "macos-26-arm", Kind: KindOSVersion, Label: "macOS 26 on Apple silicon",
+		ID: "macos-26-arm", Kind: KindOSVersion, Label: "macOS 26 on Apple silicon", Todo: "Use macOS 26 on Apple silicon",
 		Remedies: []Remedy{
 			{Hosts: hostsMac, Class: ClassNever, Channel: ChNone, Display: "Apple container needs macOS 26 on Apple silicon (and virtualization available to it). Observer never changes the OS or the hardware.", Docs: docsMac},
 		},
 	},
 	{
-		ID: "apple-container-cli", Kind: KindProgram, Label: "Apple's container CLI",
+		ID: "apple-container-cli", Kind: KindProgram, Label: "Apple's container CLI", Todo: "Install Apple's container CLI",
 		Detect: Detect{Programs: []string{"container"}, DriverBinary: true},
 		Remedies: []Remedy{
 			{Hosts: hostsMac, Class: ClassGuide, Channel: ChNone, Display: "Download Apple's signed installer package (container-<version>-installer-signed.pkg) from https://github.com/apple/container/releases, check it with pkgutil --check-signature <file> (the signer must be Apple), install it with sudo installer -pkg <file> -target / (it needs an administrator), then check again.", Docs: docsMac},
 		},
 	},
 	{
-		ID: "apple-container-service", Kind: KindService, Label: "Apple container's system service started",
+		ID: "apple-container-service", Kind: KindService, Label: "Apple container's system service started", Todo: "Start Apple container's system service",
 		Remedies: []Remedy{
 			{Hosts: hostsMac, Class: ClassTerminal, Channel: ChCommand, Argv: []string{"container", "system", "start"}, Display: "container system start", Docs: docsMac, Disclosure: "The first start downloads a Linux kernel from Apple's own release; Observer cannot verify that download."},
 		},
 	},
 	{
-		ID: "apple-container-image", Kind: KindImage, Label: "The sandbox image, pulled by digest (linux/arm64)",
+		ID: "apple-container-image", Kind: KindImage, Label: "The sandbox image, pulled by digest (linux/arm64)", Todo: "Pull the sandbox image by digest (linux/arm64)",
 		Remedies: []Remedy{
 			// The pull is Apple's own CLI verb with the configured reference
 			// as its last argument (the planner appends it; a fixed argv,
@@ -297,14 +297,14 @@ var prereqTable = []Prereq{
 		},
 	},
 	{
-		ID: "win-build-psec", Kind: KindOSVersion, Label: "Windows 11 at the build where MXC offers its container tier",
+		ID: "win-build-psec", Kind: KindOSVersion, Label: "Windows 11 at the build where MXC offers its container tier", Todo: "Update Windows 11 to the build where MXC offers its container tier",
 		Remedies: []Remedy{
 			{Hosts: hostsWindows, Class: ClassNever, Channel: ChNone, Display: "This Windows build does not offer the MXC container tier this backend needs. Updating Windows is yours to do.", Docs: docsMXC},
 		},
 		Shared: true,
 	},
 	{
-		ID: "mxc-files", Kind: KindContent, Label: "The MXC files (signed, hash-checked)",
+		ID: "mxc-files", Kind: KindContent, Label: "The MXC files (signed, hash-checked)", Todo: "Fetch or import the MXC files (signed, hash-checked)",
 		Detect: Detect{Content: []string{"sandbox.native_files"}},
 		Remedies: []Remedy{
 			{Hosts: hostsWindows, Class: ClassAuto, Channel: ChContent, Package: "sandbox.native_files", Display: "Fetch the signed MXC files, or import them from a directory.", Docs: docsMXCFiles},
@@ -312,14 +312,14 @@ var prereqTable = []Prereq{
 		Shared: true,
 	},
 	{
-		ID: "hosted-account", Kind: KindAccount, Label: "An account with the provider",
+		ID: "hosted-account", Kind: KindAccount, Label: "An account with the provider", Todo: "Get an account with the provider",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassNever, Channel: ChNone, Display: "You need your own account with the provider; Observer never creates one.", Docs: docsHosted},
 		},
 		Shared: true,
 	},
 	{
-		ID: "hosted-key", Kind: KindCredential, Label: "The provider's API key in this machine's keychain",
+		ID: "hosted-key", Kind: KindCredential, Label: "The provider's API key in this machine's keychain", Todo: "Store the provider's API key in this machine's keychain",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassAuto, Channel: ChHostedKey, Display: "Paste the provider's API key; it is kept in this machine's keychain and never logged.", Docs: docsHosted},
 		},
@@ -334,7 +334,7 @@ var prereqTable = []Prereq{
 		// The remedy is the one in-place choice: put the key in the box. It
 		// changes the consent's facts, so the consent step after it reopens
 		// and the new custody is disclosed before the first upload.
-		ID: "hosted-custody", Kind: KindConfig, Label: "A way for the agent to get its model key",
+		ID: "hosted-custody", Kind: KindConfig, Label: "A way for the agent to get its model key", Todo: "Choose how the agent gets its model key",
 		Detect: Detect{ConfigKey: "terminal.sandbox.hosted.key_custody"},
 		Remedies: []Remedy{
 			{
@@ -351,7 +351,7 @@ var prereqTable = []Prereq{
 		NodeWide: true,
 	},
 	{
-		ID: "hosted-consent", Kind: KindConsent, Label: "Your consent for this provider",
+		ID: "hosted-consent", Kind: KindConsent, Label: "Your consent for this provider", Todo: "Give your consent for this provider",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassAuto, Channel: ChConsent, Display: "Read what leaves this machine and record your consent for this provider.", Docs: docsHosted, Disclosure: "Your workspace is uploaded to the provider's machines for each run."},
 		},
@@ -362,13 +362,13 @@ var prereqTable = []Prereq{
 		// person names (RFC 8628 device grant), or SANDHOLD_URL with
 		// SANDHOLD_API_KEY. It is a guide step: the node's address is the
 		// person's to give, and the approval happens on the node's page.
-		ID: "sandhold-connect", Kind: KindCredential, Label: "This machine connected to your SandHold node",
+		ID: "sandhold-connect", Kind: KindCredential, Label: "This machine connected to your SandHold node", Todo: "Connect this machine to your SandHold node",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassGuide, Channel: ChNone, Display: "Press Connect on the SandHold card in Terminals > Settings > Sandboxes, or run `observer sandbox connect <node-url>`, and approve this machine on the node's page; the key is kept in this machine's keychain.", Docs: docsSandHold},
 		},
 	},
 	{
-		ID: "orgshell-login", Kind: KindAccount, Label: "Signed in to your organization's OpenShell gateway",
+		ID: "orgshell-login", Kind: KindAccount, Label: "Signed in to your organization's OpenShell gateway", Todo: "Sign in to your organization's OpenShell gateway",
 		Remedies: []Remedy{
 			{Hosts: hostsLinux, Class: ClassAuto, Channel: ChOrgShell, Display: "Sign in to your organization's OpenShell gateway with this machine.", Docs: docsOrgShell},
 		},
@@ -379,13 +379,13 @@ var prereqTable = []Prereq{
 // component first, the enable step last.
 var genericPrereqs = map[string]Prereq{
 	PrereqComponent: {
-		ID: PrereqComponent, Kind: KindComponent, Label: "The backend's module selected",
+		ID: PrereqComponent, Kind: KindComponent, Label: "The backend's module selected", Todo: "Select the backend's module",
 		Remedies: []Remedy{
 			{Class: ClassAuto, Channel: ChComponent, Display: "Select this backend's module in Settings > Components.", Docs: docsComponents},
 		},
 	},
 	PrereqEnable: {
-		ID: PrereqEnable, Kind: KindEnable, Label: "The backend enabled",
+		ID: PrereqEnable, Kind: KindEnable, Label: "The backend enabled", Todo: "Turn the backend on",
 		Detect: Detect{ConfigKey: "terminal.sandbox.backends"},
 		Remedies: []Remedy{
 			{Class: ClassAuto, Channel: ChEnable, Package: "terminal.sandbox.backends", Display: "Add this backend to the end of [terminal.sandbox].backends (and turn the sandbox on when it is off).", Docs: docsBwrap},

@@ -1,7 +1,29 @@
 {
-  "contract_version": "1.3.0",
+  "contract_version": "1.4.0",
+  "counters": {
+    "batch_meta": [
+      "dropped_count",
+      "retry_count"
+    ],
+    "prompt_cycle": [
+      "end_to_end_duration_ms",
+      "input_size",
+      "output_size"
+    ],
+    "session_end": [
+      "duration_ms"
+    ],
+    "token_use": [
+      "cache_read",
+      "tokens_in",
+      "tokens_out"
+    ],
+    "tool_use": [
+      "count"
+    ]
+  },
   "deep_disclosure_digest": "4d0de50b944dd1a4abee7536230da7ae8f5d84df36a342cb3a356400233708dc",
-  "digest": "db2bcf1bc3348a9bc25e019a982c5dd9eb0e2383caf8d3dffb48d708fe612061",
+  "digest": "70ec8703f4e622a46e971dc837e495f1d7df6ce760b058d808aceea6f0ebcb9f",
   "envelope_version": "v1",
   "events": {
     "app_start": {
@@ -111,6 +133,7 @@
   },
   "ident_pattern": "^[A-Za-z0-9._+-]{1,64}$",
   "max_argv_len": 120,
+  "max_counter": 1000000000000,
   "max_uncompressed_bytes": 1048576,
   "schema_version": "2026-09-14T00:00:00Z",
   "tiers": {

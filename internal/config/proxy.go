@@ -82,6 +82,15 @@ type ProxyConfig struct {
 	// provider; `observer opencode` points it here). The loader merges map
 	// keys over the default.
 	AgentUpstreams map[string]string `toml:"agent_upstreams"`
+	// ZenPassThrough turns on the keyless OpenCode Zen pass-through: a CONNECT
+	// tunnel to opencode.ai that the proxy forwards unopened, so OpenCode's
+	// free Zen models work without a Zen key (internal/proxy/passthrough.go).
+	// Default true, which is how it shipped. Off, the proxy refuses every
+	// tunnel and `observer opencode` sends no HTTPS_PROXY on a keyless launch,
+	// so the free Zen models go straight to opencode.ai, unseen. It needs the
+	// OpenCodeZenLane agent lane as well. Read at daemon start (fork review
+	// ZEN-3). A local switch only: no org pin sets it in this release.
+	ZenPassThrough bool `toml:"zen_pass_through"`
 	// AutoDefaultLane names the Upstreams lane id the virtual `/up/auto/`
 	// lane falls back to (gateway config plane spec Phase 2) when the
 	// request's top-level model has no `<lane>/` prefix matching a

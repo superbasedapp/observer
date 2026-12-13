@@ -106,7 +106,7 @@ func (s *Server) handleInstanceVerb(w http.ResponseWriter, r *http.Request) {
 	}
 	seam, seamOK := s.instanceSeam()
 	if !seamOK {
-		http.Error(w, "remote instances are not available on this daemon (run via `observer start`)", http.StatusNotImplemented)
+		http.Error(w, s.launcherRefusal("remote instances", "runs without the remote instance manager"), http.StatusNotImplemented)
 		return
 	}
 

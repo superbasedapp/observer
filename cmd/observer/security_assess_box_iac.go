@@ -162,10 +162,19 @@ func (w *boxWire) iacIn(cfg config.Config) (boxIaCIn, string, string) {
 	return in, "", ""
 }
 
-// iacAvail is the plan's word for the step.
+// iacAvail is the plan's word for the step. When the component is selected and the
+// program is missing or not the pinned build, the IaC engines' guided install is
+// named, on a machine whose own build is the one a box runs.
 func (w *boxWire) iacAvail(cfg config.Config) dashapi.BoxEngineFact {
 	if _, code, why := w.iacIn(cfg); code != "" {
-		return dashapi.BoxEngineFact{Code: code, Reason: why}
+		f := dashapi.BoxEngineFact{Code: code, Reason: why}
+		if boxHostIsBoxBuild() && iacSelected(componentSnapshotForConfig(cfg), seciac.Trivy) && (code == "driver_unverified" || strings.HasPrefix(why, "Trivy is not installed")) {
+			f.Install = dashapi.BoxInstallTrivy
+			if code != "driver_unverified" {
+				f.Reason = "Trivy is not installed on this machine. Install it here, or with observer security iac install --engine trivy."
+			}
+		}
+		return f
 	}
 	return dashapi.BoxEngineFact{Available: true}
 }

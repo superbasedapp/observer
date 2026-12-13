@@ -145,9 +145,10 @@ func newTelemetryViewTokenCmd() *cobra.Command {
 		Short: "Make, list or revoke tokens that show your own usage telemetry in a browser",
 		Long: "See your own usage telemetry on the telemetry server's web page, from any browser.\n" +
 			"`view-token create` makes a read-only token for this machine (--group: for the\n" +
-			"machines you linked with `observer telemetry link`) and prints the page to open;\n" +
-			"--open opens it. The token expires (--ttl, default 7d, at most 30d), shows only\n" +
-			"your own telemetry, and cannot send, change or delete anything. `view-token ls`\n" +
+			"machines linked with this one when it is made, while this one stays linked) and\n" +
+			"prints the page to open; --open opens it. The token expires (--ttl, default 7d,\n" +
+			"at most 30d) and cannot send, change or delete anything; anyone who has it sees\n" +
+			"what it shows until it ends. `view-token ls`\n" +
 			"lists this machine's tokens; `view-token revoke <id>` or `--all` ends them.\n" +
 			"`telemetry reset-id` and `telemetry delete` end them too. In the dashboard:\n" +
 			"Settings, Account, Usage telemetry, Open my telemetry.",

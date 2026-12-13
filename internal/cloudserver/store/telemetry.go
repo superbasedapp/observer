@@ -40,6 +40,10 @@ var (
 	ErrTelemetryInstallRevoked = errors.New("cloudserver/store: telemetry install revoked")
 	// ErrTelemetryInstallCap: the global new-installs-per-hour cap is reached.
 	ErrTelemetryInstallCap = errors.New("cloudserver/store: telemetry new-install cap reached")
+	// ErrTelemetryInstallUnknown: the exchange asked not to create an install
+	// (NoCreate) and none exists for this device key. The nonce is still
+	// consumed.
+	ErrTelemetryInstallUnknown = errors.New("cloudserver/store: telemetry install unknown")
 	// ErrTelemetryBatchForeign: the batch uuid already belongs to another install.
 	ErrTelemetryBatchForeign = errors.New("cloudserver/store: telemetry batch belongs to another install")
 	// ErrTelemetryBadTier: an unknown tier, or deep without a valid disclosure digest.
@@ -63,7 +67,12 @@ type TelemetryExchangeInput struct {
 	// NewInstallsPerHour caps first-sight installs across the whole service
 	// (abuse bound for an unauthenticated create path). 0 disables the cap.
 	NewInstallsPerHour int
-	Now                time.Time
+	// NoCreate refuses to create an install on first sight: the exchange then
+	// answers ErrTelemetryInstallUnknown instead. A client asking for its own
+	// data, or deleting it, sets this so the request never registers it; the
+	// API also sets it while the telemetry kill switch is engaged.
+	NoCreate bool
+	Now      time.Time
 }
 
 // TelemetryExchangeResult is what the client receives.
@@ -77,7 +86,8 @@ type TelemetryExchangeResult struct {
 }
 
 // TelemetryExchange consumes the nonce single-use, creates the install on first
-// sight (under the global new-install cap), and mints a telemetry-only token.
+// sight (under the global new-install cap) unless NoCreate is set, and mints a
+// telemetry-only token.
 func (s *Store) TelemetryExchange(ctx context.Context, in TelemetryExchangeInput) (TelemetryExchangeResult, error) {
 	ttl := in.TokenTTL
 	if ttl <= 0 {
@@ -93,6 +103,7 @@ func (s *Store) TelemetryExchange(ctx context.Context, in TelemetryExchangeInput
 	}
 	thumb := Thumbprint(in.PublicKey)
 	res := TelemetryExchangeResult{InstallID: TelemetryInstallID(thumb), Thumbprint: thumb, Token: rawToken}
+	unknown := false
 
 	err = s.WithTelemetryInstall(ctx, res.InstallID, func(ctx context.Context, tx pgx.Tx) error {
 		var nonceID string
@@ -113,6 +124,10 @@ func (s *Store) TelemetryExchange(ctx context.Context, in TelemetryExchangeInput
 			`SELECT tier, revoked_at FROM telemetry_installs WHERE install_id = $1`,
 			res.InstallID).Scan(&res.Tier, &revokedAt)
 		switch {
+		case errors.Is(e, pgx.ErrNoRows) && in.NoCreate:
+			// Commit the consumed nonce, create nothing, mint nothing.
+			unknown = true
+			return nil
 		case errors.Is(e, pgx.ErrNoRows):
 			if in.NewInstallsPerHour > 0 {
 				// Serialize first-sight creates so concurrent exchanges cannot
@@ -162,6 +177,9 @@ func (s *Store) TelemetryExchange(ctx context.Context, in TelemetryExchangeInput
 			return TelemetryExchangeResult{}, err
 		}
 		return TelemetryExchangeResult{}, fmt.Errorf("cloudserver/store.TelemetryExchange: %w", err)
+	}
+	if unknown {
+		return TelemetryExchangeResult{}, ErrTelemetryInstallUnknown
 	}
 	return res, nil
 }
@@ -514,6 +532,10 @@ type TelemetryDeletion struct {
 	Batches    int64 `json:"batches"`
 	Quarantine int64 `json:"quarantined"`
 	Tokens     int64 `json:"tokens"`
+	// ViewTokens counts the install's view tokens (F006). Omitted at zero, so
+	// a cloud with the lane off answers DELETE /v1/telemetry/me exactly as
+	// before the lane merged.
+	ViewTokens int64 `json:"view_tokens,omitempty"`
 	Install    int64 `json:"install"`
 }
 
@@ -522,6 +544,10 @@ type TelemetryDeletion struct {
 func (s *Store) DeleteTelemetryInstall(ctx context.Context, installID string) (TelemetryDeletion, error) {
 	var d TelemetryDeletion
 	err := s.WithTelemetryInstall(ctx, installID, func(ctx context.Context, tx pgx.Tx) error {
+		// Leave the link group first, so a group left empty goes too (F006).
+		if e := s.leaveTx(ctx, tx, installID); e != nil {
+			return e
+		}
 		steps := []struct {
 			sql string
 			n   *int64
@@ -530,6 +556,7 @@ func (s *Store) DeleteTelemetryInstall(ctx context.Context, installID string) (T
 			{`DELETE FROM telemetry_batches WHERE install_id = $1`, &d.Batches},
 			{`DELETE FROM telemetry_quarantine WHERE install_id = $1`, &d.Quarantine},
 			{`DELETE FROM telemetry_tokens WHERE install_id = $1`, &d.Tokens},
+			{`DELETE FROM telemetry_view_tokens WHERE install_id = $1`, &d.ViewTokens},
 			{`DELETE FROM telemetry_pop_replay WHERE install_id = $1`, nil},
 			{`DELETE FROM telemetry_installs WHERE install_id = $1`, &d.Install},
 		}
@@ -560,8 +587,19 @@ func (s *Store) RevokeTelemetryInstall(ctx context.Context, installID string, no
 			installID, now); e != nil {
 			return fmt.Errorf("revoke install: %w", e)
 		}
-		_, e := tx.Exec(ctx,
+		// A revoked install leaves its link group (F006).
+		if e := s.leaveTx(ctx, tx, installID); e != nil {
+			return e
+		}
+		if _, e := tx.Exec(ctx,
 			`UPDATE telemetry_tokens SET revoked_at = $2 WHERE install_id = $1 AND revoked_at IS NULL`,
+			installID, now); e != nil {
+			return e
+		}
+		// Its view tokens die with it (telemetry_view_scope also returns
+		// nothing for a revoked install's token).
+		_, e := tx.Exec(ctx,
+			`UPDATE telemetry_view_tokens SET revoked_at = $2 WHERE install_id = $1 AND revoked_at IS NULL`,
 			installID, now)
 		return e
 	})
@@ -574,12 +612,16 @@ func (s *Store) RevokeTelemetryInstall(ctx context.Context, installID string, no
 // TelemetrySweepResult reports one retention pass.
 type TelemetrySweepResult struct {
 	Events, DeepEvents, Batches, Quarantine, Tokens, Replay, IdleInstalls int64
+	// ViewTokens counts view tokens removed a week after they expired or
+	// were revoked; EmptyGroups link groups left with no member (F006).
+	ViewTokens, EmptyGroups int64
 }
 
 // SweepTelemetry applies the lane's retention: expired tokens (after a day)
 // and replay rows, events past 24 months, deep-only events past 90 days,
-// emptied batches, quarantine past 30 days, and installs that never uploaded
-// within a week of creation.
+// emptied batches, quarantine past 30 days, installs that never uploaded
+// within a week of creation, view tokens a week after they expired or were
+// revoked, and link groups left with no member.
 func (s *Store) SweepTelemetry(ctx context.Context, now time.Time) (TelemetrySweepResult, error) {
 	var r TelemetrySweepResult
 	// Retention is across installs, so it is the definer
@@ -597,6 +639,22 @@ func (s *Store) SweepTelemetry(ctx context.Context, now time.Time) (TelemetrySwe
 	if err != nil {
 		return TelemetrySweepResult{}, fmt.Errorf("cloudserver/store.SweepTelemetry: %w", err)
 	}
+	// The link and view-token tables of F006, through their own definer (no
+	// context opens rows across installs), in a transaction of their own:
+	// F005's retention above never depends on this step (v1.49.2 review
+	// S8). A failure here is reported with the counts F005's pass already
+	// committed.
+	err = s.WithSystem(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		if e := tx.QueryRow(ctx,
+			`SELECT view_tokens, empty_groups FROM sbci_sweep_telemetry_links($1)`, now).Scan(
+			&r.ViewTokens, &r.EmptyGroups); e != nil {
+			return fmt.Errorf("sweep links: %w", e)
+		}
+		return nil
+	})
+	if err != nil {
+		return r, fmt.Errorf("cloudserver/store.SweepTelemetry: %w", err)
+	}
 	return r, nil
 }
 
@@ -607,9 +665,7 @@ func telemetryLaunchUsage(ctx context.Context, tx pgx.Tx, installID string) (map
 	rows, err := tx.Query(ctx, `
 		SELECT COALESCE(fields->>'launch', 'untagged'),
 		       count(*) FILTER (WHERE event = 'session_start'),
-		       COALESCE(sum(CASE WHEN event = 'token_use'
-		                         THEN COALESCE((fields->>'tokens_in')::bigint, 0) + COALESCE((fields->>'tokens_out')::bigint, 0)
-		                    END), 0)::bigint
+		       `+opsSumWhere(opsTokens(), "event = 'token_use'")+`
 		FROM telemetry_events
 		WHERE install_id = $1 AND event IN ('session_start', 'token_use')
 		GROUP BY 1`, installID)

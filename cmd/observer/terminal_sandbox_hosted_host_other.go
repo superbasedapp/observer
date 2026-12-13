@@ -2,6 +2,8 @@
 
 package main
 
+import "errors"
+
 // terminal_sandbox_hosted_host_other.go: the hosted rows run their host
 // services (the per-run socket dir, the capture relay, the model proxy
 // forward) on a Linux or WSL2 daemon only; elsewhere the probe refuses at
@@ -13,6 +15,9 @@ var hostedHelperAlive = func(string) bool { return false }
 
 // hostedStopHelper: no helper runs on this platform.
 var hostedStopHelper = func(string) error { return nil }
+
+// hostedSignalHelper: no helper runs on this platform.
+var hostedSignalHelper = func(string) error { return errors.New("no hosted run runs on this platform") }
 
 // hostedRun is the Linux host helper's run state; off Linux no run exists,
 // so the type is empty and only lets a vendor registration's end-branch

@@ -181,8 +181,11 @@ type staffRoute struct {
 	action staffauth.Action
 	// noCSRF exempts a session mutation from the CSRF header (sign-out
 	// only; the Origin check still applies).
-	noCSRF  bool
-	handler func(*Server) http.HandlerFunc
+	noCSRF bool
+	// telemetry marks a route of the telemetry lane's screen: mounted only
+	// while Options.TelemetryLane is on (stafftelemetry.go).
+	telemetry bool
+	handler   func(*Server) http.HandlerFunc
 }
 
 // staffRoutes is THE staff route table. Pre-session routes (no action) are
@@ -237,7 +240,17 @@ var staffRoutes = []staffRoute{
 	{pattern: "GET /staff/api/staff/{id}/credentials", action: staffauth.ActionReadStaff, handler: func(s *Server) http.HandlerFunc { return s.handleStaffCredentials }},
 	{pattern: "GET /staff/api/orgs/{id}/deletion/dry-run", action: staffauth.ActionReadDeletions, handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeletionDryRun }},
 	{pattern: "POST /staff/api/deletions/{id}/resume", action: staffauth.ActionResumeDeletion, handler: func(s *Server) http.HandlerFunc { return s.handleStaffDeletionResume }},
+	// The telemetry lane's screen (stafftelemetry.go, private fork): reads,
+	// mounted only while the lane is on.
+	{pattern: "GET /staff/api/telemetry/overview", action: staffauth.ActionReadTelemetry, telemetry: true, handler: func(s *Server) http.HandlerFunc { return s.handleStaffTelemetryOverview }},
+	{pattern: "GET /staff/api/telemetry/models", action: staffauth.ActionReadTelemetry, telemetry: true, handler: func(s *Server) http.HandlerFunc { return s.handleStaffTelemetryModels }},
+	{pattern: "GET /staff/api/telemetry/errors", action: staffauth.ActionReadTelemetry, telemetry: true, handler: func(s *Server) http.HandlerFunc { return s.handleStaffTelemetryErrors }},
+	{pattern: "GET /staff/api/telemetry/install", action: staffauth.ActionReadTelemetry, telemetry: true, handler: func(s *Server) http.HandlerFunc { return s.handleStaffTelemetryInstall }},
 }
+
+// staffRouteOn reports whether rt mounts on this server (a telemetry row
+// only while the lane is on).
+func (s *Server) staffRouteOn(rt staffRoute) bool { return !rt.telemetry || s.telemetryLane }
 
 // StaffHandler returns the staff process's handler: the staff route group,
 // the staff console's own SPA when Options.StaffSPA is set, and a
@@ -275,6 +288,9 @@ func (s *Server) handleStaffHealthz(w http.ResponseWriter, r *http.Request) {
 func (s *Server) mountStaff(mux *http.ServeMux) {
 	s.staff.mounted = make(map[string]bool, len(staffRoutes))
 	for _, rt := range staffRoutes {
+		if !s.staffRouteOn(rt) {
+			continue
+		}
 		s.staff.mounted[rt.pattern] = true
 		var h http.Handler = rt.handler(s)
 		if rt.action != "" {
@@ -441,11 +457,18 @@ func (s *Server) staffAuth(action staffauth.Action, noCSRF bool, next http.Handl
 				return
 			}
 		}
-		if d := staffauth.Authorize(p.Role, action, p.AssertedAt, now); !d.Allowed {
+		// The session's method is part of the decision (fork review CLD-1): a
+		// CLI device sign-in reaches only the actions an observer-cloud verb
+		// performs, never support sign-in or another device approval.
+		if d := staffauth.AuthorizeSession(p.Role, p.Method, action, p.AssertedAt, now); !d.Allowed {
 			if err := s.staff.db.RecordStaffRefusal(ctx, p.StaffID, action, d.Code, now); err != nil {
 				s.log.Warn("cloudserver/api: staff refusal log", "err", err)
 			}
-			writeErr(w, http.StatusForbidden, d.Code, "this staff action is refused: "+d.Code)
+			msg := "this staff action is refused: " + d.Code
+			if d.Code == staffauth.CodeDeviceSession {
+				msg = "a CLI sign-in cannot do this; use the staff console in your browser"
+			}
+			writeErr(w, http.StatusForbidden, d.Code, msg)
 			return
 		}
 		ctx = context.WithValue(ctx, staffPrincipalKey, staffPrincipal{StaffPrincipal: p, Raw: c.Value})

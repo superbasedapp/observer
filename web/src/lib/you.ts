@@ -4,6 +4,7 @@
 // Operator reference: docs/you-page.md.
 
 import { PLACES } from "./settingsPlaces.ts";
+import { type TelemetrySettings, telemetryEffective, tierLabel } from "./telemetryApi.ts";
 
 export type MeToolAccount = {
   email?: string;
@@ -52,12 +53,19 @@ export type ConsentRow = {
   title: string;
   /** "given" and "not_given" are read from the store; "unreadable" means the
    *  read failed; "see_page" means no route lists this consent (it is per
-   *  directory or per workspace), so the page says so instead of guessing. */
-  state: "given" | "not_given" | "unreadable" | "see_page";
+   *  directory or per workspace), so the page says so instead of guessing;
+   *  "on_by_default" is a sharing that runs without an agreement until you
+   *  turn it off (usage telemetry, on a machine not signed in). */
+  state: "given" | "not_given" | "unreadable" | "see_page" | "on_by_default";
+  /** When set, the plain status line the page shows instead of the agreed /
+   *  not agreed words (usage telemetry: on, paused by the server, off). */
+  status?: string;
   detail?: string;
   /** ISO time the consent was given, when the store has it. */
   since?: string;
   owner: string;
+  /** The words of the link to the owner page, when not "Details" or "Open". */
+  ownerLabel?: string;
   /** Set only when an existing route can take this consent back from here. */
   withdraw?: ConsentWithdraw;
 };
@@ -80,7 +88,103 @@ export type ConsentInputs = {
   signInSeed: string[] | null;
   /** [terminal.sandbox.oci].allow_devcontainer_image. */
   devcontainer: boolean | null;
+  /** GET /api/telemetry/settings; optional so older callers compile. */
+  telemetry?: TelemetryConsentLike | null;
 };
+
+/** The fields of GET /api/telemetry/settings the usage telemetry row reads. */
+export type TelemetryConsentLike = Pick<
+  TelemetrySettings,
+  "tier" | "active" | "local_active" | "effective_tier" | "rule" | "reason" | "server" | "consented" | "kill_switch"
+>;
+
+/** Where usage telemetry is turned on or off: its card in Settings > Account. */
+export const TELEMETRY_CONSENT_OWNER = `${PLACES.account.href}#telemetry`;
+
+/** telemetryConsentRow is usage telemetry's row (F8): the one sharing that is
+ *  on by default (on a machine not signed in), so it is listed even though
+ *  nobody agreed to it. Its status is what the daemon really does: a server
+ *  pause or refusal is never shown as on. It is turned off in Settings,
+ *  Account (the consent act purges and syncs with the server, so this page
+ *  links there rather than writing). */
+export function telemetryConsentRow(t: TelemetryConsentLike | null | undefined): ConsentRow {
+  const id = "usage-telemetry";
+  const title = "Usage telemetry";
+  const owner = TELEMETRY_CONSENT_OWNER;
+  if (!t) return unreadable(id, title, owner);
+  const e = telemetryEffective(t);
+  // The daemon's reason, without its full stop: the page joins status and
+  // detail with ". ".
+  const reason = e.reason.replace(/[.]$/, "");
+  const byConsent = t.rule === "on_by_consent" || (t.consented === true && e.localOn);
+  // The person's own setting decides the row's state; the status says what
+  // is really sent.
+  const state: ConsentRow["state"] = !e.localOn ? "not_given" : byConsent ? "given" : "on_by_default";
+  const own = tierLabel(e.ownTier);
+  const turnOff = e.localOn ? "Turn off in Settings" : undefined;
+  switch (e.sending) {
+    case "sending":
+      return {
+        id,
+        title,
+        state,
+        status: `${byConsent ? "On by your consent" : "On by default"}. Level: ${tierLabel(e.tier)}`,
+        detail: e.unchecked ? "The telemetry server has not answered yet" : undefined,
+        owner,
+        ownerLabel: turnOff,
+      };
+    case "limited":
+      return {
+        id,
+        title,
+        state,
+        status: `${byConsent ? "On by your consent" : "On by default"}. Level: ${tierLabel(e.tier)}, lowered by the telemetry server from ${own}`,
+        owner,
+        ownerLabel: turnOff,
+      };
+    case "paused":
+      return {
+        id,
+        title,
+        state,
+        status: `Paused by the telemetry server. Your setting: on, ${own}`,
+        detail: reason || "It resumes on its own when the server accepts usage telemetry again",
+        owner,
+        ownerLabel: turnOff,
+      };
+    case "stopped":
+      return {
+        id,
+        title,
+        state,
+        status: `Stopped: the telemetry server refused this install. Your setting: on, ${own}`,
+        detail: reason || undefined,
+        owner,
+        ownerLabel: turnOff,
+      };
+    case "waiting":
+      return { id, title, state, status: "Not sending yet", detail: reason || undefined, owner, ownerLabel: turnOff };
+    case "unknown":
+      return {
+        id,
+        title,
+        state,
+        status: `Your setting: on, ${own}`,
+        detail: "This version of Observer does not report whether the telemetry server accepts it",
+        owner,
+        ownerLabel: turnOff,
+      };
+    default:
+      return {
+        id,
+        title,
+        state,
+        status: "Off",
+        detail: t.kill_switch ? "Kept off by the OBSERVER_TELEMETRY setting in the daemon's environment" : reason || undefined,
+        owner,
+      };
+  }
+}
 
 /** Consents no route lists: per directory or per workspace. */
 export const CONSENT_PER_SCOPE: ReadonlyArray<Pick<ConsentRow, "id" | "title" | "owner" | "detail">> = [
@@ -95,6 +199,11 @@ function unreadable(id: string, title: string, owner: string): ConsentRow {
 /** consentRows composes the one consent list from what each store answered. */
 export function consentRows(i: ConsentInputs, cloudLabel: (purpose: string) => string): ConsentRow[] {
   const rows: ConsentRow[] = [];
+
+  // Usage telemetry first: the one sharing on by default (F8). A caller that
+  // does not read it (undefined) gets no row; a failed read (null) is
+  // "could not read", like every other row.
+  if (i.telemetry !== undefined) rows.push(telemetryConsentRow(i.telemetry));
 
   // Organization enrichment.
   const intelOwner = "/settings?section=intel";

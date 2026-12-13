@@ -211,8 +211,21 @@ DISTRO_GOARCH ?= $(shell $(GO) env GOARCH)
 components-build:
 	$(GO) run ./cmd/sbo-components gen-docs
 
+# docs/components.md is private-only, so the public snapshot lacks it: there
+# only the catalog is checked, against a reference generated under $(BUILD_DIR).
+# The recipe is silent (@) so the public branch can say why it differs; each
+# branch prints the command it runs, as the target did before (review NIT 6).
 verify-components:
-	$(GO) run ./cmd/sbo-components check
+	@if [ -f docs/components.md ]; then \
+		echo "$(GO) run ./cmd/sbo-components check"; \
+		$(GO) run ./cmd/sbo-components check; \
+	else \
+		echo "verify-components: docs/components.md is absent (the public snapshot lacks it); checking the catalog only"; \
+		echo "$(GO) run ./cmd/sbo-components gen-docs -o $(BUILD_DIR)/components.md && $(GO) run ./cmd/sbo-components check -o $(BUILD_DIR)/components.md"; \
+		mkdir -p $(BUILD_DIR) && \
+		$(GO) run ./cmd/sbo-components gen-docs -o $(BUILD_DIR)/components.md && \
+		$(GO) run ./cmd/sbo-components check -o $(BUILD_DIR)/components.md; \
+	fi
 
 distro-build:
 	scripts/build-distro.sh $(DISTRO) --goos $(DISTRO_GOOS) --goarch $(DISTRO_GOARCH) --proof

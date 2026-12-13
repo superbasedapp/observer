@@ -135,9 +135,26 @@ type boxReviewRanked struct {
 	c     BoxReviewCand
 	score int
 	why   string
+	// name is the bytes the file's name takes in the prompt (BoxReviewNameBytes).
+	name int64
 	// low marks a support file (tests, fixtures, test data, migrations, examples, docs) or a
 	// trivial one: it is read only after the files that are not low.
 	low bool
+}
+
+// BoxReviewNameBytes is how many bytes the name of a file takes in the review prompt: the
+// name as the run keeps it (spelled out), quoted. The selection and the cmd layer's total
+// both count it, so the prompt stays within BoxReviewMaxBytes whatever a name holds.
+func BoxReviewNameBytes(path string) int64 {
+	return int64(len(strconv.Quote(boxFencePath(path))))
+}
+
+// BoxReviewCharge is what one file adds to the running total of a review (its text and its
+// name as the prompt shows it) and whether the total still fits BoxReviewMaxBytes. The cmd
+// layer asks it for every file it reads, so the prompt never outgrows the documented bound.
+func BoxReviewCharge(total int64, textBytes int, path string) (cost int64, fits bool) {
+	cost = int64(textBytes) + BoxReviewNameBytes(path)
+	return cost, total+cost <= BoxReviewMaxBytes
 }
 
 // BoxReviewSelect picks the files a review reads. flagged are paths a scanner of
@@ -146,7 +163,8 @@ type boxReviewRanked struct {
 // points, handlers, authentication, input parsing, shell, SQL and file use, files
 // changed lately), with fixtures, test data, migrations, tests and tiny files
 // ranked last and larger files ahead of trivial ones. A file counts for at most perFile
-// bytes (the cmd layer cuts it to that). The selection fills the byte budget: it stops
+// bytes (the cmd layer cuts it to that) plus the bytes of its name as the prompt shows it
+// (spelled out, quoted: up to 8/3 of the raw name), so names are inside the budget too. The selection fills the byte budget: it stops
 // at maxBytes or maxFiles, takes at most boxReviewDirCap files of one folder in its first
 // pass, and a second pass uses what is left. Files held back, vendored or built files,
 // files that are not code, empty files and files over the size cap are never picked.
@@ -176,7 +194,7 @@ func BoxReviewSelect(cands []BoxReviewCand, flagged, withheld map[string]bool, m
 		if flagged[c.Path] {
 			score, why, low = score+scoreFlagged, "flagged", false
 		}
-		rs = append(rs, boxReviewRanked{c, score, why, low})
+		rs = append(rs, boxReviewRanked{c: c, score: score, why: why, name: BoxReviewNameBytes(c.Path), low: low})
 	}
 	sort.SliceStable(rs, func(i, j int) bool {
 		if rs[i].score != rs[j].score {
@@ -204,7 +222,7 @@ func BoxReviewSelect(cands []BoxReviewCand, flagged, withheld map[string]bool, m
 				continue
 			}
 			dir := boxReviewDir(r.c.Path)
-			cost := min(r.c.Size, perFile)
+			cost := min(r.c.Size, perFile) + r.name
 			if n >= maxFiles || used+cost > maxBytes || (pass == 0 && r.why != "flagged" && perDir[dir] >= boxReviewDirCap) {
 				continue
 			}
@@ -495,7 +513,13 @@ func BoxReviewPrompt(in BoxReviewPromptIn) (system, user string) {
 		if f.Truncated {
 			attrs += " cut-short"
 		}
-		b.WriteString("<<< file " + strconv.Quote(CleanText(f.Path, 300)) + attrs + " [" + in.Nonce + "]\n")
+		// The model is shown the name as the run keeps it (spelled out, so nothing in it is
+		// hidden or reordered) and repeats it in a comment, which assembleReview matches
+		// against the same form. CleanText would delete a bidirectional control, shrink a
+		// run of dashes and fold spaces: the model would then name another file and its
+		// comment on this one would be dropped. A real path is at most a few KiB, so the
+		// name needs no cut here.
+		b.WriteString("<<< file " + strconv.Quote(boxFencePath(f.Path)) + attrs + " [" + in.Nonce + "]\n")
 		for i, line := range strings.Split(strings.TrimRight(boxDefang(f.Text), "\n"), "\n") {
 			b.WriteString(strconv.Itoa(i+1) + "| " + line + "\n")
 		}
@@ -648,6 +672,16 @@ func assembleReview(res *BoxStepResult, raw BoxStepRaw, redact func(string) stri
 	for _, s := range r.Seen {
 		lines[s.Path] = s.Lines
 	}
+	// hidden says which of the files shown have a name that was spelled out, so a
+	// comment about one counts whichever form of the name the model wrote.
+	hidden := map[string]bool{}
+	for _, s := range raw.Review.Seen {
+		if p := cleanBoxPath(s.Path); p != "" {
+			if e, sus := BoxEscapePath(p); sus {
+				hidden[e] = true
+			}
+		}
+	}
 	r.Summary = CleanText(redact(raw.Review.Summary), 1200)
 	r.Unstructured = raw.Review.Unstructured
 	if r.Unstructured {
@@ -660,6 +694,11 @@ func assembleReview(res *BoxStepResult, raw BoxStepRaw, redact func(string) stri
 			continue
 		}
 		path := cleanBoxPath(c.Path)
+		if path != "" {
+			// The files shown are keyed by their spelled-out names, so a comment about
+			// a file whose name holds a hidden character finds it, and is kept.
+			path, _ = BoxEscapePath(path)
+		}
 		n, shown := lines[path]
 		switch {
 		case path == "" || !shown:
@@ -681,6 +720,12 @@ func assembleReview(res *BoxStepResult, raw BoxStepRaw, redact func(string) stri
 			sev = "note"
 		}
 		r.Comments = append(r.Comments, BoxReviewComment{Path: path, Line: c.Line, Severity: sev, Text: text})
+		if hidden[path] {
+			res.SuspiciousPaths++
+		}
+	}
+	if res.SuspiciousPaths > 0 && len(res.Notes) < BoxMaxNotes {
+		res.Notes = append(res.Notes, boxSuspiciousNote(res.SuspiciousPaths, "comment"))
 	}
 	if len(r.Dropped) == 0 {
 		r.Dropped = nil
@@ -722,6 +767,7 @@ func cleanReviewHead(raw *BoxReviewRaw, redact func(string) string) *BoxReviewRe
 	}
 	for _, s := range raw.Seen {
 		if p := cleanBoxPath(s.Path); p != "" && len(r.Seen) < BoxReviewMaxFiles {
+			p, _ = BoxEscapePath(p)
 			r.Seen = append(r.Seen, BoxReviewSeen{Path: p, Lines: clampInt(s.Lines, 0, 10_000_000)})
 		}
 	}

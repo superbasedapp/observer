@@ -36,7 +36,13 @@ func IndexHTML() []byte {
 //
 // Asset requests under /assets/* (the fingerprinted Vite output)
 // resolve via the FileServer; everything else is a client-side
-// route and gets the SPA shell.
+// route and gets the SPA shell, except a path under /api/: no
+// client-side route lives there, so a request that reaches this
+// handler named a JSON route the dashboard did not mount (a module
+// that is off, a route an older daemon lacks, a typo, or a method a
+// method-split route does not serve) and answers 404 JSON instead of a
+// 200 page a caller would parse as data (v1.49.2 N7, the org
+// dashboard's SEC-H2 rule).
 func Handler() http.Handler {
 	sub, err := fs.Sub(distFS, "dist")
 	if err != nil {
@@ -46,6 +52,10 @@ func Handler() http.Handler {
 	fileServer := http.FileServer(http.FS(sub))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if IsAPIPath(r.URL.Path) {
+			NotFoundJSON(w)
+			return
+		}
 		clean := strings.TrimPrefix(r.URL.Path, "/")
 		if clean == "" {
 			serveIndex(w, r, sub)
@@ -70,6 +80,23 @@ func Handler() http.Handler {
 		// Anything else is a client-side route — fall back to index.html.
 		serveIndex(w, r, sub)
 	})
+}
+
+// IsAPIPath reports whether urlPath is the JSON API namespace (/api or a path
+// under /api/). The match is exact-or-slash-prefixed, so a client-side route
+// such as /apis or /apps is not caught by sharing a prefix.
+func IsAPIPath(urlPath string) bool {
+	return urlPath == "/api" || strings.HasPrefix(urlPath, "/api/")
+}
+
+// NotFoundJSON writes the dashboard's answer for an unmounted API path, in
+// the shape every handler's own error uses ({"error": ...}), never cached.
+func NotFoundJSON(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = io.WriteString(w, `{"error":"not_found"}`+"\n")
 }
 
 func serveIndex(w http.ResponseWriter, _ *http.Request, sub fs.FS) {

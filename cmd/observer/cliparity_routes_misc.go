@@ -208,6 +208,7 @@ type configMigrateChange struct {
 	Kind string `json:"kind"`
 	From string `json:"from,omitempty"`
 	To   string `json:"to,omitempty"`
+	Item string `json:"item,omitempty"`
 	Note string `json:"note,omitempty"`
 }
 
@@ -234,7 +235,7 @@ func (env cliTwinEnv) configMigrateHandler(dry bool) http.HandlerFunc {
 		}
 		changes := make([]configMigrateChange, 0, len(res.Changes))
 		for _, c := range res.Changes {
-			changes = append(changes, configMigrateChange{Kind: c.Kind, From: c.From, To: c.To, Note: c.Note})
+			changes = append(changes, configMigrateChange{Kind: c.Kind, From: c.From, To: c.To, Item: c.Item, Note: c.Note})
 		}
 		cliTwinOK(w, map[string]any{
 			"path": path, "exists": exists, "dry_run": dry,
@@ -310,6 +311,19 @@ func serviceAnswer(w http.ResponseWriter, got serviceCapture, err error) {
 	}
 }
 
+// serviceStatusView is GET /api/service/status: the capture, or, where
+// this machine has no service manager Observer can use, available=false
+// with the reason. That is a normal state for a daemon started by hand, so
+// the read answers 200 and the Health card says so, instead of a 409 a
+// browser logs as an error on every visit (v1.49.2 N5). The logs read, run
+// only on a click, keeps the 409 refusal.
+type serviceStatusView struct {
+	serviceCapture
+	Available bool   `json:"available"`
+	Code      string `json:"code,omitempty"`
+	Reason    string `json:"reason,omitempty"`
+}
+
 func serviceStatusHandler(w http.ResponseWriter, r *http.Request) {
 	system, err := serviceSystemParam(r)
 	if err != nil {
@@ -318,7 +332,15 @@ func serviceStatusHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	var got serviceCapture
 	err = runServiceLifecycle("status", system, serviceCaptureRun(r.Context(), &got))
-	serviceAnswer(w, got, err)
+	if errors.Is(err, errNoSystemd) || errors.Is(err, errLaunchdSystemScope) {
+		cliTwinOK(w, serviceStatusView{Code: "no_service_manager", Reason: err.Error()})
+		return
+	}
+	if err != nil {
+		serviceAnswer(w, got, err)
+		return
+	}
+	cliTwinOK(w, serviceStatusView{serviceCapture: got, Available: true})
 }
 
 // serviceLogsHandler is `service logs -n N` (never -f: a page reads the log

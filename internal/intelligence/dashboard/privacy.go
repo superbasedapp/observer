@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/marmutapp/superbased-observer/internal/netlanes"
 	"github.com/marmutapp/superbased-observer/internal/scrub"
 )
 
@@ -48,4 +49,35 @@ func (s *Server) handlePrivacyScrubTest(w http.ResponseWriter, r *http.Request) 
 		"scrubbed": scrubbed,
 		"changed":  scrubbed != body.Text,
 	})
+}
+
+// privacyLane is one network lane as GET /api/privacy/lanes serves it.
+type privacyLane struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Sends   string `json:"sends"`
+	To      string `json:"to"`
+	When    string `json:"when"`
+	Default string `json:"default"`
+	TurnOff string `json:"turn_off"`
+}
+
+// handlePrivacyLanes serves GET /api/privacy/lanes {"lanes": [...]}: every
+// network lane this machine has, in the order `observer privacy` prints them
+// (lanes on by default first), from the one table, internal/netlanes (v1.49.2
+// node e2e F7: the Privacy page listed none of them). Read-only, and nothing
+// about this install beyond the build's own list.
+func (s *Server) handlePrivacyLanes(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "GET only", http.StatusMethodNotAllowed)
+		return
+	}
+	lanes := make([]privacyLane, 0, len(netlanes.Lanes))
+	for _, l := range netlanes.Lanes {
+		lanes = append(lanes, privacyLane{
+			ID: l.ID, Name: l.Name, Sends: l.Sends, To: l.To, When: l.When,
+			Default: string(l.Default), TurnOff: l.TurnOff,
+		})
+	}
+	writeJSON(w, map[string]any{"lanes": lanes})
 }

@@ -19,11 +19,10 @@ import { isNewProcess, waitForNewProcess } from "@/lib/restartReconnect";
 //
 // Proxy-route honesty (dashboard-config-management plan §3.3 item 3): before
 // the confirm dialog (the shared confirmDialog), GET /api/admin/restart
-// reports how many proxied API turns landed in the last minute. The daemon IS the proxy on its port, so a
-// restart drops in-flight proxy requests; the dialog says so with the number
-// instead of a vague warning. It never automates the route OFF/ON dance (see
-// restartConfirm.ts for why); the dialog names scripts/restart-daemon.sh with
-// the reason it is a shell step.
+// reports how many proxied API turns landed in the last minute and whether
+// the restart hands the proxy's listening socket over (L-168). The daemon IS
+// the proxy on its port; the dialog says, with the number, whether a routed
+// session notices (restartConfirm.ts).
 //
 // Live sandboxed runs (sandbox plan v2 section 5.5, SBX-UPD-1): a restart
 // with a live sandboxed run answers 409 live_sandboxed_runs with the runs.
@@ -44,6 +43,10 @@ export type RestartStatus = {
   proxy_port?: number;
   proxy_recent_requests?: number;
   window_s?: number;
+  /** Whether the restart hands the proxy's listening socket to the new
+   *  process (L-168); absent on an older daemon. */
+  listener_handover?: boolean;
+  invocation_digest?: string;
   live_sandboxed_runs?: LiveSandboxRun[];
   live_run_update_policy?: string;
   restart_pending?: boolean;

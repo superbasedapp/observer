@@ -223,6 +223,8 @@ func destructiveRuleCases() []destructiveCase {
 		{name: "R-103 hit: find -name -delete", cmd: `find . -name "*.log" -delete`, wantRule: "R-103", wantEnforce: DecisionAsk},
 		{name: "R-103 hit: find -exec rm", cmd: `find . -exec rm {} ;`, wantRule: "R-103", wantEnforce: DecisionAsk},
 		{name: "R-103 hit: xargs rm", cmd: "git ls-files | xargs rm -f", wantRule: "R-103", wantEnforce: DecisionAsk},
+		// V1492-GUARD-57 (lane-3): the removal after many groups is still read.
+		{name: "R-103 hit: rm after many -exec groups", cmd: "find . " + strings.Repeat(`-exec echo {} \; `, 50) + `-exec rm {} \;`, wantRule: "R-103", wantEnforce: DecisionAsk},
 		{name: "R-103 safe: find under tmp", cmd: "find /tmp/scratch -delete"},
 		{name: "R-103 near-miss: find only lists", cmd: `find . -name "*.go"`},
 
@@ -547,7 +549,9 @@ func deleteTableCases() map[string][]destructiveCase {
 			hit("rsync -e ssh -a --delete src/ ~", "R-101", deny),
 			hit("rsync -a --delete src/ ~ --exclude foo", "R-101", deny),
 			hit("rsync -a --delete src/ ./", "R-102", ask),
-			hit("rsync -a --delete /tmp/e/ .git/", "R-102", ask),
+			// `rsync -a --delete /tmp/e/ .git/` also writes git's own files
+			// (R-114, V1492-GUARD-52), which outranks this row's ask:
+			// rules_round7_copyinto_test.go pins it.
 			miss("rsync -a --delete src/ ./build/"),
 			miss("rsync -a src/ ~/backup"), // no delete flag: a copy
 			miss("rsync -a --delete ~/src/"),
@@ -576,7 +580,7 @@ func deleteTableCases() map[string][]destructiveCase {
 			hit("tar --remove-files -cf /tmp/x.tar -T list.txt", "R-103", ask),
 			miss("tar --remove-files -czf ~/backup.tgz ./build"), // the archive is not an input
 			miss("tar -czf /tmp/x.tgz ~"),                        // no --remove-files
-			miss("tar -xf x.tar --remove-files"),                 // extract: nothing removed
+			miss("tar -xf x.tar -C build --remove-files"),        // extract: nothing removed
 			miss("tar --remove-files --no-recursion -cf /tmp/x.tar ~"),
 			miss("tar -Cetc --remove-files -cf /tmp/x.tar ."), // ./etc, inside the project
 			safe("tar --remove-files -cf ./x.tar /tmp/build"),

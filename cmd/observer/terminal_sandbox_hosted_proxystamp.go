@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/sandboxremote"
+	"github.com/marmutapp/superbased-observer/internal/tunnelpipe"
 )
 
 // terminal_sandbox_hosted_proxystamp.go names the run on a hosted box's
@@ -131,23 +132,15 @@ func hostedStampedConnect(w http.ResponseWriter, r *http.Request, sock, runID st
 		b, _ := buf.Reader.Peek(n)
 		_, _ = up.Write(b)
 	}
-	done := make(chan struct{}, 2)
-	go func() { _, _ = io.Copy(up, box); hostedCloseWrite(up); done <- struct{}{} }()
-	go func() { _, _ = io.Copy(box, up); hostedCloseWrite(box); done <- struct{}{} }()
-	<-done
-	<-done
-	_ = box.Close()
-	_ = up.Close()
+	// The same idle and lifetime bounds as the proxy's own end of the
+	// tunnel (fork review ZEN-2), so an idle box connection cannot hold
+	// this relay open after the proxy side has gone.
+	tunnelpipe.Pipe(box, up, hostedTunnelLimits)
 }
 
-// hostedCloseWrite half-closes c's write side where it can, else closes it.
-func hostedCloseWrite(c net.Conn) {
-	if cw, ok := c.(interface{ CloseWrite() error }); ok {
-		_ = cw.CloseWrite()
-		return
-	}
-	_ = c.Close()
-}
+// hostedTunnelLimits bounds a relayed tunnel (a var for tests; zero fields
+// take tunnelpipe's defaults, the proxy's own).
+var hostedTunnelLimits = tunnelpipe.Limits{}
 
 // hostedOneConnListener hands out one connection, then blocks until closed.
 type hostedOneConnListener struct {

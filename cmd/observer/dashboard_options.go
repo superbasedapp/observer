@@ -112,7 +112,7 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		PackageChecks: packageChecksDash(d.ResolvedConfigPath, database),
 		// Scanners card (security_scan_dash.go): the OSV database download's
 		// one-time accept (PT-19).
-		ScannerDB: scannerDBDash(d.ResolvedConfigPath, database),
+		ScannerDB: scannerDBDash(d.Ctx, d.ResolvedConfigPath, database),
 		// SARIF upload (security_sarifimport.go): one file the developer
 		// picked, through the CLI's own import (lane SEC-P4).
 		SARIFImport: sarifImportDash(database),
@@ -212,7 +212,9 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		// Embedded web-terminal launcher (docs/session-handoff.md launch
 		// section). Nil when [handoff].allow_dashboard_launch is false →
 		// endpoints 503, button hidden.
-		LaunchManager:  surfaces.launchMgr,
+		LaunchManager: surfaces.launchMgr,
+		// Why the launcher is missing, when it is (v1.49.2 S2).
+		LaunchOff:      surfaces.launchOff,
 		TerminalStatus: surfaces.launchStatus,
 		// Node-intervention policy-stop explanation (policystop.go). Nil
 		// unless the launch manager is also wired: a policy stop only ever

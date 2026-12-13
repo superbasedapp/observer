@@ -35,6 +35,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button, ChartShell, CopyOnClick, ErrorState, InlineLoading, Pill } from "@/components/primitives";
 import { ApiError, fetchJSON } from "@/lib/api";
 import { useApi } from "@/lib/useApi";
+import { OPEN_DAEMON_DASHBOARD } from "@/lib/daemonDashboard";
 import { useComponentCatalog, useComponentState } from "@/lib/useComponents";
 import { SandboxModuleOffCard } from "@/components/SandboxModuleOffCard";
 import type { ComponentsView } from "@/lib/componentState";
@@ -314,7 +315,7 @@ export function NodeCard({
       <p className="text-fg-3">
         {missingInBuild
           ? "SandHold is not part of this build."
-          : "The SandHold card runs in the daemon's dashboard: run `observer start` and open the dashboard it serves."}
+          : `SandHold unavailable - this dashboard runs without the SandHold service. ${OPEN_DAEMON_DASHBOARD}`}
       </p>
     );
   }

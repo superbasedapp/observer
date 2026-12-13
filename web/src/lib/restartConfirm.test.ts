@@ -1,24 +1,47 @@
 // Pins the daemon-restart question's copy (restartConfirm.ts) for each probe
 // outcome: what a restart does, the live proxy count, and, only when a
-// session is routing through the daemon, how to avoid a dropped request and
-// why the safe restart command runs from a terminal the daemon did not start.
+// session is routing through the daemon, whether it notices: with the proxy
+// socket handed over (L-168) it does not; without, a request may drop and
+// the dialog says how to avoid that. Also the Health card's one line
+// (restartCardNote, v1.49.2 N10).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { probeUnsavedLive, restartConfirmBody } from "./restartConfirm.ts";
+import { probeUnsavedLive, restartCardNote, restartConfirmBody } from "./restartConfirm.ts";
 
-test("a routed session gets the count, the between-turns advice and the shipped safe restart", () => {
-  const body = restartConfirmBody("This applies your pending config changes.", { available: true, proxy_recent_requests: 3 });
+test("a routed session on a daemon that hands its socket over is told it should not notice", () => {
+  const body = restartConfirmBody("This applies your pending config changes.", { available: true, proxy_recent_requests: 3, listener_handover: true });
   assert.equal(body[0], "This applies your pending config changes.");
   assert.match(body[1], /shuts down gracefully and starts again in place/);
   assert.match(body[2], /3 requests in the last minute/);
-  assert.match(body[2], /drops its in-flight proxy requests/);
+  assert.match(body[2], /keeps its port open across the restart/);
+  assert.match(body[2], /requests in flight finish first \(up to 30 seconds\)/);
+  assert.match(body[2], /new ones wait for the new process/);
+  assert.equal(body.length, 3);
+  assert.ok(!/drop/.test(body.join(" ")));
+});
+
+test("a routed session on a daemon that cannot hand over gets the drop, the advice and the route note", () => {
+  const body = restartConfirmBody("lead", { available: true, proxy_recent_requests: 3, listener_handover: false });
+  assert.match(body[2], /3 requests in the last minute/);
+  assert.match(body[2], /may drop a proxied request in flight/);
   assert.match(body[3], /restart between turns/);
-  assert.match(body[3], /does not take the proxy route off first/);
-  assert.match(body[3], /`observer service restart` does \(route off, restart, route on\)/);
-  // The command is never named without why it runs outside the daemon.
-  assert.match(body[3], /a terminal the daemon did not start, because it restarts the daemon from outside it/);
+  assert.match(body[3], /proxy routes it wrote come off until the new process answers and are put back then/);
+  // v1.49.2 N5: a stop leaves routes the organization maintains on, and all
+  // of them when the posture cannot be read (internal/service/stoproutes.go).
+  assert.match(body[3], /Routes your organization maintains on this machine stay on, as do all of them when that cannot be read\./);
+  // Retired claims: the dashboard restart takes routes off when it cannot
+  // hand over, and the service verb restarts the same way.
+  assert.ok(!body.join(" ").includes("does not take the proxy route off"));
+  assert.ok(!body.join(" ").includes("route off, restart, route on"));
   // The source checkout's script is never offered: users do not have it.
   assert.ok(!body.join(" ").includes("restart-daemon.sh"));
+});
+
+test("an older daemon that does not report the hand-over gets the drop and the advice only", () => {
+  const body = restartConfirmBody("lead", { available: true, proxy_recent_requests: 2 });
+  assert.match(body[2], /may drop a proxied request in flight/);
+  assert.equal(body[3], "To avoid that, restart between turns: the new process answers in about a second.");
+  assert.equal(body.length, 4);
 });
 
 test("one request is singular", () => {
@@ -62,4 +85,15 @@ test("probeUnsavedLive reports only routes that say live_unsaved, and ignores fa
     }),
     [],
   );
+});
+
+test("restartCardNote says what the restart does to the proxy", () => {
+  assert.match(restartCardNote({ available: true, listener_handover: true }), /keeps its port open: requests in flight finish first, and new ones wait/);
+  assert.match(restartCardNote({ available: true, listener_handover: false }), /cannot keep its proxy port open .* may drop/);
+  assert.equal(restartCardNote(null), "Restarts in place in about a second. A proxied request in flight may drop.");
+  assert.equal(restartCardNote({ available: true }), restartCardNote(null));
+  for (const st of [null, { available: true, listener_handover: true }, { available: true, listener_handover: false }]) {
+    // The old shorthand is gone: plain words, no "+" or "~".
+    assert.ok(!/[+~]/.test(restartCardNote(st)));
+  }
 });

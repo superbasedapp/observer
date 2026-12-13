@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 
@@ -175,4 +176,52 @@ func upstreamRan(ctx context.Context, tx pgx.Tx) (map[int]bool, error) {
 		return nil, fmt.Errorf("cloudserver/db.Migrate: probe upstream 0160: %w", err)
 	}
 	return map[int]bool{160: ran160}, nil
+}
+
+// RowsQuerier is the read surface MissingForkSteps accepts (a pool or a tx).
+type RowsQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// MissingForkSteps returns the fork-track steps this binary embeds that the
+// database's sbci_fork_migrations does not record, ascending (every step on
+// a database with no ledger yet). schema-check, serve and staff serve refuse
+// when it is not empty (v1.49.2 review S8): a process must never run
+// against a store that is missing a fork step it embeds, such as the link
+// and view-token tables of F006. serve and staff serve read the ledger as
+// their own roles through F006's read grant, so a store that never ran F006
+// answers permission denied here, which they refuse the same way.
+func MissingForkSteps(ctx context.Context, q RowsQuerier) ([]forktrack.Step, error) {
+	steps, err := forktrack.Steps(forkmigrations.Files)
+	if err != nil {
+		return nil, fmt.Errorf("cloudserver/db.MissingForkSteps: %w", err)
+	}
+	rows, err := q.Query(ctx, `SELECT version FROM sbci_fork_migrations`)
+	if err != nil {
+		if strings.Contains(err.Error(), "does not exist") {
+			return steps, nil
+		}
+		return nil, fmt.Errorf("cloudserver/db.MissingForkSteps: read sbci_fork_migrations: %w", err)
+	}
+	versions, err := pgx.CollectRows(rows, pgx.RowTo[int])
+	if err != nil {
+		if strings.Contains(err.Error(), "does not exist") {
+			return steps, nil
+		}
+		return nil, fmt.Errorf("cloudserver/db.MissingForkSteps: read sbci_fork_migrations: %w", err)
+	}
+	recorded := map[int]string{}
+	for _, v := range versions {
+		recorded[v] = forktrack.RecordApplied
+	}
+	return forktrack.Pending(steps, recorded), nil
+}
+
+// DescribeForkSteps names steps for an operator ("F006_telemetry_link_view.sql, ...").
+func DescribeForkSteps(steps []forktrack.Step) string {
+	names := make([]string, len(steps))
+	for i, s := range steps {
+		names[i] = s.File
+	}
+	return strings.Join(names, ", ")
 }

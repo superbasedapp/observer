@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -90,6 +91,11 @@ func TestPersonOnlyRoutesAreGuarded(t *testing.T) {
 		appendSelectionIfInactive(t, cfg, "terminals.sandbox")
 	}
 	mounted := map[string]bool{}
+	// notInBuild are the routes of a component this build does not offer
+	// (the minimal edition leaves terminals.sandbox out): the component gate
+	// answers every caller component_not_installed before the person check,
+	// so the route has no refusal to find.
+	notInBuild := map[string]bool{}
 	var found []string
 	for _, p := range personOnlyProbes {
 		for _, r := range p.routes(t, cfg) {
@@ -108,6 +114,11 @@ func TestPersonOnlyRoutesAreGuarded(t *testing.T) {
 			if rec.Code == http.StatusForbidden && strings.Contains(rec.Body.String(), "agent_initiated") {
 				found = append(found, r.Pattern)
 			}
+			var refusal struct{ Code, Detail string }
+			if rec.Code == http.StatusNotFound && json.Unmarshal(rec.Body.Bytes(), &refusal) == nil &&
+				refusal.Code == "component_not_installed" && !buildOffers(refusal.Detail) {
+				notInBuild[r.Pattern] = true
+			}
 		}
 	}
 	sort.Strings(found)
@@ -125,7 +136,7 @@ func TestPersonOnlyRoutesAreGuarded(t *testing.T) {
 		}
 	}
 	for pattern := range personOnlyExpected {
-		if mounted[pattern] && !seen[pattern] {
+		if mounted[pattern] && !notInBuild[pattern] && !seen[pattern] {
 			t.Errorf("%s is mounted but did not refuse an agent's request: the probe no longer reaches its refusal", pattern)
 		}
 	}

@@ -122,6 +122,10 @@ export function fixPlanNotes(plan: Pick<AssessFixPlan, "notes">): string[] {
 export const FIX_NEXT_WORDS =
   "Next you pick the agent. Unless you choose a clone or a sandbox, it edits files in this project's live folder. The New terminal dialog's choices apply: the agent, its model, where the work happens and any sandbox. With no sandbox chosen the agent runs on this machine with your access.";
 
+/** The sentence about a hosted sandbox: a box that works on an uploaded copy hands the agent's changes back only when the run ends, and the developer applies them from the run's own terminal (the Fix with an agent dialog of Code security says the same). */
+export const SANDBOX_RETURN_WORDS =
+  "In a sandbox that works on an uploaded copy, the agent's changes come back only when its run ends: when the agent is done, use Finish and bring the changes back on its terminal, then review the changes and apply them to your folder there.";
+
 /** The sentence about what is in the task and what the fix does not do. */
 export const FIX_TASK_WORDS =
   "The task is Observer's wording and the places listed above. Nothing the assessment's agent wrote as prose is in it. Nothing here changes the model or any finding: read the changes the agent makes before you keep them.";

@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  ACCEPT_AND_CREATE,
   AUTO_START_SECONDS,
   COUNTDOWN_ACTIONS,
   PROVIDER_NAME,
@@ -14,12 +15,14 @@ import {
   WORKOS_START_PATH,
   autoStarts,
   countdownText,
+  needsAcceptance,
   otherVariant,
   SIGNALS_TEXT,
   acceptanceText,
   signInErrorNotice,
   signOutDestination,
   signOutOutcome,
+  signUpLabel,
   signedInNotice,
   signedOut,
   startUrl,
@@ -64,9 +67,28 @@ test("each variant offers the other, and the sign-in page shows Create an accoun
   }
 });
 
-test("only the create-an-account entry leaves for the provider by itself", () => {
-  assert.equal(autoStarts("sign-up"), true);
-  assert.equal(autoStarts("sign-in"), false);
+test("only the create-an-account entry leaves for the provider by itself, and never when it records an acceptance", () => {
+  assert.equal(autoStarts("sign-up", false), true);
+  assert.equal(autoStarts("sign-in", false), false);
+  // v1.49.2 lead ruling: a new account's acceptance needs a click.
+  assert.equal(autoStarts("sign-up", true), false);
+  assert.equal(autoStarts("sign-in", true), false);
+});
+
+test("a sign-up records an acceptance when the server names documents or the list", () => {
+  const docs = [{ doc: "terms", version: "2026-12-03", title: "Terms of Service", url: "https://superbased.app/terms" }];
+  assert.equal(needsAcceptance(docs, "terms:2026-12-03"), true);
+  assert.equal(needsAcceptance(docs, null), true);
+  assert.equal(needsAcceptance([], "terms:2026-12-03"), true);
+  assert.equal(needsAcceptance([], null), false);
+  assert.equal(needsAcceptance([], ""), false);
+});
+
+test("a button that starts a sign-up carrying the acceptance says the person accepts", () => {
+  assert.equal(signUpLabel(true), ACCEPT_AND_CREATE);
+  assert.match(signUpLabel(true), /^Accept/);
+  assert.equal(signUpLabel(false), SIGN_IN_COPY["sign-up"].primary);
+  assert.doesNotMatch(signUpLabel(false), /Accept/);
 });
 
 test("the sign-up entry counts down ten seconds, naming where it goes", () => {
@@ -113,6 +135,17 @@ test("a sign-up start carries the accepted documents' list; a sign-in never does
   assert.equal(startUrl("sign-up", null, null), `${WORKOS_START_PATH}?screen_hint=sign-up`);
 });
 
+test("a sign-up start carries the page's nonce beside the list; a sign-in never does", () => {
+  const accept = "terms:2026-12-03,privacy:4";
+  assert.equal(
+    startUrl("sign-up", null, accept, "n0nce"),
+    `${WORKOS_START_PATH}?screen_hint=sign-up&accept=terms%3A2026-12-03%2Cprivacy%3A4&accept_nonce=n0nce`,
+  );
+  assert.equal(startUrl("sign-in", null, accept, "n0nce"), WORKOS_START_PATH);
+  // No list, no nonce: the nonce only ever rides with the documents.
+  assert.equal(startUrl("sign-up", null, null, "n0nce"), `${WORKOS_START_PATH}?screen_hint=sign-up`);
+});
+
 test("the acceptance line names each document with its version", () => {
   const docs = [
     { doc: "terms", version: "2026-12-03", title: "Terms of Service", url: "https://superbased.app/terms" },
@@ -123,7 +156,9 @@ test("the acceptance line names each document with its version", () => {
     "By creating an account you accept the Terms of Service (2026-12-03) and Privacy Policy (version 3).",
   );
   assert.equal(acceptanceText([]), "");
-  assert.match(SIGNALS_TEXT, /hashed network prefix/);
+  assert.match(SIGNALS_TEXT, /network prefix/);
+  // The prefix is kept and sent unhashed: the copy must not say hashed.
+  assert.doesNotMatch(SIGNALS_TEXT, /hash/i);
   assert.match(SIGNALS_TEXT, /browser family/);
   assert.match(SIGNALS_TEXT, /90 days/);
   assert.match(SIGNALS_TEXT, /free-trial abuse/);
@@ -131,7 +166,7 @@ test("the acceptance line names each document with its version", () => {
 
 test("a sign-up refused for want of the acceptance explains the step", () => {
   const n = signInErrorNotice("?signin_error=acceptance_required");
-  assert.match(n?.body ?? "", /Create an account/);
+  assert.match(n?.body ?? "", new RegExp(ACCEPT_AND_CREATE));
 });
 
 // --- sign-out (PORTAL-LOGOUT-1) ---------------------------------------------

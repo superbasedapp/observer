@@ -144,7 +144,10 @@ var personalPlaneRoutes = []personalPlaneRoute{
 	{"POST /v1/connect/requests", routeKept},
 	{"GET /v1/connect/requests/{id}", routeKept},
 	// Private fork: the pseudonymous usage-telemetry lane (telemetry.go) is
-	// keyed by an install, not the personal plane, so it serves in both modes.
+	// keyed by an install, not the personal plane, so it serves in both modes
+	// (while SBCI_TELEMETRY_LANE=1 mounts it): the device lane, linked
+	// machines (telemetry_link.go) and a person's own view with a view token
+	// (telemetry_view.go).
 	{"POST /v1/telemetry/exchange", routeKept},
 	{"GET /v1/telemetry/config", routeKept},
 	{"POST /v1/telemetry/ingest", routeKept},
@@ -152,6 +155,26 @@ var personalPlaneRoutes = []personalPlaneRoute{
 	{"GET /v1/telemetry/me", routeKept},
 	{"DELETE /v1/telemetry/me", routeKept},
 	{"POST /v1/telemetry/revoke", routeKept},
+	{"GET /v1/telemetry/link", routeKept},
+	{"POST /v1/telemetry/link", routeKept},
+	{"POST /v1/telemetry/link/join", routeKept},
+	{"DELETE /v1/telemetry/link", routeKept},
+	{"DELETE /v1/telemetry/link/machines/{install}", routeKept},
+	{"POST /v1/link/view", routeKept},
+	{"GET /v1/telemetry/view-tokens", routeKept},
+	{"POST /v1/telemetry/view-tokens", routeKept},
+	{"DELETE /v1/telemetry/view-tokens", routeKept},
+	{"DELETE /v1/telemetry/view-tokens/{id}", routeKept},
+	{"GET /v1/me/telemetry/scope", routeKept},
+	{"GET /v1/me/telemetry/overview", routeKept},
+	{"GET /v1/me/telemetry/models", routeKept},
+	{"GET /v1/me/telemetry/errors", routeKept},
+	{"GET /v1/me/telemetry/events", routeKept},
+	{"GET /v1/me/telemetry/compare", routeKept},
+	{"GET /v1/me/telemetry/export", routeKept},
+	{"GET /v1/me/telemetry/tokens", routeKept},
+	{"DELETE /v1/me/telemetry/tokens/{id}", routeKept},
+	{"DELETE /v1/me/telemetry/token", routeKept},
 	// The sealed cloud-session relay, node side (relay.go; CCP-C, ledger
 	// CCPLUG-3): the owner's device registers, reads, revokes, pulls and acks
 	// its inbox with its device credential. It is a live surface of its own,

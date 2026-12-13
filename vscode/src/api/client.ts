@@ -4,6 +4,8 @@
 // directly. Uses the global `fetch` (Node >= 18 — VS Code 1.90+ ships
 // Node 20).
 
+import { randomBytes } from 'node:crypto';
+
 import type { AppsStatusLite, EnableReportLite } from '../apps-internals';
 import type { ComponentsStateLite } from '../components-internals';
 import type { SecurityEditorResponse } from '../security-internals';
@@ -258,11 +260,23 @@ export class Client {
     return this.postTelemetry('/api/telemetry/consent', { tier: 'off' });
   }
 
+  /**
+   * postTelemetry posts to a telemetry card route with the dashboard's
+   * double-submit confirm token, which every telemetry write checks (TEL-S7):
+   * the same fresh token in the X-Observer-Confirm header and the
+   * sb_remote_confirm cookie, as the CLI's dashboard client sends it. The
+   * daemon compares the two; it issues nothing to check against.
+   */
   private async postTelemetry(path: string, body: unknown): Promise<boolean> {
+    const token = randomBytes(32).toString('hex');
     try {
       const res = await this.fetchWithTimeout(this.url(path), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Observer-Confirm': token,
+          Cookie: `sb_remote_confirm=${token}`,
+        },
         body: JSON.stringify(body),
       });
       return res.ok;

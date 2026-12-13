@@ -40,19 +40,23 @@ export const BOX_SANDBOXES_LINK = "Open Hosted sandboxes";
 
 /**
  * BOX_FIX is, for each closed refusal code of the plan or of the card's own "disabled" reason that has a place to fix it, where that is:
- * the switch in Settings, or the hosted sandboxes in Terminals. A code the table does not hold has no link (the reason's own words are
- * all there is). Table-driven so a new code is one row.
+ * the switch in Settings, the box isolation setting, or the hosted sandboxes in Terminals. A code the table does not hold has no link (the
+ * reason's own words are all there is). Table-driven so a new code is one row.
  */
-export const BOX_FIX: Readonly<Record<string, "setting" | "sandboxes">> = {
+export const BOX_FIX: Readonly<Record<string, BoxFix>> = {
   box_off: "setting",
   box_no_sandbox: "sandboxes",
   box_not_connected: "sandboxes",
   box_sandbox_ineligible: "sandboxes",
   box_unknown_sandbox: "sandboxes",
+  box_iso_below_min: "isolation",
 };
 
-/** boxFixFor is where a plan's or a card's refusal code is fixed: "setting", "sandboxes", or "" when it has no place of its own. */
-export function boxFixFor(code: string | undefined): "setting" | "sandboxes" | "" {
+/** Where a refusal is fixed. */
+export type BoxFix = "setting" | "isolation" | "sandboxes";
+
+/** boxFixFor is where a plan's or a card's refusal code is fixed: "setting", "isolation", "sandboxes", or "" when it has no place of its own. */
+export function boxFixFor(code: string | undefined): BoxFix | "" {
   return (code ? BOX_FIX[code] : undefined) ?? "";
 }
 
@@ -79,6 +83,8 @@ export type BoxStepRow = {
   runs: boolean;
   /** Why a selected step will not run. */
   reason?: string;
+  /** The guided install that would put the step's program on this machine (opengrep, trivy, nuclei, osv-scanner), when one applies. */
+  install?: string;
 };
 
 /** One sandbox row the plan weighed. */
@@ -207,6 +213,8 @@ export type BoxPlan = {
   extra_hosts?: BoxExtraHosts;
   /** The settings let a box fetch a repository at all. */
   remote_clone_allowed?: boolean;
+  /** The app scan's start command and port guessed from the project's own files (absent when none was found). */
+  app?: BoxAppSuggestion;
   /** The sentences the person ticks (present only for a plan the rules accept). */
   consent: string[];
   settings: BoxSettings;
@@ -243,6 +251,29 @@ export type BoxForm = {
 };
 
 export const BOX_FORM_EMPTY: BoxForm = { steps: null, subdir: "", sandbox: "" };
+
+/** A guessed start command and port, and where they came from in words. */
+export type BoxAppSuggestion = { start?: string; port?: number; from?: string };
+
+/**
+ * boxAppPrefill is what to put in the app scan's two fields from the plan's guess: a field the person has not typed in (still empty,
+ * or still the value an earlier guess put there) takes the new guess; a field they typed in is left alone. null when nothing changes.
+ */
+export function boxAppPrefill(
+  form: Pick<BoxForm, "appStart" | "appPort">,
+  app: BoxAppSuggestion | undefined,
+  last: BoxAppSuggestion | undefined,
+): Partial<BoxForm> | null {
+  if (!app) return null;
+  const out: Partial<BoxForm> = {};
+  const start = (app.start ?? "").trim();
+  const port = app.port ? String(app.port) : "";
+  const lastPort = last?.port ? String(last.port) : "";
+  const untouched = (v: string | undefined, prev: string) => (v ?? "").trim() === "" || (prev !== "" && v === prev);
+  if (start !== "" && form.appStart !== start && untouched(form.appStart, (last?.start ?? "").trim())) out.appStart = start;
+  if (port !== "" && form.appPort !== port && untouched(form.appPort, lastPort)) out.appPort = port;
+  return Object.keys(out).length > 0 ? out : null;
+}
 
 /** The model review step's id. */
 export const BOX_REVIEW_STEP = "review";
@@ -363,9 +394,26 @@ export type BoxRun = {
   findings: number;
   unwritable?: number;
   checkpoint_lost?: boolean;
+  /** Set when files of a fetched repository were not unpacked: the assessment is incomplete. */
+  unscanned?: BoxUnscanned;
   started_at: string;
   ended_at?: string;
 };
+
+/** One file of a fetched repository that was not unpacked: its name, spelled out by the server (never raw), and why in words. */
+export type BoxUnscannedFile = { name: string; why: string };
+
+/**
+ * The files of a fetched repository that were not unpacked because of their names, so no step read them. `total` is every one;
+ * `files` the first ones by name; `words` the sentence that says the assessment is incomplete; `note` says when the list holds fewer than `total`.
+ */
+export type BoxUnscanned = { total: number; words: string; note?: string; files: BoxUnscannedFile[] };
+
+/** boxUnscannedOf is the run's incomplete-assessment part, or null for a run with none (nothing is shown for it). */
+export function boxUnscannedOf(b: Pick<BoxRun, "unscanned">): BoxUnscanned | null {
+  const u = b.unscanned;
+  return u && u.total > 0 ? u : null;
+}
 
 // ---- the plan's request ----
 
@@ -737,7 +785,8 @@ export function boxEndLine(b: BoxRun): string {
   const found = boxFoundLine(b);
   const tail = b.unwritable && b.unwritable > 0 ? ` ${boxCount(b.unwritable)} could not be written to the result files.` : "";
   const lost = b.checkpoint_lost ? " The checkpoint was too large to keep, so a daemon that stopped mid-run could not have reported the steps already done." : "";
-  return `${why} ${found}${tail}${lost}`;
+  const incomplete = boxUnscannedOf(b) ? " The assessment is incomplete." : "";
+  return `${why} ${found}${tail}${lost}${incomplete}`;
 }
 
 /** The closed words of a step's status for its pill (secassess.BoxStatus; a test pins the two). */

@@ -61,6 +61,7 @@ type AvailabilityVerdict struct {
 var deliveryOutcomes = map[Action]DeliveryOutcome{
 	ActionAck:             DeliveryInForce,
 	ActionRetry:           DeliveryRetry,
+	ActionRetrySoon:       DeliveryRetry,
 	ActionRetryNewRequest: DeliveryRetry,
 	ActionWaitlist:        DeliveryRetry,
 	ActionPark:            DeliveryRefused,

@@ -3,7 +3,11 @@
 // and SBXSETUP-2 in docs/security.md): the pinned download of a sandbox
 // host tool's vendor release asset (sandbox installation lifecycle plan
 // sections 3.5 and 8, decision O2=B). Today that is the Cloud Hypervisor
-// static binary named by internal/sandboxsetup's pin table.
+// static binary named by internal/sandboxsetup's pin table, and the pinned
+// nuclei release zip the box assessment's app scan runs inside a run box
+// (internal/secengine's pin; cmd/observer/security_assess_box_nuclei_get.go,
+// gated on a person's Install in the box dialog or `observer security assess
+// box install-nuclei`, never on a managed node).
 //
 // What it does, and nothing else:
 //

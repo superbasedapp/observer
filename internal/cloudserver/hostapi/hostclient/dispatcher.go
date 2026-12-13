@@ -46,6 +46,11 @@ type Transport interface {
 // of them is not available yet (the row is retried, not parked). An error
 // that is (or wraps) a *ResolveError names its reason in the row's error
 // class ("not_sent:resolve:<reason>"); any other error is "not_sent:resolve".
+// A *ResolveError marked RetrySoon is due again after
+// hostapi.SoonRetryDelay. The resolver runs inside the row's lease, between
+// placement and the send, so whatever it does must fit in the lease beside
+// the request's own timeout: the production resolver may sign the org's
+// first document, bounded by entitlementwork.FirstIssueTimeout.
 type CreateResolver interface {
 	// ResolveCreate resolves the extras for orgID.
 	ResolveCreate(ctx context.Context, orgID string) (hostapi.CreateExtras, error)
@@ -137,6 +142,7 @@ type DispatchStats struct {
 var resultFor = map[hostapi.Action]store.OrgOutboxResult{
 	hostapi.ActionAck:             store.OutboxResultAcked,
 	hostapi.ActionRetry:           store.OutboxResultRetry,
+	hostapi.ActionRetrySoon:       store.OutboxResultRetry,
 	hostapi.ActionRetryNewRequest: store.OutboxResultRetry,
 	hostapi.ActionWaitlist:        store.OutboxResultRetry,
 	hostapi.ActionPark:            store.OutboxResultParked,
@@ -199,7 +205,7 @@ func (d *Dispatcher) attempt(ctx context.Context, row store.ClaimedOrgIntent) ho
 	if hostapi.NeedsCreateExtras(q.Verb) {
 		x, err := d.resolver.ResolveCreate(ctx, row.OrgID)
 		if err != nil {
-			return hostapi.Judge(q, hostapi.Answer{Kind: hostapi.AnswerNotSent, Reason: resolveReason(err)})
+			return hostapi.Judge(q, hostapi.Answer{Kind: hostapi.AnswerNotSent, Reason: resolveReason(err), Soon: resolveSoon(err)})
 		}
 		extras = x
 	}

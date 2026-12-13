@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/applane"
 	"github.com/marmutapp/superbased-observer/internal/models"
@@ -552,9 +553,12 @@ func clearUpstreamHeaders(h http.Header) {
 // relay is teeStream exactly. After an abort the upstream read stops, as
 // the org gateway's does; upstreamDone reports whether the upstream body
 // was read to its end (it is true for an unguarded stream that ended).
-func (p *Proxy) teeStreamGuarded(ctx context.Context, w http.ResponseWriter, body io.Reader, rl *outputRelay) (captured []byte, upstreamDone bool) {
+// firstChunkAt is teeStream's: the first upstream body bytes' arrival,
+// whatever the guard then released.
+func (p *Proxy) teeStreamGuarded(ctx context.Context, w http.ResponseWriter, body io.Reader, rl *outputRelay) (captured []byte, upstreamDone bool, firstChunkAt time.Time) {
 	if rl == nil {
-		return p.teeStream(ctx, w, body), true
+		captured, firstChunkAt = p.teeStream(ctx, w, body)
+		return captured, true, firstChunkAt
 	}
 	const maxStreamBufferBytes = 4 * 1024 * 1024
 	captured = make([]byte, 0, 4*1024)
@@ -562,24 +566,27 @@ func (p *Proxy) teeStreamGuarded(ctx context.Context, w http.ResponseWriter, bod
 	for {
 		if ctx.Err() != nil {
 			rl.cut()
-			return captured, false
+			return captured, false, firstChunkAt
 		}
 		n, err := body.Read(chunk)
 		if n > 0 {
+			if firstChunkAt.IsZero() {
+				firstChunkAt = p.now()
+			}
 			if len(captured) < maxStreamBufferBytes {
 				captured = append(captured, chunk[:min(n, maxStreamBufferBytes-len(captured))]...)
 			}
 			if rl.chunk(chunk[:n]) {
-				return captured, false
+				return captured, false, firstChunkAt
 			}
 		}
 		if err == io.EOF {
 			rl.finish()
-			return captured, true
+			return captured, true, firstChunkAt
 		}
 		if err != nil {
 			rl.cut()
-			return captured, false
+			return captured, false, firstChunkAt
 		}
 	}
 }

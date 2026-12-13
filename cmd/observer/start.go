@@ -117,14 +117,8 @@ func newStartCmd() *cobra.Command {
 			// concurrent subprocesses and only the daemon should write.
 			// Fail-open: a migration error never blocks startup.
 			if migPath, perr := config.ResolveGlobalPath(configPath); perr == nil {
-				if mres, merr := config.MigrateFile(migPath); merr != nil {
-					fmt.Fprintf(cmd.ErrOrStderr(), "WARN config auto-migrate failed for %s: %v (continuing)\n", migPath, merr)
-				} else if mres.Skipped {
-					fmt.Fprintf(cmd.ErrOrStderr(), "WARN config auto-migrate skipped %s: %s\n", migPath, mres.SkipReason)
-				} else if mres.Migrated {
-					fmt.Fprintf(cmd.ErrOrStderr(), "migrated config %s (schema %d → %d, %d change(s)); backup at %s.bak\n",
-						migPath, mres.FromVersion, mres.ToVersion, len(mres.Changes), migPath)
-				}
+				mres, merr := config.MigrateFile(migPath)
+				reportAutoMigrate(cmd.ErrOrStderr(), migPath, mres, merr)
 			}
 
 			// Review C156-04 (T-354): a managed node that enrolled before a
@@ -992,6 +986,7 @@ func newStartCmd() *cobra.Command {
 					return err
 				}
 				defer surfaces.close()
+				surfaces.noteComponents(comps)
 				// The sandbox posture aggregate (sandbox plan v2 section 8.4):
 				// the org push composes it only while the Sandboxes and VMs
 				// module is active and a prober exists.
@@ -1300,6 +1295,7 @@ func newStartCmd() *cobra.Command {
 					return err
 				}
 				defer surfaces.close()
+				surfaces.noteComponents(comps)
 				// Same governance identity loader as the dashboard branch:
 				// even with no dashboard to govern, the node must still
 				// report a truthful node.governance effective-state row.

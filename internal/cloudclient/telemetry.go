@@ -38,10 +38,15 @@ type TelemetryOptions struct {
 	// BaseURL is the cloud origin (https://cloud.superbased.app).
 	BaseURL string
 	// Cred holds the device key (shared with the account plane; created on
-	// first use exactly like cloudclient.New does).
-	Cred       cloudcred.Store
-	HTTPClient *http.Client
-	Clock      func() time.Time
+	// first use exactly like cloudclient.New does). The lane signs with a key
+	// derived from it (telemetryDevice), never with the device key itself.
+	Cred cloudcred.Store
+	// LegacyDeviceKey signs with the device key itself, as v1.49.1 and
+	// earlier did. Only for removing what such an install sent: the caller
+	// pairs it with WithoutTelemetryCreate so it can never register anew.
+	LegacyDeviceKey bool
+	HTTPClient      *http.Client
+	Clock           func() time.Time
 }
 
 // TelemetryClient is the pseudonymous baseline-telemetry lane (telemetry plan
@@ -100,8 +105,30 @@ func (c TelemetryServerConfig) Has(feature string) bool {
 	return false
 }
 
+// noCreateKey marks a context whose telemetry exchanges must not create an
+// install server-side.
+type noCreateKey struct{}
+
+// WithoutTelemetryCreate returns ctx marked so that a telemetry exchange made
+// under it asks the server not to register this machine (no_create). An
+// own-data action (read, delete, revoke, link, view) uses it, so asking about
+// your data never creates the record it asks about (v1.49.2 N1): a server that
+// holds nothing answers 404 not_registered.
+func WithoutTelemetryCreate(ctx context.Context) context.Context {
+	return context.WithValue(ctx, noCreateKey{}, true)
+}
+
+func telemetryNoCreate(ctx context.Context) bool {
+	v, _ := ctx.Value(noCreateKey{}).(bool)
+	return v
+}
+
+// TelemetryNotRegisteredCode is the server's error code for a no_create
+// exchange of a key it holds no install for.
+const TelemetryNotRegisteredCode = "not_registered"
+
 // NewTelemetry builds the telemetry lane client, loading (or creating) the
-// device key.
+// device key and deriving the telemetry key from it.
 func NewTelemetry(opts TelemetryOptions) (*TelemetryClient, error) {
 	if strings.TrimSpace(opts.BaseURL) == "" {
 		return nil, fmt.Errorf("cloudclient.NewTelemetry: BaseURL is required")
@@ -112,6 +139,11 @@ func NewTelemetry(opts TelemetryOptions) (*TelemetryClient, error) {
 	dev, err := loadOrCreateDevice(opts.Cred)
 	if err != nil {
 		return nil, fmt.Errorf("cloudclient.NewTelemetry: %w", err)
+	}
+	if !opts.LegacyDeviceKey {
+		if dev, err = telemetryDevice(dev); err != nil {
+			return nil, fmt.Errorf("cloudclient.NewTelemetry: %w", err)
+		}
 	}
 	c := &TelemetryClient{
 		baseURL: strings.TrimRight(opts.BaseURL, "/"),
@@ -129,23 +161,30 @@ func NewTelemetry(opts TelemetryOptions) (*TelemetryClient, error) {
 	return c, nil
 }
 
-// DeviceThumbprint is the device key's thumbprint (the install id derives from it).
+// DeviceThumbprint is the thumbprint of the key this lane signs with (the
+// install id derives from it): the derived telemetry key, or the device key
+// itself for a LegacyDeviceKey client.
 func (c *TelemetryClient) DeviceThumbprint() string { return c.dev.thumbprint }
 
 // Exchange signs a fresh nonce and mints a telemetry token. The server creates
-// the install on first sight; the returned install id is derived from the
-// device thumbprint.
+// the install on first sight, unless ctx carries WithoutTelemetryCreate (then
+// a key it does not hold answers 404 not_registered); the returned install id
+// is derived from the key's thumbprint.
 func (c *TelemetryClient) Exchange(ctx context.Context) (TelemetryExchangeResult, error) {
 	var nr nonceResponse
 	if err := c.doJSON(ctx, http.MethodGet, "/v1/auth/nonce", nil, "", &nr); err != nil {
 		return TelemetryExchangeResult{}, fmt.Errorf("cloudclient: telemetry nonce: %w", err)
 	}
 	sig := ed25519.Sign(c.dev.priv, TelemetrySigningInput(nr.Nonce, c.dev.pub))
-	body, _ := json.Marshal(map[string]string{
+	req := map[string]any{
 		"device_public_key": b64.EncodeToString(c.dev.pub),
 		"nonce":             nr.Nonce,
 		"signature":         base64.RawURLEncoding.EncodeToString(sig),
-	})
+	}
+	if telemetryNoCreate(ctx) {
+		req["no_create"] = true
+	}
+	body, _ := json.Marshal(req)
 	var res TelemetryExchangeResult
 	if err := c.doJSON(ctx, http.MethodPost, "/v1/telemetry/exchange", body, "", &res); err != nil {
 		return TelemetryExchangeResult{}, fmt.Errorf("cloudclient: telemetry exchange: %w", err)

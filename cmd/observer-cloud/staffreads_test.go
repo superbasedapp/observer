@@ -29,6 +29,10 @@ func TestStaffReadVerbs(t *testing.T) {
 		{[]string{"orgs", "show", "o-1"}, "/staff/api/orgs/o-1"},
 		{[]string{"orgs", "components", "o-1"}, "/staff/api/orgs/o-1/components"},
 		{[]string{"assistant"}, "/staff/api/assistant"},
+		{[]string{"telemetry", "overview", "--from", "2026-09-01", "--to", "2026-09-30"}, "/staff/api/telemetry/overview?from=2026-09-01&to=2026-09-30"},
+		{[]string{"telemetry", "models"}, "/staff/api/telemetry/models"},
+		{[]string{"telemetry", "errors", "--install", "inst-0123456789ab"}, "/staff/api/telemetry/errors?install=inst-0123456789ab"},
+		{[]string{"telemetry", "install", "--install", "inst-0123456789ab", "--event", "error"}, "/staff/api/telemetry/install?event=error&install=inst-0123456789ab"},
 	}
 	if len(cases) != len(staffReadVerbs) {
 		t.Fatalf("%d cases for %d verbs", len(cases), len(staffReadVerbs))

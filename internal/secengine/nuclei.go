@@ -3,11 +3,13 @@ package secengine
 // nuclei.go is the pin of the app scanner the box assessment's phase 3 uses
 // (W2): nuclei, run INSIDE the run box against the app started there, with its
 // update check and its out-of-band server switched off. The package stays pure:
-// this file holds only the pin and the closed flag list. A person puts the pinned
-// release zip on this machine (no Observer code downloads it), `observer security
-// assess box install-nuclei` checks the zip against the digest below and unpacks
-// the one program, and the box assessment uploads that program and checks its
-// digest again in the box.
+// this file holds only the pin and the closed flag list. The pinned release zip
+// reaches this machine on a person's action only: the box dialog's Install or
+// `observer security assess box install-nuclei` downloads it through sandbox
+// setup's egress lane (sandbox.setup.net), or the command takes a zip the person
+// downloaded (--zip). Either way the zip is checked against the size and digest
+// below before the one program is unpacked, and the box assessment uploads that
+// program and checks its digest again in the box.
 
 // The nuclei release Observer is pinned to.
 const (
@@ -31,8 +33,8 @@ const (
 	nucleiReleaseBase           = "https://github.com/projectdiscovery/nuclei/releases/download/v"
 )
 
-// NucleiURL is where the pinned zip is published (shown to the person; Observer
-// never fetches it).
+// NucleiURL is where the pinned zip is published: shown to the person, and the
+// URL the guided download fetches on their action.
 func NucleiURL() string { return nucleiReleaseBase + NucleiVersion + "/" + NucleiAsset }
 
 // NucleiFlags is the closed set of flags every box run passes beside the target,

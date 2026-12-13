@@ -218,6 +218,28 @@ func (s *Store) PendingSignupRecord(ctx context.Context, accountID string, now t
 	return out, true, nil
 }
 
+// SweepExpiredSignupRecords deletes every queued sign-up record older than
+// SignupSignalRetention, across accounts (cloud migration 0171,
+// sbci_sweep_signup_outbox; fork review CLD-4). PendingSignupRecord drops an
+// account's own expired record at its next sign-in; this pass covers the
+// accounts that never sign in again, so no network prefix outlives the 90
+// days the sign-up page names. The window is the SQL function's, and it
+// never ages a row out on a time later than the database's clock. Returns
+// how many records it deleted (a count only).
+func (s *Store) SweepExpiredSignupRecords(ctx context.Context, now time.Time) (int64, error) {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	var n int64
+	err := s.WithSystem(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT sbci_sweep_signup_outbox($1)`, now).Scan(&n)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("cloudserver/store.SweepExpiredSignupRecords: %w", err)
+	}
+	return n, nil
+}
+
 // ClearSignupRecord deletes the account's queued sign-up record (sent, or
 // refused for good).
 func (s *Store) ClearSignupRecord(ctx context.Context, accountID string) error {

@@ -281,7 +281,7 @@ func BlockedWords(e EngineID, reason, goos, goarch string) string {
 	case BlockNoVendorRelease:
 		return eng.Title + " " + eng.TestedVersion + " publishes no release binaries, so there is nothing to install from the vendor; install it yourself, it then runs labelled unverified on an individual node (" + reason + ")"
 	case BlockManagedNoMirror:
-		return "this is a managed node: its engine comes only from the org mirror, and the managed pull in force does not name it (" + reason + ")"
+		return secengine.ManagedNoMirrorWords + " (" + reason + ")"
 	case BlockSourceNotAllowed:
 		return "the org's floors do not allow this source for scanners (" + reason + ")"
 	case BlockPinOwed:

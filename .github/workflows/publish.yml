@@ -294,7 +294,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.npm == 'true' || needs.plan.outputs.sdk == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # publish-npm.sh waits and tries a package again when its publish fails
+    # (a Sigstore outage, D2-12): up to about eight minutes a package.
+    timeout-minutes: 60
     environment:
       name: npm
       url: https://www.npmjs.com/package/@superbased/observer
@@ -496,6 +498,9 @@ jobs:
     permissions:
       contents: read   # read the release and this checkout
       id-token: write  # PyPI trusted publishing and attestations (OIDC)
+    outputs:
+      # failure: the upload step failed and pypi_retry tries again.
+      upload: ${{ steps.pypi_upload.outcome }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -540,6 +545,121 @@ jobs:
 
       - name: Upload superbased-observer to PyPI (trusted publishing)
         id: pypi_upload
+        # A failure here (most often a Sigstore or PyPI outage) hands the
+        # upload to the pypi_retry job: the action does not support a second
+        # run in one job. Nothing reaches PyPI without its attestation: the
+        # action signs every file before it uploads any.
+        continue-on-error: true
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          packages-dir: publish-dist/observer/
+          # A re-run skips the files PyPI already has (PyPI never replaces
+          # a file, and keeps the first upload's bytes).
+          skip-existing: true
+          attestations: true
+          print-hash: true
+
+      - name: Hand the upload to the second attempt
+        id: pypi_handoff
+        if: steps.pypi_upload.outcome == 'failure'
+        run: |
+          echo "::warning::the superbased-observer upload failed; the pypi_retry job tries again after a wait. Nothing was uploaded without its attestation."
+          echo "The superbased-observer upload failed in this job; the \`pypi_retry\` job tries again after a wait." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Manual fallback
+        id: pypi_fallback
+        if: failure()
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          TAG="${TAG:-<tag>}"
+          {
+            echo "## PyPI upload of superbased-observer did not complete for ${TAG}"
+            echo ""
+            echo "The log above names the refusal. Common causes: the project has no trusted publisher for this repository, \`publish.yml\` and environment \`pypi\`, or the \`pypi\` environment's protection rules stopped the job."
+            echo ""
+            echo "Fix the cause and re-run this workflow (\`gh workflow run publish.yml --repo ${GITHUB_REPOSITORY} -f tag=${TAG}\`): files PyPI already has are skipped. Or upload the SAME files by hand with twine and a PyPI API token scoped to superbased-observer, made for this upload and deleted right after it (a hand upload carries no attestation):"
+            echo ""
+            echo '```bash'
+            echo "gh release download ${TAG} --repo ${GITHUB_REPOSITORY} --pattern 'superbased_observer-*.whl' --pattern 'SHA256SUMS*'"
+            echo "sha256sum -c --ignore-missing SHA256SUMS"
+            echo "python3 -m pip install twine"
+            echo "twine upload --skip-existing superbased_observer-*.whl"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  pypi_retry:
+    name: publish superbased-observer to PyPI (second attempt)
+    # The upload in pypi failed: one more attempt after a wait (bounded:
+    # this job does not chain further). A failure here fails the run, and
+    # re-running failed jobs runs this job again; files PyPI already has
+    # are skipped. With a required reviewer on environment pypi this job
+    # asks for its own approval.
+    needs: [plan, pypi]
+    if: ${{ !cancelled() && needs.pypi.outputs.upload == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: pypi
+      url: https://pypi.org/project/superbased-observer/
+    permissions:
+      contents: read   # read the release and this checkout
+      id-token: write  # PyPI trusted publishing and attestations (OIDC)
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Wait before the second attempt
+        id: pypi_retry_wait
+        env:
+          # Seconds; a transient Sigstore (Rekor) or PyPI fault has
+          # usually cleared by then.
+          WAIT: "300"
+        run: |
+          set -euo pipefail
+          echo "::notice::the first superbased-observer upload failed; trying again in ${WAIT}s"
+          sleep "${WAIT}"
+
+      - name: Download the wheels and SHA256SUMS from the release
+        id: pypi_retry_fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          # Inside the workspace: the upload action runs in a container that
+          # sees only the workspace. The wheels get a directory of their own,
+          # because the action uploads a whole directory.
+          work="${GITHUB_WORKSPACE}/publish-dist"
+          mkdir -p "${work}/observer"
+          cd "${work}"
+          pats=(--pattern SHA256SUMS --pattern 'superbased_observer-*.whl')
+          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' > assets.txt
+          if grep -qx 'SHA256SUMS.sig' assets.txt; then
+            pats+=(--pattern SHA256SUMS.sig)
+          fi
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir . "${pats[@]}"
+          rm -f assets.txt
+          shopt -s nullglob
+          for f in superbased_observer-*.whl; do mv "${f}" observer/; done
+          obs=(observer/*)
+          if [ "${#obs[@]}" -ne 5 ]; then
+            echo "::error::downloaded ${#obs[@]} superbased-observer wheels, want 5"
+            exit 1
+          fi
+          ls -lR
+
+      - name: Verify the wheels against SHA256SUMS and its vendor signature
+        id: pypi_retry_verify
+        run: |
+          set -euo pipefail
+          cd "${GITHUB_WORKSPACE}/publish-dist"
+          files=(observer/*)
+          bash "${GITHUB_WORKSPACE}/scripts/publish-verify.sh" . "${files[@]}"
+
+      - name: Upload superbased-observer to PyPI (trusted publishing)
+        id: pypi_retry_upload
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
         with:
           packages-dir: publish-dist/observer/
@@ -550,7 +670,7 @@ jobs:
           print-hash: true
 
       - name: Manual fallback
-        id: pypi_fallback
+        id: pypi_retry_fallback
         if: failure()
         env:
           TAG: ${{ needs.plan.outputs.tag }}
@@ -587,6 +707,9 @@ jobs:
     permissions:
       contents: read   # read the release and this checkout
       id-token: write  # PyPI trusted publishing and attestations (OIDC)
+    outputs:
+      # failure: the upload step failed and pypi_sdk_retry tries again.
+      upload: ${{ steps.pypi_sdk_upload.outcome }}
     steps:
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
         with:
@@ -630,6 +753,120 @@ jobs:
 
       - name: Upload superbased-sdk to PyPI (trusted publishing)
         id: pypi_sdk_upload
+        # A failure here (most often a Sigstore or PyPI outage) hands the
+        # upload to the pypi_sdk_retry job: the action does not support a second
+        # run in one job. Nothing reaches PyPI without its attestation: the
+        # action signs every file before it uploads any.
+        continue-on-error: true
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        with:
+          packages-dir: publish-dist/sdk/
+          skip-existing: true
+          attestations: true
+          print-hash: true
+
+      - name: Hand the upload to the second attempt
+        id: pypi_sdk_handoff
+        if: steps.pypi_sdk_upload.outcome == 'failure'
+        run: |
+          echo "::warning::the superbased-sdk upload failed; the pypi_sdk_retry job tries again after a wait. Nothing was uploaded without its attestation."
+          echo "The superbased-sdk upload failed in this job; the \`pypi_sdk_retry\` job tries again after a wait." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Manual fallback
+        id: pypi_sdk_fallback
+        if: failure()
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          SDK_VERSION: ${{ needs.plan.outputs.sdk_version }}
+        run: |
+          TAG="${TAG:-<tag>}"
+          SDK_VERSION="${SDK_VERSION:-<x.y.z>}"
+          {
+            echo "## PyPI upload of superbased-sdk did not complete for ${TAG}"
+            echo ""
+            echo "The log above names the refusal. Common causes: the project has no trusted publisher for this repository, \`publish.yml\` and environment \`pypi\`, or the \`pypi\` environment's protection rules stopped the job."
+            echo ""
+            echo "Fix the cause and re-run this workflow (\`gh workflow run publish.yml --repo ${GITHUB_REPOSITORY} -f tag=${TAG}\`): files PyPI already has are skipped. Or upload the SAME files by hand with twine and a PyPI API token scoped to superbased-sdk, made for this upload and deleted right after it (a hand upload carries no attestation):"
+            echo ""
+            echo '```bash'
+            echo "gh release download ${TAG} --repo ${GITHUB_REPOSITORY} --pattern 'superbased_sdk-*' --pattern 'SHA256SUMS*'"
+            echo "sha256sum -c --ignore-missing SHA256SUMS"
+            echo "python3 -m pip install twine"
+            echo "twine upload --skip-existing superbased_sdk-${SDK_VERSION}-py3-none-any.whl superbased_sdk-${SDK_VERSION}.tar.gz"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  pypi_sdk_retry:
+    name: publish superbased-sdk to PyPI (second attempt)
+    # The upload in pypi_sdk failed: one more attempt after a wait (bounded:
+    # this job does not chain further). A failure here fails the run, and
+    # re-running failed jobs runs this job again; files PyPI already has
+    # are skipped. With a required reviewer on environment pypi this job
+    # asks for its own approval.
+    needs: [plan, pypi_sdk]
+    if: ${{ !cancelled() && needs.pypi_sdk.outputs.upload == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: pypi
+      url: https://pypi.org/project/superbased-sdk/
+    permissions:
+      contents: read   # read the release and this checkout
+      id-token: write  # PyPI trusted publishing and attestations (OIDC)
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+        with:
+          persist-credentials: false
+
+      - name: Wait before the second attempt
+        id: pypi_sdk_retry_wait
+        env:
+          # Seconds; a transient Sigstore (Rekor) or PyPI fault has
+          # usually cleared by then.
+          WAIT: "300"
+        run: |
+          set -euo pipefail
+          echo "::notice::the first superbased-sdk upload failed; trying again in ${WAIT}s"
+          sleep "${WAIT}"
+
+      - name: Download the SDK sdist and wheel and SHA256SUMS from the release
+        id: pypi_sdk_retry_fetch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          SDK_VERSION: ${{ needs.plan.outputs.sdk_version }}
+        run: |
+          set -euo pipefail
+          # Inside the workspace, in a directory of its own (see the pypi job).
+          work="${GITHUB_WORKSPACE}/publish-dist"
+          mkdir -p "${work}/sdk"
+          cd "${work}"
+          pats=(--pattern SHA256SUMS --pattern "superbased_sdk-${SDK_VERSION}-py3-none-any.whl" --pattern "superbased_sdk-${SDK_VERSION}.tar.gz")
+          gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' > assets.txt
+          if grep -qx 'SHA256SUMS.sig' assets.txt; then
+            pats+=(--pattern SHA256SUMS.sig)
+          fi
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir . "${pats[@]}"
+          rm -f assets.txt
+          shopt -s nullglob
+          for f in superbased_sdk-*; do mv "${f}" sdk/; done
+          sdk=(sdk/*)
+          if [ "${#sdk[@]}" -ne 2 ]; then
+            echo "::error::downloaded ${#sdk[@]} superbased-sdk files, want the sdist and the wheel"
+            exit 1
+          fi
+          ls -lR
+
+      - name: Verify the SDK files against SHA256SUMS and its vendor signature
+        id: pypi_sdk_retry_verify
+        run: |
+          set -euo pipefail
+          cd "${GITHUB_WORKSPACE}/publish-dist"
+          files=(sdk/*)
+          bash "${GITHUB_WORKSPACE}/scripts/publish-verify.sh" . "${files[@]}"
+
+      - name: Upload superbased-sdk to PyPI (trusted publishing)
+        id: pypi_sdk_retry_upload
         uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
         with:
           packages-dir: publish-dist/sdk/
@@ -638,7 +875,7 @@ jobs:
           print-hash: true
 
       - name: Manual fallback
-        id: pypi_sdk_fallback
+        id: pypi_sdk_retry_fallback
         if: failure()
         env:
           TAG: ${{ needs.plan.outputs.tag }}

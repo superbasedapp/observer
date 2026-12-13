@@ -2,9 +2,14 @@ package telemetry
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -43,8 +48,9 @@ type cycleTokens struct {
 }
 
 // derivePromptCycles stages one prompt_cycle per completed cycle whose prompt
-// falls in the lookback window. The dedup key is the prompt action's id.
-func (c *Collector) derivePromptCycles(ctx context.Context, tx sqlTx, since string, stage func(string, map[string]any) error) error {
+// falls in the lookback (Derive's since). The dedup key is the prompt action's
+// id and segment index.
+func (c *Collector) derivePromptCycles(ctx context.Context, tx DeriveTx, since string, stage func(string, map[string]any) error) error {
 	if !contract.TierAllows(c.cfg.Tier, contract.EventPromptCycle) {
 		return nil
 	}
@@ -54,33 +60,17 @@ func (c *Collector) derivePromptCycles(ctx context.Context, tx sqlTx, since stri
 	}
 	// The prompt text is read only to classify it here (Step 5.6); it is
 	// never staged, logged or returned.
-	rows, err := tx.QueryContext(ctx, `
-		SELECT id, COALESCE(session_id, ''), timestamp,
-		       COALESCE(NULLIF(raw_tool_input, ''), target, '')
-		FROM actions
-		WHERE action_type = 'user_prompt' AND timestamp >= ?
-		ORDER BY session_id, id`, since)
+	rows, err := tx.Prompts(ctx, since)
 	if err != nil {
 		return fmt.Errorf("telemetry.derivePromptCycles: prompts: %w", err)
 	}
 	prompts := map[string][]cyclePrompt{}
-	for rows.Next() {
-		var (
-			id            int64
-			sid, ts, text string
-		)
-		if err := rows.Scan(&id, &sid, &ts, &text); err != nil {
-			_ = rows.Close()
-			return fmt.Errorf("telemetry.derivePromptCycles: scan prompt: %w", err)
-		}
-		t, ok := parseTS(ts)
-		if sid == "" || !ok {
+	for _, r := range rows {
+		t, ok := parseTS(r.Timestamp)
+		if r.SessionID == "" || !ok {
 			continue
 		}
-		prompts[sid] = append(prompts[sid], cyclePrompt{id: id, ts: t, segment: rules.Classify(text)})
-	}
-	if err := rows.Close(); err != nil {
-		return fmt.Errorf("telemetry.derivePromptCycles: prompts: %w", err)
+		prompts[r.SessionID] = append(prompts[r.SessionID], cyclePrompt{id: r.ID, ts: t, segment: rules.Classify(r.Text)})
 	}
 	// Order by parsed time, not by the stored string: adapters mix
 	// fractional and whole-second timestamps, and "…00.700Z" sorts before
@@ -102,16 +92,52 @@ func (c *Collector) derivePromptCycles(ctx context.Context, tx sqlTx, since stri
 		sessions = append(sessions, sid)
 	}
 	sort.Strings(sessions)
+	if len(sessions) == 0 {
+		return nil
+	}
+	key, err := turnKey(ctx, tx)
+	if err != nil {
+		return err
+	}
 	now := c.now().UTC()
 	for _, sid := range sessions {
-		if err := c.stageSessionCycles(ctx, tx, sid, prompts[sid], now, stage); err != nil {
+		if err := c.stageSessionCycles(ctx, tx, sid, prompts[sid], now, key, stage); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Collector) stageSessionCycles(ctx context.Context, tx sqlTx, sid string, ps []cyclePrompt, now time.Time, stage func(string, map[string]any) error) error {
+// turnKey returns this install's turn key, minting one on first use. A reset
+// install id clears it (Store.ReplaceInstallID), so the new identity starts a
+// new turn id sequence.
+func turnKey(ctx context.Context, tx DeriveTx) ([]byte, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return nil, fmt.Errorf("telemetry.derivePromptCycles: mint turn key: %w", err)
+	}
+	stored, err := tx.TurnKey(ctx, hex.EncodeToString(raw[:]))
+	if err != nil {
+		return nil, fmt.Errorf("telemetry.derivePromptCycles: turn key: %w", err)
+	}
+	key, err := hex.DecodeString(stored)
+	if err != nil || len(key) == 0 {
+		return nil, fmt.Errorf("telemetry.derivePromptCycles: stored turn key is not hex")
+	}
+	return key, nil
+}
+
+// turnID is the prompt_cycle turn_id of the prompt action id: a keyed hash
+// under the install's turn key, so the wire never carries the local,
+// monotonic action id, and the turn ids of a reset install id share nothing
+// with the old one's (v1.49.2 review S5). It ties the segments of one cycle.
+func turnID(key []byte, id int64) string {
+	m := hmac.New(sha256.New, key)
+	_, _ = m.Write([]byte(strconv.FormatInt(id, 10)))
+	return "c" + hex.EncodeToString(m.Sum(nil)[:8])
+}
+
+func (c *Collector) stageSessionCycles(ctx context.Context, tx DeriveTx, sid string, ps []cyclePrompt, now time.Time, key []byte, stage func(string, map[string]any) error) error {
 	first := ps[0].ts.Format(time.RFC3339Nano)
 	toks, err := sessionTokens(ctx, tx, sid, first)
 	if err != nil {
@@ -133,7 +159,7 @@ func (c *Collector) stageSessionCycles(ctx context.Context, tx sqlTx, sid string
 			bound = now
 		}
 		segs := cycleSegments(p.ts, bound, toks, p.segment)
-		turn := fmt.Sprintf("c%d", p.id) // content-free local id, ties segments of one cycle
+		turn := turnID(key, p.id)
 		for i, f := range segs {
 			f["turn_id"] = turn
 			f["k"] = fmt.Sprintf("cycle/%d/%d", p.id, i)
@@ -205,37 +231,29 @@ func segmentFields(rows []cycleTokens, from, to time.Time, segment string) map[s
 	}
 }
 
-func sessionTokens(ctx context.Context, tx sqlTx, sid, since string) ([]cycleTokens, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT timestamp, COALESCE(model, ''), COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
-		       COALESCE(cache_read_tokens, 0), COALESCE(cache_creation_tokens, 0)
-		FROM token_usage WHERE session_id = ? AND timestamp >= ?`, sid, since)
+func sessionTokens(ctx context.Context, tx DeriveTx, sid, since string) ([]cycleTokens, error) {
+	rows, err := tx.SessionTokens(ctx, sid, since)
 	if err != nil {
 		return nil, fmt.Errorf("telemetry.derivePromptCycles: tokens: %w", err)
 	}
-	defer rows.Close()
 	var out []cycleTokens
-	for rows.Next() {
-		var ts string
-		var t cycleTokens
-		if err := rows.Scan(&ts, &t.model, &t.in, &t.out, &t.cacheRead, &t.create); err != nil {
-			return nil, fmt.Errorf("telemetry.derivePromptCycles: scan tokens: %w", err)
+	for _, r := range rows {
+		t := cycleTokens{
+			model: r.Model, in: r.Input, out: r.Output,
+			cacheRead: r.CacheRead, create: r.CacheCreation,
 		}
 		var ok bool
-		if t.ts, ok = parseTS(ts); ok {
+		if t.ts, ok = parseTS(r.Timestamp); ok {
 			out = append(out, t)
 		}
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // sessionLastActivity is the newest action or token row of the session.
-func sessionLastActivity(ctx context.Context, tx sqlTx, sid, since string) (time.Time, error) {
-	var a, b string
-	if err := tx.QueryRowContext(ctx, `
-		SELECT COALESCE((SELECT MAX(timestamp) FROM actions WHERE session_id = ? AND timestamp >= ?), ''),
-		       COALESCE((SELECT MAX(timestamp) FROM token_usage WHERE session_id = ? AND timestamp >= ?), '')`,
-		sid, since, sid, since).Scan(&a, &b); err != nil {
+func sessionLastActivity(ctx context.Context, tx DeriveTx, sid, since string) (time.Time, error) {
+	a, b, err := tx.SessionLastActivity(ctx, sid, since)
+	if err != nil {
 		return time.Time{}, fmt.Errorf("telemetry.derivePromptCycles: last activity: %w", err)
 	}
 	ta, _ := parseTS(a)

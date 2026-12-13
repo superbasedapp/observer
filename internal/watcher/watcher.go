@@ -57,6 +57,9 @@ type Watcher struct {
 	// debounce delays re-parsing of a file after a fsnotify event to coalesce
 	// bursts of writes.
 	debounce time.Duration
+	// newDirSettle is how long readNewDir waits before its second pass over
+	// the files it listed (settleDelay; tests shorten it).
+	newDirSettle time.Duration
 	// pollInterval, when > 0, drives the polling fallback that recovers
 	// from fsnotify Write/Create events dropped on busy filesystems
 	// (notably WSL2/NTFS). Zero disables polling — fsnotify is the only
@@ -206,7 +209,10 @@ type Options struct {
 	// previous one ended, as a safety net.
 	// Recovers from fsnotify event drops on WSL2/NTFS and other lossy
 	// filesystems, where the poller is the only live path. Zero (or
-	// negative) disables polling, discovery and the safety-net scan.
+	// negative) disables polling, discovery and the safety-net scan; a
+	// folder created under a root is then read when fsnotify reports it
+	// (readNewDir), which is how a file written before its folder's watch
+	// existed is still picked up.
 	PollInterval time.Duration
 	// Classifier is optional; when set, file-typed actions gain freshness
 	// classification and the file_state table is updated.
@@ -289,6 +295,7 @@ func New(s *store.Store, r *adapter.Registry, opts Options) *Watcher {
 		nativePredicate:    opts.NativePredicate,
 		allow:              opts.Allow,
 		debounce:           opts.Debounce,
+		newDirSettle:       settleDelay,
 		pollInterval:       pollInterval,
 		classifier:         opts.Classifier,
 		indexer:            opts.Indexer,
@@ -1134,6 +1141,49 @@ func (w *Watcher) Watch(ctx context.Context) error {
 				"adapter", a.Name(), "path", path, "err", err)
 		}
 	}
+	// schedule is the one debounced read of a session file: a write or
+	// create event for it goes through it.
+	schedule := func(a adapter.Adapter, path string) {
+		k := debounceKey{path: path}
+		pendingMu.Lock()
+		defer pendingMu.Unlock()
+		if t, ok := pending[k]; ok {
+			t.Stop()
+		}
+		pending[k] = time.AfterFunc(w.debounce, func() {
+			pendingMu.Lock()
+			delete(pending, k)
+			pendingMu.Unlock()
+			fire(a, path)
+		})
+		// The settle pass (settleDelay): one more parse once writes
+		// have settled, even if the OS never delivers another event.
+		if t, ok := pendingSettle[k]; ok {
+			t.Stop()
+		}
+		pendingSettle[k] = time.AfterFunc(settleDelay, func() {
+			pendingMu.Lock()
+			delete(pendingSettle, k)
+			pendingMu.Unlock()
+			fire(a, path)
+		})
+	}
+
+	// readListed is how readNewDir reads the files it lists: one file at a
+	// time across every new folder (newDirReads holds one slot), so a folder
+	// of N files restored under a root, or a tree whose subfolders each
+	// start their own readNewDir, never starts N reads at once. A read
+	// waiting for the slot gives up when the loop stops.
+	newDirReads := make(chan struct{}, 1)
+	readListed := func(a adapter.Adapter, path string) {
+		select {
+		case newDirReads <- struct{}{}:
+		case <-loopCtx.Done():
+			return
+		}
+		defer func() { <-newDirReads }()
+		fire(a, path)
+	}
 
 	for {
 		select {
@@ -1157,46 +1207,112 @@ func (w *Watcher) Watch(ctx context.Context) error {
 				continue
 			}
 			a := adapterForPath(w.snapshotByRoot(), ev.Name)
-			if a == nil || !a.IsSessionFile(ev.Name) {
-				// New directory created under a watched root? Try to watch it.
-				if ev.Op&fsnotify.Create != 0 {
-					_ = addIfDir(fsw, ev.Name)
-				}
+			if a != nil && a.IsSessionFile(ev.Name) {
+				schedule(a, ev.Name)
 				continue
 			}
-			k := debounceKey{path: ev.Name}
-			pendingMu.Lock()
-			if t, ok := pending[k]; ok {
-				t.Stop()
+			if ev.Op&fsnotify.Create == 0 {
+				continue
 			}
-			aLocal, pathLocal := a, ev.Name
-			pending[k] = time.AfterFunc(w.debounce, func() {
-				pendingMu.Lock()
-				delete(pending, k)
-				pendingMu.Unlock()
-				fire(aLocal, pathLocal)
-			})
-			// Some tools create the session file early, then append the
-			// interesting tail (token_count, task_complete, tool output)
-			// a moment later. On Windows/NTFS those follow-up Write
-			// events can go missing in practice, leaving the cursor stuck
-			// at a partial file until the next full rescan. A second,
-			// longer debounce gives each touched session file one more
-			// parse pass after writes have settled, even if the OS never
-			// delivers another event.
-			const settleDelay = 2 * time.Second
-			if t, ok := pendingSettle[k]; ok {
-				t.Stop()
+			if a == nil {
+				// Outside every registered root: watch a new directory,
+				// nothing more.
+				_ = addIfDir(fsw, ev.Name)
+				continue
 			}
-			pendingSettle[k] = time.AfterFunc(settleDelay, func() {
-				pendingMu.Lock()
-				delete(pendingSettle, k)
-				pendingMu.Unlock()
-				fire(aLocal, pathLocal)
-			})
-			pendingMu.Unlock()
+			// A directory created under a watched root: register it and
+			// read what is already in it, off the event loop so events
+			// keep draining while a large folder is listed.
+			if info, err := dirStat(ev.Name); err == nil && info.IsDir() {
+				dir := ev.Name
+				loops.Add(1)
+				go func() {
+					defer loops.Done()
+					w.readNewDir(loopCtx, fsw, a, dir, readListed)
+				}()
+			}
 		}
 	}
+}
+
+// settleDelay is the settle pass of a session-file read. Some tools create
+// the session file early, then append the interesting tail (token_count,
+// task_complete, tool output) a moment later. On Windows/NTFS those
+// follow-up Write events can go missing in practice, leaving the cursor
+// stuck at a partial file until the next full rescan. A second, longer
+// debounce gives each touched session file one more parse pass after
+// writes have settled, even if the OS never delivers another event.
+const settleDelay = 2 * time.Second
+
+// readNewDir answers a directory created under a watched root (N6,
+// v1.49.2). fsnotify reports only what happens after a watch is
+// registered, so a session file written in one burst right after its folder
+// appeared (a new Claude Code project folder, a new Codex day folder, and
+// every folder `mkdir -p` made with it) raised no event of its own. With
+// the poller off (`poll_interval_seconds = 0`) it waited for its next
+// write; with the poller on, for the next discovery walk.
+//
+// readNewDir registers dir and every subdirectory already in it, lists
+// every session file already in it, and hands each to read, one at a time,
+// in two passes: one now and one settleDelay later (w.newDirSettle), the
+// settle pass a write event's debounced read also gets. The registration
+// comes first: a file written after the walk listed its folder raises an
+// event, and one written before is listed, so none falls between the two.
+// A file both listed and reported is read by both paths, and a read is
+// idempotent. The walk applies the scans' own session-file filter, uses no
+// "already known" shortcut (a new folder holds nothing the watcher has
+// recorded) and stops with ctx, as does the wait between the passes.
+//
+// The reads are serial here, and Watch's read (readListed) admits one at a
+// time across every new folder: a folder of N files that appears at once
+// (a restore from a backup, a sync tool, a `mv` of an old project folder)
+// costs N reads one after another, never N parses at once. Each pass is
+// bounded by the files listed. It returns how many files it listed.
+func (w *Watcher) readNewDir(ctx context.Context, fsw watchAdder, a adapter.Adapter, dir string, read func(adapter.Adapter, string)) int {
+	addRes := addRecursive(cancelAwareAdder{ctx: ctx, next: fsw}, dir)
+	if ctx.Err() != nil {
+		return 0
+	}
+	switch {
+	case addRes.RootErr != nil:
+		// Not watched: its files are still read once below, and the
+		// poller (when on) keeps them current.
+		w.logger.Warn("watcher.Watch: new directory could not be watched",
+			"adapter", a.Name(), "dir", dir, "err", addRes.RootErr)
+	case addRes.Failed > 0:
+		w.logger.Warn("watcher.Watch: some subdirectories of a new directory could not be watched",
+			"adapter", a.Name(), "dir", dir,
+			"watched", addRes.Added, "failed", addRes.Failed, "err", addRes.FirstErr)
+	}
+	var files []string
+	w.walkSessionFiles(ctx, a, dir, nil, func(path string, _ fs.DirEntry) bool {
+		files = append(files, path)
+		return true
+	})
+	if ctx.Err() != nil {
+		return 0
+	}
+	pass := func() bool {
+		for _, path := range files {
+			if ctx.Err() != nil {
+				return false
+			}
+			read(a, path)
+		}
+		return ctx.Err() == nil
+	}
+	if !pass() || len(files) == 0 {
+		return len(files)
+	}
+	settle := time.NewTimer(w.newDirSettle)
+	defer settle.Stop()
+	select {
+	case <-ctx.Done():
+		return len(files)
+	case <-settle.C:
+	}
+	pass()
+	return len(files)
 }
 
 // processFile reads the saved cursor, parses the file, ingests the events,

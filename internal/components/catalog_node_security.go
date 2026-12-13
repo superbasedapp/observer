@@ -41,6 +41,7 @@ func securityRows() []Component {
 					{Proto: "pipe", Addr: `\\.\pipe\observer-attach-<hash of the security endpoint>`, Loopback: true, Auth: "owner-only ACL, deny network", Trigger: TriggerAutomatic},
 				},
 				FilesWritten: []string{"~/.observer/security/ (signed per-project posture files, dirty markers, seen marks)"},
+				Credentials:  []string{"OS keychain service sbo-secassess-target-v1 (the credential you save for an LLM red team target; sent only to that target's own address)"},
 			},
 			Tables:       []string{"sec_findings", "sec_finding_events", "sec_scan_runs", "sec_baselines", "sec_finding_exceptions", "sec_finding_sightings", "sec_finding_commits"},
 			Routes:       []string{"/api/security"},
@@ -404,11 +405,13 @@ func securityRows() []Component {
 			// driver, the configurable alternative to SCALIBR (Q17) and the
 			// developer distro's default (D-766: dist(out, on, off, off)),
 			// offered with security.deps by lane sec-deps4 (P-036). Never
-			// bundled: used if installed, and with no osv-scanner it starts
-			// no process and reports "not scanned".
+			// bundled: Observer's guided install of the pinned release (D-766
+			// lifted by the operator for v1.49.2) or one the developer
+			// installed, and with no osv-scanner it starts no process and
+			// reports "not scanned".
 			ID: "security.scan.osv", Class: ClassFeature, Binary: BinaryNode,
 			Title:    "Dependency scan (osv-scanner)",
-			About:    "Runs a separately installed osv-scanner offline against the local OSV database. Not installed: no process starts, the project's dependencies show as \"not scanned\" and the vendor install is offered; nothing is installed without your consent.",
+			About:    "Runs osv-scanner offline against the local OSV database: the pinned release Observer installs when you accept it, or one you installed. Not installed: no process starts, the project's dependencies show as \"not scanned\" and the install is offered; nothing is installed without your consent.",
 			Levels:   lv(l1l2l3, l1l2l3, ""),
 			Packages: []string{"internal/secscan/osvscanner"},
 			Requires: []string{"security.deps"},

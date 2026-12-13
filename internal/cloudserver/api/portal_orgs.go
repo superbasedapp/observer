@@ -251,10 +251,22 @@ func provisioningStage(f provisioningFacts) string {
 // logged and reported as the "unknown" stage, never as an error of the
 // whole page.
 func (s *Server) provisioning(r *http.Request, accountID string, o store.MyOrg) (*provisioningJSON, store.OrgCreateStatus, bool) {
+	p, cs, found, err := s.provisioningRead(r, accountID, o)
+	if err != nil {
+		s.log.Error("cloudserver/api: org create status", "err", err)
+	}
+	return p, cs, found
+}
+
+// provisioningRead is provisioning that returns a failed read (any error but
+// not-found) beside the "unknown" stage, for a caller that must tell the two
+// apart: an approval dashboard's state (connectTargets) answers a failed
+// read with an error, not with "unavailable".
+func (s *Server) provisioningRead(r *http.Request, accountID string, o store.MyOrg) (*provisioningJSON, store.OrgCreateStatus, bool, error) {
 	cs, err := s.store.OrgCreateStatus(r.Context(), accountID, o.OrgID)
 	found := err == nil
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		s.log.Error("cloudserver/api: org create status", "err", err)
+	if errors.Is(err, store.ErrNotFound) {
+		err = nil
 	}
 	p := &provisioningJSON{Stage: provisioningStage(provisioningFacts{status: o.Status, found: found, cs: cs})}
 	if found {
@@ -267,7 +279,7 @@ func (s *Server) provisioning(r *http.Request, accountID string, o store.MyOrg) 
 			p.CreatedOnHostAt = rfc3339(*cs.DoneAt)
 		}
 	}
-	return p, cs, found
+	return p, cs, found, err
 }
 
 // --- handlers ----------------------------------------------------------

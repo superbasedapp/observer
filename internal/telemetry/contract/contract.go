@@ -5,13 +5,14 @@
 // docs/plans/telemetry-rail-plan-2026-09-13.md §D1, the contract-sync
 // protocol).
 //
-// Client-mirror discipline: contract.go is kept TEXTUALLY IDENTICAL to
-// observer_reporter/contract/contract.go except this header, so
-// `diff internal/telemetry/contract/contract.go
-// ../observer_reporter/contract/contract.go` stays a valid drift check.
-// The golden artifacts (golden/contract.json, sample_batch*.json.gz) are
-// byte-identical in both repos and pinned by verify-telemetry-contract
-// (Makefile) + TestGolden* below.
+// Mirror discipline: contract.go is BEHAVIOUR-identical to
+// observer_reporter/contract/contract.go, not textually identical (this copy
+// was refactored with helpers such as fieldStr, fieldNum and
+// validateDiagFields; a plain diff of the two files is not a drift check).
+// The drift check is the golden artifacts (golden/contract.json,
+// sample_batch*.json.gz): byte-identical in both repos and pinned by
+// verify-telemetry-contract (Makefile) + TestGolden* below, which every side
+// must pass at the same contract Version.
 //
 // Envelope: the POST /v1/ingest body (plan §D3). Events: the plan §D5
 // taxonomy with closed vocabularies and machine-checkable classification +
@@ -24,13 +25,18 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 )
 
 // Version is the contract semver. Additions are minor bumps; any change of
 // meaning is a new event name (never mutation) plus a major bump here.
-const Version = "1.3.0"
+//
+// 1.4.0 (v1.49.2 review S1, 2026-12-12): every counter field is an integer
+// in [0, MaxCounter] (CounterFields); before, any JSON number passed, and a
+// fractional or huge one broke the readers' bigint sums.
+const Version = "1.4.0"
 
 // EnvelopeVersion is the value expected in Envelope.EnvelopeVersion.
 const EnvelopeVersion = "v1"
@@ -326,6 +332,33 @@ var (
 	ErrInstallRevoked = errors.New("install_revoked")
 )
 
+// MaxToolUseCount is the most one tool_use event may count. A sender splits
+// a larger count over several events.
+const MaxToolUseCount = 1000
+
+// MaxCounter is the largest value a counter field may hold (contract
+// 1.4.0): 1e12 is about 31 years in milliseconds and far above any token
+// count or size one event reports, and it keeps every sum a reader takes
+// over a realistic number of rows inside a signed 64-bit integer.
+const MaxCounter = 1_000_000_000_000
+
+// CounterFields lists, per event, its counter fields: each must be an
+// integer in [0, MaxCounter] (tool_use.count further in [1,
+// MaxToolUseCount]). Mirrored in the golden contract.json ("counters").
+var CounterFields = map[string][]string{
+	EventToolUse:     {"count"},
+	EventTokenUse:    {"cache_read", "tokens_in", "tokens_out"},
+	EventSessionEnd:  {"duration_ms"},
+	EventBatchMeta:   {"dropped_count", "retry_count"},
+	EventPromptCycle: {"end_to_end_duration_ms", "input_size", "output_size"},
+}
+
+// counterOK reports whether f[k] is a counter: an integer in [0, MaxCounter].
+func counterOK(f map[string]any, k string) bool {
+	n, ok := fieldNum(f, k)
+	return ok && n >= 0 && n <= MaxCounter && n == math.Trunc(n)
+}
+
 // ValidateEnvelope structurally validates the envelope and every event
 // against the v1 schema. It returns one of the Err* above wrapped with
 // context, or nil when the batch is admissible.
@@ -454,7 +487,7 @@ func validateFields(ev *Event) error {
 		if !ToolName[get("tool_name")] {
 			return fmt.Errorf("%w: tool_name %q", ErrBadSchema, get("tool_name"))
 		}
-		if n, ok := num("count"); !ok || n < 1 || n > 1000 {
+		if n, ok := num("count"); !ok || n < 1 || n > MaxToolUseCount || n != math.Trunc(n) {
 			return fmt.Errorf("%w: tool_use.count", ErrBadSchema)
 		}
 	case EventError:
@@ -471,8 +504,8 @@ func validateFields(ev *Event) error {
 		if !Role[get("role")] {
 			return fmt.Errorf("%w: role", ErrBadSchema)
 		}
-		for _, k := range []string{"tokens_in", "tokens_out", "cache_read"} {
-			if _, ok := num(k); !ok {
+		for _, k := range CounterFields[EventTokenUse] {
+			if !counterOK(f, k) {
 				return fmt.Errorf("%w: token_use.%s", ErrBadSchema, k)
 			}
 		}
@@ -480,7 +513,7 @@ func validateFields(ev *Event) error {
 		if !Adapter[get("adapter")] {
 			return fmt.Errorf("%w: adapter %q", ErrBadSchema, get("adapter"))
 		}
-		if _, ok := num("duration_ms"); !ok {
+		if !counterOK(f, "duration_ms") {
 			return fmt.Errorf("%w: session_end.duration_ms", ErrBadSchema)
 		}
 		switch get("outcome") {
@@ -505,8 +538,8 @@ func validateFields(ev *Event) error {
 			return err
 		}
 	case EventBatchMeta:
-		for _, k := range []string{"dropped_count", "retry_count"} {
-			if n, ok := num(k); !ok || n < 0 {
+		for _, k := range CounterFields[EventBatchMeta] {
+			if !counterOK(f, k) {
 				return fmt.Errorf("%w: batch_meta.%s", ErrBadSchema, k)
 			}
 		}
@@ -519,16 +552,16 @@ func validateFields(ev *Event) error {
 		if !Provider[get("provider")] {
 			return fmt.Errorf("%w: prompt_cycle.provider", ErrBadSchema)
 		}
-		if _, ok := num("input_size"); !ok {
+		if !counterOK(f, "input_size") {
 			return fmt.Errorf("%w: prompt_cycle.input_size", ErrBadSchema)
 		}
-		if _, ok := num("output_size"); !ok {
+		if !counterOK(f, "output_size") {
 			return fmt.Errorf("%w: prompt_cycle.output_size", ErrBadSchema)
 		}
 		if cp, ok := num("cache_percentage"); !ok || cp < 0 || cp > 100 {
 			return fmt.Errorf("%w: prompt_cycle.cache_percentage", ErrBadSchema)
 		}
-		if _, ok := num("end_to_end_duration_ms"); !ok {
+		if !counterOK(f, "end_to_end_duration_ms") {
 			return fmt.Errorf("%w: prompt_cycle.end_to_end_duration_ms", ErrBadSchema)
 		}
 		if !Segment[get("segment")] {

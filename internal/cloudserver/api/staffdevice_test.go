@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/api"
+	"github.com/marmutapp/superbased-observer/internal/cloudserver/oidcissuer"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth/passkey"
 	"github.com/marmutapp/superbased-observer/internal/cloudserver/staffauth/passkey/passkeytest"
@@ -215,6 +216,21 @@ func TestStaffDeviceLoginWithPostgres(t *testing.T) {
 	if rec := h.do("POST", "/staff/api/device/approve/begin", map[string]string{"user_code": code2}, []*http.Cookie{dev}, devH); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "device_session") {
 		t.Fatalf("a device session approving = %d %s", rec.Code, rec.Body)
 	}
+	// Fork review CLD-1: a device session reaches only what the CLI sends
+	// with it. Support sign-in into a customer org, refusing a device login
+	// and the console's reads need the browser.
+	for _, tc := range []struct{ method, path string }{
+		{"GET", oidcissuer.SupportAuthorizePath + "?client_id=x"},
+		{"GET", "/staff/api/orgs"},
+		{"GET", "/staff/api/log"},
+	} {
+		if rec := h.do(tc.method, tc.path, nil, []*http.Cookie{dev}, devH); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "device_session") {
+			t.Fatalf("device session %s %s = %d %s, want 403 device_session", tc.method, tc.path, rec.Code, rec.Body)
+		}
+	}
+	if rec := h.do("POST", "/staff/api/device/deny", map[string]string{"user_code": code2}, []*http.Cookie{dev}, devH); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "device_session") {
+		t.Fatalf("a device session refusing = %d %s", rec.Code, rec.Body)
+	}
 	// Refused in the console: access_denied.
 	if rec := h.do("POST", "/staff/api/device/deny", map[string]string{"user_code": code2}, []*http.Cookie{sessA}, csrfH); rec.Code != http.StatusOK {
 		t.Fatalf("deny = %d %s", rec.Code, rec.Body)
@@ -272,6 +288,53 @@ func TestStaffDeviceLoginBounds(t *testing.T) {
 	}
 	// Another network still starts one.
 	h.deviceStart("other network")
+}
+
+// TestStaffDeviceLoginOtherNetworkNeedsTypedCode (fork review CLD-1): a
+// sign-in asked from another network than the approver's is approved only
+// with the code typed again, so a link someone sent (which carries the code)
+// cannot be approved from the page alone. The approver's own network needs
+// no typed code (TestStaffDeviceLoginWithPostgres).
+func TestStaffDeviceLoginOtherNetworkNeedsTypedCode(t *testing.T) {
+	t.Parallel()
+	h := newStaffPGHarness(t)
+	_, _, sess, csrf := h.staff(staffauth.RoleOps, api.NewStaffTestAuthenticator(61))
+	const code = "BCDF-GHJQ"
+	if _, err := h.pool.Exec(context.Background(),
+		`INSERT INTO staff_device_grants (device_hash, user_code, client, remote, network, created_at, expires_at)
+		 VALUES (repeat('e', 64), $1, 'x', '198.51.100.9', '198.51.100.9', now(), now() + interval '10 minutes')`, code); err != nil {
+		t.Fatal(err)
+	}
+	pend := h.do("GET", "/staff/api/device/pending?user_code="+code, nil, []*http.Cookie{sess}, nil)
+	if pend.Code != http.StatusOK || !strings.Contains(pend.Body.String(), `"same_network":false`) {
+		t.Fatalf("pending = %d %s, want same_network false", pend.Code, pend.Body)
+	}
+	csrfH := map[string]string{"X-SBCI-Staff-CSRF": csrf}
+	for _, tc := range []struct {
+		name    string
+		confirm string
+		want    int
+	}{
+		{"no typed code", "", http.StatusBadRequest},
+		{"another code", "BCDF-GHJK", http.StatusBadRequest},
+		{"the code, typed loosely", "bcdfghjq", http.StatusOK},
+	} {
+		body := map[string]string{"user_code": code}
+		if tc.confirm != "" {
+			body["confirm_code"] = tc.confirm
+		}
+		rec := h.do("POST", "/staff/api/device/approve/begin", body, []*http.Cookie{sess}, csrfH)
+		if rec.Code != tc.want {
+			t.Fatalf("%s: approve/begin = %d %s, want %d", tc.name, rec.Code, rec.Body, tc.want)
+		}
+		if tc.want == http.StatusBadRequest && !strings.Contains(rec.Body.String(), "confirm_code") {
+			t.Errorf("%s: refusal = %s, want confirm_code", tc.name, rec.Body)
+		}
+	}
+	// A code that is not waiting is not_found before any typed-code check.
+	if rec := h.do("POST", "/staff/api/device/approve/begin", map[string]string{"user_code": "BCDF-GHJR"}, []*http.Cookie{sess}, csrfH); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown code = %d %s, want 404", rec.Code, rec.Body)
+	}
 }
 
 // TestStaffDeviceLoginRealPasskey runs the approval with the production

@@ -363,7 +363,7 @@ func buildStep(s *planState, id string) Step {
 		c.probeRungPassed = rungPassed(s.in.Row.ID, pr.Verdict, pr.Reason, id)
 	}
 
-	st := Step{Prereq: p.ID, Kind: p.Kind, Label: p.Label}
+	st := Step{Prereq: p.ID, Kind: p.Kind, Label: p.Label, Todo: p.Todo}
 	for _, r := range stateRules {
 		if state, why, hit := r.match(c); hit {
 			st.State, st.Reason = state, why

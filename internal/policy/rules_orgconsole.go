@@ -35,6 +35,12 @@ import "strings"
 // cmd's `set`, PowerShell's `$env:`), and a bare assignment, which changes
 // an already exported HOME (`HOME=/tmp/e; observer ...`). Each of them may
 // append instead (`HOME+=/x observer ...`, v1.49.1 F1): that sets HOME too.
+// A builtin that assigns a name it is given sets it as well (`read -r HOME
+// <<< /x`, `printf -v HOME /x`, `mapfile -t HOME`, `getopts`, `let`, a
+// nameref `declare -n r=HOME`; builtinAssignedNames), and a sourced file
+// (`source f`, `. f`), an eval of a substitution or a variable, or an
+// export of one (`export $(cat f)`) may set any of them (v1.49.1 node e2e
+// F4).
 // The whole line is read, a line it is nested in included (an over-read,
 // deny-biased).
 
@@ -90,6 +96,19 @@ func orgConsoleEnvSet(ctx *MatchContext, cmd *Command) string {
 					return n
 				}
 			}
+			// read, printf -v, mapfile/readarray, getopts, let and a
+			// nameref assign a name they are given; source, ., eval of
+			// a substitution and export of one assign names the line does
+			// not show (v1.49.1 node e2e F4).
+			bn, unknown := builtinAssignedNames(&ctx.Cmds[i])
+			if unknown != "" {
+				return "variables it does not name, through " + unknown
+			}
+			for _, b := range bn {
+				if n := strings.ToUpper(b); orgConsoleEnvNames[n] {
+					return n + " (" + ctx.Cmds[i].Base + ")"
+				}
+			}
 			if n := named(ctx.Cmds[i].Env); n != "" {
 				return n
 			}
@@ -111,9 +130,19 @@ func orgConsoleEnvSet(ctx *MatchContext, cmd *Command) string {
 }
 
 // orgConsoleSessionPatterns is the stored console session
-// (cmd/observer orgConsoleSessionPath).
+// (cmd/observer orgConsoleSessionPath) and, since v1.49.2 (V1492-FORKFIX-14),
+// the keystore record that holds its cookie. On macOS and Windows that is
+// the OS keychain; on Linux the keystore's owner-only file store writes it
+// beside the session file, as
+// <dir of the session file>/org-console-keys/sbo-org-console-session-v1.<record>
+// (cmd/observer orgconsole_sessionstore.go, internal/keystore), so the
+// record's name and the whole keys directory are protected wherever the
+// session file is (the directory row has no .observer anchor since v1.49.2
+// round 3, review R2-S2).
 var orgConsoleSessionPatterns = []pathPattern{
 	{"**/.observer/org-console-session", "the org console session kept for observer org-console"},
+	{"**/sbo-org-console-session-v1.*", "the org console session's cookie, kept in the keystore's file store"},
+	{"**/org-console-keys/**", "the keystore directory that holds the org console session's cookie"},
 }
 
 // matchOrgConsoleSessionInline names the session file in program text.
@@ -138,7 +167,7 @@ func orgConsoleRules() []Rule {
 	return []Rule{
 		row(shell, nil, matchSelfApprovalCLI(true, verbFamilyOrgConsole), "agent signing in to the org console as the member (observer org-console login, every form: --email --password-stdin, --device, --cookie)"),
 		row(shell, nil, matchSelfApprovalCLI(true, verbFamilyOrgConsoleConn), "agent pointing an org console verb at a server or a credential file of its choosing (observer org-console ... --server, --session-file, --token-file)"),
-		row(shell, nil, matchOrgConsoleEnvRedirect, "agent pointing an org console verb at another home, session file, server, proxy or trust roots through the environment (HOME, USERPROFILE, OBSERVER_ORG_SESSION_FILE, OBSERVER_ORG_URL, HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, SSL_CERT_FILE or SSL_CERT_DIR set on the line: a prefix, env, export or a bare assignment)"),
+		row(shell, nil, matchOrgConsoleEnvRedirect, "agent pointing an org console verb at another home, session file, server, proxy or trust roots through the environment (HOME, USERPROFILE, OBSERVER_ORG_SESSION_FILE, OBSERVER_ORG_URL, HTTPS_PROXY, HTTP_PROXY, ALL_PROXY, SSL_CERT_FILE or SSL_CERT_DIR set on the line: a prefix, env, export, a bare assignment, read, printf -v, mapfile or a sourced file)"),
 		row(fa, faPathMatch(orgConsoleSessionPatterns, false), nil, "agent reading the org console session kept for observer org-console"),
 		row(fa, faPathMatch(orgConsoleSessionPatterns, true), nil, "agent writing the org console session kept for observer org-console"),
 		row(shell, nil, shPathMatch(orgConsoleSessionPatterns, false), "shell command reading the org console session kept for observer org-console"),

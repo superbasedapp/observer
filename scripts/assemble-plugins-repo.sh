@@ -1097,8 +1097,8 @@ plugin cannot know, so every manifest here resolves \`observer\` from \`PATH\`.
 - **Local by default.** Captured data lands in \`~/.observer/observer.db\`.
   The MCP server makes no network calls of its own. The Observer daemon sends
   content-free usage telemetry by default (counts, sizes and timings; never
-  text, code or file paths) to cloud.superbased.app about every 15 minutes,
-  so you can see and compare your linked machines there, and \`observer telemetry consent off\` turns it off; sharing captured content with an org is a separate, opt-in
+  text, code or file paths) to cloud.superbased.app about every 15 minutes
+  (where the telemetry server offers it, you can link your machines), and \`observer telemetry consent off\` turns it off; sharing captured content with an org is a separate, opt-in
   Teams configuration none of these plugins touch.
 - **No efficiency claims.** No listing here promises an efficiency, context
   or cost benefit of any kind. Observer measures what your agents spend; it

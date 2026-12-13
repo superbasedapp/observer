@@ -85,16 +85,59 @@ func newCloudLoginCmd() *cobra.Command {
 	cmd.Flags().StringVar(&baseURL, "base-url", "", cloudBaseURLFlagUsage("Cloud base URL"))
 	cmd.Flags().StringVar(&devToken, "dev-token", "", "Dev access token for local testing (never stored)")
 	cmd.Flags().BoolVar(&acceptTerms, "accept-terms", false,
-		"Creating a new account: accept the Terms of Service and the Privacy Policy the cloud names (shown before sign-in completes)")
+		"Creating a new account with no terminal to ask at (a script): accept the Terms of Service and the Privacy Policy the cloud names. At a terminal you are always asked")
 	return cmd
+}
+
+// cloudLoginIsTerminal reports whether in is a terminal a person can answer
+// at (a seam for tests).
+var cloudLoginIsTerminal = func(in io.Reader) bool {
+	f, ok := in.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd())) //nolint:gosec // G115: a descriptor number
+}
+
+// cloudTermsStep is how a sign-in that would create an account gets the
+// documents accepted.
+type cloudTermsStep int
+
+const (
+	cloudTermsAsk    cloudTermsStep = iota // ask at the terminal, default no
+	cloudTermsAccept                       // --accept-terms with no terminal: a script's answer
+	cloudTermsRefuse                       // no terminal and no flag: create nothing
+)
+
+// cloudTermsSteps is the rule table (fork review CLD-3): at a terminal the
+// person is always asked, [y/N] with no as the default, whatever the flag
+// says, so --accept-terms never answers for someone who is there to answer.
+// With no terminal only the flag accepts (a scripted sign-in); the guard
+// asks before an agent runs it (GRD-S3).
+var cloudTermsSteps = []struct {
+	terminal, flag bool
+	step           cloudTermsStep
+}{
+	{terminal: true, flag: false, step: cloudTermsAsk},
+	{terminal: true, flag: true, step: cloudTermsAsk},
+	{terminal: false, flag: true, step: cloudTermsAccept},
+	{terminal: false, flag: false, step: cloudTermsRefuse},
+}
+
+// cloudTermsStepFor walks cloudTermsSteps.
+func cloudTermsStepFor(terminal, flag bool) cloudTermsStep {
+	for _, r := range cloudTermsSteps {
+		if r.terminal == terminal && r.flag == flag {
+			return r.step
+		}
+	}
+	return cloudTermsRefuse
 }
 
 // bootstrapExchangeWithTerms is the sign-in's device exchange. A new
 // account needs the Terms and the Privacy Policy accepted, as the browser
 // sign-up records them: when the cloud says so, the documents are shown and
-// accepted with --accept-terms, or by answering yes at a terminal; the
-// exchange is then made again carrying the acceptance. Without either,
-// nothing is created and the error says how.
+// accepted by answering yes at a terminal, or with --accept-terms where
+// there is no terminal (cloudTermsSteps); the exchange is then made again
+// carrying the acceptance. Otherwise nothing is created and the error says
+// how.
 func bootstrapExchangeWithTerms(ctx context.Context, w io.Writer, in io.Reader, gw interface {
 	BootstrapExchange(context.Context) error
 	BootstrapExchangeAccepting(context.Context, string) error
@@ -109,16 +152,16 @@ func bootstrapExchangeWithTerms(ctx context.Context, w io.Writer, in io.Reader, 
 	for _, d := range sr.Documents {
 		fmt.Fprintf(w, "  - %s (version %s): %s\n", d.Title, d.Version, d.URL)
 	}
-	if !acceptTerms {
-		f, ok := in.(*os.File)
-		if !ok || !term.IsTerminal(int(f.Fd())) { //nolint:gosec // G115: a descriptor number
-			return fmt.Errorf("no account was created: read the documents above, then run observer cloud login --accept-terms")
-		}
+	switch cloudTermsStepFor(cloudLoginIsTerminal(in), acceptTerms) {
+	case cloudTermsRefuse:
+		return fmt.Errorf("no account was created: run observer cloud login in a terminal to read and accept the documents above (a script with no terminal passes --accept-terms)")
+	case cloudTermsAsk:
 		fmt.Fprint(w, "Do you accept them? [y/N] ")
 		line, _ := bufio.NewReader(in).ReadString('\n')
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 			return fmt.Errorf("no account was created: the documents were not accepted")
 		}
+	case cloudTermsAccept:
 	}
 	if err := gw.BootstrapExchangeAccepting(ctx, sr.Accept); err != nil {
 		return err

@@ -827,6 +827,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
           registerPaste={registerPaste}
           projectPanelEnabled={s.hasProjectRoot ?? false}
           sessionPanelEnabled={s.tool !== "terminal"}
+          agentStatus={agentStatuses[s.token]?.status}
         />
       ))}
       <Dock
@@ -995,6 +996,7 @@ function TerminalHost({
   registerPaste,
   projectPanelEnabled,
   sessionPanelEnabled,
+  agentStatus,
 }: {
   session: DockSession;
   expanded: boolean;
@@ -1011,6 +1013,7 @@ function TerminalHost({
   registerPaste: (tok: string, fn: ((text: string) => void) | null) => void;
   projectPanelEnabled: boolean;
   sessionPanelEnabled: boolean;
+  agentStatus?: string;
 }) {
   const boxRef = useRef<HTMLDivElement | null>(null);
   const isLive = status === "open" || status === "connecting";
@@ -1281,6 +1284,7 @@ function TerminalHost({
           token={session.token}
           tool={session.tool}
           isolation={session.isolation}
+          agentStatus={agentStatus}
           expanded={expanded && !docked}
           fill
           onAddToGrid={docked ? undefined : onRequestDock}

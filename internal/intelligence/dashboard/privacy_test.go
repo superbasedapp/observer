@@ -7,6 +7,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/marmutapp/superbased-observer/internal/netlanes"
 )
 
 // TestPrivacyScrubTest pins the P6.5 tester: a secret-bearing string
@@ -61,5 +63,47 @@ func TestPrivacyScrubTest(t *testing.T) {
 	server.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/privacy/scrub-test", nil))
 	if rr.Code != http.StatusMethodNotAllowed {
 		t.Errorf("GET: got %d want 405", rr.Code)
+	}
+}
+
+// TestPrivacyLanes pins v1.49.2 node e2e F7: GET /api/privacy/lanes serves
+// every network lane from internal/netlanes, in its order (on by default
+// first), with the fields the Privacy page renders; it is read-only.
+func TestPrivacyLanes(t *testing.T) {
+	server, _ := wizardTestServer(t)
+	rr := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/privacy/lanes", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rr.Code, rr.Body.String())
+	}
+	var out struct {
+		Lanes []privacyLane `json:"lanes"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Lanes) != len(netlanes.Lanes) {
+		t.Fatalf("lanes = %d, want %d (every lane in internal/netlanes)", len(out.Lanes), len(netlanes.Lanes))
+	}
+	for i, l := range netlanes.Lanes {
+		got := out.Lanes[i]
+		if got.ID != l.ID || got.Name != l.Name || got.Default != string(l.Default) || got.TurnOff != l.TurnOff {
+			t.Errorf("lane %d = %+v, want %s %q default %q", i, got, l.ID, l.Name, l.Default)
+		}
+	}
+	var sawTelemetry bool
+	for _, l := range out.Lanes {
+		if l.ID == "usage-telemetry" && l.Default == string(netlanes.DefaultOn) {
+			sawTelemetry = true
+		}
+	}
+	if !sawTelemetry {
+		t.Error("usage telemetry is not listed as on by default")
+	}
+
+	rr = httptest.NewRecorder()
+	server.Handler().ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "/api/privacy/lanes", strings.NewReader("{}")))
+	if rr.Code != http.StatusMethodNotAllowed && rr.Code != http.StatusForbidden {
+		t.Errorf("POST: got %d, want 405 (read-only)", rr.Code)
 	}
 }

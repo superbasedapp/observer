@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -105,10 +106,20 @@ type connectRequestViewJSON struct {
 	// waiting mode (tenantPageAppsWaiting), where the browser goes after
 	// Approve.
 	OpenURL string `json:"open_url,omitempty"`
-	// TargetReady says whether the chosen dashboard is active (sdk_key only:
-	// a new account's personal dashboard is set up after the approval, and
-	// the page waits before it goes to open_url).
+	// TargetReady says whether the chosen dashboard is active, for every
+	// approved request with a target (TargetState == "active"); an SDK
+	// key's page waits for it before it goes to open_url. false with no
+	// TargetState when an answer POST could not read the state (GET
+	// answers a 5xx instead, connectStateOnError).
 	TargetReady *bool `json:"target_ready,omitempty"`
+	// TargetState is the chosen dashboard's state, sent with TargetReady
+	// (connect_target.go): "active", "provisioning" (being set up: a new
+	// account's personal dashboard is set up after the approval and its
+	// address answers 404 until it is, NEWORG) or "unavailable" (anything
+	// else). The machine page shows the online dashboard's Open button
+	// only once it is no longer "provisioning", re-reading the request
+	// until then.
+	TargetState string `json:"target_state,omitempty"`
 	// OnlineURL is OpenURL under its first name, kept for one release so an
 	// older console bundle keeps working (additive wire).
 	//
@@ -234,8 +245,25 @@ func preselectFirst(choices []connectChoiceJSON, match func(connectChoiceJSON) b
 	}
 }
 
-// connectView builds the approval page's view of c for the caller.
-func (s *Server) connectView(r *http.Request, accountID string, c store.ConnectRequest) (connectRequestViewJSON, error) {
+// connectStateOnError says what a request view does when its dashboard's
+// state cannot be read (NEWORG round 3).
+type connectStateOnError int
+
+const (
+	// connectStateFail fails the view, so GET answers a 5xx and the page's
+	// wait (startTargetWait) reads it again: the page keeps the view it
+	// holds, so it neither stops waiting nor shows the link.
+	connectStateFail connectStateOnError = iota
+	// connectStateNotReady answers with target_ready false and no
+	// target_state, for an answer POST: the approval is committed and
+	// audited by then, so the answer must not fail. An SDK key's page then
+	// waits, and the machine page shows the link as an older server's would.
+	connectStateNotReady
+)
+
+// connectView builds the approval page's view of c for the caller. onErr
+// says what a failed read of the chosen dashboard's state does.
+func (s *Server) connectView(r *http.Request, accountID string, c store.ConnectRequest, onErr connectStateOnError) (connectRequestViewJSON, error) {
 	now := s.now()
 	status := connectflow.EffectiveStatus(c.Status, c.ExpiresAt, now)
 	ip, _ := edgeClientIP(r)
@@ -251,12 +279,22 @@ func (s *Server) connectView(r *http.Request, accountID string, c store.ConnectR
 	}
 	v.OpenURL = s.connectOpenURL(c.Purpose, c.Target)
 	v.OnlineURL = v.OpenURL
-	if answer, _ := connectflow.AnswerFor(c.Purpose); answer == connectflow.AnswerKeyGrant && c.Target != nil {
-		ready, err := s.connectTargetReady(r.Context(), c)
-		if err != nil {
-			return connectRequestViewJSON{}, err
+	if c.Target != nil {
+		notReady := false
+		v.TargetReady = &notReady
+		if c.AccountID != "" {
+			t := connectTargets{s: s, r: r, accountID: c.AccountID}
+			st, err := t.state(c.Target.OrgID)
+			switch {
+			case err != nil && onErr == connectStateFail:
+				return connectRequestViewJSON{}, fmt.Errorf("read dashboard state: %w", err)
+			case err != nil:
+				s.log.Error("cloudserver/api: connect request view: read dashboard state", "err", err)
+			default:
+				ready := st == connectTargetActive
+				v.TargetReady, v.TargetState = &ready, st
+			}
 		}
-		v.TargetReady = &ready
 	}
 	if status == connectflow.StatusPending {
 		v.UserCode = c.UserCode
@@ -278,7 +316,7 @@ func (s *Server) handlePortalConnectRequest(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	v, err := s.connectView(r, p.AccountID, c)
+	v, err := s.connectView(r, p.AccountID, c, connectStateFail)
 	if err != nil {
 		s.log.Error("cloudserver/api: connect request view", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", "could not read your dashboards")
@@ -361,7 +399,7 @@ func (s *Server) resolveConnect(w http.ResponseWriter, r *http.Request, in store
 		return
 	}
 	s.audit(r.Context(), in.AccountID, event)
-	v, err := s.connectView(r, in.AccountID, c)
+	v, err := s.connectView(r, in.AccountID, c, connectStateNotReady)
 	if err != nil {
 		s.log.Error("cloudserver/api: connect request view", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", "could not read the request")
@@ -467,8 +505,16 @@ type connectMachineJSON struct {
 	OS          string             `json:"os"`
 	ApprovedAt  string             `json:"approved_at"`
 	Target      *connectTargetJSON `json:"target"`
-	// OpenURL opens the dashboard the machine connected to (tenantLink).
+	// OpenURL opens the dashboard the machine connected to (tenantLink),
+	// sent only once that dashboard is active (TargetState): a new
+	// personal dashboard's address answers 404 until its tenant exists
+	// (NEWORG), the same rule as an org's own open_url (orgJSON). Left out
+	// too when the state could not be read.
 	OpenURL string `json:"open_url,omitempty"`
+	// TargetState is the dashboard's state (connect_target.go), absent when
+	// there is no dashboard or it could not be read. Home says
+	// "being set up" while it is "provisioning".
+	TargetState string `json:"target_state,omitempty"`
 	// OnlineURL is OpenURL under its first name, kept for one release.
 	//
 	// Deprecated: read open_url.
@@ -489,13 +535,27 @@ func (s *Server) handlePortalConnectMachines(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	recent := make([]connectMachineJSON, 0, len(home.Recent))
+	// Many approvals usually name one or two dashboards: each is read once.
+	targets := connectTargets{s: s, r: r, accountID: p.AccountID}
 	for _, c := range home.Recent {
-		open := s.connectOpenURL(c.Purpose, c.Target)
-		recent = append(recent, connectMachineJSON{
+		m := connectMachineJSON{
 			RequestID: c.RequestID, MachineName: c.MachineName, OS: c.OS,
 			ApprovedAt: rfc3339(c.ResolvedAt), Target: connectTarget(c.Target),
-			OpenURL: open, OnlineURL: open,
-		})
+		}
+		if c.Target != nil {
+			st, err := targets.state(c.Target.OrgID)
+			if err != nil {
+				// One unread dashboard costs that row its link, not the
+				// whole list (the provisioning stage's own rule).
+				s.log.Error("cloudserver/api: connect machines: read dashboard state", "err", err)
+			}
+			m.TargetState = st
+			if st == connectTargetActive {
+				m.OpenURL = s.connectOpenURL(c.Purpose, c.Target)
+				m.OnlineURL = m.OpenURL
+			}
+		}
+		recent = append(recent, m)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"devices": home.Devices, "recent": recent})
 }

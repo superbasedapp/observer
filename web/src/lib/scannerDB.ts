@@ -277,8 +277,9 @@ export function imageDriverPatch(img: ScannerImageStatus, next: string): { key: 
 
 /** The osv-scanner row's "How to install" (GET /api/security/scanners
  *  osv_install, dashboard CLI parity plan B-CS3): the vendor's own ways, the
- *  same offer `observer security scan install-osv-scanner` prints. Observer
- *  installs nothing itself (decision D-766). */
+ *  same offer `observer security scan install-osv-scanner --how` prints.
+ *  Observer's own install of the pinned release is osvScannerInstall.ts
+ *  (D-766 lifted for v1.49.2). */
 export type OSVScannerInstall = {
   intro: string;
   docs_url: string;

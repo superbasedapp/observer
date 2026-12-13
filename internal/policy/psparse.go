@@ -37,9 +37,11 @@ var psAliases = map[string]string{
 	"ni": "new-item", "md": "new-item", "mkdir": "new-item",
 	"cp": "copy-item", "copy": "copy-item", "cpi": "copy-item",
 	"mv": "move-item", "move": "move-item", "mi": "move-item",
+	"ren": "rename-item", "rni": "rename-item",
 	// Content.
 	"gc": "get-content", "cat": "get-content", "type": "get-content",
-	"sc": "set-content", "ac": "add-content",
+	"sc": "set-content", "ac": "add-content", "clc": "clear-content",
+	"tee": "tee-object", "epcsv": "export-csv",
 	// Web / execution (exfil-rule groundwork, R-17x lands post-G1).
 	"iex": "invoke-expression",
 	"irm": "invoke-restmethod",

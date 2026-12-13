@@ -30,6 +30,23 @@ const (
 	// context; this kind gives them the same signed, per-transaction,
 	// missing-context-deny scoping.
 	KindTelemetryInstall Kind = 3
+	// KindTelemetryView is the cloud service's telemetry view context: the
+	// subject is a view token's stored hash (64 lower-case hex digits), the
+	// setting sbci.telemetry_view, the database check
+	// sbci_current_telemetry_view() in the cloud fork-track step F006. While
+	// set, the telemetry tables show (SELECT only) the installs
+	// telemetry_view_scope returns for that token, so a person's own
+	// telemetry read with a view token sees what the token may see and
+	// nothing else.
+	KindTelemetryView Kind = 4
+	// KindTelemetryLink is the cloud service's telemetry link-group context:
+	// the subject is a link group id (a lower-case canonical UUID), the
+	// setting sbci.telemetry_link, the database check
+	// sbci_current_telemetry_link() in F006. While set, the group, its members
+	// and the members' installs, batches and events are visible, and the group
+	// may be changed or a member removed. A link group has no single install,
+	// so the install context cannot scope it.
+	KindTelemetryLink Kind = 5
 )
 
 // MaxSubjectBytes is the longest subject a token may carry.
@@ -64,6 +81,14 @@ func kindSpecs() []kindSpec {
 		{
 			kind: KindTelemetryInstall, name: "telemetry_install", setting: "sbci.telemetry_install", domain: "sbci-telemetry-install-v1\n",
 			rules: append(commonSubjectRules(), subjectRule{name: "not a telemetry install id", bad: notTelemetryInstallID}),
+		},
+		{
+			kind: KindTelemetryView, name: "telemetry_view", setting: "sbci.telemetry_view", domain: "sbci-telemetry-view-v1\n",
+			rules: append(commonSubjectRules(), subjectRule{name: "not a view token hash", bad: notLowerHex64}),
+		},
+		{
+			kind: KindTelemetryLink, name: "telemetry_link", setting: "sbci.telemetry_link", domain: "sbci-telemetry-link-v1\n",
+			rules: append(commonSubjectRules(), subjectRule{name: "not a lower-case canonical UUID", bad: notCanonicalUUID}),
 		},
 	}
 }
@@ -217,6 +242,25 @@ func IsTelemetryInstallID(s string) bool {
 
 // notTelemetryInstallID is the subject-rule form of IsTelemetryInstallID.
 func notTelemetryInstallID(s string) bool { return !IsTelemetryInstallID(s) }
+
+// IsLowerHex64 reports whether s is 64 lower-case hex digits: a SHA-256 in
+// hex, the form the cloud stores a view token's hash in (the CHECK on
+// telemetry_view_tokens.token_hash).
+func IsLowerHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// notLowerHex64 is the subject-rule form of IsLowerHex64.
+func notLowerHex64(s string) bool { return !IsLowerHex64(s) }
 
 // CheckSubject returns nil when subject may be carried in a token of kind k,
 // else an error matching ErrInvalidContext that names the refusing rule.

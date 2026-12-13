@@ -47,6 +47,18 @@ func schemaCheckOutcome(embedded, deployed int) (message string, exitCode int) {
 	}
 }
 
+// forkCheckOutcome is the fork track's half of the verdict (v1.49.2 review
+// S8): every fork step this image embeds must be recorded in
+// sbci_fork_migrations, or a migration is owed (exit 2, like a schema
+// behind the embedded head). missing names the steps that are not.
+func forkCheckOutcome(missing string) (message string, exitCode int) {
+	if missing == "" {
+		return "", schemaCheckExitMatch
+	}
+	return "observer-cloud: schema-check: fork step(s) " + missing + " embedded in this image are not applied — " +
+		"a migration is owed (run `observer-cloud migrate` against this database before rolling this image)", schemaCheckExitBehind
+}
+
 // newSchemaCheckCmd prints the embedded migration head, the deployed schema
 // version, and exits 0/2/3 per schemaCheckOutcome (gap 4.3). It never mutates
 // anything — this is `migrate`'s read-only sibling, meant to be run by
@@ -58,7 +70,8 @@ func newSchemaCheckCmd() *cobra.Command {
 		Use:   "schema-check",
 		Short: "compare the embedded migration head against the deployed schema version",
 		Long: "Exit codes: 0 = match (nothing owed), 2 = deployed is BEHIND the embedded\n" +
-			"head (a migration is owed), 3 = deployed is AHEAD of the embedded head\n" +
+			"head or a fork step this image embeds is not applied (a migration is\n" +
+			"owed), 3 = deployed is AHEAD of the embedded head\n" +
 			"(this image is too old for the database). Reads SBCI_PG_DSN; never writes.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			ctx := cmd.Context()
@@ -82,6 +95,15 @@ func newSchemaCheckCmd() *cobra.Command {
 			}
 
 			message, code := schemaCheckOutcome(embedded, deployed)
+			if code == schemaCheckExitMatch {
+				missing, err := clouddb.MissingForkSteps(ctx, pool)
+				if err != nil {
+					return err
+				}
+				if m, c := forkCheckOutcome(clouddb.DescribeForkSteps(missing)); c != schemaCheckExitMatch {
+					message, code = m, c
+				}
+			}
 			if code == schemaCheckExitMatch {
 				fmt.Fprintln(cmd.OutOrStdout(), message)
 				return nil

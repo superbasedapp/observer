@@ -180,7 +180,10 @@ def _load_config():
         v = cfg.get(key)
         if not isinstance(v, int) or isinstance(v, bool) or v < 1:
             raise ProbeRefused("bad_config", "probe.json: %s must be a positive integer" % key)
-    return {"origin": cfg["origin"], "parts": parts, "budget": cfg["budget"],
+    prefix = cfg.get("path_prefix", "")
+    if not isinstance(prefix, str) or (prefix and not re.fullmatch(r"/[A-Za-z0-9._~/-]{1,200}", prefix)) or prefix.endswith("/"):
+        raise ProbeRefused("bad_config", "probe.json: path_prefix must be a path such as /up/name, without a trailing /")
+    return {"origin": cfg["origin"], "parts": parts, "budget": cfg["budget"], "prefix": prefix,
             "pace_rps": cfg["pace_rps"], "max_bytes": min(cfg["max_bytes"], 1048576),
             "replay": _load_replay(cfg.get("replay"))}
 
@@ -236,7 +239,18 @@ def _resolve(target, cfg):
         raise ProbeRefused("bad_path", "a path starts with a single /")
     if not re.fullmatch(r"/[\x21-\x7e]{0,2047}", target):
         raise ProbeRefused("bad_path", "a path starts with /, is at most 2048 characters of printable ASCII, no spaces")
+    if cfg.get("prefix") and not _under_prefix(target, cfg["prefix"]):
+        raise ProbeRefused("off_target", "only paths under %s%s are allowed" % (cfg["origin"], cfg["prefix"]))
     return target
+
+
+def _under_prefix(target, prefix):
+    """True when the path (before any query) is the prefix or under it, with no dot segment or encoded
+    slash, dot or backslash that a server could read as a way out of it."""
+    path = target.split("?", 1)[0].split("#", 1)[0]
+    if re.search(r"%(2e|2f|5c)|\\|(^|/)\.\.?(/|$)", path, re.I):
+        return False
+    return path == prefix or path.startswith(prefix + "/")
 
 
 def _pairs(headers):

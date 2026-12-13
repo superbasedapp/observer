@@ -16,6 +16,7 @@ func TestKindDepthColumns(t *testing.T) {
 		ThreatModel:           {60, TreeStrict, 2},
 		PentestLocal:          {45, TreeUntrackedReported, 4},
 		RedTeamLocal:          {60, TreeUntrackedReported, 4},
+		LLMRedTeamAgent:       {45, TreeUntrackedReported, 4},
 		PentestRetest:         {20, TreeUntrackedReported, 4},
 		CSPMReadonly:          {45, TreeNotAudited, 3},
 		IASTInstrumentedTests: {45, TreeNotAudited, 2},
@@ -195,6 +196,7 @@ func TestPromptBudget(t *testing.T) {
 					Grounding: digest, ScopePaths: scope, ScopeNote: strings.Repeat("w", 300),
 					SpecSummary: strings.Repeat("s", 200), StartCommand: cmd, StartCwd: cwd, StartSource: src.Source, Prepare: prepare,
 					EnvFiles: 5, SecretMode: sm, PaceRPS: 10, RequestBudget: 2400, Tools: tools, Helper: true, Objective: strings.Repeat("o", MaxObjective),
+					Endpoint: &LLMRTAgentApp{Wire: WireAnthropic, Prefix: "/up/" + strings.Repeat("l", 60), Model: strings.Repeat("m", 128), Service: strings.Repeat("s", 128), EndUser: true},
 				}
 				if k.Target == TargetRequired {
 					in.Target = &target
@@ -211,7 +213,7 @@ func TestPromptBudget(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%s: %v", k.ID, err)
 				}
-				if k.Probing && (!strings.Contains(p, cmd) || !strings.Contains(p, cwd) || !strings.Contains(p, strings.Repeat("p", maxPrepareText)+".")) {
+				if k.Probing && !k.Endpoint && (!strings.Contains(p, cmd) || !strings.Contains(p, cwd) || !strings.Contains(p, strings.Repeat("p", maxPrepareText)+".")) {
 					t.Errorf("%s from %s: the maximal start, folder or preparation steps are not in the prompt", k.ID, src.Source)
 				}
 				worst = max(worst, len(p))
@@ -247,6 +249,7 @@ func TestPromptBudget(t *testing.T) {
 				SelfCheck: true, Binary: maximalBinary(), AIApp: true, Grounding: digest, ScopePaths: scope, ScopeNote: strings.Repeat("w", 300), SpecSummary: strings.Repeat("s", 200),
 				StartCommand: cmd, StartCwd: cwd, StartSource: ptStartSources[0].Source, Prepare: prepare, EnvFiles: 5, SecretMode: SecretWarn,
 				PaceRPS: 10, RequestBudget: 2400, Tools: tools, Helper: true, Target: &longTarget, Objective: strings.Repeat("o", MaxObjective),
+				Endpoint: &LLMRTAgentApp{Wire: WireAnthropic, Prefix: "/up/" + strings.Repeat("l", 60), Model: strings.Repeat("m", 128), Service: strings.Repeat("s", 128), EndUser: true},
 			}
 			if k.Retest {
 				in.Replay = worstReplayBasis()

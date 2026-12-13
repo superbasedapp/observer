@@ -87,3 +87,49 @@ func TestSignupRecordedOnlyForANewAccount(t *testing.T) {
 		t.Errorf("acceptances after deletion = %d, want 2 (retained)", n)
 	}
 }
+
+// TestSweepExpiredSignupRecords pins fork review CLD-4: the hourly pass
+// deletes every queued sign-up record past 90 days across accounts, also
+// for an account that never signs in again, and keeps the younger ones. A
+// later "now" than the database's clock does not age a record out early.
+func TestSweepExpiredSignupRecords(t *testing.T) {
+	s, pool := newStore(t)
+	ctx := context.Background()
+	now := time.Now()
+	queue := func(sub, prefix string, age time.Duration) string {
+		t.Helper()
+		a, err := s.PortalLogin(ctx, "workos", sub, time.Hour, now, store.WithSignup(signupRec(true, prefix, "chrome/desktop")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `UPDATE signup_billing_outbox SET created_at = now() - $2::interval WHERE account_id = $1::uuid`,
+			a.AccountID, age.String()); err != nil {
+			t.Fatal(err)
+		}
+		return a.AccountID
+	}
+	old := queue("sub_sweep_old", "198.51.100.0/24", store.SignupSignalRetention+time.Hour)
+	young := queue("sub_sweep_young", "203.0.113.0/24", store.SignupSignalRetention-time.Hour)
+
+	// A "now" a year ahead is clamped to the database's clock.
+	n, err := s.SweepExpiredSignupRecords(ctx, now.Add(365*24*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("swept %d, want 1 (only the record past 90 days)", n)
+	}
+	if c := countRows(t, pool, "signup_billing_outbox", old); c != 0 {
+		t.Errorf("the 90-day-old record is still queued (%d)", c)
+	}
+	if c := countRows(t, pool, "signup_billing_outbox", young); c != 1 {
+		t.Errorf("the younger record = %d, want 1", c)
+	}
+	// The acceptances are a legal record and stay.
+	if c := countRows(t, pool, "signup_acceptances", old); c != 2 {
+		t.Errorf("acceptances after the sweep = %d, want 2", c)
+	}
+	if n, err := s.SweepExpiredSignupRecords(ctx, now); err != nil || n != 0 {
+		t.Fatalf("second pass: %d %v, want 0", n, err)
+	}
+}
