@@ -25,6 +25,10 @@ func TestPackageImports_Pure(t *testing.T) {
 			// The model-id table (stdlib only, itself import-pinned) that says
 			// which models refuse sampling parameters.
 			"github.com/marmutapp/superbased-observer/internal/modelsampling",
+			// The pinned standards tables (OWASP LLM editions, MITRE ATT&CK and
+			// ATLAS techniques and the mapping tables): data only, stdlib only
+			// and itself import-pinned.
+			"github.com/marmutapp/superbased-observer/internal/secassess/standards",
 		},
 		Reason: "secassess decides and renders; secassesssvc reads and writes",
 	})

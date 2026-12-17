@@ -498,6 +498,37 @@ service may see).
 These apply to what the SDK exports; a provider's other processors see the
 original span.
 
+**Errors with content off.** With `captureContent: false` a span's error
+keeps its type and loses its text, on every exported span, an
+instrumentation's included:
+
+- An `exception` event keeps `exception.type` and `exception.escaped`.
+  `exception.message` is not sent.
+- The stack trace keeps the error's type and the frames that follow its
+  message, and leaves out any cause printed after them. When the message
+  cannot be found in the stack, only the type is sent.
+- An ERROR status's description becomes the exception's type (from the
+  span's `exception` event, else its `error.type` attribute), or is left
+  empty when there is neither. That includes a description your own code
+  set. Any other status keeps no description.
+- Other error text is dropped, on the span and on its events: an attribute
+  whose name has a word starting with `error`, `exception` or `status` (or
+  the word `err`) and ends in a free-text word such as `message`,
+  `description`, `reason`, `detail`, `summary`, `stacktrace` or
+  `traceback`, for example `error.message` or `status_description`.
+- An experiment item's error is posted as the error's `name` alone;
+  `result.items` keeps the message.
+
+The status code stays ERROR and the type is the same as with content on, so
+errors are counted and grouped the same way in the dashboard. With content
+on, spans are sent as before: the exception message, the stack trace and the
+status description go as your code or the library recorded them, and `mask`
+and `maxContentChars` never apply to that error text.
+
+**Upgrading.** Before this release `captureContent: false` left error
+messages on spans. If you read status descriptions from exported spans with
+content off, expect the exception's type where the message was.
+
 ## Pre-flight check: `admit()`
 
 ```ts
@@ -647,6 +678,17 @@ key, and `init()` throws with the next step. The route is logged once
 policy applies) and stamped on every verdict span (`sbo.admission.route`,
 `sbo.admission.route_source`, `sbo.admission.policy_version`).
 
+A machine whose Observer serves no admission check (started with
+`--no-dashboard`, or not running) is found out when `init()` asks the machine:
+it logs once `superbased: admission route edge asks this machine, but ...`
+with the fix, and while nothing answers there the `edge` route, and the
+machine half of `both`, makes no call. The verdict is allowed (denied with fail-closed),
+`degraded` is `admission-unavailable`, with no HTTP status, and the reason
+says why. Start Observer with its dashboard (`observer start`): `admit()`
+asks the machine again in the background, at most every 30 seconds and never
+on the call's path, and uses its check once it answers, so the app needs no
+restart. Or use the `org` route with an SDK key.
+
 `setup` binds the key it mints to your app, and writes `admission_route=in-sdk`,
 the organization's key pin (`policy_key_pin=`), its id (`org_id=`) and the app
 the key is bound to (`service=`, and `environment_id=` outside the default
@@ -685,6 +727,123 @@ from its lease. See the
 Calling `init()` again with the same settings does nothing; with different
 settings it replaces the exporters in place.
 
+### OpenTelemetry versions that work together
+
+The SDK is built on OpenTelemetry JS 2.x (`@opentelemetry/core` 2.12,
+`@opentelemetry/exporter-trace-otlp-http` 0.223, `@opentelemetry/api` 1.9).
+Instrumentations you add must use the same `@opentelemetry/api` copy. The
+OpenTelemetry JS 3.x line (`@opentelemetry/core` 3.x, the 0.30x
+instrumentations such as `@opentelemetry/instrumentation-http` 0.302) needs
+`@opentelemetry/api` 1.10, so npm installs a second copy beside the SDK's, and
+every span started through it is silently not recorded.
+
+| Package | Works with the SDK | Does not |
+|---|---|---|
+| `@opentelemetry/instrumentation-http`, `@opentelemetry/instrumentation` and the other core instrumentations | 0.223.x | 0.30x |
+| contrib instrumentations (`@opentelemetry/instrumentation-express`, `-pg`, ...) | a version whose `@opentelemetry/api` peer accepts 1.9 (`^1.3.0`) | a version that needs `^1.10.0` |
+
+Check a version with `npm view <package>@<version> peerDependencies`. When a
+copy that cannot see the SDK's tracing is installed or loaded, `init()` says
+so once, naming its version and folder, and `diagnostics().otelApiConflicts`
+lists it.
+
+## Logs, exceptions and runtime metrics
+
+The SDK can send your app's log records, its uncaught exceptions and a few
+runtime metrics beside its traces. All three are off until you turn them on.
+They go only to your organization's gateway (`<orgUrl>/v1/logs` and
+`<orgUrl>/v1/metrics`), with the same key as your traces. Nothing is sent to
+this machine's Observer.
+
+They need the add-on package `@superbased/sdk-apm` beside the SDK. The SDK
+itself gains no dependency.
+
+```bash
+npm i @superbased/sdk @superbased/sdk-apm
+```
+
+The add-on ships with the next SDK release. Until then, install it from a
+checkout: `npm install /path/to/sdk/typescript /path/to/sdk/typescript-apm`.
+
+```ts
+import { init } from "@superbased/sdk";
+
+init({ logs: "trace", metrics: "runtime" });
+```
+
+Without the add-on, `init()` does not fail: the state reads
+`addon_missing` in `diagnostics().collectors` and one note says the command
+to run.
+
+Log modes (`logs`, `SUPERBASED_LOGS`):
+
+| Mode | What is sent |
+|---|---|
+| `off` (default) | nothing |
+| `errors` | `error` and `fatal` records |
+| `trace` | `info` and above inside a sampled trace, `error` and above anywhere |
+| `all` | `warn` and above, inside a trace or not |
+
+`logLevel` (`SUPERBASED_LOG_LEVEL`: `TRACE`, `DEBUG`, `INFO`, `WARN`,
+`ERROR`, `FATAL`) moves the lowest level. In `errors` mode it can only raise
+it.
+
+A wrong value passed to `init()` throws a `RangeError`. A wrong value in the
+environment is ignored, with one warning that names the variable.
+
+Where the records come from:
+
+- **pino**: add the bridge as a destination.
+  `pino(pino.multistream([{ stream: process.stdout }, { stream: pinoStream() }]))`.
+  Use it in the same thread, not as a pino transport (a transport runs in a
+  worker thread, so the record loses its trace).
+- **winston**: add the transport.
+  `winston.createLogger({ transports: [new winston.transports.Console(), winstonTransport()] })`.
+- **console**: only when you ask for it, with `logConsole: true`
+  (`SUPERBASED_LOG_CONSOLE=true`). Your console output is unchanged.
+
+`pinoStream` and `winstonTransport` come from `@superbased/sdk-apm`. A logged
+`Error` (pino's `err`, an `Error` in winston's metadata or a console
+argument) is sent with its type, message and stack. The other fields of a
+record are sent only with `logAttributes: true`, and never with
+`captureContent: false`.
+
+Uncaught exceptions and unhandled rejections are recorded from Node's
+`uncaughtExceptionMonitor` event, in every mode but `off`. The SDK never adds
+an `uncaughtException` or `unhandledRejection` listener, so Node still
+crashes as it would without it. A record made just before a crash may not
+leave the process: it is queued, and sent only if the process lives long
+enough (another listener of yours handles the error, for example).
+
+Runtime metrics (`metrics: "runtime"`): CPU time, memory, heap use and
+limit, garbage collection, event loop delay and utilization. Nothing else is
+exported, and no host-wide metric.
+
+The SDK keeps the volume bounded: at most `logRate` records a minute (default
+100, bursts up to twice that, a fifth of the burst kept for ERROR and above
+so a flood of INFO cannot crowd out errors), the same message from the same logger once a
+minute (once per trace inside a sampled trace, so each trace keeps its own
+lines), messages cut at `logBodyMaxChars` characters (default 4096), stacks
+cut at 300 lines, at most 2,048 records waiting. What it drops it counts, and
+it sends one summary record a minute that names each cause and what to do
+about it. `captureContent: false` drops the
+message, the exception message and every extra field, and sends the stack
+without messages: the error's name and its frames, nothing printed after
+them (a cause, say). Errors group the same way either way. `mask` then sees
+`log.body`, `exception.message`, `exception.stacktrace` and each extra
+field.
+
+If the key cannot send logs or metrics, or the organization turned a signal
+off, that signal stops with one warning (`signal_refused`). If the
+organization's logs used their share of the month's allowance, logs pause
+until the time the gateway gives; traces keep flowing. Runtime metrics turned
+on by environment variable stay off in AWS Lambda, Azure Functions, Google
+Cloud Functions and Vercel; pass `metrics: "runtime"` to `init()` to send
+them there anyway.
+
+The full description, for every language: [Logs, exceptions and runtime
+metrics](https://superbased.app/docs/sdk/logs-and-metrics).
+
 ## Flush, shutdown, diagnostics
 
 - `await flush(timeoutMs?)`: export now and wait for pending score writes
@@ -702,6 +861,13 @@ settings it replaces the exporters in place.
   `controlFailures`, `planRefusal`, `uninstrumentedModelCalls` (HTTP calls
   to a model provider's API host that no model span enclosed, by provider;
   see [Next.js troubleshooting](#nextjs-troubleshooting)) and `notes`.
+- The collectors add `logs`, `logsSource`, `logFloor`, `metrics`,
+  `metricsSource`, `collectors` (the state of `logs`, `exceptions` and
+  `metrics`: `off`, `on`, `addon_missing`, `unavailable`, `not_online`,
+  `signal_refused`, `paused` or `serverless_off`), `logsExported`,
+  `logsDropped` (by reason), `logsFailedExports`, `metricsExports` and
+  `metricsFailedExports`. `flush()` and `shutdown()` cover logs and
+  metrics too.
 
 ## Sandboxes
 
@@ -824,6 +990,14 @@ milliseconds.
 | `debug` | `SUPERBASED_DEBUG` | off |
 | `console` (also print spans) | `SUPERBASED_CONSOLE` | off |
 | `exporter`, `tracerProvider` | code only | OTLP/HTTP; the global provider |
+| `logs` | `SUPERBASED_LOGS` | `off` (`errors`, `trace`, `all`) |
+| `logLevel` | `SUPERBASED_LOG_LEVEL` | the mode's own floor |
+| `logRate` (records a minute) | `SUPERBASED_LOG_RATE` | 100 (1 to 10000) |
+| `logBodyMaxChars` | `SUPERBASED_LOG_BODY_MAX_CHARS` | 4096 (256 to 8000) |
+| `logAttributes` | `SUPERBASED_LOG_ATTRIBUTES` | off |
+| `logConsole` | `SUPERBASED_LOG_CONSOLE` | off |
+| `metrics` | `SUPERBASED_METRICS` | `off` (`runtime`) |
+| `metricsIntervalMs` | `SUPERBASED_METRICS_INTERVAL_MS` | 60000 (10000 to 600000) |
 
 `admit()` options: `endpoint` (`SUPERBASED_ADMISSION_ENDPOINT`), `orgUrl`
 (`SUPERBASED_ORG_URL`), `apiKey` (`SUPERBASED_API_KEY`), `timeoutMs` (the

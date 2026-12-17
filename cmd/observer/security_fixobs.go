@@ -70,6 +70,14 @@ const (
 	// fixObsCommitLookback is how far before the loop's start commits are
 	// read on the first pass.
 	fixObsCommitLookback = time.Hour
+	// fixObsExitRecheck is how often a finding whose last test command has
+	// no exit yet is read again with nothing new stored: the outcome of a
+	// stored command is written in place (store.UpdateActionOutcome), so no
+	// new row announces it.
+	fixObsExitRecheck = 15 * time.Minute
+	// fixObsChangeLimit caps the sessions and files one pass reads as
+	// changed; more re-reads every finding.
+	fixObsChangeLimit = 5000
 )
 
 // fixObsSelected: security.code is selected by a [components] block. The
@@ -122,6 +130,24 @@ type fixObsLoop struct {
 	inferChecked map[string]string
 	// gitDiff reads a diff (gitview.RunReadOnly; a test stands in).
 	gitDiff func(ctx context.Context, root string, maxBytes int, args ...string) ([]byte, bool, error)
+	// fixMarks are the newest action, file change and failure ids the last
+	// verifyFixes pass read; fixChecked holds, per not_reproduced finding,
+	// what its last verdict was read from, so a finding is read again only
+	// when a row for its session or file arrived since (or its test
+	// command's exit is still unknown).
+	fixMarks   store.FixObsMarks
+	fixChecked map[string]fixChecked
+}
+
+// fixChecked is what one finding's last verdict was read from.
+type fixChecked struct {
+	closedAt time.Time
+	session  string
+	file     store.FixFileKey
+	// exitUnknown: the verdict waits on a test command's exit, which may be
+	// written in place later.
+	exitUnknown bool
+	at          time.Time
 }
 
 // pass runs the four steps once.
@@ -288,28 +314,68 @@ func fixObsRoots(ctx context.Context, st *store.Store) map[string]string {
 
 // verifyFixes moves recently closed not_reproduced findings to
 // fixed_verified where the evidence holds.
+//
+// A finding is decided once and read again only when something it was
+// read from may have changed: a new action, file change or failure row of
+// its session, a new file change of its file, a test command whose exit is
+// still unknown (every fixObsExitRecheck), or a new close. The marks are
+// read before the findings, so a row stored during the pass is seen by the
+// next one.
 func (l *fixObsLoop) verifyFixes(ctx context.Context, now time.Time) {
-	got, err := l.st.ListSecFindings(ctx, store.SecFindingFilter{Status: policy.FindingStatusNotReproduced, Limit: 1000})
-	if err != nil || len(got) == 0 {
+	marks, err := l.st.FixObsMarksNow(ctx)
+	if err != nil {
 		return
 	}
+	// Every finding closed in the window, in pages: a fixed page left the
+	// rest unverified for good once a project had more.
+	got, err := l.st.ListAllSecFindings(ctx, store.SecFindingFilter{Status: policy.FindingStatusNotReproduced, ClosedSince: now.Add(-fixObsWindow)})
+	if err != nil {
+		return
+	}
+	changed := store.FixObsChanges{All: true}
+	if len(l.fixChecked) > 0 {
+		if changed, err = l.st.FixObsChangesSince(ctx, l.fixMarks, marks, fixObsChangeLimit); err != nil {
+			return
+		}
+	}
+	l.fixMarks = marks
+	listed := make(map[string]fixChecked, len(got))
 	roots := fixObsRoots(ctx, l.st)
 	for _, f := range got {
 		if f.ClosedAt.IsZero() || now.Sub(f.ClosedAt) > fixObsWindow || f.Location.RelPath == "" || fixObsFlagRule(f.Rule.ID) {
+			continue
+		}
+		if c, ok := l.fixChecked[f.ID]; ok && !fixRecheck(c, f.ClosedAt, changed, now) {
+			listed[f.ID] = c
 			continue
 		}
 		root := roots[f.Project.RootHash]
 		if root == "" {
 			continue
 		}
-		v, err := fixVerdict(ctx, l.st, root, f)
-		if err != nil || !v.Verified {
+		v, rows, err := fixVerdictRows(ctx, l.st, root, f, gitview.RunReadOnly)
+		if err != nil {
+			continue
+		}
+		if !v.Verified {
+			// A path or project the store cannot name yet is read again.
+			if rows.ProjectID != 0 && rows.FileHash != "" {
+				listed[f.ID] = fixChecked{closedAt: f.ClosedAt, session: rows.SessionID, file: store.FixFileKey{ProjectID: rows.ProjectID, FileHash: rows.FileHash}, exitUnknown: v.Reason == secdiffobs.FixExitUnknown, at: now}
+			}
 			continue
 		}
 		if _, err := l.st.MarkSecFindingFixedVerified(ctx, f.ID, v.Detail(), fixObservations(v), now); err != nil {
 			l.logger.Warn("security: fix observation not recorded", "err", err)
 		}
 	}
+	l.fixChecked = listed // a finding that left the window leaves the cache
+}
+
+// fixRecheck reports whether a decided finding is read again.
+func fixRecheck(c fixChecked, closedAt time.Time, changed store.FixObsChanges, now time.Time) bool {
+	return changed.All || !c.closedAt.Equal(closedAt) ||
+		(c.session != "" && changed.Sessions[c.session]) || changed.Files[c.file] ||
+		(c.exitUnknown && now.Sub(c.at) >= fixObsExitRecheck)
 }
 
 // fixObsFlagRule reports a rule of this loop's own flags (an inference or
@@ -351,9 +417,15 @@ func fixVerdict(ctx context.Context, st *store.Store, root string, f secfinding.
 // neither the session's own test edits (secdiffobs.Observe over them) nor
 // a stored test_tampering finding of the session shows tampering.
 func fixVerdictWith(ctx context.Context, st *store.Store, root string, f secfinding.Finding, git gitRunner) (secdiffobs.FixVerdict, error) {
+	v, _, err := fixVerdictRows(ctx, st, root, f, git)
+	return v, err
+}
+
+// fixVerdictRows is fixVerdictWith, returning the evidence rows too.
+func fixVerdictRows(ctx context.Context, st *store.Store, root string, f secfinding.Finding, git gitRunner) (secdiffobs.FixVerdict, store.FixEvidenceRows, error) {
 	rows, err := st.LoadFixEvidence(ctx, root, f.Location.RelPath, f.ClosedAt)
 	if err != nil {
-		return secdiffobs.FixVerdict{}, err
+		return secdiffobs.FixVerdict{}, rows, err
 	}
 	ev := secdiffobs.FixEvidence{LastEditAt: rows.LastEditAt}
 	for _, c := range rows.Commands {
@@ -372,10 +444,10 @@ func fixVerdictWith(ctx context.Context, st *store.Store, root string, f secfind
 	}
 	if len(tests) > 0 && rows.SessionID != "" {
 		if ev.AdditiveOnly, ev.TamperingObserved, err = fixAdditiveTests(ctx, st, root, rows.SessionID, tests, git); err != nil {
-			return secdiffobs.FixVerdict{}, err
+			return secdiffobs.FixVerdict{}, rows, err
 		}
 	}
-	return secdiffobs.DecideFix(ev), nil
+	return secdiffobs.DecideFix(ev), rows, nil
 }
 
 // fixAdditiveTests returns the test paths proven only added to, and
@@ -514,11 +586,11 @@ func (l *fixObsLoop) flagFixClaims(ctx context.Context, now time.Time) {
 
 // fixObsHeldFiles maps the files holding an open or not_reproduced finding
 // of another rule than unverified_fix (a fixed_verified one has its
-// evidence) to true. complete is false when the list hit its limit, so a
-// missing file proves nothing.
+// evidence) to true, every finding of the project read in pages. complete
+// is false when the list could not be read, so a missing file proves
+// nothing.
 func fixObsHeldFiles(ctx context.Context, st *store.Store, rootHash string) (held map[string]bool, complete bool) {
-	const limit = 1000
-	got, err := st.ListSecFindings(ctx, store.SecFindingFilter{ProjectRootHash: rootHash, Limit: limit})
+	got, err := st.ListAllSecFindings(ctx, store.SecFindingFilter{ProjectRootHash: rootHash})
 	if err != nil {
 		return nil, false
 	}
@@ -530,7 +602,7 @@ func fixObsHeldFiles(ctx context.Context, st *store.Store, rootHash string) (hel
 			}
 		}
 	}
-	return held, len(got) < limit
+	return held, true
 }
 
 // settleFixClaims is the closure path of unverified_fix (audit finding 6):
@@ -538,10 +610,10 @@ func fixObsHeldFiles(ctx context.Context, st *store.Store, rootHash string) (hel
 // not_reproduced finding (the questioned finding moved to fixed_verified or
 // was dismissed) closes as not reproduced through the hold-aware close, so
 // its own commit still holds it while unpushed, and once pushed it stays
-// open until triage (SECP-27). A project whose finding list hit its limit
+// open until triage (SECP-27). A project whose finding list could not be read
 // is skipped: a missing file there proves nothing.
 func (l *fixObsLoop) settleFixClaims(ctx context.Context, now time.Time) {
-	got, err := l.st.ListSecFindings(ctx, store.SecFindingFilter{Status: policy.FindingStatusOpen, Limit: 1000})
+	got, err := l.st.ListAllSecFindings(ctx, store.SecFindingFilter{Status: policy.FindingStatusOpen, RuleID: unverifiedFixRule})
 	if err != nil {
 		return
 	}
@@ -642,7 +714,7 @@ const (
 // same file; anything else (no later commit, a diff that cannot be read
 // whole, S-770 with no stored prompt) keeps it open for triage.
 func (l *fixObsLoop) settleInferences(ctx context.Context, now time.Time) {
-	got, err := l.st.ListSecFindings(ctx, store.SecFindingFilter{Status: policy.FindingStatusOpen, Limit: 1000})
+	got, err := l.st.ListAllSecFindings(ctx, store.SecFindingFilter{Status: policy.FindingStatusOpen})
 	if err != nil || len(got) == 0 {
 		return
 	}

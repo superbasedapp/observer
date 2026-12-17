@@ -18,6 +18,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/seclang"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
+	"github.com/marmutapp/superbased-observer/internal/secsubject"
 	"github.com/marmutapp/superbased-observer/internal/secsvc"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -54,6 +55,10 @@ type securityProjectRow struct {
 	// each driver's newest run.
 	LastScanAt string          `json:"last_scan_at,omitempty"`
 	Runs       []securityRunJS `json:"runs"`
+	// SubjectKind is set when the row is not a repository but a subject of
+	// the Code security page (a container image, lane T0): Name is then its
+	// label, and no commit check reads its findings.
+	SubjectKind string `json:"subject_kind,omitempty"`
 }
 
 type securityCountJS struct {
@@ -86,11 +91,33 @@ func securityProjectIndex(ctx context.Context, st *store.Store) (map[string]stor
 	if err != nil {
 		return nil, err
 	}
+	return indexSecurityProjects(refs), nil
+}
+
+// indexSecurityProjects keys refs by root hash. A worktree the
+// worktree-roots backfill folded into another project holds a repair mark
+// as its name; it is named "<main project> › <its own folder>" instead
+// (just the folder when the main project is not among refs).
+func indexSecurityProjects(refs []store.SecProjectRef) map[string]store.SecProjectRef {
+	byID := make(map[int64]store.SecProjectRef, len(refs))
+	for _, r := range refs {
+		byID[r.ID] = r
+	}
 	out := make(map[string]store.SecProjectRef, len(refs))
 	for _, r := range refs {
+		if store.IsWorktreeRootMovedMark(r.Name) {
+			folder := filepath.Base(filepath.Clean(r.Root))
+			id, ok := store.WorktreeRootMovedTarget(r.Name)
+			r.Name = folder
+			if ok {
+				if t, found := byID[id]; found && !store.IsWorktreeRootMovedMark(t.Name) {
+					r.Name = securityProjectName(t) + " › " + folder
+				}
+			}
+		}
 		out[secposture.ProjectRootHash(r.Root)] = r
 	}
-	return out, nil
+	return out
 }
 
 // securityProjectName is the name a project row shows: the projects row's
@@ -130,6 +157,11 @@ func (s *Server) handleSecurityStatus(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "load projects: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
+	subjects, err := securitySubjectIndex(ctx, st)
+	if err != nil {
+		http.Error(w, "load subjects: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
 	runs, err := st.SecLatestDriverRuns(ctx, "")
 	if err != nil {
 		http.Error(w, "load scan runs: "+err.Error(), http.StatusInternalServerError)
@@ -147,6 +179,16 @@ func (s *Server) handleSecurityStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		seen[hash] = true
 		row := securityProjectRow{ProjectRootHash: hash, Active: active, Counts: []securityCountJS{}, Runs: []securityRunJS{}}
+		sub, isSubject := subjects[hash]
+		if _, isProject := index[hash]; isSubject && !isProject {
+			// A subject (lane T0): an image is listed here by its name; a
+			// host, cloud account or domain is on the Infrastructure
+			// security page instead.
+			if info, ok := secsubject.Info(secsubject.Kind(sub.Kind)); !ok || info.Page != secsubject.PageCode {
+				return nil
+			}
+			row.Name, row.SubjectKind = sub.Label, sub.Kind
+		}
 		if ref, ok := index[hash]; ok {
 			row.ProjectID, row.Name, row.RootPath = ref.ID, securityProjectName(ref), ref.Root
 			if !ref.LastSessionAt.IsZero() {
@@ -156,10 +198,14 @@ func (s *Server) handleSecurityStatus(w http.ResponseWriter, r *http.Request) {
 				root = ref.Root
 			}
 		}
-		if root != "" {
+		switch {
+		case row.SubjectKind != "":
+			// Not a repository: no commit posture to read.
+			row.State, row.Reason = string(policy.SecurityPostureAbsent), "not_a_repository"
+		case root != "":
 			rd := secposture.Load(layout, root, module, now, secposture.Versions{})
 			row.State, row.Reason, row.Blocking = string(rd.State.Posture), string(rd.State.Reason), rd.State.Blocking
-		} else {
+		default:
 			// A hash no stored project names (its project row is gone):
 			// its findings stay listed, its posture is unknown.
 			row.State, row.Reason = string(policy.SecurityPostureUnknown), "project_not_found"
@@ -258,6 +304,68 @@ type securityFindingJS struct {
 	// the KEV and EPSS labels. Labels only; they change nothing else.
 	Reach   *securityReachJS   `json:"reach,omitempty"`
 	Exploit *securityExploitJS `json:"exploit,omitempty"`
+	// Live: a secret whose issuer said it still works at the last check
+	// (lane S9); such a finding comes first in every order.
+	Live bool `json:"live,omitempty"`
+	// NoFix: a dependency finding whose advisories name no fixed version
+	// yet ("no fix available yet"); it never blocks by default.
+	NoFix bool `json:"no_fix,omitempty"`
+	// ClosedBy says why a not_reproduced finding cleared when its close
+	// named the reason: securityClosedFileRemoved (its file is in no
+	// checkout of the repository any more) or securityClosedOtherCheckout
+	// (its file is in a linked git worktree the scans leave out). Empty for
+	// a plain rescan close and every other status.
+	ClosedBy string `json:"closed_by,omitempty"`
+}
+
+// The securityFindingJS.ClosedBy values (lane sec-findings-close).
+const (
+	securityClosedFileRemoved   = "file_removed"
+	securityClosedOtherCheckout = "other_checkout"
+)
+
+// securityClosedBy maps a closed event's detail onto its ClosedBy value.
+var securityClosedBy = map[string]string{
+	store.SecClosedFileRemoved:   securityClosedFileRemoved,
+	store.SecClosedOtherCheckout: securityClosedOtherCheckout,
+}
+
+// applySecurityClosedBy fills ClosedBy on the not_reproduced rows from each
+// one's last closed event; a failed read leaves the rows as they are (they
+// read "Cleared by a rescan", which is still true).
+func applySecurityClosedBy(ctx context.Context, st *store.Store, rows []securityFindingJS) {
+	var ids []string
+	for _, r := range rows {
+		if r.Status == string(policy.FindingStatusNotReproduced) {
+			ids = append(ids, r.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return
+	}
+	details, err := st.SecLastCloseDetails(ctx, ids)
+	if err != nil {
+		return
+	}
+	for i := range rows {
+		if rows[i].Status == string(policy.FindingStatusNotReproduced) {
+			rows[i].ClosedBy = securityClosedBy[details[rows[i].ID]]
+		}
+	}
+}
+
+// securityEventWords is one event of a finding's history in plain words:
+// the two file-rule closes here, every other through findingEventWords.
+func securityEventWords(kind, detail string) string {
+	if kind == store.SecEventClosed {
+		switch detail {
+		case store.SecClosedFileRemoved:
+			return "the file was removed from the project"
+		case store.SecClosedOtherCheckout:
+			return "the file is in another checkout of the repository (a linked git worktree inside the project folder), which the project's scans leave out"
+		}
+	}
+	return findingEventWords(kind, detail)
 }
 
 func securityFindingJSOf(f secfinding.Finding) securityFindingJS {
@@ -267,7 +375,7 @@ func securityFindingJSOf(f secfinding.Finding) securityFindingJS {
 		Scope: string(f.Scope), Baseline: string(f.Baseline), Status: string(f.Status),
 		RelPath: f.Location.RelPath, StartLine: f.Location.StartLine, Message: f.Message,
 		FirstSeen: f.FirstSeen.UTC().Format(time.RFC3339), LastSeen: f.LastSeen.UTC().Format(time.RFC3339),
-		SessionID: f.Lineage.SessionID, Tool: f.Lineage.Tool,
+		SessionID: f.Lineage.SessionID, Tool: f.Lineage.Tool, NoFix: f.HasNoFix(),
 	}
 	if f.Category != policy.FindingVulnerableDependency {
 		js.Language = seclang.Language(f.Location.RelPath)
@@ -325,14 +433,21 @@ func securityListParam(q url.Values, name string) []string {
 
 // securityFindingsFilter is the findings filter a query names, shared by
 // the list, its facets and its groups: the comma lists severity, category,
-// driver, ecosystem, language, project (one root hash still works) and
-// baseline; the exact rule (rule id), package ("name@version" of a
+// driver, ecosystem, language, project (one root hash still works),
+// baseline and fix ("now", "none": a dependency finding you can fix now or
+// with no fix available yet); the exact rule (rule id), package ("name@version" of a
 // dependency finding), path (project-relative) and status (empty is every
 // status); and q, free text over rule, message, path and a dependency
-// finding's package. Every value is a bound parameter in the store; paging
-// and order are the caller's.
+// finding's package; cleared_since (RFC 3339) keeps the findings closed at
+// or after it (a rescan's cleared list). Every value is a bound parameter
+// in the store; paging and order are the caller's.
 func securityFindingsFilter(q url.Values) store.SecFindingFilter {
+	var closedSince time.Time
+	if v := strings.TrimSpace(q.Get("cleared_since")); v != "" {
+		closedSince, _ = time.Parse(time.RFC3339, v)
+	}
 	return store.SecFindingFilter{
+		ClosedSince:       closedSince,
 		ProjectRootHashes: securityListParam(q, "project"),
 		Status:            secfinding.Status(q.Get("status")),
 		Severities:        securityListParam(q, "severity"),
@@ -344,8 +459,23 @@ func securityFindingsFilter(q url.Values) store.SecFindingFilter {
 		RuleID:            strings.TrimSpace(q.Get("rule")),
 		Package:           strings.TrimSpace(q.Get("package")),
 		RelPath:           q.Get("path"),
+		Fixes:             securityListParam(q, "fix"),
 		Query:             q.Get("q"),
+		// ?subject_kind=host lists one kind of subject (the Infrastructure
+		// security page); without it the infrastructure kinds are left out,
+		// so the Code security page lists repositories and images only.
+		SubjectKinds:        securityListParam(q, "subject_kind"),
+		ExcludeSubjectKinds: securityExcludedKinds(q),
 	}
+}
+
+// securityExcludedKinds leaves the infrastructure subjects out of a
+// findings read that names no subject kind.
+func securityExcludedKinds(q url.Values) []string {
+	if q.Get("subject_kind") != "" {
+		return nil
+	}
+	return secsubject.Strings(secsubject.OnPage(secsubject.PageInfrastructure))
 }
 
 // handleSecurityFindings serves GET /api/security/findings
@@ -374,7 +504,7 @@ func (s *Server) handleSecurityFindings(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		sortBy = store.SecSortSeverity
 	}
-	filter := securityFindingsFilter(q)
+	filter := s.securityFindingsFilterOf(r.Context(), q)
 	filter.Limit, filter.Offset, filter.Sort, filter.Desc = limit, (page-1)*limit, sortBy, q.Get("dir") != "asc"
 	// The rank orders the whole ranked window (the first
 	// securityFindingsMaxLimit of the severity order), then pages it. A page
@@ -404,8 +534,9 @@ func (s *Server) handleSecurityFindings(w http.ResponseWriter, r *http.Request) 
 	sigs := s.securityListSignals(ctx, st, got, evidence, securityRootsOf(ctx, st))
 	resp := securityFindingsPage{Total: total, Page: page, Limit: limit}
 	resp.ReachPending = securityReachPending(sigs)
+	live := securitySecretLive(ctx, st, got)
 	if ranked {
-		got = rankSecurityFindings(got, sigs)
+		got = securityLiveFirst(rankSecurityFindings(got, sigs), live)
 		lo := min(filter.Offset, len(got))
 		got = got[lo:min(lo+limit, len(got))]
 	}
@@ -413,9 +544,11 @@ func (s *Server) handleSecurityFindings(w http.ResponseWriter, r *http.Request) 
 	for _, f := range got {
 		js := securityFindingJSOf(f)
 		js.Package, js.Ecosystem = securityDependencyPackage(f, evidence[f.ID])
+		js.Live = live[f.ID]
 		out = append(out, js)
 	}
 	applySecuritySignals(out, sigs)
+	applySecurityClosedBy(ctx, st, out)
 	resp.Findings = out
 	writeJSON(w, resp)
 }
@@ -446,23 +579,58 @@ func (s *Server) securityDependencyEvidence(r *http.Request, st *store.Store, fs
 // finding's package coordinate ("<ecosystem> <name>@<version>", public),
 // which Finding.Package and Dependency show.
 type securityFindingDetail struct {
-	Finding     securityFindingJS     `json:"finding"`
-	RulePack    string                `json:"rule_pack,omitempty"`
-	DriverVer   string                `json:"driver_version,omitempty"`
-	FixHint     string                `json:"fix_hint,omitempty"`
-	Model       string                `json:"model,omitempty"`
-	Attribution string                `json:"attribution,omitempty"`
-	ClosedAt    string                `json:"closed_at,omitempty"`
-	ExceptionID string                `json:"exception_id,omitempty"`
-	Project     *securityProjectRefJS `json:"project,omitempty"`
+	Finding   securityFindingJS `json:"finding"`
+	RulePack  string            `json:"rule_pack,omitempty"`
+	DriverVer string            `json:"driver_version,omitempty"`
+	FixHint   string            `json:"fix_hint,omitempty"`
+	// HelpURL is the rule's own documentation page (an engine's static
+	// rule metadata, checked by the semantic adapter), when it names one.
+	HelpURL string `json:"help_url,omitempty"`
+	// Assessment is the assessment run that found the finding, for a finding the
+	// assessments' own import recorded and a run record still explains
+	// (security_assess_origin.go).
+	Assessment  *securityFindingAssessmentJS `json:"assessment,omitempty"`
+	Model       string                       `json:"model,omitempty"`
+	Attribution string                       `json:"attribution,omitempty"`
+	ClosedAt    string                       `json:"closed_at,omitempty"`
+	ExceptionID string                       `json:"exception_id,omitempty"`
+	Project     *securityProjectRefJS        `json:"project,omitempty"`
+	// Subject names what the finding is about when it is not a repository
+	// (lane T0): the page then offers none of a repository's actions (open
+	// the file, fix with an agent, baselines, the commit check).
+	Subject *securitySubjectRefJS `json:"subject,omitempty"`
 	// Dependency is the view-time package, lockfile and local-advisory
 	// detail of a vulnerable_dependency finding (security_depdetail.go);
 	// absent for every other category.
-	Dependency *securityDependencyJS     `json:"dependency,omitempty"`
+	Dependency *securityDependencyJS `json:"dependency,omitempty"`
+	// SecretCheck is the last answer of "does this secret still work"
+	// (lane S9), when a person checked it; never the value.
+	SecretCheck *securitySecretCheckJS `json:"secret_check,omitempty"`
+	// SeenBy names every engine that reported the finding, the row's own
+	// first, each with the version it last ran (store.SecFindingEngines).
+	// A dependency finding two engines both report is one finding "seen
+	// by osv-scalibr 0.5.3 and osv-scanner 2.6.0".
+	SeenBy     []securityEngineJS        `json:"seen_by"`
 	Sightings  []string                  `json:"sightings"`
 	Commits    []securityFindingCommitJS `json:"commits"`
 	Events     []securityFindingEventJS  `json:"events"`
 	Exceptions []securityExceptionJS     `json:"exceptions"`
+}
+
+// securitySecretCheckJS is a secret finding's last check.
+type securitySecretCheckJS struct {
+	Issuer    string `json:"issuer"`
+	Verdict   string `json:"verdict"`
+	Reason    string `json:"reason"`
+	CheckedAt string `json:"checked_at"`
+}
+
+// securitySubjectRefJS names the subject a finding is about.
+type securitySubjectRefJS struct {
+	Kind  string `json:"kind"`
+	Noun  string `json:"noun"`
+	Label string `json:"label"`
+	Page  string `json:"page"`
 }
 
 // securityProjectRefJS names the project a finding belongs to.
@@ -478,10 +646,20 @@ type securityFindingCommitJS struct {
 	Remotes  []string `json:"remotes,omitempty"`
 }
 
+// securityEngineJS is one engine that reported a finding.
+type securityEngineJS struct {
+	Driver  string `json:"driver"`
+	Version string `json:"version,omitempty"`
+}
+
 type securityFindingEventJS struct {
 	Kind   string `json:"kind"`
 	Detail string `json:"detail,omitempty"`
-	At     string `json:"at"`
+	// Words is the detail in plain words, for an event whose stored detail is a
+	// machine form (a close or reopen that rests on a replay or a newer test).
+	// Empty when the stored detail already reads as words.
+	Words string `json:"words,omitempty"`
+	At    string `json:"at"`
 }
 
 // handleSecurityFinding serves GET /api/security/findings/{id}: the
@@ -502,16 +680,24 @@ func (s *Server) handleSecurityFinding(w http.ResponseWriter, r *http.Request) {
 	f := got[0]
 	out := securityFindingDetail{
 		Finding: securityFindingJSOf(f), RulePack: f.Rule.Pack, DriverVer: f.Engine.DriverVersion, FixHint: f.FixHint,
-		Model: f.Lineage.Model, Attribution: string(f.Attribution.Class), ExceptionID: f.ExceptionID,
-		Sightings: []string{}, Commits: []securityFindingCommitJS{}, Events: []securityFindingEventJS{},
-		Exceptions: []securityExceptionJS{},
+		HelpURL: f.References.HelpURL,
+		Model:   f.Lineage.Model, Attribution: string(f.Attribution.Class), ExceptionID: f.ExceptionID,
+		SeenBy: []securityEngineJS{}, Sightings: []string{}, Commits: []securityFindingCommitJS{},
+		Events: []securityFindingEventJS{}, Exceptions: []securityExceptionJS{},
 	}
+	out.Assessment = s.securityAssessOrigin(f)
 	if !f.ClosedAt.IsZero() {
 		out.ClosedAt = f.ClosedAt.UTC().Format(time.RFC3339)
 	}
 	if index, err := securityProjectIndex(ctx, st); err == nil {
 		if ref, ok := index[f.Project.RootHash]; ok {
 			out.Project = &securityProjectRefJS{ID: ref.ID, Name: securityProjectName(ref), RootPath: ref.Root}
+		}
+	}
+	if out.Project == nil {
+		if sub, ok, err := st.SecSubject(ctx, f.Project.RootHash); err == nil && ok {
+			info, _ := secsubject.Info(secsubject.Kind(sub.Kind))
+			out.Subject = &securitySubjectRefJS{Kind: sub.Kind, Noun: securitySubjectNoun(sub.Kind), Label: sub.Label, Page: info.Page}
 		}
 	}
 	if evidence := s.securityDependencyEvidence(r, st, got); evidence != nil {
@@ -521,7 +707,9 @@ func (s *Server) handleSecurityFinding(w http.ResponseWriter, r *http.Request) {
 		if out.Project != nil {
 			root = out.Project.RootPath
 		}
-		if dep := securityDependencyDetail(f, ev, root, s.securityOSVLookup()); dep != nil {
+		reads := s.securityDepReadsOf()
+		reads.others = securityOtherPackageFindings(ctx, st, f, ev)
+		if dep := securityDependencyDetail(f, ev, root, reads); dep != nil {
 			out.Dependency = dep
 			if dep.SuggestedVersion != "" {
 				out.FixHint = securityDependencyFixHint(dep)
@@ -530,6 +718,14 @@ func (s *Server) handleSecurityFinding(w http.ResponseWriter, r *http.Request) {
 		rows := []securityFindingJS{out.Finding}
 		applySecuritySignals(rows, s.securitySignals(ctx, st, got, evidence, map[string]string{f.Project.RootHash: root}))
 		out.Finding = rows[0]
+	}
+	if c, ok, err := st.SecSecretCheck(ctx, f.ID); err == nil && ok {
+		out.SecretCheck = &securitySecretCheckJS{Issuer: c.Issuer, Verdict: c.Verdict, Reason: c.Reason, CheckedAt: c.CheckedAt.UTC().Format(time.RFC3339)}
+	}
+	if engines, err := st.SecFindingEngines(ctx, f.ID); err == nil {
+		for _, e := range engines {
+			out.SeenBy = append(out.SeenBy, securityEngineJS{Driver: e.Driver, Version: e.Version})
+		}
 	}
 	if paths, err := st.SecFindingSightings(ctx, f.ID); err == nil {
 		out.Sightings = append(out.Sightings, paths...)
@@ -541,9 +737,12 @@ func (s *Server) handleSecurityFinding(w http.ResponseWriter, r *http.Request) {
 	}
 	if events, err := st.SecFindingEvents(ctx, f.ID, 50); err == nil {
 		for _, e := range events {
-			out.Events = append(out.Events, securityFindingEventJS{Kind: e.Kind, Detail: e.Detail, At: e.At.UTC().Format(time.RFC3339)})
+			out.Events = append(out.Events, securityFindingEventJS{Kind: e.Kind, Detail: e.Detail, Words: securityEventWords(e.Kind, e.Detail), At: e.At.UTC().Format(time.RFC3339)})
 		}
 	}
+	rows := []securityFindingJS{out.Finding}
+	applySecurityClosedBy(ctx, st, rows)
+	out.Finding = rows[0]
 	if exc, err := st.ListSecExceptions(ctx, store.SecExceptionFilter{ProjectRootHash: f.Project.RootHash}); err == nil {
 		for _, e := range exc {
 			if e.FindingID == f.ID {

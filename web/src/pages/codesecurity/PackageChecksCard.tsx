@@ -12,6 +12,7 @@ import {
   packageChecksStage,
   type PackageChecksResponse,
 } from "@/lib/packageChecks";
+import { FixActions } from "@/components/security/FixActions";
 
 // PackageChecksCard - the Code security page's Package checks card
 // (component security.deps; security pillar plan section 8.3, lane
@@ -94,7 +95,7 @@ export function PackageChecksCard() {
   }
   return (
     <Card title="Package checks" sub="What an agent installs is checked before it runs">
-      <div className="space-y-2 text-[12.5px]" data-testid="package-checks-card">
+      <div className="space-y-2 text-[12.5px]" id="package-checks-card" data-testid="package-checks-card">
         <div className="flex flex-wrap items-center gap-2">
           <Pill variant={copy.tone}>{copy.label}</Pill>
           <span className="text-fg-3">{copy.summary}</span>
@@ -126,7 +127,8 @@ export function PackageChecksCard() {
         )}
         {packageChecksIndexDownloadNote(status) && (
           <p className="m-0 text-fg-3" data-testid="package-checks-index-off">
-            {packageChecksIndexDownloadNote(status)}
+            {packageChecksIndexDownloadNote(status)}{" "}
+            <FixActions family="packages" code="index_download_off" showWords={false} />
           </p>
         )}
         <ul className="m-0 list-none p-0 text-fg-3">

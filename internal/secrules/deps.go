@@ -90,15 +90,15 @@ var depsTable = []depsRow{
 	},
 	{
 		id: "S-744", severity: policy.SeverityWarn, verdict: policy.InstallUnknownName, observe: policy.DecisionFlag, enforce: policy.DecisionFlag,
-		doc: "agent install of a package the registry does not know, or that no usable index could check; also the once-per-session note that package checks are not set up",
+		doc: "agent install of a package Observer could not confirm",
 	},
 	{
 		id: "S-744", severity: policy.SeverityWarn, verdict: policy.InstallUnknownName, action: policy.InstallActionAsk, observe: policy.DecisionAsk, enforce: policy.DecisionAsk,
-		doc: "agent install of a package the registry does not know, or that no usable index could check ([security.deps] unknown_action = ask)",
+		doc: "agent install of a package Observer could not confirm ([security.deps] unknown_action = ask)",
 	},
 	{
 		id: "S-744", severity: policy.SeverityWarn, verdict: policy.InstallUnknownName, action: policy.InstallActionDeny, observe: policy.DecisionAsk, enforce: policy.DecisionDeny,
-		doc: "agent install of a package the registry does not know, or that no usable index could check ([security.deps] unknown_action = deny)",
+		doc: "agent install of a package Observer could not confirm ([security.deps] unknown_action = deny)",
 	},
 	{
 		id: "S-745", severity: policy.SeverityWarn, registry: true, observe: policy.DecisionFlag, enforce: policy.DecisionFlag,
@@ -127,6 +127,13 @@ var depsTable = []depsRow{
 	{
 		id: "S-757", severity: policy.SeverityHigh, provenance: policy.InstallProvenanceRegressed, observe: policy.DecisionFlag, enforce: policy.DecisionFlag,
 		doc: "agent install of a version that lacks the build provenance earlier versions carried (npm provenance, PyPI attestations)",
+	},
+	{
+		// Lane S8: the attestation was checked (internal/secattest) and
+		// its signature or the artifact digest fails. Flags like S-757 and
+		// never blocks in this version.
+		id: "S-758", severity: policy.SeverityHigh, provenance: policy.InstallProvenanceMismatch, observe: policy.DecisionFlag, enforce: policy.DecisionFlag,
+		doc: "agent install of a version whose build provenance does not verify: its signature or the package digest fails (npm provenance or publish record, PyPI attestations)",
 	},
 }
 
@@ -256,10 +263,26 @@ func checkWords(c policy.InstallCheck) string {
 		return "more packages than one check holds (the rest were not checked online)"
 	}
 	s := c.Ecosystem + " " + quoteName(c.Name)
+	if c.Version != "" {
+		s += " " + quoteName(c.Version)
+	}
 	if c.NearMiss != "" {
 		s += " (one edit from " + quoteName(c.NearMiss) + ")"
 	}
+	if why := checkCase[c.Reason]; why != "" && (c.Verdict == policy.InstallUnknownName || c.Verdict == policy.InstallOnlineUnknown) {
+		s += " (" + why + ")"
+	}
 	return s
+}
+
+// checkCase says, for an unknown (S-744) or unanswered (S-748) check, the
+// one case that happened, keyed by the check's closed reason code
+// (internal/secfeed), so the verdict names it instead of listing every
+// case the rule covers.
+var checkCase = map[string]string{
+	"registry_not_found": "the registry does not know this name",
+	"index_unusable":     "no usable package index could check it",
+	"online_failed":      "the online check did not answer in time",
 }
 
 // quoteName quotes a package name for deny text, capped at 80 bytes (T8).

@@ -265,6 +265,7 @@ func feedServer(t *testing.T, publish bool) (*httptest.Server, *sync.Map) {
 	}{
 		{content.MaliciousPackages, secfeed.MaliciousArtifact, secfeed.EncodeMalicious(mal)},
 		{content.PopularNames, secfeed.PopularArtifact, secfeed.EncodePopular(map[secfeed.Ecosystem][]string{secfeed.EcoNpm: popl})},
+		{content.HijackedVersions, secfeed.HijackedArtifact, secfeed.EncodeHijacked([]secfeed.MaliciousEntry{{Eco: secfeed.EcoNpm, Name: "lodash", IDs: []string{"GHSA-aaaa-bbbb-cccc"}, Versions: []string{"9.9.9"}}})},
 	} {
 		m, err := secfeed.BuildManifest(secfeed.ManifestInput{Kind: k.kind, ManifestVersion: 1, Issued: time.Now().Add(-time.Minute), Validity: 7 * 24 * time.Hour, Name: k.name, Data: k.data})
 		if err != nil {
@@ -575,7 +576,7 @@ func TestDepsDoctorRow(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := securityDepsDoctorCheck(context.Background(), cfgPath)
-	if !strings.Contains(c.Message, "not set up yet") || len(c.Details) != 5 || !strings.Contains(c.Details[0], "no database yet") {
+	if !strings.Contains(c.Message, "not set up yet") || len(c.Details) != 6 || !strings.Contains(c.Details[0], "no database yet") {
 		t.Errorf("doctor %+v", c)
 	}
 	if _, err := os.Stat(dbPath); err == nil {

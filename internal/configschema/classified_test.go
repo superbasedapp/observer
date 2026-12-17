@@ -99,6 +99,9 @@ func TestNoCredentialShapedKeyIsPlain(t *testing.T) {
 		"observer.secrets.extra_patterns":   true,
 		// A key ID is an identifier, never key material.
 		"selfobs.key_id": true,
+		// A switch (whether the dashboard requires its client token), not
+		// the token, which lives in dashboard.client_token_file (PSA-1).
+		"dashboard.require_client_token": true,
 	}
 	for _, l := range Leaves() {
 		last := l.Path[strings.LastIndex(l.Path, ".")+1:]

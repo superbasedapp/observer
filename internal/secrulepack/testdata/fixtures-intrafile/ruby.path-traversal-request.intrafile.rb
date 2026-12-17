@@ -31,4 +31,16 @@ class FilesController < ApplicationController
   def cleaned(value)
     File.basename(value)
   end
+
+  # The helper expands the name and checks it stays under the root.
+  def under_root(name)
+    full = File.expand_path(name, "/srv/files")
+    raise ActionController::RoutingError, "not found" unless full.start_with?("/srv/files/")
+    full
+  end
+
+  def fetch
+    # ok: ruby.path-traversal-request
+    @c = File.read(under_root(params[:name]))
+  end
 end

@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+
+	"github.com/marmutapp/superbased-observer/internal/secassess/standards"
 )
 
 // The JSON export of a checked assessment (depth plan W6b): an envelope that
@@ -61,6 +63,35 @@ type ExportDoc struct {
 	Redaction ExportRedaction `json:"redaction"`
 	// Validation is the validation report as it was stored.
 	Validation Report `json:"validation"`
+	// OWASPLLMEdition is the year of the OWASP Top 10 for LLM Applications the
+	// run's AI-risk ids are numbered by ("2025" for a run recorded before the
+	// edition was stamped). Every id of that list in the model reads under it.
+	OWASPLLMEdition string `json:"owasp_llm_edition"`
+	// Standards is the run's technique view: which of the listed MITRE ATT&CK
+	// or MITRE ATLAS techniques the run tried and what it found; left out for a
+	// kind that has none.
+	Standards *StandardsView `json:"standards,omitempty"`
+	// StandardsNotices are the attribution and copyright lines the ids and names
+	// of the standards in this file carry.
+	StandardsNotices []string `json:"standards_notices,omitempty"`
+	// StandardsLicence is the licence text MITRE publishes for the data of the
+	// technique list used (its copyright line included), as the licence asks it
+	// to be reproduced with a copy of the data; left out with the technique view.
+	StandardsLicence string `json:"standards_licence,omitempty"`
+	// Replays are the replays in a clean box of this run's findings (lane A2):
+	// which finding, when, the attack and control answers Observer got, whether
+	// the finding's indicator held on the attack and not the control, and how the
+	// record checked out. Left out when the run has none.
+	Replays []ReplayView `json:"replays,omitempty"`
+	// Recording is the run's live recording (lane A3): Observer's own record of
+	// the requests that reached the app's port, taken from outside the box. It
+	// is present for a run of a kind that is recorded, and a run that has no
+	// recording says so in it (state not_recorded), which never reads as clean.
+	Recording *RecordingView `json:"recording,omitempty"`
+	// SubAgents is true when the developer let the agent use its own sub-agents on
+	// this run (lane A7, step 2); left out when they did not, so a file of a run
+	// that never had the choice reads exactly as it did.
+	SubAgents bool `json:"sub_agents,omitempty"`
 	// Model is the checked model: a ThreatModelDoc, a PentestDoc or an LLMRTDoc,
 	// by Contract. It is left out when the stored copy kept only the report. It
 	// decodes with json.Unmarshal into the matching type.
@@ -73,7 +104,7 @@ type ExportDoc struct {
 // without turning into markup. res is the checked, already redacted result.
 func RenderExportJSON(m ExportMeta, res Result) ([]byte, error) {
 	contract := exportContract(res)
-	note := exportNote
+	note := MakerTextOf(m.Maker).JSONNote
 	if n, ok := exportNotes[contract]; ok {
 		note = n
 	}
@@ -85,6 +116,14 @@ func RenderExportJSON(m ExportMeta, res Result) ([]byte, error) {
 		Anyway:      m.Anyway,
 		Redaction:   ExportRedaction{On: m.RedactionOn, Hidden: m.Hidden, Markers: CountRedactionMarkers(res)},
 		Validation:  res.Report,
+		Standards:   m.Standards,
+		Replays:     m.Replays,
+		Recording:   m.Recording,
+		SubAgents:   m.SubAgents,
+		// A run's own edition, always: a run recorded before the stamp reads 2025.
+		OWASPLLMEdition:  standards.ResolveLLMEdition(m.LLMEdition),
+		StandardsNotices: standardsNotices(res, m),
+		StandardsLicence: standardsLicence(m),
 	}
 	if ValidRunID(m.RunID) {
 		doc.RunID = m.RunID

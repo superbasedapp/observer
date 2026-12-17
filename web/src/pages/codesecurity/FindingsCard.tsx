@@ -17,7 +17,7 @@ import {
   sessionHref,
   type SecurityProject,
 } from "@/lib/codeSecurity";
-import { categoryLabel, FINDINGS_SLOW_LINE, languageLabel } from "@/lib/findingsLabels";
+import { categoryLabel, FINDINGS_SLOW_LINE, findingStatusLabel, fixLabel, languageLabel } from "@/lib/findingsLabels";
 import { toneOf } from "../../../../shared/lib/tone";
 import { NodeLink } from "./NodeLink";
 import { NamedLoading } from "./NamedLoading";
@@ -49,6 +49,7 @@ export function FindingsCard({
   emptyHint = "No open findings. Run a scan to check again.",
   loadingLabel = "Loading findings",
   onFix,
+  projectHeader = "Project",
 }: {
   findings: ApiState<FindingsListPage>;
   projects: SecurityProject[];
@@ -62,6 +63,8 @@ export function FindingsCard({
   loadingLabel?: string;
   /** "Fix with an agent" on an open finding's row (absent: no column). */
   onFix?: (id: string) => void;
+  /** The project column's header ("Host" on Infrastructure security). */
+  projectHeader?: string;
 }) {
   const byHash = useMemo(() => new Map(projects.map((p) => [p.project_root_hash, p])), [projects]);
   const rows = findings.data?.findings ?? [];
@@ -88,9 +91,24 @@ export function FindingsCard({
             <div className="min-w-0">
               <div className="truncate text-fg-1">{f.message}</div>
               <div className="mt-0.5 font-mono text-[11px] text-fg-3">{sub}</div>
+              {f.live && (
+                <div className="mt-1" data-testid="code-security-finding-live">
+                  <Pill variant="danger">Still works</Pill>
+                </div>
+              )}
               {f.package && (
                 <div className="mt-0.5 truncate font-mono text-[11px] text-fg-2" data-testid="code-security-finding-package">
                   {f.package}
+                </div>
+              )}
+              {f.no_fix && (
+                <div className="mt-1" data-testid="code-security-finding-no-fix">
+                  <Pill variant="neutral">{fixLabel("none")}</Pill>
+                </div>
+              )}
+              {f.status === "not_reproduced" && (
+                <div className="mt-1" data-testid="code-security-finding-cleared">
+                  <Pill variant="neutral">{findingStatusLabel(f.status, f.closed_by)}</Pill>
                 </div>
               )}
             </div>
@@ -108,7 +126,7 @@ export function FindingsCard({
       },
       {
         id: "project",
-        header: "Project",
+        header: projectHeader,
         enableSorting: false,
         accessorFn: (f) => {
           const p = byHash.get(f.project_root_hash);
@@ -168,14 +186,14 @@ export function FindingsCard({
               enableSorting: false,
               accessorFn: (f: FindingsListRow) => f.id,
               cell: ({ row }: { row: { original: FindingsListRow } }) =>
-                row.original.status === "open" ? (
+                row.original.status === "open" && !byHash.get(row.original.project_root_hash)?.subject_kind ? (
                   <FixButton iconOnly onClick={() => onFix(row.original.id)} testId="code-security-fix-finding" />
                 ) : null,
             } satisfies ColumnDef<FindingsListRow>,
           ]
         : []),
     ],
-    [byHash, onFix],
+    [byHash, onFix, projectHeader],
   );
   const firstLoad = findings.loading && !findings.data;
   if (firstLoad) {

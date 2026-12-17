@@ -668,7 +668,9 @@ func serveMCPRelayLoopback(ctx context.Context, listen string, handler http.Hand
 	if !isLoopbackHost(host) {
 		return "", fmt.Errorf("mcp-relay listen %q is not a loopback address (127.0.0.1 / localhost / ::1)", listen)
 	}
-	ln, err := net.Listen("tcp", listen)
+	// L-495: through the daemon's listener seam, so a daemon that replaces
+	// another one waits for this port (daemon_listeners.go).
+	ln, err := processDaemonListeners.listen(ctx, "mcp relay", func() (net.Listener, error) { return net.Listen("tcp", listen) })
 	if err != nil {
 		return "", fmt.Errorf("mcp-relay listen: %w", err)
 	}

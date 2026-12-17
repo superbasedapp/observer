@@ -143,6 +143,36 @@ func ResolveEgress(s string) (EgressProfile, error) {
 	return EgressProfile{}, fmt.Errorf("sandbox.ResolveEgress: egress %q not in {%s}", s, strings.Join(EgressModes(), ", "))
 }
 
+// NarrowTierProxyOnly is the one value a launch carries to start its own box on
+// a tighter tier than the machine's setting (security assessments, F8).
+const NarrowTierProxyOnly = "proxy_only"
+
+// narrowRows is THE table of narrowings a launch may ask for: the machine's
+// tier and the tier one run's box gets instead. Every other pair is refused, so
+// a run can never widen a tier, never narrow one the machine already holds and
+// never start on a tier the machine's setting does not allow (the host tier
+// shares the machine's network, and none leaves no route to the model).
+var narrowRows = []struct{ From, To Egress }{
+	{From: EgressInternet, To: EgressProxyOnly},
+}
+
+// NarrowedEgress is the tier row a launch that narrows the machine's tier for
+// itself gets. want "" is no narrowing: it returns machine as it is, and a
+// launch that never asks is byte-identical to before. A value that is not in
+// the table for this machine tier is an error (fail closed): the caller refuses
+// the launch and starts nothing on the wider tier.
+func NarrowedEgress(machine EgressProfile, want string) (EgressProfile, error) {
+	if want == "" {
+		return machine, nil
+	}
+	for _, r := range narrowRows {
+		if r.From == machine.Mode && string(r.To) == want {
+			return ResolveEgress(want)
+		}
+	}
+	return EgressProfile{}, fmt.Errorf("sandbox.NarrowedEgress: a run cannot move from the %s tier to %q (the only narrowing is internet to proxy_only)", machine.Mode, want)
+}
+
 // Network-tier wire vocabulary. The helper verbs are argv[1] of the observer
 // binary itself: HostVerb runs OUTSIDE the sandbox (it owns the unix sockets
 // and spawns bwrap), GuestVerb runs INSIDE it (it listens on the in-namespace
@@ -215,6 +245,14 @@ const (
 //     is full only through the gateway (rule C6). Ignored without a gateway.
 //   - ProviderHosts are hosts added to the gateway's closed provider list
 //     (the proxy's own configured upstream hosts).
+//   - NoModelProxy leaves the model proxy out of a tier that forwards it: a
+//     run with no agent in it (an upgrade trial) needs no model, and the
+//     proxy would carry its traffic past the gateway's host list.
+//   - Record asks for the box to be recorded (lane A3, record.go): the box then
+//     runs in the network space the host helper's holder made, not in one
+//     bwrap unshares, so the plan leaves --unshare-net out and the host helper
+//     is always run. Only a tier with a network space of its own can be
+//     recorded; the host tier is refused.
 type NetRequest struct {
 	Egress           Egress
 	HostSocketDir    string
@@ -222,6 +260,8 @@ type NetRequest struct {
 	EgressAllowCIDRs []string
 	ProviderBlock    bool
 	ProviderHosts    []string
+	NoModelProxy     bool
+	Record           *RecordRequest
 }
 
 // GatewayPort is the in-namespace port the egress gateway listens on for a
@@ -241,6 +281,20 @@ func resolveNet(n NetRequest) (EgressProfile, error) {
 	prof, err := ResolveEgress(string(n.Egress))
 	if err != nil {
 		return EgressProfile{}, err
+	}
+	if n.NoModelProxy {
+		prof.ForwardProxy = false
+	}
+	if n.Record != nil {
+		if !prof.UnshareNet {
+			return EgressProfile{}, fmt.Errorf("this box cannot be recorded: the %s network tier shares this machine's network, and the recording needs a network space of the box's own", prof.Mode)
+		}
+		if err := n.Record.Validate(); err != nil {
+			return EgressProfile{}, fmt.Errorf("recording: %w", err)
+		}
+		if err := validateSockDir(n.HostSocketDir); err != nil {
+			return EgressProfile{}, err
+		}
 	}
 	if prof.ForwardProxy || prof.Gateway {
 		if err := validateSockDir(n.HostSocketDir); err != nil {
@@ -332,14 +386,14 @@ func hostArgvRelay(observerBin string, n NetRequest, placeholders []Overlay, rel
 		return nil, fmt.Errorf("sandbox.HostArgv: %w", err)
 	}
 	forwards := prof.ForwardProxy || prof.Gateway
-	if !forwards && len(placeholders) == 0 && !relay.Enabled() && seccomp == "" {
+	if !forwards && len(placeholders) == 0 && !relay.Enabled() && seccomp == "" && n.Record == nil {
 		return nil, nil
 	}
 	if err := validateAbs(observerBin, false); err != nil {
 		return nil, fmt.Errorf("sandbox.HostArgv: observer bin: %w", err)
 	}
 	out := []string{observerBin, HostVerb}
-	if forwards || relay.Enabled() {
+	if forwards || relay.Enabled() || n.Record != nil {
 		out = append(out, flagSockDir, n.HostSocketDir)
 	}
 	if relay.Enabled() {
@@ -359,6 +413,9 @@ func hostArgvRelay(observerBin string, n NetRequest, placeholders []Overlay, rel
 	}
 	if prof.UnshareNet {
 		out = append(out, flagPrivateNet)
+	}
+	if n.Record != nil {
+		out = append(out, recordHostFlags(n.Record)...)
 	}
 	if prof.ForwardProxy {
 		out = append(out, flagProxyAddr, "127.0.0.1:"+strconv.Itoa(n.ProxyPort))
@@ -440,7 +497,10 @@ type HostArgs struct {
 	// running under when it is read back (lane N2); for a bwrap child the
 	// helper also builds the program and hands it over on SeccompFD.
 	SeccompProfile string
-	Command        []string
+	// Record, when set, makes the host helper run bwrap inside a holder that
+	// records the box's loopback (lane A3); nil leaves the helper as it was.
+	Record  *RecordRequest
+	Command []string
 }
 
 // GuestArgs is the parsed guest-helper command line.
@@ -457,7 +517,8 @@ type GuestArgs struct {
 // the helper forwards anything (--proxy-addr or --gateway).
 func ParseHostArgs(args []string) (HostArgs, error) {
 	var h HostArgs
-	rest, err := walkHelperFlags(args, map[string]func(string) error{
+	var rec RecordRequest
+	valued := map[string]func(string) error{
 		flagSockDir:   func(v string) error { h.SockDir = v; return validateAbs(v, true) },
 		flagProxyAddr: func(v string) error { h.ProxyAddr = v; return nil },
 		flagAllowCIDR: func(v string) error { h.AllowCIDRs = append(h.AllowCIDRs, v); return validateToken(v) },
@@ -482,13 +543,29 @@ func ParseHostArgs(args []string) (HostArgs, error) {
 			}
 			return nil
 		},
-	}, map[string]func(){
+	}
+	for k, f := range recordFlagValues(&rec) {
+		valued[k] = f
+	}
+	rest, err := walkHelperFlags(args, valued, map[string]func(){
 		flagGateway:       func() { h.Gateway = true },
 		flagProviderBlock: func() { h.ProviderBlock = true },
 		flagPrivateNet:    func() { h.PrivateNet = true },
 	})
 	if err != nil {
 		return HostArgs{}, fmt.Errorf("sandbox.ParseHostArgs: %w", err)
+	}
+	if rec.File != "" || rec.LogFile != "" || len(rec.Ports) > 0 || rec.Run != "" {
+		if err := rec.Validate(); err != nil {
+			return HostArgs{}, fmt.Errorf("sandbox.ParseHostArgs: recording: %w", err)
+		}
+		if !h.PrivateNet {
+			return HostArgs{}, fmt.Errorf("sandbox.ParseHostArgs: a recording needs %s (the box must have a network space of its own)", flagPrivateNet)
+		}
+		if h.SockDir == "" {
+			return HostArgs{}, fmt.Errorf("sandbox.ParseHostArgs: %s is required", flagSockDir)
+		}
+		h.Record = &rec
 	}
 	if (h.RelayRun == "") != (h.ObserverDir == "") {
 		return HostArgs{}, fmt.Errorf("sandbox.ParseHostArgs: %s and %s go together", flagRelayRun, flagObserverDir)

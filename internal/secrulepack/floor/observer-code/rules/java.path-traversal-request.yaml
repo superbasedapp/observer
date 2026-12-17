@@ -31,14 +31,141 @@ rules:
       - pattern: $P.getFileName()
       - pattern: Integer.parseInt(...)
       - pattern: Long.parseLong(...)
+      # Inside a block that runs only when the normalized or canonical path
+      # starts with the base directory, and that uses that path.
+      - patterns:
+          - pattern: if (<... $P.$CANON(...).startsWith(...) ...>) $THEN;
+          - pattern-not: if (<... !$P.$CANON(...).startsWith(...) ...>) $THEN;
+          - metavariable-regex:
+              metavariable: $CANON
+              regex: ^(normalize|toRealPath|getCanonicalPath|getCanonicalFile)$
+          - metavariable-pattern:
+              metavariable: $THEN
+              pattern: $P
+          - focus-metavariable: $THEN
+      # After an early return or throw when the normalized or canonical path
+      # does not start with the base directory.
+      - patterns:
+          - pattern-inside: |
+              if (<... !$P.$CANON(...).startsWith(...) ...>) $EXIT;
+              ...
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $CANON
+              regex: ^(normalize|toRealPath|getCanonicalPath|getCanonicalFile)$
+          - metavariable-pattern:
+              metavariable: $EXIT
+              pattern-either:
+                - pattern: return;
+                - pattern: return $R;
+                - pattern: throw $ERR;
+      - patterns:
+          - pattern-inside: |
+              $P = <... $Q.$CANON(...) ...>;
+              ...
+              if (<... !$P.startsWith(...) ...>) $EXIT;
+              ...
+          - pattern: $P
+          - metavariable-regex:
+              metavariable: $CANON
+              regex: ^(normalize|toRealPath|getCanonicalPath|getCanonicalFile)$
+          - metavariable-pattern:
+              metavariable: $EXIT
+              pattern-either:
+                - pattern: return;
+                - pattern: return $R;
+                - pattern: throw $ERR;
+      # A value assigned to a path that is checked right after in the same
+      # block, with an early return or throw, is clean wherever the path is
+      # used later.
+      - patterns:
+          - pattern-inside: |
+              $P = $E;
+              ...
+              if (<... !$P.$CANON(...).startsWith(...) ...>) $EXIT;
+          - pattern: $E
+          - metavariable-regex:
+              metavariable: $CANON
+              regex: ^(normalize|toRealPath|getCanonicalPath|getCanonicalFile)$
+          - metavariable-pattern:
+              metavariable: $EXIT
+              pattern-either:
+                - pattern: return;
+                - pattern: return $R;
+                - pattern: throw $ERR;
     pattern-sinks:
-      - pattern-either:
-          - pattern: new File(...)
-          - pattern: new FileInputStream(...)
-          - pattern: new FileOutputStream(...)
-          - pattern: new FileReader(...)
-          - pattern: new FileWriter(...)
-          - pattern: new RandomAccessFile(...)
-          - pattern: Paths.get(...)
-          - pattern: Path.of(...)
-          - pattern: $BASE.resolve(...)
+      - patterns:
+          - pattern-either:
+              - pattern: new File(...)
+              - pattern: new FileInputStream(...)
+              - pattern: new FileOutputStream(...)
+              - pattern: new FileReader(...)
+              - pattern: new FileWriter(...)
+              - pattern: new RandomAccessFile(...)
+              - pattern: Paths.get(...)
+              - pattern: Path.of(...)
+              # resolve on a filesystem path, not any method of that name.
+              - pattern: (java.nio.file.Path $BASE).resolve(...)
+              - pattern: Paths.get(...).resolve(...)
+              - pattern: Path.of(...).resolve(...)
+              - pattern: $FILE.toPath().resolve(...)
+          - pattern-not-inside: $P = $E;
+      # A path built into a variable is not reported when the variable is
+      # then checked, normalized or canonical, to start with the base
+      # directory (or is used as that base).
+      - patterns:
+          - pattern-either:
+              - pattern: new File(...)
+              - pattern: new FileInputStream(...)
+              - pattern: new FileOutputStream(...)
+              - pattern: new FileReader(...)
+              - pattern: new FileWriter(...)
+              - pattern: new RandomAccessFile(...)
+              - pattern: Paths.get(...)
+              - pattern: Path.of(...)
+              # resolve on a filesystem path, not any method of that name.
+              - pattern: (java.nio.file.Path $BASE).resolve(...)
+              - pattern: Paths.get(...).resolve(...)
+              - pattern: Path.of(...).resolve(...)
+              - pattern: $FILE.toPath().resolve(...)
+          - pattern-inside: $P = $E;
+          - pattern-not-inside: |
+              $P = $E;
+              ...
+              if (<... $P.normalize().startsWith(...) ...>) $S;
+          - pattern-not-inside: |
+              $P = $E;
+              ...
+              if (<... $P.toRealPath(...).startsWith(...) ...>) $S;
+          - pattern-not-inside: |
+              $P = $E;
+              ...
+              if (<... $P.getCanonicalPath().startsWith(...) ...>) $S;
+          - pattern-not-inside: |
+              $P = $E;
+              ...
+              if (<... $P.getCanonicalFile().startsWith(...) ...>) $S;
+          - pattern-not-inside: |
+              $P = <... $Q.normalize() ...>;
+              ...
+              if (<... $P.startsWith(...) ...>) $S;
+          - pattern-not-inside: |
+              $P = <... $Q.normalize() ...>;
+              ...
+              if (<... $A.startsWith($P) ...>) $S;
+          - pattern-not-inside: |
+              $P = <... $Q.toRealPath(...) ...>;
+              ...
+              if (<... $P.startsWith(...) ...>) $S;
+          - pattern-not-inside: |
+              $P = <... $Q.toRealPath(...) ...>;
+              ...
+              if (<... $A.startsWith($P) ...>) $S;
+          - pattern-not-inside: |
+              $P = <... $Q.getCanonicalPath() ...>;
+              ...
+              if (<... $P.startsWith(...) ...>) $S;
+          - pattern-not-inside: |
+              $P = <... $Q.getCanonicalPath() ...>;
+              ...
+              if (<... $A.startsWith($P) ...>) $S;

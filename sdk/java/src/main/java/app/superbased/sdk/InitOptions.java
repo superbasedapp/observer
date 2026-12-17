@@ -58,6 +58,13 @@ public final class InitOptions {
   final SdkTracerProvider tracerProvider;
   final String admissionRoute;
   final String policyKeyPin;
+  final String logs;
+  final String logLevel;
+  final Integer logRate;
+  final Integer logBodyMaxChars;
+  final Boolean logAttributes;
+  final String metrics;
+  final Duration metricsInterval;
 
   private InitOptions(Builder b) {
     endpoint = b.endpoint;
@@ -91,6 +98,13 @@ public final class InitOptions {
     tracerProvider = b.tracerProvider;
     admissionRoute = b.admissionRoute;
     policyKeyPin = b.policyKeyPin;
+    logs = b.logs;
+    logLevel = b.logLevel;
+    logRate = b.logRate;
+    logBodyMaxChars = b.logBodyMaxChars;
+    logAttributes = b.logAttributes;
+    metrics = b.metrics;
+    metricsInterval = b.metricsInterval;
   }
 
   /** Every option unset: the environment and the defaults decide. */
@@ -135,8 +149,75 @@ public final class InitOptions {
     private SdkTracerProvider tracerProvider;
     private String admissionRoute;
     private String policyKeyPin;
+    private String logs;
+    private String logLevel;
+    private Integer logRate;
+    private Integer logBodyMaxChars;
+    private Boolean logAttributes;
+    private String metrics;
+    private Duration metricsInterval;
 
     private Builder() {}
+
+    /**
+     * Which log records to send ({@code SUPERBASED_LOGS}; default {@code off}):
+     * {@code off}, {@code errors} (ERROR and above, anywhere), {@code trace}
+     * (at or above the level while a sampled span is active, plus errors) or
+     * {@code all} (at or above the level, anywhere). Every mode but off also
+     * sends uncaught exceptions. Records come from {@code java.util.logging}
+     * (a handler on the root logger) and, with {@code superbased-sdk-apm},
+     * from Logback and Log4j2. An unknown mode makes init throw.
+     */
+    public Builder logs(String v) {
+      logs = v;
+      return this;
+    }
+
+    /**
+     * The lowest level sent ({@code SUPERBASED_LOG_LEVEL}; default the mode's:
+     * ERROR, INFO for trace, WARN for all): {@code TRACE}, {@code DEBUG},
+     * {@code INFO}, {@code WARN}, {@code ERROR} or {@code FATAL}. In errors
+     * mode it can only raise the level.
+     */
+    public Builder logLevel(String v) {
+      logLevel = v;
+      return this;
+    }
+
+    /** Log records per minute per process, bursts to twice that ({@code SUPERBASED_LOG_RATE}; default 100; 1 to 10000). */
+    public Builder logRate(int v) {
+      logRate = v;
+      return this;
+    }
+
+    /** The longest log message sent, in characters ({@code SUPERBASED_LOG_BODY_MAX_CHARS}; default 4096; 256 to 8000). */
+    public Builder logBodyMaxChars(int v) {
+      logBodyMaxChars = v;
+      return this;
+    }
+
+    /** Also send the logger's extra fields (MDC), at most 32 ({@code SUPERBASED_LOG_ATTRIBUTES}; default off). */
+    public Builder logAttributes(boolean v) {
+      logAttributes = v;
+      return this;
+    }
+
+    /**
+     * {@code runtime} sends a small set of JVM metrics (CPU, memory, heap, GC,
+     * threads); {@code off} (the default) sends none ({@code SUPERBASED_METRICS}).
+     * Needs {@code app.superbased:superbased-sdk-apm}. Set from the environment,
+     * it is off in a serverless runtime; set here, it stays on.
+     */
+    public Builder metrics(String v) {
+      metrics = v;
+      return this;
+    }
+
+    /** How often runtime metrics are sent ({@code SUPERBASED_METRICS_INTERVAL_MS}; default 60 s; 10 s to 10 minutes). */
+    public Builder metricsInterval(Duration v) {
+      metricsInterval = v;
+      return this;
+    }
 
     /**
      * Where {@code admit()} checks: {@code in-sdk}, {@code org}, {@code edge} or

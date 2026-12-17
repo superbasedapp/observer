@@ -395,6 +395,35 @@ def test_exporter_exception_is_counted_not_raised():
     assert d["initialized"] is False
 
 
+def test_an_export_that_outlives_a_reset_counts_toward_nothing():
+    """An abandoned exporter still retrying in the background (a dead
+    collector) must not write its warning or its counts into a later run."""
+    import threading
+
+    from superbased_sdk import _export
+
+    started, release = threading.Event(), threading.Event()
+
+    class Slow:
+        def export(self, spans):
+            started.set()
+            release.wait(5)
+            raise RuntimeError("late failure")
+
+        def shutdown(self):
+            pass
+
+    exp = _export.CountingExporter(Slow())
+    t = threading.Thread(target=lambda: exp.export([object()]))
+    t.start()
+    assert started.wait(5)
+    sb._reset_for_tests()  # the next test's start
+    release.set()
+    t.join(5)
+    d = sb.diagnostics()
+    assert d["failed_exports"] == 0 and d["dropped_spans"] == 0 and not d["last_error"]
+
+
 def test_shutdown_then_reinit_exports_again(mem):
     sb.init(exporter=mem)
     sb.shutdown(5)

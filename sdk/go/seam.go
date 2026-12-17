@@ -1151,6 +1151,13 @@ func configureRoute(p *plan, env envFunc, argument, pinArgument string) error {
 	if source == RouteSourceArgument || source == RouteSourceEnv || source == RouteSourceSDKFile {
 		st.announce()
 	}
+	if (route == RouteEdge || route == RouteBoth) && p.machineWhy != "" {
+		// Said once at init, not as a connection error on every admit().
+		line := fmt.Sprintf(machineInitWarning, route, p.machineWhy)
+		if _, seen := announcedLines.LoadOrStore(line, true); !seen {
+			logf(slog.LevelWarn, "%s", line)
+		}
+	}
 	return nil
 }
 

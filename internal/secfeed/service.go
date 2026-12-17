@@ -4,6 +4,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/marmutapp/superbased-observer/internal/policy"
 )
 
 // service.go is the daemon side of the online lane (security plan section
@@ -53,6 +55,23 @@ type ServiceOptions struct {
 	// and its answer is cached for the next install of the same name.
 	// Zero is DefaultLookupTimeout.
 	LookupTimeout time.Duration
+	// Verify checks the attestations of answers that carry them (lane S8:
+	// internal/secattest over the bundles the public client fetches). It
+	// runs after the lookup, in the same detached flight: an ask waits for
+	// it only with the time its install wait still holds (VerifyMargin
+	// before the ask's deadline); out of time the ask keeps the answer as
+	// looked up (present) and the verified answer is cached for the next
+	// install. Nil verifies nothing.
+	Verify func(ctx context.Context, answers []OnlineAnswer) []OnlineAnswer
+}
+
+// VerifyMargin is how long before an ask's deadline it stops waiting for a
+// verification, so the answer still reaches the hook inside its wait.
+const VerifyMargin = 250 * time.Millisecond
+
+// needsVerify reports an answer whose attestations are still to check.
+func needsVerify(a OnlineAnswer) bool {
+	return a.Status == OnlineAnswered && a.Provenance == policy.InstallProvenancePresent && len(a.Attest) > 0
 }
 
 // DefaultLookupTimeout bounds a detached lookup.
@@ -88,6 +107,10 @@ type flight struct {
 	done    chan struct{}
 	answers map[string]OnlineAnswer
 	quiet   map[string]bool
+	// verified closes once the flight's verification stage ended (at once
+	// when there was nothing to verify); checked holds its answers by key.
+	verified chan struct{}
+	checked  map[string]OnlineAnswer
 }
 
 // NewService returns a service.
@@ -163,6 +186,11 @@ func (s *Service) answer(ctx context.Context, scope Scope, specs []InstallSpec, 
 			if !ok {
 				a = OnlineAnswer{Eco: sp.Eco, Name: Normalize(sp.Eco, sp.Name), Version: sp.Version, Status: OnlineFailed, Reason: GateReasonNoAnswer}
 			}
+			if needsVerify(a) && s.waitVerified(ctx, f) {
+				if v, ok := f.checked[k]; ok {
+					a = v
+				}
+			}
 			out[i] = a
 		default:
 			out[i] = OnlineAnswer{Eco: sp.Eco, Name: Normalize(sp.Eco, sp.Name), Version: sp.Version, Status: OnlineFailed, Reason: ReasonInFlight}
@@ -175,6 +203,34 @@ func (s *Service) answer(ctx context.Context, scope Scope, specs []InstallSpec, 
 		}
 	}
 	return out
+}
+
+// waitVerified waits for f's verification stage while the ask's install
+// wait still holds more than VerifyMargin, and reports whether it ended.
+func (s *Service) waitVerified(ctx context.Context, f *flight) bool {
+	select {
+	case <-f.verified:
+		return true
+	default:
+	}
+	dl, ok := ctx.Deadline()
+	if !ok {
+		dl = s.o.Now().Add(DefaultLookupTimeout)
+	}
+	left := dl.Sub(s.o.Now()) - VerifyMargin
+	if left <= 0 {
+		return false
+	}
+	t := time.NewTimer(left)
+	defer t.Stop()
+	select {
+	case <-f.verified:
+		return true
+	case <-t.C:
+		return false
+	case <-ctx.Done():
+		return false
+	}
 }
 
 // quietInFlight reports whether an earlier ask already got an in-flight
@@ -201,7 +257,7 @@ func (s *Service) start(miss []int, specs []InstallSpec) map[string]*flight {
 	defer s.mu.Unlock()
 	out := map[string]*flight{}
 	var ask []InstallSpec
-	f := &flight{done: make(chan struct{}), answers: map[string]OnlineAnswer{}, quiet: map[string]bool{}}
+	f := &flight{done: make(chan struct{}), answers: map[string]OnlineAnswer{}, quiet: map[string]bool{}, verified: make(chan struct{}), checked: map[string]OnlineAnswer{}}
 	for _, i := range miss {
 		sp := specs[i]
 		k := answerKey(sp.Eco, sp.Name, sp.Version)
@@ -265,6 +321,55 @@ func (s *Service) run(f *flight, ask []InstallSpec) {
 	}
 	s.mu.Unlock()
 	close(f.done)
+	// The verification gets its own budget: a slow lookup must not leave
+	// it a spent context (its result is cached and persisted).
+	vctx, vcancel := context.WithTimeout(context.Background(), s.o.LookupTimeout)
+	defer vcancel()
+	s.verify(vctx, f, ask)
+}
+
+// verify is a flight's verification stage, after the lookup's answers were
+// handed out: the answers that carry attestations are checked, their
+// checked answers recorded on the flight and cached. It always closes
+// f.verified.
+func (s *Service) verify(ctx context.Context, f *flight, ask []InstallSpec) {
+	defer close(f.verified)
+	if s.o.Verify == nil {
+		return
+	}
+	var todo []OnlineAnswer
+	for _, sp := range ask {
+		if a := f.answers[answerKey(sp.Eco, sp.Name, sp.Version)]; needsVerify(a) {
+			todo = append(todo, a)
+		}
+	}
+	if len(todo) == 0 {
+		return
+	}
+	var got []OnlineAnswer
+	func() {
+		defer func() {
+			if recover() != nil {
+				got = nil
+			}
+		}()
+		got = s.o.Verify(ctx, todo)
+	}()
+	now := s.o.Now()
+	var fresh []CacheEntry
+	for _, a := range got {
+		k := answerKey(a.Eco, a.Name, a.Version)
+		if _, asked := f.answers[k]; !asked || a.Status != OnlineAnswered {
+			continue
+		}
+		f.checked[k] = a
+		if e, ok := NewCacheEntry(a, now); ok {
+			fresh = append(fresh, e)
+		}
+	}
+	if len(fresh) > 0 {
+		s.store(ctx, fresh, now)
+	}
 }
 
 // Prefetch looks up names a project declares, so the hook's later install

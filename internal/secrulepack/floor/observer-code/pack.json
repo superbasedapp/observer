@@ -1,7 +1,7 @@
 {
   "schema": "sbo.code-rule-pack.v1",
   "id": "observer-code",
-  "version": "1.5.0",
+  "version": "1.7.0",
   "licence": "Apache-2.0",
   "canary": {
     "rule": "observer-code.canary",
@@ -17,7 +17,36 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-942"
+      "cwe": "CWE-942",
+      "precision": {
+        "figure": 1,
+        "wilson_lower": 0.206549,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "c7bee9ea277b01cb27da64037fdfade62be4a05b63a51e6685c4988532c4d149",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "csharp.insecure-token-randomness",
@@ -27,7 +56,36 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-338"
+      "cwe": "CWE-338",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "csharp.jwt-verification-off",
@@ -38,6 +96,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-347",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 1,
+        "quiet": 1
+      },
       "exclude_tests": true
     },
     {
@@ -48,7 +114,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-943"
+      "cwe": "CWE-943",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "csharp.open-redirect",
@@ -58,7 +132,36 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-601"
+      "cwe": "CWE-601",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 5,
+        "quiet": 5
+      }
     },
     {
       "id": "csharp.path-traversal-request",
@@ -73,15 +176,30 @@
         "figure": 0,
         "wilson_lower": 0,
         "denominator": 1,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
         "results": 1,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 6,
+        "quiet": 6
       }
     },
     {
@@ -92,7 +210,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-78"
+      "cwe": "CWE-78",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 5,
+        "quiet": 5
+      }
     },
     {
       "id": "csharp.sql-string-concat",
@@ -103,6 +229,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-89",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 6,
+        "fired": 6,
+        "look_alikes": 8,
+        "quiet": 8
+      },
       "exclude_tests": true
     },
     {
@@ -114,6 +248,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-918",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 5,
+        "quiet": 5
+      },
       "exclude_tests": true
     },
     {
@@ -124,7 +266,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-1336"
+      "cwe": "CWE-1336",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 1,
+        "quiet": 1
+      }
     },
     {
       "id": "csharp.tls-verify-off",
@@ -135,6 +285,36 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-295",
+      "precision": {
+        "figure": 0.666667,
+        "wilson_lower": 0.20766,
+        "denominator": 3,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 3,
+        "kappa": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "58a326f6ff9a840f25e8381b511b06cce38335f701171cb824cf66a95dfbba0c",
+        "sample_size": 3,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 1,
+        "quiet": 1
+      },
       "exclude_tests": true
     },
     {
@@ -145,7 +325,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-502"
+      "cwe": "CWE-502",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "csharp.weak-cipher",
@@ -158,17 +346,32 @@
       "cwe": "CWE-327",
       "precision": {
         "figure": 1,
-        "wilson_lower": 0.206549,
-        "denominator": 1,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 1,
+        "wilson_lower": 0.34238,
+        "denominator": 2,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 2,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "3edc073689682994252eba41fe787a105a32e5337a1ee191d9e811eac6288726",
+        "sample_size": 2,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
       },
       "exclude_tests": true
     },
@@ -184,16 +387,31 @@
       "precision": {
         "figure": 0,
         "wilson_lower": 0,
-        "denominator": 1,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 1,
+        "denominator": 3,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 3,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "7cf632821618aaffef87dc39c19a8a1c8cf25be8932597eba76354e1c95817d1",
+        "sample_size": 3,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
       }
     },
     {
@@ -204,7 +422,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-79"
+      "cwe": "CWE-79",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "csharp.xxe-parser",
@@ -214,7 +461,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-611"
+      "cwe": "CWE-611",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "go.cors-credentials-any-origin",
@@ -224,7 +479,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-942"
+      "cwe": "CWE-942",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "go.insecure-token-randomness",
@@ -234,7 +497,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-338"
+      "cwe": "CWE-338",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "go.jwt-verification-off",
@@ -245,6 +516,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-347",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 3,
+        "quiet": 3
+      },
       "exclude_tests": true
     },
     {
@@ -255,7 +534,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-943"
+      "cwe": "CWE-943",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "go.open-redirect",
@@ -265,7 +552,36 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-601"
+      "cwe": "CWE-601",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 3,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 3,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "7cf632821618aaffef87dc39c19a8a1c8cf25be8932597eba76354e1c95817d1",
+        "sample_size": 3,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "go.path-traversal-request",
@@ -279,16 +595,31 @@
       "precision": {
         "figure": 0,
         "wilson_lower": 0,
-        "denominator": 1,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 1,
+        "denominator": 2,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 2,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "8b7449dfe13b75976577489c5910bf453505460651e5bc7a28c06eccb697de4c",
+        "sample_size": 2,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
       }
     },
     {
@@ -299,7 +630,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-78"
+      "cwe": "CWE-78",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "go.sql-string-concat",
@@ -310,19 +649,13 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-89",
-      "precision": {
-        "figure": 0,
-        "wilson_lower": 0,
-        "denominator": 4,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 4,
-        "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
-        }
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 9,
+        "quiet": 9
       },
       "exclude_tests": true
     },
@@ -335,6 +668,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-918",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
+      },
       "exclude_tests": true
     },
     {
@@ -345,7 +686,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-1336"
+      "cwe": "CWE-1336",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "go.tls-verify-off",
@@ -356,19 +705,13 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-295",
-      "precision": {
-        "figure": 0,
-        "wilson_lower": 0,
-        "denominator": 1,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 1,
-        "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
-        }
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 6,
+        "fired": 6,
+        "look_alikes": 10,
+        "quiet": 10
       },
       "exclude_tests": true
     },
@@ -381,6 +724,14 @@
       "category": "code_vuln",
       "severity": "medium",
       "cwe": "CWE-327",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      },
       "exclude_tests": true
     },
     {
@@ -391,7 +742,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-916"
+      "cwe": "CWE-916",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "go.xss-request-input",
@@ -401,7 +781,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-79"
+      "cwe": "CWE-79",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "java.cors-credentials-any-origin",
@@ -416,15 +804,30 @@
         "figure": 1,
         "wilson_lower": 0.510109,
         "denominator": 4,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
         "results": 4,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "83d19ba89cae18b00248b1b98e1e6a7574dcd2707be199b880674f1bcdbf9cf8",
+        "sample_size": 4,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
       }
     },
     {
@@ -436,20 +839,15 @@
       "category": "code_vuln",
       "severity": "medium",
       "cwe": "CWE-338",
-      "precision": {
-        "figure": 0,
-        "wilson_lower": 0,
-        "denominator": 3,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 3,
-        "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
-        }
-      }
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 5,
+        "quiet": 5
+      },
+      "exclude_tests": true
     },
     {
       "id": "java.jwt-verification-off",
@@ -460,6 +858,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-347",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
+      },
       "exclude_tests": true
     },
     {
@@ -470,7 +876,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-943"
+      "cwe": "CWE-943",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "java.open-redirect",
@@ -480,7 +894,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-601"
+      "cwe": "CWE-601",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 6,
+        "fired": 6,
+        "look_alikes": 7,
+        "quiet": 7
+      }
     },
     {
       "id": "java.path-traversal-request",
@@ -491,19 +913,13 @@
       "category": "code_vuln",
       "severity": "medium",
       "cwe": "CWE-22",
-      "precision": {
-        "figure": 0,
-        "wilson_lower": 0,
-        "denominator": 2,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 2,
-        "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
-        }
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 6,
+        "fired": 6,
+        "look_alikes": 9,
+        "quiet": 9
       }
     },
     {
@@ -514,7 +930,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-78"
+      "cwe": "CWE-78",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 6,
+        "quiet": 6
+      }
     },
     {
       "id": "java.sql-string-concat",
@@ -525,6 +949,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-89",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 9,
+        "quiet": 9
+      },
       "exclude_tests": true
     },
     {
@@ -536,19 +968,13 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-918",
-      "precision": {
-        "figure": 0,
-        "wilson_lower": 0,
-        "denominator": 2,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 2,
-        "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
-        }
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 8,
+        "quiet": 8
       },
       "exclude_tests": true
     },
@@ -560,7 +986,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-1336"
+      "cwe": "CWE-1336",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "java.tls-verify-off",
@@ -574,16 +1008,31 @@
       "precision": {
         "figure": 0,
         "wilson_lower": 0,
-        "denominator": 1,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 1,
+        "denominator": 3,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 3,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "7cf632821618aaffef87dc39c19a8a1c8cf25be8932597eba76354e1c95817d1",
+        "sample_size": 3,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
       },
       "exclude_tests": true
     },
@@ -596,20 +1045,15 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-502",
-      "precision": {
-        "figure": 0.333333,
-        "wilson_lower": 0.061492,
-        "denominator": 3,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 3,
-        "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
-        }
-      }
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 8,
+        "fired": 8,
+        "look_alikes": 11,
+        "quiet": 11
+      },
+      "exclude_tests": true
     },
     {
       "id": "java.weak-cipher",
@@ -621,18 +1065,34 @@
       "severity": "medium",
       "cwe": "CWE-327",
       "precision": {
-        "figure": 0.666667,
-        "wilson_lower": 0.20766,
-        "denominator": 3,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 3,
+        "figure": 0.75,
+        "wilson_lower": 0.300642,
+        "denominator": 4,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 4,
+        "kappa": 1,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "671d605e5b68103b095e004b082173076171a72b2d7bbc65cb40ac9bbfb67ce5",
+        "sample_size": 3,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
       },
       "exclude_tests": true
     },
@@ -644,7 +1104,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-916"
+      "cwe": "CWE-916",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "java.xss-request-input",
@@ -654,7 +1122,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-79"
+      "cwe": "CWE-79",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 4,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 4,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "e2e6af388bcbc1f9b2919eec241758d1519487f6258656ce2da93710a9ed17f2",
+        "sample_size": 3,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "java.xxe-parser",
@@ -664,7 +1161,16 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-611"
+      "cwe": "CWE-611",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 7,
+        "fired": 7,
+        "look_alikes": 12,
+        "quiet": 12
+      },
+      "exclude_tests": true
     },
     {
       "id": "js.cors-credentials-any-origin",
@@ -675,7 +1181,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-942"
+      "cwe": "CWE-942",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "js.eval-request-input",
@@ -686,7 +1200,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-95"
+      "cwe": "CWE-95",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "js.insecure-token-randomness",
@@ -701,16 +1223,31 @@
       "precision": {
         "figure": 0,
         "wilson_lower": 0,
-        "denominator": 1,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 1,
+        "denominator": 2,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 2,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "8b7449dfe13b75976577489c5910bf453505460651e5bc7a28c06eccb697de4c",
+        "sample_size": 2,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 7,
+        "quiet": 7
       }
     },
     {
@@ -723,6 +1260,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-347",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
+      },
       "exclude_tests": true
     },
     {
@@ -734,7 +1279,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-943"
+      "cwe": "CWE-943",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 5,
+        "quiet": 5
+      }
     },
     {
       "id": "js.open-redirect",
@@ -745,7 +1319,16 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-601"
+      "cwe": "CWE-601",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 9,
+        "fired": 9,
+        "look_alikes": 13,
+        "quiet": 13
+      },
+      "exclude_tests": true
     },
     {
       "id": "js.path-traversal-request",
@@ -757,19 +1340,13 @@
       "category": "code_vuln",
       "severity": "medium",
       "cwe": "CWE-22",
-      "precision": {
-        "figure": 0,
-        "wilson_lower": 0,
-        "denominator": 2,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 2,
-        "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
-        }
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 6,
+        "quiet": 6
       }
     },
     {
@@ -781,7 +1358,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-78"
+      "cwe": "CWE-78",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "js.sql-string-concat",
@@ -793,6 +1378,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-89",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 9,
+        "quiet": 9
+      },
       "exclude_tests": true
     },
     {
@@ -809,15 +1402,30 @@
         "figure": 0,
         "wilson_lower": 0,
         "denominator": 2,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
         "results": 2,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "8b7449dfe13b75976577489c5910bf453505460651e5bc7a28c06eccb697de4c",
+        "sample_size": 2,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 6,
+        "quiet": 6
       },
       "exclude_tests": true
     },
@@ -830,7 +1438,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-1336"
+      "cwe": "CWE-1336",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "js.tls-verify-off",
@@ -842,19 +1458,13 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-295",
-      "precision": {
-        "figure": 0.1,
-        "wilson_lower": 0.017876,
-        "denominator": 10,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
-        "results": 10,
-        "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
-        }
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 9,
+        "quiet": 9
       },
       "exclude_tests": true
     },
@@ -867,7 +1477,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-502"
+      "cwe": "CWE-502",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 5,
+        "quiet": 5
+      }
     },
     {
       "id": "js.weak-cipher",
@@ -883,15 +1501,30 @@
         "figure": 1,
         "wilson_lower": 0.34238,
         "denominator": 2,
-        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)",
-        "method": "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus",
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
         "results": 2,
         "passes": {
-          "results": 0,
-          "verdict_agreements": 0,
-          "reason_agreements": 0,
-          "second_pass_pending": 44
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
         }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "3edc073689682994252eba41fe787a105a32e5337a1ee191d9e811eac6288726",
+        "sample_size": 2,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
       },
       "exclude_tests": true
     },
@@ -904,7 +1537,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-916"
+      "cwe": "CWE-916",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 2,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 2,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "8b7449dfe13b75976577489c5910bf453505460651e5bc7a28c06eccb697de4c",
+        "sample_size": 2,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "js.xss-request-input",
@@ -915,7 +1577,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-79"
+      "cwe": "CWE-79",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 13,
+        "fired": 13,
+        "look_alikes": 23,
+        "quiet": 23
+      }
     },
     {
       "id": "js.xxe-parser",
@@ -926,7 +1596,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-611"
+      "cwe": "CWE-611",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "kotlin.nosql-injection",
@@ -936,7 +1614,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-943"
+      "cwe": "CWE-943",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "kotlin.open-redirect",
@@ -946,7 +1632,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-601"
+      "cwe": "CWE-601",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 5,
+        "quiet": 5
+      }
     },
     {
       "id": "kotlin.path-traversal-request",
@@ -956,7 +1650,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-22"
+      "cwe": "CWE-22",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "kotlin.shell-interpolation",
@@ -966,7 +1668,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-78"
+      "cwe": "CWE-78",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "kotlin.sql-string-concat",
@@ -977,6 +1687,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-89",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      },
       "exclude_tests": true
     },
     {
@@ -988,6 +1706,35 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-918",
+      "precision": {
+        "figure": 1,
+        "wilson_lower": 0.206549,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "c7bee9ea277b01cb27da64037fdfade62be4a05b63a51e6685c4988532c4d149",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 4,
+        "quiet": 4
+      },
       "exclude_tests": true
     },
     {
@@ -998,7 +1745,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-502"
+      "cwe": "CWE-502",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 2,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 2,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "8b7449dfe13b75976577489c5910bf453505460651e5bc7a28c06eccb697de4c",
+        "sample_size": 2,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 7,
+        "fired": 7,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "kotlin.xss-request-input",
@@ -1008,7 +1784,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-79"
+      "cwe": "CWE-79",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "kotlin.xxe-parser",
@@ -1018,7 +1802,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-611"
+      "cwe": "CWE-611",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 3,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 3,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "7cf632821618aaffef87dc39c19a8a1c8cf25be8932597eba76354e1c95817d1",
+        "sample_size": 3,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "php.nosql-injection",
@@ -1028,7 +1841,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-943"
+      "cwe": "CWE-943",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "php.open-redirect",
@@ -1038,7 +1859,16 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-601"
+      "cwe": "CWE-601",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 8,
+        "fired": 8,
+        "look_alikes": 22,
+        "quiet": 22
+      },
+      "exclude_tests": true
     },
     {
       "id": "php.path-traversal-request",
@@ -1048,7 +1878,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-22"
+      "cwe": "CWE-22",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 8,
+        "fired": 8,
+        "look_alikes": 19,
+        "quiet": 19
+      }
     },
     {
       "id": "php.shell-interpolation",
@@ -1058,7 +1896,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-78"
+      "cwe": "CWE-78",
+      "precision": {
+        "figure": 1,
+        "wilson_lower": 0.206549,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "c7bee9ea277b01cb27da64037fdfade62be4a05b63a51e6685c4988532c4d149",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 6,
+        "fired": 6,
+        "look_alikes": 5,
+        "quiet": 5
+      }
     },
     {
       "id": "php.sql-string-concat",
@@ -1069,6 +1936,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-89",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 7,
+        "fired": 7,
+        "look_alikes": 16,
+        "quiet": 16
+      },
       "exclude_tests": true
     },
     {
@@ -1080,6 +1955,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-918",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 6,
+        "fired": 6,
+        "look_alikes": 5,
+        "quiet": 5
+      },
       "exclude_tests": true
     },
     {
@@ -1090,7 +1973,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-502"
+      "cwe": "CWE-502",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "php.xss-request-input",
@@ -1100,7 +1991,16 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-79"
+      "cwe": "CWE-79",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 8,
+        "fired": 8,
+        "look_alikes": 24,
+        "quiet": 24
+      },
+      "exclude_tests": true
     },
     {
       "id": "php.xxe-parser",
@@ -1110,7 +2010,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-611"
+      "cwe": "CWE-611",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "python.cors-credentials-any-origin",
@@ -1120,7 +2028,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-942"
+      "cwe": "CWE-942",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "python.eval-request-input",
@@ -1130,7 +2046,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-95"
+      "cwe": "CWE-95",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "python.insecure-token-randomness",
@@ -1140,7 +2064,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-338"
+      "cwe": "CWE-338",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 6,
+        "quiet": 6
+      }
     },
     {
       "id": "python.jwt-verification-off",
@@ -1151,6 +2083,35 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-347",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
+      },
       "exclude_tests": true
     },
     {
@@ -1161,7 +2122,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-943"
+      "cwe": "CWE-943",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 5,
+        "quiet": 5
+      }
     },
     {
       "id": "python.open-redirect",
@@ -1171,7 +2140,16 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-601"
+      "cwe": "CWE-601",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 7,
+        "fired": 7,
+        "look_alikes": 11,
+        "quiet": 11
+      },
+      "exclude_tests": true
     },
     {
       "id": "python.path-traversal-request",
@@ -1181,7 +2159,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-22"
+      "cwe": "CWE-22",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "python.shell-interpolation",
@@ -1191,7 +2177,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-78"
+      "cwe": "CWE-78",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 2,
+        "fired": 2,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "python.sql-string-concat",
@@ -1202,6 +2196,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-89",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 6,
+        "quiet": 6
+      },
       "exclude_tests": true
     },
     {
@@ -1213,6 +2215,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-918",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 4,
+        "quiet": 4
+      },
       "exclude_tests": true
     },
     {
@@ -1223,7 +2233,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-1336"
+      "cwe": "CWE-1336",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "python.tls-verify-off",
@@ -1234,6 +2252,35 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-295",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 7,
+        "fired": 7,
+        "look_alikes": 8,
+        "quiet": 8
+      },
       "exclude_tests": true
     },
     {
@@ -1244,7 +2291,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-502"
+      "cwe": "CWE-502",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "python.weak-cipher",
@@ -1255,6 +2310,14 @@
       "category": "code_vuln",
       "severity": "medium",
       "cwe": "CWE-327",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 2,
+        "quiet": 2
+      },
       "exclude_tests": true
     },
     {
@@ -1265,7 +2328,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-916"
+      "cwe": "CWE-916",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 2,
+        "quiet": 2
+      }
     },
     {
       "id": "python.xss-request-input",
@@ -1275,7 +2346,16 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-79"
+      "cwe": "CWE-79",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 12,
+        "fired": 12,
+        "look_alikes": 20,
+        "quiet": 20
+      },
+      "exclude_tests": true
     },
     {
       "id": "python.xxe-parser",
@@ -1285,7 +2365,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-611"
+      "cwe": "CWE-611",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 3,
+        "fired": 3,
+        "look_alikes": 3,
+        "quiet": 3
+      }
     },
     {
       "id": "ruby.nosql-injection",
@@ -1295,7 +2383,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-943"
+      "cwe": "CWE-943",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 4,
+        "fired": 4,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "ruby.open-redirect",
@@ -1305,7 +2401,15 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-601"
+      "cwe": "CWE-601",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 8,
+        "fired": 8,
+        "look_alikes": 25,
+        "quiet": 25
+      }
     },
     {
       "id": "ruby.path-traversal-request",
@@ -1315,7 +2419,16 @@
       ],
       "category": "code_vuln",
       "severity": "medium",
-      "cwe": "CWE-22"
+      "cwe": "CWE-22",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 9,
+        "fired": 9,
+        "look_alikes": 12,
+        "quiet": 12
+      },
+      "exclude_tests": true
     },
     {
       "id": "ruby.shell-interpolation",
@@ -1325,7 +2438,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-78"
+      "cwe": "CWE-78",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 7,
+        "fired": 7,
+        "look_alikes": 9,
+        "quiet": 9
+      }
     },
     {
       "id": "ruby.sql-string-concat",
@@ -1336,6 +2457,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-89",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 10,
+        "fired": 10,
+        "look_alikes": 19,
+        "quiet": 19
+      },
       "exclude_tests": true
     },
     {
@@ -1347,6 +2476,14 @@
       "category": "code_vuln",
       "severity": "high",
       "cwe": "CWE-918",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 5,
+        "quiet": 5
+      },
       "exclude_tests": true
     },
     {
@@ -1357,7 +2494,36 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-502"
+      "cwe": "CWE-502",
+      "precision": {
+        "figure": 0,
+        "wilson_lower": 0,
+        "denominator": 1,
+        "corpus": "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)",
+        "method": "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus",
+        "results": 1,
+        "passes": {
+          "results": 528,
+          "verdict_agreements": 523,
+          "reason_agreements": 478
+        }
+      },
+      "operator_spotcheck": {
+        "date": "2026-12-15",
+        "reviewer": "agent:sec-s3-spotcheck",
+        "figures_digest": "03332cad5560507d12c419d0edc761b02c5f2f6726309567d757840ef57ce222",
+        "sample_size": 1,
+        "disagreements": 0,
+        "overturned_true": 0
+      },
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 6,
+        "fired": 6,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     },
     {
       "id": "ruby.xss-request-input",
@@ -1367,7 +2533,16 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-79"
+      "cwe": "CWE-79",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 9,
+        "fired": 9,
+        "look_alikes": 10,
+        "quiet": 10
+      },
+      "exclude_tests": true
     },
     {
       "id": "ruby.xxe-parser",
@@ -1377,7 +2552,15 @@
       ],
       "category": "code_vuln",
       "severity": "high",
-      "cwe": "CWE-611"
+      "cwe": "CWE-611",
+      "sample_check": {
+        "date": "2026-12-15",
+        "engine": "opengrep 2.1.0",
+        "samples": 5,
+        "fired": 5,
+        "look_alikes": 4,
+        "quiet": 4
+      }
     }
   ]
 }

@@ -4,6 +4,8 @@ package dashboard
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 )
 
@@ -73,9 +75,29 @@ func (s *Server) handleSecurityScannersTrivyDB(w http.ResponseWriter, r *http.Re
 		if !requireConfirmToken(w, r) {
 			return
 		}
-		if err := sdb.AcceptTrivyDB(r.Context()); err != nil {
-			http.Error(w, err.Error(), http.StatusConflict)
+		// {"cancel":true} stops the download the accept started; any other
+		// body is the accept (which also starts the download).
+		var body struct {
+			Cancel bool `json:"cancel"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			http.Error(w, "the body is not JSON", http.StatusBadRequest)
 			return
+		}
+		switch {
+		case body.Cancel && sdb.CancelDownload == nil:
+			writeCompiledOut(w, "security.scan.image.trivy")
+			return
+		case body.Cancel:
+			if err := sdb.CancelDownload(r.Context(), "trivy-db"); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+		default:
+			if err := sdb.AcceptTrivyDB(r.Context()); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
 		}
 		st, ok := status()
 		if !ok {

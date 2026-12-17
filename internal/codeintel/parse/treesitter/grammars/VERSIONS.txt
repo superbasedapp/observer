@@ -51,3 +51,9 @@ scala/bash/lua. Scala imports are intentionally not captured (flat per-segment
 path fields); bash has no import construct. Go is served exactly by goast (no
 wasm grammar). ALL 18 v1 languages now have exact spans. Adding another is
 data: see docs/codeintel/adding-a-language.md.
+
+Compiled-query cache (2026-12-15): ci_run keeps the last 4 compiled queries
+of its module instance, keyed by the exact query bytes, so a parse no longer
+compiles the query again. Measured on the same 1,804 files (18.3 MB of
+JavaScript, TypeScript, TSX and Python): 216.8 ms per file before, 13.8 ms
+after, with the same results (sha256 of every parse result unchanged).

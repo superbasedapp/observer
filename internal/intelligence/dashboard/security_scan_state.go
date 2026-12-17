@@ -46,6 +46,10 @@ type securityScanJobJS struct {
 	Online     bool                    `json:"online,omitempty"`
 	Current    *securityScanCurrentJS  `json:"current,omitempty"`
 	Projects   []securityScanProjectJS `json:"projects"`
+	// Cleared is how many of the job's projects' findings the job closed as
+	// not reproduced (status not_reproduced, closed since StartedAt); set
+	// when the job ends, nil when it could not be counted.
+	Cleared *int `json:"cleared,omitempty"`
 }
 
 // securityScanCurrentJS is the project and step a running job is on: the

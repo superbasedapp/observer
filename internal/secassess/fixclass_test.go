@@ -28,7 +28,13 @@ func TestFixClassOfSuffix(t *testing.T) {
 		{"wstg-athz", "WSTG ATHZ, Authorization", true, true},
 		{"wstg-INPV", "WSTG INPV, Input validation", true, true},
 		{"wstg-zzzz", "", false, false},
-		{"llm01", "OWASP Top 10 for LLM applications, category LLM01", false, true},
+		// An id with no year is the 2025 list (every derivation before the edition
+		// stamp wrote it); a year names the edition the number belongs to.
+		{"llm01", "OWASP Top 10 for LLM applications, LLM01:2025 Prompt Injection", false, true},
+		{"llm03", "OWASP Top 10 for LLM applications, LLM03:2025 Supply Chain", false, true},
+		{"llm03-2026", "OWASP Top 10 for LLM applications, LLM03:2026 Excessive Agency", false, true},
+		{"llm08-2026", "OWASP Top 10 for LLM applications, LLM08:2026 Hidden Context Exposure", false, true},
+		{"llm03-2031", "", false, false},
 		{"asi10", "OWASP Top 10 for agentic applications, category ASI10", false, true},
 		{"llm11", "", false, false},
 		{"unnamed", "", false, false},
@@ -83,13 +89,13 @@ func TestFixClassOfRule(t *testing.T) {
 // tables resolves, so a new category cannot be derived and then lose its words.
 func TestFixClassCoversEverySuffixADerivationWrites(t *testing.T) {
 	for _, c := range StrideCategories {
-		s := tmSuffix(Threat{Framework: FrameworkSTRIDE, Category: c.ID})
+		s := tmSuffix(Threat{Framework: FrameworkSTRIDE, Category: c.ID}, "")
 		if _, ok := FixClassOfSuffix(s); !ok {
 			t.Errorf("STRIDE %s: the derived suffix %q has no class", c.ID, s)
 		}
 	}
 	for _, c := range LinddunCategories {
-		s := tmSuffix(Threat{Framework: FrameworkLINDDUN, Category: c.ID})
+		s := tmSuffix(Threat{Framework: FrameworkLINDDUN, Category: c.ID}, "")
 		if _, ok := FixClassOfSuffix(s); !ok {
 			t.Errorf("LINDDUN %s: the derived suffix %q has no class", c.ID, s)
 		}
@@ -102,15 +108,29 @@ func TestFixClassCoversEverySuffixADerivationWrites(t *testing.T) {
 	}
 	for _, f := range AIFrameworks {
 		for _, n := range []string{"01", "05", "10"} {
-			s := tmSuffix(Threat{Framework: f.ID, Category: f.IDPrefix + n})
-			if _, ok := FixClassOfSuffix(s); !ok {
-				t.Errorf("%s %s: the derived suffix %q has no class", f.ID, n, s)
+			for _, ed := range []string{"", "2025", "2026"} {
+				s := tmSuffix(Threat{Framework: f.ID, Category: f.IDPrefix + n}, ed)
+				if _, ok := FixClassOfSuffix(cleanRuleSuffix(s)); !ok {
+					t.Errorf("%s %s under %q: the derived suffix %q has no class", f.ID, n, ed, s)
+				}
 			}
 		}
 	}
+	// The suffix names the edition unless it is 2025, so an older import's id and
+	// a 2025 run's id stay the same string.
+	llm := Threat{Framework: FrameworkOWASPLLM, Category: "LLM03"}
+	if got := tmSuffix(llm, ""); got != "llm03" {
+		t.Errorf("no edition: %q", got)
+	}
+	if got := tmSuffix(llm, "2025"); got != "llm03" {
+		t.Errorf("2025: %q", got)
+	}
+	if got := tmSuffix(llm, "2026"); got != "llm03-2026" {
+		t.Errorf("2026: %q", got)
+	}
 	// The cleaned form of a derived suffix is the one that reaches a rule id.
 	for _, c := range LinddunCategories {
-		s := cleanRuleSuffix(tmSuffix(Threat{Framework: FrameworkLINDDUN, Category: c.ID}))
+		s := cleanRuleSuffix(tmSuffix(Threat{Framework: FrameworkLINDDUN, Category: c.ID}, ""))
 		if _, ok := FixClassOfSuffix(s); !ok {
 			t.Errorf("LINDDUN %s: the cleaned suffix %q has no class", c.ID, s)
 		}

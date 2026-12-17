@@ -146,7 +146,9 @@ import {
   taskPickerItems,
   type NewTerminalTask,
   type TaskLaunchResponse,
+  type TaskNotice,
 } from "@/lib/terminalTask";
+import { AssessReasonFix } from "@/components/secassess/AssessReasonFix";
 import { writeClipboard } from "@/lib/clipboard";
 import { TaskPromptBlock } from "@/components/TaskPromptBlock";
 import { HelpInd } from "@/components/HelpInd";
@@ -166,7 +168,7 @@ import {
 // byte can never be a real project root, so it can't collide with one. The NUL
 // is an ESCAPE (\u0000), never a literal byte — a literal NUL makes git treat
 // this whole file as binary, hiding every change from diff review.
-const CUSTOM_ROOT = "\u0000custom";
+export const CUSTOM_ROOT = "\u0000custom";
 
 
 // LOCAL_SYSTEM is the "System" selector's sentinel for "this machine" — the
@@ -314,9 +316,14 @@ const POLICY_STEP_PENDING = "Save or cancel the config change above first";
 // consent (FirstLaunchConsent) is open: Allow or Cancel answers it.
 const FIRST_LAUNCH_PENDING = "Allow or cancel the step above first";
 
+// SHELL_OFF_MSG: a plain terminal was chosen and its launch policy switch is off.
+const SHELL_OFF_MSG = "A plain terminal is not allowed to open from the dashboard yet.";
+
 // TASK_FOLDER_PENDING is Start's tip in task mode while the task's project
 // folder is not allow-listed yet (the inline step above allows it).
 const TASK_FOLDER_PENDING = "Allow the project folder above first";
+// The task asks for a choice (e.g. to run without a recording) that is not made yet.
+const TASK_CHOICE_PENDING = "Make the choice in the task above first";
 // The chosen hosted row waits on the person's agreement to what a run sends.
 const CONSENT_PENDING = "Agree to what this launch sends, above, first";
 
@@ -357,6 +364,12 @@ export type NewTerminalDraft = {
    * with the panel open on this row and a fresh plan. Absent: no panel.
    */
   setupBackend?: string;
+  /**
+   * A command to type into the plain shell once it starts, never run: the
+   * reader reads it and presses Enter (a "terminal with the command typed
+   * in" fix, lib/codeSecurityFixes). Set only with tool = the shell.
+   */
+  typeIn?: string;
 };
 
 /**
@@ -518,6 +531,12 @@ export function NewTerminalDialog({
   // on it.
   const [metaLoaded, setMetaLoaded] = useState(false);
   const [taskPaste, setTaskPaste] = useState<string | null>(null);
+  // Task mode: a notice the launch itself raised (the task's refusalNotice) wins
+  // over the one the task opened with, and a choice it carries is ticked here.
+  const [lateNotice, setLateNotice] = useState<TaskNotice | null>(null);
+  const [noticeTick, setNoticeTick] = useState(false);
+  const taskNotice = lateNotice ?? task?.notice ?? null;
+  const noticeBlocksStart = !!taskNotice?.choice && !noticeTick;
   // refreshAllowedRoots re-reads the canonical allow-list after the inline
   // "Allow this folder" step saved it (the server canonicalizes the path).
   function refreshAllowedRoots() {
@@ -704,7 +723,9 @@ export function NewTerminalDialog({
         setUnlaunchable(d.unlaunchable_tools ?? []);
         setToolsError(null);
         setTool((current) => {
-          if (current === SHELL_TOOL && d.shell_enabled) return current;
+          // A plain terminal that was asked for stays chosen while it is off:
+          // its own Allow step follows, never another tool in its place.
+          if (current === SHELL_TOOL && (d.shell_enabled || initialDraft?.tool === SHELL_TOOL)) return current;
           // A GUI id is never a member of `list` (disjoint carriers, plan
           // §2.1) — check both so an installer-resumed GUI selection (or a
           // GUI id restored from a draft) survives this reconcile instead of
@@ -1155,6 +1176,7 @@ export function NewTerminalDialog({
       toolInfo,
       gui: guiLaunchables,
       shellEnabled,
+      shellCanAllow: !isRemoteView(),
       shellTool: SHELL_TOOL,
       labelFor: (id) => toolMeta(id).label,
       unlaunchable,
@@ -1466,11 +1488,12 @@ export function NewTerminalDialog({
   // The launchpad's first-launch consent (door A, lib/launchpad.ts): an AI
   // terminal tool that is not allowed yet, or fresh launch off, gets ONE
   // previewed step here (allow the tool, fresh launches and the folder)
-  // instead of a trip to Terminals > Settings. GUI rows, Shell, SSH systems
-  // and task mode keep their own steps; a remote viewer cannot write the
-  // owner's launch policy, so it keeps the note.
-  const consentEligible =
-    !sshMode && !gui && !task && !!tool && tool !== SHELL_TOOL && metaLoaded && !isRemoteView();
+  // instead of a trip to Terminals > Settings. A plain terminal gets the same
+  // step for its own switch. GUI rows, SSH systems and task mode keep their
+  // own steps; a remote viewer cannot write the owner's launch policy, so it
+  // keeps the note.
+  const isShell = tool === SHELL_TOOL;
+  const consentEligible = !sshMode && !gui && !task && !!tool && metaLoaded && !isRemoteView();
   const changes = useMemo(
     () =>
       consentChanges({
@@ -1479,10 +1502,13 @@ export function NewTerminalDialog({
         folder: effectiveRoot,
         folderPermitted: isPermittedRoot(effectiveRoot, allowedRoots) || savedRoots.includes(effectiveRoot),
         folderMissing: !!playground?.path && effectiveRoot === playground.path && !playground.exists,
+        ...(isShell ? { shellOn: shellEnabled } : {}),
       }),
-    [selectedToolAllowed, freshEnabled, effectiveRoot, allowedRoots, savedRoots, playground],
+    [selectedToolAllowed, freshEnabled, effectiveRoot, allowedRoots, savedRoots, playground, isShell, shellEnabled],
   );
   const consentShown = consentEligible && !consentDismissed && !consentDone && consentTriggers(changes);
+  // A plain terminal that is off cannot start (the server refuses it).
+  const shellOff = !sshMode && isShell && metaLoaded && !shellEnabled;
 
   // The first-launch folder (operator rule): the most recent project from
   // history, else a new ~/observer-playground, created only on consent. Set
@@ -1493,7 +1519,7 @@ export function NewTerminalDialog({
     [projects, playground],
   );
   useEffect(() => {
-    if (folderDefaulted.current || !consentShown || !projectsLoaded || playground === null) return;
+    if (folderDefaulted.current || !consentShown || isShell || !projectsLoaded || playground === null) return;
     folderDefaulted.current = true;
     if (rootSel !== "" || customRoot !== "") return;
     const f = suggestedFolder.path;
@@ -1504,7 +1530,7 @@ export function NewTerminalDialog({
       setRootSel(CUSTOM_ROOT);
       setCustomRoot(f);
     }
-  }, [consentShown, projectsLoaded, playground, suggestedFolder, permittedRoots, rootSel, customRoot]);
+  }, [consentShown, isShell, projectsLoaded, playground, suggestedFolder, permittedRoots, rootSel, customRoot]);
 
   // After the consent saved: remember the folder (the server may store
   // another spelling), re-read the policy, then go on by itself.
@@ -1526,10 +1552,10 @@ export function NewTerminalDialog({
     if (!continueMode || busy || installBusy || consentBusy || policyStepBusy) return;
     const act = continueAction({
       mode: continueMode,
-      allowed: selectedToolAllowed && freshEnabled !== false,
+      allowed: isShell ? shellEnabled : selectedToolAllowed && freshEnabled !== false,
       otherBlock: sshMode || gui || remoteBlocked || sandboxBlocksStart,
       preflightError: preflightState === "error",
-      installed: installedNow,
+      installed: isShell ? true : installedNow,
       verdictBlocks: launchBlockedByVerdict,
       canInstall: !!preflight?.can_install,
       boxOnly,
@@ -1544,6 +1570,8 @@ export function NewTerminalDialog({
     continueMode,
     busy,
     installBusy,
+    isShell,
+    shellEnabled,
     selectedToolAllowed,
     freshEnabled,
     sshMode,
@@ -1669,7 +1697,12 @@ export function NewTerminalDialog({
         const headers = t.confirmToken
           ? { "Content-Type": "application/json", "X-Observer-Confirm": t.confirmToken }
           : await localConfirmHeaders();
-        const req = taskLaunchRequest(t, { tool, model: modelSel || undefined, ...sandboxFields });
+        const req = taskLaunchRequest(t, {
+          tool,
+          model: modelSel || undefined,
+          ...sandboxFields,
+          ...(taskNotice?.choice && noticeTick ? { [taskNotice.choice.field]: true } : {}),
+        });
         const out = await postLaunchAskingSignIn(() =>
           fetchJSON<TaskLaunchResponse>(req.path, undefined, { method: "POST", headers, body: req.body }),
         );
@@ -1744,6 +1777,16 @@ export function NewTerminalDialog({
       ) {
         setCloneConsentHeld(true);
         setCloneConsentRefresh((n) => n + 1);
+        setErr(null);
+        return;
+      }
+      // A refusal that is the task's own notice (the launch found out only now
+      // that it needs the person's choice) puts the notice and its tick in the
+      // banner; Start then waits for the tick.
+      const lateOwn = task?.refusalNotice?.(e) ?? null;
+      if (lateOwn) {
+        setLateNotice(lateOwn);
+        setNoticeTick(false);
         setErr(null);
         return;
       }
@@ -1830,8 +1873,12 @@ export function NewTerminalDialog({
               ? POLICY_STEP_PENDING
               : consentShown || consentBusy
               ? FIRST_LAUNCH_PENDING
+              : shellOff
+              ? SHELL_OFF_MSG
               : taskFolderNeedsAllow
               ? TASK_FOLDER_PENDING
+              : noticeBlocksStart
+              ? TASK_CHOICE_PENDING
               : remoteBlocked
               ? REMOTE_TERMINAL_OFF_MSG
               : launchBlockedByVerdict
@@ -1875,7 +1922,9 @@ export function NewTerminalDialog({
                       policyStepBusy ||
                       consentShown ||
                       consentBusy ||
-                      taskFolderNeedsAllow)
+                      shellOff ||
+                      taskFolderNeedsAllow ||
+                      noticeBlocksStart)
                 }
                 onClick={() => void submit()}
               >
@@ -1923,6 +1972,28 @@ export function NewTerminalDialog({
               {task.serverSandbox}
             </div>
           )}
+          {taskNotice && (
+            <div
+              className="mt-2 rounded-2 border border-warn/40 bg-warn/10 px-2 py-1.5 text-fg-2"
+              data-testid="new-terminal-task-notice"
+              data-fix={taskNotice.fix ?? ""}
+            >
+              <div className="break-words">{taskNotice.text}</div>
+              {taskNotice.fix && <AssessReasonFix fix={taskNotice.fix} />}
+              {taskNotice.choice && (
+                <label className="mt-1.5 flex items-center gap-2 text-fg-1">
+                  <input
+                    type="checkbox"
+                    checked={noticeTick}
+                    onChange={(e) => setNoticeTick(e.target.checked)}
+                    data-testid="new-terminal-task-choice"
+                    data-field={taskNotice.choice.field}
+                  />
+                  {taskNotice.choice.label}
+                </label>
+              )}
+            </div>
+          )}
           <div className="mt-1 flex items-center text-fg-3">
             Each agent below says whether it starts on the task or the task has to be pasted.
             <HelpInd id="glossary.task_seed" />
@@ -1949,6 +2020,20 @@ export function NewTerminalDialog({
           >
             Open the launch policy
           </Link>
+        </div>
+      )}
+
+      {initialDraft?.typeIn && tool === SHELL_TOOL && (
+        <div data-testid="type-in-notice" className="mb-3 rounded-2 border border-line-2 bg-bg-2 px-2 py-1.5 text-[11px] text-fg-2">
+          {effectiveRoot ? (
+            <>
+              The shell opens in <code className="break-all font-mono text-fg-1">{effectiveRoot}</code> with this
+              command typed in, not run. Read it, then press Enter to run it:{" "}
+            </>
+          ) : (
+            <>The shell opens with this command typed in, not run. Read it, then press Enter to run it: </>
+          )}
+          <code className="break-all font-mono text-fg-1">{initialDraft.typeIn}</code>
         </div>
       )}
 
@@ -2131,7 +2216,7 @@ export function NewTerminalDialog({
       {consentShown && (
         <FirstLaunchConsent
           tool={tool}
-          toolLabel={pickerItemFor.get(tool)?.name ?? toolMeta(tool).label}
+          toolLabel={isShell ? "a plain terminal" : pickerItemFor.get(tool)?.name ?? toolMeta(tool).label}
           folder={effectiveRoot}
           displayFolder={homeShortPath(effectiveRoot, playground?.path ?? "")}
           changes={changes}
@@ -2139,6 +2224,26 @@ export function NewTerminalDialog({
           onAllowed={(saved) => void afterConsent(saved)}
           onCancel={() => setConsentDismissed(true)}
         />
+      )}
+
+      {!consentShown && shellOff && (
+        <div
+          className="-mt-1 mb-3 rounded-2 border border-warn/40 bg-warn/10 px-2 py-1.5 text-[11px] text-fg-2"
+          data-testid="shell-off-note"
+        >
+          {SHELL_OFF_MSG}{" "}
+          {isRemoteView() ? (
+            <>Allow it on the machine itself.</>
+          ) : (
+            <button
+              type="button"
+              className="underline decoration-dotted underline-offset-2 hover:text-fg-1"
+              onClick={() => setConsentDismissed(false)}
+            >
+              Show the Allow step again
+            </button>
+          )}
+        </div>
       )}
 
       {!consentShown && !sshMode && tool && tool !== SHELL_TOOL && !selectedToolAllowed && (

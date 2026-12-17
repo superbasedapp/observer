@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Card, Select } from "@/components/primitives";
+import { NodeLink } from "./NodeLink";
 import { ChartState } from "@/components/ChartState";
 import { useApi } from "@/lib/useApi";
 import { exceptionStateLabel, pickerLabel, securityPost, type ExceptionsResponse } from "@/lib/codeSecurityExceptions";
@@ -53,7 +54,7 @@ export function ExceptionsTab() {
         error={list.error}
         denied={list.denied}
         empty={!list.loading && rows.length === 0}
-        emptyHint="No exceptions. Except a finding from the Findings tab, or with `observer security exception add`."
+        emptyHint="No exceptions. Open a finding on the Findings tab and choose Add exception in its details."
       >
         <div className="overflow-x-auto">
           <table className="w-full text-[13px]">
@@ -91,6 +92,13 @@ export function ExceptionsTab() {
           </table>
         </div>
       </ChartState>
+      {!list.loading && !list.error && rows.length === 0 && (
+        <p className="m-0 mt-2 text-[12.5px]" data-testid="exceptions-empty-link">
+          <NodeLink to="/code-security?tab=findings" variant="text">
+            Open Findings
+          </NodeLink>
+        </p>
+      )}
     </Card>
   );
 }

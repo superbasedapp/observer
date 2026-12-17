@@ -8,24 +8,143 @@ rules:
       cwe: CWE-611
     patterns:
       - pattern-either:
+          # A factory, reader, builder or parser created into a variable in a
+          # block is reported when the rest of the block reads XML with it
+          # or hands it on. One only used to create an empty document, or to
+          # serialize an in-memory DOM tree, parses nothing.
           - patterns:
               - pattern-either:
                   - pattern: $F = $FACT.newInstance(...);
                   - pattern: $F = $FACT.newFactory(...);
                   - pattern: $F = $FACT.newDefaultFactory(...);
-                  # Used inline, the factory can have no setting at all.
+                  - pattern: $F = new $FACT(...);
+                  - pattern: $F = $FACT.newInstance(...).$NEW(...);
+                  - pattern: $F = $FACT.newFactory(...).$NEW(...);
+              - metavariable-regex:
+                  metavariable: $FACT
+                  regex: ^(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXTransformerFactory|SAXReader|SAXBuilder)$
+              - pattern-either:
+                  # Reads XML with it, or with a builder, parser or transformer
+                  # made from it.
+                  - patterns:
+                      - pattern-inside: |
+                          $F = $CREATE;
+                          ...
+                          $F.$READ(...);
+                      - metavariable-regex:
+                          metavariable: $READ
+                          regex: ^(parse|read|build|getXMLReader|createXMLStreamReader|createXMLEventReader|newTemplates|newTransformerHandler|newXMLFilter|getAssociatedStylesheet)$
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      $F.newTransformer($XSL);
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      $P.parse(...);
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      $P.getXMLReader();
+                  # Transforms anything but an in-memory DOM tree.
+                  - patterns:
+                      - pattern-inside: |
+                          $F = $CREATE;
+                          ...
+                          $T.transform($SRC, $RES);
+                      - metavariable-regex:
+                          metavariable: $SRC
+                          regex: ^(?:[^n]|n$|n[^e]|ne$|ne[^w]|new$|new\S|new\s+(?:[\w.]*\.)?(?:Stream|SAX|StAX)Source\b)
+                      - pattern-not-inside: |
+                          $SRC = new DOMSource(...);
+                          ...
+                      - pattern-not-inside: |
+                          $F = $CREATE;
+                          ...
+                          $SRC = new DOMSource(...);
+                          ...
+                          $T.transform($SRC, $RES);
+                  # Hands it to other code or returns it.
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      $CALL(..., $F, ...);
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      new $CLS(..., $F, ...);
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      $OTHER = $F;
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      return $F;
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      return $F.$MAKE(...);
+                  - pattern-inside: |
+                      $F = $CREATE;
+                      ...
+                      $D = $F.$MAKE(...);
+                      ...
+                      return $D;
+          # Stored in a field (or anything not declared in the block): its
+          # uses are elsewhere, so it is reported.
+          - patterns:
+              - pattern-either:
+                  - pattern: $F = $FACT.newInstance(...);
+                  - pattern: $F = $FACT.newFactory(...);
+                  - pattern: $F = $FACT.newDefaultFactory(...);
+                  - pattern: $F = new $FACT(...);
+                  - pattern: $F = $FACT.newInstance(...).$NEW(...);
+                  - pattern: $F = $FACT.newFactory(...).$NEW(...);
+              - metavariable-regex:
+                  metavariable: $FACT
+                  regex: ^(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXTransformerFactory|SAXReader|SAXBuilder)$
+              - pattern-not-inside: |
+                  $T $F = $Y;
+              - pattern-not-inside: |
+                  $M(...) {
+                    ...
+                    $T $F;
+                    ...
+                  }
+          # A field, or anything else outside a block: its uses are not in
+          # view, so it is reported.
+          - patterns:
+              - pattern-either:
+                  - pattern: $F = $FACT.newInstance(...);
+                  - pattern: $F = $FACT.newFactory(...);
+                  - pattern: $F = $FACT.newDefaultFactory(...);
+                  - pattern: $F = new $FACT(...);
+                  - pattern: $F = $FACT.newInstance(...).$NEW(...);
+                  - pattern: $F = $FACT.newFactory(...).$NEW(...);
+              - metavariable-regex:
+                  metavariable: $FACT
+                  regex: ^(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXTransformerFactory|SAXReader|SAXBuilder)$
+              - pattern-not-inside: |
+                  $F = $CREATE;
+                  $...REST
+          # Used inline, the factory can have no setting at all. A chain that
+          # only creates an empty document, or serializes an in-memory DOM
+          # tree, parses nothing; a chain kept in a variable is judged above.
+          - patterns:
+              - pattern-either:
                   - pattern: $FACT.newInstance(...).$NEW(...)
                   - pattern: $FACT.newFactory(...).$NEW(...)
               - metavariable-regex:
                   metavariable: $FACT
                   regex: ^(DocumentBuilderFactory|SAXParserFactory|XMLInputFactory|TransformerFactory|SAXTransformerFactory)$
-          # dom4j and JDOM2 readers.
-          - patterns:
-              - pattern: $F = new $PARSER(...);
-              - metavariable-regex:
-                  metavariable: $PARSER
-                  regex: ^(SAXReader|SAXBuilder)$
-      # A safe setting on the same factory later in the same function.
+              - pattern-not-inside: $FACT.newInstance(...).newDocumentBuilder().newDocument()
+              - pattern-not-inside: $FACT.newInstance(...).newDocumentBuilder().getDOMImplementation()
+              - pattern-not-inside: $FACT.newInstance(...).newTransformer().transform(new DOMSource(...), $RES)
+              - pattern-not-inside: $V = $FACT.newInstance(...).$NEW(...);
+              - pattern-not-inside: $V = $FACT.newFactory(...).$NEW(...);
+      # A safe setting on the same factory later in the same function, set
+      # directly or through a helper that is handed the factory.
       - pattern-not-inside: |
           $F = $X;
           ...
@@ -34,6 +153,32 @@ rules:
           $F = $X;
           ...
           $F.setFeature("http://xml.org/sax/features/external-general-entities", false);
+      - pattern-not-inside: |
+          $F = $X;
+          ...
+          $H(..., $F, "http://apache.org/xml/features/disallow-doctype-decl", true, ...);
+      - pattern-not-inside: |
+          $F = $X;
+          ...
+          $H(..., $F, "http://xml.org/sax/features/external-general-entities", false, ...);
+      # Secure processing set through the API also turns off external DTD
+      # and entity access in the JDK's own parsers and transformers.
+      - pattern-not-inside: |
+          $F = $X;
+          ...
+          $F.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+      - pattern-not-inside: |
+          $F = $X;
+          ...
+          $F.setFeature(javax.xml.XMLConstants.FEATURE_SECURE_PROCESSING, true);
+      - pattern-not-inside: |
+          $F = $X;
+          ...
+          $F.setFeature("http://javax.xml.XMLConstants/feature/secure-processing", true);
+      - pattern-not-inside: |
+          $F = $X;
+          ...
+          $H(..., $F, XMLConstants.FEATURE_SECURE_PROCESSING, true, ...);
       - pattern-not-inside: |
           $F = $X;
           ...
@@ -62,3 +207,11 @@ rules:
           $F = $X;
           ...
           $F.setExpandEntities(false);
+      # A builder whose entity resolver answers every external entity with
+      # an empty document reads no outside file or host.
+      - pattern-not-inside: |
+          $F = $X;
+          ...
+          $B = $F.newDocumentBuilder();
+          ...
+          $B.setEntityResolver(($EPUB, $ESYS) -> new InputSource(new StringReader("")));

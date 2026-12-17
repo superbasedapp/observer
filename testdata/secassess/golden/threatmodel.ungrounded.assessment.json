@@ -663,7 +663,7 @@
           "refs": [{"path": "server.py", "line": 336, "needle": "class ConsoleHandler(BaseHTTPRequestHandler):"}]
         }
       ],
-      "cwe": ["CWE-840"],
+      "cwe": ["CWE-841"],
       "capec": [],
       "asvs": [],
       "status": "identified",

@@ -46,6 +46,12 @@ type Finding struct {
 	FixedVersions    []string
 	SuggestedVersion string
 	CWE              []string
+	// HelpURL is the rule's own documentation page, "" when none.
+	HelpURL string
+	// SuggestedWords says why SuggestedVersion: it clears the other known
+	// advisories of the package too ("3.1.10 fixes this and 1 other finding
+	// in ejs. 3.1.7 fixes only this one.").
+	SuggestedWords string
 }
 
 // Group is one project's findings.
@@ -239,6 +245,9 @@ func renderFinding(n int, f Finding) string {
 	}
 	if fix := fixLine(f); fix != "" {
 		b.WriteString("   fix: " + fix + "\n")
+		if why := clean(f.SuggestedWords, maxLongField); why != "" && clean(f.SuggestedVersion, 40) != "" {
+			b.WriteString("   version: " + why + "\n")
+		}
 	}
 	if m := clean(f.Message, maxLongField); m != "" {
 		b.WriteString("   what: " + m + "\n")
@@ -256,6 +265,9 @@ func renderFinding(n int, f Finding) string {
 		if len(cwe) > 0 {
 			b.WriteString("   cwe: " + strings.Join(cwe, ", ") + "\n")
 		}
+	}
+	if u := clean(f.HelpURL, maxLongField); u != "" {
+		b.WriteString("   rule docs: " + u + "\n")
 	}
 	if id := clean(f.ID, 80); id != "" {
 		b.WriteString("   id: " + id + "\n")

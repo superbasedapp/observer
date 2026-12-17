@@ -36,6 +36,9 @@ func hookOnlineSources(ctx context.Context, resolved string, req hookctx.Install
 	// on the host path, only the frame's declared variables on the relay.
 	scope := hookDepsScope(req, hookctx.From(ctx).Environ())
 	on := hookOnline{minAge: set.minAge(), maxAge: set.maxAge(), public: hookDepsClassifier(scope)}
+	if on.public == nil {
+		on.configured = hookDepsConfigured(scope)
+	}
 	now := time.Now()
 	if b, err := readDepsFile(filepath.Join(dir, depsCacheFile), secfeed.MaxCacheFileBytes); err == nil {
 		if c, err := secfeed.DecodeCacheFile(b, now); err == nil {

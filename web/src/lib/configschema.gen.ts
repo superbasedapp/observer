@@ -127,6 +127,8 @@ export type ConfigKeyPath =
   "dashboard.addr" |
   "dashboard.org_announcements" |
   "dashboard.live_ribbon" |
+  "dashboard.require_client_token" |
+  "dashboard.client_token_file" |
   "compression.shell.enabled" |
   "compression.shell.exclude_commands" |
   "compression.indexing.enabled" |
@@ -552,6 +554,8 @@ export type ConfigKeyPath =
   "security.reach.go.source_memory_mib" |
   "security.reach.go.source_timeout_seconds" |
   "security.reach.go.source_max_modules" |
+  "security.surface.rate_per_second" |
+  "security.surface.max_requests_per_host" |
   "security.assessments.relax_pentest_local" |
   "security.assessments.relax_red_team_local" |
   "security.assessments.scoped_approval" |
@@ -583,6 +587,7 @@ export type ConfigKeyPath =
   "security.assessments.workspace_secret_mode" |
   "security.assessments.pentest_request_budget" |
   "security.assessments.pentest_pace_rps" |
+  "security.assessments.pentest_second_pass" |
   "security.assessments.probe_helper" |
   "security.assessments.display_redaction" |
   "security.assessments.diagram_max_nodes" |
@@ -601,9 +606,22 @@ export type ConfigKeyPath =
   "security.assessments.box_min_isolation" |
   "security.assessments.box_steps" |
   "security.assessments.box_scan_minutes" |
+  "security.assessments.replay_ready_wait_seconds" |
+  "security.assessments.replay_copy_max_mib" |
+  "security.assessments.api_max_requests" |
+  "security.assessments.api_timeout_seconds" |
+  "security.assessments.api_max_body_kib" |
+  "security.assessments.record" |
+  "security.assessments.record_max_mib" |
+  "security.assessments.due_after_release" |
+  "security.assessments.due_after_days" |
+  "security.assessments.due_without_run" |
   "security.licenses.deny" |
   "security.licenses.allow" |
   "security.licenses.unknown" |
+  "security.upgrade_trial.step_timeout_seconds" |
+  "security.upgrade_trial.output_tail_bytes" |
+  "security.upgrade_trial.diff_max_bytes" |
   "messages.toast" |
   "messages.vscode" |
   "messages.statusline" |

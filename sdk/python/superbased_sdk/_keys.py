@@ -10,7 +10,8 @@ is the machine-readable copy: the SDK tests check this module against it, and
 
 from __future__ import annotations
 
-from typing import FrozenSet, Tuple
+import re
+from typing import FrozenSet, List, Tuple
 
 # --- span kind and operation ----------------------------------------------------
 SPAN_KIND = "openinference.span.kind"
@@ -196,3 +197,56 @@ def is_content_key(key: str) -> bool:
     if key.startswith(CONTENT_PREFIXES):
         return not key.endswith(CONTENT_PREFIX_EXEMPT_SUFFIXES)
     return key.startswith(EXTRA_CONTENT_PREFIXES)
+
+
+# --- error free text (SDKLOG-5) --------------------------------------------------
+# A key that names an error's free text: its last word names free text and one
+# of its words names an error. With capture_content off such an attribute is
+# dropped from every exported span and event (sdk/contract/span-content-cases.json
+# error_text_keys). The free-text words are the gateway classifier's own
+# (internal/orgserver/gateway/classify freeTextWords: True = also the end of
+# the last word, so errorMessage matches); stack and trace are added for
+# error.stack and error.stack_trace.
+FREE_TEXT_WORDS: Tuple[Tuple[str, bool], ...] = (
+    ("message", True),
+    ("messages", True),
+    ("description", True),
+    ("reason", True),
+    ("detail", True),
+    ("details", True),
+    ("summary", True),
+    ("explanation", True),
+    ("comment", True),
+    ("comments", True),
+    ("stacktrace", True),
+    ("traceback", True),
+    ("text", False),
+    ("body", False),
+    ("msg", False),
+    ("desc", False),
+    ("note", False),
+    ("notes", False),
+    ("content", False),
+)
+STACK_WORDS: Tuple[str, ...] = ("stack", "trace")
+ERROR_WORD_PREFIXES: Tuple[str, ...] = ("error", "exception", "status")
+ERROR_WORDS: Tuple[str, ...] = ("err",)
+
+
+_KEY_WORD_SEPARATORS = re.compile(r"[._\-/:]")
+
+
+def _key_words(key: str) -> List[str]:
+    return [w for w in _KEY_WORD_SEPARATORS.split(key.lower()) if w]
+
+
+def is_error_text_key(key: str) -> bool:
+    """True when ``key`` names an error's free text (a message, a stack, a
+    status description), which capture_content off never exports."""
+    words = _key_words(key)
+    if not words:
+        return False
+    last = words[-1]
+    if last not in STACK_WORDS and not any(last == w or (suffix and last.endswith(w)) for w, suffix in FREE_TEXT_WORDS):
+        return False
+    return any(w in ERROR_WORDS or w.startswith(ERROR_WORD_PREFIXES) for w in words)

@@ -1,8 +1,11 @@
+//go:build !sbo_omit_telemetry
+
 package main
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -202,27 +205,34 @@ func TestTelemetryNoticeRoute(t *testing.T) {
 }
 
 // TestOfferTelemetryNotice: the daemon records the notice only when it
-// printed it to a terminal; a service log is not a person seeing it.
+// printed it to a terminal; a service log is not a person seeing it. The
+// log's hint names the dashboard only when the daemon serves one (headless
+// plan phase 1): not in a build without it, not with --no-dashboard.
 func TestOfferTelemetryNotice(t *testing.T) {
 	orig := telemetrySignedIn
 	telemetrySignedIn = func(config.Config) (bool, error) { return false, nil }
 	t.Cleanup(func() { telemetrySignedIn = orig })
 	origTerm := telemetryNoticeIsTerminal
 	t.Cleanup(func() { telemetryNoticeIsTerminal = origTerm })
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
+	const cli = "start the daemon in a terminal, or run observer telemetry consent with the tier you want"
 	for _, tc := range []struct {
-		name     string
-		terminal bool
+		name      string
+		terminal  bool
+		dashboard bool
+		showIt    string // the log's show_it hint, "" when none is logged
 	}{
-		{"service log", false},
-		{"terminal", true},
+		{"service log, dashboard served", false, true, "open the dashboard, " + cli},
+		{"service log, headless", false, false, cli},
+		{"terminal, dashboard served", true, true, ""},
+		{"terminal, headless", true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfgPath := switchHome(t, "tier = \"baseline\"\nenabled = true\n")
 			telemetryNoticeIsTerminal = func(io.Writer) bool { return tc.terminal }
-			var out bytes.Buffer
-			offerTelemetryNotice(cfgPath, &out, logger)
+			var out, logs bytes.Buffer
+			logger := slog.New(slog.NewJSONHandler(&logs, nil))
+			offerTelemetryNotice(cfgPath, &out, logger, tc.dashboard)
 			cfg, err := config.Load(config.LoadOptions{GlobalPath: cfgPath})
 			if err != nil {
 				t.Fatal(err)
@@ -233,7 +243,35 @@ func TestOfferTelemetryNotice(t *testing.T) {
 			if tc.terminal != (out.Len() > 0) {
 				t.Fatalf("printed %q", out.String())
 			}
+			var showIt string
+			for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+				var rec map[string]any
+				if json.Unmarshal([]byte(line), &rec) == nil {
+					if v, ok := rec["show_it"].(string); ok {
+						showIt = v
+					}
+				}
+			}
+			if showIt != tc.showIt {
+				t.Errorf("show_it = %q, want %q", showIt, tc.showIt)
+			}
 		})
+	}
+}
+
+// TestTelemetryNoticeShowIt pins the hint both ways: the dashboard first
+// where this daemon serves one, the CLI steps alone where it does not.
+func TestTelemetryNoticeShowIt(t *testing.T) {
+	for _, tc := range []struct {
+		dashboard bool
+		want      string
+	}{
+		{true, "open the dashboard, start the daemon in a terminal, or run observer telemetry consent with the tier you want"},
+		{false, "start the daemon in a terminal, or run observer telemetry consent with the tier you want"},
+	} {
+		if got := telemetryNoticeShowIt(tc.dashboard); got != tc.want {
+			t.Errorf("telemetryNoticeShowIt(%v) = %q, want %q", tc.dashboard, got, tc.want)
+		}
 	}
 }
 

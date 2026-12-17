@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/git"
+	"github.com/marmutapp/superbased-observer/internal/policy"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
 	"github.com/marmutapp/superbased-observer/internal/secrules"
 	"github.com/marmutapp/superbased-observer/internal/secsvc"
@@ -88,13 +90,17 @@ type securityScanRequest struct {
 	Steps    []string `json:"steps"`
 	Online   bool     `json:"online"`
 	Cancel   bool     `json:"cancel"`
+	// Folder is a folder to scan that may be no project yet (the Scan
+	// dialog's "Scan a folder"): it is checked like a New Terminal folder
+	// and registered as a project (store.UpsertProject) before the scan.
+	Folder string `json:"folder"`
 }
 
 // securityScanTargetCount is how many of the request's target forms are
 // set (exactly one is valid).
 func securityScanTargetCount(req securityScanRequest) int {
 	n := 0
-	for _, set := range []bool{req.Project != "", len(req.Projects) > 0, req.All} {
+	for _, set := range []bool{req.Project != "", len(req.Projects) > 0, req.All, req.Folder != ""} {
 		if set {
 			n++
 		}
@@ -171,6 +177,14 @@ func (s *Server) handleSecurityScan(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		targets, err := s.securityScanTargets(r.Context(), req)
+		var partOf *scanFolderPartOfError
+		if errors.As(err, &partOf) {
+			// The folder is part of a project: the dialog offers that one.
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusConflict)
+			writeJSON(w, map[string]string{"error": "part_of_project", "words": partOf.Words(), "root": partOf.Root, "name": filepath.Base(partOf.Root)})
+			return
+		}
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusNotFound)
 			return
@@ -316,6 +330,9 @@ func securityScanChosenSteps(all []dashapi.SecurityScanStep, chosen []string) ([
 // project names refuses the request.
 func (s *Server) securityScanTargets(ctx context.Context, req securityScanRequest) ([]securityScanTarget, error) {
 	st := store.New(s.db())
+	if req.Folder != "" {
+		return s.securityScanFolderTarget(ctx, st, req.Folder)
+	}
 	index, err := securityProjectIndex(ctx, st)
 	if err != nil {
 		return nil, err
@@ -430,8 +447,10 @@ func (s *Server) runSecurityScan(ctx context.Context, cancel context.CancelFunc,
 		job.Done++
 		s.secScan.mu.Unlock()
 	}
+	cleared := s.securityScanCleared(job)
 	s.secScan.mu.Lock()
 	job.Current = nil
+	job.Cleared = cleared
 	job.State = securityScanDone
 	if ctx.Err() != nil {
 		// Cancelled (or past securityScanJobLimit): the step it was on
@@ -441,6 +460,40 @@ func (s *Server) runSecurityScan(ctx context.Context, cancel context.CancelFunc,
 	job.FinishedAt = time.Now().UTC().Format(time.RFC3339)
 	s.secScan.cancel = nil
 	s.secScan.mu.Unlock()
+}
+
+// securityScanCleared counts the findings of the job's projects that were
+// closed as not reproduced since the job started (a rescan's "cleared"),
+// or nil when it cannot be counted (never a guessed zero).
+func (s *Server) securityScanCleared(job *securityScanJobJS) *int {
+	s.secScan.mu.Lock()
+	started := job.StartedAt
+	hashes := make([]string, 0, len(job.Projects))
+	for _, p := range job.Projects {
+		hashes = append(hashes, p.ProjectRootHash)
+	}
+	s.secScan.mu.Unlock()
+	since, err := time.Parse(time.RFC3339, started)
+	if err != nil || len(hashes) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st := store.New(s.db())
+	total := 0
+	// The project filter keeps at most store.SecFilterMaxValues hashes, so a
+	// larger job is counted in parts (never a truncated count).
+	for i := 0; i < len(hashes); i += store.SecFilterMaxValues {
+		part := hashes[i:min(i+store.SecFilterMaxValues, len(hashes))]
+		n, err := st.CountSecFindings(ctx, store.SecFindingFilter{
+			ProjectRootHashes: part, Status: policy.FindingStatusNotReproduced, ClosedSince: since,
+		})
+		if err != nil {
+			return nil
+		}
+		total += n
+	}
+	return &total
 }
 
 // runSecurityScanStep runs one step on one project under the job's options.

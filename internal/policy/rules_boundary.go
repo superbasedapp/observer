@@ -208,7 +208,7 @@ func boundaryRules() []Rule {
 			Observe: DecisionFlag, Enforce: DecisionFlag,
 			SafePat: boundarySafe,
 			Doc:     "file read outside the project root",
-			Advice:  "Reads outside the project are recorded; if this location is routine, add it to Allowed paths (Observer dashboard Settings > Guard, Boundary; a [guard.boundary] allow_paths entry).",
+			Advice:  "Reads outside the project are recorded; if this location is routine, add it to Allowed paths (" + dashboardPlace("Settings > Guard, Boundary") + "a [guard.boundary] allow_paths entry).",
 		},
 		{
 			ID: "R-150", Category: CategoryBoundary, Severity: SeverityWarn,
@@ -216,7 +216,7 @@ func boundaryRules() []Rule {
 			Observe: DecisionFlag, Enforce: DecisionAsk,
 			SafePat: boundarySafe,
 			Doc:     "file write outside the project root",
-			Advice:  "Write inside the project, or add this location to Allowed paths (Observer dashboard Settings > Guard, Boundary; a [guard.boundary] allow_paths entry).",
+			Advice:  "Write inside the project, or add this location to Allowed paths (" + dashboardPlace("Settings > Guard, Boundary") + "a [guard.boundary] allow_paths entry).",
 		},
 		{
 			ID: "R-151", Category: CategoryBoundary, Severity: SeverityHigh,

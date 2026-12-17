@@ -85,14 +85,6 @@ func TestParseMissingCanaryIsNotScanned(t *testing.T) {
 	}
 }
 
-func TestSeverityBand(t *testing.T) {
-	for in, want := range map[string]string{"9.8": "critical", "7.5": "high", "5.3": "medium", "3.2": "low", "": "", "x": "", "0": ""} {
-		if got := severityBand(in); got != want {
-			t.Errorf("%q: %q, want %q", in, got, want)
-		}
-	}
-}
-
 func runnerWith(ex *extruntest.Executor, found bool) *extrun.Runner {
 	files := extruntest.Files{}
 	if found {

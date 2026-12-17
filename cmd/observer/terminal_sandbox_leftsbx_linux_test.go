@@ -3,6 +3,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -106,5 +107,68 @@ func TestSandboxAgentEgressHosts(t *testing.T) {
 	}
 	if got, err := sandboxAgentEgressRules("", ""); got != nil || err != nil {
 		t.Fatalf("no relay: %v %v", got, err)
+	}
+}
+
+// TestUpgradeTrialEgressHosts (lane S7, the safety check): an upgrade
+// trial's run record names its registry hosts, and the gateway passes only
+// those of them the machine's list also passes. A host outside the registry
+// list is refused even when the machine's own list allows it, a registry
+// host the machine's list leaves out is refused, and a run list the machine
+// passes none of refuses everything (never "no list").
+func TestUpgradeTrialEgressHosts(t *testing.T) {
+	obs := relayShortDir(t)
+	rr := &sandboxRuntime{observerDir: obs}
+	prevPath := daemonConfigPathSetting.Load()
+	t.Cleanup(func() { daemonConfigPathSetting.Store(prevPath) })
+	cases := []struct {
+		name    string
+		machine string
+		run     []string
+		pass    []string
+		refuse  []string
+	}{
+		{
+			"no machine list", "",
+			[]string{"pypi.org", "files.pythonhosted.org"},
+			[]string{"pypi.org", "files.pythonhosted.org"},
+			[]string{"github.com", "api.anthropic.com", "registry.npmjs.org"},
+		},
+		{
+			"machine list narrows", `egress_allow_hosts = ["registry.npmjs.org", "github.com"]`,
+			[]string{"registry.npmjs.org", "pypi.org"},
+			[]string{"registry.npmjs.org"},
+			[]string{"github.com", "pypi.org"},
+		},
+		{
+			"nothing in common", `egress_allow_hosts = ["registry.npmjs.org", "github.com"]`,
+			[]string{"pypi.org"},
+			nil,
+			[]string{"pypi.org", "registry.npmjs.org", "github.com"},
+		},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfgPath := writeRelayConfig(t, obs, "[terminal.sandbox]\negress = \"internet\"\n"+c.machine+"\n")
+			daemonConfigPathSetting.Store(&cfgPath)
+			run := termsvc.SandboxRun{ID: fmt.Sprintf("UpgradeTrialRun%07d", i), Dir: t.TempDir(), Copy: true}
+			if err := rr.writeRunRecordHosts(run, false, nil, c.run); err != nil {
+				t.Fatal(err)
+			}
+			got, err := sandboxAgentEgressRules(obs, run.ID)
+			if err != nil || got == nil {
+				t.Fatalf("rules: %v %v", got, err)
+			}
+			for _, h := range c.pass {
+				if why := got.Check(h); why != "" {
+					t.Errorf("%s refused: %s", h, why)
+				}
+			}
+			for _, h := range c.refuse {
+				if got.Check(h) == "" {
+					t.Errorf("%s passed, want refused", h)
+				}
+			}
+		})
 	}
 }

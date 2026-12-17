@@ -10,7 +10,6 @@ import {
   ASSESS_LAUNCH_PATH,
   ASSESS_LIST_PATH,
   ASSESS_REFUSED_ABOVE,
-  assessDefaultProject,
   assessModeTone,
   assessRefusalWords,
   type AssessKind,
@@ -51,6 +50,7 @@ import { boxInstallsNeeded } from "@/lib/secAssessBoxInstall";
 import { BoxHostsSection, BoxMinutesLine, BoxProfilesSection, BoxReviewSection, BoxRunInputs, BoxSourceSection } from "./AssessBoxExtra";
 import { BoxInstallAll, BoxStepInstall, useBoxInstalls } from "./AssessBoxInstall";
 import { AssessSettingLink } from "./AssessSettingLink";
+import { useAssessFolderSkip, useAssessMissingFolders, useAssessStartProject } from "./useAssessStartProject";
 import { SubHeading } from "./modelParts";
 
 // AssessBoxPlan is the plan of the box assessment (lane P4-BOXASSESS): the
@@ -93,6 +93,8 @@ export function AssessBoxPlan({
   readKey,
   initialProject,
   focusFolder = false,
+  missingFolders,
+  onMissingFolder,
 }: {
   kind: AssessKind;
   projects: SecurityProject[];
@@ -104,11 +106,16 @@ export function AssessBoxPlan({
   initialProject?: string;
   /** Put the keyboard in the folder field once the plan is read (a run that stopped for its size is planned again on a smaller folder). */
   focusFolder?: boolean;
+  /** Projects whose folder is known not to be on this machine (the card remembers them): the picker does not start on one. */
+  missingFolders?: ReadonlySet<string>;
+  /** Told when this dialog learns a project's folder is not on this machine. */
+  onMissingFolder?: (hash: string) => void;
 }) {
   const options = useMemo(() => projects.filter((p) => !!p.root_path), [projects]);
-  const [startHash] = useState(() => (initialProject && options.some((p) => p.project_root_hash === initialProject) ? initialProject : assessDefaultProject(options, runs)?.project_root_hash));
+  const { missing, learn } = useAssessMissingFolders(missingFolders, onMissingFolder);
+  const startProject = useAssessStartProject(options, runs, missing, initialProject);
   const [picked, setPicked] = useState<string | null>(null);
-  const project = options.find((p) => p.project_root_hash === picked) ?? options.find((p) => p.project_root_hash === startHash) ?? assessDefaultProject(options, undefined);
+  const project = options.find((p) => p.project_root_hash === picked) ?? startProject;
 
   const [form, setForm] = useState<BoxForm>(BOX_FORM_EMPTY);
   const [applied, setApplied] = useState<BoxForm>(BOX_FORM_EMPTY);
@@ -149,8 +156,10 @@ export function AssessBoxPlan({
   const path = project ? boxPlanPath(project.project_root_hash, applied, key) : null;
   const read = useApi<AssessPlan>(path);
   const plan: AssessPlan | null = read.data ?? null;
+  // The picker left on the project it chose for itself learns from this read that the folder is not here and moves on.
+  const skipping = useAssessFolderSkip({ auto: picked === null && initialProject === undefined, chosen: project?.project_root_hash, answered: plan?.project, options, missing, learn });
   const box = plan?.box;
-  const reading = read.loading || read.isStale || read.isRefreshing || form !== applied;
+  const reading = read.loading || read.isStale || read.isRefreshing || form !== applied || skipping;
   const stepChoices = boxStepChoices(box, form.steps);
   const noSteps = box !== undefined && stepChoices.every((s) => !s.checked);
   const checkedSteps = stepChoices.filter((s) => s.checked).map((s) => s.id);

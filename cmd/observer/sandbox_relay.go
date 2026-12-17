@@ -308,7 +308,8 @@ func serveSandboxRelay(ctx context.Context, cfg config.Config, binPath string, l
 		logger.Warn("sandbox relay: no endpoint; sandboxed hooks will block their gate events", "err", err)
 		return false
 	}
-	ln, err := localipc.DefaultTransport().Listen(ep)
+	// L-495: through the daemon's listener seam (daemon_listeners.go).
+	ln, err := processDaemonListeners.listen(ctx, "sandbox relay", func() (net.Listener, error) { return localipc.DefaultTransport().Listen(ep) })
 	if err != nil {
 		logger.Warn("sandbox relay: cannot listen; sandboxed hooks will block their gate events", "err", err)
 		return false

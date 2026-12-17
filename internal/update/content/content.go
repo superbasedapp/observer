@@ -59,8 +59,17 @@ type Kind string
 const (
 	MaliciousPackages Kind = "security.malicious_packages"
 	PopularNames      Kind = "security.popular_names"
-	OSVExport         Kind = "security.osv_export"
-	OSVOSExport       Kind = "security.osv_os_export"
+	// HijackedVersions is the install gate's second malware list (lane
+	// sec-install-gate, decision L-513): the versions of real packages that
+	// advisories other than OSV's MAL- reports name as carrying malicious
+	// code (CWE-506, for example a hijacked maintainer account), with their
+	// exact versions and ranges. It is its own kind, not a line in
+	// malicious.idx, because a released agent refuses a whole malicious
+	// list that holds an id other than MAL-; a released agent never asks
+	// for this kind.
+	HijackedVersions Kind = "security.hijacked_versions"
+	OSVExport        Kind = "security.osv_export"
+	OSVOSExport      Kind = "security.osv_os_export"
 	// OSVShards is the remote-matching shard manifest (OS and CI scanning
 	// plan sections 13.3 and 13.11, lane RM-1): one entry per shard set, its
 	// descriptor (<Set>.set.json, internal/secscan/osvshardkey is the format
@@ -75,12 +84,18 @@ const (
 	KEV           Kind = "security.kev"
 	EPSS          Kind = "security.epss"
 	AgentCVETable Kind = "security.agent_cve_table"
-	RulePack      Kind = "security.rule_pack"
-	Engine        Kind = "security.engine"
-	SandboxRootfs Kind = "sandbox.rootfs"
-	SandboxImage  Kind = "sandbox.image"
-	SandboxGuest  Kind = "sandbox.guest_binary"
-	SandboxNative Kind = "sandbox.native_files"
+	// AffectedFunctions is the affected-functions list per advisory
+	// (security gap closure plan section 3, S6): for each advisory, the
+	// public functions of the package that reach the vulnerable code, or
+	// why there is no useful list. internal/secaffected is the format
+	// owner; scripts/affectedfn builds it.
+	AffectedFunctions Kind = "security.affected_functions"
+	RulePack          Kind = "security.rule_pack"
+	Engine            Kind = "security.engine"
+	SandboxRootfs     Kind = "sandbox.rootfs"
+	SandboxImage      Kind = "sandbox.image"
+	SandboxGuest      Kind = "sandbox.guest_binary"
+	SandboxNative     Kind = "sandbox.native_files"
 )
 
 // Class groups kinds by what they carry.
@@ -145,12 +160,14 @@ const day = 24 * time.Hour
 var kindTable = []KindSpec{
 	{Kind: MaliciousPackages, Class: ClassFeed, MaxValidity: 14 * day, AgeFloor: 30 * day, Owner: "security 8.5, D1"},
 	{Kind: PopularNames, Class: ClassFeed, MaxValidity: 60 * day, AgeFloor: 180 * day, Owner: "security 8.5, D1"},
+	{Kind: HijackedVersions, Class: ClassFeed, MaxValidity: 14 * day, AgeFloor: 30 * day, Owner: "security 8.5, lane sec-install-gate (L-513)"},
 	{Kind: OSVExport, Class: ClassFeed, MaxValidity: 7 * day, AgeFloor: 14 * day, Owner: "security 8.2, D2"},
 	{Kind: OSVOSExport, Class: ClassFeed, MaxValidity: 7 * day, AgeFloor: 14 * day, Owner: "OS and CI scanning 6.4 and 6.6.1, OS-2"},
 	{Kind: OSVShards, Class: ClassFeed, MaxValidity: 7 * day, AgeFloor: 14 * day, Owner: "OS and CI scanning 13.3 and 13.11, RM-1"},
 	{Kind: KEV, Class: ClassFeed, MaxValidity: 7 * day, AgeFloor: 14 * day, Owner: "OS and CI scanning 14.7, M3L-1"},
 	{Kind: EPSS, Class: ClassFeed, MaxValidity: 7 * day, AgeFloor: 14 * day, Owner: "OS and CI scanning 14.7, M3L-1"},
 	{Kind: AgentCVETable, Class: ClassFeed, MaxValidity: 30 * day, AgeFloor: 90 * day, Owner: "security 8.5"},
+	{Kind: AffectedFunctions, Class: ClassFeed, MaxValidity: 14 * day, AgeFloor: 30 * day, Owner: "security gap closure 3, S6"},
 	{Kind: RulePack, Class: ClassFeed, MaxValidity: 90 * day, AgeFloor: 365 * day, Owner: "security 8.5, G"},
 	{Kind: Engine, Class: ClassEngine, MaxValidity: 180 * day, AgeFloor: 365 * day, Owner: "security 8.1, D2 and G", ManifestIsContent: true},
 	{Kind: SandboxRootfs, Class: ClassArtifact, MaxValidity: 180 * day, AgeFloor: 365 * day, Owner: "sandbox 12.3, P3", TargetOS: "linux", CompleteSet: true},

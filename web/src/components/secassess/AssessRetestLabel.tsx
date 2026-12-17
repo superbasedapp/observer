@@ -32,6 +32,8 @@ export type AssessRetestContextValue = {
   canOpen: (run: string) => boolean;
   /** Opens the retest run's own view. */
   open?: (run: string) => void;
+  /** Whether "Retest findings" is offered over this run's findings and can be pressed (an agent's run with a stored request and its project's folder still here). A finding Observer marked not supported points at it. */
+  retestOffered?: boolean;
 };
 
 const NO_LABELS: ReadonlyMap<string, FindingRetest[]> = new Map();

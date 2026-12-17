@@ -44,7 +44,7 @@ export const KINDS: Json[] = [
   {
     id: "pentest_local",
     title: "Penetration test (your own app, local)",
-    summary: "A time-boxed test of one development server of this project, started inside a sandbox and reached only on loopback.",
+    summary: "A time-boxed test of one or several development servers of this project, started inside a sandbox and reached only on loopback.",
     mode: "Sandboxed",
     launchable: true,
     sandbox: "required",
@@ -524,6 +524,6 @@ export function planFor(u: URL): Json {
 }
 
 export async function openOverview(page: Page) {
-  await page.goto("/code-security?tab=overview", { waitUntil: "domcontentloaded" });
+  await page.goto("/code-security?tab=assessments", { waitUntil: "domcontentloaded" });
   await page.getByTestId("assess-card").waitFor({ timeout: 15000 });
 }

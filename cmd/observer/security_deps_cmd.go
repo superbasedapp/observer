@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,6 +22,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/db"
 	"github.com/marmutapp/superbased-observer/internal/hookctx"
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/secask"
 	"github.com/marmutapp/superbased-observer/internal/secfeed"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
 	"github.com/marmutapp/superbased-observer/internal/store"
@@ -102,6 +104,8 @@ func writeDepsStatus(ctx context.Context, w io.Writer, cfg config.Config, resolv
 		switch {
 		case err != nil:
 			fmt.Fprintf(w, "index %s: unreadable state\n", k.kind)
+		case st.Accepted == nil && k.optional:
+			fmt.Fprintf(w, "index %s: not installed (hijacked versions are not checked offline until it is)\n", k.kind)
 		case st.Accepted == nil:
 			fmt.Fprintf(w, "index %s: not installed (verdicts read unknown until it is)\n", k.kind)
 		default:
@@ -162,7 +166,7 @@ func newSecurityDepsDisclosureCmd() *cobra.Command {
 				yes = depsReadYes(cmd.InOrStdin())
 			}
 			if !yes {
-				fmt.Fprintln(out, "\nNothing recorded. Accept on the dashboard's Code security page, or re-run with --accept.")
+				fmt.Fprintln(out, "\nNothing recorded. To accept, type `observer security deps disclosure` in your own terminal and answer yes, or re-run with --accept"+orOnDashboard("Code security page")+".")
 				return nil
 			}
 			if _, err := recordDepsDisclosure(dir, "cli", time.Now()); err != nil {
@@ -244,9 +248,10 @@ func importDepsIndex(src string, dst contentchan.Store) (int, error) {
 }
 
 func newSecurityDepsCheckCmd() *cobra.Command {
-	return &cobra.Command{
+	var ask, asJSON bool
+	cmd := &cobra.Command{
 		Use:   "check <command>",
-		Short: "Check one install command against the installed index and cache (offline dry run; nothing is installed or sent)",
+		Short: "Check one install command as the hook would, and list the exact version's known vulnerabilities (nothing is installed; nothing is sent unless --online)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			_, resolved, _, err := depsCmdEnv(cmd)
@@ -254,58 +259,190 @@ func newSecurityDepsCheckCmd() *cobra.Command {
 				return err
 			}
 			wd, _ := os.Getwd()
-			rep := depsCheckCommand(cmd.Context(), resolved, args[0], wd)
-			if rep.NoInstall {
-				fmt.Fprintln(cmd.OutOrStdout(), "no package install in that command")
-				return nil
+			rep := depsCheckCommand(cmd.Context(), resolved, args[0], wd, ask)
+			if asJSON {
+				enc := json.NewEncoder(cmd.OutOrStdout())
+				enc.SetIndent("", "  ")
+				return enc.Encode(rep)
 			}
-			for _, c := range rep.Checks {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %q: %s (%s)\n", c.Ecosystem, c.Name, c.Verdict, c.Reason)
-			}
-			if rep.CustomRegistry {
-				fmt.Fprintln(cmd.OutOrStdout(), "the command names a custom registry or index (S-745)")
-			}
+			writeDepsCheck(cmd.OutOrStdout(), rep)
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&ask, "online", false, "ask the online check (through the daemon, with online checks on) for the names it may see")
+	cmd.Flags().BoolVar(&asJSON, "json", false, "emit JSON")
+	return cmd
 }
 
-// depsCheckRow is one package's verdict in a dry-run check.
+// depsCheckNextWords is the CLI's wording of a check's next step.
+var depsCheckNextWords = map[string]string{
+	secfeed.NextCheckOnline:  "run again with --online to ask the online check",
+	secfeed.NextTurnOnOnline: "online checks are off, or their disclosure is not accepted yet: observer security deps disclosure",
+	secfeed.NextPickFolder:   "run it from the project folder",
+	secfeed.NextSetUp:        "set up package checks: observer security deps status",
+	secfeed.NextPrivateNames: "private names stay offline: see docs/package-checks.md",
+	depsVulnsNextSetup:       "accept the vulnerability database: observer security scan db accept",
+}
+
+// writeDepsCheck prints a dry-run check, one package per line, as plain
+// sentences with the next step and the version's known vulnerabilities.
+func writeDepsCheck(w io.Writer, rep depsCheckReport) {
+	if rep.NoInstall {
+		fmt.Fprintln(w, "no package install in that command")
+		return
+	}
+	for _, c := range rep.Checks {
+		name := c.Name
+		if c.Version != "" {
+			name += " " + c.Version
+		}
+		fmt.Fprintf(w, "%s %s: %s (%s)\n", c.Ecosystem, name, c.Text, c.Verdict)
+		if n := depsCheckNextWords[c.Next]; n != "" {
+			fmt.Fprintf(w, "  next: %s\n", n)
+		}
+		if c.ProvenanceText != "" {
+			fmt.Fprintf(w, "  provenance: %s\n", c.ProvenanceText)
+		}
+		if c.Vulns != nil {
+			fmt.Fprintf(w, "  vulnerabilities: %s\n", c.Vulns.Text)
+			for _, v := range c.Vulns.List {
+				line := "    " + v.ID
+				if v.Severity != "" {
+					line += " (" + strings.ToLower(v.Severity) + ")"
+				}
+				if v.FixedIn != "" {
+					line += ", fixed in " + v.FixedIn
+				} else {
+					line += ", no fixed version named"
+				}
+				if v.Summary != "" {
+					line += ": " + v.Summary
+				}
+				fmt.Fprintln(w, line)
+			}
+			if n := depsCheckNextWords[c.Vulns.Next]; n != "" {
+				fmt.Fprintf(w, "  next: %s\n", n)
+			}
+		}
+	}
+	if rep.CustomRegistry {
+		fmt.Fprintln(w, "the command names a custom registry or index (S-745)")
+	}
+}
+
+// depsCheckRow is one package's verdict in a dry-run check: the version
+// asked for, the plain sentence (secfeed.CheckSentence) and the next step
+// that completes an incomplete check (secfeed.CheckNext), the known
+// vulnerabilities of that exact version in the local database (Vulns,
+// display only), and Provenance, the state the last online check of that
+// version recorded (lane S8; "" when none is cached), ProvenanceText its
+// one sentence.
 type depsCheckRow struct {
-	Ecosystem string `json:"ecosystem"`
-	Name      string `json:"name"`
-	Verdict   string `json:"verdict"`
-	Reason    string `json:"reason"`
+	Ecosystem      string     `json:"ecosystem"`
+	Name           string     `json:"name"`
+	Version        string     `json:"version,omitempty"`
+	Verdict        string     `json:"verdict"`
+	Reason         string     `json:"reason"`
+	Text           string     `json:"text"`
+	Next           string     `json:"next,omitempty"`
+	Provenance     string     `json:"provenance,omitempty"`
+	ProvenanceText string     `json:"provenance_text,omitempty"`
+	Vulns          *depsVulns `json:"vulns,omitempty"`
 }
 
-// depsCheckReport is what `security deps check` found.
+// depsCheckReport is what `security deps check` found. Online reports that
+// online checks answer (on, served, and their disclosure accepted), Asked
+// that this run asked them for the names it could send.
 type depsCheckReport struct {
 	NoInstall      bool           `json:"no_install"`
 	Checks         []depsCheckRow `json:"checks"`
 	CustomRegistry bool           `json:"custom_registry"`
+	Online         bool           `json:"online"`
+	Asked          bool           `json:"asked,omitempty"`
 }
 
+// depsCheckOnlineWait is how long a dry run's online ask waits: a person
+// asked for it, so longer than the hook's wait; a lookup still running
+// after it reads "did not answer in time" and lands in the cache.
+const depsCheckOnlineWait = 8 * time.Second
+
 // depsCheckCommand is `security deps check <command>` run from wd: the
-// command's installs checked against the installed index and cache, offline,
-// nothing installed or sent. The dashboard's GET /api/security/deps/check
-// calls it too.
-func depsCheckCommand(ctx context.Context, resolved, command, wd string) depsCheckReport {
+// command's installs checked as the hook checks them (the installed index,
+// the online answers the daemon cached with their provenance, lane S8, and
+// the hook's minimum age), nothing installed. With ask, the names the
+// online check may see (the same private-name rules as the hook; the daemon
+// classifies again before anything is sent) are asked through the daemon,
+// as the hook asks; without it nothing is sent. Each row then gets the
+// known vulnerabilities of its exact version from the local database. The
+// dashboard's GET /api/security/deps/check calls it too.
+func depsCheckCommand(ctx context.Context, resolved, command, wd string, ask bool) depsCheckReport {
 	rep := depsCheckReport{Checks: []depsCheckRow{}}
 	in := secfeed.ParseInstalls(&policy.Event{Kind: policy.KindShellExec, Target: command})
 	if len(in.Specs) == 0 {
 		rep.NoInstall = true
 		return rep
 	}
-	ix, fresh := loadInstallIndexCached(depsContentStore(resolved), depsTrust())
+	dir := secposture.LayoutFor(resolved).Dir
+	set := readDepsHookSettings(dir)
+	// Online checks answer only once they are on, served, and their
+	// disclosure was accepted (the daemon sends nothing before that), so
+	// only then is "Check online" a step that completes a check.
+	online := set.Ask && readDepsDisclosure(dir).Shown()
+	rep.Online = online
+	ix, fresh := loadInstallIndexCachedFloor(depsContentStore(resolved), depsTrust(), set.maxAge())
 	ev := &policy.Event{Kind: policy.KindShellExec, Target: command, Cwd: wd}
 	scope := hookDepsScope(hookctx.InstallRequest{ProjectRoot: hookRootOf(wd), Event: ev}, os.Environ())
-	for _, c := range secfeed.Gate(ctx, secfeed.GateInput{Specs: in.Specs, Index: ix, IndexFreshness: fresh, Public: depsClassifier(scope), MinAge: depsDefaultMinAge, Now: time.Now()}) {
+	pub, conf := depsClassifiers(scope)
+	now := time.Now()
+	// answered holds the names an online answer was found for.
+	answered := map[string]bool{}
+	answerKey := func(eco, name, version string) string {
+		return eco + " " + secfeed.Normalize(secfeed.Ecosystem(eco), name) + " " + version
+	}
+	var cache secfeed.CacheLookup
+	if b, err := readDepsFile(filepath.Join(dir, depsCacheFile), secfeed.MaxCacheFileBytes); err == nil {
+		if c, err := secfeed.DecodeCacheFile(b, now); err == nil {
+			cache = func(eco secfeed.Ecosystem, name, version string) (secfeed.OnlineAnswer, bool) {
+				a, ok := c.Lookup(eco, name, version)
+				if ok && a.Status != secfeed.OnlineFailed {
+					answered[answerKey(string(eco), name, version)] = true
+				}
+				return a, ok
+			}
+		}
+	}
+	var asker secfeed.Asker
+	if ask && online && pub != nil {
+		if ep, err := secask.Endpoint(dir); err == nil {
+			rep.Asked = true
+			asker = func(ctx context.Context, specs []secfeed.InstallSpec) ([]secfeed.OnlineAnswer, error) {
+				as, err := depsAskOrOffline(secask.Ask(ctx, ep, scope, specs, depsCheckOnlineWait))(specs)
+				for _, a := range as {
+					if a.Status == secfeed.OnlineAnswered || a.Status == secfeed.OnlineNotFound {
+						answered[answerKey(string(a.Eco), a.Name, a.Version)] = true
+					}
+				}
+				return as, err
+			}
+		}
+	}
+	for _, c := range secfeed.Gate(ctx, secfeed.GateInput{Specs: in.Specs, Index: ix, IndexFreshness: fresh, Public: pub, Configured: conf, Cache: cache, Ask: asker, MinAge: set.minAge(), Now: now}) {
 		v := string(c.Verdict)
 		if v == "" {
 			v = "not checked"
 		}
-		rep.Checks = append(rep.Checks, depsCheckRow{Ecosystem: c.Ecosystem, Name: c.Name, Verdict: v, Reason: c.Reason})
+		text, next := secfeed.CheckSentence(c), secfeed.CheckNext(c, online)
+		if c.Reason == secfeed.ReasonPopular && secfeed.AskPopular(ix, c.Version) && !c.Private &&
+			!answered[answerKey(c.Ecosystem, c.Name, c.Version)] {
+			text, next = secfeed.PopularNotAsked(pub != nil, online)
+		}
+		rep.Checks = append(rep.Checks, depsCheckRow{
+			Ecosystem: c.Ecosystem, Name: c.Name, Version: c.Version, Verdict: v, Reason: c.Reason,
+			Text: text, Next: next,
+			Provenance: string(c.Provenance), ProvenanceText: secfeed.ProvenanceWords(c),
+		})
 	}
+	depsAddVulns(ctx, resolved, rep.Checks)
 	rep.CustomRegistry = in.CustomRegistry
 	return rep
 }

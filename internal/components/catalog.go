@@ -22,8 +22,10 @@ import (
 // wave: lanes pooled-integrations, pooled-sandbox and pooled-coding)
 // org.vendorconn, org.sandbox, org.coding, org.agent-config and org.entities;
 // 6 (v1.49.1, decisions log L-476) egress.aggregate-share removed (see
-// retired.go).
-const CatalogVersion = 6
+// retired.go); 7 (operator ruling L-490, one bump for the ruling: ledger
+// PSA-2's telemetry row and headless phase 2's ui.webapp row, which also
+// moved the webapp package from ui.dashboard to it).
+const CatalogVersion = 7
 
 var (
 	buildOnce sync.Once

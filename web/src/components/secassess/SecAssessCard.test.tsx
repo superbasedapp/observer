@@ -7,19 +7,21 @@
 // src/lib/secAssess.test.ts, and these prove the components render what
 // those build from.
 
-import { test } from "node:test";
+import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
 import type { ReactElement } from "react";
 import { renderToPipeableStream, renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { NewTerminalDialog } from "@/components/NewTerminalDialog";
-import { SecAssessCard } from "@/components/secassess/SecAssessCard";
+import { KindRow, SecAssessCard } from "@/components/secassess/SecAssessCard";
 import { AssessPlanDialog } from "@/components/secassess/AssessPlanDialog";
 import { AssessRunsList } from "@/components/secassess/AssessRunsList";
 import { AssessScopePicker } from "@/components/secassess/AssessScopePicker";
 import { AssessStartPlan } from "@/components/secassess/AssessStartPlan";
+import { buildUrl } from "@/lib/api";
 import { apiCache } from "@/lib/useApi";
+import { ASSESS_BLOCKED_PREFIX, ASSESS_CARD_INTRO, ASSESS_NO_PROJECT, ASSESS_NO_TERMINAL, ASSESS_PROJECTS_LOADING, BOX_BOUNDARY, BOX_HOW, LLMRT_BOUNDARY, LLMRT_HOW, assessStartReasons } from "@/lib/secAssessCard";
 import type { SecurityProject } from "@/lib/codeSecurity";
 import {
   ASSESS_LIST_PATH,
@@ -137,11 +139,83 @@ test("the card lists every kind with its mode, Start for a launchable one and Wh
   assert.match(html, /data-testid="assess-empty"/);
 });
 
-test("the card's line about the LLM red team says it has no agent and names no product", async () => {
-  await apiCache.fetch(ASSESS_LIST_PATH, async () => list());
+/** The visible words of a piece of markup: tags dropped, entities decoded, spaces folded. */
+const plain = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/&gt;/g, ">")
+    .replace(/&lt;/g, "<")
+    .replace(/\s+/g, " ");
+
+const llmrtKind: AssessKind = {
+  ...base,
+  id: "llm_red_team",
+  title: "LLM red team (your own AI app)",
+  summary: "A fixed set of attacks (prompt injection, system-prompt and secret leakage) is sent from this machine to one of your own AI apps.",
+  mode: "Run by superbased",
+  sandbox: "na",
+  target: "endpoint",
+  runner: true,
+};
+const boxKind: AssessKind = {
+  ...base,
+  id: "box_assessment",
+  title: "Scan this code in a sandbox box",
+  summary: "A copy of this project is examined in boxes on a remote sandbox you chose. The scan box has no network and holds the code rules.",
+  mode: "Run by superbased, in a box",
+  sandbox: "na",
+  box: true,
+};
+
+test("the card's line is short, and what the two kinds Observer runs say about themselves is behind each row's More, not on the card", async () => {
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ kinds: [base, llmrtKind, boxKind] }));
   const html = card();
-  assert.match(html, /The LLM red team has no agent: it sends a fixed set of attacks from this machine to one of your own AI apps and has nothing to import\./);
+  const t = plain(html);
+  assert.ok(t.includes(ASSESS_CARD_INTRO), "the card's description is the short intro");
   assert.doesNotMatch(html, /run by Observer itself/);
+  // One short line per kind under its title, and a More that is closed.
+  assert.equal((html.match(/data-testid="assess-kind-brief"/g) ?? []).length, 3);
+  assert.equal((html.match(/<button[^>]*aria-expanded="false"[^>]*>(<svg[^>]*>.*?<\/svg>)?More<\/button>/g) ?? []).length, 3);
+  assert.doesNotMatch(html, /data-testid="assess-kind-more"/);
+  // The long statements are not on the card until More is opened.
+  assert.ok(!t.includes(LLMRT_HOW));
+  assert.ok(!t.includes(LLMRT_BOUNDARY));
+  assert.ok(!t.includes(BOX_BOUNDARY));
+  assert.doesNotMatch(t, /trust boundaries/);
+});
+
+test("opened, a row's More holds the full description and the statements the card used to print: how the kind runs and what it sends or measures", () => {
+  const open = (k: AssessKind) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <KindRow kind={k} reasons={[]} onStart={() => {}} moreOpen />
+      </MemoryRouter>,
+    );
+  // The LLM red team: the statement that the fixed set has no agent and nothing to import, and what a run measures.
+  let html = open(llmrtKind);
+  assert.match(html, /aria-expanded="true"/);
+  assert.ok(plain(html).includes(llmrtKind.summary));
+  assert.ok(plain(html).includes(LLMRT_HOW));
+  assert.match(plain(html), /The fixed attack set has no agent: it sends a fixed set of attacks from this machine to one of your own AI apps and has nothing to import\./);
+  assert.match(html, /data-testid="assess-kind-boundary"[^>]*>[^<]*It does not test your app&#x27;s own prompts, code or tools\./);
+  assert.ok(plain(html).includes(LLMRT_BOUNDARY));
+  // The box assessment: what leaves the machine, in full, before anything is started.
+  html = open(boxKind);
+  const t = plain(html);
+  assert.match(html, /data-testid="assess-kind-box-boundary"/);
+  assert.ok(t.includes(BOX_BOUNDARY), "the whole boundary statement is behind the box row's More");
+  assert.match(t, /A copy of your project goes to the sandbox provider you choose, and only after you read the plan and confirm it\./);
+  assert.ok(t.includes(BOX_HOW));
+  assert.ok(t.includes(boxKind.summary));
+  assert.doesNotMatch(html, /assess-kind-disabled/);
+  // An agent kind has its description only; a kind with no launch has no More at all.
+  html = open(base);
+  assert.match(plain(html), /A STRIDE-style threat model\./);
+  assert.doesNotMatch(html, /assess-kind-boundary|assess-kind-box-boundary|assess-kind-how/);
+  assert.doesNotMatch(open(rasp), />More</);
 });
 
 test("a kind the machine cannot run now says why on the card", async () => {
@@ -157,6 +231,180 @@ test("Start is disabled when the dashboard cannot start a terminal", async () =>
   await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ launch: false }));
   const html = card();
   assert.match(html, /<button[^>]*disabled=""[^>]*>[^<]*(<[^>]*>)*[^<]*Start/);
+});
+
+// ---- Start is off while the card already knows the kind cannot start or is off (code security audit P1-8) ----
+
+const GOVERNANCE_PATH = buildUrl("/api/governance");
+const lists = { hidden_sections: [], read_only_sections: [], hidden_settings: [], read_only_settings: [] };
+/** seedGovernance gives the page's posture read an answer (a link to a Settings row renders as a link only once it is known); the hook below takes it away after every test, so the tests that do not seed it keep reading no posture. */
+const seedGovernance = (managed: boolean) => apiCache.fetch(GOVERNANCE_PATH, async () => ({ active: false, state: "no_grant", version: 0, managed, notice: {}, ...lists }));
+const STATUS_PATH = buildUrl("/api/security/status");
+afterEach(() => {
+  apiCache.invalidate(GOVERNANCE_PATH);
+  apiCache.invalidate(STATUS_PATH);
+});
+
+/** rowOf is the markup of the row of one kind, split at the row markers. */
+function rowOf(html: string, title: string): string {
+  const rows = html.split('data-testid="assess-kind"').slice(1);
+  const row = rows.find((r) => r.includes(`>${title}</span>`));
+  assert.ok(row, `no row for ${title}`);
+  return row;
+}
+/** startOf is the opening tag of a row's Start button. */
+function startOf(row: string): string {
+  const m = /<button[^>]*>(?:<svg[^>]*>.*?<\/svg>)?Start<\/button>/.exec(row);
+  assert.ok(m, "the row has no Start button");
+  return m[0];
+}
+const describedBy = (tag: string) => /aria-describedby="([^"]+)"/.exec(tag)?.[1];
+
+const blockedPentest: AssessKind = { ...pentest, blocked: "No sandbox that confines the network is available on this machine.", blocked_code: "sandbox_unavailable", relaxable: true };
+const tierPentest: AssessKind = { ...pentest, blocked: "The sandbox network is set to internet, which is not confined enough for this assessment.", blocked_code: "tier_not_confined", relaxable: true };
+const llmrtOff: AssessKind = { ...llmrtKind, disabled: 'The LLM red team is off. Turn on "LLM red team of your own AI app" in Settings to plan a run.' };
+const boxOff: AssessKind = { ...boxKind, disabled: 'The box assessment is off. Turn on "Offer the box assessment" in Settings to plan a run.', disabled_code: "box_off" };
+
+test("a kind that cannot start here has its Start off, with the reason beside it that the button names", async () => {
+  await seedGovernance(false);
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ kinds: [base, blockedPentest, rasp] }));
+  const html = card();
+  // The kind nothing stops keeps its Start on.
+  assert.doesNotMatch(startOf(rowOf(html, "Threat model")), /disabled=""/);
+  const row = rowOf(html, "Penetration test (your own app, local)");
+  const btn = startOf(row);
+  assert.match(btn, /disabled=""/);
+  // The reason is words beside the button, and the button names that block.
+  const id = describedBy(btn);
+  assert.ok(id, "the off Start names its reason");
+  assert.match(row, new RegExp(`<div id="${id}"[^>]*data-testid="assess-kind-reasons"`));
+  assert.ok(plain(row).includes(`${ASSESS_BLOCKED_PREFIX}No sandbox that confines the network is available on this machine.`));
+  assert.match(row, /data-testid="assess-kind-blocked"/);
+  // The refusal says what to do and where: the sandbox settings, and a button to read the machine again.
+  assert.match(row, /data-fix="start_sandbox_unavailable"/);
+  assert.match(row, /data-place="terminal_sandbox"/);
+  assert.match(row, /data-button="recheck"/);
+  // It is also the button's hint (a tooltip wraps a disabled button, which takes no hover of its own).
+  assert.match(row, /<span[^>]*tabindex="0"[^>]*><button[^>]*disabled=""/);
+});
+
+test("the LLM red team and the box assessment that are off have Start off, each with the link to the switch beside the reason", async () => {
+  await seedGovernance(false);
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ kinds: [llmrtOff, boxOff] }));
+  const html = card();
+  for (const [title, setting] of [
+    ["LLM red team (your own AI app)", "security.assessments.llmrt_enabled"],
+    ["Scan this code in a sandbox box", "security.assessments.box_enabled"],
+  ] as const) {
+    const row = rowOf(html, title);
+    const btn = startOf(row);
+    assert.match(btn, /disabled=""/, title);
+    assert.ok(describedBy(btn), title);
+    assert.match(row, /data-testid="assess-kind-disabled"/, title);
+    // The way to turn it on stays on the row.
+    assert.match(row, new RegExp(`<a[^>]*data-setting="${setting}"`), title);
+  }
+  assert.ok(plain(rowOf(html, "LLM red team (your own AI app)")).includes("The LLM red team is off."));
+});
+
+test("a kind Observer runs that is on keeps its Start, with no terminal needed", async () => {
+  await seedGovernance(false);
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ launch: false, kinds: [llmrtKind, boxKind] }));
+  const html = card();
+  for (const title of ["LLM red team (your own AI app)", "Scan this code in a sandbox box"]) {
+    assert.doesNotMatch(startOf(rowOf(html, title)), /disabled=""/, title);
+  }
+  assert.doesNotMatch(plain(html), new RegExp(ASSESS_NO_TERMINAL));
+});
+
+test("with no project folder on this machine every Start is off and says so, and an agent kind says it needs a terminal", async () => {
+  await seedGovernance(false);
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ launch: false, kinds: [base, llmrtKind] }));
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <SecAssessCard projects={[{ ...project, root_path: undefined } as SecurityProject]} />
+    </MemoryRouter>,
+  );
+  const agent = rowOf(html, "Threat model");
+  assert.match(startOf(agent), /disabled=""/);
+  assert.ok(plain(agent).includes(ASSESS_NO_TERMINAL) && plain(agent).includes(ASSESS_NO_PROJECT), "both reasons are said");
+  const runner = rowOf(html, "LLM red team (your own AI app)");
+  assert.match(startOf(runner), /disabled=""/);
+  assert.ok(plain(runner).includes(ASSESS_NO_PROJECT));
+  assert.ok(!plain(runner).includes(ASSESS_NO_TERMINAL));
+});
+
+test("while the project list is still being read the rows say they are reading, and claim no project is known; an empty answer says none", async () => {
+  await seedGovernance(false);
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ kinds: [base, llmrtKind, boxKind] }));
+  const render = () =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <SecAssessCard projects={[]} />
+      </MemoryRouter>,
+    );
+  // The status read is not in the cache yet (it is in flight on the page): nothing is known, and nothing is claimed.
+  let html = render();
+  for (const title of ["Threat model", "LLM red team (your own AI app)", "Scan this code in a sandbox box"]) {
+    const row = rowOf(html, title);
+    assert.match(startOf(row), /disabled=""/, title);
+    assert.ok(plain(row).includes(ASSESS_PROJECTS_LOADING), title);
+    assert.ok(!plain(row).includes(ASSESS_NO_PROJECT), title);
+  }
+  assert.doesNotMatch(plain(html), /No project with a folder/);
+  // The read came back with no project: that is an answer, and it is said.
+  await apiCache.fetch(STATUS_PATH, async () => ({ module: "security", projects: [] }));
+  html = render();
+  for (const title of ["Threat model", "LLM red team (your own AI app)", "Scan this code in a sandbox box"]) {
+    const row = rowOf(html, title);
+    assert.match(startOf(row), /disabled=""/, title);
+    assert.ok(plain(row).includes(ASSESS_NO_PROJECT), title);
+    assert.ok(!plain(row).includes(ASSESS_PROJECTS_LOADING), title);
+  }
+});
+
+test("a project the card already has is a fact while the status read is in flight: Start is on", async () => {
+  await seedGovernance(false);
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ kinds: [base] }));
+  const row = rowOf(card(), "Threat model");
+  assert.doesNotMatch(startOf(row), /disabled=""/);
+  assert.ok(!plain(row).includes(ASSESS_PROJECTS_LOADING));
+});
+
+test("the network tier block is final on a managed machine, and on one that decides for itself it stays with the plan, which may lift it", async () => {
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ kinds: [tierPentest] }));
+  await seedGovernance(true);
+  let row = rowOf(card(), "Penetration test (your own app, local)");
+  assert.match(startOf(row), /disabled=""/);
+  assert.match(row, /data-testid="assess-kind-blocked"/);
+  assert.doesNotMatch(row, /assess-kind-liftable/);
+  // The network field itself is one link away, on a machine that decides for itself or not.
+  assert.match(row, /data-fix="start_tier_not_confined"/);
+  assert.match(row, /data-place="terminal_sandbox_network"/);
+  await seedGovernance(false);
+  row = rowOf(card(), "Penetration test (your own app, local)");
+  assert.doesNotMatch(startOf(row), /disabled=""/);
+  // The block is still said, and so is that the plan decides.
+  assert.ok(plain(row).includes(`${ASSESS_BLOCKED_PREFIX}The sandbox network is set to internet`));
+  assert.match(row, /data-testid="assess-kind-liftable"/);
+  assert.match(row, /data-place="terminal_sandbox_network"/);
+});
+
+test("the card's reasons are the ones the pure gate gives, row for row", async () => {
+  await seedGovernance(false);
+  const kinds = [base, blockedPentest, llmrtOff, boxOff, rasp];
+  await apiCache.fetch(ASSESS_LIST_PATH, async () => list({ kinds }));
+  const html = card();
+  for (const k of kinds) {
+    const reasons = assessStartReasons({ kind: k, launch: true, hasProject: true, managed: false });
+    const row = rowOf(html, k.title);
+    if (!k.launchable) {
+      assert.doesNotMatch(row, />Start</, k.id);
+      continue;
+    }
+    assert.equal(/<button[^>]*disabled=""[^>]*>(?:<svg[^>]*>.*?<\/svg>)?Start/.test(row), reasons.length > 0, k.id);
+    for (const r of reasons) assert.ok(plain(row).includes(r.text), `${k.id}: ${r.text}`);
+  }
 });
 
 test("runs show the state, where they ran and the next step; a findings file offers Import", async () => {
@@ -232,7 +480,8 @@ test("a run that ended with nothing written says it ended, why, and offers nothi
   assert.doesNotMatch(html, />Import findings</);
 });
 
-test("Import is disabled, with the reason, when the SARIF import is not selected", () => {
+test("Import is disabled, with the reason, when the SARIF import is not selected", async () => {
+  await seedGovernance(false);
   const html = renderToStaticMarkup(
     <MemoryRouter>
       <AssessRunsList
@@ -248,7 +497,9 @@ test("Import is disabled, with the reason, when the SARIF import is not selected
   // The condition is text above the list with a link to where it is changed (UX-12), not only a hover reason.
   const note = html.slice(html.indexOf('data-testid="assess-import-off"'), html.indexOf('data-testid="assess-runs"'));
   assert.match(note, /Importing findings is turned off/);
-  assert.match(note, /<a[^>]*href="\/settings\/components\?component=security\.scan\.sarif-import"[^>]*>Turn it on in Settings &gt; Components<\/a>/);
+  // The link opens the import's own switch on the Scanners tab, and the note carries a Turn on of its own.
+  assert.match(note, /<a[^>]*href="\/code-security\?tab=scanners#scanner-security\.scan\.sarif-import"[^>]*>Open Code security &gt; Scanners &gt; SARIF import<\/a>/);
+  assert.match(note, /data-testid="assess-import-turn-on"[^>]*>Turn on SARIF import<\/button>/);
   // Said once for the list, not once per row.
   const two = renderToStaticMarkup(
     <MemoryRouter>
@@ -350,6 +601,21 @@ test("the plan dialog shows the target, the confirmation sentence, the boundary,
   assert.ok(html.indexOf('data-testid="assess-confirm"') < html.indexOf('data-testid="assess-boundary-list"'));
 });
 
+test("a run that narrows its own box says so in one line and names no setting to change (F8)", async () => {
+  const narrowed: AssessPlan = {
+    ...confinedPlan,
+    tier_narrowed: true,
+    tier_note: "This run's box reaches only the model connection. Your sandbox network setting stays as it is.",
+  };
+  await apiCache.fetch(`${assessPlanPath("pentest_local", "h1")}&n=t`, async () => narrowed);
+  const html = renderToStaticMarkup(planDialog(pentest));
+  assert.match(html, /Sandbox: bwrap, network through Observer&#x27;s model proxy only\./);
+  assert.match(html, /data-testid="assess-tier-narrowed"[^>]*>\s*This run&#x27;s box reaches only the model connection\. Your sandbox network setting stays as it is\./);
+  // A plan that keeps the machine's tier has no such line.
+  await apiCache.fetch(`${assessPlanPath("pentest_local", "h1")}&n=t`, async () => confinedPlan);
+  assert.doesNotMatch(renderToStaticMarkup(planDialog(pentest)), /assess-tier-narrowed/);
+});
+
 test("a plan the server refuses shows the rule's sentence and no task", async () => {
   const refused: AssessPlan = {
     ...confinedPlan,
@@ -394,6 +660,76 @@ test("the project picker starts on the project assessed last, and on the first a
   assert.match(html, /<option value="h2" selected=""/);
   assert.doesNotMatch(html, /<option value="h1" selected=""/);
   assert.match(html, /In billing/);
+});
+
+// ---- the picker does not start on a project whose folder is not on this machine (code security audit P1-9) ----
+
+const gone = { project_root_hash: "h-gone", name: "2026-12-06_deep", root_path: "/gone/2026-12-06_deep", active: true, last_session_at: "2026-12-13T10:00:00Z" } as SecurityProject;
+const here = { project_root_hash: "h-here", name: "billing", root_path: "/home/u/billing", active: true, last_session_at: "2026-12-12T10:00:00Z" } as SecurityProject;
+
+test("the picker starts on the active project with the newest session, and passes over one the card knows is not on this machine", () => {
+  const dialog = (missing?: ReadonlySet<string>, projects: SecurityProject[] = [here, gone]) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <AssessPlanDialog kind={base} projects={projects} launch onClose={() => {}} readKey="t" missingFolders={missing} />
+      </MemoryRouter>,
+    );
+  // The most recently active project, whatever the order of the list.
+  let html = dialog();
+  assert.match(html, /<option value="h-gone" selected=""/);
+  assert.match(html, /In 2026-12-06_deep/);
+  // Its folder is known not to be here: the next project is the start, and the dialog says so in its subtitle.
+  html = dialog(new Set(["h-gone"]));
+  assert.match(html, /<option value="h-here" selected=""/);
+  assert.doesNotMatch(html, /<option value="h-gone" selected=""/);
+  assert.match(html, /In billing/);
+  // Every project missing: it still starts on one, so the plan can say why nothing can start.
+  html = dialog(new Set(["h-gone", "h-here"]));
+  assert.match(html, /<option value="h-gone" selected=""/);
+});
+
+test("the picker does not start on a tool's own record folder while a code project is left, however recent its sessions are", () => {
+  const transcripts = { project_root_hash: "h-tx", name: "D--programsx-superbased-observer", root_path: "/home/u/.claude/projects/D--programsx-superbased-observer", active: true, last_session_at: "2026-12-14T09:00:00Z" } as SecurityProject;
+  const app = { project_root_hash: "h-app", name: "superbased-observer", root_path: "/home/u/code/superbased-observer", active: true, last_session_at: "2026-12-10T09:00:00Z", last_scan_at: "2026-12-10T10:00:00Z" } as SecurityProject;
+  const dialog = (projects: SecurityProject[]) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <AssessPlanDialog kind={base} projects={projects} launch onClose={() => {}} readKey="t" />
+      </MemoryRouter>,
+    );
+  assert.match(dialog([transcripts, app]), /<option value="h-app" selected=""/);
+  assert.doesNotMatch(dialog([transcripts, app]), /<option value="h-tx" selected=""/);
+  // Nothing else: the picker starts there, so the plan can say what it finds.
+  assert.match(dialog([transcripts]), /<option value="h-tx" selected=""/);
+});
+
+test("the answer for a project the picker chose for itself, whose folder is not here, is not shown while the picker moves on", async () => {
+  const goneAnswer: AssessPlan = {
+    ...confinedPlan,
+    kind: base,
+    project: { project_root_hash: "h-gone", name: "2026-12-06_deep", root_path: "/gone/2026-12-06_deep", on_disk: false },
+    ok: false,
+    code: "project_missing",
+    reason: "This project's folder is not on this machine",
+    target: undefined,
+    target_typed: false,
+    prompt: undefined,
+    backend: undefined,
+  };
+  await apiCache.fetch(`${assessPlanPath("threat_model", "h-gone")}&n=t`, async () => goneAnswer);
+  const dialog = (projects: SecurityProject[]) =>
+    renderToStaticMarkup(
+      <MemoryRouter>
+        <AssessPlanDialog kind={base} projects={projects} launch onClose={() => {}} readKey="t" />
+      </MemoryRouter>,
+    );
+  // Another project is left to try: the refusal for the one the picker is leaving is not shown.
+  const moving = dialog([here, gone]);
+  assert.doesNotMatch(moving, /This cannot start here/);
+  assert.doesNotMatch(plain(moving), /folder is not on this machine/);
+  // Nothing else is left: the refusal is the answer, said as it always was.
+  const only = dialog([gone]);
+  assert.match(only, /This cannot start here/);
 });
 
 function taskDialog(plan: AssessPlan): ReactElement {
@@ -1091,7 +1427,7 @@ test("the plan dialog lists the model contract's settings in force beside the ti
   const html = renderToStaticMarkup(planDialog(base));
   assert.match(html, /data-testid="assess-limits"/);
   assert.match(html, /Time box: 60 minutes/);
-  assert.match(html, /structured assessment\.json \(task version tm\.2\)/);
+  assert.match(html, /structured assessment file \(task version tm\.2\)/);
   assert.match(html, /Frameworks asked for: STRIDE and the AI frameworks\./);
   assert.match(html, /Abuse cases and attack trees: Attack trees only\./);
   assert.match(html, /told to check its own file with Observer before it finishes/);
@@ -1765,4 +2101,52 @@ test("a run row shows what the workspace secret mask covered, in a warning when 
   assert.match(html, /Environment files: 2 files hidden inside the box; 3 places could not be covered\./);
   assert.match(html, /Hide in the sandbox was chosen, but the sandbox this run will use cannot hide files, so it acted as a warning\./);
   assert.doesNotMatch(html, /verified|confirmed|safe|secure/i);
+});
+
+test("a plan the server refuses says what to do and where, by the refusal's code", async () => {
+  await seedGovernance(false);
+  for (const [code, fix, place] of [
+    ["tool_not_proxy_routed", "start_tool_not_proxy_routed", "connected_tools"],
+    ["tier_not_confined", "start_tier_not_confined", "terminal_sandbox_network"],
+    ["sandbox_unavailable", "start_sandbox_unavailable", "terminal_sandbox"],
+    ["backend_not_grounded", "start_backend_not_grounded", "terminal_sandbox"],
+    ["source_not_live", "start_source_not_live", "terminal_sandbox"],
+  ] as const) {
+    const refused: AssessPlan = { ...confinedPlan, ok: false, rule: "E7", code, reason: "The machine's own sentence.", prompt: undefined, backend: undefined };
+    await apiCache.fetch(`${assessPlanPath("pentest_local", "h1")}&n=t`, async () => refused);
+    const html = renderToStaticMarkup(planDialog(pentest));
+    assert.match(html, new RegExp(`data-fix="${fix}"`), code);
+    assert.match(html, new RegExp(`data-place="${place}"`), code);
+    assert.match(html, /data-button="recheck"/, code);
+  }
+  // A refusal about the addresses keeps its own row (family launch) and takes none of these.
+  const several: AssessPlan = { ...confinedPlan, ok: false, rule: "E3b", code: "targets_too_many", reason: "Too many addresses.", prompt: undefined, backend: undefined };
+  await apiCache.fetch(`${assessPlanPath("pentest_local", "h1")}&n=t`, async () => several);
+  const html = renderToStaticMarkup(planDialog(pentest));
+  assert.match(html, /data-fix="launch_targets_too_many"/);
+  assert.doesNotMatch(html, /data-fix="start_/);
+});
+
+test("a guardrail row that is not offered links the exact switch, or the place its refusal names", async () => {
+  await seedGovernance(false);
+  const off: AssessRelaxRow = { ...scannerRow, route: "refused", row: "C1", code: "relax_disabled", reason: 'Turn on "Offer the penetration test relaxations" in Settings > Guard > Code security to offer this.', setting: "security.assessments.relax_pentest_local" };
+  const hosts: AssessRelaxRow = { ...tierRow, code: "needs_allow_hosts", reason: "The wider network is offered only with a list of hosts." };
+  await apiCache.fetch(`${assessPlanPath("pentest_local", "h1")}&n=t`, async () => ({ ...confinedPlan, relax: relaxOf({ rows: [off, hosts] }) }));
+  const html = renderToStaticMarkup(planDialog(pentest));
+  // The switch row: the exact setting, not the generic Guard section.
+  assert.match(html, /data-testid="assess-setting-link"[^>]*data-setting="security\.assessments\.relax_pentest_local"/);
+  // The hosts row: the network field.
+  assert.match(html, /data-fix="start_needs_allow_hosts"/);
+  assert.match(html, /data-place="terminal_sandbox_network"/);
+});
+
+test("the note that the project's packages are not installed carries a button to check again, and a terminal where there is a dock", async () => {
+  const deps: AssessPlan = { ...depthPt, preflight: [{ id: "deps_not_installed", level: "likely_fails", text: "The project's packages do not look installed." }] };
+  await apiCache.fetch(`${assessPlanPath("pentest_local", "h1")}&n=t`, async () => deps);
+  const html = renderToStaticMarkup(planDialog(pentest));
+  assert.match(html, /data-testid="assess-preflight-deps_not_installed"/);
+  assert.match(html, /data-fix="start_deps_not_installed"/);
+  assert.match(html, /data-button="recheck"/);
+  // No launch dock is rendered here, so the terminal button is not promised.
+  assert.doesNotMatch(html, /data-button="new_terminal"/);
 });

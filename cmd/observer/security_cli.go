@@ -153,9 +153,19 @@ func newSecurityCmd() *cobra.Command {
 	// The local passive DAST checker (security.dast, plan 14.9, M3L-5):
 	// loopback dev servers only; none when compiled out.
 	cmd.AddCommand(securityDASTSubcommands()...)
+	// The Domains check (security.surface, lane C3): proven domains only;
+	// a hidden stub when compiled out.
+	cmd.AddCommand(securitySurfaceSubcommands()...)
 	// IaC checks (security.scan.trivy and security.scan.kics, lane
 	// GATES-SEC): status, scan and install; refuses while not selected.
 	cmd.AddCommand(securityIaCSubcommands()...)
+	// Cloud posture with the person's own Prowler (security.cloud, lane
+	// C2); a hidden not-in-build verb when compiled out.
+	cmd.AddCommand(securityCloudSubcommands()...)
+	// Does a leaked secret still work (security.secret-check, lane S9): one
+	// request to the key's own issuer, started by a person; a hidden
+	// not-in-build verb when compiled out.
+	cmd.AddCommand(securitySecretSubcommands()...)
 	// Feedback and assistance (component security.feedback, Phase H, lane
 	// sec-h): the judge's advisory explanation and the coverage report.
 	cmd.AddCommand(securityFeedbackSubcommands()...)

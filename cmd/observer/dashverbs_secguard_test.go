@@ -150,6 +150,7 @@ func TestSecurityAssessVerbsGuards(t *testing.T) {
 		"security assess cancel r1",
 		"security assess delete-data r1",
 		"security assess stop r1",
+		"security assess second-pass r1",
 		"security assess fix r1 --item i2 --prompt-sha256 ab",
 	} {
 		sent, _, stderr, exit := secAssessRunner(t, ok, strings.Fields(line)...)
@@ -161,6 +162,7 @@ func TestSecurityAssessVerbsGuards(t *testing.T) {
 		"security assess cancel --yes",
 		"security assess delete-data --yes",
 		"security assess stop --yes",
+		"security assess second-pass --yes",
 		"security assess fix --yes",
 		"security assess export",
 		"security assess fix-plan",

@@ -136,7 +136,13 @@ type Report struct {
 	// Evidence is row V14's account of the request helper's log (a pen test or
 	// red team only).
 	Evidence *EvidenceReport `json:"evidence,omitempty"`
-	Sets     Sets            `json:"sets"`
+	// ModelUse is what Observer's own records say about the models and the effort
+	// of the agent that wrote the file (modeluse.go): which model answered and
+	// whether the provider's safeguards replaced the chosen one. It is the
+	// caller's reading of the stored turns, never read from the agent's file; nil
+	// when the caller recorded none.
+	ModelUse *ModelUse `json:"model_use,omitempty"`
+	Sets     Sets      `json:"sets"`
 	// RefCheck is how the references were looked at; nil when they were not.
 	RefCheck *RefCheck `json:"ref_check,omitempty"`
 }
@@ -184,6 +190,10 @@ type ValidateOptions struct {
 	// must sit within to be found (setting ref_match_window_lines); 0 reads as
 	// DefaultRefWindow.
 	RefWindow int
+	// ModelUse is the models and effort of the agent run, read from Observer's
+	// own stored turns (ReadModelUse); nil when none were read. It is copied to
+	// the report and checked against nothing.
+	ModelUse *ModelUse
 	// Probe is what the request helper left in the run folder, as the service
 	// read it (row V14); the zero value is a run with no helper, whose findings
 	// all read as unlogged.
@@ -298,6 +308,7 @@ func newValidator(data []byte, o ValidateOptions) *validator {
 		v.cats[c] = true
 	}
 	v.rep.Sets = Sets{Frameworks: sortedKeys(v.fw), MethodExtras: sortedKeys(v.extras), Categories: orderedCategories(v.cats), AIApp: o.AIApp}
+	v.rep.ModelUse = o.ModelUse
 	return v
 }
 

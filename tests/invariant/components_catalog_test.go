@@ -156,30 +156,56 @@ func TestComponentsListenersMatchConfigDefaults(t *testing.T) {
 }
 
 // TestComponentsEgressMatchesConfigDefaults: the vendor-run hosts the
-// catalog discloses are the hosts the config defaults actually call.
+// catalog discloses are the hosts the config defaults actually call, and a
+// default that is on is disclosed as automatic egress of its own removable
+// component. Usage telemetry is held to the same rule since it became the
+// telemetry component (ledger PSA-2, ruling L-490); before that it was a
+// note on the core row, outside this check.
 func TestComponentsEgressMatchesConfigDefaults(t *testing.T) {
+	def := config.Default()
 	cases := []struct {
 		id, endpoint string
+		// on is whether the config default sends without any action.
+		on bool
+		// mention is text the egress purpose must carry (the cadence the
+		// default sends at), "" for none.
+		mention string
 	}{
-		{"egress.pricing-feed", config.DefaultPricingFeedURL},
+		{"egress.pricing-feed", config.DefaultPricingFeedURL, def.Pricing.Feed.Enabled && def.Pricing.Feed.Auto, ""},
+		{"telemetry", def.Telemetry.Endpoint, def.Telemetry.Enabled && def.Telemetry.EffectiveTier() != "off", "default " + strconv.Itoa(def.Telemetry.BatchIntervalSeconds)},
 	}
+	if def.Telemetry.Endpoint != config.DefaultTelemetryEndpoint {
+		t.Fatalf("[telemetry] endpoint default %q is not DefaultTelemetryEndpoint %q", def.Telemetry.Endpoint, config.DefaultTelemetryEndpoint)
+	}
+	var defaultHosts []string
 	for _, tc := range cases {
 		u, err := url.Parse(tc.endpoint)
 		if err != nil {
 			t.Fatal(err)
 		}
+		defaultHosts = append(defaultHosts, u.Hostname())
 		c, ok := components.Get(tc.id)
 		if !ok {
 			t.Fatalf("%s missing", tc.id)
 		}
-		found := false
-		for _, e := range c.Surface.Egress {
+		if c.Class == components.ClassCore || c.BuildTag() == "" {
+			t.Errorf("%s: a config default's egress must live in a removable component", tc.id)
+		}
+		var found *components.Egress
+		for i, e := range c.Surface.Egress {
 			if e.Host == u.Hostname() {
-				found = true
+				found = &c.Surface.Egress[i]
 			}
 		}
-		if !found {
+		if found == nil {
 			t.Errorf("%s: config default calls %s, catalog egress does not list it", tc.id, u.Hostname())
+			continue
+		}
+		if tc.on && found.Trigger != components.TriggerAutomatic {
+			t.Errorf("%s: the config default sends to %s on its own, but the catalog says %s", tc.id, u.Hostname(), found.Trigger)
+		}
+		if tc.mention != "" && !regexp.MustCompile(`\b`+regexp.QuoteMeta(tc.mention)+`\b`).MatchString(found.Purpose) {
+			t.Errorf("%s: egress to %s does not disclose %q: %q", tc.id, u.Hostname(), tc.mention, found.Purpose)
 		}
 	}
 	// DEFAULT (automatic) egress lives only in a removable component whose
@@ -198,6 +224,13 @@ func TestComponentsEgressMatchesConfigDefaults(t *testing.T) {
 			}
 			if strings.TrimSpace(e.Gate) == "" {
 				t.Errorf("core egress to %s names no gate", e.Host)
+			}
+		}
+		// No default egress is disclosed in core's prose instead of an
+		// egress row of its own component (the former telemetry note).
+		for _, h := range defaultHosts {
+			if strings.Contains(c.About, h) || strings.Contains(c.Note, h) {
+				t.Errorf("core's text names %s, a config default's destination; its egress belongs to its own component", h)
 			}
 		}
 	}
@@ -227,24 +260,29 @@ var createTable = regexp.MustCompile(`(?i)create\s+table\s+(?:if\s+not\s+exists\
 
 // TestComponentsTablesAndMigrationsExist: every declared node table is
 // created by a node migration, and every declared migration file exists.
+// The node runs two lineages: internal/db/migrations and the fork lineage
+// internal/db/forkmigrations (internal/db/forklineage.go), which creates the
+// telemetry component's telemetry_staged and telemetry_state.
 func TestComponentsTablesAndMigrationsExist(t *testing.T) {
 	root := repoRoot(t)
-	dir := filepath.Join(root, "internal", "db", "migrations")
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
 	tables := map[string]bool{}
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".sql") {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+	for _, lineage := range []string{"migrations", "forkmigrations"} {
+		dir := filepath.Join(root, "internal", "db", lineage)
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range createTable.FindAllStringSubmatch(string(b), -1) {
-			tables[strings.ToLower(m[1])] = true
+		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), ".sql") {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range createTable.FindAllStringSubmatch(string(b), -1) {
+				tables[strings.ToLower(m[1])] = true
+			}
 		}
 	}
 	for _, c := range components.ForBinary(components.BinaryNode) {

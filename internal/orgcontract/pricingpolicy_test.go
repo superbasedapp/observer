@@ -830,3 +830,71 @@ func TestPricingPolicyNoWindowsKeepsLegacyBytes(t *testing.T) {
 		t.Fatalf("a document with no windows must carry no window key: %s", raw)
 	}
 }
+
+// TestPricingPolicyPriceListVersionBothDirections pins lane L-495's unsigned
+// price_list_version sibling in both compatibility directions:
+//
+//   - a NEW server to an OLD node: the document verifies on the current node
+//     (raw rows) and on a pre-rc.8 node (typed re-marshal), and the signing
+//     message does not move;
+//   - an OLD server to a NEW node: a document without the key decodes to 0
+//     (not stated), and a document with no version marshals no key at all;
+//   - the ETag substrate moves with the version, so a node re-fetches.
+//
+// The "feed" row Source spelling rides inside the signed rows as a plain
+// string, which a re-marshal keeps, so it verifies on the old node too.
+func TestPricingPolicyPriceListVersionBothDirections(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := PricingPolicyBody{Version: 4, GeneratedAt: "2026-12-15T00:00:00Z", Rows: []PricingPolicyRow{
+		{Model: "claude-sonnet-4-5", InputPerMTok: Rate(3), OutputPerMTok: Rate(15), Source: PricingRowSourceFeed},
+		{Model: "gpt-5.6", InputPerMTok: Rate(1), OutputPerMTok: Rate(8), Source: "negotiated"},
+	}}
+	doc, err := SignPricingPolicy(priv, "org-1", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare, _ := json.Marshal(doc)
+	doc.PriceListVersion = 15
+	wire, _ := json.Marshal(doc)
+	if !bytes.Contains(wire, []byte(`"price_list_version":15`)) {
+		t.Fatalf("price_list_version missing from the wire: %s", wire)
+	}
+
+	var got PricingPolicyDoc
+	if err := json.Unmarshal(wire, &got); err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyPricingPolicy(pub, "org-1", got); err != nil {
+		t.Fatalf("current node refuses the document: %v", err)
+	}
+	if got.PriceListVersion != 15 {
+		t.Fatalf("price_list_version lost in transit: %d", got.PriceListVersion)
+	}
+	old := PricingPolicyDoc{PricingPolicyBody: got.PricingPolicyBody, Signature: got.Signature}
+	if err := VerifyPricingPolicy(pub, "org-1", old); err != nil {
+		t.Fatalf("pre-raw-verify node REFUSES the document: %v", err)
+	}
+	var gotBare PricingPolicyDoc
+	if err := json.Unmarshal(bare, &gotBare); err != nil {
+		t.Fatal(err)
+	}
+	if gotBare.PriceListVersion != 0 {
+		t.Fatalf("an older server's document must read as not stated, got %d", gotBare.PriceListVersion)
+	}
+	if bytes.Contains(bare, []byte("price_list_version")) {
+		t.Fatalf("a document with no price-list version must carry no key: %s", bare)
+	}
+	withMsg, _ := pricingVerifyMessage("org-1", got)
+	withoutMsg, _ := pricingVerifyMessage("org-1", gotBare)
+	if !bytes.Equal(withMsg, withoutMsg) {
+		t.Fatal("the signing message changed when price_list_version was attached")
+	}
+	d1, _ := PricingPolicyDigest(gotBare)
+	d2, _ := PricingPolicyDigest(got)
+	if d1 == d2 {
+		t.Fatal("the document digest ignores price_list_version; a node would never re-fetch")
+	}
+}

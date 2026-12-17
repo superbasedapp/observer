@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvrecord"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvshardkey"
 	"github.com/marmutapp/superbased-observer/internal/update/content"
 )
@@ -686,7 +687,11 @@ func spillShardRecords(in shardSetInput, bits int, files []*zip.File, spill *os.
 		if err := readZipEntry(f, &raw); err != nil {
 			return nil, 0, fmt.Errorf("record %s: %w", f.Name, err)
 		}
-		rec, err := splitOSVRecord(raw.Bytes())
+		// A record released agents cannot read as written is published
+		// repaired (osvrecord), as the export verbs do: the lookup matches
+		// shard records with the same strict reader.
+		body, _, _ := osvrecord.Repair(raw.Bytes())
+		rec, err := splitOSVRecord(body)
 		if err != nil {
 			return nil, 0, fmt.Errorf("record %s: %w", f.Name, err)
 		}

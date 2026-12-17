@@ -53,7 +53,7 @@ type OSRelease struct {
 }
 
 const (
-	gapDebianLTS = "Debian LTS advisories (DLA) are not in OSV for this release"
+	gapDebianLTS = "Debian LTS advisories (DLA) come from OSV, and whether it holds every one was not checked"
 	gapUbuntuPro = "Ubuntu Pro (ESM) fixes are not in OSV"
 )
 
@@ -92,6 +92,29 @@ func (r OSRelease) Keep(ecosystem string) bool {
 		return strings.HasSuffix(r.Ecosystem, ":") || rest == "" || strings.HasPrefix(rest, ":") || strings.HasPrefix(rest, ".")
 	}
 	return ecosystem == r.Ecosystem
+}
+
+// Label is the release's label ("Debian:12", "Red Hat:enterprise_linux:9"):
+// its ecosystem without the trailing colons a prefix match keeps. Findings,
+// the canary table and the supported list all name a release by it.
+func (r OSRelease) Label() string { return strings.TrimRight(r.Ecosystem, ":") }
+
+// Name is the release in words ("Ubuntu 26.04 LTS", "Red Hat Enterprise
+// Linux 9"), for what a person reads; Label stays the key findings and
+// coverage use.
+func (r OSRelease) Name() string {
+	parts := strings.Split(r.Label(), ":")
+	out := parts[:0]
+	for _, p := range parts {
+		switch p {
+		case "":
+			continue
+		case "enterprise_linux":
+			p = "Enterprise Linux"
+		}
+		out = append(out, p)
+	}
+	return strings.Join(out, " ")
 }
 
 // ExportArtifact is the release's base artifact name ("Debian-12.zip").

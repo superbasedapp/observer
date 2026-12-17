@@ -76,19 +76,48 @@ func (c *Client) bindSwitchedMachine(ctx context.Context) bool {
 
 // ReportManagedIntegrity runs the installed integrity collector and reports
 // its result, on a MANAGED node only. It is the one owner of "probe and
-// report": the push cycle calls it, and so does the daemon's policy-state
-// heartbeat (T-849, tamper audit fix 7), so the report lands every heartbeat
-// (about 5 minutes) instead of only on the 900 s push. Calls are serialized,
-// so the two cadences never run the probe concurrently. It returns whether a
-// report was attempted. A failure is logged, never returned: integrity
-// reporting never affects push health (P1).
+// report": the push cycle calls it (through reportManagedIntegrityInCycle),
+// and so does the daemon's policy-state heartbeat (T-849, tamper audit fix
+// 7), so the report lands every heartbeat (about 5 minutes) instead of only
+// on the push. Calls are serialized, so the two cadences never run the probe
+// concurrently. It returns whether a report was attempted. A failure is
+// logged, never returned: integrity reporting never affects push health (P1).
 func (c *Client) ReportManagedIntegrity(ctx context.Context) bool {
+	return c.reportManagedIntegrity(ctx, false)
+}
+
+// SetIntegrityCycleGap sets the shortest time between a report the push cycle
+// makes and the previous report from either cadence. The daemon sets it to
+// its policy-state heartbeat, which reports on its own every interval: the
+// push cycle (about every 2 minutes) then reports only when the heartbeat
+// has not (the first cycle after start, or a heartbeat that stalled), and the
+// probe, a walk of every AI tool's hooks, routes and settings layers, runs
+// about once per heartbeat instead of on every push. Zero (the default)
+// reports on every push cycle, as before.
+func (c *Client) SetIntegrityCycleGap(d time.Duration) {
+	c.integrityMu.Lock()
+	defer c.integrityMu.Unlock()
+	c.integrityCycleGap = d
+}
+
+// reportManagedIntegrityInCycle is the push cycle's report: skipped while a
+// report from either cadence is more recent than integrityCycleGap.
+func (c *Client) reportManagedIntegrityInCycle(ctx context.Context) bool {
+	return c.reportManagedIntegrity(ctx, true)
+}
+
+func (c *Client) reportManagedIntegrity(ctx context.Context, fromCycle bool) bool {
 	if c.integrityCollector == nil || !c.IsManagedEnrolment(ctx) {
 		return false
 	}
 	c.integrityMu.Lock()
 	defer c.integrityMu.Unlock()
-	if time.Now().Before(c.managedHereAfter) || !c.bindSwitchedMachine(ctx) {
+	now := time.Now()
+	if fromCycle && c.integrityCycleGap > 0 && !c.lastIntegrityAt.IsZero() &&
+		now.Sub(c.lastIntegrityAt) < c.integrityCycleGap {
+		return false
+	}
+	if now.Before(c.managedHereAfter) || !c.bindSwitchedMachine(ctx) {
 		return false
 	}
 	report := c.integrityCollector()
@@ -99,7 +128,10 @@ func (c *Client) ReportManagedIntegrity(ctx context.Context) bool {
 		c.logger.Debug("org managed-integrity: the org server does not serve this node as managed")
 	case err != nil && !errors.Is(err, ErrNotEnrolled) && !errors.Is(err, ErrManagedIntegrityUnbound):
 		c.logger.Warn("org managed-integrity report failed", "err", err)
+		// Not recorded: the next push cycle retries a failed report.
+		return true
 	}
+	c.lastIntegrityAt = now
 	return true
 }
 

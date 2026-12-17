@@ -187,6 +187,11 @@ type Target struct {
 	BaseRev string
 	HeadRev string
 	Budget  Budget
+	// SkipDirs are the folders inside the checkout that are other
+	// checkouts (linked git worktrees, internal/scanroot OtherCheckouts),
+	// as slash paths relative to it: a full run walks none of them, and
+	// nothing found in one is recorded for the project.
+	SkipDirs []string
 }
 
 // Outcome is a run's coverage outcome (revision 2.4 [JSP-12]: "scanned"

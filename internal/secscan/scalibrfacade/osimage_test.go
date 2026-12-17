@@ -18,18 +18,22 @@ import (
 const (
 	debian12 = "ID=debian\nVERSION_ID=\"12\"\nVERSION=\"12 (bookworm)\"\nVERSION_CODENAME=bookworm\n"
 	noble    = "ID=ubuntu\nVERSION_ID=\"24.04\"\nVERSION=\"24.04.1 LTS (Noble Numbat)\"\nVERSION_CODENAME=noble\n"
-	nobleNoL = "ID=ubuntu\nVERSION_ID=\"24.04\"\nVERSION=\"24.04.1 (Noble Numbat)\"\nVERSION_CODENAME=noble\n"
+	resolute = "PRETTY_NAME=\"Ubuntu 26.04 LTS\"\nID=ubuntu\nVERSION_ID=\"26.04\"\nVERSION=\"26.04 (Resolute Raccoon)\"\nVERSION_CODENAME=resolute\n"
+	questing = "ID=ubuntu\nVERSION_ID=\"25.10\"\nVERSION=\"25.10 (Questing Quokka)\"\nVERSION_CODENAME=questing\n"
 	alpine   = "ID=alpine\nVERSION_ID=3.20.3\n"
 
 	debStatus = "Package: libc6\nStatus: install ok installed\nSource: glibc\nVersion: 2.36-9+deb12u2\nArchitecture: amd64\n\n" +
 		"Package: zlib1g\nStatus: install ok installed\nSource: zlib\nVersion: 1:1.2.13.dfsg-1\nArchitecture: amd64\n\n"
-	nobleStatus = "Package: libpcre2-8-0\nStatus: install ok installed\nSource: pcre2\nVersion: 10.42-4ubuntu2.1\nArchitecture: amd64\n\n"
-	apkDB       = "P:libcrypto3\nV:3.3.0-r0\no:openssl\nA:x86_64\n\nP:musl\nV:1.2.5-r0\no:musl\nA:x86_64\n\n"
+	nobleStatus    = "Package: libpcre2-8-0\nStatus: install ok installed\nSource: pcre2\nVersion: 10.42-4ubuntu2.1\nArchitecture: amd64\n\n"
+	resoluteStatus = "Package: libc6\nStatus: install ok installed\nSource: glibc\nVersion: 2.43-2ubuntu2.7\nArchitecture: amd64\n\n"
+	apkDB          = "P:libcrypto3\nV:3.3.0-r0\no:openssl\nA:x86_64\n\nP:musl\nV:1.2.5-r0\no:musl\nA:x86_64\n\n"
 
 	dsa5514 = `{"id":"DSA-5514-1","modified":"2024-01-01T00:00:00Z","upstream":["CVE-2023-4911"],
 "affected":[{"package":{"ecosystem":"Debian:12","name":"glibc"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"2.36-9+deb12u3"}]}]}]}`
 	usn8974 = `{"id":"USN-8974-1","modified":"2026-01-01T00:00:00Z",
 "affected":[{"package":{"ecosystem":"Ubuntu:24.04:LTS","name":"pcre2"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"10.42-4ubuntu2.2"}]}]}]}`
+	usn9730 = `{"id":"USN-9730-1","modified":"2026-12-11T13:01:34Z",
+"affected":[{"package":{"ecosystem":"Ubuntu:26.04:LTS","name":"glibc"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"2.43-2ubuntu2.8"}]}]}]}`
 	alpineSSL = `{"id":"ALPINE-CVE-2024-5535","modified":"2024-07-01T00:00:00Z",
 "affected":[{"package":{"ecosystem":"Alpine:v3.20","name":"openssl"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"3.3.1-r1"}]}]}]}`
 )
@@ -78,14 +82,23 @@ func TestOSExtractAndMatch(t *testing.T) {
 			wantBinary: map[string]string{"pcre2": "libpcre2-8-0"}, wantPackage: 1,
 		},
 		{
-			// Without "LTS" in VERSION nothing is repaired: SCALIBR's own
-			// "Ubuntu:24.04" matches no record and the canary fails, which
-			// is how a run catches it.
-			name:  "Ubuntu without the LTS marker matches nothing",
-			files: map[string]string{"etc/os-release": nobleNoL, "var/lib/dpkg/status": nobleStatus},
+			// Ubuntu 26.04 as first released: "LTS" only in PRETTY_NAME, not
+			// in VERSION. The release table decides.
+			name:  "Ubuntu 26.04 LTS: no LTS in VERSION",
+			files: map[string]string{"etc/os-release": resolute, "var/lib/dpkg/status": resoluteStatus},
+			base:  "Ubuntu", db: usn9730,
+			canary:  OSCanary{Kind: "deb", Name: "libc6", Source: "glibc", Version: "2.43-2ubuntu2.7"},
+			wantEco: "Ubuntu:26.04:LTS", wantVuln: []string{"glibc=USN-9730-1"}, wantCanary: true,
+			wantBinary: map[string]string{"glibc": "libc6"}, wantPackage: 1,
+		},
+		{
+			// An interim release has no row in the table, so nothing is
+			// repaired: its label matches no record and the canary fails.
+			name:  "Ubuntu 25.10, not an LTS release, matches nothing",
+			files: map[string]string{"etc/os-release": questing, "var/lib/dpkg/status": nobleStatus},
 			base:  "Ubuntu", db: usn8974,
 			canary:  OSCanary{Kind: "deb", Name: "libpcre2-8-0", Source: "pcre2", Version: "10.42-4ubuntu2.1"},
-			wantEco: "Ubuntu:24.04", wantBinary: map[string]string{"pcre2": "libpcre2-8-0"}, wantPackage: 1,
+			wantEco: "Ubuntu:25.10", wantBinary: map[string]string{"pcre2": "libpcre2-8-0"}, wantPackage: 1,
 		},
 		{
 			name:  "Alpine 3.20: origin names",
@@ -212,7 +225,7 @@ func TestRepairLTSIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	repairOS(map[string]string{"VERSION": "24.04 LTS"}, []*extractor.Package{c})
+	repairOS(map[string]string{"ID": "ubuntu", "VERSION_ID": "24.04"}, []*extractor.Package{c})
 	if got := c.Ecosystem().String(); got != "Ubuntu:24.04:LTS" {
 		t.Fatalf("ecosystem %q after two repairs, want one :LTS suffix", got)
 	}

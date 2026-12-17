@@ -43,7 +43,9 @@ func TestWorkflowFixtureFindings(t *testing.T) {
 		if f.Rule.Pack != RulePack || f.Location.RelPath != ".github/workflows/ci.yml" || f.Location.StartLine == 0 {
 			t.Errorf("identity: %+v", f)
 		}
-		if strings.Contains(f.Message, "nope") || !strings.HasPrefix(f.Message, "Reported by actionlint rule ") {
+		// The title is our own text per kind, never the engine's message
+		// (which quotes the workflow), and the rule docs link rides along.
+		if strings.Contains(f.Message, "nope") || f.Message != KindTitle(strings.TrimPrefix(f.Rule.ID, "actionlint/")) || f.References.HelpURL != HelpURL {
 			t.Errorf("engine text in message: %q", f.Message)
 		}
 	}

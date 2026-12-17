@@ -11,6 +11,9 @@ import "strings"
 type mdNames struct {
 	zone   map[string]string
 	byKind map[string]map[string]string
+	// edition is the OWASP LLM Top 10 edition year the run's AI categories are
+	// numbered by ("" reads as 2025).
+	edition string
 }
 
 // element kinds as the model writes them (EnumElementKind).

@@ -87,6 +87,13 @@ func (c *Client) sdkCredentialCall(ctx context.Context, method string, in orgcon
 		return ErrSDKCredentialNotMember
 	case http.StatusUnauthorized:
 		return fmt.Errorf("orgclient.SDKCredential: the organization refused this machine's sign-in (401); sign in again with `observer org enroll`")
+	case http.StatusBadRequest:
+		// The org's own reason (an app name it will not bind a key to, for
+		// one), bounded; nothing was minted.
+		if msg := sdkCredentialRefusal(body); msg != "" {
+			return fmt.Errorf("orgclient.SDKCredential: the organization refused the request (400): %s; nothing was minted", msg)
+		}
+		return fmt.Errorf("orgclient.SDKCredential: the organization answered %d", resp.StatusCode)
 	default:
 		return fmt.Errorf("orgclient.SDKCredential: the organization answered %d", resp.StatusCode)
 	}
@@ -94,4 +101,23 @@ func (c *Client) sdkCredentialCall(ctx context.Context, method string, in orgcon
 		return fmt.Errorf("orgclient.SDKCredential: decode: %w", err)
 	}
 	return nil
+}
+
+// maxSDKRefusalText bounds the org's reason quoted to the developer.
+const maxSDKRefusalText = 300
+
+// sdkCredentialRefusal is the message of the org's {error, message} body,
+// one line and bounded ("" when there is none).
+func sdkCredentialRefusal(body []byte) string {
+	var e struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(body, &e) != nil {
+		return ""
+	}
+	msg := strings.Join(strings.Fields(e.Message), " ")
+	if len(msg) > maxSDKRefusalText {
+		msg = msg[:maxSDKRefusalText]
+	}
+	return msg
 }

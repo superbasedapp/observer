@@ -34,6 +34,10 @@ const (
 	// Settings tab ([terminal.sandbox], including
 	// [terminal.sandbox.setup].allow_elevated).
 	TerminalSandbox Place = "terminal_sandbox"
+	// TerminalSandboxNetwork is the Network field of the same Sandbox isolation
+	// card ([terminal.sandbox].egress: none, proxy only, internet, host), where
+	// an assessment that needs the box confined to the model proxy points.
+	TerminalSandboxNetwork Place = "terminal_sandbox_network"
 	// TerminalSandboxHosted is the Hosted sandboxes panel inside the Sandbox
 	// isolation card on the Terminals page's Settings tab
 	// ([terminal.sandbox.hosted], including each provider's template).
@@ -61,6 +65,12 @@ const (
 	// SecurityMode is the Mode card on the Security page's Overview tab
 	// (the guard's enforcement mode, including off).
 	SecurityMode Place = "security_mode"
+	// CodeSecurityAssessments is the Assessments tab of the Code security page
+	// (where a security assessment is planned and started, and its runs read).
+	CodeSecurityAssessments Place = "code_security_assessments"
+	// CodeSecurityExceptions is the Exceptions tab of the Code security page
+	// (the accepted risks and other exceptions, each with its revoke button).
+	CodeSecurityExceptions Place = "code_security_exceptions"
 )
 
 // componentsPath is the Settings > Components page. Its ?component= query
@@ -89,6 +99,7 @@ var places = []row{
 	{ProcessCapture, "/settings?section=process", "Settings > Process capture"},
 	{GuardNetwork, "/security?tab=mcp", "Security > MCP > Network features"},
 	{TerminalSandbox, "/terminals?tab=settings#sandbox-backends", "Terminals > Settings > Sandbox isolation"},
+	{TerminalSandboxNetwork, "/terminals?tab=settings#sandbox-network", "Terminals > Settings > Sandbox isolation > Network"},
 	{TerminalSandboxHosted, "/terminals?tab=settings#hosted-sandboxes", "Terminals > Settings > Hosted sandboxes"},
 	{TeamSummaries, "/settings?section=intel", "Settings > Team AI summaries"},
 	{TerminalRemoteSystems, "/terminals?tab=settings#remote-systems", "Terminals > Settings > Remote systems (SSH)"},
@@ -98,6 +109,8 @@ var places = []row{
 	{ObservabilitySettings, "/settings?section=observability", "Settings > AI Apps"},
 	{IntelligenceSettings, "/settings?section=intelligence", "Settings > Intelligence"},
 	{SecurityMode, "/security?tab=overview", "Security > Overview > Mode"},
+	{CodeSecurityAssessments, "/code-security?tab=assessments", "Code security > Assessments"},
+	{CodeSecurityExceptions, "/code-security?tab=exceptions", "Code security > Exceptions"},
 }
 
 // Link is one place in the local dashboard: the in-app path and its name.
@@ -159,6 +172,16 @@ const (
 	// which pages and Settings sections a developer's local dashboard
 	// shows, hides or locks.
 	OrgDeveloperDashboards OrgPlace = "org_developer_dashboards"
+	// OrgNodeComponents is Node components: the organization's
+	// node.components policy, which decides which components may run on
+	// its managed machines. OrgComponent adds ?component=<id>, which the
+	// page opens on that component's row.
+	OrgNodeComponents OrgPlace = "org_node_components"
+	// OrgSecurityRelay is the Code security relay card on Policies >
+	// Governance (coding agents): online package checks and the org
+	// mirror, which is where a managed machine's scanner engines and
+	// databases come from.
+	OrgSecurityRelay OrgPlace = "org_security_relay"
 )
 
 // orgPlaces is the team dashboard's table. Paths follow web2's routing
@@ -168,6 +191,8 @@ const (
 var orgPlaces = []row{
 	{Place(OrgSessionEnrichment), "/intelligence?tab=session-enrichment", "Intelligence > Session enrichment"},
 	{Place(OrgDeveloperDashboards), "/settings?section=developer-dashboards", "Settings > Developer dashboards"},
+	{Place(OrgNodeComponents), "/node-components", "Node components"},
+	{Place(OrgSecurityRelay), "/coding/policies?tab=governance#org-mirror", "Coding agents > Policies > Governance > Online package checks and the org mirror"},
 }
 
 // OrgPlaces lists every team-dashboard place id, in table order.
@@ -203,6 +228,17 @@ func OrgFor(serverURL string, p OrgPlace) (OrgLink, bool) {
 		return l, true
 	}
 	return OrgLink{}, false
+}
+
+// OrgComponent is the team-dashboard link of one component's row on Node
+// components: the same rule as OrgFor, with ?component=<id> when a URL is
+// set.
+func OrgComponent(serverURL, id string) OrgLink {
+	l, _ := OrgFor(serverURL, OrgNodeComponents)
+	if l.Href != "" && id != "" {
+		l.Href += "?component=" + url.QueryEscape(id)
+	}
+	return l
 }
 
 // OrgDashboardBase is the team dashboard's origin (scheme://host[:port],

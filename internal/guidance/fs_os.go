@@ -4,8 +4,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 // OSFS returns the production [FS]: the real filesystem, confined to the
@@ -24,12 +26,17 @@ import (
 // Pass root == "" to disable containment entirely; the caller is then
 // responsible for every path it hands in.
 //
+// A value is meant for one scan (or one inventory) and then dropped: it
+// remembers where each directory it listed resolves (see dirMemo), so a
+// directory swapped for a link after that is judged by the next value.
+// Every file and every link is still resolved afresh on each call.
+//
 // This is the ONLY file in the package that imports os. The boundary is
 // pinned by TestNoForbiddenImports, so a future convenience os.ReadFile
 // elsewhere in the package fails the test gate rather than quietly
 // turning a pure package into an I/O package (CLAUDE.md rule #1).
 func OSFS(root string) FS {
-	var o osFS
+	o := osFS{dirs: newDirMemo()}
 	if r := normalizeRoot(root); r != "" {
 		o.addAnchor(r)
 		if home, err := os.UserHomeDir(); err == nil {
@@ -47,7 +54,7 @@ func OSFS(root string) FS {
 // to agents over MCP. Only the user-scope pass (whose anchor IS home) may read
 // under home. Pass root == "" to disable containment, as with OSFS.
 func OSFSProject(root string) FS {
-	var o osFS
+	o := osFS{dirs: newDirMemo()}
 	if r := normalizeRoot(root); r != "" {
 		o.addAnchor(r)
 	}
@@ -57,7 +64,55 @@ func OSFSProject(root string) FS {
 type osFS struct {
 	// roots is the allow-list. Empty means containment is disabled.
 	roots []string
+	// dirs remembers resolved directories for this value's lifetime; nil
+	// resolves every path from scratch.
+	dirs *dirMemo
 }
+
+// dirMemo maps a directory path, as the scan spells it, to where it
+// resolved. A "**" walk lists every directory to a depth of four and then
+// stats each candidate file in it; resolving each of those paths from the
+// volume root through filepath.EvalSymlinks cost one lstat per path
+// component, twice per directory, which on a slow mount (WSL reading
+// /mnt/c) was most of a scan. With the parent's resolution remembered, a
+// path costs one lstat of its last component.
+//
+// Only directories are remembered. A file, a link and anything that is not
+// a plain directory or a plain file is resolved by EvalSymlinks on every
+// call, as before, so a file swapped for a link escaping the anchors is
+// refused on the very next read.
+type dirMemo struct {
+	mu   sync.Mutex
+	real map[string]string
+}
+
+func newDirMemo() *dirMemo { return &dirMemo{real: map[string]string{}} }
+
+func (m *dirMemo) get(p string) (string, bool) {
+	if m == nil {
+		return "", false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.real[p]
+	return r, ok
+}
+
+func (m *dirMemo) put(p, real string) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	m.real[p] = real
+	m.mu.Unlock()
+}
+
+// osLstat and osEvalSymlinks are the resolution calls of osFS. They are
+// variables only so a test can count them.
+var (
+	osLstat        = os.Lstat
+	osEvalSymlinks = filepath.EvalSymlinks
+)
 
 // addAnchor registers one allowed tree, plus its fully-resolved spelling
 // when the two differ.
@@ -68,6 +123,8 @@ func (o *osFS) addAnchor(p string) {
 	}
 	if real, err := filepath.EvalSymlinks(filepath.FromSlash(p)); err == nil {
 		o.appendAnchor(normalizeRoot(filepath.ToSlash(real)))
+		// The anchor is where the memo's walks start (dirState).
+		o.dirs.put(p, real)
 	}
 }
 
@@ -124,7 +181,10 @@ func (o osFS) resolve(op, p string) (string, error) {
 	if len(o.roots) == 0 {
 		return host, nil
 	}
-	real, err := filepath.EvalSymlinks(host)
+	if real, ok, err := o.resolveUnderKnownDir(op, p); ok {
+		return real, err
+	}
+	real, err := osEvalSymlinks(host)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", &fs.PathError{Op: op, Path: p, Err: fs.ErrNotExist}
@@ -137,7 +197,103 @@ func (o osFS) resolve(op, p string) (string, error) {
 		// print the very secret the escape was pointing at.
 		return "", &fs.PathError{Op: op, Path: p, Err: ErrOutsideAnchors}
 	}
+	if op == "readdir" {
+		o.dirs.put(p, real)
+	}
 	return real, nil
+}
+
+// resolveUnderKnownDir resolves p through the remembered resolution of its
+// parent directory with one lstat of p's last component: a missing
+// component is fs.ErrNotExist, a plain file or directory resolves to the
+// parent's resolution joined with its name, and a directory is remembered
+// in turn. ok is false (resolve as before, with EvalSymlinks) for every
+// other case: a parent that cannot be resolved this way, a link, an entry
+// with any other type bit, or any other lstat error. The containment check
+// runs on the joined path exactly as on an EvalSymlinks result.
+func (o osFS) resolveUnderKnownDir(op, p string) (real string, ok bool, err error) {
+	parent, name, split := splitLast(p)
+	if !split {
+		return "", false, nil
+	}
+	realParent, st := o.dirState(parent)
+	switch st {
+	case dirMissing:
+		return "", true, &fs.PathError{Op: op, Path: p, Err: fs.ErrNotExist}
+	case dirUnknown:
+		return "", false, nil
+	}
+	cand := filepath.Join(realParent, name)
+	fi, lerr := osLstat(cand)
+	switch {
+	case errors.Is(lerr, fs.ErrNotExist):
+		return "", true, &fs.PathError{Op: op, Path: p, Err: fs.ErrNotExist}
+	case lerr != nil:
+		return "", false, nil
+	case fi.Mode().Type() != 0 && fi.Mode().Type() != fs.ModeDir:
+		// A link, or a directory or file with any other type bit (a
+		// Windows junction reads as an irregular directory).
+		return "", false, nil
+	}
+	if !o.contained(filepath.ToSlash(cand)) {
+		return "", true, &fs.PathError{Op: op, Path: p, Err: ErrOutsideAnchors}
+	}
+	if fi.Mode().Type() == fs.ModeDir {
+		o.dirs.put(p, cand)
+	}
+	return cand, true, nil
+}
+
+// dirStatus is what dirState learned about a directory path.
+type dirStatus int
+
+const (
+	// dirUnknown: not resolvable through the memo (resolve as before).
+	dirUnknown dirStatus = iota
+	// dirKnown: a plain directory, resolved.
+	dirKnown
+	// dirMissing: a component does not exist under a resolved directory,
+	// so nothing under the path exists either.
+	dirMissing
+)
+
+// dirState resolves directory p through the memo: p itself when it is
+// remembered, else its parent's state, walked up to a remembered directory
+// (an anchor is remembered from the start) and down again one lstat per
+// component. Only plain directories are followed; a link or any other entry
+// leaves the path unknown.
+func (o osFS) dirState(p string) (string, dirStatus) {
+	if r, ok := o.dirs.get(p); ok {
+		return r, dirKnown
+	}
+	parent, name, split := splitLast(p)
+	if !split {
+		return "", dirUnknown
+	}
+	rp, st := o.dirState(parent)
+	if st != dirKnown {
+		return "", st
+	}
+	cand := filepath.Join(rp, name)
+	fi, err := osLstat(cand)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", dirMissing
+	case err != nil || fi.Mode().Type() != fs.ModeDir || !o.contained(filepath.ToSlash(cand)):
+		return "", dirUnknown
+	}
+	o.dirs.put(p, cand)
+	return cand, dirKnown
+}
+
+// splitLast splits a slash path into its parent and last component; false
+// when there is no last component to split off (a root, ".", "..").
+func splitLast(p string) (parent, name string, ok bool) {
+	parent, name = path.Dir(p), path.Base(p)
+	if parent == p || name == "." || name == ".." || name == "/" || name == "" {
+		return "", "", false
+	}
+	return parent, name, true
 }
 
 // Glob expands a filepath.Glob pattern and drops anything outside the

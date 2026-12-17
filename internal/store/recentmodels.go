@@ -116,3 +116,27 @@ func (s *Store) LoadModelUsage(ctx context.Context, tool string, window time.Dur
 	}
 	return out, nil
 }
+
+// PricedModelsWindow is how far back PricedModelsInUse looks: the prices-in-use
+// table (Settings > Pricing, `observer pricing status`) lists every model this
+// machine used in this window, so a model no price row names still gets a row
+// (lane L-495).
+const PricedModelsWindow = 30 * 24 * time.Hour
+
+// pricedModelsLimit caps the models PricedModelsInUse returns.
+const pricedModelsLimit = 200
+
+// PricedModelsInUse returns the model ids this machine used within
+// PricedModelsWindow, most used first. It is the one list the dashboard and the
+// CLI add to the prices-in-use table.
+func (s *Store) PricedModelsInUse(ctx context.Context) ([]string, error) {
+	rows, err := s.LoadModelUsage(ctx, "", PricedModelsWindow, pricedModelsLimit)
+	if err != nil {
+		return nil, fmt.Errorf("store.PricedModelsInUse: %w", err)
+	}
+	out := make([]string, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, r.Model)
+	}
+	return out, nil
+}

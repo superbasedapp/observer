@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/seclang"
 )
 
@@ -37,6 +38,9 @@ const (
 	SecFacetProject   = "project"
 	SecFacetStatus    = "status"
 	SecFacetBaseline  = "baseline"
+	// SecFacetFix counts the dependency findings you can fix now and the
+	// ones with no fix available yet (SecFixNow, SecFixNone).
+	SecFacetFix = "fix"
 )
 
 // SecFacetValue is one value of a facet and how many findings it selects
@@ -107,6 +111,7 @@ var secFacets = []secFacet{
 	}, only: secNoCond},
 	{name: SecFacetStatus, column: secFacetColumn("status"), clear: func(f *SecFindingFilter) { f.Status = "" }, only: secNoCond},
 	{name: SecFacetBaseline, column: secFacetColumn("baseline"), clear: func(f *SecFindingFilter) { f.Baselines = nil }, only: secNoCond},
+	{name: SecFacetFix, column: func() (string, []any) { return secFixCase, []any{secfinding.NoFixHint} }, clear: func(f *SecFindingFilter) { f.Fixes = nil }, only: secDependencyOnly},
 }
 
 // SecFacetNames returns the facet ids SecFindingFacets answers, in display
@@ -266,6 +271,12 @@ type SecFindingGroup struct {
 	MaxSeverity string
 	FirstSeen   time.Time
 	LastSeen    time.Time
+	// Live marks a group holding a secret whose issuer said it still works
+	// at the last check (sec_secret_checks); such a group comes first.
+	Live bool
+	// OnlyID is the finding of a group that holds exactly one ("" otherwise),
+	// so opening the group opens that finding.
+	OnlyID string
 }
 
 // SecFindingGroupsPage is one page of groups, how many groups the filter
@@ -347,7 +358,9 @@ func (s *Store) SecFindingGroups(ctx context.Context, f SecFindingFilter, q SecG
 	where, whereArgs := secFindingWhere(f, by.only()...)
 	inner := `SELECT ` + by.rule + ` AS k_rule, ` + by.dep + ` AS k_dep, ` + by.subject + ` AS k_subject, ` + by.project + ` AS k_project,
 		MIN(category) AS cat, MIN(message) AS msg, COUNT(*) AS cnt, COUNT(DISTINCT project_root_hash) AS projects,
-		MAX(` + rank + `) AS r, MIN(severity) AS minsev, MIN(first_seen) AS fs, MAX(last_seen) AS ls
+		MAX(` + rank + `) AS r, MIN(severity) AS minsev, MIN(first_seen) AS fs, MAX(last_seen) AS ls,
+		MAX(CASE WHEN id IN (SELECT finding_id FROM sec_secret_checks WHERE verdict = 'works') THEN 1 ELSE 0 END) AS live,
+		MIN(id) AS one_id
 		FROM sec_findings` + where + ` GROUP BY ` + by.group
 	args := append(append([]any(nil), rankArgs...), whereArgs...)
 
@@ -383,8 +396,10 @@ func (s *Store) SecFindingGroups(ctx context.Context, f SecFindingFilter, q SecG
 		dir = " DESC"
 	}
 	//nolint:gosec // G202: as above; the ORDER BY column comes from the secGroupSorts whitelist and the direction is one of two literals.
-	page := `SELECT k_rule, k_dep, k_subject, k_project, cat, msg, cnt, projects, r, minsev, fs, ls FROM (` + inner + `)
-		ORDER BY ` + col + dir + `, r DESC, cnt DESC, k_rule, k_dep, k_subject, k_project LIMIT ? OFFSET ?`
+	// A group holding a secret whose issuer said it still works (lane S9)
+	// leads every order, as it does in the flat list (secLiveFirst).
+	page := `SELECT k_rule, k_dep, k_subject, k_project, cat, msg, cnt, projects, r, minsev, fs, ls, live, one_id FROM (` + inner + `)
+		ORDER BY live DESC, ` + col + dir + `, r DESC, cnt DESC, k_rule, k_dep, k_subject, k_project LIMIT ? OFFSET ?`
 	pageArgs := append(append([]any(nil), args...), limit, max(q.Offset, 0))
 	rows, err = s.db.QueryContext(ctx, page, pageArgs...)
 	if err != nil {
@@ -393,13 +408,18 @@ func (s *Store) SecFindingGroups(ctx context.Context, f SecFindingFilter, q SecG
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var g SecFindingGroup
-		var dep, r int
+		var dep, r, live int
+		var oneID string
 		var subject, minSev, first, last string
 		if err := rows.Scan(&g.RuleID, &dep, &subject, &g.ProjectRootHash, &g.Category, &g.Message, &g.Count, &g.Projects,
-			&r, &minSev, &first, &last); err != nil {
+			&r, &minSev, &first, &last, &live, &oneID); err != nil {
 			return SecFindingGroupsPage{}, fmt.Errorf("store.SecFindingGroups: %w", err)
 		}
 		g.Dependency = dep != 0
+		g.Live = live != 0
+		if g.Count == 1 {
+			g.OnlyID = oneID
+		}
 		if g.Dependency {
 			g.Evidence = subject
 		} else {

@@ -3,6 +3,7 @@ import { Button, Card, Modal, Pill } from "@/components/primitives";
 import { useApi } from "@/lib/useApi";
 import {
   IAC_INSTALL_ROUTE,
+  iacBlockedCode,
   iacEngineName,
   iacErrorText,
   iacInstallBody,
@@ -11,10 +12,16 @@ import {
   iacShownEngines,
   iacStage,
   iacStageLine,
+  kicsCovered,
   type IaCEngineRow,
   type IaCInstallResponse,
   type IaCStage,
 } from "@/lib/codeSecurityIac";
+import { runLabelWords, splitReasonCode } from "@/lib/scannerProblems";
+import { fixFor } from "@/lib/codeSecurityFixes";
+import { FixActions } from "@/components/security/FixActions";
+import { DownloadProgressLine, useDownloadWatch } from "@/components/security/DownloadProgress";
+import { KicsSelfInstall } from "@/components/security/KicsSelfInstall";
 
 // IaCInstallCard - the Code security page's IaC scanners card (components
 // security.scan.trivy and security.scan.kics, lane GATES-SEC; dashboard CLI
@@ -27,18 +34,36 @@ import {
 // security iac install --engine <id>`. The route is owner-local and an agent
 // can never give the accept (guard rule R-165). An engine that is off is
 // turned on with its switch at the top of the tab; the card then lists it.
+// The install runs in the background: the row shows its megabytes and a
+// Cancel ({engine, cancel: true} on the same route), and a cancelled one
+// says so (the engine installed before, if any, stays as it was). An
+// engine that cannot be installed says why with its fix (family engine);
+// KICS, which publishes no release programs, adds its source build in a
+// terminal, "Check again" and its off switch (components/security/
+// KicsSelfInstall), and reads "Optional" while Trivy is installed.
 //
 // Working surface: calm register, zero delight elements.
 
 const STAGE_PILL: Record<IaCStage, ["success" | "warn" | "neutral", string]> = {
+  installing: ["neutral", "Installing"],
   installed: ["success", "Installed"],
   waiting: ["warn", "Not installed"],
-  blocked: ["warn", "Install blocked"],
+  // Nothing to do here when the organization blocks the install: quiet.
+  blocked: ["neutral", "Install blocked"],
   unavailable: ["neutral", "Not installed"],
 };
 
 /** IaCEngineInstall is one engine's row and its install dialog. */
-export function IaCEngineInstall({ engine, onInstalled }: { engine: IaCEngineRow; onInstalled: () => void }) {
+export function IaCEngineInstall({
+  engine,
+  onInstalled,
+  coveredBy,
+}: {
+  engine: IaCEngineRow;
+  onInstalled: () => void;
+  /** The installed scanner that checks the same files (KICS: Trivy). */
+  coveredBy?: string;
+}) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -46,8 +71,20 @@ export function IaCEngineInstall({ engine, onInstalled }: { engine: IaCEngineRow
   const [seenPin, setSeenPin] = useState("");
   const [current, setCurrent] = useState<IaCEngineRow | undefined>(undefined);
   const name = iacEngineName(engine.driver);
-  const stage = iacStage(engine);
-  const [variant, label] = STAGE_PILL[stage];
+  const download = useDownloadWatch<IaCInstallResponse>(
+    IAC_INSTALL_ROUTE,
+    (b) => (b.engines ?? []).find((e) => e.driver === engine.driver)?.download,
+    engine.download,
+    onInstalled,
+  );
+  const stage = iacStage({ ...engine, download });
+  const blockedCode = stage === "blocked" ? iacBlockedCode(engine) : "";
+  // A blocked line ends with its reason code; it stays out of the sentence.
+  const line = splitReasonCode(iacStageLine({ ...engine, download }));
+  // A blocked engine keeps its quiet "Install blocked"; one that only waits
+  // for its install reads "Optional" while another installed scanner covers it.
+  const optional = !!coveredBy && (stage === "waiting" || stage === "unavailable");
+  const [variant, label] = optional ? (["neutral", "Optional"] as const) : STAGE_PILL[stage];
 
   async function install() {
     setBusy(true);
@@ -85,11 +122,40 @@ export function IaCEngineInstall({ engine, onInstalled }: { engine: IaCEngineRow
         <Pill variant={variant}>{label}</Pill>
         {(engine.labels ?? []).map((l) => (
           <Pill key={l} variant="neutral">
-            {l}
+            {runLabelWords(l)}
           </Pill>
         ))}
       </div>
-      <p className="m-0 break-words text-fg-3">{iacStageLine(engine)}</p>
+      {fixFor("engine", blockedCode) ? (
+        <p className="m-0 break-words text-fg-3" data-testid={`iac-blocked-${engine.driver}`}>
+          <FixActions family="engine" code={blockedCode} subject={name} onFixed={onInstalled} />
+        </p>
+      ) : optional ? (
+        <p className="m-0 break-words text-fg-3">{`${name} is not installed. ${coveredBy} is installed and checks the same files, so ${name} is optional.`}</p>
+      ) : (
+        <p className="m-0 break-words text-fg-3">
+          {line.words}
+          {line.code && <span className="ml-1.5 font-mono text-[11px]">({line.code})</span>}
+        </p>
+      )}
+      {engine.driver === "kics" && blockedCode === "no_vendor_release" && (
+        <KicsSelfInstall
+          os={engine.os}
+          dir={engine.self_build_dir}
+          unpinnedAllowed={engine.unpinned_allowed}
+          coveredBy={coveredBy}
+          onCheckAgain={onInstalled}
+          testid="iac-kics-self"
+        />
+      )}
+      <DownloadProgressLine
+        progress={download}
+        name={name}
+        route={IAC_INSTALL_ROUTE}
+        cancelExtra={{ engine: engine.driver }}
+        onCancelled={onInstalled}
+        testid={`iac-download-${engine.driver}`}
+      />
       {stage === "waiting" && (
         <Button
           variant="primary"
@@ -150,7 +216,12 @@ export function IaCInstallCardView({ data, onInstalled }: { data: IaCInstallResp
     <Card title="IaC scanners" sub="Terraform, Kubernetes and Docker checks, run by a pinned and verified Trivy or KICS (flag only)">
       <div className="space-y-3 text-[12.5px]" data-testid="iac-install-card">
         {engines.map((e) => (
-          <IaCEngineInstall key={e.driver} engine={e} onInstalled={onInstalled} />
+          <IaCEngineInstall
+            key={e.driver}
+            engine={e}
+            onInstalled={onInstalled}
+            coveredBy={e.driver === "kics" && kicsCovered(data?.engines) ? "Trivy" : undefined}
+          />
         ))}
       </div>
     </Card>

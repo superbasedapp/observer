@@ -146,7 +146,7 @@ func TestDaemonHandoffPushNow(t *testing.T) {
 			}
 			answered := false
 			if target.Use {
-				answered = daemonPushNow(context.Background(), target.Base, target.DBIdentity).Answered
+				answered = daemonPushNow(context.Background(), target).Answered
 			}
 			pushed := d != nil && d.pushes.Load() > 0
 			if pushed != tc.wantPushed || answered != tc.wantPushed {

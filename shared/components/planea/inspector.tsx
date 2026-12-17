@@ -24,7 +24,14 @@ import { Pill } from "../../primitives/Pill";
 import { SegmentedControl } from "../../primitives/SegmentedControl";
 import { VocabDefPill as VocabPill } from "../../primitives/VocabDefPill";
 import { compact, dateTime, ms } from "../../lib/displayFormat";
-import { EVAL_VERDICT, evalLabelVerdict, TRACE_SOURCE, TRACE_STATUS } from "../../lib/obsVocab";
+import {
+  EVAL_VERDICT,
+  evalLabelVerdict,
+  SPAN_CATEGORY,
+  spanCategoryOf,
+  TRACE_SOURCE,
+  TRACE_STATUS,
+} from "../../lib/obsVocab";
 import { AgentGraphSvg, type AgentGraphEdgeInput, type AgentGraphNodeInput } from "./AgentGraphSvg";
 import { KindChip } from "./chips";
 import { usePlaneAMoney } from "./money";
@@ -45,6 +52,8 @@ import type {
   PlaneACostProvenance,
   PlaneAEvalChip,
   PlaneASpan,
+  PlaneASpanContent,
+  PlaneASpanException,
   PlaneATraceHeader,
 } from "./types";
 
@@ -108,6 +117,8 @@ export function TraceInspectorView({
   contentErr,
   loadContent,
   noContent,
+  spanContent,
+  canReadContent,
 }: {
   /** Changes when a different trace is shown (resets the default span). */
   traceKey: string;
@@ -126,6 +137,13 @@ export function TraceInspectorView({
    *  captured for this span". Without it the view says only the generic
    *  reason (NO_CONTENT_REASON). */
   noContent?: ReactNode;
+  /** Each span's status message, content attributes and exception text
+   *  from the same audited content load as `content` (org; lane L-497). */
+  spanContent?: Record<string, PlaneASpanContent> | null;
+  /** Whether the viewer may run the audited content read (org:
+   *  read:content). Absent on the machine, whose content is its own and
+   *  shows inline: absent means no gate and no "not kept" claims. */
+  canReadContent?: boolean;
 }) {
   const roots = useMemo(() => {
     const ids = new Set(data.spans.map((s) => s.span_id));
@@ -236,6 +254,8 @@ export function TraceInspectorView({
               contentErr={contentErr}
               loadContent={loadContent}
               noContent={noContent}
+              spanContent={content !== null ? (spanContent?.[selected.span_id] ?? NO_SPAN_CONTENT) : undefined}
+              canReadContent={canReadContent}
             />
           )}
         </Card>
@@ -278,7 +298,7 @@ function PathStrip({
                   : "border-line-2 bg-bg-2 text-fg-2 hover:bg-bg-3"
               }`}
             >
-              {r.span.kind}: {r.span.name || "(unnamed)"}
+              {spanKindLabel(r.span)}: {r.span.name || "(unnamed)"}
             </button>
           </span>
         ))}
@@ -292,6 +312,14 @@ function PathStrip({
       )}
     </div>
   );
+}
+
+/** spanKindLabel is the kind a span's path-strip step names: what the
+ *  server read a generic span as (HTTP server, Database, ...), else its
+ *  stored kind (lane L-497; display only). */
+function spanKindLabel(s: PlaneASpan): string {
+  const category = spanCategoryOf(s.display_kind);
+  return category ? (SPAN_CATEGORY.entries[category].label ?? category) : s.kind;
 }
 
 function spanGroupKey(s: PlaneASpan): string {
@@ -513,7 +541,7 @@ function SpanNode({
           sel === span.span_id ? "bg-accent-soft text-accent" : "text-fg-2 hover:bg-bg-3"
         }`}
       >
-        <KindChip kind={span.kind} />
+        <KindChip kind={span.kind} displayKind={span.display_kind} />
         {refused ? <LiveDot tone="warn" still label="Refused by the AI gateway" className="shrink-0" /> : <StatusGlyph status={span.status} />}
         <span className="min-w-0 flex-1 truncate">{span.name || "(unnamed)"}</span>
         {refused && <GatewayRefusedChip code={refused} />}
@@ -522,19 +550,20 @@ function SpanNode({
         {evalCount > 0 && <Pill variant="neutral">{evalCount} eval{evalCount === 1 ? "" : "s"}</Pill>}
         <span className="shrink-0 text-fg-3">{compact(span.total_tokens)}</span>
         <span className="shrink-0 text-fg-3">
-          {/* A span with no model and no tokens (an agent or tool span) made
-              no model call: a dash, never "Unpriced" beside a priced child
-              (U-10). */}
+          {/* A span with nothing to price (no model, cost source, cost or
+              tokens: an agent, tool, HTTP or database span) made no model
+              call: a dash, never "Unpriced" (U-10; L-497: the org sends such
+              a span's cost as 0, not null, so spanMadeModelCall decides). */}
           {refused ? (
             <span title="The AI gateway refused the call, so no provider charged it">Not charged</span>
           ) : missed ? (
             // A model call no instrumentation recorded (L-455): unpriced,
             // never a dash that says no call was made.
             <span title="The call's model and tokens are unknown, so it is not priced">Unpriced</span>
-          ) : !span.model && !span.total_tokens && span.cost_usd == null ? (
+          ) : !spanMadeModelCall(span) ? (
             <span title="No model call on this span">-</span>
           ) : (
-            <PlaneACostCell usd={span.cost_usd} tokens={span.total_tokens} source={span.cost_source} />
+            <PlaneACostCell usd={span.cost_usd} tokens={span.total_tokens} source={span.cost_source} detail={span.cost_detail} />
           )}
         </span>
         <span className="shrink-0 text-fg-3">{ms(span.duration_ms)}</span>
@@ -576,6 +605,8 @@ function SpanDetailPanel({
   contentErr,
   loadContent,
   noContent,
+  spanContent,
+  canReadContent,
 }: {
   span: PlaneASpan;
   entries?: PlaneAContentEntry[];
@@ -585,6 +616,9 @@ function SpanDetailPanel({
   contentErr: ReactNode | null;
   loadContent: () => void;
   noContent?: ReactNode;
+  /** This span's content-gated detail once the content loaded. */
+  spanContent?: PlaneASpanContent;
+  canReadContent?: boolean;
 }) {
   const [tab, setTab] = useState<SpanTab>("overview");
   useEffect(() => setTab("overview"), [span.span_id]);
@@ -605,7 +639,20 @@ function SpanDetailPanel({
         onChange={setTab}
       />
       <div className="mt-3">
-        {tab === "overview" && <SpanOverviewTab span={span} />}
+        {tab === "overview" && (
+          <SpanOverviewTab
+            span={span}
+            reveal={{
+              loaded: contentLoaded,
+              loading: loadingContent,
+              failed: contentErr !== null,
+              load: loadContent,
+              content: spanContent,
+              gated: canReadContent !== undefined,
+              canRead: canReadContent ?? true,
+            }}
+          />
+        )}
         {tab === "content" && (
           <SpanContentTab
             entries={entries}
@@ -622,18 +669,23 @@ function SpanDetailPanel({
   );
 }
 
-function SpanOverviewTab({ span }: { span: PlaneASpan }) {
+function SpanOverviewTab({ span, reveal }: { span: PlaneASpan; reveal: SpanReveal }) {
   const money = usePlaneAMoney().text;
   const hasWedge = span.input_tokens || span.output_tokens || span.cost_usd;
   return (
     <div className="space-y-3">
+      <SpanErrorSection span={span} reveal={reveal} />
       <div>
         <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-fg-3">Overview</h4>
         <DetailRow label="Status" value={span.status} node={span.status ? <VocabPill of={TRACE_STATUS} value={span.status} /> : undefined} />
         {gatewayRefusalOf(span) && (
           <DetailRow label="AI gateway" value={gatewayRefusalSentence(gatewayRefusalOf(span))} node={<span className="text-warn">{gatewayRefusalSentence(gatewayRefusalOf(span))}</span>} />
         )}
-        <DetailRow label="Kind" value={span.kind} node={span.kind ? <KindChip kind={span.kind} /> : undefined} />
+        <DetailRow
+          label="Kind"
+          value={span.kind}
+          node={span.kind || span.display_kind ? <KindChip kind={span.kind} displayKind={span.display_kind} /> : undefined}
+        />
         <DetailRow label="Duration" value={ms(span.duration_ms)} />
         <DetailRow label="Started" value={dateTime(span.started_at)} />
         <DetailRow label="Ended" value={dateTime(span.ended_at)} />
@@ -662,6 +714,7 @@ function SpanOverviewTab({ span }: { span: PlaneASpan }) {
         <DetailRow label="Span ID" value={span.span_id} mono />
         {span.parent_span_id && <DetailRow label="Parent span ID" value={span.parent_span_id} mono />}
         {span.request_id && <DetailRow label="Request ID" value={span.request_id} mono />}
+        <SpanAttributeTable span={span} reveal={reveal} />
       </div>
       {spanMadeModelCall(span) && <PlaneACostBreakdown span={span} />}
       {Boolean(hasWedge) &&
@@ -922,6 +975,253 @@ function Timeline({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+// --- span error, exceptions and attributes (lane L-497, finding AE-1) -----
+//
+// The org's trace detail carries a span's metadata only: its error type, the
+// attributes the gateway's classifier calls operational metadata, whether a
+// status message was kept, and its exceptions' type and top frame. The
+// message, the stack and every other attribute come from the audited content
+// read (read:content; the server writes the audit row before it answers), the
+// Logs page's rule: a "Show" here runs that read, the same one the Content tab
+// runs. A value the gateway kept only as a hash is never shown, and says so.
+// The machine passes no gate (its content is its own) and its status message
+// inline.
+
+/** What the overview needs to show content-gated values. */
+interface SpanReveal {
+  /** The trace's content read has answered. */
+  loaded: boolean;
+  loading: boolean;
+  failed: boolean;
+  load: () => void;
+  /** This span's part of that answer. */
+  content?: PlaneASpanContent;
+  /** True on the org: values need the content read. */
+  gated: boolean;
+  /** The viewer may run it (read:content). */
+  canRead: boolean;
+}
+
+const NO_SPAN_CONTENT: PlaneASpanContent = { span_id: "" };
+
+/** VALUE_NOT_KEPT is what a value the gateway did not keep reads as, by its
+ *  stored state (obslog: hashed, cut). */
+const VALUE_NOT_KEPT: Record<string, string> = {
+  hashed: "Not kept: the capture setting keeps metadata only",
+  cut: "Not kept: too long to keep",
+};
+
+/** RevealControl stands in for a kept value the view has not loaded: a
+ *  Show button that runs the audited content read, or why it cannot. */
+function RevealControl({ reveal }: { reveal: SpanReveal }) {
+  if (!reveal.canRead) {
+    return <span className="text-fg-3">Kept. Seeing it needs the read:content permission.</span>;
+  }
+  if (reveal.loading) return <InlineLoading label="Loading…" />;
+  return (
+    <span className="inline-flex items-center gap-2">
+      {reveal.failed && <span className="text-danger">Couldn&apos;t load it.</span>}
+      <button
+        type="button"
+        onClick={reveal.load}
+        className="text-accent hover:underline"
+        title="Showing it is recorded in the audit log"
+      >
+        {reveal.failed ? "Try again" : "Show"}
+      </button>
+    </span>
+  );
+}
+
+/** GatedText renders one content value by its stored state: the text once
+ *  loaded, a Show control before, or why it was not kept. `state` is the
+ *  metadata's (kept, parsed, unparsed, hashed, cut, absent). */
+function GatedText({
+  state,
+  text,
+  reveal,
+  multiline,
+}: {
+  state: string | undefined;
+  text: string | undefined;
+  reveal: SpanReveal;
+  multiline?: boolean;
+}) {
+  if (state && VALUE_NOT_KEPT[state]) return <span className="text-fg-3">{VALUE_NOT_KEPT[state]}</span>;
+  if (reveal.gated && !reveal.loaded) return <RevealControl reveal={reveal} />;
+  if (!text) return <span className="text-fg-3">Not kept</span>;
+  return multiline ? (
+    <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-1 bg-bg-3 p-2 font-mono text-[11px] text-fg-1">
+      {text}
+    </pre>
+  ) : (
+    <span className="whitespace-pre-wrap break-words font-mono text-[11.5px] text-fg-1">{text}</span>
+  );
+}
+
+/** GatedRow is a label above a content value (a DetailRow would truncate). */
+function GatedRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="py-0.5 text-[12px]">
+      <div className="text-fg-3">{label}</div>
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
+
+/** SpanErrorSection is the span's error first: its type and message, then
+ *  each exception it recorded with its top frame and stack. */
+function SpanErrorSection({ span, reveal }: { span: PlaneASpan; reveal: SpanReveal }) {
+  const exceptions = span.exceptions ?? [];
+  const hasMessage = Boolean(span.has_status_message || span.status_message);
+  if (span.status !== "error" && !span.error_type && !hasMessage && exceptions.length === 0) return null;
+  const message = span.status_message ?? reveal.content?.status_message;
+  return (
+    <div className="rounded-2 border border-danger/30 bg-danger-soft/30 p-2.5">
+      <h4 className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-danger">Error</h4>
+      {span.error_type && <DetailRow label="Error type" value={span.error_type} mono />}
+      {hasMessage ? (
+        <GatedRow label="Message">
+          <GatedText state="kept" text={message} reveal={span.status_message ? { ...reveal, gated: false } : reveal} />
+        </GatedRow>
+      ) : (
+        reveal.gated &&
+        span.status === "error" && <DetailRow label="Message" value="" node={<span className="text-fg-3">None kept</span>} />
+      )}
+      {exceptions.map((x, i) => (
+        <SpanExceptionBlock key={i} x={x} content={reveal.content?.exceptions?.[i]} reveal={reveal} />
+      ))}
+      {(span.exceptions_dropped ?? 0) > 0 && (
+        <p className="mt-1 text-[11.5px] text-fg-3">
+          {span.exceptions_dropped} more exception{span.exceptions_dropped === 1 ? "" : "s"} on this span{" "}
+          {span.exceptions_dropped === 1 ? "was" : "were"} not kept.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SpanExceptionBlock({
+  x,
+  content,
+  reveal,
+}: {
+  x: PlaneASpanException;
+  content?: { message?: string; stacktrace?: string };
+  reveal: SpanReveal;
+}) {
+  const [open, setOpen] = useState(false);
+  const stackKept = x.stack_state === "parsed" || x.stack_state === "unparsed";
+  return (
+    <div className="mt-2 border-t border-danger/20 pt-2">
+      <div className="flex items-baseline justify-between gap-2 text-[12px]">
+        <span className="font-mono text-fg-1">
+          {x.type || (x.type_hashed ? "Exception type kept only as a hash" : "Exception")}
+        </span>
+        {x.time && <span className="shrink-0 text-[11px] text-fg-3">{dateTime(x.time)}</span>}
+      </div>
+      {x.top_frame && <div className="font-mono text-[11px] text-fg-2">at {x.top_frame}</div>}
+      {x.message_state && x.message_state !== "absent" && (
+        <GatedRow label="Message">
+          <GatedText state={x.message_state} text={content?.message} reveal={reveal} />
+        </GatedRow>
+      )}
+      {x.stack_state && x.stack_state !== "absent" && (
+        <GatedRow label="Stack trace">
+          {stackKept && reveal.loaded && content?.stacktrace ? (
+            <>
+              <button type="button" onClick={() => setOpen(!open)} className="text-accent hover:underline">
+                {open ? "Hide the stack trace" : "Show the stack trace"}
+              </button>
+              {open && <GatedText state={x.stack_state} text={content.stacktrace} reveal={reveal} multiline />}
+            </>
+          ) : (
+            <GatedText state={x.stack_state} text={content?.stacktrace} reveal={reveal} multiline />
+          )}
+        </GatedRow>
+      )}
+    </div>
+  );
+}
+
+/** ATTRIBUTE_SEARCH_AT is the row count from which the attribute table
+ *  offers a search box. */
+const ATTRIBUTE_SEARCH_AT = 12;
+
+function attrText(v: unknown): string {
+  if (typeof v === "string") return v;
+  if (typeof v === "number" || typeof v === "boolean") return String(v);
+  try {
+    return JSON.stringify(v);
+  } catch {
+    return String(v);
+  }
+}
+
+/** SpanAttributeTable lists the span's attributes: the metadata ones the
+ *  detail carries, then, once the audited content read answered, the
+ *  content ones; a search box when the list is long. */
+function SpanAttributeTable({ span, reveal }: { span: PlaneASpan; reveal: SpanReveal }) {
+  const [q, setQ] = useState("");
+  const rows = useMemo(() => {
+    // [key, text, not kept]: a metadata attribute stored only as a hash or
+    // cut reads as why it was not kept, never as the hash.
+    const all: [string, string, boolean][] = Object.entries(span.attributes ?? {}).map(([k, v]) => [k, attrText(v), false]);
+    for (const [k, st] of Object.entries(span.not_kept_attributes ?? {})) {
+      all.push([k, VALUE_NOT_KEPT[st] ?? "Not kept", true]);
+    }
+    if (reveal.loaded) {
+      for (const [k, v] of Object.entries(reveal.content?.attributes ?? {})) all.push([k, attrText(v), false]);
+    }
+    return all.sort((a, b) => a[0].localeCompare(b[0]));
+  }, [span.attributes, span.not_kept_attributes, reveal.loaded, reveal.content]);
+  const hidden = reveal.gated && !reveal.loaded ? (span.content_attributes ?? 0) : 0;
+  const notKept = reveal.loaded ? (reveal.content?.attributes_not_kept ?? 0) : 0;
+  if (rows.length === 0 && hidden === 0 && notKept === 0) return null;
+  const needle = q.trim().toLowerCase();
+  const shown = needle
+    ? rows.filter(([k, v]) => k.toLowerCase().includes(needle) || v.toLowerCase().includes(needle))
+    : rows;
+  return (
+    <div className="mt-1.5">
+      {rows.length >= ATTRIBUTE_SEARCH_AT && (
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search attributes"
+          aria-label="Search attributes"
+          className="mb-1.5 w-full rounded-1 border border-line-2 bg-bg-2 px-2 py-1 text-[12px] text-fg-1"
+        />
+      )}
+      {shown.length > 0 && (
+        <table className="w-full table-fixed text-[11.5px]">
+          <tbody>
+            {shown.map(([k, v, notKept]) => (
+              <tr key={k} className="border-t border-line-1 align-top">
+                <td className="w-2/5 break-all py-0.5 pr-2 font-mono text-fg-3">{k}</td>
+                <td className={notKept ? "py-0.5 text-fg-3" : "break-all py-0.5 font-mono text-fg-1"}>{v}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {needle && shown.length === 0 && <p className="text-[12px] text-fg-3">No attribute matches.</p>}
+      {hidden > 0 && (
+        <div className="mt-1 text-[12px] text-fg-3">
+          {hidden} more attribute{hidden === 1 ? "" : "s"} may hold content.{" "}
+          <RevealControl reveal={reveal} />
+        </div>
+      )}
+      {notKept > 0 && (
+        <p className="mt-1 text-[12px] text-fg-3">
+          {notKept} attribute{notKept === 1 ? " was" : "s were"} kept only as a hash and {notKept === 1 ? "is" : "are"} not shown.
+        </p>
+      )}
     </div>
   );
 }

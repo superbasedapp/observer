@@ -136,15 +136,15 @@ func importLabels(p paths, pk, reviewer, in string) error {
 
 // Corpus and Method are the strings every recorded figure carries.
 const (
-	CorpusName = "jsp7-50 + 10 Java and C# web applications (SEC-G5) + this repository at 1909234af (scripts/seccorpus/corpus/repos.tsv)"
-	MethodName = "two independent agents (labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus"
+	CorpusName = "jsp7-50 + 10 Java and C# web applications (SEC-G5) + 10 Ruby, PHP and Kotlin applications (M3L-2) + 33 applications picked for the rules with no result (S3) + this repository at 1909234af, scanned with Opengrep 2.1.0 (scripts/seccorpus/corpus/repos.tsv)"
+	MethodName = "two independent AI reviewers (separate agents that never saw each other's labels; labellers.tsv, batches.tsv) label every selected result (all when at most 60, else a seeded sample of 60, and all of a rule in the labelset's full list; P-047, P-077, JSP-8); true only when both agree; ecosystem exclusions per internal/seccorpus"
 	// MethodOnePass replaces MethodName when the two passes agree on every
 	// verdict and reason code and the second is not attested isolated
 	// (secrulepack.Passes.OneEffectivePass, lane SEC-G4 audit finding 1).
 	// MethodPending replaces both while side-b labels are pending (measure
 	// -second-pass-pending, lane SEC-G5).
-	MethodPending = "ONE labelling pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus"
-	MethodOnePass = "ONE effective labelling pass: two agent passes (labellers.tsv, batches.tsv) agreed on every verdict and reason code and were not shown independent, so no inter-rater agreement is claimed; every selected result labelled (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus"
+	MethodPending = "ONE AI reviewer pass so far: side a labelled every selected result (labellers.tsv, batches.tsv); the side-b batches are prepared in batches.tsv and await their attested relabel, so no rule may block; all results when at most 60, else a seeded sample of 60 (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus"
+	MethodOnePass = "ONE effective labelling pass: two AI reviewer passes (labellers.tsv, batches.tsv) agreed on every verdict and reason code and were not shown independent, so no inter-rater agreement is claimed; every selected result labelled (P-047, P-077, JSP-8); ecosystem exclusions per internal/seccorpus"
 )
 
 // loadMeasurement measures the committed candidates and labels; every
@@ -218,12 +218,26 @@ func measureWith(p paths, secondPassPending bool) error {
 	case m.OneEffectivePass:
 		method = MethodOnePass
 	}
+	rewritten, err := readRewritten(p)
+	if err != nil {
+		return err
+	}
 	err = editManifest(p, func(man *secrulepack.Manifest) error {
+		known := map[string]bool{}
 		for i := range man.Rules {
 			r := &man.Rules[i]
+			known[r.ID] = true
+			if _, ok := rewritten[r.ID]; ok {
+				// The labels judged the old rule text: no figure, and an
+				// earlier spot-check checked a figure that is gone.
+				r.Precision, r.OperatorSpotcheck, r.Blocking = nil, nil, false
+				continue
+			}
 			f, ok := figs[r.ID]
 			if !ok {
-				r.Precision = nil
+				// No labelled result: no figure, and a spot-check of the
+				// figure that is gone goes with it.
+				r.Precision, r.OperatorSpotcheck, r.Blocking = nil, nil, false
 				continue
 			}
 			prec := &secrulepack.Precision{
@@ -243,6 +257,11 @@ func measureWith(p paths, secondPassPending bool) error {
 				r.OperatorSpotcheck, r.Blocking = nil, false
 			}
 			r.Precision = prec
+		}
+		for id := range rewritten {
+			if !known[id] {
+				return fmt.Errorf("measure: %s names %s, which is not in the pack", rewrittenFile, id)
+			}
 		}
 		return nil
 	})
@@ -611,12 +630,18 @@ func record(p paths, date, reviewer string) error {
 	for _, t := range tallies {
 		by[t.Rule] = t
 	}
+	rewritten, err := readRewritten(p)
+	if err != nil {
+		return err
+	}
 	var blocking []string
 	err = editManifest(p, func(man *secrulepack.Manifest) error {
 		for i := range man.Rules {
 			r := &man.Rules[i]
 			t, ok := by[r.ID]
-			if !ok {
+			if _, gone := rewritten[r.ID]; !ok || gone {
+				// A rewritten rule has no figure to check: its sampled
+				// rows audited the old rule's labels (reported, not kept).
 				continue
 			}
 			if err := checkSpotcheckSize(*r, t); err != nil {

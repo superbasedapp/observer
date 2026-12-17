@@ -94,6 +94,12 @@ type Deps struct {
 	// (secdepdetail.ErrDatabaseNotInstalled, ErrRecordNotFound). Nil leaves
 	// fixed_version out. The record's prose is never read into the answer.
 	LookupRecord func(ecosystem, id string) ([]byte, error)
+	// LookupPackage returns the ids of the local database's records that
+	// name a package (osvdb.PackageLookup): fixed_version then clears every
+	// known advisory of the package, not only the finding's own. Nil reads
+	// the finding's own advisories and the other listed findings of the
+	// same package only.
+	LookupPackage func(ecosystem, name string) ([]string, error)
 	// Enrich supplies reach, kev and epss per finding (nil: absent).
 	Enrich Enricher
 }
@@ -153,8 +159,9 @@ type FindingOut struct {
 	// Confidence is the finding's detection confidence (an enum).
 	Confidence string `json:"confidence,omitempty"`
 	// Package, Version and FixedVersion are a dependency finding's package
-	// name, installed version and the smallest fixed version one upgrade can
-	// move to (view time, from the lockfile and the local OSV database; never
+	// name, installed version and the smallest version that clears it and
+	// every other known advisory of the package (view time, from the
+	// lockfile, the other open findings and the local OSV database; never
 	// advisory prose). Direct and Dev are nil when the lockfile does not say.
 	Package      string `json:"package,omitempty"`
 	Version      string `json:"version,omitempty"`
@@ -231,6 +238,7 @@ func (d Deps) summarize(ctx context.Context, root string, fs []secfinding.Findin
 	if len(fs) > maxRanked {
 		fs, out.Truncated = fs[:maxRanked], true
 	}
+	deps.group(ctx, fs)
 	if d.Enrich == nil && len(fs) > maxFindings {
 		// Nothing to rank on: the first maxFindings are the answer.
 		fs, out.Truncated = fs[:maxFindings], true

@@ -24,7 +24,7 @@ const usage = `usage:
   vendorsign sign           -key FILE ARCHIVE...
   vendorsign manifest       -key FILE -dir DIR -version vX.Y.Z -channel stable -out FILE
   vendorsign index          -key FILE -dir DIR -version vX.Y.Z
-  vendorsign secindex       -kind security.malicious_packages -key FILE (-osv-export DIR | -osv DIR) -state DIR -out DIR
+  vendorsign secindex       -kind security.malicious_packages|security.hijacked_versions -key FILE (-osv-export DIR | -osv DIR) -state DIR -out DIR
                             [-min-reports N] [-source-url URL] [-manifest-version N] [-reissue-hours 20]
   vendorsign secindex       -kind security.popular_names -key FILE -popular eco=FILE... -source TEXT -license SPDX
                             -source-url URL -state DIR -out DIR [-min-names N] [-manifest-version N] [-reissue-hours 20]
@@ -40,6 +40,8 @@ const usage = `usage:
                             [-manifest-version N] [-reissue-hours 20]
   vendorsign epss           -key FILE -in FILE -state DIR -out DIR [-osv DIR]... [-source-url URL]
                             [-min-rows 100000] [-manifest-version N] [-reissue-hours 20]
+  vendorsign affectedfn     -key FILE -in FILE -state DIR -out DIR [-source-url URL]
+                            [-manifest-version N] [-reissue-hours 20]
   vendorsign engine         -key FILE -out DIR -manifest-version N [-epoch N] [-valid-days N] [-revocation] [-revoke SHA256]... ENTRY.json...
   vendorsign sandboximage   -oci FILE -packages DIR -recipe FILE -repository R -version X.Y.Z -min-version X.Y.Z
                             -commit SHA -base REF@sha256:... -source-date-epoch N -out DIR
@@ -84,6 +86,8 @@ func run(args []string, out *os.File) error {
 		return runKEV(args[1:], out)
 	case "epss":
 		return runEPSS(args[1:], out)
+	case "affectedfn":
+		return runAffectedFn(args[1:], out)
 	case "engine":
 		return runEngine(args[1:], out)
 	case "sandboximage":

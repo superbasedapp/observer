@@ -22,6 +22,44 @@ const MaxLaunchJSON = 256 << 10
 // the longest address to it.
 const MaxLaunchTargetBytes = 512
 
+// MaxTargets is the most local addresses one penetration test takes (for
+// example the front end, the API and the admin app of one project). It is the
+// ONE place the limit lives: the eligibility rules, the prompt, the plan (which
+// hands it to the web form as max_targets) and the tests all read it, so the
+// limit is changed here and nowhere else. It is a constant and not a setting on
+// purpose: every address is also in the prompt, the helper's configuration and
+// the confirmation the developer reads in full, and a setting would put a
+// second number in each of them. TestPromptBudget holds the largest prompt of
+// MaxTargets addresses to the prompt's pin.
+const MaxTargets = 3
+
+// MaxSeveralTargetBytes is the longest address (as Target.String() writes it) a
+// run of several addresses accepts. Each address stands in the prompt twice (the
+// list and its start line) and in the confirmation, so a longer one would pass
+// the argument cap with the other sections at their caps; one address keeps its
+// own, wider bound (MaxLaunchTargetBytes).
+const MaxSeveralTargetBytes = 160
+
+// MaxTargetNameRunes is the longest name of an address.
+const MaxTargetNameRunes = 24
+
+// TooManyTargetsWords says, in plain words, why a pen test takes at most
+// MaxTargets addresses. The refusal of a longer list carries it, and the plan
+// hands it to the form, so the person reads the reason at the point they try to
+// add one more. The number in it is written from MaxTargets, so the words
+// cannot disagree with the limit.
+var TooManyTargetsWords = fmt.Sprintf("A pen test covers up to %s local addresses of one project (for example its front end, its API and its admin app). The limit is there because every address shares one time box and one request budget, so each extra address thins the testing of the others, and because you confirm every address by name before the run starts and the confirmation has to stay short enough to read in full. To test another address, run a second pen test for it.", numberWord(MaxTargets))
+
+// numberWord writes a small count as an English word for the plain-words
+// reasons; a count beyond the table is written in digits.
+func numberWord(n int) string {
+	words := []string{"no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"}
+	if n >= 0 && n < len(words) {
+		return words[n]
+	}
+	return strconv.Itoa(n)
+}
+
 // ErrNotLoopback is the refusal of a target whose host is not a loopback
 // literal or "localhost".
 var ErrNotLoopback = errors.New("secassess: the target must be localhost, 127.0.0.0/8 or ::1")
@@ -107,6 +145,153 @@ func ParseTarget(raw string) (Target, error) {
 		return Target{}, fmt.Errorf("secassess: %q is not an absolute path", path)
 	}
 	return Target{Scheme: scheme, Host: host, Port: port, Path: path, RawQuery: u.RawQuery}, nil
+}
+
+// AddressInput is one address as the person typed it: the name they gave it
+// ("" takes a default) and the URL.
+type AddressInput struct {
+	Name string
+	URL  string
+}
+
+// NamedTarget is one address of a run with the name it is shown by.
+type NamedTarget struct {
+	Name   string
+	Target Target
+}
+
+// DefaultTargetName is the name an address that has none gets: "address 1",
+// "address 2" (the position, counted from 1).
+func DefaultTargetName(position int) string {
+	return "address " + strconv.Itoa(position)
+}
+
+// CleanTargetName makes a name safe to show, to store and to place in the
+// prompt: letters, digits, space, dot, underscore and dash only, a single space
+// between words, at most MaxTargetNameRunes characters. Anything else is
+// dropped, not replaced; a name with nothing left is "".
+func CleanTargetName(raw string) string {
+	var b strings.Builder
+	space := false
+	n := 0
+	for _, r := range raw {
+		switch {
+		case r == ' ' || r == '\t':
+			space = b.Len() > 0
+			continue
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '_', r == '-':
+		default:
+			continue
+		}
+		if n >= MaxTargetNameRunes {
+			break
+		}
+		if space {
+			if n+1 >= MaxTargetNameRunes {
+				break
+			}
+			b.WriteByte(' ')
+			n++
+			space = false
+		}
+		b.WriteRune(r)
+		n++
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// The typed refusals of ParseTargets.
+var (
+	// ErrTooManyTargets: more addresses than MaxTargets.
+	ErrTooManyTargets = errors.New("secassess: more addresses than a pen test takes")
+	// ErrTargetsConflict: two addresses share a port or a name, or they mix
+	// loopback families.
+	ErrTargetsConflict = errors.New("secassess: the addresses conflict")
+)
+
+// targetFamily is the loopback family of a host: "ipv6" for an IPv6 literal,
+// "ipv4" for localhost and every IPv4 loopback address.
+func targetFamily(host string) string {
+	if strings.Contains(host, ":") {
+		if a, err := netip.ParseAddr(host); err == nil && a.Unmap().Is4() {
+			return "ipv4"
+		}
+		return "ipv6"
+	}
+	return "ipv4"
+}
+
+// ParseTargets validates a person's list of addresses: at least one and at most
+// MaxTargets, each a loopback http(s) address with an explicit port (ParseTarget's
+// rules), no two on the same port, all in one loopback family, and every name
+// different. An address without a name takes its position's default. The first
+// address is the primary: the one the single-address fields of a run, the
+// finding's target and the retest keep reading. An error is ErrTooManyTargets,
+// ErrTargetsConflict, or the first address's own parse error naming its
+// position when there are several.
+func ParseTargets(in []AddressInput) ([]NamedTarget, error) {
+	if len(in) == 0 {
+		return nil, errors.New("secassess: no target URL")
+	}
+	if len(in) > MaxTargets {
+		return nil, fmt.Errorf("%w (%d, at most %d)", ErrTooManyTargets, len(in), MaxTargets)
+	}
+	out := make([]NamedTarget, 0, len(in))
+	for i, a := range in {
+		t, err := ParseTarget(a.URL)
+		if err != nil {
+			if len(in) > 1 {
+				return nil, fmt.Errorf("address %d: %w", i+1, err)
+			}
+			return nil, err
+		}
+		if len(in) > 1 && len(t.String()) > MaxSeveralTargetBytes {
+			return nil, fmt.Errorf("address %d: the address is over %d characters", i+1, MaxSeveralTargetBytes)
+		}
+		name := CleanTargetName(a.Name)
+		if name == "" {
+			name = DefaultTargetName(i + 1)
+		}
+		out = append(out, NamedTarget{Name: name, Target: t})
+	}
+	for i := range out {
+		for j := range out[:i] {
+			switch {
+			case out[i].Target.Port == out[j].Target.Port:
+				return nil, fmt.Errorf("%w: %s and %s are both on port %s", ErrTargetsConflict, out[j].Name, out[i].Name, out[i].Target.Port)
+			case strings.EqualFold(out[i].Name, out[j].Name):
+				return nil, fmt.Errorf("%w: two addresses are named %s", ErrTargetsConflict, out[i].Name)
+			case targetFamily(out[i].Target.Host) != targetFamily(out[j].Target.Host):
+				return nil, fmt.Errorf("%w: %s and %s use different loopback families (IPv4 and IPv6)", ErrTargetsConflict, out[j].Name, out[i].Name)
+			}
+		}
+	}
+	return out, nil
+}
+
+// ConfirmText is what the person confirms for a list of addresses: for one the
+// address itself (as it always was), for several every address by name, in
+// order: "frontend: http://localhost:3000/; API: http://localhost:4000/". The
+// plan hands it to the form and the launch compares the echo with it, so a
+// person confirms every address they saw.
+func ConfirmText(ts []NamedTarget) string {
+	if len(ts) == 1 {
+		return ts[0].Target.String()
+	}
+	parts := make([]string, len(ts))
+	for i, t := range ts {
+		parts[i] = t.Name + ": " + t.Target.String()
+	}
+	return strings.Join(parts, "; ")
+}
+
+// TargetNames returns the names of the addresses, in order.
+func TargetNames(ts []NamedTarget) []string {
+	out := make([]string, len(ts))
+	for i, t := range ts {
+		out[i] = t.Name
+	}
+	return out
 }
 
 // PortNumber is the port as an int (ParseTarget guarantees it parses).

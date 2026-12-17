@@ -316,7 +316,7 @@ func newMCPRelayEnableCmd() *cobra.Command {
 			} else {
 				out("mcp-relay: remote forwarding OFF (%s)", remote.Reason)
 			}
-			out("mcp-relay: projected %d client config(s), %d failed; restart the daemon (observer service restart: route OFF -> stop -> relaunch -> route ON) to bind the relay seams", changed, failed)
+			out("mcp-relay: projected %d client config(s), %d failed; restart the daemon (`observer restart`) to bind the relay seams", changed, failed)
 			if failed > 0 {
 				return errors.New("mcp-relay enable: some client configs were not projected (see above)")
 			}
@@ -389,7 +389,7 @@ func newMCPRelayDisableCmd() *cobra.Command {
 			if err := runMCPRelayRestore(cmd, configPath); err != nil {
 				return err
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), "mcp-relay: restart the daemon (observer service restart, which takes the proxy routes off first) to unbind the seams")
+			fmt.Fprintln(cmd.OutOrStdout(), "mcp-relay: restart the daemon (`observer restart`) to unbind the seams")
 			return nil
 		},
 	}

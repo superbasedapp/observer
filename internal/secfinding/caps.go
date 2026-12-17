@@ -90,3 +90,17 @@ func Normalize(f Finding) Finding {
 func NeverPreExisting(c Category) bool {
 	return c == policy.FindingSecret || c == policy.FindingMaliciousPackage
 }
+
+// Article returns the indefinite article ("a" or "an") for a noun phrase
+// in a finding message: "an" before a vowel letter and before "npm" (said
+// "en-pee-em"), "a" otherwise.
+func Article(phrase string) string {
+	p := strings.ToLower(strings.TrimSpace(phrase))
+	if strings.HasPrefix(p, "npm") {
+		return "an"
+	}
+	if p != "" && strings.ContainsRune("aeiou", rune(p[0])) {
+		return "an"
+	}
+	return "a"
+}

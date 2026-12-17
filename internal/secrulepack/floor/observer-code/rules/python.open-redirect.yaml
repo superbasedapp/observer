@@ -19,16 +19,115 @@ rules:
     pattern-sanitizers:
       - pattern: url_for(...)
       - pattern: reverse(...)
+      - pattern: reverse_lazy(...)
       - pattern: urllib.parse.quote(...)
       - pattern: quote(...)
       - pattern: int(...)
+      # A Django form or a REST framework serializer built over the whole
+      # request mapping: the code reads the objects it validated, not the
+      # request's text.
+      - patterns:
+          - pattern-either:
+              - pattern: $FORM(..., request.$MAP, ...)
+              - pattern: $FORM(..., $KW=request.$MAP, ...)
+              - pattern: $FORM(..., self.request.$MAP, ...)
+              - pattern: $FORM(..., $KW=self.request.$MAP, ...)
+          - metavariable-regex:
+              metavariable: $MAP
+              regex: ^(GET|POST|FILES|data|query_params)$
+          - metavariable-regex:
+              metavariable: $FORM
+              regex: ^(.*[._])?([A-Z]\w*(Form|FormSet|Serializer|FilterSet)|form|form_class|get_form|serializer|serializer_class|get_serializer)$
+      # A model's own canonical address (Django's get_absolute_url) names a
+      # page of this site, whatever object the request picked.
+      - pattern: $OBJ.get_absolute_url()
+      # A target built on a fixed site path or a fixed host: the request
+      # value can only change the path or the query string, never the host.
       - patterns:
           - pattern-either:
               - pattern: '"$LIT" + $X'
               - pattern: '"$LIT" + $X + $Y'
+              - pattern: '"$LIT" % $X'
+              - pattern: '"$LIT".format(...)'
           - metavariable-regex:
               metavariable: $LIT
-              regex: ^(https?://[^/?#]+[/?#]|/[^/\\])
+              regex: ^(https?://[^/?#{%]+[/?#]|/[^/\\{%])
+      - patterns:
+          - pattern: f"$LIT{...}"
+          - metavariable-regex:
+              metavariable: $LIT
+              regex: ^(https?://[^/?#{]+[/?#]|/[^/\\{])
+      # Django's own redirect check, or a helper named for one (is_safe_url,
+      # safe_for_redirect, url_is_allowed; a name such as is_unsafe_url or
+      # not_allowed_url does not count). A value tested by it in an if
+      # statement, a conditional expression or an assert, or whose check
+      # result is kept in a variable, is checked in that statement and in
+      # the code after it.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if <... $CHECK($X, ...) ...>:
+                      ...
+                  ...
+              - pattern-inside: |
+                  if <... $CHECK(url=$X, ...) ...>:
+                      ...
+                  ...
+              - pattern-inside: |
+                  $OK = <... $CHECK($X, ...) ...>
+                  ...
+              - pattern-inside: |
+                  $OK = <... $CHECK(url=$X, ...) ...>
+                  ...
+              - pattern-inside: |
+                  assert <... $CHECK($X, ...) ...>
+                  ...
+              - pattern-inside: $A if <... $CHECK($X, ...) ...> else $B
+              - pattern-inside: $A if <... $CHECK(url=$X, ...) ...> else $B
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^([\w.]*\.)?_*((is|has|check|ensure|verify|get|make)_)*((safe|allowed|valid|trusted|permitted|whitelisted|allowlisted)_(\w+_)?(url|redirect|next|return|path|host|location|target|dest|destination|uri)(_\w+)?|(\w+_)?(url|redirect|next|return|path|host|location|target|dest|destination|uri)_(is_|has_|are_)?(safe|allowed|valid|trusted|permitted|whitelisted|allowlisted)(_\w+)?)$
+          - pattern: $X
+      # A value that starts as this site's own path, is extended in one
+      # branch and checked there (the check sits in a nested if): after that
+      # branch it is either the site's path or the checked value.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $X = $INIT
+                  ...
+                  if $C:
+                      ...
+                      if <... $CHECK($X, ...) ...>:
+                          ...
+                  ...
+              - pattern-inside: |
+                  $X = $INIT
+                  ...
+                  if $C:
+                      ...
+                      if <... $CHECK(url=$X, ...) ...>:
+                          ...
+                  ...
+          - metavariable-regex:
+              metavariable: $INIT
+              regex: ^((self\.)?request\.(path|path_info|get_full_path\(\))$|(reverse|url_for)\(|"|')
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^([\w.]*\.)?_*((is|has|check|ensure|verify|get|make)_)*((safe|allowed|valid|trusted|permitted|whitelisted|allowlisted)_(\w+_)?(url|redirect|next|return|path|host|location|target|dest|destination|uri)(_\w+)?|(\w+_)?(url|redirect|next|return|path|host|location|target|dest|destination|uri)_(is_|has_|are_)?(safe|allowed|valid|trusted|permitted|whitelisted|allowlisted)(_\w+)?)$
+          - pattern: $X
+      # A helper of that kind that returns the checked target, or a fallback
+      # (the call's value is used, not tested in a condition).
+      - patterns:
+          - pattern-either:
+              - pattern-inside: $V = $CHECK(...)
+              - pattern-inside: return $CHECK(...)
+              - pattern-inside: $F(..., $CHECK(...), ...)
+              - pattern-inside: $F(..., $K=$CHECK(...), ...)
+          - pattern: $CHECK(...)
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^([\w.]*\.)?_*((is|has|check|ensure|verify|get|make)_)*((safe|allowed|valid|trusted|permitted|whitelisted|allowlisted)_(\w+_)?(url|redirect|next|return|path|host|location|target|dest|destination|uri)(_\w+)?|(\w+_)?(url|redirect|next|return|path|host|location|target|dest|destination|uri)_(is_|has_|are_)?(safe|allowed|valid|trusted|permitted|whitelisted|allowlisted)(_\w+)?)$
     pattern-sinks:
       - patterns:
           - pattern-either:

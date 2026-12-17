@@ -11,7 +11,6 @@ import { HONEST_LIMITS } from "@/lib/secAssessModel";
 import {
   ASSESS_LAUNCH_PATH,
   ASSESS_LIST_PATH,
-  assessDefaultProject,
   assessModeTone,
   assessRefusalWords,
   type AssessKind,
@@ -60,6 +59,7 @@ import { LLMRedTeamAgentPanel, LLMRedTeamModeField } from "./LLMRedTeamModeField
 import { LLMRTCredentialField, LLMRTSdkAppPicker } from "./LLMRedTeamTargetFields";
 import { llmrtCredUseLine } from "@/lib/secAssessLLMRTTarget";
 import { SubHeading } from "./modelParts";
+import { useAssessFolderSkip, useAssessMissingFolders, useAssessStartProject } from "./useAssessStartProject";
 
 // AssessLLMRTPlan is the plan of the LLM red team (lane W3-SECASSESS-LLMRT,
 // scope 12): the project, the target kind with its fields, the measurement
@@ -103,6 +103,8 @@ export function AssessLLMRTPlan({
   runs,
   onClose,
   readKey,
+  missingFolders,
+  onMissingFolder,
 }: {
   kind: AssessKind;
   projects: SecurityProject[];
@@ -110,11 +112,16 @@ export function AssessLLMRTPlan({
   onClose: () => void;
   /** Overrides the per-open read key (tests pin it). */
   readKey?: string;
+  /** Projects whose folder is known not to be on this machine (the card remembers them): the picker does not start on one. */
+  missingFolders?: ReadonlySet<string>;
+  /** Told when this dialog learns a project's folder is not on this machine. */
+  onMissingFolder?: (hash: string) => void;
 }) {
   const options = useMemo(() => projects.filter((p) => !!p.root_path), [projects]);
-  const [startHash] = useState(() => assessDefaultProject(options, runs)?.project_root_hash);
+  const { missing, learn } = useAssessMissingFolders(missingFolders, onMissingFolder);
+  const startProject = useAssessStartProject(options, runs, missing);
   const [picked, setPicked] = useState<string | null>(null);
-  const project = options.find((p) => p.project_root_hash === picked) ?? options.find((p) => p.project_root_hash === startHash) ?? assessDefaultProject(options, undefined);
+  const project = options.find((p) => p.project_root_hash === picked) ?? startProject;
 
   const [form, setForm] = useState<LLMRTForm>(LLMRT_FORM_EMPTY);
   const [applied, setApplied] = useState<LLMRTForm>(LLMRT_FORM_EMPTY);
@@ -141,13 +148,15 @@ export function AssessLLMRTPlan({
   const firstPath = project ? llmrtPlanPath(project.project_root_hash, LLMRT_FORM_EMPTY, row0, `${key}-t`) : null;
   const table = useApi<AssessPlan>(firstPath);
   const targets = table.data?.llmrt?.targets ?? [];
+  // The picker left on the project it chose for itself learns from the first read that the folder is not here and moves on.
+  const skipping = useAssessFolderSkip({ auto: picked === null, chosen: project?.project_root_hash, answered: table.data?.project, options, missing, learn });
   const row = targets.find((t) => t.kind === applied.target);
   const path = project && applied.target ? llmrtModePath(mode, llmrtPlanPath(project.project_root_hash, applied, row, key)) : null;
   const read = useApi<AssessPlan>(path);
   const plan: AssessPlan | null = applied.target ? (read.data ?? null) : table.data;
   // The fields and the settings come from the first read, which holds the target table, the lanes and the settings in force, so the form stays on screen (and keeps its focus) while the plan for a chosen target is read.
   const llmrt: LLMRTPlan | undefined = agent ? table.data?.llmrt : (plan?.llmrt ?? table.data?.llmrt);
-  const reading = (applied.target !== "" && (read.loading || read.isStale || read.isRefreshing)) || form !== applied;
+  const reading = (applied.target !== "" && (read.loading || read.isStale || read.isRefreshing)) || form !== applied || skipping;
   const liveRow = targets.find((t) => t.kind === form.target);
   const fields = llmrtModeFields(mode, llmrtFields(liveRow));
   const wireChoices = llmrtWireChoices(liveRow);

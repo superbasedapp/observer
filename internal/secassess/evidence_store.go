@@ -30,7 +30,7 @@ func StoredProbe(r ProbeRecord, redact func(string) string) ProbeRecord {
 	r.V = 0
 	r.ID, r.TS, r.Role, r.WSTG = clean(r.ID, 12), clean(r.TS, 40), clean(r.Role, 10), clean(r.WSTG, 8)
 	r.Method, r.Refused = clean(r.Method, 16), clean(r.Refused, 20)
-	r.Replay = clean(r.Replay, 48)
+	r.Replay, r.Origin = clean(r.Replay, 48), clean(r.Origin, 64)
 	r.Account, r.Note = clean(r.Account, capStoredLabel), clean(r.Note, capStoredText)
 	r.Path, r.RedirectTo = clean(r.Path, capStoredPath), clean(r.RedirectTo, capStoredPath)
 	r.Error = clean(r.Error, capStoredText)

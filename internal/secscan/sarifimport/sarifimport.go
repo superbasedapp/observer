@@ -20,6 +20,11 @@ const DriverID = "sarif-import"
 // ComponentID is the catalog row that owns the driver.
 const ComponentID = "security.scan." + DriverID
 
+// OwnPack is the rule pack of a finding the assessments' own import recorded
+// (Input.OwnWords). The Findings tab reads it to say the finding came from an
+// Observer assessment rather than from an imported file.
+const OwnPack = secfinding.AssessmentPack
+
 // LineageMethod names the lineage inference on each finding.
 const LineageMethod = "sarifimport.lineage.v1"
 
@@ -55,6 +60,12 @@ var ErrUnknownTool = errors.New("sarifimport: unknown tool (see the picker)")
 // whether there is one.
 type LineageFunc func(rel string) (secfinding.Lineage, bool)
 
+// ContextFunc returns the second identity of a finding at lines start..end of
+// rel (a project-relative, slash-separated path): secfinding.ContextKey over
+// the file's lines, or "" when the file cannot be read or the lines are too
+// short or common to say where the finding is.
+type ContextFunc func(rel string, start, end int) string
+
 // Input is one import.
 type Input struct {
 	// Data is the SARIF file's bytes (at most sarif.MaxBytes; the decoder
@@ -66,6 +77,10 @@ type Input struct {
 	ProjectRootHash string
 	// Lineage may be nil: no lineage is attached.
 	Lineage LineageFunc
+	// Context may be nil: no second identity is attached. It returns the
+	// context key (secfinding.ContextKey) of the flagged lines of one file, or
+	// "" when it cannot say (the caller reads the file; the import never does).
+	Context ContextFunc
 	// KeepAll lifts the result caps (sarif.MaxResults, sarif.MaxRules,
 	// sarif.MaxRuns and the sarif-import row's MaxResults): every result of the
 	// file is mapped and recorded, and the file stays bounded by sarif.MaxBytes
@@ -73,6 +88,13 @@ type Input struct {
 	// box assessment's findings.sarif after PrepareSARIF), never for a file a
 	// person or another tool produced: the zero value keeps every cap.
 	KeepAll bool
+	// OwnWords says the file is one Observer derived itself from a model it checked
+	// (the assessments' own import): each result's message is Observer's own
+	// words from closed tables, so it is kept as the finding's title and the rule
+	// pack says the finding came from an assessment (OwnPack). A file a person
+	// uploads or names on the command line never sets it: its message is the
+	// producing tool's text and is replaced by the generic line.
+	OwnWords bool
 }
 
 // rootBaseIDs are the uriBaseId values read as the project root; any other
@@ -156,29 +178,9 @@ func Import(in Input) (secscan.Result, error) {
 		rules := ruleTags(run.Tool.Rules)
 		tagged := map[string]bool{}
 		for _, r := range run.Results {
-			id := r.RuleID
-			if id == "" && r.RuleIndex >= 0 && r.RuleIndex < len(run.Tool.Rules) {
-				id = run.Tool.Rules[r.RuleIndex].ID
-			}
-			if id == "" {
-				skipped = append(skipped, secscan.Skip{Reason: "bad_rule_id"})
-				continue
-			}
-			if len(r.Locations) == 0 {
-				skipped = append(skipped, secscan.Skip{Reason: "no_location"})
-				continue
-			}
-			l := r.Locations[0]
-			if _, why := StrictLocation(l.URI, l.URIBaseID, in.ProjectRoot); why != "" {
+			id, l, why := screenResult(run, r, in)
+			if why != "" {
 				skipped = append(skipped, secscan.Skip{Reason: why})
-				continue
-			}
-			sl, el := l.StartLine, l.EndLine
-			if el == 0 {
-				el = sl
-			}
-			if sl < 0 || sl > maxLine || el < sl || el > maxLine {
-				skipped = append(skipped, secscan.Skip{Reason: "line_out_of_range"})
 				continue
 			}
 			r.RuleID, r.RuleIndex = in.Tool+"/"+id, -1
@@ -186,12 +188,12 @@ func Import(in Input) (secscan.Result, error) {
 				tagged[r.RuleID] = true
 				kept.Tool.Rules = append(kept.Tool.Rules, sarif.Rule{ID: r.RuleID, Tags: tags})
 			}
-			r.Locations = []sarif.Location{{URI: l.URI, StartLine: sl, EndLine: el}}
+			r.Locations = []sarif.Location{l}
 			kept.Results = append(kept.Results, r)
 		}
 		fs, cov := secscan.Adapt(row, kept, secscan.AdaptOptions{
 			ProjectRoot: in.ProjectRoot, ProjectRootHash: in.ProjectRootHash, Scope: policy.FindingScopeManual,
-			Engine: res.Engine, KeepAll: in.KeepAll,
+			Engine: res.Engine, KeepAll: in.KeepAll, ResultMessage: in.OwnWords,
 		})
 		skipped = append(skipped, cov.Skipped...)
 		truncated = truncated || cov.Truncated
@@ -200,34 +202,13 @@ func Import(in Input) (secscan.Result, error) {
 				truncated = true
 				break
 			}
-			f.Rule.Pack = DriverID
-			f.Message = "Imported from " + in.Tool + " SARIF, rule " + f.Rule.ID
-			// The lineage match is by file, not by line: an AI edit of the
-			// file says nothing about who wrote the flagged line, so the
-			// class stays unknown and the org rollup never counts an import
-			// as agent-introduced (audit finding 3). The lineage is attached
-			// for the reader to follow.
-			f.Attribution = secfinding.InferredAttribution{Class: policy.FindingAttributionUnknown, Method: LineageMethod, Confidence: policy.FindingConfidenceLow}
-			if in.Lineage != nil {
-				if lin, ok := in.Lineage(f.Location.RelPath); ok {
-					f.Lineage = lin
-				}
-			}
+			f = importedFinding(f, in)
 			files[f.Location.RelPath] = true
 			res.Findings = append(res.Findings, secfinding.Normalize(f))
 		}
 	}
 	res.Coverage = secscan.Coverage{Skipped: skipped, Truncated: truncated, FilesScanned: len(files)}
-	switch {
-	case len(res.Findings) > 0:
-		res.Coverage.Outcome = secscan.OutcomeFindings
-	case results == 0:
-		// An empty file proves nothing: the tool may not have run, may have
-		// scanned nothing, or may have been pointed elsewhere.
-		res.Coverage.Outcome, res.Coverage.Reason = secscan.OutcomeUnknown, "empty_import"
-	default:
-		res.Coverage.Outcome, res.Coverage.Reason = secscan.OutcomeUnknown, "results_refused"
-	}
+	res.Coverage.Outcome, res.Coverage.Reason = importOutcome(len(res.Findings), results)
 	res.Coverage.Notes = []string{"Imported from a SARIF file the developer named; Observer did not run " + in.Tool + ", so an import never shows a project clean and closes no finding."}
 	return res, nil
 }
@@ -287,4 +268,73 @@ func ruleTags(rules []sarif.Rule) map[string][]string {
 		out[r.ID] = r.Tags
 	}
 	return out
+}
+
+// screenResult applies the import's per-result rules: it returns the rule id
+// (the result's own, else the one its rule index names), the first location
+// with its line range settled, or the closed reason the result is refused.
+func screenResult(run sarif.Run, r sarif.Result, in Input) (id string, loc sarif.Location, why string) {
+	id = r.RuleID
+	if id == "" && r.RuleIndex >= 0 && r.RuleIndex < len(run.Tool.Rules) {
+		id = run.Tool.Rules[r.RuleIndex].ID
+	}
+	if id == "" {
+		return "", loc, "bad_rule_id"
+	}
+	if len(r.Locations) == 0 {
+		return "", loc, "no_location"
+	}
+	l := r.Locations[0]
+	if _, why := StrictLocation(l.URI, l.URIBaseID, in.ProjectRoot); why != "" {
+		return "", loc, why
+	}
+	sl, el := l.StartLine, l.EndLine
+	if el == 0 {
+		el = sl
+	}
+	if sl < 0 || sl > maxLine || el < sl || el > maxLine {
+		return "", loc, "line_out_of_range"
+	}
+	return id, sarif.Location{URI: l.URI, StartLine: sl, EndLine: el}, ""
+}
+
+// importedFinding stamps one adapted finding with the import's pack, message,
+// attribution, lineage and context.
+func importedFinding(f secfinding.Finding, in Input) secfinding.Finding {
+	f.Rule.Pack = DriverID
+	if in.OwnWords {
+		f.Rule.Pack = OwnPack
+	} else {
+		f.Message = "Imported from " + in.Tool + " SARIF, rule " + f.Rule.ID
+	}
+	// The lineage match is by file, not by line: an AI edit of the
+	// file says nothing about who wrote the flagged line, so the
+	// class stays unknown and the org rollup never counts an import
+	// as agent-introduced (audit finding 3). The lineage is attached
+	// for the reader to follow.
+	f.Attribution = secfinding.InferredAttribution{Class: policy.FindingAttributionUnknown, Method: LineageMethod, Confidence: policy.FindingConfidenceLow}
+	if in.Lineage != nil {
+		if lin, ok := in.Lineage(f.Location.RelPath); ok {
+			f.Lineage = lin
+		}
+	}
+	if in.Context != nil && f.Location.StartLine > 0 {
+		f.ContextKey = in.Context(f.Location.RelPath, f.Location.StartLine, f.Location.EndLine)
+	}
+	return f
+}
+
+// importOutcome is the import's coverage outcome and reason: findings, else
+// unknown (an import never proves a project clean).
+func importOutcome(findings, results int) (secscan.Outcome, string) {
+	switch {
+	case findings > 0:
+		return secscan.OutcomeFindings, ""
+	case results == 0:
+		// An empty file proves nothing: the tool may not have run, may have
+		// scanned nothing, or may have been pointed elsewhere.
+		return secscan.OutcomeUnknown, "empty_import"
+	default:
+		return secscan.OutcomeUnknown, "results_refused"
+	}
 }

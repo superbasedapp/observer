@@ -13,11 +13,14 @@ rules:
       - pattern: $_REQUEST
       - pattern: $_COOKIE
       - pattern: $_FILES
+      # The request URL and the Referer, which a link can set. Other request
+      # headers (Host, User-Agent and the rest) are the caller's own: a link
+      # cannot put them in a victim's request.
       - patterns:
           - pattern: $_SERVER[$KEY]
           - metavariable-regex:
               metavariable: $KEY
-              regex: ^["'](HTTP_\w+|QUERY_STRING|REQUEST_URI|PHP_SELF|PATH_INFO|ORIG_PATH_INFO|REDIRECT_URL)["']$
+              regex: ^["'](HTTP_REFERER|QUERY_STRING|REQUEST_URI|PHP_SELF|PATH_INFO|ORIG_PATH_INFO|REDIRECT_URL)["']$
       - pattern: file_get_contents("php://input")
       - pattern: file_get_contents('php://input')
       # Laravel and Symfony request objects.
@@ -32,15 +35,34 @@ rules:
               - pattern: Request::$GET(...)
           - metavariable-regex:
               metavariable: $GET
-              regex: ^(input|get|query|post|all|only|except|cookie|header|json|string|str|route|getContent|getQueryString|getRequestUri|getPathInfo)$
+              regex: ^(input|get|query|post|all|only|except|cookie|json|string|str|route|getContent|getQueryString|getRequestUri|getPathInfo)$
+          # route() with no argument is the matched route object, not a
+          # parameter of the request.
+          - pattern-not: $REQ->route()
+          - pattern-not: request()->route()
+          - pattern-not: Request::route()
       - patterns:
           - pattern: $REQ->$BAG->$GET(...)
           - metavariable-regex:
               metavariable: $BAG
-              regex: ^(query|request|cookies|headers|files|attributes)$
+              regex: ^(query|request|cookies|files|attributes)$
           - metavariable-regex:
               metavariable: $REQ
               regex: ^\$(this->)?(request|req|httpRequest)$
+      - patterns:
+          - pattern-either:
+              - patterns:
+                  - pattern-either:
+                      - pattern: $REQ->header($NAME, ...)
+                      - pattern: $REQ->headers->get($NAME, ...)
+                  - metavariable-regex:
+                      metavariable: $REQ
+                      regex: ^\$(this->)?(request|req|httpRequest)$
+              - pattern: request()->header($NAME, ...)
+              - pattern: Request::header($NAME, ...)
+          - metavariable-regex:
+              metavariable: $NAME
+              regex: (?i)^["']referr?er["']$
       - pattern: request($KEY, ...)
     pattern-sanitizers:
       - pattern: (int) $X
@@ -48,6 +70,79 @@ rules:
       - pattern: (bool) $X
       - pattern: intval(...)
       - pattern: floatval(...)
+      - pattern: absint(...)
+      - pattern: array_map('intval', ...)
+      - pattern: array_map('absint', ...)
+      - pattern: array_map('floatval', ...)
+      - pattern: wp_parse_id_list(...)
+      - pattern: isset(...)
+      - pattern: empty(...)
+      - pattern: count(...)
+      - pattern: strlen(...)
+      - pattern: number_format(...)
+      - pattern: number_format_i18n(...)
+      # Arithmetic yields a number.
+      - pattern: $A - $B
+      - pattern: $A * $B
+      - pattern: $A / $B
+      - pattern: $A % $B
+      # An element looked up by a request key is the table's value, not the
+      # key (the array itself keeps its own taint).
+      - patterns:
+          - pattern: $TABLE[$KEY]
+          - focus-metavariable: $KEY
+      # A filter returns the value it filters; the extra arguments are
+      # context for the callbacks.
+      - patterns:
+          - pattern: apply_filters($HOOK, $V, ..., $EXTRA, ...)
+          - focus-metavariable: $EXTRA
+      # WordPress escaping and sanitizing helpers, and the form helpers that
+      # print a fixed attribute (selected, checked, disabled).
+      - patterns:
+          - pattern: $SAFE(...)
+          - metavariable-regex:
+              metavariable: $SAFE
+              regex: ^(esc_html__|esc_attr__|esc_html_x|esc_attr_x|esc_xml|wp_json_encode|wp_kses_data|wp_strip_all_tags|tag_escape|sanitize_key|sanitize_title|sanitize_html_class|sanitize_locale_name|sanitize_file_name|sanitize_user|sanitize_email|sanitize_textarea_field|sanitize_url|esc_url_raw|selected|checked|disabled)$
+      # The count given to a plural translation only picks the form.
+      - patterns:
+          - pattern-either:
+              - pattern: _n($SINGLE, $PLURAL, $N, ...)
+              - pattern: _nx($SINGLE, $PLURAL, $N, ...)
+          - focus-metavariable: $N
+      # A replace that deletes every character outside a class of letters,
+      # digits, "_", "-" and ".", so no markup survives.
+      - patterns:
+          - pattern: preg_replace($RE, '', ...)
+          - metavariable-regex:
+              metavariable: $RE
+              regex: ^["'](/(?:[^|()\[\]/]*\|)*\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?(?:\|[^|()\[\]/]*)*/|#(?:[^|()\[\]#]*\|)*\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?(?:\|[^|()\[\]#]*)*#|~(?:[^|()\[\]~]*\|)*\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?(?:\|[^|()\[\]~]*)*~|\|\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?\|)[a-zA-Z]*["']$
+      # A value checked before use. Inside an if whose condition holds the
+      # check (not negated), and after an if that rejects the failing value.
+      - patterns:
+          - pattern-inside: |
+              if (<... $CHECK($X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !ctype_alnum($X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !ctype_alpha($X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !ctype_digit($X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !ctype_xdigit($X) ...>) { ... }
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: ^ctype_(alnum|alpha|digit|xdigit)$
+          - pattern: $X
+      - patterns:
+          - pattern-inside: |
+              if (<... !$CHECK($X) ...>) { ... }
+              ...
+          - pattern-not-inside: |
+              if (<... !$CHECK($X) ...>) { ... }
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: ^ctype_(alnum|alpha|digit|xdigit)$
+          - pattern: $X
       - pattern: htmlspecialchars(...)
       - pattern: htmlentities(...)
       - pattern: strip_tags(...)
@@ -62,6 +157,7 @@ rules:
       - pattern: sanitize_text_field(...)
       - pattern: urlencode(...)
       - pattern: rawurlencode(...)
+      - pattern: http_build_query(...)
       - pattern: json_encode(...)
       - pattern: $PURIFIER->purify(...)
       - pattern: Html::encode(...)
@@ -79,4 +175,23 @@ rules:
               - pattern: response($X, ...)
               - pattern: new Response($X, ...)
               - pattern: $RESP->setContent($X)
+          # A response already declared plain text or JSON is not read as a
+          # page. (A header at the top of a script covers the rest of it.)
+          - pattern-not-inside: |
+              header("=~/(?i)^\s*content-type\s*:\s*(text\/plain|text\/csv|application\/json|application\/octet-stream)/", ...);
+              ...
+          - pattern-not-inside: |
+              header("=~/(?i)^\s*content-type\s*:\s*(text\/plain|text\/csv|application\/json|application\/octet-stream)/" . $REST, ...);
+              ...
+          # A WordPress nonce check dies on a forged request, so a link
+          # cannot make a victim's browser send the value that is echoed.
+          - pattern-not-inside: |
+              check_admin_referer(...);
+              ...
+          - pattern-not-inside: |
+              check_ajax_referer($ACTION);
+              ...
+          - pattern-not-inside: |
+              check_ajax_referer($ACTION, $ARG);
+              ...
           - focus-metavariable: $X

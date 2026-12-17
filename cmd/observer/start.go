@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -41,7 +42,6 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/shutdown"
 	"github.com/marmutapp/superbased-observer/internal/store"
 	"github.com/marmutapp/superbased-observer/internal/surfaceenrich"
-	"github.com/marmutapp/superbased-observer/internal/telemetry"
 )
 
 // newStartCmd implements `observer start` — the full-mode entrypoint that
@@ -226,6 +226,19 @@ func newStartCmd() *cobra.Command {
 					DBPath:     cfgForLock.Observer.DBPath,
 					BinaryPath: binary,
 					Version:    version,
+					// Every daemon runs the update runtime when [update] is
+					// on (daemon_upkeep.go); the inert overlay above has
+					// already turned it off for a build or selection without
+					// org.update.
+					UpdateLoop: cfgForLock.Update.Enabled,
+					// The same test that turns this daemon headless below
+					// (D-514): --no-dashboard, or a dashboard the build or
+					// the selection leaves out.
+					NoDashboard: noDashboard || !comps.Active("ui.dashboard"),
+					// Headless phase 2: a dashboard without its web app
+					// (ui.webapp compiled out or inactive) still serves the
+					// JSON API, so this is its own fact.
+					NoWebApp: !comps.Active("ui.webapp"),
 				})
 				if lerr == nil {
 					defer func() { _ = diag.RemoveLock(lockPath) }()
@@ -536,6 +549,11 @@ func newStartCmd() *cobra.Command {
 				orgClient.SetRenewalSink(renewalTracker.Observe)
 				// Component posture on the org wire (plan 6.4, T-682).
 				orgClient.SetComponentPostureProvider(componentPostureProvider(configPath, cfgForLock))
+				// The per-machine settings snapshot (headless plan O2): the
+				// allow-listed plain-tier bools and closed enums only, sent
+				// when they change (settings_snapshot.go).
+				orgClient.SetSettingsSnapshotProvider(settingsSnapshotProvider(configPath, cfgForLock,
+					func(c config.Config) config.Config { return applyInertOverlay(c, comps) }))
 				// Admin and developer messaging (T-854): the developer's
 				// [messages] choices, read at use time, and the opt-in
 				// desktop notification for a new admin message.
@@ -903,13 +921,15 @@ func newStartCmd() *cobra.Command {
 			// kill switch is not engaged; otherwise nothing is built, staged,
 			// or sent. A construction failure is WARN-only (P1: the rail must
 			// never block the daemon).
-			var telemetryCollector *telemetry.Collector
+			var telemetryCollector telemetryCollectorRef
 			if lockErr == nil {
 				// Baseline is on by default on a machine not signed in to
 				// SuperBased Cloud, but nothing is collected or sent before
 				// a person has seen the notice (TEL-S1): show it now when
-				// this daemon runs on a terminal.
-				offerTelemetryNotice(configPath, cmd.OutOrStdout(), slog.Default())
+				// this daemon runs on a terminal. Its advice names the
+				// dashboard only when this daemon serves one: the same test
+				// that makes it headless (D-514) below.
+				offerTelemetryNotice(configPath, cmd.OutOrStdout(), slog.Default(), !noDashboard && comps.Active("ui.dashboard"))
 				tc, telCleanup, telEnabled, terr := buildTelemetryCollector(ctx, configPath)
 				if terr != nil {
 					fmt.Fprintf(cmd.ErrOrStderr(), "telemetry collector disabled, init failed: %v\n", terr)
@@ -924,6 +944,11 @@ func newStartCmd() *cobra.Command {
 			// or a different port without conflict.
 			var dashboardServer daemonDashboard
 			var dashboardListen string
+			// dashboardBoundCh closes once this daemon holds its dashboard
+			// socket; the "dashboard ready" line waits for it (L-495).
+			dashboardBoundCh := make(chan struct{})
+			var dashboardBoundOnce sync.Once
+			dashboardBound := func() { dashboardBoundOnce.Do(func() { close(dashboardBoundCh) }) }
 			// AI Apps hot-enable (first-run plan 3.8, obs_wire_apps.go): the
 			// one runtime the gated obs routes, the enable seam and the OTLP
 			// receiver goroutine share. Nil without a dashboard in this
@@ -942,9 +967,10 @@ func newStartCmd() *cobra.Command {
 			// dashboard listener, served with the full auth stack. Populated
 			// only when [remote] is enabled in tailscale mode AND Ready().
 			var remoteBackendAddr string
-			// daemonDB is the daemon's long-lived handle (dashboard or
-			// attach-only branch); the bounded stop checkpoints the WAL
-			// through it after every component has returned (T-553).
+			// daemonDB is the daemon's long-lived handle, opened below for
+			// every daemon (dashboard, attach-only or headless); the bounded
+			// stop checkpoints the WAL through it after every component has
+			// returned (T-553).
 			var daemonDB *sql.DB
 			// assessTerminals is the dashboard launch manager's session resolver, kept
 			// for the security assessments' relaxation loop (nil without a launch
@@ -959,21 +985,42 @@ func newStartCmd() *cobra.Command {
 				fmt.Fprintf(cmd.ErrOrStderr(), "components: dashboard not started (%s); running as with --no-dashboard\n", loopSkipReason(comps, []string{"ui.dashboard"}))
 				noDashboard = true
 			}
-			if !noDashboard {
+			// Every daemon opens its long-lived handle here, whatever serves
+			// its dashboard (headless phase 0, daemon_upkeep.go): the
+			// dashboard branch, the attach-only branch and a headless daemon
+			// all owe the start-time upkeep. A daemon with a dashboard or an
+			// attach socket cannot run without the handle, as before; a
+			// headless one ran without it before phase 0, so a failure there
+			// warns and skips the upkeep instead of stopping it.
+			var daemonCfg config.Config
+			var daemonResolvedConfigPath string
+			if !noDashboard || lockErr == nil {
 				cfg, database, dbCleanup, err := loadConfigAndDB(ctx, configPath)
-				if err != nil {
+				switch {
+				case err != nil && (!noDashboard || cfgForLock.Terminal.Attach.Enabled):
 					return err
+				case err != nil:
+					fmt.Fprintf(cmd.ErrOrStderr(), "WARN start: the daemon's database handle did not open, so the update runtime and the start-time records are skipped: %v\n", err)
+				default:
+					defer dbCleanup()
+					daemonCfg = applyInertOverlay(cfg, comps)
+					daemonDB = database
+					daemonResolvedConfigPath, _ = config.ResolveGlobalPath(configPath)
+					// First-run view (T-922) and WINNODE2 item 11: once,
+					// before the watcher's initial scan starts
+					// (ng.Go("watcher") below). Fail-open.
+					startDaemonRecords(ctx, database, daemonCfg.Observer.DBPath, slog.Default())
 				}
-				defer dbCleanup()
-				cfg = applyInertOverlay(cfg, comps)
-				daemonDB = database
-				resolvedConfigPath, _ := config.ResolveGlobalPath(configPath)
-				// First-run view (T-922): record once, before the watcher's
-				// initial scan starts (ng.Go("watcher") below), whether this
-				// install is fresh. Fail-open.
-				recordFirstRunInstall(ctx, database, cfg.Observer.DBPath, slog.Default())
-				// WINNODE2 item 11: fold Windows project rows split by case.
-				mergeCaseDuplicateProjectsAtStart(ctx, database, slog.Default())
+			}
+			// What the start-time upkeep after the two branches reads from
+			// whichever of them built the terminal stack: the live terminal
+			// count the update drain gates on, and the sandbox prober the
+			// sandbox capability posture reads. Both stay nil on a headless
+			// daemon with no attach socket (no stack is built there).
+			var daemonTerminals terminalLiveCounter
+			var daemonSandboxProber dashapi.SandboxProber
+			if !noDashboard {
+				cfg, database, resolvedConfigPath := daemonCfg, daemonDB, daemonResolvedConfigPath
 				// Build the daemon's ONE termsession.Manager + termsvc.Service
 				// (CLAUDE.md #4) and derive the two INDEPENDENT surfaces off it:
 				// the dashboard launch manager (gated by allow_dashboard_launch)
@@ -987,10 +1034,7 @@ func newStartCmd() *cobra.Command {
 				}
 				defer surfaces.close()
 				surfaces.noteComponents(comps)
-				// The sandbox posture aggregate (sandbox plan v2 section 8.4):
-				// the org push composes it only while the Sandboxes and VMs
-				// module is active and a prober exists.
-				bindSandboxCapability(ctx, orgStore, sandboxModuleActive(comps), surfaces.sandboxProber)
+				daemonTerminals, daemonSandboxProber = surfaces.mgr, surfaces.sandboxProber
 				// The governance handle reads the enrolment grant through the
 				// daemon's own long-lived DB handle. It is bounded-refresh
 				// rather than event-driven because `observer enroll` writes
@@ -1142,6 +1186,9 @@ func newStartCmd() *cobra.Command {
 				// L-168 (ii): the restart report says whether the proxy socket is
 				// handed over (proxy_handover.go).
 				opts.RestartHandover = daemonHandoverReport
+				// L-495: how this daemon restarts itself, and where the
+				// dashboard does not start it, why (restart_respawn.go).
+				opts.RestartSelf = processRespawn.report
 				opts.LiveSandboxRuns = startLiveRuns(configPath, cancel, surfaces.mgr, database)
 				// In-place binary update (enterprise-update-management plan
 				// §3.7/§3.10). The seam runs the drain and the
@@ -1234,35 +1281,6 @@ func newStartCmd() *cobra.Command {
 				for _, line := range cfg.Inert {
 					fmt.Fprintln(cmd.ErrOrStderr(), "WARN config: "+line)
 				}
-				// Enterprise update management, daemon side (plan §3.7/§3.9).
-				// One block, placed here because everything below it depends
-				// on the listener address being settled.
-				if updateRT := updateRuntimeFor(cfg, resolvedConfigPath, store.New(database), orgClient, surfaces.mgr, slog.Default()); updateRT != nil {
-					// The org-bound posture is composed from this, and until
-					// it is set the push envelope carries no update_posture
-					// key at all — the pre-feature shape, exactly.
-					updateRT.PublishPosture()
-					// A node that starts with state=applying and NO parent
-					// watching (a kill after the old parent exited, or a host
-					// reboot) settles itself here. This is the residual
-					// ruling R14 recommends a supervisor for.
-					updateRT.RecoverAtBoot(ctx)
-					go func() {
-						// The child self-check is owed only when an older
-						// daemon spawned this process. It must not report
-						// until the listeners are actually accepting, because
-						// a bind failure is exactly the boot crash the
-						// handshake exists to catch — so it waits for the
-						// dashboard socket the same way the readiness banner
-						// does, and lets the parent's own timeout be the
-						// bound if the listener never comes up.
-						if handshakeChildNonce() != "" {
-							waitForListener(ctx, dashboardListen)
-							updateRT.ReportChildSelfCheck(ctx)
-						}
-						updateRT.AutoApplyLoop(ctx)
-					}()
-				}
 				// Phase 2 (plan §4.4): arm the tailnet-serve backend when
 				// [remote] is enabled in tailscale mode with a Ready() substrate
 				// and a pinned loopback backend addr. The direct listener above
@@ -1273,7 +1291,7 @@ func newStartCmd() *cobra.Command {
 					strings.TrimSpace(cfg.Remote.TailscaleBackendAddr) != "" {
 					remoteBackendAddr = strings.TrimSpace(cfg.Remote.TailscaleBackendAddr)
 				}
-			} else if lockErr == nil && cfgForLock.Terminal.Attach.Enabled {
+			} else if daemonDB != nil && cfgForLock.Terminal.Attach.Enabled {
 				// Session-attach WITHOUT the dashboard (--no-dashboard): the
 				// attach socket still serves off its OWN shared terminal stack,
 				// gated only by [terminal.attach].enabled. This branch and the
@@ -1283,19 +1301,14 @@ func newStartCmd() *cobra.Command {
 				// surface is unused here (no dashboard drives it); only the attach
 				// host is taken. surfaces.close reaps the PTY stack before the DB
 				// closes (defer-LIFO ahead of dbCleanup).
-				cfg, database, dbCleanup, err := loadConfigAndDB(ctx, configPath)
-				if err != nil {
-					return err
-				}
-				defer dbCleanup()
-				cfg = applyInertOverlay(cfg, comps)
-				daemonDB = database
+				cfg, database := daemonCfg, daemonDB
 				surfaces, err := buildTerminalSurfaces(ctx, cfg, database, slog.Default(), nf)
 				if err != nil {
 					return err
 				}
 				defer surfaces.close()
 				surfaces.noteComponents(comps)
+				daemonTerminals, daemonSandboxProber = surfaces.mgr, surfaces.sandboxProber
 				// Same governance identity loader as the dashboard branch:
 				// even with no dashboard to govern, the node must still
 				// report a truthful node.governance effective-state row.
@@ -1309,27 +1322,50 @@ func newStartCmd() *cobra.Command {
 				nf.SetFeatureGrant(daemonFeatureGrant(store.New(database)))
 				attachHostImpl = surfaces.attachHost
 			}
+			// The sandbox posture aggregate (sandbox plan v2 section 8.4): the
+			// org push composes it only while the Sandboxes and VMs module is
+			// active and a prober exists (none without a terminal stack).
+			bindSandboxCapability(ctx, orgStore, sandboxModuleActive(comps), daemonSandboxProber)
+			// Enterprise update management, daemon side (plan §3.7/§3.9), in
+			// every daemon with a handle: posture, boot recovery and the
+			// auto-apply loop (daemon_upkeep.go). Placed after both branches
+			// because the child self-check waits for a settled listener
+			// address: the dashboard's, or a headless daemon's proxy.
+			if daemonDB != nil {
+				startDaemonUpdateRuntime(ctx,
+					updateRuntimeFor(daemonCfg, daemonResolvedConfigPath, store.New(daemonDB), orgClient, daemonTerminals, slog.Default()),
+					updateSelfCheckAddr(dashboardServer != nil, dashboardListen, loopAllowed(comps, "proxy"), addr))
+			}
 
 			if dashboardServer != nil {
 				dashURL := "http://" + dashboardListen
+				noWebApp := webAppNote(comps)
 				fmt.Fprintf(cmd.OutOrStdout(),
 					"start: %s + watcher + dashboard - ctrl-c to stop\n", proxyStartLabel(addr, comps))
-				fmt.Fprintf(cmd.OutOrStdout(), "  dashboard → %s (starting…)\n", dashURL)
+				if noWebApp != "" {
+					// Headless phase 2: the JSON API serves the CLI, observer
+					// api and the VS Code extension; a browser gets the
+					// no-web-app page, so none is opened.
+					fmt.Fprintf(cmd.OutOrStdout(), "  dashboard API → %s (starting…; no web app: %s)\n", dashURL, noWebApp)
+				} else {
+					fmt.Fprintf(cmd.OutOrStdout(), "  dashboard → %s (starting…)\n", dashURL)
+				}
 				printStartLogLine(cmd.OutOrStdout(), consoleLogPath)
-				printStartSignInHint(ctx, cmd.OutOrStdout(), configPath, daemonDB, true)
+				// A dashboard without its web app has no page to sign in on.
+				printStartSignInHint(ctx, cmd.OutOrStdout(), configPath, daemonDB, noWebApp == "")
 				// Print a distinct "ready" line the moment the listener
 				// actually accepts a connection, so the operator isn't told
 				// the URL works before it does. Honest readiness: dials the
 				// bind addr until connect (the dashboard goroutine below
 				// Listens on it) or ctx-cancel. Best-effort; a failure to
 				// dial is silent (the URL line already told them where).
-				go announceDashboardReady(ctx, cmd.OutOrStdout(), dashboardListen, dashURL)
+				go announceDashboardReady(ctx, cmd.OutOrStdout(), dashboardBoundCh, dashURL)
 				// Auto-open on interactive launches only (P1.14): a TTY
 				// stdout means a human just typed `observer start`;
 				// daemonized launches (setsid / systemd / redirected
 				// logs) never pop a browser. Best-effort + delayed so
 				// the listener is up first.
-				if !noOpen && stdoutIsTerminal() {
+				if !noOpen && noWebApp == "" && stdoutIsTerminal() {
 					go func() {
 						select {
 						case <-time.After(700 * time.Millisecond):
@@ -1416,7 +1452,20 @@ func newStartCmd() *cobra.Command {
 			// EADDRINUSE and every apply rolls back — a deterministic
 			// failure, not a race. No-op when the updater is disabled or the
 			// daemon never reached the wiring block.
-			currentUpdateRuntime().SetReleaseListeners(releaseListeners)
+			//
+			// L-495: the release gives up every other listener too (the
+			// session-attach channel, the OTLP receiver and the rest bound
+			// through daemon_listeners.go): the new binary binds them as well,
+			// and this process never serves again after an apply. The loops
+			// that own shared state on disk (the guard posture) stop too:
+			// the new binary owns it from here (untilHandOver).
+			currentUpdateRuntime().SetReleaseListeners(func() {
+				releaseListeners()
+				processRespawn.endOwnedLoops()
+				if err := processDaemonListeners.release(); err != nil {
+					fmt.Fprintf(cmd.ErrOrStderr(), "update: some listeners could not be released, so the new binary binds them once this process exits: %v\n", err)
+				}
+			})
 			// Diagnostic profiling server (default OFF). Armed only when
 			// OBSERVER_PPROF_ADDR names a loopback host:port; loopback is
 			// enforced and any bind failure is fail-soft. Started first so a
@@ -1439,6 +1488,22 @@ func newStartCmd() *cobra.Command {
 				processBudgetWarn.Load().Run(gctx)
 				return nil
 			})
+			// L-495: a daemon a restarting one started (restart_respawn.go)
+			// says it is ready once it has bound each of these.
+			if ng.allowed("proxy") {
+				processRespawnChild.expect("proxy")
+			}
+			if dashboardServer != nil {
+				processRespawnChild.expect("dashboard")
+			}
+			processRespawnChild.arm()
+			// A restart by respawn ends keep-alives on both once the new
+			// daemon serves the ports, so every client's next request reaches
+			// it (L-495, restart_respawn.go).
+			processRespawn.onHandOver(p.EndKeepAlives)
+			if dashboardServer != nil {
+				processRespawn.onHandOver(dashboardServer.EndKeepAlives)
+			}
 			ng.Go("proxy", func() error {
 				// L-168 (ii): adopt the listening socket a restarting
 				// daemon handed over when it serves addr, else bind; the
@@ -1446,7 +1511,7 @@ func newStartCmd() *cobra.Command {
 				// restart can hand it on (proxy_handover.go).
 				ln, err := processProxyHandover.listen(addr, inheritedProxyListener, cmd.OutOrStdout())
 				if err != nil {
-					return fmt.Errorf("proxy: %w", err)
+					return fmt.Errorf("proxy: %w", listenInUseError("proxy", addr, err, otherDaemonPIDs(filepath.Dir(cfgForLock.Observer.DBPath))))
 				}
 				if err := p.Serve(listenerCtx, ln, addr); err != nil && !errors.Is(err, context.Canceled) {
 					return fmt.Errorf("proxy: %w", err)
@@ -1664,7 +1729,8 @@ func newStartCmd() *cobra.Command {
 			})
 			if dashboardServer != nil {
 				ng.Go("dashboard", func() error {
-					if err := dashboardServer.ListenAndServe(listenerCtx, dashboardListen); err != nil && !errors.Is(err, context.Canceled) {
+					if err := serveDashboard(listenerCtx, dashboardServer, dashboardListen, dashboardBound,
+						otherDaemonPIDs(filepath.Dir(cfgForLock.Observer.DBPath))); err != nil && !errors.Is(err, context.Canceled) {
 						return fmt.Errorf("dashboard: %w", err)
 					}
 					return nil
@@ -1737,34 +1803,41 @@ func newStartCmd() *cobra.Command {
 					// cause and the fix; don't bury it.
 					fmt.Fprintf(cmd.ErrOrStderr(), "session-attach disabled: %v\n", eerr)
 				} else {
-					ln, lerr := localipc.ListenSocket(endpoint)
-					if lerr != nil {
-						fmt.Fprintf(cmd.ErrOrStderr(), "session-attach disabled: cannot listen on %s: %v\n", endpoint, lerr)
-					} else {
+					host := attachHostImpl
+					ng.Go("attach-socket", func() error {
+						// L-495: bound through the daemon's listener seam,
+						// in this goroutine, so a daemon that replaces
+						// another one waits for the endpoint without holding
+						// up the proxy and the dashboard
+						// (daemon_listeners.go).
+						ln, lerr := processDaemonListeners.listen(gctx, "session-attach channel", func() (net.Listener, error) {
+							return localipc.ListenSocket(endpoint)
+						})
+						if lerr != nil {
+							fmt.Fprintf(cmd.ErrOrStderr(), "session-attach disabled: cannot listen on %s: %v\n", endpoint, lerr)
+							return nil
+						}
 						fmt.Fprintf(cmd.OutOrStdout(), "  session-attach → %s (%s; observer <tool> --attach)\n",
 							endpoint, localipc.DefaultTransport().Describe())
-						host := attachHostImpl
-						ng.Go("attach-socket", func() error {
-							// Serve closes ln on gctx-cancel. On unix ln.Close
-							// (the lockedListener) OWNS the socket unlink —
-							// ordered before its flock release and
-							// inode-guarded — so a restart re-binds cleanly.
-							// We must NOT os.Remove the path here: by the time
-							// Serve returns a replacement daemon may already
-							// hold the lock and have bound a NEW socket at the
-							// same path, and an unconditional remove would
-							// destroy IT (F3). On Windows the pipe object
-							// disappears with its last handle, so Close is the
-							// whole teardown. A serve error is logged, never
-							// propagated.
-							serr := serveAttach(gctx, ln, host, slog.Default())
-							_ = ln.Close()
-							if serr != nil && !errors.Is(serr, context.Canceled) {
-								fmt.Fprintf(cmd.ErrOrStderr(), "session-attach: %v\n", serr)
-							}
-							return nil
-						})
-					}
+						// Serve closes ln on gctx-cancel. On unix ln.Close
+						// (the lockedListener) OWNS the socket unlink -
+						// ordered before its flock release and
+						// inode-guarded - so a restart re-binds cleanly.
+						// We must NOT os.Remove the path here: by the time
+						// Serve returns a replacement daemon may already
+						// hold the lock and have bound a NEW socket at the
+						// same path, and an unconditional remove would
+						// destroy IT (F3). On Windows the pipe object
+						// disappears with its last handle, so Close is the
+						// whole teardown. A serve error is logged, never
+						// propagated.
+						serr := serveAttach(gctx, ln, host, slog.Default())
+						_ = ln.Close()
+						if serr != nil && !errors.Is(serr, context.Canceled) {
+							fmt.Fprintf(cmd.ErrOrStderr(), "session-attach: %v\n", serr)
+						}
+						return nil
+					})
 				}
 			}
 			// Phase 2 (plan §4.4): the tailnet-serve backend — a SECOND loopback
@@ -1774,7 +1847,18 @@ func newStartCmd() *cobra.Command {
 			if dashboardServer != nil && remoteBackendAddr != "" {
 				fmt.Fprintf(cmd.OutOrStdout(), "  remote (tailnet backend) → %s\n", remoteBackendAddr)
 				ng.Go("tailnet-backend", func() error {
-					if err := dashboardServer.ListenAndServeTailnetBackend(gctx, remoteBackendAddr); err != nil && !errors.Is(err, context.Canceled) {
+					// L-495: bound through the daemon's listener seam
+					// (daemon_listeners.go), after the backend's own checks.
+					if err := dashboardServer.TailnetBackendAllowed(remoteBackendAddr); err != nil {
+						return fmt.Errorf("remote backend: %w", err)
+					}
+					ln, err := processDaemonListeners.listen(gctx, "tailnet backend", func() (net.Listener, error) {
+						return net.Listen("tcp", remoteBackendAddr)
+					})
+					if err != nil {
+						return fmt.Errorf("remote backend: %w", err)
+					}
+					if err := dashboardServer.ServeTailnetBackend(gctx, remoteBackendAddr, ln); err != nil && !errors.Is(err, context.Canceled) {
 						return fmt.Errorf("remote backend: %w", err)
 					}
 					return nil
@@ -1801,21 +1885,31 @@ func newStartCmd() *cobra.Command {
 				// leave them (internal/service.DecideStopRoutes,
 				// routehold_stop.go).
 				lockLoaded, guardLock := lockErr == nil, cfgForLock.Guard.Lock
+				routeOwner := func() service.RouteOwner {
+					return daemonRouteOwner(guardLock, lockLoaded, func(c context.Context) govern.RoutePostureVerdict {
+						return ngov.Effective(c).RoutePosture()
+					})
+				}
 				stopHold := newRouteHoldOnStop(holdPort,
 					func() service.StopEvent {
-						return daemonStopEvent(ctx.Err() != nil, restartRequested.Load(),
-							processProxyHandover.handingOver(), currentUpdateRuntime().ListenersReleased())
+						return processRespawn.stopEvent(daemonStopEvent(ctx.Err() != nil, restartRequested.Load(),
+							processProxyHandover.handingOver(), currentUpdateRuntime().ListenersReleased()))
 					},
-					func() service.RouteOwner {
-						return daemonRouteOwner(guardLock, lockLoaded, func(c context.Context) govern.RoutePostureVerdict {
-							return ngov.Effective(c).RoutePosture()
-						})
-					},
-					cmd.OutOrStdout(), cmd.ErrOrStderr())
+					routeOwner, cmd.OutOrStdout(), cmd.ErrOrStderr())
 				ng.Go("route-stop-hold", func() error {
 					stopHold.waitAndRun(gctx)
 					return nil
 				})
+				// L-495: the respawn restart (restart_respawn.go) takes the
+				// routes off as a restart without a hand-over does, before
+				// the port changes hands, and puts them back itself when the
+				// restart does not take.
+				restartHold := newRouteHoldOnStop(holdPort,
+					func() service.StopEvent { return service.StopEventRestart },
+					routeOwner, cmd.OutOrStdout(), cmd.ErrOrStderr())
+				processRespawn.setRoutes(
+					func() bool { return restartHold.run().Action == service.StopRoutesTakeOff },
+					putBack.run, routeOwner)
 			}
 			// T-849 (tamper audit fixes 7 + 8): hook maintenance on the
 			// policy-state heartbeat. On a managed node it re-runs the
@@ -1856,6 +1950,11 @@ func newStartCmd() *cobra.Command {
 						defer cancel()
 						waitForListener(wctx, addr)
 					}
+				}
+				if orgClient != nil {
+					// The heartbeat reports on its own every interval, so
+					// the push cycle's report only fills a gap (L497).
+					orgClient.SetIntegrityCycleGap(hm.interval)
 				}
 				ng.Go("hook-maintenance", func() error {
 					hm.run(gctx)
@@ -2274,6 +2373,9 @@ func newStartCmd() *cobra.Command {
 					AllowNonLoopback: bcfg.Browser.Listener.AllowNonLoopback,
 					Token:            browserToken,
 					Logger:           blogger,
+					// L-495: through the daemon's listener seam
+					// (daemon_listeners.go).
+					Listen: processDaemonListeners.listenFunc(gctx, "browser listener"),
 					Handler: func(ctx context.Context, body []byte) error {
 						return ingestBrowserTurn(ctx, bst, body, browserCfg, browserHealthPath)
 					},
@@ -2308,7 +2410,9 @@ func newStartCmd() *cobra.Command {
 			// ONE drainer of guard-hookfail.jsonl into guard_events. P1
 			// like every sibling: never cancels proxy/watcher/dashboard.
 			ng.Go("guard-posture", func() error {
-				guardPostureLoop(gctx, configPath)
+				// It stops at a respawn's hand-over: the new daemon owns
+				// the posture from then on (restart_respawn.go untilHandOver).
+				guardPostureLoop(processRespawn.untilHandOver(gctx), configPath)
 				return nil
 			})
 			// The organization's prompt judge, hook lane (P-228 phase 2):
@@ -2584,34 +2688,28 @@ func hasPersistedEnrolment(ctx context.Context, dbPath string) bool {
 	return n > 0
 }
 
-// announceDashboardReady dials listenAddr until a TCP connection
-// succeeds (the dashboard goroutine binds it) or ctx is cancelled, then
-// prints one "dashboard ready" line to w. It exists so `observer start`
-// reports the URL as working only once it actually accepts connections —
-// before the 2026-07-16 readiness-path fixes the banner printed the URL
-// ~24s (a large-DB integrity scan) before the listener bound. Best-effort:
-// a never-binding listener (immediate ctx-cancel / shutdown) prints
-// nothing, and the earlier "(starting…)" URL line already located it.
-func announceDashboardReady(ctx context.Context, w io.Writer, listenAddr, url string) {
-	d := net.Dialer{Timeout: 500 * time.Millisecond}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-		conn, err := d.DialContext(ctx, "tcp", listenAddr)
-		if err == nil {
-			_ = conn.Close()
-			fmt.Fprintf(w, "  dashboard ready → %s\n", url)
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(100 * time.Millisecond):
-		}
+// announceDashboardReady waits until this daemon's own dashboard socket is
+// bound (bound is closed by serveDashboard right after the bind) or ctx is
+// cancelled, then prints one "dashboard ready" line to w. It exists so
+// `observer start` reports the URL as working only once it accepts
+// connections (before the 2026-07-16 readiness-path fixes the banner printed
+// the URL ~24s, a large-DB integrity scan, before the listener bound). It
+// waits on the bind, never on a dial: a dial is answered by whatever holds
+// the port, and with another daemon on it the line said ready just before
+// this one exited with "address already in use" (L-495). A listener that
+// never binds (the port is taken, or the daemon shuts down first) prints
+// nothing; the earlier "(starting…)" URL line already located it.
+func announceDashboardReady(ctx context.Context, w io.Writer, bound <-chan struct{}, url string) {
+	select {
+	case <-ctx.Done():
+		return
+	case <-bound:
 	}
+	// A daemon that bound the socket and is already shutting down says nothing.
+	if ctx.Err() != nil {
+		return
+	}
+	fmt.Fprintf(w, "  dashboard ready → %s\n", url)
 }
 
 // autoRegisterHooks installs hooks for every tool the hook registry

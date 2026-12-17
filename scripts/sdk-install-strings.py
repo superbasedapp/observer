@@ -33,6 +33,11 @@ rows carry a `published` flag, not text, so the apps need no row here:
   package is out, and rewrites the text rows tagged with that id (Row.sdk,
   today Go's). A hand-released SDK with no text rows (Java) changes only its
   catalog flag, so it can stay unpublished while the others flip.
+- An add-on (an entry of a row's optional `addons` list, today the
+  TypeScript apm add-on `typescript-apm`, @superbased/sdk-apm) rides its
+  row's release, but it joined after that row's first release, so its flag
+  and its text rows flip on their own: `flip --sdk <add-on id>` on the day
+  its first version is on the registry.
 
 Standard library only.
 """
@@ -260,6 +265,28 @@ ROWS: List[Row] = [
         "// The example tests the SDK beside it.",
         sdk="go",
     ),
+    # The TypeScript apm add-on (@superbased/sdk-apm, catalog add-on
+    # typescript-apm): packed and published with the SDK version line from
+    # the first SDK release that carries it; `flip --sdk typescript-apm` on
+    # that day.
+    Row(
+        "sdk/typescript/README.md",
+        "The add-on ships with the next SDK release. Until then, install it from a\n"
+        "checkout: `npm install /path/to/sdk/typescript /path/to/sdk/typescript-apm`.",
+        "The add-on ships with every SDK release, at the SDK's version.",
+        sdk="typescript-apm",
+    ),
+    Row(
+        "sdk/typescript-apm/README.md",
+        "The package ships with the next SDK release. Until then, install it from a\n"
+        "checkout:\n"
+        "\n"
+        "```bash\n"
+        "npm install /path/to/sdk/typescript /path/to/sdk/typescript-apm\n"
+        "```",
+        "The package ships with every SDK release, at the SDK's version.",
+        sdk="typescript-apm",
+    ),
 ]
 
 PRE, POST = "not published", "published"
@@ -338,7 +365,39 @@ def load_catalog(root: str) -> Dict[str, Any]:
         snippet = row.get("snippet")
         if not isinstance(snippet, list) or not snippet or not all(isinstance(x, str) for x in snippet):
             raise ValueError(f"{CATALOG}: row {rid!r}: 'snippet' must be a non-empty list of lines")
+    for parent, addon in _addons(doc):
+        if not isinstance(addon, dict):
+            raise ValueError(f"{CATALOG}: row {parent!r}: an add-on is not an object")
+        aid = addon.get("id")
+        if not isinstance(aid, str) or not _ID_RE.match(aid):
+            raise ValueError(f"{CATALOG}: row {parent!r}: add-on with bad id {aid!r}")
+        if aid in seen:
+            raise ValueError(f"{CATALOG}: duplicate id {aid!r}")
+        seen.add(aid)
+        for key in ("label", "package", "install_checkout", "install_published"):
+            v = addon.get(key)
+            if not isinstance(v, str) or not v.strip():
+                raise ValueError(f"{CATALOG}: add-on {aid!r}: {key!r} must be a non-empty string")
+        if "\n" in addon["install_checkout"] or "\n" in addon["install_published"]:
+            raise ValueError(f"{CATALOG}: add-on {aid!r}: an install line must be one line")
+        if addon["install_checkout"] == addon["install_published"]:
+            raise ValueError(f"{CATALOG}: add-on {aid!r}: the two install lines are the same")
+        if not isinstance(addon.get("published"), bool):
+            raise ValueError(f"{CATALOG}: add-on {aid!r}: 'published' must be true or false")
     return doc
+
+
+def _addons(doc: Dict[str, Any]) -> List[Any]:
+    """[(parent row id, add-on)] for every entry of the rows' optional
+    `addons` lists, in file order. Raises ValueError when `addons` is not a
+    list."""
+    out: List[Any] = []
+    for row in doc["sdks"]:
+        addons = row.get("addons", [])
+        if not isinstance(addons, list):
+            raise ValueError(f"{CATALOG}: row {row.get('id')!r}: 'addons' must be a list")
+        out.extend((row["id"], a) for a in addons)
+    return out
 
 
 def write_catalog(root: str, doc: Dict[str, Any]) -> None:
@@ -351,6 +410,7 @@ def hard_coded_installs(root: str, doc: Dict[str, Any]) -> List[str]:
     """Every "<file>: <id>" where an app source spells a catalog install
     line itself instead of reading the catalog."""
     lines = [(r["id"], r[k]) for r in doc["sdks"] for k in ("install_checkout", "install_published")]
+    lines += [(a["id"], a[k]) for _, a in _addons(doc) for k in ("install_checkout", "install_published")]
     out: List[str] = []
     for base in APP_SOURCES:
         for dirpath, dirnames, filenames in os.walk(os.path.join(root, base)):
@@ -420,11 +480,16 @@ def hand_state(root: str, sdk_id: str) -> Dict[str, List[str]]:
         if row.sdk == sdk_id:
             out.setdefault(row_state(root, row), []).append(f"row {i}")
     try:
-        rows = [r for r in load_catalog(root)["sdks"] if r["id"] == sdk_id]
+        doc = load_catalog(root)
     except ValueError as exc:
         out.setdefault(str(exc), []).append("the catalog")
         return out
-    if not rows:
+    rows = [r for r in doc["sdks"] if r["id"] == sdk_id]
+    addons = [a for _, a in _addons(doc) if a["id"] == sdk_id]
+    if addons:
+        # An add-on owns its text rows whatever its row's release.
+        out.setdefault(POST if addons[0]["published"] else PRE, []).append("the catalog")
+    elif not rows:
         out.setdefault(f"{CATALOG}: no row {sdk_id!r}", []).append("the catalog")
     elif rows[0]["release"] != RELEASED_BY_HAND:
         out.setdefault(f"{CATALOG}: row {sdk_id!r} must have release {RELEASED_BY_HAND!r} to own text rows", []).append("the catalog")
@@ -469,24 +534,27 @@ def flip(root: str) -> List[str]:
 
 
 def flip_sdk(root: str, sdk_id: str) -> List[str]:
-    """Mark one catalog row that no workflow publishes as published and
-    rewrite the text rows it owns. Refuses (ValueError) an unknown id, an
-    sdk-release row (`flip` owns those), a row already published or text
-    that is not wholly pre-release. Returns the files written."""
+    """Mark one catalog row that no workflow publishes, or one add-on, as
+    published and rewrite the text rows it owns. Refuses (ValueError) an
+    unknown id, an sdk-release row (`flip` owns those), an entry already
+    published or text that is not wholly pre-release. Returns the files
+    written."""
     doc = load_catalog(root)
-    rows = [r for r in doc["sdks"] if r["id"] == sdk_id]
-    if not rows:
-        raise ValueError(f"no catalog row {sdk_id!r} (known: {', '.join(r['id'] for r in doc['sdks'])})")
-    row = rows[0]
-    if row["release"] != RELEASED_BY_HAND:
+    addon = next((a for _, a in _addons(doc) if a["id"] == sdk_id), None)
+    row = next((r for r in doc["sdks"] if r["id"] == sdk_id), None)
+    if row is None and addon is None:
+        known = [r["id"] for r in doc["sdks"]] + [a["id"] for _, a in _addons(doc)]
+        raise ValueError(f"no catalog row or add-on {sdk_id!r} (known: {', '.join(known)})")
+    if addon is None and row["release"] != RELEASED_BY_HAND:
         raise ValueError(f"row {sdk_id!r} is published by the {row['release']} workflow: run `flip` on its release day")
-    if row["published"]:
-        raise ValueError(f"row {sdk_id!r} is already published")
+    entry = addon if addon is not None else row
+    if entry["published"]:
+        raise ValueError(f"{sdk_id!r} is already published")
     states = hand_state(root, sdk_id)
     if states and set(states) != {PRE}:
         raise ValueError(f"refusing to flip {sdk_id}: " + "; ".join(f"{', '.join(w)}: {st}" for st, w in states.items() if st != PRE))
     written = _rewrite(root, sdk_id)
-    row["published"] = True
+    entry["published"] = True
     write_catalog(root, doc)
     written.append(os.path.join(root, CATALOG))
     return written
@@ -496,7 +564,7 @@ def main(argv: List[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("mode", nargs="?", default="check", choices=("check", "flip"))
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    ap.add_argument("--sdk", help="with flip: mark only this catalog row (one no workflow publishes) as published")
+    ap.add_argument("--sdk", help="with flip: mark only this catalog row (one no workflow publishes) or add-on as published")
     args = ap.parse_args(argv)
     if args.sdk and args.mode != "flip":
         ap.error("--sdk goes with flip")

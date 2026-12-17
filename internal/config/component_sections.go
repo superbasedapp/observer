@@ -190,6 +190,13 @@ var componentSections = []componentSection{
 		reset: func(c *Config) { c.Security.Scan.Trivy = SecurityTrivyConfig{} },
 	},
 	{
+		// The Domains check's limits (lane C3).
+		component: "security.surface",
+		section:   "security.surface",
+		validate:  func(c *Config) error { return validateSecuritySurface(c.Security.Surface) },
+		reset:     func(c *Config) { c.Security.Surface = SecuritySurfaceConfig{} },
+	},
+	{
 		// The Go source check's caps (3b-src).
 		component: "security.reach.go",
 		section:   "security.reach.go",
@@ -211,6 +218,15 @@ var componentSections = []componentSection{
 		section:   "security.licenses",
 		validate:  func(c *Config) error { return validateSecurityLicenses(c.Security.Licenses) },
 		reset:     func(c *Config) { c.Security.Licenses = DefaultSecurityLicensesConfig() },
+	},
+	{
+		// The limits of "Try this upgrade" (security gap closure plan
+		// section 3 S7): offered from a dependency finding, so security.deps
+		// owns it.
+		component: "security.deps",
+		section:   "security.upgrade_trial",
+		validate:  func(c *Config) error { return validateSecurityUpgradeTrial(c.Security.UpgradeTrial) },
+		reset:     func(c *Config) { c.Security.UpgradeTrial = SecurityUpgradeTrialConfig{} },
 	},
 	{
 		component: "security.scan.kics",

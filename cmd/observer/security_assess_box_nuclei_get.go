@@ -37,7 +37,13 @@ var boxNucleiFetch = func(ctx context.Context, url string, limit int64, w io.Wri
 // nucleiConsentText is what a person reads before the download, on the page and on
 // the command line.
 func nucleiConsentText() string {
-	return fmt.Sprintf("Downloads nuclei %s for linux amd64 (%s, %s) from %s, checks it against the pinned sha256 %s and unpacks the one program into this machine's cache. Nothing about your project is sent. The program runs only inside a run box, against your app.",
+	return nucleiDownloadWords() + " Nothing about your project is sent. The program runs only inside a run box, against your app."
+}
+
+// nucleiDownloadWords is what the download does, the part every accept of it
+// shares.
+func nucleiDownloadWords() string {
+	return fmt.Sprintf("Downloads nuclei %s for linux amd64 (%s, %s) from %s, checks it against the pinned sha256 %s and unpacks the one program into this machine's cache.",
 		secengine.NucleiVersion, secengine.NucleiAsset, boxMB(secengine.NucleiZipBytes), secengine.NucleiURL(), secengine.NucleiZipSHA256)
 }
 

@@ -45,7 +45,7 @@ const STOP_WORDS = ["Every planned attempt was sent.", "The send budget ended th
 /** LLMRT_UNAVAILABLE_WORDS is the server's sentence for a dashboard with no request sender (security_assess_llmrt.go, llmrtUnavailableWords): it names the dashboard to open and no command. */
 export const LLMRT_UNAVAILABLE_WORDS = "This dashboard cannot run an LLM red team: the request sender is not part of this process. Open the dashboard the Observer daemon serves.";
 
-export type LLMRTWire = Wire & { llmrtEnabled?: boolean; llmrtUnavailable?: boolean; llmrtHeld?: boolean; exports: string[]; stops: string[]; deletes: string[] };
+export type LLMRTWire = Wire & { llmrtEnabled?: boolean; llmrtUnavailable?: boolean; llmrtListUnaware?: boolean; llmrtHeld?: boolean; exports: string[]; stops: string[]; deletes: string[] };
 
 export function newLLMRTWire(runs: Json[] = llmrtRuns()): LLMRTWire {
   return { runs, plans: [], modelReads: [], launches: [], posts: [], exports: [], stops: [], deletes: [], llmrtEnabled: true };
@@ -223,7 +223,7 @@ export function llmrtPlanFor(u: URL, wire: LLMRTWire): Json {
 
 /** mockLLMRT stubs the routes of the kind on top of mockAll: the plan, the launch (a run is added and its count moves each time the list is read), Stop, the model, delete-data and the two exports. */
 export async function mockLLMRT(page: Page, wire: LLMRTWire) {
-  const kinds = () => [...(wire.kinds ?? []), wire.llmrtUnavailable === true ? { ...LLMRT_KIND_ROW, disabled: LLMRT_UNAVAILABLE_WORDS } : LLMRT_KIND_ROW];
+  const kinds = () => [...(wire.kinds ?? []), wire.llmrtUnavailable === true && wire.llmrtListUnaware !== true ? { ...LLMRT_KIND_ROW, disabled: LLMRT_UNAVAILABLE_WORDS } : LLMRT_KIND_ROW];
   await page.route("**/api/security/assessments", (route) => {
     // The running run's count moves as the list is read, the way a live job's does.
     wire.runs = wire.runs.map((r) => {

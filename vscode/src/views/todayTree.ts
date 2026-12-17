@@ -5,7 +5,8 @@ import type { DaemonManager } from '../daemon';
 import type { HeadlineResponse } from '../api/types';
 import { output } from '../output';
 import { formatPct, formatUSD } from './format';
-import { TreePoller, TreeStatus, makePlaceholder } from './treeBase';
+import { TreePoller, TreeStatus, makePlaceholder, noDashboardPlaceholder } from './treeBase';
+import { dashboardGate } from '../daemon-internals';
 
 const POLL_MS = 60_000;
 
@@ -35,8 +36,9 @@ export class TodayTreeProvider implements vscode.TreeDataProvider<vscode.TreeIte
 
   private async refreshNow(): Promise<void> {
     const state = this.daemon.getState();
-    if (state.status === 'idle') {
-      this.status = { kind: 'idle' };
+    const gate = dashboardGate(state);
+    if (gate !== 'served') {
+      this.status = { kind: gate };
       this.headline = undefined;
       this.fire();
       return;
@@ -62,6 +64,8 @@ export class TodayTreeProvider implements vscode.TreeDataProvider<vscode.TreeIte
 
   getChildren(): vscode.TreeItem[] {
     switch (this.status.kind) {
+      case 'no-dashboard':
+        return [noDashboardPlaceholder(this.daemon.getState().lock)];
       case 'idle':
         return [
           makePlaceholder('Daemon not running', {

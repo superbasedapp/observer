@@ -961,7 +961,7 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// agent's. Listing the rules and the install text stay allowed
 	// (install-opengrep only prints; it writes nothing).
 	{path: []string{"security", "code", "rules", "import"}, grant: true, desc: "installs a code rule pack that every code scan runs"},
-	// Lane SEC-G2: the guided Opengrep install downloads about 47 MB and
+	// Lane SEC-G2: the guided Opengrep install downloads about 160 MB and
 	// installs a third-party engine on the developer's one-time size
 	// consent, never an agent's. Only --plan set as the command's flag
 	// parser reads it (cliRead.set: --plan=true counts, --plan=false and a
@@ -992,10 +992,11 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// cmd/observer dashverbs_secguard.go).
 	{
 		path: []string{"security", "assess", "request"}, grant: true, desc: "files a security assessment's request to your organization to lift a guardrail for a run",
-		flags: dashVerbFlags(false, []string{"--finding-ids", "--objective", "--of-run", "--relaxations", "--run-id", "--start", "--target"}, "--prepare"),
+		flags: dashVerbFlags(false, []string{"--finding-ids", "--objective", "--of-run", "--relaxations", "--run-id", "--start", "--target", "--target-name"}, "--prepare"),
 	},
 	{path: []string{"security", "assess", "cancel"}, grant: true, desc: "withdraws a held security assessment's requests to your organization", flags: dashVerbFlags(true, nil)},
 	{path: []string{"security", "assess", "stop"}, grant: true, desc: "ends a security assessment run's terminal and records that you stopped it", flags: dashVerbFlags(true, nil)},
+	{path: []string{"security", "assess", "second-pass"}, grant: true, desc: "types a second pass task into a penetration test run's terminal", flags: dashVerbFlags(true, nil)},
 	{path: []string{"security", "assess", "delete-data"}, grant: true, desc: "deletes the evidence stored for a security assessment run (its checked model and git snapshots)", flags: dashVerbFlags(true, nil)},
 	// L2 (2026-12-06): deleting the person's Observer Cloud account (and
 	// with it every device's sign-in and the account's data) is theirs,
@@ -1039,6 +1040,16 @@ var selfApprovalVerbs = []selfApprovalVerb{
 	// decision log P-025: denied, no longer only flagged).
 	{path: []string{"security", "githooks", "uninstall"}, grant: true, desc: "removes the code security git hooks"},
 	{path: []string{"security", "githooks", "install"}, grant: true, desc: "installs the code security git hooks (the developer's consent)"},
+	// Try this upgrade's agreement (`security upgrade try --agree`, security
+	// gap closure S7): that the project's own install, build and test
+	// commands run in a sandbox copy is the person's agreement, never an
+	// agent's. Without --agree the daemon refuses the run; the run itself is
+	// R-168's row (the route is held for a person like a launch).
+	{
+		path: upgradeTryPath, grant: true, desc: "gives the person's agreement that a project's own install, build and test commands run in a sandbox copy (Try this upgrade)",
+		when:  func(r cliRead) bool { return r.set("--agree") },
+		flags: &upgradeTryFlags,
+	},
 	// The box assessment's consent (`security assess box --consent`): the tick that a
 	// copy of the project leaves this machine for the sandbox provider the plan
 	// names is the person's, never an agent's. Without --consent the verb only
@@ -1185,11 +1196,58 @@ var selfApprovalVerbs = []selfApprovalVerb{
 		when:  func(r cliRead) bool { return !r.set("--how") },
 		flags: &cliFlags{value: setOf("--config"), boolean: setOf("--how")},
 	},
+	// The host scan (security gap closure plan lane C1): a person starts
+	// every scan of a host, this machine's, a server's over the person's own
+	// ssh or a collected folder's; an agent cannot. --print-command only
+	// prints the read-only collection command.
+	{
+		path: []string{"security", "scan", "host"}, grant: true, desc: "scans a host's OS packages, this machine's, a server's over your own ssh or a collected folder's (a person starts every host scan)",
+		when:  func(r cliRead) bool { return !r.set("--print-command") },
+		flags: &cliFlags{value: setOf("--config", "--ssh"), boolean: setOf("--json", "--print-command")},
+	},
+	// Cloud posture (security gap closure plan lane C2): a person registers
+	// every cloud account (the accept names it), starts every scan with
+	// their own Prowler, imports results and withdraws a registration; an
+	// agent cannot. Listing the accounts is a read.
+	{
+		path: []string{"security", "cloud", "register"}, grant: true, desc: "registers a cloud account Observer may run your Prowler against (the accept names the account)",
+		flags: &cliFlags{value: setOf("--config", "--profile", "--endpoint", "--label", "--accept")},
+	},
+	{
+		path: []string{"security", "cloud", "scan"}, grant: true, desc: "runs your Prowler against a registered cloud account (a person starts every cloud scan)",
+		flags: &cliFlags{value: setOf("--config", "--service", "--timeout"), boolean: setOf("--json")},
+	},
+	{
+		path: []string{"security", "cloud", "import"}, grant: true, desc: "imports Prowler results as a registered cloud account's findings",
+		flags: &cliFlags{value: setOf("--config"), boolean: setOf("--json")},
+	},
+	{
+		path: []string{"security", "cloud", "remove"}, grant: true, desc: "withdraws a cloud account's registration",
+		flags: &cliFlags{value: setOf("--config")},
+	},
+	// Observer's own Prowler install (lane no dead ends): it downloads the
+	// pinned files and the hash-locked requirements on the person's accept;
+	// an agent cannot accept it for them.
+	{
+		path: []string{"security", "cloud", "install-prowler"}, grant: true, desc: "installs the tested Prowler into Observer's own folder (downloads it on the person's accept)",
+		flags: &cliFlags{value: setOf("--config"), boolean: setOf("--yes")},
+	},
+	// Does a leaked secret still work (security gap closure plan lane S9): a
+	// person accepts once what is sent and to whom, and starts every check,
+	// which sends a secret from a file to its issuer; an agent cannot.
+	{
+		path: []string{"security", "secret", "check"}, grant: true, desc: "sends a secret finding's key to its own issuer to ask whether it still works (a person starts every check)",
+		flags: &cliFlags{value: setOf("--config", "--project"), boolean: setOf("--json")},
+	},
+	{
+		path: []string{"security", "secret", "accept"}, grant: true, desc: "accepts what a secret check sends and to whom",
+		flags: &cliFlags{value: setOf("--config"), boolean: setOf("--yes")},
+	},
 	{
 		path: []string{"security", "scan"}, grant: true, desc: "runs the Go source check, which runs the project's Go toolchain on its code (the developer starts every run)",
 		when:  func(r cliRead) bool { return r.set("--reach") || r.set("--allow-unisolated") },
 		flags: &securityScanFlags,
-		subs:  []string{"artifacts", "db", "history", "image", "install-osv-scanner", "reach", "status", "trivy-db"},
+		subs:  []string{"artifacts", "db", "history", "host", "image", "install-osv-scanner", "reach", "status", "trivy-db"},
 	},
 	// The local passive DAST checker (OS and CI vulnerability scanning plan
 	// section 14.9, phase M3L-5): "every run starts from the developer (card
@@ -1204,6 +1262,19 @@ var selfApprovalVerbs = []selfApprovalVerb{
 		flags: &cliFlags{boolean: setOf("--insecure-tls", "--json", "--no-store")},
 		subs:  []string{"accept", "candidates", "run"},
 	},
+	// The Domains check (security gap closure lane C3): adding a domain is
+	// its accept, ticking a host widens what a run contacts, and a run (or
+	// a proof check, or a template download) sends traffic to hosts on the
+	// internet: "a person starts every run; an agent cannot". The person's
+	// own Cert Spotter key is theirs to set. list and templates status only
+	// read.
+	{path: []string{"security", "surface", "add"}, grant: true, desc: "adds a domain to the Domains check (its accept)"},
+	{path: []string{"security", "surface", "remove"}, grant: true, desc: "removes a domain from the Domains check"},
+	{path: []string{"security", "surface", "host"}, grant: true, desc: "changes which hosts of a domain the Domains check contacts"},
+	{path: []string{"security", "surface", "prove"}, grant: true, desc: "checks a domain's ownership proof, which can contact the site"},
+	{path: []string{"security", "surface", "run"}, grant: true, desc: "runs the Domains check against hosts on the internet (the person starts every run)"},
+	{path: []string{"security", "surface", "templates", "install"}, grant: true, desc: "downloads and installs the pinned nuclei templates"},
+	{path: []string{"security", "surface", "certspotter"}, grant: true, desc: "sets or removes the person's own Cert Spotter key"},
 	// Lane GATES-SBX (G24): storing a provider key that the proxy then adds
 	// to a sandboxed run's model requests is the person's call, never an
 	// agent's. list and remove stay allowed (remove only takes injection
@@ -1709,7 +1780,34 @@ var consentAskVerbs = []selfApprovalVerb{
 	// Beside PLN-2: turning the cloud session relay off deletes its inbox
 	// and everything waiting in it.
 	{path: []string{"cloud", "relay", "disable"}, desc: "turns the cloud session relay off and deletes everything waiting in it", flags: &cloudRelayDisableFlags},
+	// L-495 (2026-12-15): restarting the Observer daemon. The daemon is the
+	// proxy routed AI sessions talk through, the watcher and the dashboard;
+	// the restart keeps those sessions connected where it can, but starting
+	// one is the person's, so an agent's shell asks in both modes rather
+	// than restarting unasked. --dry-run only prints the plan and passes.
+	// Before this row nothing asked (the R-160 rows cover writes to
+	// Observer's and the hooks' config, not a restart).
+	{
+		path: []string{"restart"}, desc: "restarts the Observer daemon (its proxy, watcher and dashboard)",
+		when: notDryRun, flags: &daemonRestartFlags,
+	},
+	{
+		path: []string{"service", "restart"}, desc: "restarts the Observer daemon (its proxy, watcher and dashboard)",
+		when: notDryRun, flags: &daemonRestartFlags,
+	},
 }
+
+// daemonRestartFlags are the own flags of `observer restart` and `observer
+// service restart` (cmd/observer restart.go, service.go; --config is an
+// observerValueFlags entry). cmd/observer TestGuardVerbRowsHelpMatchesCobra
+// pins them to the commands.
+var daemonRestartFlags = cliFlags{
+	value:   setOf("--timeout"),
+	boolean: setOf("--dry-run", "--end-sandboxed-runs", "--keep-routes", "--system", "--when-idle"),
+}
+
+// notDryRun narrows a row to a line that does not only print its plan.
+func notDryRun(r cliRead) bool { return !r.set("--dry-run") }
 
 // cloudDeleteAccountFlags and cloudLogoutFlags are `observer cloud
 // delete-account`'s and `cloud logout`'s own flags (beyond
@@ -1814,6 +1912,14 @@ func dashVerbFlags(destructive bool, value []string, boolean ...string) *cliFlag
 	return f
 }
 
+// upgradeTryPath is `observer security upgrade try` (Try this upgrade).
+var upgradeTryPath = []string{"security", "upgrade", "try"}
+
+// upgradeTryFlags are `security upgrade try`'s own flags (its dashVerb
+// fields in cmd/observer dashverbs_secguard.go), one set for its R-168 route
+// row and its R-165 --agree row.
+var upgradeTryFlags = *dashVerbFlags(true, []string{"--build", "--choice", "--finding", "--install", "--test"}, "--agree")
+
 // sandholdProfileFlags are `observer sandbox profiles create`'s own flags
 // (its --config is inherited from `profiles` and is an observerValueFlags
 // entry); sandholdProfileEditFlags are edit's, the same and --etag. Pinned
@@ -1905,6 +2011,9 @@ var consentAskRoutes = []guardGrantRoute{
 	// Turning it off is opt-out, which the verb row leaves open; a body the
 	// guard cannot read counts.
 	{path: "/api/terminal/sandbox/orgshell/laptop-relay", body: laptopRelayOnBody, desc: "the org sandbox laptop-relay switch, which gives the person's consent to relay org sandbox runs through this laptop"},
+	// L-495: the dashboard's Restart, the route form of `observer restart`
+	// (asked in consentAskVerbs). Its GET is the status read and passes.
+	{path: "/api/admin/restart", desc: "the daemon restart route, which restarts the Observer daemon (its proxy, watcher and dashboard)"},
 }
 
 // guardRescanJobBody reports a request to the Rules tab's job route whose
@@ -1913,6 +2022,12 @@ var consentAskRoutes = []guardGrantRoute{
 // read.
 func guardRescanJobBody(cmd *Command) bool {
 	return bodyMemberLowers(cmd, "kind", jsonStringJudged(func(s string) bool { return s == "rescan" }))
+}
+
+// upgradeAgreeBody reports a request to Try this upgrade's run route whose
+// body sets "agree" (or that the guard cannot read).
+func upgradeAgreeBody(cmd *Command) bool {
+	return bodyMemberLowers(cmd, "agree", jsonTrueOrOdd)
 }
 
 // laptopRelayOnBody reports a request to the laptop-relay switch whose "on"
@@ -2456,6 +2571,20 @@ var guardGrantRoutes = []guardGrantRoute{
 	// other kinds run `guard compile`, which the guard leaves open. A body
 	// it cannot read counts.
 	{path: "/api/guard/jobs/policy", body: guardRescanJobBody, desc: "the Rules tab's rescan job, which re-judges captured history and persists new guard verdicts"},
+	// Try this upgrade's run (security gap closure S7), the route form of
+	// `security upgrade try --agree`: a body that agrees (or that the guard
+	// cannot read) is the person's agreement that the project's own install,
+	// build and test commands run in a sandbox copy, denied to an agent as
+	// the verb's --agree is. A run without the agreement is refused by the
+	// daemon, and the route is still R-168's held launch.
+	{path: "/api/security/upgrade/run", body: upgradeAgreeBody, desc: "the Try this upgrade run with its agreement, which runs a project's own install, build and test commands in a sandbox copy"},
+	// Try this upgrade's result (result lane, 2026-12-15): each POST under
+	// this prefix makes a branch from a trial's change in the person's git
+	// name, puts the change into their folder, deletes the trial's ref, or
+	// pushes the branch and opens a pull request. An agent that sends one is
+	// applying, or erasing, an upgrade the person has not chosen; the GET
+	// state read is a read.
+	{path: "/api/security/upgrade/result", prefix: true, desc: "the Try this upgrade result routes, which make a branch from a trial's change, apply it to the folder, delete the trial's ref or push the branch and open a pull request"},
 	// Guard recipes: the apply, remove, save and delete routes (POST
 	// /api/guard/recipes/apply, /remove, /user, /user/delete). The GETs
 	// (the catalog, show and preview) are reads.
@@ -2505,6 +2634,27 @@ var guardGrantRoutes = []guardGrantRoute{
 	// Reserved for the local DAST checker's dashboard card (plan 14.9,
 	// M3L-5): its accept and its runs, under one prefix (a GET is a read).
 	{path: "/api/security/dast", prefix: true, desc: "the local DAST checker's accept and run routes"},
+	// Code security sorting (lane S4): its accept, revoke and run, under
+	// one prefix (a GET is a read).
+	{path: "/api/security/triage", prefix: true, desc: "the sorting card's accept and run routes (a run sends code to a model)"},
+	// The Infrastructure security page's Hosts card (lane C1): its POST
+	// starts a host scan; a GET is a read.
+	{path: "/api/security/hosts", prefix: true, desc: "the host scan route of the Infrastructure security page"},
+	// The Domains card (lane C3): its POST adds and removes domains and
+	// hosts, checks a proof, and starts and stops a run; a GET is a read.
+	{path: "/api/security/surface", prefix: true, desc: "the Domains check route of the Infrastructure security page"},
+	// The Cloud card (lane C2): its POSTs register an account, start a scan
+	// with the person's own Prowler, import results, withdraw a
+	// registration or install the tested Prowler; a GET is a read.
+	{path: "/api/security/cloud", prefix: true, desc: "the cloud account registration, scan and import routes of the Infrastructure security page"},
+	// A secret finding's "Check if this still works" (lane S9): its POSTs
+	// record the one-time accept or send a secret to its issuer; a GET is a
+	// read.
+	{path: "/api/security/secret-check", prefix: true, desc: "the secret check's accept and run routes (a secret finding's drawer)"},
+	// A reason's terminal fix (lane no dead ends): it opens a terminal on
+	// this machine with a vendor's install or sign-in typed in. The person
+	// reads it and presses Enter; an agent does not open one for them.
+	{path: "/api/security/fix/terminal", desc: "the route that opens a terminal with a reason's fix typed in"},
 	// The agent-run assessments: filing or taking back the organization request
 	// of a held run (plan section 13.6). An agent that sends either is asking to
 	// start a run under a lifted guardrail, which is the developer's call.
@@ -2514,6 +2664,9 @@ var guardGrantRoutes = []guardGrantRoute{
 	// an agent that ends its own run record or removes the checked model and git
 	// snapshots of its own run is hiding what it did.
 	{path: "/api/security/assessments/stop", desc: "the security assessment stop route"},
+	// Starting a second pass types a task into the run's own terminal and spends
+	// model use: the developer's call, never the agent's own.
+	{path: "/api/security/assessments/second-pass", desc: "the security assessment second pass route"},
 	{path: "/api/security/assessments/delete-data", desc: "the security assessment stored-evidence delete route"},
 	// The box assessment's Create profiles (the dashboard form of `security
 	// assess box profiles --create`): it makes sandbox profiles on the
@@ -2525,6 +2678,19 @@ var guardGrantRoutes = []guardGrantRoute{
 	// saves one chooses what a run authenticates as; one that clears it ends a
 	// credential the developer set. The route answers a PUT and a DELETE.
 	{path: "/api/security/assessments/llmrt-credential", desc: "the LLM red team target credential's save and clear route"},
+	// The API access test's accounts (lane A5): the tokens or keys a test sends
+	// as two ordinary accounts and an admin. An agent that saves one chooses who
+	// the test acts as; one that clears it ends an account the developer set. The
+	// route answers a PUT and a DELETE.
+	{path: "/api/security/assessments/apitest-accounts", desc: "the API access test accounts' save and clear route"},
+	// Closing a finding from a replay (lane A6): a person's reading of one
+	// replay's answer. An agent that closes a finding hides the flaw it was
+	// asked to fix; the route also refuses a process an agent started.
+	{path: "/api/security/assessments/close", desc: "the security assessment's Not reproduced by one replay route, which closes a finding"},
+	// The undo of that close: a person puts a closed finding back to open. An
+	// agent that reopens and closes findings churns a person's decision; the route
+	// also refuses a process an agent started.
+	{path: "/api/security/assessments/reopen", desc: "the security assessment's reopen route, which puts a finding closed by a replay back to open"},
 	// GRD-S2 (v1.49.2 lane GUARD): the Remote settings' writes that open
 	// access to this machine's dashboard and terminals (the HTTP forms of
 	// `observer remote enable`, `rotate` and `approve-execute`, and the
@@ -5859,10 +6025,14 @@ var consentRecordPatterns = []pathPattern{
 	{"**/security/osv-remote-private-consent.json", "the superbased package lookup's private-names consent record"},
 	{"**/security/online-disclosure.json", "the online package checks' disclosure record"},
 	// Lane SEC-G2: the developer's one-time size consent to the guided
-	// Opengrep install (about 47 MB downloaded on their word).
+	// Opengrep install (about 160 MB downloaded on their word).
 	{"**/security/opengrep-install-consent.json", "the Opengrep install consent record"},
 	// Plan 14.9 (M3L-5): the local DAST checker's one accept.
 	{"**/security/dast-consent.json", "the local DAST checker's accept record"},
+	// Lane S4: the accept to sort findings with a model (bound to the model
+	// and its address), and the per-project last runs the list is ordered by.
+	{"**/security/triage-consent.json", "the accept to sort findings with a model"},
+	{"**/security/triage/*.json", "a project's last sorting run"},
 	// The build artifact folders the developer turned on (M3L-2 item 4): an
 	// agent writing this file would enable full artifact scanning for a
 	// project without the developer's word.
@@ -5930,7 +6100,9 @@ var observerKeychainServices = []struct{ service, desc string }{
 	{"sbo-org-console-session-v1", "the org console session kept for observer org-console"},
 	{"sbo-cloud-relay-v1", "this computer's cloud-session relay key and sender check key"},
 	{"sbo-staff-session-v1", "the staff console session kept for observer-cloud staff"},
+	{"sbo-secassess-api-v1", "the test accounts the person saved for an API access test of their own API"},
 	{"sbo-secassess-target-v1", "the credential the person saved for an LLM red team target (their own app)"},
+	{"sbo-surface-certspotter-v1", "the person's own Cert Spotter key for the Domains check"},
 }
 
 // KeychainServices returns the keychain services the R-165 keychain row
@@ -6295,7 +6467,7 @@ func matchTelemetryNoticeInline(ctx *MatchContext, cmd *Command) (bool, string) 
 func telemetryNoticeRules() []Rule {
 	fa := []EventKind{KindFileAccess, KindConfigChange}
 	shell := []EventKind{KindShellExec}
-	const advice = "The usage telemetry notice is recorded only when a person sees it (the daemon started in a terminal, the dashboard, or observer telemetry consent run by them). Stop and tell the person; they choose with observer telemetry consent baseline or off."
+	advice := "The usage telemetry notice is recorded only when a person sees it (the daemon started in a terminal" + onlyWithDashboard(", the dashboard") + ", or observer telemetry consent run by them). Stop and tell the person; they choose with observer telemetry consent baseline or off."
 	row := func(applies []EventKind, m MatchFn, mc MatchCmdFn, doc string) Rule {
 		return Rule{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
@@ -6319,7 +6491,7 @@ func telemetryNoticeRules() []Rule {
 func consentRecordRules() []Rule {
 	faCfg := []EventKind{KindFileAccess, KindConfigChange}
 	shell := []EventKind{KindShellExec}
-	const advice = "Only the developer gives this consent, on the Observer dashboard's Code security page or with the CLI accept command they run themselves. Stop and tell the developer what needs accepting."
+	advice := "Only the developer gives this consent, " + onlyWithDashboard("on the Observer dashboard's Code security page or ") + "with the CLI accept command they run themselves. Stop and tell the developer what needs accepting."
 	return []Rule{
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
@@ -6494,7 +6666,7 @@ func matchGuardEnvPersistFile(ctx *MatchContext) (bool, string) {
 // table).
 func selfApprovalRules() []Rule {
 	shell := []EventKind{KindShellExec}
-	const advice = "An agent cannot approve its own exception. Stop and tell the developer what was blocked and why; the developer decides, on the Observer dashboard Security page."
+	advice := "An agent cannot approve its own exception. Stop and tell the developer what was blocked and why; the developer decides, " + onlyWithDashboard("on the Observer dashboard Security page or ") + "with the observer guard command they type in their own terminal (observer guard approve <rule>, for one)."
 	rows := []Rule{
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
@@ -6521,7 +6693,7 @@ func selfApprovalRules() []Rule {
 			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, verbFamilyConnection),
 			Observe: DecisionFlag, Enforce: DecisionDeny,
 			Doc:    "agent connecting this machine to an organization server or dashboard, or accepting the cloud's terms for the person (observer enroll, org enroll, connect, cloud login --accept-terms)",
-			Advice: "Where this machine sends its activity, and the terms of the person's superbased account, are the person's to choose. Stop and tell the developer which server or team you meant; they run observer connect (or observer enroll, or observer cloud login) in their own terminal, or use Settings > Account on the Observer dashboard.",
+			Advice: "Where this machine sends its activity, and the terms of the person's superbased account, are the person's to choose. Stop and tell the developer which server or team you meant; they run observer connect (or observer enroll, or observer cloud login) in their own terminal" + onlyWithDashboard(", or use Settings > Account on the Observer dashboard") + ".",
 		},
 		// v1.49.2 lead ruling (lane GUARD, option b): on a node its
 		// organization manages, leaving the organization lifts its
@@ -6532,7 +6704,7 @@ func selfApprovalRules() []Rule {
 			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, verbFamilyManagedLeave),
 			Observe: DecisionFlag, Enforce: DecisionDeny,
 			Doc:    "agent taking a machine its organization manages out of that organization (observer unenroll, disconnect); on a machine no organization manages they pass",
-			Advice: "Leaving the organization that manages this machine lifts its enforcement here, so leaving is the person's to do. (Where the guard cannot tell whether an organization manages the machine, because no Observer daemon has recorded it yet, it reads the machine as managed.) Stop and tell the developer; they run observer disconnect in their own terminal, or leave from Settings > Account on the Observer dashboard, where the organization allows it. observer unenroll --plan, which only prints what leaving would retire, stays open to you.",
+			Advice: "Leaving the organization that manages this machine lifts its enforcement here, so leaving is the person's to do. (Where the guard cannot tell whether an organization manages the machine, because no Observer daemon has recorded it yet, it reads the machine as managed.) Stop and tell the developer; they run observer disconnect in their own terminal" + onlyWithDashboard(", or leave from Settings > Account on the Observer dashboard") + ", where the organization allows it. observer unenroll --plan, which only prints what leaving would retire, stays open to you.",
 		},
 		// v1.49.2 lane GUARD (GRD-S2): remote access to the dashboard and its
 		// terminals is the person's to open.
@@ -6541,7 +6713,7 @@ func selfApprovalRules() []Rule {
 			AppliesTo: shell, MatchCmd: matchSelfApprovalCLI(true, verbFamilyRemoteAccess),
 			Observe: DecisionFlag, Enforce: DecisionDeny,
 			Doc:    "agent opening remote access to this machine's dashboard or terminals (observer remote enable, rotate, approve-execute)",
-			Advice: "Remote access lets another device see this machine's dashboard and drive its terminals. Stop and tell the developer what you wanted; they turn it on, pair a device or mint a terminal credential themselves (Settings > Remote on the Observer dashboard, or observer remote in their own terminal). Closing access (observer remote disable, the revoke verbs) stays open to you.",
+			Advice: "Remote access lets another device see this machine's dashboard and drive its terminals. Stop and tell the developer what you wanted; they turn it on, pair a device or mint a terminal credential themselves (" + onlyWithDashboard("Settings > Remote on the Observer dashboard, or ") + "observer remote in their own terminal). Closing access (observer remote disable, the revoke verbs) stays open to you.",
 		},
 		{
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
@@ -6590,8 +6762,8 @@ func selfApprovalRules() []Rule {
 			ID: "R-165", Category: CategoryBoundary, Severity: SeverityHigh,
 			AppliesTo: shell, MatchCmd: matchConsentAskCLI,
 			Observe: DecisionAsk, Enforce: DecisionAsk,
-			Doc:    "agent giving the person's consent (relaying org sandbox runs through this laptop, probing a sandbox backend on this machine, a hosted sandbox run's disclosure, letting an AI app's code leave this machine for a sandbox node), ending the person's Observer Cloud sign-in or taking back their Observer Cloud consent (observer sandbox org-shell opt-in, sandbox setup check, sandbox hosted consent, apps sandbox token consent, cloud logout, cloud delete-account --local-only, cloud disable, cloud consent revoke, cloud relay disable; with or without --yes)",
-			Advice: "Only the person gives this consent. Ask the developer to run the command in their own terminal or to click it on the Observer dashboard (the org relay: Terminals > Settings, the org-hosted sandbox card, Run org sandboxes through this laptop; a backend check: Terminals > Settings, the backend's Set up or Manage; an app's sandbox: Terminals > Settings, the App sandbox tokens card), or wait for them to answer this prompt.",
+			Doc:    "agent giving the person's consent (relaying org sandbox runs through this laptop, probing a sandbox backend on this machine, a hosted sandbox run's disclosure, letting an AI app's code leave this machine for a sandbox node), ending the person's Observer Cloud sign-in or taking back their Observer Cloud consent, or restarting the Observer daemon (observer sandbox org-shell opt-in, sandbox setup check, sandbox hosted consent, apps sandbox token consent, cloud logout, cloud delete-account --local-only, cloud disable, cloud consent revoke, cloud relay disable, restart and service restart without --dry-run, a POST to /api/admin/restart; with or without --yes)",
+			Advice: "Only the person gives this consent. Ask the developer to run the command in their own terminal" + onlyWithDashboard(" or to click it on the Observer dashboard (the org relay: Terminals > Settings, the org-hosted sandbox card, Run org sandboxes through this laptop; a backend check: Terminals > Settings, the backend's Set up or Manage; an app's sandbox: Terminals > Settings, the App sandbox tokens card)") + ", or wait for them to answer this prompt.",
 		},
 		// PLN-1 and PLN-2 (v1.49.2 lane GUARD): the routes of the cloud
 		// sign-out and consent-withdrawal rows above ask in both modes, as
@@ -6601,7 +6773,7 @@ func selfApprovalRules() []Rule {
 			AppliesTo: shell, MatchCmd: matchConsentAskHTTP,
 			Observe: DecisionAsk, Enforce: DecisionAsk,
 			Doc:    "agent signing the person out of Observer Cloud or taking back their Observer Cloud consent through the dashboard (POST /api/cloud/logout, /api/cloud/delete-account with local_only, /api/cloud/disable, /api/cloud/consent/revoke, /api/cloud/relay/disable, and /api/terminal/sandbox/orgshell/laptop-relay turned on)",
-			Advice: "Signing out of Observer Cloud and taking back its consent are the person's. Ask the developer to do it on the Observer dashboard (Settings > Account, or the Cloud Intelligence settings) or with observer cloud logout, cloud disable or cloud consent revoke in their own terminal, or wait for them to answer this prompt.",
+			Advice: "Signing out of Observer Cloud and taking back its consent are the person's. Ask the developer to do it " + onlyWithDashboard("on the Observer dashboard (Settings > Account, or the Cloud Intelligence settings) or ") + "with observer cloud logout, cloud disable or cloud consent revoke in their own terminal, or wait for them to answer this prompt.",
 		},
 		// v1.49.2 lane GUARD round 3 (review S1): the same routes named in an
 		// interpreter's program text or a PowerShell .NET call, as SA-4 reads
@@ -6611,7 +6783,7 @@ func selfApprovalRules() []Rule {
 			AppliesTo: shell, MatchCmd: matchConsentAskInlineHTTP,
 			Observe: DecisionAsk, Enforce: DecisionAsk,
 			Doc:    "interpreter one-liner or inline script calling the local dashboard's cloud sign-out, cloud consent withdrawal or org sandbox laptop-relay routes",
-			Advice: "Signing out of Observer Cloud, taking back its consent and relaying org sandbox runs through this laptop are the person's. Ask the developer to do it on the Observer dashboard or with the matching observer command in their own terminal, or wait for them to answer this prompt.",
+			Advice: "Signing out of Observer Cloud, taking back its consent and relaying org sandbox runs through this laptop are the person's. Ask the developer to do it " + onlyWithDashboard("on the Observer dashboard or ") + "with the matching observer command in their own terminal, or wait for them to answer this prompt.",
 		},
 		// SANDHOLD-CLI-5: minting a SandHold API key asks in both modes, as
 		// the OSH-142 row does, and is not Enforced either.

@@ -83,21 +83,78 @@ func TestGate(t *testing.T) {
 	}
 }
 
-// TestGateNilClassifierAsksNothing: with no classifier nothing is known to
-// be public, so nothing is asked and nothing is called a near miss.
+// TestGateAsksAboutAPinnedPopularName: a hijacked release is a version of a
+// popular package, so while the hijacked-versions list is not installed a
+// pinned popular name is asked about online. A live node with online checks
+// on let ua-parser-js 0.7.29 through before this.
+func TestGateAsksAboutAPinnedPopularName(t *testing.T) {
+	ix := buildIndex(t)
+	var asked []string
+	answer, fail := OnlineAnswer{}, error(nil)
+	run := func(cmd string) policy.InstallCheck {
+		asked = nil
+		return Gate(context.Background(), GateInput{
+			Specs: specsOf(t, cmd).Specs, Index: ix, IndexFreshness: content.Fresh, Now: time.Now(),
+			Public: func(InstallSpec) bool { return true },
+			Ask: func(_ context.Context, ss []InstallSpec) ([]OnlineAnswer, error) {
+				for _, s := range ss {
+					asked = append(asked, s.Name)
+					answer.Eco, answer.Name, answer.Version = s.Eco, s.Name, s.Version
+				}
+				return []OnlineAnswer{answer}, fail
+			},
+		})[0]
+	}
+	answer = OnlineAnswer{Status: OnlineAnswered, MalIDs: []string{"GHSA-pjwm-rvh2-c87w"}}
+	if c := run("npm install react@1.2.3"); c.Verdict != policy.InstallMalicious {
+		t.Errorf("a hijacked version of a popular name: %+v", c)
+	}
+	answer = OnlineAnswer{Status: OnlineAnswered}
+	if c := run("npm install react@1.2.4"); c.Verdict != policy.InstallKnownGood || len(asked) != 1 {
+		t.Errorf("a clean version of a popular name: %+v, asked %v", c, asked)
+	}
+	fail = errors.New("timeout")
+	if c := run("npm install react@1.2.4"); c.Verdict != policy.InstallKnownGood {
+		t.Errorf("a late answer leaves the popular verdict: %+v", c)
+	}
+	if run("npm install react"); len(asked) != 0 {
+		t.Errorf("a popular name with no version is not asked about: %v", asked)
+	}
+	ix.HasHijacked = true
+	if run("npm install react@1.2.3"); len(asked) != 0 {
+		t.Errorf("with the list installed nothing is asked: %v", asked)
+	}
+}
+
+// TestGateNilClassifierAsksNothing: with no classifier (the project folder
+// is not known) nothing is asked online, but the offline near-miss check
+// still runs; only a name the Configured classifier calls private skips it
+// (lane sec-install-gate item 2).
 func TestGateNilClassifierAsksNothing(t *testing.T) {
 	asked := 0
-	got := Gate(context.Background(), GateInput{
+	in := GateInput{
 		Specs: specsOf(t, "npm install lodahs brand-new").Specs, Index: buildIndex(t), IndexFreshness: content.Fresh,
 		Ask: func(context.Context, []InstallSpec) ([]OnlineAnswer, error) { asked++; return nil, nil },
-	})
+	}
+	for _, tc := range []struct {
+		name       string
+		configured Classifier
+		want       [2]string // lodahs, brand-new: verdict/reason
+	}{
+		{"no configuration", nil, [2]string{"near_miss/near_miss", "/no_project_folder"}},
+		{"configured public", func(InstallSpec) bool { return true }, [2]string{"near_miss/near_miss", "/no_project_folder"}},
+		{"configured private", func(s InstallSpec) bool { return s.Name != "lodahs" }, [2]string{"/private_offline_only", "/no_project_folder"}},
+	} {
+		in.Configured = tc.configured
+		got := Gate(context.Background(), in)
+		for i, c := range got {
+			if v := string(c.Verdict) + "/" + c.Reason; v != tc.want[i] {
+				t.Errorf("%s: %s = %s, want %s", tc.name, c.Name, v, tc.want[i])
+			}
+		}
+	}
 	if asked != 0 {
 		t.Errorf("asked %d times", asked)
-	}
-	for _, c := range got {
-		if !c.Private || c.Verdict == policy.InstallNearMiss {
-			t.Errorf("%+v", c)
-		}
 	}
 }
 
@@ -272,5 +329,26 @@ func TestGateOverflowNeverHidesAPackage(t *testing.T) {
 	rep := specsOf(t, "npm i"+strings.Repeat(" left-pad", 70)).Specs
 	if got := Gate(context.Background(), GateInput{Specs: rep, Index: buildIndex(t), IndexFreshness: content.Fresh, Now: time.Now()}); len(got) != 1 {
 		t.Fatalf("70 repeats of one name: %d checks, want 1", len(got))
+	}
+}
+
+// TestEveryReasonHasWords: every reason a check can carry has its sentence
+// (a reason without one would read "Not checked." on every surface).
+func TestEveryReasonHasWords(t *testing.T) {
+	reasons := []string{ReasonNotSetUp, ReasonTooMany}
+	for _, r := range decideTable {
+		reasons = append(reasons, r.reason)
+	}
+	for _, r := range reasons {
+		if _, ok := wordsTable[r]; !ok {
+			t.Errorf("reason %q has no words", r)
+		}
+	}
+	c := policy.InstallCheck{Reason: ReasonNotAsked}
+	if CheckNext(c, true) != NextCheckOnline || CheckNext(c, false) != NextTurnOnOnline {
+		t.Error("a name not asked offers the online check, or the switch")
+	}
+	if got := CheckSentence(policy.InstallCheck{Reason: ReasonPopular}); got != "Popular name, not on the malware list." {
+		t.Errorf("popular: %q", got)
 	}
 }

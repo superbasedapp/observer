@@ -9,9 +9,9 @@
 # Keys come only from OPENAI_API_KEY / ANTHROPIC_API_KEY in the environment.
 # Everything runs against a throwaway machine (and org); a real ~/.observer,
 # :8820, :8081 or :4318 is never touched. The runner refuses to start on a
-# machine that looks like a developer's own (a real ~/.observer/observer.db,
-# a superbased answering on :8081 or :8820) unless --allow-live-host, and
-# always on Windows or with a symlinked node_modules.
+# machine that looks like a developer's own (a superbased answering on :8081
+# or :8820; a database file alone is not a live host) unless
+# --allow-live-host, and always on Windows or with a symlinked node_modules.
 #
 # A full run takes 25-35 minutes: run it in the background or with a long
 # timeout (an agent's foreground shell call is capped at 10 minutes).

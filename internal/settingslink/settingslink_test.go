@@ -31,6 +31,7 @@ func TestPlaceTable(t *testing.T) {
 		{ProcessCapture, "/settings?section=process", "Settings > Process capture"},
 		{GuardNetwork, "/security?tab=mcp", "Security > MCP > Network features"},
 		{TerminalSandbox, "/terminals?tab=settings#sandbox-backends", "Terminals > Settings > Sandbox isolation"},
+		{TerminalSandboxNetwork, "/terminals?tab=settings#sandbox-network", "Terminals > Settings > Sandbox isolation > Network"},
 		{TerminalSandboxHosted, "/terminals?tab=settings#hosted-sandboxes", "Terminals > Settings > Hosted sandboxes"},
 		{TeamSummaries, "/settings?section=intel", "Settings > Team AI summaries"},
 		{TerminalRemoteSystems, "/terminals?tab=settings#remote-systems", "Terminals > Settings > Remote systems (SSH)"},
@@ -40,6 +41,8 @@ func TestPlaceTable(t *testing.T) {
 		{ObservabilitySettings, "/settings?section=observability", "Settings > AI Apps"},
 		{IntelligenceSettings, "/settings?section=intelligence", "Settings > Intelligence"},
 		{SecurityMode, "/security?tab=overview", "Security > Overview > Mode"},
+		{CodeSecurityAssessments, "/code-security?tab=assessments", "Code security > Assessments"},
+		{CodeSecurityExceptions, "/code-security?tab=exceptions", "Code security > Exceptions"},
 	}
 	if len(cases) != len(Places()) {
 		t.Fatalf("table has %d places, test covers %d: add a case for the new row", len(Places()), len(cases))
@@ -150,6 +153,8 @@ func TestOrgPlaceTable(t *testing.T) {
 	}{
 		{OrgSessionEnrichment, "https://org.example/intelligence?tab=session-enrichment", "Intelligence > Session enrichment"},
 		{OrgDeveloperDashboards, "https://org.example/settings?section=developer-dashboards", "Settings > Developer dashboards"},
+		{OrgNodeComponents, "https://org.example/node-components", "Node components"},
+		{OrgSecurityRelay, "https://org.example/coding/policies?tab=governance#org-mirror", "Coding agents > Policies > Governance > Online package checks and the org mirror"},
 	}
 	if len(cases) != len(OrgPlaces()) {
 		t.Fatalf("org table has %d places, test covers %d: add a case for the new row", len(OrgPlaces()), len(cases))

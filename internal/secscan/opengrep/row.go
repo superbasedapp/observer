@@ -171,10 +171,18 @@ var (
 	FlagsNever = []string{"--config auto", "--enable-version-check", "--error", "--test"}
 )
 
+// FlagsAlways is unchanged at v2.1.0 (lane S1a): every flag is accepted
+// (--disable-version-check is no longer listed by --help but still
+// accepted), exit codes 0 and 7 mean what they did, and
+// --x-ignore-semgrepignore-files also turns off the .semgrepignore files in
+// subdirectories that 2.x newly honours.
+//
 // PackFlags are the flags a pack may ask for through its manifest, passed
 // only when the running pack declares them (FlagsAlways are passed on every
 // run). --taint-intrafile is listed by `opengrep scan --help` at v1.30.1
-// ("Enable intra-file inter-procedural taint analysis") and changes what the
+// ("Enable intra-file inter-procedural taint analysis"); v2.1.0 no longer
+// lists it but accepts it with the same effect (measured 2026-12-15). It
+// changes what the
 // taint rules report, so it is never a default: a pack that was measured
 // without it must not run with it.
 var PackFlags = []string{secrulepack.FlagTaintIntrafile}
@@ -182,10 +190,38 @@ var PackFlags = []string{secrulepack.FlagTaintIntrafile}
 // FullExcludes are the directories a full scan skips (dependency trees,
 // virtual environments, git itself). --exclude-minified-files is listed by
 // `opengrep scan --help` at v1.30.1 but refused as "No such option", so it
-// is not passed.
+// is not passed. At v2.x an --exclude pattern with a slash anchors at the
+// project root as in .gitignore; these hold none, so they match at any
+// depth in both versions.
 var FullExcludes = []string{
 	"--exclude", ".git", "--exclude", "node_modules", "--exclude", ".venv", "--exclude", "venv",
 	"--exclude", "__pycache__",
+}
+
+// WithExcludes adds an --exclude for each folder of skip (slash paths
+// relative to the project, the other checkouts of secscan.Target.SkipDirs)
+// after FullExcludes in a full scan's arguments. At v2.x a pattern with a
+// slash anchors at the project root, as in .gitignore; the run's findings
+// in such a folder are dropped by the one findings writer either way.
+func WithExcludes(args, skip []string) []string {
+	if len(skip) == 0 {
+		return args
+	}
+	at := slices.Index(args, "--no-git-ignore")
+	if at < 0 {
+		return args
+	}
+	at += 1 + len(FullExcludes)
+	if at > len(args) {
+		return args
+	}
+	extra := make([]string, 0, 2*len(skip))
+	for _, d := range skip {
+		if d != "" && !strings.HasPrefix(d, "-") {
+			extra = append(extra, "--exclude", d)
+		}
+	}
+	return slices.Concat(args[:at:at], extra, args[at:])
 }
 
 // exitCodes is the driver's exit table (JSP-8, at v1.30.1): 0 a result with
@@ -213,10 +249,13 @@ func Row() secscan.DriverRow {
 		},
 		Offline: secscan.Offline{NoNetwork: true},
 		Processes: []secscan.ProcessDecl{
-			{Binary: "opengrep", Companions: []string{"the files its self-extracting bundle unpacks into <engine cache>/xdg-cache/opengrep/v<version>"}},
+			{Binary: "opengrep", Companions: []string{
+				"2.x on Windows: the six DLLs of the release zip beside opengrep.exe, each checked against its pin before every run",
+				"1.30.1: the files its self-extracting bundle unpacks into <engine cache>/xdg-cache/opengrep/v<version>",
+			}},
 			{Binary: "git"},
 		},
-		MinVersion: secengine.MinVersion, TestedRange: "=" + secengine.TestedVersion,
+		MinVersion: secengine.MinVersion, TestedRange: "=" + secengine.TestedVersion + " or =" + secengine.PreviousVersion,
 		PinnedDigests:   pinnedDigests(),
 		SemanticAdapter: "opengrep",
 		ConfigInputs: []string{

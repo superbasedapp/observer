@@ -33,6 +33,17 @@ import (
 //	                             read from the exports publish.sh mirrors
 //	                             (-osv-export, each checked against its
 //	                             source.json) or from loose records (-osv)
+//	security.hijacked_versions   hijacked.idx: the live advisories other
+//	                             than MAL- reports whose
+//	                             database_specific.cwe_ids name CWE-506
+//	                             (embedded malicious code: a hijacked
+//	                             release such as ua-parser-js 0.7.29), with
+//	                             their exact versions and SemVer ranges,
+//	                             read from the same exports or records
+//	                             (lane sec-install-gate, L-513; its own kind
+//	                             because released agents refuse a malicious
+//	                             list with another id; publishing it is the
+//	                             operator's decision)
 //	security.popular_names       popular.idx: one popular-name list for
 //	                             every ecosystem the install gate checks
 //	                             (-popular eco=FILE), each a line list or a
@@ -71,6 +82,11 @@ const (
 	// bucket the exports are mirrored from (each export's object,
 	// generation and checksums are in its source.json).
 	maliciousExportURL = "https://osv-vulnerabilities.storage.googleapis.com/"
+
+	// hijackedSourceLabel and hijackedLicense describe hijacked.idx: GitHub
+	// Security Advisories as OSV exports them (CC-BY-4.0).
+	hijackedSourceLabel = "OSV advisories naming CWE-506 (embedded malicious code), from the osv.dev export bucket, compiled by SuperBased"
+	hijackedLicense     = "CC-BY-4.0"
 	// maliciousRecordsURL is the default object recorded for -osv.
 	maliciousRecordsURL = "https://github.com/ossf/malicious-packages"
 
@@ -135,7 +151,7 @@ func (p popularFlags) Set(v string) error {
 
 func runSecIndex(args []string, out *os.File) error {
 	fsx := flag.NewFlagSet("secindex", flag.ContinueOnError)
-	kind := fsx.String("kind", "", "the one kind to publish: security.malicious_packages or security.popular_names")
+	kind := fsx.String("kind", "", "the one kind to publish: security.malicious_packages, security.hijacked_versions or security.popular_names")
 	osvExport := fsx.String("osv-export", "", "malicious: the mirrored OSV exports, <dir>/<OSV ecosystem>/all.zip + source.json")
 	osvDir := fsx.String("osv", "", "malicious: a directory of loose OSV records (*.json, walked)")
 	minReports := fsx.Int("min-reports", 1, "malicious: refuse a list built from fewer MAL- reports")
@@ -174,13 +190,18 @@ func buildSecIndex(o secIndexOptions) (secIndexResult, error) {
 			return secIndexResult{}, errors.New("vendorsign secindex: -popular belongs to security.popular_names; publish each kind in its own run")
 		}
 		return buildMaliciousIndex(o)
+	case content.HijackedVersions:
+		if len(o.Popular) > 0 {
+			return secIndexResult{}, errors.New("vendorsign secindex: -popular belongs to security.popular_names; publish each kind in its own run")
+		}
+		return buildHijackedIndex(o)
 	case content.PopularNames:
 		if o.OSVExport != "" || o.OSVDir != "" {
 			return secIndexResult{}, errors.New("vendorsign secindex: -osv and -osv-export belong to security.malicious_packages; publish each kind in its own run")
 		}
 		return buildPopularIndex(o)
 	}
-	return secIndexResult{}, fmt.Errorf("vendorsign secindex: -kind must be %s or %s, got %q", content.MaliciousPackages, content.PopularNames, o.Kind)
+	return secIndexResult{}, fmt.Errorf("vendorsign secindex: -kind must be %s, %s or %s, got %q", content.MaliciousPackages, content.HijackedVersions, content.PopularNames, o.Kind)
 }
 
 // buildMaliciousIndex reads the MAL- reports and publishes malicious.idx.
@@ -224,24 +245,73 @@ func buildMaliciousIndex(o secIndexOptions) (secIndexResult, error) {
 	}, lines)
 }
 
+// buildHijackedIndex reads the CWE-506 advisories and publishes
+// hijacked.idx. -min-reports refuses a list built from fewer advisories.
+func buildHijackedIndex(o secIndexOptions) (secIndexResult, error) {
+	if (o.OSVExport == "") == (o.OSVDir == "") {
+		return secIndexResult{}, errors.New("vendorsign secindex: security.hijacked_versions needs exactly one of -osv-export DIR and -osv DIR")
+	}
+	if o.MinReports < 1 {
+		return secIndexResult{}, errors.New("vendorsign secindex: -min-reports must be at least 1")
+	}
+	b := secfeed.NewHijackedBuilder()
+	var lines []string
+	version := o.Now.UTC().Format("2006-01-02")
+	object := maliciousRecordsURL
+	if o.OSVExport != "" {
+		newest, read, err := readMaliciousExports(o.OSVExport, b)
+		if err != nil {
+			return secIndexResult{}, err
+		}
+		lines, object = read, maliciousExportURL
+		version = "osv " + newest
+	} else if err := readMaliciousRecords(o.OSVDir, b); err != nil {
+		return secIndexResult{}, err
+	}
+	if o.SourceURL != "" {
+		object = o.SourceURL
+	}
+	entries, st := b.Entries()
+	if st.Kept < o.MinReports {
+		return secIndexResult{}, fmt.Errorf("vendorsign secindex: %d CWE-506 advisories kept, under -min-reports %d; refusing to publish a truncated list", st.Kept, o.MinReports)
+	}
+	data := secfeed.EncodeHijacked(entries)
+	if err := secfeed.ValidateHijacked(data); err != nil {
+		return secIndexResult{}, fmt.Errorf("vendorsign secindex: the built hijacked list fails the node's check, so nothing is signed: %w", err)
+	}
+	lines = append(lines, fmt.Sprintf("%d OSV records, %d CWE-506 advisories kept (%d MAL- reports left to the malicious list, %d other advisories, %d withdrawn, %d other ecosystems, %d malformed); %d packages, %s %d bytes",
+		st.Records, st.Kept, st.MAL, st.NotMaliciousCode, st.Withdrawn, st.UnknownEco, st.Malformed, len(entries), secfeed.HijackedArtifact, len(data)))
+	return publishSecIndex(o, content.HijackedVersions, maliciousValidity, singleFeedArtifact{
+		name: secfeed.HijackedArtifact, data: data, version: version,
+		source: orDefault(o.Source, hijackedSourceLabel), license: orDefault(o.License, hijackedLicense), object: object,
+	}, lines)
+}
+
+// osvAdder is a builder fed one OSV record at a time.
+type osvAdder interface {
+	Add(raw []byte)
+	Kept() int
+	Len() int
+}
+
 // readMaliciousExports feeds every record of each install-gate
 // ecosystem's mirrored export to b, after checking the export against the
 // checksums its source.json recorded. Every ecosystem of secfeed's table
 // must be there. It returns the newest export's last-modified time and one
 // summary line per ecosystem.
-func readMaliciousExports(dir string, b *secfeed.MaliciousBuilder) (newest string, lines []string, err error) {
+func readMaliciousExports(dir string, b osvAdder) (newest string, lines []string, err error) {
 	for _, spec := range secfeed.Ecosystems() {
 		in, err := checkOSVInput("secindex", filepath.Join(dir, spec.OSV), spec.OSV, "ecosystem")
 		if err != nil {
 			return "", nil, fmt.Errorf("%w (the malicious list needs the export of every ecosystem the install gate checks: %s)", err, strings.Join(gateEcosystemOSV(), ", "))
 		}
-		kept, listed := b.Stats().Kept, b.Len()
+		kept, listed := b.Kept(), b.Len()
 		n, err := addExportRecords(in.path, b)
 		if err != nil {
 			return "", nil, fmt.Errorf("vendorsign secindex: %s: %w", spec.OSV, err)
 		}
-		lines = append(lines, fmt.Sprintf("%s: generation %s, %d records, %d MAL- reports, +%d packages listed",
-			spec.OSV, orDefault(in.src.Generation, "-"), n, b.Stats().Kept-kept, b.Len()-listed))
+		lines = append(lines, fmt.Sprintf("%s: generation %s, %d records, %d reports kept, +%d packages listed",
+			spec.OSV, orDefault(in.src.Generation, "-"), n, b.Kept()-kept, b.Len()-listed))
 		if in.src.LastModified > newest {
 			newest = in.src.LastModified
 		}
@@ -252,7 +322,7 @@ func readMaliciousExports(dir string, b *secfeed.MaliciousBuilder) (newest strin
 // addExportRecords feeds every record of one OSV export zip to b. An entry
 // is read up to one byte past the record cap, so an oversized record is
 // counted malformed without being read whole.
-func addExportRecords(path string, b *secfeed.MaliciousBuilder) (int, error) {
+func addExportRecords(path string, b osvAdder) (int, error) {
 	r, err := zip.OpenReader(path)
 	if err != nil {
 		return 0, fmt.Errorf("%s does not open as a zip: %w", filepath.Base(path), err)
@@ -279,7 +349,7 @@ func addExportRecords(path string, b *secfeed.MaliciousBuilder) (int, error) {
 }
 
 // readMaliciousRecords feeds every *.json record under dir to b.
-func readMaliciousRecords(dir string, b *secfeed.MaliciousBuilder) error {
+func readMaliciousRecords(dir string, b osvAdder) error {
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err

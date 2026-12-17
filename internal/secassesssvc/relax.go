@@ -51,6 +51,10 @@ type Ports struct {
 	// RetentionDays is the age, in days, after which a run's side data is
 	// deleted (0 keeps it as long as the run is recorded). nil reads as 0.
 	RetentionDays func() int
+	// SecondPass lets the pass settle a pen test's second pass (secondpass.go): it
+	// reads the run folder and may type into the run's terminal, so only the
+	// daemon's loop sets it; the runs list never does. nil means none is settled.
+	SecondPass *SecondPassPorts
 }
 
 var reconcileMu sync.Mutex
@@ -157,6 +161,10 @@ func Reconcile(ctx context.Context, runs *Store, p Ports) int {
 			if catchUpAudit(ctx, runs, p, r, now) {
 				changed++
 			}
+		}
+		// After the end watch, so a run seen gone in this pass is settled in it.
+		if p.SecondPass != nil && reconcileSecondPass(ctx, runs, p, r.ID, now) {
+			changed++
 		}
 	}
 	retention := 0

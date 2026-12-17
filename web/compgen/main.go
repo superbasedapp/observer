@@ -83,6 +83,10 @@ var pages = []page{
 	// 4.10): its own page id beside Guard's, owned by component `security`
 	// (the component id and Guard's page id are different namespaces).
 	{"code-security", "code-security", "CodeSecurity", "CodeSecurityPage", "security"},
+	// Infrastructure security (security gap closure plan lanes T0 and C1):
+	// hosts, and later cloud accounts and domains, owned by `security` like
+	// Code security, whose section governs it (visibility.ts RIDER_PAGES).
+	{"infrastructure-security", "infrastructure-security", "InfrastructureSecurity", "InfrastructureSecurityPage", "security"},
 	{"egress", "egress", "Egress", "EgressPage", "obs"},
 	{"policies", "policies", "Policies", "PoliciesPage", "obs"},
 	// Your apps (Plane A lane B5, plan W2-5, D17): read only /api/obs, so

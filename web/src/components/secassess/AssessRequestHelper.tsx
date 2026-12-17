@@ -12,8 +12,8 @@ import { AssessSettingLink } from "./AssessSettingLink";
 // block says that every finding's evidence reads No log. It claims nothing
 // about the target. The words are lib/secAssess assessHelperView's.
 
-export function AssessRequestHelper({ probe }: { probe: AssessProbePlan }) {
-  const v = assessHelperView(probe);
+export function AssessRequestHelper({ probe, several = false }: { probe: AssessProbePlan; several?: boolean }) {
+  const v = assessHelperView(probe, several);
   if (!v) return null;
   return (
     <section aria-labelledby="assess-helper-h" className="space-y-1.5" data-testid="assess-helper" data-helper-state={v.state}>

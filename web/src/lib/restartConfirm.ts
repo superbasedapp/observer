@@ -19,7 +19,7 @@ import type { RestartStatus } from "./useDaemonRestart";
 
 /** RestartConfirm is what a caller says about its own restart: the dialog's
  *  question and the one line on why (pending config, a new binary). */
-export type RestartConfirm = { title: string; lead: string };
+export type RestartConfirm = { title: string; lead: string; confirmLabel?: string };
 
 /** UNSAVED_LIVE_PROBES are the live changes a restart drops when they never
  *  reached config, one row each: the status route to read and the line the
@@ -54,10 +54,14 @@ export async function probeUnsavedLive(get: (path: string) => Promise<unknown>):
  *  proxy line for the probe outcome (null when the probe was unavailable:
  *  older daemon, read-only surface). */
 export function restartConfirmBody(lead: string, status: RestartStatus | null, unsaved: readonly string[] = []): string[] {
+  const respawn = status?.self_restart === "respawn";
   const out = [
     lead,
     ...unsaved,
-    "The daemon shuts down gracefully and starts again in place; this page reconnects on its own when the new process answers, typically within a second.",
+    respawn
+      ? "Observer starts a new copy of itself with the same settings and log, and hands over once that copy serves; if it does not, the running one keeps going. " +
+        "This page reconnects on its own, typically within a few seconds."
+      : "The daemon shuts down gracefully and starts again in place; this page reconnects on its own when the new process answers, typically within a second.",
   ];
   if (status == null) {
     out.push("An active coding session routed through the observer proxy may drop one in-flight request.");
@@ -73,6 +77,17 @@ export function restartConfirmBody(lead: string, status: RestartStatus | null, u
     out.push(
       `${routing} The proxy keeps its port open across the restart: requests in flight finish first (up to 30 seconds), ` +
         "and new ones wait for the new process, so the session should not notice.",
+    );
+    return out;
+  }
+  if (respawn) {
+    out.push(
+      `${routing} The new copy takes the proxy port, then the old one finishes the requests it was serving (up to 30 seconds). ` +
+        "The port closes for a moment while it changes hands, so a request sent right then may fail.",
+    );
+    out.push(
+      "To avoid that, restart between turns. The proxy routes Observer wrote come off for that moment and go back on once the new copy answers; " +
+        "routes your organization maintains on this machine stay on.",
     );
     return out;
   }
@@ -93,6 +108,9 @@ export function restartConfirmBody(lead: string, status: RestartStatus | null, u
  *  L-168). null or no field (the report not read yet, an older daemon, a
  *  remote view) gives the cautious line. */
 export function restartCardNote(status: RestartStatus | null): string {
+  if (status?.self_restart === "respawn") {
+    return "Starts a new copy of Observer and hands over once it serves, in a few seconds. The proxy port closes for a moment, so a proxied request sent right then may fail.";
+  }
   if (status?.listener_handover === true) {
     return "Restarts in place in about a second. The proxy keeps its port open: requests in flight finish first, and new ones wait for the new process.";
   }

@@ -4,13 +4,17 @@ import { useApi } from "@/lib/useApi";
 import { securityPost } from "@/lib/codeSecurityExceptions";
 import {
   OPENGREP_ROUTE,
-  mb,
   opengrepAcceptLabel,
   opengrepInstallLine,
   opengrepRows,
+  opengrepSizes,
   opengrepStage,
   type OpengrepResponse,
 } from "@/lib/opengrepCard";
+import { splitReasonCode } from "@/lib/scannerProblems";
+import { fixFor } from "@/lib/codeSecurityFixes";
+import { FixActions } from "@/components/security/FixActions";
+import { DownloadProgressLine, useDownloadWatch } from "@/components/security/DownloadProgress";
 
 // The Code security page's Code rules card (component
 // security.scan.opengrep, lane SEC-G2): Opengrep's guided install behind a
@@ -21,6 +25,10 @@ import {
 // install that never chose it sees no card. The install route is
 // owner-local; the dialog's accept is the developer's consent, never an
 // agent's (guard rule R-165). The triggers are edited on the Settings card.
+// While the install downloads the card shows its megabytes and a Cancel
+// (the same route, {"cancel": true}); a cancelled download says so and the
+// engine installed before, if any, stays as it was. A blocked install says
+// why with its fix (lib/codeSecurityFixes, family engine).
 //
 // Working surface: calm register, zero delight elements.
 
@@ -29,7 +37,8 @@ const STAGE_PILL = {
   installing: ["neutral", "Installing"],
   installed: ["success", "Installed"],
   managed: ["neutral", "Org mirror"],
-  blocked: ["warn", "Install blocked"],
+  // Nothing to do here when the organization blocks the install: quiet.
+  blocked: ["neutral", "Install blocked"],
 } as const;
 
 export function OpengrepScannerCard() {
@@ -42,6 +51,7 @@ export function OpengrepScannerCard() {
   // finding 3), so a consent is never given for a pin not seen.
   const [seenSha, setSeenSha] = useState("");
   const st = api.data?.status;
+  const download = useDownloadWatch<OpengrepResponse>(OPENGREP_ROUTE, (b) => b.status?.download, st?.download, () => api.reload());
   if (!st || !st.selected) return null;
   const stage = opengrepStage(st);
   const [variant, label] = STAGE_PILL[stage];
@@ -63,13 +73,25 @@ export function OpengrepScannerCard() {
     }
   }
   const canInstall = stage === "waiting" || stage === "managed";
+  // A blocked line ends with its reason code; it stays out of the sentence.
+  const line = splitReasonCode(opengrepInstallLine(st));
   return (
     <Card title="Code rules" sub="Observer's own code rules, run by a pinned and verified Opengrep (flag only until a rule has a measured precision figure)">
       <div className="space-y-3 text-[12.5px]" data-testid="opengrep-card">
         <div className="flex flex-wrap items-center gap-2">
           <Pill variant={variant}>{label}</Pill>
-          <span className="text-fg-3">{opengrepInstallLine(st)}</span>
+          {stage === "blocked" && fixFor("engine", st.blocked) ? (
+            <span className="text-fg-3" data-testid="opengrep-blocked">
+              <FixActions family="engine" code={st.blocked} subject="Opengrep" onFixed={api.reload} />
+            </span>
+          ) : (
+            <span className="text-fg-3">
+              {line.words}
+              {line.code && <span className="ml-1.5 font-mono text-[11px]">({line.code})</span>}
+            </span>
+          )}
         </div>
+        <DownloadProgressLine progress={download} name="Opengrep" route={OPENGREP_ROUTE} showFailed={false} onCancelled={api.reload} testid="opengrep-download" />
         {st.last_error && stage !== "installing" && <p className="m-0 text-danger">Last install failed: {st.last_error}</p>}
         {canInstall && (
           <Button
@@ -103,7 +125,7 @@ export function OpengrepScannerCard() {
           subtitle={
             st.managed
               ? `Opengrep ${st.version ?? ""} from your organization's mirror`
-              : `Opengrep ${st.version ?? ""}: ${mb(st.download_bytes)} download, ${mb(st.tree_bytes)} unpacked on first run`
+              : `Opengrep ${st.version ?? ""}: ${opengrepSizes(st)}`
           }
           footer={
             <div className="flex justify-end gap-2">

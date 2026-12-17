@@ -21,7 +21,7 @@ import (
 // errOSVNotInBuild is the answer of the osv-scanner verbs in this build.
 var errOSVNotInBuild = errors.New("security.scan.osv is not in this build")
 
-func depsOSVDriver(*extrun.Runner, string, map[string]string, string, func(string, string, []depscan.Package)) secscan.Driver {
+func depsOSVDriver(*extrun.Runner, string, map[string]string, map[string]int, string, func(string, string, []depscan.Package)) secscan.Driver {
 	return nil
 }
 

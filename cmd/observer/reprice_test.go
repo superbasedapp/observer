@@ -213,7 +213,7 @@ func TestRepricePricingInfo(t *testing.T) {
 	database, _ := repriceTestDB(t)
 	ctx := context.Background()
 	seed := cost.NewEngine(config.IntelligenceConfig{})
-	if got := repricePricingInfo(ctx, config.Config{}, database, seed); got.Source != "seed" || got.Version != 0 || got.Description != "the built-in rate table" {
+	if got := repricePricingInfo(ctx, config.Config{}, database, seed); got.Source != "seed" || got.Version != 0 || got.Description != "the prices built into this version of Observer" {
 		t.Fatalf("standalone seed %+v", got)
 	}
 	feed := cost.NewEngine(config.IntelligenceConfig{}, cost.WithOrgRows(func() (cost.OrgRows, bool) {
@@ -222,16 +222,17 @@ func TestRepricePricingInfo(t *testing.T) {
 			Set: cost.OrgPriceSet{Input: true, Output: true},
 		}}, Version: 4}, true
 	}))
-	if got := repricePricingInfo(ctx, config.Config{}, database, feed); got.Source != "feed" || got.Version != 4 || !strings.Contains(got.Description, "public price feed v4") {
+	if got := repricePricingInfo(ctx, config.Config{}, database, feed); got.Source != "feed" || got.Version != 4 || !strings.Contains(got.Description, "price list v4") {
 		t.Fatalf("standalone feed %+v", got)
 	}
 	if _, err := database.Exec(`INSERT INTO org_enrolment (id, org_id, org_name, org_server_url, user_id, user_email, enrolled_at, bearer_key_id)
 		VALUES (1, 'o', 'Org', 'https://org.example', 'u', 'u@example.com', '2026-08-15T00:00:00Z', 'k')`); err != nil {
 		t.Fatal(err)
 	}
-	// Enrolled: the description is `observer guard status`'s own sentence.
+	// Enrolled: the description is the machine's pricing posture, the answer
+	// every pricing surface gives.
 	got := repricePricingInfo(ctx, config.Config{}, database, seed)
-	if got.Source != "seed" || got.Description != guardPricingLine(ctx, config.Config{}, database) {
+	if got.Source != "seed" || got.Description != machinePricingPosture(ctx, config.Config{}, database).Summary {
 		t.Fatalf("enrolled seed %+v", got)
 	}
 }

@@ -88,6 +88,12 @@ export const PAGE_ROUTES: readonly PageRoute[] = [
     Page: lazy(() => import("@/pages/CodeSecurity").then((m) => ({ default: m.CodeSecurityPage }))),
   },
   {
+    navId: "infrastructure-security",
+    path: "infrastructure-security",
+    component: "security",
+    Page: lazy(() => import("@/pages/InfrastructureSecurity").then((m) => ({ default: m.InfrastructureSecurityPage }))),
+  },
+  {
     navId: "egress",
     path: "egress",
     component: "obs",
@@ -270,6 +276,7 @@ export const NAV_COMPONENTS: Readonly<Record<string, string>> = {
   projects: "projects",
   security: "guard",
   "code-security": "security",
+  "infrastructure-security": "security",
   egress: "obs",
   policies: "obs",
   "app-traces": "obs",

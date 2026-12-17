@@ -28,7 +28,7 @@ import (
 type BaselineStore interface {
 	LatestSecBaseline(ctx context.Context, rootHash string) (store.SecBaseline, bool, error)
 	SecBaselineScanned(ctx context.Context, rootHash string, b store.SecBaselineScan) (bool, error)
-	ListSecFindings(ctx context.Context, f store.SecFindingFilter) ([]secfinding.Finding, error)
+	ListAllSecFindings(ctx context.Context, f store.SecFindingFilter) ([]secfinding.Finding, error)
 	SetSecFindingBaseline(ctx context.Context, id string, b secfinding.Baseline, ref secfinding.BaselineRef) error
 	InsertSecScanRun(ctx context.Context, r store.SecScanRun) error
 }
@@ -125,7 +125,7 @@ func (b *BaselineRescanner) Rescan(ctx context.Context, projectRoot string) (Bas
 			keys[f.LocalKey] = true
 		}
 	}
-	open, err := b.Store.ListSecFindings(ctx, store.SecFindingFilter{ProjectRootHash: hash, Status: policy.FindingStatusOpen, Limit: 1000})
+	open, err := b.Store.ListAllSecFindings(ctx, store.SecFindingFilter{ProjectRootHash: hash, Status: policy.FindingStatusOpen})
 	if err != nil {
 		return BaselineResult{}, fmt.Errorf("secsvc.Rescan: %w", err)
 	}

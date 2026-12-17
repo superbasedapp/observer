@@ -47,9 +47,23 @@ func (s *Server) handleSecurityScannersOSV(w http.ResponseWriter, r *http.Reques
 		}
 		var body struct {
 			SHA256 string `json:"sha256"`
+			// Cancel stops the running download instead.
+			Cancel bool `json:"cancel"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 			http.Error(w, "bad request body", http.StatusBadRequest)
+			return
+		}
+		if body.Cancel {
+			if sdb.CancelDownload == nil {
+				writeCompiledOut(w, "security.scan.osv")
+				return
+			}
+			if err := sdb.CancelDownload(r.Context(), "osv-scanner"); err != nil {
+				writeJSONStatus(w, http.StatusConflict, map[string]string{"error": "not_running", "message": err.Error()})
+				return
+			}
+			writeJSON(w, securityScannerOSVResponse{Status: sdb.OSVScanner(r.Context())})
 			return
 		}
 		if err := sdb.InstallOSVScanner(r.Context(), body.SHA256); err != nil {

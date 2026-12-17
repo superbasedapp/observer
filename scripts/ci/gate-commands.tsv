@@ -151,7 +151,8 @@ harness-gateway	-	harness-gateway/	node,own-tree	300	cd harness-gateway && npm c
 #   pg_ctl; on PATH or under /usr/lib/postgresql/*/bin), or a server named
 #   by OBSERVER_CONTROL_STORE_DSN.
 #   sdk:java-17 is ci.yml's sdk job's java-17 leg (setup-java temurin 17 and
-#   the runner's Maven): sdk.sh java (mvn test) on the Temurin 17 JDK and the
+#   the runner's Maven): sdk.sh java (mvn test of sdk/java and its add-on
+#   sdk/java-apm in one reactor) on the Temurin 17 JDK and the
 #   Maven pinned in gate-tools.tsv, with JAVA_HOME set to that JDK as
 #   setup-java sets it. Maven fetches its plugins and the test dependencies
 #   from Maven Central (repo.maven.apache.org) into the unit user's ~/.m2.
@@ -160,10 +161,10 @@ sdk:python-3.10	-	sdk/python/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-to
 sdk:python-3.11	-	sdk/python/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	python3.11	180	bash scripts/ci/sdk.sh python
 sdk:python-3.12	-	sdk/python/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	python3.12	180	bash scripts/ci/sdk.sh python
 sdk:python-3.13	-	sdk/python/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	python3.13	180	bash scripts/ci/sdk.sh python
-sdk:node-20	-	sdk/typescript/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	node20	120	bash scripts/ci/sdk.sh node
-sdk:node-22	-	sdk/typescript/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	node22	120	bash scripts/ci/sdk.sh node
-sdk:node-24	-	sdk/typescript/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	node24	120	bash scripts/ci/sdk.sh node
-sdk:java-17	-	sdk/java/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	jdk17,maven	240	JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" && export JAVA_HOME && bash scripts/ci/sdk.sh java
+sdk:node-20	-	sdk/typescript/,sdk/typescript-apm/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	node20	120	bash scripts/ci/sdk.sh node
+sdk:node-22	-	sdk/typescript/,sdk/typescript-apm/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	node22	120	bash scripts/ci/sdk.sh node
+sdk:node-24	-	sdk/typescript/,sdk/typescript-apm/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	node24	120	bash scripts/ci/sdk.sh node
+sdk:java-17	-	sdk/java/,sdk/java-apm/,sdk/contract/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	jdk17,maven	240	JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" && export JAVA_HOME && bash scripts/ci/sdk.sh java
 # sdk:widget-*: the end-user feedback widget (@superbased/feedback-widget),
 #   which releases with the SDKs on their version line (review E-11): its
 #   typecheck and tests on every Node major the SDK is tested on.
@@ -177,7 +178,7 @@ sdk:widget-node-24	-	sdk/widget/,scripts/ci/sdk.sh,scripts/ci/gate-tools.tsv	nod
 #   SDK-go): gofmt, go vet and go test -race against sdk/contract, on the go
 #   toolchain the gate already runs (no new tool).
 sdk:go	-	sdk/go/,sdk/contract/,scripts/ci/sdk.sh	-	120	bash scripts/ci/sdk.sh go
-sdk:install-strings	-	scripts/sdk-install-strings.py,scripts/test_sdk_install_strings.py,shared/lib/sdkCatalog.json,shared/lib/sdkCatalog.ts,docs/sdk/,sdk/python/README.md,sdk/typescript/README.md,sdk/widget/README.md,sdk/go/README.md,sdk/java/README.md,web/src/lib/planeaFirstRun.ts,web2/src/,webcloud/src/,examples/ai-apps/,website/pages-src/	python3.12	30	python3 -m unittest scripts/test_sdk_install_strings.py
+sdk:install-strings	-	scripts/sdk-install-strings.py,scripts/test_sdk_install_strings.py,shared/lib/sdkCatalog.json,shared/lib/sdkCatalog.ts,docs/sdk/,sdk/python/README.md,sdk/typescript/README.md,sdk/typescript-apm/README.md,sdk/widget/README.md,sdk/go/README.md,sdk/java/README.md,web/src/lib/planeaFirstRun.ts,web2/src/,webcloud/src/,examples/ai-apps/,website/pages-src/	python3.12	30	python3 -m unittest scripts/test_sdk_install_strings.py
 sdk:pack	-	sdk/,scripts/ci/sdk.sh,.github/workflows/npm-release.yml	python3.12,node22	120	bash scripts/ci/sdk.sh pack "${TMPDIR:-/tmp}/sdk-pack"
 sdk:e2e	-	sdk/,tests/sdke2e/,scripts/ci/sdk.sh,internal/obs/,internal/ingest/otlp/,internal/genaiattr/,internal/otelident/,internal/intelligence/cost/,internal/orgserver/gateway/,internal/orgserver/consumers/otlpapplier/,internal/orgserver/obstracestore/,internal/orgserver/sdkapi/,cmd/observer/obs_wire.go,cmd/observer/start.go,go.mod,go.sum,go:./tests/sdke2e,go:./cmd/observer,go:./cmd/observer-org	python3.12,node22	900	go run ./tests/sdke2e
 

@@ -24,7 +24,7 @@
 #                       no leftover server, nothing listening on the target ports, canary
 #                       silent, git state. While the terminal is open the box's own
 #                       processes are still there; the check says so and does not judge.
-#   negative [core|tier]   F. the refusal rules, driven through the throwaway dashboard.
+#   negative [core|tier|narrow]   F. the refusal rules, driven through the throwaway dashboard.
 #                       The launch controls are data in negative-controls.json; no control
 #                       can start a terminal (a tripwire digest stops a body that gets past
 #                       its rule).
@@ -467,12 +467,22 @@ cmd_negative() {
 		done < <(jq -r '.controls[] | [.id, .rule, .code, (.needs // ""), (.skip_hint // ""), .label] | join("|")' "$CONTROLS")
 		;;
 	tier)
-		say "This set expects the throwaway config to say [terminal.sandbox] egress = \"internet\" and the throwaway node restarted (preflight.sh daemon stop, then start)."
+		say "This set expects the throwaway config to say [terminal.sandbox] egress = \"none\" and the throwaway node restarted (preflight.sh daemon stop, then start). A none tier leaves the agent no route to its model and a run cannot narrow itself out of it, so the plan is still refused."
 		body=$(plan_get "$jar" "$target")
-		expect_refusal "E8 the internet tier without the tier tick" E8 tier_not_confined 200 "$body"
-		say "NOTE  E5 for the gateway port (proxy port + 1) cannot be run here: under proxy_only there is no gateway, and under internet E8 stops the run first (the dialog reads 'This cannot start here') unless the section 13.9 tier tick is offered, which needs relax_*, max_network_tier = internet and egress_allow_hosts that this kit does not set. Covered by unit tests: TestEligibleGatewayPort and TestSecurityAssessTierRelaxation (doc, F)."
+		expect_refusal "E8 the none tier" E8 tier_not_confined 200 "$body"
+		say "NOTE  E5 for the gateway port (proxy port + 1) cannot be run here: a run that narrows itself to proxy_only has no gateway, and the section 13.9 tier tick (the other way past the internet tier) needs relax_*, max_network_tier = internet and egress_allow_hosts that this kit does not set. Covered by unit tests: TestEligibleGatewayPort and TestSecurityAssessTierRelaxation (doc, F)."
 		;;
-	*) die "negative takes core or tier" ;;
+	narrow)
+		say "This set expects the throwaway config to say [terminal.sandbox] egress = \"internet\" (the default) and the throwaway node restarted. The machine's setting is wider than proxy only and the plan must still be accepted: the run narrows its own box and says so."
+		body=$(plan_get "$jar" "$target")
+		got=$(printf '%s' "$body" | jq -r '[(.ok // false), (.tier // ""), (.tier_narrowed // false)] | map(tostring) | join("|")' 2>/dev/null)
+		if [ "$got" = "true|proxy_only|true" ]; then
+			verdict PASS "F8 the internet tier: the plan is accepted and the run's box narrows to proxy_only ($(printf '%s' "$body" | jq -r '.tier_note // empty'))"
+		else
+			verdict FAIL "F8 the internet tier: want ok|proxy_only|narrowed = true|proxy_only|true, got '$got' (rule $(printf '%s' "$body" | jq -r '.rule // "none"'), code $(printf '%s' "$body" | jq -r '.code // "none"'))"
+		fi
+		;;
+	*) die "negative takes core, tier or narrow" ;;
 	esac
 	rm -f "$jar"
 	say

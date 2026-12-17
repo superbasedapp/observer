@@ -28,3 +28,15 @@ function bio(req) {
   // ok: js.xss-request-input
   document.getElementById("bio").innerHTML = clean(req.body.bio);
 }
+
+// The helper fetches a fragment from the app's own server and returns the
+// response body, not the page URL that chose it.
+async function fragment(path) {
+  const response = await fetch(path);
+  return response.text();
+}
+
+async function sidebar() {
+  // ok: js.xss-request-input
+  document.getElementById("sidebar").innerHTML = await fragment("/sidebar" + location.search);
+}

@@ -25,7 +25,7 @@ export const PROVENANCE_EXPORT_PATH = "/api/security/provenance/export";
 /** GET ?id | ?kind: the poll of the long verbs below. */
 export const SECURITY_JOBS_PATH = "/api/security/cli-jobs";
 
-/** GET ?command&dir: `observer security deps check <command>`. */
+/** GET ?command&dir&online=1: `observer security deps check [--online] <command>`. */
 export const DEPS_CHECK_PATH = "/api/security/deps/check";
 /** POST {dir}: `observer security deps import <dir>`. */
 export const DEPS_IMPORT_PATH = "/api/security/deps/import";
@@ -71,10 +71,42 @@ export type FrameworkRow = {
 };
 export type FrameworkReport = { rows: FrameworkRow[]; scope: string; frameworks: string[] };
 
+/** One known vulnerability of the exact version (local database, display only). */
+export type DepsVuln = { id: string; severity?: string; summary?: string; fixed_in?: string };
+
+/** The version's vulnerability list and the one sentence about it. */
+export type DepsVulns = {
+  status: "listed" | "none" | "no_version" | "no_database" | "not_available" | "failed" | string;
+  text: string;
+  next?: string;
+  list?: DepsVuln[];
+};
+
+export type DepsCheckRow = {
+  ecosystem: string;
+  name: string;
+  version?: string;
+  verdict: string;
+  reason: string;
+  // text: the plain sentence (secfeed.CheckSentence, the CLI prints it too);
+  // next: what completes an incomplete check (check_online, turn_on_online,
+  // pick_folder, set_up, private_names).
+  text: string;
+  next?: string;
+  // provenance / provenance_text: the last online check's build-provenance
+  // state for that version (lane S8), and the one sentence the CLI prints too.
+  provenance?: string;
+  provenance_text?: string;
+  vulns?: DepsVulns;
+};
+
 export type DepsCheckReport = {
   no_install: boolean;
-  checks: { ecosystem: string; name: string; verdict: string; reason: string }[];
+  checks: DepsCheckRow[];
   custom_registry: boolean;
+  // online: online checks are on (the daemon answers); asked: this run asked.
+  online?: boolean;
+  asked?: boolean;
 };
 
 export type LicenceRow = {
@@ -103,6 +135,8 @@ export type CodeRuleRow = {
   languages: string[] | null;
   category: string;
   precision: string;
+  // The rule's own-sample check in words: it can fire, not how precise it is.
+  samples: string;
   may_block: boolean;
 };
 export type CodeRulesList = { id: string; version: string; source: string; licence: string; note?: string; rules: CodeRuleRow[] };

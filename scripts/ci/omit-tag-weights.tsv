@@ -147,3 +147,4 @@ sbo_omit_terminals_sandbox_wslc	14
 sbo_omit_terminals_ssh	115
 sbo_omit_ui_dashboard	119
 sbo_omit_ui_export_xlsx	88
+sbo_omit_ui_webapp	119

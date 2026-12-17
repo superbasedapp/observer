@@ -875,3 +875,29 @@ func TestBoxConfigKeys(t *testing.T) {
 		}
 	})
 }
+
+// TestSecurityAssessmentsSecondPassKey: the pen test's second pass is on by
+// default, a local setting no organization pins, and a file that does not name
+// it keeps the default.
+func TestSecurityAssessmentsSecondPassKey(t *testing.T) {
+	t.Parallel()
+	if !DefaultSecurityConfig().Assessments.PentestSecondPass {
+		t.Fatal("the second pass is not on by default")
+	}
+	key := "security.assessments.pentest_second_pass"
+	found := false
+	for _, r := range SecuritySettings() {
+		if r.Key == key {
+			found = true
+			if r.Class != SettingLocal || r.Default != "On" {
+				t.Errorf("row %+v", r)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("%s has no settings row", key)
+	}
+	if _, ok := governancePinnableByKey[key]; ok {
+		t.Errorf("%s must not be pinnable", key)
+	}
+}

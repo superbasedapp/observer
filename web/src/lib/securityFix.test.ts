@@ -208,3 +208,14 @@ test("task mode's picker keeps terminal agents only, each with its seed label", 
   );
   assert.match(task[1].searchable, /paste the task/);
 });
+
+test("a broken upgrade trial rides with its finding into the plan and the launch (S7)", () => {
+  const sel = { kind: "finding" as const, id: "f1", upgradeTrial: "t1" };
+  assert.equal(fixPlanPath(sel), "/api/security/fix/plan?finding=f1&upgrade_trial=t1");
+  assert.deepEqual(fixLaunchBody(sel, { project_root_hash: "h1" }), {
+    query: "",
+    finding: "f1",
+    project_root_hash: "h1",
+    upgrade_trial: "t1",
+  });
+});

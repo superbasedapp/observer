@@ -308,7 +308,10 @@ func TestRetestEvidenceRows(t *testing.T) {
 		{"E20", RetestReproduced, func() []ProbeRecord { return rtRecs(leak, func(r *ProbeRecord) { r.Replay = "F-2" }) }, nil, EvidenceUnlogged, ReasonNotReplayed},
 		{"E14", RetestReproduced, func() []ProbeRecord { return rtRecs(leak, nil) }, func(m, r map[string]any) { delete(r, "attack") }, EvidenceUnlogged, ReasonNoIndicator},
 		{"E15", RetestReproduced, func() []ProbeRecord { return rtRecs(leak, nil) }, func(m, r map[string]any) { delete(r, "control") }, EvidenceUnlogged, ReasonNoControl},
-		{"E17", RetestReproduced, func() []ProbeRecord { return rtRecs(plain, nil) }, nil, EvidenceUnlogged, ReasonConditionNotMet},
+		{"E17a", RetestReproduced, func() []ProbeRecord {
+			return rtRecs(plain, func(r *ProbeRecord) { r.BodyBytes, r.BodyTruncated = 11329, true })
+		}, nil, EvidenceUnlogged, ReasonAnswerPartlyLogged},
+		{"E17", RetestReproduced, func() []ProbeRecord { return rtRecs(plain, nil) }, nil, EvidenceUnsupported, ReasonConditionNotMet},
 		{"E18", RetestReproduced, func() []ProbeRecord {
 			return []ProbeRecord{evRec(1, leak, nil), evRec(2, leak, func(r *ProbeRecord) { r.Replay = "F-1" })}
 		}, nil, EvidenceUnlogged, ReasonNotDifferential},
@@ -323,6 +326,9 @@ func TestRetestEvidenceRows(t *testing.T) {
 		// holds for its answer.
 		{"E22", RetestNotReproduced, func() []ProbeRecord { return rtRecs(plain, nil) }, nil, EvidenceLogged, ""},
 		{"E22", RetestNotReproduced, func() []ProbeRecord { return rtRecs(plain, nil) }, func(m, r map[string]any) { delete(r, "control") }, EvidenceLogged, ""},
+		{"E17a", RetestNotReproduced, func() []ProbeRecord {
+			return rtRecs(plain, func(r *ProbeRecord) { r.BodyBytes, r.BodyTruncated = 11329, true })
+		}, nil, EvidenceUnlogged, ReasonAnswerPartlyLogged},
 		{"E21", RetestNotReproduced, func() []ProbeRecord { return rtRecs(leak, nil) }, nil, EvidenceUnlogged, ReasonConditionStillHolds},
 		{"E23", RetestNotReproduced, func() []ProbeRecord { return rtRecs(plain, nil) }, nil, EvidenceUnlogged, ReasonReplayIncomplete},
 		{"E20", RetestNotReproduced, func() []ProbeRecord { return rtRecs(plain, func(r *ProbeRecord) { r.Replay = "" }) }, nil, EvidenceUnlogged, ReasonNotReplayed},

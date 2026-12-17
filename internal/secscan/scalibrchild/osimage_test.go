@@ -44,7 +44,7 @@ func TestRunOSImage(t *testing.T) {
 		{"no database installed", &depscan.OSImageRequest{Ecosystem: "Debian:12", Base: "Debian"}, good, "linux", depscan.EcoNotScanned, depscan.ReasonNoDatabase, nil},
 		{"database not linked", deb12, t.TempDir(), "linux", depscan.EcoNotScanned, depscan.ReasonNoDatabase, nil},
 		{"database that misses its canary", deb12, stale, "linux", depscan.EcoNotScanned, depscan.ReasonSelfTestFailed, nil},
-		{"release with no canary row", &depscan.OSImageRequest{Ecosystem: "Debian:11", Base: "Debian", Epoch: "e"}, good, "linux", depscan.EcoNotScanned, depscan.ReasonNoOSCanary, nil},
+		{"release with no canary row", &depscan.OSImageRequest{Ecosystem: "Debian:10", Base: "Debian", Epoch: "e"}, good, "linux", depscan.EcoNotScanned, depscan.ReasonNoOSCanary, nil},
 		{"rpm release on windows", &depscan.OSImageRequest{Ecosystem: "Rocky Linux:9", Base: "Rocky Linux", RPM: true, Epoch: "e"}, good, "windows", depscan.EcoNotScanned, depscan.ReasonRPMOnWindows, nil},
 	}
 	for _, c := range cases {

@@ -81,6 +81,10 @@ func (s *Server) guardedHandler(addr string) http.Handler {
 	// The caller check rides outside the route guards, so it covers every
 	// route of both handlers by construction (caller_guard.go).
 	h = s.callerGuard(h)
+	// The owner check rides outside the caller check: a write from another
+	// OS account is refused on every route, box or no box (owner_guard.go,
+	// security ledger PSA-1).
+	h = s.ownerGuard(h)
 	if s.opts.ReadCaches {
 		h = costRowCacheMiddleware(h)
 	}

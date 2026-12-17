@@ -16,6 +16,10 @@ import (
 
 func securityActionlintSubcommands() []*cobra.Command { return nil }
 
+// actionlintScanVerb is "": the dependency scan's closing note
+// (depsOnlyNote) names no workflow checks in this build.
+const actionlintScanVerb = ""
+
 func securityActionlintDoctorCheck(context.Context, string) diag.Check {
 	return diag.Check{Name: "security.scan.actionlint", Status: diag.StatusOK, Message: "actionlint: not in this build"}
 }

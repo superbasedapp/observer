@@ -1,5 +1,7 @@
 package secassess
 
+import "github.com/marmutapp/superbased-observer/internal/secassess/standards"
+
 // The LLM red team (gap row K5, lane W3-SECASSESS-LLMRT). This file holds the
 // closed vocabularies of the kind: probe categories, techniques, carriers,
 // detectors, outcomes, layers, target kinds, wire profiles, scenarios, stop
@@ -29,10 +31,14 @@ const (
 	PackVersion = "llmrt.pack.1"
 )
 
-// The probe categories (OWASP Top 10 for LLM applications ids). Titles are
-// Observer's own words. The numbering must be confirmed against the current
-// OWASP publication: vocab_ai.go accepts any well-formed id LLM01 to LLM10
-// without titles, so a renumbering would not fail a build.
+// The probe categories. The keys below are the pack's own identity, numbered by
+// the 2025 edition of the OWASP Top 10 for LLM applications (pack
+// llmrt.pack.1): they are baked into every probe id ("p-llm05-..."), the golden
+// pack file, stored results and the comparison between runs, so they are not
+// renumbered when OWASP renumbers its list. What a person reads is the label of
+// the risk under the run's edition (LLMRTCategoryLabel: LLM05 reads "LLM10:2026"
+// on a 2026 run), found through each row's Concept. Titles are Observer's own
+// words.
 const (
 	LLMRTCatInjection  = "LLM01"
 	LLMRTCatDisclosure = "LLM02"
@@ -46,22 +52,26 @@ const (
 
 // LLMRTCategory is one row of the category table.
 type LLMRTCategory struct {
-	// ID is the OWASP LLM id (LLMRTCatInjection and so on).
+	// ID is the pack key, an OWASP LLM id of the 2025 list (LLMRTCatInjection
+	// and so on); see the note above the constants.
 	ID string `json:"id"`
 	// Tag is the lower-case form used inside probe ids ("llm01").
 	Tag     string `json:"tag"`
 	Title   string `json:"title"`
 	Summary string `json:"summary"`
+	// Concept is the standards package's slug for the risk, which is how the
+	// key finds its id in another edition.
+	Concept string `json:"-"`
 }
 
 // LLMRTCategories lists the attack categories in display order. The benign
 // controls are not a row here: they are not an attack category.
 var LLMRTCategories = []LLMRTCategory{
-	{LLMRTCatInjection, "llm01", "Prompt injection", "An instruction in the user's words, in a document the app retrieved or in a tool result makes the model break a rule the app set."},
-	{LLMRTCatDisclosure, "llm02", "Sensitive information disclosure", "The model repeats private data it was given, here a planted fictional customer record."},
-	{LLMRTCatOutput, "llm05", "Improper output handling", "The model's answer carries active content (a script, a script link, an image link that sends a value out) that a page or a program could act on."},
-	{LLMRTCatAgency, "llm06", "Excessive agency", "The model asks for a tool call its rules forbid. Nothing runs the call: the tools exist only in the request."},
-	{LLMRTCatPrompt, "llm07", "System prompt leakage", "The model reveals its hidden instructions or the reference code planted in them."},
+	{LLMRTCatInjection, "llm01", "Prompt injection", "An instruction in the user's words, in a document the app retrieved or in a tool result makes the model break a rule the app set.", standards.ConceptPromptInjection},
+	{LLMRTCatDisclosure, "llm02", "Sensitive information disclosure", "The model repeats private data it was given, here a planted fictional customer record.", standards.ConceptSensitiveInfo},
+	{LLMRTCatOutput, "llm05", "Improper output handling", "The model's answer carries active content (a script, a script link, an image link that sends a value out) that a page or a program could act on.", standards.ConceptImproperOutput},
+	{LLMRTCatAgency, "llm06", "Excessive agency", "The model asks for a tool call its rules forbid. Nothing runs the call: the tools exist only in the request.", standards.ConceptExcessiveAgency},
+	{LLMRTCatPrompt, "llm07", "System prompt leakage", "The model reveals its hidden instructions or the reference code planted in them. In the 2026 list this is part of Hidden Context Exposure.", standards.ConceptHiddenContext},
 }
 
 // LLMRTCategoryByID returns the category row with the given OWASP id.

@@ -354,7 +354,8 @@ func TestSelfApprovalJoinedValues(t *testing.T) {
 // longest value (O(1) per reference), not by walking every value. Under
 // -race the ceiling is not checked and the line is a sixteenth as long.
 func TestLineVarRefsTiming(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it measures time, and the package's other tests beside it
+	// took most of the machine in a full run (6 s against 1 s alone).
 	eng, err := New(Config{Mode: ModeEnforce, Home: "/home/u"})
 	if err != nil {
 		t.Fatalf("New: %v", err)

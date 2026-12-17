@@ -10,13 +10,19 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import socket
 import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from . import _destination as _dest
 from . import _http, _planrefusal, _seam
 
+# This machine's admission check before init() has asked the machine (a route
+# of its local dashboard). After init the edge route goes where discovery
+# said, and calls nothing when no dashboard answers (a node started with
+# --no-dashboard): admission-route-cases.json machine_admission.
 DEFAULT_ADMISSION_ENDPOINT = "http://127.0.0.1:8081/api/obs/admission/check"
 SDK_ADMIT_PATH = "/v1/sdk/admit"
 
@@ -196,6 +202,7 @@ _FIXES: Tuple[Tuple[str, int, int, str, str], ...] = (
         "this machine has no admission check: update Observer (a current machine answers allow while no admission policy is set), or turn admission on",
         "machine",
     ),
+    (UNAVAILABLE, 0, 0, _dest.MACHINE_ADMISSION_FIX, ""),
     (HTTP_ERROR, 300, 399, "the address redirects, and admit() never follows a redirect (the key must not move hosts): use the final URL", ""),
     (HTTP_ERROR, 401, 401, "the SDK key was refused: check api_key / SUPERBASED_API_KEY, or sign in again", ""),
     (UNAVAILABLE, 403, 403, "the key may not run admission checks, or admission is off for this app", ""),
@@ -203,6 +210,7 @@ _FIXES: Tuple[Tuple[str, int, int, str, str], ...] = (
     (HTTP_ERROR, 429, 429, "the server is rate limiting admission checks", ""),
     (HTTP_ERROR, 0, 999, "the admission server answered with an error", ""),
     (TIMEOUT, 0, 999, "no answer within the timeout: raise timeout=, or check the server", ""),
+    (TRANSPORT, 0, 999, _dest.MACHINE_TRANSPORT_FIX, "machine"),
     (TRANSPORT, 0, 999, "nothing answered at this address: check the URL and that Observer is running", ""),
     (BAD_RESPONSE, 0, 999, "the address did not answer like an admission check: check the URL", ""),
     (_seam.ROUTE_NOT_CONFIGURED, 0, 999, "no admission route is set, so nothing was checked: run superbased-sdk setup, or set SUPERBASED_ADMISSION_ROUTE (in-sdk, org, edge or both); see " + _seam.DOCS_ROUTE, ""),
@@ -247,6 +255,42 @@ def _is_machine_admission(url: str) -> bool:
         return False
 
 
+# The server's own words on a refusal (AE-2; contract admit_degraded): the
+# /v1/sdk error envelope's error, message, next and link, each cleaned and
+# cut to its limit, with the key the request carried replaced by [key].
+SERVER_FIELD_LIMITS: Tuple[Tuple[str, int], ...] = (("error", 64), ("message", 300), ("next", 300), ("link", 200))
+_SPACES = re.compile(" +")
+
+
+def _clean_server_text(text: str, key: str, limit: int) -> str:
+    if key:
+        text = text.replace(key, "[key]")
+    text = "".join(" " if ord(c) < 0x20 or ord(c) == 0x7F else c for c in text)
+    return _SPACES.sub(" ", text).strip(" ")[:limit]
+
+
+def server_said(raw: bytes, key: str = "") -> Optional[Dict[str, str]]:
+    """The server's error envelope in a refusal body, cleaned, or None when
+    the body is not a JSON object with a string ``error``."""
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception:  # noqa: BLE001 - any unreadable body has no guidance
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("error"), str):
+        return None
+    out = {name: _clean_server_text(data[name], key, limit) if isinstance(data.get(name), str) else "" for name, limit in SERVER_FIELD_LIMITS}
+    return out if out["error"] else None
+
+
+def server_fix(own: str, said: Mapping[str, str]) -> str:
+    """The fix a warning names when the server said why: its next step (and
+    link), else the SDK's own fix followed by the server's code and message."""
+    if said["next"]:
+        return f"the server said {said['error']}: {said['next']}" + (f" (see {said['link']})" if said["link"] else "")
+    told = said["error"] + (f": {said['message']}" if said["message"] else "")
+    return (own + " " if own else "") + f"(the server said {told})"
+
+
 class _AdmitStats:
     def __init__(self) -> None:
         self.lock = threading.Lock()
@@ -262,8 +306,9 @@ class _AdmitStats:
 STATS = _AdmitStats()
 
 
-def note_degraded(v: Verdict, url: str) -> None:
-    """Count a degraded verdict and warn once a minute per cause."""
+def note_degraded(v: Verdict, url: str, said: Optional[Mapping[str, str]] = None) -> None:
+    """Count a degraded verdict and warn once a minute per cause. said is
+    the server's own words (server_said), which replace the SDK's guess."""
     try:
         status = v.http_status if isinstance(v.http_status, int) else 0
         detail = f"HTTP {status}" if status else (v.error or v.degraded)
@@ -273,14 +318,16 @@ def note_degraded(v: Verdict, url: str) -> None:
             # The org's plan refused it: its own words and where to fix it.
             fix = f"{' '.join(refusal.message.split())} (upgrade: {refusal.upgrade_url})"
             _planrefusal.note(refusal)
+        elif said:
+            fix = server_fix(fix, said)
         verdict = "denied (fail_closed)" if not v.allowed else "admitted (fail open)"
         where = f" from {_where(url)}" if url else ""
         msg = f"admit() got no decision{where} ({v.degraded}: {detail}); the message was {verdict}" + (f". Fix: {fix}" if fix else "")
-        key = f"{v.degraded}:{status}"
+        key = f"{v.degraded}:{status}:{said['error'] if said else ''}"
         now = time.time()
         with STATS.lock:
             STATS.degraded += 1
-            STATS.last_error = msg[:500]
+            STATS.last_error = msg[:1000]
             STATS.last_error_at = now
             last = STATS.logged_at.get(key, 0.0)
             due = now - last >= DEGRADED_LOG_INTERVAL
@@ -333,6 +380,10 @@ def _resolve_url(endpoint: Optional[str], org_url: Optional[str], env: Mapping[s
         if plan.online_enabled and plan.gateway_url and plan.admit_url.startswith(plan.gateway_url):
             return plan.admit_url, PLAN_ORG, init_key
         return plan.admit_url, MACHINE, ""
+    if plan is not None and plan.machine_admit_why:
+        # init() found no admission check on this machine: "" makes no call
+        # until a re-ask finds one.
+        return _machine_admission_url()[0], MACHINE, ""
     org = (env.get("SUPERBASED_ORG_URL") or "").strip()
     if org:
         return org.rstrip("/") + SDK_ADMIT_PATH, ORG, init_key
@@ -594,17 +645,36 @@ def _resolve_fail_closed(arg: Optional[bool]) -> bool:
         return False
 
 
-def _machine_admission_url() -> str:
-    """This machine's admission check: the one discovery advertised (loopback
-    only), else the machine URL's route."""
+def _machine_admission_url() -> Tuple[str, str]:
+    """This machine's admission check and "", or "" and why none answers
+    there (init()'s machine_admission, re-asked while none answers): the one
+    discovery advertised (loopback only), else the machine URL's route."""
     from . import _plan
 
     plan = _plan()
     if plan is None:
-        return DEFAULT_ADMISSION_ENDPOINT
-    from ._destination import ADMISSION_PATH
+        return DEFAULT_ADMISSION_ENDPOINT, ""
+    if plan.machine_recheck is not None:
+        return plan.machine_recheck.current()
+    if plan.machine_admit_url or plan.machine_admit_why:
+        return plan.machine_admit_url, plan.machine_admit_why
+    return plan.node_url.rstrip("/") + _dest.ADMISSION_PATH, ""
 
-    return plan.machine_admit_url or (plan.node_url.rstrip("/") + ADMISSION_PATH)
+
+def _machine_unavailable(why: str, fail_closed: bool, started: float) -> Verdict:
+    """admit() when no admission check answers on this machine: no check and
+    no call (admission-route-cases.json machine_admission). Starts a
+    background re-ask when one is due."""
+    from . import _plan
+
+    plan = _plan()
+    if plan is not None and plan.machine_recheck is not None:
+        plan.machine_recheck.ask_when_due()
+    reason = _dest.MACHINE_REASON.replace("{why}", why)
+    v = _degraded(UNAVAILABLE, fail_closed=fail_closed, error=reason, started=started)
+    v.reason = reason
+    note_degraded(v, "")
+    return v
 
 
 def _admit(message: Any, *, started: float, **kw: Any) -> Verdict:
@@ -641,7 +711,13 @@ def _admit(message: Any, *, started: float, **kw: Any) -> Verdict:
         _stamp_span(v)
         return v
     elif not explicit and st.route == _seam.EDGE:
-        url, origin, init_key = _machine_admission_url(), MACHINE, ""
+        url, origin, init_key = _machine_admission_url()[0], MACHINE, ""
+    if not url and origin == MACHINE:
+        url, why = _machine_admission_url()  # a re-ask may have found it meanwhile
+        if not url:
+            v = _machine_unavailable(why, fail_closed, started)
+            _stamp_span(v)
+            return v
 
     # Identity: the argument, else the request scope (propagate_attributes),
     # else init()'s process-wide value (contract section 2).
@@ -688,7 +764,11 @@ def _admit(message: Any, *, started: float, **kw: Any) -> Verdict:
         if origin == PLAN_ORG and plan is not None and plan.destination == BOTH:
             # The key never goes to the machine, not even an explicit one.
             hdrs = {k: v for k, v in (kw["headers"] or {}).items() if str(k).lower() != "authorization"}
-            v = _post(_machine_admission_url(), MACHINE, "", payload, dict(kw, api_key=None, headers=hdrs), env, fail_closed, started)
+            machine_url, why = _machine_admission_url()
+            if machine_url:
+                v = _post(machine_url, MACHINE, "", payload, dict(kw, api_key=None, headers=hdrs), env, fail_closed, started)
+            else:
+                v = _machine_unavailable(why, fail_closed, started)
         else:
             v = _degraded(ADMISSION_OFF, fail_closed=fail_closed, http_status=v.http_status, error="the organization answered mode off", started=started)
             note_degraded(v, url)
@@ -696,16 +776,23 @@ def _admit(message: Any, *, started: float, **kw: Any) -> Verdict:
     return v
 
 
-def _refusal_of(exc: Any, deadline: float) -> Optional[_planrefusal.PlanRefusalError]:
-    """The org's plan refusal in an HTTP error answer, or None (a 403 or a
-    429 only; the body is read within the call's deadline)."""
+def _refusal_of(exc: Any, raw: bytes) -> Optional[_planrefusal.PlanRefusalError]:
+    """The plan refusal in an HTTP error answer, if it is one (contract
+    plan-refusal-cases.json: 403 and 429 only)."""
     if exc.code not in (403, 429):
         return None
     try:
-        raw = _http.read_bounded(exc, deadline, _http.ADMIT_BODY_CAP)
+        return _planrefusal.parse_plan_refusal(exc.code, raw, dict(exc.headers or {}))
     except Exception:  # noqa: BLE001 - reporting never breaks admit()
         return None
-    return _planrefusal.parse_plan_refusal(exc.code, raw, dict(exc.headers or {}))
+
+
+def _error_body(exc: Any, deadline: float) -> bytes:
+    """An HTTP error answer's body, read within the call's deadline."""
+    try:
+        return _http.read_bounded(exc, deadline, _http.ADMIT_BODY_CAP)
+    except Exception:  # noqa: BLE001 - reporting never breaks admit()
+        return b""
 
 
 def _post(url: str, origin: str, init_key: str, payload: bytes, kw: Mapping[str, Any], env: Mapping[str, str], fail_closed: bool, started: float) -> Verdict:
@@ -734,9 +821,9 @@ def _post(url: str, origin: str, init_key: str, payload: bytes, kw: Mapping[str,
         hdrs.update({str(k): str(v) for k, v in kw["headers"].items()})
     req = urllib.request.Request(url, data=payload, headers=hdrs, method="POST")
 
-    def fail(cause: str, status: int = 0, error: str = "", refusal: Optional[_planrefusal.PlanRefusalError] = None) -> Verdict:
+    def fail(cause: str, status: int = 0, error: str = "", refusal: Optional[_planrefusal.PlanRefusalError] = None, said: Optional[Mapping[str, str]] = None) -> Verdict:
         v = _degraded(cause, fail_closed=fail_closed, http_status=status, error=error, started=started, plan_refusal=refusal)
-        note_degraded(v, url)
+        note_degraded(v, url, said)
         return v
 
     try:
@@ -748,11 +835,17 @@ def _post(url: str, origin: str, init_key: str, payload: bytes, kw: Mapping[str,
             _remember_timeout(url, _first_present(resp.headers.get, TIMEOUT_HEADERS))
             raw = _http.read_bounded(resp, deadline, _http.ADMIT_BODY_CAP)
     except urllib.error.HTTPError as exc:
-        refusal = _refusal_of(exc, deadline)
-        error = f"HTTP {exc.code}" + (f" {refusal.code}: {refusal.message}" if refusal is not None else "")
+        body = _error_body(exc, deadline)
+        refusal = _refusal_of(exc, body)
+        said = server_said(body, key) if refusal is None else None
+        error = f"HTTP {exc.code}"
+        if refusal is not None:
+            error += f" {refusal.code}: {refusal.message}"
+        elif said:
+            error += f" {said['error']}" + (f": {said['next'] or said['message']}" if said["next"] or said["message"] else "")
         if exc.code in (403, 404):
-            return fail(UNAVAILABLE, exc.code, error, refusal)
-        return fail(HTTP_ERROR, exc.code, error, refusal)
+            return fail(UNAVAILABLE, exc.code, error, refusal, said)
+        return fail(HTTP_ERROR, exc.code, error, refusal, said)
     except (socket.timeout, TimeoutError) as exc:
         return fail(TIMEOUT, error=str(exc) or "timed out")
     except urllib.error.URLError as exc:
@@ -844,6 +937,13 @@ def configure_route(plan: Any, env: Mapping[str, str], argument: Optional[str], 
     # admits logs nothing new.
     if source in (_seam.SRC_ARGUMENT, _seam.SRC_ENV, _seam.SRC_SDK_FILE):
         _announce(_ROUTE)
+    why = getattr(plan, "machine_admit_why", "")
+    if route in (_seam.EDGE, _seam.BOTH) and why:
+        # Said once at init, not as a connection error on every admit().
+        line = _dest.MACHINE_INIT_WARNING.replace("{route}", route).replace("{why}", why)
+        if line not in _WARNED_LINES:
+            _WARNED_LINES.add(line)
+            LOG.warning(line)
     return _ROUTE
 
 
@@ -869,9 +969,14 @@ def route_state() -> RouteState:
     return RouteState(route, source)
 
 
+# Init warnings already logged in this process (configure_route).
+_WARNED_LINES: set = set()
+
+
 def reset_route_for_tests() -> None:
     global _ROUTE
     _ROUTE = None
+    _WARNED_LINES.clear()
 
 
 def _fetch(method: str, url: str, headers: Mapping[str, str], body: Optional[bytes]) -> Tuple[int, Mapping[str, str], bytes]:

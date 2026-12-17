@@ -367,7 +367,7 @@ func repoTrustBaselineFinding(ctx context.Context, st *store.Store, root, rootHa
 		Location:   secfinding.Location{RelPath: ch.Rel},
 		Message: "An agent config file the repository trust check reads was " + string(ch.Kind) + " (" + ch.Class +
 			" file). Review it: it changes what a coding agent runs or reads in this project.",
-		FixHint:     "Review it in the dashboard's New Terminal dialog for the project, or run `observer security trust check` there; if a repository command changed, accept its new digest only after reading it.",
+		FixHint:     "Review it with `observer security trust check` in the project" + orOnDashboard("New Terminal dialog for the project") + "; if a repository command changed, accept its new digest only after reading it.",
 		Attribution: secfinding.InferredAttribution{Class: policy.FindingAttributionUnknown, Method: "sectrust.baseline.v1", Confidence: policy.FindingConfidenceLow},
 		FirstSeen:   now,
 		LastSeen:    now,

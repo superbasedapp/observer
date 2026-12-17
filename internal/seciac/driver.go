@@ -2,6 +2,7 @@ package seciac
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -134,6 +135,9 @@ const (
 	ReasonOutput            = "output_unreadable"
 	ReasonRunner            = "runner_refused"
 	ReasonBadTarget         = "bad_target"
+	// ReasonNotParsed: no finding, but the engine could not parse some
+	// files (listed as not_parsed skips), so the run is not clean.
+	ReasonNotParsed = secscan.ReasonNotParsed
 )
 
 // notRunReasons are reasons of a run that stopped before the engine
@@ -199,7 +203,16 @@ func (d *Driver) paths(target, out, queries string) RunPaths {
 		p.Queries = queries
 		p.Libraries = p.join(dirOfSep(queries, d.sep()), "libraries")
 	}
-	p.EmptyConfig = p.join(out, "empty-config.json")
+	// The one empty config is written in the run's output root (the cmd
+	// layer, before the run); the canary self-test's out is a directory
+	// below it, so the config is never looked for there (a KICS self-test
+	// with --config <out>/canary/empty-config.json failed every first scan
+	// as engine_crashed, live run 2026-12-15).
+	root := strings.TrimRight(d.env.OutDir, `/\`)
+	if root == "" {
+		root = out
+	}
+	p.EmptyConfig = p.join(root, "empty-config.json")
 	return p
 }
 
@@ -427,11 +440,14 @@ func (d *Driver) Scan(ctx context.Context, t secscan.Target) (secscan.Result, er
 			notes = append(notes, RepoConfigPrefix+": "+strings.Join(found, ", ")+" in the project was not read (the repository is untrusted input; the org or you can allow it).")
 		}
 	}
-	run := runner.Run(ctx, d.request(rs, dir, Args(d.engine.ID, d.paths(dir, d.env.OutDir, rs.queries), d.env.AllowRepoConfig)))
+	runPaths := d.paths(dir, d.env.OutDir, rs.queries)
+	runPaths.Skip = t.SkipDirs
+	run := runner.Run(ctx, d.request(rs, dir, Args(d.engine.ID, runPaths, d.env.AllowRepoConfig)))
 	if r := classify(run); r != "" {
 		return failed(ident, r, notes), nil
 	}
-	out, why := d.read(t, dir, ident, passed)
+	// Trivy logs on stderr, KICS (--ci) on stdout; the SARIF is a file.
+	out, why := d.read(t, dir, ident, passed, append(append(append([]byte(nil), run.Stdout...), '\n'), run.Stderr...))
 	if why != "" {
 		return failed(ident, why, notes), nil
 	}
@@ -648,19 +664,42 @@ func AdapterName(id EngineID) string {
 	return string(id)
 }
 
-// read turns the run's SARIF into the result.
-func (d *Driver) read(t secscan.Target, dir string, ident secscan.EngineIdentity, passed bool) (secscan.Result, string) {
+// read turns the run's SARIF and its log into the result.
+func (d *Driver) read(t secscan.Target, dir string, ident secscan.EngineIdentity, passed bool, log []byte) (secscan.Result, string) {
 	b, err := d.env.ReadFile(SARIFPath(d.engine.ID, d.paths(dir, d.env.OutDir, "")), MaxSARIFBytes)
 	if err != nil {
 		return secscan.Result{}, ReasonOutput
 	}
-	return ReadSARIF(d.engine.ID, b, t, dir, ident, passed, d.env.RootHash)
+	files, more := UnparsedFiles(d.engine.ID, log, dir)
+	return ReadSARIFWith(d.engine.ID, b, t, dir, ident, passed, d.env.RootHash, ReadOptions{
+		RepoConfig: d.env.AllowRepoConfig, Unparsed: files, UnparsedMore: more,
+	})
+}
+
+// ReadOptions are what a run adds to its SARIF.
+type ReadOptions struct {
+	// RepoConfig: the run read the project's own scanner configuration, so
+	// its rules may be the repository's words; findings keep the generic
+	// message.
+	RepoConfig bool
+	// Unparsed are the files the engine's log says it could not parse
+	// (UnparsedFiles); UnparsedMore counts the ones past the cap.
+	Unparsed     []string
+	UnparsedMore int
 }
 
 // ReadSARIF maps one engine SARIF onto the result: the secscan adapter,
 // then the IaC rules (MapFindings). A log that does not decode, or holds
 // other than one run, is unreadable output.
 func ReadSARIF(id EngineID, b []byte, t secscan.Target, dir string, ident secscan.EngineIdentity, passed bool, rootHash func(string) string) (secscan.Result, string) {
+	return ReadSARIFWith(id, b, t, dir, ident, passed, rootHash, ReadOptions{})
+}
+
+// ReadSARIFWith is ReadSARIF with what the run adds: a finding's message is
+// its rule's static title (secscan.RuleTitle), unless the run read the
+// project's own configuration; each unparsed file is a skip, so the run is
+// never clean while one is listed.
+func ReadSARIFWith(id EngineID, b []byte, t secscan.Target, dir string, ident secscan.EngineIdentity, passed bool, rootHash func(string) string, o ReadOptions) (secscan.Result, string) {
 	e, _ := Lookup(id)
 	log, err := sarif.Decode(b)
 	if err != nil || len(log.Runs) != 1 {
@@ -673,13 +712,26 @@ func ReadSARIF(id EngineID, b []byte, t secscan.Target, dir string, ident secsca
 	row, _ := secscan.Adapter(AdapterName(id))
 	findings, cov := secscan.Adapt(row, log.Runs[0], secscan.AdaptOptions{
 		ProjectRoot: dir, ProjectRootHash: hash, Scope: t.Scope, Engine: ident, SelfTestPassed: passed,
+		NoRuleText: o.RepoConfig,
 	})
 	for i := range findings {
 		f := &findings[i]
 		f.Engine.Driver = string(id)
 		f.Rule.Pack = string(id)
-		f.Message = "Reported by " + e.Title + " rule " + f.Rule.ID
+		if strings.HasPrefix(f.Message, "Reported by ") {
+			f.Message = "Reported by " + e.Title + " rule " + f.Rule.ID
+		}
 	}
+	for _, p := range o.Unparsed {
+		cov.Skipped = append(cov.Skipped, secscan.Skip{Path: p, Reason: SkipNotParsed})
+	}
+	if o.UnparsedMore > 0 {
+		cov.Notes = append(cov.Notes, fmt.Sprintf("%s could not parse %d more file(s) than are listed; they were not checked.", e.Title, o.UnparsedMore))
+	}
+	if o.UnparsedMore > 0 && cov.Outcome == secscan.OutcomeClean {
+		cov.Outcome, cov.Reason = secscan.OutcomeUnknown, ReasonNotParsed
+	}
+	cov.MarkUnparsed()
 	findings, cov = MapFindings(findings, cov)
 	return secscan.Result{Findings: findings, Coverage: cov, Engine: ident}, ""
 }

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
@@ -45,6 +46,9 @@ func newProcessBridgeListener(pc config.ProcessConfig, observerDir string, logge
 		HandshakeTimeout:  time.Duration(pc.ETW.HandshakeTimeoutMS) * time.Millisecond,
 		Logger:            logger,
 		NetworkAccounting: netStatus,
+		// L-495: through the daemon's listener seam (daemon_listeners.go).
+		// Its wait is bounded by the seam itself (predecessorBindBound).
+		Listen: processDaemonListeners.listenFunc(context.Background(), "process bridge"),
 	})
 }
 

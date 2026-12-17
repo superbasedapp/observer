@@ -287,51 +287,81 @@ func (w *watermarkStub) count() int {
 	return w.parses
 }
 
-// TestPollWatermarkStoreIsReparsedEveryTick pins that a watermark store
-// keeps today's every-tick re-parse (its only live path: fsnotify ignores
-// the -wal writes) once the poller has met it, even long after its last
-// activity and among hundreds of idle files.
-func TestPollWatermarkStoreIsReparsedEveryTick(t *testing.T) {
+// TestPollWatermarkStoreIsReparsedWhenItsFilesChange pins the poll promise
+// for a watermark store (its only live path: fsnotify ignores the -wal
+// writes), once the poller has met it, long after its last activity and
+// among hundreds of idle files: it is stat'ed on every tick; while its own
+// files are unchanged it is re-parsed at least once per cold sweep; and a
+// write to its -wal is re-parsed on that same tick, after which it is
+// re-parsed on every tick through the quiet period (steadyidle.go).
+func TestPollWatermarkStoreIsReparsedWhenItsFilesChange(t *testing.T) {
 	t.Parallel()
 	wm := &watermarkStub{root: t.TempDir()}
 	w, _, database := pollFixture(t, 2*time.Second, wm)
 	clk := &fakeClock{t: time.Date(2026, 12, 10, 13, 47, 0, 0, time.UTC)}
 	storeRow := store.CursorEntry{SourceFile: filepath.Join(wm.root, "sessions.db"), ByteOffset: 41, LastParsed: clk.Now().Add(-48 * time.Hour)}
+	wal := storeRow.SourceFile + "-wal"
 	cold := pollRows(t.TempDir(), "cold", 300, clk.Now().Add(-48*time.Hour))
 	seedCursors(t, database, append([]store.CursorEntry{storeRow}, cold...))
 	sc := newStatCounter(cold, clk.Now().Add(-48*time.Hour))
 	sc.sizes[storeRow.SourceFile] = 8192 // bytes, never the row-id cursor
+	sc.sizes[wal] = 4096
 	w.pollStat = sc.stat
 	w.clock = clk.Now
 	ctx := context.Background()
+	tick := func() {
+		t.Helper()
+		if err := w.pollCursors(ctx); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(2 * time.Second)
+	}
 
 	// Met by the cold rotation within one sweep.
 	ticks := int(pollColdSweep / (2 * time.Second))
 	for k := 0; k < ticks && wm.count() == 0; k++ {
-		if err := w.pollCursors(ctx); err != nil {
-			t.Fatal(err)
-		}
-		clk.Advance(2 * time.Second)
+		tick()
 	}
 	if wm.count() == 0 {
 		t.Fatal("the watermark store was never checked within a sweep")
 	}
-	// Long after any activity, it is re-parsed on every tick.
+
+	// Long after any activity, with its files unchanged: stat'ed on every
+	// tick, re-parsed at least once per cold sweep.
 	clk.Advance(2 * pollHotQuiet)
 	before := wm.count()
 	sc.reset()
-	const more = 10
-	for k := 0; k < more; k++ {
-		if err := w.pollCursors(ctx); err != nil {
-			t.Fatal(err)
-		}
-		clk.Advance(2 * time.Second)
+	idle := 2 * ticks
+	for k := 0; k < idle; k++ {
+		tick()
 	}
-	if got := wm.count() - before; got != more {
-		t.Errorf("watermark store re-parsed %d times in %d ticks, want every tick", got, more)
+	if got := wm.count() - before; got < 2 || got > idle/2 {
+		t.Errorf("idle unchanged store re-parsed %d times in %d ticks, want once per cold sweep (2 or 3)", got, idle)
 	}
-	if _, per := sc.reset(); per[storeRow.SourceFile] != more {
-		t.Errorf("watermark store stat'ed %d times in %d ticks, want every tick", per[storeRow.SourceFile], more)
+	if _, per := sc.reset(); per[storeRow.SourceFile] != idle || per[wal] != idle {
+		t.Errorf("idle store stat'ed %d times (-wal %d) in %d ticks, want every tick", per[storeRow.SourceFile], per[wal], idle)
+	}
+
+	// A write to its -wal is re-parsed on the very next tick, and the store
+	// is re-parsed on every tick after it.
+	for k := 0; k < 3; k++ {
+		tick() // leave the last idle re-parse behind
+	}
+	sc.mu.Lock()
+	sc.sizes[wal] += 4096
+	sc.mu.Unlock()
+	before = wm.count()
+	tick()
+	if got := wm.count() - before; got != 1 {
+		t.Fatalf("a -wal write was re-parsed %d times on the next tick, want 1", got)
+	}
+	before = wm.count()
+	const after = 10
+	for k := 0; k < after; k++ {
+		tick()
+	}
+	if got := wm.count() - before; got != after {
+		t.Errorf("store re-parsed %d times in %d ticks after a write, want every tick", got, after)
 	}
 }
 

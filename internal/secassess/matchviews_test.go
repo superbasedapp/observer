@@ -160,8 +160,8 @@ func TestEvidenceBodyForms(t *testing.T) {
 		{"the live finding F-9 is logged", `{"error": "unsupported address"}`, map[string]any{"status": 200, "body_contains": []any{`"console": "internal"`}}, EvidenceLogged, ""},
 		{"the stored form still matches", `{"error": "unsupported address"}`, map[string]any{"status": 200, "body_contains": []any{`\"console\": \"internal\"`}}, EvidenceLogged, ""},
 		{"a control that carries the same inner text is not differential", `{"content": "{\"console\": \"internal\"}"}`, map[string]any{"status": 200, "body_contains": []any{`"console": "internal"`}}, EvidenceUnlogged, ReasonNotDifferential},
-		{"a must-not-contain is held to the decoded form too", `{"error": "x"}`, map[string]any{"status": 200, "body_not_contains": []any{`"console": "internal"`}}, EvidenceUnlogged, ReasonConditionNotMet},
-		{"a text in no form is not met", `{"error": "x"}`, map[string]any{"status": 200, "body_contains": []any{`"console": "public"`}}, EvidenceUnlogged, ReasonConditionNotMet},
+		{"a must-not-contain is held to the decoded form too", `{"error": "x"}`, map[string]any{"status": 200, "body_not_contains": []any{`"console": "internal"`}}, EvidenceUnsupported, ReasonConditionNotMet},
+		{"a text in no form is not met", `{"error": "x"}`, map[string]any{"status": 200, "body_contains": []any{`"console": "public"`}}, EvidenceUnsupported, ReasonConditionNotMet},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -291,19 +291,19 @@ func TestEvidenceHeaderConditions(t *testing.T) {
 		{
 			"a flag the cookie lacks is not met", nil, setCookie("sid=[REDACTED]; Path=/"),
 			map[string]any{"status": 200, "header_contains": map[string]any{"name": "Set-Cookie", "value": "HttpOnly"}},
-			EvidenceUnlogged, ReasonConditionNotMet, false,
+			EvidenceUnsupported, ReasonConditionNotMet, false,
 			[]PTHeader{{"Set-Cookie", "HttpOnly"}},
 		},
 		{
 			"a different cookie name is not met", nil, setCookie("sid=[REDACTED]; Path=/"),
 			map[string]any{"status": 200, "header_contains": map[string]any{"name": "Set-Cookie", "value": "token=abc; Path=/"}},
-			EvidenceUnlogged, ReasonConditionNotMet, true,
+			EvidenceUnsupported, ReasonConditionNotMet, true,
 			[]PTHeader{{"Set-Cookie", "token=[REDACTED]; Path=/"}},
 		},
 		{
 			"F-7: a bare value the log hides stays unmet, and is not read as hidden", setCookie("sid=[REDACTED]; Path=/"), setCookie("sid=[REDACTED]; Path=/"),
 			map[string]any{"status": 200, "header_contains": map[string]any{"name": "Set-Cookie", "value": "sess-1002"}},
-			EvidenceUnlogged, ReasonConditionNotMet, false,
+			EvidenceUnsupported, ReasonConditionNotMet, false,
 			[]PTHeader{{"Set-Cookie", "sess-1002"}},
 		},
 		{

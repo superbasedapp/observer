@@ -527,20 +527,29 @@ class BehaviourCasesTest extends SdkTestBase {
     try (Stub stub = new Stub()) {
       String url;
       if ("transport".equals(c.get("status"))) {
-        url = Stub.deadUrl() + "/check";
+        url = Stub.deadUrl() + (c.containsKey("path") ? str(c.get("path")) : "/check");
       } else {
         int status = ((Long) c.get("status")).intValue();
-        stub.reply(status == 200 ? Map.of("allowed", true, "decision", "allow") : Map.of(), status, null);
+        Object reply = status == 200 ? Map.of("allowed", true, "decision", "allow") : (c.containsKey("body") ? c.get("body") : Map.of());
+        stub.reply(reply, status, null);
         url = stub.url + (c.containsKey("path") ? str(c.get("path")) : "/check");
       }
       boolean failClosed = Boolean.TRUE.equals(c.get("fail_closed"));
+      String not = want.containsKey("not") ? str(want.get("not")) : "";
       List<Verdict> vs = new ArrayList<>();
       for (int k = 0; k < 2; k++) {
-        vs.add(Superbased.admit("hi", AdmitOptions.builder().endpoint(url).timeout(Duration.ofSeconds(1)).failClosed(failClosed).build()));
+        AdmitOptions.Builder b = AdmitOptions.builder().endpoint(url).timeout(Duration.ofSeconds(1)).failClosed(failClosed);
+        if (c.containsKey("key")) {
+          b.apiKey(str(c.get("key")));
+        }
+        vs.add(Superbased.admit("hi", b.build()));
       }
       for (Verdict v : vs) {
         assertEquals(want.get("allowed"), v.allowed());
         assertEquals(want.get("degraded"), v.degraded());
+        if (!not.isEmpty()) {
+          assertFalse(v.error().contains(not), v.error());
+        }
       }
       List<String> lines = new ArrayList<>();
       synchronized (logs) {
@@ -554,8 +563,15 @@ class BehaviourCasesTest extends SdkTestBase {
       String fix = want.containsKey("fix") ? str(want.get("fix")) : "";
       for (String l : lines) {
         assertTrue(l.contains("Fix:") && l.contains(fix), l);
+        if (!not.isEmpty()) {
+          assertFalse(l.contains(not), l);
+        }
       }
       assertEquals(want.get("counted"), Superbased.diagnostics().get("admission_degraded"));
+      if (!fix.isEmpty()) {
+        Object last = Superbased.diagnostics().get("admission_last_error");
+        assertTrue(String.valueOf(last).contains(fix), String.valueOf(last));
+      }
     }
   }
 
@@ -827,6 +843,37 @@ class BehaviourCasesTest extends SdkTestBase {
 
   @ParameterizedTest
   @ArgumentsSource(CaseIndexes.class)
+  void export_unauthorized(int i) throws Exception {
+    Map<String, Object> c = caseOf("export_unauthorized", i);
+    String want = str(map(c.get("want")).get("text"));
+    assertEquals(want, Export.unauthorizedText(str(c.get("credential_source"))));
+    if (!Boolean.TRUE.equals(c.get("flow"))) {
+      return;
+    }
+    String key = str(c.get("key"));
+    try (Stub org = new Stub()) {
+      org.reply(Map.of("error", "unauthorized"), 401, null);
+      Superbased.init(
+          InitOptions.builder()
+              .destination("online")
+              .orgUrl(org.url)
+              .apiKey(key)
+              .shutdownTimeout(Duration.ofSeconds(5))
+              .exportTimeout(Duration.ofSeconds(5))
+              .build());
+      try (SbSpan s = Superbased.span("x").start()) {
+        s.setAttribute("k", "v");
+      }
+      Superbased.flush(Duration.ofSeconds(5));
+      Map<String, Object> d = Superbased.diagnostics();
+      assertTrue((Long) d.get("failed_exports") >= 1, d.toString());
+      assertEquals(want, d.get("last_error"), d.toString());
+      assertFalse(String.valueOf(d.get("last_error")).contains(key));
+    }
+  }
+
+  @ParameterizedTest
+  @ArgumentsSource(CaseIndexes.class)
   void admit_org_off(int i) throws Exception {
     Map<String, Object> c = caseOf("admit_org_off", i);
     Map<String, Object> want = map(c.get("want"));
@@ -1066,5 +1113,53 @@ class BehaviourCasesTest extends SdkTestBase {
       }
     }
     throw new IllegalStateException("no plan-refusal case " + name);
+  }
+  // --- lane L-497 n: machine addresses never name localhost (review AE-17) -----------------
+
+  @ParameterizedTest
+  @ArgumentsSource(CaseIndexes.class)
+  void machine_address(int i) {
+    Map<String, Object> c = caseOf("machine_address", i);
+    assertEquals(str(c.get("want")), Http.machineAddress(str(c.get("in"))));
+  }
+
+  @Test
+  void machine_address_flow() {
+    Map<String, Object> flow = map(section("machine_address").get("flow"));
+    String explicit = str(flow.get("endpoint"));
+    Map<String, String> env = new HashMap<>();
+    env.put("SUPERBASED_DISCOVER", "0");
+    env.put("SUPERBASED_DESTINATION", "local");
+    Destination.Plan p =
+        Destination.resolve(Settings.resolve(env, InitOptions.builder().endpoint(explicit).build()), env, null, explicit, null, false);
+    List<String> local = new ArrayList<>();
+    for (Destination.Target t : p.exporters) {
+      if (t.name.equals("local")) {
+        local.add(t.endpoint);
+      }
+    }
+    assertEquals(List.of(str(flow.get("want"))), local);
+  }
+
+  @ParameterizedTest
+  @ArgumentsSource(CaseIndexes.class)
+  void export_timeout_text(int i) {
+    Map<String, Object> sec = section("export_timeout_text");
+    Map<String, Object> c = caseOf("export_timeout_text", i);
+    InitOptions.Builder b = InitOptions.builder().destination(str(c.get("destination"))).discover(false);
+    if (c.get("org_url") != null) {
+      b.orgUrl(str(c.get("org_url"))).apiKey("sbk_test_7f3a91c2");
+    }
+    if (c.get("endpoint") != null) {
+      b.endpoint(str(c.get("endpoint")));
+    }
+    Superbased.init(b.build());
+    Export.noteTimeout("shutdown", Duration.ofSeconds(2));
+    String last = String.valueOf(Superbased.diagnostics().get("last_error"));
+    assertTrue(last.startsWith("shutdown timed out after 2.0s"), last);
+    String setting = str(map(sec.get("settings")).get("java"));
+    assertTrue(last.contains(str(sec.get("setting_text")).replace("{setting}", setting)), last);
+    boolean wantLocalhost = Boolean.TRUE.equals(map(c.get("want")).get("localhost"));
+    assertEquals(wantLocalhost, last.contains(str(sec.get("localhost_text"))), str(c.get("name")) + ": " + last);
   }
 }

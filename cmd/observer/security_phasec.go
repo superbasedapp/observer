@@ -338,12 +338,19 @@ func runSecurityPostWrite(ctx context.Context, st *store.Store, resolved string,
 	defer headT.Stop()
 	t := time.NewTicker(securityPostWriteEvery)
 	defer t.Stop()
+	var rulesChecked time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-rescanT.C:
 			rescan.tick(ctx, time.Now())
+			// Observer's workflow and Dockerfile rules over each active
+			// project's whole checkout, once a day (security_scan_now_rules.go).
+			if now := time.Now(); sw.code && now.Sub(rulesChecked) >= securityRulesCheckEvery {
+				rulesChecked = now
+				runRulesSchedule(ctx, st, now, logger)
+			}
 			// The hosted runs' saved staged diffs (lane LEFT-SEC); nil in a
 			// build without the sandbox module.
 			if securityHostedReturnsTick != nil {
@@ -385,7 +392,10 @@ func runSecurityPostWrite(ctx context.Context, st *store.Store, resolved string,
 // gone, closes its sighting.
 const (
 	securityRescanEvery = time.Minute
-	securityRescanBatch = 32
+	// securityRulesCheckEvery is how often the loop looks for a project
+	// due a scheduled pass of the workflow and Dockerfile rules.
+	securityRulesCheckEvery = 15 * time.Minute
+	securityRescanBatch     = 32
 	// securityRescanQuiet is how long a rescanned file is left alone, so
 	// a file that stays unreadable cannot starve the others.
 	securityRescanQuiet = 10 * time.Minute
@@ -1220,11 +1230,12 @@ var securityRecheckObservations = []string{"code.s-761"}
 
 // securityDeletedGone is the close a deleted file proves: every secret
 // sighted there, and the workflow rule and state observation findings
-// sighted there.
+// sighted there, each with the "file removed" close detail the full runs
+// use too (security_gone_files.go).
 func securityDeletedGone(paths []string) secsvc.Gone {
 	return secsvc.Gone{
-		Pack: securitySecretsPack, Paths: paths,
-		Also: []secsvc.Gone{{Pack: securityCodePack, Paths: paths, RulePrefixes: append([]string{securityCIRulePrefix, securityContainerRulePrefix}, securityStateObservations...)}},
+		Pack: securitySecretsPack, Paths: paths, Detail: store.SecClosedFileRemoved,
+		Also: []secsvc.Gone{{Pack: securityCodePack, Paths: paths, RulePrefixes: append([]string{securityCIRulePrefix, securityContainerRulePrefix}, securityStateObservations...), Detail: store.SecClosedFileRemoved}},
 	}
 }
 

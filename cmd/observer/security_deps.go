@@ -230,13 +230,19 @@ func loadInstallIndexWith(store contentchan.Store, tr contentchan.Trust, sidecar
 		}
 	}
 	changed := false
-	mal, fresh, ok := loadVerifiedArtifact(store, tr, content.MaliciousPackages, secfeed.MaliciousArtifact, false, sidecarPath != "", floor, &side, &changed)
+	mal, fresh, ok := loadVerifiedArtifact(store, tr, content.MaliciousPackages, secfeed.MaliciousArtifact, validateMalicious, sidecarPath != "", floor, &side, &changed)
 	if !ok {
 		mal, fresh = nil, content.Unknown
 	}
-	pop, popFresh, ok := loadVerifiedArtifact(store, tr, content.PopularNames, secfeed.PopularArtifact, true, sidecarPath != "", floor, &side, &changed)
+	pop, popFresh, ok := loadVerifiedArtifact(store, tr, content.PopularNames, secfeed.PopularArtifact, validatePopular, sidecarPath != "", floor, &side, &changed)
 	if !ok || popFresh == content.Unknown {
 		pop = nil
+	}
+	// The hijacked-versions list (lane sec-install-gate, L-513) is optional:
+	// missing or past its age floor, the MAL- list alone answers.
+	hij, hijFresh, ok := loadVerifiedArtifact(store, tr, content.HijackedVersions, secfeed.HijackedArtifact, secfeed.ValidateHijacked, sidecarPath != "", floor, &side, &changed)
+	if !ok || hijFresh == content.Unknown {
+		hij = nil
 	}
 	if changed {
 		if b, err := json.Marshal(side); err == nil {
@@ -248,13 +254,19 @@ func loadInstallIndexWith(store contentchan.Store, tr contentchan.Trust, sidecar
 		ix, _ = secfeed.ParseIndexVerified(nil, nil)
 		return ix, content.Unknown
 	}
+	_ = ix.WithHijacked(hij, true)
 	return ix, fresh
 }
+
+// validateMalicious and validatePopular check one artifact of each kind
+// the way ParseIndex reads it.
+func validateMalicious(b []byte) error { return secfeed.ValidateIndex(b, false) }
+func validatePopular(b []byte) error   { return secfeed.ValidateIndex(b, true) }
 
 // loadVerifiedArtifact loads one kind's artifact: the manifest re-verified,
 // then the artifact either matched against the sidecar record (useSide) or
 // read with its digest checked and validated in full, which records it.
-func loadVerifiedArtifact(store contentchan.Store, tr contentchan.Trust, kind content.Kind, name string, popular, useSide bool, floor time.Duration, side *depsVerified, changed *bool) ([]byte, content.Freshness, bool) {
+func loadVerifiedArtifact(store contentchan.Store, tr contentchan.Trust, kind content.Kind, name string, validate func([]byte) error, useSide bool, floor time.Duration, side *depsVerified, changed *bool) ([]byte, content.Freshness, bool) {
 	l, err := store.Load(kind, tr, floor)
 	if err != nil || l.State.Accepted == nil {
 		return nil, content.Unknown, false
@@ -284,7 +296,7 @@ func loadVerifiedArtifact(store contentchan.Store, tr contentchan.Trust, kind co
 		}
 	}
 	b, err := l.ReadArtifact(name)
-	if err != nil || secfeed.ValidateIndex(b, popular) != nil {
+	if err != nil || validate(b) != nil {
 		return nil, content.Unknown, false
 	}
 	if useSide {

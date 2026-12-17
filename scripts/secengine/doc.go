@@ -10,13 +10,14 @@
 // org mirror's import), and nodes check only the sha256 it records.
 //
 //	secengine verify -asset FILE -sig FILE -cert FILE -cosign PATH
-//	                 [-version 1.30.1] [-os linux] [-arch amd64]
+//	                 [-version 2.1.0] [-os linux] [-arch amd64]
 //	                 [-where release_pipeline] [-cosign-sha256 HEX]
 //
 // In order, it: hashes the asset; runs the standard-library offline
 // pre-check (internal/secengine.Precheck: the ECDSA signature over the
-// asset's digest, the Fulcio chain at signing time, the branch-form
-// identity and the issuer), which refuses a tampered asset before anything
+// asset's digest, the Fulcio chain at signing time, the identity for the
+// version (secengine.Identity: a release branch for 1.x, main for 2.x)
+// and the issuer), which refuses a tampered asset before anything
 // goes online; checks the cosign binary against its pinned sha256 (the
 // release pipeline's cosign v2.6.5, COSIGN_SHA256 in npm-release.yml); runs
 // `cosign verify-blob` with the identity and issuer pinned, which consults

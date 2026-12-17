@@ -315,6 +315,27 @@ export function trimSlash(u: string): string {
   return u.replace(/\/+$/, "");
 }
 
+const AUTHORITY = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#]*@)?([^/?#:@]*)(?=[:/?#]|$)/i;
+
+/** The host of a URL, lower case ("" when there is none). */
+export function urlHost(url: string): string {
+  const m = AUTHORITY.exec(url);
+  return m ? m[3].toLowerCase() : "";
+}
+
+/**
+ * `url` with a host of `localhost` (any case) replaced by `127.0.0.1`
+ * (contract machine_address, review AE-17): on Windows localhost resolves to
+ * ::1 first, and a client that tries the addresses in turn waits there when
+ * the receiver listens on IPv4 only, as the Observer node does. Everything
+ * else in the URL is kept byte for byte; any other host is left as it is.
+ */
+export function machineAddress(url: string): string {
+  const m = AUTHORITY.exec(url);
+  if (!m || m[3].toLowerCase() !== "localhost") return url;
+  return m[1] + (m[2] ?? "") + "127.0.0.1" + url.slice(m[0].length);
+}
+
 const KNOWN: ReadonlyArray<string> = [
   "endpoint", "headers", "apiKey", "serviceName", "resourceAttributes", "tenant", "user", "sessionId",
   "captureContent", "maxContentChars", "exportTimeoutMs", "shutdownTimeoutMs", "exitHook", "debug",
@@ -380,7 +401,7 @@ export function resolveSettings(env: Env, explicit: SettingsInput = {}, project?
     advertisedEndpoint: "",
     orgUrl: trimSlash(pick(explicit.orgUrl, envStr(env, "SUPERBASED_ORG_URL"))),
     onlineHeaders: resolveOnlineHeaders(explicit.headers, env),
-    nodeUrl: trimSlash(pick(explicit.nodeUrl, envStr(env, "SUPERBASED_NODE_URL")) || DEFAULT_NODE_URL),
+    nodeUrl: machineAddress(trimSlash(pick(explicit.nodeUrl, envStr(env, "SUPERBASED_NODE_URL")) || DEFAULT_NODE_URL)),
     discover: pick(explicit.discover, envFlag(env, ["SUPERBASED_DISCOVER"], true)),
     discoverTimeoutMs: Math.max(
       0,
@@ -409,11 +430,13 @@ export function onlineTracesUrl(s: Settings): string {
  * or SUPERBASED_OTLP_ENDPOINT as given; an OTEL_* endpoint only when the
  * destination is `local` (so an app's existing OTEL variables, pointing at
  * another vendor, never replace the machine under `both`); else what the
- * machine advertised; else the built-in receiver.
+ * machine advertised; else the built-in receiver. A host of localhost is
+ * sent to 127.0.0.1 (`machineAddress`).
  */
 export function localTracesUrl(s: Settings, choice: DestinationChoice | "" = s.destination): string {
-  if (localEndpointNamed(s, choice)) return s.endpoint;
-  return s.advertisedEndpoint || DEFAULT_ENDPOINT;
+  // A machine address never names localhost (contract machine_address).
+  if (localEndpointNamed(s, choice)) return machineAddress(s.endpoint);
+  return machineAddress(s.advertisedEndpoint || DEFAULT_ENDPOINT);
 }
 
 /**

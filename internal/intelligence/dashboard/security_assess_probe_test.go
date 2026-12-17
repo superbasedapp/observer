@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -135,6 +136,13 @@ func TestSecurityAssessLaunchWritesTheHelper(t *testing.T) {
 		if err := json.Unmarshal(cfgBytes, &cfg); err != nil {
 			t.Fatal(err)
 		}
+		// A pen test's file also holds the gate block its self-check reads (the start, the
+		// time box and the categories); the rest is the same bytes as before.
+		gate := cfg.Gate
+		cfg.Gate = nil
+		if gate == nil || !gate.Valid() || gate.TimeBoxMinutes != 45 || len(gate.Categories) != len(secassess.WSTGCategories) {
+			t.Errorf("gate block = %+v", gate)
+		}
 		want := secassesssvc.ProbeConfig{Schema: secassess.ProbeConfigSchema, RunID: id, Origin: "http://localhost:3000", Budget: 200, PaceRPS: 2, MaxBytes: secassesssvc.ProbeMaxBytes}
 		if !reflect.DeepEqual(cfg, want) {
 			t.Errorf("probe.json = %+v, want %+v", cfg, want)
@@ -142,6 +150,9 @@ func TestSecurityAssessLaunchWritesTheHelper(t *testing.T) {
 		run, _ := h.runs.Get(id)
 		if run.Helper != secassess.HelperOn || run.HelperSHA != secassesssvc.ProbeHelperSHA256() || run.ConfigSHA == "" {
 			t.Fatalf("run = helper %q %q %q", run.Helper, run.HelperSHA, run.ConfigSHA)
+		}
+		if run.SecondPassMode != secassess.SecondPassModeOn || run.SecondPass != nil {
+			t.Errorf("second pass mode %q record %+v: on by default, nothing decided at launch", run.SecondPassMode, run.SecondPass)
 		}
 		if !strings.Contains(h.lm.lastFreshSpec.TaskPrompt, "REQUEST HELPER") || !strings.Contains(h.lm.lastFreshSpec.TaskPrompt, p.ProbeHelper) {
 			t.Errorf("the prompt does not name the helper at %s", p.ProbeHelper)
@@ -268,7 +279,7 @@ func TestSecurityAssessHelperRefusal(t *testing.T) {
 }
 
 const probeTestPentest = `{
- "schema":"observer.pentest.v1","run_id":"0123456789abcdef","prompt_version":"pt.7","generator":{"tool":"claude-code"},"summary":"Tested the dev server.",
+ "schema":"observer.pentest.v1","run_id":"0123456789abcdef","prompt_version":"pt.9","generator":{"tool":"claude-code"},"summary":"Tested the dev server.",
  "target":{"url":"http://localhost:3000/","start":{"argv":["npm","run","dev"],"source":"package.json scripts.dev","started":true,"startup_seconds":6}},
  "method":{"standard":"wstg"},
  "coverage":[{"category":"ATHN","status":"tested","probes":["p1","p2"],"notes":"Tried the login."}],
@@ -351,6 +362,28 @@ func TestSecurityAssessModelAnswerCarriesProbes(t *testing.T) {
 	}
 	if !m.Redaction.On || !strings.Contains(m.Probes[1].BodyExcerpt, "[REDACTED") {
 		t.Errorf("redaction %+v, excerpt %q", m.Redaction, m.Probes[1].BodyExcerpt)
+	}
+	// The run is new, so it is stamped with the current OWASP LLM edition, and a pen
+	// test reads the ATT&CK list: the ATHN finding is the agent's word (no
+	// replay is fed), so T1110 reads claimed, and the logged 401 backs "tried".
+	if m.OWASPLLMEdition != "2026" || m.Vocab.OWASPLLM == nil || m.Vocab.OWASPLLM.Edition != "2026" {
+		t.Errorf("edition %q, vocab %+v", m.OWASPLLMEdition, m.Vocab.OWASPLLM)
+	}
+	if m.Standards == nil || m.Standards.Family != "attack" || len(m.Standards.Rows) != 16 {
+		t.Fatalf("standards = %+v", m.Standards)
+	}
+	for _, r := range m.Standards.Rows {
+		if r.ID == "T1110" && (r.Status != secassess.TechClaimed || len(r.Findings) != 1 || r.Findings[0] != "F-1") {
+			t.Errorf("T1110 = %+v", r)
+		}
+	}
+	// Both exports carry the edition and the technique table.
+	for _, f := range []struct{ format, want string }{{"md", "Techniques this run tried (MITRE ATT&CK"}, {"json", `"owasp_llm_edition": "2026"`}} {
+		w := httptest.NewRecorder()
+		h.s.handleSecurityAssessExport(w, httptest.NewRequest(http.MethodGet, "/api/security/assessments/export?run="+id+"&format="+f.format, nil))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), f.want) {
+			t.Errorf("%s export: %d, missing %q", f.format, w.Code, f.want)
+		}
 	}
 	// A run whose helper was off reads No log, whatever sits in the folder.
 	if _, _, err := h.runs.Mutate(id, func(r *secassesssvc.Run) error { r.Helper = secassess.HelperOff; return nil }); err != nil {

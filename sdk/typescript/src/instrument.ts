@@ -85,7 +85,7 @@ type Loaded = Record<string, unknown>;
  * not on that path. The app is found from its entry script, then the
  * working directory.
  */
-function load(spec: string): Loaded {
+export function load(spec: string): Loaded {
   try {
     return req(spec) as Loaded;
   } catch (err) {

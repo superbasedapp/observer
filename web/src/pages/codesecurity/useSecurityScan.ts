@@ -22,13 +22,31 @@ export type SecurityScan = {
   running: boolean;
   /** A start or cancel request is in flight. */
   sending: boolean;
-  /** start begins a scan of exactly one of project, projects or all, with the chosen steps. */
-  start: (body: ScanStartBody) => Promise<void>;
+  /** start begins a scan of exactly one of project, projects or all, with
+   *  the chosen steps. A folder that is part of a project is not started:
+   *  the answer names that project so the dialog can offer it. */
+  start: (body: ScanStartBody) => Promise<ScanFolderPartOf | void>;
   startProject: (hash: string) => Promise<void>;
   startAll: () => Promise<void>;
   cancel: () => Promise<void>;
   reload: () => void;
 };
+
+/** The Scan dialog's folder is part of a project (409 part_of_project):
+ *  "web is part of shop: scan shop". */
+export type ScanFolderPartOf = { words: string; root: string; name: string };
+
+/** partOfProject reads a part_of_project refusal, null for any other error. */
+function partOfProject(e: unknown): ScanFolderPartOf | null {
+  const err = e as { status?: number; body?: string };
+  if (err?.status !== 409 || !err.body) return null;
+  try {
+    const b = JSON.parse(err.body) as { error?: string; words?: string; root?: string; name?: string };
+    return b.error === "part_of_project" && b.root ? { words: b.words ?? "", root: b.root, name: b.name ?? b.root } : null;
+  } catch {
+    return null;
+  }
+}
 
 export function useSecurityScan(onFinished: () => void): SecurityScan {
   const [polling, setPolling] = useState(false);
@@ -55,7 +73,7 @@ export function useSecurityScan(onFinished: () => void): SecurityScan {
     }
   }, [running, job]);
 
-  async function send(body: Record<string, unknown>, started: boolean) {
+  async function send(body: Record<string, unknown>, started: boolean): Promise<ScanFolderPartOf | void> {
     const token = scan.data?.confirm_token ?? "";
     setSending(true);
     try {
@@ -64,6 +82,8 @@ export function useSecurityScan(onFinished: () => void): SecurityScan {
       setPolling(true);
       scan.reload();
     } catch (e: unknown) {
+      const partOf = partOfProject(e);
+      if (partOf) return partOf;
       pushToast(e instanceof Error ? e.message : String(e), "danger");
     } finally {
       setSending(false);
@@ -79,9 +99,15 @@ export function useSecurityScan(onFinished: () => void): SecurityScan {
     running,
     sending,
     start: (body) => send({ ...body }, true),
-    startProject: (hash) => send({ project: hash }, true),
-    startAll: () => send({ all: true }, true),
-    cancel: () => send({ cancel: true }, false),
+    startProject: async (hash) => {
+      await send({ project: hash }, true);
+    },
+    startAll: async () => {
+      await send({ all: true }, true);
+    },
+    cancel: async () => {
+      await send({ cancel: true }, false);
+    },
     reload: scan.reload,
   };
 }

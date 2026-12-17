@@ -959,6 +959,20 @@ func (a *Adapter) parseSessionFile(ctx context.Context, path string, fromOffset 
 	}
 	defer f.Close()
 
+	// A rollout read up to its end has nothing to parse: the pass below
+	// would rebuild the resume state from byte 0 (the prefix cache keeps only
+	// the rollouts being tailed), resolve the project's git identity and read
+	// the config's service tier, then read no record and emit nothing (the
+	// lineage, surface and version rows need the owning session_meta inside
+	// the chunk). The watcher's safety-net scan meets every rollout this way
+	// every few minutes, so it stops here. A file shorter than its cursor
+	// keeps the old path.
+	if fromOffset > 0 {
+		if fi, statErr := f.Stat(); statErr == nil && fi.Size() == fromOffset {
+			return adapter.ParseResult{NewOffset: fromOffset}, nil
+		}
+	}
+
 	res := adapter.ParseResult{NewOffset: fromOffset}
 	// cxTiming is every record of this window projected for the
 	// generation-timing span rule (gentiming.go), in file order.

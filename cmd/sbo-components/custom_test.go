@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/components"
+	"github.com/marmutapp/superbased-observer/internal/testsupport/publictree"
 )
 
 // omitID is a developer component that can leave the developer distro on
@@ -176,5 +177,53 @@ func TestProofRequiresTheStamp(t *testing.T) {
 	}
 	if rec.CustomDistro != cb.Distro || rec.Distro != string(components.DistroCustom) {
 		t.Fatalf("record distro %q custom %q", rec.Distro, rec.CustomDistro)
+	}
+}
+
+// TestHeadlessDeveloperManifestResolves is the proof row of the headless
+// phase 2 manifest (docs/examples/headless-developer.toml): it resolves, and
+// against the developer distro it adds exactly one omit tag,
+// sbo_omit_ui_webapp, and one component the proof gate must find absent,
+// ui.webapp (it claims L1), with nothing more left inert. The dashboard's
+// API and the spreadsheet export the CLI uses stay compiled.
+func TestHeadlessDeveloperManifestResolves(t *testing.T) {
+	root := filepath.Join("..", "..")
+	const rel = "docs/examples/headless-developer.toml"
+	publictree.SkipAt(t, root, rel)
+	cb, err := loadManifest(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := cb.Manifest
+	if m.Base != components.DistroDeveloper || strings.Join(m.Omit, ",") != "ui.webapp" || len(m.Add) != 0 {
+		t.Fatalf("manifest = base %s add %v omit %v", m.Base, m.Add, m.Omit)
+	}
+	minus := func(a, b []string) []string {
+		var out []string
+		for _, x := range a {
+			if !contains(b, x) {
+				out = append(out, x)
+			}
+		}
+		return out
+	}
+	tgt := customTarget(cb)
+	dev := distroTarget(components.DistroDeveloper)
+	if got := minus(tgt.wantTags, components.OmitTags(components.DistroDeveloper)); strings.Join(got, ",") != "sbo_omit_ui_webapp" {
+		t.Errorf("tags beyond the developer distro's = %v, want [sbo_omit_ui_webapp]", got)
+	}
+	if got := minus(tgt.absentL1, dev.absentL1); strings.Join(got, ",") != "ui.webapp" {
+		t.Errorf("absent beyond the developer distro's = %v, want [ui.webapp]", got)
+	}
+	if got := minus(tgt.l2Only, dev.l2Only); len(got) != 0 {
+		t.Errorf("inert beyond the developer distro's = %v, want none", got)
+	}
+	for _, keep := range []string{"ui.dashboard", "ui.export-xlsx"} {
+		if !contains(cb.Compiled, keep) {
+			t.Errorf("%s left the headless build; the CLI's daemon verbs need it", keep)
+		}
+	}
+	if contains(cb.Compiled, "ui.webapp") {
+		t.Error("ui.webapp is still compiled")
 	}
 }

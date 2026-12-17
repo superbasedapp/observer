@@ -85,7 +85,7 @@ func TestActionFindings(t *testing.T) {
 	if c := fs[2]; c.Confidence != policy.FindingConfidenceHigh || !strings.Contains(c.Message, "Version from the pin's comment") {
 		t.Fatalf("comment finding %+v", c)
 	}
-	if npm := fs[3]; npm.Message != "Known vulnerability in a npm dependency (CVE-2021-23337)." || !strings.Contains(npm.FixHint, "lockfile") || npm.Location.StartLine != 0 {
+	if npm := fs[3]; npm.Message != "Known vulnerability in an npm dependency (CVE-2021-23337)." || !strings.Contains(npm.FixHint, "lockfile") || npm.Location.StartLine != 0 {
 		t.Fatalf("npm finding changed: %+v", npm)
 	}
 	for i, want := range []string{"GitHub Actions", "GitHub Actions", "GitHub Actions", "npm"} {

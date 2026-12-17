@@ -227,7 +227,7 @@ async function mockWire(page: Page, wire: Wire) {
 }
 
 async function openOverview(page: Page) {
-  await page.goto("/code-security?tab=overview", { waitUntil: "domcontentloaded" });
+  await page.goto("/code-security?tab=assessments", { waitUntil: "domcontentloaded" });
   await expect(page.getByTestId("assess-card")).toBeVisible({ timeout: 15000 });
 }
 
@@ -412,7 +412,7 @@ test("the plan dialog of a threat model lists what the task asks for and what Im
   const limits = page.getByTestId("assess-limits");
   await expect(limits).toBeVisible();
   await expect(limits).toContainText("Time box: 60 minutes");
-  await expect(limits).toContainText("structured assessment.json (task version tm.2)");
+  await expect(limits).toContainText("structured assessment file (task version tm.2)");
   await expect(limits).toContainText("Frameworks asked for: STRIDE and the AI frameworks.");
   await expect(limits).toContainText("Abuse cases and attack trees: Attack trees only.");
   await expect(limits).toContainText("told to check its own file with Observer before it finishes");

@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 
+	"github.com/marmutapp/superbased-observer/internal/policy"
 	"github.com/marmutapp/superbased-observer/internal/secdepdetail"
 	"github.com/marmutapp/superbased-observer/internal/secdepdetail/projectfs"
 	"github.com/marmutapp/superbased-observer/internal/secexplain"
@@ -32,17 +33,57 @@ type securityProjectRoots interface {
 	SecProjectRefs(ctx context.Context) ([]store.SecProjectRef, error)
 }
 
+// securityPackageFindings is the optional store read of the other open
+// findings of the same package (the store has it; a test fixture may not).
+type securityPackageFindings interface {
+	ListSecFindings(ctx context.Context, f store.SecFindingFilter) ([]secfinding.Finding, error)
+}
+
+// maxOtherPackageFindings caps the other findings of one package read for
+// one pick.
+const maxOtherPackageFindings = 50
+
+// securityOtherPackageFindings lists the other open findings of the package
+// and version f names in f's project, each with the advisory ids it names,
+// so the fixed version clears them too (the dashboard drawer's rule).
+func securityOtherPackageFindings(ctx context.Context, roots securityProjectRoots, f secfinding.Finding, evidence string) []secdepdetail.OtherFinding {
+	lister, ok := roots.(securityPackageFindings)
+	p, isPkg := secdepdetail.ParsePackage(string(f.Category), evidence)
+	if !ok || !isPkg || f.Project.RootHash == "" {
+		return nil
+	}
+	got, err := lister.ListSecFindings(ctx, store.SecFindingFilter{
+		ProjectRootHash: f.Project.RootHash, Status: policy.FindingStatusOpen,
+		Categories: []string{string(policy.FindingVulnerableDependency)},
+		Ecosystems: []string{p.Ecosystem}, Package: p.String(), Limit: maxOtherPackageFindings + 1,
+	})
+	if err != nil {
+		return nil
+	}
+	var out []secdepdetail.OtherFinding
+	for _, o := range got {
+		if o.ID != f.ID && len(out) < maxOtherPackageFindings {
+			out = append(out, secdepdetail.OtherFinding{ID: o.ID, AdvisoryIDs: secdepdetail.AdvisoryIDs(o.Rule.ID, o.Message)})
+		}
+	}
+	return out
+}
+
 // securityFixContextFor returns the fix-context builder over the store and
-// the injected local OSV record read (securityLocalOSVLookup). A finding
+// the injected local OSV record read (securityLocalOSVLookup) and package
+// read (securityLocalOSVPackageLookup, nil: this finding's advisories
+// only); the fixed version then clears every known advisory of the
+// package, the other open findings of the same package included. A finding
 // whose project is no longer known, or whose lockfile cannot be read, still
 // gets its hint and the package and version from the evidence; the fixed
 // version is then simply absent (the prompt says none is known).
-func securityFixContextFor(roots securityProjectRoots, lookup func(eco, id string) ([]byte, error)) securityFixContextFunc {
+func securityFixContextFor(roots securityProjectRoots, lookup func(eco, id string) ([]byte, error), pkg func(eco, name string) ([]string, error)) securityFixContextFunc {
 	return func(ctx context.Context, f secfinding.Finding, evidence string) secexplain.FixContext {
 		fx := secexplain.FixContext{FixHint: f.FixHint}
 		in := secdepdetail.Input{
 			Category: string(f.Category), Evidence: evidence, RuleID: f.Rule.ID, Message: f.Message,
-			RelPath: f.Location.RelPath, LookupRecord: lookup,
+			RelPath: f.Location.RelPath, LookupRecord: lookup, LookupPackage: pkg,
+			OtherFindings: securityOtherPackageFindings(ctx, roots, f, evidence),
 		}
 		if root := securityProjectRootOf(ctx, roots, f.Project.RootHash); root != "" {
 			in.ReadFile = func(rel string) ([]byte, error) { return projectfs.Read(root, rel, projectfs.MaxLockfileBytes) }

@@ -233,6 +233,16 @@ type FileCursorSemantics struct {
 	// value keeps the fingerprint every adapter had before this field
 	// existed.
 	ZeroActionsPossible bool
+	// IdleAtCursor declares that a parse of this file from a byte cursor
+	// past 0 that equals the file's size does nothing: it opens no other
+	// file, re-reads no byte before the cursor and emits no row. For such a
+	// file the poller's size check is the whole answer, so the watcher's
+	// safety-net full scan leaves it to the poller when the poller found it
+	// at its cursor moments before (lane L497c). Meaningful only for a
+	// byte-count cursor (SkipsScanAtCursor). The zero value keeps the
+	// scan's parse of the file. Set it true only with the early return
+	// verified at a file:line.
+	IdleAtCursor bool
 }
 
 // ActionsExpected reports whether a non-trivial file with these semantics
@@ -262,6 +272,13 @@ func (s FileCursorSemantics) DeltaGateMeaningful() bool {
 // than the persisted one for this file (see RewindsOnTruncate).
 func (s FileCursorSemantics) RewindMeaningful() bool {
 	return s.RewindsOnTruncate && s.Kind.isByteCount()
+}
+
+// SkipsScanAtCursor reports whether the watcher's safety-net full scan may
+// leave this file to the poller while the poller finds it at its cursor
+// (see IdleAtCursor).
+func (s FileCursorSemantics) SkipsScanAtCursor() bool {
+	return s.IdleAtCursor && s.Kind.isByteCount()
 }
 
 // isByteCount reports whether the cursor is a byte offset into a tailed

@@ -350,6 +350,24 @@ def test_findable_does_not_import(fakes):
     assert I.findable("os.path")
 
 
+def test_a_bare_folder_is_not_an_installed_library(tmp_path, monkeypatch):
+    """AE-15: an app beside a folder named like a library (examples/ai-apps/
+    anthropic) saw the library reported as installed and pending."""
+    (tmp_path / "fakebare_lib").mkdir()
+    (tmp_path / "fakebare_lib" / "README.md").write_text("not a package")
+    (tmp_path / "fakereal_lib").mkdir()
+    (tmp_path / "fakereal_lib" / "__init__.py").write_text("")
+    (tmp_path / "fakens_parent" / "child").mkdir(parents=True)
+    (tmp_path / "fakens_parent" / "child" / "__init__.py").write_text("")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    assert not I.findable("fakebare_lib")
+    assert I.findable("fakereal_lib")
+    assert I.findable("fakens_parent.child")  # a namespace parent, like google of google.genai
+    assert not I.findable("fakens_parent")
+    for name in ("fakebare_lib", "fakereal_lib", "fakens_parent", "fakens_parent.child"):
+        assert name not in sys.modules
+
+
 def test_every_real_target_has_distributions_and_openai_agents_is_named_only():
     for t in I.TARGETS:
         assert t.distributions, t.name

@@ -3,6 +3,7 @@ package secassess
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -41,6 +42,12 @@ type PreflightInput struct {
 	// TargetPort is the port of the target the developer confirmed (0 unknown).
 	TargetPort int
 }
+
+// ActionNotes lists the ids of the preflight notes that name something the
+// developer does outside the plan (install the project's packages). The
+// dashboard's table of fixes carries a row for each (key start_<id>), and a test
+// fails when one is missing.
+func ActionNotes() []string { return []string{"deps_not_installed"} }
 
 // pflRule is one row of the preflight table: a rule id and the notes it
 // produces (none when the rule does not apply).
@@ -284,4 +291,47 @@ func pflList(words []string) string {
 		return words[0]
 	}
 	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
+// MergeAddressNotes joins the preflight notes of each address of a run of
+// several into one list. A note every address got, word for word, is kept once
+// as it is; any other is kept with the address's name in front of its text and
+// a position added to its id, so the person sees which address it is about.
+// names has one entry per list, in the same order. One list comes back as it is.
+func MergeAddressNotes(per [][]Note, names []string) []Note {
+	if len(per) == 1 {
+		return per[0]
+	}
+	count := map[string]int{}
+	for _, list := range per {
+		seen := map[string]bool{}
+		for _, n := range list {
+			k := n.ID + "\x00" + n.Text
+			if !seen[k] {
+				seen[k] = true
+				count[k]++
+			}
+		}
+	}
+	var out []Note
+	kept := map[string]bool{}
+	for i, list := range per {
+		for _, n := range list {
+			k := n.ID + "\x00" + n.Text
+			if count[k] == len(per) {
+				if !kept[k] {
+					kept[k] = true
+					out = append(out, n)
+				}
+				continue
+			}
+			who := "address " + strconv.Itoa(i+1)
+			if i < len(names) && names[i] != "" {
+				who = names[i]
+			}
+			out = append(out, Note{ID: n.ID + ":" + strconv.Itoa(i+1), Level: n.Level, Text: who + ": " + n.Text})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return pflRank[out[i].Level] < pflRank[out[j].Level] })
+	return out
 }

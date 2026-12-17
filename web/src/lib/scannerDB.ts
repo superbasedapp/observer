@@ -14,6 +14,7 @@
 // dialog that shows its text first; a managed node has nothing to accept.
 
 import type { PackageLookupStatus } from "./packageLookup.ts";
+import type { DownloadProgress } from "./downloadProgress.ts";
 
 /** The download's state (GET /api/security/scanners `db`). */
 export type ScannerDBStatus = {
@@ -36,6 +37,8 @@ export type ScannerDBStatus = {
   exploit?: ScannerExploitStatus;
   /** The package lookup posture (lane RM-2); absent on an older daemon. */
   lookup?: PackageLookupStatus;
+  /** The databases' download the accept started (megabytes and Cancel); absent before one. */
+  download?: DownloadProgress;
 };
 
 /** GET /api/security/scanners/db. */
@@ -73,6 +76,8 @@ export type ScannerOSDBStatus = {
   blocked?: string;
   installed: ScannerOSRelease[];
   disk_bytes: number;
+  /** The installed releases' refresh the accept started; absent before one. */
+  download?: DownloadProgress;
 };
 
 /** Trivy's database: its accept and the installed generation (dashapi.ScannerTrivyDBStatus). */
@@ -96,6 +101,8 @@ export type ScannerTrivyDBStatus = {
   age_hours?: number;
   bytes?: number;
   last_error?: string;
+  /** The database's download the accept started; absent before one. */
+  download?: DownloadProgress;
 };
 
 /** The Trivy image driver's binary and database (dashapi.ScannerTrivyImageStatus). */

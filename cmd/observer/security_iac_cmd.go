@@ -206,6 +206,9 @@ func newIaCScanCmd() *cobra.Command {
 			for _, n := range rep.Notes {
 				_, _ = fmt.Fprintf(out, "  %s\n", n)
 			}
+			for _, p := range rep.NotParsed {
+				_, _ = fmt.Fprintf(out, "  not parsed, not checked: %s\n", p)
+			}
 			return nil
 		},
 	}
@@ -256,7 +259,7 @@ func newIaCInstallCmd() *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&configPath, "config", "", "path to config.toml")
-	c.Flags().StringVar(&engine, "engine", "trivy", "trivy (KICS publishes no release binaries)")
+	c.Flags().StringVar(&engine, "engine", "trivy", "trivy (KICS publishes no release binaries for 2.2.x)")
 	c.Flags().BoolVar(&yes, "yes", false, "give the one-time size consent without the question")
 	c.Flags().BoolVar(&plan, "plan", false, "print what the install would do and change nothing")
 	return c

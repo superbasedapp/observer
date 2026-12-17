@@ -105,7 +105,7 @@ export function homeShortPath(path: string, playgroundPath: string): string {
 // ---------------------------------------------------------------------------
 
 /** One change the first-launch consent makes. */
-export type ConsentChange = "allow_tool" | "allow_fresh" | "allow_folder" | "create_folder";
+export type ConsentChange = "allow_shell" | "allow_tool" | "allow_fresh" | "allow_folder" | "create_folder";
 
 /** What the consent rules read. */
 export type ConsentState = {
@@ -119,11 +119,18 @@ export type ConsentState = {
   folderPermitted: boolean;
   /** The folder is the playground and does not exist yet. */
   folderMissing: boolean;
+  /**
+   * Set for a plain terminal only: whether [terminal.launch].allow_shell is
+   * on. It is the plain terminal's own switch; the tool list and fresh
+   * launches do not apply to it.
+   */
+  shellOn?: boolean;
 };
 
 export const CONSENT_RULES: { change: ConsentChange; needed: (s: ConsentState) => boolean }[] = [
-  { change: "allow_tool", needed: (s) => !s.toolAllowed },
-  { change: "allow_fresh", needed: (s) => !s.freshOn },
+  { change: "allow_shell", needed: (s) => s.shellOn === false },
+  { change: "allow_tool", needed: (s) => s.shellOn === undefined && !s.toolAllowed },
+  { change: "allow_fresh", needed: (s) => s.shellOn === undefined && !s.freshOn },
   { change: "allow_folder", needed: (s) => s.folder !== "" && !s.folderPermitted },
   { change: "create_folder", needed: (s) => s.folder !== "" && s.folderMissing },
 ];
@@ -135,11 +142,11 @@ export function consentChanges(s: ConsentState): ConsentChange[] {
 
 /**
  * consentTriggers reports whether the one-step consent is offered: the tool
- * is not allowed yet, or fresh launches are off. A folder alone keeps its own
+ * (or a plain terminal) is not allowed yet, or fresh launches are off. A folder alone keeps its own
  * "Allow this folder" step, as before.
  */
 export function consentTriggers(changes: readonly ConsentChange[]): boolean {
-  return changes.includes("allow_tool") || changes.includes("allow_fresh");
+  return changes.includes("allow_shell") || changes.includes("allow_tool") || changes.includes("allow_fresh");
 }
 
 /** The consent heading: "To start Claude Code here, Observer will:". */
@@ -155,7 +162,8 @@ export function consentLines(toolLabel: string, changes: readonly ConsentChange[
   const out: string[] = [];
   const creates = changes.includes("create_folder");
   for (const c of changes) {
-    if (c === "allow_tool") out.push(`allow ${toolLabel} to launch from the dashboard`);
+    if (c === "allow_shell") out.push("allow a plain terminal (your own shell, no agent) to open from the dashboard");
+    else if (c === "allow_tool") out.push(`allow ${toolLabel} to launch from the dashboard`);
     else if (c === "allow_fresh") out.push("allow fresh launches");
     else if (c === "allow_folder") out.push(`allow the folder ${folder}${creates ? " (created now)" : ""}`);
     else if (c === "create_folder" && !changes.includes("allow_folder")) out.push(`create the folder ${folder}`);
@@ -165,6 +173,7 @@ export function consentLines(toolLabel: string, changes: readonly ConsentChange[
 
 /** The setting each change writes, for the consent's "exactly which settings" line. */
 export const CONSENT_SETTING: Record<ConsentChange, string | null> = {
+  allow_shell: "allow_shell",
   allow_tool: "allowed_tools",
   allow_fresh: "allow_fresh_agent",
   allow_folder: "allowed_project_roots",

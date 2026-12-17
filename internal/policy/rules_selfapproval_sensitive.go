@@ -29,6 +29,8 @@ var sensitiveConfigKeys = []string{
 	"browser.listener.enabled",
 	"browser.listener.listen_addr",
 	"dashboard.addr",
+	"dashboard.client_token_file",
+	"dashboard.require_client_token",
 	"digest.enabled",
 	"digest.frequency",
 	"digest.send_hour",

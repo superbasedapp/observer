@@ -81,7 +81,7 @@ var Mapping = []Entry{
 		},
 	},
 	{
-		Framework: OWASPLLM, ID: "LLM03",
+		Framework: OWASPLLM, ID: "LLM04:2026",
 		Scope: "Third-party components a model-driven change pulls in.",
 		Groups: []Group{
 			{What: "install-time package checks", AnyOf: []string{"security.deps"}},

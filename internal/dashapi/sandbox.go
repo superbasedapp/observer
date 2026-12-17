@@ -29,6 +29,20 @@ type SandboxProber interface {
 	ProbeSandbox(ctx context.Context) SandboxAvailability
 }
 
+// RecordProber is an optional capability of the SandboxProber the daemon wires:
+// it tries the live recording's recorder on this machine, exactly as a launch
+// would start it, and reports why it could not be set up (nil: it can). The
+// dashboard asks before a launch, so the person learns that a box cannot be
+// recorded while there is still a choice to make; it reaches the prober by a
+// type assertion on Options.SandboxProber, so a prober without it (or none)
+// simply cannot be asked. It makes no file and runs no box.
+type RecordProber interface {
+	// ProbeRecording reports why the recorder cannot start for a box whose
+	// target listens on ports, or nil. The error's text is plain words a person
+	// reads; it is never a path or a secret.
+	ProbeRecording(ctx context.Context, ports []int) error
+}
+
 // The verdicts the DASHBOARD layer itself produces, as opposed to the
 // platform/backend verdicts internal/sandbox owns (sandbox.Verdict*). They
 // live here because this package owns the wire shape and because the
@@ -224,6 +238,16 @@ type SandboxBackendAvail struct {
 	// (sandboxbackend.Capability.CanMaskWorkspaceSecrets; decision D32). The
 	// dashboard branches on this flag, never on the row's id.
 	MasksWorkspaceSecrets bool `json:"masks_workspace_secrets,omitempty"`
+	// RecordsLoopback is the registry's capability flag: the row can build the
+	// box inside the recorder's network space (sandboxbackend.Capability
+	// .CanRecordLoopback; lane A3). The dashboard branches on this flag, never
+	// on the row's id.
+	RecordsLoopback bool `json:"records_loopback,omitempty"`
+	// NarrowsTierPerRun is the registry's capability flag: the row can start one
+	// run's box on a tighter network tier than the machine's setting
+	// (sandboxbackend.Capability.CanNarrowTierPerRun; F8). The dashboard branches
+	// on this flag, never on the row's id.
+	NarrowsTierPerRun bool `json:"narrows_tier_per_run,omitempty"`
 	// WorkspaceSources are the workspace sources this row takes (a hosted
 	// row: the live tree uploaded, or the vendor's own deliveries); nil
 	// means every source this machine offers (Sources). A launch on the row

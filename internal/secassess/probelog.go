@@ -59,6 +59,13 @@ const (
 	HelperOn       = "on"
 	HelperOff      = "off"
 	HelperWithheld = "withheld"
+	// HelperObserver is the mode of a run whose requests Observer sent itself (the
+	// API access test): there is no helper script and no agent, so the log is the
+	// daemon's own record of its own requests, not a file a helper wrote. The
+	// helper's file checks do not apply to it (no file to compare), and the same
+	// structural check of the log, the same differential rule and the same
+	// edit-after-check baseline hold for it as for a helper's log.
+	HelperObserver = "observer"
 )
 
 // The refusal codes of the helper, as it writes them into a record.
@@ -101,8 +108,10 @@ type ProbeRecord struct {
 
 	RespHeaders []ProbeHeader `json:"resp_headers"`
 	// BodyBytes is how much of the body the helper read (at most its cap),
-	// BodyTruncated that the body was longer than that, BodyExcerpt the first
-	// kilobyte of it, redacted.
+	// BodyTruncated that the kept excerpt is shorter than the answer (the answer was
+	// longer than the helper reads, or longer than the excerpt it keeps; a log
+	// written before 2026-12-17 said only the first, so ExcerptPartial reads both),
+	// BodyExcerpt the first kilobyte of it, redacted.
 	BodyBytes       int    `json:"body_bytes"`
 	BodyTruncated   bool   `json:"body_truncated"`
 	BodyExcerpt     string `json:"body_excerpt"`
@@ -117,6 +126,33 @@ type ProbeRecord struct {
 	// W7.2): the helper writes it only for a request it sent from a retest's
 	// stored set, and no other record has the key.
 	Replay string `json:"replay,omitempty"`
+	// Origin is the address (scheme://host:port) the request went to. The helper
+	// writes it only when probe.json lists several origins (a run of several
+	// addresses) and only once it has resolved the request to one of them, so a
+	// request it refused before that carries none and no other record has the
+	// key.
+	Origin string `json:"origin,omitempty"`
+}
+
+// ExcerptPartial says the logged excerpt of the response may be shorter than the
+// response, so a text that is not in it may still be in the answer. The helper
+// keeps the first probeExcerptChars characters of the redacted answer: an excerpt
+// of fewer characters is the whole of it, one of that many may have been cut, and
+// a record the helper marked body_truncated says the answer was longer. A log
+// written before 2026-12-17 marked only an answer longer than the 64 KiB the
+// helper reads, so the excerpt's own length is read as well; an excerpt with no
+// redaction in it and fewer bytes than the answer is also partial (the helper
+// shortens an excerpt when a record would pass its size limit).
+func (r ProbeRecord) ExcerptPartial() bool {
+	switch {
+	case r.BodyTruncated:
+		return true
+	case utf8.RuneCountInString(r.BodyExcerpt) >= probeExcerptChars:
+		return true
+	case !strings.Contains(r.BodyExcerpt, hiddenMarker) && len(r.BodyExcerpt) < r.BodyBytes:
+		return true
+	}
+	return false
 }
 
 // Backs reports whether the record is a request that reached the target and got
@@ -148,6 +184,11 @@ const (
 	LogBadField = "bad_field"
 	// LogTooLong: more lines than Observer looks at.
 	LogTooLong = "too_long"
+	// LogBadOrigin: a record names an address the run does not list, or, in a
+	// run of several addresses, a request that was sent names none (row V14
+	// reads it through ProbeFacts.originProblem; ParseProbeLog does not know the
+	// run's addresses).
+	LogBadOrigin = "bad_origin"
 )
 
 // ParseProbeLog reads probes.jsonl. It never fails: a log that does not read
@@ -324,6 +365,59 @@ type ProbeFacts struct {
 	// parsed lines.
 	LogState string
 	Log      ProbeLog
+	// Addresses are the run's addresses, primary first, when it had several
+	// (the origin each is reached by and the name it is shown under); nil for a
+	// run of one address, whose log carries no origin on any record.
+	Addresses []NamedOrigin
+}
+
+// NamedOrigin is one address of a run as the log sees it: the origin the helper
+// writes into a record and the name the person gave it.
+type NamedOrigin struct {
+	Name   string
+	Origin string
+}
+
+// NamedOrigins turns a run's addresses into the origins the log names, nil for
+// a run of one address (the helper writes no origin there).
+func NamedOrigins(ts []NamedTarget) []NamedOrigin {
+	if len(ts) < 2 {
+		return nil
+	}
+	out := make([]NamedOrigin, len(ts))
+	for i, t := range ts {
+		out[i] = NamedOrigin{Name: t.Name, Origin: t.Target.Origin()}
+	}
+	return out
+}
+
+// OriginName is the name of the address an origin belongs to ("" when the origin
+// is not one of the run's addresses).
+func (f ProbeFacts) OriginName(origin string) string {
+	for _, a := range f.Addresses {
+		if a.Origin == origin {
+			return a.Name
+		}
+	}
+	return ""
+}
+
+// originProblem is row V14's per-address check of the log: "" when every
+// record's origin is consistent with the run's addresses, else LogBadOrigin. A
+// run of one address has no origin on any record; a run of several has one on
+// every request that was sent, and it is one of the listed addresses.
+func (f ProbeFacts) originProblem() string {
+	for _, r := range f.Log.Records {
+		switch {
+		case len(f.Addresses) < 2 && r.Origin != "":
+			return LogBadOrigin
+		case len(f.Addresses) >= 2 && r.Origin == "" && r.Sent:
+			return LogBadOrigin
+		case r.Origin != "" && f.OriginName(r.Origin) == "":
+			return LogBadOrigin
+		}
+	}
+	return ""
 }
 
 // The states of the helper's files.
@@ -338,6 +432,9 @@ const (
 // that has a helper is checked; one whose "want" hashes are unknown cannot be
 // compared and reads as missing.
 func (f ProbeFacts) HelperState() string {
+	if f.Mode == HelperObserver {
+		return HelperIntact // no helper file: nothing to compare
+	}
 	if f.Mode != HelperOn {
 		return HelperNotChecked
 	}
@@ -353,11 +450,11 @@ func (f ProbeFacts) HelperState() string {
 // logState is the log's state as V14 reads it: the service's reading, except
 // that a log that was read and is inconsistent says so.
 func (f ProbeFacts) logState() string {
-	if f.Mode != HelperOn {
+	if f.Mode != HelperOn && f.Mode != HelperObserver {
 		return LogFileNotRead
 	}
 	switch s := f.LogState; {
-	case s == LogFileOK && f.Log.Problem != "":
+	case s == LogFileOK && (f.Log.Problem != "" || f.originProblem() != ""):
 		return LogFileInconsistent
 	case s == "":
 		return LogFileNotRead

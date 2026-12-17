@@ -1265,6 +1265,13 @@ func (r *sandboxRuntime) createRun(ctx context.Context, req termsvc.PrepareReque
 	if err != nil {
 		return termsvc.CreateResult{}, err
 	}
+	// The tier this one run's box really gets: the machine's, or the narrower
+	// one the launch asked for (F8, terminal_sandbox_narrow.go). Every read of
+	// the tier below, on the bwrap path, is of this row.
+	egress, err := r.launchEgress(d, req.NarrowTier)
+	if err != nil {
+		return termsvc.CreateResult{}, err
+	}
 	// The opt-in workspace secret mask is built only by a row that declares
 	// it (bwrap); any other chosen row refuses the launch rather than run
 	// with the secrets visible (terminal_sandbox_secretmask.go).
@@ -1274,6 +1281,14 @@ func (r *sandboxRuntime) createRun(ctx context.Context, req termsvc.PrepareReque
 			backend = r.driverBackend(d)
 		}
 		if err := secretMaskRefusal(backend); err != nil {
+			return termsvc.CreateResult{}, err
+		}
+	}
+	// A launch that asks to be recorded (lane A3) is refused, with the reason,
+	// when this backend, tier or machine cannot build the recorder: never run
+	// unrecorded in silence.
+	if req.Record != nil {
+		if err := r.recordRefusal(ctx, d, egress, req.Record, req.ProjectRoot); err != nil {
 			return termsvc.CreateResult{}, err
 		}
 	}
@@ -1316,11 +1331,11 @@ func (r *sandboxRuntime) createRun(ctx context.Context, req termsvc.PrepareReque
 	}
 	// The local backend list and isolation floor (sandbox plan v2 section
 	// 10) are checked before any workspace is made.
-	if err := sandboxLocalFloor(launchFloorConfig(r.cfg, string(r.egress.Mode))); err != nil {
+	if err := sandboxLocalFloor(launchFloorConfig(r.cfg, string(egress.Mode))); err != nil {
 		return termsvc.CreateResult{}, err
 	}
 	// The agent's own sandbox inside this layer (nesting rows N11 to N14).
-	if v, judged := sandboxNativeVerdict(req.Tool, vocab.Tier(r.egress.Mode)); judged {
+	if v, judged := sandboxNativeVerdict(req.Tool, vocab.Tier(egress.Mode)); judged {
 		if err := sandboxNativeRefusal(req.Tool, v); err != nil {
 			return termsvc.CreateResult{}, err
 		}
@@ -1336,13 +1351,17 @@ func (r *sandboxRuntime) createRun(ctx context.Context, req termsvc.PrepareReque
 	routed, _ := r.launchRouted(req.Tool, ws.dir, req.ToolArgs)
 	return termsvc.CreateResult{
 		Run:         termsvc.SandboxRun{ID: ws.id, Tool: req.Tool, Dir: ws.dir, ProjectRoot: req.ProjectRoot, Copy: !ws.live},
-		Note:        fmt.Sprintf("sandbox: source=%s workspace=%s egress=%s", ws.src, ws.dir, r.egress.Mode),
-		Isolation:   r.runIsolation(req.Tool, routed),
+		Note:        fmt.Sprintf("sandbox: source=%s workspace=%s egress=%s%s", ws.src, ws.dir, egress.Mode, r.narrowedNote(req.NarrowTier)),
+		Isolation:   r.runIsolationAt(req.Tool, routed, egress),
 		ProxyRouted: routed,
 		// bubblewrap binds the tool's own state (operator ruling P-183).
 		SignInShared: sandboxSignInSharedTool(req.Tool),
 		// Attach composes the argv, so the mask request rides the result.
 		MaskWorkspaceSecrets: req.MaskWorkspaceSecrets,
+		// ...and so does the recording request (lane A3).
+		Record: req.Record,
+		// ...and the tier this run was narrowed to (F8).
+		NarrowTier: req.NarrowTier,
 	}, nil
 }
 
@@ -1462,7 +1481,14 @@ func (r *sandboxRuntime) Attach(ctx context.Context, created termsvc.CreateResul
 	if err := r.writeRunRecord(created.Run); err != nil {
 		return termsvc.AttachResult{}, err
 	}
-	wrapArgv, mask, err := r.buildWrapArgvMasked(created.Run.Tool, created.Run.Dir, created.Run.ID, created.ProxyRouted, created.Isolation.Seccomp, created.MaskWorkspaceSecrets)
+	// The same tier row Create judged the run on (F8): the machine's unless
+	// the launch narrowed it.
+	egress, err := r.launchEgress(nil, created.NarrowTier)
+	if err != nil {
+		_ = sandboxrelayd.RemoveRun(r.observerDir, created.Run.ID)
+		return termsvc.AttachResult{}, err
+	}
+	wrapArgv, mask, err := r.buildWrapArgvAt(egress, created.Run.Tool, created.Run.Dir, created.Run.ID, created.ProxyRouted, created.Isolation.Seccomp, created.MaskWorkspaceSecrets, created.Record)
 	if err != nil {
 		_ = sandboxrelayd.RemoveRun(r.observerDir, created.Run.ID)
 		return termsvc.AttachResult{}, err
@@ -1508,6 +1534,14 @@ func (r *sandboxRuntime) writeRemoteRunRecord(run termsvc.SandboxRun, pathMap []
 // writeRunRecordFor is the one record writer; remote is the caller's
 // capability (a box on another machine), never inferred from the map.
 func (r *sandboxRuntime) writeRunRecordFor(run termsvc.SandboxRun, remote bool, pathMap []sandboxrelayd.PathPrefix) error {
+	return r.writeRunRecordHosts(run, remote, pathMap, nil)
+}
+
+// writeRunRecordHosts is writeRunRecordFor with a per-run host list (an
+// upgrade trial's registry hosts, lane S7): the run's gateway reaches only
+// those of them that the machine's list also passes
+// (sandboxAgentEgressRules). nil adds no list of the run's own.
+func (r *sandboxRuntime) writeRunRecordHosts(run termsvc.SandboxRun, remote bool, pathMap []sandboxrelayd.PathPrefix, hosts []string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("terminal_sandbox: resolve home: %w", err)
@@ -1554,6 +1588,7 @@ func (r *sandboxRuntime) writeRunRecordFor(run termsvc.SandboxRun, remote bool, 
 		RunID: run.ID, Tool: run.Tool, ProjectRoot: project, WorkspaceDir: run.Dir,
 		Roots: roots, Delivery: delivery, CopyHostPath: copyPath, ConfigPath: cfgPath,
 		RefusalAuditRequired: sandboxOrgFloors().RequireRefusalAudit, PathMap: pathMap, RemoteBox: remote,
+		EgressAllowHosts: hosts,
 	})
 	if err != nil {
 		return fmt.Errorf("terminal_sandbox: %w", err)
@@ -1639,13 +1674,14 @@ func (r *sandboxRuntime) destroyBwrap(run termsvc.SandboxRun) (termsvc.Lifecycle
 	return termsvc.LifecycleResult{Verdict: termsvc.VerdictDone, Detail: "bwrap: removed the workspace of a launch that never started"}, nil
 }
 
-// runIsolation is the G19 evidence of a bwrap launch of tool (sandbox plan
-// v2 section 8.4): the planned class and tier, the computed capture level
-// and the rule that decided it, this host's verification, and the native
-// sandbox state the nesting rows established (left unrecorded for an
-// agent sandbox that is off by default).
-func (r *sandboxRuntime) runIsolation(tool string, routed bool) termrun.Isolation {
-	tier := vocab.Tier(r.egress.Mode)
+// runIsolationAt is the G19 evidence of a bwrap launch of tool (sandbox
+// plan v2 section 8.4) for the tier row one run's box really gets (the
+// machine's, or the narrower one a launch asked for, F8): the planned class
+// and tier, the computed capture level and the rule that decided it, this
+// host's verification, and the native sandbox state the nesting rows
+// established (left unrecorded for an agent sandbox that is off by default).
+func (r *sandboxRuntime) runIsolationAt(tool string, routed bool, egress sandbox.EgressProfile) termrun.Isolation {
+	tier := vocab.Tier(egress.Mode)
 	capture := sandboxRunCapture(routed, tier, r.cfg.EffectiveProviderDirect())
 	row, _ := sandboxbackend.Get(sandboxbackend.BackendBwrap)
 	iso := termrun.Isolation{
@@ -1684,6 +1720,23 @@ func (r *sandboxRuntime) buildWrapArgv(tool, workspaceRoot, runID string, routed
 // secret files (sandbox.Request.SecretMask) and the report says what the
 // walk covered and could not cover.
 func (r *sandboxRuntime) buildWrapArgvMasked(tool, workspaceRoot, runID string, routed bool, seccompRun string, maskSecrets bool) ([]string, sandbox.SecretMaskReport, error) {
+	return r.buildWrapArgvRecorded(tool, workspaceRoot, runID, routed, seccompRun, maskSecrets, nil)
+}
+
+// buildWrapArgvRecorded is buildWrapArgvMasked with the opt-in live recording
+// (lane A3): with rec set the plan starts the box inside the recorder's
+// network space (sandbox.NetRequest.Record) and the host helper runs the
+// holder around bwrap; with nil it composes exactly what buildWrapArgvMasked
+// always did.
+func (r *sandboxRuntime) buildWrapArgvRecorded(tool, workspaceRoot, runID string, routed bool, seccompRun string, maskSecrets bool, rec *termsvc.RecordSpec) ([]string, sandbox.SecretMaskReport, error) {
+	return r.buildWrapArgvAt(r.egress, tool, workspaceRoot, runID, routed, seccompRun, maskSecrets, rec)
+}
+
+// buildWrapArgvAt is buildWrapArgvRecorded for the tier row one run's box
+// really gets: the machine's (what buildWrapArgvRecorded passes), or the
+// narrower one a launch asked for (F8). It is the one body; the network of the
+// box and its capture level are read from egress, never from r.egress.
+func (r *sandboxRuntime) buildWrapArgvAt(egress sandbox.EgressProfile, tool, workspaceRoot, runID string, routed bool, seccompRun string, maskSecrets bool, rec *termsvc.RecordSpec) ([]string, sandbox.SecretMaskReport, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, sandbox.SecretMaskReport{}, fmt.Errorf("terminal_sandbox: resolve home: %w", err)
@@ -1713,13 +1766,17 @@ func (r *sandboxRuntime) buildWrapArgvMasked(tool, workspaceRoot, runID string, 
 		return nil, sandbox.SecretMaskReport{}, fmt.Errorf("terminal_sandbox: bwrap not found on PATH: %w", err)
 	}
 
-	netReq := sandbox.NetRequest{Egress: r.egress.Mode, ProxyPort: r.proxyPort, EgressAllowCIDRs: r.cfg.EgressAllowCIDRs}
+	netReq := sandbox.NetRequest{Egress: egress.Mode, ProxyPort: r.proxyPort, EgressAllowCIDRs: r.cfg.EgressAllowCIDRs}
+	if rec != nil {
+		req := recordRequestOf(rec)
+		netReq.Record = &req
+	}
 	// The capture level of this run is computed (sandbox plan v2 section
 	// 4.4); when it is full only because the gateway guards it (rule C6),
 	// the gateway refuses the model-provider hosts and every literal IP for
 	// the run (section 7.3), so the agent's bound credential cannot be used
 	// outside the proxy.
-	if capture := sandboxRunCapture(routed, vocab.Tier(r.egress.Mode), r.cfg.EffectiveProviderDirect()); capture.ProviderBlock {
+	if capture := sandboxRunCapture(routed, vocab.Tier(egress.Mode), r.cfg.EffectiveProviderDirect()); capture.ProviderBlock {
 		netReq.ProviderBlock = true
 		netReq.ProviderHosts = r.providerHostList()
 	}

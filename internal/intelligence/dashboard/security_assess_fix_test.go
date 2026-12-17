@@ -602,7 +602,7 @@ func TestSecurityFixHookNamesTheAssessmentClass(t *testing.T) {
 			Location: secfinding.Location{RelPath: "pkg/a.go", StartLine: 7}, Message: "Assessment x (high risk): a missing mitigation", FixHint: "the rule's own hint",
 		}
 	}
-	got := securityFixFindingOf(mk("other/assess.tm.stride-t"), "", nil, map[string]*securityDependencyJS{})
+	got := securityFixFindingOf(context.Background(), nil, mk("other/assess.tm.stride-t"), "", securityDepReads{}, map[string]*securityDependencyJS{})
 	if !strings.Contains(got.FixHint, "STRIDE, Tampering") || !strings.Contains(got.FixHint, "regression test") || strings.Contains(got.FixHint, "the rule's own hint") {
 		t.Errorf("hint = %q", got.FixHint)
 	}
@@ -610,7 +610,7 @@ func TestSecurityFixHookNamesTheAssessmentClass(t *testing.T) {
 		t.Errorf("the finding's own row changed: %+v", got)
 	}
 	for _, rule := range []string{"go.sql-string-concat", "other/assess.cspm.cwe-89", "other/assess.tm.agent-chose-this"} {
-		if g := securityFixFindingOf(mk(rule), "", nil, map[string]*securityDependencyJS{}); g.FixHint != "the rule's own hint" {
+		if g := securityFixFindingOf(context.Background(), nil, mk(rule), "", securityDepReads{}, map[string]*securityDependencyJS{}); g.FixHint != "the rule's own hint" {
 			t.Errorf("%s: hint = %q, want the rule's own", rule, g.FixHint)
 		}
 	}
@@ -763,11 +763,17 @@ func TestHeldDetailsOfTheAssessmentFix(t *testing.T) {
 }
 
 // TestSandboxLineRoutesCoverTheLaunchRows: every launch row that starts one
-// agent in a project folder says whether it is sandboxed on its card; the two
-// rows that run a harness of agents are the only exceptions, so a new launch
-// row has to decide.
+// agent in a project folder says whether it is sandboxed on its card; the rows
+// that run a harness of agents, the replay of a finding, an upgrade trial and
+// its registry lookup (no agent runs in any of them: the replay's app always
+// runs in its own box and the trial's steps each in a box of their own, which
+// their cards say in words) are the only exceptions, so a new launch row has
+// to decide.
 func TestSandboxLineRoutesCoverTheLaunchRows(t *testing.T) {
-	harness := map[string]bool{"/api/arena/runs": true, "/api/benchmarks/run": true}
+	harness := map[string]bool{
+		"/api/arena/runs": true, "/api/benchmarks/run": true, "/api/security/assessments/replay": true,
+		"/api/security/assessments/due/reminder": true, "/api/security/assessments/second-pass": true, "/api/security/upgrade/run": true, "/api/security/upgrade/lookup": true,
+	}
 	for _, row := range agentLaunchRoutes {
 		if got, want := sandboxLineRoutes[row.pattern], !harness[row.pattern]; got != want {
 			t.Errorf("%s: sandbox line = %v, want %v", row.pattern, got, want)

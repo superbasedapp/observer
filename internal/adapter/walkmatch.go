@@ -30,3 +30,32 @@ func MatcherFor(a Adapter) func(path string) bool {
 	}
 	return a.IsSessionFile
 }
+
+// CursorSemanticsMatcher is implemented by an adapter whose
+// CursorSemanticsFor tests IsSessionFile and so, like it, resolves the
+// watch roots on every call. A caller about to read the declaration of many
+// paths in one pass (the watcher's safety-net scan) asks for a matcher once,
+// so the roots are resolved once a pass instead of once a file. The matcher
+// must answer exactly as CursorSemanticsFor would with the roots as they
+// stood when it resolved them, and serves one pass, like SessionFileMatcher.
+// Adapters that do not implement it are read with CursorSemanticsFor, as
+// before (additive, not invasive).
+type CursorSemanticsMatcher interface {
+	CursorSemanticsMatcher() func(path string) FileCursorSemantics
+}
+
+// SemanticsMatcherFor returns the per-path cursor declaration a pass over
+// many paths reads: the adapter's own CursorSemanticsMatcher when it
+// implements one, CursorSemanticsFor when it implements only that, and the
+// zero value (a byte-offset cursor, no capability declared) otherwise.
+func SemanticsMatcherFor(a Adapter) func(path string) FileCursorSemantics {
+	if m, ok := a.(CursorSemanticsMatcher); ok {
+		if f := m.CursorSemanticsMatcher(); f != nil {
+			return f
+		}
+	}
+	if cs, ok := a.(CursorSemantics); ok {
+		return cs.CursorSemanticsFor
+	}
+	return func(string) FileCursorSemantics { return FileCursorSemantics{} }
+}

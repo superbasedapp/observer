@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/marmutapp/superbased-observer/internal/pkgname"
 	"github.com/marmutapp/superbased-observer/internal/policy"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
@@ -21,6 +22,10 @@ type Group struct {
 	Primary string
 	// Severity is the strongest severity label of the group's advisories.
 	Severity secfinding.Severity
+	// NoFix: no advisory of the group names a fixed version above the
+	// installed one (Advisory.NoFix on every one of them): the finding
+	// reads "no fix available yet" (NoFixHint).
+	NoFix bool
 }
 
 // idPreference orders an id's prefix for Primary: a CVE names the flaw
@@ -56,13 +61,15 @@ func validID(id string) bool {
 }
 
 // severityLabels maps advisory severity labels (GHSA's database_specific
-// severity, osv-scanner's max_severity bands) onto the finding vocabulary.
+// severity, osv-scanner's max_severity bands, Ubuntu's own priority) onto
+// the finding vocabulary. Ubuntu's "negligible" is below "low".
 var severityLabels = map[string]secfinding.Severity{
-	"critical": policy.FindingSeverityCritical,
-	"high":     policy.FindingSeverityHigh,
-	"moderate": policy.FindingSeverityMedium,
-	"medium":   policy.FindingSeverityMedium,
-	"low":      policy.FindingSeverityLow,
+	"critical":   policy.FindingSeverityCritical,
+	"high":       policy.FindingSeverityHigh,
+	"moderate":   policy.FindingSeverityMedium,
+	"medium":     policy.FindingSeverityMedium,
+	"low":        policy.FindingSeverityLow,
+	"negligible": policy.FindingSeverityInfo,
 }
 
 // severityRank orders severities, weakest first.
@@ -118,18 +125,31 @@ func groupOne(index int, advs []Advisory, def secfinding.Severity) []Group {
 		}
 	}
 	sev := map[string]secfinding.Severity{}
+	// scored holds the ids whose severity is a CVSS rating only: a label
+	// on the same id, or on any record of its group, wins over it.
+	scored := map[string]bool{}
+	nofix := map[string]bool{}
 	for _, a := range advs {
 		if !validID(a.ID) {
 			continue
 		}
 		find(a.ID)
+		if prev, seen := nofix[a.ID]; seen {
+			nofix[a.ID] = prev && a.NoFix
+		} else {
+			nofix[a.ID] = a.NoFix
+		}
 		for _, al := range a.Aliases {
 			if validID(al) {
 				union(a.ID, al)
 			}
 		}
 		if s, ok := severityLabels[strings.ToLower(strings.TrimSpace(a.Severity))]; ok {
-			if cur, has := sev[a.ID]; !has || severityRank(s) > severityRank(cur) {
+			cur, has := sev[a.ID]
+			switch {
+			case !has, scored[a.ID] && !a.SeverityScored:
+				sev[a.ID], scored[a.ID] = s, a.SeverityScored
+			case scored[a.ID] == a.SeverityScored && severityRank(s) > severityRank(cur):
 				sev[a.ID] = s
 			}
 		}
@@ -153,18 +173,39 @@ func groupOne(index int, advs []Advisory, def secfinding.Severity) []Group {
 			}
 			return ids[a] < ids[b]
 		})
-		g := Group{Index: index, Primary: ids[0], Severity: def}
-		labelled := false
+		g := Group{Index: index, Primary: ids[0], Severity: groupSeverity(ids, sev, scored, def)}
+		g.NoFix = true
+		advised := false
 		for _, id := range ids {
-			if s, ok := sev[id]; ok && (!labelled || severityRank(s) > severityRank(g.Severity)) {
-				g.Severity, labelled = s, true
+			if nf, ok := nofix[id]; ok {
+				advised = true
+				g.NoFix = g.NoFix && nf
 			}
 		}
+		g.NoFix = g.NoFix && advised
 		g.IDs = append([]string(nil), ids...)
 		sort.Strings(g.IDs)
 		out = append(out, g)
 	}
 	return out
+}
+
+// groupSeverity is a group's severity: the strongest label among its
+// records; only a group with no label takes the strongest CVSS rating
+// (scored), and a group with neither takes def.
+func groupSeverity(ids []string, sev map[string]secfinding.Severity, scored map[string]bool, def secfinding.Severity) secfinding.Severity {
+	for _, pass := range []bool{false, true} {
+		best, found := def, false
+		for _, id := range ids {
+			if s, ok := sev[id]; ok && scored[id] == pass && (!found || severityRank(s) > severityRank(best)) {
+				best, found = s, true
+			}
+		}
+		if found {
+			return best
+		}
+	}
+	return def
 }
 
 // FindingInput is what Findings needs besides the groups.
@@ -189,11 +230,19 @@ const MaxFindings = 2000
 // severity label when it carries one, else the row's default. The message
 // and fix hint are templates; the package name and version ride only in
 // the redacted evidence, which ships to an org only under
-// shipsRawContent(). The second result reports truncation.
+// shipsRawContent(). Each finding is returned once per place: an OS package
+// database lists one source package as many installed packages (gcc-16 as
+// 13), all the same finding on the same file, while two lockfiles that hold
+// one package stay two sightings. The second result reports truncation.
 func Findings(in FindingInput) ([]secfinding.Finding, bool) {
 	row, _ := secscan.Adapter("osv")
 	var out []secfinding.Finding
 	truncated := false
+	type place struct {
+		key, path string
+		line      int
+	}
+	seen := map[place]bool{}
 	for _, g := range in.Groups {
 		if g.Index < 0 || g.Index >= len(in.Packages) {
 			continue
@@ -205,7 +254,10 @@ func Findings(in FindingInput) ([]secfinding.Finding, bool) {
 		p := in.Packages[g.Index]
 		rule := g.Primary
 		id := secfinding.DependencyIdentity(p.Ecosystem, p.Name, p.Version, rule)
-		evidence := secfinding.Clip(p.Ecosystem+" "+p.Name+"@"+p.Version, secfinding.MaxEvidence)
+		// The evidence keeps the name as the project writes it; its hash,
+		// which an organization folds findings by, is over the folded name,
+		// so two engines' spellings of one package are one org finding too.
+		evidence := dependencyEvidence(p.Ecosystem, p.Name, p.Version)
 		eco, _ := ecosystemRowOf(p.Ecosystem)
 		fix := eco.FixHint
 		if IsOSPackage(p) {
@@ -213,6 +265,9 @@ func Findings(in FindingInput) ([]secfinding.Finding, bool) {
 		}
 		if fix == "" {
 			fix = lockfileFixHint
+		}
+		if g.NoFix {
+			fix = NoFixHint
 		}
 		conf := row.Confidence
 		for _, n := range packageNotes {
@@ -223,14 +278,14 @@ func Findings(in FindingInput) ([]secfinding.Finding, bool) {
 		f := secfinding.Finding{
 			LocalKey:         secfinding.LocalKey(in.RootHash, rule, id),
 			Location:         secfinding.Location{RelPath: strings.ReplaceAll(p.Path, `\`, "/"), StartLine: p.Line, EndLine: p.Line},
-			Rule:             secfinding.Rule{ID: rule, Pack: "osv"},
+			Rule:             secfinding.Rule{ID: rule, Pack: RulePack},
 			Category:         row.Category,
 			Severity:         g.Severity,
 			Confidence:       conf,
 			Scope:            in.Scope,
 			Project:          secfinding.Project{RootHash: in.RootHash},
 			EvidenceRedacted: evidence,
-			EvidenceHash:     secfinding.EvidenceHash(evidence),
+			EvidenceHash:     secfinding.EvidenceHash(dependencyEvidence(p.Ecosystem, pkgname.Canon(p.Ecosystem, p.Name), p.Version)),
 			Message:          message(p, g.IDs),
 			FixHint:          fix,
 			Engine: secfinding.Engine{
@@ -242,10 +297,63 @@ func Findings(in FindingInput) ([]secfinding.Finding, bool) {
 		if f.Severity == "" {
 			f.Severity = row.Default
 		}
+		at := place{f.LocalKey, f.Location.RelPath, f.Location.StartLine}
+		if seen[at] {
+			continue
+		}
+		seen[at] = true
 		out = append(out, f)
 	}
 	return out, truncated
 }
+
+// dependencyEvidence is a dependency finding's redacted evidence: the
+// ecosystem, the package and its version ("PyPI Jinja2@2.10").
+func dependencyEvidence(eco, name, version string) string {
+	return secfinding.Clip(eco+" "+name+"@"+version, secfinding.MaxEvidence)
+}
+
+// Rekey is one stored dependency finding's move to the folded key
+// (secfinding.DependencyIdentity): the key it was stored under, the key it
+// moves to, and the evidence hash over the folded name.
+type Rekey struct {
+	OldKey, NewKey, EvidenceHash string
+}
+
+// RekeyOf reads a stored dependency finding's evidence ("eco name@version",
+// dependencyEvidence) and reports its move to the folded key, or false when
+// its name is already in folded form (nothing moves) or the evidence does
+// not read (clipped, or not a dependency finding's). The caller checks
+// OldKey against the stored key before it moves anything.
+func RekeyOf(rootHash, ruleID, evidence string) (Rekey, bool) {
+	eco, rest, ok := strings.Cut(evidence, " ")
+	if !ok || eco == "" {
+		return Rekey{}, false
+	}
+	at := strings.LastIndex(rest, "@")
+	if at <= 0 || at == len(rest)-1 {
+		return Rekey{}, false
+	}
+	name, version := rest[:at], rest[at+1:]
+	canon := pkgname.Canon(eco, name)
+	if canon == name {
+		return Rekey{}, false
+	}
+	return Rekey{
+		OldKey:       secfinding.LocalKey(rootHash, ruleID, secfinding.LegacyDependencyIdentity(eco, name, version, ruleID)),
+		NewKey:       secfinding.LocalKey(rootHash, ruleID, secfinding.DependencyIdentity(eco, name, version, ruleID)),
+		EvidenceHash: secfinding.EvidenceHash(dependencyEvidence(eco, canon, version)),
+	}, true
+}
+
+// RulePack is the rule pack of every dependency finding, from either
+// engine.
+const RulePack = "osv"
+
+// NoFixHint is the fix hint of a dependency finding whose advisories name
+// no fixed version yet (Group.NoFix); secfinding owns it, so the store can
+// count and filter by it.
+const NoFixHint = secfinding.NoFixHint
 
 // packageNote is one row of the finding-note table: a fixed sentence the
 // message carries, and the confidence it lowers the finding to ("" keeps
@@ -295,7 +403,7 @@ func message(p Package, ids []string) string {
 		more = fmt.Sprintf(" and %d more", len(shown)-6)
 		shown = shown[:6]
 	}
-	msg := fmt.Sprintf("Known vulnerability in a %s (%s%s).", noun, strings.Join(shown, ", "), more)
+	msg := fmt.Sprintf("Known vulnerability in %s %s (%s%s).", secfinding.Article(noun), noun, strings.Join(shown, ", "), more)
 	for _, n := range packageNotes {
 		if n.When(p) {
 			msg += " " + n.Note

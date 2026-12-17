@@ -67,6 +67,13 @@ type Policy struct {
 	// are lowered from deny to flag (test data and fixtures, security plan
 	// 5.3).
 	FixturePaths []string `toml:"fixture_paths"`
+	// EngineSkipPaths are globs ("**" crosses segments, matched like
+	// fixture_paths) of files the scan engines are not given: large
+	// generated bundles a repository commits, which Opengrep would not read
+	// and would otherwise leave the engine not checked. Empty by default.
+	// A skipped file is reported as skipped by policy, never as checked.
+	// Read only from the protected policy, never the pull request's copy.
+	EngineSkipPaths []string `toml:"engine_skip_paths"`
 	// MaxFileAddedBytes overrides the per-file added-text cap.
 	MaxFileAddedBytes int `toml:"max_file_added_bytes"`
 	// MaxFiles overrides the changed-file cap.
@@ -79,6 +86,10 @@ type Policy struct {
 
 	// Source is set by the loader, never by the file.
 	Source PolicySource `toml:"-"`
+	// RequireDefaulted is set by the loader when the policy named no
+	// require list: the default then also requires the scan engines verify
+	// was given (RequireSuppliedEngines).
+	RequireDefaulted bool `toml:"-"`
 	// OrgVersion is the version of the org's signed CI policy this policy
 	// came from (Source org; 0 otherwise), set by ParseOrgPolicy and written
 	// into the SARIF so the result upload reports the policy the run used.
@@ -95,6 +106,8 @@ func DefaultPolicy() Policy {
 		Require:      builtDetectorIDs(),
 		FixturePaths: []string{"**/testdata/**", "**/fixtures/**", "**/__fixtures__/**", "**/test-fixtures/**"},
 		Source:       SourceBuiltin,
+
+		RequireDefaulted: true,
 	}
 }
 
@@ -131,10 +144,12 @@ func ParsePolicy(b []byte, src PolicySource) (Policy, error) {
 	}
 	if md.IsDefined("require") {
 		p.Require = raw.Require
+		p.RequireDefaulted = false
 	}
 	if md.IsDefined("fixture_paths") {
 		p.FixturePaths = raw.FixturePaths
 	}
+	p.EngineSkipPaths = raw.EngineSkipPaths
 	for id, a := range raw.Detectors {
 		p.Detectors[id] = a
 	}
@@ -194,6 +209,11 @@ func (p Policy) Validate() error {
 			return fmt.Errorf("%w: fixture path %q", ErrPolicy, clipSafe(g, 64))
 		}
 	}
+	for _, g := range p.EngineSkipPaths {
+		if g == "" || len(g) > MaxPathBytes || strings.HasPrefix(g, "/") || strings.ContainsRune(g, '\\') {
+			return fmt.Errorf("%w: engine skip path %q", ErrPolicy, clipSafe(g, 64))
+		}
+	}
 	if p.MaxFileAddedBytes < 0 || p.MaxFiles < 0 {
 		return fmt.Errorf("%w: negative cap", ErrPolicy)
 	}
@@ -214,6 +234,17 @@ func (p Policy) limits() Limits {
 
 // Limits returns the parser caps this policy sets.
 func (p Policy) Limits() Limits { return p.limits() }
+
+// EngineSkips reports whether rel matches an engine_skip_paths glob: the
+// scan engines are not given that file.
+func (p Policy) EngineSkips(rel string) bool {
+	for _, g := range p.EngineSkipPaths {
+		if matchGlob(g, rel) {
+			return true
+		}
+	}
+	return false
+}
 
 // isFixture reports whether rel matches a fixture glob.
 func (p Policy) isFixture(rel string) bool {

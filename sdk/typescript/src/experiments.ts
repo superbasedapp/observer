@@ -632,6 +632,7 @@ export async function runExperiment(opts: ExperimentOptions): Promise<Experiment
   const firstRunId = runs[0]?.id ?? "";
   result.items = await mapLimit(items, opts.maxConcurrency ?? 4, async (item, idx) => {
     const ir: ItemResult = { item, traceId: "", output: undefined, error: "", scores: [], postError: "" };
+    let errorType = "";
     const itemId = runs[0]?.itemIds.get(idx) || item.id || "";
     const attrs: Record<string, unknown> = {};
     if (firstRunId) attrs[K.experimentRunId] = firstRunId;
@@ -647,6 +648,7 @@ export async function runExperiment(opts: ExperimentOptions): Promise<Experiment
             setOutput(span, ir.output);
           } catch (err) {
             ir.error = (err instanceof Error ? `${err.name}: ${err.message}` : String(err)).slice(0, 500);
+            errorType = (err instanceof Error ? err.name : "") || "Error";
             throw err; // the span records it; the item keeps the error
           }
         }),
@@ -681,7 +683,8 @@ export async function runExperiment(opts: ExperimentOptions): Promise<Experiment
       if (!sideItem) continue;
       const row: Record<string, unknown> = { item_id: sideItem, scores: wire };
       if (ir.traceId) row.trace_id = ir.traceId;
-      if (ir.error) row.error = ir.error;
+      // With content off the server gets the error's type alone; the item keeps all of it.
+      if (ir.error) row.error = runtime.captureContent ? ir.error : errorType;
       if (runtime.captureContent && ir.output !== undefined) row.output = truncateContent(contentText(ir.output));
       const resp = await call(r.target, "POST", routes(r.id).results, { body: { results: [row] }, timeoutMs });
       const rejected = (Array.isArray(obj(resp.body).rejected) ? obj(resp.body).rejected : []) as unknown[];

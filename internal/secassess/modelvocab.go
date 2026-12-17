@@ -55,6 +55,9 @@ type ModelVocabulary struct {
 	ComponentTypes []VocabComponentType `json:"component_types"`
 	WSTG           []VocabWSTG          `json:"wstg"`
 	AIFrameworks   []VocabAIFramework   `json:"ai_frameworks"`
+	// OWASPLLM is the OWASP LLM Top 10 list of the run's edition (ModelVocabFor);
+	// nil from ModelVocab, which knows no run.
+	OWASPLLM *LLMEditionView `json:"owasp_llm,omitempty"`
 	// Bands lists the bands from lowest to highest.
 	Bands []string `json:"bands"`
 }

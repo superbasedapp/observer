@@ -4,7 +4,9 @@ package dashboard
 
 import "net/http"
 
-// opengrepDriverRow mirrors the Scanners card's driver row.
+// opengrepDriverRow has exactly the fields of the Scanners card's driver
+// row (securityScannerRow, converted there), as security_opengrep.go's does,
+// so the conversion compiles in this build too.
 type opengrepDriverRow struct {
 	Component string   `json:"component"`
 	Driver    string   `json:"driver"`
@@ -15,6 +17,10 @@ type opengrepDriverRow struct {
 	Note      string   `json:"note"`
 	Labels    []string `json:"labels"`
 	Selected  bool     `json:"selected"`
+	// The newest recorded run, as securityScannerRow carries it (unset: a
+	// driver not in this build never ran).
+	LastRunAt      string `json:"last_run_at,omitempty"`
+	LastRunOutcome string `json:"last_run_outcome,omitempty"`
 }
 
 // handleSecurityOpengrep refuses: the code rules are not in this build.

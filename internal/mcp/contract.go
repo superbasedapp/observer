@@ -95,6 +95,9 @@ var contractTools = []ContractTool{
 	{Name: "get_file_history", Tier: TierStable},
 	{Name: "get_last_test_result", Tier: TierStable},
 	{Name: "get_model_recommendation", Tier: TierStable},
+	// get_node_status (headless plan phase 1) is new: its topic table and
+	// each topic's field set have not ridden a minor release unchanged yet.
+	{Name: "get_node_status", Tier: TierExperimental},
 	// get_output_composition (v1.13.0) reports a byte-split whose
 	// `authored_captured` half depends on a capture backfill a stock install
 	// may not have run, and its by-category / channel key set is still

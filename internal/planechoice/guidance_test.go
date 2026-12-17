@@ -55,6 +55,22 @@ func TestGuidanceTableEveryStateHasNextStepAndLink(t *testing.T) {
 	}
 }
 
+// TestKeyNotBoundGuidanceIsTheSignInCommand (finding AE-2): on a machine,
+// an unbound key is most often the member's own sign-in key, which any
+// member binds with observer sdk sign-in --app; the row names that command
+// and still names setup and the organization's page for the other keys.
+func TestKeyNotBoundGuidanceIsTheSignInCommand(t *testing.T) {
+	g, ok := GuidanceFor(GuidanceKeyNotBound)
+	if !ok || g.Command != "observer sdk sign-in --app <service.name>" {
+		t.Fatalf("key_not_bound command = %q", g.Command)
+	}
+	for _, want := range []string{"superbased-sdk setup", "Apps & SDKs", "any member"} {
+		if !strings.Contains(g.Next, want) {
+			t.Errorf("key_not_bound next lacks %q: %q", want, g.Next)
+		}
+	}
+}
+
 // TestWithOrgPublishedMarksStale pins served_apps' stale rule (apps seam
 // 2.12): stale = policy_version < org_published_version.
 func TestWithOrgPublishedMarksStale(t *testing.T) {

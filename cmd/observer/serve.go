@@ -99,6 +99,9 @@ func newServeCmd() *cobra.Command {
 				CostDisplay: newCostDisplayResolver(store.New(database)).Mode,
 				// get_settings / set_setting (Plane A W2-8, D19).
 				Settings: newMCPSettingsBackend(configPath, database),
+				// get_node_status (headless phase 1): the read half of the
+				// node dashboard, by topic.
+				NodeStatus: newMCPNodeStatusBackend(configPath, database),
 			}
 			if cfg.Compression.Conversation.Stash.Enabled {
 				st, err := stash.New(stash.Options{

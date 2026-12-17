@@ -163,6 +163,11 @@ func EnvelopeFromBatch(batch store.PushBatch, from store.PushCursor, meta Envelo
 		// 6.4): metadata about the binary, every share mode. nil until
 		// cmd/observer wires the provider; omitempty.
 		ComponentPosture: batch.ComponentPosture,
+		// The per-machine settings snapshot (headless plan O2): allow-listed
+		// plain-tier bools and closed enums only, every share mode, attached
+		// only when it changed. nil until cmd/observer wires the provider;
+		// omitempty, and an older server ignores the unknown key.
+		SettingsSnapshot: batch.SettingsSnapshot,
 		// A MANAGED node's applied state of the org AI tool policy (adapter
 		// config P7): closed enums and value hashes, an observed value only
 		// under raw content. nil on an individual node and omitempty, so

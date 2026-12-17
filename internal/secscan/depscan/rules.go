@@ -27,8 +27,10 @@ var dropRules = []dropRule{
 	// An image's kernel packages (osimage.go kernelRules): a container does
 	// not run its own kernel, and matching them breaks the scan child's
 	// memory cap (spike JSP-OS S6). Left out on purpose, counted and named
-	// in the run's notes (KernelNote), not a gap.
-	{Name: KernelDropRule, Match: KernelPackage},
+	// in the run's notes (KernelNote), not a gap. A host scan keeps the
+	// packages of the kernel the host is running (MarkRunningKernel): those
+	// are the host's own, so they are matched.
+	{Name: KernelDropRule, Match: func(p Package) bool { return KernelPackage(p) && !p.RunningKernel }},
 	// An OS package of another release than the image's os-release names:
 	// the release's database cannot answer for it, so the run is partial.
 	{Name: "other_release", Gap: ReasonOtherRelease, Match: func(p Package) bool { return p.OtherRelease }},
@@ -342,9 +344,53 @@ var coverageRules = []coverageRule{
 		return ""
 	}},
 	{When: func(_ RunFacts, scanned, notScanned int) bool { return scanned == 0 && notScanned == 0 }, Outcome: secscan.OutcomeNotScanned, Reason: fixed("no_packages")},
+	// Nothing scanned only because the scanner is not set up yet (no
+	// database, a lookup not chosen or not accepted): a setup fact the page
+	// shows once with its next step, never a failing scan.
+	{When: func(f RunFacts, scanned, _ int) bool { return scanned == 0 && setupReason(f) != "" }, Outcome: secscan.OutcomeNotScanned, Reason: setupReason},
 	{When: func(_ RunFacts, scanned, _ int) bool { return scanned == 0 }, Outcome: secscan.OutcomeNotScanned, Reason: fixed("no_ecosystem_scanned")},
 	{When: func(f RunFacts, _, notScanned int) bool { return notScanned > 0 || partial(f) }, Outcome: secscan.OutcomeUnknown, Reason: fixed("partial_coverage")},
 	{When: func(RunFacts, int, int) bool { return true }, Outcome: secscan.OutcomeClean, Reason: fixed("")},
+}
+
+// setupReasons are the ecosystem reasons that say the scanner is not set
+// up here (no database yet, the lookup not chosen or not accepted, the
+// engine not installed): the person takes a step once, nothing failed.
+var setupReasons = map[string]bool{
+	ReasonNoDatabase: true, ReasonDBNotAccepted: true, ReasonLookupNotChosen: true,
+	ReasonRemoteNotAccepted: true, ReasonNotInstalled: true,
+}
+
+// projectReasons are the ecosystem reasons that are facts of the project,
+// not of the scanner (no lockfile, nothing pinned, no advisory data for
+// the ecosystem): the Coverage tab lists them file by file.
+var projectReasons = map[string]bool{
+	ReasonNoLockfile: true, ReasonUnpinned: true, ReasonPinnedBySHA: true,
+	ReasonNoAdvisoryData: true, ReasonNoDatabaseOffered: true,
+}
+
+// setupReason is the first setup reason of a run that scanned nothing only
+// because the scanner is not set up: every ecosystem not scanned for a
+// setup reason or a fact of the project, at least one for a setup reason,
+// and no extractor failure. "" for any other run.
+func setupReason(f RunFacts) string {
+	if f.ExtractorFailures > 0 {
+		return ""
+	}
+	first := ""
+	for _, e := range f.Ecosystems {
+		switch {
+		case e.Outcome == EcoScanned:
+			return ""
+		case setupReasons[e.Reason]:
+			if first == "" {
+				first = e.Reason
+			}
+		case !projectReasons[e.Reason]:
+			return ""
+		}
+	}
+	return first
 }
 
 func partial(f RunFacts) bool {

@@ -218,6 +218,14 @@ type SDKWhoamiApp struct {
 	// CanSendTraces is whether this key may send traces (its signals allow
 	// traces). An SDK ingest key never calls models.
 	CanSendTraces bool `json:"can_send_traces"`
+	// CanSendLogs and CanSendMetrics are the same for log records and
+	// metrics (additive, plan sdk-on-demand-logs-and-apm S8): an
+	// admin-minted key often carries traces only, so an SDK warns before
+	// its logs are refused 403 (finding G7). Like CanSendTraces they read
+	// the key's signals; whether the organization's gateway accepts the
+	// signal at all is whoami's org_signals.
+	CanSendLogs    bool `json:"can_send_logs"`
+	CanSendMetrics bool `json:"can_send_metrics"`
 	// GatewayKeys is the live AI Gateway virtual keys bound to the app or to
 	// one of its aliases: zero means the app cannot call models through the
 	// org's AI gateway yet (mint one on the app's page).

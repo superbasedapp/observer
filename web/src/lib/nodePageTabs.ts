@@ -17,10 +17,75 @@ export type PageTabs<T extends string> = {
   ids: readonly T[];
   /** Visible label per id (at most about 14 characters). */
   labels: Readonly<Record<T, string>>;
+  /** The page's rider tabs (RiderTab), each id mapped to the id of the tab
+   *  that governs it. Absent on a page without riders. */
+  riders?: Readonly<Record<string, string>>;
 };
 
-function pageTabs<T extends string>(ids: readonly T[], labels: Record<T, string>): PageTabs<T> {
-  return { ids, labels };
+/**
+ * A rider tab is a tab a page shows that has no node-governance id of its
+ * own. It is shown and hidden with another tab of the same page
+ * (`governedBy`), whose daemon routes it shares, and it sits in the strip
+ * right after the tab `after`.
+ *
+ * Riders are the THIRD argument of pageTabs on purpose. The generator of the
+ * organization's tab vocabulary (internal/policyfam/nodegov/navtabsrc, which
+ * writes navtabs_gen.go) reads only a table's first two arguments: the
+ * governed ids and their labels. So a rider never becomes an id an
+ * organization can hide on its own, and adding one needs no new vocabulary
+ * level (nodegov/vocablevel.go). withHiddenRiders below is how a rider
+ * follows its host on this machine.
+ */
+export type RiderTab<G extends string> = { label: string; after: G; governedBy: G };
+
+function pageTabs<T extends string, R extends string = never>(
+  ids: readonly T[],
+  labels: Record<T, string>,
+  riders?: Readonly<Record<R, RiderTab<NoInfer<T>>>>,
+): PageTabs<T | R> {
+  if (!riders) return { ids, labels } as PageTabs<T | R>;
+  const entries = Object.entries(riders) as [R, RiderTab<T>][];
+  const strip: (T | R)[] = [];
+  for (const id of ids) {
+    strip.push(id);
+    for (const [rider, r] of entries) if (r.after === id) strip.push(rider);
+  }
+  const all = { ...labels } as Record<T | R, string>;
+  const hosts: Record<string, string> = {};
+  for (const [rider, r] of entries) {
+    all[rider] = r.label;
+    hosts[rider] = r.governedBy;
+  }
+  return { ids: strip, labels: all, riders: hosts };
+}
+
+/** The separator of a "<page>/<tab>" governance id: lib/tabVisibility.ts
+ *  TAB_ID_SEP and nodegov.NavTabSep (nodePageTabs.test.ts pins the three
+ *  together). Repeated here because this file imports nothing. */
+const GOV_TAB_SEP = "/";
+
+/** A tabbed page as withHiddenRiders reads it (lib/pageTabRoutes.ts
+ *  NODE_TAB_ROUTES rows). */
+type RiderRoute = { navId: string; tabs: { riders?: Readonly<Record<string, string>> } };
+
+/**
+ * withHiddenRiders returns `hidden` (the "<page>/<tab>" ids an organization
+ * hid on this machine) plus every rider tab of `routes` whose governing tab
+ * is in it, so a rider is neither shown nor reachable by `?tab=` while its
+ * host is hidden. It returns `hidden` itself when that adds nothing, so a
+ * machine with nothing hidden (every individual node) keeps the identity.
+ */
+export function withHiddenRiders(hidden: readonly string[], routes: readonly RiderRoute[]): readonly string[] {
+  if (hidden.length === 0) return hidden;
+  const set = new Set(hidden);
+  const add: string[] = [];
+  for (const r of routes) {
+    for (const [rider, host] of Object.entries(r.tabs.riders ?? {})) {
+      const id = `${r.navId}${GOV_TAB_SEP}${rider}`;
+      if (set.has(`${r.navId}${GOV_TAB_SEP}${host}`) && !set.has(id)) add.push(id);
+    }
+  }
+  return add.length === 0 ? hidden : [...hidden, ...add];
 }
 
 /** defaultTab is a page's default tab (the first id). */
@@ -53,8 +118,22 @@ export const SECURITY_RECENT_VERDICTS = 5;
 // section 4.1): Overview is the default ("am I safe, and what do I fix
 // first"); Projects, Coverage and Scanners hold what used to share the
 // Findings tab's one long scroll. Findings, Exceptions and Baselines keep
-// their ids, so an old `?tab=findings` link still opens the same tab. Seven
-// tabs is the limit (more would be a rail).
+// their ids, so an old `?tab=findings` link still opens the same tab.
+//
+// Assessments (UX audit docs/audits/code-security-ux-audit-2026-12-14.md
+// P2-1) moved the agent-run security assessments out of the bottom of
+// Overview. It is a rider of Overview (RiderTab): the assessment routes are
+// governed as code-security/overview (internal/intelligence/dashboard
+// dashboard.go), so an organization that hides Overview hides it too, and
+// the org's tab vocabulary is unchanged.
+//
+// Eight tabs, one over the design system's seven (docs/app-design-system.md
+// "Page tabs"). Eight is fine here because each tab is an independent facet
+// with its own loader, not configuration a section rail would suit; the
+// labels are one short word each, so the strip is about as wide as the
+// seven-tab Security page's (it scrolls on a narrow screen, like every
+// strip); and the alternative, folding assessments back into Overview, is
+// the problem the audit found. A ninth would mean regrouping (a rail).
 export const CODE_SECURITY_TABS = pageTabs(
   ["overview", "findings", "projects", "coverage", "scanners", "exceptions", "baselines"] as const,
   {
@@ -65,6 +144,9 @@ export const CODE_SECURITY_TABS = pageTabs(
     scanners: "Scanners",
     exceptions: "Exceptions",
     baselines: "Baselines",
+  },
+  {
+    assessments: { label: "Assessments", after: "projects", governedBy: "overview" },
   },
 );
 export type CodeSecurityTab = (typeof CODE_SECURITY_TABS.ids)[number];
@@ -190,6 +272,9 @@ export const TERMINALS_SANDBOX_BACKENDS_HASH = "#sandbox-backends";
 /** The Hosted sandboxes panel (each provider's template), which the New
  *  Terminal dialog's hosted tool notice links to. */
 export const TERMINALS_HOSTED_SANDBOXES_HASH = "#hosted-sandboxes";
+/** The sandbox card's Network field (none, proxy only, internet, host), which an
+ *  assessment that needs the box confined to the model proxy links to. */
+export const TERMINALS_SANDBOX_NETWORK_HASH = "#sandbox-network";
 
 /** Every in-page anchor on the Terminals Settings tab. The hash minus its
  *  "#" is the card's element id, which the page scrolls to. */
@@ -199,6 +284,7 @@ export const TERMINALS_SETTINGS_ANCHORS: readonly string[] = [
   TERMINALS_REMOTE_SYSTEMS_HASH,
   TERMINALS_SANDBOX_BACKENDS_HASH,
   TERMINALS_HOSTED_SANDBOXES_HASH,
+  TERMINALS_SANDBOX_NETWORK_HASH,
 ];
 
 /**

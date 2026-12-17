@@ -122,6 +122,10 @@ type Consent struct {
 	Row    string
 	Code   string
 	Reason string
+	// Setting is the Settings > Guard > Code security key to turn on, for the
+	// refusals that are a switch that is off (the kind's relaxation switch, the
+	// scoped approval switch): the screen links that exact row. Empty otherwise.
+	Setting string
 }
 
 type consentRow struct {
@@ -132,12 +136,22 @@ type consentRow struct {
 	route   Route
 	code    string
 	reason  func(ConsentInput) string
+	// setting names the switch a refusal says to turn on (Consent.Setting).
+	setting func(ConsentInput) string
 }
 
 func ruleRow(in ConsentInput) bool { return in.Row.Type == RelaxRule }
 func tierRow(in ConsentInput) bool { return in.Row.Type == RelaxTier }
 
 func text(s string) func(ConsentInput) string { return func(ConsentInput) string { return s } }
+
+// settingKeyPrefix is the table of the Code security settings in the config file; a
+// key the dashboard links (Consent.Setting) is this prefix and the key.
+const settingKeyPrefix = "security.assessments."
+
+// kindSwitchOnKey is the settings key of the switch that lets a kind offer its
+// relaxation rows (the web table of settings holds it).
+func kindSwitchOnKey(in ConsentInput) string { return settingKeyPrefix + RelaxConfigKey(in.Row.Kind) }
 
 // kindSwitchOffWords is the reason a kind's relaxation rows are not offered:
 // the switch that offers them is off, named by its label and screen. The config
@@ -158,11 +172,13 @@ var consentRows = []consentRow{
 		reason: func(in ConsentInput) string {
 			return kindSwitchOffWords(in.Row.Kind)
 		},
+		setting: kindSwitchOnKey,
 	},
 	{
 		ID: "C1", Name: "scoped approval off", applies: ruleRow,
 		when: func(in ConsentInput) bool { return !in.Policy.ScopedApproval }, route: RouteRefused, code: CodeRelaxDisabled,
-		reason: text("Turn on \"" + LabelScopedApproval + "\" in " + WhereSettings + " to offer this."),
+		reason:  text("Turn on \"" + LabelScopedApproval + "\" in " + WhereSettings + " to offer this."),
+		setting: func(ConsentInput) string { return settingKeyPrefix + "scoped_approval" },
 	},
 	{
 		ID: "C2", Name: "nothing to lift", applies: ruleRow,
@@ -196,6 +212,7 @@ var consentRows = []consentRow{
 		reason: func(in ConsentInput) string {
 			return kindSwitchOffWords(in.Row.Kind)
 		},
+		setting: kindSwitchOnKey,
 	},
 	{
 		ID: "T1", Name: "already confined", applies: tierRow,
@@ -231,6 +248,27 @@ var consentRows = []consentRow{
 	},
 }
 
+// ConsentCodes lists every refusal code a relaxation row can carry (each row of
+// the consent table that refuses, and the code the route gives a tick on a row
+// that is not offered), once each, in the table's order. The dashboard's table of
+// fixes carries a row for each (family start), and a test fails when one is
+// missing.
+func ConsentCodes() []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(c string) {
+		if c != "" && !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	for _, r := range consentRows {
+		add(r.code)
+	}
+	add(CodeRelaxNotAvailable)
+	return out
+}
+
 // ConsentRoute decides the route of one relaxation row.
 func ConsentRoute(in ConsentInput) Consent {
 	for _, r := range consentRows {
@@ -238,6 +276,9 @@ func ConsentRoute(in ConsentInput) Consent {
 			continue
 		}
 		c := Consent{Route: r.route, Row: r.ID, Code: r.code}
+		if r.setting != nil {
+			c.Setting = r.setting(in)
+		}
 		if r.reason != nil {
 			c.Reason = r.reason(in)
 		}

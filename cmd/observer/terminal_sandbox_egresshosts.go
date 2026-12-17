@@ -56,12 +56,17 @@ func sandboxAgentEgressRules(observerDir, runID string) (*sandboxnet.HostRules, 
 	if err != nil {
 		return nil, fmt.Errorf("read the run record for the egress host list: %w", err)
 	}
-	if rec.ConfigPath == "" {
-		return nil, nil
+	var machine *sandboxnet.HostRules
+	if rec.ConfigPath != "" {
+		cfg, err := sandboxAgentEgressLoad(rec.ConfigPath)
+		if err != nil {
+			return nil, fmt.Errorf("load the config for the egress host list: %w", err)
+		}
+		if machine, err = agentEgressRules(cfg.Terminal.Sandbox); err != nil {
+			return nil, err
+		}
 	}
-	cfg, err := sandboxAgentEgressLoad(rec.ConfigPath)
-	if err != nil {
-		return nil, fmt.Errorf("load the config for the egress host list: %w", err)
-	}
-	return agentEgressRules(cfg.Terminal.Sandbox)
+	// A run with a host list of its own (an upgrade trial's registry hosts,
+	// lane S7) reaches only its hosts that the machine's list also passes.
+	return sandboxnet.NarrowHosts(machine, rec.EgressAllowHosts)
 }

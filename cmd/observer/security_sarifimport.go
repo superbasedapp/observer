@@ -24,6 +24,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/loc"
 	"github.com/marmutapp/superbased-observer/internal/policy"
 	"github.com/marmutapp/superbased-observer/internal/remedy"
+	"github.com/marmutapp/superbased-observer/internal/secassessclose"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/secfinding/sarif"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
@@ -105,10 +106,19 @@ func importSARIFFile(ctx context.Context, st *store.Store, root, tool string, da
 // which the daemon wrote itself, is imported that way (sarifImportDash's
 // ImportUncapped); the CLI and the plain SARIF upload keep every cap.
 func importSARIFFileWith(ctx context.Context, st *store.Store, root, tool string, data []byte, keepAll bool) (sarifImportReport, error) {
+	return importSARIFFileOpts(ctx, st, root, tool, data, keepAll, false)
+}
+
+// importSARIFFileOpts is importSARIFFileWith with ownWords: the file is one
+// Observer derived itself from a model it checked (the assessments' import), so
+// each result's message is Observer's own title and is kept (sarifimport.Input.OwnWords).
+// Only the dashboard's assessment import reaches it (sarifImportDash's ImportOwn);
+// the CLI and the plain upload never do.
+func importSARIFFileOpts(ctx context.Context, st *store.Store, root, tool string, data []byte, keepAll, ownWords bool) (sarifImportReport, error) {
 	hash := secposture.ProjectRootHash(root)
 	res, err := sarifimport.Import(sarifimport.Input{
 		Data: data, Tool: tool, ProjectRoot: root, ProjectRootHash: hash,
-		Lineage: sarifImportLineage(ctx, st, root), KeepAll: keepAll,
+		Lineage: sarifImportLineage(ctx, st, root), Context: secassessclose.FileContext(root), KeepAll: keepAll, OwnWords: ownWords,
 	})
 	if err != nil {
 		return sarifImportReport{}, sarifInputError{err}
@@ -131,6 +141,12 @@ func importSARIFFileWith(ctx context.Context, st *store.Store, root, tool string
 	// An import closes nothing (an empty Gone): Observer did not run the
 	// tool, so a finding missing from the file proves nothing gone.
 	started := time.Now()
+	// A finding that moved (code inserted above it) keeps the row it was
+	// recorded on: the second identity matches it to one existing row of the
+	// same rule and file and the upsert reuses that row's key (lane A6).
+	if _, err := st.ReuseSecFindingKeys(ctx, hash, res.Findings); err != nil {
+		return rep, err
+	}
 	created, err := secsvc.RecordRun(ctx, st, secscan.Target{ProjectRoot: root, Scope: policy.FindingScopeManual}, res, started, 0, secsvc.Gone{}, nil)
 	rep.New = created
 	return rep, err
@@ -158,15 +174,15 @@ func sarifImportDash(database *sql.DB) *dashapi.SARIFImport {
 	for _, t := range sarifimport.Tools {
 		tools = append(tools, dashapi.SARIFImportTool{ID: t.ID, Label: t.Label})
 	}
-	imp := func(keepAll bool) func(ctx context.Context, root, tool string, data []byte) (any, error) {
+	imp := func(keepAll, own bool) func(ctx context.Context, root, tool string, data []byte) (any, error) {
 		return func(ctx context.Context, root, tool string, data []byte) (any, error) {
 			if !sarifimport.KnownTool(tool) {
 				return nil, sarifInputError{fmt.Errorf("tool %q is not one of: %s", tool, sarifImportToolIDs())}
 			}
-			return importSARIFFileWith(ctx, store.New(database), root, tool, data, keepAll)
+			return importSARIFFileOpts(ctx, store.New(database), root, tool, data, keepAll, own)
 		}
 	}
-	return &dashapi.SARIFImport{Tools: tools, MaxBytes: sarif.MaxBytes, Import: imp(false), ImportUncapped: imp(true)}
+	return &dashapi.SARIFImport{Tools: tools, MaxBytes: sarif.MaxBytes, Import: imp(false, false), ImportUncapped: imp(true, false), ImportOwn: imp(false, true)}
 }
 
 // sarifImportLineage returns the lineage lookup for root: a result's path

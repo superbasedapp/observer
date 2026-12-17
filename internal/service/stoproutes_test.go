@@ -25,6 +25,10 @@ func TestDecideStopRoutesRows(t *testing.T) {
 			"restart hands the port over", StopRoutesLeave,
 		},
 		{
+			"a restart started a new daemon that took the port", with(func(in *StopRoutesInputs) { in.Event = StopEventRestartRespawn }),
+			"restart handed the port to a new daemon", StopRoutesLeave,
+		},
+		{
 			"a component failed", with(func(in *StopRoutesInputs) { in.Event = StopEventFailure }),
 			"a part of the daemon failed", StopRoutesLeave,
 		},
@@ -79,7 +83,8 @@ func TestDecideStopRoutesRows(t *testing.T) {
 func TestEveryStopRoutesRuleIsCovered(t *testing.T) {
 	covered := map[string]bool{
 		"update hands the port over": true, "restart hands the port over": true, "a part of the daemon failed": true,
-		"this proxy never served": true, "a service verb holds the routes": true, "organization maintains routes": true,
+		"restart handed the port to a new daemon": true,
+		"this proxy never served":                 true, "a service verb holds the routes": true, "organization maintains routes": true,
 		"organization route posture unreadable": true, "deliberate stop": true, "restart without a hand-over": true,
 		"unknown event": true,
 	}
@@ -93,7 +98,7 @@ func TestEveryStopRoutesRuleIsCovered(t *testing.T) {
 // TestNoHandOverEventEverTakesRoutesOff: whatever else holds, an event that
 // passes the port on (a restart or an update hand-over) leaves the routes.
 func TestNoHandOverEventEverTakesRoutesOff(t *testing.T) {
-	for _, ev := range []StopEvent{StopEventRestartHandover, StopEventUpdateHandover, StopEventFailure} {
+	for _, ev := range []StopEvent{StopEventRestartHandover, StopEventUpdateHandover, StopEventRestartRespawn, StopEventFailure} {
 		for _, owner := range []RouteOwner{RouteOwnerNode, RouteOwnerOrg, RouteOwnerUnknown} {
 			for _, verb := range []bool{false, true} {
 				in := StopRoutesInputs{Event: ev, ProxyServed: true, Owner: owner, VerbHolds: verb}

@@ -3,6 +3,8 @@ package secdepdetail
 import (
 	"regexp"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/pkgname"
 )
 
 // Comparator orders two versions of one ecosystem: it returns -1, 0 or 1
@@ -295,35 +297,13 @@ func comparePEP440(a, b string) (int, bool) {
 	return 0, true
 }
 
-// nameNormalizers is the per-ecosystem package-name normalisation table
-// (how an OSV record's affected[].package.name is matched to the finding's
-// package); an ecosystem with no row compares names exactly.
-var nameNormalizers = []struct {
-	ecosystem string
-	normalize func(string) string
-}{
-	{"PyPI", normalizePEP503},
-	{"NuGet", strings.ToLower},
-	{"Packagist", strings.ToLower},
-}
+// normalizePEP503 is PEP 503's name normalisation (internal/pkgname owns
+// the rule).
+func normalizePEP503(name string) string { return pkgname.PEP503(name) }
 
-var pep503Run = regexp.MustCompile(`[-_.]+`)
-
-// normalizePEP503 is PEP 503's name normalisation: lower case, every run
-// of '-', '_' and '.' a single '-'.
-func normalizePEP503(name string) string {
-	return pep503Run.ReplaceAllString(strings.ToLower(name), "-")
-}
-
-// NormalizeName is the ecosystem's comparable form of a package name.
-func NormalizeName(eco, name string) string {
-	for _, r := range nameNormalizers {
-		if r.ecosystem == eco {
-			return r.normalize(name)
-		}
-	}
-	return name
-}
+// NormalizeName is the ecosystem's comparable form of a package name
+// (internal/pkgname.Canon, the one owner of the registry rules).
+func NormalizeName(eco, name string) string { return pkgname.Canon(eco, name) }
 
 // sameVersion reports whether a version written in a lockfile is the
 // finding's version (a leading "v" ignored on either side: go.mod and

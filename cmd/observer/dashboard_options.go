@@ -9,6 +9,8 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/cloudagentssvc"
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/guardtest"
+	"github.com/marmutapp/superbased-observer/internal/peerproc"
 	"github.com/marmutapp/superbased-observer/internal/planlimitssvc"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -107,6 +109,11 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		// Projects page "Rescan now" (commitscan_wire.go): the daemon's own
 		// commit scanner, nil when [projects].commit_scan is off.
 		CommitRescan: commitRescanWithDelivery(cfg, database),
+		// The Test a command card answers as the hook does: the install
+		// gate's rows and package check (lane sec-install-gate item 3).
+		GuardTestExtras: func(sec config.SecurityConfig) guardtest.Extras {
+			return guardTestExtras(d.ResolvedConfigPath, sec)
+		},
 		// Package checks card (security_deps_dash.go): the install gate's
 		// state and the dashboard accept of its disclosure.
 		PackageChecks: packageChecksDash(d.ResolvedConfigPath, database),
@@ -121,8 +128,21 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		SecurityScanNow: securityScanNowDash(d.ResolvedConfigPath, database),
 		// DAST card (security_dast_dashboard.go) and Projects tab SBOM export
 		// (security_sbom_dashboard.go), security coverage gaps plan.
-		SecurityDAST:        securityDASTDash(d.ResolvedConfigPath, database),
+		SecurityDAST: securityDASTDash(d.ResolvedConfigPath, database),
+		// The Findings tab's sorting card (lane S4, security.feedback).
+		SecurityTriage: securityTriageDash(d.ResolvedConfigPath, database),
+		// Try this upgrade (security_upgrade_trial.go, security gap closure
+		// S7): one person-started run in a clone-local sandbox copy.
+		UpgradeTrials:       upgradeTrialsDash(d.ResolvedConfigPath, surfaces.sandboxProber),
 		SecurityProjectSBOM: securityProjectSBOMDash(d.ResolvedConfigPath),
+		// Infrastructure security page's Hosts card
+		// (security_scan_host_dashboard.go, lane C1).
+		SecurityHosts: securityHostsDash(d.ResolvedConfigPath),
+		// Domains card (security_surface_dashboard.go, lane C3).
+		SecuritySurface: securitySurfaceDash(d.ResolvedConfigPath),
+		SecurityCloud:   securityCloudDash(d.ResolvedConfigPath),
+		// A secret finding's "Check if this still works" (lane S9).
+		SecuritySecretCheck: securitySecretCheckDash(d.ResolvedConfigPath, database),
 		// Code rules card (security_opengrep_dash.go): the guided install with
 		// its size consent (lane SEC-G2).
 		Opengrep: opengrepDash(d.ResolvedConfigPath, database),
@@ -226,7 +246,15 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		// a sandbox request 501s.
 		SandboxProber:      surfaces.sandboxProber,
 		LoopbackCallerGate: surfaces.loopbackCallerGate,
+		// PSA-1: every write from a local peer is refused when another OS
+		// account owns its socket, box or no box, and (opt-in) a non-browser
+		// write must carry the client token (dashboard_owner.go).
+		PeerOwner:          peerproc.Owner,
+		PeerPlatform:       dashboardPeerPlatform(),
+		RequireClientToken: cfg.Dashboard.RequireClientToken,
+		ClientToken:        daemonDashboardClientToken(cfg.Dashboard, logger),
 		LaunchCaller:       surfaces.launchCaller,
+		MayConfirm:         surfaces.mayConfirm,
 		PendingLaunches:    surfaces.pendingLaunches,
 		// Sandbox setup (sandbox installation lifecycle plan, P-249): nil in
 		// a build without the sandbox module, so the setup routes answer 501.
@@ -266,6 +294,10 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		// revert service `observer reprice` also uses, behind the Settings
 		// card.
 		Reprice: newRepriceService(d.Ctx, cfg, database, logger, d.Governance.Effective),
+		// Where prices come from, and the price list's Check now (lane
+		// L-495): the same answer and check as `observer pricing status`
+		// and `observer pricing sync`.
+		Pricing: dashboardPricing{cfg: cfg, database: database},
 		// New Terminal model picker (B5): recent-usage history over this
 		// database, composed with the capability registry's Known examples by
 		// modelSuggestionsFor.
@@ -285,7 +317,12 @@ func nodeDashboardOptions(d nodeDashboardDeps) dashapi.Options {
 		// The LLM red team (security_assess_llmrt_wire.go): the machine's facts and
 		// the one egress function, under the daemon's lifetime context. It names
 		// the proxy port this process binds (d.ProxyPort), through this one seam.
-		LLMRT: dashboardLLMRT(d.Ctx, cfg, d.ResolvedConfigPath, d.ProxyPort),
+		LLMRT:   dashboardLLMRT(d.Ctx, cfg, d.ResolvedConfigPath, d.ProxyPort),
+		APITest: dashboardAPITest(d.Ctx, cfg, d.ProxyPort),
+		// "Replay in a clean box" (security_assess_replay_wire.go): whether a box can
+		// be built here and the one function that starts it. Nil without the security
+		// module.
+		Replay: dashboardReplay(d.Ctx),
 		// The agent-run box assessment (security_assess_box_wire.go): the sandbox rows
 		// that can run it, the plan's facts and the one run function. Nil without the
 		// security module or the hosted sandboxes.

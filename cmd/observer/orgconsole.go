@@ -80,7 +80,7 @@ var orgConsoleDestructiveWords = map[string]bool{
 	"rotate": true, "deactivate": true, "suspend": true, "reset": true, "wipe": true, "retire": true, "remove": true,
 	"disable": true, "break-glass": true, "kill": true, "drain": true, "reject": true, "deny": true, "erase": true,
 	"rekey": true, "discard": true, "uninstall": true, "decommission": true, "force": true, "terminate": true,
-	"revoke-all-sessions": true, "rollback": true, "restore": true, "import": true,
+	"revoke-all-sessions": true, "rollback": true, "restore": true, "import": true, "reset-version": true,
 }
 
 // Destructive reports whether the verb needs --yes.

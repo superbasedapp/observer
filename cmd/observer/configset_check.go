@@ -93,7 +93,7 @@ var configSetPostureRules = []configSetPostureRule{
 		match:   func(in configSetPostureInput) bool { return in.dbErr != nil },
 		verdict: postureRefuse,
 		message: func(in configSetPostureInput) string {
-			return "could not read this machine's organization settings (" + in.dbErr.Error() + "), so a setting your organization pinned or hid cannot be checked; nothing was written. Retry when the database opens, or make the change from the dashboard's Settings page"
+			return "could not read this machine's organization settings (" + in.dbErr.Error() + "), so a setting your organization pinned or hid cannot be checked; nothing was written. Retry when the database opens" + onlyWithDashboard(", or make the change from the dashboard's Settings page")
 		},
 	},
 	{
@@ -101,7 +101,7 @@ var configSetPostureRules = []configSetPostureRule{
 		match:   func(in configSetPostureInput) bool { return in.lkg == lkgEnrolmentUnreadable },
 		verdict: postureRefuse,
 		message: func(configSetPostureInput) string {
-			return "could not read this machine's organization enrolment, so a setting your organization pinned or hid cannot be checked; nothing was written. Retry, or make the change from the dashboard's Settings page"
+			return "could not read this machine's organization enrolment, so a setting your organization pinned or hid cannot be checked; nothing was written. Retry" + onlyWithDashboard(", or make the change from the dashboard's Settings page")
 		},
 	},
 	{

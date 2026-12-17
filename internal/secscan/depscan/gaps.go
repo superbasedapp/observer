@@ -2,6 +2,7 @@ package depscan
 
 import (
 	"encoding/json"
+	"fmt"
 	"path"
 	"regexp"
 	"sort"
@@ -24,6 +25,30 @@ type Gap struct {
 	// Packages is how many packages the gap left unchecked (0 when unknown,
 	// as for a file that failed to parse).
 	Packages int `json:"packages,omitempty"`
+	// Records is how many advisory records of the ecosystem's database the
+	// matcher could not read (ReasonUnreadableRecords), 0 otherwise.
+	Records int `json:"records,omitempty"`
+}
+
+// UnreadableNote is the coverage note that names how many records of an
+// ecosystem's database could not be read.
+func UnreadableNote(g Gap) string {
+	return fmt.Sprintf("%d advisory records of the %s database could not be read, so it was checked against the rest; download it again.", g.Records, g.Ecosystem)
+}
+
+// UnreadableGaps returns one ReasonUnreadableRecords gap for each scanned
+// ecosystem of resp whose database holds records the matcher cannot read
+// (unreadable maps an ecosystem, as EcoResult names it, to that count). An
+// ecosystem not scanned, or with no packages, gets none: its database
+// matched nothing.
+func UnreadableGaps(resp ChildResponse, unreadable map[string]int) []Gap {
+	var out []Gap
+	for _, e := range resp.Ecosystems {
+		if n := unreadable[e.Ecosystem]; n > 0 && e.Outcome == EcoScanned {
+			out = append(out, Gap{Ecosystem: e.Ecosystem, Path: EcosystemSkipPrefix + e.Ecosystem, Reason: ReasonUnreadableRecords, Records: n})
+		}
+	}
+	return out
 }
 
 // Finalize turns a response's raw facts into gaps: the packages a drop
@@ -37,6 +62,7 @@ type Gap struct {
 func Finalize(resp ChildResponse) (ChildResponse, []Gap) {
 	type key struct{ eco, path, reason string }
 	counts := map[key]int{}
+	records := map[key]int{}
 	add := func(k key, n int) { counts[k] += n }
 	for _, p := range resp.Packages {
 		if r := dropRuleFor(p); r != nil && r.Gap != "" {
@@ -47,7 +73,9 @@ func Finalize(resp ChildResponse) (ChildResponse, []Gap) {
 		add(key{m.Ecosystem, m.Path, ReasonNoLockfile}, 0)
 	}
 	for _, g := range resp.Gaps {
-		add(key{g.Ecosystem, g.Path, g.Reason}, g.Packages)
+		k := key{g.Ecosystem, g.Path, g.Reason}
+		add(k, g.Packages)
+		records[k] += g.Records
 	}
 	for _, x := range resp.Extractors {
 		if x.OK {
@@ -62,7 +90,7 @@ func Finalize(resp ChildResponse) (ChildResponse, []Gap) {
 	}
 	gaps := make([]Gap, 0, len(counts))
 	for k, n := range counts {
-		gaps = append(gaps, Gap{Ecosystem: k.eco, Path: k.path, Reason: k.reason, Packages: n})
+		gaps = append(gaps, Gap{Ecosystem: k.eco, Path: k.path, Reason: k.reason, Packages: n, Records: records[k]})
 	}
 	sort.Slice(gaps, func(i, j int) bool {
 		a, b := gaps[i], gaps[j]
@@ -338,6 +366,10 @@ var reasonWords = map[string]string{
 	ReasonImageEntryRefused:   "a package database in the image could not be read safely",
 	ReasonNoImagePackages:     "no OS package database in the image",
 	ReasonDatabaseLinkFailed:  "the release database could not be linked for the scan",
+	ReasonRecordsDropped:      "the database failed its self-test: an advisory from its own file was not loaded; download it again",
+	// A database with records the matcher cannot read (osvrecord): the
+	// ecosystem was checked against the rest, so it is partly checked.
+	ReasonUnreadableRecords: "partly checked: the database holds advisory records that could not be read; download it again",
 }
 
 // ReasonWords returns a reason's plain words, or the reason itself.
@@ -346,4 +378,15 @@ func ReasonWords(reason string) string {
 		return w
 	}
 	return reason
+}
+
+// Reasons lists every reason that has words, sorted, so a surface's table of
+// fixes can be checked for a reason it does not cover.
+func Reasons() []string {
+	out := make([]string, 0, len(reasonWords))
+	for r := range reasonWords {
+		out = append(out, r)
+	}
+	sort.Strings(out)
+	return out
 }

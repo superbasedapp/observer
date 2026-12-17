@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -118,6 +119,7 @@ func finishComponentGovernance(in componentGovernanceInputs, out nodecomponents.
 		if g.OrgName == "" && in.Enrolment != nil {
 			g.OrgName = in.Enrolment.OrgName
 		}
+		g.OrgSelected = slices.Clone(in.Granted)
 	}
 	if out.Governance.Policy != nil || out.Governance.CeilingPinned {
 		gov := out.Governance

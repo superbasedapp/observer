@@ -75,6 +75,7 @@ const ready: ConsentState = {
 
 test("CONSENT_RULES: one case per row", () => {
   const cases: [string, Partial<ConsentState>, string[]][] = [
+    ["allow_shell: a plain terminal needs only its own switch", { shellOn: false, toolAllowed: false, freshOn: false }, ["allow_shell"]],
     ["allow_tool", { toolAllowed: false }, ["allow_tool"]],
     ["allow_fresh", { freshOn: false }, ["allow_fresh"]],
     ["allow_folder", { folderPermitted: false }, ["allow_folder"]],
@@ -89,6 +90,7 @@ test("CONSENT_RULES: one case per row", () => {
 });
 
 test("consentTriggers: the tool or fresh launch, never a folder alone", () => {
+  assert.equal(consentTriggers(["allow_shell"]), true);
   assert.equal(consentTriggers(["allow_tool"]), true);
   assert.equal(consentTriggers(["allow_fresh", "allow_folder"]), true);
   assert.equal(consentTriggers(["allow_folder", "create_folder"]), false);

@@ -7,7 +7,30 @@ rules:
       category: code_vuln
       cwe: CWE-502
     pattern-either:
-      - pattern: $S.unserialize(...)
+      # node-serialize's unserialize, reached through the module itself. A
+      # method of the same name on any other object (a site's own query
+      # string splitter, for one) is not this loader.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $S = require("node-serialize");
+                  ...
+              - pattern-inside: |
+                  import $S from "node-serialize";
+                  ...
+              - pattern-inside: |
+                  import * as $S from "node-serialize";
+                  ...
+          - pattern: $S.unserialize(...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  const { unserialize } = require("node-serialize");
+                  ...
+              - pattern-inside: |
+                  import { unserialize } from "node-serialize";
+                  ...
+          - pattern: unserialize(...)
       - pattern: require("node-serialize").unserialize(...)
       - pattern: '$Y.load($X, {..., schema: $Y.DEFAULT_FULL_SCHEMA, ...})'
       - pattern: '$Y.load($X, {..., schema: DEFAULT_FULL_SCHEMA, ...})'

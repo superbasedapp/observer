@@ -40,7 +40,11 @@ const (
 type osvRecord struct {
 	ID        string `json:"id"`
 	Withdrawn string `json:"withdrawn"`
-	Affected  []struct {
+	// DatabaseSpecific is read only by the hijacked builder
+	// (namesMaliciousCode), decoded on its own so its shape never makes a
+	// MAL- record malformed.
+	DatabaseSpecific json.RawMessage `json:"database_specific"`
+	Affected         []struct {
 		Package struct {
 			Ecosystem string `json:"ecosystem"`
 			Name      string `json:"name"`
@@ -233,6 +237,9 @@ func (b *MaliciousBuilder) Stats() BuildStats { return b.st }
 
 // Len returns the number of packages listed so far.
 func (b *MaliciousBuilder) Len() int { return len(b.merged) }
+
+// Kept returns the number of reports kept so far.
+func (b *MaliciousBuilder) Kept() int { return b.st.Kept }
 
 // Entries returns the merged list, sorted by ecosystem and name, and the
 // counts so far. Call it once, after the last Add.

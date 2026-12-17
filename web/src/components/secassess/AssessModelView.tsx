@@ -1,10 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, Callout, InfoDisclosure, Modal, Pill, Skeleton, TabPanel, TabStrip, type TabDef } from "@/components/primitives";
 import { TitleWithHelp } from "@/components/HelpInd";
 import { useApi } from "@/lib/useApi";
 import { ApiError, apiReason } from "@/lib/api";
 import { fmtDateTime, fmtRelative } from "@/lib/format";
-import { ASSESS_REFUSALS, assessAuditLine, assessRefusalWords, type AssessRun } from "@/lib/secAssess";
+import { ASSESS_REFUSALS, assessAuditLine, assessRefusalWords, assessSubAgentsRunLine, type AssessRun } from "@/lib/secAssess";
 import {
   assessModelPath,
   bandCounts,
@@ -15,16 +15,19 @@ import {
   modelOpenable,
   modelSubtitle,
   modelTitle,
+  owaspLLMAttribution,
   partialNotice,
   plural,
   redactionNote,
   sinceCandidates,
+  usesOwaspLLM,
   type AssessModelResponse,
   type ModelRecord,
-  observerWrote,
 } from "@/lib/secAssessModel";
+import { makerOf, type Maker } from "@/lib/secAssessMaker";
 import { FIX_AFTER_END_WORDS, assessFixEnabled } from "@/lib/secAssessFix";
-import { retestsByFinding, type RetestRequest } from "@/lib/secAssessRetest";
+import { retestCandidates, retestsByFinding, type RetestRequest } from "@/lib/secAssessRetest";
+import { closesByFinding, replayAnyRunning, replaysByFinding } from "@/lib/secAssessReplay";
 import { LLMRT_AGENT_KIND } from "@/lib/secAssessLLMRTAgent";
 import { AssessExercise } from "./AssessExercise";
 import { LLMRTPanel, LLMRT_TABS } from "./AssessLLMRTView";
@@ -32,17 +35,21 @@ import { AssessRetestContext, RetestClosedNote, type AssessRetestContextValue } 
 import { RetestAction } from "./AssessRetestPicker";
 import { RetestReplayed, RetestResults } from "./AssessRetestView";
 import { AssessFixContext } from "./AssessFixButton";
+import { AssessRecordingContext, RecordingBlock } from "./AssessRecording";
+import { AssessReplayContext, type AssessReplayContextValue } from "./AssessReplay";
 import { CoverageMatrix } from "./CoverageMatrix";
 import { ElementMatrix } from "./ElementMatrix";
 import { ExportMenu } from "./ExportMenu";
 import { FindingList } from "./FindingEvidence";
+import { StandardsMatrix } from "./StandardsMatrix";
 import { FlowTable } from "./FlowTable";
 import { LimitsStrip } from "./LimitsStrip";
 import { ModelHeader, ModelOverview } from "./ModelOverview";
 import { SystemView } from "./SystemView";
 import { ThreatTable } from "./ThreatTable";
 import { TreeList } from "./TreeList";
-import { AgentText, SubHeading } from "./modelParts";
+import { AgentText, MakerProvider, SubHeading, useMaker, useMakerWords } from "./modelParts";
+import { AssessRunAgain } from "./AssessRunAgain";
 
 // AssessModelView is the model view of one assessment run
 // (docs/plans/security-assessments-depth-plan-2026-11-14.md, wave 6): the
@@ -124,13 +131,15 @@ const TAB_PREFIX = "assess-model";
 /** Notices over the tabs: the check is out of date, cited files changed, only the report is kept, the check was partial, secrets are hidden. */
 function Notices({ data, onShowChecked }: { data: AssessModelResponse; onShowChecked: () => void }) {
   const drift = data.drift ?? [];
-  const note = redactionNote(data.redaction, data.record?.contract);
+  const maker = useMaker();
+  const words = useMakerWords();
+  const note = redactionNote(data.redaction, data.record?.contract, maker);
   const partial = partialNotice(data.record);
   return (
     <div className="space-y-2">
       {data.stale && (
         <div data-testid="assess-model-stale">
-          <Callout tone="warn" title={observerWrote(data.record?.contract) ? "The result file changed after this check" : "The agent's model file changed after this check"}>
+          <Callout tone="warn" title={words.staleTitle}>
             What is shown is the checked copy, which may not match the file now. Check the run again to read the new one.
           </Callout>
         </div>
@@ -184,7 +193,7 @@ function Notices({ data, onShowChecked }: { data: AssessModelResponse; onShowChe
 
 /** LimitsSummary is kept above the tabs whatever tab is open: what this view does not tell you, in a line or two, with a way to the full list on the last tab. */
 function LimitsSummary({ contract, kind, onMore }: { contract: string; kind?: string; onMore: () => void }) {
-  const lines = limitsSummary(contract, kind);
+  const lines = limitsSummary(contract, kind, useMaker());
   return (
     <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1 rounded-2 border border-line-2 bg-bg-2 px-3 py-2" data-testid="assess-model-limits-summary">
       <div className="min-w-0 flex-1 space-y-0.5">
@@ -203,16 +212,17 @@ function LimitsSummary({ contract, kind, onMore }: { contract: string; kind?: st
 }
 
 function PentestNotes({ summary, limits }: { summary?: string; limits?: string[] }) {
+  const words = useMakerWords();
   const own = (limits ?? []).filter((s) => typeof s === "string" && s !== "");
   return (
     <div className="space-y-3">
       <div className="space-y-1">
-        <SubHeading>The agent says</SubHeading>
-        {summary ? <AgentText>{summary}</AgentText> : <p className="m-0 text-[11.5px] text-fg-3">The agent wrote no summary.</p>}
+        <SubHeading>{words.summaryHeading}</SubHeading>
+        {summary ? <AgentText>{summary}</AgentText> : <p className="m-0 text-[11.5px] text-fg-3">{words.noSummary}</p>}
       </div>
       {own.length > 0 && (
         <div className="space-y-1">
-          <SubHeading>The agent's own limits</SubHeading>
+          <SubHeading>{words.limitsHeading}</SubHeading>
           <ul className="m-0 list-disc space-y-0.5 pl-5 text-[12px] text-fg-1">
             {own.map((s, i) => (
               <li key={i} className="min-w-0 whitespace-pre-wrap break-words">
@@ -232,9 +242,11 @@ export function AssessModelView({
   onClose,
   initialTab,
   initialSince,
+  initialItem,
   onRetest,
   onOpenRun,
   onPlanAgain,
+  onRunAgain,
 }: {
   run: AssessRun;
   /** Every run of the list: the earlier runs a threat model can be compared with come from it. */
@@ -244,12 +256,16 @@ export function AssessModelView({
   initialTab?: ModelTabId;
   /** An earlier run to compare with at first. */
   initialSince?: string;
+  /** The id of the finding to open at first, on the Findings tab (the Findings list's link to the run that found it). */
+  initialItem?: string;
   /** Opens the retest's plan with the findings the picker chose. Absent: this view offers no retest. */
   onRetest?: (req: RetestRequest) => void;
   /** Opens another run's own view (a retest that labelled a finding of this run). */
   onOpenRun?: (runId: string) => void;
   /** Opens the plan for another run of a kind (the LLM red team's stop that asks for a fix and a new run). */
   onPlanAgain?: (kindId: string) => void;
+  /** Opens the plan of a run Observer made itself with the same inputs filled in. Absent: this view offers no run again. */
+  onRunAgain?: (run: AssessRun) => void;
 }) {
   // The comparison opens on the earlier run the run was launched with, when that run can still be compared with; a caller that names one (a deep link, a test) wins, and "" means none.
   const [since, setSince] = useState(() => initialSince ?? defaultSince(run, sinceCandidates(run, runs)));
@@ -260,8 +276,12 @@ export function AssessModelView({
   const data = base.data;
   const rec = data?.record;
   const kind = rec ? kindOf(rec.contract) : "none";
+  // Who made the run is ONE closed value the server sends; every sentence about who did the work is chosen by it.
+  const maker: Maker = makerOf(data?.maker, rec?.contract);
   const tabs = useMemo(() => (rec ? modelTabs(rec) : []), [rec]);
-  const active: ModelTabId = tab !== null && tabs.some((t) => t.id === tab) ? tab : (tabs[0]?.id ?? "checked");
+  // A link to one finding opens the tab that lists it.
+  const wanted: ModelTabId | null = tab ?? (initialItem ? (kind === "pt" ? "findings" : kind === "tm" ? "threats" : null) : null);
+  const active: ModelTabId = wanted !== null && tabs.some((t) => t.id === wanted) ? wanted : (tabs[0]?.id ?? "checked");
   const tm = rec?.result?.tm;
   const pt = rec?.result?.pt;
   const rt = rec?.result?.rt;
@@ -278,11 +298,37 @@ export function AssessModelView({
       noteId: closedNoteId,
       canOpen: (id) => !!onOpenRun && runs.some((r) => r.id === id && modelOpenable(r)),
       open: onOpenRun,
+      // The same condition the Retest block over the findings uses to show its button.
+      retestOffered: kind === "pt" && maker !== "observer" && !!onRetest && report?.state !== "invalid" && run.kind !== LLMRT_AGENT_KIND && run.project_gone !== true && retestCandidates(pt).length > 0,
     }),
-    [data?.retests, onOpenRun, runs, closedNoteId],
+    [data?.retests, onOpenRun, runs, closedNoteId, kind, maker, onRetest, report?.state, run.kind, run.project_gone, pt],
   );
   // Some finding carries a retest label: the one sentence that nothing was closed is printed over the findings, and each labelled row's tag points at it (N-13).
   const labelled = retestCtx.byFinding.size > 0;
+  // The replays of the run's findings in a fresh box (lane A2) and whether another can be asked for. While one runs the answer is read again every few seconds, so the finding shows its record as soon as it is closed.
+  const reloadRef = useRef(base.reload);
+  reloadRef.current = base.reload;
+  const replayRunning = replayAnyRunning(data?.replays, data?.replay_state);
+  const replayCtx = useMemo<AssessReplayContextValue>(
+    () => ({
+      runId: run.id,
+      // A run Observer made itself has no replay state: it closes from a newer test, and the server's close answers say so.
+      enabled: kind === "pt" && hasModel && (maker === "observer" ? !!data?.closes : !!data?.replay_state),
+      byFinding: replaysByFinding(data?.replays),
+      state: data?.replay_state,
+      closes: closesByFinding(data?.closes),
+      anyRunning: replayRunning,
+      maker,
+      onRunAgain: maker === "observer" && onRunAgain ? () => onRunAgain(run) : undefined,
+      reload: () => reloadRef.current(),
+    }),
+    [run, kind, hasModel, maker, onRunAgain, data?.replays, data?.replay_state, data?.closes, replayRunning],
+  );
+  useEffect(() => {
+    if (!replayRunning) return;
+    const t = window.setInterval(() => reloadRef.current(), 2500);
+    return () => window.clearInterval(t);
+  }, [replayRunning]);
 
   const candidates = useMemo(() => sinceCandidates(run, runs), [run, runs]);
   const cmpDiff = cmp.data?.since && (!cmp.data.since.prev_run || cmp.data.since.prev_run === since) ? cmp.data.since : undefined;
@@ -336,8 +382,11 @@ export function AssessModelView({
         </div>
       }
     >
+      <MakerProvider value={maker}>
       <AssessFixContext.Provider value={fixCtx}>
       <AssessRetestContext.Provider value={retestCtx}>
+      <AssessReplayContext.Provider value={replayCtx}>
+      <AssessRecordingContext.Provider value={data?.recording}>
       <div className="min-w-0 space-y-3" data-testid="assess-model">
         {!data && base.loading && (
           <div className="space-y-2" role="status" aria-label="Loading the model">
@@ -402,6 +451,7 @@ export function AssessModelView({
                   <div className="space-y-4">
                     <ModelHeader data={data} />
                     <CoverageMatrix pt={report.pt} claims={pt.coverage} doc={pt} vocab={data.vocab} showCounts={!data.coverage_line} />
+                    <StandardsMatrix view={data.standards} />
                     <PentestNotes summary={pt.summary} limits={pt.limits} />
                   </div>
                 </TabPanel>
@@ -410,7 +460,9 @@ export function AssessModelView({
                 </TabPanel>
                 <TabPanel id="findings" active={active} idPrefix={TAB_PREFIX}>
                   <div className="space-y-3">
-                    {onRetest && report.state !== "invalid" && run.kind !== LLMRT_AGENT_KIND ? (
+                    {maker === "observer" ? (
+                      onRunAgain && <AssessRunAgain run={run} onRunAgain={onRunAgain} />
+                    ) : onRetest && report.state !== "invalid" && run.kind !== LLMRT_AGENT_KIND ? (
                       <RetestAction run={run} doc={pt} vocab={data.vocab} onRetest={onRetest} closedNote={labelled ? <RetestClosedNote id={closedNoteId} /> : undefined} />
                     ) : (
                       labelled && <RetestClosedNote id={closedNoteId} />
@@ -422,7 +474,13 @@ export function AssessModelView({
                         </Pill>
                       ))}
                     </div>
-                    <FindingList findings={pt.findings} vocab={data.vocab} counts={itemCounts(rec, "findings")} probes={data.probes} probeLog={data.probe_log} evidence={report.evidence} issues={report.issues} />
+                    <RecordingBlock />
+                    {data.sub_agents === true && (
+                      <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-findings-subagents">
+                        {assessSubAgentsRunLine(data)} Whether sub-agents make a test better has not been measured.
+                      </p>
+                    )}
+                    <FindingList findings={pt.findings} vocab={data.vocab} counts={itemCounts(rec, "findings")} probes={data.probes} probeLog={data.probe_log} evidence={report.evidence} issues={report.issues} standards={data.standards} initialExpanded={initialItem} />
                   </div>
                 </TabPanel>
               </>
@@ -451,12 +509,20 @@ export function AssessModelView({
 
             <TabPanel id="checked" active={active} idPrefix={TAB_PREFIX}>
               <LimitsStrip record={rec} kind={run.kind} auditLine={audit} />
+              {usesOwaspLLM(data) && owaspLLMAttribution(data.vocab) !== "" && (
+                <p className="m-0 mt-3 break-words text-[11px] text-fg-3" data-testid="assess-owasp-attribution">
+                  {owaspLLMAttribution(data.vocab)}
+                </p>
+              )}
             </TabPanel>
           </>
         )}
       </div>
+      </AssessRecordingContext.Provider>
+      </AssessReplayContext.Provider>
       </AssessRetestContext.Provider>
       </AssessFixContext.Provider>
+      </MakerProvider>
     </Modal>
   );
 }

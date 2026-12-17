@@ -72,9 +72,9 @@ func benchmarkTrustLaunch(taskRepo, workspace string, relaunches bool) (daemonLa
 // benchmarkRemoteTrustAdvice is what a refused attempt from a task whose
 // repository is not a local directory tells the developer: every attempt
 // runs in a fresh workspace, so no accept of one covers the next.
-const benchmarkRemoteTrustAdvice = "the benchmark task's repository is not a local directory, so every attempt runs in a fresh workspace no accept can cover; " +
+var benchmarkRemoteTrustAdvice = "the benchmark task's repository is not a local directory, so every attempt runs in a fresh workspace no accept can cover; " +
 	"clone the repository locally, point the task's repo at the clone as a file:// URL (or an absolute path), " +
-	"accept it there with `observer security trust accept --all --dir <clone>` (or in the dashboard's New Terminal dialog for that directory), then run the benchmark again"
+	"accept it there with `observer security trust accept --all --dir <clone>` in your own terminal" + orOnDashboard("New Terminal dialog for that directory") + ", then run the benchmark again"
 
 // benchmarkTaskSource is a task repository that names an existing local
 // directory (an absolute path or a file:// URL), resolved, or "".

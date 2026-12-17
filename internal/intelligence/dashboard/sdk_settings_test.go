@@ -98,9 +98,9 @@ func TestSDKDestinationDashboardURLFromTheEnrolment(t *testing.T) {
 
 func TestSDKCredentialNeedsTheConfirmToken(t *testing.T) {
 	called := false
-	s := newRemoteTestServer(t, Options{SDK: SDKSeams{SignIn: func(context.Context) (sdkcredsvc.Status, error) {
+	s := newRemoteTestServer(t, Options{SDK: SDKSeams{SignIn: func(context.Context, sdkcredsvc.SignInRequest) (sdkcredsvc.SignInResult, error) {
 		called = true
-		return sdkcredsvc.Status{}, nil
+		return sdkcredsvc.SignInResult{}, nil
 	}}})
 	rr := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/sdk/credential", strings.NewReader("{}"))
@@ -108,6 +108,69 @@ func TestSDKCredentialNeedsTheConfirmToken(t *testing.T) {
 	s.Handler().ServeHTTP(rr, req)
 	if rr.Code != http.StatusForbidden || called {
 		t.Fatalf("a sign-in without the confirm token must be refused: %d called=%v", rr.Code, called)
+	}
+}
+
+// TestSDKSignInRouteNamesTheApp: the Settings card's sign-in names the app
+// the key is bound to (finding AE-2) through the same seam the CLI uses. An
+// "app" key in the body is an answer (an empty one asks for no app); a body
+// without it keeps the held key's app. Two apps are a 400, never a 502.
+func TestSDKSignInRouteNamesTheApp(t *testing.T) {
+	var got []sdkcredsvc.SignInRequest
+	s := newRemoteTestServer(t, Options{SDK: SDKSeams{SignIn: func(_ context.Context, in sdkcredsvc.SignInRequest) (sdkcredsvc.SignInResult, error) {
+		got = append(got, in)
+		if len(in.Apps) == 1 && strings.Contains(in.Apps[0], ",") {
+			return sdkcredsvc.SignInResult{}, sdkcredsvc.ErrOneAppPerKey
+		}
+		return sdkcredsvc.SignInResult{
+			Status: sdkcredsvc.Status{SignedIn: true, Meta: sdkcredsvc.Meta{KeyID: "ik_a", BoundService: "checkout"}},
+			App:    "checkout", Notes: []string{"bound to checkout"},
+		}, nil
+	}}})
+	const token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	send := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/sdk/credential", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(remoteConfirmHeader, token)
+		req.AddCookie(&http.Cookie{Name: remoteConfirmCookie, Value: token})
+		rr := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rr, req)
+		return rr
+	}
+	cases := []struct {
+		name, body string
+		code       int
+		want       *sdkcredsvc.SignInRequest
+	}{
+		{"an app", `{"app":"checkout"}`, http.StatusOK, &sdkcredsvc.SignInRequest{Apps: []string{"checkout"}, AppGiven: true}},
+		{"no app on purpose", `{"app":""}`, http.StatusOK, &sdkcredsvc.SignInRequest{Apps: []string{""}, AppGiven: true}},
+		{"nothing said", `{}`, http.StatusOK, &sdkcredsvc.SignInRequest{}},
+		{"two apps", `{"app":"checkout, billing"}`, http.StatusBadRequest, &sdkcredsvc.SignInRequest{Apps: []string{"checkout, billing"}, AppGiven: true}},
+		{"not JSON", `app=checkout`, http.StatusBadRequest, nil},
+	}
+	for _, tc := range cases {
+		got = nil
+		rr := send(tc.body)
+		if rr.Code != tc.code {
+			t.Fatalf("%s: %d %s", tc.name, rr.Code, rr.Body)
+		}
+		switch {
+		case tc.want == nil && len(got) != 0:
+			t.Fatalf("%s: the seam was called: %+v", tc.name, got)
+		case tc.want != nil && (len(got) != 1 || got[0].AppGiven != tc.want.AppGiven || strings.Join(got[0].Apps, "|") != strings.Join(tc.want.Apps, "|")):
+			t.Fatalf("%s: seam input %+v, want %+v", tc.name, got, *tc.want)
+		}
+		if tc.code == http.StatusBadRequest && tc.want != nil && !strings.Contains(rr.Body.String(), "name one app") {
+			t.Fatalf("%s: the refusal does not say why: %s", tc.name, rr.Body)
+		}
+	}
+	var out struct {
+		Status sdkcredsvc.Status `json:"status"`
+		App    string            `json:"app"`
+		Notes  []string          `json:"notes"`
+	}
+	if err := json.Unmarshal(send(`{"app":"checkout"}`).Body.Bytes(), &out); err != nil || out.Status.BoundService != "checkout" || out.App != "checkout" || len(out.Notes) != 1 {
+		t.Fatalf("answer: %v %+v", err, out)
 	}
 }
 

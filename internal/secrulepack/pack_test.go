@@ -62,6 +62,8 @@ func TestDigestIsCanonical(t *testing.T) {
 // row, each a rule the validator must hold.
 func TestParseRefuses(t *testing.T) {
 	sql := "rules/python.sql-string-concat.yaml"
+	// A figure goes into a rule with none of its own, so it is the rule's only one.
+	unmeasured := `"file": "` + unmeasuredRule(t).File + `"`
 	replace := func(file, old, new string) func(map[string][]byte) {
 		return func(f map[string][]byte) {
 			s := string(f[file])
@@ -100,8 +102,8 @@ func TestParseRefuses(t *testing.T) {
 		{"a missing canary target", func(f map[string][]byte) { delete(f, "canary/observer_code_canary.py") }, "canary target"},
 		{"an oversized rule file", func(f map[string][]byte) { f[sql] = append(f[sql], []byte("\n#"+strings.Repeat("x", MaxRuleBytes))...) }, "byte cap"},
 		{"non UTF-8 bytes", func(f map[string][]byte) { f[sql] = append(f[sql], 0xff) }, "UTF-8"},
-		{"a precision figure with no denominator", replace(ManifestFile, `"cwe": "CWE-942"`, `"cwe": "CWE-942", "precision": {"figure": 0.95, "wilson_lower": 0.9, "denominator": 0, "corpus": "c", "method": "m"}`), "denominator"},
-		{"a hand-raised lower bound", replace(ManifestFile, `"cwe": "CWE-942"`, `"cwe": "CWE-942", "precision": {"figure": 0.9, "wilson_lower": 0.89, "denominator": 10, "corpus": "c", "method": "m"}`), "Wilson bound"},
+		{"a precision figure with no denominator", replace(ManifestFile, unmeasured, unmeasured+`, "precision": {"figure": 0.95, "wilson_lower": 0.9, "denominator": 0, "corpus": "c", "method": "m"}`), "denominator"},
+		{"a hand-raised lower bound", replace(ManifestFile, unmeasured, unmeasured+`, "precision": {"figure": 0.9, "wilson_lower": 0.89, "denominator": 10, "corpus": "c", "method": "m"}`), "Wilson bound"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -235,18 +237,33 @@ func TestNoisy(t *testing.T) {
 	}
 }
 
-// measured returns the floor with csharp.cors-credentials-any-origin (a rule with no
-// result on the corpus, so no figure of its own) carrying extra
-// manifest keys (a JSON fragment after its file).
-// measured injects extra into the manifest row of a rule the committed
-// pack has not measured (no results on the corpus), so the injected figure
-// is the rule's only one.
+// unmeasuredRule is the first rule of the committed pack with no
+// precision figure and no spot-check (no result on the corpus), so a
+// figure injected into its row is the rule's only one. It is looked up
+// rather than named, so a later measurement cannot make it stale.
+func unmeasuredRule(t *testing.T) Rule {
+	t.Helper()
+	p, err := Floor()
+	if err != nil {
+		t.Fatalf("Floor: %v", err)
+	}
+	for _, r := range p.Manifest.Rules {
+		if r.Precision == nil && r.OperatorSpotcheck == nil && !r.Blocking {
+			return r
+		}
+	}
+	t.Fatal("every rule of the committed pack is measured")
+	return Rule{}
+}
+
+// measured returns the floor with unmeasuredRule carrying extra manifest
+// keys (a JSON fragment after its file).
 func measured(t *testing.T, extra string) (*Pack, error) {
 	t.Helper()
 	f := floorFiles(t)
-	row := `"file": "rules/csharp.cors-credentials-any-origin.yaml",`
+	row := `"file": "` + unmeasuredRule(t).File + `",`
 	if !strings.Contains(string(f[ManifestFile]), row) {
-		t.Fatal("the manifest has no csharp.cors-credentials-any-origin row")
+		t.Fatalf("the manifest has no %s row", row)
 	}
 	f[ManifestFile] = []byte(strings.Replace(string(f[ManifestFile]), row, row+" "+extra+",", 1))
 	return Parse(f)
@@ -259,7 +276,7 @@ func TestAMeasuredPrecisionValidates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	r, _ := p.Rule("csharp.cors-credentials-any-origin")
+	r, _ := p.Rule(unmeasuredRule(t).ID)
 	if r.MayBlock() || r.BlockingEligible() {
 		t.Fatalf("29 of 30 with no spot-check: MayBlock %v, blocks %v (want neither)", r.MayBlock(), r.BlockingEligible())
 	}
@@ -269,7 +286,7 @@ func TestAMeasuredPrecisionValidates(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Parse with the spot-check by %s: %v", reviewer, err)
 		}
-		r, _ = p.Rule("csharp.cors-credentials-any-origin")
+		r, _ = p.Rule(unmeasuredRule(t).ID)
 		if !r.BlockingEligible() {
 			t.Fatalf("29 of 30 (lower %.3f) with a clean spot-check by %s should block", lower, reviewer)
 		}

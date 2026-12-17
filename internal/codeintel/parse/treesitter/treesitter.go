@@ -150,6 +150,16 @@ type backend struct {
 // actually parse). New itself never returns an error: a fully-empty
 // backend simply serves nothing and every language stays on the fallback.
 func New() (parse.Parser, []string) {
+	return NewWithQueries(nil)
+}
+
+// NewWithQueries is New with extra query text appended to the named
+// languages' embedded queries, for a caller that needs more definitions
+// than the indexer extracts (the affected-functions tool adds JavaScript's
+// assignment and object-literal functions). The extra text uses the same
+// capture vocabulary; New is NewWithQueries(nil), so the indexer's output
+// is unchanged.
+func NewWithQueries(extra map[codeintel.Language]string) (parse.Parser, []string) {
 	ctx := context.Background()
 	// SR27-A1: abort a guest call when its context ends (otherwise a
 	// pathological parse ignores every deadline) and cap guest memory.
@@ -177,7 +187,7 @@ func New() (parse.Parser, []string) {
 	shared := make(map[string]*langModule)
 	var warnings []string
 	for _, s := range specs {
-		key := s.wasmFile + "\x00" + s.queryFile
+		key := s.wasmFile + "\x00" + s.queryFile + "\x00" + extra[s.lang]
 		if lm, ok := shared[key]; ok {
 			b.modules[s.lang] = lm
 			continue
@@ -196,6 +206,9 @@ func New() (parse.Parser, []string) {
 		if err != nil {
 			warnings = append(warnings, fmt.Sprintf("treesitter: %s query: %v", s.lang, err))
 			continue
+		}
+		if x := extra[s.lang]; x != "" {
+			query = append(append(append([]byte(nil), query...), '\n'), x...)
 		}
 		compiled, err := rt.CompileModule(ctx, wasmBytes)
 		if err != nil {

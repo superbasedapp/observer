@@ -32,6 +32,7 @@ export const NAV_MAIN_IDS = [
   "terminals",
   "security",
   "code-security",
+  "infrastructure-security",
 ] as const;
 
 /** The bottom strip, in this order. */

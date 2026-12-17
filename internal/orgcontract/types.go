@@ -455,6 +455,15 @@ type PushEnvelope struct {
 	// envelope byte-identical, and a pre-feature server ignores the key.
 	ComponentPosture *ComponentPostureRow `json:"component_posture,omitempty"`
 
+	// SettingsSnapshot is the OPTIONAL per-machine settings snapshot
+	// (headless plan O2, ruling L-490): the effective value of every
+	// allow-listed plain-tier bool and closed-enum settings key, spelled in
+	// a closed vocabulary. See SettingsSnapshotRow in settingssnapshot.go.
+	// Envelope-level and composed through a store func seam like
+	// ComponentPosture; omitempty keeps a pre-feature node's envelope
+	// byte-identical, and a pre-feature server ignores the key.
+	SettingsSnapshot *SettingsSnapshotRow `json:"settings_snapshot,omitempty"`
+
 	// AgentConfigState is a MANAGED node's applied state of the org's AI tool
 	// settings policy (adapter config phase P7, agentconfigstate.go): one row
 	// per setting and target file, closed enums plus value hashes. ENVELOPE-

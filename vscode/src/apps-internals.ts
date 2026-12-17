@@ -39,7 +39,7 @@ export interface EnableReportLite {
 /** What the action shows. */
 export interface AppsOutcome {
   /** info: AI Apps is on; error: it is not; restart: the daemon cannot. */
-  kind: 'on' | 'already_on' | 'refused' | 'failed' | 'restart' | 'no_daemon';
+  kind: 'on' | 'already_on' | 'refused' | 'failed' | 'restart' | 'no_daemon' | 'no_dashboard';
   message: string;
   /** The one next step, '' when there is none. */
   fix: string;
@@ -115,6 +115,17 @@ export const NO_SEAM: AppsOutcome = {
   message: 'This daemon cannot turn AI Apps on while it runs.',
   fix:
     'Restart `observer start` to finish (with the proxy route off first if an AI session uses it), or run `observer apps on` in a terminal.',
+  openApps: false,
+};
+
+/**
+ * NO_DASHBOARD: a daemon runs but serves no dashboard (headless plan
+ * phase 0), so its AI Apps route is not reachable from the editor.
+ */
+export const NO_DASHBOARD: AppsOutcome = {
+  kind: 'no_dashboard',
+  message: 'The running SuperBased daemon serves no dashboard, so AI Apps cannot be turned on from the editor.',
+  fix: 'Run `observer apps on` in a terminal.',
   openApps: false,
 };
 

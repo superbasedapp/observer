@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { GroupCard } from "@/pages/settings/SchemaSection";
 import type { ConfigSchemaLeaf } from "@/lib/configschema.gen";
 
@@ -15,7 +16,8 @@ const leaf = {
   field_path: "Observability.Enabled",
   kind: "bool",
   go_type: "bool",
-  owner: "github.com/marmutapp/superbased-observer/internal/config.ObservabilityConfig",
+  owner:
+    "github.com/marmutapp/superbased-observer/internal/config.ObservabilityConfig",
   field: "Enabled",
   block: "observability",
   table: "observability",
@@ -30,35 +32,44 @@ const leaf = {
 
 test("Settings shows the user-facing help, never the Go doc comment (U-14, U-15)", () => {
   const html = renderToStaticMarkup(
-    <GroupCard
-      group={{
-        path: "observability",
-        table: {
+    <MemoryRouter>
+      <GroupCard
+        group={{
           path: "observability",
-          field_path: "Observability",
-          owner: leaf.owner,
-          block: "observability",
-          doc: "ObservabilityConfig is the [observability] surface.",
-          help: "AI Apps: receive traces from the apps you build.",
-        },
-        leaves: [leaf],
-      }}
-      showExpert={false}
-      shown={() => true}
-      current={() => true}
-      draft={{}}
-      keyErrors={{}}
-      hasValue={() => true}
-      onChange={() => {}}
-      disabled={false}
-    />,
+          table: {
+            path: "observability",
+            field_path: "Observability",
+            owner: leaf.owner,
+            block: "observability",
+            doc: "ObservabilityConfig is the [observability] surface.",
+            help: "AI Apps: receive traces from the apps you build.",
+          },
+          leaves: [leaf],
+        }}
+        showExpert={false}
+        shown={() => true}
+        current={() => true}
+        draft={{}}
+        keyErrors={{}}
+        hasValue={() => true}
+        onChange={() => {}}
+        disabled={false}
+      />
+    </MemoryRouter>,
   );
   assert.match(html, /AI Apps: receive traces from the apps you build\./);
   assert.match(html, /Turns AI Apps on\./);
-  assert.doesNotMatch(html, /ObservabilityConfig|Enabled gates|§/, "no Go doc comment reaches the page");
+  assert.doesNotMatch(
+    html,
+    /ObservabilityConfig|Enabled gates|§/,
+    "no Go doc comment reaches the page",
+  );
   // U-15: the card is a size container, and the two-column row needs the
   // card (not the viewport) to be wide enough.
   assert.match(html, /\[container-type:inline-size\]/);
-  assert.match(html, /\[@container\(min-width:640px\)\]:grid-cols-\[200px_minmax\(0,1fr\)\]/);
+  assert.match(
+    html,
+    /\[@container\(min-width:640px\)\]:grid-cols-\[200px_minmax\(0,1fr\)\]/,
+  );
   assert.doesNotMatch(html, /lg:grid-cols-\[220px/);
 });

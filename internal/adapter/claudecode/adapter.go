@@ -399,6 +399,19 @@ type rawUsage struct {
 
 // ParseSessionFile implements adapter.Adapter.
 func (a *Adapter) ParseSessionFile(ctx context.Context, path string, fromOffset int64) (adapter.ParseResult, error) {
+	// A transcript with nothing past its cursor has nothing to parse: the
+	// read below would stop at once and every stamp below comes from a line
+	// it reads. The watcher's safety-net scan calls this for every
+	// transcript on the node every 5 min, nearly all of them caught up, and
+	// on a slow mount (WSL2 reading /mnt/c) an open, a read and a close cost
+	// three round trips where a stat costs one (lane L497). A write that
+	// lands just after the stat is picked up by the next poll, as one that
+	// lands just after the read always was.
+	if fromOffset > 0 {
+		if fi, statErr := os.Stat(path); statErr == nil && fi.Mode().IsRegular() && fi.Size() == fromOffset {
+			return adapter.ParseResult{NewOffset: fromOffset}, nil
+		}
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return adapter.ParseResult{}, fmt.Errorf("claudecode.ParseSessionFile: open %s: %w", path, err)

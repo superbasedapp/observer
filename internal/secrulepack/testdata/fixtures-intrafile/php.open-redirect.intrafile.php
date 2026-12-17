@@ -19,6 +19,12 @@ function cleaned($value)
     return urlencode($value);
 }
 
+// A site URL builder in the helper fixes the host.
+function settings_url($tab)
+{
+    return admin_url('options.php?tab=' . $tab);
+}
+
 function handler()
 {
     use_value($_GET['next']);
@@ -26,4 +32,6 @@ function handler()
     header('Location: ' . wanted());
     // ok: php.open-redirect
     header('Location: ' . cleaned($_GET['next']));
+    // ok: php.open-redirect
+    wp_redirect(settings_url($_GET['tab']));
 }

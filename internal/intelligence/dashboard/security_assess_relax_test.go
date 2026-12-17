@@ -257,6 +257,17 @@ func TestSecurityAssessPlanRelaxRoutes(t *testing.T) {
 			if p.Relax.Scope != tc.scope {
 				t.Errorf("scope %q, want %q", p.Relax.Scope, tc.scope)
 			}
+			// A row refused because a switch is off names the switch to turn on (the plan links it); no other row does.
+			wantSetting := ""
+			switch tc.name {
+			case "kind switch off":
+				wantSetting = "security.assessments.relax_pentest_local"
+			case "scoped approval off":
+				wantSetting = "security.assessments.scoped_approval"
+			}
+			if row.Setting != wantSetting {
+				t.Errorf("setting %q, want %q", row.Setting, wantSetting)
+			}
 			// The tier row under proxy_only needs nothing.
 			if tier := relaxRow(t, p, secassess.TierKey); secassess.Route(tier.Route) == secassess.RouteSelf {
 				t.Errorf("a proxy_only box offers a tier relaxation: %+v", tier)

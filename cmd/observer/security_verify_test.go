@@ -391,3 +391,29 @@ func TestSecurityVerifyNotGated(t *testing.T) {
 		t.Fatalf("security status with the module off: exit %d, want 3\n%s", code, out)
 	}
 }
+
+// TestSecurityVerifyGitLabTemplateMatchesDocsExample: the documented GitLab
+// CI example is the generator's output and valid YAML with the three jobs.
+func TestSecurityVerifyGitLabTemplateMatchesDocsExample(t *testing.T) {
+	publictree.Skip(t, "docs/examples/security-verify")
+	want, err := secverify.RenderGitLabCI(secverify.ExampleGitLabParams(update.VendorPublicKeyV1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join("..", "..", "docs", "examples", "security-verify", "observer-security-verify.gitlab-ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(got, &parsed); err != nil {
+		t.Fatalf("the GitLab example is not valid YAML: %v", err)
+	}
+	for _, job := range []string{"observer-security-engines", "observer-security-verify", "observer-security-report"} {
+		if parsed[job] == nil {
+			t.Errorf("the GitLab example has no %s job", job)
+		}
+	}
+	if string(got) != want {
+		t.Errorf("docs/examples/security-verify/observer-security-verify.gitlab-ci.yml drifted from the generator; regenerate it with:\n  go run ./cmd/observer security verify template --gitlab > docs/examples/security-verify/observer-security-verify.gitlab-ci.yml")
+	}
+}

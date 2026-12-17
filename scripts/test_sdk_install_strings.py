@@ -45,7 +45,13 @@ def _copy_pre(dst: str) -> None:
     doc = _catalog(dst)
     for r in doc["sdks"]:
         r["published"] = False
+        for a in r.get("addons", []):
+            a["published"] = False
     sis.write_catalog(dst, doc)
+
+
+def _addon(root: str, addon_id: str) -> dict:
+    return [a for r in _catalog(root)["sdks"] for a in r.get("addons", []) if a["id"] == addon_id][0]
 
 
 def _catalog(root: str) -> dict:
@@ -103,6 +109,41 @@ class Catalog(unittest.TestCase):
                          {"python": "sdk-release", "typescript": "sdk-release", "go": "none", "java": "none"})
         self.assertEqual({r["id"]: r["published"] for r in doc["sdks"]},
                          {"python": True, "typescript": True, "go": True, "java": False})
+
+    def test_the_typescript_row_carries_the_apm_addon(self):
+        # @superbased/sdk-apm rides the SDK release from the first one that
+        # carries it; until then it is not on npm.
+        doc = sis.load_catalog(ROOT)
+        ts = [r for r in doc["sdks"] if r["id"] == "typescript"][0]
+        self.assertEqual([(a["id"], a["package"]) for a in ts["addons"]], [("typescript-apm", "@superbased/sdk-apm")])
+        self.assertEqual([r["id"] for r in doc["sdks"] if r.get("addons")], ["typescript"])
+
+    def test_flip_sdk_marks_the_addon_after_the_workflow_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _copy_pre(tmp)
+            sis.flip(tmp)
+            sis.flip_sdk(tmp, "go")
+            self.assertFalse(_addon(tmp, "typescript-apm")["published"], "flip must not publish an add-on")
+            self.assertEqual(sis.main(["check", "--root", tmp]), 0)
+            self.assertEqual(sis.main(["flip", "--sdk", "typescript-apm", "--root", tmp]), 0)
+            self.assertTrue(_addon(tmp, "typescript-apm")["published"])
+            self.assertEqual(sis.main(["check", "--root", tmp]), 0)
+            with open(os.path.join(tmp, "sdk", "typescript-apm", "README.md"), encoding="utf-8") as f:
+                text = f.read()
+            self.assertIn("ships with every SDK release", text)
+            self.assertNotIn("/path/to/sdk/typescript-apm", text)
+            with self.assertRaises(ValueError):
+                sis.flip_sdk(tmp, "typescript-apm")
+
+    def test_the_addon_text_and_flag_must_agree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _copy_pre(tmp)
+            doc = _catalog(tmp)
+            doc["sdks"][1]["addons"][0]["published"] = True  # the flag flipped, the text did not
+            sis.write_catalog(tmp, doc)
+            self.assertEqual(sis.main(["check", "--root", tmp]), 1)
+            with self.assertRaises(ValueError):
+                sis.flip_sdk(tmp, "typescript-apm")
 
     def test_java_stays_on_its_checkout_text(self):
         with open(os.path.join(ROOT, "docs", "sdk", "README.md"), encoding="utf-8") as f:
@@ -175,6 +216,11 @@ class Catalog(unittest.TestCase):
             "two-line install": lambda d: d["sdks"][1].update(install_checkout="a\nb"),
             "empty snippet": lambda d: d["sdks"][0].update(snippet=[]),
             "no rows": lambda d: d.update(sdks=[]),
+            "addons not a list": lambda d: d["sdks"][1].update(addons={"id": "x"}),
+            "an add-on with a row's id": lambda d: d["sdks"][1]["addons"][0].update(id="python"),
+            "an add-on published not a boolean": lambda d: d["sdks"][1]["addons"][0].update(published="no"),
+            "an add-on two-line install": lambda d: d["sdks"][1]["addons"][0].update(install_published="a\nb"),
+            "an add-on without a package": lambda d: d["sdks"][1]["addons"][0].pop("package"),
         }
         for name, spoil in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as tmp:

@@ -17,6 +17,8 @@ import (
 type iacInstallRequest struct {
 	Engine string `json:"engine"`
 	SHA256 string `json:"sha256"`
+	// Cancel stops the engine's running download instead.
+	Cancel bool `json:"cancel"`
 }
 
 // handleSecurityIaCInstall is GET (the rows with each install plan and a
@@ -36,15 +38,29 @@ func (s *Server) handleSecurityIaCInstall(w http.ResponseWriter, r *http.Request
 			return
 		}
 		var req iacInstallRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || req.Engine == "" || req.SHA256 == "" {
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || req.Engine == "" || (req.SHA256 == "" && !req.Cancel) {
 			writeJSONStatus(w, http.StatusBadRequest, map[string]string{"error": "bad_request", "detail": "engine and sha256 are required"})
 			return
 		}
+		if req.Cancel {
+			if iac.Cancel == nil {
+				writeCompiledOut(w, "security.scan.trivy")
+				return
+			}
+			if err := iac.Cancel(r.Context(), req.Engine); err != nil {
+				writeJSONStatus(w, http.StatusConflict, map[string]string{"error": "not_running", "detail": err.Error()})
+				return
+			}
+			writeJSON(w, map[string]string{"status": "cancelling"})
+			return
+		}
+		// The install runs in the background; the rows' download field
+		// shows its bytes and how it ended.
 		if err := iac.Install(r.Context(), req.Engine, req.SHA256); err != nil {
 			writeJSONStatus(w, http.StatusConflict, map[string]string{"error": "install_refused", "detail": err.Error()})
 			return
 		}
-		writeJSON(w, map[string]string{"status": "installed"})
+		writeJSON(w, map[string]string{"status": "started"})
 	default:
 		w.Header().Set("Allow", "GET, POST")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

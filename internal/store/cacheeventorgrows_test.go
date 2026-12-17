@@ -200,3 +200,36 @@ func TestSelectSessionCacheEvents_PreservesNulls(t *testing.T) {
 		t.Fatal("all three rows must ship")
 	}
 }
+
+// TestSelectSessionCacheEvents_PlanTestsTheWindowInTheIndex pins the read's
+// plan to migration 281's idx_cache_events_session_ts. Through
+// idx_cache_events_session it read every event of all time from the table to
+// test its timestamp (10.4 s a read at 3.2 million events); a query change
+// that loses the index brings that back. The node has no ANALYZE statistics,
+// as here.
+func TestSelectSessionCacheEvents_PlanTestsTheWindowInTheIndex(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newTestStore(t)
+	rows, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+sessionCacheEventsQuery,
+		isoSinceDays(sessionCacheEventWindowDays), sessionCacheEventCap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, notused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(plan, "\n")
+	if !strings.Contains(joined, "cache_events USING INDEX idx_cache_events_session_ts") {
+		t.Fatalf("the cache event window does not read through idx_cache_events_session_ts:\n%s", joined)
+	}
+}

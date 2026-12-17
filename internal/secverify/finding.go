@@ -22,6 +22,7 @@ const (
 	CategoryTestTampering = policy.FindingTestTampering
 	CategoryMalicious     = policy.FindingMaliciousPackage
 	CategoryIaC           = policy.FindingIaC
+	CategoryCode          = policy.FindingCodeVuln
 )
 
 // Severity is the closed severity scale.

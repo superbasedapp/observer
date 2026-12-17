@@ -40,7 +40,7 @@ export class AdminMessagesNotifier implements vscode.Disposable {
     this.disposables.push(
       this.item,
       this.daemon.onDidChangeState(() => {
-        if (this.daemon.getState().status === 'idle') this.item.hide();
+        if (!this.daemon.servesDashboard()) this.item.hide();
         else void this.poll();
       }),
     );
@@ -57,7 +57,7 @@ export class AdminMessagesNotifier implements vscode.Disposable {
   }
 
   private async poll(): Promise<void> {
-    if (this.polling || this.daemon.getState().status === 'idle') return;
+    if (this.polling || !this.daemon.servesDashboard()) return;
     this.polling = true;
     try {
       let data: MessagesSummaryResponse;

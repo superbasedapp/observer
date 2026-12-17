@@ -31,7 +31,10 @@ VOLATILE = {
     # pydantic-ai's own dump of its ModelRequestParameters dataclass: every
     # pydantic-ai release adds fields (2.71 has eight more than 2.54, the
     # newest release Python 3.10 gets), and no vocabulary key maps it.
-    "pydantic-ai": {"model_request_parameters"},
+    # logfire.json_schema is pydantic-ai's own list of the attribute names it
+    # set on the span, in its own order; each release adds some (2.82 added
+    # pydantic_ai.instructions). The SDK maps the attributes, not that list.
+    "pydantic-ai": {"model_request_parameters", "logfire.json_schema"},
 }
 
 

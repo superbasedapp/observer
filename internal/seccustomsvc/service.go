@@ -26,7 +26,8 @@ import (
 type FindingStore interface {
 	UpsertSecFinding(ctx context.Context, f secfinding.Finding, now time.Time) (string, bool, error)
 	InsertSecScanRun(ctx context.Context, r store.SecScanRun) error
-	ListSecFindings(ctx context.Context, f store.SecFindingFilter) ([]secfinding.Finding, error)
+	// ListAllSecFindings reads every finding the filter keeps, in pages.
+	ListAllSecFindings(ctx context.Context, f store.SecFindingFilter) ([]secfinding.Finding, error)
 	SetSecFindingStatus(ctx context.Context, id string, status secfinding.Status, exceptionID string, now time.Time) error
 	// CloseSecFindingNotReproduced is the hold-aware close (lane
 	// sec-gate4 milestone 1c).

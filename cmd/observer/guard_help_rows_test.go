@@ -83,6 +83,9 @@ func guardHelpTargets(t *testing.T) []guardHelpTarget {
 		// v1.49.2 lane GUARD: enrolment and connect (FMR2 deferred 4), and
 		// the remote access verbs (GRD-S2). cloud login --accept-terms
 		// (GRD-S3) is addCloudGuardHelpTargets'.
+		// L-495: the daemon restart verbs (a consentAskVerbs row each).
+		{[]string{"restart"}, nil},
+		{[]string{"service", "restart"}, nil},
 		{[]string{"enroll"}, []string{"https://o.example", "tok"}},
 		{[]string{"org", "enroll"}, []string{"https://o.example", "tok"}},
 		{[]string{"connect"}, []string{"acme"}},
@@ -240,6 +243,9 @@ var guardHelpReadFlags = map[string][]string{
 	"unenroll":     {"--plan"},
 	"disconnect":   {"--plan"},
 	"org unenroll": {"--plan"},
+	// L-495: --dry-run prints how the daemon would be restarted.
+	"restart":         {"--dry-run"},
+	"service restart": {"--dry-run"},
 }
 
 // namesFlag reports whether args name one of flags, bare or with "=".

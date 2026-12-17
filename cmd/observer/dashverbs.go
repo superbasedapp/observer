@@ -163,7 +163,7 @@ var dashCall = func(ctx context.Context, configPath, method, path string, body [
 	if err != nil {
 		return dashResponse{}, err
 	}
-	t.setDBIdentity(req)
+	t.identify(req)
 	req.Header.Set("Accept", "application/json")
 	if method != http.MethodGet && method != http.MethodHead {
 		req.Header.Set("Content-Type", "application/json")

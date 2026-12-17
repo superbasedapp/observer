@@ -81,11 +81,19 @@ func TestSecurityAssessAuditSettingsRows(t *testing.T) {
 		{"workspace_secret_mode", func(a *auditCfg) { a.WorkspaceSecretMode = "refuse" }, "refuse"},
 		{"pentest_request_budget", func(a *auditCfg) { a.PentestRequestBudget = 1200 }, "1200"},
 		{"pentest_pace_rps", func(a *auditCfg) { a.PentestPaceRPS = 2 }, "2"},
+		{"pentest_second_pass", func(a *auditCfg) { a.PentestSecondPass = false }, "off"},
 		{"probe_helper", func(a *auditCfg) { a.ProbeHelper = false }, "off"},
 		{"display_redaction", func(a *auditCfg) { a.DisplayRedaction = false }, "off"},
 		{"diagram_max_nodes", func(a *auditCfg) { a.DiagramMaxNodes = 200 }, "200"},
 		{"diagram_label_chars", func(a *auditCfg) { a.DiagramLabelChars = 80 }, "80"},
 		{"box_extra_hosts", func(a *auditCfg) { a.BoxExtraHosts = false }, "off"},
+		{"replay_ready_wait_seconds", func(a *auditCfg) { a.ReplayReadyWaitSeconds = 180 }, "180"},
+		{"replay_copy_max_mib", func(a *auditCfg) { a.ReplayCopyMaxMiB = 1024 }, "1024"},
+		{"api_max_requests", func(a *auditCfg) { a.APIMaxRequests = 1000 }, "1000"},
+		{"api_timeout_seconds", func(a *auditCfg) { a.APITimeoutSeconds = 30 }, "30"},
+		{"api_max_body_kib", func(a *auditCfg) { a.APIMaxBodyKiB = 1024 }, "1024"},
+		{"record", func(a *auditCfg) { a.Record = false }, "off"},
+		{"record_max_mib", func(a *auditCfg) { a.RecordMaxMiB = 64 }, "64"},
 	}
 	if len(rows) != len(securityAssessAuditSettings) {
 		t.Fatalf("%d test rows for %d table rows", len(rows), len(securityAssessAuditSettings))
@@ -293,6 +301,27 @@ func TestSecurityAssessAuditSettingsCoverConfig(t *testing.T) {
 			}
 		})
 	}
+	// The three Due reminder keys decide whether a reminder is shown, never what
+	// a run does, and the line is at its size bound: a run's line stays as it
+	// was when they change (lane A8).
+	inReminder := map[string]bool{}
+	for _, r := range []struct {
+		key string
+		set func(a *auditCfg)
+	}{
+		{"due_after_release", func(a *auditCfg) { a.DueAfterRelease = false }},
+		{"due_after_days", func(a *auditCfg) { a.DueAfterDays = 90 }},
+		{"due_without_run", func(a *auditCfg) { a.DueWithoutRun = true }},
+	} {
+		inReminder[r.key] = true
+		t.Run("reminder "+r.key, func(t *testing.T) {
+			a := config.DefaultSecurityAssessmentsConfig()
+			r.set(&a)
+			if line, base := auditLaunchLine(t, secassess.PentestLocal, a, secassess.TenancyIndividual), auditLaunchLine(t, secassess.PentestLocal, config.DefaultSecurityAssessmentsConfig(), secassess.TenancyIndividual); line != base || strings.Contains(line, "due_") {
+				t.Errorf("a reminder setting changed a run's launch line:\n%s\n%s", base, line)
+			}
+		})
+	}
 	typ := reflect.TypeOf(config.SecurityAssessmentsConfig{})
 	fields := map[string]bool{}
 	for i := range typ.NumField() {
@@ -303,9 +332,9 @@ func TestSecurityAssessAuditSettingsCoverConfig(t *testing.T) {
 		}
 		fields[tag] = true
 		switch {
-		case inTable[tag] && inCarried[tag]:
-			t.Errorf("%s is both a settings row and carried elsewhere", tag)
-		case !inTable[tag] && !inCarried[tag]:
+		case inTable[tag] && (inCarried[tag] || inReminder[tag]):
+			t.Errorf("%s is both a settings row and carried or reminder-only", tag)
+		case !inTable[tag] && !inCarried[tag] && !inReminder[tag]:
 			t.Errorf("[security.assessments] gained %q: add a row to securityAssessAuditSettings (or, if another section of the launch line already carries it, name it in this test)", tag)
 		}
 	}
@@ -317,6 +346,11 @@ func TestSecurityAssessAuditSettingsCoverConfig(t *testing.T) {
 	for tag := range inCarried {
 		if !fields[tag] {
 			t.Errorf("the carried list names %q, which is not a [security.assessments] key", tag)
+		}
+	}
+	for tag := range inReminder {
+		if !fields[tag] {
+			t.Errorf("the reminder list names %q, which is not a [security.assessments] key", tag)
 		}
 	}
 }

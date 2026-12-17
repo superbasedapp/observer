@@ -45,13 +45,23 @@ const ALLOWED: Record<string, { why: string; caller?: string }> = {
   "lib/codeSecurityApi.ts": { why: "findingsHref addresses Code security itself; its callers are that page" },
   "pages/codesecurity/OverviewTab.tsx": { why: "a tab link inside Code security to Code security" },
   "pages/codesecurity/ProjectsTab.tsx": { why: "a tab link inside Code security to Code security" },
+  "pages/codesecurity/ExceptionsTab.tsx": { why: "a tab link inside Code security to Code security" },
+  "lib/codeSecurityFixes.ts": {
+    why: "pure fix table; FixActions renders each of its links through GatedLink",
+    caller: "components/security/FixActions.tsx",
+  },
   "lib/settingsPlaces.ts": {
     why: "pure place table; every render site uses NeedsSettingLink or NeedsSettingNotice, which gate",
     caller: "components/NeedsSettingNotice.tsx",
   },
+  "lib/secAssessDue.ts": {
+    why: "pure address of the Due reminder's ready plan; AssessDue renders it through FixLink, which gates it with GatedLink and adds the Ask your organization request",
+    caller: "components/secassess/AssessReasonFix.tsx",
+  },
   "lib/you.ts": { why: "pure consent-row owners", caller: "pages/You.tsx" },
   "lib/adminMessages.ts": { why: "pure attachment links; attachmentView takes the gate", caller: "pages/Messages.tsx" },
   "lib/codeSecurity.ts": { why: "pure approve address", caller: "pages/codesecurity/FindingDrawer.tsx" },
+  "lib/findingsLabels.ts": { why: "pure address of the Assessments tab of Code security, from the Findings tab; the drawer gates it", caller: "pages/codesecurity/FindingDrawer.tsx" },
   "lib/guardRecipes.ts": { why: "pure recipe input address", caller: "pages/security/RecipesCard.tsx" },
   "lib/planeaFirstRun.ts": { why: "pure AI Apps home address (E-71)", caller: "components/apps/AppsStart.tsx" },
   "lib/unavailableGuidance.ts": {

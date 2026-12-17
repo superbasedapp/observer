@@ -69,8 +69,10 @@ func (r LayerReport) Path(f agentconfig.LayerFinding) string {
 func layerPathKey(project, fileID string) string { return project + "\x00" + fileID }
 
 // EffectiveLayers runs every effective-layer family over the files this
-// node can read.
+// node can read. The project link checks of one call share a memo
+// (withLinkMemo) that ends with the call.
 func (s *Service) EffectiveLayers(ctx context.Context, o LayerOptions) (LayerReport, error) {
+	s = s.withLinkMemo()
 	fams := layerFamilies(o.Tools)
 	projects := boundedProjects(o.Projects)
 	rep := LayerReport{paths: map[string]string{}}
@@ -299,7 +301,7 @@ func (s *Service) dotenvTrees(f agentconfig.Family, d integration.DotenvOverride
 	set := func(project string, rel []string) bool {
 		for _, r := range rel {
 			path := s.dotenvPath(r, project)
-			if path == "" || (strings.HasPrefix(r, "<project>/") && projectLinkEscapes(path, project)) {
+			if path == "" || (strings.HasPrefix(r, "<project>/") && s.projectLinkEscapes(path, project)) {
 				continue
 			}
 			b, present, err := s.readFile(path)

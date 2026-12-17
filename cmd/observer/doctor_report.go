@@ -63,6 +63,9 @@ func buildDoctorReport(ctx context.Context, in doctorReportInput) (diag.Report, 
 			// not accepted them, so a stuck push is visible.
 			retentionPushHoldCheck(ctx, cfg, database),
 			otlpIngressPostureCheck(cfg),
+			// Lane L-495: where prices come from, and whether that answer
+			// has gone stale.
+			pricingDoctorCheck(ctx, cfg, database),
 			// v1.49 r6 D-1: how attached files are read, and the child's
 			// start-up check.
 			fileExtractionDoctorCheck(),

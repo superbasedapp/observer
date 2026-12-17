@@ -587,6 +587,12 @@ func (c *Client) writeFile(ctx context.Context, id string, f sandboxremote.Uploa
 }
 
 // exactReader yields exactly n bytes of r and fails when r has more.
+//
+// It looks for more BEFORE it hands over the last of the n bytes: the
+// transport sends exactly Content-Length bytes, and a server that has them
+// all answers at once, so a growth found only on the read after them could
+// lose the race with that answer and the file would land short. Failing
+// first leaves the body incomplete, which no server accepts.
 type exactReader struct {
 	r    io.Reader
 	n    int64
@@ -595,11 +601,7 @@ type exactReader struct {
 
 func (e *exactReader) Read(p []byte) (int, error) {
 	if e.n <= 0 {
-		var one [1]byte
-		if k, _ := e.r.Read(one[:]); k > 0 {
-			return 0, fmt.Errorf("instabox: %s grew while uploading", e.path)
-		}
-		return 0, io.EOF
+		return 0, io.EOF // the size was checked when the last bytes were read
 	}
 	if int64(len(p)) > e.n {
 		p = p[:e.n]
@@ -608,6 +610,16 @@ func (e *exactReader) Read(p []byte) (int, error) {
 	e.n -= int64(k)
 	if err == io.EOF && e.n > 0 {
 		return k, fmt.Errorf("instabox: %s shrank while uploading", e.path)
+	}
+	if e.n == 0 && err == nil {
+		var one [1]byte
+		m, perr := e.r.Read(one[:])
+		if m > 0 {
+			return 0, fmt.Errorf("instabox: %s grew while uploading", e.path)
+		}
+		if perr != nil && !errors.Is(perr, io.EOF) {
+			return 0, perr
+		}
 	}
 	return k, err
 }

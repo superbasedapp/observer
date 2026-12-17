@@ -550,7 +550,7 @@ func (d *enrolDashboard) enrolWithToken(ctx context.Context, orgURL, token strin
 		case !seq.pushEnabled && !seq.pushEnabledNow:
 			out.Notes = append(out.Notes, dashapi.EnrolNote{
 				Level: "warn",
-				Text:  "[org_client] enabled = false in your config.toml, so nothing will be pushed. Turn it on in Settings > Org sharing, then restart the daemon.",
+				Text:  "[org_client] enabled = false in your config.toml, so nothing will be pushed. Turn it on in Settings > Org sharing, then restart the daemon (Restart in the top bar, or `observer restart`).",
 			})
 		}
 	}

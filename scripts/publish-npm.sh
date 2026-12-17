@@ -18,7 +18,12 @@
 #             npm already has;
 #   sdk       is skipped with a warning: the SDK version line rides every
 #             binary release, so this means the SDK sources changed without
-#             the SDK version being raised. npm keeps what it has.
+#             the SDK version being raised. npm keeps what it has. A later
+#             sdk package that names a skipped one as a peer dependency is
+#             skipped too, with a warning, even when npm lacks its version:
+#             published, it would be paired for good with a peer at that
+#             version that is not the one it was built with (the apm add-on
+#             @superbased/sdk-apm and its peer @superbased/sdk).
 # Under `latest`, a version older than the current `latest` fails before it is
 # published: a re-run of an old release never moves `latest` back.
 # Appends a table to $GITHUB_STEP_SUMMARY when that is set.
@@ -126,6 +131,13 @@ publish() {
   echo "| Package | Version | Result |"
   echo "|---|---|---|"
 } >> "${summary}"
+# peers <tarball>: the peer dependency names of the package inside, one a line.
+peers() {
+  tar -xzOf "$1" package/package.json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const n of Object.keys(JSON.parse(s).peerDependencies||{}))console.log(n)})'
+}
+# stale: the sdk packages skipped because npm has their version with
+# different bytes, one a line.
+stale=""
 # The plan is read on fd 3, never stdin: npm reads stdin for an OTP prompt
 # and would swallow the remaining lines.
 while IFS=$'\t' read -r name version file k <&3; do
@@ -139,12 +151,24 @@ while IFS=$'\t' read -r name version file k <&3; do
       continue
     fi
     if [ "${kind}" = sdk ]; then
-      echo "::warning::${name}@${version} is already on npm with DIFFERENT bytes (npm ${have}, release ${want}): the SDK sources changed without the SDK version being raised. npm keeps the version it has; raise the SDK version (sdk/python, sdk/typescript, sdk/widget and sdk/go together) to publish the change."
+      echo "::warning::${name}@${version} is already on npm with DIFFERENT bytes (npm ${have}, release ${want}): the SDK sources changed without the SDK version being raised. npm keeps the version it has; raise the SDK version (sdk/python, sdk/typescript, sdk/typescript-apm, sdk/widget and sdk/go together) to publish the change."
       echo "| \`${name}\` | ${version} | NOT published: npm has different bytes for this version |" >> "${summary}"
+      stale+="${name}"$'\n'
       continue
     fi
     echo "::error::${name}@${version} is already on npm with DIFFERENT bytes (npm ${have}, release ${want}). npm never replaces a version; nothing after it was published."
     exit 1
+  fi
+  if [ "${kind}" = sdk ] && [ -n "${stale}" ]; then
+    held=""
+    while IFS= read -r p; do
+      if [ -n "${p}" ] && grep -Fqx -- "${p}" <<< "${stale}"; then held="${p}"; break; fi
+    done < <(peers "${file}")
+    if [ -n "${held}" ]; then
+      echo "::warning::${name}@${version} is not published: its peer ${held}@${version} was skipped above (npm has different bytes for it), so ${name}@${version} would be paired with a ${held} it was not built with. Raise the SDK version to publish both."
+      echo "| \`${name}\` | ${version} | NOT published: its peer \`${held}\` was not published at this version |" >> "${summary}"
+      continue
+    fi
   fi
   if [ "${dist_tag}" = latest ]; then
     current=$(npm view "${name}" dist-tags.latest 2>/dev/null </dev/null || true)

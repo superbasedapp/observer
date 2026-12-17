@@ -67,11 +67,27 @@ var observerRouteVerbs = []observerRouteVerb{
 	// R-165/deny: the fork's `security dast run` (T10b) sends the DAST run
 	// route; the `security dast` CLI row leaves it to its subcommand (subs).
 	{path: []string{"security", "dast", "run"}, method: "POST", route: "/api/security/dast/run", flags: dashVerbFlags(true, nil, "--insecure-tls")},
+	// R-165/deny: Code security sorting's accept and run (lane S4); its
+	// revoke only turns sorting off, but sits under the same prefix.
+	{path: []string{"security", "triage", "accept"}, method: "POST", route: "/api/security/triage/accept", flags: dashVerbFlags(true, nil)},
+	{path: []string{"security", "triage", "revoke"}, method: "POST", route: "/api/security/triage/revoke", flags: dashVerbFlags(false, nil)},
+	{path: []string{"security", "triage", "stop"}, method: "POST", route: "/api/security/triage/stop", flags: dashVerbFlags(false, nil)},
+	{path: []string{"security", "triage", "run"}, method: "POST", route: "/api/security/triage/run", flags: dashVerbFlags(true, nil)},
 	// R-168/ask
 	{
 		path: []string{"security", "fix", "launch"}, method: "POST", route: "/api/security/fix/launch",
-		flags: dashVerbFlags(true, []string{"--filter", "--finding", "--model", "--tool"}, "--sandbox"),
+		flags: dashVerbFlags(true, []string{"--filter", "--finding", "--model", "--tool", "--upgrade-trial"}, "--sandbox"),
 	},
+	// R-168/ask: `security upgrade try` sends the Try this upgrade route;
+	// its --agree is the person's tick, R-165's (upgradeTryFlags).
+	{path: upgradeTryPath, method: "POST", route: "/api/security/upgrade/run", flags: &upgradeTryFlags},
+	// R-168/ask: `security upgrade lookup` sends the lookup route.
+	{path: []string{"security", "upgrade", "lookup"}, method: "POST", route: "/api/security/upgrade/lookup", flags: dashVerbFlags(true, []string{"--finding"})},
+	// R-165/deny: Try this upgrade's result actions (result lane).
+	{path: []string{"security", "upgrade", "branch"}, method: "POST", route: "/api/security/upgrade/result/branch", flags: dashVerbFlags(true, []string{"--id", "--name"})},
+	{path: []string{"security", "upgrade", "apply"}, method: "POST", route: "/api/security/upgrade/result/apply", flags: dashVerbFlags(true, []string{"--id"})},
+	{path: []string{"security", "upgrade", "forget"}, method: "POST", route: "/api/security/upgrade/result/forget", flags: dashVerbFlags(true, []string{"--id"})},
+	{path: []string{"security", "upgrade", "pull-request"}, method: "POST", route: "/api/security/upgrade/result/pull-request", flags: dashVerbFlags(true, []string{"--branch", "--id"})},
 	// R-165/deny
 	{path: []string{"guard", "cloud", "set"}, method: "PUT", route: "/api/guard/cloud", flags: dashVerbFlags(true, nil, "--cloud-enabled", "--reputation-enabled")},
 	{path: []string{"guard", "policy", "set"}, method: "PUT", route: "/api/guard/policy", flags: dashVerbFlags(true, []string{"--content"})},

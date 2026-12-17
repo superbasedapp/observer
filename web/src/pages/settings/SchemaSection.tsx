@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import clsx from "clsx";
 import {
   Button,
@@ -452,10 +453,17 @@ export function GroupCard({
   onChange: (l: ConfigSchemaLeaf, v: unknown) => void;
   disabled: boolean;
 }) {
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // ?key=<config path> (settingKeyHref) opens the row it names: an
+  // advanced row's fold starts open and an expert row shows without the
+  // expert switch, so a link from another page lands on the setting itself.
+  const [params] = useSearchParams();
+  const target = params.get("key") ?? "";
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    group.leaves.some((l) => l.path === target && l.prominence === "advanced"),
+  );
   const primary = group.leaves.filter((l) => l.prominence === "primary");
   const advanced = group.leaves.filter((l) => l.prominence === "advanced");
-  const expert = showExpert ? group.leaves.filter((l) => l.prominence === "expert") : [];
+  const expert = group.leaves.filter((l) => l.prominence === "expert" && (showExpert || l.path === target));
   const hidden = group.leaves.length - primary.length - advanced.length - expert.length;
   // U-14: the user-facing help (web/cfgschema/help.go), never the raw Go
   // doc comment. An older daemon's schema without help shows nothing here.
@@ -478,7 +486,7 @@ export function GroupCard({
       </header>
       <div className="space-y-3">
         {primary.map((l) => (
-          <LeafRow key={l.path} leaf={l} value={shown(l)} dirty={l.path in draft && !sameValue(draft[l.path], current(l))} error={keyErrors[l.path]} hasValue={hasValue(l)} onChange={onChange} disabled={disabled} />
+          <LeafRow key={l.path} targeted={l.path === target} leaf={l} value={shown(l)} dirty={l.path in draft && !sameValue(draft[l.path], current(l))} error={keyErrors[l.path]} hasValue={hasValue(l)} onChange={onChange} disabled={disabled} />
         ))}
         {advanced.length > 0 && (
           <div className="border-t border-line-1 pt-2">
@@ -493,7 +501,7 @@ export function GroupCard({
             {advancedOpen && (
               <div className="mt-3 space-y-3">
                 {advanced.map((l) => (
-                  <LeafRow key={l.path} leaf={l} value={shown(l)} dirty={l.path in draft && !sameValue(draft[l.path], current(l))} error={keyErrors[l.path]} hasValue={hasValue(l)} onChange={onChange} disabled={disabled} />
+                  <LeafRow key={l.path} targeted={l.path === target} leaf={l} value={shown(l)} dirty={l.path in draft && !sameValue(draft[l.path], current(l))} error={keyErrors[l.path]} hasValue={hasValue(l)} onChange={onChange} disabled={disabled} />
                 ))}
               </div>
             )}
@@ -504,7 +512,7 @@ export function GroupCard({
             <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-fg-3">Expert</div>
             <div className="mt-3 space-y-3">
               {expert.map((l) => (
-                <LeafRow key={l.path} leaf={l} value={shown(l)} dirty={l.path in draft && !sameValue(draft[l.path], current(l))} error={keyErrors[l.path]} hasValue={hasValue(l)} onChange={onChange} disabled={disabled} />
+                <LeafRow key={l.path} targeted={l.path === target} leaf={l} value={shown(l)} dirty={l.path in draft && !sameValue(draft[l.path], current(l))} error={keyErrors[l.path]} hasValue={hasValue(l)} onChange={onChange} disabled={disabled} />
               ))}
             </div>
           </div>
@@ -520,6 +528,7 @@ export function GroupCard({
 }
 
 function LeafRow({
+  targeted,
   leaf,
   value,
   dirty,
@@ -528,6 +537,8 @@ function LeafRow({
   onChange,
   disabled,
 }: {
+  /** targeted: the page's ?key= names this row; it scrolls into view once and is outlined. */
+  targeted?: boolean;
   leaf: ConfigSchemaLeaf;
   value: unknown;
   dirty: boolean;
@@ -536,14 +547,22 @@ function LeafRow({
   onChange: (l: ConfigSchemaLeaf, v: unknown) => void;
   disabled: boolean;
 }) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (targeted) rowRef.current?.scrollIntoView({ block: "center" });
+  }, [targeted]);
   const chip = restartChip(leaf.restart);
   const key = leaf.path.slice(leaf.path.lastIndexOf(".") + 1);
   const editable = !leaf.secret && leaf.tier !== "owner_elsewhere" && leaf.kind !== "table";
   return (
     <div
+      ref={rowRef}
+      id={`setting-${leaf.path}`}
+      data-targeted={targeted ? "true" : undefined}
       className={clsx(
         "grid grid-cols-1 gap-1.5 [@container(min-width:640px)]:grid-cols-[200px_minmax(0,1fr)] [@container(min-width:640px)]:items-start [@container(min-width:640px)]:gap-4",
         dirty && "rounded-2 bg-accent/5",
+        targeted && "rounded-2 ring-2 ring-accent/60 ring-offset-2 ring-offset-bg-2",
       )}
     >
       <div className="min-w-0 [@container(min-width:640px)]:pt-1.5">

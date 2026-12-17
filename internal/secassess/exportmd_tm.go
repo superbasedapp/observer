@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/secassess/standards"
 )
 
 // The threat model half of the Markdown export: the summary and its numbers,
@@ -14,13 +16,14 @@ import (
 func mdThreatModel(w *mdWriter, m ExportMeta, res Result) {
 	tm := res.TM
 	names := newMDNames(tm.System)
+	names.edition = m.LLMEdition
 	mdTMSummary(w, res)
 	mdTMScope(w, tm.Scope)
 	mdTMSystem(w, tm.System, names)
 	mdTMThreats(w, tm.Threats, names)
 	mdTMNoThreat(w, tm.NoThreat, names)
 	mdTMTrees(w, tm.AttackTrees)
-	mdAgentSection(w, "Open questions and the agent's own limits", tm.OpenQuestions, tm.Limits)
+	mdAgentSection(w, makerText[MakerAgent], "Open questions and the agent's own limits", tm.OpenQuestions, tm.Limits)
 	mdTMDiagram(w, m, tm)
 }
 
@@ -32,7 +35,8 @@ func mdTMSummary(w *mdWriter, res Result) {
 	if s := mdText(tm.Summary); s != "" {
 		w.para("The agent says: " + s)
 	}
-	mdGenerator(w, tm.Generator, tm.PromptVersion)
+	mdGenerator(w, makerText[MakerAgent], tm.Generator, tm.PromptVersion)
+	mdModelUse(w, res.Report.ModelUse)
 	bands := make([]Band, len(tm.Threats))
 	for i, t := range tm.Threats {
 		bands[i] = mdBandOf(t.Band, t.Rating)
@@ -63,11 +67,19 @@ func mdFramework(id string) string {
 }
 
 // mdCategory is a threat's category by its name in Observer's tables (STRIDE
-// and LINDDUN carry names; the AI frameworks' ids are their names), or the id
+// and LINDDUN carry names; the OWASP LLM ids carry OWASP's name and the year of
+// the run's edition), or the id
 // as written (escaped). A framework of "" looks the id up among the base
 // frameworks' categories, which is what a waived pair needs (it names no
 // framework).
-func mdCategory(framework, id string) string {
+func mdCategory(framework, id, edition string) string {
+	if framework == FrameworkOWASPLLM {
+		// OWASP's name for the id under the run's edition, with the year; an id
+		// the edition does not list stays as the agent wrote it.
+		if en, ok := standards.LLMEntryByID(edition, id); ok {
+			return standards.LLMLabel(edition, en.ID) + " " + en.Name
+		}
+	}
 	if framework == "" || framework == FrameworkSTRIDE {
 		if c, ok := StrideCategoryByID(id); ok {
 			return c.Name
@@ -148,12 +160,12 @@ func mdItemHeading(id, title string) string {
 // mdTMThreat writes one threat.
 func mdTMThreat(w *mdWriter, t Threat, n *mdNames) {
 	w.heading(3, mdItemHeading(t.ID, t.Title))
-	w.bullet(0, "Framework: "+mdFramework(t.Framework)+"; category: "+mdCategory(t.Framework, t.Category))
+	w.bullet(0, "Framework: "+mdFramework(t.Framework)+"; category: "+mdCategory(t.Framework, t.Category, n.edition))
 	w.bullet(0, "Element: "+n.elementMD(t.Element))
 	if t.Actor != "" {
 		w.bullet(0, "Actor: "+n.label(mdKindActor, t.Actor))
 	}
-	w.bullet(0, "Rating: "+mdRating(t.Rating, t.Band, t.Score))
+	w.bullet(0, "Rating: "+mdRating(makerText[MakerAgent], t.Rating, t.Band, t.Score))
 	if t.Status != "" {
 		w.bullet(0, "Status, as the agent says: "+mdWords(t.Status))
 	}
@@ -249,7 +261,7 @@ func mdTMNoThreat(w *mdWriter, ns []NoThreat, n *mdNames) {
 	w.para("Each row is an element and category pair the agent says it considered and wrote no threat for, with its reason. Observer counts these pairs as waived, not as analysed, and did not check the reasons.")
 	rows := make([][]string, 0, len(ns))
 	for _, x := range ns {
-		rows = append(rows, []string{n.elementMD(x.Element), mdCategory("", x.Category), mdText(x.Reason)})
+		rows = append(rows, []string{n.elementMD(x.Element), mdCategory("", x.Category, n.edition), mdText(x.Reason)})
 	}
 	w.table([]string{"Element", "Category", "Reason, as the agent says"}, rows)
 }

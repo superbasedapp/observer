@@ -123,6 +123,8 @@ type scoreInput struct {
 }
 
 // buildScore is the validated wire score object (contract scores.md section 1).
+//
+//nolint:gocyclo // one validation rule per field of the wire score object (contract scores.md section 1), each refusing with its own code
 func buildScore(ctx context.Context, in scoreInput) (map[string]any, *ScoreError) {
 	n := strings.ToLower(strings.TrimSpace(in.name))
 	if !scoreNameRe.MatchString(n) {

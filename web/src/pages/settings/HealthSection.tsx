@@ -28,6 +28,7 @@ import { useApi } from "@/lib/useApi";
 import { useTileVisible } from "@/lib/useComponents";
 import { useDaemonRestart, type RestartStatus } from "@/lib/useDaemonRestart";
 import { restartCardNote } from "@/lib/restartConfirm";
+import { restartControlView } from "@/lib/restartControl";
 import { isRemoteView } from "@/lib/remote";
 import { integrityHealthRow } from "@/lib/integrity";
 import { isUpdateAvailable, useUpdateCheck } from "@/lib/version";
@@ -101,7 +102,9 @@ export function HealthSection({ icon }: { icon?: LucideIcon }) {
 // view; v1.49.2 N10).
 function DaemonCard() {
   const { restarting, error, restart } = useDaemonRestart();
-  const report = useApi<RestartStatus>(isRemoteView() ? null : "/api/admin/restart");
+  const remote = isRemoteView();
+  const report = useApi<RestartStatus>(remote ? null : "/api/admin/restart");
+  const view = restartControlView({ remote, status: report.data, pending: false, restarting });
   if (restarting) {
     return (
       <RestartOverlay
@@ -116,27 +119,32 @@ function DaemonCard() {
       icon={Server}
       sub="Restart the running daemon to load a freshly-built binary or apply saved config - without dropping to the CLI."
     >
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          variant="soft"
-          onClick={() =>
-            void restart({
-              title: "Restart the daemon now?",
-              lead: "This loads a freshly built binary and applies saved config.",
-            })
-          }
-        >
-          Restart daemon
-        </Button>
-        <span className="text-[11.5px] text-fg-3">{restartCardNote(report.data)}</span>
-      </div>
-      {error && (
-        <p className="mt-2 text-[11.5px] text-danger">
-          {/http|501|not\s|unavailable/i.test(error)
-            ? "Restart isn’t available on this dashboard - it needs the full daemon started with `observer start` (the standalone `observer dashboard` can’t re-exec itself)."
-            : `Restart failed - ${error}`}
+      {/* L-495: where this dashboard cannot restart the daemon (a remote
+          view, the standalone `observer dashboard`, a refusal of this
+          daemon), the card says why and names the command instead of a
+          button that would fail. The frame's Restart control does the same
+          on every page (lib/restartControl.ts decides both). */}
+      {view.kind === "unavailable" ? (
+        <p className="text-[11.5px] text-fg-2" data-testid="daemon-restart-unavailable">
+          {view.reason} Run <code className="font-mono text-fg-1">{view.command}</code> on the machine.
         </p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            variant="soft"
+            onClick={() =>
+              void restart({
+                title: "Restart the daemon now?",
+                lead: "This loads a freshly built binary and applies saved config.",
+              })
+            }
+          >
+            Restart daemon
+          </Button>
+          <span className="text-[11.5px] text-fg-3">{restartCardNote(report.data)}</span>
+        </div>
       )}
+      {error && <p className="mt-2 text-[11.5px] text-danger">Restart failed - {error}</p>}
     </ChartShell>
   );
 }

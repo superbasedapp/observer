@@ -8,8 +8,11 @@ import {
   destinationLabel,
   pendingProposals,
   requesterLabel,
+  keyAppText,
   sdkKeyNudge,
   sendsOnline,
+  signInBody,
+  signInNote,
   type SettingsProposal,
 } from "./sdkDestination.ts";
 
@@ -86,4 +89,30 @@ test("adminIssued reads the held key's origin; an older daemon reads as a sign-i
   assert.equal(adminIssued(d(true)), false);
   assert.equal(adminIssued(d(false, "admin_issued")), false);
   assert.equal(adminIssued(null), false);
+});
+
+// Finding AE-2: the Settings card's sign-in names the app the key is bound
+// to, the same choice as `observer sdk sign-in --app`.
+test("signInBody names one app, or none on purpose", () => {
+  assert.deepEqual(signInBody(" checkout "), { body: { app: "checkout" } });
+  assert.deepEqual(signInBody(""), { body: { app: "" } });
+  assert.deepEqual(signInBody("Checkout, checkout"), { body: { app: "Checkout, checkout" } });
+  const two = signInBody("checkout, billing");
+  assert.ok("error" in two && /one app/.test(two.error));
+  const long = signInBody("a".repeat(201));
+  assert.ok("error" in long && /200/.test(long.error));
+});
+
+test("keyAppText says which app the held key speaks for", () => {
+  const base = { signed_in: true, online: { key_origin: "sign_in" as const, bound_service: "checkout" } };
+  assert.equal(keyAppText(base), "Bound to the app checkout.");
+  assert.match(keyAppText({ ...base, online: { key_origin: "sign_in" as const, bound_service: "" } }) ?? "", /not bound to an app/);
+  assert.equal(keyAppText({ ...base, online: { key_origin: "admin_issued" as const, bound_service: "" } }), null);
+  assert.equal(keyAppText({ signed_in: false, online: {} }), null);
+});
+
+test("signInNote carries the daemon's notes after the sign-in line", () => {
+  assert.equal(signInNote([]), "Signed in: your SDK key is on this machine.");
+  assert.equal(signInNote(["Bound.", "Fix: run it."]), "Signed in: your SDK key is on this machine. Bound. Fix: run it.");
+  assert.equal(signInNote(undefined), "Signed in: your SDK key is on this machine.");
 });

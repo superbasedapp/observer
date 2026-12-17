@@ -48,4 +48,5 @@ internal/policy/rules_selfapproval.go	marker
 internal/remoteauth/argon2.go	marker
 internal/sandboxremote/vendors.go	marker
 internal/secassess/box_review.go	marker
+internal/seccloudapi/client.go	marker
 internal/statusline/segments.go	marker

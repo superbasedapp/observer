@@ -8,7 +8,19 @@ rules:
       cwe: CWE-89
     mode: taint
     pattern-sources:
-      - pattern: params
+      # The controller's params, not a local variable that happens to be
+      # named params and holds a hash the code built itself.
+      - patterns:
+          - pattern: params
+          - pattern-not-inside: |
+              params = {...}
+              ...
+          - pattern-not-inside: |
+              params = {...}.$M
+              ...
+          - pattern-not-inside: |
+              params = {...}.$M(...)
+              ...
       - pattern: cookies
       - patterns:
           - pattern: request.$ATTR
@@ -29,18 +41,87 @@ rules:
       - pattern: $M.sanitize_sql(...)
       - pattern: $M.sanitize_sql_array(...)
       - pattern: $M.sanitize_sql_like(...)
+      # The size of a collection is a number.
+      - pattern: $X.size
+      - pattern: $X.length
+      - pattern: $X.count
+      # A value read from a constant table (ORDER_CLAUSES.fetch(key)), not
+      # a database handle (DB.fetch(sql) runs SQL).
+      - patterns:
+          - pattern-either:
+              - pattern: $TABLE.fetch(...)
+              - pattern: $TABLE[...]
+          - metavariable-regex:
+              metavariable: $TABLE
+              regex: ^([A-Z]\w*::)*[A-Z][A-Z0-9_]*$
+          - metavariable-pattern:
+              metavariable: $TABLE
+              patterns:
+                - pattern-regex: \w
+                - pattern-not-regex: (?i)^([A-Z]\w*::)*(connection|conn|con|db|database|client|pg|mysql|sqlite\w*)$
+      # A value passed beside a SQL template with bind placeholders
+      # (sql_fragment("id IN (?)", ids)) is bound, not pasted.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: $F("$TPL", ..., $V, ...)
+              - pattern-inside: $R.$F("$TPL", ..., $V, ...)
+          - pattern: $V
+          - metavariable-regex:
+              metavariable: $TPL
+              regex: (?i)^.*((=|<|>|\bin|\blike|\bis|,|\(|\[)\s*\(?\s*\?|[=(,]\s*:\w+)
+      # A value in a hash is a condition value that Active Record binds
+      # (find_by(opts) with opts = { name: value }), unless the hash fills
+      # a format string ("... %{name}" % { name: value }).
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '{..., $KEY: $V, ...}'
+              - pattern-inside: '{..., $KEY => $V, ...}'
+          - pattern-not-inside: '$FMT % $H'
+          - pattern-not-inside: format(...)
+          - pattern-not-inside: sprintf(...)
+          - pattern: $V
+      # A value checked against an allow-list (ALLOWED.include?(value)) in an
+      # if or unless (a guard such as `raise ... unless
+      # SORTABLE.include?(sort)` included), in a conditional expression, or
+      # whose check result is kept in a variable: in that statement and
+      # after it the value is one of the list's entries.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '<... $LIST.include?($X) ...> ? $A : $B'
+              - pattern-inside: |
+                  if <... $LIST.include?($X) ...>
+                    ...
+                  end
+                  ...
+              - pattern-inside: |
+                  unless <... $LIST.include?($X) ...>
+                    ...
+                  end
+                  ...
+              - pattern-inside: |
+                  $OK = <... $LIST.include?($X) ...>
+                  ...
+          # A list, not a string: "a,b".include?(x) matches any substring.
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^([^"'%]|%[wiWI])
+          - pattern: $X
     pattern-sinks:
       - patterns:
           - pattern: $M.$Q($SQL, ...)
           - metavariable-regex:
               metavariable: $Q
-              regex: ^(where|not|order|reorder|group|having|joins|from|select|pluck|find_by_sql|count_by_sql|find_by|exists\?|update_all|delete_all|lock)$
-          # A bind array (["a = ?", v]), another relation (.or(where(...)))
-          # and a whole parameter hash are conditions, not SQL text.
+              regex: ^(where|not|order|reorder|group|having|joins|from|select|pluck|find_by_sql|count_by_sql|find_by|update_all|delete_all|lock)$
+          # A bind array (["a = ?", v]), a hash condition (col => v),
+          # another relation (.or(where(...))) and a whole parameter hash are
+          # conditions, not SQL text. (exists? is not a sink: Active Record
+          # reads a string there as a primary key, and other libraries'
+          # exists? methods are registry lookups.)
           - metavariable-pattern:
               metavariable: $SQL
               patterns:
                 - pattern-not: '[...]'
+                - pattern-not: '$K => $V'
                 - pattern-not: where(...)
                 - pattern-not: $R.where(...)
                 - pattern-not: params

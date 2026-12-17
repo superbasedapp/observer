@@ -39,6 +39,11 @@ type SecurityScanResult struct {
 	// SecurityScanOnlineNeedsSCALIBR), so a run is never shown as checked
 	// online when only the local databases were read.
 	Online string `json:"online,omitempty"`
+	// LeftOut are the folders inside the project the step did not scan
+	// because each is another checkout of the repository (a linked git
+	// worktree, internal/scanroot), as slash paths relative to the project;
+	// empty when there are none or the step did not run.
+	LeftOut []string `json:"left_out,omitempty"`
 	// StartedAt (RFC3339) and DurationMS are when the dashboard's job
 	// started the step and how long it ran; set by the job, not the seam.
 	StartedAt  string `json:"started_at,omitempty"`

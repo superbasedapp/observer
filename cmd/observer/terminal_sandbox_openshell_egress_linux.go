@@ -165,8 +165,16 @@ func openShellProcSocketInodes(fdDir string) map[string]bool {
 }
 
 // openShellEnsureOCSF starts the daemon's OCSF receiver for the row's
-// state dir (beside the labelled reaper, while openshell is listed).
+// state dir (beside the labelled reaper, while openshell is listed). In a
+// daemon that replaces a running one the start runs in the background and
+// this reports false: its fixed port is the predecessor's until the
+// hand-over gives it up, and the daemon's start must not wait for that
+// (daemon_listeners.go).
 func openShellEnsureOCSF(stateDir, observerDir string, logger *slog.Logger) bool {
+	if processPredecessor != nil {
+		go openShellStartOCSFReceiver(stateDir, observerDir, logger)
+		return false
+	}
 	return openShellStartOCSFReceiver(stateDir, observerDir, logger)
 }
 

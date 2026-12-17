@@ -452,7 +452,7 @@ func TestAppsOnWithADaemonWithoutTheSeam(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%v\n%s", err, out)
 			}
-			for _, want := range []string{"Restart the daemon to finish: observer service restart", "takes the proxy routes off first", "Nothing was restarted."} {
+			for _, want := range []string{"Restart the daemon to finish: observer restart", "stays connected", "Nothing was restarted."} {
 				if !strings.Contains(out, want) {
 					t.Fatalf("output lacks %q:\n%s", want, out)
 				}

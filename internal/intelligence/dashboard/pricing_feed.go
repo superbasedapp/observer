@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/orgpricing"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
@@ -45,9 +47,12 @@ func (s *Server) feedPosture(ctx context.Context) dashboardFeedPosture {
 		return dashboardFeedPosture{}
 	}
 	st := store.New(s.opts.DB)
-	// An enrolled node (or one whose enrolment cannot be read) is never on the
-	// public feed — the org rail is the authority (§C.3/D8).
-	if enr, err := st.LoadEnrolment(ctx); err != nil || enr != nil {
+	// The public feed is this node's source only where orgpricing.FeedApplies
+	// says so: a standalone node, or an individual node that declined its
+	// organization's prices (lane L-495). A node whose enrolment cannot be read
+	// is never on it.
+	enr, err := st.LoadEnrolment(ctx)
+	if err != nil || !orgpricing.FeedApplies(s.feedNode(enr)) {
 		return dashboardFeedPosture{}
 	}
 	cache, err := st.LoadPricingFeed(ctx)
@@ -73,4 +78,17 @@ func (s *Server) feedPosture(ctx context.Context) dashboardFeedPosture {
 		}
 	}
 	return out
+}
+
+// feedNode resolves orgpricing.FeedNode for this dashboard's node: enrolment
+// and tenancy from the stored enrolment, the org opt-in from the config file
+// through orgpricing.Mode. A dashboard whose config cannot be read takes the
+// config's own default for the opt-in (on), the reading the daemon would take.
+func (s *Server) feedNode(enr *store.Enrolment) orgpricing.FeedNode {
+	cfg, err := loadConfigForDashboard(s.opts.ConfigPath)
+	if err != nil {
+		cfg = config.Default()
+	}
+	fromOrg, _ := orgpricing.Mode(cfg.Guard.Budget, false)
+	return orgpricing.FeedNode{Enrolled: enr != nil, Managed: enr.IsManaged(), FromOrg: fromOrg}
 }

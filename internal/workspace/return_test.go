@@ -124,7 +124,7 @@ func TestCheckReturnedTree(t *testing.T) {
 	blob := strings.Repeat("a", 40)
 	entry := func(mode, typ, obj, p string) string { return mode + " " + typ + " " + obj + "\t" + p + "\x00" }
 	ok := entry("100644", "blob", blob, "a.txt") + entry("120000", "blob", blob, "dir/link") + entry("100755", "blob", blob, "run.sh")
-	links, err := CheckReturnedTree([]byte(ok))
+	links, err := CheckReturnedTree([]byte(ok), nil)
 	if err != nil || len(links) != 1 || links[0].Path != "dir/link" || links[0].Object != blob {
 		t.Fatalf("links %+v err %v", links, err)
 	}
@@ -135,7 +135,25 @@ func TestCheckReturnedTree(t *testing.T) {
 		"malformed":       "100644 blob\tnope\x00",
 		"bad link object": entry("120000", "blob", "zz", "l"),
 	} {
-		if _, err := CheckReturnedTree([]byte(raw)); err == nil {
+		if _, err := CheckReturnedTree([]byte(raw), nil); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	// A submodule the project already had, at the same commit, comes back;
+	// one that was added or moved does not.
+	own := ReadGitlinks([]byte(ok + entry("160000", "commit", blob, "vendor/sub")))
+	if len(own) != 1 || own["vendor/sub"] != blob {
+		t.Fatalf("own gitlinks %v", own)
+	}
+	if _, err := CheckReturnedTree([]byte(ok+entry("160000", "commit", blob, "vendor/sub")), own); err != nil {
+		t.Errorf("the project's own submodule was refused: %v", err)
+	}
+	for name, raw := range map[string]string{
+		"moved":      entry("160000", "commit", strings.Repeat("b", 40), "vendor/sub"),
+		"added":      entry("160000", "commit", blob, "vendor/other"),
+		"wrong mode": entry("100644", "commit", blob, "vendor/sub"),
+	} {
+		if _, err := CheckReturnedTree([]byte(raw), own); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

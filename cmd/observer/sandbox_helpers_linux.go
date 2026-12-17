@@ -87,7 +87,12 @@ func runSandboxHost(args []string) int {
 	// The tier variable comes from this helper's own network flags, the one
 	// tier table, for every row whose wrap runs it (R3).
 	// The layer's environment is the allow-list (WINFIX2, ledger SBX-WIN-ENV-1).
-	return runSupervisedChild(gate.argv(h.Command), localCredBoxEnv(h, sandboxHostChildEnv(os.Environ(), h)), sc.files(gate.files()), release)
+	env := localCredBoxEnv(h, sandboxHostChildEnv(os.Environ(), h))
+	if h.Record != nil {
+		// A recorded box runs inside the holder's network space (lane A3).
+		return runRecordedBox(h, gate.argv(h.Command), env, sc.files(gate.files()), recheck, matched, sc.release, gate.release)
+	}
+	return runSupervisedChild(gate.argv(h.Command), env, sc.files(gate.files()), release)
 }
 
 // startHostServices starts what the host helper owns around ANY isolation
@@ -475,6 +480,13 @@ func runGuestStagedDiff(args []string) int {
 // child and fails the helper (the re-check's refusal). extra become the
 // child's descriptors from 3 on.
 func runSupervisedChild(argv []string, env []string, extra []*os.File, postStart func(pid int) error) int {
+	return runSupervisedChildAttr(argv, env, extra, postStart, nil)
+}
+
+// runSupervisedChildAttr is runSupervisedChild with the child's process
+// attributes: nil is the parent-death SIGKILL alone; the recorded run's holder
+// (sandbox_record_host_linux.go) starts in namespaces of its own.
+func runSupervisedChildAttr(argv []string, env []string, extra []*os.File, postStart func(pid int) error, attr *syscall.SysProcAttr) int {
 	// Pdeathsig fires when the THREAD that forked the child exits; pin this
 	// goroutine to its thread for the helper's whole life.
 	runtime.LockOSThread()
@@ -491,6 +503,9 @@ func runSupervisedChild(argv []string, env []string, extra []*os.File, postStart
 	cmd.Env = env
 	cmd.ExtraFiles = extra
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	if attr != nil {
+		cmd.SysProcAttr = attr
+	}
 	if err := cmd.Start(); err != nil {
 		return helperFail("observer sandbox: start %s: %v", filepath.Base(argv[0]), err)
 	}

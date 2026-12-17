@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -252,6 +253,21 @@ func (p ReturnPlan) ListTree(sha string) Step {
 	return p.git("ls-tree", "-r", "-z", "--full-tree", sha)
 }
 
+// BaseOfReturn asks which commit of the project the returned commit builds
+// on: the newest commit it shares with the source's own HEAD. A bare return
+// has no HEAD of the developer's; its base is the commit the host read
+// before the box ran (ReturnRequest.BaseCommit), which the caller uses.
+func (p ReturnPlan) BaseOfReturn(sha string) Step { return p.git("merge-base", sha, "HEAD") }
+
+// ParseBase reads BaseOfReturn's answer ("" when the two share no commit).
+func ParseBase(out []byte) string {
+	s := strings.TrimSpace(string(out))
+	if !shaRE.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
 // ReadBlob reads one blob of the source's object store (a symlink's
 // target, already fetched and checked).
 func (p ReturnPlan) ReadBlob(oid string) Step { return p.git("cat-file", "blob", oid) }
@@ -352,12 +368,37 @@ const (
 	modeGitlink = "160000"
 )
 
+// ErrGitlink marks CheckReturnedTree's refusal of a submodule pin, so a
+// caller can say so in its own words.
+var ErrGitlink = errors.New("a gitlink names another repository, whose code was not checked")
+
+// Gitlinks are the submodule pins of one tree: path to pinned commit.
+type Gitlinks map[string]string
+
+// ReadGitlinks reads the gitlinks out of a tree listing (ListTree's
+// answer). It judges nothing: CheckReturnedTree does.
+func ReadGitlinks(nulList []byte) Gitlinks {
+	out := Gitlinks{}
+	for _, raw := range bytes.Split(nulList, []byte{0}) {
+		meta, name, ok := strings.Cut(string(raw), "\t")
+		f := strings.Fields(meta)
+		if ok && len(f) == 3 && f[0] == modeGitlink && f[1] == "commit" && shaRE.MatchString(f[2]) {
+			out[name] = f[2]
+		}
+	}
+	return out
+}
+
 // CheckReturnedTree checks every entry of the returned tree (ListTree's
-// answer): each path as CheckReturnedPaths does, a gitlink (a submodule
-// commit, which names another repository and is never part of the returned
-// objects) refused, and the symlinks returned for their targets to be read
-// and checked (CheckSymlinkTarget), at most MaxReturnSymlinks of them.
-func CheckReturnedTree(nulList []byte) ([]TreeEntry, error) {
+// answer): each path as CheckReturnedPaths does, and the symlinks returned
+// for their targets to be read and checked (CheckSymlinkTarget), at most
+// MaxReturnSymlinks of them. A gitlink (a submodule commit, which names
+// another repository and is never part of the returned objects) is refused
+// unless own holds the same commit at the same path: own is what the
+// project itself had at the commit the copy was made from (BaseOfReturn),
+// so a run in a project with submodules comes back, and a run that adds a
+// submodule or moves one to another commit does not.
+func CheckReturnedTree(nulList []byte, own Gitlinks) ([]TreeEntry, error) {
 	n := 0
 	var links []TreeEntry
 	for _, raw := range bytes.Split(nulList, []byte{0}) {
@@ -379,7 +420,10 @@ func CheckReturnedTree(nulList []byte) ([]TreeEntry, error) {
 		}
 		switch {
 		case e.Mode == modeGitlink || e.Type == "commit":
-			return nil, fmt.Errorf("workspace: returned path %q is a gitlink (a submodule commit of another repository); a returned tree may not carry one", e.Path)
+			if e.Mode == modeGitlink && e.Type == "commit" && own[e.Path] == e.Object && shaRE.MatchString(e.Object) {
+				continue
+			}
+			return nil, fmt.Errorf("workspace: the run added the submodule %q or moved it to another commit (%w), which a return may not do", e.Path, ErrGitlink)
 		case e.Mode == modeSymlink:
 			if !shaRE.MatchString(e.Object) {
 				return nil, fmt.Errorf("workspace: returned symlink %q names object %q", e.Path, e.Object)

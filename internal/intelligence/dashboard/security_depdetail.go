@@ -3,6 +3,7 @@
 package dashboard
 
 import (
+	"context"
 	"fmt"
 	"sync"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/secdepdetail"
 	"github.com/marmutapp/superbased-observer/internal/secdepdetail/projectfs"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
+	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
 // security_depdetail.go is the dependency block of the Code security
@@ -48,6 +50,74 @@ type securityDependencyJS struct {
 	SuggestedVersion string                  `json:"suggested_version,omitempty"`
 	AdvisorySource   string                  `json:"advisory_source"`
 	Advisories       []securityDepAdvisoryJS `json:"advisories,omitempty"`
+	// PackageFix says why SuggestedVersion is the version to take: it
+	// clears this finding and every other known advisory of the package
+	// (the other open findings and the local database), and what the
+	// version that fixes only this finding would leave.
+	PackageFix *securityDepPackageFixJS `json:"package_fix,omitempty"`
+	// ranges are every known advisory's affected ranges (Try this
+	// upgrade's indirect choices refuse a version in any of them).
+	ranges []secdepdetail.Range
+}
+
+// securityDepPackageFixJS is the drawer's package-wide pick.
+type securityDepPackageFixJS struct {
+	Words    string   `json:"words,omitempty"`
+	ThisOnly string   `json:"this_only,omitempty"`
+	Clears   []string `json:"clears,omitempty"`
+	Stays    []string `json:"stays,omitempty"`
+	// Checked says the local database was read for the package's other
+	// advisories.
+	Checked bool `json:"checked"`
+}
+
+// securityDepReads are the local reads one dependency detail uses: an OSV
+// record by id, the record ids that name a package, and the other open
+// findings of the same package and version in the same project.
+type securityDepReads struct {
+	record func(eco, id string) ([]byte, error)
+	pkg    func(eco, name string) ([]string, error)
+	others []secdepdetail.OtherFinding
+}
+
+// securityDepReadsOf is the server's local reads (others are per finding:
+// securityOtherPackageFindings).
+func (s *Server) securityDepReadsOf() securityDepReads {
+	return securityDepReads{record: s.securityOSVLookup(), pkg: s.securityOSVPackageLookup()}
+}
+
+// maxOtherPackageFindings caps the other findings of one package read for
+// one pick.
+const maxOtherPackageFindings = 50
+
+// securityOtherPackageFindings lists the other open findings of the package
+// and version f names in f's project, each with the advisory ids it names:
+// the suggested version must clear them too (ejs 2.7.4 with two open
+// findings, fixed in 3.1.7 and 3.1.10, takes 3.1.10).
+func securityOtherPackageFindings(ctx context.Context, st *store.Store, f secfinding.Finding, evidence string) []secdepdetail.OtherFinding {
+	p, ok := secdepdetail.ParsePackage(string(f.Category), evidence)
+	if !ok || f.Project.RootHash == "" {
+		return nil
+	}
+	got, err := st.ListSecFindings(ctx, store.SecFindingFilter{
+		ProjectRootHash: f.Project.RootHash, Status: policy.FindingStatusOpen,
+		Categories: []string{string(policy.FindingVulnerableDependency)},
+		Ecosystems: []string{p.Ecosystem}, Package: p.String(), Limit: maxOtherPackageFindings + 1,
+	})
+	if err != nil {
+		return nil
+	}
+	var out []secdepdetail.OtherFinding
+	for _, o := range got {
+		if o.ID == f.ID {
+			continue
+		}
+		out = append(out, secdepdetail.OtherFinding{ID: o.ID, AdvisoryIDs: secdepdetail.AdvisoryIDs(o.Rule.ID, o.Message)})
+		if len(out) == maxOtherPackageFindings {
+			break
+		}
+	}
+	return out
 }
 
 type securityDepLocationJS struct {
@@ -110,13 +180,14 @@ func securityDependencyPackage(f secfinding.Finding, evidence string) (pkg, eco 
 // dependency finding (nil for any other finding, or one whose evidence
 // names no package). root is the project's root path ("" when the
 // projects row is gone: the location is then unreadable).
-func securityDependencyDetail(f secfinding.Finding, evidence, root string, lookup func(eco, id string) ([]byte, error)) *securityDependencyJS {
+func securityDependencyDetail(f secfinding.Finding, evidence, root string, reads securityDepReads) *securityDependencyJS {
 	if f.Category != policy.FindingVulnerableDependency {
 		return nil
 	}
 	in := secdepdetail.Input{
 		Category: string(f.Category), Evidence: evidence, RuleID: f.Rule.ID, Message: f.Message,
-		RelPath: f.Location.RelPath, LookupRecord: lookup,
+		RelPath: f.Location.RelPath, LookupRecord: reads.record,
+		LookupPackage: reads.pkg, OtherFindings: reads.others,
 		CleanLine: func(s string) string { return depLineScrubber().String(s) },
 	}
 	if root != "" {
@@ -130,9 +201,13 @@ func securityDependencyDetail(f secfinding.Finding, evidence, root string, looku
 }
 
 // securityDependencyFixHint is the drawer's fix hint when one upgrade is
-// clear.
+// clear, with why that version when another would fix only this finding.
 func securityDependencyFixHint(d *securityDependencyJS) string {
-	return fmt.Sprintf("Upgrade %s from %s to %s or later, then regenerate the lockfile.", d.Name, d.Version, d.SuggestedVersion)
+	hint := fmt.Sprintf("Upgrade %s from %s to %s or later, then regenerate the lockfile.", d.Name, d.Version, d.SuggestedVersion)
+	if d.PackageFix != nil && d.PackageFix.Words != "" {
+		hint += " " + d.PackageFix.Words
+	}
+	return hint
 }
 
 func securityDependencyJSOf(d secdepdetail.Detail) *securityDependencyJS {
@@ -144,6 +219,10 @@ func securityDependencyJSOf(d secdepdetail.Detail) *securityDependencyJS {
 			StartLine: d.Location.StartLine, EndLine: d.Location.EndLine,
 		},
 		FixedVersions: d.FixedVersions, SuggestedVersion: d.SuggestedVersion, AdvisorySource: d.AdvisorySource,
+	}
+	if pf := d.PackageFix; pf != nil {
+		out.ranges = pf.Ranges
+		out.PackageFix = &securityDepPackageFixJS{Words: pf.Words, ThisOnly: pf.ThisOnly, Clears: pf.Clears, Stays: pf.Stays, Checked: pf.Checked}
 	}
 	for _, l := range d.Location.Context {
 		out.Location.Context = append(out.Location.Context, securityDepContextJS{Line: l.Number, Text: l.Text, Match: l.Match})

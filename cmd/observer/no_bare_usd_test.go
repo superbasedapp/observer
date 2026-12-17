@@ -107,7 +107,8 @@ var noBareUSDAllow = map[string]noBareUSDEntry{
 		"BudgetReasonWithoutDollars / CostConditionReasonWithoutDollars render the token view."},
 	"internal/policy/rules_selfapproval.go": {reason: "not money: the guard reads a PowerShell splat (@rest) as the " +
 		"variable it names ($rest)."},
-	"internal/remoteauth/argon2.go": {reason: "not money: the PHC string format ($argon2id$...)."},
+	"internal/remoteauth/argon2.go":  {reason: "not money: the PHC string format ($argon2id$...)."},
+	"internal/seccloudapi/client.go": {reason: "not money: OVHcloud's request signature, the string \"$1$\" and a hex SHA-1."},
 	"internal/sandboxremote/vendors.go": {reason: "a remote sandbox vendor's compute list price for box-minutes, " +
 		"labelled an estimate; it is not model spend, so the token display has nothing to re-denominate it into."},
 	"internal/statusline/segments.go": {reason: "the statusline tile renders TodayTokens / SessionTokens under the " +

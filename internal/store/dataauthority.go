@@ -153,3 +153,44 @@ func (s *Store) EligibleForPersonalCloud(ctx context.Context, sessionID string) 
 	}
 	return c.EligibleForPersonalEnrichment(), nil
 }
+
+// ProjectCodeAuthority is who owns the code of the project at root, for a
+// model call that sends that code (Code security sorting, lane S4; rule
+// JUDGE-1): org when this node is enrolled now or any of the project's
+// sessions was captured while enrolled; unknown ("") when the enrolment
+// cannot be read, a read fails, or any of the project's sessions has no
+// stamp; personal otherwise (a node that is not enrolled, with every
+// session of the project stamped personal, or none yet).
+func (s *Store) ProjectCodeAuthority(ctx context.Context, root string) dataauthority.Authority {
+	state, ok := s.resolveEnrolment(ctx)
+	if !ok {
+		return ""
+	}
+	if state.Enrolled {
+		return dataauthority.AuthorityOrg
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT COALESCE(s.authority, '') FROM sessions s
+		JOIN projects p ON p.id = s.project_id WHERE p.root_path = ?`, root)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = rows.Close() }()
+	out := dataauthority.AuthorityPersonal
+	for rows.Next() {
+		var a string
+		if rows.Scan(&a) != nil {
+			return ""
+		}
+		switch dataauthority.Authority(a) {
+		case dataauthority.AuthorityOrg:
+			return dataauthority.AuthorityOrg
+		case dataauthority.AuthorityPersonal:
+		default:
+			out = ""
+		}
+	}
+	if rows.Err() != nil {
+		return ""
+	}
+	return out
+}

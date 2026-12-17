@@ -51,7 +51,7 @@ func TestEngineSignRefusesAMissingPlatform(t *testing.T) {
 		files = append(files, engineEntryFile(t, in, p, i))
 	}
 	opts := func(entries []string) engineOptions {
-		return engineOptions{Entries: entries, Out: t.TempDir(), ManifestVersion: 1, Epoch: 1, Issued: time.Now().UTC().Add(-time.Minute), Validity: 30 * 24 * time.Hour, Key: priv}
+		return engineOptions{Entries: entries, Out: t.TempDir(), ManifestVersion: 1, Epoch: 1, Issued: time.Now().UTC().Add(-time.Minute), Validity: 30 * 24 * time.Hour, Key: priv, ManifestOnly: true}
 	}
 	if _, err := buildEngineManifest(opts(files[:1])); err == nil || !strings.Contains(err.Error(), "no Opengrep pin") {
 		t.Fatalf("a one-platform manifest: %v", err)
@@ -62,6 +62,12 @@ func TestEngineSignRefusesAMissingPlatform(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(o.Out, string(content.Engine), "manifest.json")); err != nil {
 		t.Fatalf("no manifest written: %v", err)
+	}
+	// Lane S1b: the bytes the feed serves must sit beside the manifest.
+	o = opts(files)
+	o.ManifestOnly = false
+	if _, err := buildEngineManifest(o); err == nil || !strings.Contains(err.Error(), "not beside the manifest") {
+		t.Fatalf("a manifest without its bytes: %v", err)
 	}
 	r := opts(files[:1])
 	r.Revocation = true

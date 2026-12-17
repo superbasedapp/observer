@@ -70,6 +70,9 @@ type FixInput struct {
 	// Drift lists project files whose content differs now from when the
 	// references were checked (Observer's own list, paths of the project).
 	Drift []string
+	// LLMEdition is the OWASP LLM Top 10 edition the run's ids are numbered by
+	// (the run's stamp; "" reads as 2025).
+	LLMEdition string
 	// DriftUnread is true when Observer could not re-read some of the cited
 	// files (an error, or a read budget that ran out). It is said in the
 	// dialog's notes only, never in the prompt, so the prompt (and its digest)
@@ -137,12 +140,12 @@ type fixItem struct {
 }
 
 // threatItem resolves a threat. Only closed or grammar-checked values are kept.
-func threatItem(t Threat) fixItem {
+func threatItem(t Threat, edition string) fixItem {
 	it := fixItem{kind: FixItemThreat, id: t.ID, band: t.Band, rating: t.Rating, cwe: t.CWE}
 	if BandRank(it.band) == 0 {
 		it.band = BandOf(t.Rating)
 	}
-	it.class, it.hasCls = fixThreatClass(t.Framework, t.Category)
+	it.class, it.hasCls = fixThreatClass(t.Framework, t.Category, edition)
 	if EnumElementKind.Has(t.Element.Kind) && ValidItemID(t.Element.ID) {
 		it.element = t.Element.Kind + " " + t.Element.ID
 	}
@@ -166,7 +169,7 @@ func findingItem(f PTFinding) fixItem {
 }
 
 // fixThreatClass names a threat's class from the framework and category tables.
-func fixThreatClass(framework, category string) (FixClass, bool) {
+func fixThreatClass(framework, category, edition string) (FixClass, bool) {
 	switch framework {
 	case FrameworkSTRIDE:
 		if c, ok := StrideCategoryByID(category); ok {
@@ -177,7 +180,7 @@ func fixThreatClass(framework, category string) (FixClass, bool) {
 			return FixClass{Name: "LINDDUN, " + c.Name, Question: c.Question}, true
 		}
 	case FrameworkOWASPLLM, FrameworkOWASPAgentic:
-		return aiClassByCategory(category)
+		return aiClassByCategory(category, edition)
 	}
 	return FixClass{}, false
 }
@@ -188,7 +191,7 @@ func findFixItem(in FixInput) (fixItem, error) {
 	case in.TM != nil:
 		for _, t := range in.TM.Threats {
 			if t.ID == in.Item {
-				return threatItem(t), nil
+				return threatItem(t, in.LLMEdition), nil
 			}
 		}
 		return fixItem{}, ErrFixUnknownItem

@@ -86,7 +86,7 @@ func runPricingAutoSync(ctx context.Context, cfg config.Config, out, errOut io.W
 		hours = 24 // D2 default; never a zero-interval busy loop.
 	}
 	interval := time.Duration(hours) * time.Hour
-	fmt.Fprintf(out, "  pricing feed auto-sync → every %s (in-process; re-prices the live daemon; standalone nodes only - refuses when enrolled)\n", interval)
+	fmt.Fprintf(out, "  pricing feed auto-sync → every %s (in-process; re-prices the live daemon; skipped where the organization supplies the prices)\n", interval)
 	pricingAutoSyncLoop(ctx, cfg, interval, errOut, tick)
 }
 
@@ -143,7 +143,7 @@ func pricingAutoSyncOnce(ctx context.Context, cfg config.Config, opts pricingfee
 	if opts.URL == "" {
 		opts.URL = cfg.Pricing.Feed.URL
 	}
-	res, err := runPricingSync(ctx, st, enr != nil, opts)
+	res, err := runPricingSync(ctx, st, pricingFeedNode(cfg, enr), opts)
 	if ctx.Err() != nil {
 		return // shutdown raced the sync; its error, if any, is shutdown noise.
 	}
@@ -154,7 +154,13 @@ func pricingAutoSyncOnce(ctx context.Context, cfg config.Config, opts pricingfee
 	if !res.Applied {
 		return // refusal / 304 / enrolled — the cache is unchanged, nothing to re-price.
 	}
+	applyStoredPriceListLive(ctx, cfg, st)
+}
 
+// applyStoredPriceListLive puts a price list just persisted into this
+// process's live state: the auto-sync tick and the dashboard's Check now both
+// call it after an applied sync.
+func applyStoredPriceListLive(ctx context.Context, cfg config.Config, st *store.Store) {
 	// Re-compose the min-cacheable registry from the feed cache JUST persisted
 	// (review finding 8). The published min_cacheable_tokens rides in the same
 	// envelope as the rates, so a running daemon that re-priced on this tick but

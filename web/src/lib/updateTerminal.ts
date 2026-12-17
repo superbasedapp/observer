@@ -39,4 +39,4 @@ export function updateTerminalView(
 // closes: the update replaces the binary on disk, and the running daemon
 // keeps the old one until it restarts.
 export const UPDATE_TERMINAL_RESTART_NOTE =
-  "The update replaces the observer binary on disk. This daemon keeps running the old version until it restarts: use Restart daemon at the top of this page once the command has finished.";
+  "The update replaces the observer binary on disk. This daemon keeps running the old version until it restarts: once the command has finished, use Restart in the top bar or Restart daemon at the top of this page, or run observer restart.";

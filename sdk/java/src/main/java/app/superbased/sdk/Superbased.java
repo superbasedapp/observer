@@ -60,7 +60,7 @@ import java.util.function.Supplier;
  */
 public final class Superbased {
   /** The SDK version. */
-  public static final String VERSION = "0.5.0";
+  public static final String VERSION = "0.6.0";
 
   static final String TRACER_NAME = "superbased_sdk";
   static final String SDK_MARKER = "superbased-java";
@@ -113,6 +113,7 @@ public final class Superbased {
     InitOptions o = opts == null ? InitOptions.defaults() : opts;
     Map<String, String> env = Env.snapshot();
     Settings s = Settings.resolve(env, o);
+    CollectorSettings cs = CollectorSettings.resolve(env, o);
     Destination.Plan p = Destination.resolve(s, env, o.destination, o.endpoint, o.headers, o.apiKey != null);
     if (o.sampleRate == null) {
       String bad = Settings.samplingEnvProblem(env);
@@ -134,6 +135,7 @@ public final class Superbased {
       Map<String, Object> identity = s.identity(SDK_MARKER);
       SAMPLER.set(s.sampleRate, s.sampleParentBased);
       String key = configKey(s, p, o, identity);
+      Collectors.configure(cs, s, p, o, identity, shutdownTimeout);
 
       if (processor != null && processor.delegate() != null && key.equals(configKey)) {
         processor.pipeline = makePipeline(s, o, ownedProvider != null);
@@ -235,6 +237,11 @@ public final class Superbased {
   private static SpanProcessor buildDelegate(Settings s, Destination.Plan p, InitOptions o, Export.SwitchableProcessor owner) {
     List<SpanProcessor> procs = new ArrayList<>();
     boolean ownExporter = false;
+    List<String> addresses = new ArrayList<>();
+    for (Destination.Target t : p.exporters) {
+      addresses.add(t.endpoint);
+    }
+    Export.noteExportAddresses(addresses);
     for (Destination.Target t : p.exporters) {
       SpanExporter inner = null;
       if (o.exporters != null) {
@@ -251,7 +258,7 @@ public final class Superbased {
         inner = b.build();
         ownExporter = true;
       }
-      procs.add(BatchSpanProcessor.builder(new Export.CountingExporter(inner, owner, t.name)).build());
+      procs.add(BatchSpanProcessor.builder(new Export.CountingExporter(inner, owner, t.name, p.credentialSource)).build());
     }
     if (ownExporter) {
       Export.installLogCapture(s.quiet);
@@ -331,12 +338,14 @@ public final class Superbased {
    * throws. Call at the end of a serverless handler.
    */
   public static boolean flush(Duration timeout) {
+    Duration t = timeout == null ? shutdownTimeout : timeout;
+    boolean collectors = Collectors.flush(t);
     Export.SwitchableProcessor proc = processor;
     if (proc == null || proc.delegate() == null) {
-      return true;
+      return collectors;
     }
     try {
-      return Export.flushBounded(proc, timeout == null ? shutdownTimeout : timeout);
+      return Export.flushBounded(proc, t) && collectors;
     } catch (RuntimeException e) {
       return false;
     }
@@ -355,6 +364,9 @@ public final class Superbased {
   public static boolean shutdown(Duration timeout) {
     // Settle the app's token-budget slices at what was spent (ai-apps-seam 2.3).
     AdmitRoute.release();
+    // Logs and runtime metrics first: the drop summary goes out once more, and
+    // the JUL handler and the uncaught-exception hook come off.
+    Collectors.shutdown(timeout == null ? shutdownTimeout : timeout);
     SpanProcessor old;
     synchronized (LOCK) {
       Export.SwitchableProcessor proc = processor;
@@ -419,6 +431,7 @@ public final class Superbased {
     out.putAll(Pipeline.COUNTERS.snapshot());
     out.putAll(Admit.snapshot());
     out.putAll(PlanRefusalException.snapshot());
+    out.putAll(Collectors.snapshot());
     Export.SwitchableProcessor proc = processor;
     out.put("mode", mode);
     out.put("initialized", proc != null && proc.delegate() != null);
@@ -435,7 +448,11 @@ public final class Superbased {
       out.put("sdk_file", new LinkedHashMap<>(Map.of("path", "", "state", SdkFile.NOT_READ, "reason", "")));
     }
     String mw = modeWarning;
+    List<String> extraWarnings = new ArrayList<>(Collectors.warnings());
     if (!mw.isEmpty()) {
+      extraWarnings.add(mw);
+    }
+    if (!extraWarnings.isEmpty()) {
       List<String> ws = new ArrayList<>();
       Object have = out.get("warnings");
       if (have instanceof List) {
@@ -443,8 +460,20 @@ public final class Superbased {
           ws.add(String.valueOf(w));
         }
       }
-      ws.add(mw);
+      ws.addAll(extraWarnings);
       out.put("warnings", ws);
+    }
+    List<String> extraNotes = Collectors.notes();
+    if (!extraNotes.isEmpty()) {
+      List<String> ns = new ArrayList<>();
+      Object have = out.get("notes");
+      if (have instanceof List) {
+        for (Object n : (List<?>) have) {
+          ns.add(String.valueOf(n));
+        }
+      }
+      ns.addAll(extraNotes);
+      out.put("notes", ns);
     }
     return out;
   }
@@ -844,6 +873,7 @@ public final class Superbased {
     Spans.resetForTests();
     Scores.resetForTests();
     TraceCost.resetForTests();
+    Collectors.resetForTests();
     Http.transport = Http.JDK;
   }
 

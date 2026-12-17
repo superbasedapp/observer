@@ -8,6 +8,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/dashauth"
 )
 
 // daemon_handoff.go is the CLI's one seam for "hand this work to the running
@@ -42,12 +43,22 @@ type daemonTarget struct {
 	Match dashapi.DBMatch
 	// Reason is the handoff table's reason, for a note.
 	Reason string
+	// ClientToken is the dashboard client token this CLI holds
+	// ([dashboard].client_token_file, read read-only; "" when absent), sent
+	// in dashauth.HeaderName on every request (security ledger PSA-1). The
+	// daemon requires it for a write only while
+	// [dashboard].require_client_token is on and ignores it otherwise.
+	ClientToken string
 }
 
-// setDBIdentity names the CLI's database on req.
-func (t daemonTarget) setDBIdentity(req *http.Request) {
+// identify names the CLI's database on req and sends the dashboard client
+// token when the CLI holds one.
+func (t daemonTarget) identify(req *http.Request) {
 	if t.DBIdentity != "" {
 		req.Header.Set(dashapi.DBIdentityRequestHeader, t.DBIdentity)
+	}
+	if t.ClientToken != "" {
+		req.Header.Set(dashauth.HeaderName, t.ClientToken)
 	}
 }
 
@@ -60,7 +71,9 @@ var resolveDaemonHandoff = func(ctx context.Context, configPath string) daemonTa
 		// default address.
 		return daemonTarget{Base: "http://" + daemonDashboardAddr(configPath), Reason: "the config could not be loaded"}
 	}
-	return daemonHandoffFor(ctx, cfg.Observer.DBPath, daemonDashboardAddrFor(cfg))
+	t := daemonHandoffFor(ctx, cfg.Observer.DBPath, daemonDashboardAddrFor(cfg))
+	t.ClientToken = cliDashboardClientToken(cfg.Dashboard)
+	return t
 }
 
 // daemonHandoffFor resolves the daemon at addr for the database at dbPath:

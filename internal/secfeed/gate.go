@@ -42,7 +42,17 @@ type GateInput struct {
 	// says. The Asker's side classifies again with its own configuration
 	// (the daemon answers a private name with OnlineAnswer.Private, never
 	// sending it anywhere).
-	Public         Classifier
+	Public Classifier
+	// Configured is used only when Public is nil (the install's project
+	// folder is not known: a hook event with no working directory, a dry
+	// run with no folder). Such a scope still sends nothing online, but the
+	// offline near-miss check runs for every name except one this
+	// classifier (the configuration the node can read without the folder:
+	// the user and machine files, and any directory the scope does name)
+	// calls private. nil marks no name private (lane sec-install-gate item
+	// 2: before, a missing folder made every name private and switched the
+	// near-miss check off, so `npm install loadsh` passed).
+	Configured     Classifier
 	Index          *Index
 	IndexFreshness content.Freshness
 	Cache          CacheLookup
@@ -78,10 +88,11 @@ func Gate(ctx context.Context, in GateInput) []policy.InstallCheck {
 		if !s.Invalid {
 			d.Offline = in.Index.Lookup(s.Eco, s.Name, s.Version)
 			d.Private = s.Private || in.Public == nil || !in.Public(s)
+			d.NoFolder = in.Public == nil && !s.Private && (in.Configured == nil || in.Configured(s))
 		}
 		online := !s.Invalid && !d.Private
 		items[i].in = d
-		if !online || d.Offline.Malicious || d.Offline.Popular {
+		if !online || d.Offline.Malicious || (d.Offline.Popular && !AskPopular(in.Index, s.Version)) {
 			continue
 		}
 		if in.Cache != nil {
@@ -125,6 +136,17 @@ func Gate(ctx context.Context, in GateInput) []policy.InstallCheck {
 		out = append(out, tooManyCheck(in.Ask != nil))
 	}
 	return out
+}
+
+// AskPopular reports whether a popular name is asked about online too. A
+// popular name needs no online check to exist or to be old enough, but a
+// hijacked release is always a version of a popular package, and only the
+// hijacked-versions list knows it offline. So while that list is not
+// installed, an install that names its version is asked about. One with no
+// version is not: OSV answers it with every version's reports. A slow or
+// failed answer leaves the popular verdict as it was (decideTable).
+func AskPopular(ix *Index, version string) bool {
+	return version != "" && (ix == nil || !ix.HasHijacked)
 }
 
 // capSpecs drops repeated specs and, when more than

@@ -132,7 +132,13 @@ type SafetyFacts struct {
 	// Mask: the sandbox hides the workspace's secret files for the run (the
 	// effective workspace_secret_mode is mask, decision D32).
 	Mask bool
+	// Several: the run tests several addresses (lane A7), so the rule that names
+	// the target address says addresses.
+	Several bool
 }
+
+// severalTargetOnlyRule is the target_only rule for a run of several addresses.
+const severalTargetOnlyRule = "Send requests to the target addresses only: no other host, port or address."
 
 // maskedSafety is the table of Observer cells a row has when the workspace
 // secret mask is in force; a row not in it is the same with or without the mask.
@@ -154,6 +160,13 @@ var maskedSafety = map[string]struct {
 // mask holds. The shared SafetyRows is never changed.
 func SafetyRowsWith(f SafetyFacts) []SafetyRow {
 	out := SafetyRowsFor(f.Helper)
+	if f.Several {
+		for i := range out {
+			if out[i].ID == "target_only" {
+				out[i].Rule = severalTargetOnlyRule
+			}
+		}
+	}
 	if !f.Mask {
 		return out
 	}

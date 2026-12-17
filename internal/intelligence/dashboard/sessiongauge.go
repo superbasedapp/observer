@@ -39,8 +39,8 @@ type windowCache struct {
 //     including for a model the org's price book does not carry;
 //  2. the economics.context_window_tokens of the node's own persisted
 //     pricing feed (store.LoadPricingFeed, agent migration 113), which a
-//     STANDALONE node accepts (an enrolled node ignores the public feed,
-//     orgpricing.FeedApplies, so its stored feed is at most stale);
+//     node the public feed applies to accepts (orgpricing.FeedApplies; on
+//     any other node its stored feed is at most stale);
 //  3. the compiled Tokenomics snapshot's windows (the seed rung).
 //
 // The composition is store.LoadModelContextWindows, the one owner the

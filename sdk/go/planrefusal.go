@@ -282,6 +282,24 @@ func (w *withPlanRefusal) Unwrap() []error { return []error{w.err, w.refusal} }
 // (429, 502, 503, 504) names none.
 var exportStatusRe = regexp.MustCompile(`\b([1-5][0-9][0-9]) [^():]*\($`)
 
+// exportErrorStatus is the HTTP status a failed OTLP export's error names,
+// read as planRefusalInExportError reads it; 0 when it names none.
+func exportErrorStatus(err error) int {
+	if err == nil {
+		return 0
+	}
+	text := err.Error()
+	i := strings.Index(text, "body: ")
+	if i < 0 {
+		return 0
+	}
+	if m := exportStatusRe.FindStringSubmatch(text[:i]); m != nil {
+		status, _ := strconv.Atoi(m[1])
+		return status
+	}
+	return 0
+}
+
 // planRefusalInExportError reads the plan refusal in a failed OTLP export's
 // error: otlptracehttp puts the answer's body in its error text
 // ("body: {...}") but keeps neither the headers nor, for a retried status,

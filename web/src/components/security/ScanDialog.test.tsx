@@ -135,3 +135,32 @@ test("no online check on the node: no option", () => {
   const html = renderToStaticMarkup(<ScanDialog open onClose={() => {}} scan={withOnline(undefined)} projects={PROJECTS} />);
   assert.doesNotMatch(html, /Also check online/);
 });
+
+// Scanners nobody can set up here (audit P3-10): the organization blocks the
+// install on this managed machine, so they are not offered one by one with a
+// "Set up" that leads nowhere; one line folds them, its "Why?" says why.
+
+test("scanners the organization keeps off this machine fold into one line, with no set-up offer", () => {
+  const BLOCK =
+    "is not installed: your organization manages this machine, so scanner engines come only from the organization's server. That server provides no scanner mirror, so nothing is installed (managed_node_uses_org_mirror)";
+  const steps: ScanStep[] = [
+    { id: "history", label: "Secrets", ready: true },
+    { id: "deps", label: "Dependencies (OSV)", ready: true },
+    { id: "code", label: "Code rules", ready: false, reason: `Opengrep ${BLOCK}` },
+    { id: "iac.trivy", label: "IaC (Trivy)", ready: false, reason: `Trivy ${BLOCK}` },
+    { id: "iac.kics", label: "IaC (KICS)", ready: false, reason: "not_installed" },
+  ];
+  const html = renderToStaticMarkup(
+    <ScanDialog open onClose={() => {}} scan={stub({ view: { confirm_token: "t", steps, job: null } })} projects={PROJECTS} onOpenScanners={() => {}} />,
+  );
+  assert.match(html, /data-testid="scan-dialog-unavailable"/);
+  assert.match(html, /3 scanners are not available on this managed machine/);
+  assert.match(html, /Why\?/);
+  assert.match(html, /Code rules<\/span>: Opengrep cannot be installed on this managed machine: your organization provides no scanner mirror/);
+  // Not offered one by one, and no set-up link for them.
+  assert.doesNotMatch(html, /aria-describedby="scan-step-code"/);
+  assert.doesNotMatch(html, /aria-describedby="scan-step-iac\.kics"/);
+  assert.doesNotMatch(html, /Set up in Scanners/);
+  assert.doesNotMatch(html, /\(managed_node_uses_org_mirror\)/);
+  assert.match(html, /Scan 2 projects with 2 scanners/);
+});

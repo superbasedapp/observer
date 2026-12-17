@@ -144,8 +144,9 @@ func depsManifestRun(configPath, root, sha string, scope policy.FindingScope, di
 		dir := filepath.Join(root, filepath.Dir(filepath.FromSlash(d.Path)))
 		chain, ok := depsDirChain(dir, root)
 		scopeOf := secfeed.Scope{ProjectRoot: root, Dirs: chain, Unknown: !ok}
+		pub, conf := depsClassifiers(scopeOf)
 		checks := secfeed.Gate(context.Background(), secfeed.GateInput{
-			Specs: specs, Index: ix, IndexFreshness: fresh, Public: depsClassifier(scopeOf), Cache: cache,
+			Specs: specs, Index: ix, IndexFreshness: fresh, Public: pub, Configured: conf, Cache: cache,
 			MinAge: depsDefaultMinAge, Now: now,
 		})
 		for _, c := range checks {

@@ -67,6 +67,7 @@ import { CodeIntelCard } from "./settings/CodeIntelCard";
 import { ToolProfilesCard } from "./settings/ToolProfilesCard";
 import { ProjectProfilesCard } from "./settings/ProjectProfilesCard";
 import { RepriceCard } from "./settings/RepriceCard";
+import { PricesInUseCard } from "./settings/PricesInUseCard";
 import { ConnectedToolsSection } from "./settings/ConnectedToolsSection";
 import { OrgIntelSection } from "./settings/OrgIntelSection";
 import { OrgDigestsCard } from "@/components/OrgDigestsCard";
@@ -265,11 +266,11 @@ const SECTIONS: SectionDef[] = [
     icon: Coins,
     about: {
       summary:
-        "Per-model pricing overrides. The cost engine ships with baked-in defaults for every common Anthropic / OpenAI / xAI model; overrides let you correct a contract rate or add a new SKU before observer's defaults catch up.",
+        "Where this machine's prices come from (the public price list, your organization's list, or the prices built into this version), the price in use for each model, and prices of your own. Your own price for a model always wins over the price list; on a managed machine whose organization enforces its prices, the organization's own price for a model wins over yours.",
       whenModified:
-        "Custom contract rates, or a new SKU lands before observer's defaults catch up. Hot-reloaded - no restart needed.",
+        "Your contract rate differs from the list price, or you use a model the price list does not name yet. Takes effect at once, with no restart.",
       behavior:
-        "Save writes ~/.observer/config.toml + a .bak of the prior version. The cost engine swaps the active pricing table atomically on save - no restart, no daemon bounce.",
+        "Save writes ~/.observer/config.toml and a .bak of the prior version, and the new prices apply at once to new activity. Costs already stored keep the price they were counted at until you re-price them (Re-price stored costs, at the end of this section).",
     },
   },
   {
@@ -880,6 +881,7 @@ export function SettingsPage() {
                   <ComponentsSetupCard />
                 </div>
               )}
+              {active === "pricing" && <PricesInUseCard refreshKey={config.data?.config_etag} />}
               {active === "pricing" && (
                 <PricingSection
                   config={config.data}
@@ -1245,9 +1247,9 @@ function PricingSection({
 
   return (
     <ChartShell
-      title="Pricing overrides"
+      title="Your own prices"
       icon={sectionIcon("pricing")}
-      sub="Per-million-token rates that shadow the baked-in defaults. Save triggers an in-place cost engine reload - Cost / Analysis / Session-detail pages reflect the new rates on next query (no daemon restart)."
+      sub="Your own per-million-token rates. Your own price for a model always wins over the price list and the built-in prices; on a managed machine whose organization enforces its prices, the organization's own price for a model wins over yours. Save applies them at once to new activity, with no restart."
       right={
         <div className="flex flex-wrap items-center gap-2 text-[11px]">
           {save.state === "ok" && (
@@ -1260,16 +1262,16 @@ function PricingSection({
               </span>
             </Tooltip>
           )}
-          <Tooltip content="Jump to baked-in defaults">
+          <Tooltip content="Show the prices built into this version">
             <Button
               size="sm"
               onClick={() => setShowDefaults((v) => !v)}
               className="!rounded-pill"
             >
-              Baked-in defaults · {defaultKeys.length}
+              Built-in prices · {defaultKeys.length}
             </Button>
           </Tooltip>
-          <Tooltip content="Pick a default model and add a pricing override">
+          <Tooltip content="Pick a model and set your own price for it">
             <Button size="sm" iconLeft={Plus} onClick={() => setShowDefaults(true)}>
               Add override
             </Button>
@@ -1299,17 +1301,17 @@ function PricingSection({
         )}
         {modelKeys.length === 0 ? (
           <div className="rounded-2 border border-dashed border-line-2 bg-bg-3/40 px-4 py-3 text-[12px] text-fg-3">
-            No overrides defined. The cost engine is using its baked-in
-            defaults (
+            You have not set any prices of your own. Prices in use above
+            shows what each model costs now and where that price comes from (
             <Button
               variant="ghost"
               size="sm"
               onClick={() => setShowDefaults((v) => !v)}
               className="!inline-flex !gap-0 !border-0 !bg-transparent !p-0 !text-accent hover:!bg-transparent hover:!text-accent-strong"
             >
-              {showDefaults ? "hide" : "show"} {defaultKeys.length} models
+              {showDefaults ? "hide" : "show"} the {defaultKeys.length} built-in prices
             </Button>
-            ). Add an override below to shadow a default rate.
+            ). Add one to set your own rate for a model.
           </div>
         ) : (
           <PricingTable
@@ -1329,7 +1331,7 @@ function PricingSection({
           }
         >
           <Summary className="px-3 py-2 text-[11.5px] text-fg-2">
-            Baked-in defaults ·{" "}
+            Built-in prices ·{" "}
             <span className="font-mono">{defaultKeys.length}</span> models
           </Summary>
           <div className="border-t border-line-1 p-3">
@@ -1415,7 +1417,7 @@ function PricingTable({
 }: {
   models: Record<string, ModelPricing>;
   modelKeys: string[];
-  // Baked-in reference rates, keyed like `models` — consulted ONLY to
+  // Built-in reference rates, keyed like `models` — consulted ONLY to
   // read a model's `peak` variant (peak scheduling isn't overridable in
   // this phase; the rates a developer edits below are always the
   // OFF-PEAK base). Absent while /api/config/pricing/defaults is still
@@ -1493,7 +1495,7 @@ function DefaultsTable({
   onAdd,
 }: {
   defaults: Record<string, CostPricing>;
-  // Baked-in historical rate timelines, keyed like `defaults`. Only
+  // Built-in historical rate timelines, keyed like `defaults`. Only
   // models whose price actually changed appear here — most models
   // have no entry, meaning "this rate has been flat since forever."
   dated?: Record<string, DatedCostPricing[]>;
@@ -1576,7 +1578,7 @@ function DefaultsTable({
   );
 }
 
-// RateHistoryBadge marks a baked-in default whose price actually changed
+// RateHistoryBadge marks a built-in price that actually changed
 // over time (a `dated_defaults` entry) so the defaults table never
 // implies a flat single rate for a model the cost engine is in fact
 // pricing on a timeline. Hover/focus shows every period, oldest first.

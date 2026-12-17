@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/secassess"
+	"github.com/marmutapp/superbased-observer/internal/secassess/standards"
 )
 
 // Filename is the run record's name beside the node database.
@@ -141,8 +142,8 @@ type Run struct {
 	// Validation is the outcome of the last validation of the run's
 	// assessment.json (the stored model is side data).
 	Validation *ValidationRecord `json:"validation,omitempty"`
-	// PromptVersion is the prompt version the run was launched with (tm.7,
-	// pt.7); Sets are the preset ids of the frameworks, method extras and test
+	// PromptVersion is the prompt version the run was launched with (tm.8,
+	// pt.9); Sets are the preset ids of the frameworks, method extras and test
 	// categories the prompt asked for, so the check holds the model to what the
 	// agent was asked, whatever the settings say later.
 	PromptVersion string   `json:"prompt_version,omitempty"`
@@ -165,9 +166,21 @@ type Run struct {
 	// (secassess.StartSelection.Choice: the command, with its folder when the
 	// project's file names one; "" none), at most secassess.MaxStartChoice bytes.
 	Start string `json:"start,omitempty"`
+	// Addresses are every address of a run of several (secassess.Kind.MultiTarget),
+	// the primary first, each with the name it is shown under and its own start
+	// choice; Target and Start above are the primary's. Empty for a run of one
+	// address, so every run recorded before several addresses existed reads as it
+	// always did.
+	Addresses []RunAddress `json:"addresses,omitempty"`
 	// Prepare says the developer ticked the project's preparation steps (a
 	// migrate, a seed) to run first; they are never part of the task otherwise.
 	Prepare bool `json:"prepare,omitempty"`
+	// SubAgents says the developer ticked "let the agent use its own sub-agents"
+	// (secassess.Kind.SubAgents, lane A7 step 2) and so the task carries
+	// secassess.SubAgentsLine. It is the plan's answer at launch, never read from
+	// a setting or an earlier run: a run recorded before the choice existed, and
+	// every run on which it was not ticked, reads as false.
+	SubAgents bool `json:"sub_agents,omitempty"`
 	// SecretMode is the environment-files mode that was IN FORCE for the run
 	// ("mask" reads "warn" when the run's sandbox could not hide files), not the
 	// one the setting says, so a later reader does not take a configured value
@@ -179,6 +192,19 @@ type Run struct {
 	// had started: counts and closed words, never a path (secassess.MaskReport).
 	// nil when the launch did not ask the sandbox to hide files.
 	SecretMask *secassess.MaskReport `json:"secret_mask,omitempty"`
+	// RecordMode is how the run stands as to the live recording (lane A3): "on"
+	// when the recorder was set up for the box, "off" when the setting that
+	// turns recording off was off, "refused" when the box could not be recorded
+	// and "unavailable" when this system cannot record. "" is a run made before
+	// the recording existed, or of a kind that is not recorded. RecordWhy is the
+	// plain reason that goes with refused and unavailable, RecordMaxMiB the size
+	// cap the recording ran under.
+	RecordMode string `json:"record_mode,omitempty"`
+	RecordWhy  string `json:"record_why,omitempty"`
+	// RecordCode is the closed reason code that goes with RecordWhy (the
+	// secrecord codes); "" for a run made before it was stored.
+	RecordCode   string `json:"record_code,omitempty"`
+	RecordMaxMiB int    `json:"record_max_mib,omitempty"`
 	// Grounding is the mode of the digest the task carried.
 	Grounding string `json:"grounding,omitempty"`
 
@@ -213,7 +239,29 @@ type Run struct {
 	// box on a sandbox row. nil for every other run. Tool, Handle and Backend stay
 	// empty for such a run.
 	Box *BoxRecord `json:"box,omitempty"`
+
+	// OWASPLLMEdition is the year of the OWASP Top 10 for LLM Applications the
+	// run was made under ("2026"), stamped when the run is recorded
+	// (Store.record). The edition renumbers the list, so an id such as LLM03
+	// means a different risk in each: the stamp is what lets a later reader
+	// say which. A run recorded before the stamp has none and reads as 2025
+	// (LLMEdition): the edition is never guessed from the run's date.
+	OWASPLLMEdition string `json:"owasp_llm_edition,omitempty"`
+
+	// SecondPassMode is whether the second pass setting was on for the run,
+	// recorded at launch like the time box so a later settings change never moves
+	// it (secassess.SecondPassModeOn, SecondPassModeOff; "" for a kind that has no
+	// second pass and for a run made before it existed). SecondPass is what Observer
+	// decided and did about it (nil: not decided yet): scalars and category ids
+	// only, nothing the agent wrote.
+	SecondPassMode string                `json:"second_pass_mode,omitempty"`
+	SecondPass     *secassess.SecondPass `json:"second_pass,omitempty"`
 }
+
+// LLMEdition is the OWASP LLM Top 10 edition year the run's AI-risk ids are
+// numbered by. An absent or unknown stamp reads as 2025, the edition every run
+// made before the stamp used.
+func (r Run) LLMEdition() string { return standards.ResolveLLMEdition(r.OWASPLLMEdition) }
 
 // RunSets are the preset ids (the settings' own words) a model run was asked
 // for at launch.
@@ -231,6 +279,60 @@ const (
 	maxRunScopePaths = secassess.MaxScopeChoices
 	maxRunScopePath  = 120
 )
+
+// RunAddress is one address of a run of several: its name, its URL as
+// secassess.Target.String() writes it, and the start choice made for it (the
+// same text Run.Start holds for one address; "" none).
+type RunAddress struct {
+	Name  string `json:"name"`
+	URL   string `json:"url"`
+	Start string `json:"start,omitempty"`
+}
+
+// NamedTargets returns the run's addresses parsed and named, the primary first:
+// the several addresses of a run of several, else the one Target (named
+// "address 1"). Nil when an address no longer parses, so a damaged record reads
+// as having none and not as a guess.
+func (r Run) NamedTargets() []secassess.NamedTarget {
+	if len(r.Addresses) > 1 {
+		out := make([]secassess.NamedTarget, 0, len(r.Addresses))
+		for _, a := range r.Addresses {
+			t, err := secassess.ParseTarget(a.URL)
+			if err != nil {
+				return nil
+			}
+			out = append(out, secassess.NamedTarget{Name: a.Name, Target: t})
+		}
+		return out
+	}
+	if r.Target == "" {
+		return nil
+	}
+	t, err := secassess.ParseTarget(r.Target)
+	if err != nil {
+		return nil
+	}
+	return []secassess.NamedTarget{{Name: secassess.DefaultTargetName(1), Target: t}}
+}
+
+// Starts returns the start choice of each address of the run by the address's
+// port: what the replay box starts, one process per entry. A run of one address
+// has the one entry Run.Start; an address with no choice has "".
+func (r Run) Starts() map[int]string {
+	out := map[int]string{}
+	if len(r.Addresses) > 1 {
+		for _, a := range r.Addresses {
+			if t, err := secassess.ParseTarget(a.URL); err == nil {
+				out[t.PortNumber()] = a.Start
+			}
+		}
+		return out
+	}
+	if t, err := secassess.ParseTarget(r.Target); err == nil {
+		out[t.PortNumber()] = r.Start
+	}
+	return out
+}
 
 // ErrStartTooLong is returned by Record for a run whose start choice is over
 // secassess.MaxStartChoice. The plan never makes one (the validator bounds the
@@ -382,10 +484,20 @@ func (s *Store) record(r Run, now time.Time, guard func(existing []Run) error) (
 	if len(r.Start) > secassess.MaxStartChoice {
 		return r, ErrStartTooLong
 	}
+	for _, a := range r.Addresses {
+		if len(a.Start) > secassess.MaxStartChoice {
+			return r, ErrStartTooLong
+		}
+	}
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = now
 	}
 	r.CreatedAt = r.CreatedAt.UTC()
+	if r.OWASPLLMEdition == "" {
+		// A new run is made under the current edition: its prompt, its ids and
+		// its export all use these numbers.
+		r.OWASPLLMEdition = standards.CurrentLLMEdition
+	}
 	r = capRun(r)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -563,9 +675,27 @@ func clip(s string, n int) string {
 	return s
 }
 
+// capAddresses keeps at most secassess.MaxTargets addresses, each field cut to
+// its bound (the start choice is never cut here: Record refuses one over its
+// bound). A list of one is dropped: a run of one address is described by
+// Target and Start.
+func capAddresses(in []RunAddress) []RunAddress {
+	if len(in) < 2 {
+		return nil
+	}
+	if len(in) > secassess.MaxTargets {
+		in = in[:secassess.MaxTargets]
+	}
+	out := make([]RunAddress, len(in))
+	for i, a := range in {
+		out[i] = RunAddress{Name: clip(a.Name, secassess.MaxTargetNameRunes*4), URL: clip(a.URL, maxField), Start: a.Start}
+	}
+	return out
+}
+
 func capRun(r Run) Run {
 	r.Relax, r.Held = capRelax(r.Relax), capHeld(r.Held)
-	for _, p := range []*string{&r.ID, &r.Kind, &r.Tool, &r.ProjectRootHash, &r.ProjectName, &r.Handle, &r.Target, &r.Backend, &r.Tier, &r.Phase, &r.Tenancy, &r.TimeBoxAction, &r.EndWhy, &r.Audit, &r.Contract} {
+	for _, p := range []*string{&r.ID, &r.Kind, &r.Tool, &r.ProjectRootHash, &r.ProjectName, &r.Handle, &r.Target, &r.Backend, &r.Tier, &r.Phase, &r.Tenancy, &r.TimeBoxAction, &r.EndWhy, &r.Audit, &r.Contract, &r.OWASPLLMEdition} {
 		*p = clip(*p, maxField)
 	}
 	if r.Validation != nil {
@@ -573,6 +703,7 @@ func capRun(r Run) Run {
 		v.State, v.Fatal = clip(v.State, maxField), clip(v.Fatal, maxField)
 		r.Validation = &v
 	}
+	r.Addresses = capAddresses(r.Addresses)
 	r.ScopePaths = capScopePaths(r.ScopePaths)
 	r.ScopeNote = clip(r.ScopeNote, secassess.MaxScopeNote*4) // the note is characters, the clip bytes
 	r.PreviousRun, r.Grounding = clip(r.PreviousRun, maxField), clip(r.Grounding, maxField)
@@ -581,8 +712,14 @@ func capRun(r Run) Run {
 		m := secassess.CleanMaskReport(*r.SecretMask)
 		r.SecretMask = &m
 	}
+	r.RecordMode, r.RecordWhy, r.RecordCode = clip(r.RecordMode, maxField), clip(r.RecordWhy, 4*maxField), clip(r.RecordCode, maxField)
 	r.Helper, r.HelperSHA, r.ConfigSHA = clip(r.Helper, maxField), clip(r.HelperSHA, maxField), clip(r.ConfigSHA, maxField)
 	r.Objective = clip(r.Objective, secassess.MaxObjective*4) // characters in the bound, bytes in the clip
+	r.SecondPassMode = secassess.CleanSecondPassMode(r.SecondPassMode)
+	if r.SecondPass != nil {
+		c := r.SecondPass.Clean()
+		r.SecondPass = &c
+	}
 	r.RetestOf, r.RetestFindings = clip(r.RetestOf, maxField), capRetestFindings(r.RetestFindings)
 	r.Runner = capRunner(r.Runner)
 	r.Box = capBox(r.Box)

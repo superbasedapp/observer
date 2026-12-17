@@ -119,9 +119,8 @@ func newRequestCmd() *cobra.Command {
 		Long: `Asks the organization this node is enrolled with for a time-limited exception.
 An admin grants it with an expiry (or declines it with a note); a granted
 exception reaches this node on its next sync and ends on its own when it
-expires. Every request can be previewed with --dry-run first.
-
-The same actions are on the dashboard's Requests page.`,
+expires. Every request can be previewed with --dry-run first.` +
+			onlyWithDashboard("\n\nThe same actions are on the dashboard's Requests page."),
 	}
 	cmd.AddCommand(newRequestAccessCmd(), newRequestBudgetCmd(),
 		newRequestTargetCmd("tool", accessgrant.TypeToolAllow, "Ask to use a tool the organization blocks"),
@@ -144,7 +143,7 @@ func newRequestAccessCmd() *cobra.Command {
 		Use:   "access <why>",
 		Short: "Ask for an exemption from a guard rule",
 		Long: `Asks for an exemption from one guard rule. With --event (a guard event id from
-the Security page or ` + "`observer guard events`" + `) the request is prefilled with
+` + "`observer guard events`" + orOnDashboard("Security page") + `) the request is prefilled with
 the rule, the exact command and the project, and --breadth exact is the
 default: the exemption then covers that command again and nothing else.
 With --rule alone the request is rule-wide; add --session (the session id the

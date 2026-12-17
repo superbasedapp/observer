@@ -96,7 +96,11 @@ func (s *Server) handleGuardTest(w http.ResponseWriter, r *http.Request) {
 		}
 		where = req.ProjectRoot
 	}
-	res, err := guardtest.Run(cfg.Guard, home, roots, build(guardtest.Base(where, where, s.now().UTC()), target))
+	var extras guardtest.Extras
+	if s.opts.GuardTestExtras != nil {
+		extras = s.opts.GuardTestExtras(cfg.Security)
+	}
+	res, err := guardtest.Run(r.Context(), cfg.Guard, home, roots, build(guardtest.Base(where, where, s.now().UTC()), target), extras)
 	if err != nil {
 		writeErr(w, err)
 		return

@@ -569,6 +569,9 @@ func (f *flattener) finish() (Result, error) {
 	for k := range f.owner {
 		have[k] = true
 	}
+	if err := settleRPMWAL(f.dst, have); err != nil {
+		return *f.res, err
+	}
 	if err := finishOSRelease(f.dst, have, f.res); err != nil {
 		return *f.res, err
 	}

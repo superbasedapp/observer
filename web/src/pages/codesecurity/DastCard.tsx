@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Card, ConfirmButton, Input, Pill, Select, Toggle } from "@/components/primitives";
+import { Button, Card, ConfirmButton, InlineLoading, Input, Pill, Select, Toggle } from "@/components/primitives";
 import { useApi } from "@/lib/useApi";
 import { fmtInt, fmtRelative } from "@/lib/format";
 import { findingsHref } from "@/lib/codeSecurityApi";
@@ -98,7 +98,8 @@ async function postDast<T>(path: string, body: unknown): Promise<T> {
   return JSON.parse(text) as T;
 }
 
-export function DastCard({ projects }: { projects: DastProject[] }) {
+/** DastCard is the card; loading says the projects are not read yet, so it never claims there are none. */
+export function DastCard({ projects, loading = false }: { projects: DastProject[]; loading?: boolean }) {
   const [project, setProject] = useState("");
   const chosen = project || projects[0]?.project_root_hash || "";
   const api = useApi<DastResponse>(DAST_ROUTE, chosen ? { project: chosen } : undefined, [chosen]);
@@ -140,6 +141,7 @@ export function DastCard({ projects }: { projects: DastProject[] }) {
     <DastCardView
       state={data.state}
       projects={projects}
+      loading={loading}
       project={chosen}
       onProject={(h) => {
         setProject(h);
@@ -161,6 +163,7 @@ export function DastCard({ projects }: { projects: DastProject[] }) {
 export function DastCardView({
   state,
   projects,
+  loading = false,
   project,
   onProject,
   candidates,
@@ -173,6 +176,8 @@ export function DastCardView({
 }: {
   state: DastState;
   projects: DastProject[];
+  /** The projects are not read yet: a loading line, not "no projects". */
+  loading?: boolean;
   project: string;
   onProject: (hash: string) => void;
   candidates: DastCandidate[];
@@ -211,7 +216,9 @@ export function DastCardView({
             </p>
           )
         )}
-        {projects.length === 0 ? (
+        {projects.length === 0 && loading ? (
+          <InlineLoading label="Loading projects" />
+        ) : projects.length === 0 ? (
           <p className="m-0 text-fg-3">No projects yet: a project appears once an AI tool session runs in it.</p>
         ) : (
           <>

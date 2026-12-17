@@ -14,6 +14,8 @@ public final class ItemResult {
   String traceId = "";
   final List<Evaluation> scores = new ArrayList<>();
   String error = "";
+  /** The error's type alone: what the server gets with captureContent off. */
+  String errorType = "";
   final List<String> evaluatorErrors = new ArrayList<>();
 
   ItemResult(String itemId, Object input, Object expected, Object metadata) {

@@ -72,6 +72,10 @@ type Store struct {
 	// degrades to "recompute every family every tick", which is the
 	// pre-R2 behaviour, so a Store built by a struct literal still works.
 	snap *snapGate
+	// cursorLookup is GetCursor's prepared statement (cursorlookup.go),
+	// prepared on first use. Nil until then, so a Store built by a struct
+	// literal still works.
+	cursorLookup cursorLookup
 	// contentCapture is the enterprise adapter-side message-content
 	// producer's posture (internal/store/messagecontent.go). Its zero value
 	// (nil ShipsRawContent) disables the producer, so a Store built by a
@@ -130,6 +134,14 @@ type Store struct {
 	componentPostureDigest        string
 	componentPostureDigestPending string
 	componentPostureCommittedAt   time.Time
+	// settingsSnapshot is the settings snapshot provider seam
+	// (settingssnapshot.go, headless plan O2); nil reports nothing. The
+	// digest fields follow the component posture's commit-on-accept rule.
+	settingsSnapshot              SettingsSnapshotProvider
+	settingsSnapshotMu            sync.Mutex
+	settingsSnapshotDigest        string
+	settingsSnapshotDigestPending string
+	settingsSnapshotCommittedAt   time.Time
 	agentConfigDigestMu           sync.Mutex
 	agentConfigDigest             string
 	agentConfigDigestPending      string
@@ -138,6 +150,9 @@ type Store struct {
 	// internal/store/agentconfiginventory.go). In memory only: it is rebuilt
 	// from the files, never a table.
 	agentConfigInventory agentConfigInventoryHolder
+	// tokenSweep scopes InsertTokenEvents' per-message dedup sweeps to the
+	// batch's sessions between table-wide sweeps (tokensweep.go).
+	tokenSweep tokenSweepClock
 }
 
 // SetObsOrgProviders wires the org-tier observability provider seam
@@ -734,13 +749,11 @@ func (s *Store) LoadActionTargets(ctx context.Context, sourceFile string) (userT
 }
 
 // GetCursor returns the persisted byte offset for sourceFile, or 0 on first
-// access. A missing row is not an error.
+// access. A missing row is not an error. The lookup is one prepared
+// statement per Store (cursorlookup.go); every call still reads the table.
 func (s *Store) GetCursor(ctx context.Context, sourceFile string) (int64, error) {
 	var off int64
-	err := s.db.QueryRowContext(
-		ctx,
-		`SELECT byte_offset FROM parse_cursors WHERE source_file = ?`, sourceFile,
-	).Scan(&off)
+	err := s.cursorLookup.row(ctx, s.db, sourceFile).Scan(&off)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -1757,6 +1770,13 @@ func (s *Store) insertTokenEvents(ctx context.Context, events []models.TokenEven
 	hasMsgIDBearing := false
 	hasClaudeCode := false
 	hasCodex := false
+	// The sessions the per-message dedup sweeps below are scoped to
+	// (tokensweep.go): every claude-code/codex session this batch writes,
+	// and the claude-code subset for the snapshot-drift sweep.
+	tupleSessions := make(map[string]struct{})
+	driftSessions := make(map[string]struct{})
+	sweepStart := time.Now()
+	sweepAll := s.tokenSweep.fullDue(sweepStart)
 	for _, e := range events {
 		if e.Tool == models.ToolCursor {
 			cursorSessions[e.SessionID] = struct{}{}
@@ -1780,9 +1800,12 @@ func (s *Store) insertTokenEvents(ctx context.Context, events []models.TokenEven
 		}
 		if e.Tool == models.ToolClaudeCode {
 			hasClaudeCode = true
+			tupleSessions[e.SessionID] = struct{}{}
+			driftSessions[e.SessionID] = struct{}{}
 		}
 		if e.Tool == models.ToolCodex {
 			hasCodex = true
+			tupleSessions[e.SessionID] = struct{}{}
 		}
 		if e.MessageID != "" {
 			hasMsgIDBearing = true
@@ -2015,9 +2038,20 @@ func (s *Store) insertTokenEvents(ctx context.Context, events []models.TokenEven
 	// always msgid-bearing, 500ms ctx deadline) was timing out on it.
 	// idx_token_usage_tool_session_message (migration 070) turns the outer
 	// filter into a SEARCH for the legit claude-code/codex sweeps.
+	//
+	// Scoped to the batch's own sessions between table-wide sweeps
+	// (tokensweep.go): a batch can only create a duplicate in a session it
+	// writes.
+	var tupleScope, driftScope []string
+	if !sweepAll {
+		tupleScope = sortedSessionIDs(tupleSessions)
+		driftScope = sortedSessionIDs(driftSessions)
+	}
+	swept := false
 	if hasMsgIDBearing && (hasClaudeCode || hasCodex) {
-		if _, err := tx.ExecContext(
-			ctx,
+		swept = true
+		if err := execTokenSweep(
+			ctx, tx,
 			`DELETE FROM token_usage
 			 WHERE tool IN (?, ?)
 			   AND COALESCE(message_id, '') != ''
@@ -2034,7 +2068,7 @@ func (s *Store) insertTokenEvents(ctx context.Context, events []models.TokenEven
 			       AND COALESCE(h.reasoning_tokens, 0)         = COALESCE(token_usage.reasoning_tokens, 0)
 			       AND h.id > token_usage.id
 			   )`,
-			models.ToolClaudeCode, models.ToolCodex,
+			[]any{models.ToolClaudeCode, models.ToolCodex}, tupleScope,
 		); err != nil {
 			return inserted, removed, fmt.Errorf("store.InsertTokenEvents: tuple dedup: %w", err)
 		}
@@ -2042,10 +2076,10 @@ func (s *Store) insertTokenEvents(ctx context.Context, events []models.TokenEven
 
 	// Cross-source-file snapshot-drift dedup — claude-code ONLY, so gate
 	// on the batch actually carrying claude-code. Like the tuple sweep it
-	// full-scans and can only ever delete claude-code rows; a batch without
-	// claude-code can't create new snapshot-drift duplicates, so skipping
-	// it keeps non-claude-code batches (incl. the browser-hook lane under a
-	// 500ms deadline) off the full scan.
+	// can only ever delete claude-code rows and is scoped the same way; a
+	// batch without claude-code can't create new snapshot-drift duplicates,
+	// so skipping it keeps non-claude-code batches (incl. the browser-hook
+	// lane under a 500ms deadline) off the scan.
 	if hasMsgIDBearing && hasClaudeCode {
 		// Cross-source-file snapshot-drift dedup (v1.6.10 / audit B2).
 		//
@@ -2101,8 +2135,8 @@ func (s *Store) insertTokenEvents(ctx context.Context, events []models.TokenEven
 		//    `h.source = token_usage.source` lets the proxy+jsonl pair
 		//    pass through while still catching the parent+acompact
 		//    snapshot drift (both are Source=jsonl).
-		if _, err := tx.ExecContext(
-			ctx,
+		if err := execTokenSweep(
+			ctx, tx,
 			`DELETE FROM token_usage
 			 WHERE tool = ?
 			   AND COALESCE(message_id, '') != ''
@@ -2116,7 +2150,7 @@ func (s *Store) insertTokenEvents(ctx context.Context, events []models.TokenEven
 			       AND (h.output_tokens > token_usage.output_tokens
 			            OR (h.output_tokens = token_usage.output_tokens AND h.id > token_usage.id))
 			   )`,
-			models.ToolClaudeCode,
+			[]any{models.ToolClaudeCode}, driftScope,
 		); err != nil {
 			return inserted, removed, fmt.Errorf("store.InsertTokenEvents: snapshot-drift dedup: %w", err)
 		}
@@ -2124,6 +2158,9 @@ func (s *Store) insertTokenEvents(ctx context.Context, events []models.TokenEven
 
 	if err := tx.Commit(); err != nil {
 		return inserted, removed, fmt.Errorf("store.InsertTokenEvents: commit: %w", err)
+	}
+	if sweepAll && swept {
+		s.tokenSweep.markFull(sweepStart)
 	}
 	return inserted, removed, nil
 }

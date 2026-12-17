@@ -262,8 +262,29 @@ var egressLanes = []egressLane{
 		ID: "sandbox.setup.net", Pkg: "internal/sandboxsetupnet", Kind: egressRemote,
 		Reaches:  "the pinned vendor release asset of a sandbox host tool (today the Cloud Hypervisor v54.0 static binary) the pinned nuclei 3.11.1 linux amd64 release zip the box assessment's app scan runs inside a run box, and the pinned osv-scanner 2.6.0 linux amd64 release binary (the dependency scan's engine, the build a box runs), on github.com, redirects followed only to release-assets.githubusercontent.com and objects.githubusercontent.com, over HTTPS on port 443 to that exact host allow-list, the body capped at the pin's size, no cookies; nothing about a project or the person is sent (the URL names the version and the platform's asset)",
 		Triggers: []egressTrigger{trigUserAction, trigUserCommand},
-		Gate:     "a person's click on a pinned download step, or `observer sandbox setup run`: [terminal.launch].allow_install, the per-step consent (the pin's version, sha256 and size echoed by the run request), the module (terminals.sandbox compiled in and active); for nuclei, a person's Install in the box assessment dialog (an owner-local confirm-token POST to /api/security/dast/nuclei echoing the pinned sha256, denied to an agent by R-165) or `observer security assess box install-nuclei`, with the security and sandbox modules compiled in, the zip checked against the pinned size and sha256 before anything is unpacked; for osv-scanner, a person's Install on the Scanners card or in the box assessment dialog (an owner-local confirm-token POST to /api/security/scanners/osv-scanner echoing the pinned sha256) or `observer security scan install-osv-scanner`, with the security, dependency-scan and sandbox modules compiled in, the binary's sha256 checked before it is written; never on a managed node (decision O3: the org mirror only, no mirror kind yet; an owner-managed machine reads as individual); linked only into the cmd layer",
+		Gate:     "a person's click on a pinned download step, or `observer sandbox setup run`: [terminal.launch].allow_install, the per-step consent (the pin's version, sha256 and size echoed by the run request), the module (terminals.sandbox compiled in and active); for nuclei, a person's Install in the box assessment dialog (an owner-local confirm-token POST to /api/security/dast/nuclei echoing the pinned sha256, denied to an agent by R-165) or `observer security assess box install-nuclei`, with the security and sandbox modules compiled in, the zip checked against the pinned size and sha256 before anything is unpacked; nuclei also from the Domains card's Install nuclei (the same pinned zip, after its accept, an owner-local confirm-token POST to /api/security/surface/action, denied to an agent by R-165); for osv-scanner, a person's Install on the Scanners card or in the box assessment dialog (an owner-local confirm-token POST to /api/security/scanners/osv-scanner echoing the pinned sha256) or `observer security scan install-osv-scanner`, with the security, dependency-scan and sandbox modules compiled in, the binary's sha256 checked before it is written; never on a managed node (decision O3: the org mirror only, no mirror kind yet; an owner-managed machine reads as individual); linked only into the cmd layer",
 		Pins:     []string{"sandboxsetup_egress_test.go"},
+	},
+	{
+		ID: "security.cloud.prowler.get", Pkg: "internal/prowlerget", Kind: egressRemote,
+		Reaches:  "the files of Observer's own Prowler install: the pinned pip 26.3.1 wheel on files.pythonhosted.org and, only on a machine with no Python 3.10 to 3.13, the pinned python-build-standalone CPython 3.12.16 archive on github.com (redirects followed only to release-assets.githubusercontent.com and objects.githubusercontent.com); over HTTPS on port 443 to that exact host allow-list, each body capped at its pin's size and kept only when its sha256 is the pinned one, no cookies; nothing about a project, a cloud account or the person is sent (the URL names the version and the platform's archive). The pip it then runs (a child process, declared on the security.cloud component) fetches the hash-locked Prowler 5.55.0 requirements from pypi.org and files.pythonhosted.org with --require-hashes",
+		Triggers: []egressTrigger{trigUserAction, trigUserCommand},
+		Gate:     "a person's Install Prowler on the Cloud card after the accept that names what is downloaded, from where and its size (an owner-local confirm-token POST to /api/security/cloud/prowler/install, denied to an agent by R-165), or `observer security cloud install-prowler` with its prompt or --yes; security.cloud selected; never on its own, never on a timer; linked only into the cmd layer",
+		Pins:     []string{"prowlerget_egress_test.go"},
+	},
+	{
+		ID: "security.cloud.api", Pkg: "internal/seccloudapinet", Kind: egressRemote,
+		Reaches:  "the public APIs of the three clouds Observer's own read-only checker reads (internal/seccloudapi): api.hetzner.cloud, api.scaleway.com and api.eu/ca/us.ovhcloud.com, GET only, over HTTPS on port 443 to that exact host list, no redirect followed, no cookies, each answer capped at 16 MiB; the person's own read-only key rides in the request's sign-in header (read from their own hcloud, scw or ovhcloud command line config at the moment of the check, never stored, printed or logged); the reads list the account's servers, firewalls or security groups, load balancers, certificates, images, snapshots, storage containers and API keys; or, instead, the one loopback stand-in address a registered account names",
+		Triggers: []egressTrigger{trigUserAction, trigUserCommand},
+		Gate:     "a cloud account the person registered with the accept that names it (security.cloud selected), and a scan the person starts: the Cloud card's Scan (an owner-local confirm-token POST to /api/security/cloud/scan, denied to an agent by R-165) or `observer security cloud scan`; never on its own, never on a timer; linked only into the cmd layer",
+		Pins:     []string{"seccloudapi_egress_test.go"},
+	},
+	{
+		ID: "security.surface", Pkg: "internal/secsurfacenet", Kind: egressRemote,
+		Reaches:  "the web hosts of a domain the person proved they own, and only the hosts they ticked: DNS lookups through the system resolver (the proof's TXT record at _superbased-verify.<domain>, each host's CNAME and addresses); HTTPS or HTTP to about 10 web ports of the ONE address the host resolved to, checked first by secsurface.Refusal (any private, loopback, link-local, CGNAT, unique-local, multicast, reserved or cloud metadata address is refused, also as a NAT64, 6to4 or Teredo form, with no switch to turn that off) and again by a dialer Control hook on the socket address; a fixed user agent, no cookies, credentials or proxy, no redirect off the ticked host, bodies capped, two requests a second and 500 per host by default (configurable under [security.surface]); the nuclei ticks reach the same host only through the lane's own loopback proxy, which forwards to that pinned address and counts against the same limits; when the person set their own key, api.certspotter.com (the issuances of that domain only, the key in the keychain, never logged); and, on a person's templates install, the pinned nuclei-templates archive from github.com and codeload.github.com",
+		Triggers: []egressTrigger{trigUserCommand, trigUserAction},
+		Gate:     "security.surface selected (opt-in, off in every edition, security gap closure lane C3), a domain the person added with its accept (the signed domains file), its ownership proof checked again before every run (no proof, no connection to any host), the host ticked; started by the person with `observer security surface run` or the Domains card's Run (POST /api/security/surface/action, owner-local, confirm token), never an agent (R-165 denies the verbs and the route prefix); linked only into the cmd layer, the dashboard reaching it through an injected seam",
+		Pins:     []string{"security_surface_egress_test.go"},
 	},
 	{
 		ID: "delivery", Pkg: "internal/deliverynet", Kind: egressRemote,
@@ -306,7 +327,7 @@ var egressLanes = []egressLane{
 	},
 	{
 		ID: "security.online", Pkg: "internal/secfeed/online", Kind: egressRemote,
-		Reaches:  "the OSV API (api.osv.dev), the public package registries in the ecosystem table (for npm and PyPI also the per-version build provenance: npm's from the same abbreviated document, PyPI's from one more GET of pypi.org/simple/<name>/, under its own back-off key, never on the verdict's critical path; security coverage gaps plan item 3) and the vendor's signed content feed (superbased.app), over HTTPS to an exact host allow-list with no redirects; ecosystem, public package name and version only",
+		Reaches:  "the OSV API (api.osv.dev), the public package registries in the ecosystem table (for npm and PyPI also the per-version build provenance: npm's from the same abbreviated document, PyPI's from one more GET of pypi.org/simple/<name>/, under its own back-off key, never on the verdict's critical path; security coverage gaps plan item 3; and, for a version that carries it, its attestation documents from the same two hosts (registry.npmjs.org/-/npm/v1/attestations/, pypi.org/integrity/), after the verdict, under their own back-off keys, verified on the machine by the injected internal/secattest; security gap closure lane S8) and the vendor's signed content feed (superbased.app), over HTTPS to an exact host allow-list with no redirects; ecosystem, public package name and version only",
 		Triggers: []egressTrigger{trigDaemonLoop, trigUserCommand},
 		Gate:     "queries: `security.deps` active and `[security.deps] online` on (default on there), and the first-run disclosure accepted on the dashboard or the CLI (no query before it); never a private package name; the feed download: `security.deps` active on an individual node, whatever the online setting (plain GETs of public files, no package named); linked only into the daemon's security service; never used on a managed node or while the tenancy cannot be read (the security service is not handed the public client there; zero-request test); also the sandbox content kinds sandbox.image and sandbox.native_files (lane SBX-P3D, cmd/observer/sandbox_content*.go): plain GETs of public feed files, only on a node that is not enrolled, only while the kind's consuming sandbox driver is active, on `observer sandbox content fetch` or the daemon's first resolve that needs the kind",
 		Pins:     []string{"security_online_egress_test.go"},
@@ -333,7 +354,7 @@ var egressLanes = []egressLane{
 	},
 	{
 		ID: "security.scan.opengrep.net", Pkg: "internal/secscan/opengrep/opengrepnet", Kind: egressRemote,
-		Reaches:  "the pinned Opengrep release asset on github.com (redirects followed only to release-assets.githubusercontent.com and objects.githubusercontent.com) and the vendor's signed content feed on superbased.app for the security.rule_pack and security.engine kinds, over HTTPS to an exact host allow-list, every body capped; nothing about a project is sent",
+		Reaches:  "the pinned Opengrep release asset and its keyless signature files (.sig, .cert) on github.com (redirects followed only to release-assets.githubusercontent.com and objects.githubusercontent.com) and the vendor's signed content feed on superbased.app for the security.rule_pack and security.engine kinds, over HTTPS to an exact host allow-list, every body capped; nothing about a project is sent",
 		Triggers: []egressTrigger{trigUserCommand, trigUserAction, trigDaemonLoop},
 		Gate:     "security.scan.opengrep selected (opt-in) on an individual node; the release download only after the developer's one-time size consent for the pin in force (dashboard dialog or CLI, never an agent: R-165); the feed only while [security.scan.opengrep] feed is on; never on a managed node (its engine and pack come from the org mirror); linked only into the cmd layer",
 		Pins:     []string{"security_opengrep_egress_test.go"},
@@ -380,7 +401,7 @@ var egressLanes = []egressLane{
 		ID: "judge", Pkg: "internal/judgeclient", Kind: egressRemote,
 		Reaches:  "the configured OpenAI-compatible judge endpoint (local or remote; a non-loopback judge gets secret redaction and a payload cap)",
 		Triggers: []egressTrigger{trigDaemonLoop, trigUserAction, trigUserCommand},
-		Gate:     "a judge endpoint configured under [observability] (opt-in)",
+		Gate:     "a judge endpoint configured under [observability] (opt-in); Code security sorting (lane S4, TRIAGE-1) also needs security.feedback selected, its own signed accept bound to that model and address (triage-consent.json) and a run the person starts on one project, and sends code an organization owns, or whose owner is not known, only to a judge on this machine (JUDGE-1)",
 	},
 	{
 		ID: "llm.wire", Pkg: "internal/llmwire", Kind: egressRemote,
@@ -429,9 +450,9 @@ var egressLanes = []egressLane{
 	},
 	{
 		ID: "sandbox.egress", Pkg: "internal/sandboxnet", Kind: egressRemote,
-		Reaches:  "the internet for a sandboxed agent through the egress gateway (host-local and private ranges refused), and the loopback proxy; for the container driver's first-start install, only the tool's documented install hosts (the gateway's host allow-list, lane SBX-P3C), and those same hosts' registry metadata for the install version picker (lane LEFT-SBX)",
+		Reaches:  "the internet for a sandboxed agent through the egress gateway (host-local and private ranges refused), and the loopback proxy; for the container driver's first-start install, only the tool's documented install hosts (the gateway's host allow-list, lane SBX-P3C), and those same hosts' registry metadata for the install version picker (lane LEFT-SBX); for a Try this upgrade trial, only the package manager's registry hosts that the machine's and the organization's host lists also pass (the run record's egress_allow_hosts, lane S7)",
 		Triggers: []egressTrigger{trigUserAction},
-		Gate:     "a user-launched sandboxed terminal in the network tier ([terminal.sandbox], default off); the install gateway only with [terminal.sandbox.oci].install_cache on and after the user's yes on the run's terminal; the version picker's read only on the user's click in the Container sandboxes card, with install_cache on",
+		Gate:     "a user-launched sandboxed terminal in the network tier ([terminal.sandbox], default off); the install gateway only with [terminal.sandbox.oci].install_cache on and after the user's yes on the run's terminal; the version picker's read only on the user's click in the Container sandboxes card, with install_cache on; an upgrade trial only after a person's agreement on the finding drawer or `observer security upgrade try --agree` (held for a person and refused for an agent, R-165 and R-168), with sandboxed terminals on",
 	},
 	{
 		ID: "winrelay", Pkg: "internal/winrelaysvc", Kind: egressRemote,
@@ -446,13 +467,21 @@ var egressLanes = []egressLane{
 		Triggers: []egressTrigger{trigUserCommand},
 		Gate:     "the user runs `observer doctor`",
 	},
+	{
+		// Security gap closure lane S9: does a leaked secret still work.
+		ID: "security.secret-check", Pkg: "internal/seclivenessnet", Kind: egressRemote,
+		Reaches:  "the key's own issuer and nobody else, the one host of its issuer row (internal/secliveness): api.github.com (GET /user), sts.amazonaws.com (GetCallerIdentity, SigV4-signed: the key id and a signature, never the secret key), slack.com (POST /api/auth.test) or api.stripe.com (GET of a customer id no account has); HTTPS only, a request for any other host is not sent, no proxy from the environment, no redirect followed, no cookie jar, 10 s per check; the value read again from the file is sent once in the Authorization header and never stored, logged or put in a URL; at most 8 KiB of the answer is read for the issuer's error code and then discarded",
+		Triggers: []egressTrigger{trigUserCommand, trigUserAction},
+		Gate:     "security.secret-check selected (opt-in, off in every edition) and, on a managed machine, allowed by the organization's own node.components policy (componentstate.Snapshot.OrgAllows); the one-time signed accept of that key's issuer (secret-check-consent-<issuer>.json, one per issuer) that names what is sent and to whom; then one check a person starts on one open secret finding, with `observer security secret check <finding>` or the finding drawer's button (POST /api/security/secret-check/run, owner-local, under the prefix R-165 reserves): never on a schedule, never by an agent (R-165 denies the verbs and the route prefix); linked only into the cmd layer, the dashboard reaching it through an injected seam",
+		Pins:     []string{"security_secret_check_egress_test.go"},
+	},
 	// Known limit: cmd/observer is one blanket remote row. The check works
 	// per package, so a new direct network call added anywhere in
 	// cmd/observer passes without a row of its own; it is held to this row's
 	// Reaches list by review only (SHR-3 residuals).
 	{
 		ID: "cmd.observer", Pkg: "cmd/observer", Kind: egressRemote,
-		Reaches:  "the composition layer: loopback probes of its own daemon, proxy and dashboard, loopback local model servers (setup wizard), a remote instance's status over a loopback SSH forward, [observability.alerts] webhooks, its Slack incoming webhook (hooks.slack.com / hooks.slack-gov.com only, no redirects) and its PagerDuty Events API v2 key (events.pagerduty.com/v2/enqueue only, no redirects) and [remote.notify] notifications, and a self-hosted telemetry reporter's register and consent routes (POST /v1/register, /v1/consent, /v1/consent/deep; see telemetry.rail); every other egress it composes goes through a lane above",
+		Reaches:  "the composition layer: loopback probes of its own daemon, proxy and dashboard, loopback local model servers (setup wizard), a remote instance's status over a loopback SSH forward, [observability.alerts] webhooks, its Slack incoming webhook (hooks.slack.com / hooks.slack-gov.com only, no redirects) and its PagerDuty Events API v2 key (events.pagerduty.com/v2/enqueue only, no redirects) and [remote.notify] notifications, and a self-hosted telemetry reporter's register and consent routes (POST /v1/register, /v1/consent, /v1/consent/deep; see telemetry.rail), and the person's own ssh client started with one fixed read-only command for a host scan (`observer security scan host --ssh`, the Infrastructure security page's Hosts card; internal/sechost, ledger SECHOST-1), and the person's own Prowler started with a fixed, checked argument list against a cloud account they registered with a named accept (`observer security cloud scan`, the Infrastructure security page's Cloud card; it reads the account's settings from the cloud provider's own APIs with the person's own login, and Observer passes no key; internal/seccloud, ledger SECCLOUD-1); every other egress it composes goes through a lane above",
 		Triggers: []egressTrigger{trigUserCommand, trigDaemonLoop, trigUserAction},
 		Gate:     "per call: a user command, or the config section that enables the feature (alert webhooks and remote notify are off by default)",
 		Pins:     []string{"remotenotify_boundary_test.go"},
@@ -532,6 +561,19 @@ var egressLanes = []egressLane{
 		Gate:     "security.dast selected (opt-in, plan 14.9 and 14.13), `observer security dast <url>` or the Code security DAST card's Run (POST /api/security/dast/run, owner-local, under the prefix R-165 reserves) started by the developer (never an agent: R-165 denies the verb, the accept, the record and the route prefix) after its one-time signed accept (dast-consent.json, version 2); linked only into the cmd layer, the dashboard reaching it through an injected seam (lane M3L-5; security coverage gaps plan item 1)",
 		Pins:     []string{"security_dast_egress_test.go"},
 	},
+	{
+		ID: "security.assess.replay", Pkg: "internal/secassessreplay", Kind: egressLocal,
+		Reaches:  "ONE unix socket inside a throwaway folder Observer made itself (mode 0700, under the machine's temp folder, removed when the replay ends): the clean box's relay listens on it and passes each connection to the app's loopback port INSIDE the box's own private network namespace (bubblewrap --unshare-net, so the box has no route to the host or the network); the host speaks HTTP over that socket to the app (the finding's stored attack, control and setup requests, redirects not followed, bodies capped at 64 KiB, 20 s per request); it also starts bubblewrap and the observer binary's own relay with fixed argv; no network address is ever dialled, and nothing leaves the machine",
+		Triggers: []egressTrigger{trigUserAction},
+		Gate:     "a person's click on Replay this finding (POST /api/security/assessments/replay, owner-local with a confirm token; a replay asked by a process an agent started is held for a person's confirmation by R-168 and an agent can never confirm), on a finished penetration test with a stored checked result; Linux and WSL2 with bubblewrap only; nothing starts a replay on its own; linked only into the cmd layer, the dashboard reaching it through an injected seam (dashapi.Replay; lane A2 of the security gap closure plan)",
+	},
+	{
+		ID: "security.assess.apitest", Pkg: "internal/secassessapinet", Kind: egressLocal,
+		Reaches:  "ONE app the developer names on this machine for an API access test: the base address must be http with localhost or a loopback literal and a port; the host is resolved once, every address must be loopback (127.0.0.0/8 or ::1), and each connection dials that pinned address through a Control hook that refuses any non-loopback address; plain HTTP, no proxy, no cookie, no redirect followed, the path must stay on the base origin, the test account's token or key goes in one header of the request and is hidden in every record and answer, bodies capped and timeouts set by `[security.assessments] api_max_body_kib` and `api_timeout_seconds`, at most `api_max_requests` requests per run; nothing leaves the machine",
+		Triggers: []egressTrigger{trigUserAction},
+		Gate:     "a person's click on Start in the API access test card (POST /api/security/assessments/launch with kind api_access_test, owner-local with a confirm token; a start asked by a process an agent started is held for a person's confirmation by R-168 and an agent can never confirm); calls that change data run only with the person's tick; the accounts are the ones the person saved in the keychain; nothing starts a test on its own; linked only into the cmd layer, the dashboard reaching it through an injected seam (dashapi.APITest; lane A5 of the security gap closure plan)",
+		Pins:     []string{"secassess_apitest_egress_test.go"},
+	},
 
 	// --- listen-only: serves, never dials ---------------------------------
 	{ID: "dashboard", Pkg: "internal/intelligence/dashboard", Kind: egressListen, Reaches: "the loopback dashboard's HTTP and websocket handlers"},
@@ -562,6 +604,7 @@ var egressLanes = []egressLane{
 	{ID: "processobs", Pkg: "internal/processobs", Kind: egressAddress, Reaches: "endpoint formatting"},
 	{ID: "processbridge.setup", Pkg: "internal/processbridge/setup", Kind: egressAddress, Reaches: "endpoint parsing"},
 	{ID: "ingest.hostguard", Pkg: "internal/ingest/hostguard", Kind: egressAddress, Reaches: "Host header and peer address checks"},
+	{ID: "secsurface", Pkg: "internal/secsurface", Kind: egressAddress, Reaches: "the Domains check's pure core: address classification (net, net/netip), TLS version names (crypto/tls constants) and the public suffix list (golang.org/x/net/publicsuffix); it opens no connection, internal/secsurfacenet dials (imports_test.go)"},
 	{ID: "docextract", Pkg: "internal/docextract", Kind: egressAddress, Reaches: "golang.org/x/net/html as an HTML tokenizer for attached files (no link a document names is fetched; the file-extraction child links no dialing package, docextract_child_test.go; FILES-READ-1, FILES-PROC-1)", Pins: []string{"docextract_child_test.go"}},
 	// The InstaBox hosted row: its REST API and the terminal WebSocket on
 	// the same origin (no SSH, no vendor CLI).

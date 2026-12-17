@@ -8,6 +8,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/policy"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
 )
 
 func osPkg(eco, name, binary, version, extractor string) Package {
@@ -56,25 +57,40 @@ func TestKernelRules(t *testing.T) {
 	}
 }
 
+// TestOSCanaryTable: every release in osvdb's table has a canary of its own
+// package kind, so a release with a database can be scanned, and no row
+// names a release the table does not have. Each row is checked against the
+// release's published file by TestOSCanariesFlagTheirAdvisory
+// (internal/secscan/scalibrfacade).
 func TestOSCanaryTable(t *testing.T) {
-	want := []string{"Alpine:v3.20", "Debian:12", "Red Hat:enterprise_linux:9", "Rocky Linux:9", "Ubuntu:24.04:LTS"}
-	if got := OSCanaryEcosystems(); !slices.Equal(got, want) {
-		t.Fatalf("canary releases %v, want %v", got, want)
-	}
-	for _, eco := range want {
-		c, _ := OSCanaryFor(eco)
-		if c.Name == "" || c.Version == "" || c.Advisory == "" || !slices.Contains([]string{"deb", "apk", "rpm"}, c.Kind) {
-			t.Errorf("%s: malformed canary %+v", eco, c)
+	var labels []string
+	for _, r := range osvdb.OSReleases {
+		labels = append(labels, r.Label())
+		kind := "deb"
+		switch {
+		case r.RPM:
+			kind = "rpm"
+		case r.Distro == "alpine":
+			kind = "apk"
+		}
+		c, ok := OSCanaryFor(r.Label())
+		if !ok {
+			t.Errorf("%s: no canary row, so it always reads no_canary", r.Label())
+			continue
+		}
+		if c.Kind != kind || c.Name == "" || c.Version == "" || c.Advisory == "" || c.Fixed == "" || c.Fixed == c.Version {
+			t.Errorf("%s: malformed canary %+v (want kind %s)", r.Label(), c, kind)
 		}
 		if (c.Kind == "rpm") != (c.Source == "") {
-			t.Errorf("%s: an rpm canary names its binary only; a deb or apk canary names its source", eco)
+			t.Errorf("%s: an rpm canary names its binary only; a deb or apk canary names its source", r.Label())
 		}
 		if KernelPackage(Package{Name: c.Name, Extractor: "os/x"}) {
-			t.Errorf("%s: the canary would be left out as a kernel package", eco)
+			t.Errorf("%s: the canary would be left out as a kernel package", r.Label())
 		}
 	}
-	if _, ok := OSCanaryFor("Debian:11"); ok {
-		t.Fatal("Debian 11 has no grounded canary; it must read no_canary")
+	slices.Sort(labels)
+	if got := OSCanaryEcosystems(); !slices.Equal(got, labels) {
+		t.Fatalf("canary releases %v, want the table's %v", got, labels)
 	}
 }
 
@@ -106,8 +122,8 @@ func TestDecideOSRelease(t *testing.T) {
 }
 
 func TestOSReleaseNotesAndLabels(t *testing.T) {
-	notes := append(OSReleaseNotes(true, "Debian LTS advisories (DLA) are not in OSV for this release"), KernelNote([]Package{osPkg("Debian:12", "linux", "linux-libc-dev", "1", "os/dpkg")}))
-	if len(notes) != 3 || notes[1] != "Known gap: Debian LTS advisories (DLA) are not in OSV for this release." {
+	notes := append(OSReleaseNotes(true, "Debian LTS advisories (DLA) come from OSV, and whether it holds every one was not checked"), KernelNote([]Package{osPkg("Debian:12", "linux", "linux-libc-dev", "1", "os/dpkg")}))
+	if len(notes) != 3 || notes[1] != "Known gap: Debian LTS advisories (DLA) come from OSV, and whether it holds every one was not checked." {
 		t.Fatalf("notes %q", notes)
 	}
 	if got := RunLabels(notes); !slices.Equal(got, []string{"fixed issues only", "known gap", "kernel packages left out"}) {
@@ -170,5 +186,24 @@ func TestFinalizeCarriesCallerGaps(t *testing.T) {
 	cov := Coverage(RunFacts{Ecosystems: out.Ecosystems, Gaps: gaps})
 	if cov.Outcome != secscan.OutcomeUnknown || len(cov.Scanned) != 0 {
 		t.Fatalf("coverage %+v: a refused package database makes the image partial, never clean", cov)
+	}
+}
+
+// TestFindingsCountAnAdvisoryOncePerPlace: one source package installed as
+// several packages is one finding (a live Ubuntu 26.04 host counted 916 for
+// 293), and one package in two lockfiles stays two sightings.
+func TestFindingsCountAnAdvisoryOncePerPlace(t *testing.T) {
+	gcc := Package{Ecosystem: "Ubuntu:26.04:LTS", Name: "gcc-16", Version: "16-1", Path: "var/lib/dpkg/status"}
+	lodash := func(path string) Package {
+		return Package{Ecosystem: "npm", Name: "lodash", Version: "4.17.20", Path: path}
+	}
+	pkgs := []Package{gcc, gcc, gcc, lodash("a/package-lock.json"), lodash("b/package-lock.json")}
+	groups := make([]Group, len(pkgs))
+	for i := range pkgs {
+		groups[i] = Group{Index: i, Primary: "CVE-1", IDs: []string{"CVE-1"}}
+	}
+	fs, _ := Findings(FindingInput{Packages: pkgs, Groups: groups, RootHash: "h"})
+	if len(fs) != 3 {
+		t.Fatalf("got %d findings, want 3 (gcc-16 once, lodash in each lockfile)", len(fs))
 	}
 }

@@ -193,7 +193,7 @@ func syncOrgFindingExceptions(ctx context.Context, st *store.Store) (secsvc.OrgS
 	return secsvc.SyncOrgExceptions(ctx, secsvc.OrgExceptionDeps{
 		Store: st,
 		OpenFindings: func(ctx context.Context) ([]secfinding.Finding, error) {
-			return st.ListSecFindings(ctx, store.SecFindingFilter{Status: policy.FindingStatusOpen, Limit: 1000})
+			return st.ListAllSecFindings(ctx, store.SecFindingFilter{Status: policy.FindingStatusOpen})
 		},
 		Ref: store.SecurityFindingRef,
 	}, grants)

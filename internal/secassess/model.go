@@ -518,4 +518,9 @@ type PTFinding struct {
 	// read from the file: the agent's own claim is Basis.
 	EvidenceState  EvidenceState `json:"evidence_state,omitempty" computed:"true"`
 	EvidenceReason string        `json:"evidence_reason,omitempty" computed:"true"`
+	// EvidenceAddress is the name of the address (of a run of several) the
+	// finding's attack request went to, read from the log's origin on that
+	// record. It is empty for a run of one address and for a finding whose
+	// request is not in the log.
+	EvidenceAddress string `json:"evidence_address,omitempty" computed:"true"`
 }

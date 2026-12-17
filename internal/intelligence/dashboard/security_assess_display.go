@@ -180,8 +180,8 @@ func (m *securityAssessModelJS) finish(res secassess.Result, hidden int, redact 
 		d, n := secassess.RedactValue(*m.Record.Diff, redact)
 		m.Record.Diff, hidden = &d, hidden+n
 	}
-	m.Reading = secassess.CleanReading(res)
-	m.CoverageLine = secassess.CoverageLine(res)
+	m.Reading = secassess.CleanReadingFor(res, m.Maker)
+	m.CoverageLine = secassess.CoverageLineFor(res, m.Maker)
 	if tm := res.TM; tm != nil {
 		d := secassess.RenderMermaidWith(tm, secassess.MermaidOptions{MaxNodes: a.DiagramMaxNodes, LabelChars: a.DiagramLabelChars})
 		m.Mermaid = &d

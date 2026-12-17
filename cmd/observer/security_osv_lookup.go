@@ -38,6 +38,12 @@ func securityLocalOSVLookup(configPath string) func(eco, id string) ([]byte, err
 	return osvdb.DetailLookup(securityLocalOSVDir(configPath))
 }
 
+// securityLocalOSVPackageLookup returns the lookup of the record ids that
+// name a package in the OSV store beside configPath (osvdb.PackageLookup).
+func securityLocalOSVPackageLookup(configPath string) func(eco, name string) ([]string, error) {
+	return osvdb.PackageLookup(securityLocalOSVDir(configPath))
+}
+
 // securityLocalExploitLookup returns the KEV and EPSS lookup of the OSV
 // store beside configPath: installed, verified files only, no request.
 func securityLocalExploitLookup(configPath string) func(ids []string) secexploit.Exploit {

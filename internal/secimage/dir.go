@@ -97,6 +97,9 @@ func ReadRoot(src fs.FS, dst Sink, lim Limits) (Result, error) {
 		written += n
 		have[p] = true
 	}
+	if err := settleRPMWAL(dst, have); err != nil {
+		return res, err
+	}
 	if err := finishOSRelease(dst, have, &res); err != nil {
 		return res, err
 	}

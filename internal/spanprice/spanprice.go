@@ -13,6 +13,10 @@ type Bundle struct {
 // Breakdown is a priced bundle in USD.
 type Breakdown struct {
 	Total, Input, Output, CacheRead, CacheWrite float64
+	// EstimateFrom names the similar model whose price was used when the
+	// model has no price of its own (a family estimate); "" when the model's
+	// own row priced it.
+	EstimateFrom string
 }
 
 // Lookup prices b for model at the rate in force at at. ok is false when the
@@ -62,6 +66,10 @@ type Detail struct {
 	Output     *float64 `json:"output,omitempty"`
 	CacheRead  *float64 `json:"cache_read,omitempty"`
 	CacheWrite *float64 `json:"cache_write,omitempty"`
+	// EstimateFrom names the similar model the computed cost was priced as
+	// when the model has no price of its own (lane L-495). Optional: a reader
+	// that does not know it ignores it, and the cost source stays "computed".
+	EstimateFrom string `json:"estimate_from,omitempty"`
 }
 
 // Empty reports whether no cost is kept.
@@ -110,6 +118,7 @@ func Price(lookup Lookup, f Facts) Result {
 		res.Detail.Output = nonZero(computed.Output)
 		res.Detail.CacheRead = nonZero(computed.CacheRead)
 		res.Detail.CacheWrite = nonZero(computed.CacheWrite)
+		res.Detail.EstimateFrom = computed.EstimateFrom
 	}
 	for _, r := range Rules {
 		if !r.When(priced, reported) {

@@ -42,6 +42,192 @@ rules:
           - metavariable-regex:
               metavariable: $LIT
               regex: ^(https?://[^/?#]+[/?#]|/[^/\\]|redirect:/[^/\\]|redirect:https?://[^/?#]+[/?#])
+      # Spring HATEOAS links point at this application's own controllers.
+      - pattern: linkTo(...)
+      - pattern: linkTo(...).$M1(...)
+      - pattern: linkTo(...).$M1(...).$M2(...)
+      - pattern: linkTo(...).$M1(...).$M2(...).$M3(...)
+      # A block that runs only when the target, or the host taken from it,
+      # equals an allowed value or is in an allow-list, and that redirects to
+      # that target.
+      - patterns:
+          - pattern-either:
+              - pattern: 'if ($ALLOW.$EQ(..., $X, ...)) $THEN;'
+              - pattern: 'if ($ALLOW.$EQ(..., $X, ...) && $B) $THEN;'
+              - pattern: 'if ($A && $ALLOW.$EQ(..., $X, ...)) $THEN;'
+          - metavariable-regex:
+              metavariable: $EQ
+              regex: ^(equals|equalsIgnoreCase|equalsAny|equalsAnyIgnoreCase|contains|containsKey)$
+          - metavariable-regex:
+              metavariable: $ALLOW
+              regex: ^[^"]
+          - metavariable-pattern:
+              metavariable: $THEN
+              pattern-either:
+                - pattern: $RESP.sendRedirect(<... $X ...>)
+                - pattern: $RESP.setHeader("Location", <... $X ...>)
+                - pattern: $RESP.addHeader("Location", <... $X ...>)
+                - pattern: new RedirectView(<... $X ...>, ...)
+                - pattern: '"redirect:" + $X'
+          - focus-metavariable: $THEN
+      - patterns:
+          - pattern-either:
+              - pattern: 'if ($X.$SAME(...)) $THEN;'
+              - pattern: 'if ($X.$SAME(...) && $B) $THEN;'
+              - pattern: 'if ($A && $X.$SAME(...)) $THEN;'
+          - metavariable-regex:
+              metavariable: $SAME
+              regex: ^(equals|equalsIgnoreCase)$
+          - metavariable-pattern:
+              metavariable: $THEN
+              pattern-either:
+                - pattern: $RESP.sendRedirect(<... $X ...>)
+                - pattern: $RESP.setHeader("Location", <... $X ...>)
+                - pattern: $RESP.addHeader("Location", <... $X ...>)
+                - pattern: new RedirectView(<... $X ...>, ...)
+                - pattern: '"redirect:" + $X'
+          - focus-metavariable: $THEN
+      - patterns:
+          - pattern-inside: |
+              $H = <... $X ...>;
+              ...
+          - pattern-either:
+              - pattern: 'if ($ALLOW.$EQ(..., $H, ...)) $THEN;'
+              - pattern: 'if ($ALLOW.$EQ(..., $H, ...) && $B) $THEN;'
+              - pattern: 'if ($A && $ALLOW.$EQ(..., $H, ...)) $THEN;'
+          - metavariable-regex:
+              metavariable: $EQ
+              regex: ^(equals|equalsIgnoreCase|equalsAny|equalsAnyIgnoreCase|contains|containsKey)$
+          - metavariable-regex:
+              metavariable: $ALLOW
+              regex: ^[^"]
+          - metavariable-pattern:
+              metavariable: $THEN
+              pattern-either:
+                - pattern: $RESP.sendRedirect(<... $X ...>)
+                - pattern: $RESP.setHeader("Location", <... $X ...>)
+                - pattern: $RESP.addHeader("Location", <... $X ...>)
+                - pattern: new RedirectView(<... $X ...>, ...)
+                - pattern: '"redirect:" + $X'
+          - focus-metavariable: $THEN
+      - patterns:
+          - pattern-inside: |
+              $H = <... $X ...>;
+              ...
+          - pattern-either:
+              - pattern: 'if ($H.$SAME(...)) $THEN;'
+              - pattern: 'if ($H.$SAME(...) && $B) $THEN;'
+              - pattern: 'if ($A && $H.$SAME(...)) $THEN;'
+          - metavariable-regex:
+              metavariable: $SAME
+              regex: ^(equals|equalsIgnoreCase)$
+          - metavariable-pattern:
+              metavariable: $THEN
+              pattern-either:
+                - pattern: $RESP.sendRedirect(<... $X ...>)
+                - pattern: $RESP.setHeader("Location", <... $X ...>)
+                - pattern: $RESP.addHeader("Location", <... $X ...>)
+                - pattern: new RedirectView(<... $X ...>, ...)
+                - pattern: '"redirect:" + $X'
+          - focus-metavariable: $THEN
+      # After an early return or throw when the target, or the host taken
+      # from it, is not allowed.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (!$ALLOW.$EQ(..., $X, ...)) $EXIT;
+                  ...
+              - pattern-inside: |
+                  if ($A || !$ALLOW.$EQ(..., $X, ...)) $EXIT;
+                  ...
+              - pattern-inside: |
+                  if (!$ALLOW.$EQ(..., $X, ...) || $B) $EXIT;
+                  ...
+          - pattern: $X
+          - metavariable-regex:
+              metavariable: $EQ
+              regex: ^(equals|equalsIgnoreCase|equalsAny|equalsAnyIgnoreCase|contains|containsKey)$
+          - metavariable-regex:
+              metavariable: $ALLOW
+              regex: ^[^"]
+          - metavariable-pattern:
+              metavariable: $EXIT
+              pattern-either:
+                - pattern: return;
+                - pattern: return $R;
+                - pattern: throw $ERR;
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (!$X.$SAME(...)) $EXIT;
+                  ...
+              - pattern-inside: |
+                  if ($A || !$X.$SAME(...)) $EXIT;
+                  ...
+              - pattern-inside: |
+                  if (!$X.$SAME(...) || $B) $EXIT;
+                  ...
+          - pattern: $X
+          - metavariable-regex:
+              metavariable: $SAME
+              regex: ^(equals|equalsIgnoreCase)$
+          - metavariable-pattern:
+              metavariable: $EXIT
+              pattern-either:
+                - pattern: return;
+                - pattern: return $R;
+                - pattern: throw $ERR;
+      - patterns:
+          - pattern-inside: |
+              $H = <... $X ...>;
+              ...
+          - pattern-either:
+              - pattern-inside: |
+                  if (!$ALLOW.$EQ(..., $H, ...)) $EXIT;
+                  ...
+              - pattern-inside: |
+                  if ($A || !$ALLOW.$EQ(..., $H, ...)) $EXIT;
+                  ...
+              - pattern-inside: |
+                  if (!$ALLOW.$EQ(..., $H, ...) || $B) $EXIT;
+                  ...
+          - pattern: $X
+          - metavariable-regex:
+              metavariable: $EQ
+              regex: ^(equals|equalsIgnoreCase|equalsAny|equalsAnyIgnoreCase|contains|containsKey)$
+          - metavariable-regex:
+              metavariable: $ALLOW
+              regex: ^[^"]
+          - metavariable-pattern:
+              metavariable: $EXIT
+              pattern-either:
+                - pattern: return;
+                - pattern: return $R;
+                - pattern: throw $ERR;
+      - patterns:
+          - pattern-inside: |
+              $H = <... $X ...>;
+              ...
+          - pattern-either:
+              - pattern-inside: |
+                  if (!$H.$SAME(...)) $EXIT;
+                  ...
+              - pattern-inside: |
+                  if ($A || !$H.$SAME(...)) $EXIT;
+                  ...
+              - pattern-inside: |
+                  if (!$H.$SAME(...) || $B) $EXIT;
+                  ...
+          - pattern: $X
+          - metavariable-regex:
+              metavariable: $SAME
+              regex: ^(equals|equalsIgnoreCase)$
+          - metavariable-pattern:
+              metavariable: $EXIT
+              pattern-either:
+                - pattern: return;
+                - pattern: return $R;
+                - pattern: throw $ERR;
     pattern-sinks:
       - patterns:
           - pattern-either:

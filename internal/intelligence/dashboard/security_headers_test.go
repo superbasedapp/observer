@@ -5,8 +5,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/marmutapp/superbased-observer/internal/intelligence/dashboard/webapp"
 )
 
 // TestSecurityHeadersPresent pins that the securityHeaders middleware emits the
@@ -85,9 +83,9 @@ func TestExecuteTierCSP(t *testing.T) {
 // loudly instead of silently blocking the script (and reintroducing the theme
 // flash) in production.
 func TestCSPCoversEmbeddedInlineScripts(t *testing.T) {
-	idx := webapp.IndexHTML()
+	idx := webAppIndexHTML()
 	if len(idx) == 0 {
-		t.Skip("embedded index.html unavailable (broken embed) - nothing to cover")
+		t.Skip("no embedded index.html (a build without the web app, or a broken embed) - nothing to cover")
 	}
 	hashes := inlineScriptHashes(idx)
 	// The current build ships exactly one inline block (theme pre-paint). Guard

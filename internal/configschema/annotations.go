@@ -224,6 +224,11 @@ var rules = []rule{
 	{prefix: "dashboard", tier: TierPlain, restart: RestartRequired, section: "dashboard"},
 	// Network exposure (§4.2).
 	{prefix: "dashboard.addr", exact: true, tier: TierSensitive},
+	// PSA-1: the dashboard client token. The switch changes who may write
+	// through the dashboard; the token file path is T2 (it names a
+	// credential).
+	{prefix: "dashboard.require_client_token", exact: true, tier: TierSensitive, prominence: ProminenceAdvanced},
+	{prefix: "dashboard.client_token_file", exact: true, tier: TierSensitive, prominence: ProminenceExpert},
 	// The live ribbon switch is read on every ribbon request (live, no
 	// restart) and is a plain display preference.
 	{prefix: "dashboard.live_ribbon", exact: true, restart: RestartLive},
@@ -537,6 +542,16 @@ var rules = []rule{
 	// 15-minute tick (cmd/observer security_custom_schedule.go), so a
 	// change takes effect within 15 minutes with no restart.
 	{prefix: "security.custom", restart: RestartLive},
+	// [security.assessments] is read from the config file by each request and each
+	// run that uses it, never held from the daemon's start: the dashboard routes
+	// load the file per request (securityAssessConfig), the box wiring reloads it
+	// for every fact, row and run (security_assess_box_wire liveConfig), the LLM
+	// red team sender reloads it before a send (security_assess_llmrt_wire
+	// current), and the retention pass re-reads its day count each pass. The Due
+	// reminder keys (due_after_release, due_after_days, due_without_run) are
+	// worked out for each Assessments and Overview read, so a change shows on the
+	// next read with no restart.
+	{prefix: "security.assessments", restart: RestartLive},
 	// The signed package index download's off switch (operator ruling
 	// PT-19): the feed loop reloads the config before every refresh and,
 	// while it waits, re-reads the file every 30 seconds, so a change

@@ -107,18 +107,25 @@ func TestRenderWorkflowOrgMode(t *testing.T) {
 			jobs[cur] += line + "\n"
 		}
 	}
-	for _, j := range []string{"commits", "fetch", "verify", "upload"} {
+	for _, j := range []string{"commits", "fetch", "engines", "verify", "upload"} {
 		if jobs[j] == "" {
 			t.Fatalf("job %s missing:\n%s", j, out)
 		}
 	}
-	if strings.Count(out, "secrets.") != 1 || !strings.Contains(jobs["fetch"], "secrets.OBSERVER_CI_CREDENTIAL") {
-		t.Errorf("the credential must appear exactly once, in the fetch job")
+	// The credential is in the two jobs that never check out the pull
+	// request (fetch, and engines reading the org's mirror), once each.
+	if strings.Count(out, "secrets.") != 2 {
+		t.Errorf("the credential must appear exactly twice, in the fetch and engines jobs")
 	}
-	if strings.Contains(jobs["fetch"], "actions/checkout") {
-		t.Errorf("the fetch job must not check out the pull request")
+	for _, j := range []string{"fetch", "engines"} {
+		if strings.Count(jobs[j], "secrets.OBSERVER_CI_CREDENTIAL") != 1 {
+			t.Errorf("the %s job must hold the credential once", j)
+		}
+		if strings.Contains(jobs[j], "actions/checkout") {
+			t.Errorf("the %s job must not check out the pull request", j)
+		}
 	}
-	for _, m := range []string{"needs: fetch", "if: always()", "--org-policy", "--org-lookup", "VERIFY_ORG_KEY: " + ExampleOrgWorkflowParams(testVendorKey).OrgKey, "VERIFY_ORG_ID: your-org-id"} {
+	for _, m := range []string{"needs: [fetch, engines]", "if: always()", "--driver-dir \"$engines\"", "unshare --net", "--org-policy", "--org-lookup", "VERIFY_ORG_KEY: " + ExampleOrgWorkflowParams(testVendorKey).OrgKey, "VERIFY_ORG_ID: your-org-id"} {
 		if !strings.Contains(jobs["verify"], m) {
 			t.Errorf("verify job lacks %q", m)
 		}

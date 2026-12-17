@@ -30,3 +30,46 @@ func TestZeroCapabilityCannotMaskWorkspaceSecrets(t *testing.T) {
 		t.Fatal("a zero Capability must not claim it can mask workspace secrets")
 	}
 }
+
+// TestOnlyBwrapRecordsLoopback pins the capability the security assessments
+// module checks before it asks a launch to record the box's loopback traffic:
+// bubblewrap has the holder, no other row does.
+func TestOnlyBwrapRecordsLoopback(t *testing.T) {
+	t.Parallel()
+	for _, id := range IDs() {
+		c, ok := Get(id)
+		if !ok {
+			t.Fatalf("IDs() names %q but Get does not find it", id)
+		}
+		want := id == BackendBwrap
+		if got := c.CanRecordLoopback(); got != want {
+			t.Errorf("%s: CanRecordLoopback() = %v, want %v", id, got, want)
+		}
+	}
+	var zero Capability
+	if zero.CanRecordLoopback() {
+		t.Fatal("a zero Capability must not claim it can record")
+	}
+}
+
+// TestOnlyBwrapNarrowsTierPerRun pins the capability the security assessments
+// module checks before it asks a launch for a tighter network tier than the
+// machine's setting: bubblewrap builds the box's network from a tier row of the
+// launch's own, no other row does.
+func TestOnlyBwrapNarrowsTierPerRun(t *testing.T) {
+	t.Parallel()
+	for _, id := range IDs() {
+		c, ok := Get(id)
+		if !ok {
+			t.Fatalf("IDs() names %q but Get does not find it", id)
+		}
+		want := id == BackendBwrap
+		if got := c.CanNarrowTierPerRun(); got != want {
+			t.Errorf("%s: CanNarrowTierPerRun() = %v, want %v", id, got, want)
+		}
+	}
+	var zero Capability
+	if zero.CanNarrowTierPerRun() {
+		t.Fatal("a zero Capability must not claim it can narrow the tier")
+	}
+}

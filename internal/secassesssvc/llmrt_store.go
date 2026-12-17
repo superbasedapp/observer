@@ -79,6 +79,11 @@ type RunnerRecord struct {
 	// share, says whose job it is: a run whose owner is another live process is
 	// that process's to finish, and a run whose owner died is the restart pass's.
 	Owner *RunnerOwner `json:"owner,omitempty"`
+	// API is what a run of the API access test records beside the phase (the file,
+	// the account labels, the counts); nil for the LLM red team. The one runner
+	// record serves both Observer-run jobs, so the phase, the owner, the single-flight
+	// slot, the restart pass and delete-data are the same code.
+	API *APIInfo `json:"api,omitempty"`
 }
 
 // RunnerOwner names the process a running job belongs to.
@@ -107,6 +112,7 @@ func capRunner(r *RunnerRecord) *RunnerRecord {
 	c.Phase, c.TargetKind, c.Wire, c.Class = clip(c.Phase, maxField), clip(c.TargetKind, maxField), clip(c.Wire, maxField), clip(c.Class, maxField)
 	c.Label, c.Scenario, c.StopWhy = clip(c.Label, maxField), clip(c.Scenario, maxField), clip(c.StopWhy, maxField)
 	c.Settings.AllowedHosts = nil
+	c.API = capAPI(c.API)
 	if c.Owner != nil {
 		o := *c.Owner
 		o.Start = clip(o.Start, maxField)
@@ -208,6 +214,19 @@ func ReadAttempts(side *SideData, runID string) (attempts []secassess.LLMRTAttem
 // assessment.json as written.
 func WriteRunnerFiles(projectRoot, runID string, assessment, report []byte) (string, error) {
 	p := secassess.ResultPaths(runID)
+	return writeRunFiles(projectRoot, runID, assessment, []runFile{{p.Model, assessment}, {p.Report, report}})
+}
+
+// runFile is one file of a run folder, by its path under the project root.
+type runFile struct {
+	rel  string
+	data []byte
+}
+
+// writeRunFiles is the write WriteRunnerFiles describes, for any list of files
+// of the run folder; sumOf is the bytes whose SHA-256 it returns.
+func writeRunFiles(projectRoot, runID string, sumOf []byte, files []runFile) (string, error) {
+	p := secassess.ResultPaths(runID)
 	if p.Dir == "" || projectRoot == "" {
 		return "", ErrSideRun
 	}
@@ -219,10 +238,7 @@ func WriteRunnerFiles(projectRoot, runID string, assessment, report []byte) (str
 	if fi, err := root.Stat(p.Dir); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("secassesssvc.WriteRunnerFiles: the run folder is not there: %w", ErrProbeRun)
 	}
-	for _, f := range []struct {
-		rel  string
-		data []byte
-	}{{p.Model, assessment}, {p.Report, report}} {
+	for _, f := range files {
 		if err := root.Remove(f.rel); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", fmt.Errorf("secassesssvc.WriteRunnerFiles: %w", err)
 		}
@@ -236,7 +252,7 @@ func WriteRunnerFiles(projectRoot, runID string, assessment, report []byte) (str
 			return "", fmt.Errorf("secassesssvc.WriteRunnerFiles: %w", errors.Join(werr, cerr))
 		}
 	}
-	return sha256Hex(assessment), nil
+	return sha256Hex(sumOf), nil
 }
 
 // CorpusDirName is the folder under the run folder an exported candidate corpus
@@ -333,7 +349,7 @@ func DeleteRunnerFiles(projectRoot, runID string) error {
 	}
 	defer func() { _ = root.Close() }()
 	var errs []error
-	for _, rel := range []string{p.Model, p.Report} {
+	for _, rel := range []string{p.Model, p.Report, p.ProbeLog} {
 		if err := root.Remove(rel); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}

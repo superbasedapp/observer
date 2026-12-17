@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -595,12 +596,20 @@ func npmPubPackages(v, short string) []npmPubPackage {
 // pubSdkVersion is the SDK version line of the fake releases.
 const pubSdkVersion = "0.1.0"
 
-// npmPubSdkPackages is the SDK's npm plan, in publish order.
+// npmPubSdkPackages is the SDK's npm plan, in publish order: the apm add-on
+// last (it names the core as a peer).
 func npmPubSdkPackages(v string) []npmPubPackage {
 	return []npmPubPackage{
 		{"@superbased/sdk", v, "superbased-sdk-" + v + ".tgz"},
 		{"@superbased/feedback-widget", v, "superbased-feedback-widget-" + v + ".tgz"},
+		{"@superbased/sdk-apm", v, "superbased-sdk-apm-" + v + ".tgz"},
 	}
+}
+
+// npmPubPeers are the peer dependencies of the fake SDK tarballs, as the real
+// manifests declare them.
+var npmPubPeers = map[string]map[string]string{
+	"@superbased/sdk-apm": {"@superbased/sdk": "^" + pubSdkVersion, "pino": ">=8.0.0", "winston": ">=3.0.0"},
 }
 
 // pubWheelPlatforms are the platform tags of the superbased-observer wheels.
@@ -618,10 +627,14 @@ func pubPyVersion(v string) string {
 // npmPubTarball builds an npm tarball holding only package/package.json.
 func npmPubTarball(t *testing.T, name, version, repo string) []byte {
 	t.Helper()
-	pj, err := json.Marshal(map[string]any{
+	m := map[string]any{
 		"name": name, "version": version,
 		"repository": map[string]string{"type": "git", "url": repo},
-	})
+	}
+	if peers, ok := npmPubPeers[name]; ok {
+		m["peerDependencies"] = peers
+	}
+	pj, err := json.Marshal(m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -778,9 +791,9 @@ type pubFixture struct {
 	sums                                                 map[string][]byte
 }
 
-// newPubFixture builds a release for tag carrying everything a v1.43.0+
-// release carries: the seven observer tarballs, the five wheels, the SDK's
-// four files, an archive, SHA256SUMS listing them all and SHA256SUMS.sig by
+// newPubFixture builds a release for tag carrying everything a release
+// carries since the TypeScript apm add-on: the seven observer tarballs, the
+// five wheels, the SDK's five files, an archive, SHA256SUMS listing them all and SHA256SUMS.sig by
 // a fresh vendor key, which the workspace's scripts/install.sh carries.
 func newPubFixture(t *testing.T, tag string) *pubFixture {
 	t.Helper()
@@ -942,6 +955,7 @@ func (f *pubFixture) env(extra map[string]string) map[string]string {
 		"PYPI":                   "true",
 		"SDK":                    sdk,
 		"SDK_VERSION":            pubSdkVersion,
+		"SDK_APM":                sdk,
 		"INSTALL_SH":             "",
 		"PUBLISH_VERIFIER":       "",
 	}
@@ -1028,7 +1042,7 @@ func TestPublishPlanStep(t *testing.T) {
 	t.Run("a complete final release plans npm, PyPI and the SDK", func(t *testing.T) {
 		f := newPubFixture(t, "v1.43.0")
 		got := f.mustRun("assets", nil)
-		want := map[string]string{"npm": "true", "pypi": "true", "sdk": "true", "sdk_version": pubSdkVersion}
+		want := map[string]string{"npm": "true", "pypi": "true", "sdk": "true", "sdk_version": pubSdkVersion, "sdk_apm": "true"}
 		for k, v := range want {
 			if got[k] != v {
 				t.Errorf("%s=%q, want %q", k, got[k], v)
@@ -1039,13 +1053,23 @@ func TestPublishPlanStep(t *testing.T) {
 		}
 	})
 
+	t.Run("a release from before the apm add-on plans the SDK's four files", func(t *testing.T) {
+		f := newPubFixture(t, "v1.43.0")
+		f.drop(f.sdkPkgs[2].file)
+		f.resum()
+		got := f.mustRun("assets", nil)
+		if got["sdk"] != "true" || got["sdk_version"] != pubSdkVersion || got["sdk_apm"] != "false" {
+			t.Errorf("a four-file SDK: %v", got)
+		}
+	})
+
 	t.Run("a pre-release plans npm and PyPI but no SDK", func(t *testing.T) {
 		f := newPubFixture(t, "v1.43.0-rc.1")
 		out, got, err := f.run("assets", nil)
 		if err != nil {
 			t.Fatalf("assets: %v\n%s", err, out)
 		}
-		if got["npm"] != "true" || got["pypi"] != "true" || got["sdk"] != "false" || got["sdk_version"] != "" {
+		if got["npm"] != "true" || got["pypi"] != "true" || got["sdk"] != "false" || got["sdk_version"] != "" || got["sdk_apm"] != "false" {
 			t.Errorf("rc plan: %v", got)
 		}
 		if !strings.Contains(out, "published only from a final release") {
@@ -1081,6 +1105,10 @@ func TestPublishPlanStep(t *testing.T) {
 		{"SDK files at two versions", "SDK's four files", func(f *pubFixture) {
 			f.drop(f.sdkPy[0])
 			f.put("superbased_sdk-0.2.0-py3-none-any.whl", []byte("x"))
+		}},
+		{"an add-on tarball at another version", "SDK's four files", func(f *pubFixture) {
+			f.drop(f.sdkPkgs[2].file)
+			f.put("superbased-sdk-apm-0.2.0.tgz", []byte("x"))
 		}},
 		{"an SDK tarball at a pre-release version", "x.y.z", func(f *pubFixture) {
 			f.drop(f.sdkPkgs[0].file)
@@ -1128,7 +1156,7 @@ func TestPublishPlanStep(t *testing.T) {
 
 // TestPublishNpmJobEndToEnd runs the npm job's steps against stub gh and
 // npm: the seven observer packages go out in dependency order under the
-// channel's dist-tag with provenance, then stable, then the two SDK packages
+// channel's dist-tag with provenance, then stable, then the three SDK packages
 // under latest; a re-run publishes nothing, and every refusal stops the run
 // before the packages that depend on it.
 func TestPublishNpmJobEndToEnd(t *testing.T) {
@@ -1140,8 +1168,8 @@ func TestPublishNpmJobEndToEnd(t *testing.T) {
 		f.mustRun("stable", nil)
 		f.mustRun("sdk", nil)
 		pubs := f.calls("publish ")
-		if len(pubs) != 9 {
-			t.Fatalf("want 9 publishes, got %d:\n%s", len(pubs), strings.Join(pubs, "\n"))
+		if len(pubs) != 10 {
+			t.Fatalf("want 10 publishes, got %d:\n%s", len(pubs), strings.Join(pubs, "\n"))
 		}
 		for i, p := range append(append([]npmPubPackage{}, f.pkgs...), f.sdkPkgs...) {
 			want := "publish " + p.name + "@" + p.version + " --access public --tag latest --provenance"
@@ -1160,7 +1188,7 @@ func TestPublishNpmJobEndToEnd(t *testing.T) {
 		f.mustRun("npm", nil)
 		f.mustRun("stable", nil)
 		f.mustRun("sdk", nil)
-		if n := len(f.calls("publish ")); n != 9 {
+		if n := len(f.calls("publish ")); n != 10 {
 			t.Errorf("a re-run published again (%d publishes)", n)
 		}
 		if n := len(f.calls("dist-tag ")); n != 7 {
@@ -1276,10 +1304,28 @@ func TestPublishNpmJobEndToEnd(t *testing.T) {
 		}
 		pubs := f.calls("publish ")
 		if len(pubs) != 1 || !strings.HasPrefix(pubs[0], "publish @superbased/feedback-widget@") {
-			t.Errorf("want only the widget published, got %v", pubs)
+			t.Errorf("want only the widget published (the add-on is held with its core), got %v", pubs)
 		}
 		if !strings.Contains(f.summary(), "NOT published") {
 			t.Errorf("the summary does not say the SDK was not published:\n%s", f.summary())
+		}
+		if !strings.Contains(out, "@superbased/sdk-apm@"+pubSdkVersion+" is not published: its peer @superbased/sdk") ||
+			!strings.Contains(f.summary(), "its peer `@superbased/sdk` was not published") {
+			t.Errorf("the add-on's hold is not explained:\n%s\n%s", out, f.summary())
+		}
+	})
+
+	t.Run("a core npm already has with the same bytes does not hold the add-on", func(t *testing.T) {
+		f := newPubFixture(t, "v1.43.0")
+		f.mustRun("fetch", nil)
+		f.mustRun("verify", nil)
+		core := f.sdkPkgs[0]
+		sum := sha512.Sum512(f.sums[core.file])
+		f.setRegistry("pub/@superbased__sdk@"+pubSdkVersion, "sha512-"+base64.StdEncoding.EncodeToString(sum[:]))
+		f.mustRun("sdk", nil)
+		pubs := f.calls("publish ")
+		if len(pubs) != 2 || !strings.HasPrefix(pubs[0], "publish @superbased/feedback-widget@") || !strings.HasPrefix(pubs[1], "publish @superbased/sdk-apm@") {
+			t.Errorf("want the widget and the add-on published, got %v", pubs)
 		}
 	})
 

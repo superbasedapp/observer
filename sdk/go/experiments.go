@@ -138,6 +138,9 @@ type ItemResult struct {
 	Scores          []Evaluation
 	Error           string
 	EvaluatorErrors []string
+	// errType is the error's type alone: what the server gets with
+	// CaptureContent off.
+	errType string
 }
 
 // Passed: no error and every score passing.
@@ -717,6 +720,8 @@ type ExperimentOptions struct {
 // finished and read back). It returns an *ExperimentError when the dataset is
 // not found or a run cannot be created, and the result with an
 // *ExperimentGateFailed when FailUnder fails.
+//
+//nolint:gocyclo // one pass of the experiment lifecycle (dataset, runs per destination, items, scoring, finish, read-back, gate); each step's skip/error rule sits beside the step it guards
 func RunExperiment(ctx context.Context, o ExperimentOptions) (*ExperimentResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -1013,6 +1018,7 @@ func runItem(ctx context.Context, task Task, evaluators []Evaluator, it map[stri
 	out, err := callTask(ictx, task, Item{ID: res.ItemID, Input: res.Input, Expected: res.Expected, Metadata: res.Metadata})
 	if err != nil {
 		res.Error = clip(err.Error(), 500)
+		res.errType = errorTypeName(err)
 		sp.RecordError(err)
 		sp.SetStatus(codes.Error, res.Error)
 	} else {
@@ -1059,7 +1065,13 @@ func resultRow(ctx context.Context, itemID string, res *ItemResult, capture bool
 		row["trace_id"] = res.TraceID
 	}
 	if res.Error != "" {
-		row["error"] = res.Error
+		// With content off the server gets the error's type alone; the
+		// caller's result keeps all of it.
+		if capture {
+			row["error"] = res.Error
+		} else {
+			row["error"] = res.errType
+		}
 	} else if capture && res.Output != nil {
 		row["output"] = contentText(res.Output)
 	}

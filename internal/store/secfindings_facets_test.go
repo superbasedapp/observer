@@ -23,6 +23,7 @@ type facetSeed struct {
 	sev                                             secfinding.Severity
 	base                                            secfinding.Baseline
 	status                                          secfinding.Status
+	fix                                             string
 }
 
 // secretEvidence is the secret's redacted excerpt: it holds a package-like
@@ -49,7 +50,7 @@ var facetSeeds = []facetSeed{
 	},
 	{
 		key: "d4", root: "p2", rule: "GO-1", driver: "scalibr", rel: "go.mod", evidence: "Go golang.org/x/text@v0.3.5", message: "Known vulnerability in a Go dependency (GO-1).",
-		cat: policy.FindingVulnerableDependency, sev: policy.FindingSeverityMedium, base: policy.FindingBaselineNew,
+		cat: policy.FindingVulnerableDependency, sev: policy.FindingSeverityMedium, base: policy.FindingBaselineNew, fix: secfinding.NoFixHint,
 	},
 	{
 		key: "c1", root: "p2", rule: "OG-1", driver: "opengrep", rel: "web/App.tsx", message: "Unsafe 50%_done",
@@ -76,7 +77,7 @@ func seedFacetStore(t *testing.T) *Store {
 			LocalKey: x.key, Rule: secfinding.Rule{ID: x.rule}, Engine: secfinding.Engine{Driver: x.driver},
 			Category: x.cat, Severity: x.sev, Confidence: policy.FindingConfidenceHigh, Baseline: x.base, Status: x.status,
 			Project: secfinding.Project{RootHash: x.root}, Location: secfinding.Location{RelPath: x.rel},
-			EvidenceRedacted: x.evidence, Message: x.message,
+			EvidenceRedacted: x.evidence, Message: x.message, FixHint: x.fix,
 		})
 		if _, _, err := s.UpsertSecFinding(context.Background(), f, t0.Add(time.Duration(i)*time.Minute)); err != nil {
 			t.Fatal(err)
@@ -154,6 +155,8 @@ func TestSecFindingFilterRows(t *testing.T) {
 		{"q escapes %", SecFindingFilter{Query: "%"}, []string{"c1"}},
 		{"q escapes _", SecFindingFilter{Query: "50%_d"}, []string{"c1"}},
 		{"q blank is no filter", SecFindingFilter{Query: "   "}, all},
+		{"fix now: dependency findings with a fixed version", SecFindingFilter{Fixes: []string{SecFixNow}}, []string{"d1", "d2", "d3"}},
+		{"fix none: dependency findings with no fix yet", SecFindingFilter{Fixes: []string{SecFixNone}}, []string{"d4"}},
 		{"filters AND", SecFindingFilter{Categories: []string{"vulnerable_dependency"}, ProjectRootHashes: []string{"p1"}}, []string{"d1", "d3"}},
 		{"empty values are dropped", SecFindingFilter{Severities: []string{""}}, all},
 		{"a list is capped", SecFindingFilter{Severities: append(append([]string(nil), junk...), "critical")}, nil},
@@ -193,6 +196,7 @@ func TestSecFindingFacets(t *testing.T) {
 			SecFacetProject:   "p1=4,p2=4",
 			SecFacetStatus:    "open=7,fixed_verified=1",
 			SecFacetBaseline:  "new=7,pre_existing=1",
+			SecFacetFix:       "now=3,none=1",
 		}},
 		{"each facet ignores its own filter", SecFindingFilter{Severities: []string{"critical"}, Categories: []string{"vulnerable_dependency"}}, map[string]string{
 			SecFacetSeverity:  "critical=2,high=1,medium=1",
@@ -203,6 +207,7 @@ func TestSecFindingFacets(t *testing.T) {
 			SecFacetProject:   "p1=1,p2=1",
 			SecFacetStatus:    "open=2",
 			SecFacetBaseline:  "new=1,pre_existing=1",
+			SecFacetFix:       "now=2",
 		}},
 		{"status and project filters", SecFindingFilter{Status: policy.FindingStatusOpen, ProjectRootHashes: []string{"p2"}}, map[string]string{
 			SecFacetSeverity:  "critical=1,medium=1,low=1",
@@ -213,6 +218,7 @@ func TestSecFindingFacets(t *testing.T) {
 			SecFacetProject:   "p1=4,p2=3",
 			SecFacetStatus:    "open=3,fixed_verified=1",
 			SecFacetBaseline:  "new=3",
+			SecFacetFix:       "none=1,now=1",
 		}},
 	}
 	for _, c := range cases {

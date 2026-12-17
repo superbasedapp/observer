@@ -424,3 +424,60 @@ func rateOfRow(r orgcontract.PricingPolicyRow) float64 {
 	}
 	return *r.InputPerMTok
 }
+
+// TestFetchPricingPolicyRecordsTheCheck pins lane L-495 part 5: every org price
+// check is recorded, a 304 included (pricing_source_checks), so a surface can
+// say when this machine last asked and since when the server has not answered.
+// A disabled rail asks nothing and records nothing.
+func TestFetchPricingPolicyRecordsTheCheck(t *testing.T) {
+	ctx := context.Background()
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	ps := newPricingServer(t)
+	c, s, _ := enrolledClient(t, ps.srv.URL)
+	pinRoutingKey(t, s, encodeStdKey(pub))
+
+	c.SetPricingRail(func() bool { return false }, nil)
+	if _, err := c.FetchPricingPolicy(ctx); err != nil {
+		t.Fatalf("disabled fetch: %v", err)
+	}
+	if got, _ := s.LoadPricingChecks(ctx); len(got) != 0 {
+		t.Fatalf("a disabled rail recorded a check: %+v", got)
+	}
+
+	enabledPricing(c)
+	doc, _ := orgcontract.SignPricingPolicy(priv, "org-1", pricingBody(4, "m", 1, 2))
+	ps.doc.Store(&doc)
+	ps.etag.Store(`"pp-x"`)
+	if _, err := c.FetchPricingPolicy(ctx); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	first := mustCheck(t, s)
+	if first.Outcome != store.PricingCheckOK || first.GoodAt.IsZero() {
+		t.Fatalf("after a verified body: %+v, want ok", first)
+	}
+	if _, err := c.FetchPricingPolicy(ctx); err != nil { // 304
+		t.Fatalf("304 fetch: %v", err)
+	}
+	if got := mustCheck(t, s); got.Outcome != store.PricingCheckOK {
+		t.Fatalf("after a 304: %+v, want ok (an unchanged list is a good check)", got)
+	}
+	ps.status.Store(http.StatusBadGateway)
+	_, _ = c.FetchPricingPolicy(ctx)
+	got := mustCheck(t, s)
+	if got.Outcome != store.PricingCheckFailed || got.Reason == "" || got.GoodAt.IsZero() {
+		t.Fatalf("after a 502: %+v, want failed with a reason and the last good check kept", got)
+	}
+}
+
+func mustCheck(t *testing.T, s *store.Store) store.PricingCheck {
+	t.Helper()
+	got, err := s.LoadPricingChecks(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, ok := got[store.PricingCheckSourceOrganization]
+	if !ok {
+		t.Fatal("no organization check recorded")
+	}
+	return c
+}

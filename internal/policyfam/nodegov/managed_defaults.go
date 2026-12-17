@@ -146,6 +146,10 @@ var ManagedNavDefaults = []ManagedDefault{
 		Owner: VisibilityVisible, OwnerWhy: ownerIsAdmin + "the code security findings and the commit-gate posture are the owner's own.",
 	},
 	{
+		ID: "infrastructure-security", Level: VisibilityHidden, Why: "Infrastructure security findings (cloud posture, scanned hosts, secret checks): hidden by default like the Code security page, which the organization may expose.",
+		Owner: VisibilityVisible, OwnerWhy: ownerIsAdmin + "the infrastructure security findings are the owner's own.",
+	},
+	{
 		ID: "egress", Level: VisibilityHidden, Why: "AI Apps egress routing of an app's end-user traffic: organization policy, not the developer's own usage.",
 		Owner: VisibilityVisible, OwnerWhy: ownerIsAdmin + "the AI apps and their egress routing are the owner's own (operator ruling R2, 2026-11-23).",
 	},

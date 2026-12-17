@@ -651,7 +651,7 @@ func fixtureEvidenceProblems(t *testing.T, a securityAssessModelJS) {
 	if pt := a.Record.Result.PT; pt != nil {
 		for _, f := range pt.Findings {
 			switch f.EvidenceState {
-			case "", secassess.EvidenceLogged, secassess.EvidenceUnlogged, secassess.EvidenceNotStarted:
+			case "", secassess.EvidenceLogged, secassess.EvidenceUnlogged, secassess.EvidenceUnsupported, secassess.EvidenceNotStarted:
 			default:
 				t.Errorf("finding %s has the evidence state %q", f.ID, f.EvidenceState)
 			}
@@ -664,7 +664,7 @@ func fixtureEvidenceProblems(t *testing.T, a securityAssessModelJS) {
 			states[f.EvidenceState]++
 		}
 		if ev := a.Record.Result.Report.Evidence; ev != nil {
-			if ev.Logged != states[secassess.EvidenceLogged] || ev.NotStarted != states[secassess.EvidenceNotStarted] || ev.Logged+ev.Unlogged+ev.NotStarted != len(pt.Findings) {
+			if ev.Logged != states[secassess.EvidenceLogged] || ev.Unsupported != states[secassess.EvidenceUnsupported] || ev.NotStarted != states[secassess.EvidenceNotStarted] || ev.Logged+ev.Unlogged+ev.Unsupported+ev.NotStarted != len(pt.Findings) {
 				t.Errorf("evidence counts %+v do not match the %d findings %v", ev, len(pt.Findings), states)
 			}
 			for code := range ev.ByReason {

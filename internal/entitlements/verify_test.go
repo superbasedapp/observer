@@ -135,22 +135,56 @@ func TestReverifyTheStoredDocument(t *testing.T) {
 	}
 }
 
-// TestCompiledKeysAreEmptyUntilCustody: with no compiled key (operator C12)
-// every document is refused, so every org is on its floor.
-func TestCompiledKeysAreEmptyUntilCustody(t *testing.T) {
+// ceremonyEntitlementsKeyID is the derived id (platformcontract.DocumentKeyID)
+// of the entitlements key the platform key ceremony made on 2026-11-15 and
+// app-0 pins as /etc/observer-org/platform/entitlements.pub; operator
+// ruling C12 (SOC 2 Q-09, 2026-12-14) compiled it in (ledger ENTL-1).
+const ceremonyEntitlementsKeyID = "USSbeL6BLmNMIdcZTgY8UEwIPogb4xEJvhGWhoHm11E"
+
+// TestCompiledKeyIsTheCeremonyKey pins ledger ENTL-1's close: exactly one
+// key is compiled in, the ceremony's, in the current slot; the rotation slot
+// is empty; and a document signed by any other key is refused, so the
+// compiled key never widens what verifies.
+func TestCompiledKeyIsTheCeremonyKey(t *testing.T) {
 	t.Parallel()
+	if EntitlementsPublicKeyV0Previous != "" {
+		t.Fatalf("the rotation slot holds %q; no rotation is in progress", EntitlementsPublicKeyV0Previous)
+	}
 	ks, err := CompiledKeys()
 	if err != nil {
 		t.Fatalf("CompiledKeys: %v", err)
 	}
-	if EntitlementsPublicKeyV1 == "" && len(ks) != 0 {
-		t.Fatalf("empty slots produced %d keys", len(ks))
+	if len(ks) != 1 || ks[0].KeyID != ceremonyEntitlementsKeyID {
+		t.Fatalf("compiled keys = %+v, want exactly the ceremony key %s", ks, ceremonyEntitlementsKeyID)
+	}
+	if got := platformcontract.DocumentKeyID(ks[0].Public); got != ceremonyEntitlementsKeyID {
+		t.Fatalf("derived id %s, want %s", got, ceremonyEntitlementsKeyID)
+	}
+	if _, ok := ks.Lookup(ceremonyEntitlementsKeyID); !ok {
+		t.Fatal("the compiled set does not look up its own key")
 	}
 	doc := sign(t, testKey(1), "team", "org-a", 1, nil)
-	if EntitlementsPublicKeyV1 == "" {
-		if _, err := Verify(doc, Binding{Org: "org-a", Kind: KindTeam}, ks, 0); !errors.Is(err, platformcontract.ErrUnknownDocumentKey) {
-			t.Fatalf("Verify with no compiled key: %v", err)
-		}
+	if _, err := Verify(doc, Binding{Org: "org-a", Kind: KindTeam}, ks, 0); !errors.Is(err, platformcontract.ErrUnknownDocumentKey) {
+		t.Fatalf("Verify of a document signed by another key under the compiled set: %v", err)
+	}
+}
+
+// TestEmptySlotsAcceptNothing keeps the zero-value rule tested now that a key
+// is compiled in: slots that are all empty contribute no key, and under that
+// set every document is refused (ErrUnknownDocumentKey), even one whose
+// signature is good. Empty never means "accept anything".
+func TestEmptySlotsAcceptNothing(t *testing.T) {
+	t.Parallel()
+	ks, err := keySetFrom("", "")
+	if err != nil || len(ks) != 0 {
+		t.Fatalf("empty slots = %+v, %v; want no key", ks, err)
+	}
+	doc := sign(t, testKey(1), "team", "org-a", 1, nil)
+	if _, err := Verify(doc, Binding{Org: "org-a", Kind: KindTeam}, ks, 0); !errors.Is(err, platformcontract.ErrUnknownDocumentKey) {
+		t.Fatalf("Verify with no key: %v", err)
+	}
+	if got := PreferCompiled(ks, nil); len(got) != 0 {
+		t.Fatalf("no compiled key and nothing pinned = %+v; want nothing", got)
 	}
 }
 
@@ -173,8 +207,10 @@ func TestKeySetFromSlots(t *testing.T) {
 }
 
 // TestPreferCompiled: a compiled key always wins (never a union); with none
-// compiled the pinned set stands in; the answer is a copy. HostKeys today,
-// with both compiled slots empty (ENTL-1), is the pinned set (W14-D1(b)).
+// compiled the pinned set stands in; the answer is a copy. HostKeys, with
+// the ceremony key compiled in (ENTL-1 closed), is the compiled set whatever
+// the host pins: a file naming the same key changes nothing, a file naming a
+// different key is not used, and no file is the compiled set too.
 func TestPreferCompiled(t *testing.T) {
 	t.Parallel()
 	compiled := platformcontract.KeySet{platformcontract.NewDocumentKey(testKey(4).Public().(ed25519.PublicKey))}
@@ -199,9 +235,28 @@ func TestPreferCompiled(t *testing.T) {
 	if pinned[0].KeyID == compiled[0].KeyID {
 		t.Fatal("PreferCompiled returned the caller's slice")
 	}
-	host, err := HostKeys(pinned)
-	if err != nil || len(host) != 1 || host[0].KeyID != pinned[0].KeyID {
-		t.Fatalf("HostKeys with no compiled key = %+v, %v; want the pinned key", host, err)
+	ceremony, err := CompiledKeys()
+	if err != nil || len(ceremony) != 1 {
+		t.Fatalf("CompiledKeys = %+v, %v", ceremony, err)
+	}
+	for _, c := range []struct {
+		name   string
+		pinned platformcontract.KeySet
+	}{
+		{"a file pinning another key is not used", pinned},
+		{"a file pinning the same key", ceremony},
+		{"a file pinning the same key and another", append(platformcontract.KeySet{ceremony[0]}, pinned...)},
+		{"no file", nil},
+	} {
+		host, err := HostKeys(c.pinned)
+		if err != nil || len(host) != 1 || host[0].KeyID != ceremonyEntitlementsKeyID {
+			t.Errorf("HostKeys, %s = %+v, %v; want only the compiled key %s", c.name, host, err, ceremonyEntitlementsKeyID)
+		}
+	}
+	doc := sign(t, testKey(5), "team", "org-a", 1, nil)
+	host, _ := HostKeys(pinned)
+	if _, err := Verify(doc, Binding{Org: "org-a", Kind: KindTeam}, host, 0); !errors.Is(err, platformcontract.ErrUnknownDocumentKey) {
+		t.Fatalf("a document signed by the pinned (not compiled) key verified on the host: %v", err)
 	}
 	if ks, err := ParsePublicKeys(base64.StdEncoding.EncodeToString(testKey(5).Public().(ed25519.PublicKey)), ""); err != nil || len(ks) != 1 || ks[0].KeyID != pinned[0].KeyID {
 		t.Fatalf("ParsePublicKeys = %+v, %v", ks, err)

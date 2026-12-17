@@ -7,6 +7,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  findingStatusLabel,
+  leftOutLine,
+  ASSESSMENT_PACK,
+  assessmentRunHref,
+  assessmentScannerLine,
   baselineLabel,
   categoryLabel,
   driverLabel,
@@ -18,6 +23,7 @@ import {
   findingsLoadCounts,
   findingsLoadingLabel,
   groupColumnLabel,
+  seenByLine,
   groupNoun,
   LANGUAGE_LABEL,
   languageLabel,
@@ -102,6 +108,16 @@ test("driverLabel names every scanner, by exact id then by prefix", () => {
   for (const [id, want] of cases) assert.equal(driverLabel(id), want, id);
 });
 
+test("seenByLine names every engine that reported a finding", () => {
+  assert.equal(
+    seenByLine([{ driver: "scalibr", version: "0.5.3" }, { driver: "osv", version: "2.6.0" }], "scalibr", "0.5.3"),
+    "OSV-SCALIBR 0.5.3 and osv-scanner 2.6.0",
+  );
+  assert.equal(seenByLine([{ driver: "scalibr", version: "0.5.3" }], "scalibr", "0.5.3"), "OSV-SCALIBR 0.5.3");
+  assert.equal(seenByLine(undefined, "osv", "2.6.0"), "osv-scanner 2.6.0");
+  assert.equal(seenByLine([], "", ""), "Unknown scanner");
+});
+
 test("the language table is internal/seclang's, id for id and label for label", () => {
   const go = readFileSync(new URL("../../../internal/seclang/seclang.go", import.meta.url), "utf8");
   const rows = [...go.matchAll(/\{ID: "([^"]+)", Label: "([^"]+)"/g)].map((m) => [m[1], m[2]] as const);
@@ -184,6 +200,7 @@ const facets: FindingsFacets = {
     ],
     status: [],
     baseline: [],
+    fix: [],
   },
 };
 
@@ -233,4 +250,25 @@ test("findingsEmptyHint tells a narrowed view from an empty one", () => {
   assert.equal(findingsEmptyHint(filters({ language: ["go"] })), "No findings match these filters.");
   assert.equal(findingsEmptyHint(filters({ rule: "dep.osv" })), "No findings match these filters.");
   assert.equal(findingsEmptyHint(filters({ group: "package" })), "No dependency findings in this view.");
+});
+
+test("a finding an Observer assessment found says so, and links to that finding in the run", () => {
+  assert.equal(ASSESSMENT_PACK, "observer-assessment");
+  assert.equal(assessmentScannerLine("API access test"), "Observer's own assessment (API access test)");
+  assert.equal(assessmentScannerLine(""), "Observer's own assessment");
+  assert.equal(assessmentRunHref({ run: "0123456789abcdef", kind: "api_access_test", item: "bola-2" }), "/code-security?tab=assessments&run=0123456789abcdef&item=bola-2");
+  assert.equal(assessmentRunHref({ run: "0123456789abcdef", kind: "threat_model", item: "" }), "/code-security?tab=assessments&run=0123456789abcdef");
+});
+
+// A cleared finding says why when the server named it (closed_by), and
+// falls back to the plain status otherwise; a scan names the folders it
+// left out and why, and says nothing when there are none.
+test("cleared reasons and the left-out line", () => {
+  assert.equal(findingStatusLabel("not_reproduced", "file_removed"), "Cleared: file removed");
+  assert.equal(findingStatusLabel("not_reproduced", "other_checkout"), "Cleared: in another checkout");
+  assert.equal(findingStatusLabel("not_reproduced", undefined), "Cleared by a rescan");
+  assert.equal(findingStatusLabel("open", "file_removed"), "Open");
+  assert.equal(leftOutLine([]), "");
+  const line = leftOutLine([".claude/worktrees/b", ".claude/worktrees/a", ".claude/worktrees/a"]);
+  assert.match(line, /\.claude\/worktrees\/a, \.claude\/worktrees\/b, other checkouts of this repository \(linked git worktrees\)/);
 });

@@ -10,6 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
@@ -520,7 +521,7 @@ test("no sentence the screens print reads as a clearance, in the pack's words or
 });
 
 test("the screens of the kind render no unescaped markup and use no dangerouslySetInnerHTML", () => {
-  const dir = path.dirname(new URL(import.meta.url).pathname);
+  const dir = path.dirname(fileURLToPath(import.meta.url));
   for (const f of readdirSync(dir).filter((n) => /^AssessLLMRT.*\.tsx$/.test(n) && !n.endsWith(".test.tsx"))) {
     const src = readFileSync(path.join(dir, f), "utf8");
     assert.ok(!src.includes("dangerouslySetInnerHTML"), `${f} uses dangerouslySetInnerHTML`);

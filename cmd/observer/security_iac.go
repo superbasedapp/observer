@@ -84,16 +84,15 @@ func errIaCNotSelected(id seciac.EngineID) error {
 
 // The node-local files, in the security directory.
 const (
-	iacScanLeaseName    = "iac-scan"
-	iacInstallLease     = "iac-install"
-	iacInstallDomain    = "sbo-iac-install-v1"
-	iacConsentDomain    = "sbo-iac-install-consent-v1"
-	iacStateFileFmt     = "iac-%s.json"
-	iacInstallFileFmt   = "iac-%s-install.json"
-	iacConsentFileFmt   = "iac-%s-install-consent.json"
-	iacMaxStateBytes    = 16 << 20
-	iacMaxRecordBytes   = 4096
-	iacOpenSightingsCap = 256
+	iacScanLeaseName  = "iac-scan"
+	iacInstallLease   = "iac-install"
+	iacInstallDomain  = "sbo-iac-install-v1"
+	iacConsentDomain  = "sbo-iac-install-consent-v1"
+	iacStateFileFmt   = "iac-%s.json"
+	iacInstallFileFmt = "iac-%s-install.json"
+	iacConsentFileFmt = "iac-%s-install-consent.json"
+	iacMaxStateBytes  = 16 << 20
+	iacMaxRecordBytes = 4096
 )
 
 // iacEnv is what a verb or the loop opens for one engine.
@@ -454,6 +453,14 @@ func (e *iacEnv) driver() (*seciac.Driver, func(), error) {
 		_ = os.RemoveAll(out)
 		return nil, nil, err
 	}
+	// The canary self-test writes its report under out/canary, and Trivy
+	// does not create its output file's directory: without this every
+	// first scan of a binary failed as engine_crashed (lane S1b, live run
+	// 2026-12-15).
+	if err := os.Mkdir(filepath.Join(out, "canary"), 0o700); err != nil {
+		_ = os.RemoveAll(out)
+		return nil, nil, err
+	}
 	env := e.baseEnv(extrunhost.NewRunner(extrunhost.Options{}), cache)
 	env.OutDir, env.CanaryDir = out, canary
 	env.Isolate, env.IsolatedRunner = e.iacIsolation()
@@ -496,7 +503,9 @@ type iacRunReport struct {
 	Findings int      `json:"findings"`
 	New      int      `json:"new"`
 	Notes    []string `json:"notes,omitempty"`
-	Recorded bool     `json:"recorded"`
+	// NotParsed are the files the engine could not parse (not checked).
+	NotParsed []string `json:"not_parsed,omitempty"`
+	Recorded  bool     `json:"recorded"`
 }
 
 // runIaCScan is THE run seam: one scan of root (or its linked worktree
@@ -516,12 +525,14 @@ func runIaCScan(ctx context.Context, e *iacEnv, t secscan.Target) (iacRunReport,
 		return rep, err
 	}
 	defer cleanup()
+	t.SkipDirs = securityOtherCheckouts(targetCheckout(t))
 	started := time.Now()
 	res, err := d.Scan(ctx, t)
 	if err != nil {
 		return rep, err
 	}
 	rep.Outcome, rep.Reason, rep.Findings, rep.Notes = string(res.Coverage.Outcome), res.Coverage.Reason, len(res.Findings), res.Coverage.Notes
+	rep.NotParsed = secscan.UnparsedPaths(res.Coverage)
 	if res.Coverage.Outcome == secscan.OutcomeNotScanned {
 		// Nothing ran (not installed, not isolated): nothing is recorded and
 		// the project keeps reading not_scanned, never clean.
@@ -529,35 +540,52 @@ func runIaCScan(ctx context.Context, e *iacEnv, t secscan.Target) (iacRunReport,
 	}
 	gone := secsvc.Gone{}
 	if t.CheckoutRoot == "" || filepath.Clean(t.CheckoutRoot) == filepath.Clean(t.ProjectRoot) {
-		gone = secsvc.Gone{Pack: string(e.id), Paths: iacGonePaths(ctx, e.st, e.id, rep.Project, res)}
+		gone = iacGone(ctx, e.st, e.id, t, res)
 	}
 	rep.New, err = secsvc.RecordRun(ctx, e.st, t, res, started, time.Since(started), gone, nil)
 	rep.Recorded = err == nil
 	return rep, err
 }
 
-// iacGonePaths are the files a complete run speaks for: the engine's open
-// sightings in the project and the files this run reported, capped.
-func iacGonePaths(ctx context.Context, st *store.Store, id seciac.EngineID, rootHash string, res secscan.Result) []string {
+// iacGone is what a complete run of the main checkout speaks for: the
+// files it reported and every file of the project that holds one of the
+// engine's open sightings (the engine reads every IaC file of the
+// checkout), except a file it could not parse (not checked: its findings
+// stay open). A file in no checkout of the repository, or in another
+// checkout the scan leaves out, closes by fullRunGone's rule with its own
+// reason. Every open sighting is read, in pages.
+func iacGone(ctx context.Context, st *store.Store, id seciac.EngineID, t secscan.Target, res secscan.Result) secsvc.Gone {
+	class := store.SecRescanClass{Pack: string(id)}
+	env := newGoneFilesEnv(t.ProjectRoot, t.SkipDirs)
 	seen := map[string]bool{}
-	var out []string
+	var paths []string
 	add := func(p string) {
-		if p != "" && !seen[p] && len(out) < iacOpenSightingsCap {
+		if _, _, wt := store.SplitWorktreeSighting(p); p == "" || wt || seen[p] {
+			return
+		}
+		if env.state(p) == fileInProject {
 			seen[p] = true
-			out = append(out, p)
+			paths = append(paths, p)
 		}
 	}
 	for _, f := range res.Findings {
 		add(f.Location.RelPath)
 	}
-	rows, err := st.SecRescanSightings(ctx, store.SecRescanQuery{
-		Driver: string(id), Classes: []store.SecRescanClass{{Pack: string(id)}}, RootHashes: []string{rootHash}, Limit: iacOpenSightingsCap,
-	})
+	open, err := openSightingPaths(ctx, st, secposture.ProjectRootHash(t.ProjectRoot), string(id), class)
 	if err == nil {
-		for _, r := range rows {
-			add(r.Path)
+		for _, p := range open {
+			add(p)
 		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(paths)
+	paths = secscan.WithoutPaths(paths, secscan.UnparsedPaths(res.Coverage))
+	var gone secsvc.Gone
+	for i, g := range goneChunked(class, paths, "") {
+		if i == 0 {
+			gone = g
+			continue
+		}
+		gone.Also = append(gone.Also, g)
+	}
+	return withGone(gone, fullRunGone(ctx, st, t.ProjectRoot, string(id), t.SkipDirs, class)...)
 }

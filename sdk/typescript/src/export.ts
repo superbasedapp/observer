@@ -11,6 +11,7 @@ import type { AttributeValue, Context } from "@opentelemetry/api";
 import type { ReadableSpan, Span, SpanExporter, SpanProcessor } from "@opentelemetry/sdk-trace-base";
 
 import { K } from "./attrs.js";
+import { urlHost } from "./config.js";
 import { normalizeTags, scopeAttributes } from "./context.js";
 import { noteExported, noteRefused } from "./firsttrace.js";
 import { notePlanRefusal, parsePlanRefusal, planRefusalStats } from "./planrefusal.js";
@@ -41,6 +42,7 @@ export const stats = {
 };
 
 export function resetStats(): void {
+  localhostExport = false;
   Object.assign(stats, {
     handedSpans: 0,
     exportedSpans: 0,
@@ -88,6 +90,34 @@ export function noteExportRefusal(err: unknown): boolean {
   return true;
 }
 
+// What a 401 from the organization's trace export says, by where the SDK key
+// came from (credentialSource), instead of only the exporter's "Unauthorized"
+// (review AE-13); contract export_unauthorized. The other SDKs have the same table.
+const FIX_ORG_KEY = "check that it is a current key of this organization";
+const UNAUTHORIZED: Record<string, string> = {
+  argument: `the key came from the app's init options: ${FIX_ORG_KEY}`,
+  env: `the key came from the environment (SUPERBASED_API_KEY): ${FIX_ORG_KEY}`,
+  file: "the key came from this machine's sign-in file: sign in again with `observer sdk sign-in`",
+  sdk_file:
+    "the key came from the SDK key file: run `uvx superbased-sdk setup --online --replace` " +
+    "(or `npx @superbased/sdk setup --online --replace`)",
+  "": "no key was sent: set SUPERBASED_API_KEY, or sign in with `observer sdk sign-in`",
+};
+
+/** The one line a 401 from the organization's trace export reads as. */
+export function unauthorizedText(keySource: string): string {
+  return `the organization refused the SDK key (HTTP 401); ${UNAUTHORIZED[keySource] ?? UNAUTHORIZED[""]}`;
+}
+
+function isUnauthorized(err: unknown): boolean {
+  return (err as { code?: unknown } | undefined)?.code === 401;
+}
+
+// Export errors a CountingExporter has already described: the batch
+// processor hands the same error to a waiting flush, which must not
+// describe it again over the counting exporter's own line.
+const described = new WeakSet<object>();
+
 /** Write at most one summary line per interval. Returns true when written. */
 export function maybeLogFailures(now = Date.now()): boolean {
   if (stats.unloggedFailures === 0) return false;
@@ -115,6 +145,8 @@ export class CountingExporter implements SpanExporter {
   constructor(
     private readonly inner: SpanExporter,
     private readonly leg?: "local" | "online",
+    // Where the online key came from (credentialSource), for a 401's line.
+    private readonly keySource = "",
   ) {}
 
   export(spans: ReadableSpan[], resultCallback: (result: ExportResultLike) => void): void {
@@ -135,7 +167,9 @@ export class CountingExporter implements SpanExporter {
           stats.unloggedFailures += 1;
         }
         stats.droppedSpans += n - late;
-        noteError(result.error ? describe(result.error) : "export failed");
+        if (this.leg === "online" && isUnauthorized(result.error)) noteError(unauthorizedText(this.keySource));
+        else noteError(result.error ? describe(result.error) : "export failed");
+        if (result.error && typeof result.error === "object") described.add(result.error);
         if (noteExportRefusal(result.error) && this.leg) noteRefused(spans, planRefusalStats.last);
         else if (this.leg) noteExported(spans, this.leg, false);
         maybeLogFailures();
@@ -182,11 +216,26 @@ export function bounded(p: Promise<unknown>, ms: number): Promise<boolean> {
       },
       (err) => {
         clearTimeout(timer);
-        noteError(describe(err));
+        if (!(err && typeof err === "object" && described.has(err))) noteError(describe(err));
         resolve(true);
       },
     );
   });
+}
+
+/** Contract export_timeout_text: what a timed-out flush or shutdown adds. */
+export const TIMEOUT_SETTING_TEXT = "; raise shutdownTimeoutMs (SUPERBASED_SHUTDOWN_TIMEOUT_MS) for a longer wait";
+export const TIMEOUT_LOCALHOST_TEXT =
+  "; an export address names localhost, which can try ::1 first and wait there " +
+  "(about 2 s a connection on Windows when nothing listens on ::1): use 127.0.0.1";
+let localhostExport = false; // an export address in use has the host localhost
+
+/**
+ * init()'s exporters: remembers whether one of them names localhost, for the
+ * timed-out line (only an organization address can by then).
+ */
+export function noteExportAddresses(urls: readonly string[]): void {
+  localhostExport = urls.some((u) => urlHost(u) === "localhost");
 }
 
 /** A flush/shutdown ran out of time: count it and write off what is pending. */
@@ -197,7 +246,10 @@ export function noteTimeout(op: string, ms: number): void {
   stats.droppedSpans += p;
   stats.unloggedFailures += 1;
   noteError(
-    `${op} timed out after ${ms}ms with ${p} span(s) not exported` + (stats.lastError ? `; exporter: ${stats.lastError}` : ""),
+    `${op} timed out after ${ms}ms with ${p} span(s) not exported` +
+      TIMEOUT_SETTING_TEXT +
+      (localhostExport ? TIMEOUT_LOCALHOST_TEXT : "") +
+      (stats.lastError ? `; exporter: ${stats.lastError}` : ""),
   );
 }
 

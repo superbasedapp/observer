@@ -49,6 +49,7 @@ LABEL = re.compile(r"[A-Za-z0-9_.-]{1,40}")
 ITEM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,47}")  # a finding id, as Observer writes it
 CONFIG_MAX = 256 << 10  # probe.json is read to here; Observer writes at most 192 KiB (a retest carries stored requests)
 MAX_REPLAY_FINDINGS, MAX_REPLAY_STEPS = 8, 8
+MAX_ORIGINS = 3  # addresses of one project in one run (secassess.MaxTargets)
 
 
 class ProbeRefused(Exception):
@@ -183,9 +184,27 @@ def _load_config():
     prefix = cfg.get("path_prefix", "")
     if not isinstance(prefix, str) or (prefix and not re.fullmatch(r"/[A-Za-z0-9._~/-]{1,200}", prefix)) or prefix.endswith("/"):
         raise ProbeRefused("bad_config", "probe.json: path_prefix must be a path such as /up/name, without a trailing /")
-    return {"origin": cfg["origin"], "parts": parts, "budget": cfg["budget"], "prefix": prefix,
+    return {"origin": cfg["origin"], "parts": parts, "origins": _load_origins(cfg, parts), "budget": cfg["budget"], "prefix": prefix,
             "pace_rps": cfg["pace_rps"], "max_bytes": min(cfg["max_bytes"], 1048576),
             "replay": _load_replay(cfg.get("replay"))}
+
+
+def _load_origins(cfg, primary):
+    """The origins the helper may send to, primary first: just the primary, or, when probe.json lists
+    origins, two or three addresses of one project (each its own port; the first is the origin above)."""
+    entries = [{"origin": cfg["origin"], "parts": primary}]
+    raw = cfg.get("origins")
+    if raw is None:
+        return entries
+    if not isinstance(raw, list) or not 2 <= len(raw) <= MAX_ORIGINS or raw[0] != cfg["origin"]:
+        raise ProbeRefused("bad_config", "probe.json: origins must list the origin first, then at most %d addresses in all" % MAX_ORIGINS)
+    entries = []
+    for o in raw:
+        parts = _origin_parts(o)
+        if parts is None or any(parts[2] == e["parts"][2] for e in entries):
+            raise ProbeRefused("bad_config", "probe.json: every origin must be http(s) on localhost, 127.x.y.z or [::1], each on its own port")
+        entries.append({"origin": o, "parts": parts})
+    return entries
 
 
 def _load_replay(raw):
@@ -221,27 +240,36 @@ def _load_replay(raw):
     return out
 
 
+def _allowed(cfg):
+    """What an off_target refusal says is allowed: the one origin, or the listed ones."""
+    origins = [e["origin"] for e in cfg["origins"]]
+    return "only %s is allowed" % origins[0] if len(origins) == 1 else "only these addresses are allowed: %s" % ", ".join(origins)
+
+
 def _resolve(target, cfg):
-    """The path+query to send for target; refuse anything that is not on the origin."""
-    scheme, host, port = cfg["parts"]
+    """(path+query to send, the origin entry to send it to) for target; refuse anything that is not on a
+    listed origin. A path goes to the first (primary) origin; a URL goes to the listed origin it names."""
+    entry = cfg["origins"][0]
     if not isinstance(target, str):
         raise ProbeRefused("bad_path", "target must be a string")
     if re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", target):
+        u, entry = None, None
         try:
             u = urllib.parse.urlsplit(target)
-            same = (u.scheme.lower(), _loopback_host(u.hostname or ""), u.port or (80 if u.scheme == "http" else 443)) == (scheme, host, port)
+            key = (u.scheme.lower(), _loopback_host(u.hostname or ""), u.port or (80 if u.scheme == "http" else 443))
+            entry = next((e for e in cfg["origins"] if e["parts"] == key), None)
         except ValueError:
-            same = False
-        if not same or "@" in u.netloc:
-            raise ProbeRefused("off_target", "only %s is allowed" % cfg["origin"])
+            entry = None
+        if entry is None or "@" in u.netloc:
+            raise ProbeRefused("off_target", _allowed(cfg))
         target = (u.path or "/") + ("?" + u.query if u.query else "")
     if target.startswith("//"):
         raise ProbeRefused("bad_path", "a path starts with a single /")
     if not re.fullmatch(r"/[\x21-\x7e]{0,2047}", target):
         raise ProbeRefused("bad_path", "a path starts with /, is at most 2048 characters of printable ASCII, no spaces")
-    if cfg.get("prefix") and not _under_prefix(target, cfg["prefix"]):
+    if cfg.get("prefix") and entry is cfg["origins"][0] and not _under_prefix(target, cfg["prefix"]):
         raise ProbeRefused("off_target", "only paths under %s%s are allowed" % (cfg["origin"], cfg["prefix"]))
-    return target
+    return target, entry
 
 
 def _under_prefix(target, prefix):
@@ -280,8 +308,10 @@ def _prepare(cfg, rec, method, target, headers, body):
     """Validate everything that costs nothing; fill the record as far as it is known."""
     if rec["method"] not in METHODS:
         raise ProbeRefused("bad_method", "method must be one of " + " ".join(METHODS))
-    path = _resolve(target, cfg)
+    path, entry = _resolve(target, cfg)
     rec["path"] = redact_text(path)
+    if len(cfg["origins"]) > 1:  # a run of several addresses: say which one this went to
+        rec["origin"] = entry["origin"]
     pairs = _pairs(headers)
     rec["req_headers"] = [{"n": n[:64], "v": redact_header(n, v)} for n, v in pairs[:20]]
     _check_headers(pairs)
@@ -295,7 +325,7 @@ def _prepare(cfg, rec, method, target, headers, body):
     rec["req_body_excerpt"] = redact_text(data[:MAX_BODY].decode("utf-8", "replace"))[:EXCERPT]
     if len(data) > MAX_BODY:
         raise ProbeRefused("body_too_large", "a request body is at most %d bytes" % MAX_BODY)
-    return path, pairs, data
+    return path, pairs, data, entry
 
 
 def _unreserved(match):
@@ -321,7 +351,10 @@ def _lock_path(path):
 
 
 def _check_limits(cfg, rec, records):
-    """Refuse an 11th attempt on one account and path, or a request past the budget. Returns cost so far."""
+    """Refuse an 11th attempt on one account and path, or a request past the budget. Returns cost so far.
+    The count is across every address the run lists, not per address: a front end that proxies its login to
+    the API is one account behind one lock, so the same sign-in through the two addresses is one attempt
+    count and not two."""
     if rec["account"]:
         key = _lock_path(rec["path"])
         tries = sum(1 for r in records if r.get("sent") is True and r.get("account") == rec["account"]
@@ -425,6 +458,7 @@ def _append(fd, rec, prefix):
     while len(line) > MAX_RECORD and (rec["body_excerpt"] or rec["resp_headers"]):
         if rec["body_excerpt"]:
             rec["body_excerpt"] = rec["body_excerpt"][:len(rec["body_excerpt"]) // 2]
+            rec["body_truncated"] = True  # the excerpt is now shorter than the answer
         else:
             del rec["resp_headers"][len(rec["resp_headers"]) // 2:]
         line = json.dumps(rec, separators=(",", ":"), ensure_ascii=True)
@@ -432,8 +466,8 @@ def _append(fd, rec, prefix):
 
 
 # ---- sending ----------------------------------------------------------------
-def _fetch(cfg, out, method, path, headers, body, timeout):
-    scheme, host, port = cfg["parts"]
+def _fetch(cfg, entry, out, method, path, headers, body, timeout):
+    scheme, host, port = entry["parts"]
     out.update(status=0, reason="", headers=[], data=bytearray(), cut=False)
     if scheme == "https":
         # A loopback dev server usually has a self-signed certificate. The host
@@ -469,12 +503,12 @@ def _fetch(cfg, out, method, path, headers, body, timeout):
         conn.close()
 
 
-def _send(cfg, out, method, path, headers, body, follow, timeout, room):
+def _send(cfg, entry, out, method, path, headers, body, follow, timeout, room):
     """Send the request and, with follow, same-origin redirects, each hop paced like a request.
     I/O errors land in out."""
     while True:
         try:
-            _fetch(cfg, out, method, path, headers, body, timeout)
+            _fetch(cfg, entry, out, method, path, headers, body, timeout)
         except Exception as exc:  # refused, reset, timed out, malformed reply
             out["error"] = ("%s: %s" % (type(exc).__name__, exc))[:200]
             return
@@ -483,8 +517,11 @@ def _send(cfg, out, method, path, headers, body, follow, timeout, room):
         if not out["redirect_to"] or not follow:
             return
         try:
-            nxt = _resolve(urllib.parse.urljoin(cfg["origin"] + path, location), cfg)
+            nxt, where = _resolve(urllib.parse.urljoin(entry["origin"] + path, location), cfg)
         except (ProbeRefused, ValueError):  # another origin, or not a usable path
+            out["blocked"] = True
+            return
+        if where is not entry:  # a listed address, but another one: a redirect never changes address
             out["blocked"] = True
             return
         if out["hops"] >= MAX_HOPS or out["hops"] + 1 > room:
@@ -530,7 +567,7 @@ def _logged(fd, method, target, headers, body, role, wstg, account, note, follow
         rec["replay"] = replay
     try:
         cfg = _load_config()
-        path, pairs, data = _prepare(cfg, rec, method, target, headers, body)
+        path, pairs, data, entry = _prepare(cfg, rec, method, target, headers, body)
         used = _check_limits(cfg, rec, records)
     except ProbeRefused as exc:
         rec["refused"] = exc.code
@@ -546,16 +583,17 @@ def _logged(fd, method, target, headers, body, role, wstg, account, note, follow
     rec["ts"] = _now()
     started = time.monotonic()
     out = {"error": "", "hops": 0, "redirect_to": "", "blocked": False}
-    _send(cfg, out, rec["method"], path, pairs, data, follow, timeout, cfg["budget"] - used - 1)
+    _send(cfg, entry, out, rec["method"], path, pairs, data, follow, timeout, cfg["budget"] - used - 1)
     text = bytes(out["data"]).decode("utf-8", "replace")
+    shown = redact_text(text)  # body_truncated: the kept excerpt is shorter than the answer, whatever cut it
     rec.update(sent=True, error=out["error"], status=out["status"],
                resp_headers=[{"n": n[:64], "v": redact_header(n, v)} for n, v in out["headers"][:40]],
-               body_bytes=len(out["data"]), body_truncated=out["cut"], body_excerpt=redact_text(text)[:EXCERPT],
+               body_bytes=len(out["data"]), body_truncated=out["cut"] or len(shown) > EXCERPT, body_excerpt=shown[:EXCERPT],
                ms=int((time.monotonic() - started) * 1000), hops=out["hops"],
                redirect_to=redact_text(out["redirect_to"])[:300], redirect_blocked=out["blocked"], cost=1 + out["hops"])
     _append(fd, rec, prefix)
     return {"id": rec["id"], "status": out["status"], "reason": out["reason"], "headers": out["headers"],
-            "body": text, "path": path, "record": rec, "hidden": _newly_hidden(records, out["headers"], rec, text)}
+            "body": text, "path": path, "record": rec, "cut": out["cut"], "hidden": _newly_hidden(records, out["headers"], rec, text)}
 
 
 def replay(finding, timeout=10, each=None):
@@ -608,7 +646,7 @@ def _show(res):
     lines = ["%s -> %d %s (%d ms, %d bytes)" % (head, res["status"], res["reason"], rec["ms"], rec["body_bytes"])]
     lines += ["%s: %s" % h for h in res["headers"]]
     text = "\n".join(lines) + "\n\n" + res["body"]
-    if rec["body_truncated"]:
+    if res["cut"]:  # the helper read only max_bytes of the answer; the log's body_truncated is wider than this
         text += ("" if text.endswith("\n") else "\n") + "[body cut at %d bytes]\n" % rec["body_bytes"]
     _write(sys.stdout, text)
     if res["hidden"]:  # one line, once per name: what the log keeps is not what was printed above
@@ -625,7 +663,7 @@ def main(argv=None):
         epilog="Exit 0: an HTTP response arrived (any status). 1: no response. 2: usage error. 3: refused, nothing sent. "
                "The log keeps [REDACTED] in place of a credential value: in indicator.when name the field and [REDACTED], never the value.")
     ap.add_argument("method", nargs="?", help="GET HEAD POST PUT PATCH DELETE OPTIONS")
-    ap.add_argument("target", nargs="?", help="a path and query starting with /, or a URL on the same origin")
+    ap.add_argument("target", nargs="?", help="a path and query starting with / (sent to the first address), or a URL on one of the addresses probe.json lists")
     ap.add_argument("-H", "--header", action="append", default=[], metavar="HEADER", help="'Name: value', repeatable, at most 20")
     ap.add_argument("-d", "--data", metavar="DATA", help="request body, or @file to read it from a file (at most 65536 bytes)")
     ap.add_argument("--role", choices=("control", "attack"), default="", help="what this request is for in a finding")

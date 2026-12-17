@@ -8,7 +8,9 @@ import { SECURITY_REPORT_PATH, type FrameworkReport } from "@/lib/securityTwins"
 // plan (OWASP Agentic Top 10, OWASP LLM Top 10, MITRE ATLAS) and whether they
 // are built into this binary and selected here. Observer's own mapping, in
 // its own words: not the frameworks' text and not a compliance claim. It
-// reads the config only and runs nothing.
+// reads the config only and runs nothing. The Coverage tab shows it as
+// "Framework mapping" (audit P2-1: it moved off the Overview); the title is
+// the caller's.
 //
 // Working surface: calm register, zero delight elements.
 
@@ -19,7 +21,8 @@ const STATUS: Record<string, ["success" | "warn" | "neutral" | "danger", string]
   not_built: ["neutral", "not built"],
 };
 
-export function FrameworkReportCard() {
+/** FrameworkReportCard is the mapping card; title defaults to "Framework coverage". */
+export function FrameworkReportCard({ title = "Framework coverage" }: { title?: string } = {}) {
   const [framework, setFramework] = useState("all");
   const report = useApi<FrameworkReport>(SECURITY_REPORT_PATH, { framework }, [framework]);
   const d = report.data;
@@ -27,7 +30,7 @@ export function FrameworkReportCard() {
   let last = "";
   return (
     <Card
-      title="Framework coverage"
+      title={title}
       sub="Observer's mapping of its controls to the security frameworks, on this machine. Not the frameworks' text and not a compliance claim."
       actions={
         <div className="w-48">

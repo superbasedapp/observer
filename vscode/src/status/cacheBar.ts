@@ -15,6 +15,7 @@ import type { DaemonManager } from '../daemon';
 import type { ComponentGate } from '../components';
 import type { CacheStatusResponse, CacheWindowStatus } from '../api/types';
 import { output } from '../output';
+import { dashboardServed } from '../daemon-internals';
 
 const POLL_MS = 15_000;
 const FIRST_PROBE_DELAY_MS = 1_500;
@@ -47,7 +48,7 @@ export function createCacheStatusBar(
   const refresh = async (): Promise<void> => {
     if (disposed) return;
     const state = daemon.getState();
-    if (state.status === 'idle') {
+    if (!dashboardServed(state)) {
       item.hide();
       return;
     }

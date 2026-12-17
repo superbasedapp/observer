@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import pathlib
+import time
 
 import pytest
 
@@ -299,6 +300,21 @@ def test_admit_route_none_makes_no_call(no_route, monkeypatch):
     assert closed.allowed is False and calls == []
 
 
+def test_admit_route_none_warns_once_and_counts(no_route, monkeypatch, caplog):
+    # A check that did not run is easy to notice (review AE-6): one warning
+    # for the cause, and every call counted in diagnostics().
+    monkeypatch.setattr(_admit, "_post", lambda *a, **k: pytest.fail("route none makes no call"))
+    with caplog.at_level("WARNING", logger="superbased_sdk"):
+        for _ in range(3):
+            superbased_sdk.admit("hello")
+    lines = [r.getMessage() for r in caplog.records if "admit()" in r.getMessage()]
+    assert len(lines) == 1, lines
+    assert "route_not_configured" in lines[0] and "no admission route is set" in lines[0]
+    d = superbased_sdk.diagnostics()
+    assert d["admission_degraded"] == 3
+    assert "no admission route is set" in d["admission_last_error"]
+
+
 def _plan(**kw):
     from superbased_sdk import _destination
 
@@ -549,3 +565,87 @@ def test_stale_warning_once_per_published_version():
         c.refresh()
     assert c.version == 7
     assert logs.count(_seam.stale_line(7, 10)) == 1
+
+
+# --- machine_admission: where the edge route goes, and when it calls nothing ---
+
+MACHINE = ROUTES["machine_admission"]
+
+
+def test_machine_admission_strings():
+    from superbased_sdk import _destination as d
+
+    assert (MACHINE["path"], MACHINE["degraded"], MACHINE["fix"]) == (d.ADMISSION_PATH, _admit.UNAVAILABLE, d.MACHINE_ADMISSION_FIX)
+    assert MACHINE["outcomes"] == [d.DISCOVERY_NOT_ASKED, d.DISCOVERY_REFUSED, d.DISCOVERY_FAILED, d.DISCOVERY_ANSWERED]
+    assert (MACHINE["refused_why"], MACHINE["unavailable_why"], MACHINE["reason"], MACHINE["init_warning"]) == (
+        d.MACHINE_REFUSED_WHY, d.MACHINE_UNAVAILABLE_WHY, d.MACHINE_REASON, d.MACHINE_INIT_WARNING)
+    for e in MACHINE["examples"]:
+        assert d.MACHINE_REASON.replace("{why}", e["why"]) == e["reason"]
+        assert d.MACHINE_INIT_WARNING.replace("{route}", e["route"]).replace("{why}", e["why"]) == e["init_warning"]
+    assert _admit.degraded_fix(_admit.UNAVAILABLE, 0, "") == d.MACHINE_ADMISSION_FIX
+    assert (MACHINE["recheck_seconds"], MACHINE["recovered"]) == (d.MACHINE_RECHECK_SECONDS, d.MACHINE_RECOVERED)
+
+
+@pytest.mark.parametrize("case", MACHINE["cases"], ids=lambda c: c["id"])
+def test_machine_admission_cases(case):
+    from superbased_sdk import _destination as d
+
+    got = d.machine_admission(case["node_url"], case["outcome"], case["local"])
+    assert got == (case["expect"]["url"], case["expect"]["why"])
+
+
+@pytest.mark.parametrize("case", MACHINE["init_cases"], ids=lambda c: c["id"])
+def test_machine_admission_init_cases(case, no_route, dead_url, monkeypatch, caplog):
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from superbased_sdk import _destination as d
+
+    monkeypatch.setenv("SUPERBASED_DISCOVER", "1")
+    want = case["expect"]
+    why = MACHINE[want["why"]].replace("{node_url}", dead_url)
+    line = MACHINE["init_warning"].replace("{route}", want["route"]).replace("{why}", why)
+    with caplog.at_level(logging.WARNING, logger="superbased_sdk"):
+        superbased_sdk.init(exporter=InMemorySpanExporter(), destination=case["destination"], node_url=dead_url)
+        assert d.discovery_refused(dead_url)
+        assert caplog.text.count(line) == (1 if want["warned"] else 0)
+        vs = [superbased_sdk.admit("hi", fail_closed=case["fail_closed"]) for _ in range(2)]
+    reason = MACHINE["reason"].replace("{why}", why)
+    for v in vs:
+        assert (v.allowed, v.degraded, v.http_status) == (want["allowed"], want["degraded"], want["http_status"])
+        assert v.reason == reason and v.error == reason
+    # Said once at init; admit() makes no call (a call would be client-transport).
+    assert caplog.text.count(line) == 1
+    assert superbased_sdk.diagnostics()["admission_degraded"] == 2
+
+
+def test_machine_admission_recheck_case(no_route, dead_url, monkeypatch, caplog):
+    """A machine that comes up after init() is found by a background re-ask,
+    and admit() then asks it."""
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from conftest import Stub
+    from superbased_sdk import _destination as d
+
+    c = MACHINE["recheck_case"]
+    monkeypatch.setenv("SUPERBASED_DISCOVER", "1")
+    superbased_sdk.init(exporter=InMemorySpanExporter(), destination=c["destination"], node_url=dead_url)
+    assert d.discovery_refused(dead_url)
+    # The machine comes up at the node URL.
+    machine = Stub(port=int(dead_url.rsplit(":", 1)[1]))
+    try:
+        machine.route("GET", d.DISCOVERY_PATH, {"api_version": 1, "destination": "local", "local": {"admission_url": dead_url + MACHINE["path"]}})
+        machine.route("POST", MACHINE["path"], c["machine_answer"])
+        monkeypatch.setattr(d, "MACHINE_RECHECK_SECONDS", 0)
+        with caplog.at_level(logging.INFO, logger="superbased_sdk"):
+            v = superbased_sdk.admit("hi", fail_closed=c["fail_closed"])
+            assert (v.allowed, v.degraded) == (c["expect"]["while_down"]["allowed"], c["expect"]["while_down"]["degraded"])
+            deadline = time.monotonic() + 5
+            while not _admit._machine_admission_url()[0]:
+                assert time.monotonic() < deadline, "the re-ask never found the machine"
+                time.sleep(0.01)
+            v = superbased_sdk.admit("hi", fail_closed=c["fail_closed"])
+        assert (v.allowed, v.degraded) == (c["expect"]["after"]["allowed"], c["expect"]["after"]["degraded"])
+        assert machine.paths("POST") == [MACHINE["path"]]
+        assert caplog.text.count(MACHINE["recovered"].replace("{url}", dead_url + MACHINE["path"])) == 1
+    finally:
+        machine.close()

@@ -21,6 +21,80 @@ rules:
       - pattern: Integer(...)
       - pattern: $F.sanitized
       - pattern: ActiveStorage::Filename.new(...)
+      # A constant table read with a request key gives the table's value,
+      # not the key.
+      - patterns:
+          - pattern-either:
+              - pattern: $T[$K]
+              - pattern: $T.fetch($K)
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^([A-Z]\w*::)*[A-Z][A-Z0-9_]*$
+      # A record looked up by the request value: its stored file is not a
+      # path the request wrote.
+      - pattern: $M.find(...)
+      - pattern: $M.find_by(...)
+      - pattern: $M.find_by!(...)
+      # An uploaded file: Rack wrote it to a temporary file whose path the
+      # server chose (a request parameter is a String unless it is an
+      # upload, so params[...].path names the upload's temporary file).
+      - pattern: $F.tempfile
+      - pattern: params[$K].path
+      - pattern: params[$K][$K2].path
+      # A value under an option that sizes or formats the file a record
+      # builds (thumbnail(size: params[:size])), not a path.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '$F(..., $KEY: $V, ...)'
+              - pattern-inside: '$O.$F(..., $KEY: $V, ...)'
+              - pattern-inside: '$F(..., $KEY => $V, ...)'
+          - pattern: $V
+          - metavariable-regex:
+              metavariable: $KEY
+              regex: ^[:"']?(size|crop|width|height|quality|format|version|disposition|type|style|variant|scale|page|per_page|limit|offset|locale)["']?$
+      # A path expanded or resolved and then checked to stay under a root
+      # directory (start_with?) in an if or unless, a guard such as
+      # `raise ... unless path.start_with?(root)` included: in that
+      # statement and after it the path cannot leave the root.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $P = File.expand_path(...)
+                  ...
+              - pattern-inside: |
+                  $P = File.realpath(...)
+                  ...
+              - pattern-inside: |
+                  $P = $X.expand_path
+                  ...
+              - pattern-inside: |
+                  $P = $X.realpath
+                  ...
+              - pattern-inside: |
+                  $P = $X.cleanpath
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  if <... $P.start_with?(...) ...>
+                    ...
+                  end
+                  ...
+              - pattern-inside: |
+                  unless <... $P.start_with?(...) ...>
+                    ...
+                  end
+                  ...
+              - pattern-inside: |
+                  if <... $P.to_s.start_with?(...) ...>
+                    ...
+                  end
+                  ...
+              - pattern-inside: |
+                  unless <... $P.to_s.start_with?(...) ...>
+                    ...
+                  end
+                  ...
+          - pattern: $P
     pattern-sinks:
       - patterns:
           - pattern-either:

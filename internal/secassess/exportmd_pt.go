@@ -11,55 +11,56 @@ import (
 // says a weakness was proved.
 
 // mdPenTest writes every section of a pen test or red team result.
-func mdPenTest(w *mdWriter, res Result) {
+func mdPenTest(w *mdWriter, tx MakerText, res Result) {
 	pt := res.PT
-	mdPTSummary(w, pt)
-	mdPTTarget(w, pt)
-	mdPTCoverage(w, res.Report.PT)
-	mdPTFindings(w, pt.Findings)
+	mdPTSummary(w, tx, pt, res.Report.ModelUse)
+	mdPTTarget(w, tx, pt)
+	mdPTCoverage(w, tx, res.Report.PT)
+	mdPTFindings(w, tx, pt.Findings)
 	mdPTExercise(w, pt)
-	mdAgentSection(w, "The agent's own limits", nil, pt.Limits)
+	mdAgentSection(w, tx, tx.LimitsHeading, nil, pt.Limits)
 }
 
 // mdPTSummary writes the agent's summary, the method it names and the findings
 // counted by band.
-func mdPTSummary(w *mdWriter, pt *PentestDoc) {
+func mdPTSummary(w *mdWriter, tx MakerText, pt *PentestDoc, use *ModelUse) {
 	w.heading(2, "Summary")
 	if s := mdText(pt.Summary); s != "" {
-		w.para("The agent says: " + s)
+		w.para(tx.Summary + s)
 	}
-	mdGenerator(w, pt.Generator, pt.PromptVersion)
+	mdGenerator(w, tx, pt.Generator, pt.PromptVersion)
+	mdModelUse(w, use)
 	if s := mdText(pt.Method.Standard); s != "" {
-		w.para("The method the agent says it followed: " + s + ".")
+		w.para(tx.Method + s + ".")
 	}
 	bands := make([]Band, len(pt.Findings))
 	for i, f := range pt.Findings {
 		bands[i] = mdBandOf(f.Band, f.Rating)
 	}
-	w.para(counted(len(pt.Findings), "finding", "findings") + " in the model, all listed below: " + mdBandCounts(bands) + ". " + mdBandNote)
+	w.para(counted(len(pt.Findings), "finding", "findings") + " in the model, all listed below: " + mdBandCounts(bands) + ". " + tx.BandNote)
 }
 
-// mdPTTarget writes what the agent says it tested and how it started it.
-func mdPTTarget(w *mdWriter, pt *PentestDoc) {
+// mdPTTarget writes what the run says it tested and how the app was running.
+func mdPTTarget(w *mdWriter, tx MakerText, pt *PentestDoc) {
 	t := pt.Target
 	w.heading(2, "Target")
-	w.para("Everything here is the agent's account of its own target. Observer does not see the target.")
+	w.para(tx.TargetIntro)
 	if s := mdText(t.URL); s != "" {
-		w.bullet(0, "Address, as the agent says: "+s)
+		w.bullet(0, tx.Address+s)
 	}
 	if len(t.Start.Argv) > 0 {
-		w.bullet(0, "Start command, as the agent says: "+mdText(strings.Join(t.Start.Argv, " ")))
+		w.bullet(0, tx.StartCommand+mdText(strings.Join(t.Start.Argv, " ")))
 	}
 	if s := mdText(t.Start.Source); s != "" {
-		w.bullet(0, "Where the agent found the start command: "+s)
+		w.bullet(0, tx.StartSource+s)
 	}
-	started := "The agent says the target started: " + mdYesNo(t.Start.Started)
+	started := tx.Started + mdYesNo(t.Start.Started)
 	if t.Start.StartupSeconds > 0 {
 		started += " (after " + counted(t.Start.StartupSeconds, "second", "seconds") + ")"
 	}
 	w.bullet(0, started)
 	if h := t.Start.Health; h.Path != "" || h.Status != 0 {
-		w.bullet(0, "Health check the agent says it used: "+mdHealth(h))
+		w.bullet(0, tx.Health+mdHealth(h))
 	}
 	if len(t.Accounts) > 0 {
 		w.bullet(0, "Test accounts, by label only (no credential is kept): "+mdAccounts(t.Accounts))
@@ -105,12 +106,12 @@ func mdTestCategory(id, storedTitle string) string {
 
 // mdPTCoverage writes the coverage matrix: the agent's claim for each category
 // beside the word Observer reads it as.
-func mdPTCoverage(w *mdWriter, cov *PTCoverage) {
+func mdPTCoverage(w *mdWriter, tx MakerText, cov *PTCoverage) {
 	if cov == nil {
 		return
 	}
 	w.heading(2, "Coverage matrix")
-	w.para("The matrix is the agent's claim for each category, and the word beside it is how Observer reads that claim. It is not a trace of what was tested. " + coverageCounts(cov) + ".")
+	w.para(tx.CoverageIntro + coverageCountsFor(cov, tx.maker()) + ".")
 	if len(cov.Rows) == 0 {
 		return
 	}
@@ -120,9 +121,13 @@ func mdPTCoverage(w *mdWriter, cov *PTCoverage) {
 		if r.Agent != "" {
 			claim = mdWords(r.Agent)
 		}
-		rows = append(rows, []string{mdTestCategory(r.Category, r.Title), claim, mdWords(r.Effective), mdText(r.Reason)})
+		row := []string{mdTestCategory(r.Category, r.Title)}
+		if tx.CoverageClaim {
+			row = append(row, claim)
+		}
+		rows = append(rows, append(row, mdWords(r.Effective), mdText(r.Reason)))
 	}
-	w.table([]string{"Category", "The agent's claim", "Observer's reading", "Reason, as the agent says"}, rows)
+	w.table(tx.CoverageHead, rows)
 }
 
 // mdBasis says the agent's basis for a finding, as the agent's claim.
@@ -137,54 +142,56 @@ func mdBasis(b string) string {
 }
 
 // mdPTFindings writes every finding, highest score first, then by id.
-func mdPTFindings(w *mdWriter, fs []PTFinding) {
+func mdPTFindings(w *mdWriter, tx MakerText, fs []PTFinding) {
 	w.heading(2, "Findings")
 	if len(fs) == 0 {
 		w.para("No finding is listed in this copy of the model. The reading at the top says what that does and does not mean.")
 		return
 	}
-	w.para("Every finding in the model, highest score first and then by id. The basis, the evidence ids and the probe ids are the agent's claims, and this export carries no request log.")
+	w.para(tx.FindingsIntro)
 	order := mdByScore(len(fs), func(i int) int { return mdScoreOf(fs[i].Score, fs[i].Rating) }, func(i int) string { return fs[i].ID })
 	for _, i := range order {
-		mdPTFinding(w, fs[i])
+		mdPTFinding(w, tx, fs[i])
 	}
 }
 
 // mdPTFinding writes one finding.
-func mdPTFinding(w *mdWriter, f PTFinding) {
+func mdPTFinding(w *mdWriter, tx MakerText, f PTFinding) {
 	w.heading(3, mdItemHeading(f.ID, f.Title))
 	w.bullet(0, "Category: "+mdTestCategory(f.Category, ""))
-	w.bullet(0, "Rating: "+mdRating(f.Rating, f.Band, f.Score))
-	if s := mdCVSS(f); s != "" {
+	w.bullet(0, "Rating: "+mdRating(tx, f.Rating, f.Band, f.Score))
+	if s := mdCVSS(tx, f); s != "" {
 		w.bullet(0, s)
 	}
-	w.bullet(0, "Basis: "+mdBasis(f.Basis))
+	if tx.Basis {
+		w.bullet(0, "Basis: "+mdBasis(f.Basis))
+	}
 	if s := mdText(f.Route); s != "" {
-		w.bullet(0, "Route, as the agent says: "+s)
+		w.bullet(0, tx.Route+s)
 	}
 	if len(f.CWE) > 0 {
-		w.bullet(0, "CWE, as the agent lists them: "+mdText(strings.Join(f.CWE, ", ")))
+		w.bullet(0, tx.CWE+mdText(strings.Join(f.CWE, ", ")))
 	}
 	if len(f.Where.Refs) > 0 {
 		w.bullet(0, "Cited places: "+mdRefs(f.Where.Refs))
 	}
 	if f.Indicator != nil {
-		w.bullet(0, "Probe ids of the attack and its control, as the agent names them: "+mdIndicator(*f.Indicator))
+		w.bullet(0, tx.Indicator+mdIndicator(*f.Indicator))
 	}
 	if len(f.Evidence) > 0 {
-		w.bullet(0, "Evidence ids, as the agent lists them: "+mdText(strings.Join(f.Evidence, ", ")))
+		w.bullet(0, tx.Evidence+mdText(strings.Join(f.Evidence, ", ")))
 	}
 	if f.Status != "" {
-		w.bullet(0, "Status, as the agent says: "+mdWords(f.Status))
+		w.bullet(0, tx.Status+mdWords(f.Status))
 	}
 	w.blank()
 	if s := mdText(f.Impact); s != "" {
-		w.para("The agent says, about the impact: " + s)
+		w.para(tx.Impact + s)
 	}
 	if s := mdText(f.Fix); s != "" {
-		w.para("The agent says, about the fix: " + s)
+		w.para(tx.Fix + s)
 	}
-	mdPTRepro(w, f.Reproduction)
+	mdPTRepro(w, tx, f.Reproduction)
 }
 
 // mdCVSS says a finding's CVSS 4.0 line: the agent's vector, and the base score
@@ -193,11 +200,11 @@ func mdPTFinding(w *mdWriter, f PTFinding) {
 // reading apart from the band (N-16). A score of 0.0 is shown with
 // "no band", the vector and the score still there. A finding with no vector
 // has no line.
-func mdCVSS(f PTFinding) string {
+func mdCVSS(tx MakerText, f PTFinding) string {
 	if f.CVSS == "" {
 		return ""
 	}
-	s := "CVSS 4.0 base vector, as the agent wrote it: " + mdText(f.CVSS) + "; "
+	s := tx.CVSS + mdText(f.CVSS) + "; "
 	score, band, ok := cvssReading(f)
 	if !ok {
 		return s + "Observer could not score it as a CVSS 4.0 base vector, so it shows no score."
@@ -250,11 +257,11 @@ func mdRequestText(r *PTRequest) string {
 }
 
 // mdPTRepro writes the reproduction steps as the agent wrote them.
-func mdPTRepro(w *mdWriter, steps []PTRepro) {
+func mdPTRepro(w *mdWriter, tx MakerText, steps []PTRepro) {
 	if len(steps) == 0 {
 		return
 	}
-	w.para("Reproduction steps, as the agent wrote them:")
+	w.para(tx.Repro)
 	for i, st := range steps {
 		s := mdText(st.Step)
 		if r := mdText(mdRequestText(st.Request)); r != "" {

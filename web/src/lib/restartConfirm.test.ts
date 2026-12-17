@@ -97,3 +97,21 @@ test("restartCardNote says what the restart does to the proxy", () => {
     assert.ok(!/[+~]/.test(restartCardNote(st)));
   }
 });
+
+test("a daemon that restarts by starting a new copy (native Windows, L-495) says so, with the moment the port closes", () => {
+  const quiet = restartConfirmBody("lead", { available: true, proxy_recent_requests: 0, self_restart: "respawn", listener_handover: false });
+  assert.match(quiet[1], /starts a new copy of itself with the same settings and log/);
+  assert.match(quiet[1], /if it does not, the running one keeps going/);
+  assert.match(quiet[2], /no coding session should notice/);
+  const busy = restartConfirmBody("lead", { available: true, proxy_recent_requests: 4, self_restart: "respawn", listener_handover: false });
+  assert.match(busy[2], /4 requests in the last minute/);
+  // The order is the restart's own: the new copy takes the port, then the
+  // old one finishes what it was serving (lead review of L-495).
+  assert.match(busy[2], /The new copy takes the proxy port, then the old one finishes the requests it was serving \(up to 30 seconds\)/);
+  assert.match(busy[2], /closes for a moment while it changes hands/);
+  assert.doesNotMatch(busy[2], /finish first/);
+  assert.match(busy[3], /restart between turns/);
+  assert.match(busy[3], /routes your organization maintains on this machine stay on/);
+  assert.ok(!busy.join(" ").includes("in place"));
+  assert.match(restartCardNote({ available: true, self_restart: "respawn" }), /Starts a new copy of Observer and hands over once it serves/);
+});

@@ -57,6 +57,10 @@ type Package struct {
 	// the image's os-release, so the release's database cannot answer for
 	// it (a gap, never matched).
 	OtherRelease bool `json:"other_release,omitempty"`
+	// RunningKernel: a kernel package of the kernel a scanned host is
+	// running (MarkRunningKernel), matched like any other package; every
+	// other kernel package is left out (KernelDropRule).
+	RunningKernel bool `json:"running_kernel,omitempty"`
 	// Artifact: the package was read out of a build artifact (an
 	// executable's Go build info or cargo auditable section, a Java
 	// archive, a Python wheel or egg; artifacts.go), not a dependency file.
@@ -83,8 +87,15 @@ type Advisory struct {
 	Aliases []string `json:"aliases,omitempty"`
 	// Severity is the advisory's own severity label ("" when none).
 	Severity string `json:"severity,omitempty"`
+	// SeverityScored: Severity is the rating of the record's CVSS score,
+	// not a label (RecordSeverity); a group prefers any label to it.
+	SeverityScored bool `json:"severity_scored,omitempty"`
 	// Index is the ChildResponse.Packages index of the affected package.
 	Index int `json:"index"`
+	// NoFix: the advisory names no fixed version above the installed one
+	// (every range holding it is open); false when a fix is named or not
+	// known.
+	NoFix bool `json:"no_fix,omitempty"`
 }
 
 // EcoOutcome is one ecosystem's outcome.
@@ -149,6 +160,12 @@ const (
 	// development build or could not be read as a release (goversion.go):
 	// its standard library was not matched, so the run is partial.
 	ReasonGoVersionUnknown = "go_version_unknown"
+	// ReasonUnreadableRecords: the ecosystem was matched against a database
+	// holding advisory records the matcher cannot read even after the
+	// record repair (osvrecord), so an advisory may be missing: the
+	// ecosystem is partly checked, never clean. Gap.Records counts them;
+	// downloading the database again is the action.
+	ReasonUnreadableRecords = "unreadable_records"
 )
 
 // EcoResult is one ecosystem's answer.

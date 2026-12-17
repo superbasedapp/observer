@@ -1,0 +1,581 @@
+{
+  "_doc": "What leaves the process on a span when capture_content is off, for an error (SDKLOG-5, lead ruling L-494 6, 2026-12-15). The server already treats a span's status text, exception.message and exception.stacktrace as content (internal/orgserver/gateway/mapper.go scrubSpanText, internal/obs/tracehandler.go eventMetadataKeys) and reads an error from its type (internal/genaiattr SpanErrorType); the SDKs follow the same rule, in their content-rules exporter, on every exported span, an instrumentation's included. With capture_content off: (1) every attribute whose key names an error's free text (error_text_keys) is dropped, on the span and on every event; (2) an exception event keeps exception.type and exception.escaped and never carries exception.message; its exception.stacktrace leaves only without messages (stack), or not at all; (3) a status description becomes the exception type of the span's first exception event, else the span's error.type, else it is absent; a description on a status that is not ERROR is dropped; an empty description stays empty; (4) a span the rules cannot process leaves with no events, no status text and none of these attributes. With capture_content on every exported span is what it was before this rule, byte for byte: mask and max_content_chars never run on error text. Python runs these in sdk/python/tests/test_span_content_cases.py, TypeScript in sdk/typescript/test/spancontent.test.mjs, Java in sdk/java/src/test/java/app/superbased/sdk/SpanContentCasesTest.java, Go in sdk/go/spancontent_test.go; tests/sdkcontract/spancontent_test.go pins error_text_keys.free_text_words to the server's classify.freeTextWords and checks that each sample reads the same error type and status on and off.",
+  "since": "L-494 ruling 6, 2026-12-15",
+  "sentinel": "SENTINEL-4242",
+  "error_text_keys": {
+    "_doc": "A key names an error's free text when its last word (the text after its last '.', '_', '-', '/' or ':', lower-cased) names free text and one of its words names an error. Free text: the server's own list (internal/orgserver/gateway/classify freeTextWords, pinned by tests/sdkcontract: a word with suffix true matches the end of the last word, so a camelCase key folded to lower case still matches; one with suffix false only the whole last word), plus stack_words (whole last word only; the server classes such keys as content by its default, they are added here because error.stack and the ECS field error.stack_trace name a stack). An error word: a word that starts with one of error_word_prefixes, or is one of error_words. exception.type, exception.escaped, error.type and the status code are not free text and stay. A key that also names content (sdk-attribute-keys.json) is dropped by that rule already.",
+    "free_text_words": [
+      {
+        "word": "message",
+        "suffix": true
+      },
+      {
+        "word": "messages",
+        "suffix": true
+      },
+      {
+        "word": "description",
+        "suffix": true
+      },
+      {
+        "word": "reason",
+        "suffix": true
+      },
+      {
+        "word": "detail",
+        "suffix": true
+      },
+      {
+        "word": "details",
+        "suffix": true
+      },
+      {
+        "word": "summary",
+        "suffix": true
+      },
+      {
+        "word": "explanation",
+        "suffix": true
+      },
+      {
+        "word": "comment",
+        "suffix": true
+      },
+      {
+        "word": "comments",
+        "suffix": true
+      },
+      {
+        "word": "stacktrace",
+        "suffix": true
+      },
+      {
+        "word": "traceback",
+        "suffix": true
+      },
+      {
+        "word": "text",
+        "suffix": false
+      },
+      {
+        "word": "body",
+        "suffix": false
+      },
+      {
+        "word": "msg",
+        "suffix": false
+      },
+      {
+        "word": "desc",
+        "suffix": false
+      },
+      {
+        "word": "note",
+        "suffix": false
+      },
+      {
+        "word": "notes",
+        "suffix": false
+      },
+      {
+        "word": "content",
+        "suffix": false
+      }
+    ],
+    "stack_words": [
+      "stack",
+      "trace"
+    ],
+    "error_word_prefixes": [
+      "error",
+      "exception",
+      "status"
+    ],
+    "error_words": [
+      "err"
+    ],
+    "cases": [
+      {
+        "key": "exception.message",
+        "drop": true
+      },
+      {
+        "key": "exception.stacktrace",
+        "drop": true
+      },
+      {
+        "key": "error.message",
+        "drop": true
+      },
+      {
+        "key": "error.stack",
+        "drop": true
+      },
+      {
+        "key": "error.stack_trace",
+        "drop": true
+      },
+      {
+        "key": "status_message",
+        "drop": true
+      },
+      {
+        "key": "error.status_message",
+        "drop": true
+      },
+      {
+        "key": "otel.status_description",
+        "drop": true
+      },
+      {
+        "key": "rpc.grpc.status_message",
+        "drop": true
+      },
+      {
+        "key": "langfuse.observation.status_message",
+        "drop": true
+      },
+      {
+        "key": "gen_ai.error.message",
+        "drop": true
+      },
+      {
+        "key": "errorMessage",
+        "drop": true
+      },
+      {
+        "key": "statusDescription",
+        "drop": true
+      },
+      {
+        "key": "err.msg",
+        "drop": true
+      },
+      {
+        "key": "Error.Reason",
+        "drop": true
+      },
+      {
+        "key": "exception.traceback",
+        "drop": true
+      },
+      {
+        "key": "http.status_text",
+        "drop": true
+      },
+      {
+        "key": "exception.type",
+        "drop": false
+      },
+      {
+        "key": "exception.escaped",
+        "drop": false
+      },
+      {
+        "key": "error.type",
+        "drop": false
+      },
+      {
+        "key": "error.code",
+        "drop": false
+      },
+      {
+        "key": "otel.status_code",
+        "drop": false
+      },
+      {
+        "key": "http.response.status_code",
+        "drop": false
+      },
+      {
+        "key": "statusText",
+        "drop": false
+      },
+      {
+        "key": "message.id",
+        "drop": false
+      },
+      {
+        "key": "db.query.text",
+        "drop": false
+      },
+      {
+        "key": "gen_ai.response.finish_reasons",
+        "drop": false
+      },
+      {
+        "key": "errand.note",
+        "drop": false
+      },
+      {
+        "key": "error",
+        "drop": false
+      }
+    ]
+  },
+  "stack": {
+    "_doc": "How each SDK sends an exception event's exception.stacktrace with capture_content off. text_rule: the event's stack text through the SDK's message-free stack rule of collector-cases.json content (SDKLOG-4): the event's exception.type, then the frame lines that directly follow the head line found from the event's exception.message (absent counts as empty); everything after them, a cause's part included, is dropped; an event with no exception.type leaves without a stack. own_only: a stack is kept only when it is, byte for byte, one the SDK built itself from the exception object for this span (stack_without_messages: types and frames, no messages, no source lines), so every other stack (an instrumentation's) is dropped; Python cannot prove a traceback's text free of messages (a cause's message is never on the event, and a message can imitate frames and the chain separators). dropped: never sent; an SDK-marked error carries no stack in Go anyway (RecordError without WithStackTrace).",
+    "python": "own_only",
+    "typescript": "text_rule",
+    "java": "text_rule",
+    "go": "dropped"
+  },
+  "frame_lines": {
+    "_doc": "One line in each runtime's frame shape, carrying the sentinel, for the case whose message imitates frames.",
+    "python": "  File \"/srv/app/SENTINEL-4242.py\", line 1, in leak",
+    "typescript": "    at leak (/srv/app/SENTINEL-4242.js:1:1)",
+    "java": "\tat app.Leak.SENTINEL-4242(Leak.java:1)",
+    "go": "\t/srv/app/SENTINEL-4242.go:1 +0x1d"
+  },
+  "cases": {
+    "_doc": "Run with the SDK's own API and its real export path (an in-memory exporter). source: sdk = the SDK's span helper whose body raises or returns the error (Python sb.span, TypeScript withSpan, Java Superbased.span, Go WithSpan); instrumentation = a span from a plain OpenTelemetry tracer of another scope that records the exception itself (record_exception / recordException / RecordError) and sets status ERROR with status_text; app_status = the SDK's span helper whose body sets status ERROR with status_text and records no exception. message: the error's message, {frame_line} replaced by frame_lines; cause: raised as the error's cause (Go: wrapped with %w, so it is in the message too); error_type: set as the span's error.type; attributes: set on the span; event: one more event (name, attributes); status_text: {type} is the language's short type name (Python type(e).__name__, TypeScript e.name, Java getSimpleName(), Go %T), {message} the message; mask: a mask hook that returns MASKED for every value. Want: absent_text, nowhere in the exported span (name, attribute keys and values, event names and attribute values, status description); status: exception_type (the first exception event's exception.type), error_type (the case's error_type), absent, or as_set (the status as set: status_text rendered, or for source sdk the SDK's own '{type}: {message}', which holds the message); exception_event: an exception event with exception.type and without exception.message; dropped / kept: span attribute keys absent / present with their value; event_dropped: keys absent from the extra event; untouched: with capture_content on the exception event's exception.message is the message, its stack (where the language records one) holds the message, and the extra attributes are as set.",
+    "list": [
+      {
+        "name": "content off: an SDK-marked error",
+        "capture_content": false,
+        "source": "sdk",
+        "message": "card SENTINEL-4242 declined",
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "exception_type",
+          "exception_event": true
+        }
+      },
+      {
+        "name": "content off: an instrumentation's own exception event and status",
+        "capture_content": false,
+        "source": "instrumentation",
+        "message": "card SENTINEL-4242 declined",
+        "status_text": "{type}: {message}",
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "exception_type",
+          "exception_event": true
+        }
+      },
+      {
+        "name": "content off: a chained cause",
+        "capture_content": false,
+        "source": "instrumentation",
+        "message": "outer failure",
+        "cause": "inner SENTINEL-4242",
+        "status_text": "{type}: {message}",
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "exception_type",
+          "exception_event": true
+        }
+      },
+      {
+        "name": "content off: an SDK-marked error with a chained cause",
+        "capture_content": false,
+        "source": "sdk",
+        "message": "outer failure",
+        "cause": "inner SENTINEL-4242",
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "exception_type",
+          "exception_event": true
+        }
+      },
+      {
+        "name": "content off: a multi-line message",
+        "capture_content": false,
+        "source": "instrumentation",
+        "message": "first line\nSENTINEL-4242 second line\nthird: line",
+        "status_text": "{message}",
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "exception_type",
+          "exception_event": true
+        }
+      },
+      {
+        "name": "content off: a message that imitates frame lines",
+        "capture_content": false,
+        "source": "instrumentation",
+        "message": "card declined\n{frame_line}\n{frame_line}",
+        "status_text": "{type}: {message}",
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "exception_type",
+          "exception_event": true
+        }
+      },
+      {
+        "name": "content off: an app-set status text and no exception event",
+        "capture_content": false,
+        "source": "app_status",
+        "status_text": "upstream said SENTINEL-4242",
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "absent"
+        }
+      },
+      {
+        "name": "content off: no exception event, error.type set",
+        "capture_content": false,
+        "source": "app_status",
+        "status_text": "SENTINEL-4242 timed out",
+        "error_type": "TimeoutError",
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "error_type",
+          "kept": [
+            "error.type"
+          ]
+        }
+      },
+      {
+        "name": "content off: error free text in span and event attributes",
+        "capture_content": false,
+        "source": "app_status",
+        "status_text": "failed",
+        "error_type": "Boom",
+        "attributes": {
+          "error.message": "a SENTINEL-4242",
+          "error.stack": "b SENTINEL-4242",
+          "status_message": "c SENTINEL-4242",
+          "error.status_message": "d SENTINEL-4242",
+          "otel.status_description": "e SENTINEL-4242",
+          "exception.message": "f SENTINEL-4242",
+          "exception.stacktrace": "g SENTINEL-4242",
+          "errorMessage": "h SENTINEL-4242",
+          "http.response.status_code": 500,
+          "error.code": "E42"
+        },
+        "event": {
+          "name": "retry",
+          "attributes": {
+            "error.message": "i SENTINEL-4242",
+            "attempt": 2
+          }
+        },
+        "want": {
+          "absent_text": "SENTINEL-4242",
+          "status": "error_type",
+          "dropped": [
+            "error.message",
+            "error.stack",
+            "status_message",
+            "error.status_message",
+            "otel.status_description",
+            "exception.message",
+            "exception.stacktrace",
+            "errorMessage"
+          ],
+          "kept": [
+            "error.type",
+            "http.response.status_code",
+            "error.code"
+          ],
+          "event_dropped": [
+            "error.message"
+          ],
+          "event_kept": [
+            "attempt"
+          ]
+        }
+      },
+      {
+        "name": "content on: an SDK-marked error is unchanged",
+        "capture_content": true,
+        "source": "sdk",
+        "message": "card SENTINEL-4242 declined",
+        "want": {
+          "untouched": true,
+          "status": "as_set"
+        }
+      },
+      {
+        "name": "content on with a mask: error text is not masked",
+        "capture_content": true,
+        "mask": true,
+        "source": "instrumentation",
+        "message": "card SENTINEL-4242 declined",
+        "status_text": "{type}: {message}",
+        "attributes": {
+          "error.message": "a SENTINEL-4242"
+        },
+        "want": {
+          "untouched": true,
+          "status": "as_set",
+          "kept": [
+            "error.message"
+          ]
+        }
+      }
+    ]
+  },
+  "samples": {
+    "_doc": "One instrumentation-shaped error span per language as its OpenTelemetry SDK records it (on), and what the SDK exports with capture_content off (off). Each runner builds the on span in its own span type, runs its content rules with capture_content off, and checks the result equals off: the same attributes, the same events (name and attributes, in order), the same status code and description. tests/sdkcontract checks that the server reads the same error type (genaiattr.SpanErrorType) and the same status code from on and off, that off's status description is that type, and that the sentinel is nowhere in off. Python's off has no stack: the event is not one the SDK wrote (stack own_only).",
+    "python": {
+      "on": {
+        "attributes": {
+          "openinference.span.kind": "CHAIN",
+          "error.message": "card SENTINEL-4242 declined",
+          "http.response.status_code": 500
+        },
+        "events": [
+          {
+            "name": "exception",
+            "attributes": {
+              "exception.type": "ValueError",
+              "exception.message": "card SENTINEL-4242 declined",
+              "exception.stacktrace": "Traceback (most recent call last):\n  File \"/srv/app/billing.py\", line 9, in charge\n    raise ValueError(\"card SENTINEL-4242 declined\")\nValueError: card SENTINEL-4242 declined\n",
+              "exception.escaped": "False"
+            }
+          }
+        ],
+        "status": {
+          "code": "ERROR",
+          "description": "ValueError: card SENTINEL-4242 declined"
+        }
+      },
+      "off": {
+        "attributes": {
+          "openinference.span.kind": "CHAIN",
+          "http.response.status_code": 500
+        },
+        "events": [
+          {
+            "name": "exception",
+            "attributes": {
+              "exception.type": "ValueError",
+              "exception.escaped": "False"
+            }
+          }
+        ],
+        "status": {
+          "code": "ERROR",
+          "description": "ValueError"
+        }
+      }
+    },
+    "typescript": {
+      "on": {
+        "attributes": {
+          "openinference.span.kind": "CHAIN",
+          "error.message": "card SENTINEL-4242 declined",
+          "http.response.status_code": 500
+        },
+        "events": [
+          {
+            "name": "exception",
+            "attributes": {
+              "exception.type": "TypeError",
+              "exception.message": "card SENTINEL-4242 declined",
+              "exception.stacktrace": "TypeError: card SENTINEL-4242 declined\n    at charge (/srv/app/billing.js:9:5)\n    at async main (/srv/app/main.js:3:1)"
+            }
+          }
+        ],
+        "status": {
+          "code": "ERROR",
+          "description": "card SENTINEL-4242 declined"
+        }
+      },
+      "off": {
+        "attributes": {
+          "openinference.span.kind": "CHAIN",
+          "http.response.status_code": 500
+        },
+        "events": [
+          {
+            "name": "exception",
+            "attributes": {
+              "exception.type": "TypeError",
+              "exception.stacktrace": "TypeError\n    at charge (/srv/app/billing.js:9:5)\n    at async main (/srv/app/main.js:3:1)"
+            }
+          }
+        ],
+        "status": {
+          "code": "ERROR",
+          "description": "TypeError"
+        }
+      }
+    },
+    "java": {
+      "on": {
+        "attributes": {
+          "openinference.span.kind": "CHAIN",
+          "error.message": "card SENTINEL-4242 declined",
+          "http.response.status_code": 500
+        },
+        "events": [
+          {
+            "name": "exception",
+            "attributes": {
+              "exception.type": "java.lang.IllegalStateException",
+              "exception.message": "card SENTINEL-4242 declined",
+              "exception.stacktrace": "java.lang.IllegalStateException: card SENTINEL-4242 declined\n\tat app.Billing.charge(Billing.java:9)\n\tat app.Main.main(Main.java:3)\nCaused by: java.io.IOException: inner SENTINEL-4242\n\tat app.Billing.load(Billing.java:20)\n\t... 2 more\n"
+            }
+          }
+        ],
+        "status": {
+          "code": "ERROR",
+          "description": "IllegalStateException: card SENTINEL-4242 declined"
+        }
+      },
+      "off": {
+        "attributes": {
+          "openinference.span.kind": "CHAIN",
+          "http.response.status_code": 500
+        },
+        "events": [
+          {
+            "name": "exception",
+            "attributes": {
+              "exception.type": "java.lang.IllegalStateException",
+              "exception.stacktrace": "java.lang.IllegalStateException\n\tat app.Billing.charge(Billing.java:9)\n\tat app.Main.main(Main.java:3)\n"
+            }
+          }
+        ],
+        "status": {
+          "code": "ERROR",
+          "description": "java.lang.IllegalStateException"
+        }
+      }
+    },
+    "go": {
+      "on": {
+        "attributes": {
+          "openinference.span.kind": "CHAIN",
+          "error.message": "card SENTINEL-4242 declined",
+          "http.response.status_code": 500
+        },
+        "events": [
+          {
+            "name": "exception",
+            "attributes": {
+              "exception.type": "*errors.errorString",
+              "exception.message": "card SENTINEL-4242 declined",
+              "exception.stacktrace": "goroutine 1 [running]:\nmain.charge(...)\n\t/srv/app/billing.go:9 +0x1d\n"
+            }
+          }
+        ],
+        "status": {
+          "code": "ERROR",
+          "description": "*errors.errorString: card SENTINEL-4242 declined"
+        }
+      },
+      "off": {
+        "attributes": {
+          "openinference.span.kind": "CHAIN",
+          "http.response.status_code": 500
+        },
+        "events": [
+          {
+            "name": "exception",
+            "attributes": {
+              "exception.type": "*errors.errorString"
+            }
+          }
+        ],
+        "status": {
+          "code": "ERROR",
+          "description": "*errors.errorString"
+        }
+      }
+    }
+  }
+}

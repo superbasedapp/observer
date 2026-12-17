@@ -18,14 +18,19 @@ import (
 //     Empty() and the cloud-session flush loop ships posture-only envelopes
 //     until its batch cap (Pending, coverage rows_pending) instead of
 //     stopping.
+//   - the memoised updateRuntime (updateRuntimeFor): every daemon builds it
+//     once per process, bound to that run's database handle; a later
+//     in-process start must build its own (resetUpdateRuntimeMemo).
 //
 // Call it right after newStartCmd and before registering the cleanup that
 // stops the daemon: cleanups run last-in first-out, so this one runs after
 // the daemon has returned and can no longer republish.
 func cleanupInProcessDaemon(t *testing.T) {
 	t.Helper()
+	resetUpdateRuntimeMemo()
 	t.Cleanup(func() {
 		setDaemonConfigPath("")
 		store.ClearUpdatePostureEnv()
+		resetUpdateRuntimeMemo()
 	})
 }

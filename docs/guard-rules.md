@@ -82,7 +82,7 @@ appear once per row.
 | R-165 | boundary | high | flag | deny | agent writing a grant into the guard's approvals table |
 | R-165 | boundary | high | flag | deny | agent persisting an OBSERVER_GUARD_ environment override (setx, the registry or .NET setters, launchctl setenv, a shell startup file) |
 | R-165 | boundary | high | flag | deny | agent writing an OBSERVER_GUARD_ environment override into a shell startup file |
-| R-165 | boundary | high | ask | ask | agent giving the person's consent (relaying org sandbox runs through this laptop, probing a sandbox backend on this machine, a hosted sandbox run's disclosure, letting an AI app's code leave this machine for a sandbox node), ending the person's Observer Cloud sign-in or taking back their Observer Cloud consent (observer sandbox org-shell opt-in, sandbox setup check, sandbox hosted consent, apps sandbox token consent, cloud logout, cloud delete-account --local-only, cloud disable, cloud consent revoke, cloud relay disable; with or without --yes) |
+| R-165 | boundary | high | ask | ask | agent giving the person's consent (relaying org sandbox runs through this laptop, probing a sandbox backend on this machine, a hosted sandbox run's disclosure, letting an AI app's code leave this machine for a sandbox node), ending the person's Observer Cloud sign-in or taking back their Observer Cloud consent, or restarting the Observer daemon (observer sandbox org-shell opt-in, sandbox setup check, sandbox hosted consent, apps sandbox token consent, cloud logout, cloud delete-account --local-only, cloud disable, cloud consent revoke, cloud relay disable, restart and service restart without --dry-run, a POST to /api/admin/restart; with or without --yes) |
 | R-165 | boundary | high | ask | ask | agent signing the person out of Observer Cloud or taking back their Observer Cloud consent through the dashboard (POST /api/cloud/logout, /api/cloud/delete-account with local_only, /api/cloud/disable, /api/cloud/consent/revoke, /api/cloud/relay/disable, and /api/terminal/sandbox/orgshell/laptop-relay turned on) |
 | R-165 | boundary | high | ask | ask | interpreter one-liner or inline script calling the local dashboard's cloud sign-out, cloud consent withdrawal or org sandbox laptop-relay routes |
 | R-165 | boundary | high | ask | ask | agent minting a SandHold API key on the person's account (observer sandbox key), which the command prints |
@@ -202,9 +202,9 @@ S-746 is reserved (the `--ignore-scripts` rewrite).
 | S-741 | code_security | critical | ask | deny | agent install of a package an authenticated source lists as malicious |
 | S-742 | code_security | high | ask | ask | agent install of a package one edit from a popular name (a possible typosquat) |
 | S-743 | code_security | warn | flag | flag | agent install of a package published more recently than the minimum package age |
-| S-744 | code_security | warn | flag | flag | agent install of a package the registry does not know, or that no usable index could check; also the once-per-session note that package checks are not set up |
-| S-744 | code_security | warn | ask | ask | agent install of a package the registry does not know, or that no usable index could check ([security.deps] unknown_action = ask) |
-| S-744 | code_security | warn | ask | deny | agent install of a package the registry does not know, or that no usable index could check ([security.deps] unknown_action = deny) |
+| S-744 | code_security | warn | flag | flag | agent install of a package Observer could not confirm |
+| S-744 | code_security | warn | ask | ask | agent install of a package Observer could not confirm ([security.deps] unknown_action = ask) |
+| S-744 | code_security | warn | ask | deny | agent install of a package Observer could not confirm ([security.deps] unknown_action = deny) |
 | S-745 | code_security | warn | flag | flag | agent install that names a custom registry or package index (dependency confusion) |
 | S-747 | code_security | warn | flag | flag | agent manifest edit that adds a dependency the install gate flags (a commit that adds one is recorded as finding deps.s-747) |
 | S-748 | code_security | warn | flag | ask | agent install the online package check could not answer in time |
@@ -212,6 +212,7 @@ S-746 is reserved (the `--ignore-scripts` rewrite).
 | S-748 | code_security | warn | ask | deny | agent install the online package check could not answer in time ([security.deps] online_unknown_action = deny) |
 | S-749 | code_security | high | flag | flag | agent install of a package some of whose versions are listed as malicious, without a pin outside them |
 | S-757 | code_security | high | flag | flag | agent install of a version that lacks the build provenance earlier versions carried (npm provenance, PyPI attestations) |
+| S-758 | code_security | high | flag | flag | agent install of a version whose build provenance does not verify: its signature or the package digest fails (npm provenance or publish record, PyPI attestations) |
 
 ## Code security: commit gate
 

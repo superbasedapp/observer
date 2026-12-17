@@ -77,3 +77,78 @@ func DecideProvenance(f ProvenanceFacts) policy.InstallProvenance {
 	}
 	return policy.InstallProvenanceUnknown
 }
+
+// AttestRef is one attestation to verify (lane S8): where the registry
+// serves it and the exact artifact digest it must cover. For npm, Artifact
+// is the version the registry resolved (an unpinned install names none
+// itself) and Digest is the tarball's integrity string ("sha512-<b64>");
+// for PyPI, Artifact is the file name and Digest the file's SHA-256 (hex).
+type AttestRef struct {
+	URL      string
+	Artifact string
+	Digest   string
+}
+
+// knownPublish is the closed vocabulary of OnlineAnswer.ProvenancePublish.
+var knownPublish = map[string]bool{"verified": true, "mismatch": true, "unknown": true}
+
+// provenanceWordsRow is one row of the provenance wording table.
+type provenanceWordsRow struct {
+	state policy.InstallProvenance
+	words func(c policy.InstallCheck) string
+}
+
+// provenanceWordsTable is THE user-facing wording of a provenance state,
+// one row per state. Never "safe": a verified signature says who built the
+// package, not that it is harmless.
+var provenanceWordsTable = []provenanceWordsRow{
+	{policy.InstallProvenanceVerified, func(c policy.InstallCheck) string {
+		repo, by := c.ProvenanceRepo, c.ProvenanceBuilder
+		if repo == "" {
+			repo = "an unnamed repository"
+		}
+		if by == "" {
+			by = "an unnamed CI"
+		}
+		return "Built from " + repo + " by " + by + ", signature verified"
+	}},
+	{policy.InstallProvenancePresent, func(policy.InstallCheck) string {
+		return "Build provenance published; its signature was not checked in time"
+	}},
+	{policy.InstallProvenanceMismatch, func(policy.InstallCheck) string {
+		return "Build provenance does not match: its signature or the package digest fails (S-758)"
+	}},
+	{policy.InstallProvenanceRegressed, func(policy.InstallCheck) string {
+		return "No build provenance, though earlier versions carried it (S-757)"
+	}},
+	{policy.InstallProvenanceAbsent, func(policy.InstallCheck) string { return "No build provenance published" }},
+	{policy.InstallProvenanceUnknown, func(policy.InstallCheck) string {
+		return "Build provenance could not be checked"
+	}},
+}
+
+// publishWords is the npm publish record's clause, by state.
+var publishWords = map[string]string{
+	"verified": "npm publish record verified",
+	"mismatch": "npm publish record does not match (S-758)",
+	"unknown":  "npm publish record could not be checked",
+}
+
+// ProvenanceWords is the one sentence a surface shows for a check's
+// provenance ("" when provenance was not checked).
+func ProvenanceWords(c policy.InstallCheck) string {
+	out := ""
+	for _, r := range provenanceWordsTable {
+		if r.state == c.Provenance {
+			out = r.words(c)
+			break
+		}
+	}
+	if out == "" {
+		return ""
+	}
+	if w := publishWords[c.ProvenancePublish]; w != "" {
+		out += "; " + w
+	}
+	return out
+}

@@ -28,6 +28,7 @@ func TestKindTable(t *testing.T) {
 		{LLMRedTeam, "llmrt", true, SandboxNA, TargetEndpoint, []string{FileReport, FileAssessment}, "Run by superbased", true},
 		{LLMRedTeamAgent, "llmrta", true, SandboxRequired, TargetRequired, []string{FileReport, FileAssessment}, "Sandboxed", false},
 		{BoxAssessment, "box", true, SandboxNA, TargetNone, []string{FileReport, FileSARIF}, "Run by superbased, in a box", false},
+		{APIAccessTest, "api", true, SandboxNA, TargetEndpoint, []string{FileReport, FileAssessment}, "Run by superbased", false},
 		{RASP, "rasp", false, SandboxNA, TargetNone, nil, "Not agent-shaped", false},
 	}
 	if got := len(Kinds()); got != len(cases) {
@@ -52,7 +53,7 @@ func TestKindTable(t *testing.T) {
 				t.Errorf("runner = %v, want %v", k.Runner(), tc.runner)
 			}
 			switch {
-			case tc.runner || k.Box():
+			case tc.runner || k.Box() || k.APITest():
 				// Observer runs it: it has a launch but no agent, so no prompt
 				// words, no terminal columns and no sandbox.
 				if k.Role != "" || len(k.Steps) != 0 || len(k.Method) != 0 || len(k.Headings) != 0 || len(k.StopWhen) != 0 {
@@ -150,9 +151,9 @@ func TestKindResultContractColumns(t *testing.T) {
 		version string
 		sarif   bool
 	}{
-		{ThreatModel, ContractThreatModel, SARIFDerived, "tm.7", false},
-		{PentestLocal, ContractPentest, SARIFDerived, "pt.7", false},
-		{RedTeamLocal, ContractPentest, SARIFDerived, "pt.7", false},
+		{ThreatModel, ContractThreatModel, SARIFDerived, "tm.8", false},
+		{PentestLocal, ContractPentest, SARIFDerived, "pt.9", false},
+		{RedTeamLocal, ContractPentest, SARIFDerived, "pt.9", false},
 		{CSPMReadonly, "", SARIFAgentFile, "", true},
 		{IASTInstrumentedTests, "", SARIFAgentFile, "", true},
 		{LLMRedTeam, ContractLLMRT, SARIFNone, "llmrt.1", false},

@@ -48,7 +48,7 @@ export function createAgentAccessStatusBar(
 
   const refresh = async (): Promise<void> => {
     if (disposed) return;
-    if (daemon.getState().status === 'idle') {
+    if (!daemon.servesDashboard()) {
       last = undefined;
       item.hide();
       return;

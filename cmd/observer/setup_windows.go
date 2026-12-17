@@ -149,23 +149,35 @@ func spawnDetachedWindows(argv []string, logPath string) error {
 // its working directory ("" = this one). The one detached daemon start both
 // `observer setup launch` and a launcher's auto-start use (L-169).
 func startDaemonDetached(argv []string, logPath, dir, startedBy string) (*os.Process, error) {
-	if len(argv) == 0 {
+	return startDaemonDetachedWith(detachedStart{argv: argv, logPath: logPath, dir: dir, startedBy: startedBy})
+}
+
+// startDaemonDetachedWith is startDaemonDetached with the environment and
+// output named (detached.go): the restart's second daemon (L-495) takes the
+// handshake variables and, when this daemon logs to a file, that file.
+func startDaemonDetachedWith(d detachedStart) (*os.Process, error) {
+	if len(d.argv) == 0 {
 		return nil, errors.New("empty argv")
 	}
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // the daemon log beside the operator's own database
-	if err != nil {
-		return nil, err
+	out := d.out
+	if out == nil {
+		logf, err := os.OpenFile(d.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // the daemon log beside the operator's own database
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = logf.Close() }()
+		out = logf
 	}
-	defer func() { _ = logf.Close() }()
 	null, err := os.OpenFile(os.DevNull, os.O_RDONLY, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = null.Close() }()
-	fmt.Fprintf(logf, "\n--- %s started by %s ---\n", time.Now().Format(time.RFC3339), startedBy)
-	cmd := exec.Command(argv[0], argv[1:]...) // #nosec G204 -- argv[0] is an observer binary, the rest fixed
-	cmd.Dir = dir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = null, logf, logf
+	fmt.Fprintf(out, "\n--- %s started by %s ---\n", time.Now().Format(time.RFC3339), d.startedBy)
+	cmd := exec.Command(d.argv[0], d.argv[1:]...) // #nosec G204 -- argv[0] is an observer binary, the rest fixed
+	cmd.Dir = d.dir
+	cmd.Env = d.env
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = null, out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		HideWindow:    true,
 		CreationFlags: windows.DETACHED_PROCESS | windows.CREATE_NEW_PROCESS_GROUP | windows.CREATE_NO_WINDOW,

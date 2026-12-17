@@ -102,8 +102,10 @@ func TestRunExperimentLiteralBoth(t *testing.T) {
 		}),
 		EvaluatorFunc("broken", func(context.Context, EvalInput) (any, error) { panic("x") }),
 	}
-	res, err := RunExperiment(context.Background(), ExperimentOptions{Dataset: items, Task: task, Evaluators: evals, DatasetName: "golden",
-		Name: "math", Metadata: map[string]any{"k": "v"}, FailUnder: Float(0.9), MaxConcurrency: 3})
+	res, err := RunExperiment(context.Background(), ExperimentOptions{
+		Dataset: items, Task: task, Evaluators: evals, DatasetName: "golden",
+		Name: "math", Metadata: map[string]any{"k": "v"}, FailUnder: Float(0.9), MaxConcurrency: 3,
+	})
 	var gate *ExperimentGateFailed
 	if !errors.As(err, &gate) || len(gate.Reasons) != 0 || !strings.Contains(gate.Error(), "below") {
 		t.Fatalf("want a rate gate failure, got %v", err)
@@ -167,8 +169,10 @@ func TestRunExperimentLiteralBoth(t *testing.T) {
 func TestRunExperimentInProcessAndSkippedSide(t *testing.T) {
 	setup(t)
 	memInit(t, Options{})
-	res, err := RunExperiment(context.Background(), ExperimentOptions{Dataset: []any{"x", "x"}, Task: identityTask,
-		Evaluators: []Evaluator{EvaluatorFunc("t", func(context.Context, EvalInput) (any, error) { return true, nil })}, FailUnder: Float(0.5)})
+	res, err := RunExperiment(context.Background(), ExperimentOptions{
+		Dataset: []any{"x", "x"}, Task: identityTask,
+		Evaluators: []Evaluator{EvaluatorFunc("t", func(context.Context, EvalInput) (any, error) { return true, nil })}, FailUnder: Float(0.5),
+	})
 	if err != nil || res.RunID != "" || len(res.Items) != 2 || res.PassRate() != 1 || res.Items[0].ItemID == res.Items[1].ItemID {
 		t.Fatalf("%+v %v", res, err)
 	}

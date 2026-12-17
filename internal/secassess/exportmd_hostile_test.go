@@ -154,6 +154,7 @@ var exNotRendered = map[string]string{
 	// these fields.
 	"Result.PT.Findings[].EvidenceState":                         "Observer's reading of the request helper's log for the finding; the JSON export carries it, the Markdown export prints no reading of a request log",
 	"Result.PT.Findings[].EvidenceReason":                        "as for the evidence state",
+	"Result.PT.Findings[].EvidenceAddress":                       "as for the evidence state: the name of the address a logged request went to, which the JSON export carries",
 	"Result.PT.Findings[].Indicator.Unread":                      "Observer's own note on a part of the indicator it could not read; the validation issues carry it",
 	"Result.PT.Findings[].Indicator.When.BodyContains[]":         "the agent's response condition for the request log; the JSON export carries it",
 	"Result.PT.Findings[].Indicator.When.BodyNotContains[]":      "as for the response condition",
@@ -166,6 +167,12 @@ var exNotRendered = map[string]string{
 	"Result.Report.Evidence.Helper":                              "the report's evidence summary (the helper's mode and the log's reading) is in the JSON export",
 	"Result.Report.Evidence.Log":                                 "as for the helper's mode",
 	"Result.Report.Evidence.Mode":                                "as for the helper's mode",
+
+	// The models and effort of the agent run (modeluse.go): the export prints
+	// the models, the most used effort level and the fallback in Observer's own
+	// sentences (ModelUseLines).
+	"Result.Report.ModelUse.Efforts[].Level": "the effort levels counted one by one are in the JSON export; the most used one is printed",
+	"Result.Report.ModelUse.Fallback.Why":    "printed as Observer's words for the kind of stop (ModelFallbackWords), never as the stored word",
 }
 
 // exNotRenderedPrefix lists whole subtrees the Markdown export does not print:

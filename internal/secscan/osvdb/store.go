@@ -13,8 +13,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvrecord"
 )
 
 // MaxExportBytes caps one ecosystem's download (npm is about 220 MB).
@@ -80,6 +83,29 @@ type Epoch struct {
 	// bucket (SourceUpstream), else the SourcedRemote's SourceFeed,
 	// SourceImport or SourceOrgMirror.
 	Source string `json:"source,omitempty"`
+	// RepairVersion is the osvrecord.Version the installed export was
+	// checked with (repair.go); 0 is an export installed before the check
+	// existed, which RepairInstalled repairs once.
+	RepairVersion int `json:"repair_version,omitempty"`
+	// Records, Repaired and Unreadable are what that check found: the
+	// records in the export, the ones rewritten so the matcher reads them,
+	// and the ones it still cannot read. An ecosystem whose database has
+	// unreadable records is only partly checked, never clean.
+	Records    int `json:"records,omitempty"`
+	Repaired   int `json:"repaired,omitempty"`
+	Unreadable int `json:"unreadable,omitempty"`
+	// UnreadableIDs name the unreadable records' entries (at most
+	// osvrecord.MaxExamples, in name order).
+	UnreadableIDs []string `json:"unreadable_ids,omitempty"`
+	// Redownload asks the next refresh for the whole export again even
+	// when the source says it is unchanged (MarkRedownload, the "Download
+	// again" action); an installed new export clears it.
+	Redownload bool `json:"redownload,omitempty"`
+	// SelfTestFailed records that a scan against this installed export
+	// failed its self-test (MarkSelfTestFailed): "Download again"
+	// (MarkRedownload) fetches it whole. A newly installed export starts
+	// without it.
+	SelfTestFailed bool `json:"self_test_failed,omitempty"`
 }
 
 // SourcedRemote is a Remote that names its source (Epoch.Source): the
@@ -91,7 +117,9 @@ type SourcedRemote interface {
 }
 
 // String is the epoch as findings and scan runs record it: the base
-// object's Last-Modified and CRC32C, plus " delta=<watermark>" (RFC 3339
+// object's Last-Modified and CRC32C, plus " repair=<version>" once the
+// export was checked and repaired (repair.go: a repaired export answers
+// differently, so it rescans), " delta=<watermark>" (RFC 3339
 // with nanoseconds, UTC) once records were applied on top of it, and
 // " source=<source>" for a base that did not come from the OSV bucket, so a
 // finding names the exact data it was matched against and where it came
@@ -101,6 +129,9 @@ func (e Epoch) String() string {
 		return ""
 	}
 	s := e.LastModified + " crc32c=" + e.CRC32C
+	if e.RepairVersion > 0 {
+		s += " repair=" + strconv.Itoa(e.RepairVersion)
+	}
 	if e.DeltaRecords > 0 && !e.Watermark.IsZero() {
 		s += " delta=" + e.Watermark.UTC().Format(time.RFC3339Nano)
 	}
@@ -281,7 +312,7 @@ func (s Store) refreshFull(ctx context.Context, remote Remote, eco string, cur E
 		return false, cur, errors.New("the export carries no CRC32C; refusing an unverifiable download")
 	}
 	final := s.zipPath("osv-scalibr", eco)
-	if cur.Installed() && head.CRC32C == cur.CRC32C {
+	if cur.Installed() && head.CRC32C == cur.CRC32C && !cur.Redownload {
 		if _, err := os.Stat(final); err == nil {
 			cur.CheckedAt, cur.LastError = now, ""
 			// An export installed before incremental updates (or by a
@@ -332,10 +363,12 @@ func (s Store) refreshFull(ctx context.Context, remote Remote, eco string, cur E
 	if sr, ok := remote.(SourcedRemote); ok {
 		next.Source = sr.OSVSource()
 	}
-	next.LastError, err = s.install(got.tmp, eco)
+	var st osvrecord.Stats
+	next.LastError, st, err = s.install(got.tmp, eco, nil)
 	if err != nil {
 		return false, cur, err
 	}
+	next.setRepair(st)
 	if dr, ok := remote.(DeltaRemote); ok {
 		next.Watermark = baseWatermark(ctx, dr, eco, meta.LastModified)
 	}
@@ -448,7 +481,11 @@ func checkZip(path string, want int) error {
 	return nil
 }
 
-// install puts a verified candidate in place for both engines. The
+// install puts a verified candidate in place for both engines, after
+// checking every record with the reader the scan child runs and repairing
+// the ones it cannot read (repair.go); known, when not nil, is what the
+// caller already worked out for the candidate (an incremental update over
+// a checked export), and the whole-file check is skipped. The
 // osv-scanner copy is made BEFORE either file is replaced: a copy that
 // fails (a full disk) leaves both old files and the old epoch record,
 // never the new export under the old record (err). Only the two renames,
@@ -456,21 +493,26 @@ func checkZip(path string, want int) error {
 // file new and removes the osv-scanner one, so that driver finds no
 // database ("not scanned") until the next refresh (note, recorded as the
 // epoch's LastError).
-func (s Store) install(tmp, eco string) (note string, err error) {
+func (s Store) install(tmp, eco string, known *osvrecord.Stats) (note string, st osvrecord.Stats, err error) {
+	if known != nil {
+		st = *known
+	} else if st, err = repairExport(tmp); err != nil {
+		return "", st, err
+	}
 	scanner := s.zipPath("osv-scanner", eco)
 	part, err := s.stageScanner(tmp, scanner)
 	if err != nil {
-		return "", fmt.Errorf("osv-scanner copy: %w", err)
+		return "", st, fmt.Errorf("osv-scanner copy: %w", err)
 	}
 	defer os.Remove(part)
 	if err := os.Rename(tmp, s.zipPath("osv-scalibr", eco)); err != nil {
-		return "", err
+		return "", st, err
 	}
 	if err := os.Rename(part, scanner); err != nil {
 		_ = os.Remove(scanner)
-		return "osv-scanner copy: " + err.Error(), nil
+		return "osv-scanner copy: " + err.Error(), st, nil
 	}
-	return "", nil
+	return "", st, nil
 }
 
 // stageScanner puts the verified export where osv-scanner will read it,

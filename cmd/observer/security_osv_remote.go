@@ -23,6 +23,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/secscan/depdriver"
 	"github.com/marmutapp/superbased-observer/internal/secscan/depscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvrecord"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvshard"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvshard/shardnet"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvshardkey"
@@ -581,7 +582,7 @@ func (e *depsScanEnv) remoteMatcher(root string) depdriver.OnlineMatcher {
 		default:
 			facts.CanaryHit = m.CanaryHit
 			for _, v := range m.Vulns {
-				res.Advisories = append(res.Advisories, depscan.Advisory{ID: v.ID, Aliases: v.Aliases, Severity: v.Severity, Index: v.Index})
+				res.Advisories = append(res.Advisories, depscan.Advisory{ID: v.ID, Aliases: v.Aliases, Severity: v.Severity, Index: v.Index, NoFix: v.NoFix})
 			}
 		}
 		res.Outcome, res.Reason = depscan.DecideEcosystem(facts)
@@ -650,6 +651,13 @@ func matchAssembled(ctx context.Context, eco string, recs []osvshard.Record, pkg
 	defer func() { _ = os.RemoveAll(dir) }()
 	// SCALIBR's default logger would print the run directory's path.
 	scalibrfacade.SetLog(nil)
+	// A record the matcher's strict reader refuses as written (a field its
+	// osv-schema binding does not know) would be skipped without a word;
+	// it is matched repaired instead (osvrecord), as an installed database
+	// is.
+	for i := range recs {
+		recs[i].JSON, _, _ = osvrecord.Repair(recs[i].JSON)
+	}
 	if err := osvshard.InstallExport(dir, eco, recs); err != nil {
 		return scalibrfacade.MatchResult{}, err
 	}

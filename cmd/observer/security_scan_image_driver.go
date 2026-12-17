@@ -392,4 +392,4 @@ func lastFromLine(b []byte) int {
 
 // releaseLabel is the release's ecosystem label (the canary table's key):
 // its OSV ecosystem without the Red Hat prefix's trailing colons.
-func releaseLabel(r osvdb.OSRelease) string { return strings.TrimRight(r.Ecosystem, ":") }
+func releaseLabel(r osvdb.OSRelease) string { return r.Label() }

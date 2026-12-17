@@ -84,6 +84,11 @@ var (
 
 // ListenerOptions configure the accept-mode Listener.
 type ListenerOptions struct {
+	// Listen, when non-nil, opens each listener in place of net.Listen.
+	// The node daemon passes its one listener seam, so a listener the daemon
+	// it replaces still holds is waited for rather than failed (operator
+	// ruling L-495). nil keeps net.Listen.
+	Listen func(network, addr string) (net.Listener, error)
 	// Addr is the host:port bind. Empty defaults to DefaultListenAddr.
 	Addr string
 	// AllowNonLoopback permits a non-loopback bind (default false). The
@@ -103,6 +108,14 @@ type ListenerOptions struct {
 	// where this is the sole byte-capable source (CLAUDE.md rule 4), exactly
 	// as the spawn Backend documents.
 	NetworkAccounting *processobs.NetworkAccounting
+}
+
+// listen opens a listener through Options.Listen, else net.Listen.
+func (o ListenerOptions) listen(network, addr string) (net.Listener, error) {
+	if o.Listen != nil {
+		return o.Listen(network, addr)
+	}
+	return net.Listen(network, addr)
 }
 
 // Listener is the ACCEPT half of the cross-OS bridge: a processobs.Backend
@@ -254,7 +267,7 @@ func NewListener(opts ListenerOptions) (*Listener, error) {
 	if err := guardLoopback(opts.Addr, opts.AllowNonLoopback); err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", opts.Addr)
+	ln, err := opts.listen("tcp", opts.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("processobs/bridge: listen %s: %w", opts.Addr, err)
 	}

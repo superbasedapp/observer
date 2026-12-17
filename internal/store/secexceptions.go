@@ -369,7 +369,7 @@ func (s *Store) SecMaxFindingEventID(ctx context.Context) (int64, error) {
 func (s *Store) SecSeenAfter(ctx context.Context, afterEventID int64, severity secfinding.Severity, limit int) ([]SecSeenFinding, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT e.id, f.id, f.project_root_hash, f.rule_id, f.rel_path
 		FROM sec_finding_events e JOIN sec_findings f ON f.id = e.finding_id
-		WHERE e.id > ? AND e.kind = 'seen' AND f.severity = ? AND f.status = 'open'
+		WHERE e.id > ? AND e.kind = 'seen' AND e.detail NOT LIKE 'engine:%' AND f.severity = ? AND f.status = 'open'
 		ORDER BY e.id LIMIT ?`, afterEventID, string(severity), limit)
 	if err != nil {
 		return nil, fmt.Errorf("store.SecSeenAfter: %w", err)

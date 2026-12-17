@@ -5,11 +5,14 @@
 //
 // What it owns:
 //
-//   - the compiled pins: Opengrep v1.30.1 on linux amd64 by the sha256 JSP-8
-//     recorded, with the signing identity in its branch form
-//     (rolling-release.yml@refs/heads/release-v<version>) and the GitHub
-//     Actions issuer. Every other platform is "pin owed" and refused as
-//     driver_unverified until a pin or a verified engine manifest fills it;
+//   - the compiled pins: Opengrep v2.1.0 on all five release platforms
+//     (lane S1a; the Windows asset is a zip whose program and six DLLs are
+//     pinned one by one) and v1.30.1 on linux amd64 by the sha256 JSP-8
+//     recorded, each with its signing identity (rolling-release.yml at
+//     refs/heads/release-v<version> for 1.x, at refs/heads/main for 2.x)
+//     and the GitHub Actions issuer. A platform with no pin is "pin owed"
+//     and refused as driver_unverified until a pin or a verified engine
+//     manifest fills it;
 //   - the engine manifest: a verified security.engine content manifest
 //     (internal/update/content) whose entries carry the sha256 Observer's
 //     release pipeline or the org mirror recorded after ONE full online

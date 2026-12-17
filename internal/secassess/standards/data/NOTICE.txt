@@ -1,0 +1,31 @@
+Third-party standards data shipped with the security assessments module
+=======================================================================
+
+Observer shows technique ids from two MITRE knowledge bases, with technique
+names written by Observer. The ids were checked against pinned MITRE releases;
+data/mitre-extract.json holds only the ids Observer lists (MITRE's own name and
+status for each), the release, the sha256 of the full file it was cut from and
+where that file comes from.
+
+MITRE ATT&CK(R) - Enterprise ATT&CK v20.1
+  Source: https://github.com/mitre-attack/attack-stix-data
+  (enterprise-attack/enterprise-attack-20.1.json)
+  (c) 2026 The MITRE Corporation. This work is reproduced and distributed with
+  the permission of The MITRE Corporation.
+  Licence: see LICENSE-ATTACK.txt, reproduced here as MITRE asks.
+
+MITRE ATLAS(TM) - release 2026.11
+  Source: https://github.com/mitre-atlas/atlas-data (dist/v6/ATLAS-2026.11.yaml)
+  Copyright 2021-2026 MITRE
+  Licence: Apache License, Version 2.0. See LICENSE-ATLAS.txt for the notice
+  MITRE ships; the full licence text is at
+  http://www.apache.org/licenses/LICENSE-2.0
+
+OWASP Top 10 for LLM Applications (editions 2025 and 2026)
+  Source: https://github.com/GenAI-Security-Project/GenAI-LLM-Top10
+  (commit 9253e38ade58e959b531c0c5c9a4842272c9cd0e)
+  Licence: Creative Commons Attribution-ShareAlike 4.0 International
+  (https://creativecommons.org/licenses/by-sa/4.0/). Only the ids and names of
+  the ten entries of each edition are used, copied from the project's own files.
+
+This product is not reviewed, approved or endorsed by MITRE or by OWASP.

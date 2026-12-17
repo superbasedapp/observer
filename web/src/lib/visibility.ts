@@ -67,6 +67,8 @@ export type GovernanceOnline = {
   kind: "personal" | "team";
   visibility: { href?: string; label: string };
   pages?: Record<string, OnlinePage>;
+  /** Each team-dashboard place (lib/settingsPlaces ORG_PLACES ids) and its link. */
+  places?: Record<string, { href?: string; label: string }>;
 };
 
 /**
@@ -225,14 +227,29 @@ function pick(
   return gov.active ? legacy(gov) ?? EMPTY : EMPTY;
 }
 
+/** RIDER_PAGES are nav pages governed with another page's section: the
+ *  organization's vocabulary does not name them, and the daemon serves
+ *  their routes under the parent section (Infrastructure security rides
+ *  Code security, security gap closure lane T0). */
+export const RIDER_PAGES: Readonly<Record<string, string>> = {
+  "infrastructure-security": "code-security",
+};
+
+function withRiderPages(ids: readonly string[]): readonly string[] {
+  const extra = Object.entries(RIDER_PAGES)
+    .filter(([rider, parent]) => ids.includes(parent) && !ids.includes(rider))
+    .map(([rider]) => rider);
+  return extra.length === 0 ? ids : [...ids, ...extra];
+}
+
 /** Nav page ids hidden on this machine. */
 export function hiddenNavIds(gov: Gov): readonly string[] {
-  return pick(gov, (v) => v.hidden_sections, (g) => g.hidden_sections);
+  return withRiderPages(pick(gov, (v) => v.hidden_sections, (g) => g.hidden_sections));
 }
 
 /** Nav page ids locked read-only on this machine. */
 export function readOnlyNavIds(gov: Gov): readonly string[] {
-  return pick(gov, (v) => v.read_only_sections, (g) => g.read_only_sections);
+  return withRiderPages(pick(gov, (v) => v.read_only_sections, (g) => g.read_only_sections));
 }
 
 /** Settings sub-section ids hidden on this machine. */

@@ -48,6 +48,10 @@ var errNoInventory = errors.New("no dependency inventory for this project yet: r
 func (e *depsScanEnv) inventorySink() func(root, driver string, pkgs []depscan.Package) {
 	dir, logger := e.dir, e.logger
 	return func(root, driver string, pkgs []depscan.Package) {
+		if h := e.invHold; h != nil {
+			h.add(root, driver, pkgs)
+			return
+		}
 		if _, err := secinventory.Replace(dir, secposture.ProjectRootHash(root), inventorySnapshot(driver, pkgs, time.Now()), time.Now()); err != nil && logger != nil {
 			logger.Warn("security: the dependency inventory could not be stored", "err", err)
 		}

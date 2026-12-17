@@ -56,10 +56,11 @@ func TestCompiledRegistry(t *testing.T) {
 // library-linked scanner drivers compiled into managed and full (D-749 Q34:
 // security.scan.scalibr; lane SEC-G5's linked actionlint; phase OS-2's image
 // OS package extractors, security.scan.os; and the linked Go symbol check
-// security.reach.go, plan 14.5 item 3b). A build without obs as well now
+// security.reach.go, plan 14.5 item 3b; and security.scan.host, which needs
+// security.scan.os and is omitted with it). A build without obs as well now
 // matches no prebuilt distro.
 func TestFullWithoutLinkedDriversIsDeveloper(t *testing.T) {
-	linkedDrivers := []string{"security.scan.scalibr", "security.scan.actionlint", "security.scan.os", "security.reach.go"}
+	linkedDrivers := []string{"security.scan.scalibr", "security.scan.actionlint", "security.scan.os", "security.scan.host", "security.reach.go"}
 	for _, id := range linkedDrivers {
 		MarkOmitted(id)
 	}

@@ -60,7 +60,8 @@ func securityDepsCLITwinRoutes(env cliTwinEnv) []dashapi.ExtraRoute {
 // ---- deps check / import --------------------------------------------------------
 
 // depsCheckHandler is `security deps check <command>` run from ?dir (an
-// absolute path; empty checks with no project scope): ?command.
+// absolute path; empty checks with no project scope): ?command, and
+// ?online=1 for `--online` (the Check online button).
 func (env cliTwinEnv) depsCheckHandler(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	command := strings.TrimSpace(q.Get("command"))
@@ -84,7 +85,7 @@ func (env cliTwinEnv) depsCheckHandler(w http.ResponseWriter, r *http.Request) {
 		cliTwinError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	cliTwinOK(w, depsCheckCommand(r.Context(), resolved, command, wd))
+	cliTwinOK(w, depsCheckCommand(r.Context(), resolved, command, wd, q.Get("online") == "1"))
 }
 
 func (env cliTwinEnv) depsImportHandler(w http.ResponseWriter, r *http.Request) {
@@ -207,7 +208,11 @@ func (env cliTwinEnv) sbomScanHandler(w http.ResponseWriter, r *http.Request) {
 // ---- scan db refresh / import ---------------------------------------------------
 
 func (env cliTwinEnv) scanDBRefreshHandler(w http.ResponseWriter, r *http.Request) {
-	var body struct{}
+	// Again is `--again`: download the databases holding unreadable
+	// advisory records again, whole (the "Download again" action).
+	var body struct {
+		Again bool `json:"again"`
+	}
 	if !cliTwinWrite(w, r, &body) {
 		return
 	}
@@ -222,6 +227,9 @@ func (env cliTwinEnv) scanDBRefreshHandler(w http.ResponseWriter, r *http.Reques
 			return err
 		}
 		defer e.cleanup()
+		if body.Again {
+			return writeDBRedownload(ctx, out, e)
+		}
 		return writeDBRefresh(ctx, out, e)
 	})
 }

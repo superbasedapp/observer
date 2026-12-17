@@ -152,7 +152,9 @@ func TestDockerignoreExcludesKitStateAndSecrets(t *testing.T) {
 		"deploy/demo-box/.env",
 		"deploy/demo-box/.env.bak",
 		"deploy/demo-box/.env.local",
-		// cloud box kit (cloud-box.sh: the SBCI_BOX_STATE_DIR default)
+		// the retired Hetzner box kit's state default (deploy/cloud-box was
+		// removed at E1.7, 2026-12-14): a checkout that ran it may still
+		// hold one, so it stays excluded
 		"deploy/cloud-box/state/api.env",
 		"deploy/cloud-box/state/pg_admin_pw",
 		// cloud kit on OVH (cloud-app.sh: the SBCI_BOX_STATE_DIR default)
@@ -296,5 +298,67 @@ func TestDockerignoreKeepsTrackedEmbedRoots(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Fatal("git ls-files found nothing under the embed roots; the roots moved, update this test")
+	}
+}
+
+// webImportRE matches a relative module specifier that climbs out of its
+// directory, in a static import, a re-export or a dynamic import.
+var webImportRE = regexp.MustCompile(`(?:from\s+|import\s*\(\s*|import\s+)["']((?:\.\./)+[^"']+)["']`)
+
+// TestOrgImageHasEveryFileWeb2ImportsFromOutside: Dockerfile.observer-org
+// builds web2 from source with only web2/ and shared/ copied. A web2 module
+// that imports a file of another app compiles in a checkout and fails the
+// image build ("Cannot find module", found 2026-12-15 by rebuilding the local
+// org server), so each such file must be in the build context and have its own
+// COPY line in the Dockerfile.
+func TestOrgImageHasEveryFileWeb2ImportsFromOutside(t *testing.T) {
+	root := repoRoot(t)
+	patterns := loadRootDockerignore(t)
+	dockerfile, err := os.ReadFile(filepath.Join(root, "Dockerfile.observer-org"))
+	if os.IsNotExist(err) {
+		// The public tree ships neither the org image nor web2.
+		t.Skip("no Dockerfile.observer-org in this tree")
+	}
+	if err != nil {
+		t.Fatalf("read Dockerfile.observer-org: %v", err)
+	}
+	scanned := 0
+	err = filepath.WalkDir(filepath.Join(root, "web2", "src"), func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		ext := filepath.Ext(p)
+		if d.IsDir() || (ext != ".ts" && ext != ".tsx") || strings.Contains(d.Name(), ".test.") {
+			return nil
+		}
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		scanned++
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		for _, m := range webImportRE.FindAllStringSubmatch(string(src), -1) {
+			target := path.Join(path.Dir(rel), m[1])
+			if strings.HasPrefix(target, "web2/") || strings.HasPrefix(target, "shared/") {
+				continue
+			}
+			if excludedFromContext(patterns, target) {
+				t.Errorf("%s imports %s, which .dockerignore keeps out of the image build; re-include it there by its plain path", rel, target)
+			}
+			if !strings.Contains(string(dockerfile), "COPY "+target+" "+target+"\n") {
+				t.Errorf("%s imports %s; Dockerfile.observer-org's web2 stage needs `COPY %s %s`", rel, target, target, target)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk web2/src: %v", err)
+	}
+	if scanned == 0 {
+		t.Fatal("no web2 source files scanned")
 	}
 }

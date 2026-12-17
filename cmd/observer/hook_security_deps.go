@@ -54,7 +54,7 @@ func securityInstallChecker(configPath string) hookctx.InstallChecker {
 		ix, fresh := loadInstallIndexCachedFloor(store, depsTrust(), online.maxAge)
 		checks := secfeed.Gate(ctx, secfeed.GateInput{
 			Specs: specs, Index: ix, IndexFreshness: fresh,
-			Public: online.public, Cache: online.cache, Ask: online.ask,
+			Public: online.public, Configured: online.configured, Cache: online.cache, Ask: online.ask,
 			MinAge: online.minAge, Now: time.Now(),
 		})
 		// The node's unknown-package actions (lane LEFT-SEC): the daemon's
@@ -69,9 +69,12 @@ func securityInstallChecker(configPath string) hookctx.InstallChecker {
 // until it is available, which keeps every name off the online path.
 type hookOnline struct {
 	public secfeed.Classifier
-	cache  secfeed.CacheLookup
-	ask    secfeed.Asker
-	minAge time.Duration
+	// configured decides, when public is nil (no known folder), which
+	// names still skip the offline near-miss check.
+	configured secfeed.Classifier
+	cache      secfeed.CacheLookup
+	ask        secfeed.Asker
+	minAge     time.Duration
 	// maxAge is the index age floor in force (lane SEC-E4; 0: the kind's).
 	maxAge time.Duration
 }

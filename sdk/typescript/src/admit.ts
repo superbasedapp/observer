@@ -12,7 +12,18 @@ import { trace } from "@opentelemetry/api";
 
 import { envFlag, onlineUsable, resolveServiceName, type Env } from "./config.js";
 import { getCurrentAttributes } from "./context.js";
-import { isLoopbackUrl } from "./destination.js";
+import {
+  discoverDestination,
+  discoveryOutcome,
+  isLoopbackUrl,
+  MACHINE_ADMISSION_FIX,
+  MACHINE_INIT_WARNING,
+  MACHINE_REASON,
+  MACHINE_RECHECK_SECONDS,
+  MACHINE_RECOVERED,
+  MACHINE_TRANSPORT_FIX,
+  machineAdmission,
+} from "./destination.js";
 import { fetchBounded, startTimer, transportDetail, type RequestTimer } from "./http.js";
 import { notePlanRefusal, parsePlanRefusal, type PlanRefusalError } from "./planrefusal.js";
 import { destinationKnown, runtime, VERSION } from "./runtime.js";
@@ -20,7 +31,12 @@ import * as seam from "./seam.js";
 import { sdkCredentialPath } from "./credfile.js";
 import { policyFloorPath } from "./policyfloor.js";
 
-/** Default admission-check endpoint: this machine's Observer API on the dashboard port. */
+/**
+ * This machine's admission check before init has asked the machine (a route of
+ * its local dashboard). After init the edge route goes where discovery said,
+ * and calls nothing when no dashboard answers (a node started with
+ * --no-dashboard): admission-route-cases.json machine_admission.
+ */
 export const DEFAULT_ADMISSION_ENDPOINT = "http://127.0.0.1:8081/api/obs/admission/check";
 /** The path of a machine's admission check. */
 const MACHINE_ADMISSION_PATH = "/api/obs/admission/check";
@@ -208,6 +224,7 @@ const FIXES: ReadonlyArray<[string, number, number, string, string]> = [
     "this machine has no admission check: update Observer (a current machine answers allow while no admission policy is set), or turn admission on",
     "machine",
   ],
+  [Degraded.UNAVAILABLE, 0, 0, MACHINE_ADMISSION_FIX, ""],
   [Degraded.HTTP_ERROR, 300, 399, "the address redirects, and admit() never follows a redirect (the key must not move hosts): use the final URL", ""],
   [Degraded.HTTP_ERROR, 401, 401, "the SDK key was refused: check apiKey / SUPERBASED_API_KEY, or sign in again", ""],
   [Degraded.UNAVAILABLE, 403, 403, "the key may not run admission checks, or admission is off for this app", ""],
@@ -215,6 +232,7 @@ const FIXES: ReadonlyArray<[string, number, number, string, string]> = [
   [Degraded.HTTP_ERROR, 429, 429, "the server is rate limiting admission checks", ""],
   [Degraded.HTTP_ERROR, 0, 999, "the admission server answered with an error", ""],
   [Degraded.TIMEOUT, 0, 999, "no answer within the timeout: raise timeoutMs, or check the server", ""],
+  [Degraded.TRANSPORT, 0, 999, MACHINE_TRANSPORT_FIX, "machine"],
   [Degraded.TRANSPORT, 0, 999, "nothing answered at this address: check the URL and that Observer is running", ""],
   [Degraded.BAD_RESPONSE, 0, 999, "the address did not answer like an admission check: check the URL", ""],
   [Degraded.ROUTE_NOT_CONFIGURED, 0, 999, "no admission route is set, so nothing was checked: run superbased-sdk setup, or set SUPERBASED_ADMISSION_ROUTE (in-sdk, org, edge or both); see " + seam.DOCS_ROUTE, ""],
@@ -259,7 +277,59 @@ function where(url: string): string {
   }
 }
 
-function noteDegraded(v: Verdict, url: string): void {
+/** A field of the server's error envelope a refusal warning may quote. */
+type ServerField = "error" | "message" | "next" | "link";
+/** The server's own words in a refusal body, cleaned (serverSaid). */
+export type ServerSaid = Record<ServerField, string>;
+/** Each field's limit in characters (code points), contract admit_degraded. */
+export const SERVER_FIELD_LIMITS: ReadonlyArray<readonly [ServerField, number]> = [
+  ["error", 64],
+  ["message", 300],
+  ["next", 300],
+  ["link", 200],
+];
+
+function cleanServerText(text: string, key: string, limit: number): string {
+  const t = (key ? text.split(key).join("[key]") : text)
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/ +/g, " ")
+    .replace(/^ | $/g, "");
+  return Array.from(t).slice(0, limit).join("");
+}
+
+/**
+ * The server's error envelope in a refusal body (AE-2): error, message, next
+ * and link, each with the key replaced by [key], control characters turned
+ * into spaces and cut to its limit. null when the body is not a JSON object
+ * with a string `error`.
+ */
+export function serverSaid(text: string, key = ""): ServerSaid | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const o = data as Record<string, unknown>;
+  if (typeof o.error !== "string") return null;
+  const out = { error: "", message: "", next: "", link: "" } as ServerSaid;
+  for (const [name, limit] of SERVER_FIELD_LIMITS) {
+    const v = o[name];
+    if (typeof v === "string") out[name] = cleanServerText(v, key, limit);
+  }
+  return out.error ? out : null;
+}
+
+/** The fix a warning names when the server said why: its next step, else the SDK's own fix and the server's code. */
+export function serverFix(own: string, said: ServerSaid): string {
+  if (said.next) return `the server said ${said.error}: ${said.next}${said.link ? ` (see ${said.link})` : ""}`;
+  const told = said.error + (said.message ? `: ${said.message}` : "");
+  return `${own ? `${own} ` : ""}(the server said ${told})`;
+}
+
+function noteDegraded(v: Verdict, url: string, said?: ServerSaid | null): void {
   try {
     const detail = v.httpStatus ? `HTTP ${v.httpStatus}` : v.error || v.degraded;
     let fix = degradedFix(v.degraded, v.httpStatus, url);
@@ -267,6 +337,8 @@ function noteDegraded(v: Verdict, url: string): void {
       // The org's plan refused it: its own words and where to fix it.
       fix = `${v.planRefusal.message.split(/\s+/).join(" ")} (upgrade: ${v.planRefusal.upgradeUrl})`;
       notePlanRefusal(v.planRefusal);
+    } else if (said) {
+      fix = serverFix(fix, said);
     }
     const outcome = v.allowed ? "admitted (fail open)" : "denied (failClosed)";
     const msg =
@@ -274,9 +346,9 @@ function noteDegraded(v: Verdict, url: string): void {
       (fix ? `. Fix: ${fix}` : "");
     const now = Date.now();
     admitStats.degraded += 1;
-    admitStats.lastError = msg.slice(0, 500);
+    admitStats.lastError = msg.slice(0, 1000);
     admitStats.lastErrorAt = now;
-    const key = `${v.degraded}:${v.httpStatus}`;
+    const key = `${v.degraded}:${v.httpStatus}:${said?.error ?? ""}`;
     if (!runtime.settings?.debug && now - (admitStats.loggedAt.get(key) ?? -Infinity) < DEGRADED_LOG_INTERVAL_MS) return;
     admitStats.loggedAt.set(key, now);
     console.warn(`@superbased/sdk: ${msg}`);
@@ -382,10 +454,92 @@ interface Target {
   org: "" | "plan" | "named";
 }
 
-/** This machine's admission check: the one discovery advertised (loopback only), else the machine URL's route. */
+/**
+ * This machine's admission check: the one init's discovery decided (loopback
+ * only), else the machine URL's route; "" when none answers there
+ * (runtime.admissionWhy says why), which makes no call.
+ */
 function machineAdmissionUrl(): string {
+  if (runtime.admissionWhy) return "";
   const s = runtime.settings;
   return runtime.admissionUrl || (s ? s.nodeUrl + MACHINE_ADMISSION_PATH : DEFAULT_ADMISSION_ENDPOINT);
+}
+
+let recheckMs = MACHINE_RECHECK_SECONDS * 1000;
+let recheck: Promise<void> | null = null;
+
+/**
+ * Ask discovery again while no admission check answers on this machine
+ * (admission-route-cases.json machine_admission): at most once per
+ * recheck_seconds, one ask at a time, never awaited by admit(). The answer
+ * goes through machineAdmission; an address it gives is used by every later
+ * call.
+ */
+function recheckMachine(): void {
+  const s = runtime.settings;
+  if (recheck || !s || !runtime.admissionWhy || Date.now() - runtime.admissionAskedAt < recheckMs) return;
+  runtime.admissionAskedAt = Date.now();
+  recheck = discoverDestination(s.nodeUrl, s.discoverTimeoutMs)
+    .then((answer) => {
+      if (runtime.settings !== s || !runtime.admissionWhy) return; // a new init decided meanwhile
+      const m = machineAdmission(s.nodeUrl, discoveryOutcome(answer), answer.found);
+      if (m.url) {
+        try {
+          console.info(MACHINE_RECOVERED.replace("{url}", m.url));
+        } catch {
+          // ignore
+        }
+      }
+      runtime.admissionUrl = m.url;
+      runtime.admissionWhy = m.why;
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      recheck = null;
+    });
+}
+
+/** Tests only: shorten the re-ask interval, and wait for an ask in flight. */
+export function _setMachineRecheckMsForTests(ms: number): void {
+  recheckMs = ms;
+}
+export function _machineRecheckForTests(): Promise<void> {
+  return recheck ?? Promise.resolve();
+}
+
+/**
+ * admit() when no admission check answers on this machine: no check and no
+ * call (admission-route-cases.json machine_admission). Starts a background
+ * re-ask when one is due.
+ */
+function machineUnavailable(failClosed: boolean, started: number): Verdict {
+  recheckMachine();
+  const reason = MACHINE_REASON.replace("{why}", runtime.admissionWhy);
+  const v = degraded(Degraded.UNAVAILABLE, failClosed, started, 0, reason);
+  v.reason = reason;
+  noteDegraded(v, "");
+  return v;
+}
+
+/**
+ * Init's warning when the edge or both route asks this machine and nothing
+ * there answers an admission check: said once, once discovery has answered,
+ * not as a connection error on every admit().
+ */
+export function warnMachineAdmission(env: Env): void {
+  if (!runtime.admissionWhy || !routeConfig || !runtime.settings) return;
+  let route: string;
+  try {
+    const dsrc = runtime.destinationSource === "exporter" ? runtime.destinationChoiceSource || "default" : runtime.destinationSource;
+    [route] = seam.resolveRoute(routeConfig.argument, env[seam.ENV_ROUTE], runtime.sdkSeam?.admissionRoute, runtime.destination, dsrc);
+  } catch {
+    return;
+  }
+  if (route !== "edge" && route !== "both") return;
+  const line = MACHINE_INIT_WARNING.replace("{route}", route).replace("{why}", runtime.admissionWhy);
+  if (announcedLines.has(line)) return;
+  announcedLines.add(line);
+  log(line);
 }
 
 /** The active span's trace id ("" when none). */
@@ -510,6 +664,11 @@ export async function admit(message: string, opts: AdmitOptions = {}): Promise<V
       else if (st.route === "edge") target = { url: machineAdmissionUrl(), sendKey: false, org: "" };
     }
     url = target.url;
+    if (!url && !target.org) {
+      const v = machineUnavailable(failClosed, started);
+      stampSpan(v);
+      return v;
+    }
     // Identity: the argument, else the request scope (propagateAttributes),
     // else init's process-wide value (contract section 2), as in Python.
     const cur = getCurrentAttributes();
@@ -545,7 +704,9 @@ export async function admit(message: string, opts: AdmitOptions = {}): Promise<V
       // goes there); otherwise the verdict says nothing decided.
       if (target.org === "plan" && runtime.destination === "both") {
         url = machineAdmissionUrl();
-        v = await post(url, "", payload, { ...opts, headers: withoutAuthorization(opts.headers) }, failClosed, started);
+        v = url
+          ? await post(url, "", payload, { ...opts, headers: withoutAuthorization(opts.headers) }, failClosed, started)
+          : machineUnavailable(failClosed, started);
       } else {
         v = degraded(Degraded.ADMISSION_OFF, failClosed, started, v.httpStatus, "the organization answered mode off");
         noteDegraded(v, url);
@@ -569,17 +730,17 @@ function withoutAuthorization(h: Record<string, string> | undefined): Record<str
 
 /** One admission request to url; a failure is a counted degraded verdict. The caller stamps the span. */
 async function post(url: string, key: string, payload: string, opts: AdmitOptions, failClosed: boolean, started: number): Promise<Verdict> {
-  const fail = (cause: string, status = 0, error = "", refusal?: PlanRefusalError): Verdict => {
+  const fail = (cause: string, status = 0, error = "", refusal?: PlanRefusalError, said?: ServerSaid | null): Verdict => {
     const v = degraded(cause, failClosed, started, status, error);
     if (refusal) v.planRefusal = refusal;
-    noteDegraded(v, url);
+    noteDegraded(v, url, said);
     return v;
   };
-  // The org's plan refusal in a 403 / 429 answer (its body, read within the deadline), else null.
-  const refusalOf = async (resp: Response): Promise<PlanRefusalError | null> => {
+  // The org's plan refusal in a 403 / 429 answer, else null.
+  const refusalOf = (resp: Response, text: string): PlanRefusalError | null => {
     if (resp.status !== 403 && resp.status !== 429) return null;
     try {
-      return parsePlanRefusal(resp.status, await resp.text(), resp.headers);
+      return parsePlanRefusal(resp.status, text, resp.headers);
     } catch {
       return null;
     }
@@ -598,18 +759,21 @@ async function post(url: string, key: string, payload: string, opts: AdmitOption
     }
     const resp = sent.resp;
     rememberTimeout(url, firstPresent((n) => resp.headers.get(n), TIMEOUT_HEADERS));
-    const refusal = await refusalOf(resp);
-    if (refusal) {
-      const cause = resp.status === 403 ? Degraded.UNAVAILABLE : Degraded.HTTP_ERROR;
-      return fail(cause, resp.status, `HTTP ${resp.status} ${refusal.code}: ${refusal.message}`, refusal);
-    }
-    if (resp.status === 403 || resp.status === 404) {
-      void resp.body?.cancel().catch(() => undefined);
-      return fail(Degraded.UNAVAILABLE, resp.status, `HTTP ${resp.status}`);
-    }
     if (!resp.ok) {
-      void resp.body?.cancel().catch(() => undefined);
-      return fail(Degraded.HTTP_ERROR, resp.status, `HTTP ${resp.status}`);
+      // The answer's body (read within the deadline): a plan refusal, or the
+      // server's own error and next step (AE-2).
+      let text = "";
+      try {
+        text = await resp.text();
+      } catch {
+        // no body to read: the status alone
+      }
+      const cause = resp.status === 403 || resp.status === 404 ? Degraded.UNAVAILABLE : Degraded.HTTP_ERROR;
+      const refusal = refusalOf(resp, text);
+      if (refusal) return fail(cause, resp.status, `HTTP ${resp.status} ${refusal.code}: ${refusal.message}`, refusal);
+      const said = serverSaid(text, key);
+      const told = said ? ` ${said.error}${said.next || said.message ? `: ${said.next || said.message}` : ""}` : "";
+      return fail(cause, resp.status, `HTTP ${resp.status}${told}`, undefined, said);
     }
     let text: string;
     try {

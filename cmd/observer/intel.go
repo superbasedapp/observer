@@ -419,7 +419,7 @@ func runIntelAcceptCLI(cmd *cobra.Command, b orgBundle, configPath string, yes b
 	if !yes {
 		mode = orgIntelModePrompt
 		if !isInteractiveTerminal(cmd) {
-			return nil, errors.New("not a terminal: re-run with --yes to accept the terms printed above, or accept them in the dashboard (Settings, Cloud Intelligence)")
+			return nil, errors.New("not a terminal: re-run with --yes to accept the terms printed above" + orOnDashboard("Settings, Cloud Intelligence"))
 		}
 		accepted, perr := promptYesNo(cmd, "Accept these terms? [y/N] ")
 		if perr != nil {
@@ -491,7 +491,7 @@ func offerOrgIntelAtEnrol(cmd *cobra.Command, b orgBundle, configPath string, ac
 	fmt.Fprintln(out)
 	if !accept && !isInteractiveTerminal(cmd) {
 		fmt.Fprintln(out, orgIntelPendingLine(ctx, b))
-		fmt.Fprintln(out, "Review the terms with `observer intel status`, or in the dashboard (Settings, Org enrichment).")
+		fmt.Fprintln(out, "Review the terms with `observer intel status`"+orOnDashboard("Settings, Org enrichment")+".")
 		return
 	}
 	res, err := runIntelAcceptCLI(cmd, b, configPath, accept, orgIntelModeEnrolFlag)

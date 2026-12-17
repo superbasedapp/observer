@@ -93,6 +93,20 @@ type Isolation struct {
 	// mask must fall back to a warning (a launch that asks a row without it
 	// is refused, never run unmasked in silence).
 	MasksWorkspaceSecrets bool
+	// RecordsLoopback: the layer can run the box inside a network space the
+	// daemon's holder owns, with a passive recorder of the app's loopback
+	// traffic in it that the box cannot reach (lane A3, the plan's
+	// RecordRequest, internal/sandbox record.go). Declared per row, never
+	// inferred; the zero value means the layer cannot, and a launch that asks
+	// a row without it is refused, never run unrecorded in silence.
+	RecordsLoopback bool
+	// NarrowsTierPerRun: the layer can start one run's box on a tighter
+	// network tier than the machine's setting (internet to proxy only) and
+	// leave the setting as it is (the security assessments module, F8). Declared
+	// per row, never inferred; the zero value means the layer cannot, and a
+	// launch that asks a row without it for a narrower tier is refused, never
+	// run on the wider one in silence.
+	NarrowsTierPerRun bool
 }
 
 // CanMaskWorkspaceSecrets reports whether the layer can hide the workspace's
@@ -100,6 +114,20 @@ type Isolation struct {
 // backend name.
 func (c Capability) CanMaskWorkspaceSecrets() bool {
 	return c.Iso.MasksWorkspaceSecrets
+}
+
+// CanRecordLoopback reports whether the layer can build a box inside the
+// recorder's network space: the one predicate a caller reads, never the
+// backend name.
+func (c Capability) CanRecordLoopback() bool {
+	return c.Iso.RecordsLoopback
+}
+
+// CanNarrowTierPerRun reports whether the layer can start one run's box on a
+// tighter network tier than the machine's setting: the one predicate a caller
+// reads, never the backend name.
+func (c Capability) CanNarrowTierPerRun() bool {
+	return c.Iso.NarrowsTierPerRun
 }
 
 // FiltersWithObserverProfile reports whether the layer loads Observer's own

@@ -103,6 +103,20 @@ var guardNarrowedRows = []narrowedRow{
 		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "how") }, omitTag: "sbo_omit_security_scan_osv",
 	},
 	{
+		path: []string{"security", "scan", "host"}, desc: "scans a host's OS packages", narrow: []string{"--print-command"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return !boolSet(fs, "print-command") }, omitTag: "sbo_omit_security_scan_host",
+		// A build without the host scan, or without the OS scan or SCALIBR
+		// it needs (the developer edition), carries a hidden stand-in
+		// `host` that only answers "not in this build" and has no flags.
+		inBuild: func() bool { return buildOffers("security.scan.host") },
+	},
+	{
+		path: []string{"security", "upgrade", "try"}, desc: "gives the person's agreement that a project's own install", narrow: []string{"--agree"},
+		ops:  [][]string{{}},
+		acts: func(fs *pflag.FlagSet, _ []string) bool { return boolSet(fs, "agree") }, omitTag: "sbo_omit_security",
+	},
+	{
 		path: []string{"security", "assess", "box"}, desc: "gives the person's consent", narrow: []string{"--consent"},
 		ops:  [][]string{{}},
 		acts: func(fs *pflag.FlagSet, _ []string) bool { return boolSet(fs, "consent") }, omitTag: "sbo_omit_security",

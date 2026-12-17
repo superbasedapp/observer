@@ -12,6 +12,7 @@ import type { DaemonManager } from '../daemon';
 import type { HeadlineResponse } from '../api/types';
 import { output } from '../output';
 import { buildHeadlineText } from './costBar-internals';
+import { headlessDaemon, noDashboardDetail, type LockInfo } from '../daemon-internals';
 
 const POLL_MS = 60_000;
 const FIRST_PROBE_DELAY_MS = 1_000;
@@ -46,6 +47,10 @@ export function createCostStatusBar(
     const state = daemon.getState();
     if (state.status === 'idle') {
       renderIdle(item, state.mode);
+      return;
+    }
+    if (headlessDaemon(state)) {
+      renderNoDashboard(item, state.lock);
       return;
     }
     try {
@@ -100,6 +105,16 @@ function renderIdle(item: vscode.StatusBarItem, mode: string): void {
   md.appendMarkdown(`**SuperBased**: idle\n\n${hint}`);
   item.tooltip = md;
   item.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
+}
+
+// renderNoDashboard: a daemon runs but serves no dashboard (headless plan
+// phase 0). An intended state, so no warning colour; nothing is polled.
+function renderNoDashboard(item: vscode.StatusBarItem, lock?: LockInfo): void {
+  item.text = '$(circle-slash) SuperBased: no dashboard';
+  const md = new vscode.MarkdownString();
+  md.appendText(noDashboardDetail(lock));
+  item.tooltip = md;
+  item.backgroundColor = undefined;
 }
 
 function renderDegraded(item: vscode.StatusBarItem, mode: string): void {

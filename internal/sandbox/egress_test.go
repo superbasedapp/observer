@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -228,6 +229,29 @@ func TestHostArgvAndParseRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(g, want) {
 		t.Errorf("guest parse = %+v, want %+v", g, want)
+	}
+}
+
+// A run with no agent in it (an upgrade trial) keeps the egress gateway and
+// has no way to the model proxy, on the host side or in the box.
+func TestNoModelProxyLeavesOnlyTheGateway(t *testing.T) {
+	n := NetRequest{Egress: EgressInternet, HostSocketDir: "/tmp/s", ProxyPort: 8820, NoModelProxy: true}
+	host, err := HostArgv("/o/observer", n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof, err := resolveNet(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := guestArgv("/o/observer", prof, n)
+	for _, argv := range [][]string{host, guest} {
+		if slices.Contains(argv, flagProxyAddr) || slices.Contains(argv, flagProxyPort) || slices.Contains(argv, flagProxySock) {
+			t.Errorf("the model proxy is forwarded: %v", argv)
+		}
+	}
+	if !slices.Contains(host, flagGateway) || !slices.Contains(guest, flagGatewayPort) {
+		t.Errorf("the egress gateway is missing: host %v, guest %v", host, guest)
 	}
 }
 
@@ -682,6 +706,50 @@ func TestRelayOfWrap(t *testing.T) {
 	for _, a := range [][]string{nil, {"/usr/bin/bwrap", "--"}, append(plain, "/usr/bin/bwrap")} {
 		if _, _, ok := RelayOfWrap(a); ok {
 			t.Errorf("relay found in %v", a)
+		}
+	}
+}
+
+// TestNarrowedEgress is the narrowing table, one row per pair of the machine's
+// tier and the tier a launch asks for: only internet to proxy_only is allowed,
+// and an empty request keeps the machine's own row.
+func TestNarrowedEgress(t *testing.T) {
+	for _, tc := range []struct {
+		machine Egress
+		want    string
+		ok      bool
+		mode    Egress
+	}{
+		{EgressInternet, "", true, EgressInternet},
+		{EgressProxyOnly, "", true, EgressProxyOnly},
+		{EgressNone, "", true, EgressNone},
+		{EgressHost, "", true, EgressHost},
+		{EgressInternet, "proxy_only", true, EgressProxyOnly},
+		{EgressProxyOnly, "proxy_only", false, ""},
+		{EgressNone, "proxy_only", false, ""},
+		{EgressHost, "proxy_only", false, ""},
+		{EgressInternet, "none", false, ""},
+		{EgressInternet, "internet", false, ""},
+		{EgressInternet, "host", false, ""},
+		{EgressProxyOnly, "internet", false, ""},
+		{EgressNone, "internet", false, ""},
+		{EgressInternet, "proxy-only", false, ""},
+		{EgressInternet, " proxy_only", false, ""},
+	} {
+		m, err := ResolveEgress(string(tc.machine))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := NarrowedEgress(m, tc.want)
+		if (err == nil) != tc.ok {
+			t.Errorf("%s -> %q: err = %v, want ok = %v", tc.machine, tc.want, err, tc.ok)
+			continue
+		}
+		if tc.ok && got.Mode != tc.mode {
+			t.Errorf("%s -> %q: got %s, want %s", tc.machine, tc.want, got.Mode, tc.mode)
+		}
+		if tc.ok && tc.want == "" && got != m {
+			t.Errorf("%s -> empty: the machine's row changed: %+v vs %+v", tc.machine, got, m)
 		}
 	}
 }

@@ -219,7 +219,7 @@ func (flagEvaluator) EvaluateHook(ev policy.Event) (guard.ActionVerdict, bool) {
 // allow; one that declares none stays silent (and still records).
 func TestToolGateFlagWarnField(t *testing.T) {
 	t.Parallel()
-	const notice = "SuperBased Observer flagged this tool call (R-150): flagged thing."
+	const notice = "Observer flagged this tool call (R-150): flagged thing."
 	cases := []struct {
 		name      string
 		tool      string

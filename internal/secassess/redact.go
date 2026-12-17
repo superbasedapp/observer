@@ -75,6 +75,14 @@ var redactKeep = map[reflect.Type][]string{
 	reflect.TypeOf(LLMRTDoc{}):       {"Schema", "RunID", "Pack", "StopWhy", "StartedAt", "EndedAt"},
 	reflect.TypeOf(LLMRTDocTarget{}): {"Kind", "Wire", "Class", "Scenario"},
 	reflect.TypeOf(LLMRTAttempt{}):   {"ID", "Probe", "Chain", "Outcome", "Layer", "Detectors", "Failure", "Decision"},
+	// The models and effort of an agent run (modeluse.go) are Observer's own
+	// record of the provider's API turns: a model name and the effort word are
+	// keys (the scrubber matches inside a hyphenated model name) and the stop
+	// kind a closed word.
+	reflect.TypeOf(ModelUse{}):      {"Effort"},
+	reflect.TypeOf(ModelCount{}):    {"Model"},
+	reflect.TypeOf(EffortCount{}):   {"Level"},
+	reflect.TypeOf(ModelFallback{}): {"From", "To", "Why"},
 }
 
 // redactKept reports whether the display pass leaves field of type t as it is.

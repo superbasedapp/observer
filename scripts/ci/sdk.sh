@@ -9,18 +9,27 @@
 #       CPython per unit there, scripts/ci/gate-tools.tsv): a fresh venv, the
 #       package installed from a copy of the source with its [test] extra
 #       (and on Python 3.10+ its [test-instrument] extra, the frameworks the
-#       offline instrument conformance scenarios drive), then pytest (the
+#       offline instrument conformance scenarios drive, and its [apm] extra,
+#       the runtime metrics add-on), then pytest (the
 #       package's own testpaths). On Python 3.10 to 3.13 a SECOND venv with
 #       [test-instrument-crewai] runs the instrument tests again for the
 #       CrewAI scenario: CrewAI pins openai < 3 and the OpenAI Agents SDK
 #       needs openai >= 3, so the two cannot share one environment.
 #   scripts/ci/sdk.sh node
 #       Tests sdk/typescript with the node on PATH: npm ci, the typecheck
-#       script and the test script (which builds first).
+#       script and the test script (which builds first). Then the apm
+#       add-on sdk/typescript-apm (@superbased/sdk-apm, which links the core
+#       beside it as a dev dependency): npm ci, typecheck and test (its
+#       end-to-end collector contract runner). Last the install-weight gate
+#       (the core's test:weight script: the core and the add-on installed
+#       fresh from their lockfiles, against sdk/contract install_weight).
 #   scripts/ci/sdk.sh java
-#       Tests sdk/java with the java and mvn on PATH (Java 17+): mvn test
-#       (BehaviourCasesTest runs every section of the shared case file and
-#       fails when one has no Java runner), pointed at the copied contract.
+#       Tests sdk/java and its add-on sdk/java-apm with the java and mvn on
+#       PATH (Java 17+): mvn test over a small aggregator pom written beside
+#       the copies, so the add-on builds against the core it ships with
+#       (BehaviourCasesTest and CollectorCasesTest run every section of the
+#       shared case files and fail when one has no Java runner), pointed at
+#       the copied contract. Nothing is installed or published.
 #   scripts/ci/sdk.sh go
 #       Tests sdk/go (module github.com/superbasedapp/observer/sdk/go) with
 #       the go on PATH: gofmt (no unformatted file), go vet and go test -race
@@ -39,9 +48,10 @@
 #   node also gets SUPERBASED_CONTRACT_DIR.
 #   scripts/ci/sdk.sh pack <outdir> [--version <x.y.z>]
 #       Builds the release artifacts into <outdir>: the Python sdist and
-#       wheel (python -m build) and the two npm tarballs (npm pack:
-#       @superbased/sdk and @superbased/feedback-widget), checks that each
-#       carries its licence, typing marker and entry points, and with
+#       wheel (python -m build) and the three npm tarballs (npm pack:
+#       @superbased/sdk, its apm add-on @superbased/sdk-apm and
+#       @superbased/feedback-widget), checks that each carries its licence,
+#       typing marker and entry points, and with
 #       --version checks that every manifest names that version
 #       (release.sh sdk-preflight passes the one it was given). Needs
 #       python3 and node on PATH.
@@ -61,7 +71,9 @@ log() { echo "sdk.sh: $*"; }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 py_src="${root}/sdk/python"
 ts_src="${root}/sdk/typescript"
+ts_apm_src="${root}/sdk/typescript-apm"
 java_src="${root}/sdk/java"
+java_apm_src="${root}/sdk/java-apm"
 widget_src="${root}/sdk/widget"
 go_src="${root}/sdk/go"
 contract_src="${root}/sdk/contract"
@@ -106,7 +118,9 @@ test_python() {
   minor="$(python3 -c 'import sys; print(sys.version_info[1] if sys.version_info[0] == 3 else 0)')"
   # The instrumentation frameworks' current releases need Python 3.10+
   # (docs/sdk/python/versioning.md); on 3.9 those scenarios skip.
-  if (( minor >= 10 )); then extras="test,test-instrument"; fi
+  # The apm add-on (runtime metrics) is Python 3.10+ too; on 3.9 the metrics
+  # tests check the "unavailable" path instead.
+  if (( minor >= 10 )); then extras="test,test-instrument,apm"; fi
   py_venv "${work}/venv" "${extras}"
   # The repository files some tests read (the docs) are not in the copy.
   export SUPERBASED_REPO_ROOT="${root}"
@@ -133,6 +147,20 @@ test_node() {
     # The example apps (sdk:e2e runs them) compile against the build too.
     if [[ -f examples/tsconfig.json ]]; then npx --no-install tsc -p examples/tsconfig.json --noEmit; fi
   )
+  # The add-on links the built core (file:../typescript), so it runs second.
+  copy_pkg "${ts_apm_src}" "${work}/sdk/typescript-apm"
+  (
+    cd "${work}/sdk/typescript-apm"
+    export SUPERBASED_REPO_ROOT="${root}" SUPERBASED_CONTRACT_DIR="${work}/sdk/contract"
+    npm ci --no-progress
+    npm run --silent typecheck
+    npm test
+  )
+  (
+    cd "${work}/sdk/typescript"
+    export SUPERBASED_CONTRACT_DIR="${work}/sdk/contract"
+    npm run test:weight
+  )
 }
 
 test_java() {
@@ -140,10 +168,26 @@ test_java() {
   need mvn
   log "java: $(java -version 2>&1 | head -n1), $(mvn -v 2>/dev/null | head -n1)"
   copy_pkg "${java_src}" "${work}/sdk/java"
-  rm -rf "${work}/sdk/java/target"
+  copy_pkg "${java_apm_src}" "${work}/sdk/java-apm"
+  rm -rf "${work}/sdk/java/target" "${work}/sdk/java-apm/target"
   copy_contract
+  # The reactor: the add-on resolves the core from this build, never from a
+  # repository (neither is on Maven Central).
+  cat >"${work}/sdk/pom.xml" <<'POM'
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>app.superbased.ci</groupId>
+  <artifactId>sdk-java-reactor</artifactId>
+  <version>0</version>
+  <packaging>pom</packaging>
+  <modules>
+    <module>java</module>
+    <module>java-apm</module>
+  </modules>
+</project>
+POM
   (
-    cd "${work}/sdk/java"
+    cd "${work}/sdk"
     mvn -B -ntp test -Dsuperbased.contract.dir="${work}/sdk/contract"
   )
 }
@@ -159,6 +203,11 @@ test_go() {
     local unformatted
     unformatted="$(gofmt -l .)"
     [[ -z "${unformatted}" ]] || die "go: gofmt would change: ${unformatted}"
+    go vet ./...
+    go test -race -count=1 ./...
+    # sdk/go/apm is its own module (the logs and runtime-metrics add-on), so
+    # ./... above leaves it out.
+    cd apm
     go vet ./...
     go test -race -count=1 ./...
   )
@@ -229,6 +278,31 @@ pack() {
   # It ships as a Go module tag (sdk/go/v<x.y.z>), not an artifact here.
   grep -rEq --include='*.go' "^const Version = \"${pyver}\"\$" "${go_src}" \
     || die "pack: no const Version = \"${pyver}\" under sdk/go (the Go SDK releases in lockstep)"
+  # Its add-on, the nested module sdk/go/apm (tag sdk/go/apm/v<x.y.z>,
+  # created with the core's by release.sh public), requires the core of the
+  # same version; its `replace ../` serves builds in this repository only.
+  # The file's name comes from go_src, never a literal path: the gate's reads
+  # check (TestRepoCommandRowsDeclareReads) would count a literal as a read
+  # by every row that runs this script.
+  local apm_mod="${go_src}/apm/go.mod"
+  if [[ -f "${apm_mod}" ]]; then
+    local apm_req
+    apm_req="$(sed -nE '/=>/d; s#^[[:space:]]*(require[[:space:]]+)?github\.com/superbasedapp/observer/sdk/go[[:space:]]+(v[^[:space:]]+).*$#\2#p' "${apm_mod}")"
+    [[ "${apm_req}" == "v${pyver}" ]] \
+      || die "pack: ${apm_mod#"${root}/"} requires the core at '${apm_req}', want v${pyver} (the add-on releases with the core of its own version)"
+  fi
+  # The TypeScript apm add-on (@superbased/sdk-apm) is versioned with the
+  # core release: its manifest, lockfile and VERSION constant, and its peer
+  # range on the core, which names the same version.
+  local aver
+  aver="$(node -p 'require(process.argv[1]).version' "${ts_apm_src}/package.json")"
+  [[ "${aver}" == "${pyver}" ]] || die "pack: sdk/typescript-apm is ${aver} but the SDKs are ${pyver}; the add-on releases in lockstep with them"
+  [[ "$(node -p 'const l=require(process.argv[1]); l.version + " " + l.packages[""].version' "${ts_apm_src}/package-lock.json")" == "${pyver} ${pyver}" ]] \
+    || die "pack: sdk/typescript-apm/package-lock.json does not carry version ${pyver} (run npm install --package-lock-only)"
+  grep -rEq --include='*.ts' "^export const VERSION = \"${pyver}\";\$" "${ts_apm_src}/src" \
+    || die "pack: no export const VERSION = \"${pyver}\"; under sdk/typescript-apm/src"
+  [[ "$(node -p 'require(process.argv[1]).peerDependencies["@superbased/sdk"]' "${ts_apm_src}/package.json")" == "^${pyver}" ]] \
+    || die "pack: sdk/typescript-apm's peer range on @superbased/sdk is not ^${pyver}"
   if [[ -n "${version}" && "${version}" != "${pyver}" ]]; then
     die "pack: --version names ${version} but the manifests say ${pyver}"
   fi
@@ -251,9 +325,10 @@ pack() {
   check_listing "${work}/sdist.txt" "the sdist" 'pyproject\.toml' 'LICENSE' 'superbased_sdk/py\.typed'
 
   # npm: the tarball npm publish would upload (npm pack runs the prepare
-  # script, which builds dist/).
-  copy_pkg "${ts_src}" "${work}/ts"
-  (cd "${work}/ts" && npm ci --no-progress && npm pack --pack-destination "${out}")
+  # script, which builds dist/). The copy sits at <work>/pk/typescript, where
+  # the add-on below finds it.
+  copy_pkg "${ts_src}" "${work}/pk/typescript"
+  (cd "${work}/pk/typescript" && npm ci --no-progress && npm pack --pack-destination "${out}")
   local tgz="${out}/superbased-sdk-${tsver}.tgz"
   [[ -f "${tgz}" ]] || die "pack: npm pack did not write ${tgz}"
   tar -tzf "${tgz}" >"${work}/tgz.txt"
@@ -262,6 +337,31 @@ pack() {
   if grep -Eq '(^|/)(src|test)/' "${work}/tgz.txt"; then
     die "pack: the npm tarball carries sources or tests; check package.json files"
   fi
+
+  # npm: the apm add-on's tarball (@superbased/sdk-apm). It links the core
+  # as a dev dependency (file:../typescript), so its copy sits beside the
+  # core copy above, which is already built.
+  copy_pkg "${ts_apm_src}" "${work}/pk/typescript-apm"
+  (cd "${work}/pk/typescript-apm" && npm ci --no-progress && npm pack --pack-destination "${out}")
+  local atgz="${out}/superbased-sdk-apm-${aver}.tgz"
+  [[ -f "${atgz}" ]] || die "pack: npm pack did not write ${atgz}"
+  tar -tzf "${atgz}" >"${work}/atgz.txt"
+  check_listing "${work}/atgz.txt" "the add-on tarball" 'package/package\.json' 'package/LICENSE' 'package/NOTICE' \
+    'package/dist/esm/index\.js' 'package/dist/esm/index\.d\.ts' 'package/dist/cjs/index\.js' 'package/dist/cjs/index\.d\.ts'
+  if grep -Eq '(^|/)(src|test|scripts)/' "${work}/atgz.txt"; then
+    die "pack: the add-on tarball carries sources, tests or build scripts; check sdk/typescript-apm/package.json files"
+  fi
+  # The packed manifest: the core is a peer, never a dependency (one core
+  # per app), and nothing runs at install.
+  tar -xzOf "${atgz}" package/package.json >"${work}/apm-package.json"
+  node -e '
+    const p = require(process.argv[1]);
+    const bad = [];
+    if ((p.dependencies || {})["@superbased/sdk"]) bad.push("@superbased/sdk is a dependency, want a peer");
+    if (!(p.peerDependencies || {})["@superbased/sdk"]) bad.push("no peer dependency on @superbased/sdk");
+    for (const s of ["preinstall", "install", "postinstall"]) if ((p.scripts || {})[s]) bad.push("an install script: " + s);
+    if (bad.length) { console.error("sdk.sh: pack: the add-on manifest: " + bad.join("; ")); process.exit(1); }
+  ' "${work}/apm-package.json"
 
   # npm: the feedback widget's tarball. It ships its TypeScript sources
   # beside dist/ on purpose (package.json files), never its tests.

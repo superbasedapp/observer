@@ -41,6 +41,10 @@ func TestSecurityAssessLauncherRefusalsNameWhyTheLauncherIsOff(t *testing.T) {
 			"stop", "/api/security/assessments/stop", "stop", h.s.handleSecurityAssessStop,
 			map[string]any{"run": held},
 		},
+		{
+			"second pass", "/api/security/assessments/second-pass", "second pass", h.s.handleSecurityAssessSecondPass,
+			map[string]any{"run": held},
+		},
 	}
 	for _, r := range routes {
 		for _, c := range []struct {

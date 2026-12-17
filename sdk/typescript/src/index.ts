@@ -37,9 +37,9 @@ import {
   type SettingsInput,
 } from "./config.js";
 import { _resetContextForTests, Scope } from "./context.js";
-import { discoverDestination, PendingProcessor, withDiscovered, withSdkFile, type SdkFileUse } from "./destination.js";
+import { discoverDestination, discoveryOutcome, machineAdmission, PendingProcessor, withDiscovered, withSdkFile, type SdkFileUse } from "./destination.js";
 import { readSdkCredentialFile, type SdkFileState } from "./credfile.js";
-import { checkAdmissionRouteTarget, configureAdmissionRoute, releaseLeases, resetAdmissionRoute } from "./admit.js";
+import { checkAdmissionRouteTarget, configureAdmissionRoute, releaseLeases, resetAdmissionRoute, warnMachineAdmission } from "./admit.js";
 import { homedir } from "node:os";
 import { _resetGatewayForTests } from "./aigateway.js";
 import {
@@ -49,6 +49,7 @@ import {
   SwitchableProcessor,
   flushBounded,
   maybeLogFailures,
+  noteExportAddresses,
   resetStats,
   shutdownBounded,
   snapshot,
@@ -63,10 +64,64 @@ import { planRefusalStats, resetPlanRefusal, type PlanRefusalError } from "./pla
 import { resetRuntime, runtime, SDK_MARKER, TRACER_NAME, VERSION } from "./runtime.js";
 import { projectFacts, type ProjectFacts } from "./project.js";
 import { _resetFirstTraceForTests, firstTraceWritten } from "./firsttrace.js";
+import { type ApiCopy, globalApiVersion, strandedApiCopies, strandedApiWarning } from "./apicopies.js";
 import { _resetInstrumentForTests, autoInstrument, instrumentSetting, instrumentStatus, packageInstalled, resolveInstrumentSetting, type InstrumentSetting } from "./instrument.js";
 import { _resetMissedForTests, initNotes, missedStats, noteInit } from "./missedcalls.js";
+import { resolveCollectorOptions, type CollectorOptions, type CollectorSettings } from "./collectopts.js";
+import {
+  _resetCollectorsForTests,
+  collectorDiagnostics,
+  collectorNotes,
+  flushCollectors,
+  pendingLogs,
+  setCollectorPolicy,
+  startCollectors,
+  stopCollectors,
+  type CollectorDiagnostics,
+} from "./collectors.js";
 
 export { VERSION } from "./runtime.js";
+// Logs, uncaught exceptions and runtime metrics (the collectors; the
+// exporters live in the add-on @superbased/sdk-apm). The rules are exported
+// for the add-on's tests and the contract runner.
+export * as collectorRules from "./logrules.js";
+export {
+  COLLECTOR_OPTION_NAMES,
+  DEFAULT_FLOORS,
+  LEVEL_NAMES,
+  LOG_MODES,
+  METRICS_MODES,
+  SERVERLESS_ENV_MARKERS,
+  resolveCollectorOptions,
+  serverlessMarker,
+  type CollectorOptions,
+  type CollectorSettings,
+  type LogMode,
+  type MetricsMode,
+  type OptionSource,
+} from "./collectopts.js";
+export {
+  APM_CONTRACT,
+  APM_INSTALL,
+  APM_PACKAGE,
+  FORBIDDEN_RESOURCE_ATTRIBUTES,
+  UNCAUGHT_SCOPE,
+  _collectorInternalsForTests,
+  _setApmForTests,
+  _setCollectorClockForTests,
+  collectorHub,
+  type ApmHandle,
+  type ApmModule,
+  type ApmSeam,
+  type CollectorDiagnostics,
+  type CollectorHub,
+  type CollectorState,
+  type ExportOutcome,
+  type LogInput,
+  type LogSink,
+  type ShapedRecord,
+  type SignalTarget,
+} from "./collectors.js";
 /** The AI Apps seam rules (admission route, policy verification, local checks, leases); see seam.ts. */
 export * as admissionSeam from "./seam.js";
 export {
@@ -281,7 +336,7 @@ export {
   type InstrumentTarget,
 } from "./instrument.js";
 
-export interface InitOptions extends SettingsInput {
+export interface InitOptions extends SettingsInput, CollectorOptions {
   /**
    * Where admit() checks: `in-sdk`, `org`, `edge` or `both`. Env:
    * SUPERBASED_ADMISSION_ROUTE, then the SDK-held file's admission_route
@@ -351,6 +406,9 @@ interface State {
   sdkFileUsed: boolean;
   /** Its state after the ladders (sdkFile.state). */
   sdkFileUse: SdkFileUse;
+  /** The collector options the last init() resolved, and the resource their records carry. */
+  collect: CollectorSettings | null;
+  collectResource: Record<string, unknown>;
 }
 
 const processor = new SwitchableProcessor();
@@ -373,6 +431,8 @@ const state: State = {
   sdkFile: null,
   sdkFileUsed: false,
   sdkFileUse: "not_read",
+  collect: null,
+  collectResource: {},
 };
 let ownResource: Record<string, unknown> = {};
 const objectIds = new WeakMap<object, number>();
@@ -429,14 +489,16 @@ function warnOnce(lines: string[]): void {
 }
 
 /** One exporter per destination; each on its own batch processor, so one failing never blocks another. */
-function buildDelegate(dests: Destination[], exporter: SpanExporter | undefined, console: boolean): SpanProcessor | null {
+function buildDelegate(dests: Destination[], exporter: SpanExporter | undefined, console: boolean, keySource = ""): SpanProcessor | null {
   const targets: Destination[] = exporter ? [dests[0] ?? { name: "local", endpoint: "", headers: {}, timeoutMs: 5000 }] : dests;
+  noteExportAddresses(dests.map((d) => d.endpoint));
   const procs: SpanProcessor[] = targets.map(
     (d) =>
       new BatchSpanProcessor(
         new CountingExporter(
           exporter ?? new OTLPTraceExporter({ url: d.endpoint, headers: d.headers, timeoutMillis: d.timeoutMs }),
           d.name,
+          keySource,
         ),
         { exportTimeoutMillis: d.timeoutMs },
       ),
@@ -467,7 +529,7 @@ function installExitHook(): void {
     // beforeExit fires again after the flush's work drains; only flush when
     // something is pending, so the loop ends.
     if (running || !runtime.settings?.exitHook || !processor.active) return;
-    if (Number(snapshot().pendingSpans) === 0) return;
+    if (Number(snapshot().pendingSpans) === 0 && pendingLogs() === 0) return;
     running = true;
     void flush().finally(() => {
       running = false;
@@ -559,7 +621,23 @@ function activate(
     ...(opts.exporter ? [] : destinationProblems(s, choice)),
   ];
   if (state.problems.length) warnOnce(state.problems);
-  return buildDelegate(dests, opts.exporter, printSpans) ?? new DroppingProcessor();
+  // Logs and metrics follow the destination (online leg only; destination.md section 4.1).
+  if (state.collect) {
+    const online = dests.find((d) => d.name === "online");
+    try {
+      startCollectors(state.collect, {
+        settings: s,
+        choice: choice || "local",
+        onlineHeaders: online ? online.headers : null,
+        resource: state.collectResource,
+        mask: opts.mask,
+        env: (typeof process !== "undefined" ? process.env : {}) as Record<string, string | undefined>,
+      });
+    } catch {
+      // the collectors never break tracing
+    }
+  }
+  return buildDelegate(dests, opts.exporter, printSpans, s.credentialSource) ?? new DroppingProcessor();
 }
 
 /**
@@ -585,8 +663,28 @@ function activate(
  * replaces the SDK's exporters in place, shutting the previous ones down.
  */
 export function init(opts: InitOptions = {}): Settings {
-  const { console: consoleOpt, exporter, tracerProvider, mask, shouldExport, instrument: instrumentOpt, admissionRoute, policyKeyPin, ...input } = opts;
+  const {
+    console: consoleOpt,
+    exporter,
+    tracerProvider,
+    mask,
+    shouldExport,
+    instrument: instrumentOpt,
+    admissionRoute,
+    policyKeyPin,
+    logs,
+    logLevel,
+    logRate,
+    logBodyMaxChars,
+    logAttributes,
+    logConsole,
+    metrics,
+    metricsIntervalMs,
+    ...input
+  } = opts;
   const env = (typeof process !== "undefined" ? process.env : {}) as Record<string, string | undefined>;
+  // The collector options first: an invalid one is a RangeError before anything is set up.
+  const collect = resolveCollectorOptions({ logs, logLevel, logRate, logBodyMaxChars, logAttributes, logConsole, metrics, metricsIntervalMs }, env);
   // Where admit() checks (ai-apps-seam 2.7): an invalid argument or env value
   // fails init (no fallback); the rest resolves once the destination is known.
   configureAdmissionRoute(admissionRoute, policyKeyPin, env);
@@ -629,7 +727,9 @@ export function init(opts: InitOptions = {}): Settings {
     promptCacheTtlMs: _p,
     ...exportShape
   } = s;
-  const configKey = JSON.stringify([exportShape, printSpans, oid(exporter), oid(tracerProvider), instrumentChoice]);
+  const { warnings: _w, warningNames: _wn, ...collectShape } = collect;
+  const configKey = JSON.stringify([exportShape, printSpans, oid(exporter), oid(tracerProvider), instrumentChoice, collectShape]);
+  setCollectorPolicy(s.captureContent, mask);
   if (processor.active && configKey === state.configKey) return publicView(s);
 
   // Process-wide identity on the resource (contract section 2): release and
@@ -638,6 +738,8 @@ export function init(opts: InitOptions = {}): Settings {
   const ident: Record<string, unknown> = { [K.sdk]: SDK_MARKER, ...base.attributes() };
   if (s.release) ident[K.serviceVersion] = s.release;
   if (s.environment) ident[K.deploymentEnvironment] = s.environment;
+  state.collect = collect;
+  state.collectResource = { ...s.resourceAttributes, ...ident, "service.name": s.serviceName };
   if (!state.provider || (tracerProvider && tracerProvider !== state.provider)) {
     const candidate = tracerProvider ?? globalDelegate();
     if (candidate && candidate === state.ownProvider) {
@@ -668,6 +770,7 @@ export function init(opts: InitOptions = {}): Settings {
     }
   }
   const provider = state.provider!;
+  noteStrandedApi();
   processor.policy.exportRatio = state.mode === "attached" ? s.sampleRate : undefined;
   // Identity the holding provider's resource does not carry is stamped on spans.
   const resAttrs = state.mode === "owned" || state.mode === "standalone" ? ownResource : {};
@@ -716,6 +819,7 @@ export function init(opts: InitOptions = {}): Settings {
   const sync = syncChoice(opts, env, s, fileChoice, inferOnline);
   let delegate: SpanProcessor;
   runtime.admissionUrl = "";
+  runtime.admissionWhy = "";
   if (sync) {
     delegate = finish(s, sync[0], sync[1], [], [], null);
     state.ready = Promise.resolve();
@@ -727,24 +831,31 @@ export function init(opts: InitOptions = {}): Settings {
     state.active = [];
     state.problems = [];
     const chosen = given.choice ? given : fileChoice ? { choice: fileChoice, source: "sdk_file" } : given;
-    state.ready = discoverDestination(s.nodeUrl, s.discoverTimeoutMs).then(({ found, error }) => {
+    state.ready = discoverDestination(s.nodeUrl, s.discoverTimeoutMs).then((answer) => {
+      const { found, error } = answer;
       if (gen !== initGeneration) {
         pending.resolve(null);
         return;
       }
       const notes = error && error !== "discovery off" ? [error] : [];
+      // This machine's admission check (admission-route-cases.json machine_admission).
+      const machine = machineAdmission(s.nodeUrl, discoveryOutcome(answer), found);
+      runtime.admissionUrl = machine.url;
+      runtime.admissionWhy = machine.why;
+      runtime.admissionAskedAt = Date.now();
       if (!found) {
         // No machine answered: the explicit choice, else inferred online, else local (a NOTE, not a warning).
         const choice = chosen.choice || (inferOnline ? "online" : "local");
         const source = chosen.choice ? chosen.source : choice === "online" ? "inferred" : "default";
         pending.resolve(finish(s, choice, source, [], notes, null));
+        warnMachineAdmission(env);
         return;
       }
       const choice = chosen.choice || found.destination;
       const source = chosen.choice ? chosen.source : "machine";
       const { settings: merged, problems } = withDiscovered(s, found, choice);
-      runtime.admissionUrl = found.admissionUrl;
       pending.resolve(finish(merged, choice, source, problems, notes, found.signedIn, found.dashboardUrl));
+      warnMachineAdmission(env);
     });
   }
   // Control calls wait for the destination (review E-33); never rejects.
@@ -831,13 +942,14 @@ export async function flush(timeoutMs?: number): Promise<boolean> {
   const ms = timeoutMs ?? runtime.settings?.shutdownTimeoutMs ?? 2000;
   const control = bounded(controlIdle(), ms); // pending score / experiment writes
   const d = processor.current;
+  const logsDone = flushCollectors(ms); // queued log records
   let ok = true;
   try {
     if (d) ok = await flushBounded(d, ms);
   } catch {
     ok = false;
   }
-  return (await control) && ok;
+  return (await control) && (await logsDone) && ok;
 }
 
 /**
@@ -849,11 +961,15 @@ export async function flush(timeoutMs?: number): Promise<boolean> {
 export async function shutdown(timeoutMs?: number): Promise<boolean> {
   // Settle the app's token-budget slices at what was spent (ai-apps-seam 2.3).
   await releaseLeases();
+  const ms = timeoutMs ?? runtime.settings?.shutdownTimeoutMs ?? 2000;
+  // The collectors send their last drop summary and flush, beside the spans.
+  const collectorsDone = stopCollectors(ms);
   const old = processor.swap(null, {});
   state.configKey = "";
-  if (!old) return true;
+  if (!old) return await collectorsDone;
   try {
-    return await shutdownBounded(old, timeoutMs ?? runtime.settings?.shutdownTimeoutMs ?? 2000);
+    const ok = await shutdownBounded(old, ms);
+    return (await collectorsDone) && ok;
   } catch {
     return false;
   } finally {
@@ -861,7 +977,7 @@ export async function shutdown(timeoutMs?: number): Promise<boolean> {
   }
 }
 
-export interface Diagnostics {
+export interface Diagnostics extends CollectorDiagnostics {
   mode: Mode;
   initialized: boolean;
   /** local, online or both, or "" while discovering (or before init). */
@@ -936,6 +1052,13 @@ export interface Diagnostics {
   vendorTracing: Record<string, VendorTracing>;
   /** Spans from such a library dropped at export (a client built before init()). */
   vendorSpansDropped: number;
+  /**
+   * Other copies of `@opentelemetry/api`, loaded or installed for the app,
+   * that cannot see the tracing the SDK registered (a newer minor than its
+   * copy): spans started through them are not recorded. Empty when none.
+   * Each is also warned about once.
+   */
+  otelApiConflicts: Array<{ version: string; path: string }>;
   /** setUsage calls whose inputTokens was below its cache parts, recorded as a net count (input + cache). */
   usageNetInputCorrected: number;
   /**
@@ -969,6 +1092,23 @@ function settingValue(st: InstrumentSetting | null): "auto" | "off" | string[] |
   return st.mode === "list" ? [...st.names] : st.mode;
 }
 
+// Copies of @opentelemetry/api warned about (by folder), once each per process.
+const strandedWarned = new Set<string>();
+let strandedApi: ApiCopy[] = [];
+
+/** Find API copies that cannot see the SDK's tracing (apicopies.ts); warn once for each new one. */
+function noteStrandedApi(): ApiCopy[] {
+  try {
+    strandedApi = strandedApiCopies();
+  } catch {
+    strandedApi = [];
+  }
+  const fresh = strandedApi.filter((c) => !strandedWarned.has(c.path));
+  for (const c of fresh) strandedWarned.add(c.path);
+  if (fresh.length) warnOnce(fresh.map((c) => strandedApiWarning(c, globalApiVersion())));
+  return strandedApi;
+}
+
 /** A snapshot of the SDK's export health. */
 export function diagnostics(): Diagnostics {
   const snap = snapshot();
@@ -981,7 +1121,7 @@ export function diagnostics(): Diagnostics {
     destinationProblems: [...state.problems],
     gatewayUrl: state.effective?.orgUrl ?? "",
     degraded: state.effective && runtime.destination ? (destinationProblems(state.effective, runtime.destination)[0] ?? "") : "",
-    notes: [...state.notes, ...initNotes(), ...missedStats.notes],
+    notes: [...state.notes, ...initNotes(), ...missedStats.notes, ...collectorNotes()],
     signedIn: state.signedIn,
     credentialSource: state.effective?.credentialSource ?? "",
     sdkFile: { path: state.sdkFile?.path ?? "", state: state.sdkFileUse, reason: state.sdkFile?.reason ?? "" },
@@ -1010,15 +1150,18 @@ export function diagnostics(): Diagnostics {
     admissionLastErrorAt: admitStats.lastErrorAt,
     vendorTracing: { ...state.vendorTracing },
     vendorSpansDropped: policyStats.vendorSpansDropped,
+    otelApiConflicts: processor.active ? noteStrandedApi().map((c) => ({ ...c })) : [],
     usageNetInputCorrected: policyStats.usageNetInputCorrected,
     uninstrumentedModelCalls: { ...missedStats.calls },
     planRefusal: planRefusalStats.last,
     planRefusalAt: planRefusalStats.at,
+    ...collectorDiagnostics(),
   };
 }
 
 /** Forget all SDK state (tests only). Does not touch the global provider. */
 export async function _resetForTests(): Promise<void> {
+  await _resetCollectorsForTests();
   resetAdmissionRoute();
   runtime.sdkSeam = null;
   runtime.destinationChoiceSource = "";
@@ -1040,10 +1183,14 @@ export async function _resetForTests(): Promise<void> {
     sdkFile: null,
     sdkFileUsed: false,
     sdkFileUse: "not_read",
+    collect: null,
+    collectResource: {},
   });
   _resetInstrumentForTests();
   _resetMissedForTests();
   _resetFirstTraceForTests();
+  strandedWarned.clear();
+  strandedApi = [];
   projectCache = null;
   resetVendorTracingForTests();
   _resetNetInputWarningForTests();

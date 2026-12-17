@@ -75,6 +75,11 @@ func securityScanNowDash(configPath string, database *sql.DB) *dashapi.SecurityS
 				}
 				res := s.run(ctx, configPath, database, root, opts)
 				res.ID, res.Label = s.id, s.label
+				if res.Outcome != dashapi.SecurityScanSkipped && res.Outcome != dashapi.SecurityScanBusy {
+					// The steps left these folders out (security_gone_files.go):
+					// the result names them so the page can say why.
+					res.LeftOut = securityOtherCheckouts(scanNowCheckout(root))
+				}
 				securityRT.notify()
 				return res
 			}
@@ -106,9 +111,12 @@ func scanNowCheckout(root string) string {
 }
 
 // scanNowFromRun turns a scan run's coverage into a step result.
+// Files the engine could not parse are named in the reason (free text the
+// dialog shows as is), after the run's own reason in words.
 func scanNowFromRun(res secscan.Result, created int) dashapi.SecurityScanResult {
 	return dashapi.SecurityScanResult{
-		Outcome: string(res.Coverage.Outcome), Reason: res.Coverage.Reason, Findings: len(res.Findings), New: created,
+		Outcome: string(res.Coverage.Outcome), Reason: secscan.ReasonWithUnparsed(res.Coverage.Reason, secscan.UnparsedPaths(res.Coverage)),
+		Findings: len(res.Findings), New: created,
 	}
 }
 

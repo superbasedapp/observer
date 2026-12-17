@@ -19,6 +19,12 @@ function cleaned($value)
     return basename($value);
 }
 
+// The helper keeps letters and digits only.
+function only_word($value)
+{
+    return preg_replace('/[^A-Za-z0-9]/', '', $value);
+}
+
 function handler()
 {
     use_value($_GET['name']);
@@ -26,4 +32,6 @@ function handler()
     readfile('/srv/files/' . wanted());
     // ok: php.path-traversal-request
     readfile('/srv/files/' . cleaned($_GET['name']));
+    // ok: php.path-traversal-request
+    readfile('/srv/files/' . only_word($_GET['name']));
 }

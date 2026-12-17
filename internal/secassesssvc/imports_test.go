@@ -20,6 +20,13 @@ func TestPackageImports(t *testing.T) {
 		},
 		Except: []string{
 			"github.com/marmutapp/superbased-observer/internal/secassess",
+			// The module's own pure tables of standards (the OWASP LLM editions
+			// a run is stamped with).
+			"github.com/marmutapp/superbased-observer/internal/secassess/standards",
+			// The pure core of the API access tests (lane A5): the OpenAPI reader,
+			// the check rules and the result document. It links no net or net/http
+			// (its own imports_test pins that), so it may sit in this package.
+			"github.com/marmutapp/superbased-observer/internal/secassessapi",
 		},
 		Reason: "secassesssvc is the module's I/O over plain values; the dashboard owns HTTP and the seams",
 	})

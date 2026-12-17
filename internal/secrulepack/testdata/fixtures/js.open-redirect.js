@@ -40,3 +40,67 @@ function goTo(res, target) {
   // ok: js.open-redirect
   res.redirect(target);
 }
+
+// Targets whose host is fixed before the input: a template literal that
+// starts with a path on this site, or the program's own base followed by a
+// fixed path segment.
+app.get("/teams/:slug", (req, res) => {
+  // ok: js.open-redirect
+  res.redirect(`/account/${req.params.slug}/settings`);
+  // ok: js.open-redirect
+  res.redirect(`${settings.basePath}/teams/${req.params.slug.toLowerCase()}`);
+  // ruleid: js.open-redirect
+  res.redirect(`${req.query.base}/teams/${req.params.slug}`);
+  // ruleid: js.open-redirect
+  res.redirect(`/${req.query.to}`);
+});
+
+// A query string serialized by URLSearchParams is form-encoded.
+app.get("/legacy-search", (req, res) => {
+  const qs = new URLSearchParams(req.query);
+  // ok: js.open-redirect
+  res.redirect(settings.searchUrl + "?" + qs.toString());
+});
+
+// A Location header on a 201 Created response names the new resource.
+app.post("/uploads", (req, res) => {
+  const stored = storeUpload(req.body.name);
+  res.status(201);
+  // ok: js.open-redirect
+  res.set("Location", stored.url);
+  res.json(stored);
+});
+
+app.get("/out", (req, res) => {
+  res.status(302);
+  // ruleid: js.open-redirect
+  res.set("Location", req.query.to);
+  res.end();
+});
+
+// The input picks one of the program's own targets from a constant table.
+const MOVED_SECTIONS = {
+  "#install": "/docs/setup.html#install",
+  "#upgrade": "/docs/maintenance.html#upgrade",
+};
+
+function followMovedSection() {
+  const target = MOVED_SECTIONS[window.location.hash];
+  if (target) {
+    // ok: js.open-redirect
+    window.location.replace(target);
+  }
+}
+
+// A URL builder filling a fixed path template from named parameters, and
+// the page's own query string and fragment kept at the end.
+function backToLogin() {
+  const from = new URLSearchParams(window.location.search).get("from");
+  // ok: js.open-redirect
+  window.location = buildUrl("/login?return={here}", { here: from });
+}
+
+function reloadWithTab(tab) {
+  // ok: js.open-redirect
+  window.location.href = `${window.location.pathname}?tab=${tab}${window.location.hash}`;
+}

@@ -220,7 +220,7 @@ func pokeConfigReload() bool {
 		return false
 	}
 	req.Header.Set("Content-Type", "application/json")
-	target.setDBIdentity(req)
+	target.identify(req)
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	resp, err := client.Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
 	if err != nil {

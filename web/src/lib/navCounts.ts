@@ -118,6 +118,7 @@ export const UNBADGED_NAV_IDS: Readonly<Record<string, string>> = {
   "app-prompts": "configuration, not records",
   "app-alerts": "the breaching state is the page's own evaluation, not a status count",
   "app-model-calls": "configuration, not records: the machine's app lanes",
+  "infrastructure-security": "not counted yet: the status read counts open issues in code, not in hosts, cloud accounts and domains",
   policies: "configuration, not records (moved from Configure into Your apps)",
 };
 

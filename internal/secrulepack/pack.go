@@ -235,6 +235,51 @@ type Spotcheck struct {
 	OverturnedTrue int `json:"overturned_true"`
 }
 
+// SampleCheck is a rule's own-sample check (lane S3), kept apart from its
+// precision: the rule's written samples, each a small vulnerable sample the
+// rule must report and a safe look-alike it must not, run through the
+// pinned engine by the product's own driver with the pack's engine flags.
+// It shows the rule can fire and stays quiet on the look-alike. It is not a
+// precision figure: the samples were written for the rule, so they say
+// nothing about how often its results on real code are real, and it never
+// counts toward blocking.
+type SampleCheck struct {
+	// Date is the day of the run, YYYY-MM-DD.
+	Date string `json:"date"`
+	// Engine is the engine and version that ran, such as "opengrep 2.1.0".
+	Engine string `json:"engine"`
+	// Samples counts the rule's vulnerable samples; Fired those reported.
+	Samples int `json:"samples"`
+	Fired   int `json:"fired"`
+	// LookAlikes counts the rule's safe look-alikes; Quiet those not
+	// reported.
+	LookAlikes int `json:"look_alikes"`
+	Quiet      int `json:"quiet"`
+}
+
+// Passed reports whether every sample fired and every look-alike stayed
+// quiet.
+func (c SampleCheck) Passed() bool {
+	return c.Samples > 0 && c.Fired == c.Samples && c.LookAlikes > 0 && c.Quiet == c.LookAlikes
+}
+
+// validateSampleCheck checks a sample-check record: a date, an engine, and
+// counts that fit (at least one sample and one look-alike).
+func validateSampleCheck(c SampleCheck) error {
+	if _, err := time.Parse("2006-01-02", c.Date); err != nil {
+		return fmt.Errorf("date %q is not YYYY-MM-DD", c.Date)
+	}
+	switch {
+	case c.Engine == "" || len(c.Engine) > MaxTextBytes:
+		return errors.New("an engine is required")
+	case c.Samples < 1 || c.Fired < 0 || c.Fired > c.Samples:
+		return fmt.Errorf("fired %d of %d samples (want at least one sample, fired in 0 to samples)", c.Fired, c.Samples)
+	case c.LookAlikes < 1 || c.Quiet < 0 || c.Quiet > c.LookAlikes:
+		return fmt.Errorf("quiet on %d of %d look-alikes (want at least one look-alike, quiet in 0 to look-alikes)", c.Quiet, c.LookAlikes)
+	}
+	return nil
+}
+
 // Rule is one rule's manifest row.
 type Rule struct {
 	ID        string   `json:"id"`
@@ -251,6 +296,9 @@ type Rule struct {
 	// OperatorSpotcheck is the operator's recorded spot-check; nil until
 	// they have answered.
 	OperatorSpotcheck *Spotcheck `json:"operator_spotcheck,omitempty"`
+	// SampleCheck is the rule's own-sample check, apart from Precision: it
+	// shows the rule can fire, never how precise it is; nil until run.
+	SampleCheck *SampleCheck `json:"sample_check,omitempty"`
 	// Blocking turns the rule's findings to confidence high (S-791 may
 	// then count them). The validator refuses it unless MayBlock.
 	Blocking bool `json:"blocking,omitempty"`
@@ -323,6 +371,9 @@ type Pack struct {
 	// taint holds the ids of the taint-mode rules (read from each rule
 	// file by Parse; the manifest does not say).
 	taint map[string]bool
+	// messages holds each rule's message (read from its rule file by Parse,
+	// already checked: at most MaxTextBytes, no URL).
+	messages map[string]string
 }
 
 // Digest is the pack's canonical digest (CanonicalDigest of its files).
@@ -352,6 +403,15 @@ func (p *Pack) TaintRules() []Rule {
 		}
 	}
 	return out
+}
+
+// Message returns the message of the rule with id, the pack's own words
+// (never a result's text); "" for an unknown rule.
+func (p *Pack) Message(id string) string {
+	if p == nil {
+		return ""
+	}
+	return p.messages[id]
 }
 
 // IsTaintRule reports whether id is one of the pack's taint-mode rules.
@@ -461,7 +521,7 @@ func Parse(files map[string][]byte) (*Pack, error) {
 	if err := validateManifest(m); err != nil {
 		return nil, err
 	}
-	p := &Pack{Manifest: m, files: map[string][]byte{}, byID: map[string]Rule{}, taint: map[string]bool{}}
+	p := &Pack{Manifest: m, files: map[string][]byte{}, byID: map[string]Rule{}, taint: map[string]bool{}, messages: map[string]string{}}
 	for k, v := range files {
 		p.files[k] = append([]byte(nil), v...)
 	}
@@ -482,6 +542,7 @@ func Parse(files map[string][]byte) (*Pack, error) {
 		}
 		listed[r.File] = true
 		p.byID[r.ID] = r
+		p.messages[r.ID] = ruleMessage(b)
 	}
 	if m.TaintIntrafile && taintRules == 0 {
 		return nil, invalid("taint_intrafile is set but no rule is taint mode, so the flag could only change what was never measured")
@@ -612,6 +673,11 @@ func validateMeasurement(r Rule) error {
 	if r.Precision != nil {
 		if err := validatePrecision(*r.Precision); err != nil {
 			return invalid("rule %s precision: %v", r.ID, err)
+		}
+	}
+	if c := r.SampleCheck; c != nil {
+		if err := validateSampleCheck(*c); err != nil {
+			return invalid("rule %s sample_check: %v", r.ID, err)
 		}
 	}
 	if s := r.OperatorSpotcheck; s != nil {

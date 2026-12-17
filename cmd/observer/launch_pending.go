@@ -178,6 +178,16 @@ func (d dashboardPending) Hold(p dashapi.PendingLaunch, start func(ctx context.C
 	return toDashPending(held), nil
 }
 
+// dashboardMayConfirm is dashapi.Options.MayConfirm: whether the caller the
+// dashboard resolved (its initiator) may do what only a person's click may.
+// It is the rule a held launch's confirm is judged by (dashboardPending.Confirm
+// builds the same facts), so closing or reopening a finding from a replay has
+// no rule of its own. The dashboard's caller gate has already refused a
+// caller inside a box, as for the confirm.
+func dashboardMayConfirm(initiator string) (ok bool, why, rule string) {
+	return agentlaunch.MayConfirm(agentlaunch.ConfirmFacts{Origin: termrun.Origin{Initiator: termrun.Initiator(initiator)}})
+}
+
 // List implements dashapi.PendingLaunches.
 func (d dashboardPending) List() []dashapi.PendingLaunch {
 	list := d.p.holds.List()

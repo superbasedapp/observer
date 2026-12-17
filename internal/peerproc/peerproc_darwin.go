@@ -6,10 +6,12 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"os"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/marmutapp/superbased-observer/internal/callerid"
+	"github.com/marmutapp/superbased-observer/internal/dashauth"
 )
 
 // macOS offers no caller lookup: no Seatbelt profile reaches the host's
@@ -70,3 +72,37 @@ func ancestors(pid int) []int {
 
 // envMarker reads no other process's environment on this platform.
 func envMarker([]int, []string) (string, bool) { return "", false }
+
+// pcbListSysctl is the TCP connection table netstat reads (every account's
+// connections, readable without privilege).
+const pcbListSysctl = "net.inet.tcp.pcblist_n"
+
+// readPCBList is the sysctl read (a var so a test can feed a fixture).
+var readPCBList = func() ([]byte, error) { return unix.SysctlRaw(pcbListSysctl) }
+
+// owner reads the connection's client end from the kernel's TCP table. The
+// records are xnu's private layout (callerid.ParsePCBListN), so the answer
+// is trusted only when the daemon's own accepted socket reads as its own
+// uid in the same table: a layout this build misreads fails that check
+// and answers unreadable (which dashauth admits on macOS, rule U3), never
+// a wrong owner.
+func owner(client, server netip.AddrPort) dashauth.Peer {
+	data, err := readPCBList()
+	if err != nil {
+		return dashauth.Peer{Cause: dashauth.CauseUnreadable, Detail: "the kernel's TCP table (" + pcbListSysctl + ") could not be read: " + err.Error()}
+	}
+	rows, err := callerid.ParsePCBListN(data)
+	if err != nil {
+		return dashauth.Peer{Cause: dashauth.CauseUnreadable, Detail: "the kernel's TCP table (" + pcbListSysctl + ") did not parse"}
+	}
+	self := selfAccount()
+	if srv, ok := callerid.FindServerEnd(rows, client, server); !ok || srv.UID != self.UID {
+		return dashauth.Peer{Cause: dashauth.CauseUnreadable, Detail: "the kernel's TCP table failed its self-check (the daemon's own end of the connection did not read as its own account)"}
+	}
+	row, end := callerid.FindClientEnd(rows, client, server)
+	return peerFromEnd(row, end, self)
+}
+
+// selfAccount is this process's effective uid, the uid xnu stamps on the
+// sockets it opens (kauth_cred_getuid).
+func selfAccount() dashauth.Account { return dashauth.UIDAccount(os.Geteuid()) }

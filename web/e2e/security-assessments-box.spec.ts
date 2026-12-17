@@ -114,14 +114,22 @@ const STEP_LINES: [BoxScenario, string, string][] = [
 ];
 
 test.describe("the card and the run rows", () => {
-  test("the kind is listed as Run by superbased, in a box, with its boundary, and a Start button", async ({ page }) => {
+  test("the kind is listed as Run by superbased, in a box, with one line that says a copy is sent, its full boundary behind More, and a Start button", async ({ page }) => {
     await mount(page);
     const row = kindRow(page);
     await expect(row).toBeVisible();
     await expect(row.getByText("Run by superbased, in a box")).toBeVisible();
     await expect(row.getByRole("button", { name: "Start" })).toBeEnabled();
     await expect(row.getByTestId("assess-kind-disabled")).toHaveCount(0);
-    await expect(row).toContainText("A copy of your project goes to the sandbox provider you choose, and only after you read the plan and confirm it.");
+    // One short line says before anything is started that a copy of the project goes to a remote sandbox the person chose, after the plan is confirmed.
+    await expect(row.getByTestId("assess-kind-brief")).toContainText("Sends a copy of your project to a remote sandbox you choose, after you confirm the plan");
+    // The full statement is behind the row's More, closed until it is opened.
+    const more = row.getByRole("button", { name: "More" });
+    await expect(more).toHaveAttribute("aria-expanded", "false");
+    await expect(row.getByTestId("assess-kind-box-boundary")).toHaveCount(0);
+    await more.click();
+    await expect(more).toHaveAttribute("aria-expanded", "true");
+    await expect(row.getByTestId("assess-kind-box-boundary")).toContainText("A copy of your project goes to the sandbox provider you choose, and only after you read the plan and confirm it.");
   });
 
   test("step lines carry the read and copied counts in every form, with the pill of each", async ({ page }) => {
@@ -237,7 +245,7 @@ test.describe("the card and the run rows", () => {
     await expect(runRow(page, "none41").getByTestId("assess-run-box-cleanup")).toHaveText("The box was deleted.");
     // A refused box shows what the sandbox reported it as, in the danger colour, and that nothing was copied.
     const refused = runRow(page, "posturerefused");
-    await expect(refused.getByTestId("assess-run-box-copy")).toHaveText("No file was copied to the box.");
+    await expect(refused.getByTestId("assess-run-box-copy")).toHaveText("No file was copied to a box; 120 files were read on this machine.");
     await expect(refused.getByTestId("assess-run-box-posture")).toContainText("The box was refused");
   });
 
@@ -446,7 +454,7 @@ test.describe("the plan dialog", () => {
     await confirmPlan(page);
     await page.getByTestId("assess-project").focus();
     const order: string[] = [];
-    for (let i = 0; i < 13; i++) {
+    for (let i = 0; i < 16; i++) {
       await page.keyboard.press("Tab");
       order.push(
         await page.evaluate(() => {
@@ -705,18 +713,21 @@ test.describe("Stop, Delete evidence and Import keep the keyboard on the row (BX
 });
 
 test.describe("the card around the runs", () => {
-  test("with the box off the kind row says so with the link to the setting, and Start opens a plan that says the same once more with the link (BX-9)", async ({ page }) => {
+  test("with the box off the kind row says so with the link to the setting, and Start is off beside that reason (BX-9, P1-8)", async ({ page }) => {
     const wire = newBoxWire();
     wire.boxOff = true;
-    planWith(wire, "off");
     await mount(page, wire);
     const row = kindRow(page);
     const why = row.getByTestId("assess-kind-disabled");
     await expect(why).toContainText('The box assessment is off. Turn on "Offer the box assessment" in Settings > Guard > Code security to plan a run');
     await expect(row.getByTestId("assess-setting-link")).toHaveAttribute("data-setting", "security.assessments.box_enabled");
     await expect(row.getByTestId("assess-setting-link")).toHaveAttribute("href", /\/settings\?section=guard#security\.assessments\.box_enabled/);
-    await row.getByRole("button", { name: "Start" }).click();
-    await expect(page.getByTestId("assess-box-off")).toBeVisible();
+    // A plan that cannot be finished is not opened: the button is off and names the reason printed beside it.
+    const start = row.getByRole("button", { name: "Start" });
+    await expect(start).toBeDisabled();
+    const reasons = row.getByTestId("assess-kind-reasons");
+    await expect(start).toHaveAttribute("aria-describedby", (await reasons.getAttribute("id")) ?? "");
+    await expect(reasons).toContainText("The box assessment is off");
   });
 
   test("a list read that fails after a good one keeps the kind rows and the runs (BX-14, partly)", async ({ page }) => {
@@ -814,7 +825,7 @@ test.describe("no word that reads as a clearance, nothing past the edge", () => 
 });
 
 test.describe("the real node, no stubs", () => {
-  test("box off: the kind row and the plan say so and link to the setting that turns it on", async ({ page }) => {
+  test("box off: the kind row says so, links to the setting that turns it on, and Start is off", async ({ page }) => {
     // Only the tour flags are set; every answer on this page is the real node's own.
     await page.addInitScript(() => {
       try {
@@ -833,16 +844,15 @@ test.describe("the real node, no stubs", () => {
       }
       return route.continue();
     });
-    await page.goto("/code-security?tab=overview", { waitUntil: "domcontentloaded" });
+    await page.goto("/code-security?tab=assessments", { waitUntil: "domcontentloaded" });
     await page.getByTestId("assess-card").waitFor({ timeout: 20_000 });
     const row = kindRow(page);
     await expect(row).toBeVisible();
     const off = (await row.getByTestId("assess-kind-disabled").count()) > 0;
     test.skip(!off, "the node under test offers the box assessment: this test is about the off state");
     await expect(row.getByTestId("assess-setting-link")).toHaveAttribute("data-setting", "security.assessments.box_enabled");
-    await row.getByRole("button", { name: "Start" }).click();
-    await expect(page.getByTestId("assess-box-off")).toBeVisible();
-    await expect(page.getByTestId("assess-box-reason").getByTestId("assess-setting-link")).toHaveAttribute("href", /\/settings\?section=guard#security\.assessments\.box_enabled/);
+    await expect(row.getByTestId("assess-setting-link")).toHaveAttribute("href", /\/settings\?section=guard#security\.assessments\.box_enabled/);
+    await expect(row.getByRole("button", { name: "Start" })).toBeDisabled();
     expect(writes).toEqual([]);
   });
 });

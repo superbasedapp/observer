@@ -24,6 +24,11 @@ import (
 // covers both accepts and the route tables need no new entry. Any other
 // body, or none, is the language databases' accept, as before.
 //
+// The accept also starts the download at once (the page's job: the card
+// shows its megabytes and offers Cancel), and a POST with "cancel":true
+// stops it ({"os":true,"cancel":true} the OS releases' refresh): the cancel
+// rides the same guarded route as the accept, never a route of its own.
+//
 // Every status this route (and GET /api/security/scanners) returns carries
 // the exploit data's state, added here from the OSV store's files
 // (withScannerExploit, security_scanners_exploit.go), never by the seam.
@@ -59,9 +64,31 @@ func (s *Server) handleSecurityScannersDB(w http.ResponseWriter, r *http.Request
 		if !requireConfirmToken(w, r) {
 			return
 		}
-		isOS, ok := scannerDBAcceptsOS(r)
+		isOS, cancel, ok := scannerDBAcceptsOS(r)
 		if !ok {
 			http.Error(w, "the body is not JSON", http.StatusBadRequest)
+			return
+		}
+		if cancel {
+			id := "osv-db"
+			if isOS {
+				id = "os-db"
+			}
+			if sdb.CancelDownload == nil {
+				writeCompiledOut(w, "security.deps")
+				return
+			}
+			if err := sdb.CancelDownload(r.Context(), id); err != nil {
+				http.Error(w, err.Error(), http.StatusConflict)
+				return
+			}
+			st, err := sdb.Status(r.Context())
+			if err != nil {
+				http.Error(w, "scanner database state unavailable", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(securityScannerDBResponse{Status: s.withScannerExploit(st)})
 			return
 		}
 		accept := sdb.Accept
@@ -88,26 +115,28 @@ func (s *Server) handleSecurityScannersDB(w http.ResponseWriter, r *http.Request
 	}
 }
 
-// scannerDBAcceptsOS reports whether a POST's JSON body sets "os" true (read
-// capped at 4 KB). An empty body is the language accept; a body that is not
-// JSON is refused (ok false) rather than guessed, so a consent is never
+// scannerDBAcceptsOS reports whether a POST's JSON body sets "os" true, and
+// whether it sets "cancel" true (stop that set's download, record nothing),
+// read capped at 4 KB. An empty body is the language accept; a body that is
+// not JSON is refused (ok false) rather than guessed, so a consent is never
 // recorded for the other database set.
-func scannerDBAcceptsOS(r *http.Request) (isOS, ok bool) {
+func scannerDBAcceptsOS(r *http.Request) (isOS, cancel, ok bool) {
 	if r.Body == nil {
-		return false, true
+		return false, false, true
 	}
 	b, err := io.ReadAll(io.LimitReader(r.Body, 4097))
 	if err != nil || len(b) > 4096 {
-		return false, false
+		return false, false, false
 	}
 	if len(bytes.TrimSpace(b)) == 0 {
-		return false, true
+		return false, false, true
 	}
 	var body struct {
-		OS bool `json:"os"`
+		OS     bool `json:"os"`
+		Cancel bool `json:"cancel"`
 	}
 	if json.Unmarshal(b, &body) != nil {
-		return false, false
+		return false, false, false
 	}
-	return body.OS, true
+	return body.OS, body.Cancel, true
 }

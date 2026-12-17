@@ -349,6 +349,10 @@ export function retestEvidenceWords(r: Pick<RetestResultView, "result" | "eviden
   if (r.evidence_state === "not_started") {
     return { state: "not_started", label: EVIDENCE_LABELS.not_started, tone: "neutral", detail: evidenceReasonSentence(reason === "" ? "target_not_started" : reason) };
   }
+  if (r.evidence_state === "unsupported") {
+    // A label of "reproduced" whose replay's logged answer does not meet the stored condition: the log does not back the label.
+    return { state: "unsupported", label: EVIDENCE_LABELS.unsupported, tone: "warn", detail: `${evidenceReasonSentence(reason === "" ? "condition_not_met" : reason)} ${RETEST_UNLOGGED_TAIL}` };
+  }
   const why = reason === "" ? "Observer has no request log that backs this label." : evidenceReasonSentence(reason);
   return { state: "unlogged", label: EVIDENCE_LABELS.unlogged, tone: "neutral", detail: `${why} ${RETEST_UNLOGGED_TAIL}` };
 }

@@ -283,7 +283,7 @@ class LocTracker implements vscode.Disposable {
     if (!this.enabled || this.endpointMissing || !hasCounts(delta)) {
       return;
     }
-    if (this.daemon.getState().status === 'idle') {
+    if (!this.daemon.servesDashboard()) {
       return;
     }
 

@@ -2,13 +2,15 @@ import clsx from "clsx";
 import type { Tone } from "@shared/lib/tone";
 import { Pill } from "@/components/primitives";
 import type { ModelRef } from "@/lib/secAssessModel";
+import { useMakerWords } from "./modelParts";
 
 // RefList shows the places in the project an agent cited, each with what
 // Observer found when it looked: the file and line, and the word for the
 // reference's state. The state is Observer's own finding. "Found near the
 // cited line" says the text the agent quoted is on a code line near the cited
-// line; it does not say a control works. The quoted text is the agent's and
-// is shown as text.
+// line; it does not say a control works. The quoted text is the maker's
+// (an agent's, or Observer's for a run it made itself: the words follow the
+// maker the model view sets) and is shown as text.
 
 /** The words of a reference state, in the one table the model view reads. */
 const REF_STATE_WORDS: Readonly<Record<string, { label: string; tone: Tone }>> = {
@@ -38,6 +40,7 @@ export function refLocation(r: ModelRef): string {
 export const NO_PLACE_CITED = "No place in the code is cited.";
 
 export function RefList({ refs, emptyText = NO_PLACE_CITED, className }: { refs?: ModelRef[]; emptyText?: string; className?: string }) {
+  const mw = useMakerWords();
   const list = (refs ?? []).filter((r) => r != null);
   if (list.length === 0) {
     return (
@@ -59,7 +62,7 @@ export function RefList({ refs, emptyText = NO_PLACE_CITED, className }: { refs?
             {r.state === "found" && typeof r.match_line === "number" && <span className="text-fg-3">{`at line ${r.match_line}`}</span>}
             {r.needle && (
               <span className="basis-full min-w-0 break-words text-fg-3">
-                {"The agent quoted "}
+                {mw.quoted}
                 <code className="font-mono text-[11px] text-fg-2">{r.needle}</code>
               </span>
             )}

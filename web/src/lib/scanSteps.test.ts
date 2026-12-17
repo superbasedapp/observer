@@ -188,7 +188,7 @@ test("onlineResultNote and jobOnlineSuffix", () => {
 
 test("scanChoiceProblem and startLabel", () => {
   assert.match(scanChoiceProblem({ projectCount: 1, stepCount: 1, readyCount: 0 }), /No scanner is ready/);
-  assert.match(scanChoiceProblem({ projectCount: 0, stepCount: 1, readyCount: 2 }), /at least one project/);
+  assert.match(scanChoiceProblem({ projectCount: 0, stepCount: 1, readyCount: 2 }), /Scan a folder/);
   assert.match(scanChoiceProblem({ projectCount: 2, stepCount: 0, readyCount: 2 }), /at least one scanner/);
   assert.equal(scanChoiceProblem({ projectCount: 2, stepCount: 1, readyCount: 2 }), "");
   assert.equal(startLabel(1, 1), "Scan 1 project with 1 scanner");

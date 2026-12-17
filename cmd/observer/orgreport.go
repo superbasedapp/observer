@@ -287,7 +287,7 @@ func promptJudgeStatusLine(managed bool, authority []string, policy config.OrgCl
 			"but this machine's config.toml does not accept planeb.admission, so it does not run here."
 	}
 	return "Prompt judge:     your organization may let " + orgenrol.PromptJudgeDisclosure +
-		". See `observer guard status` or the Security page for whether it is on."
+		". See `observer guard status`" + orOnDashboard("Security page") + " for whether it is on."
 }
 
 // governedFamilyRows computes the W-7 family table (config-side only).

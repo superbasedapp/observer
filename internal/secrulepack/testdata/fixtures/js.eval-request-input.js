@@ -5,7 +5,9 @@ const app = express();
 app.get("/calc", (req, res) => {
   const expr = req.query.expr;
   // ruleid: js.eval-request-input
-  res.send(String(eval(expr)));
+  const out = String(eval(expr));
+  // ruleid: js.xss-request-input
+  res.send(out);
 });
 
 app.post("/tpl", (req, res) => {
@@ -13,6 +15,7 @@ app.post("/tpl", (req, res) => {
   const fn = new Function("data", req.body.template);
   // ruleid: js.eval-request-input
   vm.runInNewContext(req.body.script, {});
+  // ruleid: js.xss-request-input
   res.send(fn({}));
 });
 

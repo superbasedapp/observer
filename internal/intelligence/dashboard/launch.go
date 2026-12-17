@@ -897,6 +897,13 @@ type terminalLaunchRequest struct {
 	// request body sets it, only the assessments launch, which decides it from the
 	// run's sandbox capability.
 	maskWorkspaceSecrets bool
+	// record asks for the box to be recorded (lane A3). Unexported for the same
+	// reason: no request body sets it, only the assessments launch.
+	record *dashapi.RecordSpec
+	// narrowTier asks the sandbox for a tighter network tier for this one run
+	// (security assessments, F8). Unexported for the same reason: no request body
+	// sets it, only the assessments launch, from its verdict.
+	narrowTier string
 }
 
 // signInConsentResponse is the 409 body of a launch that needs the user's
@@ -1061,6 +1068,10 @@ func (s *Server) startFreshTerminal(w http.ResponseWriter, r *http.Request, body
 		TaskPrompt:      taskPrompt,
 	}
 	spec.MaskWorkspaceSecrets = body.Sandbox && body.maskWorkspaceSecrets
+	if body.Sandbox {
+		spec.Record = body.record
+		spec.NarrowTier = body.narrowTier
+	}
 	// SBXD-5: where a hosted row clones a clone-remote URL.
 	spec.WorkspaceCloneWhere = body.WorkspaceCloneWhere
 	spec.SandboxProfile = strings.TrimSpace(body.SandboxProfile)

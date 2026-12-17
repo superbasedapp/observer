@@ -81,16 +81,14 @@ func (s *Service) Instructions(ctx context.Context, tool, project string) ([]Ins
 		userFS = newRelocatedFS(s.o.Home, moves)
 		var fsys guidance.FS = userFS
 		if len(moves) == 0 {
-			fsys = guidance.OSFS(s.o.Home)
+			fsys = s.homeFS()
 		}
-		if res, err := guidance.Scan(ctx, s.o.Home, fsys, o); err == nil {
-			found = append(found, res.Files...)
-		}
+		found = append(found, s.userScopeFiles(ctx, tool, fsys, o, moves)...)
 	}
 	if project != "" {
 		o := opts
 		o.IncludeUserScope = false
-		if res, err := guidance.Scan(ctx, project, guidance.OSFSProject(project), o); err == nil {
+		if res, err := guidanceScan(ctx, project, s.projectFS(project), o); err == nil {
 			found = append(found, res.Files...)
 		}
 	}
@@ -162,8 +160,17 @@ func (s *Service) Instructions(ctx context.Context, tool, project string) ([]Ins
 	return out, nil
 }
 
-// readFileInfo reports existence without reading content.
+// readFileInfo reports existence without reading content, once per path
+// within an Inventory call (inventoryMemo.readFileInfo).
 func (s *Service) readFileInfo(path string) (int64, bool, error) {
+	if m := s.inv; m != nil {
+		return m.readFileInfo(path, readFileInfoDisk)
+	}
+	return readFileInfoDisk(path)
+}
+
+// readFileInfoDisk is readFileInfo without an Inventory call's memo.
+func readFileInfoDisk(path string) (int64, bool, error) {
 	fi, err := statRegular(path)
 	if err != nil || fi == nil {
 		return 0, false, err

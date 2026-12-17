@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/marmutapp/superbased-observer/internal/callerid"
+	"github.com/marmutapp/superbased-observer/internal/dashauth"
 )
 
 const supported = true
@@ -138,6 +139,31 @@ func holdsSocket(pid int, want string) (holds, readable bool) {
 }
 
 func ancestors(pid int) []int { return callerid.Ancestors(pid, parentOf) }
+
+// owner reads the connection's client end from the daemon's own network
+// namespace's TCP tables (a box that reaches this loopback shares it): the
+// uid column is the socket's owner.
+func owner(client, server netip.AddrPort) dashauth.Peer {
+	var rows []callerid.EndRow
+	read := false
+	for _, name := range []string{"tcp", "tcp6"} {
+		b, err := os.ReadFile(filepath.Join(procRoot, "self", "net", name))
+		if err != nil {
+			continue
+		}
+		read = true
+		rows = append(rows, callerid.RowsFromProcNetTCP(callerid.ParseProcNetTCP(b))...)
+	}
+	if !read {
+		return dashauth.Peer{Cause: dashauth.CauseUnreadable, Detail: "the kernel's TCP table (/proc/self/net/tcp) could not be read"}
+	}
+	row, end := callerid.FindClientEnd(rows, client, server)
+	return peerFromEnd(row, end, selfAccount())
+}
+
+// selfAccount is this process's effective uid, the uid the kernel stamps
+// on the sockets it opens.
+func selfAccount() dashauth.Account { return dashauth.UIDAccount(os.Geteuid()) }
 
 // maxEnviron bounds the environment block read per process.
 const maxEnviron = 1 << 20

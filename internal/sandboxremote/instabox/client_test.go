@@ -415,6 +415,39 @@ func TestExecStreamKillAndEndStream(t *testing.T) {
 	}
 }
 
+// TestExactReaderWithholdsTheLastBytesOfAGrownFile pins that a file that
+// grew is refused before its declared size is handed over: the transport
+// sends exactly Content-Length bytes, so a check after them races the
+// server's answer and the file could land short (gate flake 2026-12-17).
+func TestExactReaderWithholdsTheLastBytesOfAGrownFile(t *testing.T) {
+	for _, c := range []struct {
+		name, data string
+		size       int64
+		wantErr    string
+	}{
+		{"grew", "grown", 2, "grew while uploading"},
+		{"shrank", "g", 2, "shrank while uploading"},
+		{"exact", "gr", 2, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := &exactReader{r: strings.NewReader(c.data), n: c.size, path: "/w/c"}
+			got, err := io.ReadAll(io.LimitReader(e, c.size))
+			if c.wantErr == "" {
+				if err != nil || string(got) != c.data {
+					t.Fatalf("read %q %v, want %q", got, err, c.data)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("err %v, want %q", err, c.wantErr)
+			}
+			if int64(len(got)) >= c.size {
+				t.Fatalf("handed over %d of %d bytes before refusing", len(got), c.size)
+			}
+		})
+	}
+}
+
 func TestWriteAndReadFiles(t *testing.T) {
 	f := newFakeAPI(t)
 	c := f.client(t)

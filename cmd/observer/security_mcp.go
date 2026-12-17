@@ -60,8 +60,9 @@ func securityMCPToolsAt(cfg config.Config, database *sql.DB, logger *slog.Logger
 		ReadFile: func(root, rel string) ([]byte, error) {
 			return projectfs.Read(root, rel, projectfs.MaxLockfileBytes)
 		},
-		LookupRecord: record,
-		Enrich:       securityMCPEnricher(st, record, securityLocalExploitLookup(configPath), secreachsvc.NewCache(0), securitySymbolDir(configPath)),
+		LookupRecord:  record,
+		LookupPackage: securityLocalOSVPackageLookup(configPath),
+		Enrich:        securityMCPEnricher(st, record, securityLocalExploitLookup(configPath), secreachsvc.NewCache(0), securitySymbolDir(configPath)),
 	}
 	var out []securityMCPTool
 	for _, t := range secmcp.Tools(deps) {

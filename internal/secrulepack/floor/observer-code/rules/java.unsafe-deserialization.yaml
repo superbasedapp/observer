@@ -7,18 +7,153 @@ rules:
       category: code_vuln
       cwe: CWE-502
     pattern-either:
+      # Java serialization from a stream opened elsewhere (a parameter or a
+      # field).
       - patterns:
           - pattern-either:
               - pattern: (ObjectInputStream $O).readObject()
               - pattern: (ObjectInputStream $O).readUnshared()
-              - pattern: new ObjectInputStream(...).readObject()
+          - pattern-not: new $SUB(...).$READ()
           - pattern-not-inside: |
               $O.setObjectInputFilter(...);
               ...
+          - pattern-not-inside: |
+              $O = new $SUB(...);
+              ...
+          - pattern-not-inside: |
+              $O = new $SUB(...) { ... };
+              ...
+          - pattern-not-inside: |
+              try ($T $O = new $SUB(...)) { ... }
+          # A class's own readObject hook reads its fields from the stream
+          # its caller opened; the read that matters is the caller's.
+          - pattern-not-inside: |
+              $RT readObject(ObjectInputStream $O) { ... }
+      # Java serialization from a stream built in the same function, unless
+      # the stream class checks the classes it builds (its name says so, it
+      # is handed a class filter, or it overrides resolveClass) or the bytes
+      # were just written by the same function.
+      - patterns:
+          - pattern-either:
+              - pattern: (ObjectInputStream $O).readObject()
+              - pattern: (ObjectInputStream $O).readUnshared()
+          - pattern-not: new $SUB(...).$READ()
+          - pattern-either:
+              - pattern-inside: |
+                  $O = $NEW;
+                  ...
+              - pattern-inside: |
+                  try ($T $O = $NEW) { ... }
+          - metavariable-pattern:
+              metavariable: $NEW
+              patterns:
+                - pattern-regex: (?s)^new\s.*
+                - pattern-not-regex: (?i)^new\s+[\w.]*(safe|secure|validat|lookahead|filter|whitelist|allowlist|restrict|checked|trusted)
+                - pattern-not-regex: (?i)(filter|whitelist|allowlist|resolveClass)
+          - pattern-not-inside: |
+              $O.setObjectInputFilter(...);
+              ...
+          - pattern-not-inside: |
+              $B = new ByteArrayOutputStream(...);
+              ...
+              $O = new $SUB(new ByteArrayInputStream($B.toByteArray()));
+              ...
+      # Inline, unless the bytes were just written by the same function.
+      - patterns:
+          - pattern-either:
+              - pattern: new ObjectInputStream(...).readObject()
+              - pattern: new ObjectInputStream(...).readUnshared()
+          - pattern-not-inside: |
+              $B = new ByteArrayOutputStream(...);
+              ...
+              return <... new ObjectInputStream(new ByteArrayInputStream($B.toByteArray())).$READ() ...>;
+          - pattern-not-inside: |
+              $B = new ByteArrayOutputStream(...);
+              ...
+              $V = <... new ObjectInputStream(new ByteArrayInputStream($B.toByteArray())).$READ() ...>;
       - pattern: (XMLDecoder $D).readObject()
       - pattern: new XMLDecoder(...).readObject()
-      - pattern: (XStream $X).fromXML(...)
+      # XStream, unless the class sets up a type allow-list (and does not
+      # also allow every type).
+      - patterns:
+          - pattern: (XStream $X).fromXML(...)
+          - pattern-not-inside: |
+              class $C {
+                ...
+                $M(...) {
+                  ...
+                  $Y.addPermission(NoTypePermission.NONE);
+                  ...
+                }
+                ...
+              }
+          - pattern-not-inside: |
+              class $C {
+                ...
+                $M(...) {
+                  ...
+                  XStream.setupDefaultSecurity($Y);
+                  ...
+                }
+                ...
+              }
+          - pattern-not-inside: |
+              class $C {
+                ...
+                $M(...) {
+                  ...
+                  $Y.allowTypes(...);
+                  ...
+                }
+                ...
+              }
+          - pattern-not-inside: |
+              class $C {
+                ...
+                $M(...) {
+                  ...
+                  $Y.allowTypesByWildcard(...);
+                  ...
+                }
+                ...
+              }
+          - pattern-not-inside: |
+              class $C {
+                ...
+                $M(...) {
+                  ...
+                  $Y.allowTypesByRegExp(...);
+                  ...
+                }
+                ...
+              }
+          - pattern-not-inside: |
+              class $C {
+                ...
+                $M(...) {
+                  ...
+                  $Y.allowTypeHierarchy(...);
+                  ...
+                }
+                ...
+              }
+      - patterns:
+          - pattern: (XStream $X).fromXML(...)
+          - pattern-inside: |
+              class $C {
+                ...
+                $M(...) {
+                  ...
+                  $Y.addPermission(AnyTypePermission.ANY);
+                  ...
+                }
+                ...
+              }
       - pattern: new Yaml().load(...)
       - pattern: new Yaml().loadAll(...)
-      - pattern: $M.enableDefaultTyping(...)
+      # Spring Security's helper turns on default typing with its own
+      # allow-list of types.
+      - patterns:
+          - pattern: $M.enableDefaultTyping(...)
+          - pattern-not: SecurityJackson2Modules.enableDefaultTyping(...)
       - pattern: $M.activateDefaultTyping(...)

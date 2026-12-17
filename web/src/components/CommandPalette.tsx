@@ -23,6 +23,7 @@ import type {
 } from "./../lib/types";
 import { Icon, InlineLoading, ToolDot, TruncatedPath } from "./primitives";
 import { CommandPaletteShell, type PaletteSection } from "@shared/components/palette/CommandPalette";
+import { requestRestart } from "@/lib/restartControl";
 
 // CommandPalette: the node's Cmd-K / Ctrl-K sources over the shared palette
 // shell (shared/components/palette/CommandPalette.tsx owns the chrome and
@@ -185,6 +186,14 @@ export function CommandPalette({
         label: "Start product tour",
         hint: "Replay the guided walkthrough",
         run: startTour,
+      },
+      {
+        kind: "command",
+        key: "cmd:restart",
+        label: "Restart Observer",
+        hint: "Restart the daemon (proxy, watcher, dashboard); asks first",
+        // After the palette has closed, so the question takes focus last.
+        run: () => window.setTimeout(requestRestart, 0),
       },
       {
         kind: "command",

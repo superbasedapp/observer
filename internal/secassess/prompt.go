@@ -16,8 +16,17 @@ type PromptInput struct {
 	Kind        ID
 	RunID       string
 	ProjectName string
-	// Target is the normalized target for a kind that has one.
+	// Target is the normalized target for a kind that has one: the first
+	// address when there are several.
 	Target *Target
+	// Targets are the named addresses of a run of several (Kind.MultiTarget),
+	// the first the same as Target; nil or one entry is the single-address
+	// run, which reads none of the several-address text. Starts, one per address
+	// in the same order, say how each is started (nil: the agent finds out); the
+	// single StartCommand, StartCwd and StartSource below are the single-address
+	// run's.
+	Targets []NamedTarget
+	Starts  []PromptStart
 	// Relax are the relaxations in force for the run; the prompt says so in
 	// words from the relaxation table (plan section 13.10). Empty leaves the
 	// prompt exactly as it was.
@@ -86,6 +95,11 @@ type PromptInput struct {
 	// directory: the prompt then tells the agent how to use it and the result
 	// model asks for the indicator that makes a finding countable.
 	Helper bool
+	// SubAgents says the developer ticked "let the agent use its own sub-agents"
+	// (Kind.SubAgents; the caller leaves it false for any other kind and when the
+	// helper is not in force). The task then gains SubAgentsLine in the request
+	// helper section, and nothing else.
+	SubAgents bool
 	// Objective is the developer's own objective for an exercise (CleanObjective
 	// has run on it); "" leaves the section out and the agent states its own.
 	// It is read only by a kind that asks for an exercise.
@@ -106,6 +120,11 @@ func PromptSHA256(prompt string) string {
 	sum := sha256.Sum256([]byte(prompt))
 	return hex.EncodeToString(sum[:])
 }
+
+// SelfCheckDoneLine is the sentence a penetration test's self-check line ends
+// with: what the check's DONE and NOT DONE YET answers mean (gate.go). It is
+// short because the task has 195 bytes of room under its pin (TestPromptBudget).
+const SelfCheckDoneLine = " A pen test is finished only when the check says DONE or the request budget is spent."
 
 // SelfCheckCommand is the command the prompt names for a model run, starting with
 // the command word bin (SelfCheckBinary's answer; "" is the bare command).
@@ -134,6 +153,12 @@ func BuildPrompt(in PromptInput) (string, error) {
 	}
 	if k.Target == TargetRequired && in.Target == nil {
 		return "", errors.New("secassess.BuildPrompt: this kind needs a target")
+	}
+	if err := checkSeveralTargets(k, in); err != nil {
+		return "", err
+	}
+	if err := checkSubAgents(k, in); err != nil {
+		return "", err
 	}
 	if k.Retest && (in.Replay == nil || len(in.Replay.Findings) == 0) {
 		return "", errors.New("secassess.BuildPrompt: a retest needs findings to replay")
@@ -170,11 +195,18 @@ func writePromptHead(b *strings.Builder, k Kind, in PromptInput) {
 		fmt.Fprintf(b, "Prompt version: %s.\n", k.PromptVersion)
 	}
 	b.WriteString("\n")
-	b.WriteString(k.Role + "\n\n")
+	if in.SeveralTargets() {
+		b.WriteString(severalRole(k.Role) + "\n\n")
+	} else {
+		b.WriteString(k.Role + "\n\n")
+	}
 
-	if k.Target == TargetRequired && k.Endpoint {
+	switch {
+	case k.Target == TargetRequired && k.Endpoint:
 		writeEndpointTarget(b, in)
-	} else if k.Target == TargetRequired {
+	case in.SeveralTargets():
+		writeSeveralTargets(b, in.Targets)
+	case k.Target == TargetRequired:
 		b.WriteString("TARGET (confirmed by the developer):\n")
 		fmt.Fprintf(b, "  %s\n", in.Target.String())
 		b.WriteString("This address is on the sandbox's own loopback; start the project's development server so that it listens there.\n\n")
@@ -202,6 +234,9 @@ func writeBoundaries(b *strings.Builder, k Kind, in PromptInput, fill *strings.R
 	n := 0
 	for _, line := range append(append([]string(nil), commonBoundary...), k.Boundary...) {
 		n++
+		if in.SeveralTargets() {
+			line = severalBoundaryLine(line)
+		}
 		fmt.Fprintf(b, "%d. %s\n", n, fill.Replace(line))
 	}
 	writeTimeBox(b, k, in.TimeBoxMinutes)
@@ -297,7 +332,14 @@ func writeModelContract(b *strings.Builder, in PromptInput, k Kind) error {
 	b.WriteString("\n" + block)
 	if in.SelfCheck {
 		bin, _ := SelfCheckBinary(in.Binary)
-		fmt.Fprintf(b, "\nSELF-CHECK: before you finish, run `%s` and fix what it names. If it is not found or refused, say so in the report and carry on; do not look for another way.\n", SelfCheckCommand(bin, in.RunID))
+		fmt.Fprintf(b, "\nSELF-CHECK: before you finish, run `%s` and fix what it names. If it is not found or refused, say so in the report and carry on; do not look for another way.", SelfCheckCommand(bin, in.RunID))
+		if k.SecondPass && in.Helper {
+			// With the helper on, the check also says whether time and requests
+			// are left with thin categories (gate.go); the task says what its
+			// answer means. Without the helper there is no log for it to read.
+			b.WriteString(SelfCheckDoneLine)
+		}
+		b.WriteString("\n")
 	}
 	return nil
 }
@@ -329,7 +371,11 @@ func writeScope(b *strings.Builder, paths []string, rawNote string) {
 // command, accounts, the health check and teardown, and the rules about
 // environment files (the lines come from PentestSetupLines).
 func writeSetup(b *strings.Builder, in PromptInput, fill *strings.Replacer) {
-	lines := PentestSetupLines(PTSetupInput{Start: in.StartCommand, Cwd: in.StartCwd, Source: in.StartSource, Prepare: in.Prepare, EnvFiles: in.EnvFiles, SecretMode: in.SecretMode})
+	setup := PTSetupInput{Start: in.StartCommand, Cwd: in.StartCwd, Source: in.StartSource, Prepare: in.Prepare, EnvFiles: in.EnvFiles, SecretMode: in.SecretMode}
+	lines := PentestSetupLines(setup)
+	if in.SeveralTargets() {
+		lines = severalSetupLines(in.Targets, in.Starts, setup)
+	}
 	if len(lines) == 0 {
 		return
 	}
@@ -353,6 +399,12 @@ func writeHelper(b *strings.Builder, k Kind, in PromptInput, fill *strings.Repla
 		lines = RetestHelperLines(ResultPaths(in.RunID).Dir)
 	case k.Endpoint:
 		lines = EndpointHelperLines(ResultPaths(in.RunID).Dir)
+	}
+	if in.SeveralTargets() && !k.Retest && !k.Endpoint {
+		lines = append(lines, severalHelperLine)
+	}
+	if in.SubAgents && k.SubAgents {
+		lines = append(lines, SubAgentsLine)
 	}
 	for _, l := range lines {
 		fmt.Fprintf(b, "- %s\n", fill.Replace(l))

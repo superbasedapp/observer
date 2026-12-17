@@ -104,6 +104,10 @@ type depSource struct {
 	root  string
 	files map[string]fileRes
 	recs  map[string]fileRes
+	evs   map[string]string
+	// byPkg are the listed dependency findings per "<ecosystem> name@version"
+	// (group), so a finding's fixed_version clears the others too.
+	byPkg map[string][]secdepdetail.OtherFinding
 }
 
 type fileRes struct {
@@ -112,7 +116,52 @@ type fileRes struct {
 }
 
 func newDepSource(d Deps, root string) *depSource {
-	return &depSource{d: d, root: root, files: map[string]fileRes{}, recs: map[string]fileRes{}}
+	return &depSource{d: d, root: root, files: map[string]fileRes{}, recs: map[string]fileRes{}, evs: map[string]string{}}
+}
+
+// evidence reads a dependency finding's evidence once ("" for any other
+// finding or when it cannot be read).
+func (s *depSource) evidence(ctx context.Context, f secfinding.Finding) string {
+	if s.d.Evidence == nil || f.Category != policy.FindingVulnerableDependency {
+		return ""
+	}
+	if ev, ok := s.evs[f.ID]; ok {
+		return ev
+	}
+	ev, err := s.d.Evidence(ctx, f.ID)
+	if err != nil {
+		ev = ""
+	}
+	s.evs[f.ID] = ev
+	return ev
+}
+
+// group files the listed dependency findings by package and version.
+func (s *depSource) group(ctx context.Context, fs []secfinding.Finding) {
+	s.byPkg = map[string][]secdepdetail.OtherFinding{}
+	for _, f := range fs {
+		p, ok := secdepdetail.ParsePackage(string(f.Category), s.evidence(ctx, f))
+		if !ok {
+			continue
+		}
+		k := p.Ecosystem + " " + p.String()
+		s.byPkg[k] = append(s.byPkg[k], secdepdetail.OtherFinding{ID: f.ID, AdvisoryIDs: secdepdetail.AdvisoryIDs(f.Rule.ID, f.Message)})
+	}
+}
+
+// othersOf are the other listed findings of the package ev names.
+func (s *depSource) othersOf(f secfinding.Finding, ev string) []secdepdetail.OtherFinding {
+	p, ok := secdepdetail.ParsePackage(string(f.Category), ev)
+	if !ok {
+		return nil
+	}
+	var out []secdepdetail.OtherFinding
+	for _, o := range s.byPkg[p.Ecosystem+" "+p.String()] {
+		if o.ID != f.ID {
+			out = append(out, o)
+		}
+	}
+	return out
 }
 
 // depFields are the dependency fields of one finding.
@@ -127,15 +176,13 @@ type depFields struct {
 // ok is false for any other finding, or when the evidence names no package
 // or cannot be read.
 func (s *depSource) fields(ctx context.Context, f secfinding.Finding) (depFields, bool) {
-	if s.d.Evidence == nil || f.Category != policy.FindingVulnerableDependency {
-		return depFields{}, false
-	}
-	ev, err := s.d.Evidence(ctx, f.ID)
-	if err != nil || ev == "" {
+	ev := s.evidence(ctx, f)
+	if ev == "" {
 		return depFields{}, false
 	}
 	in := secdepdetail.Input{
 		Category: string(f.Category), Evidence: ev, RuleID: f.Rule.ID, Message: f.Message, RelPath: f.Location.RelPath,
+		LookupPackage: s.d.LookupPackage, OtherFindings: s.othersOf(f, ev),
 	}
 	if s.d.ReadFile != nil {
 		in.ReadFile = func(rel string) ([]byte, error) {

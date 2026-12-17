@@ -83,7 +83,7 @@ func TestSignInStoresAHardenedFileAndDescribesItWithoutTheKey(t *testing.T) {
 	if d.Destination != "both" || d.Source != "default_signed_in" || d.Online.GatewayURLSource != "credential_file" || !d.Online.CredentialPresent || len(d.Warnings) != 0 {
 		t.Fatalf("discovery = %+v", d)
 	}
-	if d.Local.OTLPTracesURL != "http://127.0.0.1:4318/v1/traces" || d.Local.AdmissionURL != "http://127.0.0.1:8081/api/obs/admission/check" {
+	if d.Local.OTLPTracesURL != "http://127.0.0.1:4318/v1/traces" || d.Local.AdmissionURL != "http://127.0.0.1:8081/api/obs/admission/check" || d.Local.AdmissionUnavailable != "" {
 		t.Fatalf("local = %+v", d.Local)
 	}
 
@@ -529,5 +529,34 @@ func TestBuildDiscoveryAdvertisesAppLanes(t *testing.T) {
 	cfg.Proxy.Enabled = false
 	if d := BuildDiscovery(cfg, Status{}, "http://127.0.0.1:8081"); d.Local.AppLanes == nil || len(d.Local.AppLanes) != 0 {
 		t.Fatalf("proxy off: lanes = %#v, want an empty list", d.Local.AppLanes)
+	}
+}
+
+// TestDiscoveryWithoutADashboardNamesNoAdmissionAddress pins headless phase
+// 0: an empty dashboard base (no local dashboard serves this machine) names
+// no admission address, says NoDashboardAdmission, and warns while the app's
+// admission check would be the machine's; with an online key the
+// organization answers it, so no warning.
+func TestDiscoveryWithoutADashboardNamesNoAdmissionAddress(t *testing.T) {
+	cfg := config.Default()
+	cfg.Observability.Enabled = true
+	d := BuildDiscovery(cfg, Status{}, "")
+	if d.Local.AdmissionURL != "" || d.Local.AdmissionUnavailable != NoDashboardAdmission {
+		t.Fatalf("local = %+v", d.Local)
+	}
+	if !anyContains(d.Warnings, "no local dashboard serves this machine") {
+		t.Fatalf("warnings = %q", d.Warnings)
+	}
+	raw, _ := json.Marshal(d.Local)
+	if !strings.Contains(string(raw), `"admission_unavailable":"no dashboard"`) || !strings.Contains(string(raw), `"admission_url":""`) {
+		t.Fatalf("local body = %s", raw)
+	}
+	with := BuildDiscovery(cfg, Status{}, "http://127.0.0.1:8081/")
+	if with.Local.AdmissionURL != "http://127.0.0.1:8081/api/obs/admission/check" || with.Local.AdmissionUnavailable != "" || anyContains(with.Warnings, "no local dashboard") {
+		t.Fatalf("with a dashboard: %+v %q", with.Local, with.Warnings)
+	}
+	raw, _ = json.Marshal(with.Local)
+	if strings.Contains(string(raw), "admission_unavailable") {
+		t.Fatalf("with a dashboard the body must not carry admission_unavailable: %s", raw)
 	}
 }

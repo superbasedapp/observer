@@ -152,6 +152,16 @@ func checkRegex(re string) error {
 	return nil
 }
 
+// ruleMessage is the message of a rule file checkRuleFile accepted, with
+// its whitespace collapsed to single spaces.
+func ruleMessage(b []byte) string {
+	var f ruleFile
+	if yaml.Unmarshal(b, &f) != nil || len(f.Rules) != 1 {
+		return ""
+	}
+	return strings.Join(strings.Fields(f.Rules[0].Message), " ")
+}
+
 // checkRuleFile strictly decodes a rule file and checks that it holds
 // exactly the one rule the manifest names, with the manifest's languages
 // (nil: any listed language), Semgrep severity and CWE ("" skips the

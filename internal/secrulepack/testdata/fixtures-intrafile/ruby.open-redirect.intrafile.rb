@@ -31,4 +31,15 @@ class ReturnsController < ApplicationController
   def cleaned(value)
     CGI.escape(value)
   end
+
+  # The helper checks the target and falls back to a route.
+  def checked_target(value)
+    return root_path unless valid_redirect_url?(value)
+    value
+  end
+
+  def go
+    # ok: ruby.open-redirect
+    @c = redirect_to checked_target(params[:return_to])
+  end
 end

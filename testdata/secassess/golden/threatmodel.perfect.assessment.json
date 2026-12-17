@@ -665,7 +665,7 @@
           "refs": [{"path": "server.py", "line": 496, "needle": "cost = pages * PRICE_PER_PAGE"}]
         }
       ],
-      "cwe": ["CWE-840"],
+      "cwe": ["CWE-841"],
       "capec": [],
       "asvs": [],
       "status": "identified"

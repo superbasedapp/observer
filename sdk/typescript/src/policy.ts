@@ -17,16 +17,23 @@
  *    `captureContent` off removes it; otherwise `mask(value, key)` rewrites
  *    it (null / undefined drops it; a hook that throws drops it and counts
  *    `maskErrors`, never exporting the value unmasked), then the value is
- *    clipped to `maxContentChars`.
+ *    clipped to `maxContentChars`. With `captureContent` off an error also
+ *    leaves with its type and no text (SDKLOG-5,
+ *    sdk/contract/span-content-cases.json): no attribute that names an
+ *    error's free text (`isErrorTextKey`), on the span or an event; an
+ *    `exception` event keeps `exception.type` and `exception.escaped`, and
+ *    its stack only without messages (`stackWithoutMessages`); an ERROR
+ *    status description becomes the error's type, any other goes.
  *
  * The original span is never changed: the SDK exports a copy when a content
  * rule changes something, so a host's other processors see the original.
  */
 
-import { SamplingDecision, type Attributes, type AttributeValue, type Context, type Link, type SpanKind } from "@opentelemetry/api";
+import { SamplingDecision, SpanStatusCode, type Attributes, type AttributeValue, type Context, type Link, type SpanKind, type SpanStatus } from "@opentelemetry/api";
 import { AlwaysOffSampler, AlwaysOnSampler, ParentBasedSampler, type ReadableSpan, type Sampler, type SamplingResult } from "@opentelemetry/sdk-trace-base";
 
 import { isContentKey } from "./attrs.js";
+import { stackWithoutMessages } from "./logrules.js";
 
 /** Rewrite one content value before export. Return null / undefined to drop it. */
 export type MaskFn = (value: AttributeValue, key: string) => unknown;
@@ -69,7 +76,7 @@ export function resetPolicyStats(): void {
   });
 }
 
-function hookError(counter: "shouldExportErrors" | "maskErrors", what: string, err: unknown): void {
+export function hookError(counter: "shouldExportErrors" | "maskErrors", what: string, err: unknown): void {
   policyStats[counter] += 1;
   const e = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
   policyStats.lastHookError = `${what}: ${e}`.slice(0, 500);
@@ -156,12 +163,80 @@ function contentValue(key: string, value: AttributeValue, p: ExportPolicy): [boo
   return [true, clipContent(v, p.maxContentChars)];
 }
 
+/**
+ * The words that name free text: the gateway classifier's own
+ * (internal/orgserver/gateway/classify freeTextWords; true = also the end of
+ * the last word, so errorMessage matches), pinned by
+ * sdk/contract/span-content-cases.json.
+ */
+export const FREE_TEXT_WORDS: ReadonlyArray<readonly [string, boolean]> = [
+  ["message", true],
+  ["messages", true],
+  ["description", true],
+  ["reason", true],
+  ["detail", true],
+  ["details", true],
+  ["summary", true],
+  ["explanation", true],
+  ["comment", true],
+  ["comments", true],
+  ["stacktrace", true],
+  ["traceback", true],
+  ["text", false],
+  ["body", false],
+  ["msg", false],
+  ["desc", false],
+  ["note", false],
+  ["notes", false],
+  ["content", false],
+];
+/** Last words that name a stack (error.stack, error.stack_trace). */
+export const STACK_WORDS: readonly string[] = ["stack", "trace"];
+/** A word that starts with one of these, or is one of ERROR_WORDS, names an error. */
+export const ERROR_WORD_PREFIXES: readonly string[] = ["error", "exception", "status"];
+export const ERROR_WORDS: readonly string[] = ["err"];
+
+const EXCEPTION_TYPE = "exception.type";
+const EXCEPTION_MESSAGE = "exception.message";
+const EXCEPTION_STACKTRACE = "exception.stacktrace";
+const ERROR_TYPE = "error.type";
+
+/**
+ * Whether `key` names an error's free text (a message, a stack, a status
+ * description): its last word names free text and one of its words names an
+ * error. With `captureContent` off such an attribute never leaves.
+ */
+export function isErrorTextKey(key: string): boolean {
+  const words = key.toLowerCase().split(/[._\-/:]/).filter(Boolean);
+  if (!words.length) return false;
+  const last = words[words.length - 1];
+  if (!STACK_WORDS.includes(last) && !FREE_TEXT_WORDS.some(([w, suffix]) => last === w || (suffix && last.endsWith(w)))) return false;
+  return words.some((w) => ERROR_WORDS.includes(w) || ERROR_WORD_PREFIXES.some((p) => w.startsWith(p)));
+}
+
+/** An exception event's stack with content off: the message-free rule, or none without a type. */
+function stackOff(attrs: Attributes, stack: string): string {
+  const type = attrs[EXCEPTION_TYPE];
+  const message = attrs[EXCEPTION_MESSAGE];
+  if (typeof type !== "string" || !type) return "";
+  return stackWithoutMessages(stack, type, typeof message === "string" ? message : "");
+}
+
 /** New attributes when a content rule changes `attrs`; null when none does. */
-export function rewriteAttributes(attrs: Attributes | undefined, p: ExportPolicy): Attributes | null {
+export function rewriteAttributes(attrs: Attributes | undefined, p: ExportPolicy, exceptionEvent = false): Attributes | null {
   if (!attrs) return null;
   let out: Attributes | null = null;
   for (const [key, value] of Object.entries(attrs)) {
-    if (value === undefined || !isContentKey(key)) continue;
+    if (value === undefined) continue;
+    if (!p.captureContent && isErrorTextKey(key)) {
+      const stack = exceptionEvent && key === EXCEPTION_STACKTRACE && typeof value === "string" ? stackOff(attrs, value) : "";
+      if (stack && stack === value) continue;
+      out ??= { ...attrs };
+      if (stack) out[key] = stack;
+      else delete out[key];
+      continue;
+    }
+    if (!isContentKey(key)) continue;
     const [keep, next] = contentValue(key, value, p);
     if (keep && next === value) continue;
     out ??= { ...attrs };
@@ -171,11 +246,37 @@ export function rewriteAttributes(attrs: Attributes | undefined, p: ExportPolicy
   return out;
 }
 
+/** The type of the span's first exception event that names one, else its error.type; "" when neither. */
+function errorType(span: ReadableSpan): string {
+  for (const ev of span.events ?? []) {
+    if (ev.name !== "exception") continue;
+    const t = ev.attributes?.[EXCEPTION_TYPE];
+    if (typeof t === "string" && t.trim()) return t.trim();
+  }
+  const t = span.attributes?.[ERROR_TYPE];
+  return typeof t === "string" ? t.trim() : "";
+}
+
+/**
+ * The status to export with content off, null when it carries no text: an
+ * ERROR's description becomes the error's type (none when there is no type),
+ * any other description goes. A description the app set itself is free text
+ * too.
+ */
+function statusWithoutText(span: ReadableSpan): SpanStatus | null {
+  const st = span.status;
+  if (!st?.message) return null;
+  if (st.code !== SpanStatusCode.ERROR) return { code: st.code };
+  const t = errorType(span);
+  if (t === st.message) return null;
+  return t ? { code: st.code, message: t } : { code: st.code };
+}
+
 function needsContentRules(p: ExportPolicy): boolean {
   return !p.captureContent || !!p.mask || p.maxContentChars > 0;
 }
 
-function copySpan(span: ReadableSpan, attributes: Attributes, events: ReadableSpan["events"]): ReadableSpan {
+function copySpan(span: ReadableSpan, attributes: Attributes, events: ReadableSpan["events"], status: SpanStatus = span.status): ReadableSpan {
   return {
     name: span.name,
     kind: span.kind,
@@ -183,7 +284,7 @@ function copySpan(span: ReadableSpan, attributes: Attributes, events: ReadableSp
     parentSpanContext: span.parentSpanContext,
     startTime: span.startTime,
     endTime: span.endTime,
-    status: span.status,
+    status,
     attributes,
     links: span.links,
     events,
@@ -206,20 +307,24 @@ export function applyContentRules(span: ReadableSpan, p: ExportPolicy): Readable
     let changed = false;
     if (span.events?.length) {
       events = span.events.map((ev) => {
-        const a = rewriteAttributes(ev.attributes, p);
+        const a = rewriteAttributes(ev.attributes, p, ev.name === "exception");
         if (!a) return ev;
         changed = true;
         return { ...ev, attributes: a };
       });
     }
-    if (!attrs && !changed) return span;
-    return copySpan(span, attrs ?? span.attributes, changed ? events : span.events);
+    const status = p.captureContent ? null : statusWithoutText(span);
+    if (!attrs && !changed && !status) return span;
+    return copySpan(span, attrs ?? span.attributes, changed ? events : span.events, status ?? span.status);
   } catch (err) {
-    // A span the rules cannot process is exported without its content, never with it unmasked.
+    // A span the rules cannot process is exported without its content, never
+    // with it unmasked; with content off, without error text or status text.
     hookError("maskErrors", "content rules", err);
+    const off = !p.captureContent;
     const strip = (a: Attributes | undefined): Attributes =>
-      Object.fromEntries(Object.entries(a ?? {}).filter(([k]) => !isContentKey(k))) as Attributes;
-    return copySpan(span, strip(span.attributes), (span.events ?? []).map((ev) => ({ ...ev, attributes: strip(ev.attributes) })));
+      Object.fromEntries(Object.entries(a ?? {}).filter(([k]) => !isContentKey(k) && !(off && isErrorTextKey(k)))) as Attributes;
+    const status = off ? { code: span.status?.code ?? SpanStatusCode.UNSET } : span.status;
+    return copySpan(span, strip(span.attributes), (span.events ?? []).map((ev) => ({ ...ev, attributes: strip(ev.attributes) })), status);
   }
 }
 

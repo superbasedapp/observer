@@ -285,7 +285,7 @@ func TestArgsGolden(t *testing.T) {
 	t.Parallel()
 	p := RunPaths{Target: "/w/p", Out: "/c/runs/r1", Cache: "/c/engine", Queries: "/c/kics/assets/queries", Libraries: "/c/kics/assets/libraries", EmptyConfig: "/c/runs/r1/empty-config.json"}
 	trivy := strings.Join(Args(Trivy, p, false), " ")
-	wantTrivy := "config --quiet --format sarif --output /c/runs/r1/trivy.sarif --exit-code 0 --skip-check-update --skip-version-check --disable-telemetry " +
+	wantTrivy := "config --format sarif --output /c/runs/r1/trivy.sarif --exit-code 0 --skip-check-update --skip-version-check --disable-telemetry " +
 		"--cache-backend memory --cache-dir /c/engine/trivy-cache --module-dir /c/engine/trivy-modules " +
 		"--misconfig-scanners cloudformation,dockerfile,helm,kubernetes,terraform --tf-exclude-downloaded-modules --timeout 9m --config  --ignorefile  /w/p"
 	if trivy != wantTrivy {
@@ -293,7 +293,7 @@ func TestArgsGolden(t *testing.T) {
 	}
 	kics := strings.Join(Args(KICS, p, false), " ")
 	wantKICS := "scan --path /w/p --queries-path /c/kics/assets/queries --libraries-path /c/kics/assets/libraries --output-path /c/runs/r1 --output-name kics " +
-		"--report-formats sarif --ignore-on-exit results --no-progress --no-color --silent --disable-secrets --strict-source-resolution " +
+		"--report-formats sarif --ignore-on-exit results --no-progress --no-color --ci --log-format json --log-level ERROR --disable-secrets --strict-source-resolution " +
 		"--type CloudFormation,DockerCompose,Dockerfile,Kubernetes,Terraform --timeout 60 --config /c/runs/r1/empty-config.json"
 	if kics != wantKICS {
 		t.Errorf("kics argv\n got %s\nwant %s", kics, wantKICS)
@@ -367,6 +367,9 @@ func TestRealSARIFFixtures(t *testing.T) {
 			}
 			if f.Engine.Driver != string(id) || f.Rule.Pack != string(id) || strings.Contains(f.Message, "public-read") {
 				t.Errorf("%s: engine text or driver leaked: %+v", id, f)
+			}
+			if strings.HasPrefix(f.Message, "Reported by ") {
+				t.Errorf("%s: no readable title for %s: %q", id, f.Rule.ID, f.Message)
 			}
 			paths[f.Location.RelPath] = true
 		}

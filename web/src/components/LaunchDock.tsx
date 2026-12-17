@@ -21,7 +21,7 @@ import type { LaunchIsolation } from "@/lib/types";
 // a distro that compiles terminals, null in one that does not, so this
 // always-loaded provider never pulls xterm into a bundle without terminals.
 import { LAUNCH_TERMINAL as LaunchTerminal } from "@/lib/components.gen";
-import { NewTerminalDialog } from "@/components/NewTerminalDialog";
+import { CUSTOM_ROOT, NewTerminalDialog } from "@/components/NewTerminalDialog";
 import type { NewTerminalDraft } from "@/components/NewTerminalDialog";
 import type { NewTerminalTask } from "@/lib/terminalTask";
 import {
@@ -42,6 +42,7 @@ import { ConfirmButton, Icon, LiveDot, Tooltip, TooltipSpan } from "@/components
 import { TRANSPORT_DOT, liveDotProps, withDotClass } from "@/lib/liveSignals";
 import { ChevronUp, GripVertical, Plus, SquareTerminal, X } from "lucide-react";
 import { splitForLaunch, type SplitKind } from "@/lib/launchpad";
+import { SHELL_TOOL } from "@/lib/newTerminalSandbox";
 
 // Lazy so the per-terminal project panel (file tree + git graph) stays out of
 // the critical chunk — it loads only when a terminal's Files/Git button fires.
@@ -180,6 +181,14 @@ type LaunchDockCtx = {
    * lists terminal agents only, and Start posts to the task's route.
    */
   openNewTerminalWithTask: (task: NewTerminalTask) => void;
+  /**
+   * Open the same dialog on the plain shell with `command` typed in once the
+   * shell starts (never run: the person presses Enter). The shell needs the
+   * launch policy's allow_shell; the dialog offers to allow it in one
+   * step when it is off. `folder`, when given, is where the shell opens: a fix for one
+   * project runs in that project.
+   */
+  openNewTerminalWithCommand: (command: string, folder?: string) => void;
   /** The dock-owned live sessions (the Terminal Workspace reads these). */
   sessions: DockSession[];
   /** Per-token connection status. */
@@ -240,6 +249,14 @@ type LaunchDockCtx = {
    * xterm's own paste pipeline (like a manual Ctrl+V).
    */
   registerPaste: (tok: string, fn: ((text: string) => void) | null) => void;
+  /**
+   * Type `text` into the terminal `tok` once its seat is live and
+   * write-capable (through the same paste channel, so never with a newline
+   * the person did not press): a fix's command typed into a fresh terminal
+   * (the no dead ends rule). Text for a terminal that never opens is
+   * dropped with it.
+   */
+  typeWhenReady: (tok: string, text: string) => void;
   /**
    * The open floating panels — project panels AND session cockpit panels,
    * one entry per terminal token × kind (multi-panel; a token can have both
@@ -506,6 +523,31 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
     setNewOpen(true);
   }, []);
 
+  // Commands waiting to be typed into a just-launched shell, by token; each
+  // is pasted once, when that terminal registers its paste callback.
+  const typeInRef = useRef<Record<string, string>>({});
+
+  const openNewTerminalWithCommand = useCallback((command: string, folder?: string) => {
+    setPendingInstall(null);
+    setResumedAfterInstall(false);
+    setLaunchpadMode(false);
+    setAutoStartNext(false);
+    setNewTerminalTask(undefined);
+    setNewTerminalDraft({
+      tool: SHELL_TOOL,
+      sshProfile: "",
+      rootSel: folder ? CUSTOM_ROOT : "",
+      customRoot: folder ?? "",
+      modelSel: "",
+      sandboxOn: false,
+      workspaceSource: "live",
+      workspaceRemote: "",
+      workspaceBranch: "",
+      typeIn: command,
+    });
+    setNewOpen(true);
+  }, []);
+
   const openNewTerminalFor = useCallback((tool: string) => {
     setPendingInstall(null);
     setResumedAfterInstall(false);
@@ -626,6 +668,13 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
   }, [sessionDetailToken, sessions, statuses]);
   const registerPaste = useCallback(
     (tok: string, fn: ((text: string) => void) | null) => {
+      if (fn !== null && typeInRef.current[tok]) {
+        // The shell this command was typed for is live: paste it once
+        // (xterm's paste pipeline, no Enter), after its prompt has drawn.
+        const cmd = typeInRef.current[tok];
+        delete typeInRef.current[tok];
+        setTimeout(() => fn(cmd), 400);
+      }
       setPasteFns((prev) => {
         if (fn === null) {
           if (!(tok in prev)) return prev;
@@ -639,6 +688,24 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  // Text waiting for its terminal's paste channel (typeWhenReady).
+  const pendingTypeRef = useRef<Record<string, string>>({});
+  const typeWhenReady = useCallback((tok: string, text: string) => {
+    pendingTypeRef.current[tok] = text;
+    setPasteFns((prev) => ({ ...prev }));
+  }, []);
+  useEffect(() => {
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (const [tok, text] of Object.entries(pendingTypeRef.current)) {
+      const fn = pasteFns[tok];
+      if (!fn) continue;
+      delete pendingTypeRef.current[tok];
+      // A moment for the shell to print its prompt; the text is typed, not run.
+      timers.push(setTimeout(() => fn(text), 600));
+    }
+    return () => timers.forEach(clearTimeout);
+  }, [pasteFns]);
 
   const registerDockSink = useCallback(
     (fn: ((token: string) => void) | null) => {
@@ -757,6 +824,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
       openNewTerminal,
       openNewTerminalFor,
       openNewTerminalWithTask,
+      openNewTerminalWithCommand,
       sessions,
       statuses,
       closeSession,
@@ -771,6 +839,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
       openSessionPanel,
       openSessionDetail,
       registerPaste,
+      typeWhenReady,
       panels,
       minimized,
       policyStops,
@@ -781,6 +850,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
       openNewTerminal,
       openNewTerminalFor,
       openNewTerminalWithTask,
+      openNewTerminalWithCommand,
       sessions,
       statuses,
       closeSession,
@@ -795,6 +865,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
       openSessionPanel,
       openSessionDetail,
       registerPaste,
+      typeWhenReady,
       panels,
       minimized,
       policyStops,
@@ -856,6 +927,7 @@ export function LaunchDockProvider({ children }: { children: ReactNode }) {
             setNewTerminalTask(undefined);
           }}
           onLaunched={(handle, tool, hasProjectRoot, resumeDraft) => {
+            if (tool === SHELL_TOOL && newTerminalDraft?.typeIn) typeInRef.current[handle] = newTerminalDraft.typeIn;
             setNewOpen(false);
             setResumedAfterInstall(false);
             setAutoStartNext(false);

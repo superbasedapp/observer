@@ -30,7 +30,13 @@ const drainRefusalMessage = "The local Observer proxy is briefly quiescing for a
 // like corruption. The status is 503 and the header is Retry-After, which is
 // what makes this a retryable pause rather than the ConnectionRefused the
 // daemon-restart rule exists to prevent.
-func writeDrainRefusal(w http.ResponseWriter, provider string, retryAfterSeconds int) {
+//
+// closeConn is set once another daemon serves this proxy's port (a restart
+// that started a new copy of the daemon, which gave it the port; L-495):
+// the refusal then carries Connection: close, so the client's retry opens a
+// new connection, which reaches the new daemon, instead of coming back to
+// this one on the connection it kept.
+func writeDrainRefusal(w http.ResponseWriter, provider string, retryAfterSeconds int, closeConn bool) {
 	if retryAfterSeconds < 1 {
 		retryAfterSeconds = 1
 	}
@@ -56,6 +62,9 @@ func writeDrainRefusal(w http.ResponseWriter, provider string, retryAfterSeconds
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", strconv.Itoa(retryAfterSeconds))
+	if closeConn {
+		w.Header().Set("Connection", "close")
+	}
 	w.WriteHeader(http.StatusServiceUnavailable)
 	_, _ = w.Write(body)
 }

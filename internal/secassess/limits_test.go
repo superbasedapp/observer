@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -117,13 +118,75 @@ func TestLimitsOwnOnlyMatchesTheWeb(t *testing.T) {
 	}
 }
 
-// TestLimitsTable pins the shape of the table on its own: 24 limits, ids l1 to
-// l24 in order, a closed group word, and a text that is one plain line.
-func TestLimitsTable(t *testing.T) {
-	if len(HonestLimits) != 24 {
-		t.Fatalf("%d limits, want 24", len(HonestLimits))
+// TestLimitsObserverOwnOnlyMatchesTheWeb pins the table of contracts that an agent
+// also writes and where a run Observer made itself reads only its own group
+// (limitsOwnOnlyObserver): OBSERVER_OWN_LIMITS in the TypeScript.
+func TestLimitsObserverOwnOnlyMatchesTheWeb(t *testing.T) {
+	src := limitsTSSource(t)
+	block := regexp.MustCompile(`(?s)const OBSERVER_OWN_LIMITS[^=]*=\s*new Map\(\[(.*?)\]\);`).FindStringSubmatch(src)
+	if block == nil {
+		t.Fatal("OBSERVER_OWN_LIMITS was not found in secAssessModel.ts")
 	}
-	groups := map[string]bool{LimitsBoth: true, LimitsThreatModel: true, LimitsPentest: true, LimitsLLMRT: true}
+	web := map[string]string{}
+	for _, m := range regexp.MustCompile(`\["([^"]+)",\s*"([^"]+)"\]`).FindAllStringSubmatch(block[1], -1) {
+		web[m[1]] = m[2]
+	}
+	if len(web) != len(limitsOwnOnlyObserver) {
+		t.Fatalf("the web maps %d contracts and Go %d: %v vs %v", len(web), len(limitsOwnOnlyObserver), web, limitsOwnOnlyObserver)
+	}
+	for c, g := range limitsOwnOnlyObserver {
+		if web[string(c)] != g {
+			t.Errorf("contract %q: web group %q, Go group %q", c, web[string(c)], g)
+		}
+	}
+}
+
+// TestLimitsForMaker is a table of contracts and makers: an agent's run reads what
+// LimitsFor says, a run Observer made itself of a contract an agent also writes
+// reads only its own six, and a contract Observer always writes reads its own.
+func TestLimitsForMaker(t *testing.T) {
+	ids := func(ls []Limit) []string {
+		var out []string
+		for _, l := range ls {
+			out = append(out, l.ID)
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		c    Contract
+		m    Maker
+		want []string
+	}{
+		{"an agent's pen test reads the shared rows and the pen test rows", ContractPentest, MakerAgent, ids(LimitsFor(ContractPentest))},
+		{"an unset maker reads as the agent", ContractPentest, "", ids(LimitsFor(ContractPentest))},
+		{"an API access test reads only its own six", ContractPentest, MakerObserver, []string{"l25", "l26", "l27", "l28", "l29", "l30"}},
+		{"an LLM red team reads its own four", ContractLLMRT, MakerObserver, []string{"l21", "l22", "l23", "l24"}},
+		{"a threat model has no Observer-made run, so it reads its usual rows", ContractThreatModel, MakerObserver, ids(LimitsFor(ContractThreatModel))},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := ids(LimitsForMaker(tc.c, tc.m)); !slices.Equal(got, tc.want) {
+				t.Errorf("LimitsForMaker(%q, %q) = %v, want %v", tc.c, tc.m, got, tc.want)
+			}
+		})
+	}
+	for _, l := range LimitsForMaker(ContractPentest, MakerObserver) {
+		for _, w := range []string{"agent", "box", "helper"} {
+			if strings.Contains(strings.ToLower(l.Text), w) {
+				t.Errorf("%s speaks of %q, which is not what Observer's own run has: %q", l.ID, w, l.Text)
+			}
+		}
+	}
+}
+
+// TestLimitsTable pins the shape of the table on its own: 30 limits, ids l1 to
+// l30 in order, a closed group word, and a text that is one plain line.
+func TestLimitsTable(t *testing.T) {
+	if len(HonestLimits) != 30 {
+		t.Fatalf("%d limits, want 30", len(HonestLimits))
+	}
+	groups := map[string]bool{LimitsBoth: true, LimitsThreatModel: true, LimitsPentest: true, LimitsLLMRT: true, LimitsAPITest: true}
 	for i, l := range HonestLimits {
 		if want := "l" + strconv.Itoa(i+1); l.ID != want {
 			t.Errorf("limit %d has the id %q, want %q", i+1, l.ID, want)

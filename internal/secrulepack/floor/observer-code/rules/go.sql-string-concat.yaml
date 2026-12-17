@@ -40,8 +40,28 @@ rules:
     pattern-sinks:
       - patterns:
           - pattern-either:
+              # database/sql and the drivers shaped like it: the statement
+              # is the first argument.
               - patterns:
                   - pattern: $DB.$Q($SQL, ...)
+                  - metavariable-regex:
+                      metavariable: $Q
+                      regex: ^(Query|QueryRow|Exec|Prepare)$
+                  # A context first is the shape below, and a call whose
+                  # only argument is a context (a query-language engine's
+                  # Exec(ctx)) carries no statement text.
+                  - pattern-not: $DB.$Q(ctx, ...)
+                  - pattern-not: $DB.$Q($X.Context(), ...)
+                  - pattern-not: $DB.$Q(context.$F(...), ...)
+                  - pattern-not: '$DB.$Q(($X : context.Context), ...)'
+              # database/sql's Context methods, and pgx and the drivers
+              # shaped like it: a context first, the statement second.
+              - patterns:
+                  - pattern-either:
+                      - pattern: $DB.$Q(ctx, $SQL, ...)
+                      - pattern: $DB.$Q($X.Context(), $SQL, ...)
+                      - pattern: $DB.$Q(context.$F(...), $SQL, ...)
+                      - pattern: '$DB.$Q(($X : context.Context), $SQL, ...)'
                   - metavariable-regex:
                       metavariable: $Q
                       regex: ^(Query|QueryRow|Exec|Prepare)$
@@ -50,4 +70,14 @@ rules:
                   - metavariable-regex:
                       metavariable: $Q
                       regex: ^(QueryContext|QueryRowContext|ExecContext|PrepareContext)$
+          # The request context of a web framework (the receivers the
+          # sources above read input from) has Query and Param methods too;
+          # it is not a database handle.
+          - pattern-not: c.$Q(...)
+          - pattern-not: ctx.$Q(...)
+          - pattern-not: gc.$Q(...)
+          - pattern-not: ec.$Q(...)
+          # A statement written as one string literal holds no input.
+          - pattern-not: $DB.$Q("...", ...)
+          - pattern-not: $DB.$Q($CTX, "...", ...)
           - focus-metavariable: $SQL

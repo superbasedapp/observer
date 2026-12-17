@@ -89,7 +89,7 @@ import { cacheSummaryTone } from "@shared/lib/cacheVocab";
 import { VocabPill } from "@shared/lib/vocabPill";
 import { navIcon } from "@/lib/nav";
 import { tokenSourceMix } from "@/lib/costDisplayModel";
-import { costReliabilityNote } from "@/lib/costReliability";
+import { costReliabilityNote, modelCostLabel } from "@/lib/costReliability";
 import { csvText, type CsvColumn } from "@/lib/costExport";
 import { MetricIcon } from "@/components/MetricIcon";
 
@@ -323,15 +323,15 @@ export function CostPage() {
             )}
             <FreeCallsPill free={models.data?.free_call_count} summary />
             {(models.data?.unknown_model_count ?? 0) > 0 && (
-              <Tooltip content="Open Settings → Pricing to add overrides">
+              <Tooltip content="No price for these models, so their cost is not counted. Open Settings, Pricing, to add a price of your own.">
                 <Link
                   to="/settings"
                   className="inline-flex items-center gap-2 rounded-2 border border-warn/40 bg-warn-soft px-2.5 py-1 text-[10.5px] font-medium text-warn hover:bg-warn-soft/80"
                 >
                   <Icon icon={TriangleAlert} size="xs" className="shrink-0" />
-                  {fmtInt(models.data?.unknown_model_count)} unknown model
-                  {(models.data?.unknown_model_count ?? 0) === 1 ? "" : "s"} ·
-                  add pricing override →
+                  {fmtInt(models.data?.unknown_model_count)} model
+                  {(models.data?.unknown_model_count ?? 0) === 1 ? "" : "s"} with no price ·
+                  add a price →
                 </Link>
               </Tooltip>
             )}
@@ -720,6 +720,7 @@ function ModelRow({
   cache?: SessionCacheAnnotation;
 }) {
   const t = row.tokens;
+  const priceLabel = modelCostLabel(row);
   const total =
     (t.input || 0) +
     (t.output || 0) +
@@ -787,13 +788,28 @@ function ModelRow({
       {dollarsShown() && (
         <>
           <Td align="right" mono>
-            {fmtUSD(row.ai_cost_usd)}
+            {priceLabel.kind === "no_price" ? "-" : fmtUSD(row.ai_cost_usd)}
           </Td>
           <Td align="right" mono>
             {row.tool_cost_usd > 0 ? fmtUSD(row.tool_cost_usd) : "-"}
           </Td>
           <Td align="right" mono>
-            <strong className="text-fg-0">{fmtUSD(row.cost_usd)}</strong>
+            {priceLabel.kind === "no_price" ? (
+              <Tooltip content={priceLabel.tooltip}>
+                <Link to="/settings" className="font-sans text-[11px] text-warn hover:underline">
+                  No price
+                </Link>
+              </Tooltip>
+            ) : priceLabel.kind === "estimate" ? (
+              <Tooltip content={priceLabel.tooltip}>
+                <span className="inline-flex items-baseline gap-1">
+                  <strong className="text-fg-0">{fmtUSD(row.cost_usd)}</strong>
+                  <span className="font-sans text-[10px] text-fg-3">estimate</span>
+                </span>
+              </Tooltip>
+            ) : (
+              <strong className="text-fg-0">{fmtUSD(row.cost_usd)}</strong>
+            )}
           </Td>
         </>
       )}

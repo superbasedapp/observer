@@ -72,6 +72,12 @@ public class Canary {
         vr.put("allowed", v.allowed());
         vr.put("mode", v.mode());
         vr.put("degraded", v.degraded());
+        // criterion, verdict_id, http_status and error say who decided: an
+        // online check must carry the org's own verdict (finding AE-2).
+        vr.put("criterion", v.criterion());
+        vr.put("verdict_id", v.verdictId());
+        vr.put("http_status", v.httpStatus());
+        vr.put("error", v.error());
         verdicts.add(vr);
       }
     }

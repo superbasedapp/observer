@@ -42,7 +42,7 @@ import (
 // lookupChooseHint is the one sentence a scan that waits for the posture
 // prints.
 var lookupChooseHint = fmt.Sprintf("choose how dependencies are checked: download the OSV databases (about %d MB, `observer security lookup mode local`) "+
-	"or the superbased lookup with no download (`observer security lookup mode remote`), or on the dashboard's Privacy page (Package lookup)", osvdb.ApproxDownloadMB)
+	"or the superbased lookup with no download (`observer security lookup mode remote`)"+orOnDashboard("Privacy page, Package lookup"), osvdb.ApproxDownloadMB)
 
 // The posture's config keys.
 const (
@@ -512,7 +512,7 @@ func askLookupConsent(w io.Writer, in io.Reader, text, question string, yes, tty
 		yes = depsReadYes(in)
 	}
 	if !yes {
-		fmt.Fprintln(w, "\nNothing recorded. Choose on the dashboard's Privacy page (Package lookup), or re-run with --yes.")
+		fmt.Fprintln(w, "\nNothing recorded. To choose, run this command in your own terminal and answer yes, or re-run it with --yes"+orOnDashboard("Privacy page, Package lookup")+".")
 		return false, nil
 	}
 	return true, nil

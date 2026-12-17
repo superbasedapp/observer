@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "superbased-sdk"
-version = "0.5.0"
+version = "0.6.0"
 description = "superbased SDK: traces, scores, prompts and experiments for LLM apps and agents, over OpenTelemetry."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -55,6 +55,15 @@ crewai = ["openinference-instrumentation-crewai>=1.1; python_version < '3.14'"]
 # none): pydantic-ai's own spans are turned on with the SDK's provider.
 pydantic-ai = ["openinference-instrumentation-pydantic-ai>=0.1.38,<0.2"]
 openai-agents = ["openinference-instrumentation-openai-agents>=2.8"]
+# Runtime metrics (init(metrics="runtime"), ruling L-490): the process series
+# come from the upstream system-metrics instrumentor (0.58b0 is the first to
+# emit cpython.gc.collections) and psutil. Python 3.10 or later; on 3.9 the
+# extra installs nothing and metrics are "unavailable". Logs and uncaught
+# exceptions need no extra.
+apm = [
+  "opentelemetry-instrumentation-system-metrics>=0.58b0; python_version >= '3.10'",
+  "psutil>=5.9; python_version >= '3.10'",
+]
 all = [
   "openinference-instrumentation-openai>=0.1.30",
   "openinference-instrumentation-anthropic>=0.1.10",

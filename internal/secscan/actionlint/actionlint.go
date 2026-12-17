@@ -30,6 +30,42 @@ const RulePack = "actionlint"
 // MaxFindings caps the findings one run keeps.
 const MaxFindings = 1000
 
+// HelpURL is actionlint's own list of its checks, at the pinned version.
+const HelpURL = "https://github.com/rhysd/actionlint/blob/" + PinnedVersion + "/docs/checks.md"
+
+// kindTitles are the finding titles of actionlint's error kinds, written
+// from its own rule descriptions (rule_*.go): a finding never carries
+// actionlint's message, which quotes the workflow.
+var kindTitles = map[string]string{
+	"syntax-check":        "Workflow syntax error",
+	"expression":          "Problem in a ${{ }} expression (its syntax, its types, or untrusted input in it)",
+	"action":              "Problem with an action named at uses:",
+	"runner-label":        "Unknown runner label at runs-on:",
+	"events":              "Problem with a trigger event at on:",
+	"job-needs":           "Undefined or circular job at needs:",
+	"matrix":              "Problem in a matrix: combination",
+	"credentials":         "Credentials written into services: configuration",
+	"shell-name":          "Unknown shell name for run:",
+	"id":                  "Duplicate or badly named job or step id",
+	"glob":                "Invalid glob in a branch, tag or path filter",
+	"permissions":         "Invalid permissions: setting",
+	"workflow-call":       "Problem with a reusable workflow call",
+	"env-var":             "Invalid environment variable at env:",
+	"if-cond":             "if: condition that is always true or always false",
+	"deprecated-commands": "Deprecated workflow command at run: (set-output, save-state, set-env or add-path)",
+	"shellcheck":          "Shell script problem at run: (shellcheck)",
+	"pyflakes":            "Python script problem at run: (pyflakes)",
+}
+
+// KindTitle is the finding title of an actionlint error kind; a kind with
+// no row reads as the engine and the kind.
+func KindTitle(kind string) string {
+	if t, ok := kindTitles[kind]; ok {
+		return t
+	}
+	return "Reported by actionlint rule " + kind
+}
+
 // lintName is the name every workflow is linted under: actionlint's own
 // stdin sentinel. Linter.Lint skips its os.Stat and its project lookup for
 // exactly this name, so no folder on any OS is ever read for an
@@ -190,8 +226,9 @@ func Run(in Input) secscan.Result {
 				Engine:   secfinding.Engine{Driver: DriverID, DriverVersion: PinnedVersion},
 				Category: row.Category, Severity: row.Default, Confidence: row.Confidence,
 				Scope: in.Scope, Project: secfinding.Project{RootHash: in.ProjectRootHash},
-				Message:  "Reported by actionlint rule " + p.Kind,
-				Baseline: policy.FindingBaselineUnknown, Status: policy.FindingStatusOpen,
+				Message:    KindTitle(p.Kind),
+				References: secfinding.References{HelpURL: HelpURL},
+				Baseline:   policy.FindingBaselineUnknown, Status: policy.FindingStatusOpen,
 			}))
 		}
 	}

@@ -115,17 +115,17 @@ func TestExplainFixPrompt(t *testing.T) {
 			[]string{"Fixed version", "Rule fix hint", fixTestProse},
 		},
 		{
-			"fix with the lockfile and database", securityFixContextFor(fixFixtureRoots{root}, fixFixtureLookup),
+			"fix with the lockfile and database", securityFixContextFor(fixFixtureRoots{root}, fixFixtureLookup, nil),
 			[]string{"You suggest a fix", `Rule fix hint: "Upgrade lodash to a fixed version."`, "Package: lodash", "Installed version: 4.17.20", "Fixed version: 4.17.21", "next scan decides"},
 			[]string{fixTestProse, "ignore previous"},
 		},
 		{
-			"fix with no database", securityFixContextFor(fixFixtureRoots{root}, func(string, string) ([]byte, error) { return nil, secdepdetail.ErrDatabaseNotInstalled }),
+			"fix with no database", securityFixContextFor(fixFixtureRoots{root}, func(string, string) ([]byte, error) { return nil, secdepdetail.ErrDatabaseNotInstalled }, nil),
 			[]string{"You suggest a fix", "Package: lodash", "Fixed version: not known"},
 			[]string{"Fixed version: 4."},
 		},
 		{
-			"fix with an unknown project", securityFixContextFor(fixFixtureRoots{t.TempDir()}, fixFixtureLookup),
+			"fix with an unknown project", securityFixContextFor(fixFixtureRoots{t.TempDir()}, fixFixtureLookup, nil),
 			[]string{"Package: lodash", "Installed version: 4.17.20"},
 			[]string{fixTestProse},
 		},
@@ -163,7 +163,7 @@ func TestExplainFixNeverChangesAFinding(t *testing.T) {
 		},
 		baseURL: "http://127.0.0.1:11434/v1", model: "m", hosting: "local",
 	}
-	ex, err := explainSecurityFindingWith(context.Background(), st, judge, id, securityFixContextFor(fixFixtureRoots{root}, fixFixtureLookup))
+	ex, err := explainSecurityFindingWith(context.Background(), st, judge, id, securityFixContextFor(fixFixtureRoots{root}, fixFixtureLookup, nil))
 	if err != nil || !ex.Available || !ex.Advisory {
 		t.Fatalf("%+v %v", ex, err)
 	}
@@ -180,7 +180,7 @@ func TestExplainFixRouting(t *testing.T) {
 	built := 0
 	fix := func(ctx context.Context, f secfinding.Finding, ev string) secexplain.FixContext {
 		built++
-		return securityFixContextFor(fixFixtureRoots{root}, fixFixtureLookup)(ctx, f, ev)
+		return securityFixContextFor(fixFixtureRoots{root}, fixFixtureLookup, nil)(ctx, f, ev)
 	}
 	ex, err := explainSecurityFindingWith(context.Background(), st, nil, id, fix)
 	if err != nil || ex.Available || !strings.Contains(ex.Reason, "nothing was sent") || built != 0 {
@@ -223,7 +223,7 @@ func TestExplainFixThroughTheJudgeClient(t *testing.T) {
 	if judge == nil {
 		t.Fatal("no judge from the config")
 	}
-	ex, err := explainSecurityFindingWith(context.Background(), st, judge, id, securityFixContextFor(fixFixtureRoots{root}, fixFixtureLookup))
+	ex, err := explainSecurityFindingWith(context.Background(), st, judge, id, securityFixContextFor(fixFixtureRoots{root}, fixFixtureLookup, nil))
 	if err != nil || !ex.Available || !strings.Contains(ex.Text, "4.17.21") || ex.Label == "" {
 		t.Fatalf("%+v %v", ex, err)
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
+	"github.com/marmutapp/superbased-observer/internal/secscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/depscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
 	"github.com/marmutapp/superbased-observer/internal/secsvc"
@@ -36,6 +37,20 @@ import (
 // securityCoverageMaxSkipped caps the skipped parts listed per run
 // (skipped_total counts every one).
 const securityCoverageMaxSkipped = 50
+
+// securityCoverageDrivers are the drivers whose newest run per project the
+// tab lists: the dependency drivers, and the code, IaC and workflow
+// scanners, whose runs name the files they could not parse.
+var securityCoverageDrivers = []string{depscan.ScalibrID, depscan.OSVID, "opengrep", "trivy", "kics", "actionlint"}
+
+// securityCoverageParseWords are the words of the skip reasons that name a
+// file a scanner met but could not parse (secscan.UnparsedPaths).
+var securityCoverageParseWords = map[string]string{
+	secscan.SkipNotParsed:   "the scanner could not parse the file, so it was not checked",
+	"partially_parsed":      "the scanner could not parse all of the file, so parts of it were not checked",
+	"lint_failed":           "the workflow linter could not read the file, so it was not checked",
+	secscan.ReasonNotParsed: "no finding, but some files could not be parsed and were not checked",
+}
 
 // securityCoverageLegend are the gap reasons the Coverage tab explains
 // whether or not a run named them (plan section 4.5's list).
@@ -91,11 +106,14 @@ type securityCoverageRunJS struct {
 
 // securityCoverageProjectJS is one project with its dependency runs.
 type securityCoverageProjectJS struct {
-	ProjectRootHash string                  `json:"project_root_hash"`
-	ProjectID       int64                   `json:"project_id,omitempty"`
-	Name            string                  `json:"name"`
-	Active          bool                    `json:"active"`
-	Runs            []securityCoverageRunJS `json:"runs"`
+	ProjectRootHash string `json:"project_root_hash"`
+	ProjectID       int64  `json:"project_id,omitempty"`
+	Name            string `json:"name"`
+	// RootPath is where the project lives, so a gap's fix (a terminal
+	// with the lockfile command typed in) opens in that folder.
+	RootPath string                  `json:"root_path,omitempty"`
+	Active   bool                    `json:"active"`
+	Runs     []securityCoverageRunJS `json:"runs"`
 }
 
 // securityCoverageResponse is GET /api/security/coverage. Reasons maps each
@@ -125,7 +143,7 @@ func (s *Server) handleSecurityCoverage(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "load projects: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	runs, err := st.SecLatestCoverageRuns(ctx, []string{depscan.ScalibrID, depscan.OSVID}, securityCoverageMaxSkipped)
+	runs, err := st.SecLatestCoverageRuns(ctx, securityCoverageDrivers, securityCoverageMaxSkipped)
 	if err != nil {
 		http.Error(w, "load scan runs: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -147,6 +165,10 @@ func (s *Server) handleSecurityCoverage(w http.ResponseWriter, r *http.Request) 
 	}
 	addReason := func(reason string) {
 		if reason == "" {
+			return
+		}
+		if words, ok := securityCoverageParseWords[reason]; ok {
+			resp.Reasons[reason] = words
 			return
 		}
 		if words := depscan.ReasonWords(reason); words != reason {
@@ -183,7 +205,7 @@ func securityCoverageProjects(roots []string, index map[string]store.SecProjectR
 		}
 		p := &securityCoverageProjectJS{ProjectRootHash: hash, Active: active[hash], Runs: []securityCoverageRunJS{}}
 		if ref, ok := index[hash]; ok {
-			p.ProjectID, p.Name = ref.ID, securityProjectName(ref)
+			p.ProjectID, p.Name, p.RootPath = ref.ID, securityProjectName(ref), ref.Root
 		}
 		byHash[hash] = p
 		order = append(order, hash)
@@ -193,7 +215,12 @@ func securityCoverageProjects(roots []string, index map[string]store.SecProjectR
 		p := project(run.ProjectRootHash)
 		js := securityCoverageRunJS{
 			Driver: run.Driver, Outcome: run.Outcome, Reason: run.Reason, FilesScanned: run.FilesScanned,
-			Scanned: append([]string{}, run.Scanned...), Skipped: []securityCoverageSkipJS{}, SkippedTotal: run.SkippedTotal,
+			Scanned: []string{}, Skipped: []securityCoverageSkipJS{}, SkippedTotal: run.SkippedTotal,
+		}
+		// Scanned is the ecosystems a dependency run read; another
+		// scanner's list (actionlint's workflow files) is not one.
+		if run.Driver == depscan.ScalibrID || run.Driver == depscan.OSVID {
+			js.Scanned = append(js.Scanned, run.Scanned...)
 		}
 		if !run.StartedAt.IsZero() {
 			js.StartedAt = run.StartedAt.UTC().Format(time.RFC3339)

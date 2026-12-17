@@ -13,6 +13,7 @@ import {
   isRouteInactive,
   manifestFor,
   parseNotInstalled,
+  runningView,
   setInactiveRoutes,
   stateCopy,
   tileVisible,
@@ -37,6 +38,18 @@ const view: ComponentsView = {
   issues: [],
   restart_note: "",
 };
+
+test("runningView: an opt-in security check nobody selected is not active", () => {
+  const row = (id: string, state: "active" | "absent" = "active") => ({ id, state, reason: "selected", compiled: state === "active", selected: true, in_base: true });
+  const v: ComponentsView = { ...view, active_count: 3, components: [row("security.deps"), row("security.scan.sarif-import"), row("codeintel"), row("security.dast", "absent")] };
+  const st = { wired: true, view: v, started_active: null, pending: [], inactive_routes: [], purgeable: [], security_selected: ["security.deps"] };
+  const got = runningView(st);
+  assert.deepEqual(got?.components.map((r) => r.state), ["active", "available", "active", "absent"]);
+  assert.equal(got?.active_count, 2);
+  // An older daemon, or one with no component service, is taken at its word.
+  assert.equal(runningView({ ...st, security_selected: undefined }), v);
+  assert.equal(runningView({ ...st, wired: false }), v);
+});
 
 test("badgeFor walks its rules in order", () => {
   assert.equal(badgeFor({ id: "codeintel", state: "absent" }, [{ id: "codeintel", change: "deactivate" }]), "not_in_build");

@@ -5,13 +5,21 @@
 # isolation is the labelling harness's to set (attested), never a labeller's; no harness attests it yet, so it
 # stays -, and a measurement whose passes agree on every verdict and reason code is one effective pass.
 batch	side	reviewer	run_agent	packets	ids_sha256	isolation
-batch-001	a	agent:sec-g5-reviewer-a	agent:a53144420ff76e673	30	d5b464c898c6fcee93422e0272c8b5fb48fccd0839cb11463e6d2d7596bf6e5d	-
-batch-001	b	-	-	30	d5b464c898c6fcee93422e0272c8b5fb48fccd0839cb11463e6d2d7596bf6e5d	-
-batch-002	a	agent:sec-g5-reviewer-a	agent:ace4ff31f6806374d	30	057459c21e14f4350de0bd790357af1b3aca3b814415f16eee928321a8237949	-
-batch-002	b	-	-	30	057459c21e14f4350de0bd790357af1b3aca3b814415f16eee928321a8237949	-
-batch-003	a	agent:sec-g5-reviewer-a	agent:a0f5e068704b62143	30	d5ef7350c0013333f86d2200fceb6b76fd05442c003e49d19cba871acd4dace2	-
-batch-003	b	-	-	30	d5ef7350c0013333f86d2200fceb6b76fd05442c003e49d19cba871acd4dace2	-
-batch-004	a	agent:sec-g5-reviewer-a	agent:a69cfe90bfa0a6a88	30	0af551cac58ff5260dab60c3373a31a564535c1e122c9d385f0fc2a5c4437f6c	-
-batch-004	b	-	-	30	0af551cac58ff5260dab60c3373a31a564535c1e122c9d385f0fc2a5c4437f6c	-
-batch-005	a	agent:sec-g5-reviewer-a	agent:aa90c5d240a0c26c4	1	44972ad8b4b09735cec85289bfa55003a8fd22b9a47517fbd5c8f6808285c194	-
-batch-005	b	-	-	1	44972ad8b4b09735cec85289bfa55003a8fd22b9a47517fbd5c8f6808285c194	-
+batch-001	a	agent:sec-s3-reviewer-a	agent:aadb76902790dcb59	60	c8a616fca476e7bf078e635900883e728330a0edf660d9bd7b5fb4ea5f84e97c	-
+batch-001	b	agent:sec-s3-reviewer-b	agent:a1f5d99f96eef8d95	60	c8a616fca476e7bf078e635900883e728330a0edf660d9bd7b5fb4ea5f84e97c	-
+batch-002	a	agent:sec-s3-reviewer-a	agent:a2f10f685e59f1c53	60	09a289ebc3ea86fabc14568de59e76635049197bb8a20608f4295e57d91b1319	-
+batch-002	b	agent:sec-s3-reviewer-b	agent:a320837186d9c7d28	60	09a289ebc3ea86fabc14568de59e76635049197bb8a20608f4295e57d91b1319	-
+batch-003	a	agent:sec-s3-reviewer-a	agent:afbd92d09de46e55c	60	773aa231f528aa3410bb8750e7ae38f922141e311fb4027b9f6da590b098b1d9	-
+batch-003	b	agent:sec-s3-reviewer-b	agent:ae290acc06325895e	60	773aa231f528aa3410bb8750e7ae38f922141e311fb4027b9f6da590b098b1d9	-
+batch-004	a	agent:sec-s3-reviewer-a	agent:abed68a56e3142552	60	2b4dd8b970856fde1f3b335375e167fab7d12365815833dc90406a3bf1948422	-
+batch-004	b	agent:sec-s3-reviewer-b	agent:a66315e685c3ecd12	60	2b4dd8b970856fde1f3b335375e167fab7d12365815833dc90406a3bf1948422	-
+batch-005	a	agent:sec-s3-reviewer-a	agent:ad79781c4bd093839	60	45854dd6b77a8030a69aff3103b62030d8ab8db0fc6ba9826712e6480fa424c4	-
+batch-005	b	agent:sec-s3-reviewer-b	agent:ac52381916dcd60f8	60	45854dd6b77a8030a69aff3103b62030d8ab8db0fc6ba9826712e6480fa424c4	-
+batch-006	a	agent:sec-s3-reviewer-a	agent:ac84e4ac8add43866	60	f557840cc65e23c5f54c8ae39808181e5c469c38f026aa7d947322ece7aa78dc	-
+batch-006	b	agent:sec-s3-reviewer-b	agent:ae3266fabf49dbd42	60	f557840cc65e23c5f54c8ae39808181e5c469c38f026aa7d947322ece7aa78dc	-
+batch-007	a	agent:sec-s3-reviewer-a	agent:aa1f5266766c4c0bf	60	90f8fe309c534c3c7f16841054d0a20a36ce0694778ca0038479012c14a8ea42	-
+batch-007	b	agent:sec-s3-reviewer-b	agent:a3057c816f5018c4b	60	90f8fe309c534c3c7f16841054d0a20a36ce0694778ca0038479012c14a8ea42	-
+batch-008	a	agent:sec-s3-reviewer-a	agent:aade1750387c636ec	60	4d431045c6f08f7852b340f371114fa953324545375132542dc7d44ecc214a50	-
+batch-008	b	agent:sec-s3-reviewer-b	agent:a0f2594781851fa97	60	4d431045c6f08f7852b340f371114fa953324545375132542dc7d44ecc214a50	-
+batch-009	a	agent:sec-s3-reviewer-a	agent:aa50a3f0f38643545	48	d0324a375bb7b942d38990b7e58f2004445c76388d8920ae497a43a37a1177d5	-
+batch-009	b	agent:sec-s3-reviewer-b	agent:aa687a2b5e959d063	48	d0324a375bb7b942d38990b7e58f2004445c76388d8920ae497a43a37a1177d5	-

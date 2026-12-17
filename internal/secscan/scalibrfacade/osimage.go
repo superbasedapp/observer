@@ -25,6 +25,8 @@ import (
 	"github.com/google/osv-scalibr/plugin"
 	"github.com/google/osv-scalibr/purl"
 	"github.com/google/osv-scalibr/stats"
+
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
 )
 
 // osimage.go is the facade's part of route A of phase OS-2 (component
@@ -43,8 +45,11 @@ import (
 //
 //   - Ubuntu LTS: SCALIBR v0.5.3 derives "Ubuntu:24.04" while every OSV
 //     Ubuntu record says "Ubuntu:24.04:LTS", so nothing matched; ":LTS" is
-//     appended to dpkg OSVersionID when os-release VERSION says LTS (never
-//     twice, so an upstream fix makes it a no-op).
+//     appended to dpkg OSVersionID when the release table's row for the
+//     os-release ID and VERSION_ID is an LTS one (never twice, so an
+//     upstream fix makes it a no-op). The table decides, not the text of
+//     VERSION: Ubuntu 26.04 as first released says "26.04 (Resolute
+//     Raccoon)" there and "LTS" only in PRETTY_NAME.
 //   - Red Hat: OSCPEName is kept EMPTY. The stripped per-major-release file
 //     (osvdb's "Red Hat:enterprise_linux:9::" row: baseos, appstream, crb)
 //     makes SCALIBR's base-only ecosystem fallback exact, while a CPE
@@ -118,7 +123,8 @@ func ExtractOS(ctx context.Context, root string, opts OSExtractOptions) (*Invent
 
 // repairOS applies the two metadata repairs (file comment).
 func repairOS(release map[string]string, pkgs []*extractor.Package) {
-	lts := strings.Contains(release["VERSION"], "LTS")
+	row, known := osvdb.ReleaseFor(release["ID"], release["VERSION_ID"])
+	lts := known && strings.HasSuffix(row.Label(), ":LTS")
 	for _, p := range pkgs {
 		switch md := p.Metadata.(type) {
 		case *dpkgmeta.Metadata:
@@ -224,10 +230,19 @@ func MatchOS(ctx context.Context, inv *Inventory, req OSMatchRequest, opts Match
 		canary = c
 		sub.Packages = append(sub.Packages, canary)
 	}
+	var probe *extractor.Package
+	if req.Probe != nil && req.ProbeID != "" {
+		p, err := osCanaryPackage(*req.Probe, im.release)
+		if err != nil {
+			return MatchResult{}, err
+		}
+		probe = p
+		sub.Packages = append(sub.Packages, probe)
+	}
 	if len(sub.Packages) == 0 {
 		return MatchResult{}, nil
 	}
-	return runEnrich(ctx, &sub, canary, index, opts)
+	return runEnrich(ctx, &sub, canary, probe, req.ProbeID, index, opts)
 }
 
 // OSRelease returns the os-release the image inventory was extracted with.
@@ -240,4 +255,17 @@ func OSRelease(inv *Inventory) map[string]string {
 		return out
 	}
 	return nil
+}
+
+// osSourceName is the name an OS advisory names a package by: the dpkg
+// source or the apk origin ("" for rpm and any other package, whose
+// advisories use the binary name).
+func osSourceName(pkg *extractor.Package) string {
+	switch m := pkg.Metadata.(type) {
+	case *dpkgmeta.Metadata:
+		return m.SourceName
+	case *apkmeta.Metadata:
+		return m.OriginName
+	}
+	return ""
 }

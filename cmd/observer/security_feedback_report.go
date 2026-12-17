@@ -72,7 +72,7 @@ func newSecurityReportCmd() *cobra.Command {
 		Use:   "report",
 		Short: "Show which of Observer's controls address the framework ids of the security plan (read-only)",
 		Long: "A node-local coverage report: for OWASP Agentic Top 10 2026 (ASI02, ASI04, ASI05),\n" +
-			"OWASP LLM Top 10 2026 (LLM03) and MITRE ATLAS v2026.09 (AML.T0081, AML.T0083, AML.M0029,\n" +
+			"OWASP LLM Top 10 2026 (LLM04:2026, Supply Chain) and MITRE ATLAS v2026.09 (AML.T0081, AML.T0083, AML.M0029,\n" +
 			"AML.M0030), which Observer controls address the id and whether they are built into this\n" +
 			"binary and selected here. The mapping is Observer's own, in its own words; it is not the\n" +
 			"frameworks' text and not a compliance claim. It reads the config only and runs nothing.",

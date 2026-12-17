@@ -1,6 +1,9 @@
 package telemetrygate
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestDecide is one case per table row, plus the cases the release ruling
 // names (default on unsigned, never default-on signed in, notice first).
@@ -74,19 +77,87 @@ func TestDecide(t *testing.T) {
 			if d.On != tc.on || d.Tier != tc.tier || d.Rule != tc.rule {
 				t.Fatalf("Decide(%+v) = %+v, want on=%v tier=%s rule=%s", tc.f, d, tc.on, tc.tier, tc.rule)
 			}
-			if d.Rule.Text() == "" {
+			if d.Rule.Text(true) == "" || d.Rule.Text(false) == "" {
 				t.Fatalf("rule %s has no text", d.Rule)
 			}
 		})
 	}
 }
 
-// TestEveryRuleHasText keeps the table and its words in step.
+// TestEveryRuleHasText keeps the table and its words in step, for a reader
+// with a dashboard and one without.
 func TestEveryRuleHasText(t *testing.T) {
 	for _, r := range rows {
-		if r.rule.Text() == "" {
-			t.Errorf("rule %s has no text", r.rule)
+		for _, dashboard := range []bool{true, false} {
+			if r.rule.Text(dashboard) == "" {
+				t.Errorf("rule %s has no text (dashboard %v)", r.rule, dashboard)
+			}
 		}
+	}
+}
+
+// TestRuleTextFollowsTheDashboard pins the build- and mode-aware words
+// (headless plan phase 1): for a reader a dashboard serves, a rule names the
+// dashboard's place beside its CLI step, as before; for one no dashboard
+// serves (a build without it, a daemon started with --no-dashboard) it
+// names the CLI step alone and nothing else changes.
+func TestRuleTextFollowsTheDashboard(t *testing.T) {
+	dashboardPlace := []string{"dashboard", "Settings, Account"}
+	tests := []struct {
+		rule Rule
+		// place is the dashboard's place the text names when a dashboard
+		// serves the reader ("" when the rule names none).
+		place string
+		// cli is the step both forms name.
+		cli string
+	}{
+		{RuleKillSwitch, "", "OBSERVER_TELEMETRY"},
+		{RuleLoopDisabled, "", "[telemetry] enabled = false"},
+		{RuleTierOff, "", "consent tier is off"},
+		{RuleAboveDefault, "the switch in Settings, Account", "observer telemetry consent deep or enrichment"},
+		{RuleSignedInNoConsent, "the switch in Settings, Account", "observer telemetry consent baseline"},
+		{RuleSignInUnknown, "the switch in Settings, Account", "observer telemetry consent baseline"},
+		{RuleNoticePending, "open the dashboard", "run observer telemetry consent with the tier you want; observer telemetry consent off turns it off"},
+		{RuleStoppedByServer, "", "change the consent or the config"},
+		{RulePausedByServer, "", "resumes on its own"},
+		{RuleOnByConsent, "", "you turned it on"},
+		{RuleOnByDefault, "", "observer telemetry consent off"},
+	}
+	if len(tests) != len(rows) {
+		t.Fatalf("%d cases for %d rules: add the new rule here", len(tests), len(rows))
+	}
+	for _, tc := range tests {
+		t.Run(string(tc.rule), func(t *testing.T) {
+			with, without := tc.rule.Text(true), tc.rule.Text(false)
+			for _, text := range []string{with, without} {
+				if !strings.Contains(text, tc.cli) {
+					t.Errorf("text does not name %q: %q", tc.cli, text)
+				}
+			}
+			for _, p := range dashboardPlace {
+				if strings.Contains(without, p) {
+					t.Errorf("text for a reader without a dashboard names %q: %q", p, without)
+				}
+			}
+			if tc.place == "" {
+				if with != without {
+					t.Errorf("a rule that names no dashboard place changed: %q, %q", with, without)
+				}
+				return
+			}
+			if !strings.Contains(with, tc.place) {
+				t.Errorf("text for a reader with a dashboard lost %q: %q", tc.place, with)
+			}
+		})
+	}
+	// The notice row keeps its words byte for byte where a dashboard serves.
+	const notice = "waiting: nothing is collected or sent until this version's notice has been shown to you, even if you turned telemetry on before (start the daemon in a terminal, open the dashboard, or run observer telemetry consent with the tier you want; observer telemetry consent off turns it off)"
+	if got := RuleNoticePending.Text(true); got != notice {
+		t.Errorf("notice row with a dashboard = %q, want %q", got, notice)
+	}
+	const noticeCLI = "waiting: nothing is collected or sent until this version's notice has been shown to you, even if you turned telemetry on before (start the daemon in a terminal, or run observer telemetry consent with the tier you want; observer telemetry consent off turns it off)"
+	if got := RuleNoticePending.Text(false); got != noticeCLI {
+		t.Errorf("notice row without a dashboard = %q, want %q", got, noticeCLI)
 	}
 }
 

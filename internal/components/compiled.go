@@ -43,15 +43,31 @@ func Omitted() []string {
 	return out
 }
 
+// pagesInBuildLocked reports whether this binary has the dashboard's pages:
+// neither the dashboard (ui.dashboard, lane MP-L1M) nor its web app
+// (ui.webapp, headless phase 2; the API stays) is compiled out. Hold omitMu.
+func pagesInBuildLocked() bool {
+	return !omitted["ui.dashboard"] && !omitted["ui.webapp"]
+}
+
+// PagesInBuild reports whether this binary has the dashboard's pages, so
+// advice built outside cmd/observer can name a page only when it exists
+// (L-495 part 8).
+func PagesInBuild() bool {
+	omitMu.Lock()
+	defer omitMu.Unlock()
+	return pagesInBuildLocked()
+}
+
 // SettingsHint names where a person changes the component selection: the
 // dashboard's Settings > Components page, or, in a binary built without
-// the dashboard (ui.dashboard omitted, lane MP-L1M), the CLI that does the
-// same thing. Refusal and skip messages use it so they never point at a
+// the dashboard or its web app (L-495 part 8), the CLI that does the same
+// thing. Refusal and skip messages use it so they never point at a
 // page this build does not have (D-514).
 func SettingsHint() string {
 	omitMu.Lock()
 	defer omitMu.Unlock()
-	if omitted["ui.dashboard"] {
+	if !pagesInBuildLocked() {
 		return "`observer components status`"
 	}
 	return "Settings > Components"
@@ -66,7 +82,7 @@ func SettingsHint() string {
 func WhereToChange(cli string) string {
 	omitMu.Lock()
 	defer omitMu.Unlock()
-	if omitted["ui.dashboard"] {
+	if !pagesInBuildLocked() {
 		return "with " + cli
 	}
 	return "in Settings > Components or with " + cli

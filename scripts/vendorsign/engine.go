@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/secengine"
+	"github.com/marmutapp/superbased-observer/internal/seciac"
 	"github.com/marmutapp/superbased-observer/internal/update/content"
 )
 
@@ -36,6 +38,10 @@ type engineOptions struct {
 	Revoked         []content.Revocation
 	Revocation      bool
 	Key             ed25519.PrivateKey
+	// ManifestOnly skips the check that every entry's bytes sit beside the
+	// manifest (<out>/security.engine/<name>, where `secengine fetch` puts
+	// them and where the feed serves them from).
+	ManifestOnly bool
 }
 
 func runEngine(args []string, out *os.File) error {
@@ -47,6 +53,7 @@ func runEngine(args []string, out *os.File) error {
 	days := fsx.Int("valid-days", 90, "validity in days")
 	revocation := fsx.Bool("revocation", false, "the manifest withdraws digests (exempt from the every-platform rule; needs -revoke)")
 	allowUnpinned := fsx.Bool("allow-unpinned-key", false, "sign with a key this tree's agents do not accept (rotation step 4 only)")
+	manifestOnly := fsx.Bool("manifest-only", false, "do not require each entry's bytes beside the manifest (<out>/security.engine/<name>)")
 	var revoked revokeFlags
 	fsx.Var(&revoked, "revoke", "a sha256 digest the manifest revokes (repeatable)")
 	if err := fsx.Parse(args); err != nil {
@@ -73,7 +80,7 @@ func runEngine(args []string, out *os.File) error {
 	m, err := buildEngineManifest(engineOptions{
 		Entries: fsx.Args(), Out: *outDir, ManifestVersion: *version, Epoch: *epoch,
 		Issued: time.Now().UTC(), Validity: time.Duration(*days) * 24 * time.Hour,
-		Revoked: rev, Revocation: *revocation, Key: priv,
+		Revoked: rev, Revocation: *revocation, Key: priv, ManifestOnly: *manifestOnly,
 	})
 	if err != nil {
 		return err
@@ -108,6 +115,29 @@ func buildEngineManifest(o engineOptions) (content.Manifest, error) {
 	if _, err := secengine.FromManifest(m); err != nil {
 		return content.Manifest{}, fmt.Errorf("vendorsign engine: refusing to sign: %w", err)
 	}
+	if !o.Revocation {
+		if err := seciac.CheckReleaseSet(m, seciac.Trivy); err != nil {
+			return content.Manifest{}, fmt.Errorf("vendorsign engine: refusing to sign: %w", err)
+		}
+	}
+	if _, err := seciac.FromManifest(m, seciac.Trivy); err != nil {
+		return content.Manifest{}, fmt.Errorf("vendorsign engine: refusing to sign: %w", err)
+	}
+	dir := filepath.Join(o.Out, string(content.Engine))
+	if !o.ManifestOnly {
+		for _, e := range m.Entries {
+			if content.IsRevoked(m, e.SHA256) {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(dir, e.Name)) //nolint:gosec // G304: the entry's own name in the operator's feed directory
+			if err != nil {
+				return content.Manifest{}, fmt.Errorf("vendorsign engine: refusing to sign: %s is not beside the manifest (run secengine fetch -out %s, or pass -manifest-only): %w", e.Name, o.Out, err)
+			}
+			if err := content.CheckArtifact(e, b); err != nil {
+				return content.Manifest{}, fmt.Errorf("vendorsign engine: refusing to sign: %s beside the manifest: %w", e.Name, err)
+			}
+		}
+	}
 	env, err := content.Sign(m, o.Key)
 	if err != nil {
 		return content.Manifest{}, fmt.Errorf("vendorsign engine: %w", err)
@@ -116,12 +146,35 @@ func buildEngineManifest(o engineOptions) (content.Manifest, error) {
 	if err != nil {
 		return content.Manifest{}, err
 	}
-	dir := filepath.Join(o.Out, string(content.Engine))
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301: public feed artifacts
 		return content.Manifest{}, fmt.Errorf("vendorsign engine: %w", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0o644); err != nil { //nolint:gosec // public feed artifacts
 		return content.Manifest{}, fmt.Errorf("vendorsign engine: %w", err)
 	}
+	if err := writeEngineNotices(dir, m); err != nil {
+		return content.Manifest{}, err
+	}
 	return m, nil
+}
+
+// writeEngineNotices writes, beside the manifest, Opengrep's LGPL-2.1 text
+// and a source link per pinned binary: the binaries are mirrored
+// unmodified, and the notices travel with them (lane S1a).
+func writeEngineNotices(dir string, m content.Manifest) error {
+	pins, err := secengine.FromManifest(m)
+	if err != nil || len(pins.Pins) == 0 {
+		return err
+	}
+	var src strings.Builder
+	for _, p := range pins.Pins {
+		src.WriteString(secengine.SourceNotice(p))
+		src.WriteString("\n")
+	}
+	for name, body := range map[string][]byte{secengine.LicenceFile: secengine.LicenceText(), secengine.SourceFile: []byte(src.String())} {
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil { //nolint:gosec // public feed artifacts
+			return fmt.Errorf("vendorsign engine: %w", err)
+		}
+	}
+	return nil
 }

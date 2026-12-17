@@ -3,7 +3,8 @@ import { Copy, FileDown } from "lucide-react";
 import { Button, TooltipSpan } from "@/components/primitives";
 import { HelpInd } from "@/components/HelpInd";
 import { useMediaQuery } from "@/lib/useMediaQuery";
-import { observerWrote, type AssessModelResponse } from "@/lib/secAssessModel";
+import { type AssessModelResponse } from "@/lib/secAssessModel";
+import { makerOf } from "@/lib/secAssessMaker";
 import type { AssessRun } from "@/lib/secAssess";
 import {
   EXPORT_DOWNLOADS,
@@ -61,7 +62,7 @@ export function exportItems(data: AssessModelResponse): ExportItem[] {
     items.push({
       id: "model",
       label: "Copy checked model",
-      description: observerWrote(data?.record?.contract)
+      description: makerOf(data?.maker, data?.record?.contract) === "observer"
         ? "The checked result as shown here, as JSON, with recognised secrets hidden while hiding is on."
         : "The checked copy as Observer shows it, as JSON, with recognised secrets hidden while hiding is on. It is not the agent's file as written.",
       text: () => JSON.stringify(model, null, 2),
@@ -195,12 +196,12 @@ export function ExportMenu({
           )}
           {items.length > 0 && (
             <p className="m-0 basis-full text-[11px] text-fg-3" data-testid="assess-export-note">
-              {observerWrote(data?.record?.contract) ? EXPORT_NOTE_OBSERVER : EXPORT_NOTE}
+              {makerOf(data?.maker, data?.record?.contract) === "observer" ? EXPORT_NOTE_OBSERVER : EXPORT_NOTE}
             </p>
           )}
           {canDownload && (
             <p className="m-0 basis-full text-[11px] text-fg-3" data-testid="assess-export-download-note">
-              {observerWrote(data?.record?.contract) ? EXPORT_DOWNLOAD_NOTE_OBSERVER : EXPORT_DOWNLOAD_NOTE}
+              {makerOf(data?.maker, data?.record?.contract) === "observer" ? EXPORT_DOWNLOAD_NOTE_OBSERVER : EXPORT_DOWNLOAD_NOTE}
               <HelpInd id="card.code_security_assess_export" />
             </p>
           )}

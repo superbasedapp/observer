@@ -8,6 +8,7 @@
     {"name": "Terminals", "path": "/terminals", "parent": "Sidebar", "purpose": "Start a coding agent or a shell in a dashboard terminal, join running sessions, and set launch, sandbox and remote-system options."},
     {"name": "Security", "path": "/security", "parent": "Sidebar", "purpose": "The guard's verdicts on your agents' actions: what was flagged or blocked, MCP pins, the enforcement mode and the audit chain."},
     {"name": "Code security", "path": "/code-security", "parent": "Sidebar", "purpose": "Vulnerabilities, secrets and risky packages found in your projects, with fixes you can hand to an agent."},
+    {"name": "Infrastructure security", "path": "/infrastructure-security", "parent": "Sidebar", "purpose": "Old operating system packages on the hosts you scan (this machine, a server over SSH, or files collected from a host), plus checks of your cloud accounts and your own domains (both beta)."},
     {"name": "Analysis", "path": "/analysis", "parent": "Advanced > Insights", "purpose": "Spending insights for the chosen window: headline numbers, the daily trend, top movers and task rollups."},
     {"name": "Actions", "path": "/actions", "parent": "Advanced > Insights", "purpose": "Every recorded tool call (reads, edits, commands, searches), filterable by type."},
     {"name": "Projects", "path": "/projects", "parent": "Advanced > Insights", "purpose": "Per project: spend, commits, AI and human lines, and whether prompts turned into committed work."},

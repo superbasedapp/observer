@@ -103,6 +103,7 @@ type securityVerifyOpts struct {
 	repo, base, head     string
 	policyFile, baseFile string
 	sarif                string
+	codeQuality          string
 	installIndex         string
 	keys                 string
 	provenanceJSON       string
@@ -111,6 +112,8 @@ type securityVerifyOpts struct {
 	orgKey, orgID        string
 	minPolicyVersion     int64
 	upload               verifyUploadOpts // --upload (security_verify_upload.go)
+	// The scan engines (security_verify_engines.go).
+	engines verifyEngineOpts
 }
 
 // newSecurityVerifyCmd builds `observer security verify`.
@@ -155,9 +158,14 @@ records themselves come from the org's signed documents, which
 	f.StringVar(&o.policyFile, "policy", "", "policy file OUTSIDE the repository under test (the protected checkout)")
 	f.StringVar(&o.baseFile, "policy-from-base", "", "read the policy from this path at the BASE commit (advisory setups only)")
 	f.StringVar(&o.sarif, "sarif", "", "write SARIF 2.1.0 to this file")
+	f.StringVar(&o.codeQuality, "codequality", "", "write a GitLab Code Quality report to this file (shown in a merge request on every GitLab tier)")
 	f.StringVar(&o.installIndex, "install-index", "", "a signed install index directory (the content channel layout, outside the repository under test) for the install_index detector")
 	f.StringVar(&o.keys, "keys", "", "a keys file (outside the repository under test) to check the commits' signed AI change records against; fetch refs/notes/observer first")
 	f.StringVar(&o.provenanceJSON, "provenance-json", "", "write the change record outcomes and the squash statement as JSON to this file")
+	f.StringVar(&o.engines.driverDir, "driver-dir", "", "a directory OUTSIDE the repository under test holding the scan engines 'verify fetch' downloaded (opengrep, trivy): each runs on the changed files at the base and the head, and only its new findings count")
+	f.DurationVar(&o.engines.timeout, "engine-timeout", verifyEngineTimeoutDefault, "the most one engine run may take")
+	f.Int64Var(&o.engines.fileCap, "engine-max-file-bytes", verifyEngineFileCapDefault, "the largest file an engine is given; a larger changed file leaves the engine not checked")
+	f.Int64Var(&o.engines.totalCap, "engine-max-bytes", verifyEngineTotalCapDefault, "the most bytes of files one engine run is given; past it the engine is not checked")
 	addVerifyOrgFlags(f, &o)
 	addVerifyUploadFlags(f, &o.upload)
 	cmd.AddCommand(newSecurityVerifyTemplateCmd(), newSecurityVerifyCommitsCmd(), newSecurityVerifyFetchCmd())
@@ -220,11 +228,12 @@ func runSecurityVerify(ctx context.Context, stdout, stderr io.Writer, o security
 		return verifyFail(stderr, "policy: %v", err)
 	}
 
+	pol = secverify.RequireSuppliedEngines(pol, o.engines.driverDir != "", verifyEnginesCannotRun()...)
 	req := secverify.Request{Policy: pol, Base: base, Head: head}
+	if msg := verifyOutsideRepoRefusal(root, o); msg != "" {
+		return verifyFail(stderr, "%s", msg)
+	}
 	if o.installIndex != "" {
-		if inside, ierr := pathInside(root, o.installIndex); ierr != nil || inside {
-			return verifyFail(stderr, "--install-index must be outside the repository under test")
-		}
 		dc, derr := verifyDependencyCheck(o.installIndex)
 		if derr != nil {
 			return verifyFail(stderr, "install index: %v", derr)
@@ -250,6 +259,7 @@ func runSecurityVerify(ctx context.Context, stdout, stderr io.Writer, o security
 		}
 	}
 	req.NameStatus, req.Patch, req.Truncated = ns, patch, nsOver || patchOver
+	req.Engines = verifyEngines(ctx, stderr, root, base, head, req, o.engines)
 	// The ci_workflow detector reads a changed workflow whole as it is at
 	// head: the raw blob (cat-file applies no textconv or filter), capped
 	// one byte past the workflow rules' cap so "over" is reported, never
@@ -260,20 +270,8 @@ func runSecurityVerify(ctx context.Context, stdout, stderr io.Writer, o security
 	}
 
 	rep := secverify.Verify(ctx, req, nil)
-	if o.sarif != "" {
-		var buf bytes.Buffer
-		toolVersion := ""
-		if verifyTagRE.MatchString(version) {
-			// A development build's "dev" is not a version code scanning
-			// should record.
-			toolVersion = version
-		}
-		if err := secverify.WriteSARIF(&buf, rep, filepath.ToSlash(root), toolVersion); err != nil {
-			return verifyFail(stderr, "SARIF: %v", err)
-		}
-		if err := os.WriteFile(o.sarif, buf.Bytes(), 0o600); err != nil {
-			return verifyFail(stderr, "write SARIF: %v", err)
-		}
+	if err := writeVerifyReports(stderr, rep, root, o); err != nil {
+		return err
 	}
 	if err := writeVerifyProvenanceJSON(o.provenanceJSON, rep.Provenance); err != nil {
 		return verifyFail(stderr, "write the change record outcomes: %v", err)
@@ -371,6 +369,8 @@ func newSecurityVerifyTemplateCmd() *cobra.Command {
 	if v := strings.TrimSpace(version); verifyTagRE.MatchString(v) {
 		p.Version = v
 	}
+	var gitlab bool
+	gl := secverify.ExampleGitLabParams("")
 	cmd := &cobra.Command{
 		Use:   "template --sha256 <archive digest> --policy-repo <owner/repo> --policy-ref <commit>",
 		Short: "Print the protected required-workflow template for CI verify",
@@ -378,10 +378,30 @@ func newSecurityVerifyTemplateCmd() *cobra.Command {
 required workflow. Put it in a separate, protected repository together with the
 policy file and require it with an organization ruleset; copied into the
 repository under test it is advisory only. --sha256 is the SHA-256 of
-observer-<version>-linux-x64.tar.gz from the release's SHA256SUMS.`,
+observer-<version>-linux-x64.tar.gz from the release's SHA256SUMS.
+
+With --gitlab it prints the GitLab CI template instead (--policy-project in
+place of --policy-repo, --image for the jobs' container image): it binds only
+from a pipeline execution policy (Ultimate) or from a CI/CD configuration file
+kept in a protected project, and GitLab blocks the merge on its failed job
+where the project requires passing pipelines. Org mode is GitHub only.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			out, err := secverify.RenderWorkflow(p)
+			var out string
+			var err error
+			if gitlab {
+				if p.OrgURL != "" || p.OrgID != "" || p.OrgKey != "" || p.ResultUpload || cmd.Flags().Changed("policy-repo") {
+					return errors.New("--gitlab takes --policy-project; org mode, --result-upload and --policy-repo are GitHub only")
+				}
+				gl.Version, gl.ArchiveSHA256, gl.VendorKey, gl.ReleaseBaseURL = p.Version, p.ArchiveSHA256, p.VendorKey, p.ReleaseBaseURL
+				gl.PolicyRef, gl.PolicyPath, gl.KeysPath = p.PolicyRef, p.PolicyPath, p.KeysPath
+				out, err = secverify.RenderGitLabCI(gl)
+			} else {
+				if cmd.Flags().Changed("policy-project") || cmd.Flags().Changed("image") {
+					return errors.New("--policy-project and --image need --gitlab")
+				}
+				out, err = secverify.RenderWorkflow(p)
+			}
 			if err != nil {
 				return err
 			}
@@ -390,6 +410,9 @@ observer-<version>-linux-x64.tar.gz from the release's SHA256SUMS.`,
 		},
 	}
 	f := cmd.Flags()
+	f.BoolVar(&gitlab, "gitlab", false, "print the GitLab CI template instead of the GitHub workflow")
+	f.StringVar(&gl.PolicyProject, "policy-project", gl.PolicyProject, "GitLab: the protected project (group/project) holding the policy and keys files")
+	f.StringVar(&gl.Image, "image", gl.Image, "GitLab: the jobs' container image (git, curl, openssl 3, util-linux); pin it by digest")
 	f.StringVar(&p.Version, "version", p.Version, "observer release tag to pin")
 	f.StringVar(&p.ArchiveSHA256, "sha256", p.ArchiveSHA256, "SHA-256 of the linux-x64 full archive (from SHA256SUMS)")
 	f.StringVar(&p.PolicyRepository, "policy-repo", p.PolicyRepository, "the protected repository (owner/repo) holding the workflow and policy")
@@ -528,22 +551,58 @@ func verifyArgsRefusal(o securityVerifyOpts) string {
 	if why := verifyOrgArgsRefusal(o); why != "" {
 		return why
 	}
+	if o.engines.driverDir != "" && (o.engines.timeout <= 0 || o.engines.fileCap <= 0 || o.engines.totalCap <= 0) {
+		return "--engine-timeout, --engine-max-file-bytes and --engine-max-bytes must be above zero"
+	}
 	for _, a := range [][2]string{
 		{"--repo", o.repo},
 		{"--policy", o.policyFile},
 		{"--policy-from-base", o.baseFile},
 		{"--sarif", o.sarif},
+		{"--codequality", o.codeQuality},
 		{"--install-index", o.installIndex},
 		{"--keys", o.keys},
 		{"--provenance-json", o.provenanceJSON},
 		{"--org-policy", o.orgPolicy},
 		{"--org-lookup", o.orgLookup},
+		{"--driver-dir", o.engines.driverDir},
 	} {
 		if why := secverify.PathArgRefusal(a[0], a[1], runtime.GOOS == "windows"); why != "" {
 			return why
 		}
 	}
 	return ""
+}
+
+// writeVerifyReports writes the SARIF and the GitLab Code Quality reports
+// the flags ask for. A report that cannot be written makes the run
+// unknown.
+func writeVerifyReports(stderr io.Writer, rep secverify.Report, root string, o securityVerifyOpts) error {
+	if o.sarif != "" {
+		var buf bytes.Buffer
+		toolVersion := ""
+		if verifyTagRE.MatchString(version) {
+			// A development build's "dev" is not a version code scanning
+			// should record.
+			toolVersion = version
+		}
+		if err := secverify.WriteSARIF(&buf, rep, filepath.ToSlash(root), toolVersion); err != nil {
+			return verifyFail(stderr, "SARIF: %v", err)
+		}
+		if err := os.WriteFile(o.sarif, buf.Bytes(), 0o600); err != nil {
+			return verifyFail(stderr, "write SARIF: %v", err)
+		}
+	}
+	if o.codeQuality != "" {
+		var buf bytes.Buffer
+		if err := secverify.WriteCodeQuality(&buf, rep, filepath.ToSlash(root)); err != nil {
+			return verifyFail(stderr, "Code Quality report: %v", err)
+		}
+		if err := os.WriteFile(o.codeQuality, buf.Bytes(), 0o600); err != nil {
+			return verifyFail(stderr, "write the Code Quality report: %v", err)
+		}
+	}
+	return nil
 }
 
 // writeVerifyProvenanceJSON writes the change record outcomes and the

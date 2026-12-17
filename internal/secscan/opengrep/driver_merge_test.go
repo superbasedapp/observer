@@ -261,7 +261,7 @@ func TestUnreadableRecordIsUnverified(t *testing.T) {
 // remembered by the scan that saw it, and a manifest of revocations only (a
 // stale one) still refuses.
 func TestRevocationsOutliveTheManifest(t *testing.T) {
-	pin, _ := secengine.CompiledPin("linux", "amd64")
+	pin := pin130(t)
 	f := newFake(t)
 	st := &memState{}
 	ex := &extruntest.Executor{}

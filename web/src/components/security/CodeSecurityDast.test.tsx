@@ -91,3 +91,26 @@ test("dastErrorText reads the route's JSON refusal", () => {
   assert.equal(dastErrorText(500, "boom\n"), "boom");
   assert.equal(dastErrorText(502, ""), "HTTP 502");
 });
+
+test("while the projects load the card says so, never that there are none", () => {
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <DastCardView
+        state={accepted}
+        projects={[]}
+        loading
+        project=""
+        onProject={() => {}}
+        candidates={candidates}
+        lastRuns={[]}
+        busy={false}
+        result={null}
+        error={null}
+        onAccept={() => {}}
+        onRun={() => {}}
+      />
+    </MemoryRouter>,
+  );
+  assert.match(html, /Loading projects/);
+  assert.doesNotMatch(html, /No projects yet/);
+});

@@ -251,7 +251,9 @@ type SecAssessEvent struct {
 // size (a dashboard test measures its worst case against this, with the
 // longest value of every key). A line past it loses its tail, which is where
 // the relaxations are, so the cap is sized to the worst case, not the usual one.
-const SecAssessDetailMax = 1280
+// It was 1280 until the live recording added its two settings (lane A3), which
+// took the worst case to 1307.
+const SecAssessDetailMax = 1408
 
 // secAssessReasonMaxRunes is the most runes the stored Reason of an audit row
 // keeps: the Detail plus the words before it ("security assessment validated: "
@@ -297,4 +299,137 @@ func (s *Store) RecordSecAssessEvent(ctx context.Context, e SecAssessEvent) erro
 		return fmt.Errorf("store.RecordSecAssessEvent: %w", err)
 	}
 	return nil
+}
+
+// SecAssessSessionIn is the id of the first session of tool in the project at
+// root (the project's folder) that started between from and to, or "" when none
+// did, so the run list can say whether an agent that ended without a result had
+// a session recorded (and link it) or never got far enough to have one. An
+// empty tool or root answers "" and never drops the project filter: a session of
+// another project is no answer. datetime() bridges the timestamp formats the
+// corpus mixes, as CandidateTargetSessions does.
+func (s *Store) SecAssessSessionIn(ctx context.Context, tool, root string, from, to time.Time) (string, error) {
+	if tool == "" || root == "" || from.IsZero() || to.Before(from) {
+		return "", nil
+	}
+	var id string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT s.id
+		   FROM sessions s
+		   JOIN projects p ON p.id = s.project_id
+		  WHERE s.tool = ? AND p.root_path = ?
+		    AND datetime(s.started_at) >= datetime(?)
+		    AND datetime(s.started_at) <= datetime(?)
+		  ORDER BY s.started_at ASC, s.id ASC
+		  LIMIT 1`,
+		tool, root, timestamp(from), timestamp(to)).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store.SecAssessSessionIn: %w", err)
+	}
+	return id, nil
+}
+
+// SecAssessTurn is one stored API turn of an agent run's sessions, as plain
+// values: the model that answered, the provider's stop reason, the response
+// status and the provider's own words for a failed turn (already scrubbed when
+// the proxy stored them). It is the input of secassess.ReadModelUse; this
+// package does not import the assessment module, so the dashboard converts.
+type SecAssessTurn struct {
+	Model        string
+	StopReason   string
+	HTTPStatus   int
+	ErrorClass   string
+	ErrorMessage string
+}
+
+// SecAssessEffort is how many recorded actions of an agent run's sessions carry
+// one effort level (actions.metadata $.effort_level).
+type SecAssessEffort struct {
+	Level   string
+	Actions int
+}
+
+// secAssessTurnsSQL and secAssessEffortsSQL read the turns and the effort
+// levels of the sessions of one tool in one project that began in a window. The
+// four arguments are the tool, the project's folder and the window's two ends.
+// The turns are bounded: a run past 50000 turns reads its first 50000 (time
+// order, which is where a provider stop shows) and an error message is cut to
+// 512 characters (a stop's words come first). json_valid sits inside the CASE
+// because SQLite does not order the tests of a WHERE, and one malformed metadata
+// value must not fail the whole reading.
+const (
+	secAssessTurnsSQL = `SELECT COALESCE(t.model,''), COALESCE(t.stop_reason,''), COALESCE(t.http_status,0), COALESCE(t.error_class,''),
+	        substr(COALESCE(t.error_message,''), 1, 512)
+	   FROM api_turns t
+	   JOIN sessions s ON s.id = t.session_id
+	   JOIN projects p ON p.id = s.project_id
+	  WHERE s.tool = ? AND p.root_path = ?
+	    AND datetime(s.started_at) >= datetime(?)
+	    AND datetime(s.started_at) <= datetime(?)
+	  ORDER BY t.timestamp, t.id
+	  LIMIT 50000`
+	secAssessEffortsSQL = `SELECT lvl, COUNT(*) FROM (
+	   SELECT CASE WHEN json_valid(a.metadata) THEN CAST(json_extract(a.metadata,'$.effort_level') AS TEXT) END AS lvl
+	     FROM actions a
+	     JOIN sessions s ON s.id = a.session_id
+	     JOIN projects p ON p.id = s.project_id
+	    WHERE s.tool = ? AND p.root_path = ?
+	      AND datetime(s.started_at) >= datetime(?)
+	      AND datetime(s.started_at) <= datetime(?)
+	 ) WHERE lvl IS NOT NULL AND lvl <> ''
+	 GROUP BY lvl ORDER BY COUNT(*) DESC, lvl`
+)
+
+// SecAssessRunTurns reads what Observer recorded of the sessions an agent run
+// made: the API turns, in time order, and the effort levels on the sessions'
+// actions, most actions first. A session belongs to the run when it is of tool
+// in the project at root (the project's folder) and began between from and to,
+// the same window SecAssessSessionIn uses, so a session of another tool or
+// project, or one that began before the run or after it ended, is never read.
+// An empty tool or root, or a window that ends before it begins, reads nothing.
+// A session of the same tool the developer started in that project during the
+// window cannot be told apart and is read too; the caller says so where it
+// shows the result. A node with no turns or no effort answers empty slices, not
+// an error. datetime() bridges the timestamp formats the corpus mixes.
+func (s *Store) SecAssessRunTurns(ctx context.Context, tool, root string, from, to time.Time) ([]SecAssessTurn, []SecAssessEffort, error) {
+	if tool == "" || root == "" || from.IsZero() || to.Before(from) {
+		return nil, nil, nil
+	}
+	args := []any{tool, root, timestamp(from), timestamp(to)}
+	rows, err := s.db.QueryContext(ctx, secAssessTurnsSQL, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store.SecAssessRunTurns: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var turns []SecAssessTurn
+	for rows.Next() {
+		var t SecAssessTurn
+		if err := rows.Scan(&t.Model, &t.StopReason, &t.HTTPStatus, &t.ErrorClass, &t.ErrorMessage); err != nil {
+			return nil, nil, fmt.Errorf("store.SecAssessRunTurns: %w", err)
+		}
+		turns = append(turns, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("store.SecAssessRunTurns: %w", err)
+	}
+	erows, err := s.db.QueryContext(ctx, secAssessEffortsSQL, args...)
+	if err != nil {
+		return nil, nil, fmt.Errorf("store.SecAssessRunTurns: %w", err)
+	}
+	defer func() { _ = erows.Close() }()
+	var efforts []SecAssessEffort
+	for erows.Next() {
+		var e SecAssessEffort
+		if err := erows.Scan(&e.Level, &e.Actions); err != nil {
+			return nil, nil, fmt.Errorf("store.SecAssessRunTurns: %w", err)
+		}
+		efforts = append(efforts, e)
+	}
+	if err := erows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("store.SecAssessRunTurns: %w", err)
+	}
+	return turns, efforts, nil
 }

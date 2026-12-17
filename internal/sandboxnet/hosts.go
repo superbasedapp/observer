@@ -197,3 +197,41 @@ func checkHostName(name string) string {
 // the agent-run allow-list an organization pin left empty (lane LEFT-SBX),
 // which must refuse everything rather than read as no list at all.
 func DenyAllHosts() *HostRules { return &HostRules{exact: map[string]bool{}} }
+
+// NarrowHosts returns the list a single run may reach when it carries a
+// host list of its own (run, for example an upgrade trial's package
+// registry hosts) under the machine's list (machine; nil when the machine
+// sets none): a run entry is kept only when the machine's list passes it,
+// so a run narrows the machine's list and never widens it. A wildcard run
+// entry is kept only when the machine sets no list (it cannot be checked
+// against one). An empty run list returns machine unchanged; a run list
+// that keeps nothing returns DenyAllHosts, never "no list".
+func NarrowHosts(machine *HostRules, run []string) (*HostRules, error) {
+	if len(run) == 0 {
+		return machine, nil
+	}
+	own, err := ParseHostRules(run)
+	if err != nil {
+		return nil, fmt.Errorf("the run's host list: %w", err)
+	}
+	if machine == nil {
+		return own, nil
+	}
+	var kept []string
+	for _, e := range own.entries {
+		if strings.HasPrefix(e, "*.") {
+			continue
+		}
+		if machine.Check(e) == "" {
+			kept = append(kept, e)
+		}
+	}
+	if len(kept) == 0 {
+		return DenyAllHosts().WithKey(machine.key), nil
+	}
+	out, err := ParseHostRules(kept)
+	if err != nil {
+		return nil, err
+	}
+	return out.WithKey(machine.key), nil
+}

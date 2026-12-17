@@ -426,7 +426,7 @@ func runImageTrivyScan(ctx context.Context, e *depsScanEnv, in, dockerfile strin
 	if rel := scannedRelease(res); rel != "" {
 		rep.Release = rel
 	}
-	if _, err := secsvc.RecordRun(ctx, e.st, t, res, started, time.Since(started), secsvc.Gone{}, securityRT.notify); err != nil {
+	if err := recordImageRun(ctx, e.st, t.ProjectRoot, in, res, started, secsvc.PartOf{Of: depscan.EcosystemOfFinding, Evidence: true}); err != nil {
 		return rep, err
 	}
 	e.closeStaleTrivyFindings(ctx, t, res)
@@ -592,7 +592,7 @@ func runTrivyDBAccept(w io.Writer, in io.Reader, e *depsScanEnv, yes, isTerminal
 		yes = depsReadYes(in)
 	}
 	if !yes {
-		fmt.Fprintln(w, "\nNothing recorded. Accept on the dashboard's Code security page (Scanners), or re-run with --yes.")
+		fmt.Fprintln(w, "\nNothing recorded. To accept, type `observer security scan trivy-db accept` in your own terminal and answer yes, or re-run with --yes"+orOnDashboard("Code security page, Scanners card")+".")
 		return nil
 	}
 	key, err := depsRecordSigningKey(e.dir)
@@ -606,12 +606,25 @@ func runTrivyDBAccept(w io.Writer, in io.Reader, e *depsScanEnv, yes, isTerminal
 	return nil
 }
 
+// trivyDBAccepted reports that Trivy's database accept is on record.
+func trivyDBAccepted(e *depsScanEnv) bool { return e.trivyConsent().Accepted() }
+
+// trivyDBDownloadNow is the Code security page's download of the database,
+// the job its accept starts (security_scan_dash.go): runTrivyDBRefresh's
+// gate, lease and refresh with its lines dropped. The registry client
+// counts the bytes on the job's context (dlprogress) and a cancel leaves
+// the installed database as it was (trivydb.Store.Refresh swaps it in only
+// after the checks).
+func trivyDBDownloadNow(ctx context.Context, e *depsScanEnv) error {
+	return runTrivyDBRefresh(ctx, io.Discard, e)
+}
+
 // runTrivyDBRefresh downloads or refreshes the database now, under the
 // dependency scan lease and the gate.
 func runTrivyDBRefresh(ctx context.Context, w io.Writer, e *depsScanEnv) error {
 	if why := trivyDBGate.first(e); why != "" {
 		if why == depscan.ReasonDBNotAccepted {
-			return errors.New("Trivy's database download is not accepted: run `observer security scan trivy-db accept` (or accept on the dashboard's Scanners card)")
+			return errors.New("Trivy's database download is not accepted: run `observer security scan trivy-db accept` in your own terminal" + orOnDashboard("Code security page, Scanners card"))
 		}
 		return errors.New(strings.TrimPrefix(trivyManagedNote, "Managed node: "))
 	}

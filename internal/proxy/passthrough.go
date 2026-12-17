@@ -368,7 +368,7 @@ func (p *Proxy) recordZenPass(start time.Time, dur time.Duration, label, session
 		StopReason:      zenpass.StopReason,
 		Source:          "proxy",
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), turnInsertTimeout)
 	defer cancel()
 	if _, err := p.sink.InsertAPITurn(ctx, turn); err != nil {
 		p.logger.Warn("proxy: insert OpenCode Zen pass-through call", "err", err)

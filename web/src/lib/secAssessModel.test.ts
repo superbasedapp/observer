@@ -35,6 +35,9 @@ import {
   EVIDENCE_NOT_PROOF,
   EVIDENCE_REASON_WORDS,
   EVIDENCE_STATES,
+  EVIDENCE_UNSUPPORTED_TAIL,
+  UNSUPPORTED_NEXT_ROWS,
+  unsupportedNext,
   PROBE_EXCERPT_CAPTION,
   PROBE_ROLE_WORDS,
   REFUSED_WORDS,
@@ -42,6 +45,8 @@ import {
   agentCoverageWords,
   categoryLabel,
   categoryName,
+  owaspLLMAttribution,
+  usesOwaspLLM,
   citedProbes,
   coverageReasonExpected,
   effortWords,
@@ -50,6 +55,9 @@ import {
   evidenceReasonSentence,
   evidenceState,
   evidenceSummaryLine,
+  MODEL_FALLBACK_WORDS,
+  EFFORT_NOT_RECORDED_WORDS,
+  modelUseLines,
   filterFindings,
   findingStatusNote,
   findingFacets,
@@ -131,6 +139,7 @@ import {
   treeItems,
   type MitState,
   type FindingFilter,
+  type UnsupportedNextInput,
   type FindingSort,
   type FindingSortKey,
   type ModelBand,
@@ -1062,9 +1071,9 @@ const F = (over: Partial<PTFinding> = {}): PTFinding => ({
   ...over,
 });
 
-test("evidenceWords: the three states, their exact labels, and an info tone (never success) for a match", () => {
-  assert.deepEqual(EVIDENCE_STATES, ["logged", "unlogged", "not_started"]);
-  assert.deepEqual(EVIDENCE_LABELS, { logged: "Helper log matches", unlogged: "No log", not_started: "Not started" });
+test("evidenceWords: the four states, their exact labels, and an info tone (never success) for a match", () => {
+  assert.deepEqual(EVIDENCE_STATES, ["logged", "unlogged", "unsupported", "not_started"]);
+  assert.deepEqual(EVIDENCE_LABELS, { logged: "Helper log matches", unlogged: "No log", unsupported: "Not supported", not_started: "Not started" });
   const logged = evidenceWords(F({ evidence_state: "logged" }));
   assert.equal(logged.label, "Helper log matches");
   assert.equal(logged.state, "logged");
@@ -1090,6 +1099,46 @@ test("evidenceWords: the three states, their exact labels, and an info tone (nev
   assert.equal(evidenceWords(F({ evidence_state: "not_started" })).detail, EVIDENCE_REASON_WORDS.target_not_started);
 });
 
+test("evidenceWords: a finding the log does not support is said so, with its reason, and never reads as clean or as a pass", () => {
+  const w = evidenceWords(F({ evidence_state: "unsupported", evidence_reason: "condition_not_met" }));
+  assert.equal(w.state, "unsupported");
+  assert.equal(w.label, "Not supported");
+  assert.equal(w.tone, "warn", "a claim the log does not back draws the eye");
+  assert.ok(w.detail.startsWith(EVIDENCE_REASON_WORDS.condition_not_met), w.detail);
+  assert.ok(w.detail.endsWith(EVIDENCE_UNSUPPORTED_TAIL), w.detail);
+  assert.match(w.detail, /kept/);
+  assert.doesNotMatch(w.detail, /clean|safe|fixed|passed|verified|confirmed/i);
+  // No reason (an older server) reads as the one reason the state has today; the state itself is kept as sent.
+  assert.ok(evidenceWords(F({ evidence_state: "unsupported" })).detail.startsWith(EVIDENCE_REASON_WORDS.condition_not_met));
+  assert.equal(evidenceState({ evidence_state: "unsupported" }), "unsupported");
+  // The Observer-made run's detail names its log as the request log.
+  assert.doesNotMatch(evidenceWords(F({ evidence_state: "unsupported", evidence_reason: "condition_not_met" }), undefined, "observer").detail, /helper log/);
+  // A filter by evidence lists the state beside the others, with the count of the findings it holds.
+  const f = [F({ id: "F-1", evidence_state: "logged" }), F({ id: "F-2", evidence_state: "unsupported", evidence_reason: "condition_not_met" }), F({ id: "F-3", evidence_state: "unsupported", evidence_reason: "condition_not_met" })];
+  assert.deepEqual(findingFacets(f).evidence.map((e) => [e.value, e.label, e.n]), [["logged", "Helper log matches", 1], ["unsupported", "Not supported", 2]]);
+  assert.deepEqual(filterFindings(f, { evidence: "unsupported" }).map((x) => x.id), ["F-2", "F-3"]);
+});
+
+test("unsupportedNext: every way a run can be placed ends in a way on, the first row that holds decides, and only Observer's own run carries a button", () => {
+  const rows: [string, UnsupportedNextInput, string, "run_again" | null][] = [
+    ["own run with run again", { observerMade: true, runAgain: true, replay: true, retest: true }, "own_run_again", "run_again"],
+    ["own run without it", { observerMade: true, runAgain: false, replay: true, retest: true }, "own_start", null],
+    ["an agent's run with replay", { observerMade: false, runAgain: false, replay: true, retest: true }, "replay", null],
+    ["an agent's run with only retest", { observerMade: false, runAgain: false, replay: false, retest: true }, "retest", null],
+    ["a run with neither", { observerMade: false, runAgain: false, replay: false, retest: false }, "none", null],
+  ];
+  for (const [name, input, id, action] of rows) {
+    const got = unsupportedNext(input);
+    const row = UNSUPPORTED_NEXT_ROWS.find((r) => r.id === id)!;
+    assert.equal(got.text, row.text, name);
+    assert.equal(got.action, action, name);
+    assert.ok(got.text.length > 20 && !/clean|safe|fixed|closed/i.test(got.text), name);
+  }
+  // Every row of the table has a case above and the last one always holds.
+  assert.deepEqual(UNSUPPORTED_NEXT_ROWS.map((r) => r.id), ["own_run_again", "own_start", "replay", "retest", "none"]);
+  assert.equal(UNSUPPORTED_NEXT_ROWS[UNSUPPORTED_NEXT_ROWS.length - 1].when({ observerMade: false, runAgain: false, replay: false, retest: false }), true);
+});
+
 test("EVIDENCE_REASON_WORDS: one sentence for each reason code, and each one is read through evidenceWords", () => {
   const codes: [string, string][] = [
     ["target_not_started", "The application did not start, so nothing was tested in a running application."],
@@ -1108,6 +1157,7 @@ test("EVIDENCE_REASON_WORDS: one sentence for each reason code, and each one is 
     ["no_indicator", "The finding names no attack request."],
     ["no_control", "The finding names no control request, or names the same request as the attack."],
     ["no_condition", "The finding does not say what differs between the attack and the control response."],
+    ["answer_partly_logged", "The log keeps only the start of the attack response, and the text the finding names is not in that part. The rest of the answer was not logged, so Observer has not checked this finding. A replay or a retest of the finding reads the whole answer."],
     ["condition_not_met", "The logged attack response does not meet the finding's condition. The log keeps a cookie or token value as [REDACTED], so a condition that names the value itself cannot be met."],
     ["not_differential", "The condition also holds for the control response, so it does not tell the two apart."],
     ["not_replayed", "The request named as the attack is not the helper's replay of this finding's stored request, so the label rests on nothing the retest sent."],
@@ -1168,12 +1218,41 @@ test("evidenceWords: a finding with no reason of its own takes the one the run's
   assert.equal(evidenceWords(F({ evidence_state: "logged" }), rep({ mode: "off" })).label, "Helper log matches");
 });
 
+test("modelUseLines: the models and effort that did the work, and a fallback said plainly", () => {
+  assert.deepEqual(modelUseLines(undefined), [], "no record says nothing, never 'no fallback'");
+  assert.deepEqual(modelUseLines(null), []);
+  const fell = modelUseLines({
+    models: [{ model: "opus-4-8", turns: 35 }],
+    effort: "medium",
+    stops: 1,
+    fallback: { from: "opus-5-5", to: "opus-4-8", why: "provider_refusal" },
+  });
+  assert.deepEqual(fell, [
+    "Models that answered, from Observer's own record of the agent's requests: opus-4-8 (35 turns).",
+    "Effort level recorded most often: medium.",
+    "The provider's safeguards replaced opus-5-5 with opus-4-8 during this run (the model ended its answer with a refusal). The work after the stop was done by opus-4-8, not by the model that was chosen.",
+  ]);
+  const same = modelUseLines({ models: [{ model: "opus-5-5", turns: 1 }], stops: 2 });
+  // Models are known but no effort was recorded: the line says so (unknown, never low), twin of secassess.EffortNotRecordedWords.
+  assert.equal(same.length, 3);
+  assert.equal(same[1], EFFORT_NOT_RECORDED_WORDS);
+  assert.match(same[1], /not recorded.*unknown \(not low\)/);
+  assert.doesNotMatch(modelUseLines({ stops: 1, fallback: { to: "b", why: "provider_refusal" } }).join(" "), /Effort level/, "no models, nothing to say about effort");
+  assert.match(same[2], /^2 turns of this run were refused or ended by the provider's safeguards; the same model carried on\.$/);
+  assert.doesNotMatch(same.join(" "), /replaced/);
+  assert.match(modelUseLines({ stops: 1, fallback: { to: "b", why: "something_new" } }).join(" "), /replaced the model that was chosen with b during this run \(the provider stopped it\)/);
+  // The two stop kinds the Go side names (secassess.StopWhy*) have words.
+  assert.deepEqual(Object.keys(MODEL_FALLBACK_WORDS).sort(), ["provider_refusal", "provider_safety_stop"]);
+});
+
 test("evidenceSummaryLine: the request log in one line, by mode", () => {
   const base: EvidenceReport = { mode: "on", helper: "intact", log: "ok", records: 16, sent: 14, refused: 2, requests: 14, logged: 3, unlogged: 5, not_started: 0 };
   const rows: [string, Partial<EvidenceReport> | null, string][] = [
     ["the example", {}, "Request log: 14 requests sent, 2 refused; 3 findings with a matching log, 5 without, helper unchanged"],
     ["one of each", { sent: 1, refused: 1, logged: 1, unlogged: 1 }, "Request log: 1 request sent, 1 refused; 1 finding with a matching log, 1 without, helper unchanged"],
     ["not started findings", { not_started: 2 }, "Request log: 14 requests sent, 2 refused; 3 findings with a matching log, 5 without, 2 not started, helper unchanged"],
+    ["not supported findings", { unsupported: 2 }, "Request log: 14 requests sent, 2 refused; 3 findings with a matching log, 5 without, 2 not supported by the log, helper unchanged"],
+    ["not supported and not started", { unsupported: 1, not_started: 2 }, "Request log: 14 requests sent, 2 refused; 3 findings with a matching log, 5 without, 1 not supported by the log, 2 not started, helper unchanged"],
     ["helper changed", { helper: "changed", logged: 0, unlogged: 8 }, "Request log: 14 requests sent, 2 refused; 0 findings with a matching log, 8 without, helper changed, so its log is not used"],
     ["helper missing", { helper: "missing" }, "Request log: 14 requests sent, 2 refused; 3 findings with a matching log, 5 without, helper files not readable"],
     ["helper not checked", { helper: "not_checked" }, "Request log: 14 requests sent, 2 refused; 3 findings with a matching log, 5 without, helper not checked"],
@@ -1375,12 +1454,13 @@ test("probe records: the index, the cited requests, the outcome and the redirect
   assert.equal(probeLogNote(undefined), "");
   assert.equal(probeLogNote({ records: 40, shown: 25, truncated: true }), "This answer holds 25 of the log's 40 requests, so a request that is not shown here may still be in the log.");
   assert.equal(PROBE_EXCERPT_CAPTION, "first 1 KiB of the response, secrets Observer recognised hidden");
-  // The caption says what the helper read, and that the response was longer than the helper reads only then.
+  // The caption says what the helper read, and that the response was longer than the part kept only then.
   assert.equal(probeExcerptCaption({ body_bytes: 0, body_truncated: false }), PROBE_EXCERPT_CAPTION);
   assert.equal(probeExcerptCaption({ body_bytes: 2, body_truncated: false }), `${PROBE_EXCERPT_CAPTION} (2 bytes read)`);
   assert.equal(probeExcerptCaption({ body_bytes: 1, body_truncated: false }), `${PROBE_EXCERPT_CAPTION} (1 byte read)`);
-  assert.equal(probeExcerptCaption({ body_bytes: 65536, body_truncated: true }), `${PROBE_EXCERPT_CAPTION} (65536 bytes read; the response was longer than the helper reads)`);
-  assert.equal(probeExcerptCaption({ body_bytes: 0, body_truncated: true }), `${PROBE_EXCERPT_CAPTION}; the response was longer than the helper reads`);
+  assert.equal(probeExcerptCaption({ body_bytes: 65536, body_truncated: true }), `${PROBE_EXCERPT_CAPTION} (65536 bytes read; the response reached the helper's read limit and only its start is kept here)`);
+  assert.equal(probeExcerptCaption({ body_bytes: 11329, body_truncated: true }), `${PROBE_EXCERPT_CAPTION} (11329 bytes read; the response was longer than the part kept here)`);
+  assert.equal(probeExcerptCaption({ body_bytes: 0, body_truncated: true }), `${PROBE_EXCERPT_CAPTION}; the response was longer than the part kept here`);
 });
 
 test("the evidence fixtures: one finding per state, the log records they cite, and the run's report adds up", () => {
@@ -1449,14 +1529,15 @@ test("basisWords: said as the agent's", () => {
 
 // ---- the honest limits ----
 
-test("HONEST_LIMITS: the 20 limits of plan section 13 and the LLM red team's four, in order, by who they apply to", () => {
-  assert.equal(HONEST_LIMITS.length, 24);
-  assert.deepEqual(HONEST_LIMITS.map((l) => l.id), Array.from({ length: 24 }, (_, i) => `l${i + 1}`));
+test("HONEST_LIMITS: the 20 limits of plan section 13, the LLM red team's four and the API access test's six, in order, by who they apply to", () => {
+  assert.equal(HONEST_LIMITS.length, 30);
+  assert.deepEqual(HONEST_LIMITS.map((l) => l.id), Array.from({ length: 30 }, (_, i) => `l${i + 1}`));
   const applies = HONEST_LIMITS.map((l) => l.applies);
   assert.deepEqual(applies.slice(0, 7), Array(7).fill("both"));
   assert.deepEqual(applies.slice(7, 11), Array(4).fill("threatmodel"));
   assert.deepEqual(applies.slice(11, 20), Array(9).fill("pentest"));
-  assert.deepEqual(applies.slice(20), Array(4).fill("llmrt"));
+  assert.deepEqual(applies.slice(20, 24), Array(4).fill("llmrt"));
+  assert.deepEqual(applies.slice(24), Array(6).fill("apitest"));
   for (const l of HONEST_LIMITS) {
     assert.ok(l.text.length > 40, `${l.id} is in words`);
     assert.match(l.text, /\.$/, `${l.id} ends as a sentence`);
@@ -2051,6 +2132,30 @@ test("frameworks and categories have names: the AI frameworks read as short name
   assert.equal(categoryLabel("non_repudiation", FIXTURE_VOCAB), "Non-repudiation");
   assert.equal(categoryLabel("LLM01", FIXTURE_VOCAB), "LLM01");
   assert.equal(categoryLabel("some_other_one", undefined), "some other one");
+  // A vocabulary that carries the run's OWASP LLM edition shows the year and the list's name; one that predates it reads as written.
+  const v2026 = {
+    ...FIXTURE_VOCAB,
+    owasp_llm: {
+      edition: "2026",
+      source: "https://example.test/llm",
+      attribution: "OWASP",
+      entries: [{ id: "LLM03", label: "LLM03:2026", name: "Excessive Agency" }],
+    },
+  };
+  assert.equal(categoryName("owasp_llm", "LLM03", v2026), "LLM03:2026 Excessive Agency");
+  assert.equal(categoryLabel("LLM03", v2026), "LLM03:2026 Excessive Agency");
+  assert.equal(categoryName("owasp_llm", "LLM99", v2026), "LLM99");
+  assert.equal(categoryName("owasp_agentic", "ASI01", v2026), "ASI01");
+});
+
+test("the OWASP list's attribution is shown only for a run that names its risks", () => {
+  const vocab = { ...FIXTURE_VOCAB, owasp_llm: { edition: "2026", source: "s", attribution: "Licensed under CC BY-SA 4.0.", entries: [] } };
+  assert.equal(owaspLLMAttribution(vocab), "OWASP Top 10 for LLM Applications, 2026 edition. Licensed under CC BY-SA 4.0.");
+  assert.equal(owaspLLMAttribution(FIXTURE_VOCAB), "");
+  const rec = (threats: { framework: string }[]) => ({ result: { tm: { threats } } }) as never;
+  assert.equal(usesOwaspLLM({ record: rec([{ framework: "stride" }]) }), false);
+  assert.equal(usesOwaspLLM({ record: rec([{ framework: "owasp_llm" }]) }), true);
+  assert.equal(usesOwaspLLM({ record: rec([]), standards: { findings: [{ finding: "F-1", llm: "LLM01:2026" }] } as never }), true);
 });
 
 test("matrixAbbr: STRIDE keeps its letters, LINDDUN has two letters each, and no header repeats another", () => {

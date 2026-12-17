@@ -1034,6 +1034,9 @@ func openShellStartOCSFReceiver(stateDir, observerDir string, logger *slog.Logge
 	recv, err := otlp.New(otlp.Options{
 		GRPCAddr: openShellOCSFListen, Handler: g.handle, Logger: logger,
 		GRPCMaxRecvBytes: openShellOCSFMaxRecv,
+		// The daemon's listener seam (L-495): a daemon that replaces a
+		// running one waits for this fixed port, and a hand-over gives it up.
+		Listen: processDaemonListeners.listenFunc(context.Background(), "openshell ocsf receiver"),
 	})
 	if err != nil {
 		logger.Warn("terminal_sandbox: openshell: the OCSF receiver cannot listen; internet-tier launches are refused and refused connections of OpenShell boxes are not recorded", "addr", openShellOCSFListen, "err", err)

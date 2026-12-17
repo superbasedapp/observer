@@ -37,6 +37,9 @@ export type FindingsFilters = {
   status: string;
   /** Baseline values (new, pre_existing, ...). */
   baseline: string[];
+  /** Whether a dependency finding has a fix: "now" (a fixed version exists)
+   *  or "none" (no advisory names a fixed version yet). */
+  fix: string[];
   /** Exact rule id (a group drill-down). */
   rule: string;
   /** Exact dependency coordinate "name@version" (a group drill-down; pair with ecosystem). */
@@ -45,7 +48,14 @@ export type FindingsFilters = {
   path: string;
   /** Free text over rule, message, path and a dependency's package. */
   q: string;
+  /** An RFC 3339 instant: only findings closed at or after it (a rescan's
+   *  "cleared" list, with status not_reproduced); "" is no such filter. */
+  cleared: string;
   group: FindingsGroupBy;
+  /** One subject kind (host, cloud, domain): the Infrastructure security
+   *  page's list. Absent: the Code security page's list, which the server
+   *  keeps to repositories and container images. */
+  subjectKind?: string;
 };
 
 export const EMPTY_FINDINGS_FILTERS: FindingsFilters = {
@@ -57,10 +67,12 @@ export const EMPTY_FINDINGS_FILTERS: FindingsFilters = {
   project: [],
   status: DEFAULT_FINDINGS_STATUS,
   baseline: [],
+  fix: [],
   rule: "",
   pkg: "",
   path: "",
   q: "",
+  cleared: "",
   group: DEFAULT_FINDINGS_GROUP,
 };
 
@@ -82,8 +94,9 @@ const LIST_PARAMS = {
   language: "lang",
   project: "project",
   baseline: "base",
+  fix: "fix",
 } as const;
-const TEXT_PARAMS = { rule: "rule", pkg: "pkg", path: "path", q: "q" } as const;
+const TEXT_PARAMS = { rule: "rule", pkg: "pkg", path: "path", q: "q", cleared: "cleared" } as const;
 const STATUS_PARAM = "st";
 const GROUP_PARAM = "group";
 const ALL_STATUSES = "all";
@@ -153,6 +166,7 @@ export function findingsApiParams(f: FindingsFilters): Record<string, string> {
     ["language", "language"],
     ["project", "project"],
     ["baseline", "baseline"],
+    ["fix", "fix"],
   ];
   for (const [key, name] of lists) {
     const v = f[key] as string[];
@@ -163,11 +177,13 @@ export function findingsApiParams(f: FindingsFilters): Record<string, string> {
   if (f.pkg) out.package = f.pkg;
   if (f.path) out.path = f.path;
   if (f.q) out.q = f.q;
+  if (f.cleared) out.cleared_since = f.cleared;
+  if (f.subjectKind) out.subject_kind = f.subjectKind;
   return out;
 }
 
 /** The facets GET /api/security/findings/facets returns. */
-export type FindingsFacetKey = "severity" | "category" | "driver" | "ecosystem" | "language" | "project" | "status" | "baseline";
+export type FindingsFacetKey = "severity" | "category" | "driver" | "ecosystem" | "language" | "project" | "status" | "baseline" | "fix";
 
 export type FacetValue = { value: string; count: number };
 
@@ -195,6 +211,12 @@ export type FindingGroup = {
   max_severity: string;
   first_seen: string;
   last_seen: string;
+  /** The group holds a secret whose issuer said it still works at the last
+   *  check; such a group comes first. */
+  live?: boolean;
+  /** The one finding of a group that holds exactly one: opening the group
+   *  opens it (absent otherwise). */
+  finding_id?: string;
 };
 
 /** GET /api/security/findings/groups?by=. by_severity counts the groups (all
@@ -271,6 +293,8 @@ export type CoverageProject = {
   project_root_hash: string;
   project_id?: number;
   name: string;
+  /** Where the project lives (absent on an older daemon). */
+  root_path?: string;
   active: boolean;
   runs: CoverageRun[];
 };
@@ -302,6 +326,8 @@ export type ScanStartBody = {
   project?: string;
   projects?: string[];
   all?: boolean;
+  /** A folder to scan that may be no project yet: the daemon checks it like a New Terminal folder and records it as a project. */
+  folder?: string;
   steps?: string[];
   online?: boolean;
 };

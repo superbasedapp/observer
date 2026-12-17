@@ -88,6 +88,11 @@ export type ToolPickerInput = {
   toolInfo: PickerToolInfo[];
   gui: PickerGUIRow[];
   shellEnabled: boolean;
+  /**
+   * The viewer can allow a plain terminal in the dialog's own step (this
+   * machine's owner, not a paired device): the row stays selectable when off.
+   */
+  shellCanAllow?: boolean;
   /** The Shell pseudo-tool id (termsvc.ShellTool). */
   shellTool: string;
   /** Display name for a tool id (the shared tool vocabulary, injected). */
@@ -116,6 +121,7 @@ export const STATUS_LABELS: Record<PickerStatus, string> = {
 };
 
 const SHELL_ON_DETAIL = "A plain shell, no AI tool.";
+const SHELL_ALLOW_DETAIL = "Off until you allow it. Choose it to allow it here.";
 const SHELL_OFF_DETAIL = "Turn on allow_shell in the launch policy to use it.";
 
 function groupOf(kind: PickerKind) {
@@ -205,8 +211,8 @@ export function buildToolPickerItems(input: ToolPickerInput): ToolPickerItem[] {
       input.shellTool,
       "Shell",
       input.shellEnabled ? null : "shell_off",
-      input.shellEnabled ? SHELL_ON_DETAIL : SHELL_OFF_DETAIL,
-      !input.shellEnabled,
+      input.shellEnabled ? SHELL_ON_DETAIL : input.shellCanAllow ? SHELL_ALLOW_DETAIL : SHELL_OFF_DETAIL,
+      !input.shellEnabled && !input.shellCanAllow,
     ),
   );
 

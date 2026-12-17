@@ -181,7 +181,7 @@ func (s *Server) securityAssessFixResolve(ctx context.Context, runID, item strin
 	rep, driftErr := secassesssvc.StampsDriftReport(root, rec.Files, securityAssessRefBudget(s.securityAssessConfig().Security.Assessments))
 	task, err := secassess.BuildFixPrompt(secassess.FixInput{
 		RunID: run.ID, Kind: secassess.ID(run.Kind), Project: run.ProjectName,
-		TM: rec.Result.TM, PT: rec.Result.PT, Item: item,
+		TM: rec.Result.TM, PT: rec.Result.PT, Item: item, LLMEdition: run.LLMEdition(),
 		Drift: rep.Changed, DriftUnread: driftErr != nil || len(rep.Unread) > 0,
 	})
 	switch {

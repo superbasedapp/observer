@@ -41,8 +41,12 @@ type inventoryScope struct {
 
 // Inventory builds the node's AI tool configuration report. roots maps a
 // project identity hash to its local clones (the first clone of each is read,
-// at most InventoryMaxProjects projects, in hash order).
+// at most InventoryMaxProjects projects, in hash order). The project link
+// checks and the guidance scans of one call share memos (linkMemo,
+// inventoryMemo) that end with the call.
 func (s *Service) Inventory(ctx context.Context, roots map[string][]string) orgcontract.AgentConfigInventoryReport {
+	s = s.withLinkMemo()
+	s.inv = newInventoryMemo()
 	now := s.o.Now().UTC().Truncate(time.Second).Format(time.RFC3339)
 	scopes := []inventoryScope{{}}
 	hashes := make([]string, 0, len(roots))
@@ -84,9 +88,15 @@ func inScope(sc inventoryScope, scope agentconfig.Scope) bool {
 // inventorySettings lists every catalogued setting that holds a value in one
 // of the pass's settings files.
 func (s *Service) inventorySettings(tool string, sc inventoryScope, now string) []orgcontract.AgentConfigStateRow {
+	// Only the pass's own scope is read: a project pass used to read the
+	// user, system and managed files again and drop them here.
 	var snaps []agentconfig.FileSnapshot
-	for _, sn := range s.snapshots(tool, sc.project) {
-		if inScope(sc, sn.Row.Scope) && sn.State == agentconfig.FilePresent {
+	env := s.env(sc.project)
+	for _, f := range settingsFiles(tool) {
+		if !inScope(sc, f.Scope) {
+			continue
+		}
+		if sn := s.snapshot(f, env); sn.State == agentconfig.FilePresent {
 			snaps = append(snaps, sn)
 		}
 	}
@@ -160,7 +170,7 @@ func (s *Service) inventoryFiles(ctx context.Context, tool string, sc inventoryS
 			}
 			relID = prefix + filepath.ToSlash(rel)
 		}
-		if sc.project != "" && projectLinkEscapes(f.Path, sc.project) {
+		if sc.project != "" && s.projectLinkEscapes(f.Path, sc.project) {
 			continue
 		}
 		b, present, err := s.readFile(f.Path)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button, PageHeader, TabPanel, TabStrip, useTabVisited, type TabDef } from "@/components/primitives";
 import { apiCache, useApi } from "@/lib/useApi";
@@ -10,9 +10,15 @@ import { fmtInt } from "@/lib/format";
 import { scanSummary, sortProjects, type SecurityStatus } from "@/lib/codeSecurity";
 import { findingsHref, type FindingGroupsPage } from "@/lib/codeSecurityApi";
 import { problemCounts, scannerProblems } from "@/lib/scannerProblems";
-import { COVERAGE_PATH, OverviewTab, useOpenIssues } from "./codesecurity/OverviewTab";
+import { setUpAnchorFor } from "@/lib/setUpScanning";
+import { GatedLink } from "@/components/GatedLink";
+import { scrollToSetUp } from "@/components/security/SetUpScanningCard";
+import { ScanOpenerContext } from "@/lib/scanOpener";
+import { COVERAGE_PATH, OverviewTab, SCANNER_PROBLEMS_ID, useOpenIssues } from "./codesecurity/OverviewTab";
 import { FindingsTab } from "./codesecurity/FindingsTab";
 import { ProjectsTab } from "./codesecurity/ProjectsTab";
+import { nothingScanned } from "./codesecurity/NothingScannedCard";
+import { AssessmentsTab } from "./codesecurity/AssessmentsTab";
 import { CoverageTab } from "./codesecurity/CoverageTab";
 import { ScannersTab } from "./codesecurity/ScannersTab";
 import { ExceptionsTab } from "./codesecurity/ExceptionsTab";
@@ -32,10 +38,15 @@ import { FIX_ATTEMPTS_PATH } from "@/lib/securityFix";
 // 14 critical, 38 high open · 1 scanner needs setup") and the Scan button,
 // the scan progress bar under it on every tab, and the tab strip. Each tab
 // lives in its own file under ./codesecurity and loads only once visited:
-//   Overview    (default) the headline numbers, the worst open issues, the
-//               scanner problems, coverage and the last scan;
+//   Overview    (default) the headline numbers, what needs attention (one
+//               row per vulnerable package, beside the worst other issues),
+//               the scanner problems, coverage and the last scan;
 //   Findings    the filter bar, grouping, the list and each finding's drawer;
 //   Projects    each project's commit gate, open findings and scanner state;
+//   Assessments the agent-run security assessments (the secassess module's
+//               card, moved here from the Overview by the 2026-12-14 UX
+//               audit, P2-1). A rider of Overview (lib/nodePageTabs.ts): it
+//               is shown and hidden with that tab, whose routes it shares;
 //   Coverage    the ecosystems the scanners read, found and skipped;
 //   Scanners    every scanner's switch, install and database state, and setup;
 //   Exceptions  local, expiring, one finding each, never rule-wide;
@@ -63,21 +74,30 @@ const FINDING_PARAM = "finding";
 
 /** postureLine is the header's one line: commits blocked, the critical and
  *  high issues still open (each counted once), and the scanners that need
- *  setup or are failing. A part whose read has not answered is left out. */
+ *  setup or are failing. A part whose read has not answered is left out.
+ *  The "need setup" count links to the Set up scanning row that fixes it
+ *  (the setup section when it counts more than one row's scanners), the
+ *  "failing" count to Overview's Scanner problems, which says why and what
+ *  to do for each. */
 function postureLine(
   status: SecurityStatus | null,
   issues: FindingGroupsPage | null,
   scanners: { setup: number; failing: number },
-): string {
+  setupAnchor = "cs-scanners-setup",
+): ReactNode {
   if (!status) return FALLBACK_SUB;
-  const parts: string[] = [];
+  const parts: ReactNode[] = [];
   const blocking = scanSummary(status.projects).blocking;
+  // Nothing checked never reads as clean (lead ruling 2026-12-15).
+  const unscanned = nothingScanned(status.projects);
   parts.push(
-    blocking === 0
-      ? "No commit is blocked"
-      : `${fmtInt(blocking)} ${blocking === 1 ? "project blocks" : "projects block"} commits`,
+    unscanned
+      ? "Nothing scanned yet"
+      : blocking === 0
+        ? "No commit is blocked"
+        : `${fmtInt(blocking)} ${blocking === 1 ? "project blocks" : "projects block"} commits`,
   );
-  if (issues) {
+  if (issues && !unscanned) {
     const critical = issues.by_severity?.critical ?? 0;
     const high = issues.by_severity?.high ?? 0;
     parts.push(
@@ -87,12 +107,35 @@ function postureLine(
     );
   }
   if (scanners.setup > 0) {
-    parts.push(`${fmtInt(scanners.setup)} ${scanners.setup === 1 ? "scanner needs" : "scanners need"} setup`);
+    parts.push(
+      <GatedLink
+        to={`/code-security?tab=scanners#${setupAnchor}`}
+        onClick={() => scrollToSetUp(setupAnchor)}
+        className="text-accent underline decoration-dotted underline-offset-2 hover:text-fg-1"
+        data-testid="code-security-setup-link"
+      >
+        {`${fmtInt(scanners.setup)} ${scanners.setup === 1 ? "scanner needs" : "scanners need"} setup`}
+      </GatedLink>,
+    );
   }
   if (scanners.failing > 0) {
-    parts.push(`${fmtInt(scanners.failing)} ${scanners.failing === 1 ? "scanner is" : "scanners are"} failing`);
+    parts.push(
+      <GatedLink
+        to={`/code-security?tab=overview#${SCANNER_PROBLEMS_ID}`}
+        onClick={() => scrollToSetUp(SCANNER_PROBLEMS_ID)}
+        className="text-accent underline decoration-dotted underline-offset-2 hover:text-fg-1"
+        data-testid="code-security-failing-link"
+      >
+        {`${fmtInt(scanners.failing)} ${scanners.failing === 1 ? "scanner is" : "scanners are"} failing`}
+      </GatedLink>,
+    );
   }
-  return parts.join(" · ");
+  return parts.map((p, i) => (
+    <Fragment key={i}>
+      {i > 0 && " · "}
+      {p}
+    </Fragment>
+  ));
 }
 
 // SCAN_BUTTON_RULES: why the header's Scan button cannot open the dialog
@@ -137,9 +180,13 @@ export function CodeSecurityPage() {
   const issues = useOpenIssues();
   const reloadStatus = status.reload;
   const reloadIssues = issues.reload;
+  // Counts finished scans: the Overview's Needs attention reads (packages,
+  // other issues, each package's advisories) run again on each change.
+  const [scansFinished, setScansFinished] = useState(0);
   const onScanFinished = useCallback(() => {
     reloadStatus();
     reloadIssues();
+    setScansFinished((n) => n + 1);
     // The coverage a finished scan recorded (read by Overview, Projects and
     // Coverage): refetched where shown, dropped otherwise.
     apiCache.invalidate(COVERAGE_PATH);
@@ -152,17 +199,20 @@ export function CodeSecurityPage() {
   const sortedProjects = useMemo(() => sortProjects(projects), [projects]);
   const problems = useMemo(() => scannerProblems(projects, scan.view?.steps ?? []), [projects, scan.view]);
   const counts = problemCounts(problems);
+  const setupAnchor = setUpAnchorFor(problems.filter((p) => p.kind === "setup").flatMap((p) => p.drivers ?? [p.driver]));
 
   // The Scan dialog: `seq` remounts it on each open, so a project row's
   // choice never carries into the next open from the header.
   const [dialog, setDialog] = useState<{ open: boolean; projects?: string[]; seq: number }>({ open: false, seq: 0 });
   const openScan = useCallback((chosen?: string[]) => setDialog((d) => ({ open: true, projects: chosen, seq: d.seq + 1 })), []);
   const closeScan = useCallback(() => setDialog((d) => ({ ...d, open: false })), []);
+  const openScanAll = useCallback(() => openScan(), [openScan]);
 
   const visited: Record<CodeSecurityTab, boolean> = {
     overview: useTabVisited<CodeSecurityTab>("overview", tab),
     findings: useTabVisited<CodeSecurityTab>("findings", tab),
     projects: useTabVisited<CodeSecurityTab>("projects", tab),
+    assessments: useTabVisited<CodeSecurityTab>("assessments", tab),
     coverage: useTabVisited<CodeSecurityTab>("coverage", tab),
     scanners: useTabVisited<CodeSecurityTab>("scanners", tab),
     exceptions: useTabVisited<CodeSecurityTab>("exceptions", tab),
@@ -181,7 +231,7 @@ export function CodeSecurityPage() {
       <PageHeader
         icon={navIcon("code-security")}
         title="Code security"
-        sub={postureLine(status.data, issues.data, counts)}
+        sub={postureLine(status.data, issues.data, counts, setupAnchor)}
         right={
           <div className="flex flex-col items-end gap-1">
             <Button
@@ -199,8 +249,20 @@ export function CodeSecurityPage() {
       />
       <ScanProgressBar scan={scan} />
       <TabStrip tabs={tabs} value={tab} onChange={setTab} idPrefix="code-security" ariaLabel="Code security sections" className="mb-4" />
+      {/* Any line in a tab that says "scan again" (lib/codeSecurityFixes
+          scan_again, the osv-scanner row's "Scan now") opens the same Scan
+          dialog as the header's button, while that button can. */}
+      <ScanOpenerContext.Provider value={scanReason === "" ? openScanAll : null}>
       <TabPanel id="overview" active={tab} idPrefix="code-security">
-        {visited.overview && <OverviewTab status={status} scan={scan} onOpenScan={() => openScan()} onOpenTab={setTab} />}
+        {visited.overview && (
+          <OverviewTab
+            status={status}
+            scan={scan}
+            onOpenScan={() => openScan()}
+            onOpenTab={setTab}
+            refreshKey={scansFinished}
+          />
+        )}
       </TabPanel>
       <TabPanel id="findings" active={tab} idPrefix="code-security">
         {visited.findings && <FindingsTab status={status} scan={scan} />}
@@ -211,9 +273,13 @@ export function CodeSecurityPage() {
             status={status}
             onScanProject={(hash) => openScan([hash])}
             onShowFindings={(hash) => navigate(findingsHref({ project: [hash] }))}
+            onOpenScan={() => openScan()}
             scanning={scan.running}
           />
         )}
+      </TabPanel>
+      <TabPanel id="assessments" active={tab} idPrefix="code-security">
+        {visited.assessments && <AssessmentsTab projects={projects} />}
       </TabPanel>
       <TabPanel id="coverage" active={tab} idPrefix="code-security">
         {visited.coverage && <CoverageTab status={status} scan={scan} onOpenScanners={() => setTab("scanners")} />}
@@ -234,8 +300,9 @@ export function CodeSecurityPage() {
         {visited.exceptions && <ExceptionsTab />}
       </TabPanel>
       <TabPanel id="baselines" active={tab} idPrefix="code-security">
-        {visited.baselines && <BaselinesTab projects={sortedProjects} />}
+        {visited.baselines && <BaselinesTab projects={sortedProjects} loading={!status.data && status.loading} />}
       </TabPanel>
+      </ScanOpenerContext.Provider>
       <ScanDialog
         key={dialog.seq}
         open={dialog.open}

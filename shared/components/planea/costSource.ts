@@ -56,7 +56,7 @@ export const COST_SOURCES: Readonly<Record<string, CostSourceRow>> = {
     short: "unpriced",
     tone: "neutral",
     exact: false,
-    help: "Nothing priced this span: the model is not in the price book and no cost was reported.",
+    help: "No price for this model, and no cost was reported, so this span is not counted. Add a price of your own for the model under Pricing.",
   },
 };
 
@@ -141,6 +141,16 @@ export interface CostDetail {
   gateway_requests?: number;
   rate_card_version?: string;
   join_rule?: string;
+  /** The similar model whose price was used when this model has no price of
+   *  its own (lane L-495): the computed cost is an estimate. */
+  estimate_from?: string;
+}
+
+/** estimateTitle explains a similar-model estimate; undefined when the cost
+ *  was priced by the model's own price. */
+export function estimateTitle(d: CostDetail): string | undefined {
+  if (!d.estimate_from) return undefined;
+  return `This model has no price of its own. The cost is an estimate from a similar model's price (${d.estimate_from}). Add a price of your own for the model under Pricing.`;
 }
 
 /** parseCostDetail accepts the org's JSON text or the machine's object;

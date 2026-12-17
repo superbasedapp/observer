@@ -8,12 +8,38 @@ rules:
       cwe: CWE-338
     patterns:
       - pattern-either:
-          - pattern: (java.util.Random $R).$NEXT(...)
+          - patterns:
+              - pattern: (java.util.Random $R).$NEXT(...)
+              # A Random variable or field that holds a SecureRandom is not
+              # predictable.
+              - pattern-not-inside: |
+                  class $C {
+                    ...
+                    Random $R = new SecureRandom(...);
+                    ...
+                  }
+              - pattern-not-inside: |
+                  class $C {
+                    ...
+                    Random $R = SecureRandom.$GET(...);
+                    ...
+                  }
+              - pattern-not-inside: |
+                  Random $R = new SecureRandom(...);
+                  ...
+              - pattern-not-inside: |
+                  Random $R = SecureRandom.$GET(...);
+                  ...
           - pattern: new Random().$NEXT(...)
           - pattern: new Random($SEED).$NEXT(...)
           - pattern: Math.random()
           - pattern: ThreadLocalRandom.current().$NEXT(...)
-          - pattern: RandomStringUtils.$RS(...)
+          - patterns:
+              - pattern: RandomStringUtils.$RS(...)
+              # Commons Lang's secure() and secureStrong() generators draw
+              # from SecureRandom.
+              - pattern-not: RandomStringUtils.secure()
+              - pattern-not: RandomStringUtils.secureStrong()
       - pattern-either:
           - patterns:
               - pattern-inside: $T $TOK = <... $EXPR ...>;

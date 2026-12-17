@@ -8,8 +8,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-
-	"github.com/marmutapp/superbased-observer/internal/intelligence/dashboard/webapp"
 )
 
 // Execute-tier security headers + Content-Security-Policy (remote-dashboard-
@@ -57,7 +55,9 @@ var inlineScriptRe = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
 
 // cspOnce computes the Content-Security-Policy exactly once (the embedded HTML
 // is immutable for the process lifetime) and caches the finished header value.
-var cspOnce = sync.OnceValue(func() string { return buildCSP(webapp.IndexHTML()) })
+// A build without the web app (webapp_omit.go) has no index.html, so its
+// policy is script-src 'self' with no hash.
+var cspOnce = sync.OnceValue(func() string { return buildCSP(webAppIndexHTML()) })
 
 // inlineScriptHashes returns the CSP source-list tokens ('sha256-<b64>') for
 // every bare inline <script> block in the given HTML, de-duplicated and sorted

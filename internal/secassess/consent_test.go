@@ -189,3 +189,39 @@ func TestReportValidation(t *testing.T) {
 		})
 	}
 }
+
+// TestConsentSettingNamesTheSwitchToTurnOn: a refusal because a switch is off
+// carries the exact Code security setting to turn on (the plan links it); no
+// other refusal carries one. The list of codes a screen can show is every code
+// the table gives, once each, and the one a tick on a row that is not offered
+// gets.
+func TestConsentSettingNamesTheSwitchToTurnOn(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		in   ConsentInput
+		want string
+	}{
+		{"C1 kind switch off, pen test", ConsentInput{Row: scannerRow(PentestLocal), Policy: Policy{ScopedApproval: true}, Tenancy: TenancyIndividual, Rule: RuleFacts{Lock: LockUntouched, Decision: "ask"}}, "security.assessments.relax_pentest_local"},
+		{"C1 kind switch off, red team", ConsentInput{Row: scannerRow(RedTeamLocal), Policy: Policy{ScopedApproval: true}, Tenancy: TenancyIndividual, Rule: RuleFacts{Lock: LockUntouched, Decision: "ask"}}, "security.assessments.relax_red_team_local"},
+		{"C1 scoped approval off", ConsentInput{Row: scannerRow(PentestLocal), Policy: Policy{Relax: map[ID]bool{PentestLocal: true}}, Tenancy: TenancyIndividual, Rule: RuleFacts{Lock: LockUntouched, Decision: "ask"}}, "security.assessments.scoped_approval"},
+		{"T1 kind switch off", ConsentInput{Row: tierRelaxRow(PentestLocal), Policy: Policy{MaxTier: "internet"}, Tenancy: TenancyIndividual, Tier: TierFacts{Live: "internet", Hosts: []string{"registry.npmjs.org"}}}, "security.assessments.relax_pentest_local"},
+		{"C6 no organization to ask names none", ConsentInput{Row: scannerRow(PentestLocal), Policy: onPolicy(), Tenancy: TenancyManaged, Rule: RuleFacts{Lock: LockUntouched, Decision: "ask"}}, ""},
+		{"T1 no host list names none", ConsentInput{Row: tierRelaxRow(PentestLocal), Policy: onPolicy(), Tenancy: TenancyIndividual, Tier: TierFacts{Live: "internet"}}, ""},
+	}
+	for _, tc := range cases {
+		if got := ConsentRoute(tc.in).Setting; got != tc.want {
+			t.Errorf("%s: setting %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	want := []string{CodeRelaxDisabled, CodeNeedsOrg, CodeTierAboveMax, CodeTierUnsupported, CodeNeedsAllowHosts, CodeNeedsOrgSetting, CodeRelaxNotAvailable}
+	got := ConsentCodes()
+	if len(got) != len(want) {
+		t.Fatalf("ConsentCodes = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("ConsentCodes[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

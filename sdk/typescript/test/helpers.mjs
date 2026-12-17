@@ -26,7 +26,7 @@ export async function reset() {
 /** A credential-file path that never exists (reset() points SUPERBASED_CREDENTIAL_FILE here). */
 export const NO_CREDENTIAL_FILE = join(tmpdir(), `sbo-no-sdk-credential-${process.pid}`, "sdk-credential");
 
-export async function startStub() {
+export async function startStub(port = 0) {
   const stub = {
     status: 200,
     body: "{}",
@@ -67,7 +67,7 @@ export async function startStub() {
       }, stub.delayMs);
     });
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  await new Promise((r) => server.listen(port, "127.0.0.1", r));
   stub.url = `http://127.0.0.1:${server.address().port}`;
   stub.close = () =>
     new Promise((r) => {

@@ -8,7 +8,7 @@ import { trace, type Tracer, type TracerProvider } from "@opentelemetry/api";
 
 import type { DestinationChoice, Settings } from "./config.js";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 export const TRACER_NAME = "@superbased/sdk";
 export const SDK_MARKER = "superbased-typescript";
 
@@ -21,8 +21,12 @@ export interface Runtime {
   destination: DestinationChoice | "";
   /** Where that destination came from: argument, env, machine, default, endpoint or exporter. */
   destinationSource: string;
-  /** The machine's admission URL from discovery ("" when not discovered). */
+  /** This machine's admission check as init's discovery decided it ("" before, or when none answers). */
   admissionUrl: string;
+  /** Why no admission check answers on this machine ("" when one does, or none was asked). */
+  admissionWhy: string;
+  /** When discovery last asked the machine (ms since the epoch; 0 when not asked): admit() asks again while admissionWhy is set. */
+  admissionAskedAt: number;
   /** The online dashboard base for links ("" when unknown): the SDK-held file's, or the machine's when its key is in use. */
   dashboardUrl: string;
   /** The provider holding the SDK's spans (instrumentations are registered on it). */
@@ -55,6 +59,8 @@ export const runtime: Runtime = {
   destination: "",
   destinationSource: "",
   admissionUrl: "",
+  admissionWhy: "",
+  admissionAskedAt: 0,
   dashboardUrl: "",
   provider: null,
   resourceService: "",
@@ -98,6 +104,8 @@ export function resetRuntime(): void {
     destination: "",
     destinationSource: "",
     admissionUrl: "",
+    admissionWhy: "",
+    admissionAskedAt: 0,
     dashboardUrl: "",
     provider: null,
     resourceService: "",

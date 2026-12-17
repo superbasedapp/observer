@@ -16,6 +16,10 @@ import (
 
 func securityCodeSubcommands() []*cobra.Command { return nil }
 
+// codeScanVerb is "": the dependency scan's closing note (depsOnlyNote)
+// names no code rules scan in this build.
+const codeScanVerb = ""
+
 func securityCodeDoctorCheck(context.Context, string) diag.Check {
 	return diag.Check{Name: "security.scan.opengrep", Status: diag.StatusOK, Message: "Code rules (Opengrep): not in this build"}
 }

@@ -34,14 +34,16 @@ import (
 // securityAssessTimeBoxKeys maps a kind to its time box setting. A kind with no
 // row (the cloud review and the instrumented tests) takes the kind's default.
 // One table, not a switch on the kind id; a test pins that every row names a
-// launchable kind.
+// launchable kind. Key is the setting's config key, for the links a plan gives to
+// the setting a developer is told to change.
 var securityAssessTimeBoxKeys = []struct {
 	Kind    secassess.ID
+	Key     string
 	Minutes func(a config.SecurityAssessmentsConfig) int
 }{
-	{secassess.ThreatModel, func(a config.SecurityAssessmentsConfig) int { return a.TimeBoxThreatModelMinutes }},
-	{secassess.PentestLocal, func(a config.SecurityAssessmentsConfig) int { return a.TimeBoxPentestLocalMinutes }},
-	{secassess.RedTeamLocal, func(a config.SecurityAssessmentsConfig) int { return a.TimeBoxRedTeamLocalMinutes }},
+	{secassess.ThreatModel, "security.assessments.time_box_threat_model_minutes", func(a config.SecurityAssessmentsConfig) int { return a.TimeBoxThreatModelMinutes }},
+	{secassess.PentestLocal, "security.assessments.time_box_pentest_local_minutes", func(a config.SecurityAssessmentsConfig) int { return a.TimeBoxPentestLocalMinutes }},
+	{secassess.RedTeamLocal, "security.assessments.time_box_red_team_local_minutes", func(a config.SecurityAssessmentsConfig) int { return a.TimeBoxRedTeamLocalMinutes }},
 }
 
 // securityAssessLimits are the run-level settings in force for one launch.
@@ -311,8 +313,9 @@ func (s *Server) securityAssessPrepare(ctx context.Context, l *securityAssessLau
 		}
 		undoDir := cleanup
 		files, undoFiles, werr := secassesssvc.WriteProbeFiles(l.ref.Root, secassesssvc.ProbeInput{
-			RunID: l.body.RunID, Target: l.verdict.Target, Budget: l.cfg.PentestRequestBudget, PaceRPS: l.cfg.PentestPaceRPS,
+			RunID: l.body.RunID, Target: l.verdict.Target, Targets: securityAssessProbeTargets(l.verdict.Targets), Budget: l.cfg.PentestRequestBudget, PaceRPS: l.cfg.PentestPaceRPS,
 			PathPrefix: secassess.EndpointPrefix(l.kind, l.verdict.Target), Replay: l.ground.retest.replaySet(),
+			Gate: securityAssessGateSettings(l.kind, l.cfg, l.limits.Minutes, time.Now()),
 		})
 		if werr != nil {
 			undoDir()
@@ -364,6 +367,11 @@ type SecAssessExtra struct {
 	Snapshots bool
 	// Side is the run record's side data (the store's own when nil).
 	Side *secassesssvc.SideData
+	// SecondPass makes the pass settle a pen test's second pass: it reads the run
+	// folder and may type into the run's terminal, so only the daemon's loop and
+	// the developer's own Run a second pass button set it; a list request never
+	// does.
+	SecondPass bool
 }
 
 // SecAssessFullPorts is SecAssessPorts plus the run-level ports.
@@ -376,6 +384,9 @@ func SecAssessFullPorts(st *store.Store, term TerminalFunc, runs *secassesssvc.S
 			side = runs.Side()
 		}
 		p.AtEnd = securityAssessAtEnd(st, side)
+	}
+	if x.SecondPass {
+		p.SecondPass = securityAssessSecondPassPorts(st)
 	}
 	return p
 }

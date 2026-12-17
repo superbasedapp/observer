@@ -2,7 +2,8 @@
 // (arc-2 CI-P3 foundation). It is a wholly separate binary from `observer`
 // (the agent) and `observer-org` (the customer-self-hosted org server):
 // different config, a different database (Postgres, not SQLite), and a
-// different deployment (one box under docker compose: deploy/cloud-box/; the
+// different deployment (docker compose on the OVH app VM, run by
+// deploy/saas-ovh/cloud-app/cloud-app.sh over the demo box's cloud slot; the
 // Azure Container Apps substrate is retired).
 //
 // Subcommands:

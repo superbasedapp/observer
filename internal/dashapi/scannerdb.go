@@ -1,6 +1,10 @@
 package dashapi
 
-import "context"
+import (
+	"context"
+
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
+)
 
 // ScannerDBStatus is the dependency scanners' OSV database download state
 // for the Code security page's Scanners card (operator ruling PT-19 (2):
@@ -56,6 +60,10 @@ type ScannerDBStatus struct {
 	// card shows read-only with a link to the Privacy page's card; nil in a
 	// seam that carries none.
 	Lookup *PackageLookupStatus `json:"lookup,omitempty"`
+	// Download is the download the accept started (POST
+	// /api/security/scanners/db): bytes done of the total, or how it ended;
+	// nil when none ran in this process.
+	Download *dlprogress.Progress `json:"download,omitempty"`
 }
 
 // PackageLookupStatus is the package lookup posture (OS and CI
@@ -340,6 +348,10 @@ type ScannerOSDBStatus struct {
 	Installed []ScannerOSRelease `json:"installed"`
 	// DiskBytes is what the OS databases take on disk.
 	DiskBytes int64 `json:"disk_bytes"`
+	// Download is the refresh of the installed releases the accept started:
+	// bytes done of the total, or how it ended; nil when none ran in this
+	// process.
+	Download *dlprogress.Progress `json:"download,omitempty"`
 }
 
 // ScannerOSDistroSize is one distribution's approximate per-release size.
@@ -406,4 +418,8 @@ type ScannerDB struct {
 	// /api/security/scanners/osv-scanner, v1.49.2); nil answers 404.
 	OSVScanner        func(ctx context.Context) OSVScannerStatus
 	InstallOSVScanner func(ctx context.Context, sha256 string) error
+	// CancelDownload stops the running download id (osv-db, os-db, trivy-db,
+	// osv-scanner), a POST {"cancel":true} on the route that started it; nil
+	// answers 404 for it.
+	CancelDownload func(ctx context.Context, id string) error
 }

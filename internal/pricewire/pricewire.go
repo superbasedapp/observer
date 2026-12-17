@@ -37,6 +37,11 @@ func OrgPriceRows(rows []orgcontract.PricingPolicyRow) []cost.OrgPrice {
 	for _, r := range rows {
 		r = r.RoundedRates()
 		p := QuotedRates(r)
+		// A row the org's price-list feed imported (wire source "feed", lane
+		// L-495) yields to the developer's own price even on a managed node; a
+		// row with any other source, or none (an older server), is the org's
+		// own.
+		p.FromPriceList = r.Source == orgcontract.PricingRowSourceFeed
 		p.LongContextThreshold, p.Set.LongContextThreshold = r.OrgThreshold()
 		peak, quoted := r.OrgPeak()
 		p.Peak, p.Set.Peak = PeakRatesToCost(peak), quoted
@@ -58,6 +63,7 @@ func FeedPriceRows(rows []orgcontract.PricingPolicyRow) []cost.OrgPrice {
 	for _, r := range rows {
 		r = r.RoundedRates()
 		p := QuotedRates(r)
+		p.FromPriceList = true
 		if r.LongContextThreshold != nil {
 			p.LongContextThreshold, p.Set.LongContextThreshold = *r.LongContextThreshold, true
 		}

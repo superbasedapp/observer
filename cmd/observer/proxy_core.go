@@ -37,6 +37,10 @@ type daemonProxy interface {
 	// restarting daemon handed over, proxy_handover.go); addr is the
 	// configured listen address.
 	Serve(ctx context.Context, ln net.Listener, addr string) error
+	// EndKeepAlives makes every client open a new connection for its next
+	// request, which then reaches the daemon that took the port over (the
+	// respawn restart's hand-over, restart_respawn.go).
+	EndKeepAlives()
 }
 
 // proxyWiring is everything buildProxy hands its caller (plan section 9 hot

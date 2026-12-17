@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
 )
 
@@ -133,9 +134,18 @@ func (a allowList) RoundTrip(r *http.Request) (*http.Response, error) {
 		r2 := r.Clone(r.Context())
 		r2.URL.Scheme, r2.URL.Host = t.Scheme, t.Host
 		r2.Host = t.Host
-		return a.base.RoundTrip(r2)
+		return countDownload(a.base.RoundTrip(r2))
 	}
-	return a.base.RoundTrip(r)
+	return countDownload(a.base.RoundTrip(r))
+}
+
+// countDownload counts a GET's body on its request context's job, the
+// Code security page's progress (dlprogress); no job, no change.
+func countDownload(resp *http.Response, err error) (*http.Response, error) {
+	if err == nil && resp.Request != nil && resp.Request.Method == http.MethodGet {
+		resp.Body = dlprogress.CountBody(resp.Request.Context(), resp.Body, resp.ContentLength)
+	}
+	return resp, err
 }
 
 // Descriptor names one layer.

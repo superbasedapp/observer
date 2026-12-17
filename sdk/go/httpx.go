@@ -10,9 +10,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -26,6 +28,16 @@ type response struct {
 	headers http.Header
 	err     string
 	raw     []byte
+	// refused: the connection was refused, so nothing listens at the
+	// address (status is 0).
+	refused bool
+}
+
+// connRefused reports whether err is a refused TCP connection: nothing
+// listens at the address (ECONNREFUSED; WSAECONNREFUSED, 10061, on Windows).
+func connRefused(err error) bool {
+	var errno syscall.Errno
+	return errors.As(err, &errno) && (errno == syscall.ECONNREFUSED || errno == 10061)
 }
 
 func (r *response) ok() bool { return r.status >= 200 && r.status < 300 }
@@ -70,6 +82,32 @@ func (r *response) describe() string {
 		}
 	}
 	return out
+}
+
+// authorityRE splits the front of a URL: scheme://, userinfo@, host.
+var authorityRE = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?([^/?#:@]*)`)
+
+// urlHost is raw's host in lower case ("" when there is none).
+func urlHost(raw string) string {
+	m := authorityRE.FindStringSubmatch(raw)
+	if m == nil {
+		return ""
+	}
+	return strings.ToLower(m[3])
+}
+
+// machineAddress is raw with a host of localhost (any case) replaced by
+// 127.0.0.1 (contract machine_address, review AE-17): on Windows localhost
+// resolves to ::1 first, and a client that tries the addresses in turn waits
+// there when the receiver listens on IPv4 only, as the Observer node does.
+// Everything else in the URL is kept byte for byte; any other host is left
+// alone.
+func machineAddress(raw string) string {
+	m := authorityRE.FindStringSubmatchIndex(raw)
+	if m == nil || !strings.EqualFold(raw[m[6]:m[7]], "localhost") {
+		return raw
+	}
+	return raw[:m[6]] + "127.0.0.1" + raw[m[7]:]
 }
 
 // isLoopbackURL reports whether raw's host is 127.0.0.0/8, ::1 or localhost.
@@ -210,7 +248,7 @@ func doRequest(ctx context.Context, method, rawURL string, body any, headers map
 		if errors.As(err, &ne) && ne.Timeout() {
 			return &response{err: fmt.Sprintf("timeout after %s (%v)", timeout, err)}
 		}
-		return &response{err: err.Error()}
+		return &response{err: err.Error(), refused: connRefused(err)}
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<20))

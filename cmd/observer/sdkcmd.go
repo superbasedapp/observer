@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -105,7 +106,7 @@ func newSDKStatusCmd() *cobra.Command {
 				return err
 			}
 			st := sdkCredentialService(cfg, nil).Status()
-			d := sdkcredsvc.BuildDiscoveryWithOrg(cfg, st, "http://"+dashboardLoopbackAddr(cfg), sdkOrgDashboard(cmd.Context(), cfg))
+			d := sdkcredsvc.BuildDiscoveryWithOrg(cfg, st, sdkDiscoveryDashboardBase(cfg), sdkOrgDashboard(cmd.Context(), cfg))
 			held := sdkHeldFile(st.Usable())
 			if asJSON {
 				return writeJSONOut(cmd.OutOrStdout(), sdkStatusJSON{Discovery: d, SDKHeldFile: held})
@@ -143,11 +144,7 @@ func sdkOrgDashboard(ctx context.Context, cfg config.Config) sdkcredsvc.OrgDashb
 		return sdkcredsvc.OrgDashboard{}
 	}
 	defer cleanup()
-	enr, err := store.New(database).LoadEnrolment(ctx)
-	if err != nil || enr == nil {
-		return sdkcredsvc.OrgDashboard{}
-	}
-	return sdkcredsvc.OrgDashboardFrom(enr.OrgID, enr.OnlineURL, enr.OrgServerURL)
+	return sdkEnrolledDashboard(ctx, store.New(database))
 }
 
 // sdkHeldFile reports the SDK-held credential file the SDK's `setup` writes
@@ -212,6 +209,11 @@ func printSDKStatus(out io.Writer, d sdkcredsvc.Discovery) {
 	fmt.Fprintf(out, "destination: %s (%s)\n", d.Destination, d.Source)
 	fmt.Fprintf(out, "signed in:   %v\n", d.SignedIn)
 	fmt.Fprintf(out, "local:       %s (observability on: %v)\n", d.Local.OTLPTracesURL, d.Local.Enabled)
+	admission := d.Local.AdmissionURL
+	if d.Local.AdmissionUnavailable != "" {
+		admission = d.Local.AdmissionUnavailable
+	}
+	fmt.Fprintf(out, "admission:   %s\n", admission)
 	gw := d.Online.GatewayURL
 	if gw == "" {
 		gw = "(none known)"
@@ -225,6 +227,11 @@ func printSDKStatus(out io.Writer, d sdkcredsvc.Discovery) {
 			fmt.Fprintln(out, "             its scopes and workspace are on Machine identities, in your organization's dashboard settings")
 		} else {
 			fmt.Fprintf(out, "SDK key:     %s (%s), file %s\n", d.Online.KeyID, joinOrNone(d.Online.Scopes), d.Online.CredentialFile)
+			app := d.Online.BoundService
+			if app == "" {
+				app = "none (bind it: observer sdk sign-in --app <service.name>)"
+			}
+			fmt.Fprintf(out, "app:         %s\n", app)
 			printSDKWorkspace(out, "workspace:   ", d.Online.WorkspaceID, d.Online.CaptureLevel)
 		}
 	}
@@ -256,22 +263,96 @@ func joinOrNone(s []string) string {
 
 func newSDKSignInCmd() *cobra.Command {
 	var configPath string
+	var apps []string
 	cmd := &cobra.Command{
-		Use:   "sign-in",
+		Use:   "sign-in [--app <service.name>]",
 		Short: "Get your own SDK key from your organization and keep it on this machine",
 		Long: "Asks the organization this machine is signed in to for your own SDK key\n" +
 			"(it replaces any earlier one) and keeps it in this machine's keychain and in\n" +
 			"a file only you can read, where the superbased SDKs find it. The key is\n" +
 			"never printed and no route on this machine hands it out. After signing in,\n" +
 			"an SDK's default destination is both (this machine and your organization)\n" +
-			"unless you chose another.",
+			"unless you chose another.\n\n" +
+			"--app binds the key to one app: the service.name that app's SDK sends. A\n" +
+			"bound key speaks only for that app (its admission checks, policy pulls and\n" +
+			"budget leases, and its traces, logs and metrics). Organizations created on or\n" +
+			"after 2026-12-02 refuse an unbound key's admission checks (key_not_bound), and\n" +
+			"every organization refuses an unbound key's policy pull, state report and\n" +
+			"budget lease. One key per app: this machine holds one key, so name one app.\n" +
+			"At a terminal with no --app, sign-in asks; Enter keeps the app of the key you\n" +
+			"hold (or none). Signing in again without --app keeps the app; --app '' asks\n" +
+			"for a key bound to no app.",
+		Example: "  observer sdk sign-in --app checkout\n" +
+			"  observer sdk sign-in            # at a terminal: asks which app",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runSDKSignIn(cmd, configPath)
+			in, err := sdkSignInRequest(apps, cmd.Flags().Changed("app"), sdkSignInPromptable(), func() (string, error) {
+				return sdkAskApp(cmd.InOrStdin(), cmd.ErrOrStderr(), sdkHeldApp(configPath))
+			})
+			if err != nil {
+				return err
+			}
+			return runSDKSignIn(cmd, configPath, in)
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Path to config.toml (defaults to ~/.observer/config.toml)")
+	cmd.Flags().StringArrayVar(&apps, "app", nil, "The app the key is for: the service.name its SDK sends (one app per key; '' for none)")
 	return cmd
+}
+
+// sdkSignInPromptable reports whether sign-in may ask which app the key is
+// for: a person at a terminal. A variable so tests can stand one in.
+var sdkSignInPromptable = stdinIsTerminal
+
+// sdkSignInRequest is what `observer sdk sign-in` asks about the key's app:
+// the --app values when the flag was given (changed; an empty value asks for
+// no app), else, at a terminal, the answer to ask (an empty answer keeps the
+// held key's app, or none), else nothing (the held key's app is kept).
+func sdkSignInRequest(flag []string, changed, promptable bool, ask func() (string, error)) (sdkcredsvc.SignInRequest, error) {
+	if changed {
+		return sdkcredsvc.SignInRequest{Apps: flag, AppGiven: true}, nil
+	}
+	if !promptable {
+		return sdkcredsvc.SignInRequest{}, nil
+	}
+	answer, err := ask()
+	if err != nil {
+		return sdkcredsvc.SignInRequest{}, fmt.Errorf("read the app name: %w; nothing was minted", err)
+	}
+	if answer = strings.TrimSpace(answer); answer == "" {
+		return sdkcredsvc.SignInRequest{}, nil
+	}
+	return sdkcredsvc.SignInRequest{Apps: []string{answer}, AppGiven: true}, nil
+}
+
+// sdkAskApp asks, on prompt (stderr), which app the key is for and reads
+// one line of in. current is the app of the sign-in key held ("" = none):
+// what Enter keeps.
+func sdkAskApp(in io.Reader, prompt io.Writer, current string) (string, error) {
+	keep := "Enter for none"
+	if current != "" {
+		keep = "Enter keeps " + current
+	}
+	fmt.Fprintf(prompt, "Which app is this key for? Type the service.name its SDK sends; one app per key (%s): ", keep)
+	line, err := bufio.NewReader(io.LimitReader(in, 1<<10)).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return strings.TrimSpace(line), nil
+}
+
+// sdkHeldApp is the app of the sign-in key this machine holds ("" when none
+// or unknown), for the prompt.
+func sdkHeldApp(configPath string) string {
+	cfg, err := loadConfigFile(configPath)
+	if err != nil {
+		return ""
+	}
+	m := sdkCredentialService(cfg, nil).HeldMeta()
+	if m.AdminIssued() {
+		return ""
+	}
+	return m.BoundService
 }
 
 // sdkUseKeyArgsRefusal is what `observer sdk use-key` says to anything on
@@ -342,7 +423,7 @@ func runSDKUseKey(cmd *cobra.Command, configPath, gatewayURL string) error {
 	out := cmd.OutOrStdout()
 	fmt.Fprintf(out, "installed: SDK key %s (%s) saved to %s (readable by you only)\n", status.KeyID, status.KeyOriginText(), status.CredentialFile)
 	fmt.Fprintf(out, "apps send it only to: %s\n", status.KeyGatewayURL)
-	d := sdkcredsvc.BuildDiscovery(cfg, status, "http://"+dashboardLoopbackAddr(cfg))
+	d := sdkcredsvc.BuildDiscovery(cfg, status, sdkDiscoveryDashboardBase(cfg))
 	fmt.Fprintf(out, "an SDK on this machine now sends to: %s (%s)\n", d.Destination, d.Source)
 	fmt.Fprintln(out, "restart your apps to pick it up; `observer sdk sign-out` removes it from this machine (it does not revoke it)")
 	for _, w := range d.Warnings {
@@ -431,7 +512,7 @@ func newSDKSignOutCmd() *cobra.Command {
 	return cmd
 }
 
-func runSDKSignIn(cmd *cobra.Command, configPath string) error {
+func runSDKSignIn(cmd *cobra.Command, configPath string, in sdkcredsvc.SignInRequest) error {
 	cfg, database, cleanup, err := loadConfigAndDB(cmd.Context(), configPath)
 	if err != nil {
 		return err
@@ -439,22 +520,37 @@ func runSDKSignIn(cmd *cobra.Command, configPath string) error {
 	defer cleanup()
 	st := store.New(database)
 	svc := sdkCredentialService(cfg, nil)
-	out := cmd.OutOrStdout()
-	status, err := sdkSignIn(cmd.Context(), svc, sdkMinter(cfg, st))
+	res, err := sdkSignIn(cmd.Context(), svc, sdkMinter(cfg, st), in, sdkEnrolledDashboard(cmd.Context(), st))
 	if err != nil {
 		return err
 	}
+	for _, w := range printSDKSignIn(cmd.OutOrStdout(), cfg, res) {
+		fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+w)
+	}
+	return nil
+}
+
+// printSDKSignIn prints what a sign-in did: the key, its app, where it
+// goes, and the notes about its app (SignInNotes). It returns the discovery
+// warnings for the caller's stderr.
+func printSDKSignIn(out io.Writer, cfg config.Config, res sdkcredsvc.SignInResult) []string {
+	status := res.Status
 	fmt.Fprintf(out, "signed in: SDK key %s saved to %s (readable by you only)\n", status.KeyID, status.CredentialFile)
+	if status.BoundService != "" {
+		fmt.Fprintf(out, "the key is bound to app: %s\n", status.BoundService)
+	} else {
+		fmt.Fprintln(out, "the key is bound to no app")
+	}
 	if status.KeyGatewayURL != "" {
 		fmt.Fprintf(out, "apps send it only to: %s\n", status.KeyGatewayURL)
 	}
 	printSDKWorkspace(out, "the key sends to workspace ", status.WorkspaceID, status.CaptureLevel)
-	d := sdkcredsvc.BuildDiscovery(cfg, status, "http://"+dashboardLoopbackAddr(cfg))
+	d := sdkcredsvc.BuildDiscovery(cfg, status, sdkDiscoveryDashboardBase(cfg))
 	fmt.Fprintf(out, "an SDK on this machine now sends to: %s (%s)\n", d.Destination, d.Source)
-	for _, w := range d.Warnings {
-		fmt.Fprintln(cmd.ErrOrStderr(), "warning: "+w)
+	for _, n := range res.Notes {
+		fmt.Fprintln(out, n)
 	}
-	return nil
+	return d.Warnings
 }
 
 // runSDKSignOut revokes this machine's key (or, with all, every key of the
@@ -506,20 +602,33 @@ func withoutErr(err, target error) error {
 }
 
 // sdkSignIn is the one sign-in path (CLI and dashboard).
-func sdkSignIn(ctx context.Context, svc sdkcredsvc.Service, m sdkcredsvc.Minter) (sdkcredsvc.Status, error) {
-	status, err := svc.SignIn(ctx, m)
+func sdkSignIn(ctx context.Context, svc sdkcredsvc.Service, m sdkcredsvc.Minter, in sdkcredsvc.SignInRequest, org sdkcredsvc.OrgDashboard) (sdkcredsvc.SignInResult, error) {
+	res, err := svc.SignInAs(ctx, m, in, org)
 	switch {
 	case err == nil:
-		return status, nil
+		return res, nil
 	case errors.Is(err, orgclient.ErrNotEnrolled):
-		return status, fmt.Errorf("this machine is not signed in to an organization; run `observer org enroll` first (without an organization, SDKs send to this machine only)")
+		return res, fmt.Errorf("this machine is not signed in to an organization; run `observer org enroll` first (without an organization, SDKs send to this machine only)")
 	case errors.Is(err, orgclient.ErrSDKCredentialNotSupported):
 		// SR-9: a hosted organization issues no member keys; say what to do
 		// with the key an admin issues instead.
-		return status, errors.New(sdkAdminKeyHelp)
+		return res, errors.New(sdkAdminKeyHelp)
 	default:
-		return status, err
+		return res, err
 	}
+}
+
+// sdkEnrolledDashboard is what the enrolment row in st says about the
+// organization's dashboard (sdkOrgDashboard, on a store already open).
+func sdkEnrolledDashboard(ctx context.Context, st *store.Store) sdkcredsvc.OrgDashboard {
+	if inRelayBox() || st == nil {
+		return sdkcredsvc.OrgDashboard{}
+	}
+	enr, err := st.LoadEnrolment(ctx)
+	if err != nil || enr == nil {
+		return sdkcredsvc.OrgDashboard{}
+	}
+	return sdkcredsvc.OrgDashboardFrom(enr.OrgID, enr.OnlineURL, enr.OrgServerURL)
 }
 
 // sdkAdminKeyHelp is what a member of an organization that issues no member
@@ -546,8 +655,8 @@ func sdkDashboardSeams(cfg config.Config, st *store.Store) dashapi.SDKSeams {
 	svc := sdkCredentialService(cfg, nil)
 	return dashapi.SDKSeams{
 		Status: svc.Status,
-		SignIn: func(ctx context.Context) (sdkcredsvc.Status, error) {
-			return sdkSignIn(ctx, svc, sdkMinter(cfg, st))
+		SignIn: func(ctx context.Context, in sdkcredsvc.SignInRequest) (sdkcredsvc.SignInResult, error) {
+			return sdkSignIn(ctx, svc, sdkMinter(cfg, st), in, sdkEnrolledDashboard(ctx, st))
 		},
 		// The dashboard never revokes every key: with no held key it revokes
 		// nothing at the org and says so (review E-28).

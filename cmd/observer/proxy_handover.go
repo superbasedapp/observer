@@ -33,8 +33,9 @@ import (
 // the restart waits and the new daemon serves it. Nothing is refused and no
 // route is taken off.
 //
-// Unix only (execve). A Windows daemon cannot restart in place at all; its
-// restart keeps the refusal of internal/service.DecideRestart.
+// Unix only (execve). A native Windows daemon restarts by starting a second
+// daemon that binds the port this one gives up (restart_respawn.go, L-495):
+// the port closes for a moment there, so the routes come off meanwhile.
 
 // inheritedProxyListener is the socket the image that exec'd this process
 // handed over (nil when none). Claimed in main() before anything else runs,
@@ -80,11 +81,18 @@ var processProxyHandover = &proxyHandover{}
 // listen binds the proxy's listener for addr, or adopts the socket a
 // restarting daemon handed over when it listens on addr, and records it.
 func (h *proxyHandover) listen(addr string, in *listenhandover.Inherited, out io.Writer) (net.Listener, error) {
-	ln, adopted, err := listenhandover.Listen(in, addr)
+	// L-495: a daemon a restarting one started binds once that one gives
+	// the port up (restart_respawn.go); any other binds once.
+	adopted := false
+	ln, err := processRespawnChild.bind("proxy", func() (net.Listener, error) {
+		l, a, lerr := listenhandover.Listen(in, addr)
+		adopted = a
+		return l, lerr
+	})
 	if err != nil {
 		return nil, err
 	}
-	p := listenhandover.NewPausable(ln)
+	p := listenhandover.NewPausable(processRespawn.wrap("proxy", ln, addr))
 	h.mu.Lock()
 	h.ln, h.addr = p, addr
 	h.mu.Unlock()
@@ -196,7 +204,7 @@ func prepareRestartHandover(ctx context.Context, h *proxyHandover, inFlight func
 // over, and the digest of the command it runs (service.InvocationDigest),
 // which `observer service restart` compares with the installed unit's.
 func daemonHandoverReport() (handover bool, invocation string) {
-	return listenhandover.Supported() && reexecSupported(), runningInvocationDigest()
+	return listenhandover.Supported() && processSelfRestart() == selfRestartExec, runningInvocationDigest()
 }
 
 // runningInvocationDigest is the digest of the command this process runs:

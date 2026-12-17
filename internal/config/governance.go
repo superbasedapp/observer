@@ -199,8 +199,19 @@ var governancePinnableKeys = []governancePinnableKey{
 	{Key: "cachetrack.enabled", Kind: "bool", Direction: governanceDirFree},
 	{Key: "predict.enabled", Kind: "bool", Direction: governanceDirFree},
 	{Key: "tasks.enabled", Kind: "bool", Direction: governanceDirFree},
+	// Headless plan O4 (L-490): the plain on/off rows, mirroring
+	// nodegov.PinnableKeys. Free on/off switches for local, passive features;
+	// the process observer's capture switches are restrictive-only like
+	// observer.process.enabled (an organization may only turn them off).
+	{Key: "compression.shell.enabled", Kind: "bool", Direction: governanceDirFree},
+	{Key: "compression.indexing.enabled", Kind: "bool", Direction: governanceDirFree},
+	{Key: "cachewarm.enabled", Kind: "bool", Direction: governanceDirFree},
+	{Key: "advisor.enabled", Kind: "bool", Direction: governanceDirFree},
 	{Key: "browser.enabled", Kind: "bool", Direction: governanceDirRestrictiveOnly, Safe: false},
 	{Key: "observer.process.enabled", Kind: "bool", Direction: governanceDirRestrictiveOnly, Safe: false},
+	{Key: "observer.process.env.enabled", Kind: "bool", Direction: governanceDirRestrictiveOnly, Safe: false},
+	{Key: "observer.process.network.enabled", Kind: "bool", Direction: governanceDirRestrictiveOnly, Safe: false},
+	{Key: "observer.process.filesystem.enabled", Kind: "bool", Direction: governanceDirRestrictiveOnly, Safe: false},
 	{Key: "remote.enabled", Kind: "bool", Direction: governanceDirRestrictiveOnly, Safe: false},
 	// routing.enabled mirrors nodegov.PinnableKeys' row (W5,
 	// docs/plans/org-observer-fundamentals-fix-plan-2026-09-13.md R4): a

@@ -1,6 +1,10 @@
 package dashapi
 
-import "context"
+import (
+	"context"
+
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
+)
 
 // IaCScannerRow is one IaC engine's row on the Code security page's
 // data-driven Scanners card (lane GATES-SEC): the same fields every driver
@@ -21,7 +25,25 @@ type IaCScannerRow struct {
 	InstallBytes   int64  `json:"install_bytes,omitempty"`
 	InstallConsent string `json:"install_consent,omitempty"`
 	InstallBlocked string `json:"install_blocked,omitempty"`
-	Installed      bool   `json:"installed"`
+	// InstallBlockedCode is InstallBlocked's reason code (seciac Block*), the
+	// key of the page's table of fixes.
+	InstallBlockedCode string `json:"install_blocked_code,omitempty"`
+	Installed          bool   `json:"installed"`
+	// OS is the daemon's operating system (GOOS), for the page's
+	// build-it-yourself command (an engine with no release to install).
+	OS string `json:"os,omitempty"`
+	// SelfBuildDir is the folder Observer reads the engine from (its
+	// guided-install folder), set only for an engine whose vendor publishes
+	// no release to install (seciac.BlockNoVendorRelease): a build from
+	// source placed there, with its rules beside it, is what Observer finds.
+	SelfBuildDir string `json:"self_build_dir,omitempty"`
+	// UnpinnedAllowed is the engine's local allow_unpinned key in force (an
+	// individual node only): without it a binary no pin vouches for, such
+	// as a build from source, is refused.
+	UnpinnedAllowed bool `json:"unpinned_allowed,omitempty"`
+	// Download is the dashboard install's download: bytes done of the
+	// total, or how it ended; nil when none ran in this process.
+	Download *dlprogress.Progress `json:"download,omitempty"`
 }
 
 // IaC is the IaC engines' seam (components security.scan.trivy and
@@ -33,4 +55,7 @@ type IaCScannerRow struct {
 type IaC struct {
 	Rows    func(ctx context.Context) []IaCScannerRow
 	Install func(ctx context.Context, engine, sha256 string) error
+	// Cancel stops the engine's running download (POST {"engine",
+	// "cancel":true}); nil answers 404 for it.
+	Cancel func(ctx context.Context, engine string) error
 }

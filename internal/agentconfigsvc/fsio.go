@@ -155,7 +155,7 @@ func projectLinkCheck(path, project string) error {
 	case resolveFailed:
 		return fmt.Errorf("%w: %s", errProjectPathUnresolved, path)
 	}
-	root, err := filepath.EvalSymlinks(project)
+	root, err := linkEvalSymlinks(project)
 	if err != nil {
 		root = filepath.Clean(project)
 	}
@@ -165,6 +165,14 @@ func projectLinkCheck(path, project string) error {
 	}
 	return nil
 }
+
+// linkLstat and linkEvalSymlinks are the file-system calls of the project
+// link checks (projectLinkCheck, resolveWritePath, walkWritePath and the
+// linkMemo). They are variables only so a test can count the calls.
+var (
+	linkLstat        = os.Lstat
+	linkEvalSymlinks = filepath.EvalSymlinks
+)
 
 // maxLinkHops bounds the links resolveWritePath follows for one path.
 const maxLinkHops = 16
@@ -190,7 +198,7 @@ const (
 // climbs from the physical directory reached so far. A rooted target with no
 // volume (Windows `\foo`) is rooted on the volume of the link's directory.
 func resolveWritePath(path string) (string, resolveStatus) {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+	if resolved, err := linkEvalSymlinks(path); err == nil {
 		return resolved, resolveOK
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", resolveFailed
@@ -242,7 +250,7 @@ func walkWritePath(base, p string, hops *int) (string, resolveStatus) {
 			continue
 		}
 		next := filepath.Join(cur, c)
-		fi, err := os.Lstat(next)
+		fi, err := linkLstat(next)
 		if errors.Is(err, fs.ErrNotExist) {
 			cur = next
 			continue

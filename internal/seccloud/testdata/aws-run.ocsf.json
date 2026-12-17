@@ -1,0 +1,477 @@
+[
+ {
+  "message": "Block Public Access is not configured for the S3 Bucket open-bucket-c2.",
+  "metadata": {
+   "event_code": "s3_bucket_level_public_access_block",
+   "product": {
+    "name": "Prowler",
+    "uid": "prowler",
+    "vendor_name": "Prowler",
+    "version": "5.55.0"
+   },
+   "profiles": [
+    "cloud",
+    "datetime"
+   ],
+   "tenant_uid": "",
+   "version": "1.5.0"
+  },
+  "severity_id": 4,
+  "severity": "High",
+  "status": "New",
+  "status_code": "FAIL",
+  "status_detail": "Block Public Access is not configured for the S3 Bucket open-bucket-c2.",
+  "status_id": 1,
+  "unmapped": {
+   "related_url": "",
+   "categories": [
+    "internet-exposed"
+   ],
+   "depends_on": [],
+   "related_to": [],
+   "additional_urls": [
+    "https://www.trendmicro.com/trendaivisiononecloudriskmanagement/knowledge-base/aws/S3/bucket-public-access-block.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"
+   ],
+   "notes": "",
+   "scan_id": "01a279dc-6b2f-76e2-8da0-2359cd2e5d56",
+   "provider_uid": "123456789012",
+   "provider": "aws"
+  },
+  "activity_name": "Create",
+  "activity_id": 1,
+  "finding_info": {
+   "analytic": {
+    "category": "s3",
+    "name": "S3 bucket has Block Public Access with IgnorePublicAcls and RestrictPublicBuckets enabled at bucket or account level",
+    "type": "Rule",
+    "type_id": 1,
+    "uid": "s3_bucket_level_public_access_block"
+   },
+   "created_time": 1797340818,
+   "created_time_dt": "2026-12-15T13:20:18.223014",
+   "desc": "**Amazon S3 buckets** are evaluated for **Block Public Access** settings, ensuring `ignore_public_acls` and `restrict_public_buckets` are enabled at the bucket or account scope.\n\n*Account-wide protections, when present, are treated as effective for the bucket.*",
+   "attacks": [
+    {
+     "tactic": {
+      "name": "Collection"
+     },
+     "technique": {
+      "name": "Data from Cloud Storage",
+      "src_url": "https://attack.mitre.org/techniques/T1530/",
+      "uid": "T1530"
+     }
+    }
+   ],
+   "title": "S3 bucket has Block Public Access with IgnorePublicAcls and RestrictPublicBuckets enabled at bucket or account level",
+   "types": [
+    "Software and Configuration Checks/AWS Security Best Practices/Network Reachability",
+    "Software and Configuration Checks/Industry and Regulatory Standards/AWS Foundational Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/CIS AWS Foundations Benchmark",
+    "Effects/Data Exposure"
+   ],
+   "uid": "prowler-aws-s3_bucket_level_public_access_block-123456789012-us-east-1-open-bucket-c2"
+  },
+  "resources": [
+   {
+    "cloud_partition": "aws",
+    "region": "us-east-1",
+    "group": {
+     "name": "s3"
+    },
+    "labels": [],
+    "name": "open-bucket-c2",
+    "type": "AwsS3Bucket",
+    "uid": "arn:aws:s3:::open-bucket-c2"
+   }
+  ],
+  "category_name": "Findings",
+  "category_uid": 2,
+  "class_name": "Detection Finding",
+  "class_uid": 2004,
+  "cloud": {
+   "account": {
+    "name": "",
+    "type": "AWS Account",
+    "type_id": 10,
+    "uid": "123456789012",
+    "labels": []
+   },
+   "org": {
+    "name": "",
+    "ou_uid": "",
+    "ou_name": "",
+    "uid": ""
+   },
+   "provider": "aws",
+   "region": "us-east-1"
+  },
+  "remediation": {
+   "desc": "Enable **Block Public Access** at account and bucket levels with `block_public_acls`, `ignore_public_acls`, `block_public_policy`, and `restrict_public_buckets` set to `true`. Apply **least privilege** and **defense in depth**. *If public access is required*, narrowly scope policies to fixed principals and conditions.",
+   "references": [
+    "https://hub.prowler.com/check/s3_bucket_level_public_access_block"
+   ]
+  },
+  "risk_details": "Absent **S3 Block Public Access**, public ACLs or broad policies can grant Internet or cross-account access.\n- Data disclosure (confidentiality)\n- Object overwrite or uploads (integrity)\n- Deletion or outages from misuse (availability)",
+  "time": 1797340818,
+  "time_dt": "2026-12-15T13:20:18.223014",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create"
+ },
+ {
+  "message": "S3 Bucket open-bucket-c2 does not allow public write access in the bucket policy.",
+  "metadata": {
+   "event_code": "s3_bucket_policy_public_write_access",
+   "product": {
+    "name": "Prowler",
+    "uid": "prowler",
+    "vendor_name": "Prowler",
+    "version": "5.55.0"
+   },
+   "profiles": [
+    "cloud",
+    "datetime"
+   ],
+   "tenant_uid": "",
+   "version": "1.5.0"
+  },
+  "severity_id": 5,
+  "severity": "Critical",
+  "status": "New",
+  "status_code": "PASS",
+  "status_detail": "S3 Bucket open-bucket-c2 does not allow public write access in the bucket policy.",
+  "status_id": 1,
+  "unmapped": {
+   "related_url": "",
+   "categories": [
+    "internet-exposed"
+   ],
+   "depends_on": [],
+   "related_to": [],
+   "additional_urls": [
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_examples_s3_rw-bucket.html"
+   ],
+   "notes": "",
+   "scan_id": "01a279dc-6b2f-76e2-8da0-2359cd2e5d56",
+   "provider_uid": "123456789012",
+   "provider": "aws"
+  },
+  "activity_name": "Create",
+  "activity_id": 1,
+  "finding_info": {
+   "analytic": {
+    "category": "s3",
+    "name": "S3 bucket policy does not allow public write access",
+    "type": "Rule",
+    "type_id": 1,
+    "uid": "s3_bucket_policy_public_write_access"
+   },
+   "created_time": 1797340818,
+   "created_time_dt": "2026-12-15T13:20:18.223014",
+   "desc": "**Amazon S3 bucket policies** are evaluated for **public write permissions** (e.g., `s3:PutObject`, `s3:Delete*`, or `s3:*`). Account or bucket **Public Access Block** that restricts public buckets is considered when determining exposure.",
+   "attacks": [
+    {
+     "tactic": {
+      "name": "Impact"
+     },
+     "technique": {
+      "name": "Data Destruction",
+      "src_url": "https://attack.mitre.org/techniques/T1485/",
+      "uid": "T1485"
+     }
+    },
+    {
+     "tactic": {
+      "name": "Impact"
+     },
+     "technique": {
+      "name": "Data Encrypted for Impact",
+      "src_url": "https://attack.mitre.org/techniques/T1486/",
+      "uid": "T1486"
+     }
+    }
+   ],
+   "title": "S3 bucket policy does not allow public write access",
+   "types": [
+    "Software and Configuration Checks/AWS Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/AWS Foundational Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/CIS AWS Foundations Benchmark",
+    "Effects/Data Destruction",
+    "TTPs/Initial Access"
+   ],
+   "uid": "prowler-aws-s3_bucket_policy_public_write_access-123456789012-us-east-1-open-bucket-c2"
+  },
+  "resources": [
+   {
+    "cloud_partition": "aws",
+    "region": "us-east-1",
+    "group": {
+     "name": "s3"
+    },
+    "labels": [],
+    "name": "open-bucket-c2",
+    "type": "AwsS3Bucket",
+    "uid": "arn:aws:s3:::open-bucket-c2"
+   }
+  ],
+  "category_name": "Findings",
+  "category_uid": 2,
+  "class_name": "Detection Finding",
+  "class_uid": 2004,
+  "cloud": {
+   "account": {
+    "name": "",
+    "type": "AWS Account",
+    "type_id": 10,
+    "uid": "123456789012",
+    "labels": []
+   },
+   "org": {
+    "name": "",
+    "ou_uid": "",
+    "ou_name": "",
+    "uid": ""
+   },
+   "provider": "aws",
+   "region": "us-east-1"
+  },
+  "remediation": {
+   "desc": "Restrict writes to trusted principals using **least privilege**; avoid `Principal: \"*\"`. Enable **Public Access Block** at account and bucket levels for defense in depth. Prefer IAM roles over broad bucket policies, require private access paths, and enable versioning to recover from unwanted changes.",
+   "references": [
+    "https://hub.prowler.com/check/s3_bucket_policy_public_write_access"
+   ]
+  },
+  "risk_details": "Public write access lets anyone upload, overwrite, or delete objects, undermining **integrity** and **availability**. Attackers can plant malware, stage phishing content, poison data, or wipe buckets, causing outages and potential legal and cost impacts from storage abuse and content hosting.",
+  "time": 1797340818,
+  "time_dt": "2026-12-15T13:20:18.223014",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create"
+ },
+ {
+  "message": "S3 Bucket open-bucket-c2 has public access due to bucket policy.",
+  "metadata": {
+   "event_code": "s3_bucket_public_access",
+   "product": {
+    "name": "Prowler",
+    "uid": "prowler",
+    "vendor_name": "Prowler",
+    "version": "5.55.0"
+   },
+   "profiles": [
+    "cloud",
+    "datetime"
+   ],
+   "tenant_uid": "",
+   "version": "1.5.0"
+  },
+  "severity_id": 5,
+  "severity": "Critical",
+  "status": "New",
+  "status_code": "FAIL",
+  "status_detail": "S3 Bucket open-bucket-c2 has public access due to bucket policy.",
+  "status_id": 1,
+  "unmapped": {
+   "related_url": "",
+   "categories": [
+    "internet-exposed"
+   ],
+   "depends_on": [],
+   "related_to": [],
+   "additional_urls": [
+    "https://docs.aws.amazon.com/id_id/kitchensink/latest/testguide/access-control-block-public-access.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"
+   ],
+   "notes": "",
+   "scan_id": "01a279dc-6b2f-76e2-8da0-2359cd2e5d56",
+   "provider_uid": "123456789012",
+   "provider": "aws"
+  },
+  "activity_name": "Create",
+  "activity_id": 1,
+  "finding_info": {
+   "analytic": {
+    "category": "s3",
+    "name": "S3 bucket is not publicly accessible to Everyone or Authenticated Users",
+    "type": "Rule",
+    "type_id": 1,
+    "uid": "s3_bucket_public_access"
+   },
+   "created_time": 1797340818,
+   "created_time_dt": "2026-12-15T13:20:18.223014",
+   "desc": "**Amazon S3 buckets** are evaluated for **public access** via ACLs and bucket policies. The check identifies account or bucket `PublicAccessBlock` protections (`IgnorePublicAcls`, `RestrictPublicBuckets`) and flags buckets granting group access to `AllUsers` or `AuthenticatedUsers`, or with a public bucket policy.",
+   "attacks": [
+    {
+     "tactic": {
+      "name": "Collection"
+     },
+     "technique": {
+      "name": "Data from Cloud Storage",
+      "src_url": "https://attack.mitre.org/techniques/T1530/",
+      "uid": "T1530"
+     }
+    }
+   ],
+   "title": "S3 bucket is not publicly accessible to Everyone or Authenticated Users",
+   "types": [
+    "Software and Configuration Checks/AWS Security Best Practices/Network Reachability",
+    "Software and Configuration Checks/Industry and Regulatory Standards/AWS Foundational Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/CIS AWS Foundations Benchmark",
+    "Effects/Data Exposure"
+   ],
+   "uid": "prowler-aws-s3_bucket_public_access-123456789012-us-east-1-open-bucket-c2"
+  },
+  "resources": [
+   {
+    "cloud_partition": "aws",
+    "region": "us-east-1",
+    "group": {
+     "name": "s3"
+    },
+    "labels": [],
+    "name": "open-bucket-c2",
+    "type": "AwsS3Bucket",
+    "uid": "arn:aws:s3:::open-bucket-c2"
+   }
+  ],
+  "category_name": "Findings",
+  "category_uid": 2,
+  "class_name": "Detection Finding",
+  "class_uid": 2004,
+  "cloud": {
+   "account": {
+    "name": "",
+    "type": "AWS Account",
+    "type_id": 10,
+    "uid": "123456789012",
+    "labels": []
+   },
+   "org": {
+    "name": "",
+    "ou_uid": "",
+    "ou_name": "",
+    "uid": ""
+   },
+   "provider": "aws",
+   "region": "us-east-1"
+  },
+  "remediation": {
+   "desc": "Enforce defense in depth: enable **S3 Block Public Access** at org/account and bucket levels (`BlockPublicAcls`, `IgnorePublicAcls`, `BlockPublicPolicy`, `RestrictPublicBuckets`). Apply **least privilege** with explicit principals; avoid ACLs via Object Ownership. Use private access patterns (e.g., CloudFront OAC or presigned URLs) and monitor with analyzers.",
+   "references": [
+    "https://hub.prowler.com/check/s3_bucket_public_access"
+   ]
+  },
+  "risk_details": "Publicly accessible buckets jeopardize **confidentiality** through unauthenticated reads, **integrity** through write or ACL changes, and **availability** via object deletion or overwrite. Attackers can mass-exfiltrate data, host malware, or pivot after discovering secrets stored in objects.",
+  "time": 1797340818,
+  "time_dt": "2026-12-15T13:20:18.223014",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create"
+ },
+ {
+  "message": "S3 Bucket open-bucket-c2 is not publicly writable.",
+  "metadata": {
+   "event_code": "s3_bucket_public_write_acl",
+   "product": {
+    "name": "Prowler",
+    "uid": "prowler",
+    "vendor_name": "Prowler",
+    "version": "5.55.0"
+   },
+   "profiles": [
+    "cloud",
+    "datetime"
+   ],
+   "tenant_uid": "",
+   "version": "1.5.0"
+  },
+  "severity_id": 5,
+  "severity": "Critical",
+  "status": "New",
+  "status_code": "PASS",
+  "status_detail": "S3 Bucket open-bucket-c2 is not publicly writable.",
+  "status_id": 1,
+  "unmapped": {
+   "related_url": "",
+   "categories": [
+    "internet-exposed"
+   ],
+   "depends_on": [],
+   "related_to": [],
+   "additional_urls": [
+    "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html",
+    "https://www.trendmicro.com/trendaivisiononecloudriskmanagement-staging/knowledge-base/aws/S3/s3-bucket-public-write-access.html"
+   ],
+   "notes": "",
+   "scan_id": "01a279dc-6b2f-76e2-8da0-2359cd2e5d56",
+   "provider_uid": "123456789012",
+   "provider": "aws"
+  },
+  "activity_name": "Create",
+  "activity_id": 1,
+  "finding_info": {
+   "analytic": {
+    "category": "s3",
+    "name": "S3 bucket ACL does not grant write access to Everyone or any AWS customer",
+    "type": "Rule",
+    "type_id": 1,
+    "uid": "s3_bucket_public_write_acl"
+   },
+   "created_time": 1797340818,
+   "created_time_dt": "2026-12-15T13:20:18.223014",
+   "desc": "**Amazon S3 buckets** are assessed for ACL grants that allow **public write** access to `AllUsers` or `AuthenticatedUsers` via `WRITE`, `WRITE_ACP`, or `FULL_CONTROL`. Effective **Block Public Access** at account or bucket level (`ignore_public_acls`, `restrict_public_buckets`) is considered.",
+   "title": "S3 bucket ACL does not grant write access to Everyone or any AWS customer",
+   "types": [
+    "Software and Configuration Checks/AWS Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/AWS Foundational Security Best Practices",
+    "Software and Configuration Checks/Industry and Regulatory Standards/CIS AWS Foundations Benchmark",
+    "TTPs/Initial Access/Unauthorized Access",
+    "Effects/Data Destruction"
+   ],
+   "uid": "prowler-aws-s3_bucket_public_write_acl-123456789012-us-east-1-open-bucket-c2"
+  },
+  "resources": [
+   {
+    "cloud_partition": "aws",
+    "region": "us-east-1",
+    "group": {
+     "name": "s3"
+    },
+    "labels": [],
+    "name": "open-bucket-c2",
+    "type": "AwsS3Bucket",
+    "uid": "arn:aws:s3:::open-bucket-c2"
+   }
+  ],
+  "category_name": "Findings",
+  "category_uid": 2,
+  "class_name": "Detection Finding",
+  "class_uid": 2004,
+  "cloud": {
+   "account": {
+    "name": "",
+    "type": "AWS Account",
+    "type_id": 10,
+    "uid": "123456789012",
+    "labels": []
+   },
+   "org": {
+    "name": "",
+    "ou_uid": "",
+    "ou_name": "",
+    "uid": ""
+   },
+   "provider": "aws",
+   "region": "us-east-1"
+  },
+  "remediation": {
+   "desc": "Apply **least privilege** to S3 writes. Enable account-level **Block Public Access** and use **Object Ownership** to disable ACLs. Grant write only to fixed principals via bucket policies with tight conditions (e.g., org IDs, VPC endpoints). Add **versioning** and monitoring for defense-in-depth.",
+   "references": [
+    "https://hub.prowler.com/check/s3_bucket_public_write_acl"
+   ]
+  },
+  "risk_details": "Public or cross-account writes enable object tampering, **log poisoning**, and ACL changes via `WRITE_ACP`, undermining **integrity** and causing covert **data exposure**. Attackers can plant malware, deface content, and inflate **costs**, impacting **availability** through overwrites or prefix flooding.",
+  "time": 1797340818,
+  "time_dt": "2026-12-15T13:20:18.223014",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create"
+ }
+]

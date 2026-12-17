@@ -81,8 +81,11 @@ func run() int {
 	verdicts := []map[string]any{}
 	if *probe != "" {
 		v := superbased.Admit(ctx, *probe, superbased.AdmitOptions{})
+		// Criterion, VerdictID, HTTPStatus and Error say who decided: an
+		// online check must carry the org's own verdict (finding AE-2).
 		verdicts = append(verdicts, map[string]any{"probe": *probe, "decision": v.Decision, "allowed": v.Allowed,
-			"mode": v.Mode, "degraded": v.Degraded})
+			"mode": v.Mode, "degraded": v.Degraded, "criterion": v.Criterion, "verdict_id": v.VerdictID,
+			"http_status": v.HTTPStatus, "error": v.Error})
 	}
 	superbased.Flush(ctx)
 	d := superbased.GetDiagnostics()

@@ -129,11 +129,23 @@ func (c *Client) AccessGrantsView(ctx context.Context) (store.AccessGrantsView, 
 	if c == nil {
 		return store.AccessGrantsView{Grants: []store.AccessGrantView{}}, false, nil
 	}
-	enr, err := c.store.LoadEnrolment(ctx)
+	return LocalAccessGrantsView(ctx, c.store, time.Now())
+}
+
+// LocalAccessGrantsView is AccessGrantsView for a caller that holds only the
+// node store (the MCP get_node_status requests topic): the cached grants,
+// verified on this node, with their honour state at now. It reads the store
+// alone and opens no connection. ok=false when not enrolled or nothing
+// verified yet.
+func LocalAccessGrantsView(ctx context.Context, st *store.Store, now time.Time) (store.AccessGrantsView, bool, error) {
+	if st == nil {
+		return store.AccessGrantsView{Grants: []store.AccessGrantView{}}, false, nil
+	}
+	enr, err := st.LoadEnrolment(ctx)
 	if err != nil || enr == nil {
 		return store.AccessGrantsView{Grants: []store.AccessGrantView{}}, false, err
 	}
-	return verifiedGrantsView(ctx, c.store, time.Now())
+	return verifiedGrantsView(ctx, st, now)
 }
 
 // QueuedAccessRequests lists requests waiting in the outbox.

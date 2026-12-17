@@ -58,21 +58,21 @@ type daemonPushNowOutcome struct {
 	Err error
 }
 
-// daemonPushNow asks the daemon whose dashboard listens at base
-// ("http://host:port") to push now, naming this CLI's database (dbIdentity)
-// on both requests. A refused connection, a dashboard that does not serve the
+// daemonPushNow asks the daemon whose dashboard listens at target.Base
+// ("http://host:port") to push now, naming this CLI's database (and sending
+// its dashboard client token) on both requests (daemonTarget.identify). A refused connection, a dashboard that does not serve the
 // enrolment routes, or a daemon that serves another database is "no daemon":
 // the caller falls back.
-var daemonPushNow = func(ctx context.Context, base, dbIdentity string) daemonPushNowOutcome {
+var daemonPushNow = func(ctx context.Context, target daemonTarget) daemonPushNowOutcome {
 	ctx, cancel := context.WithTimeout(ctx, daemonPushNowTimeout)
 	defer cancel()
 	client := &http.Client{}
-	target := daemonTarget{DBIdentity: dbIdentity}
+	base := target.Base
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/enrolment/manage", nil)
 	if err != nil {
 		return daemonPushNowOutcome{}
 	}
-	target.setDBIdentity(req)
+	target.identify(req)
 	resp, err := client.Do(req)
 	if err != nil {
 		return daemonPushNowOutcome{}
@@ -92,7 +92,7 @@ var daemonPushNow = func(ctx context.Context, base, dbIdentity string) daemonPus
 		return daemonPushNowOutcome{}
 	}
 	req.Header.Set("Content-Type", "application/json")
-	target.setDBIdentity(req)
+	target.identify(req)
 	req.Header.Set(pushNowConfirmHeader, manage.ConfirmToken)
 	req.AddCookie(&http.Cookie{Name: pushNowConfirmCookie, Value: manage.ConfirmToken})
 	resp, err = client.Do(req)
@@ -100,7 +100,7 @@ var daemonPushNow = func(ctx context.Context, base, dbIdentity string) daemonPus
 		return daemonPushNowOutcome{Answered: true, Err: fmt.Errorf("the daemon at %s did not finish the push: %w", req.URL.Host, err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if isDBIdentityRefusal(resp, dbIdentity) {
+	if isDBIdentityRefusal(resp, target.DBIdentity) {
 		// The address changed hands after the GET: this database has no
 		// daemon there, so nothing was pushed and the caller pushes itself.
 		return daemonPushNowOutcome{}

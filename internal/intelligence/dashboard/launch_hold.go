@@ -68,7 +68,12 @@ var agentLaunchRoutes = []agentLaunchRoute{
 	{pattern: "/api/setup/agent/launch", path: pathIs("/api/setup/agent/launch"), what: "Set up with my agent (your agent sets up superbased with the Observer MCP)"},
 	{pattern: "/api/security/assessments/launch", path: pathIs("/api/security/assessments/launch"), what: "Security assessment (an agent assesses a project)"},
 	{pattern: "/api/security/assessments/fix", path: pathIs("/api/security/assessments/fix"), what: "Fix a security assessment item (an agent edits the project)"},
+	{pattern: "/api/security/assessments/replay", path: pathIs("/api/security/assessments/replay"), what: "Replay a security finding in a fresh box (Observer starts the app and sends the finding's stored requests; no agent runs)"},
+	{pattern: "/api/security/assessments/due/reminder", path: pathIs("/api/security/assessments/due/reminder"), what: "Change the Due reminder for a project (starts nothing: it changes only a note on this machine that says whether to remind you)"},
+	{pattern: "/api/security/assessments/second-pass", path: pathIs("/api/security/assessments/second-pass"), what: "Run a second pass of a penetration test (Observer types a follow-up task into the run's own agent terminal; it spends model use and starts no new agent)"},
 	{pattern: "/api/benchmarks/run", path: pathIs("/api/benchmarks/run"), body: benchmarkSpendBody, what: "Benchmarks spend run (drives agent harnesses)"},
+	{pattern: "/api/security/upgrade/run", path: pathIs("/api/security/upgrade/run"), what: "Try this upgrade (runs the project's own install, build and test commands in a sandbox copy)"},
+	{pattern: "/api/security/upgrade/lookup", path: pathIs("/api/security/upgrade/lookup"), what: "Look up what to upgrade (reads the package registry in a sandbox; no agent runs)"},
 }
 
 // sandboxLineRoutes are the launch routes whose held card says whether the
@@ -140,8 +145,13 @@ type heldCard struct {
 // red team is checked against the rules it would meet at the confirm and shows
 // its target and what it sends in plain words.
 var heldExtras = map[string]func(s *Server, r *http.Request, body []byte) heldExtra{
-	"/api/security/assessments/fix":    (*Server).securityAssessFixHeld,
-	"/api/security/assessments/launch": (*Server).securityAssessLaunchHeld,
+	"/api/security/assessments/fix":          (*Server).securityAssessFixHeld,
+	"/api/security/assessments/launch":       (*Server).securityAssessLaunchHeld,
+	"/api/security/assessments/replay":       (*Server).securityAssessReplayHeld,
+	"/api/security/assessments/due/reminder": (*Server).securityAssessDueHeld,
+	"/api/security/assessments/second-pass":  (*Server).securityAssessSecondPassHeld,
+	"/api/security/upgrade/run":              (*Server).securityUpgradeHeld,
+	"/api/security/upgrade/lookup":           (*Server).securityUpgradeLookupHeld,
 }
 
 // benchmarkSpendBody reports whether a benchmark run body asks to spend
@@ -391,6 +401,12 @@ func heldDetails(row agentLaunchRoute, path string, body []byte) []dashapi.Pendi
 		case "tier_relax":
 			// A wider sandbox network for this run (plan section 13.9).
 			d.Warn = m.value == "true"
+		case "run_without_recording":
+			// The person's choice to start an assessment that cannot be
+			// recorded anyway (lane A3): said in words, never as a bare flag.
+			if m.value == "true" {
+				d.Value, d.Warn = "starts even if the box cannot be recorded; then the run reads Not recorded", true
+			}
 		case "relaxations":
 			// Guard rules lifted for this run (plan section 13.5).
 			d.Warn = len(m.items) > 0 || (m.value != "" && m.value != "[]" && m.value != "null")
@@ -429,7 +445,7 @@ func heldCardRows(in []dashapi.PendingLaunchDetail) []dashapi.PendingLaunchDetai
 // by their folded name (jsonFoldKey).
 var readMembers = func() map[string]string {
 	out := map[string]string{}
-	for _, n := range []string{"sandbox", "sign_in_seed", "kind", "workspace_remote", "confirm_spend", "allow_unpriced", "relaxations", "tier_relax"} {
+	for _, n := range []string{"sandbox", "sign_in_seed", "kind", "workspace_remote", "confirm_spend", "allow_unpriced", "relaxations", "tier_relax", "run_without_recording"} {
 		out[jsonFoldKey(n)] = n
 	}
 	return out

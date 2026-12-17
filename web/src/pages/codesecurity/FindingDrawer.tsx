@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button, Pill, Select, SlideOver } from "@/components/primitives";
 import { DefinitionList, DefinitionRow } from "@shared/primitives/DefinitionList";
 import { ChartState } from "@/components/ChartState";
 import { ExplainButton } from "@/components/security/ExplainButton";
 import { useApi } from "@/lib/useApi";
-import { useHrefGate } from "@/lib/governance";
+import { isEnrolled, useGovernance, useHrefGate } from "@/lib/governance";
+import { FixActions, FixFolderContext } from "@/components/security/FixActions";
 import { fmtRelative } from "@/lib/format";
 import {
   commitHref,
@@ -31,11 +32,13 @@ import { DependencyRows, DependencySections, DependencySignalRows } from "./Depe
 import { SEVERITY_TONE } from "./ProjectsCard";
 import { FixButton } from "./FixButton";
 import { ExceptionRequestForm } from "./ExceptionRequestForm";
+import { SecretCheckSection } from "./SecretCheckSection";
+import { ASSESSMENT_PACK, assessmentRunHref, assessmentScannerLine, findingStatusLabel, seenByLine } from "@/lib/findingsLabels";
 
 // FindingDrawer is one finding's detail (GET /api/security/findings/{id}),
 // opened from a Findings row and addressed by `?finding=<id>`: what fired
 // and where, the project, scanner, session and commits it links to, the
-// files it is sighted in, its lifecycle and its exceptions, with Except and
+// files it is sighted in, its lifecycle and its exceptions, with Add exception and
 // Explain as the drawer's actions. Never secret evidence: the redacted
 // excerpt stays with Explain. A dependency finding additionally shows the
 // package, the lockfile lines and the advisory detail read from the local
@@ -44,6 +47,16 @@ import { ExceptionRequestForm } from "./ExceptionRequestForm";
 // An open finding that holds commits links to where such a commit or push is
 // approved, its verdict on Security > Verdicts (the drawer itself has no
 // approve; dashboard CLI parity plan B-CS7).
+
+/** isTopmostDialog says whether `own` is the last (topmost) of the open modal
+ *  dialogs, in document order. An overlay opened over the drawer (the fix
+ *  dialog) is a later portal, so while it is up the drawer is not topmost
+ *  and an Escape belongs to that overlay, not to the drawer. With no own
+ *  panel known the drawer behaves as before. Pure. */
+export function isTopmostDialog(dialogs: readonly unknown[], own: unknown): boolean {
+  if (own == null || dialogs.length === 0) return true;
+  return dialogs[dialogs.length - 1] === own;
+}
 
 /** ExceptForm is the "Except" form: pickers only, nothing typed. */
 function ExceptForm({
@@ -96,7 +109,7 @@ function ExceptForm({
       />
       <div className="flex gap-2">
         <Button size="sm" variant="primary" disabled={busy} loading={busy} onClick={() => void save()}>
-          Except this finding
+          Add exception
         </Button>
         <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
           Cancel
@@ -123,6 +136,7 @@ export function FindingDrawer({
   explainSelected,
   onChanged,
   onFix,
+  onTryUpgrade,
 }: {
   id: string | null;
   onClose: () => void;
@@ -131,21 +145,38 @@ export function FindingDrawer({
   onChanged: () => void;
   /** "Fix with an agent" for an open finding (absent: no button). */
   onFix?: (id: string) => void;
+  /** "Try this upgrade" for an open dependency finding with a known fixed
+   *  version (absent: no button). */
+  onTryUpgrade?: (id: string) => void;
 }) {
   const detail = useApi<SecurityFindingDetail>(id ? `/api/security/findings/${encodeURIComponent(id)}` : null, undefined, [id]);
   const [excepting, setExcepting] = useState(false);
   const [asking, setAsking] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const d = detail.data;
   const f = d?.finding;
+  // A finding about an image or a host, not a repository: no fix with an
+  // agent, no baseline and no commit check apply to it.
+  const subject = d?.subject;
+  const fixable = onFix && !subject ? onFix : undefined;
+  // A repository's open dependency finding with one smallest fixed version.
+  const tryUpgrade = onTryUpgrade && !subject && d?.dependency?.suggested_version ? onTryUpgrade : undefined;
   const pid = d?.project?.id;
   // Security (where a held commit is approved) is hidden by default on a
   // managed machine, while an org may expose this page (CG-21): say so rather
   // than link to the managed notice.
   const hrefGate = useHrefGate();
+  // "Ask organization..." only where this machine belongs to one.
+  const enrolled = isEnrolled(useGovernance().data);
   return (
     <SlideOver
       open={id != null}
       onClose={() => {
+        // SlideOver and the dialog over it both listen for Escape on the
+        // document: only the topmost layer may close.
+        const own = bodyRef.current?.closest('[role="dialog"]') ?? null;
+        const open = Array.from(document.querySelectorAll('[role="dialog"][aria-modal="true"]'));
+        if (!isTopmostDialog(open, own)) return;
         setExcepting(false);
         setAsking(false);
         onClose();
@@ -155,15 +186,20 @@ export function FindingDrawer({
       subtitle={f?.message}
       bodyClassName="p-5"
       footer={
-        f && (pickers || (onFix && f.status === "open")) ? (
+        f && (pickers || (fixable && f.status === "open") || (tryUpgrade && f.status === "open")) ? (
           <div className="flex flex-wrap items-center gap-2">
-            {onFix && f.status === "open" && <FixButton onClick={() => onFix(f.id)} testId="code-security-fix-drawer" />}
-            {pickers && f.status === "open" && !excepting && (
-              <Button size="sm" variant="secondary" onClick={() => setExcepting(true)}>
-                Except...
+            {fixable && f.status === "open" && <FixButton onClick={() => fixable(f.id)} testId="code-security-fix-drawer" />}
+            {tryUpgrade && f.status === "open" && (
+              <Button size="sm" variant="secondary" onClick={() => tryUpgrade(f.id)} data-testid="code-security-try-upgrade">
+                Try this upgrade
               </Button>
             )}
-            {pickers && f.status === "open" && !asking && (
+            {pickers && f.status === "open" && !excepting && (
+              <Button size="sm" variant="secondary" onClick={() => setExcepting(true)}>
+                Add exception…
+              </Button>
+            )}
+            {pickers && enrolled && f.status === "open" && !asking && (
               <Button size="sm" variant="ghost" onClick={() => setAsking(true)} data-testid="code-security-ask-org">
                 Ask organization...
               </Button>
@@ -173,6 +209,9 @@ export function FindingDrawer({
         ) : undefined
       }
     >
+      <div ref={bodyRef}>
+      {/* A terminal fix in the drawer opens in the finding's project. */}
+      <FixFolderContext.Provider value={d?.project?.root_path || undefined}>
       <ChartState
         kind="table"
         loading={detail.loading && !d}
@@ -187,9 +226,11 @@ export function FindingDrawer({
             <div className="flex flex-wrap gap-1.5">
               <Pill variant={toneOf(SEVERITY_TONE, f.severity)}>{f.severity}</Pill>
               <Pill variant="neutral">{reasonWords(f.category)}</Pill>
-              <Pill variant={f.status === "open" ? "warn" : "neutral"}>{reasonWords(f.status)}</Pill>
+              <Pill variant={f.status === "open" ? "warn" : "neutral"}>
+                {f.closed_by ? findingStatusLabel(f.status, f.closed_by) : reasonWords(f.status)}
+              </Pill>
               <Pill variant="neutral">{`confidence ${f.confidence}`}</Pill>
-              <Pill variant="neutral">{`baseline: ${reasonWords(f.baseline)}`}</Pill>
+              {!subject && <Pill variant="neutral">{`baseline: ${reasonWords(f.baseline)}`}</Pill>}
             </div>
             {excepting && pickers && (
               <ExceptForm
@@ -214,6 +255,12 @@ export function FindingDrawer({
               />
             )}
             <DefinitionList>
+              {subject ? (
+                <DefinitionRow
+                  label={subject.noun.charAt(0).toUpperCase() + subject.noun.slice(1)}
+                  value={<span data-testid="code-security-finding-subject">{subject.label}</span>}
+                />
+              ) : (
               <DefinitionRow
                 label="Project"
                 value={
@@ -226,13 +273,42 @@ export function FindingDrawer({
                   )
                 }
               />
+              )}
               {d.dependency && <DependencyRows dep={d.dependency} />}
               <DependencySignalRows finding={f} />
               <DefinitionRow label="Where" value={<span className="break-all font-mono">{findingWhereDetail(d)}</span>} />
               <DefinitionRow
-                label="Scanner"
-                value={`${f.driver || "unknown"}${d.driver_version ? ` ${d.driver_version}` : ""}${d.rule_pack ? ` (${d.rule_pack})` : ""}`}
+                label={(d.seen_by?.length ?? 0) > 1 ? "Seen by" : "Scanner"}
+                value={d.rule_pack === ASSESSMENT_PACK ? assessmentScannerLine(d.assessment?.kind_title ?? "") : `${seenByLine(d.seen_by, f.driver, d.driver_version)}${d.rule_pack ? ` (${d.rule_pack})` : ""}`}
               />
+              {d.assessment && (
+                <DefinitionRow
+                  label="Assessment"
+                  value={
+                    <span data-testid="code-security-finding-assessment">
+                      <NodeLink to={hrefGate(assessmentRunHref(d.assessment)) === "shown" ? assessmentRunHref(d.assessment) : null} variant="text">
+                        {`${d.assessment.kind_title} run, ${fmtRelative(d.assessment.at)}`}
+                      </NodeLink>
+                    </span>
+                  }
+                />
+              )}
+              {d.help_url?.startsWith("https://") && (
+                <DefinitionRow
+                  label="Rule docs"
+                  value={
+                    <a
+                      href={d.help_url}
+                      target="_blank"
+                      rel="noopener noreferrer nofollow"
+                      className="break-all text-accent hover:underline"
+                      data-testid="code-security-rule-docs"
+                    >
+                      {d.help_url}
+                    </a>
+                  }
+                />
+              )}
               <DefinitionRow label="Found by" value={reasonWords(f.scope) || "unknown"} />
               <DefinitionRow
                 label="Session"
@@ -258,7 +334,17 @@ export function FindingDrawer({
                 <p className="m-0 text-fg-1">{d.fix_hint}</p>
               </Section>
             )}
-            <DependencySections detail={d} />
+            {f.category === "secret" && !subject && (
+              <SecretCheckSection
+                finding={f}
+                last={d.secret_check}
+                onChecked={() => {
+                  detail.reload();
+                  onChanged();
+                }}
+              />
+            )}
+            <DependencySections detail={d} subject={!!subject} />
             {d.sightings.length > 0 && (
               <Section title={`Sighted in ${d.sightings.length} file(s)`}>
                 <ul className="m-0 list-none space-y-0.5 p-0 font-mono text-[11.5px] text-fg-2">
@@ -268,7 +354,7 @@ export function FindingDrawer({
                 </ul>
               </Section>
             )}
-            {d.commits.length > 0 && (
+            {!subject && d.commits.length > 0 && (
               <Section title={`Held by ${d.commits.length} commit(s)`}>
                 <ul className="m-0 list-none space-y-1 p-0">
                   {d.commits.map((c) => (
@@ -285,7 +371,7 @@ export function FindingDrawer({
                   <p className="m-0 text-fg-3" data-testid="finding-approve-pointer">
                     {"A commit or push this finding holds is approved from its verdict, not here. "}
                     {hrefGate(SECURITY_VERDICTS_HREF) === "managed" ? (
-                      "Approving it is managed by your organization."
+                      <FixActions family="approve" code="managed" />
                     ) : (
                       <NodeLink to={heldApproveHref(f, d.commits)} variant="text">
                         Approve in Security
@@ -313,7 +399,7 @@ export function FindingDrawer({
                     <li key={`${e.at}-${i}`} className="flex gap-3">
                       <span className="w-28 shrink-0 text-fg-3">{fmtRelative(e.at)}</span>
                       <span className="text-fg-1">{reasonWords(e.kind)}</span>
-                      {e.detail && <span className="min-w-0 truncate text-fg-3">{reasonWords(e.detail)}</span>}
+                      {(e.words || e.detail) && <span className="min-w-0 break-words text-fg-3" data-testid="finding-event-detail">{e.words || reasonWords(e.detail)}</span>}
                     </li>
                   ))}
                 </ol>
@@ -322,6 +408,8 @@ export function FindingDrawer({
           </div>
         ) : null}
       </ChartState>
+      </FixFolderContext.Provider>
+      </div>
     </SlideOver>
   );
 }

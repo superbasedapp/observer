@@ -31,6 +31,8 @@ class Response:
     headers: Dict[str, str] = field(default_factory=dict)  # lower-cased names
     error: str = ""
     raw: bytes = b""
+    # The connection was refused: nothing listens at the address (status 0).
+    refused: bool = False
 
     @property
     def ok(self) -> bool:
@@ -76,6 +78,24 @@ def is_loopback_url(url: str) -> bool:
         return False
 
 
+def machine_address(url: str) -> str:
+    """``url`` with a host of ``localhost`` (any case) replaced by
+    ``127.0.0.1`` (contract machine_address): on Windows localhost tries
+    ``::1`` first and waits about 2 s a connection there when the receiver
+    listens on IPv4 only, as the Observer node does. Anything else, and a
+    URL that does not parse, is returned as it is."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if (parts.hostname or "") != "localhost":
+            return url
+        port = parts.port
+    except ValueError:
+        return url
+    user, at, _ = parts.netloc.rpartition("@")
+    netloc = f"{user}{at}127.0.0.1" + (f":{port}" if port is not None else "")
+    return urllib.parse.urlunsplit(parts._replace(netloc=netloc))
+
+
 def join(base: str, path: str, query: Optional[Mapping[str, Any]] = None) -> str:
     url = base.rstrip("/") + path
     if query:
@@ -101,7 +121,19 @@ def request(
         hdrs["Content-Type"] = "application/json"
     if headers:
         hdrs.update({str(k): str(v) for k, v in headers.items()})
-    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    return _send(urllib.request.Request(url, data=data, headers=hdrs, method=method), url, timeout)
+
+
+def post_bytes(url: str, data: bytes, *, headers: Mapping[str, str], timeout: float = 5.0) -> Response:
+    """One POST of a binary body (an OTLP protobuf export); the answer as
+    ``request`` returns it (``raw`` holds the body, ``body`` its JSON when it
+    is JSON). No redirect is followed, so the credential reaches only ``url``."""
+    hdrs = {"User-Agent": USER_AGENT}
+    hdrs.update({str(k): str(v) for k, v in headers.items()})
+    return _send(urllib.request.Request(url, data=data, headers=hdrs, method="POST"), url, timeout)
+
+
+def _send(req: Any, url: str, timeout: float) -> Response:
     deadline = time.monotonic() + max(0.001, timeout)  # connect, headers and body share it
     try:
         with _opener(is_loopback_url(url)).open(req, timeout=max(0.001, timeout)) as resp:
@@ -114,7 +146,13 @@ def request(
     except (socket.timeout, TimeoutError) as exc:
         return Response(error=f"timeout after {timeout:g}s ({exc})")
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
-        return Response(error=f"{type(exc).__name__}: {exc}")
+        return Response(error=f"{type(exc).__name__}: {exc}", refused=conn_refused(exc))
+
+
+def conn_refused(exc: BaseException) -> bool:
+    """Whether ``exc`` is a refused connection: nothing listens at the address."""
+    reason = getattr(exc, "reason", None) if isinstance(exc, urllib.error.URLError) else exc
+    return isinstance(reason, ConnectionRefusedError)
 
 
 def _read(resp: Any, status: int, deadline: Optional[float] = None) -> Response:

@@ -14,9 +14,10 @@
 const KEY = "sb_restart_pending";
 
 /** RESTART_HINT names where a restart is done, for save notices that say a
- *  value applies after one: the banner's Restart now button (it appears on
- *  every page after such a save) or Settings > Health > Restart daemon. */
-export const RESTART_HINT = "use Restart now in the banner at the top, or Restart daemon in Settings > Health";
+ *  value applies after one: the top bar's Restart control, which reads
+ *  "Restart needed" on every page after such a save (L-495), the banner's
+ *  Restart now, or `observer restart` on the machine. */
+export const RESTART_HINT = "use Restart needed in the top bar (or Restart now in the banner), or run observer restart on the machine";
 // Window event fired on every mutation so the banner re-renders
 // without prop-drilling through the Settings tree.
 export const RESTART_PENDING_EVENT = "sb-restart-pending-changed";

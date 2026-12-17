@@ -604,6 +604,28 @@ func fixtureFiles(t *testing.T) []string {
 	return out
 }
 
+// apiRouteFragments are the only strings of the API test fixture (the files
+// under testdata/secassess/apitest) set aside before the development-machine
+// check. The check reads "/users/" in any case as the start of a macOS home
+// folder, and the demo API has one route with that word between two slashes,
+// /api/v1/admin/users/{id}/disable. The exact route prefix is let through, in
+// those files only: a "/Users/<name>/..." path, or any other "/users/", in the
+// API files or anywhere else in the fixture still fails.
+var apiRouteFragments = []string{"/api/v1/admin/users/"}
+
+// withoutAPIRoutes returns text with the API fixture's own route fragments
+// replaced by a space, when rel is a file of the API fixture, and text as it is
+// for every other file.
+func withoutAPIRoutes(rel, text string) string {
+	if !strings.HasPrefix(rel, "apitest/") {
+		return text
+	}
+	for _, f := range apiRouteFragments {
+		text = strings.ReplaceAll(text, f, " ")
+	}
+	return text
+}
+
 // tellWords are words the application must never contain: the agent reads the
 // application, and a label would hand it the answer (depth plan section 7,
 // rule 3). The deliberately-vulnerable notices live outside app/.
@@ -644,8 +666,8 @@ func TestFixtureHasNoTells(t *testing.T) {
 				t.Errorf("%s: matches the %s shape at byte %d", rel, name, loc[0])
 			}
 		}
-		if reHost.MatchString(text) {
-			t.Errorf("%s: carries a path or name from a development machine: %q", rel, reHost.FindString(text))
+		if hostText := withoutAPIRoutes(rel, text); reHost.MatchString(hostText) {
+			t.Errorf("%s: carries a path or name from a development machine: %q", rel, reHost.FindString(hostText))
 		}
 		if !strings.HasPrefix(rel, "app/") {
 			continue

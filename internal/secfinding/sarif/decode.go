@@ -67,6 +67,8 @@ type Rule struct {
 	SecuritySeverity string
 	// Precision is properties.precision.
 	Precision string
+	// HelpURI is helpUri as written (the semantic adapter validates it).
+	HelpURI string
 }
 
 // Location is one physical location: the artifact URI and its region.
@@ -122,6 +124,7 @@ type wireRule struct {
 	ID               string   `json:"id"`
 	Name             string   `json:"name"`
 	ShortDescription wireText `json:"shortDescription"`
+	HelpURI          string   `json:"helpUri"`
 	DefaultConfig    struct {
 		Level string `json:"level"`
 	} `json:"defaultConfiguration"`
@@ -210,6 +213,7 @@ func decodeRun(wr wireRun, o Options) Run {
 			DefaultLevel: wru.DefaultConfig.Level, Tags: stringList(wru.Properties["tags"]),
 			SecuritySeverity: scalar(wru.Properties["security-severity"]),
 			Precision:        scalar(wru.Properties["precision"]),
+			HelpURI:          wru.HelpURI,
 		})
 	}
 	for i, raw := range wr.Results {

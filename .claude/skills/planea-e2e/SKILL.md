@@ -15,8 +15,8 @@ lane E3 and have only run as dry-run canaries.
 
 - Run only in a cloud session or a throwaway Linux or macOS box, never on a
   developer's own machine with a live superbased. The runner refuses on its
-  own (a real `~/.observer/observer.db`, or a superbased answering on
-  `127.0.0.1:8081` or `:8820`; always on Windows or with a symlinked
+  own (a superbased answering on `127.0.0.1:8081` or `:8820`, whatever
+  files are in `~/.observer`; always on Windows or with a symlinked
   `node_modules`). Do not pass `--allow-live-host` unless the user tells you
   to, and never point the runner at `~/.observer`, `:8081`, `:8820` or `:4318`.
 - Keys come from `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` in the environment

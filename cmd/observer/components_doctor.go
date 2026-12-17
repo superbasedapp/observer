@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -57,18 +58,10 @@ func componentsDoctorChecks(ctx context.Context, snap componentstate.Snapshot, p
 			Details: v.Issues,
 		})
 	}
-	build := diag.Check{
-		Name: "components.build", Status: diag.StatusOK,
-		Message: fmt.Sprintf("this binary matches the %s distro (digest %s)", v.BinaryDistro, shortDigest(v.ComponentsDigest)),
-	}
-	if v.BinaryDistro == "custom" {
-		build.Status = diag.StatusWarn
-		build.Message = fmt.Sprintf("this binary's compiled set matches no prebuilt distro (digest %s)", shortDigest(v.ComponentsDigest))
-		if om := components.Omitted(); len(om) > 0 {
-			build.Details = []string{"compiled out: " + strings.Join(om, ", ")}
-		}
-	}
-	out = append(out, build)
+	out = append(out, componentsBuildCheck(componentsBuildFacts{
+		Compiled: snap.Compiled, Distro: v.BinaryDistro, Digest: v.ComponentsDigest,
+		Omitted: components.Omitted(), Custom: components.BuildReport(components.BinaryNode, false).Custom,
+	}))
 	out = append(out, componentsPolicyCheck(v))
 	out = append(out, diag.Check{
 		Name: "components.signature", Status: diag.StatusOK,
@@ -131,6 +124,183 @@ func componentsDoctorChecks(ctx context.Context, snap componentstate.Snapshot, p
 		Message: "inactive components still have entries in other tools' config: remove them " + components.WhereToChange("`observer components teardown "+strings.Join(ids, " ")+"`"),
 		Details: left,
 	})
+}
+
+// componentsBuildFacts is what the components.build row reads about this
+// binary: its compiled set, the prebuilt distro it matches (or custom), its
+// components digest, the ids compiled out, and its custom manifest (nil
+// unless the binary carries a custom-build stamp).
+type componentsBuildFacts struct {
+	Compiled []string
+	Distro   components.Distro
+	Digest   string
+	Omitted  []string
+	Custom   *components.CustomView
+}
+
+// partialBuild is one intended build shape that matches no prebuilt distro
+// by design: a distro, or a custom manifest, without a UI part (headless plan
+// phases 0 and 2). The doctor names it instead of warning.
+type partialBuild struct {
+	// lacks is the component whose absence defines the shape.
+	lacks string
+	// parts are the components such a build leaves out; putting the ones a
+	// distro has back must give that distro's set.
+	parts []string
+	// kind and without name the shape in the message.
+	kind, without string
+	// detail is the closing detail line: where its interface is.
+	detail string
+}
+
+// partialBuilds is walked in order; the first shape that applies is reported.
+var partialBuilds = []partialBuild{
+	// Headless (phase 0): no dashboard, so no web app and no spreadsheet
+	// export either (both are hosted in the dashboard).
+	{
+		lacks: "ui.dashboard", parts: headlessBuildParts,
+		kind: "headless build", without: "its local dashboard",
+		detail: "no local dashboard by design: use the CLI, your agent or your organization's online dashboard",
+	},
+	// No web app (phase 2, option B): the dashboard's JSON API stays.
+	{
+		lacks: "ui.webapp", parts: noWebAppBuildParts,
+		kind: "no-web-app build", without: "its local web app",
+		detail: "no local web app by design: the dashboard's API, the CLI, your agent and the VS Code extension's views work; use your organization's online dashboard for a screen",
+	},
+}
+
+// headlessBuildParts are the components a build without the local dashboard
+// leaves out: ui.dashboard, and ui.webapp and ui.export-xlsx, which the
+// dashboard hosts (a headless manifest omits all three).
+var headlessBuildParts = []string{"ui.dashboard", "ui.webapp", "ui.export-xlsx"}
+
+// noWebAppBuildParts is what a build without the web app leaves out.
+var noWebAppBuildParts = []string{"ui.webapp"}
+
+// partialBuildBase names the prebuilt distro whose compiled set equals
+// compiled once the parts of shape p it lacks are put back; ok is false when
+// compiled still carries p.lacks or no distro matches that way.
+func partialBuildBase(compiled []string, p partialBuild) (components.Distro, bool) {
+	have := map[string]bool{}
+	for _, id := range compiled {
+		have[id] = true
+	}
+	if have[p.lacks] {
+		return "", false
+	}
+	for _, d := range components.Distros() {
+		want := components.InDistro(d)
+		restored := append([]string(nil), compiled...)
+		for _, part := range p.parts {
+			if !have[part] && slices.Contains(want, part) {
+				restored = append(restored, part)
+			}
+		}
+		if slices.Contains(want, p.lacks) && components.Digest(restored) == components.Digest(want) {
+			return d, true
+		}
+	}
+	return "", false
+}
+
+// partialCustom reports whether f is a resolved custom build whose manifest
+// omits p.lacks.
+func partialCustom(f componentsBuildFacts, p partialBuild) bool {
+	return f.Custom != nil && f.Custom.Error == "" && slices.Contains(f.Custom.Omit, p.lacks)
+}
+
+// componentsBuildRule is one row of the components.build table: when
+// applies, the row is check.
+type componentsBuildRule struct {
+	applies func(f componentsBuildFacts) bool
+	check   func(f componentsBuildFacts) diag.Check
+}
+
+// componentsBuildRules is walked top-down; the last row always applies.
+// An intended partial build (headless plan phases 0 and 2) is informational,
+// not a warning: no prebuilt distro omits the dashboard or the web app, so
+// such a binary matches none by design. The doctor has no info level, so it
+// is an OK row whose message says what the build is. For each shape in
+// partialBuilds there are two rows: a distro without the part, then a
+// custom manifest that omits it.
+var componentsBuildRules = buildComponentsBuildRules()
+
+func buildComponentsBuildRules() []componentsBuildRule {
+	rules := []componentsBuildRule{{
+		applies: func(f componentsBuildFacts) bool { return f.Distro != components.DistroCustom },
+		check: func(f componentsBuildFacts) diag.Check {
+			return diag.Check{
+				Name: "components.build", Status: diag.StatusOK,
+				Message: fmt.Sprintf("this binary matches the %s distro (digest %s)", f.Distro, shortDigest(f.Digest)),
+			}
+		},
+	}}
+	for _, p := range partialBuilds {
+		rules = append(rules,
+			componentsBuildRule{
+				applies: func(f componentsBuildFacts) bool { _, ok := partialBuildBase(f.Compiled, p); return ok },
+				check: func(f componentsBuildFacts) diag.Check {
+					base, _ := partialBuildBase(f.Compiled, p)
+					return diag.Check{
+						Name: "components.build", Status: diag.StatusOK,
+						Message: fmt.Sprintf("%s: this binary is the %s distro without %s (digest %s)", p.kind, base, p.without, shortDigest(f.Digest)),
+						Details: partialBuildDetails(f, p),
+					}
+				},
+			},
+			componentsBuildRule{
+				applies: func(f componentsBuildFacts) bool { return partialCustom(f, p) },
+				check: func(f componentsBuildFacts) diag.Check {
+					return diag.Check{
+						Name: "components.build", Status: diag.StatusOK,
+						Message: fmt.Sprintf("%s: this binary is the custom build %s (base %s) without the %s (digest %s)", p.kind, customBuildLabel(f.Custom), f.Custom.Base, strings.TrimPrefix(p.without, "its "), shortDigest(f.Digest)),
+						Details: partialBuildDetails(f, p),
+					}
+				},
+			})
+	}
+	return append(rules, componentsBuildRule{
+		applies: func(componentsBuildFacts) bool { return true },
+		check: func(f componentsBuildFacts) diag.Check {
+			c := diag.Check{
+				Name: "components.build", Status: diag.StatusWarn,
+				Message: fmt.Sprintf("this binary's compiled set matches no prebuilt distro (digest %s)", shortDigest(f.Digest)),
+			}
+			if len(f.Omitted) > 0 {
+				c.Details = []string{"compiled out: " + strings.Join(f.Omitted, ", ")}
+			}
+			return c
+		},
+	})
+}
+
+// componentsBuildCheck is the components.build row (componentsBuildRules).
+func componentsBuildCheck(f componentsBuildFacts) diag.Check {
+	for _, r := range componentsBuildRules {
+		if r.applies(f) {
+			return r.check(f)
+		}
+	}
+	return diag.Check{}
+}
+
+// partialBuildDetails names what a partial build compiles out and where its
+// interface is.
+func partialBuildDetails(f componentsBuildFacts, p partialBuild) []string {
+	var d []string
+	if len(f.Omitted) > 0 {
+		d = append(d, "compiled out: "+strings.Join(f.Omitted, ", "))
+	}
+	return append(d, p.detail)
+}
+
+// customBuildLabel is a custom build's manifest name, or its id.
+func customBuildLabel(c *components.CustomView) string {
+	if strings.TrimSpace(c.Name) != "" {
+		return fmt.Sprintf("%q", c.Name)
+	}
+	return c.Distro
 }
 
 // componentsPolicyCheck is the components.policy row: which component

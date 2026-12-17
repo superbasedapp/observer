@@ -1,9 +1,9 @@
 import { useRef, useState } from "react";
 import { Button, Meter } from "@/components/primitives";
 import { ObsJobRider } from "@shared/primitives/ObsFlight";
-import { asTimed, elapsedLabel, jobResultLine, runningParts } from "@/lib/scanSteps";
+import { asTimed, elapsedLabel, runningParts } from "@/lib/scanSteps";
 import { scanProgress } from "@/lib/codeSecurity";
-import { ScanJobGrid, useNow } from "./ScanJobGrid";
+import { ScanClearedLink, ScanJobGrid, ScanLeftOut, scanResultLine, useNow } from "./ScanJobGrid";
 import type { SecurityScan } from "./useSecurityScan";
 
 // ScanProgressBar is the strip under the Code security header while a scan
@@ -46,7 +46,10 @@ export function ScanProgressBar({ scan }: { scan: SecurityScan }) {
               {total && <span aria-hidden className="text-fg-3">{` (total ${total})`}</span>}
             </>
           ) : (
-            jobResultLine(job)
+            <>
+              {scanResultLine(job)}
+              <ScanClearedLink job={job} />
+            </>
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -64,6 +67,7 @@ export function ScanProgressBar({ scan }: { scan: SecurityScan }) {
           )}
         </div>
       </div>
+      <ScanLeftOut job={job} />
       {(running || job.state === "done") && (
         <div className="space-y-1">
           <ObsJobRider ratio={running ? scanProgress(job) : 1} />

@@ -4,8 +4,9 @@
 // binary imports it, and nothing it writes is read at run time except the
 // figures it records into the pack's own pack.json.
 //
-//	seccorpus clone   -dest DIR [-self CHECKOUT]
-//	seccorpus scan    -dest DIR -opengrep BIN [-jobs 4]
+//	seccorpus clone   -dest DIR [-self CHECKOUT] [-corpus DIR]
+//	seccorpus scan    -dest DIR -opengrep BIN [-jobs 4] [-corpus DIR]
+//	seccorpus samples -opengrep BIN [-jobs 4] [-date YYYY-MM-DD]
 //	seccorpus packets -dest DIR -out DIR [-batch 60] [-cap 60] [-label-seed N] [-full RULE,RULE]
 //	seccorpus labels  -packets DIR -reviewer a|b -in DIR
 //	seccorpus measure [-second-pass-pending]
@@ -18,6 +19,14 @@
 // repository itself comes from -self, the local checkout, at its pinned
 // commit). Git runs with hooks, filters' LFS smudge and file transport off.
 //
+// -corpus points clone and scan at another repository set: a directory
+// holding its own repos.tsv, into which they write its own clone.json,
+// run.json, candidates.jsonl and counts.tsv. scripts/seccorpus/vulnapps is
+// the set of deliberately vulnerable training apps (lane S3): it shows a
+// rule can find what it was written for on real code, and it never counts
+// towards precision, because every other command refuses -corpus and reads
+// the precision corpus only.
+//
 // scan runs the pack over each clone through the G1 driver
 // (internal/secscan/opengrep, a full scan with the canary), with the
 // pinned Opengrep at BIN, and writes the candidate findings
@@ -25,6 +34,15 @@
 // the per-rule counts (corpus/counts.tsv) and the run record
 // (corpus/run.json: every repository with its outcome; one that failed to
 // clone or scan is listed there, never dropped).
+//
+// samples runs every rule's own samples (internal/secrulepack/testdata:
+// per rule, small vulnerable samples it must report and safe look-alikes it
+// must not) through the product's driver with the pinned Opengrep at BIN
+// and the pack's engine flags, and records each rule's sample_check in
+// pack.json (lane S3), then regenerates the table. It shows a rule can
+// fire; it is not a precision figure, is stored apart from one and never
+// counts toward blocking. A result on a line no annotation names is an
+// error.
 //
 // packets selects the findings to label (corpus/labelset.jsonl: every
 // result of a rule with at most -cap, otherwise a seeded sample of -cap;

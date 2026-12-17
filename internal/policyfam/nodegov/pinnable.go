@@ -205,8 +205,29 @@ var PinnableKeys = []PinnableKey{
 	{Key: "cachetrack.enabled", Kind: "bool", Direction: DirFree, Label: "Cache tracking"},
 	{Key: "predict.enabled", Kind: "bool", Direction: DirFree, Label: "Cost predictor"},
 	{Key: "tasks.enabled", Kind: "bool", Direction: DirFree, Label: "Task tracking"},
+	// Headless plan O4 (L-490, docs/plans/headless-node-and-online-dashboard-
+	// parity-2026-12-14.md section 4.3): the plain on/off switches of
+	// features that are local and passive, so an owner can set their own
+	// machine from the online dashboard. Each is free like the rows above:
+	// on and off are both ordinary choices, and none of them sends anything
+	// off the machine. compression.shell and compression.indexing are layers
+	// 1 and 2 (docs/compression.md; layer 3 is the conversation row above).
+	// cachewarm.enabled is the cache-expiry warning; advisor.enabled is the
+	// suggestions engine. tasks.enabled, cachetrack.enabled and
+	// predict.enabled were already here. Like every row, a pin lands only
+	// where the node granted settings.pin.
+	{Key: "compression.shell.enabled", Kind: "bool", Direction: DirFree, Label: "Shell output compression"},
+	{Key: "compression.indexing.enabled", Kind: "bool", Direction: DirFree, Label: "Tool output indexing (full-text search)"},
+	{Key: "cachewarm.enabled", Kind: "bool", Direction: DirFree, Label: "Cache expiry warnings"},
+	{Key: "advisor.enabled", Kind: "bool", Direction: DirFree, Label: "Suggestions (advisor)"},
 	{Key: "browser.enabled", Kind: "bool", Direction: DirRestrictiveOnly, Safe: false, Label: "Browser capture"},
 	{Key: "observer.process.enabled", Kind: "bool", Direction: DirRestrictiveOnly, Safe: false, Label: "Process observer"},
+	// Headless plan O4: the process observer's capture switches. They widen
+	// what the observer records, so they take the direction of
+	// observer.process.enabled: an organization may only turn one off.
+	{Key: "observer.process.env.enabled", Kind: "bool", Direction: DirRestrictiveOnly, Safe: false, Label: "Process observer: environment posture"},
+	{Key: "observer.process.network.enabled", Kind: "bool", Direction: DirRestrictiveOnly, Safe: false, Label: "Process observer: outbound connections"},
+	{Key: "observer.process.filesystem.enabled", Kind: "bool", Direction: DirRestrictiveOnly, Safe: false, Label: "Process observer: file writes"},
 	{Key: "remote.enabled", Kind: "bool", Direction: DirRestrictiveOnly, Safe: false, Label: "Remote access"},
 	// routing.enabled is the POSTURE half of the routing.enabled/routing.mode
 	// split the BootstrapEnvelopeKeys comment already anticipated: "posture on

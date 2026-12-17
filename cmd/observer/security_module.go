@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net"
 	"sort"
 	"time"
 
@@ -61,7 +62,11 @@ func startSecurityModule(ctx context.Context, ng *gatedGroup, configPath string,
 			return nil
 		}
 		layout := secposture.LayoutFor(resolved)
-		ln, _, err := secipc.Listen(layout.Dir)
+		// L-495: through the daemon's listener seam (daemon_listeners.go).
+		ln, err := processDaemonListeners.listen(ctx, "security quick-scan endpoint", func() (net.Listener, error) {
+			ln, _, err := secipc.Listen(layout.Dir)
+			return ln, err
+		})
 		if err != nil {
 			slog.Default().Warn("security: quick-scan endpoint not started", "err", err)
 			return nil

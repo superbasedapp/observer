@@ -336,7 +336,9 @@ func (s *Service) record(ctx context.Context, rec seccustom.Record, projectRoot 
 		seen[f.LocalKey] = true
 	}
 	if seccustom.CanCloseMissing(facts, rep.Verdict) {
-		open, err := s.o.Store.ListSecFindings(ctx, store.SecFindingFilter{ProjectRootHash: hash, Status: policy.FindingStatusOpen, Limit: 1000})
+		// Every open finding of the driver, in pages: a fixed page left the
+		// rest open for good.
+		open, err := s.o.Store.ListAllSecFindings(ctx, store.SecFindingFilter{ProjectRootHash: hash, Status: policy.FindingStatusOpen, Drivers: []string{rec.Driver()}})
 		if err != nil {
 			return err
 		}

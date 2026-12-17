@@ -116,12 +116,20 @@ var identityBoundDocs = []identityBoundDoc{
 	// The org's signed PRICE document (migration 106): cost is stamped at
 	// capture with no re-pricing, so a departed org's rates must not price
 	// one more turn. The singleton row is RESET, not deleted, so a later
-	// enrolment's SaveOrgPricing UPDATE still matches it. pricing_feed_cache
-	// is the node's own public feed and is deliberately not listed.
-	{IdentityDocPricing, []string{"org_pricing_cache"}, execClear(`
+	// enrolment's SaveOrgPricing UPDATE still matches it. The organization
+	// source's last price check (agent migration 272) goes with it: its
+	// outcome, reason and last good time were the departed org's.
+	// pricing_feed_cache and the price list's check row are the node's own
+	// public feed and are deliberately left.
+	{IdentityDocPricing, []string{"org_pricing_cache", pricingSourceChecksTable}, func(ctx context.Context, s *Store, leaving *Enrolment) error {
+		if err := execClear(`
 UPDATE org_pricing_cache
    SET version = 0, org_key_fingerprint = '', body_json = '', fetched_at = '', state = ''
- WHERE id = 1`)},
+ WHERE id = 1`)(ctx, s, leaving); err != nil {
+			return err
+		}
+		return s.forgetOrganizationPricingCheck(ctx)
+	}},
 	// The signed budget body is resolved per member and per enrolment epoch.
 	{IdentityDocBudget, []string{"org_budget_cache"}, func(ctx context.Context, s *Store, _ *Enrolment) error {
 		return s.ClearOrgBudget(ctx)

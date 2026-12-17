@@ -86,9 +86,12 @@ const (
 	// CapRequestsBurst is the per-org request burst (plan 06 5.3.9).
 	CapRequestsBurst CapName = "requests.burst"
 	// CapPlaneAEventsMonthly is the Plane A gateway's monthly event
-	// allowance: spans, log records and metric points accepted by the OTLP
-	// gateway in one UTC calendar month (plan-of-record D14 and D20: the
-	// price metric is events).
+	// allowance: spans and log records accepted by the OTLP gateway in one
+	// UTC calendar month (plan-of-record D14 and D20: the price metric is
+	// events; metric data points count bytes only, E-26). Log records may
+	// use at most half of it, and half of planea.gb_monthly (the gateway
+	// meter's logs share, ruling Q2 of L-490), so traces always keep the
+	// rest.
 	CapPlaneAEventsMonthly CapName = "planea.events_monthly"
 	// CapPlaneAGBMonthly is the Plane A gateway's monthly decoded-bytes
 	// allowance in GB (D14 and D20: the safety valve beside the event cap).

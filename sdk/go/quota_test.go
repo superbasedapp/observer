@@ -13,8 +13,10 @@ func TestGetQuota(t *testing.T) {
 		if r.Query == "customer=cust-9" {
 			return 200, map[string]any{
 				"api_version": "v1", "subject": map[string]any{"level": "customer", "id": "cust-9"},
-				"windows": []any{map[string]any{"window": "monthly", "window_value": "2026-11",
-					"limits": []any{map[string]any{"unit": "usd", "cap": 10, "committed": 3.25, "remaining": 6.75}}}},
+				"windows": []any{map[string]any{
+					"window": "monthly", "window_value": "2026-11",
+					"limits": []any{map[string]any{"unit": "usd", "cap": 10, "committed": 3.25, "remaining": 6.75}},
+				}},
 			}, nil
 		}
 		return 404, map[string]any{"error": "customer_api_disabled", "message": "off"}, nil
@@ -46,8 +48,10 @@ func TestGetUsageLedger(t *testing.T) {
 	gw := newStub(t)
 	gw.route("GET", "/v1/sdk/usage-ledger", func(r stubReq) (int, any, map[string]string) {
 		if r.Query == "customer=c&limit=2" {
-			return 200, map[string]any{"api_version": "v1", "subject": map[string]any{"level": "customer", "id": "c"},
-				"entries": []any{map[string]any{"request_id": "r2", "requests": 1, "windows": []any{}}}, "next_cursor": "n1"}, nil
+			return 200, map[string]any{
+				"api_version": "v1", "subject": map[string]any{"level": "customer", "id": "c"},
+				"entries": []any{map[string]any{"request_id": "r2", "requests": 1, "windows": []any{}}}, "next_cursor": "n1",
+			}, nil
 		}
 		if r.Query == "customer=c&limit=2&cursor=n1" {
 			return 200, map[string]any{"entries": []any{map[string]any{"request_id": "r1"}}, "next_cursor": ""}, nil

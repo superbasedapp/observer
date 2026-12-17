@@ -55,6 +55,9 @@ type Input struct {
 	// Dependencies is the install_index detector's injected index; nil
 	// when the caller supplied none.
 	Dependencies DependencyCheck
+	// Engines are the engine runs the caller made (engines.go), keyed by
+	// engine id; an engine missing here reads "not checked".
+	Engines map[string]EngineRun
 }
 
 // Result is one detector's output.
@@ -92,11 +95,11 @@ var detectorTable = []Detector{
 	{ID: "install_index", Category: CategoryMalicious, Phase: "D1", Run: detectInstallIndex, NotRequired: "its data is supplied by the caller (a verified install index), so a run without one must not turn every default check unknown"},
 }
 
-// Detectors returns a copy of the detector table.
+// Detectors returns a copy of the detector table, the engine rows last.
 func Detectors() []Detector {
-	out := make([]Detector, len(detectorTable))
-	copy(out, detectorTable)
-	return out
+	out := make([]Detector, 0, len(detectorTable)+len(engineRows))
+	out = append(out, detectorTable...)
+	return append(out, engineRows...)
 }
 
 // builtDetectorIDs lists the detectors this build carries, the default

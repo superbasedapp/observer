@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo } from "react";
 import { useApi, type ApiState } from "./useApi";
 import { setConcealedRoutes } from "./concealedRoutes";
 import { NAV_ITEMS, type NavGroup } from "./nav";
-import type { PageTabs } from "./nodePageTabs";
+import { withHiddenRiders, type PageTabs } from "./nodePageTabs";
 import { NODE_TAB_ROUTES } from "./pageTabRoutes";
 import { hiddenTabIds, withVisibleTabs } from "./tabVisibility";
 import type { VocabEntry } from "@shared/lib/vocabEntry";
@@ -284,11 +284,30 @@ export type GovernanceVisibility = {
 export function useGovernanceVisibility(): GovernanceVisibility {
   const st = useGovernance();
   const posture = governancePosture(st);
-  return {
-    gov: posture === "ready" && st.data ? st.data : FAIL_CLOSED_GOVERNANCE,
-    posture,
-    reload: st.reload,
-  };
+  const data = posture === "ready" ? st.data : null;
+  // Memoized on the response, so consumers keyed on `gov` keep a stable
+  // identity between polls (withRiderTabsHidden is the identity on a machine
+  // that hides no tab).
+  const gov = useMemo(() => (data ? withRiderTabsHidden(data) : FAIL_CLOSED_GOVERNANCE), [data]);
+  return { gov, posture, reload: st.reload };
+}
+
+/**
+ * withRiderTabsHidden is the posture with every rider tab hidden whose
+ * governing tab the organization hid (lib/nodePageTabs.ts RiderTab: Code
+ * security's Assessments rides code-security/overview, whose routes it
+ * shares). A rider is not in the org's tab vocabulary, so the daemon never
+ * names it in visibility.hidden_tabs; adding it here is what makes every
+ * FILTERING surface (the strip via usePageTabs, the palette's tab jumps,
+ * useHrefGate, help, the tour) drop it with its host. Transparency surfaces
+ * read useGovernance() and keep the organization's own list. Returns `gov`
+ * itself when nothing is added.
+ */
+export function withRiderTabsHidden(gov: Governance): Governance {
+  const hidden = hiddenTabIds(gov);
+  const next = withHiddenRiders(hidden, NODE_TAB_ROUTES);
+  if (next === hidden || !gov.visibility) return gov;
+  return { ...gov, visibility: { ...gov.visibility, hidden_tabs: [...next] } };
 }
 
 // HREF_GATE_TABLES: the nav and tabbed-page tables useHrefGate maps an
@@ -385,6 +404,14 @@ export function isSettingsReadOnly(
 // never renders an org id (orgDisplayLabel skips id-shaped values).
 export function governedOrgLabel(gov: Governance | null | undefined): string {
   return orgDisplayLabel(gov?.notice?.org_display_name, gov?.org_name);
+}
+
+// isEnrolled reports whether this machine belongs to an organization at all
+// (managed, or enrolled with an org server: `online` is set only then). A
+// line that would offer "Ask organization" shows nothing of the kind when it
+// is false.
+export function isEnrolled(gov: Pick<Governance, "managed" | "online"> | null | undefined): boolean {
+  return !!gov?.managed || !!gov?.online;
 }
 
 // isManaged reports whether this machine enrolled under Enterprise-Managed

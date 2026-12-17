@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,7 +17,6 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/diag"
 	"github.com/marmutapp/superbased-observer/internal/firstrunstate"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/cost"
-	"github.com/marmutapp/superbased-observer/internal/intelligence/dashboard/webapp"
 	"github.com/marmutapp/superbased-observer/internal/notify/feedstate"
 	"github.com/marmutapp/superbased-observer/internal/secfixstate"
 )
@@ -38,8 +38,18 @@ const (
 type Server struct {
 	opts Options
 
+	// httpServers are the HTTP servers this dashboard runs (the listener,
+	// the tailnet backend), so EndKeepAlives can reach them; keepAlivesOff
+	// is set once a hand-over ended keep-alives (keepalive.go).
+	httpMu        sync.Mutex
+	httpServers   map[*http.Server]struct{}
+	keepAlivesOff bool
+
 	// callerRefusals logs each refused caller path once (caller_guard.go).
 	callerRefusals callerRefusalLog
+	// ownerRefusals logs each path a write from another account (or an
+	// unidentified one) was refused on, once (owner_guard.go).
+	ownerRefusals callerRefusalLog
 
 	// notifyState is the notification bell's read / dismiss state seam
 	// (internal/notify/feedstate), created once per server.
@@ -81,6 +91,9 @@ type Server struct {
 	// sandboxProbe is the one in-flight sandbox probe GET
 	// /api/terminal/sandbox waits on under its deadline (sandbox.go).
 	sandboxProbe sandboxProbeFlights
+	// recordProbe remembers the live recording's last preflight for a few seconds,
+	// so the launch dialog's plan does not start the recorder on every change.
+	recordProbe recordProbeCache
 
 	// secScan is the Code security page's "Scan now" job
 	// (security_scan_now.go).
@@ -443,14 +456,16 @@ func (s *Server) registerRoutes(remote RemoteController) (*http.ServeMux, map[st
 		compMap[pattern] = comp
 	}
 	// React/Vite dashboard at root (Phase 8 cutover). Returns the SPA shell for
-	// any non-API path so React Router can render client-side routes. Public:
-	// the shell carries no data; every data surface is a View route below.
-	mux.Handle(webapp.MountPath, webapp.Handler())
-	capMap[webapp.MountPath] = CapabilityPublic
+	// any non-API path so React Router can render client-side routes, or, with
+	// no web app in the build or the selection (ui.webapp, headless plan phase
+	// 2), the plain no-web-app page (webapp_root.go). Public: neither carries
+	// data; every data surface is a View route below.
+	mux.Handle(rootMountPath, s.rootHandler())
+	capMap[rootMountPath] = CapabilityPublic
 	// The SPA shell itself is never a governed section: it carries no data,
 	// and a governed node must still be able to LOAD the app that tells it
 	// which pages its organization hid.
-	sectionMap[webapp.MountPath] = SectionNone
+	sectionMap[rootMountPath] = SectionNone
 
 	// Every reg() call names the nav section its route belongs to
 	// (governance.go), or SectionNone for a cross-cutting route that no single
@@ -470,7 +485,7 @@ func (s *Server) registerRoutes(remote RemoteController) (*http.ServeMux, map[st
 	// a method-split path falls through to "/" instead of reaching the
 	// handler's own 405 (caught by TestSetup*_MethodNotAllowed). There it got
 	// the 200 SPA shell; since v1.49.2 an /api/ path gets 404
-	// {"error":"not_found"} (webapp.Handler), still not a 405.
+	// {"error":"not_found"} (rootHandler), still not a 405.
 	// Whole-route Local is strictly SAFER than the plan's split (the GET read is
 	// also refused remotely — fail-safe) and preserves each handler's method
 	// switch. Where the desired write tier is EXECUTE (not Local) — e.g. the
@@ -962,6 +977,15 @@ func (s *Server) registerSecurityRoutes(reg routeRegFunc) {
 	// call that may leave the machine, so owner-local with the confirm
 	// token; it changes nothing on the finding.
 	reg("/api/security/findings/{id}/explain", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityExplain)
+	// The Findings tab's sorting card (lane S4, security.feedback): a model
+	// sorts one project's open findings. Owner-local: the accept is never a
+	// remote viewer's action and a run sends code from this machine; every
+	// POST needs the confirm token the GET mints. R-165 reserves the prefix.
+	reg("/api/security/triage", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityTriage)
+	reg("/api/security/triage/accept", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityTriageAccept)
+	reg("/api/security/triage/revoke", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityTriageRevoke)
+	reg("/api/security/triage/run", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityTriageRun)
+	reg("/api/security/triage/stop", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityTriageStop)
 	// Local finding exceptions and baselines (lane sec-c3): they lift a
 	// finding, so owner-local, with the confirm token on every write. The
 	// exceptions list stays page-level: its read feeds the Findings tab's
@@ -984,6 +1008,20 @@ func (s *Server) registerSecurityRoutes(reg routeRegFunc) {
 	// Starts an agent: owner-local, the launch with the confirm token.
 	reg("/api/security/fix/plan", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityFixPlan)
 	reg("/api/security/fix/launch", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityFixLaunch)
+	reg("/api/security/upgrade/plan", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradePlan)
+	reg("/api/security/upgrade/run", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeRun)
+	reg("/api/security/upgrade/lookup", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeLookup)
+	reg("/api/security/upgrade/trial", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeTrial)
+	reg("/api/security/upgrade/trials", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeTrials)
+	// What a person does with a finished trial (security_upgrade_result.go):
+	// the state read, then a branch, the change applied to the folder, the
+	// trial's ref deleted, and a pull request in a dashboard terminal. Each
+	// write takes the confirm token and is refused to an agent (R-165).
+	reg("/api/security/upgrade/result", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeResult)
+	reg("/api/security/upgrade/result/branch", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeResultBranch)
+	reg("/api/security/upgrade/result/apply", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeResultApply)
+	reg("/api/security/upgrade/result/forget", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeResultForget)
+	reg("/api/security/upgrade/result/pull-request", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityUpgradeResultPR)
 	reg("/api/security/fix/attempts", CapabilityLocal, SectionCodeSecurity.WithTab("findings"), s.handleSecurityFixAttempts)
 	// "Security assessments" (security_assess.go): the kinds and recent runs,
 	// one project's plan, the launch of an agent in a dashboard terminal (the
@@ -999,9 +1037,14 @@ func (s *Server) registerSecurityRoutes(reg routeRegFunc) {
 	reg("/api/security/assessments/request", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessRequest)
 	reg("/api/security/assessments/cancel", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessCancel)
 	reg("/api/security/assessments/stop", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessStop)
+	reg("/api/security/assessments/second-pass", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessSecondPass)
 	reg("/api/security/assessments/delete-data", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessDeleteData)
 	// The credential saved for an LLM red team target (a keychain write; the value is never returned).
 	reg("/api/security/assessments/llmrt-credential", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessLLMRTCredential)
+	// The API access test's accounts (a keychain write; a token is never returned)
+	// and results (lane A5).
+	reg("/api/security/assessments/apitest-accounts", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessAPITestAccounts)
+	reg("/api/security/assessments/apitest-results", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessAPITestResults)
 	// The box assessment's profile offer (a person's action: R-165).
 	reg("/api/security/assessments/box-profiles", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessBoxProfiles)
 	reg("/api/security/assessments/validate", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessValidate)
@@ -1010,9 +1053,41 @@ func (s *Server) registerSecurityRoutes(reg routeRegFunc) {
 	// row, held and asked about) and the export of the checked copy.
 	reg("/api/security/assessments/fix", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessFix)
 	reg("/api/security/assessments/export", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessExport)
+	// Replay a finding in a clean box (lane A2): Observer's own request, no agent;
+	// the POST is a launch row, so an agent's ask is held for a person.
+	reg("/api/security/assessments/replay", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessReplay)
+	reg("/api/security/assessments/close", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessClose)
+	reg("/api/security/assessments/reopen", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessReopen)
+	// The "Due" reminder for repeat pen tests (lane A8, beta): every project's
+	// state (computed on each read), the last run's plan as data for the start
+	// form, and the Remind me later / Turn off note. Nothing here starts a run;
+	// the note's POST is a launch row, so an agent's ask is held for a person.
+	reg("/api/security/assessments/due", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessDue)
+	reg("/api/security/assessments/due/plan", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessDuePlan)
+	reg("/api/security/assessments/due/reminder", CapabilityLocal, SectionCodeSecurity.WithTab("overview"), s.handleSecurityAssessDueReminder)
 	// The Findings tab's drawer: one finding with its sightings, commits,
 	// lifecycle events and exceptions. Read-only, no evidence.
 	reg("/api/security/findings/{id}", CapabilityView, SectionCodeSecurity.WithTab("findings"), s.handleSecurityFinding)
+	// The Infrastructure security page (security gap closure plan lanes T0
+	// and C1): its subjects, Hosts, Domains, Cloud and secret-check cards.
+	// Governed as its own section (nodegov vocabulary level 16); the
+	// findings list and exceptions it shows stay with Code security.
+	reg("/api/security/subjects", CapabilityView, SectionInfrastructureSecurity, s.handleSecuritySubjects)
+	reg("/api/security/hosts", CapabilityView, SectionInfrastructureSecurity, s.handleSecurityHosts)
+	reg("/api/security/hosts/scan", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecurityHostScan)
+	reg("/api/security/surface", CapabilityView, SectionInfrastructureSecurity, s.handleSecuritySurface)
+	reg("/api/security/surface/action", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecuritySurfaceAction)
+	reg("/api/security/cloud", CapabilityView, SectionInfrastructureSecurity, s.handleSecurityCloud)
+	reg("/api/security/cloud/register", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecurityCloudRegister)
+	reg("/api/security/cloud/remove", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecurityCloudRemove)
+	reg("/api/security/cloud/scan", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecurityCloudScan)
+	reg("/api/security/cloud/import", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecurityCloudImport)
+	reg("/api/security/cloud/prowler", CapabilityView, SectionInfrastructureSecurity, s.handleSecurityCloudProwler)
+	reg("/api/security/cloud/prowler/install", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecurityCloudProwlerInstall)
+	reg("/api/security/fix/terminal", CapabilityLocal, SectionCodeSecurity, s.handleSecurityFixTerminal)
+	reg("/api/security/secret-check", CapabilityView, SectionInfrastructureSecurity, s.handleSecuritySecretCheck)
+	reg("/api/security/secret-check/accept", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecuritySecretCheckAccept)
+	reg("/api/security/secret-check/run", CapabilityLocal, SectionInfrastructureSecurity, s.handleSecuritySecretCheckRun)
 	// The opt-in local git hooks (security.githooks): writes into a
 	// repository on the developer's consent.
 	reg("/api/security/githooks", CapabilityLocal, SectionCodeSecurity.WithTab("baselines"), s.handleSecurityGithooks)
@@ -1343,6 +1418,7 @@ func (s *Server) registerSettingsRoutes(reg routeRegFunc) {
 	reg("/api/config", CapabilityView, SectionSettings, s.handleConfig)
 	reg("/api/config/pricing", CapabilityLocal, SectionSettings.WithSettings("pricing"), s.handleConfigPricing)
 	reg("/api/config/pricing/defaults", CapabilityView, SectionSettings.WithSettings("pricing"), s.handleConfigPricingDefaults)
+	reg("/api/config/pricing/check", CapabilityLocal, SectionSettings.WithSettings("pricing"), s.handleConfigPricingCheck)
 	reg("/api/config/section/", CapabilityLocal, SectionSettings, s.handleConfigSection)
 	// Schema-driven settings (dashboard-config-management plan §2.2): the
 	// generated schema + the generic batched dotted-key write. Both Local —
@@ -1678,8 +1754,50 @@ func (s *Server) ListenAndServe(ctx context.Context, addr string) error {
 		Handler:           s.guardedHandler(addr),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	s.trackHTTPServer(srv)
+	defer s.untrackHTTPServer(srv)
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.ListenAndServe() }()
+	select {
+	case <-ctx.Done():
+		stopHTTPServer(srv)
+		return nil
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	}
+}
+
+// AllowsListen reports whether the dashboard may serve on addr: the
+// remote-exposure rule ListenAndServe and ServeListener apply. A caller
+// that binds the socket itself (the daemon, so it can say "ready" only for
+// its own listener) asks first, so a refused address is never bound.
+func (s *Server) AllowsListen(addr string) error {
+	return remoteExposureAllowed(addr, s.opts.Remote)
+}
+
+// ServeListener runs the dashboard on ln, already bound at addr, until ctx
+// is cancelled: ListenAndServe for a caller that binds the socket itself
+// (the daemon's restart on a platform with no in-place re-exec wraps it so
+// it can give the port up and take it back; operator ruling L-495). The
+// remote-exposure rule is the same, checked against addr; a refused bind
+// closes ln.
+func (s *Server) ServeListener(ctx context.Context, addr string, ln net.Listener) error {
+	if err := remoteExposureAllowed(addr, s.opts.Remote); err != nil {
+		_ = ln.Close()
+		return err
+	}
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           s.guardedHandler(addr),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	s.trackHTTPServer(srv)
+	defer s.untrackHTTPServer(srv)
+	errCh := make(chan error, 1)
+	go func() { errCh <- srv.Serve(ln) }()
 	select {
 	case <-ctx.Done():
 		stopHTTPServer(srv)

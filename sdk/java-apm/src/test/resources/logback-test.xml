@@ -1,0 +1,5 @@
+<!-- The add-on's tests: every level reaches the root logger, nothing is printed. -->
+<configuration>
+  <statusListener class="ch.qos.logback.core.status.NopStatusListener"/>
+  <root level="ALL"/>
+</configuration>

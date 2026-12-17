@@ -186,6 +186,12 @@ type Client struct {
 	// a 403 from the managed routes silences both until managedHereAfter.
 	switchedBound    bool
 	managedHereAfter time.Time
+	// integrityCycleGap, when positive, is the shortest time between a
+	// report the push cycle makes and the previous report from either
+	// cadence (SetIntegrityCycleGap); lastIntegrityAt is when the last
+	// report ran. Both guarded by integrityMu.
+	integrityCycleGap time.Duration
+	lastIntegrityAt   time.Time
 
 	// routingReloadSink is the P0-7 router hot-reload trigger (docs/plans/
 	// plane-a-p0-7-guard-router-hotreload-plan.md §2.2/§4.5): a nil-defaulted

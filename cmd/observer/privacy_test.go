@@ -4,14 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/netlanes"
-	"github.com/marmutapp/superbased-observer/internal/telemetrygate"
 )
 
 // errPrivacyTestBoom is a sentinel used to assert config-load failures
@@ -274,72 +271,10 @@ func egressRowCompiled(name string) bool {
 		return !compiledOut("egress.pricing-feed")
 	case "package list downloads":
 		return !compiledOut("security.deps")
+	case "usage telemetry":
+		return !compiledOut("telemetry")
 	}
 	return true
-}
-
-// stubPrivacyTelemetryOn makes the usage-telemetry row read the telemetry
-// decision as on (the notice recorded, not signed in), so a table test does
-// not depend on the records beside a store. TestUsageTelemetryRowFollowsTheDecision
-// runs the real decision.
-func stubPrivacyTelemetryOn(t *testing.T) {
-	t.Helper()
-	saved := privacyTelemetryDecision
-	t.Cleanup(func() { privacyTelemetryDecision = saved })
-	privacyTelemetryDecision = func(config.Config) telemetrygate.Decision {
-		return telemetrygate.Decision{On: true, Tier: "baseline", Rule: telemetrygate.RuleOnByDefault}
-	}
-}
-
-// TestUsageTelemetryRowFollowsTheDecision pins v1.49.2 FMR1-3 and node e2e
-// F6: the usage-telemetry row is on only when the telemetry decision is on
-// (the notice shown, the kill switch unset, a sign-in's consent), not on the
-// two config keys alone, and it names what the Diagnostics tier adds and the
-// gate's parts.
-func TestUsageTelemetryRowFollowsTheDecision(t *testing.T) {
-	t.Setenv(config.KillSwitchEnv, "")
-	saved := telemetrySignedIn
-	t.Cleanup(func() { telemetrySignedIn = saved })
-	telemetrySignedIn = func(config.Config) (bool, error) { return false, nil }
-
-	cfg := config.Default()
-	cfg.Observer.DBPath = filepath.Join(t.TempDir(), "observer.db")
-	row := usageTelemetryRow(cfg)
-	if row.Active {
-		t.Error("row active before the notice was shown")
-	}
-	if !strings.Contains(row.Detail, "notice") {
-		t.Errorf("detail does not say it waits for the notice: %q", row.Detail)
-	}
-	for _, want := range []string{"one-time notice", "signed-in machine only after you consent", "lower the tier or pause it"} {
-		if !strings.Contains(row.Gate, want) {
-			t.Errorf("gate %q does not name %q", row.Gate, want)
-		}
-	}
-	for _, want := range []string{"At the baseline tier it never sends", "Diagnostics (deep) tier", "command lines"} {
-		if !strings.Contains(row.Detail, want) {
-			t.Errorf("detail does not say %q", want)
-		}
-	}
-	if strings.Contains(row.Detail, "compare your linked machines") {
-		t.Error("detail still promises comparing linked machines (F5)")
-	}
-
-	if err := recordTelemetryNoticeShown(cfg, telemetryViaTerminal, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if row := usageTelemetryRow(cfg); !row.Active {
-		t.Errorf("row inactive after the notice: %q", row.Detail)
-	}
-	t.Setenv(config.KillSwitchEnv, "off")
-	if row := usageTelemetryRow(cfg); row.Active {
-		t.Error("row active with the kill switch set")
-	}
-	t.Setenv(config.KillSwitchEnv, "")
-	telemetrySignedIn = func(config.Config) (bool, error) { return true, nil }
-	if row := usageTelemetryRow(cfg); row.Active {
-		t.Error("row active on a signed-in machine without a recorded consent")
-	}
 }
 
 // TestBuildPrivacyEgressDefault pins the egress table against the
@@ -889,7 +824,7 @@ func TestPrivacyCmdTextOutput(t *testing.T) {
 	}
 
 	text := out.String()
-	for _, want := range []string{
+	wants := []string{
 		"Listening sockets",
 		"Outbound network paths",
 		"proxy",
@@ -902,13 +837,18 @@ func TestPrivacyCmdTextOutput(t *testing.T) {
 		"rolling conversation summarization",
 		"pricing feed",
 		"routing upstream probe",
-		"Four automatic calls run by default",
+		privacyCallCount(),
 		"Every network lane",
 		"Package list downloads",
 		"Connect: personal dashboard or team",
-		"TLS pre-warm HEAD requests",
 		privacyDocsURL,
-	} {
+	}
+	// The closing paragraph names the TLS pre-warm only in a build with
+	// the proxy (the minimal edition leaves it out).
+	if !proxyNotInBuild() {
+		wants = append(wants, "TLS pre-warm HEAD requests")
+	}
+	for _, want := range wants {
 		// The summary paragraph is word-wrapped; match a phrase across a
 		// line break too.
 		if !strings.Contains(text, want) && !strings.Contains(strings.Join(strings.Fields(text), " "), want) {
@@ -924,12 +864,40 @@ func TestPrivacyCmdTextOutput(t *testing.T) {
 	}
 }
 
+// privacyCallCount is how the closing paragraph counts the automatic calls
+// this build makes, from the component catalogue: four in a build with all
+// of them, fewer in an edition that compiles some out
+// (TestPrivacyAutomaticCallsEveryBuild plays every combination).
+func privacyCallCount() string {
+	n := 0
+	for _, id := range []string{"egress.pricing-feed", "security.deps", "capture.proxy", "telemetry"} {
+		if !compiledOut(id) {
+			n++
+		}
+	}
+	return map[int]string{
+		0: "No automatic calls run by default",
+		1: "One automatic call runs by default",
+		2: "Two automatic calls run by default",
+		3: "Three automatic calls run by default",
+		4: "Four automatic calls run by default",
+	}[n]
+}
+
 // TestPrivacyCmdLongTextQualifiesPhoneHomeClaim pins the Long help: it names
-// both automatic calls (F1's TLS pre-warm and T-931's pricing feed), states
-// the content-consent promise, and makes no "no telemetry" claim.
+// the automatic calls this build makes (F1's TLS pre-warm and T-931's
+// pricing feed, where the build has them), states the content-consent
+// promise, and makes no "no telemetry" claim.
 func TestPrivacyCmdLongTextQualifiesPhoneHomeClaim(t *testing.T) {
 	cmd := newPrivacyCmd()
-	for _, want := range []string{"TLS pre-warm", "pricing feed", "without your explicit consent"} {
+	wants := []string{"without your explicit consent"}
+	if !compiledOut("capture.proxy") {
+		wants = append(wants, "TLS pre-warm")
+	}
+	if !compiledOut("egress.pricing-feed") {
+		wants = append(wants, "pricing feed")
+	}
+	for _, want := range wants {
 		if !strings.Contains(cmd.Long, want) {
 			t.Errorf("Long help does not mention %q: %q", want, cmd.Long)
 		}

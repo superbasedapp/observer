@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/superbasedapp/observer/sdk/go/internal/collect"
 	"go.opentelemetry.io/otel/attribute"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 )
@@ -144,6 +145,35 @@ type Options struct {
 	Exporters map[string]sdktrace.SpanExporter
 	// TracerProvider is an SDK provider to attach to instead of the global one.
 	TracerProvider *sdktrace.TracerProvider
+
+	// Logs is the log mode (SUPERBASED_LOGS, default off): off sends
+	// nothing; errors sends ERROR and above; trace also sends records at
+	// or above the level while a sampled span is active; all sends every
+	// record at or above the level. Logs come from the apm add-on's slog
+	// handler (go get github.com/superbasedapp/observer/sdk/go/apm) and go
+	// only to the organization's gateway (docs/sdk/logs-and-metrics.md).
+	// A value other than those four makes Init return an error.
+	Logs string
+	// LogLevel is the lowest level sent: TRACE, DEBUG, INFO, WARN, ERROR or
+	// FATAL (SUPERBASED_LOG_LEVEL; default the mode's: errors ERROR, trace
+	// INFO, all WARN). In errors mode it can only raise the level.
+	LogLevel string
+	// LogRate is the most records sent a minute, in bursts of up to twice
+	// that (SUPERBASED_LOG_RATE, 1..10000, default 100).
+	LogRate *int
+	// LogBodyMaxChars caps each message, in characters
+	// (SUPERBASED_LOG_BODY_MAX_CHARS, 256..8000, default 4096).
+	LogBodyMaxChars *int
+	// LogAttributes also sends the record's slog attributes, at most 32
+	// of them (SUPERBASED_LOG_ATTRIBUTES, default off).
+	LogAttributes *bool
+	// Metrics is off or runtime (SUPERBASED_METRICS, default off): runtime
+	// sends the curated Go runtime series through the apm add-on. Set from
+	// the environment, it stays off in a serverless runtime.
+	Metrics string
+	// MetricsInterval is how often runtime metrics are sent
+	// (SUPERBASED_METRICS_INTERVAL_MS, 10 s to 10 minutes, default 60 s).
+	MetricsInterval time.Duration
 }
 
 // Bool returns a pointer to v (for the Options fields whose zero value is a choice).
@@ -185,6 +215,22 @@ type Settings struct {
 	Discover          bool
 	APITimeout        time.Duration
 	PromptCacheTTL    time.Duration
+	// The collector options (docs/sdk/logs-and-metrics.md): the log mode
+	// and where it came from (argument, env or default), the lowest
+	// severity sent (0 when logs are off), the rate and its burst, the
+	// body cap, whether extra attributes go, and the metrics.
+	Logs            string
+	LogsSource      string
+	LogFloor        int
+	LogRate         int
+	LogBurst        int
+	LogBodyMaxChars int
+	LogAttributes   bool
+	Metrics         string
+	MetricsSource   string
+	MetricsInterval time.Duration
+	// collectorWarnings are the collector values that were ignored.
+	collectorWarnings []string
 }
 
 // String describes the settings without the credential or the headers.
@@ -383,6 +429,13 @@ func resolveSettings(env envFunc, o Options) (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
+	col, err := collect.Resolve(collect.Args{
+		Logs: o.Logs, LogLevel: o.LogLevel, LogRate: o.LogRate, LogBodyMaxChars: o.LogBodyMaxChars,
+		LogAttributes: o.LogAttributes, Metrics: o.Metrics, MetricsInterval: o.MetricsInterval,
+	}, collect.EnvFunc(env))
+	if err != nil {
+		return Settings{}, err
+	}
 	hdrs := map[string]string{}
 	for _, n := range []string{"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS", "SUPERBASED_OTLP_HEADERS"} {
 		for k, v := range parseKVList(env.get(n)) {
@@ -440,6 +493,17 @@ func resolveSettings(env envFunc, o Options) (Settings, error) {
 		Discover:          envFlag(env, true, "SUPERBASED_DISCOVER"),
 		APITimeout:        DefaultAPITimeout,
 		PromptCacheTTL:    DefaultPromptCacheTTL,
+		Logs:              col.Logs,
+		LogsSource:        col.LogsSource,
+		LogFloor:          col.LogFloor,
+		LogRate:           col.LogRate,
+		LogBurst:          col.LogBurst,
+		LogBodyMaxChars:   col.LogBodyMaxChars,
+		LogAttributes:     col.LogAttributes,
+		Metrics:           col.Metrics,
+		MetricsSource:     col.MetricsSource,
+		MetricsInterval:   time.Duration(col.MetricsIntervalMS) * time.Millisecond,
+		collectorWarnings: col.Warnings,
 	}
 	s.ServiceName, s.ServiceNameSource = serviceNameLadder(o.ServiceName, env, moduleServiceName(mainModulePath()))
 	if s.NodeURL == "" {

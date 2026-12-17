@@ -130,7 +130,7 @@ func matchSandboxAllowCLI(_ *MatchContext, cmd *Command) (bool, string) {
 // table).
 func sandboxAllowRules() []Rule {
 	shell := []EventKind{KindShellExec}
-	const advice = "Only the developer allows a host for sandboxed runs, from the refused connection on the Observer dashboard's Terminals page. Stop and tell the developer which host the run needs and why."
+	advice := "Only the developer allows a host for sandboxed runs, " + onlyWithDashboard("from the refused connection on the Observer dashboard's Terminals page or ") + "with observer config set " + sandboxAllowHostKey + " typed in their own terminal. Stop and tell the developer which host the run needs and why."
 	return []Rule{
 		{
 			ID: "R-167", Category: CategoryBoundary, Severity: SeverityHigh,

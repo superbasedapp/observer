@@ -304,7 +304,7 @@ func (t *traceTail) fresh(rows []obsTraceLine) []obsTraceLine {
 // requireAppObs refuses when app observability is off on this machine.
 func requireAppObs(enabled bool) error {
 	if !enabled {
-		return fmt.Errorf("app observability is off on this machine: set [observability] enabled = true (or turn it on from the dashboard's Overview), then restart the daemon")
+		return fmt.Errorf("app observability is off on this machine: set [observability] enabled = true (`observer config set observability.enabled true`%s), then restart the daemon", orOnDashboard("Overview"))
 	}
 	return nil
 }

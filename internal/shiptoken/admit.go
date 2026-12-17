@@ -29,7 +29,8 @@ type Binding struct {
 //   - deletions and session_manifests: a sandbox must never delete or heal
 //     away rows of the member's real node;
 //   - every node posture or inventory field (update, budget, component,
-//     sandbox, security, agent config, MCP inventory, guard pins): a sandbox
+//     sandbox, security, agent config, MCP inventory, guard pins, the
+//     machine's settings snapshot): a sandbox
 //     is not a node and must not appear as one or overwrite one;
 //   - per-node and per-day aggregates (routing, cache, codeintel, process,
 //     LOC days, delivery, pull requests, commit ownership, compression,

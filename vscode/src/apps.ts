@@ -7,7 +7,7 @@ import * as vscode from 'vscode';
 import type { DaemonManager } from './daemon';
 import { output } from './output';
 import { DashboardPanel } from './webview/dashboard';
-import { APPS_ROUTE, NO_DAEMON, runEnable, type AppsOutcome } from './apps-internals';
+import { APPS_ROUTE, NO_DAEMON, NO_DASHBOARD, runEnable, type AppsOutcome } from './apps-internals';
 
 const OPEN_APPS = 'Open AI Apps';
 const START = 'Start Daemon';
@@ -25,6 +25,7 @@ export function registerAppsOn(ctx: vscode.ExtensionContext, daemon: DaemonManag
 /** turnOnAiApps runs the flow against the daemon the extension uses. */
 async function turnOnAiApps(daemon: DaemonManager): Promise<AppsOutcome | undefined> {
   if (daemon.getState().status === 'idle') return NO_DAEMON;
+  if (!daemon.servesDashboard()) return NO_DASHBOARD;
   const client = daemon.getClient();
   try {
     return await vscode.window.withProgress(
@@ -65,7 +66,7 @@ async function show(o: AppsOutcome, daemon: DaemonManager): Promise<void> {
     }
     return;
   }
-  if (o.kind === 'restart') {
+  if (o.kind === 'restart' || o.kind === 'no_dashboard') {
     await vscode.window.showWarningMessage(text);
     return;
   }

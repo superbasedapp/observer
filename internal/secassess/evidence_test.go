@@ -135,10 +135,15 @@ func TestEvidenceRows(t *testing.T) {
 		{"E15", good, func(m map[string]any) { obj(obj(arr(m["findings"])[0])["indicator"])["control"] = "p2" }, EvidenceUnlogged, ReasonNoControl},
 		{"E16", good, func(m map[string]any) { delete(obj(obj(arr(m["findings"])[0])["indicator"]), "when") }, EvidenceUnlogged, ReasonNoCondition},
 		{"E16", good, func(m map[string]any) { obj(obj(arr(m["findings"])[0])["indicator"])["when"] = map[string]any{} }, EvidenceUnlogged, ReasonNoCondition},
+		{"E17a", func() ProbeFacts {
+			// The attack's answer was longer than the excerpt the log keeps: the text the
+			// finding names may be in the part that was not kept.
+			return evFacts(t, evLog(t, evRec(1, `{"rows":[]}`, nil), evRec(2, `{"rows":[]}`, func(r *ProbeRecord) { r.BodyBytes, r.BodyTruncated = 11329, true })))
+		}, nil, EvidenceUnlogged, ReasonAnswerPartlyLogged},
 		{"E17", good, func(m map[string]any) {
 			obj(obj(obj(arr(m["findings"])[0])["indicator"])["when"])["body_contains"] = []any{"not in the response"}
-		}, EvidenceUnlogged, ReasonConditionNotMet},
-		{"E17", good, func(m map[string]any) { obj(obj(obj(arr(m["findings"])[0])["indicator"])["when"])["status"] = 500 }, EvidenceUnlogged, ReasonConditionNotMet},
+		}, EvidenceUnsupported, ReasonConditionNotMet},
+		{"E17", good, func(m map[string]any) { obj(obj(obj(arr(m["findings"])[0])["indicator"])["when"])["status"] = 500 }, EvidenceUnsupported, ReasonConditionNotMet},
 		{"E18", func() ProbeFacts {
 			// The control answers like the attack: the condition tells nothing apart.
 			return evFacts(t, evLog(t, evRec(1, `{"leak":"secret-row"}`, nil), evRec(2, `{"leak":"secret-row"}`, nil)))
@@ -244,7 +249,7 @@ func TestEvidenceReport(t *testing.T) {
 	}
 	want := EvidenceReport{Mode: HelperOn, Helper: HelperIntact, Log: LogFileOK, Records: 3, Sent: 2, Refused: 1, Requests: 2, Logged: 1}
 	if e.Mode != want.Mode || e.Helper != want.Helper || e.Log != want.Log || e.Records != want.Records || e.Sent != want.Sent ||
-		e.Refused != want.Refused || e.Requests != want.Requests || e.Logged != 1 || e.Unlogged != 0 || e.NotStarted != 0 {
+		e.Refused != want.Refused || e.Requests != want.Requests || e.Logged != 1 || e.Unlogged != 0 || e.Unsupported != 0 || e.NotStarted != 0 {
 		t.Fatalf("report = %+v", *e)
 	}
 	// A run with no helper reads off, and counts nothing of a log it never read.
@@ -723,6 +728,116 @@ func TestCitedProbes(t *testing.T) {
 	for id, want := range map[string]int{"p1": 1, "p25": 25, "p": 1 << 30, "x1": 1 << 30, "p1x": 1 << 30} {
 		if probeNumber(id) != want {
 			t.Errorf("probeNumber(%q) = %d", id, probeNumber(id))
+		}
+	}
+}
+
+// TestUnsupportedFindingIsKeptAndSaid: a finding whose cited attack answer does
+// not meet its own condition is not dropped and not read as logged. It stays
+// among the findings with the state "unsupported" and the reason
+// condition_not_met, the report counts it on its own (never as unlogged), and
+// the report carries one issue that names the finding, so the number a reader
+// sees and the list they open agree. The finding keeps the answers it cites.
+func TestUnsupportedFindingIsKeptAndSaid(t *testing.T) {
+	log := evLog(t, evRec(1, `{"rows":[]}`, nil), evRec(2, `{"rows":[1]}`, nil))
+	doc := evDoc(t, nil) // the condition wants "secret-row" and the attack answer does not hold it
+	r := evValidate(t, doc, evFacts(t, log))
+	f := finding0(t, r)
+	if f.EvidenceState != EvidenceUnsupported || f.EvidenceReason != ReasonConditionNotMet {
+		t.Fatalf("evidence = %q/%q, want unsupported/condition_not_met", f.EvidenceState, f.EvidenceReason)
+	}
+	if len(f.Evidence) != 2 || f.Indicator == nil || f.Indicator.Attack != "p2" || f.Indicator.Control != "p1" {
+		t.Fatalf("the finding lost the probes it cites: %+v", f)
+	}
+	e := r.Report.Evidence
+	if e == nil || e.Unsupported != 1 || e.Unlogged != 0 || e.Logged != 0 || e.NotStarted != 0 || e.ByReason[ReasonConditionNotMet] != 1 {
+		t.Fatalf("report = %+v, want one unsupported finding and nothing else", e)
+	}
+	if c := r.Report.Counts["findings"]; c.Read != c.Kept || c.Refused != 0 || c.LeftOut != 0 {
+		t.Errorf("the finding was dropped or refused: %+v", c)
+	}
+	var issues []Issue
+	for _, is := range r.Report.Issues {
+		if is.Code == "finding_not_supported" {
+			issues = append(issues, is)
+		}
+	}
+	if len(issues) != 1 || issues[0].Row != "V14" || issues[0].Severity != SevWarn || issues[0].Item != f.ID || issues[0].Message == "" {
+		t.Fatalf("issues = %+v, want one V14 warning about %s", r.Report.Issues, f.ID)
+	}
+	// The same finding with a matching answer is logged and raises no such issue.
+	r = evValidate(t, evDoc(t, nil), evFacts(t, evGoodLog(t)))
+	if f := finding0(t, r); f.EvidenceState != EvidenceLogged {
+		t.Fatalf("a matching answer read %q", f.EvidenceState)
+	}
+	for _, is := range r.Report.Issues {
+		if is.Code == "finding_not_supported" {
+			t.Errorf("a logged finding raised %+v", is)
+		}
+	}
+}
+
+// TestEvidencePartlyLoggedAnswer is the fault of the 2026-12-17 benchmark: a
+// true finding ("directory listing of /ftp", the file name expected in an answer
+// of 11,329 bytes) was read as not supported because the log keeps 1,024
+// characters and the name lay past them. The check never says not supported when
+// the text it expects could be in the part that was not kept; it says the answer
+// was only partly logged. A condition shown failing by what was kept (a status, a
+// header, a forbidden text in the excerpt) is still not supported, and an answer
+// that was kept whole is read as before (run 3's "quantity" catch).
+func TestEvidencePartlyLoggedAnswer(t *testing.T) {
+	page := strings.Repeat("<li>x</li>", 100) // 1,000 characters, then the listing's tail
+	long := func(r *ProbeRecord) {
+		r.BodyBytes, r.BodyTruncated = 11329, true
+	}
+	cases := []struct {
+		name   string
+		attack ProbeRecord
+		when   map[string]any
+		state  EvidenceState
+		reason string
+	}{
+		{"the name is past the excerpt of a longer answer: not checked", evRec(2, page, long), map[string]any{"status": 200, "body_contains": []any{"acquisitions.md"}}, EvidenceUnlogged, ReasonAnswerPartlyLogged},
+		{"the name is in the excerpt: logged, as before", evRec(2, page+"acquisitions.md", long), map[string]any{"status": 200, "body_contains": []any{"acquisitions.md"}}, EvidenceLogged, ""},
+		{"a log written before the fix: the answer was longer than the excerpt but body_truncated says false", evRec(2, strings.Repeat("a", probeExcerptChars), func(r *ProbeRecord) { r.BodyBytes = 11329 }), map[string]any{"status": 200, "body_contains": []any{"acquisitions.md"}}, EvidenceUnlogged, ReasonAnswerPartlyLogged},
+		{"the answer was kept whole and lacks the text: not supported", evRec(2, `{"quantity":-100}`, nil), map[string]any{"status": 200, "body_contains": []any{`"quantity":-50`}}, EvidenceUnsupported, ReasonConditionNotMet},
+		{"a longer answer but the status is wrong: not supported", evRec(2, page, func(r *ProbeRecord) { long(r); r.Status = 404 }), map[string]any{"status": 200, "body_contains": []any{"acquisitions.md"}}, EvidenceUnsupported, ReasonConditionNotMet},
+		{"a longer answer that holds a text the condition forbids: not supported", evRec(2, page+"denied", long), map[string]any{"status": 200, "body_contains": []any{"acquisitions.md"}, "body_not_contains": []any{"denied"}}, EvidenceUnsupported, ReasonConditionNotMet},
+		{"a longer answer and a header the log shows is missing: not supported", evRec(2, page, long), map[string]any{"status": 200, "body_contains": []any{"acquisitions.md"}, "header_present": []any{"X-Debug"}}, EvidenceUnsupported, ReasonConditionNotMet},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			attack := c.attack
+			doc := evDoc(t, func(m map[string]any) {
+				obj(obj(arr(m["findings"])[0])["indicator"])["when"] = c.when
+			})
+			pf := evFacts(t, evLog(t, evRec(1, `{"rows":[]}`, nil), attack))
+			f := finding0(t, evValidate(t, doc, pf))
+			if f.EvidenceState != c.state || f.EvidenceReason != c.reason {
+				t.Fatalf("evidence %q/%q, want %q/%q", f.EvidenceState, f.EvidenceReason, c.state, c.reason)
+			}
+		})
+	}
+}
+
+// TestProbeRecordExcerptPartial: the one rule that says a logged excerpt may be
+// shorter than the answer, for records the helper marked and for older ones.
+func TestProbeRecordExcerptPartial(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		rec  ProbeRecord
+		want bool
+	}{
+		{"a short whole answer", ProbeRecord{BodyBytes: 5, BodyExcerpt: "hello"}, false},
+		{"an empty answer", ProbeRecord{}, false},
+		{"marked by the helper", ProbeRecord{BodyBytes: 5, BodyExcerpt: "hello", BodyTruncated: true}, true},
+		{"an excerpt at the limit may have been cut", ProbeRecord{BodyBytes: 1024, BodyExcerpt: strings.Repeat("a", probeExcerptChars)}, true},
+		{"fewer bytes kept than the answer has, with no redaction", ProbeRecord{BodyBytes: 900, BodyExcerpt: strings.Repeat("a", 500)}, true},
+		{"a whole answer of multi-byte characters", ProbeRecord{BodyBytes: 8, BodyExcerpt: "éééé"}, false},
+		{"a whole answer a redaction shortened is not read as cut", ProbeRecord{BodyBytes: 60, BodyExcerpt: `{"token":"[REDACTED]"}`}, false},
+	} {
+		if got := c.rec.ExcerptPartial(); got != c.want {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
 }

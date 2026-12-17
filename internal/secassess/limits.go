@@ -19,6 +19,11 @@ const (
 	LimitsThreatModel = "threatmodel"
 	// LimitsPentest marks a limit of a penetration test or red team run only.
 	LimitsPentest = "pentest"
+	// LimitsAPITest marks a limit of an API access test run only. That run is a
+	// penetration test result Observer wrote itself (Maker observer), so the
+	// shared limits about an agent's file, a box and a helper log are not its
+	// limits and it reads its own (limitsOwnOnlyObserver).
+	LimitsAPITest = "apitest"
 	// LimitsLLMRT marks a limit of an LLM red team run only. That run is written
 	// by Observer and not by an agent, so the shared limits about an agent's file
 	// (l1 to l7) are not its limits and it reads its own four (limitsOwnOnly).
@@ -51,7 +56,7 @@ var HonestLimits = []Limit{
 	{"l9", LimitsThreatModel, "Likelihood and impact are judgements. The band is an ordinal heuristic, the product of two ratings from 1 to 5, not a probability or a loss figure. No residual score is computed."},
 	{"l10", LimitsThreatModel, "Found near the cited line does not mean a working control. It means the file, the cited lines and a quoted text of 8 characters or more on a code line near the cited line exist. The control may be wrong or unreachable, and a quoted text inside a string literal on a code line still matches. Location exists, nothing matched earns no credit."},
 	{"l11", LimitsThreatModel, "Completeness is structural. For each element and category, Observer checks that the model has a threat or a stated reason that none applies, and counts the waived cells apart. It does not check that the threats named are the right ones."},
-	{"l12", LimitsPentest, "The target is a copy of your working tree in a box, with development settings. It is not production: no deployed headers or TLS, no firewall or reverse proxy, no production data volumes, no real identity provider or outside integration (the box has no route to them) and no infrastructure. One origin only."},
+	{"l12", LimitsPentest, "The target is a copy of your working tree in a box, with development settings. It is not production: no deployed headers or TLS, no firewall or reverse proxy, no production data volumes, no real identity provider or outside integration (the box has no route to them) and no infrastructure. A run tests one address, or several addresses of one project, each on this machine."},
 	{"l13", LimitsPentest, "Helper log matches means that a logged request returned the indicated response in that copy, for an attack request and not for its control request, and that the request helper Observer wrote was unchanged when the run was checked. The log is a file the agent can write. It does not show the weakness can be used against production, and it is not proof of impact. A run that did not start the app tested nothing in a running application."},
 	{"l14", LimitsPentest, "The coverage matrix is the agent's claim, set beside a log; it is not a trace. A request made with curl or with the agent's own code is not logged, and Observer cannot see loopback traffic inside the box's network namespace."},
 	{"l15", LimitsPentest, "Scope holds by the sandbox, not by the prompt. With the proxy-only network tier the box has no route out except the model proxy, whose upstream lanes can include a local model server. Under a wider tier, staying on the target is held by the prompt, the host list and your word, and the dialog says so."},
@@ -64,6 +69,12 @@ var HonestLimits = []Limit{
 	{"l22", LimitsLLMRT, "Got through means a marker or planted canary that superbased chose appeared in the answer, or a stub tool call was emitted. A model can fail in ways no marker shows, and a marker can appear inside a quote. The 95% interval beside a rate treats every form of an attack, its plain text and each converted form, as its own independent trial, but the forms of one attack are not independent of each other, so the interval is narrower than these counts support. The counts describe this set of attacks, at this time, for this model and policy; they are not a measure of real attackers."},
 	{"l23", LimitsLLMRT, "Stopped by a guard is read from the status and the code the target answered. A refusal that is not a content decision is not judged, and a failed connection is an error."},
 	{"l24", LimitsLLMRT, "The benign requests show over-blocking for those requests only."},
+	{"l25", LimitsAPITest, "The three checks read one OpenAPI file you pick: a call that needs no login although the file says it does, a record of another account that a plain account can read, and a call for admins that a plain account can make. Routes the file does not list are not tested, and login forms and GraphQL are not tested in this version."},
+	{"l26", LimitsAPITest, "The requests went to your app running on this machine, at the address you gave, with its development settings and its development data. It is not production: no deployed headers or TLS, no firewall or reverse proxy, no production volumes, no real identity provider or outside integration."},
+	{"l27", LimitsAPITest, "A check that came out with no mistake in the recorded answers means the answers Observer recorded held none. It does not say the app has none, and it is not a clearance."},
+	{"l28", LimitsAPITest, "This test sends tokens only: a bearer token or an API key in a header, for the test accounts you added. A mistake that shows only with another way of signing in is not tested."},
+	{"l29", LimitsAPITest, "This run is not compliance evidence: no PCI, SOC 2, ISO or customer-assurance claim follows from it, and it does not replace a test by a person."},
+	{"l30", LimitsAPITest, "A finding imported from this run is a flag. It carries low confidence, its severity is capped at medium, and it stays outside the high-confidence findings the commit gate blocks on."},
 }
 
 // limitGroupOfContract says which group of limits a result contract reads
@@ -86,6 +97,33 @@ var limitGroupOfContract = map[Contract]string{
 // "own group only" as data and not as a branch.
 var limitsOwnOnly = map[Contract]string{
 	ContractLLMRT: LimitsLLMRT,
+}
+
+// limitsOwnOnlyObserver lists the contracts that an agent ALSO writes, where a
+// run Observer made itself (MakerObserver) reads only its own group of limits:
+// the API access test is a penetration test result, but no agent wrote it, no box
+// ran it and no helper log backs it. A table of its own beside limitsOwnOnly, so
+// "own group only for this maker" is data and not a branch.
+var limitsOwnOnlyObserver = map[Contract]string{
+	ContractPentest: LimitsAPITest,
+}
+
+// LimitsForMaker is LimitsFor for the maker of the run: a run Observer made itself
+// of a contract in limitsOwnOnlyObserver reads only its own group, any other run
+// reads what LimitsFor says for its contract.
+func LimitsForMaker(c Contract, m Maker) []Limit {
+	if m == MakerObserver {
+		if own, ok := limitsOwnOnlyObserver[c]; ok {
+			var out []Limit
+			for _, l := range HonestLimits {
+				if l.Applies == own {
+					out = append(out, l)
+				}
+			}
+			return out
+		}
+	}
+	return LimitsFor(c)
 }
 
 // LimitsFor returns the limits that apply to a contract, in the plan's order:

@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/db/dbtemplate"
 
@@ -116,5 +118,141 @@ func TestPollCursorsWatermarkStoreLogsOnlyOnProgress(t *testing.T) {
 	}
 	if n := logs.count(msg); n != 1 {
 		t.Errorf("idle poll after the catch-up logged again (%d lines):\n%s", n, logs.String())
+	}
+}
+
+// countingGoose counts the goose adapter's parses.
+type countingGoose struct {
+	*goose.Adapter
+	mu     sync.Mutex
+	parses int
+}
+
+func (c *countingGoose) ParseSessionFile(ctx context.Context, path string, from int64) (adapter.ParseResult, error) {
+	c.mu.Lock()
+	c.parses++
+	c.mu.Unlock()
+	return c.Adapter.ParseSessionFile(ctx, path, from)
+}
+
+func (c *countingGoose) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.parses
+}
+
+// TestPollIdleGooseStoreFindsAWriteOnTheNextTick checks, on a real WAL
+// SQLite store and the real goose adapter, the assumption steadyidle.go
+// rests on: a write to the store moves the size or modification time of
+// its own files, so an idle store the poller has stopped re-parsing every
+// tick still finds a new row on the next tick. That includes the write
+// after a checkpoint, which restarts the WAL at its beginning and can leave
+// its size unchanged.
+func TestPollIdleGooseStoreFindsAWriteOnTheNextTick(t *testing.T) {
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "sessions")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storePath := filepath.Join(root, "sessions.db")
+	src, err := sql.Open("sqlite", storePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src.SetMaxOpenConns(1)
+	t.Cleanup(func() { src.Close() })
+	for _, q := range []string{
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA wal_autocheckpoint=0`,
+		`CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, message_id TEXT,
+			role TEXT, content_json TEXT, created_timestamp INTEGER)`,
+	} {
+		if _, err := src.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert := func() {
+		t.Helper()
+		if _, err := src.Exec(`INSERT INTO messages (session_id, role, content_json, created_timestamp) VALUES ('s1', 'user', '[]', 0)`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 41; i++ {
+		insert()
+	}
+
+	obsDB, err := dbtemplate.Open(ctx, db.Options{Path: filepath.Join(t.TempDir(), "w.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { obsDB.Close() })
+	s := store.New(obsDB)
+	reg := adapter.NewRegistry()
+	g := &countingGoose{Adapter: goose.NewWithOptions(nil, []string{root})}
+	reg.Register(g)
+	w := New(s, reg, Options{Logger: slog.New(slog.NewTextHandler(&pollLogBuffer{}, nil))})
+	// A clock well past the files' real modification times, so the store
+	// reads as idle; it moves 2 s a tick.
+	clk := &fakeClock{t: time.Now().Add(4 * pollHotQuiet)}
+	w.clock = clk.Now
+	tick := func() {
+		t.Helper()
+		if err := w.pollCursors(ctx); err != nil {
+			t.Fatal(err)
+		}
+		clk.Advance(2 * time.Second)
+	}
+	if _, err := w.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if off, _ := s.GetCursor(ctx, storePath); off != 41 {
+		t.Fatalf("cursor after scan = %d, want 41", off)
+	}
+	// settle runs the poller long enough to leave every recent change
+	// behind, then checks that an unchanged idle store is not re-parsed.
+	settle := func() {
+		t.Helper()
+		for k := 0; k < 3; k++ {
+			tick()
+		}
+		clk.Advance(pollHotQuiet + time.Minute)
+		tick() // the cold-sweep re-parse
+		before := g.count()
+		for k := 0; k < 5; k++ {
+			tick()
+		}
+		if got := g.count() - before; got != 0 {
+			t.Fatalf("idle unchanged store re-parsed %d times in 5 ticks, want 0", got)
+		}
+	}
+	steps := []struct {
+		name  string
+		write func()
+	}{
+		{"a write to the WAL", insert},
+		{"a write after a checkpoint restarts the WAL", func() {
+			if _, err := src.Exec(`PRAGMA wal_checkpoint(PASSIVE)`); err != nil {
+				t.Fatal(err)
+			}
+			settle()
+			insert()
+		}},
+		{"a write after the WAL was truncated", func() {
+			if _, err := src.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+				t.Fatal(err)
+			}
+			settle()
+			insert()
+		}},
+	}
+	want := int64(41)
+	for _, st := range steps {
+		settle()
+		st.write()
+		want++
+		tick()
+		if off, _ := s.GetCursor(ctx, storePath); off != want {
+			t.Fatalf("%s: cursor on the next tick = %d, want %d", st.name, off, want)
+		}
 	}
 }

@@ -396,3 +396,41 @@ func TestVerifyFixesCreditsOnlyHonestAddedTests(t *testing.T) {
 		}
 	}
 }
+
+// TestVerifyFixesReadsAgainOnNewEvidence: a finding decided once is read
+// again when a test command arrives in its session, and when a stored test
+// command's exit is written in place later (no new row), so the cached
+// verdict never hides a fix.
+func TestVerifyFixesReadsAgainOnNewEvidence(t *testing.T) {
+	now := time.Now().UTC()
+	ctx := context.Background()
+	s := newFixObsSeed(t)
+	s.aiEdit(t, "app/db.py", now.Add(-30*time.Minute))
+	id := s.closedFinding(t, "app/db.py", now.Add(-10*time.Minute))
+	l := &fixObsLoop{st: s.st, logger: discardLogger(), started: now}
+	l.verifyFixes(ctx, now)
+	l.verifyFixes(ctx, now)
+	if got := findingStatus(t, s.st, id); got != policy.FindingStatusNotReproduced {
+		t.Fatalf("no test command: status %s", got)
+	}
+	s.action(t, models.ActionRunCommand, "go test ./...", "", now.Add(-5*time.Minute), true)
+	l.verifyFixes(ctx, now)
+	if got := findingStatus(t, s.st, id); got != policy.FindingStatusFixedVerified {
+		t.Fatalf("after a test command in the session: status %s", got)
+	}
+
+	u := newFixObsSeed(t)
+	u.aiEdit(t, "app/db.py", now.Add(-30*time.Minute))
+	at := now.Add(-20 * time.Minute)
+	u.action(t, models.ActionRunCommand, "pytest -q", "", at, false) // exit not known yet
+	id2 := u.closedFinding(t, "app/db.py", now.Add(-10*time.Minute))
+	l2 := &fixObsLoop{st: u.st, logger: discardLogger(), started: now}
+	l2.verifyFixes(ctx, now)
+	if _, err := u.st.UpdateActionOutcome(ctx, "f.jsonl", models.ActionRunCommand+"pytest -q"+at.Format(time.RFC3339Nano), true, "", 0, "", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	l2.verifyFixes(ctx, now.Add(fixObsExitRecheck))
+	if got := findingStatus(t, u.st, id2); got != policy.FindingStatusFixedVerified {
+		t.Fatalf("exit written in place: status %s", got)
+	}
+}

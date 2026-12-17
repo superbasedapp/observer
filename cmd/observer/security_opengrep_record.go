@@ -4,11 +4,10 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"sort"
 	"time"
 
-	"github.com/marmutapp/superbased-observer/internal/policy"
-	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
 	"github.com/marmutapp/superbased-observer/internal/secrulepack"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
@@ -20,28 +19,23 @@ import (
 // security_opengrep_record.go records one Opengrep run through the one
 // findings writer (secsvc.RecordRun) and says what the run proved gone.
 
-// maxGonePaths is the store's cap on one close (store.CloseGoneSecFindings).
-const maxGonePaths = 256
-
 // codeScanGone is what a full run proves absent: this driver's open
-// findings of the observer-code pack, in files the run read in full, that
-// it did not report again (RecordRun keeps what it reported). Only files
-// that hold such a finding are named, in chunks the store accepts. A diff
-// scope hands no files (opengrep.ScanFiles), so it closes nothing.
-func codeScanGone(open []secfinding.Finding, scanned []string) secsvc.Gone {
+// findings of the observer-code pack (open: their distinct paths), in files
+// the run read in full, that it did not report again (RecordRun keeps what
+// it reported). Only files that hold such a finding are named, in chunks
+// the store accepts. A diff scope hands no files (opengrep.ScanFiles), so
+// it closes nothing; a file it did not read stays open (a file that no
+// longer exists closes by fullRunGone's rule instead).
+func codeScanGone(open []string, scanned []string) secsvc.Gone {
 	read := map[string]bool{}
 	for _, f := range scanned {
 		read[f] = true
 	}
-	paths := map[string]bool{}
-	for _, f := range open {
-		if f.Engine.Driver == opengrep.DriverID && f.Rule.Pack == secrulepack.PackID && read[f.Location.RelPath] {
-			paths[f.Location.RelPath] = true
+	var list []string
+	for _, p := range open {
+		if read[p] {
+			list = append(list, p)
 		}
-	}
-	list := make([]string, 0, len(paths))
-	for p := range paths {
-		list = append(list, p)
 	}
 	sort.Strings(list)
 	var gone secsvc.Gone
@@ -63,7 +57,7 @@ func codeScanGone(open []secfinding.Finding, scanned []string) secsvc.Gone {
 // findings of TaintHoldRules (the rules that are not taint rules), and
 // nothing when that list is empty. Every other read file closes every rule
 // of the pack, as before.
-func codeScanGoneFor(open []secfinding.Finding, scanned opengrep.Scanned) secsvc.Gone {
+func codeScanGoneFor(open []string, scanned opengrep.Scanned) secsvc.Gone {
 	held := map[string]bool{}
 	for _, f := range scanned.TaintHold {
 		held[f] = true
@@ -105,16 +99,21 @@ func goneChunks(g secsvc.Gone) []secsvc.Gone {
 }
 
 // recordCodeScan writes the run's findings and scan-run row and closes
-// what a complete full run proved gone.
+// what a complete full run of the main checkout proved gone: the findings
+// of files it read and no longer reported, and (fullRunGone) those of files
+// no checkout of the repository holds or in another checkout the scan leaves
+// out. Every open finding is read, in pages.
 func recordCodeScan(ctx context.Context, st *store.Store, t secscan.Target, res secscan.Result, scanned opengrep.Scanned, started time.Time, notify func()) (int, error) {
 	var gone secsvc.Gone
-	if len(scanned.Files) > 0 {
-		open, err := st.ListSecFindings(ctx, store.SecFindingFilter{
-			ProjectRootHash: secposture.ProjectRootHash(t.ProjectRoot), Status: policy.FindingStatusOpen, Limit: 1000,
-		})
-		if err == nil {
-			gone = codeScanGoneFor(open, scanned)
+	if codeFullMainRun(t) {
+		class := store.SecRescanClass{Pack: secrulepack.PackID}
+		if len(scanned.Files) > 0 {
+			open, err := openSightingPaths(ctx, st, secposture.ProjectRootHash(t.ProjectRoot), opengrep.DriverID, class)
+			if err == nil {
+				gone = codeScanGoneFor(open, scanned)
+			}
 		}
+		gone = withGone(gone, fullRunGone(ctx, st, t.ProjectRoot, opengrep.DriverID, t.SkipDirs, class)...)
 	}
 	if res.Engine.Name == "" {
 		res.Engine.Name = opengrep.DriverID
@@ -130,4 +129,11 @@ func recordCodeScan(ctx context.Context, st *store.Store, t secscan.Target, res 
 		res.Coverage.Reason = store.SecRunReasonNotRun
 	}
 	return secsvc.RecordRun(ctx, st, t, res, started, time.Since(started), gone, notify)
+}
+
+// codeFullMainRun reports a full run of the project's main checkout: not a
+// diff or a file list, not a linked worktree's checkout.
+func codeFullMainRun(t secscan.Target) bool {
+	mode, why := opengrep.ModeFor(t)
+	return why == "" && mode == opengrep.ModeFull && (t.CheckoutRoot == "" || filepath.Clean(t.CheckoutRoot) == filepath.Clean(t.ProjectRoot))
 }

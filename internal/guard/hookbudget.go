@@ -174,8 +174,12 @@ func budgetRequestLine(ruleID, base string) string {
 	}
 	// No URL in band (WINNODE2 16d): the agent relays the instruction; the
 	// desktop notification carries the link (RequestAccessLink).
+	cli := "`observer request budget " + amount + " \"<why>\"`"
+	if !policy.DashboardInBuild() {
+		return "Ask for more: run " + cli + "."
+	}
 	dash := "the Observer dashboard under " + BudgetIncreaseRequestLabel
-	return "Ask for more in " + dash + ", or run `observer request budget " + amount + " \"<why>\"`."
+	return "Ask for more in " + dash + ", or run " + cli + "."
 }
 
 // IsBudgetRule reports whether ruleID is one of the budget / usage-limit rows

@@ -70,7 +70,7 @@ export type FixAttemptsResponse = { attempts: FixAttempt[] };
 
 /** FixSelection is what a "Fix with an agent" button hands the plan. */
 export type FixSelection =
-  | { kind: "finding"; id: string }
+  | { kind: "finding"; id: string; /** A finished "Try this upgrade" trial of the finding that broke. */ upgradeTrial?: string }
   | { kind: "filters"; filters: FindingsFilters }
   | { kind: "group"; by: Exclude<FindingsGroupBy, "none">; group: FindingGroup; filters: FindingsFilters };
 
@@ -95,7 +95,10 @@ export function fixPlanQuery(sel: FixSelection): string {
   const qs = new URLSearchParams();
   const filters = fixSelectionFilters(sel);
   if (filters == null) {
-    if (sel.kind === "finding") qs.set("finding", sel.id);
+    if (sel.kind === "finding") {
+      qs.set("finding", sel.id);
+      if (sel.upgradeTrial) qs.set("upgrade_trial", sel.upgradeTrial);
+    }
     return qs.toString();
   }
   for (const [k, v] of Object.entries(findingsApiParams(filters))) {
@@ -117,6 +120,7 @@ export function fixLaunchBody(sel: FixSelection, project: Pick<FixPlanProject, "
     query: sel.kind === "finding" ? "" : fixPlanQuery(sel),
     finding: sel.kind === "finding" ? sel.id : "",
     project_root_hash: project.project_root_hash,
+    ...(sel.kind === "finding" && sel.upgradeTrial ? { upgrade_trial: sel.upgradeTrial } : {}),
   };
 }
 

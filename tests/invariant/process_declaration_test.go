@@ -461,6 +461,10 @@ var dynamicExecSites = map[string]dynamicSite{
 	"internal/planlimitsnet/net.go:lookPath":                             {checkedBy: "tests/invariant/process_declaration_test.go:TestProcessDeclarationArgvBuilders", how: "the PATH-directory probe for a Plans & limits driver's argv[0]"},
 	"internal/planlimitsnet/net.go:doExec":                               {checkedBy: "tests/invariant/process_declaration_test.go:TestProcessDeclarationArgvBuilders", how: "argv from the planlimits driver table"},
 	"internal/planlimitsnet/net.go:Converse":                             {checkedBy: "tests/invariant/process_declaration_test.go:TestProcessDeclarationArgvBuilders", how: "argv from the planlimits driver table"},
+	"internal/secassessreplay/box.go:probe":                              {programs: []string{"bwrap"}, how: "the bubblewrap binary (LookPath or [security.assessments]'s box setting) run with the fixed smoke argv of the platform probe, one canary with a private network namespace (lane A2)"},
+	"internal/secassessreplay/box.go:Start":                              {programs: []string{"bwrap"}, how: "the bubblewrap binary running the replay box: an argv composed from fixed words, the run's own paths and this binary as the box's relay (lane A2, SECREPLAY-1)"},
+	"internal/secassessreplay/box.go:overlayWorks":                       {programs: []string{"bwrap"}, how: "a one-second canary of the overlay mount with fixed argv (lane A2)"},
+	"internal/secassessreplay/relay.go:run":                              {checkedBy: "internal/secassessreplay/relay_test.go:TestBoxMainRefusesOutsideTheBox", how: "the run's own recorded start command, started by the box's relay inside a bubblewrap box with no network and an environment of PATH and HOME only; the hidden relay argument does nothing outside the box (lane A2, SECREPLAY-1)"},
 	"internal/shimguard/shimguard.go:LookPath":                           {lookupOnly: true, how: "resolves the vendor binary a caller names past the command-wrapping shims; the caller starts it"},
 	"internal/toolresolve/host/host.go:<pkg>":                            {programs: []string{"npm", "bash", "zsh", "sh", "ksh", "dash", "fish"}, how: "npm (prefix -g) and the operator's login shell from the closed loginShellTable, through the runNpmPrefix and runLoginShell seams"},
 	// Test support, linux only, imported only by _test.go files: no binary
@@ -803,6 +807,7 @@ var coreExecAllowance = []struct {
 	{"internal/hook", []string{"agy", "plutil"}, "the agy ancestor's --version and the IBM Bob policy plist reads on macOS (managed, and the user domain by key name, FU-105; dynamic sites, lane LEFT2-SEC R-025)"},
 	{"internal/machineid", []string{"ioreg", "reg"}, "the machine id on darwin and windows (dynamic site, lane LEFT2-SEC R-025)"},
 	{"internal/managedconfig", []string{"plutil"}, "the managed settings plist read on macOS (dynamic site, lane LEFT2-SEC R-025)"},
+	{"internal/secassessreplay", []string{"bwrap"}, "the bubblewrap box of `Replay in a clean box` (lane A2): found on PATH, then run with fixed smoke argv and the box's composed argv (dynamic sites, SECREPLAY-1)"},
 	{"internal/toolresolve/host", []string{"npm", "bash", "zsh", "sh", "ksh", "dash", "fish"}, "npm prefix -g and the operator's login shell from the closed loginShellTable (dynamic site, lane LEFT2-SEC R-025)"},
 	{"internal/platform/crossmount", []string{"cmd", "wsl"}, "reads %USERNAME% over WSL interop to find the Windows home; on a Windows host lists the running WSL distros with wsl.exe --list --running --quiet (surface-gap FU-189, dynamic site)"},
 }

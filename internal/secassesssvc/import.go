@@ -66,6 +66,11 @@ type ImportInput struct {
 	Selected bool
 	// Seam is the SARIF import; nil is a build without it.
 	Seam ImportFunc
+	// SeamOwn is the SARIF import for a file Observer derived itself from a checked
+	// model (a kind with a model contract): each result's message is Observer's own
+	// title and is kept. nil falls back to Seam, which replaces the message with a
+	// generic line, so a seam that cannot keep the title never keeps a worse one.
+	SeamOwn ImportFunc
 	// SeamUncapped is the SARIF import with every result cap lifted. A kind that
 	// keeps every result (secassess.Kind.KeepAllResults, the box assessment) is
 	// imported through it and never through Seam; nil is a seam that cannot lift
@@ -263,7 +268,7 @@ func runModelImport(ctx context.Context, in ImportInput, rec ImportRecord) (Impo
 		return rec, nil
 	}
 	k, _ := secassess.KindByID(in.Run.Kind)
-	opts := secassess.DeriveOptions{Tag: k.Tag, RunID: in.Run.ID, MinBand: in.Derive.MinBand, Cap: in.Derive.Cap, Dedup: in.Derive.Dedup}
+	opts := secassess.DeriveOptions{Tag: k.Tag, RunID: in.Run.ID, MinBand: in.Derive.MinBand, Cap: in.Derive.Cap, Dedup: in.Derive.Dedup, LLMEdition: in.Run.LLMEdition(), Maker: k.Maker()}
 	d := secassess.DeriveSARIF(stored.Result, opts)
 	rec.Derived, rec.Prepared = derivedRecord(d, opts), d.Kept
 	if d.Kept == 0 {
@@ -271,7 +276,11 @@ func runModelImport(ctx context.Context, in ImportInput, rec ImportRecord) (Impo
 		rec.Outcome = string(secassess.ImportNoFindings)
 		return rec, nil
 	}
-	counts, err := in.Seam(ctx, in.ProjectRoot, d.Doc)
+	seam := in.Seam
+	if in.SeamOwn != nil {
+		seam = in.SeamOwn
+	}
+	counts, err := seam(ctx, in.ProjectRoot, d.Doc)
 	if err != nil {
 		rec.Outcome = string(secassess.ImportFailed)
 		if errors.Is(err, ErrInputRefused) {

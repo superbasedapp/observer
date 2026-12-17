@@ -378,6 +378,8 @@ func sandboxBackendListWith(cfg config.TerminalSandboxConfig, av sandbox.Availab
 			ID: row.ID, Label: row.Label, Class: string(row.Iso.Class), Location: string(row.Iso.Location),
 			Maturity: string(row.Maturity), Phase: row.Phase, Component: sandboxComponent,
 			MasksWorkspaceSecrets: row.CanMaskWorkspaceSecrets(),
+			RecordsLoopback:       row.CanRecordLoopback(),
+			NarrowsTierPerRun:     row.CanNarrowTierPerRun(),
 		}
 		for _, t := range row.Net.Egress {
 			e.Egress = append(e.Egress, string(t))

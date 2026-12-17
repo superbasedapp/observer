@@ -29,7 +29,40 @@ export const REASON_ACTIONS: Readonly<Record<string, string>> = {
   needs_online_lookup: "Scan these projects with online checks",
   no_advisory_data: "No vulnerability data exists for this ecosystem",
   isolation_refused: "The isolated scan could not start for this project",
+  unreadable_records: "Download the database again",
+  self_test_records_dropped: "Download the database again; if it still fails, update Observer",
+  self_test_failed: "Download the database again; if it still fails, update Observer",
+  not_parsed: "Fix the file so it parses, then scan again",
+  partially_parsed: "Fix the file so it parses, then scan again",
+  lint_failed: "Fix the workflow so it reads as YAML, then scan again",
 };
+
+/** DOWNLOAD_AGAIN_REASONS are the gap reasons a "Download again" (POST the
+ *  database refresh with again set) can fix. */
+export const DOWNLOAD_AGAIN_REASONS: ReadonlySet<string> = new Set([
+  "unreadable_records",
+  "self_test_records_dropped",
+  "self_test_failed",
+]);
+
+/** The scan step that re-checks each driver's files (the scan-now step ids
+ *  of cmd/observer/security_scan_now_*.go). */
+const PARSE_RESCAN_STEP: Readonly<Record<string, string>> = {
+  opengrep: "code",
+  trivy: "iac.trivy",
+  kics: "iac.kics",
+  actionlint: "actionlint",
+};
+
+/** rescanBody is the scan that re-checks a group of files a scanner could not
+ *  parse: its projects, only the steps of the drivers that skipped them; null
+ *  for any other group. */
+export function rescanBody(group: Pick<ReasonGroup, "reason" | "projectHashes" | "entries">): ScanStartBody | null {
+  if (!["not_parsed", "partially_parsed", "lint_failed"].includes(group.reason) || group.projectHashes.length === 0) return null;
+  const steps = [...new Set(group.entries.map((e) => PARSE_RESCAN_STEP[e.driver]).filter((s): s is string => !!s))].sort();
+  if (steps.length === 0) return null;
+  return { projects: [...group.projectHashes], steps };
+}
 
 /** reasonAction is the action line of a gap reason, "" for an unknown one. */
 export function reasonAction(reason: string): string {
@@ -306,7 +339,7 @@ export function detectedNotScanned(cov: CoverageResponse): { ecosystem: string; 
 
 // ---- files we found but did not read ----
 
-export type SkippedEntry = { hash: string; project: string; path: string; driver: string };
+export type SkippedEntry = { hash: string; project: string; path: string; driver: string; root?: string };
 
 export type ReasonGroup = {
   reason: string;
@@ -344,7 +377,7 @@ export function reasonGroups(cov: CoverageResponse): ReasonGroup[] {
         x.projects.add(p.project_root_hash);
         if (x.seen.has(key)) continue;
         x.seen.add(key);
-        x.entries.push({ hash: p.project_root_hash, project: name, path: f.path, driver: r.driver });
+        x.entries.push({ hash: p.project_root_hash, project: name, path: f.path, driver: r.driver, root: p.root_path });
       }
       // Files past the API's per-run cap have no path or reason on record
       // here; they are counted under "unknown" so the total stays true.

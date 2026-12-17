@@ -9,6 +9,7 @@ import type { DaemonManager } from '../daemon';
 import { output } from '../output';
 import { FileFreshnessCache } from './cache';
 import { decorationBadge, decorationTooltip, hoverMarkdown } from './format';
+import { dashboardServed } from '../daemon-internals';
 
 const DECORATION_COLOR = new vscode.ThemeColor('charts.blue');
 
@@ -28,7 +29,7 @@ export class FileFreshnessProvider
     this.disposables.push(
       this._onDidChangeFileDecorations,
       this.daemon.onDidChangeState((s) => {
-        if (s.status === 'idle') this.cache.clear();
+        if (!dashboardServed(s)) this.cache.clear();
         this._onDidChangeFileDecorations.fire([]);
       }),
     );
@@ -89,7 +90,7 @@ export class FileFreshnessProvider
    */
   private shouldDecorate(uri: vscode.Uri): boolean {
     if (uri.scheme !== 'file') return false;
-    if (this.daemon.getState().status === 'idle') return false;
+    if (!this.daemon.servesDashboard()) return false;
     const folder = vscode.workspace.getWorkspaceFolder(uri);
     return folder !== undefined;
   }

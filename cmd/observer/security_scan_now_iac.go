@@ -63,7 +63,7 @@ func init() {
 				if err != nil {
 					return scanNowFailed(err, errIaCScanBusy)
 				}
-				return dashapi.SecurityScanResult{Outcome: rep.Outcome, Reason: rep.Reason, Findings: rep.Findings, New: rep.New}
+				return dashapi.SecurityScanResult{Outcome: rep.Outcome, Reason: secscan.ReasonWithUnparsed(rep.Reason, rep.NotParsed), Findings: rep.Findings, New: rep.New}
 			},
 		})
 	}

@@ -27,9 +27,10 @@ import (
 // store's epochs file and the newest sec_scan_runs row per driver. A
 // feature-owned file of security.deps: with sbo_omit_security_deps (or
 // sbo_omit_security) security_scanners_omit.go answers instead. Whether a
-// driver is selected, and whether osv-scanner is installed, are the CLI's
-// to say (`observer security scan status`); this card does not resolve
-// binaries, so the osv-scanner row carries the vendor install offer
+// driver runs in the next scan is the same predicate the dependency scan
+// step uses (depsDriverRuns); whether osv-scanner is installed is the
+// osv-scanner route's to say; this card does not resolve binaries, so the
+// osv-scanner row carries the vendor install offer
 // (osv_install) for the page's "How to install". The route answers 404 unless the daemon's one opt-in rule
 // (Options.SecuritySelected, cmd/observer/security_optin.go) selects a
 // driver and its parent security.deps, so an install with no [components]
@@ -39,12 +40,22 @@ import (
 // selected, with its parent security.deps, through Options.SecuritySelected.
 // With no component service or no rule wired it is not (fails closed).
 func (s *Server) securityScannersActive(r *http.Request) bool {
+	runs := s.depsDriverRuns(r)
+	return runs(depscan.ScalibrComponent) || runs(depscan.OSVComponent)
+}
+
+// depsDriverRuns is the predicate the dependency scan step uses to pick its
+// drivers (cmd/observer depsScanComponents): the driver's component and its
+// parent security.deps both selected under the daemon's opt-in rule, read
+// from the live component snapshot. With no component service or no rule
+// wired nothing runs (fails closed).
+func (s *Server) depsDriverRuns(r *http.Request) func(component string) bool {
 	snap, ok := s.comps.live(r.Context())
 	sel := s.opts.SecuritySelected
 	if !ok || sel == nil || !sel(snap, "security.deps") {
-		return false
+		return func(string) bool { return false }
 	}
-	return sel(snap, depscan.ScalibrComponent) || sel(snap, depscan.OSVComponent)
+	return func(component string) bool { return sel(snap, component) }
 }
 
 type securityScannerRow struct {
@@ -60,9 +71,16 @@ type securityScannerRow struct {
 	// ("not isolated", "untested engine version"), the same words the CLI
 	// prints (depscan.RunLabels, lane SEC-DEPS3 item 6); empty when none.
 	Labels []string `json:"labels"`
-	// Selected is set on the Opengrep row (an opt-in driver: false means
-	// not selected); the dependency drivers' rows leave it false.
+	// Selected: the next scan runs this driver. On a dependency driver's
+	// row it is the dependency scan step's own predicate (depsDriverRuns)
+	// and the driver is in this build; on the Opengrep row the component
+	// is selected.
 	Selected bool `json:"selected"`
+	// LastRunAt and LastRunOutcome are the driver's newest recorded run
+	// (RFC 3339, and clean, findings, not_scanned or failed); absent when
+	// it never ran. Set on the dependency drivers' rows.
+	LastRunAt      string `json:"last_run_at,omitempty"`
+	LastRunOutcome string `json:"last_run_outcome,omitempty"`
 }
 
 type securityDatabaseRow struct {
@@ -120,6 +138,7 @@ func (s *Server) handleSecurityScanners(w http.ResponseWriter, r *http.Request) 
 	if db := s.db(); db != nil {
 		st = store.New(db)
 	}
+	runs := s.depsDriverRuns(r)
 	for _, d := range []struct {
 		row      secscan.DriverRow
 		compiled bool
@@ -129,15 +148,21 @@ func (s *Server) handleSecurityScanners(w http.ResponseWriter, r *http.Request) 
 		{osv, osvDriverCompiled, osvNote},
 	} {
 		labels := []string{}
+		var lastAt, lastOutcome string
 		if st != nil {
-			if notes, err := st.SecLatestRunNotes(r.Context(), d.row.ID); err == nil {
-				labels = append(labels, depscan.RunLabels(notes)...)
+			if last, ok, err := st.SecLatestRun(r.Context(), d.row.ID); err == nil && ok {
+				labels = append(labels, depscan.RunLabels(last.Notes)...)
+				lastOutcome = last.Outcome
+				if !last.StartedAt.IsZero() {
+					lastAt = last.StartedAt.UTC().Format(time.RFC3339)
+				}
 			}
 		}
 		resp.Drivers = append(resp.Drivers, securityScannerRow{
 			Component: d.row.ComponentID, Driver: d.row.ID, Kind: string(d.row.Kind), Compiled: d.compiled,
 			Platform: string(depscan.PlatformSupport(d.row, runtime.GOOS, runtime.GOARCH, "")),
 			Beta:     depscan.Beta(d.row, runtime.GOOS, runtime.GOARCH), Note: d.note, Labels: labels,
+			Selected: d.compiled && runs(d.row.ComponentID), LastRunAt: lastAt, LastRunOutcome: lastOutcome,
 		})
 	}
 	// The code rules' driver (lane SEC-G2): listed whether or not it is

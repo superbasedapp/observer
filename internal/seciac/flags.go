@@ -22,7 +22,7 @@ var (
 		"--skip-check-update", "--skip-version-check", "--disable-telemetry",
 		"--cache-backend", "--cache-dir", "--module-dir",
 		"--config", "--ignorefile", "--misconfig-scanners", "--tf-exclude-downloaded-modules",
-		"--format", "--output", "--exit-code", "--quiet", "--timeout",
+		"--format", "--output", "--exit-code", "--timeout",
 	}
 	// TrivyNeverFlags are refused: a remote cache or server, a checks
 	// bundle from a registry, custom Rego from the repository, credentials.
@@ -53,7 +53,8 @@ var (
 	// secrets belong to security.secrets), and fix the output shape.
 	KICSRequiredFlags = []string{
 		"--path", "--queries-path", "--libraries-path", "--output-path", "--output-name",
-		"--report-formats", "--ignore-on-exit", "--no-progress", "--no-color", "--silent",
+		"--report-formats", "--ignore-on-exit", "--no-progress", "--no-color", "--ci",
+		"--log-format", "--log-level",
 		"--config", "--disable-secrets", "--strict-source-resolution", "--type", "--timeout",
 	}
 	// KICSNeverFlags are refused: cloud and cluster sources, extra inputs.
@@ -109,6 +110,9 @@ type RunPaths struct {
 	// otherwise read a repository config (KICS reads ./kics.config).
 	EmptyConfig string
 	Sep         string
+	// Skip are the folders the run leaves out (secscan.Target.SkipDirs,
+	// other checkouts), slash paths relative to Target.
+	Skip []string
 }
 
 func (p RunPaths) join(elem ...string) string {
@@ -141,7 +145,9 @@ func Args(id EngineID, p RunPaths, allowRepoConfig bool) []string {
 	switch id {
 	case Trivy:
 		args := []string{
-			"config", "--quiet", "--format", "sarif", "--output", SARIFPath(id, p), "--exit-code", "0",
+			// No --quiet: it also silences the log lines that name a file
+			// Trivy could not parse (UnparsedFiles reads them).
+			"config", "--format", "sarif", "--output", SARIFPath(id, p), "--exit-code", "0",
 			"--skip-check-update", "--skip-version-check", "--disable-telemetry",
 			"--cache-backend", "memory", "--cache-dir", p.join(p.Cache, "trivy-cache"), "--module-dir", p.join(p.Cache, "trivy-modules"),
 			"--misconfig-scanners", strings.Join(TrivyMisconfigScanners, ","), "--tf-exclude-downloaded-modules",
@@ -150,16 +156,32 @@ func Args(id EngineID, p RunPaths, allowRepoConfig bool) []string {
 		if !allowRepoConfig {
 			args = append(args, "--config", "", "--ignorefile", "")
 		}
+		// --skip-dirs matches a path relative to the scan target.
+		for _, d := range p.Skip {
+			if d != "" && !strings.HasPrefix(d, "-") {
+				args = append(args, "--skip-dirs", d)
+			}
+		}
 		return append(args, p.Target)
 	case KICS:
 		args := []string{
 			"scan", "--path", p.Target, "--queries-path", p.Queries, "--libraries-path", p.Libraries,
 			"--output-path", p.Out, "--output-name", "kics", "--report-formats", "sarif",
-			"--ignore-on-exit", "results", "--no-progress", "--no-color", "--silent",
+			// --ci in place of --silent: only error log lines on stdout, as
+			// JSON, the one place KICS names a file it could not parse
+			// (UnparsedFiles reads them).
+			"--ignore-on-exit", "results", "--no-progress", "--no-color", "--ci", "--log-format", "json", "--log-level", "ERROR",
 			"--disable-secrets", "--strict-source-resolution", "--type", strings.Join(KICSTypes, ","), "--timeout", "60",
 		}
 		if !allowRepoConfig {
 			args = append(args, "--config", p.EmptyConfig)
+		}
+		// --exclude-paths is given the folder under the target as the
+		// engine sees it.
+		for _, d := range p.Skip {
+			if d != "" && !strings.HasPrefix(d, "-") {
+				args = append(args, "--exclude-paths", p.join(append([]string{p.Target}, strings.Split(d, "/")...)...))
+			}
 		}
 		return args
 	}

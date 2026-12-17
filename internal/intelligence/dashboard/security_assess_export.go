@@ -85,10 +85,21 @@ func (s *Server) handleSecurityAssessExport(w http.ResponseWriter, r *http.Reque
 	redact, identity := securityAssessRedactorOf(cfg)
 	res, hidden := s.displayResult(rec, redact, identity)
 	a := cfg.Security.Assessments
+	side := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)).Side()
+	// The replays in a clean box (lane A2) are Observer's own record, shown through
+	// the same redactor as the rest of the file.
+	replays, _ := secassess.ShownReplays(secassesssvc.ReadReplays(side, run.ID), redact)
+	recording, _ := secassess.ShownRecording(securityAssessRecordingView(side, run), redact)
 	meta := secassess.ExportMeta{
 		RunID: run.ID, Kind: secassess.ID(run.Kind), Project: run.ProjectName, ValidatedAt: rec.ValidatedAt, Anyway: rec.Anyway,
 		SourceSHA: rec.SourceSHA, RedactionOn: redact != nil, Hidden: hidden,
 		DiagramMaxNodes: a.DiagramMaxNodes, DiagramLabelChars: a.DiagramLabelChars,
+		LLMEdition: run.LLMEdition(),
+		Standards:  s.securityAssessStandards(side, run, res),
+		Replays:    replays,
+		Recording:  recording,
+		SubAgents:  run.SubAgents,
+		Maker:      secassess.MakerOfKind(run.Kind),
 	}
 	var body []byte
 	if securityAssessExportFormats[format].word == "json" {

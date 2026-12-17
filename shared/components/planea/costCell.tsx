@@ -5,6 +5,7 @@ import {
   AGGREGATE_COST_TITLE,
   costSourceRow,
   deltaSign,
+  estimateTitle,
   isPriced,
   JOIN_RULES,
   NO_MODEL_CALLS,
@@ -24,10 +25,13 @@ export function PlaneACostCell({
   usd,
   tokens,
   source,
+  detail,
 }: {
   usd: number | null | undefined;
   tokens?: number;
   source: string | null | undefined;
+  /** The span's cost_detail; it names a similar-model estimate. */
+  detail?: unknown;
 }) {
   const slot = usePlaneAMoney();
   const row = costSourceRow(source);
@@ -40,10 +44,14 @@ export function PlaneACostCell({
     );
   }
   const facts = tokens === undefined ? { usd: v ?? 0 } : { usd: v ?? 0, tokens };
+  const estimate = isPriced(source) ? estimateTitle(parseCostDetail(detail)) : undefined;
   return (
-    <span className="inline-flex items-baseline gap-1" title={isPriced(source) ? row.help : "This cost carries no source label."}>
+    <span
+      className="inline-flex items-baseline gap-1"
+      title={estimate ?? (isPriced(source) ? row.help : "This cost carries no source label.")}
+    >
       {slot.node(facts)}
-      <span className="text-[10px] text-fg-3">{isPriced(source) ? row.short : "source unknown"}</span>
+      <span className="text-[10px] text-fg-3">{estimate ? "estimate" : isPriced(source) ? row.short : "source unknown"}</span>
     </span>
   );
 }
@@ -127,6 +135,9 @@ export function PlaneACostBreakdown({ span }: { span: PlaneACostFacts }) {
   if (gwReq) lines.push({ label: "Gateway request", value: <span className="font-mono text-[11px]">{gwReq}</span> });
   if (d.join_rule) lines.push({ label: "Joined by", value: JOIN_RULES[d.join_rule] ?? d.join_rule });
   if (d.rate_card_version) lines.push({ label: "Rate card", value: d.rate_card_version });
+  if (d.estimate_from) {
+    lines.push({ label: "Estimate from a similar model", value: d.estimate_from, title: estimateTitle(d) });
+  }
   return (
     <div className="rounded-2 border border-line-2 bg-bg-2 p-2.5 text-[12px]">
       <div className="mb-1 flex items-center gap-1.5">

@@ -22,6 +22,32 @@ rules:
           - pattern: path.basename(...)
           - pattern: sanitize(...)
           - pattern: sanitizeFilename(...)
+      # The check this message asks for: a path resolved (path.resolve,
+      # path.join or path.normalize, which fold ../) and then tested with
+      # startsWith against the base. After a guard that rejects the other
+      # case, and inside a guard that accepts this one. A path joined by
+      # string concatenation is not folded, so its startsWith test stays a
+      # finding.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $P = <... path.$N(...) ...>;
+                  ...
+                  if (<... !$P.startsWith($B) ...>) { ... }
+                  ...
+              - pattern-inside: |
+                  $P = <... path.$N(...) ...>;
+                  ...
+                  if (<... $P.startsWith($B) ...>) { ... }
+              - pattern-inside: |
+                  if (<... !path.$N($P).startsWith($B) ...>) { ... }
+                  ...
+              - pattern-inside: |
+                  if (<... path.$N($P).startsWith($B) ...>) { ... }
+          - metavariable-regex:
+              metavariable: $N
+              regex: ^(resolve|join|normalize)$
+          - pattern: $P
     pattern-sinks:
       - patterns:
           - pattern-either:

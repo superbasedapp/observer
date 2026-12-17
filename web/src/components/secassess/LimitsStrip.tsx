@@ -2,7 +2,7 @@ import type { Tone } from "@shared/lib/tone";
 import { InfoDisclosure } from "@/components/primitives";
 import { HelpInd } from "@/components/HelpInd";
 import { howCheckedLines, limitsFor, plural, type ModelIssue, type ModelRecord } from "@/lib/secAssessModel";
-import { SubHeading, TONE_TEXT } from "./modelParts";
+import { SubHeading, TONE_TEXT, useMaker } from "./modelParts";
 
 // LimitsStrip is the "how this was checked" content: what Observer did and did
 // not do in sentences, the issues its check found (each a sentence; the
@@ -19,10 +19,11 @@ const SEVERITY_ORDER: readonly { severity: ModelIssue["severity"]; title: string
 ];
 
 export function LimitsStrip({ record, kind, auditLine }: { record: ModelRecord; /** The run's kind id: a kind that words a limit in its own terms reads its own. */ kind?: string; /** The run's git check line, when the run has one. */ auditLine?: { text: string; tone: Tone } | null }) {
-  const lines = howCheckedLines(record);
+  const maker = useMaker();
+  const lines = howCheckedLines(record, maker);
   const issues = record.result?.report?.issues ?? [];
   const more = record.result?.report?.issues_more ?? 0;
-  const limits = limitsFor(record.contract, kind);
+  const limits = limitsFor(record.contract, kind, maker);
   return (
     <div className="min-w-0 space-y-4" data-testid="assess-limits">
       <div className="space-y-1.5">

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { FileText, Network, Play, RotateCcw, ShieldCheck, Square, Trash2, Upload, X } from "lucide-react";
+import { FileText, ListChecks, Network, Play, RotateCcw, ShieldCheck, Square, Trash2, Upload, X } from "lucide-react";
 import { Button, Callout, ConfirmButton, Pill, TooltipSpan } from "@/components/primitives";
 import { HelpInd } from "@/components/HelpInd";
+import { GatedLink } from "@/components/GatedLink";
 import { apiCache } from "@/lib/useApi";
 import { ApiError, apiReason, fetchJSON, localConfirmHeaders } from "@/lib/api";
 import { fmtDateTime, fmtRelative } from "@/lib/format";
@@ -32,7 +33,7 @@ import {
   assessRefusalWords,
   assessRelaxedLine,
   assessRunMaskLine,
-  ASSESS_IMPORT_SETTINGS,
+  ASSESS_IMPORT_COMPONENT,
   assessRunLabel,
   assessRunScopeLines,
   assessRunState,
@@ -45,8 +46,12 @@ import {
 } from "@/lib/secAssess";
 import { llmrtCount, llmrtProgress, llmrtRunnerNext, llmrtRunnerWhere } from "@/lib/secAssessLLMRT";
 import { boxCanPlanAgain, boxRunWhere } from "@/lib/secAssessBox";
+import { apiRunProgress, apiRunTally, apiRunWhere } from "@/lib/secAssessApi";
 import { BoxRunDetail } from "./AssessBoxRun";
+import { AssessEndedHelp } from "./AssessEndedHelp";
+import { AssessImportTurnOn } from "./AssessImportSwitch";
 import { AssessRunExtras } from "./AssessRunExtras";
+import { AssessSecondPassRow } from "./AssessSecondPass";
 
 // AssessRunsList is the recent assessment runs, newest first: the agent, the
 // project, where it ran, its state (read live from the result files), the
@@ -66,6 +71,14 @@ function RunnerProgress({ run }: { run: AssessRun }) {
   if (!r) return null;
   const p = llmrtProgress(r);
   const running = r.phase === "running";
+  // An API access test counts requests against its limit; there is no list of planned attempts to cut.
+  if (run.api) {
+    return (
+      <div className="space-y-1" data-testid="assess-run-progress">
+        <div className="text-[11.5px] text-fg-2">{apiRunProgress(r.sent, run.api.max_requests, running)}</div>
+      </div>
+    );
+  }
   return (
     <div className="space-y-1" data-testid="assess-run-progress">
       <div className="text-[11.5px] text-fg-2">
@@ -83,6 +96,14 @@ function RunnerProgress({ run }: { run: AssessRun }) {
   );
 }
 
+/** apiRunNext is the sentence under an API access test row: what it is doing, or how it ended and the tally of its checks. */
+function apiRunNext(run: AssessRun): string {
+  const r = run.runner;
+  if (!r || !run.api) return "";
+  if (r.phase === "running") return "superbased is sending the requests now. You can stop the run; what was sent so far is kept.";
+  return [r.stop_words ?? "", apiRunTally(run.api)].filter((x) => x !== "").join(" ");
+}
+
 function RunRow({
   run,
   runs,
@@ -92,6 +113,8 @@ function RunRow({
   onModel,
   onStartHeld,
   onPlanAgain,
+  onStartAgain,
+  onApiResults,
 }: {
   run: AssessRun;
   /** The whole list: a retest names the earlier run it replayed from it (assessRunLabel). */
@@ -103,6 +126,8 @@ function RunRow({
   onModel?: (r: AssessRun) => void;
   onStartHeld?: (r: AssessRun) => void;
   onPlanAgain?: (r: AssessRun) => void;
+  onStartAgain?: (r: AssessRun) => void;
+  onApiResults?: (r: AssessRun) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -233,7 +258,9 @@ function RunRow({
       <div className="break-words text-[11.5px] text-fg-3" data-testid={run.runner ? "assess-run-runner-where" : run.box ? "assess-run-box-where" : undefined}>
         {held
           ? `${run.target ? `${run.target} · ` : ""}not started`
-          : run.runner
+          : run.api
+            ? apiRunWhere(run.api)
+            : run.runner
             ? llmrtRunnerWhere(run.runner)
             : run.box
               ? boxRunWhere(run.box)
@@ -250,8 +277,9 @@ function RunRow({
       )}
       <AssessRunExtras run={run} runs={runs} />
       <div ref={resultRef} tabIndex={-1} className="text-[11.5px] text-fg-2 outline-none" data-testid="assess-run-next">
-        {held ? state.next : run.runner ? llmrtRunnerNext(run.runner) || state.next : importLine || state.next}
+        {held ? state.next : run.api && run.runner ? apiRunNext(run) || state.next : run.runner ? llmrtRunnerNext(run.runner) || state.next : importLine || state.next}
       </div>
+      {run.state === "ended_empty" && !held && !run.box && !run.runner && !run.api && <AssessEndedHelp run={run} onStartAgain={onStartAgain} />}
       {held && run.held && (
         <ul className="m-0 list-none space-y-0.5 p-0 text-[11.5px] text-fg-2" data-testid="assess-run-held">
           {run.held.rules.map((r) => (
@@ -268,6 +296,7 @@ function RunRow({
           ))}
         </ul>
       )}
+      {!held && run.second_pass && <AssessSecondPassRow run={run} />}
       {timeLine.text && (
         <div className={`text-[11.5px] ${timeLine.tone === "warn" ? "text-warn" : "text-fg-3"}`} data-testid="assess-run-timebox">
           {timeLine.text}
@@ -367,6 +396,11 @@ function RunRow({
             Read report
           </Button>
         )}
+        {run.api && onApiResults && run.runner?.phase !== "running" && (
+          <Button size="sm" variant="secondary" iconLeft={ListChecks} data-testid="assess-api-checks" onClick={() => onApiResults(run)}>
+            See every check
+          </Button>
+        )}
         {onPlanAgain && run.box && boxCanPlanAgain(run.box) && (
           <Button size="sm" variant="secondary" iconLeft={RotateCcw} data-testid="assess-box-plan-again" onClick={() => onPlanAgain(run)}>
             Plan another run
@@ -416,6 +450,9 @@ function earlierLabel(runs: AssessRun[], r: AssessRun): string {
   return e ? assessRunLabel(e.kind_title, e.created_at, fmtDateTime) : "";
 }
 
+/** ASSESS_IMPORT_ROW is the SARIF import's own switch: Code security > Scanners > Scanner switches, opened on that row. */
+const ASSESS_IMPORT_ROW = `/code-security?tab=scanners#scanner-${ASSESS_IMPORT_COMPONENT}`;
+
 export function AssessRunsList({
   runs,
   importAvailable,
@@ -423,6 +460,8 @@ export function AssessRunsList({
   onModel,
   onStartHeld,
   onPlanAgain,
+  onStartAgain,
+  onApiResults,
 }: {
   runs: AssessRun[];
   importAvailable: boolean;
@@ -433,6 +472,10 @@ export function AssessRunsList({
   onStartHeld?: (r: AssessRun) => void;
   /** Opens a new plan for a box run that stopped for its size or time, on the same project with the folder field in focus. */
   onPlanAgain?: (r: AssessRun) => void;
+  /** Opens the plan of the same assessment for the same project again: the way on from an agent run that ended without a result. */
+  onStartAgain?: (r: AssessRun) => void;
+  /** Opens the list of every check of an API access test run, with the request pairs. */
+  onApiResults?: (r: AssessRun) => void;
 }) {
   // A condition that holds for every row is said once, in words, with the way to
   // change it: not as a hover reason on each greyed button, which a touch screen
@@ -443,16 +486,17 @@ export function AssessRunsList({
       {importOff && (
         <div className="mb-2" data-testid="assess-import-off">
           <Callout tone="info" title="Importing findings is turned off">
-            The SARIF import is not turned on here, so Import findings stays greyed on every run.{" "}
-            <Link to={ASSESS_IMPORT_SETTINGS} className="text-accent hover:underline" data-testid="assess-import-settings">
-              Turn it on in Settings &gt; Components
-            </Link>
+            The SARIF import is not turned on here, so Import findings stays greyed on every run. It is the switch named SARIF import in Code security &gt; Scanners.{" "}
+            <GatedLink to={ASSESS_IMPORT_ROW} className="text-accent hover:underline" data-testid="assess-import-settings">
+              Open Code security &gt; Scanners &gt; SARIF import
+            </GatedLink>
+            <AssessImportTurnOn onChanged={() => apiCache.invalidate(ASSESS_LIST_PATH)} />
           </Callout>
         </div>
       )}
       <ul className="m-0 list-none p-0 text-[12.5px]" aria-label="Assessment runs" data-testid="assess-runs">
         {runs.map((r) => (
-          <RunRow key={r.id} run={r} runs={runs} earlier={earlierLabel(runs, r)} importAvailable={importAvailable} onReport={onReport} onModel={onModel} onStartHeld={onStartHeld} onPlanAgain={onPlanAgain} />
+          <RunRow key={r.id} run={r} runs={runs} earlier={earlierLabel(runs, r)} importAvailable={importAvailable} onReport={onReport} onModel={onModel} onStartHeld={onStartHeld} onPlanAgain={onPlanAgain} onStartAgain={onStartAgain} onApiResults={onApiResults} />
         ))}
       </ul>
     </>

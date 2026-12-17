@@ -47,8 +47,8 @@ func countTokens(b []byte, estimator string) int64 {
 // tokenClassOf is the class index of r (the last class, other, when r is in
 // no range).
 func tokenClassOf(r rune) int {
-	i := sort.Search(len(tokenRanges), func(i int) bool { return tokenRanges[i][1] >= int32(r) })
-	if i < len(tokenRanges) && tokenRanges[i][0] <= int32(r) {
+	i := sort.Search(len(tokenRanges), func(i int) bool { return tokenRanges[i][1] >= r })
+	if i < len(tokenRanges) && tokenRanges[i][0] <= r {
 		return int(tokenRanges[i][2])
 	}
 	return len(tokenClasses) - 1

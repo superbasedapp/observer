@@ -20,6 +20,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/dashauth"
 	"github.com/marmutapp/superbased-observer/internal/remoteauth"
 	"github.com/marmutapp/superbased-observer/internal/remotecfg"
 	"github.com/marmutapp/superbased-observer/internal/store"
@@ -250,7 +251,7 @@ func newRemoteApproveExecuteCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("fetch confirm token from %s (is the daemon running with [remote] configured?): %w", base, err)
 			}
-			capTok, confirm, err := postApproveExecute(cmd.Context(), base, token, cookie, device, handle)
+			capTok, confirm, err := postApproveExecute(cmd.Context(), base, token, cookie, device, handle, remoteDashboardClientToken(cmd))
 			if err != nil {
 				return err
 			}
@@ -289,6 +290,21 @@ func remoteDaemonDashboardAddr(cmd *cobra.Command, flagAddr string) string {
 	return resolveDashboardAddr("", configAddr, "127.0.0.1:8081")
 }
 
+// remoteDashboardClientToken is the dashboard client token of the config
+// the command names (--config, else the default lookup), "" when none
+// (security ledger PSA-1).
+func remoteDashboardClientToken(cmd *cobra.Command) string {
+	cfgPath := ""
+	if f := cmd.Flags().Lookup("config"); f != nil {
+		cfgPath = f.Value.String()
+	}
+	cfg, err := config.Load(config.LoadOptions{GlobalPath: cfgPath})
+	if err != nil {
+		return ""
+	}
+	return cliDashboardClientToken(cfg.Dashboard)
+}
+
 // fetchRemoteConfirmToken performs GET /api/remote/config against the local
 // daemon and returns the double-submit confirm token + its cookie.
 func fetchRemoteConfirmToken(ctx context.Context, base string) (token string, cookie *http.Cookie, err error) {
@@ -322,8 +338,9 @@ func fetchRemoteConfirmToken(ctx context.Context, base string) (token string, co
 }
 
 // postApproveExecute POSTs the approval and returns the minted capability +
-// confirm from the response body.
-func postApproveExecute(ctx context.Context, base, token string, cookie *http.Cookie, device, handle string) (capTok, confirm string, err error) {
+// confirm from the response body. dashToken is the dashboard client token
+// ("" = none; security ledger PSA-1).
+func postApproveExecute(ctx context.Context, base, token string, cookie *http.Cookie, device, handle, dashToken string) (capTok, confirm string, err error) {
 	reqBody, _ := json.Marshal(map[string]string{"device": device, "handle": handle})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/remote/approve-execute", bytes.NewReader(reqBody))
 	if err != nil {
@@ -331,6 +348,9 @@ func postApproveExecute(ctx context.Context, base, token string, cookie *http.Co
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(remoteConfirmHeaderName, token)
+	if dashToken != "" {
+		req.Header.Set(dashauth.HeaderName, dashToken)
+	}
 	req.AddCookie(cookie)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

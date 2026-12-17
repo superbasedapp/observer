@@ -103,12 +103,16 @@ func PlanProbe(setting bool, tools secassess.ToolFacts) ProbePlan {
 
 // ProbeConfig is probe.json: the helper's settings, written by Observer.
 type ProbeConfig struct {
-	Schema   string `json:"schema"`
-	RunID    string `json:"run_id"`
-	Origin   string `json:"origin"`
-	Budget   int    `json:"budget"`
-	PaceRPS  int    `json:"pace_rps"`
-	MaxBytes int    `json:"max_bytes"`
+	Schema string `json:"schema"`
+	RunID  string `json:"run_id"`
+	Origin string `json:"origin"`
+	// Origins lists every address of a run of several, the primary (Origin) first;
+	// the helper sends to any of them and nowhere else. Absent for a run of one
+	// address, so its file is the same bytes as before.
+	Origins  []string `json:"origins,omitempty"`
+	Budget   int      `json:"budget"`
+	PaceRPS  int      `json:"pace_rps"`
+	MaxBytes int      `json:"max_bytes"`
 	// PathPrefix holds the helper to one lane of the origin ("/up/<lane>"): a path
 	// that is not the prefix or under it is refused. Absent for every run whose
 	// target is a whole origin, so their file is the same bytes as before.
@@ -116,6 +120,11 @@ type ProbeConfig struct {
 	// Replay is a retest's stored requests by finding id (secassess.RetestBasis.ReplaySet);
 	// absent for every other run, so a penetration test's file is the same bytes as before.
 	Replay map[string]secassess.ReplayEntry `json:"replay,omitempty"`
+	// Gate holds what the agent's self-check needs to say whether the pen test may
+	// finish (secassess.GateSettings): the start, the time box and the categories.
+	// The helper ignores it. Absent for every kind that has no gate, so their file
+	// is the same bytes as before.
+	Gate *secassess.GateSettings `json:"gate,omitempty"`
 }
 
 // ProbeInput is what the two files are written from.
@@ -123,7 +132,10 @@ type ProbeInput struct {
 	RunID string
 	// Target is the confirmed loopback target; the helper sends to its origin
 	// (scheme, host and port) and nowhere else.
-	Target  secassess.Target
+	Target secassess.Target
+	// Targets are every address of a run of several, the primary first (the same
+	// as Target); nil or one entry for a run of one address.
+	Targets []secassess.NamedTarget
 	Budget  int
 	PaceRPS int
 	// PathPrefix is the lane the helper stays under (secassess.EndpointPrefix); ""
@@ -131,6 +143,9 @@ type ProbeInput struct {
 	PathPrefix string
 	// Replay is a retest's stored requests by finding id; nil for any other run.
 	Replay map[string]secassess.ReplayEntry
+	// Gate is the pen test's gate settings (nil for any other kind); a block that
+	// is not valid is refused, never written.
+	Gate *secassess.GateSettings
 }
 
 // ConfigBytes is probe.json for the input: compact JSON and a newline. It is
@@ -139,9 +154,21 @@ func (in ProbeInput) ConfigBytes() ([]byte, error) {
 	if !secassess.ValidRunID(in.RunID) || in.Target.Host == "" || in.Target.Port == "" || in.Budget < 1 || in.PaceRPS < 1 {
 		return nil, ErrProbeRun
 	}
+	var origins []string
+	if len(in.Targets) > 1 {
+		if len(in.Targets) > secassess.MaxTargets || in.Targets[0].Target.Origin() != in.Target.Origin() {
+			return nil, ErrProbeRun
+		}
+		for _, t := range in.Targets {
+			origins = append(origins, t.Target.Origin())
+		}
+	}
+	if in.Gate != nil && !in.Gate.Valid() {
+		return nil, ErrProbeRun
+	}
 	b, err := json.Marshal(ProbeConfig{
-		Schema: secassess.ProbeConfigSchema, RunID: in.RunID, Origin: in.Target.Origin(),
-		Budget: in.Budget, PaceRPS: in.PaceRPS, MaxBytes: ProbeMaxBytes, PathPrefix: in.PathPrefix, Replay: in.Replay,
+		Schema: secassess.ProbeConfigSchema, RunID: in.RunID, Origin: in.Target.Origin(), Origins: origins,
+		Budget: in.Budget, PaceRPS: in.PaceRPS, MaxBytes: ProbeMaxBytes, PathPrefix: in.PathPrefix, Replay: in.Replay, Gate: in.Gate,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("secassesssvc.ProbeInput.ConfigBytes: %w", err)
@@ -272,23 +299,64 @@ func ReplayedFindings(projectRoot, runID string) []string {
 	return ids
 }
 
+// ReadProbeBudget reads the request cap the helper enforces (probe.json,
+// "budget") and the gate block Observer wrote with it. ok is false when the file
+// is absent, unreadable or holds no positive budget; a missing or invalid gate
+// block leaves gate zero (its Valid() is false) and the budget still returned.
+// Like ReplayedFindings it is what a check that opens no database can know: the
+// file is the agent's to change, so the numbers are advice for the agent's own
+// check and never a basis for anything Observer stores.
+func ReadProbeBudget(projectRoot, runID string) (budget int, gate secassess.GateSettings, ok bool) {
+	p := secassess.ResultPaths(runID)
+	if p.Dir == "" || projectRoot == "" {
+		return 0, secassess.GateSettings{}, false
+	}
+	data, err := ReadResult(projectRoot, p.ProbeConfig, MaxProbeConfigBytes)
+	if err != nil {
+		return 0, secassess.GateSettings{}, false
+	}
+	var cfg struct {
+		Budget int                     `json:"budget"`
+		Gate   *secassess.GateSettings `json:"gate"`
+	}
+	if json.Unmarshal(data, &cfg) != nil || cfg.Budget < 1 {
+		return 0, secassess.GateSettings{}, false
+	}
+	if cfg.Gate != nil && cfg.Gate.Valid() {
+		gate = *cfg.Gate
+	}
+	return cfg.Budget, gate, true
+}
+
 // ReadProbeFacts reads what a validation needs from the run folder about the
 // helper: the hashes of the two files now, with the ones Observer recorded when
 // it wrote them, and the parsed log. A run with no helper reads nothing; a file
 // that cannot be read leaves its field empty and the facts say so (a missing or
 // unreadable helper is not "intact", and an unreadable log backs nothing).
 func ReadProbeFacts(projectRoot string, run Run) secassess.ProbeFacts {
-	f := secassess.ProbeFacts{Mode: run.Helper, HelperWant: run.HelperSHA, ConfigWant: run.ConfigSHA}
-	if run.Helper != secassess.HelperOn {
-		return f
+	f, _ := readProbeFacts(projectRoot, run)
+	return f
+}
+
+// readProbeFacts is ReadProbeFacts that also returns the bytes of the log it
+// read (nil when it read none): a validation hashes them so a later replay can
+// tell whether the log was edited after it was checked.
+func readProbeFacts(projectRoot string, run Run) (secassess.ProbeFacts, []byte) {
+	f := secassess.ProbeFacts{Mode: run.Helper, HelperWant: run.HelperSHA, ConfigWant: run.ConfigSHA, Addresses: secassess.NamedOrigins(run.NamedTargets())}
+	if run.Helper != secassess.HelperOn && run.Helper != secassess.HelperObserver {
+		return f, nil
 	}
 	p := secassess.ResultPaths(run.ID)
 	if p.Dir == "" || projectRoot == "" {
 		f.LogState = secassess.LogFileUnreadable
-		return f
+		return f, nil
 	}
-	f.HelperHave = probeFileHash(projectRoot, p.ProbeHelper)
-	f.ConfigHave = probeFileHash(projectRoot, p.ProbeConfig)
+	if run.Helper == secassess.HelperOn {
+		// A run Observer sent the requests of itself (HelperObserver) has no helper
+		// file to hash.
+		f.HelperHave = probeFileHash(projectRoot, p.ProbeHelper)
+		f.ConfigHave = probeFileHash(projectRoot, p.ProbeConfig)
+	}
 	data, err := ReadResult(projectRoot, p.ProbeLog, secassess.MaxProbeLogBytes)
 	switch {
 	case err == nil:
@@ -298,7 +366,7 @@ func ReadProbeFacts(projectRoot string, run Run) secassess.ProbeFacts {
 			// running run): one more read once its write has landed.
 			time.Sleep(probeRetryWait)
 			if again, rerr := ReadResult(projectRoot, p.ProbeLog, secassess.MaxProbeLogBytes); rerr == nil {
-				f.Log = secassess.ParseProbeLog(again)
+				data, f.Log = again, secassess.ParseProbeLog(again)
 			}
 		}
 	case errors.Is(err, ErrAbsent):
@@ -308,7 +376,10 @@ func ReadProbeFacts(projectRoot string, run Run) secassess.ProbeFacts {
 	default:
 		f.LogState = secassess.LogFileUnreadable
 	}
-	return f
+	if f.LogState != secassess.LogFileOK {
+		data = nil
+	}
+	return f, data
 }
 
 // probeRetryWait is how long a read of the log waits before the one retry when
@@ -357,6 +428,16 @@ type ProbesRecord struct {
 	Cited     int                     `json:"cited"`
 	Truncated bool                    `json:"truncated,omitempty"`
 	Probes    []secassess.ProbeRecord `json:"probes"`
+	// LogBytes and LogSHA are the length and the SHA-256 (hex) of the helper's
+	// log as the FIRST validation of the run read it, the baseline a replay holds
+	// the live log to: a log may grow after that but its first LogBytes bytes may
+	// not change. LogEdited is sticky: a later validation found the log no
+	// longer began with the baseline, so the log was edited after it was first
+	// checked. A copy that predates the fields has none and cannot be held to a
+	// baseline.
+	LogBytes  int    `json:"log_bytes,omitempty"`
+	LogSHA    string `json:"log_sha,omitempty"`
+	LogEdited bool   `json:"log_edited,omitempty"`
 }
 
 // buildProbes makes the stored copy for a validated pen test or retest: the cited records
@@ -366,7 +447,7 @@ type ProbesRecord struct {
 func buildProbes(rec ModelRecord, facts secassess.ProbeFacts, redact func(string) string) ProbesRecord {
 	out := ProbesRecord{Schema: ProbesSchema, RunID: rec.RunID, ValidatedAt: rec.ValidatedAt, Probes: []secassess.ProbeRecord{}}
 	ev := rec.Result.Report.Evidence
-	if ev == nil || (rec.Result.PT == nil && rec.Result.RT == nil) || ev.Mode != secassess.HelperOn || ev.Helper != secassess.HelperIntact || ev.Log != secassess.LogFileOK {
+	if ev == nil || (rec.Result.PT == nil && rec.Result.RT == nil) || (ev.Mode != secassess.HelperOn && ev.Mode != secassess.HelperObserver) || ev.Helper != secassess.HelperIntact || ev.Log != secassess.LogFileOK {
 		return out
 	}
 	out.Records = len(facts.Log.Records)
@@ -413,14 +494,36 @@ func marshalProbes(r ProbesRecord) ([]byte, error) {
 // storeProbes writes the stored copy of a validation's cited log records (only
 // for a run that has a helper). A failed write loses the copy, never the
 // verdict.
-func storeProbes(side *SideData, rec ModelRecord, facts secassess.ProbeFacts, redact func(string) string) {
-	if side == nil || facts.Mode != secassess.HelperOn || (rec.Result.PT == nil && rec.Result.RT == nil) {
+func storeProbes(side *SideData, rec ModelRecord, facts secassess.ProbeFacts, redact func(string) string, rawLog []byte) {
+	if side == nil || (facts.Mode != secassess.HelperOn && facts.Mode != secassess.HelperObserver) || (rec.Result.PT == nil && rec.Result.RT == nil) {
 		return
 	}
-	blob, _ := fitProbes(buildProbes(rec, facts, redact), sideCaps[SideProbes])
+	out := buildProbes(rec, facts, redact)
+	out.LogBytes, out.LogSHA, out.LogEdited = logBaseline(side, rec.RunID, rawLog)
+	blob, _ := fitProbes(out, sideCaps[SideProbes])
 	if blob != nil {
 		_ = side.Put(rec.RunID, SideProbes, blob)
 	}
+}
+
+// logBaseline is the log baseline a validation stores: the first validation's
+// own, kept by every later one while the log still begins with it; a log that
+// no longer does is flagged, and the flag stays.
+func logBaseline(side *SideData, runID string, rawLog []byte) (n int, sum string, edited bool) {
+	if rawLog == nil {
+		// A validation that could not read the log leaves the baseline as it was.
+		if prev, ok := ReadProbes(side, runID); ok {
+			return prev.LogBytes, prev.LogSHA, prev.LogEdited
+		}
+		return 0, "", false
+	}
+	if prev, ok := ReadProbes(side, runID); ok && prev.LogBytes > 0 && prev.LogSHA != "" {
+		if len(rawLog) >= prev.LogBytes && sha256Hex(rawLog[:prev.LogBytes]) == prev.LogSHA {
+			return prev.LogBytes, prev.LogSHA, prev.LogEdited
+		}
+		return prev.LogBytes, prev.LogSHA, true
+	}
+	return len(rawLog), sha256Hex(rawLog), false
 }
 
 // ReadProbes reads a run's stored probes. ok is false when there is none or it

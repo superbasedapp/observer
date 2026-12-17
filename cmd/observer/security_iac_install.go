@@ -22,6 +22,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/contentchan"
 	"github.com/marmutapp/superbased-observer/internal/dblease"
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
 	"github.com/marmutapp/superbased-observer/internal/guardposture"
 	"github.com/marmutapp/superbased-observer/internal/orgclient"
 	"github.com/marmutapp/superbased-observer/internal/seciac"
@@ -294,7 +295,9 @@ func iacDownloadTo(ctx context.Context, d iacDownloader, dir, url string, limit 
 		return "", err
 	}
 	name := tmp.Name()
-	n, digest, derr := d.Download(ctx, url, limit, tmp)
+	// The dashboard's job counts the bytes (dlprogress); a cancel stops the
+	// transfer and the remove below takes the partial file away.
+	n, digest, derr := d.Download(ctx, url, limit, dlprogress.Writer(ctx, tmp))
 	if cerr := tmp.Close(); derr == nil {
 		derr = cerr
 	}

@@ -234,7 +234,7 @@ func TestCleanObjective(t *testing.T) {
 // its example and its rule, the penetration test's has neither, and the example
 // is itself a valid exercise.
 func TestRedTeamSchemaCarriesTheExercise(t *testing.T) {
-	in := SchemaInput{Contract: ContractPentest, RunID: modelRun, PromptVersion: "pt.7", TargetURL: "http://localhost:3000/", Helper: true}
+	in := SchemaInput{Contract: ContractPentest, RunID: modelRun, PromptVersion: "pt.9", TargetURL: "http://localhost:3000/", Helper: true}
 	plain, err := SchemaBlock(in)
 	if err != nil {
 		t.Fatal(err)

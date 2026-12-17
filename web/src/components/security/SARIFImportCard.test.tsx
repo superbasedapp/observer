@@ -46,3 +46,9 @@ test("a refusal reads as an error, plain text", () => {
   );
   assert.match(html, /text-danger">&lt;b&gt;unknown tool&lt;\/b&gt;/);
 });
+
+test("while the projects load the card says so, never that there are none", () => {
+  const html = renderToStaticMarkup(<SARIFImportCardView tools={tools} maxBytes={1024} projects={[]} loading busy={false} note={null} onUpload={() => {}} />);
+  assert.match(html, /Loading projects/);
+  assert.doesNotMatch(html, /No projects yet/);
+});

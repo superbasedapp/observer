@@ -36,6 +36,13 @@ func (s *Server) securityOSVLookup() func(eco, id string) ([]byte, error) {
 	return osvdb.DetailLookup(s.securityOSVDir())
 }
 
+// securityOSVPackageLookup returns the lookup of the record ids that name a
+// package (osvdb.PackageLookup): the suggested version then clears every
+// known advisory of the package, not only the finding's own.
+func (s *Server) securityOSVPackageLookup() func(eco, name string) ([]string, error) {
+	return osvdb.PackageLookup(s.securityOSVDir())
+}
+
 // securityExploitLookup returns the KEV and EPSS lookup over the exploit
 // data installed in the OSV store (verified against its records and the
 // age floor; anything else answers "unavailable").

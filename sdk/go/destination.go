@@ -58,7 +58,9 @@ type plan struct {
 	gatewayURL     string
 	onlineReady    bool
 	admitURL       string
-	machineAdmit   string // this machine's admission check (loopback)
+	machineAdmit   string          // this machine's admission check (loopback); "" when none answers
+	machineWhy     string          // why none answers there (machineAdmission); "" when machineAdmit is set
+	machineRecheck *machineRecheck // re-asks the machine while machineWhy is set; nil otherwise
 	degraded       string
 	warnings       []string
 	notes          []string
@@ -91,8 +93,9 @@ func (p *plan) onlineEnabled() bool {
 // --- discovery -------------------------------------------------------------------
 
 type discovered struct {
-	body map[string]any
-	err  string
+	body    map[string]any
+	err     string
+	refused bool // the connection was refused: nothing listens at the node URL
 }
 
 var (
@@ -116,6 +119,7 @@ var discover = func(nodeURL string) (map[string]any, string) {
 	} else {
 		resp := doRequest(context.Background(), "GET", joinURL(nodeURL, discoveryPath, nil), nil, nil, discoveryTimeout)
 		v, _ := jsonInt(resp.obj()["api_version"])
+		out.refused = resp.refused
 		switch {
 		case resp.status != 200:
 			out.err = "machine destination discovery failed: " + resp.describe()
@@ -129,6 +133,133 @@ var discover = func(nodeURL string) (map[string]any, string) {
 	discoveryCache[nodeURL] = out
 	discoveryMu.Unlock()
 	return out.body, out.err
+}
+
+// discoveryWasRefused reports whether the machine's discovery call at nodeURL
+// was refused (nothing listens there). A variable so tests can stand in for
+// the machine.
+var discoveryWasRefused = func(nodeURL string) bool {
+	discoveryMu.Lock()
+	defer discoveryMu.Unlock()
+	return discoveryCache[nodeURL].refused
+}
+
+// --- this machine's admission check (admission-route-cases.json machine_admission)
+
+// Discovery outcomes, as machineAdmission reads them.
+const (
+	discoveryNotAsked = "not_asked"
+	discoveryRefused  = "refused"
+	discoveryFailed   = "failed"
+	discoveryAnswered = "answered"
+)
+
+const (
+	machineRefusedWhy     = "nothing answered at %s (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)"
+	machineUnavailableWhy = "this machine serves no admission check (%s)"
+	machineReasonPrefix   = "admission goes to this machine, but "
+	machineInitWarning    = "superbased: admission route %s asks this machine, but %s; admit() makes no check there and calls nothing. Start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key; see " + docsRoute
+	machineAdmissionFix   = "start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key"
+	machineRecovered      = "superbased: this machine's admission check answers at %s; admit() uses it from now on"
+	machineTransportFix   = "nothing answered at this machine's admission check: start Observer with its dashboard (observer start); a node started with --no-dashboard serves none"
+)
+
+// machineRecheckEvery is how long admit() waits before it asks discovery
+// again while no admission check answers on this machine
+// (admission-route-cases.json machine_admission recheck_seconds). A variable
+// so tests can shorten it.
+var machineRecheckEvery = 30 * time.Second
+
+// askDiscovery is the machine's discovery answer at nodeURL, its outcome and
+// the error note (machineAdmission reads the first two).
+func askDiscovery(nodeURL string) (map[string]any, string, string) {
+	found, err := discover(nodeURL)
+	switch {
+	case found != nil:
+		return found, discoveryAnswered, err
+	case discoveryWasRefused(nodeURL):
+		return nil, discoveryRefused, err
+	default:
+		return nil, discoveryFailed, err
+	}
+}
+
+// machineRecheck is this machine's admission check when init found none
+// there: admit() asks discovery again in the background, at most once per
+// machineRecheckEvery and one ask at a time, and never waits for the ask
+// (admission-route-cases.json machine_admission). The answer goes through
+// machineAdmission; an address it gives is used by every later call.
+type machineRecheck struct {
+	nodeURL string
+	mu      sync.Mutex
+	url     string
+	why     string
+	askedAt time.Time
+	asking  bool
+}
+
+// current is the address and "", or "" and why none answers.
+func (m *machineRecheck) current() (string, string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.url, m.why
+}
+
+// askWhenDue starts a re-ask when there is no address, none is in flight and
+// machineRecheckEvery has passed since the last ask. It never waits for it.
+func (m *machineRecheck) askWhenDue() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.url == "" && !m.asking && time.Since(m.askedAt) >= machineRecheckEvery {
+		m.asking, m.askedAt = true, time.Now()
+		go m.ask()
+	}
+}
+
+func (m *machineRecheck) ask() {
+	url, why := "", ""
+	defer func() {
+		_ = recover() // never into the app: the old answer stays, the next call asks again when due
+		if url != "" {
+			logf(slog.LevelInfo, machineRecovered, url) // before any call can use it
+		}
+		m.mu.Lock()
+		m.asking = false
+		if url != "" || why != "" {
+			m.url, m.why = url, why
+		}
+		m.mu.Unlock()
+	}()
+	discoveryMu.Lock()
+	delete(discoveryCache, m.nodeURL) // ask the machine, not the cache
+	discoveryMu.Unlock()
+	found, outcome, _ := askDiscovery(m.nodeURL)
+	lr, _ := found["local"].(map[string]any)
+	var ignored []string
+	url, why = machineAdmission(m.nodeURL, outcome, loopbackLocalInfo(lr, &ignored))
+}
+
+// machineAdmission is this machine's admission check for what discovery
+// gave (outcome, and the answer's local object when it answered): the
+// address and "", or "" and why nothing on the machine answers one. The
+// admission check and discovery are routes of the same local dashboard, so a
+// refused discovery means no admission check either. Rows, top-down: a
+// loopback admission_url; a non-blank admission_unavailable; refused; else
+// the node URL's route (an older, slow or unasked machine keeps the address
+// the SDK was given).
+func machineAdmission(nodeURL, outcome string, local map[string]any) (string, string) {
+	if outcome == discoveryAnswered {
+		if u, _ := local["admission_url"].(string); strings.TrimSpace(u) != "" && isLoopbackURL(strings.TrimSpace(u)) {
+			return strings.TrimSpace(u), ""
+		}
+		if why, _ := local["admission_unavailable"].(string); strings.TrimSpace(why) != "" {
+			return "", fmt.Sprintf(machineUnavailableWhy, strings.TrimSpace(why))
+		}
+	}
+	if outcome == discoveryRefused {
+		return "", fmt.Sprintf(machineRefusedWhy, strings.TrimRight(nodeURL, "/"))
+	}
+	return strings.TrimRight(nodeURL, "/") + admissionPath, ""
 }
 
 // --- credential file -------------------------------------------------------------
@@ -269,6 +400,8 @@ func hasAuthorization(h map[string]string) bool {
 
 // resolvePlan is the destination plan for s (contract destination.md sections
 // 3, 5, 6 and 7).
+//
+//nolint:gocyclo // the destination contract's precedence ladder (argument, environment, held file, discovery, keys, endpoints) read top to bottom, one rule per branch
 func resolvePlan(s Settings, env envFunc, ex explicitInputs) *plan {
 	var warnings, notes []string
 	dest := validDestination(ex.destination, "Init(Destination)", &warnings)
@@ -289,6 +422,7 @@ func resolvePlan(s Settings, env envFunc, ex explicitInputs) *plan {
 	if nodeURL == "" {
 		nodeURL = DefaultNodeURL
 	}
+	nodeURL = machineAddress(nodeURL) // never localhost (contract machine_address)
 	gateway := strings.TrimSpace(s.OrgURL)
 	key, keySource := "", ""
 	if s.APIKey != "" {
@@ -302,9 +436,10 @@ func resolvePlan(s Settings, env envFunc, ex explicitInputs) *plan {
 		((dest == DestinationOnline || dest == DestinationBoth) && (gateway == "" || key == "")) ||
 		((dest == DestinationLocal || dest == DestinationBoth) && !localEndpointNamed(ex.endpoint, env, dest))
 	var found map[string]any
+	outcome := discoveryNotAsked
 	if needMachine && s.Discover {
 		var err string
-		found, err = discover(nodeURL)
+		found, outcome, err = askDiscovery(nodeURL)
 		if err != "" {
 			notes = append(notes, err)
 		}
@@ -384,6 +519,7 @@ func resolvePlan(s Settings, env envFunc, ex explicitInputs) *plan {
 	var exporters []exportTarget
 	if dest == DestinationLocal || dest == DestinationBoth {
 		endpoint, named := localEndpoint(ex.endpoint, env, dest, local)
+		endpoint = machineAddress(endpoint) // never localhost (contract machine_address)
 		hdrs := map[string]string{}
 		if dest == DestinationLocal {
 			for _, n := range []string{"OTEL_EXPORTER_OTLP_HEADERS", "OTEL_EXPORTER_OTLP_TRACES_HEADERS"} {
@@ -418,9 +554,10 @@ func resolvePlan(s Settings, env envFunc, ex explicitInputs) *plan {
 		hdrs["Authorization"] = "Bearer " + key
 		exporters = append(exporters, exportTarget{DestinationOnline, strings.TrimRight(gateway, "/") + tracesPath, hdrs, s.ExportTimeout})
 	}
-	machineAdmit, _ := local["admission_url"].(string)
-	if machineAdmit == "" {
-		machineAdmit = nodeURL + admissionPath
+	machineAdmit, machineWhy := machineAdmission(nodeURL, outcome, local)
+	var recheck *machineRecheck
+	if machineWhy != "" {
+		recheck = &machineRecheck{nodeURL: nodeURL, why: machineWhy, askedAt: time.Now()}
 	}
 	admitURL := machineAdmit
 	if (dest == DestinationOnline || dest == DestinationBoth) && onlineReady {
@@ -435,6 +572,8 @@ func resolvePlan(s Settings, env envFunc, ex explicitInputs) *plan {
 		onlineReady:     onlineReady,
 		admitURL:        admitURL,
 		machineAdmit:    machineAdmit,
+		machineWhy:      machineWhy,
+		machineRecheck:  recheck,
 		degraded:        degraded,
 		warnings:        warnings,
 		notes:           notes,

@@ -44,6 +44,28 @@ func dashboardOrgReads(cfg config.OrgClientConfig, enrolled func() bool) bool {
 	return orgClientShouldStart(cfg, enrolled)
 }
 
+// dashboardCmdLong is `observer dashboard --help`'s text for a build with
+// the web app (webApp) or without it: a build without the web app serves the
+// JSON API only, so its help names no page (L-495 part 8).
+func dashboardCmdLong(webApp bool) string {
+	if !webApp {
+		return "Serves the node dashboard's local /api/* JSON endpoints `observer start`\n" +
+			"serves, from this machine's observer database, on 127.0.0.1 by default.\n" +
+			"This build has no web app, so there are no pages: a browser gets a page\n" +
+			"saying so, and `observer api`, the VS Code extension and scripts on this\n" +
+			"machine read the endpoints. It does not capture: no watcher, no proxy and\n" +
+			"no org push run in this process."
+	}
+	return "Serves the same node dashboard `observer start` serves (every page:\n" +
+		"Overview, Sessions, Cost, Tools, Security, Settings and the rest) from\n" +
+		"this machine's observer database, on 127.0.0.1 by default. Use it to\n" +
+		"browse captured data when the daemon is not running. It does not\n" +
+		"capture: no watcher, no proxy and no org push run in this process, so\n" +
+		"pages that report live capture say so. The dashboard reads its data\n" +
+		"from local /api/* JSON endpoints, which a script on this machine can\n" +
+		"also read."
+}
+
 // newDashboardCmd wires `observer dashboard` — embedded HTML + /api/* JSON
 // endpoints served on http://localhost:<port> (spec §15.6).
 func newDashboardCmd() *cobra.Command {
@@ -55,14 +77,7 @@ func newDashboardCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "dashboard",
 		Short: "Serve the local dashboard on its own, without the daemon",
-		Long: "Serves the same node dashboard `observer start` serves (every page:\n" +
-			"Overview, Sessions, Cost, Tools, Security, Settings and the rest) from\n" +
-			"this machine's observer database, on 127.0.0.1 by default. Use it to\n" +
-			"browse captured data when the daemon is not running. It does not\n" +
-			"capture: no watcher, no proxy and no org push run in this process, so\n" +
-			"pages that report live capture say so. The dashboard reads its data\n" +
-			"from local /api/* JSON endpoints, which a script on this machine can\n" +
-			"also read.",
+		Long:  dashboardCmdLong(webAppInBuild),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Match `observer start`: every child process launched by this
 			// standalone dashboard must resolve the same explicit config and DB.

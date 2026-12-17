@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"golang.org/x/mod/module"
+
+	"github.com/marmutapp/superbased-observer/internal/pkgname"
 )
 
 // privname.go is the private-name classifier (security plan section 8.3,
@@ -233,7 +235,7 @@ func classifyPyPI(spec string, c PrivConfig) PrivResult {
 	if !pypiNameRe.MatchString(name) {
 		return PrivResult{Verdict: PrivInvalid, Reason: "not a valid PyPI name"}
 	}
-	norm := strings.ToLower(pep503.ReplaceAllString(name, "-"))
+	norm := pkgname.PEP503(name)
 	if p, ok := orgPrivate(EcoPyPI, norm, c); ok {
 		return PrivResult{Verdict: PrivPrivate, Reason: "org private scope " + p}
 	}

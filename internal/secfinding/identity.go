@@ -7,6 +7,8 @@ import (
 	"errors"
 	"strings"
 	"unicode"
+
+	"github.com/marmutapp/superbased-observer/internal/pkgname"
 )
 
 // Identity domains keep every key family apart (section 4.5.1).
@@ -81,8 +83,19 @@ func EngineIdentity(fingerprint string) MatchIdentity {
 	return MatchIdentity{Kind: MatchEngine, Value: fingerprint}
 }
 
-// DependencyIdentity is the identity of a dependency finding.
+// DependencyIdentity is the identity of a dependency finding. The package
+// name is keyed in its registry's comparable form (internal/pkgname.Canon:
+// PEP 503 for PyPI, lower case for NuGet and the rest of the table), so
+// two engines that spell one package two ways ("Jinja2" as the project
+// writes it, "jinja2" as the index lists it) key one finding.
 func DependencyIdentity(ecosystem, pkg, version, advisory string) MatchIdentity {
+	return MatchIdentity{Kind: MatchDependency, Value: join(ecosystem, pkgname.Canon(ecosystem, pkg), version, advisory)}
+}
+
+// LegacyDependencyIdentity is the identity a dependency finding was keyed
+// by before the name was folded (the raw name as the engine reported it).
+// Only the one-time move of stored findings to the folded key reads it.
+func LegacyDependencyIdentity(ecosystem, pkg, version, advisory string) MatchIdentity {
 	return MatchIdentity{Kind: MatchDependency, Value: join(ecosystem, pkg, version, advisory)}
 }
 

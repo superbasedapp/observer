@@ -12,6 +12,11 @@ class PagesController < ApplicationController
     @b = "<p>#{cleaned(params[:title])}</p>".html_safe
   end
 
+  def section
+    # ok: ruby.xss-request-input
+    @c = "<div class=\"#{slug_of(params[:section])}\"></div>".html_safe
+  end
+
   private
 
   def params_value
@@ -30,5 +35,10 @@ class PagesController < ApplicationController
   # The sanitizer sits in the helper.
   def cleaned(value)
     ERB::Util.html_escape(value)
+  end
+
+  # The helper strips the value to a slug.
+  def slug_of(value)
+    value.to_s.downcase.gsub(/[^a-z0-9_-]/, "")
   end
 end

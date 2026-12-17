@@ -79,10 +79,19 @@ type securityAssessChoices struct {
 	PreviousRun string
 	// Start is a plan's choice string, a typed command, securityAssessNone or "".
 	Start string
+	// TargetName is the name the person gave the first address and More the
+	// further addresses of a pen test of several (lane A7), each with its own
+	// start choice; both empty for the one address a run has otherwise.
+	TargetName string
+	More       []securityAssessAddress
 	// Prepare says the developer ticked the selected plan's preparation steps
 	// (a migrate, a seed) to run first. The default is off: they change local
 	// data in the project, so they are never in the task unless chosen.
 	Prepare bool
+	// SubAgents says the developer ticked "let the agent use its own sub-agents"
+	// (lane A7, step 2). The default is off, every time: a held run keeps what it
+	// was held with, nothing else is inherited.
+	SubAgents bool
 	// Objective is the developer's own objective for a red team exercise (cleaned
 	// to at most secassess.MaxObjective characters; "" none). RetestOf is the
 	// earlier run a retest replays and RetestFindings the finding ids chosen for
@@ -98,6 +107,7 @@ func securityAssessChoicesFromQuery(q url.Values) securityAssessChoices {
 		ScopePaths: q["scope_path"], ScopeNote: q.Get("scope_note"),
 		PreviousRun: strings.TrimSpace(q.Get("previous_run")), Start: strings.TrimSpace(q.Get("start")),
 		Prepare:   strings.EqualFold(strings.TrimSpace(q.Get("prepare")), "yes"),
+		SubAgents: strings.EqualFold(strings.TrimSpace(q.Get("sub_agents")), "yes"),
 		Objective: q.Get("objective"), RetestOf: strings.TrimSpace(q.Get("of_run")), RetestFindings: q["finding"],
 	}
 	if len(c.ScopePaths) > securityAssessMaxScopeQuery {
@@ -115,9 +125,10 @@ func securityAssessChoicesFromQuery(q url.Values) securityAssessChoices {
 // two choices that have a default.
 func securityAssessHeldChoices(r secassesssvc.Run) securityAssessChoices {
 	c := securityAssessChoices{
-		ScopePaths: r.ScopePaths, ScopeNote: r.ScopeNote, PreviousRun: r.PreviousRun, Start: r.Start, Prepare: r.Prepare,
+		ScopePaths: r.ScopePaths, ScopeNote: r.ScopeNote, PreviousRun: r.PreviousRun, Start: r.Start, Prepare: r.Prepare, SubAgents: r.SubAgents,
 		Objective: r.Objective, RetestOf: r.RetestOf, RetestFindings: r.RetestFindings,
 	}
+	c.TargetName, c.More = securityAssessHeldAddresses(r)
 	if c.PreviousRun == "" {
 		c.PreviousRun = securityAssessNone
 	}
@@ -139,7 +150,8 @@ type securityAssessGroundIn struct {
 	// Tier is the sandbox network tier in force for the run.
 	Tier string
 	// TargetPort is the port of the target the developer confirmed (0 unknown);
-	// the preflight warns when the start command listens elsewhere.
+	// the preflight warns when the start command listens elsewhere. The further
+	// addresses of a run of several are in Choices.More.
 	TargetPort int
 	// DefaultFindings makes a retest with no finding chosen take the ones it can
 	// replay in full (secassess.DefaultRetestIDs): the plan's first answer. A
@@ -170,12 +182,19 @@ type securityAssessGround struct {
 	// The pen test's start command, notes, tools and environment files.
 	starts []secassess.StartPlan
 	start  secassess.StartSelection
+	// addrs are the addresses of a pen test of several, the first being the
+	// primary (its selection is start); empty for one address.
+	addrs []securityAssessGroundAddr
 	// prepare says the preparation steps of the selected plan are in the task:
 	// the developer ticked them AND the selected plan has some.
 	prepare bool
-	notes   []secassess.Note
-	tools   secassess.ToolFacts
-	secret  secassess.SecretMode
+	// subAgents says the task lets the agent use its own sub-agents: the
+	// developer ticked it AND the kind has the switch (lane A7, step 2). The
+	// plan and the launch both refuse it without the request helper (refusal).
+	subAgents bool
+	notes     []secassess.Note
+	tools     secassess.ToolFacts
+	secret    secassess.SecretMode
 	// secretIn is what secret was resolved from. The sandbox the run will use is
 	// known only after the eligibility verdict, which comes after the ground, so
 	// the ground resolves once with no sandbox (right for every mode but mask)
@@ -257,6 +276,7 @@ func securityAssessGroundMode(a config.SecurityAssessmentsConfig) secassess.Grou
 func (s *Server) securityAssessGround(ctx context.Context, st *store.Store, in securityAssessGroundIn) securityAssessGround {
 	g := securityAssessGround{kind: in.Kind, cfg: in.Cfg, mode: securityAssessGroundMode(in.Cfg), endpoint: in.Endpoint}
 	k := in.Kind
+	g.subAgents = in.Choices.SubAgents && k.SubAgents
 	if !k.Scopable && !k.Grounded && !k.Probing {
 		return g
 	}
@@ -280,8 +300,12 @@ func (s *Server) securityAssessGround(ctx context.Context, st *store.Store, in s
 		// An app lane has nothing to start: its kind has no start command to plan.
 		if !k.Endpoint {
 			g.starts = secassess.PlanStarts(g.facts)
-			g.start = secassess.SelectStart(g.starts, in.Choices.Start)
-			g.prepare = in.Choices.Prepare && g.start.Plan != nil && len(g.start.Plan.Prepare) > 0
+			if k.MultiTarget && len(in.Choices.More) > 0 {
+				g.selectAddresses(in)
+			} else {
+				g.start = secassess.SelectStart(g.starts, in.Choices.Start)
+				g.prepare = in.Choices.Prepare && g.start.Plan != nil && len(g.start.Plan.Prepare) > 0
+			}
 		}
 		g.env = append([]string{}, g.facts.EnvFiles...)
 		g.tools = securityAssessToolsNow()
@@ -310,7 +334,11 @@ func (s *Server) securityAssessGround(ctx context.Context, st *store.Store, in s
 		}
 		g.secretIn = sm
 		g.secret = secassess.EffectiveSecretMode(sm)
-		if !k.Endpoint {
+		switch {
+		case k.Endpoint:
+		case len(g.addrs) > 1:
+			g.notes = g.preflightAddresses(in.Tier)
+		default:
 			g.notes = secassess.Preflight(g.facts, secassess.PreflightInput{
 				Tier: in.Tier, Start: g.start.Plan, PrepareChosen: g.prepare, TargetPort: in.TargetPort,
 			})
@@ -319,7 +347,7 @@ func (s *Server) securityAssessGround(ctx context.Context, st *store.Store, in s
 	if k.Grounded {
 		g.grounding = secassess.RenderGrounding(secassess.GroundingInput{
 			Facts: g.facts, Starts: g.starts, Findings: list.Refs, FindingsTotal: list.Total, DepsDirect: g.facts.DepCount,
-		}, g.mode, secassess.MaxGroundingBytes)
+		}, g.mode, secassess.GroundingBudgetFor(len(g.addrs)))
 	}
 	return g
 }
@@ -374,8 +402,8 @@ func (g securityAssessGround) refusal(withScope bool) (code, reason string) {
 		r := g.scopeRefused[0]
 		return codeScopeInvalid, "The scope place " + r.Path + " was not accepted. " + r.Reason
 	}
-	if g.start.Error != "" {
-		return codeStartInvalid, g.start.Error
+	if e := g.startError(); e != "" {
+		return codeStartInvalid, e
 	}
 	if g.kind.Retest {
 		if g.retest != nil && g.retest.code != "" {
@@ -387,6 +415,10 @@ func (g securityAssessGround) refusal(withScope bool) (code, reason string) {
 	}
 	if g.kind.Endpoint && g.probe.Mode != secassess.HelperOn {
 		return codeEndpointHelper, reasonEndpointHelper
+	}
+	// Sub-agents share one budget, one pace and one log only through the helper.
+	if g.subAgents && g.probe.Mode != secassess.HelperOn {
+		return secassess.CodeSubAgentsNeedHelper, secassess.ReasonSubAgentsNeedHelper
 	}
 	if g.secret.Refuse {
 		if g.secret.Unreadable {
@@ -416,19 +448,16 @@ func (g securityAssessGround) fill(in *secassess.PromptInput) {
 	}
 	if k.Probing {
 		in.StartCommand, in.StartCwd, in.StartSource = g.start.Command, g.start.Cwd, g.start.Source
-		in.Prepare = nil
 		// The preparation steps are in the task only when the developer ticked
-		// them (g.prepare is false when the selected plan has none).
-		if g.prepare {
-			for _, step := range g.start.Plan.Prepare {
-				in.Prepare = append(in.Prepare, strings.Join(step, " "))
-			}
-		}
+		// them (g.prepare is false when no selected plan has any).
+		in.Prepare = g.prepareSteps()
 		in.Endpoint = g.endpoint
 		in.EnvFiles, in.SecretMode = len(g.env), g.secret.Effective
 		in.PaceRPS, in.RequestBudget = g.cfg.PentestPaceRPS, g.cfg.PentestRequestBudget
 		in.Tools = g.tools
 		in.Helper = g.probe.Mode == secassess.HelperOn
+		// The sentence needs the helper in the task; without it the ground refuses.
+		in.SubAgents = g.subAgents && in.Helper
 	}
 	if k.Exercise {
 		in.Objective = g.objective
@@ -455,6 +484,7 @@ func (g securityAssessGround) record(run *secassesssvc.Run) {
 		// sandbox cannot hide files, with the reason).
 		run.Start, run.Prepare, run.SecretMode, run.SecretModeWhy = g.start.Choice, g.prepare, g.secret.Effective, g.secret.Why
 		run.Helper = g.probe.Mode
+		run.SubAgents = g.subAgents
 		if run.Start == securityAssessNone {
 			run.Start = "" // a declared none is no command: "" reads as none everywhere
 		}
@@ -537,6 +567,10 @@ type securityAssessStartJS struct {
 	// Prepare says the selected plan's preparation steps are in the task: the
 	// developer ticked them (the default is off).
 	Prepare bool `json:"prepare"`
+	// Addresses is the start choice of each address of a pen test of several,
+	// the first being the primary (the fields above are the primary's); absent
+	// for one address.
+	Addresses []securityAssessAddressStartJS `json:"addresses,omitempty"`
 }
 
 type securityAssessToolJS struct {
@@ -628,7 +662,7 @@ func (g securityAssessGround) startJS() *securityAssessStartJS {
 	js := &securityAssessStartJS{
 		Plans: []securityAssessStartPlanJS{}, SelectedCommand: selected, Edit: g.start.Edit,
 		Edited: g.start.Edited, Error: g.start.Error, NoneFound: len(g.starts) == 0,
-		NotPreselected: g.start.NotPreselected, Prepare: g.prepare,
+		NotPreselected: g.start.NotPreselected, Prepare: g.prepare, Addresses: g.addressStartsJS(),
 	}
 	for _, p := range g.starts {
 		row := securityAssessStartPlanJS{Command: p.Command(), Choice: p.Choice(), Cwd: p.Cwd, Port: p.Port, Source: p.Source, Needs: p.Needs}
@@ -810,6 +844,12 @@ func securityAssessChoicesDetail(run secassesssvc.Run) string {
 			start = "declared"
 		}
 		parts = append(parts, "start="+start, "prepare="+yes(run.Prepare))
+		if run.SubAgents {
+			parts = append(parts, "sub_agents=yes")
+		}
+		if len(run.Addresses) > 1 {
+			parts = append(parts, "addresses="+strconv.Itoa(len(run.Addresses)))
+		}
 		// The mode IN FORCE (mask acts as warn), beside the configured one the
 		// settings section carries: the audit row says what happened, not only
 		// what the setting asked for. A downgrade carries its closed reason word,

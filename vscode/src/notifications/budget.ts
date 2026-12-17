@@ -23,7 +23,7 @@ export class BudgetNotifier implements vscode.Disposable {
   ) {
     this.disposables.push(
       this.daemon.onDidChangeState(() => {
-        if (this.daemon.getState().status !== 'idle') this.kick();
+        if (this.daemon.servesDashboard()) this.kick();
       }),
     );
   }
@@ -46,7 +46,7 @@ export class BudgetNotifier implements vscode.Disposable {
   }
 
   private async poll(): Promise<void> {
-    if (this.daemon.getState().status === 'idle') return;
+    if (!this.daemon.servesDashboard()) return;
     try {
       const data = await this.daemon.getClient().headline(1);
       const lastFiredDay = this.ctx.globalState.get<string>(STATE_KEY);

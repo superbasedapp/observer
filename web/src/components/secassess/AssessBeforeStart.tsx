@@ -1,5 +1,6 @@
 import { HelpInd } from "@/components/HelpInd";
 import { Pill } from "@/components/primitives";
+import { fixKeyOf, fixRowOf } from "@/lib/secAssessFixes";
 import {
   ASSESS_ENV_TOP_LEVEL,
   assessEnvFilesLine,
@@ -12,6 +13,7 @@ import {
   type AssessSafetyRow,
   type AssessToolRow,
 } from "@/lib/secAssess";
+import { AssessReasonFix, type FixButtons } from "./AssessReasonFix";
 
 // AssessBeforeStart is what a penetration test or red team plan says before the
 // run starts (docs/plans/security-assessments-depth-plan-2026-11-14.md W4.2 to
@@ -30,11 +32,14 @@ export function AssessBeforeStart({
   env,
   tools,
   safety,
+  fixButtons,
 }: {
   preflight?: AssessPreflightNote[];
   env?: AssessEnv;
   tools?: AssessToolRow[];
   safety?: AssessSafetyRow[];
+  /** The buttons the plan can press for a note that names an action (family start of the table of fixes). */
+  fixButtons?: FixButtons;
 }) {
   const rows = assessPreflightRows(preflight);
   const envLine = assessEnvLine(env);
@@ -57,6 +62,12 @@ export function AssessBeforeStart({
                 {r.label}
               </Pill>
               <span className="min-w-0 flex-1 basis-56 break-words text-fg-2">{r.text}</span>
+              {/* A note that names something to do outside the plan gets the button or link that does it. */}
+              {fixRowOf(fixKeyOf("start", r.id)) && (
+                <div className="basis-full pl-1">
+                  <AssessReasonFix fix={fixKeyOf("start", r.id)} buttons={fixButtons} compact />
+                </div>
+              )}
             </li>
           ))}
         </ul>

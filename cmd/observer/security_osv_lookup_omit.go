@@ -13,6 +13,11 @@ func securityLocalOSVLookup(string) func(eco, id string) ([]byte, error) {
 	return func(string, string) ([]byte, error) { return nil, secdepdetail.ErrDatabaseNotInstalled }
 }
 
+// securityLocalOSVPackageLookup answers "database not installed" too.
+func securityLocalOSVPackageLookup(string) func(eco, name string) ([]string, error) {
+	return func(string, string) ([]string, error) { return nil, secdepdetail.ErrDatabaseNotInstalled }
+}
+
 // securityLocalExploitLookup is nil: the exploit data lives in the OSV store,
 // so every finding reads "exploit data unavailable".
 func securityLocalExploitLookup(string) func(ids []string) secexploit.Exploit { return nil }

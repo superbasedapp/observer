@@ -31,6 +31,10 @@ var knownDropped = map[string]bool{
 	"obs_admission_events": true, "obs_admission_policies": true, "obs_eval_items": true,
 	"obs_egress_decisions": true, "budget_posture": true, "component_posture": true,
 	"agent_config_state": true, "agent_config_inventory": true,
+	// settings_snapshot (headless plan O2) is the member's machine's
+	// settings, keyed by its machine identity: a sandbox's copy would
+	// overwrite the node's.
+	"settings_snapshot": true,
 }
 
 func TestEveryEnvelopeFamilyClassified(t *testing.T) {

@@ -137,6 +137,18 @@ type SymbolRecord struct {
 	// go.mod's toolchain line, else its go line, never the toolchain that
 	// builds (spike RG-0 item 5). "" otherwise.
 	AssumedGo string `json:"assumed_go,omitempty"`
+	// The affected-functions matcher's (SourceAffectedFunctions) fields:
+	// At is the call's "file:line" and In the app function it is in
+	// (VerdictCalled); TestsOnly says only test files call (or import) it;
+	// Reason says why the list was not checked (VerdictUnknown); Looked
+	// are the listed functions (VerdictNoCallFound); Credit names the
+	// list's sources and licence.
+	At        string   `json:"at,omitempty"`
+	In        string   `json:"in,omitempty"`
+	TestsOnly bool     `json:"tests_only,omitempty"`
+	Reason    Reason   `json:"reason,omitempty"`
+	Looked    []string `json:"looked,omitempty"`
+	Credit    string   `json:"credit,omitempty"`
 }
 
 // SymbolRun is one symbol check over one target: a binary (3b-bin) or a
@@ -278,8 +290,27 @@ var applyRules = []applyRule{
 // and version (called over not called; no record of it, no claim); a run
 // that could not decide answers unknown with its reason. The combination
 // is applyRules. Nothing is closed or hidden.
+//
+// Runs of the affected-functions matcher (SourceAffectedFunctions) are
+// combined after, by applyAffected, which only ever raises a finding.
 func ApplySymbol(base Tier, q SymbolQuery, runs []SymbolRun) Tier {
 	if len(runs) == 0 || q.Module == "" {
+		return base
+	}
+	var goRuns, fnRuns []SymbolRun
+	for _, r := range runs {
+		if isAffectedRun(r) {
+			fnRuns = append(fnRuns, r)
+		} else {
+			goRuns = append(goRuns, r)
+		}
+	}
+	return applyAffected(applyGoSymbol(base, q, goRuns), q, fnRuns)
+}
+
+// applyGoSymbol is the Go symbol checks' combination (applyRules).
+func applyGoSymbol(base Tier, q SymbolQuery, runs []SymbolRun) Tier {
+	if len(runs) == 0 {
 		return base
 	}
 	ids := make(map[string]bool, len(q.IDs))

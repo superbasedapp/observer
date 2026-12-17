@@ -59,6 +59,15 @@ var sideCaps = map[string]int{
 	SideLLMRTAttempts: maxSideAttempts,
 	// The box assessment's checkpoint (box_store.go): the steps done so far.
 	SideBoxRaw: maxSideBoxRaw,
+	// The live recording (recording.go) and the recorder's own message log. The
+	// recorder, not this package, writes both, outside the box.
+	SideRecording:    maxSideRecording,
+	SideRecordingLog: maxSideRecordingLog,
+	// The clean-box replay records (replay.go): one hash-chained JSON line per
+	// step, whole records dropped oldest first past the cap.
+	SideReplays: maxSideReplays,
+	// The API access test's list of every check (api_store.go).
+	SideAPIResults: maxSideAPIResults,
 }
 
 // MaxSideTree is the cap of tree.json, for callers that fit a snapshot to it.

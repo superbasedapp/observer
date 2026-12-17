@@ -104,6 +104,11 @@ type FixCommand struct {
 
 // FixEvidenceRows are the facts about the session that last edited a file.
 type FixEvidenceRows struct {
+	// ProjectID and FileHash name the file the evidence was read for (zero
+	// when the project or path is unknown): FixObsChangesSince reports a
+	// change to it by the same pair.
+	ProjectID int64
+	FileHash  string
 	SessionID string
 	// LastEditAt is that session's last AI edit of the file (zero: none).
 	LastEditAt time.Time
@@ -127,6 +132,7 @@ func (s *Store) LoadFixEvidence(ctx context.Context, root, rel string, before ti
 	if hash == "" {
 		return out, nil
 	}
+	out.ProjectID, out.FileHash = pid, hash
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT COALESCE(fc.session_id, a.session_id), fc.saved_at FROM file_changes fc
 		JOIN actions a ON a.id = fc.action_id
@@ -160,6 +166,110 @@ func (s *Store) LoadFixEvidence(ctx context.Context, root, rel string, before ti
 	}
 	out.EditedTargets, err = s.fixEditedTargets(ctx, out.SessionID)
 	return out, err
+}
+
+// FixObsMarks are the newest row ids of the tables a fix verdict reads
+// (actions, file_changes and failure_context): FixObsChangesSince reports
+// what arrived above them.
+type FixObsMarks struct {
+	Action, FileChange, Failure int64
+}
+
+// FixFileKey names one file of one project as file_changes stores it.
+type FixFileKey struct {
+	ProjectID int64
+	FileHash  string
+}
+
+// FixObsChanges are the sessions and files with a row above a mark. All
+// is set when more changed than limit allows: every verdict is then read
+// again, never skipped.
+type FixObsChanges struct {
+	Sessions map[string]bool
+	Files    map[FixFileKey]bool
+	All      bool
+}
+
+// FixObsMarksNow returns the newest ids of the three tables.
+func (s *Store) FixObsMarksNow(ctx context.Context) (FixObsMarks, error) {
+	var m FixObsMarks
+	var a, f, x sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT (SELECT MAX(id) FROM actions), (SELECT MAX(id) FROM file_changes), (SELECT MAX(id) FROM failure_context)`).Scan(&a, &f, &x); err != nil {
+		return m, fmt.Errorf("store.FixObsMarksNow: %w", err)
+	}
+	m.Action, m.FileChange, m.Failure = a.Int64, f.Int64, x.Int64
+	return m, nil
+}
+
+// FixObsChangesSince returns the sessions with an action, a file change or
+// a failure row above from and at most to, and the files with a file
+// change in that range. Each read walks only the new id range. A read cut
+// at limit sets All.
+func (s *Store) FixObsChangesSince(ctx context.Context, from, to FixObsMarks, limit int) (FixObsChanges, error) {
+	out := FixObsChanges{Sessions: map[string]bool{}, Files: map[FixFileKey]bool{}}
+	if limit <= 0 {
+		limit = 5000
+	}
+	sessions := func(q string, lo, hi int64) error {
+		if hi <= lo {
+			return nil
+		}
+		rows, err := s.db.QueryContext(ctx, q, lo, hi, limit+1)
+		if err != nil {
+			return fmt.Errorf("store.FixObsChangesSince: %w", err)
+		}
+		defer func() { _ = rows.Close() }()
+		n := 0
+		for rows.Next() {
+			var sid string
+			if err := rows.Scan(&sid); err != nil {
+				return fmt.Errorf("store.FixObsChangesSince: scan: %w", err)
+			}
+			out.Sessions[sid] = true
+			n++
+		}
+		if n > limit {
+			out.All = true
+		}
+		return rows.Err()
+	}
+	if err := sessions(`SELECT DISTINCT session_id FROM actions WHERE id > ? AND id <= ? LIMIT ?`, from.Action, to.Action); err != nil {
+		return out, err
+	}
+	if err := sessions(`SELECT DISTINCT session_id FROM failure_context WHERE id > ? AND id <= ? LIMIT ?`, from.Failure, to.Failure); err != nil {
+		return out, err
+	}
+	if to.FileChange > from.FileChange {
+		rows, err := s.db.QueryContext(ctx, `
+			SELECT DISTINCT fc.project_id, fc.file_path_hash, COALESCE(fc.session_id, a.session_id, '')
+			FROM file_changes fc LEFT JOIN actions a ON a.id = fc.action_id
+			WHERE fc.id > ? AND fc.id <= ? LIMIT ?`, from.FileChange, to.FileChange, limit+1)
+		if err != nil {
+			return out, fmt.Errorf("store.FixObsChangesSince: files: %w", err)
+		}
+		n := 0
+		for rows.Next() {
+			var k FixFileKey
+			var sid string
+			if err := rows.Scan(&k.ProjectID, &k.FileHash, &sid); err != nil {
+				_ = rows.Close()
+				return out, fmt.Errorf("store.FixObsChangesSince: scan: %w", err)
+			}
+			out.Files[k] = true
+			if sid != "" {
+				out.Sessions[sid] = true
+			}
+			n++
+		}
+		_ = rows.Close()
+		if err := rows.Err(); err != nil {
+			return out, err
+		}
+		if n > limit {
+			out.All = true
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) fixCommandsAfter(ctx context.Context, sessionID string, after time.Time) ([]FixCommand, error) {

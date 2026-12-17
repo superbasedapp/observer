@@ -1,7 +1,7 @@
 import { Callout, EmptyState, Pill, Table, Tooltip } from "@/components/primitives";
 import { HelpInd } from "@/components/HelpInd";
 import { agentCoverageWords, coverageCountsLine, coverageReasonExpected, coverageWords, type ModelVocab, type PTCoverage, type PTCoverageClaim, type PentestDoc } from "@/lib/secAssessModel";
-import { AgentText, SubHeading } from "./modelParts";
+import { AgentText, SubHeading, useMaker, useMakerWords } from "./modelParts";
 
 // CoverageMatrix is the pen test's coverage matrix, shown before the findings:
 // one row for each test category, what the agent marked it as, and what
@@ -32,6 +32,8 @@ export function CoverageMatrix({
   /** Print the counts sentence under the table. The model view turns it off when the page already carries the coverage line, which says the same. */
   showCounts?: boolean;
 }) {
+  const w0 = useMakerWords();
+  const maker = useMaker();
   const rows = pt?.rows ?? [];
   const claimOf = new Map<string, PTCoverageClaim>();
   for (const c of claims ?? doc?.coverage ?? []) if (!claimOf.has(c.category)) claimOf.set(c.category, c);
@@ -45,14 +47,14 @@ export function CoverageMatrix({
   return (
     <div className="min-w-0 space-y-3" data-testid="assess-coverage">
       <p className="m-0 flex flex-wrap items-center text-[12px] text-fg-2">
-        This is the agent's claim. Observer cannot see the agent's requests, so a category it marked tested reads as claimed until a request log backs it.
+        {w0.coverageLead}
         <HelpInd id="card.code_security_assess_coverage" />
       </p>
 
       {pt && !pt.started && (
         <div data-testid="assess-coverage-not-started">
-          <Callout tone="warn" title="The agent says the target did not start">
-            Every category reads as skipped: nothing was tested in a running application.
+          <Callout tone="warn" title={w0.notStartedTitle}>
+            {w0.notStartedBody}
           </Callout>
         </div>
       )}
@@ -61,15 +63,15 @@ export function CoverageMatrix({
         <p className="m-0 break-words text-[11.5px] text-fg-3" data-testid="assess-coverage-start">
           {start.argv && start.argv.length > 0 ? (
             <>
-              {"Start command, as the agent wrote it: "}
+              {w0.startLead}
               <code className="font-mono text-[11px] text-fg-2">{start.argv.join(" ")}</code>
               {start.source ? ` (from ${start.source})` : ""}
               {". "}
             </>
           ) : (
-            "The agent gave no start command. "
+            w0.noStart
           )}
-          {start.started ? (typeof start.startup_seconds === "number" ? `It says the target started after ${start.startup_seconds} seconds.` : "It says the target started.") : "It says the target did not start."}
+          {start.started ? (typeof start.startup_seconds === "number" ? w0.startedYesAfter(start.startup_seconds) : w0.startedYes) : w0.startedNo}
         </p>
       )}
 
@@ -78,7 +80,7 @@ export function CoverageMatrix({
           <SubHeading>What the words mean</SubHeading>
           <ul className="m-0 list-none space-y-1 p-0">
             {used.map((effective) => {
-              const w = coverageWords(effective);
+              const w = coverageWords(effective, maker);
               return (
                 <li key={effective} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11.5px] text-fg-3" data-testid="assess-coverage-detail" data-word={effective}>
                   <Pill variant={w.tone} case="none">
@@ -104,9 +106,11 @@ export function CoverageMatrix({
               <th scope="col" className="py-1.5 pr-3 font-medium">
                 Category
               </th>
-              <th scope="col" className="py-1.5 pr-3 font-medium">
-                The agent marked it
-              </th>
+              {w0.claims && (
+                <th scope="col" className="py-1.5 pr-3 font-medium">
+                  {w0.markedHeader}
+                </th>
+              )}
               <th scope="col" className="py-1.5 pr-3 font-medium">
                 Observer reads it as
               </th>
@@ -117,7 +121,7 @@ export function CoverageMatrix({
           }
         >
           {rows.map((r) => {
-            const w = coverageWords(r.effective);
+            const w = coverageWords(r.effective, maker);
             const claim = claimOf.get(r.category);
             const why = intent(r.category);
             return (
@@ -134,7 +138,7 @@ export function CoverageMatrix({
                     <span className="break-words text-fg-1">{r.title || r.category}</span>
                   )}
                 </td>
-                <td className="whitespace-nowrap py-1.5 pr-3 text-fg-2">{agentCoverageWords(r.agent)}</td>
+                {w0.claims && <td className="whitespace-nowrap py-1.5 pr-3 text-fg-2">{agentCoverageWords(r.agent)}</td>}
                 <td className="min-w-[13rem] py-1.5 pr-3">
                   <Pill variant={w.tone} case="none">
                     {w.label}
@@ -144,14 +148,14 @@ export function CoverageMatrix({
                   {r.reason ? (
                     <AgentText className="text-fg-2">{r.reason}</AgentText>
                   ) : coverageReasonExpected(r.effective) ? (
-                    <span className="text-fg-3">The agent gave no reason</span>
+                    <span className="text-fg-3">{w0.noReason}</span>
                   ) : (
                     <span className="relative text-fg-3">
                       <span aria-hidden>{"\u2014"}</span>
                       <span className="sr-only">None expected</span>
                     </span>
                   )}
-                  {claim?.probes && claim.probes.length > 0 && <div className="mt-0.5 break-words text-[11px] text-fg-3">{`Probes the agent names: ${claim.probes.join(", ")}`}</div>}
+                  {claim?.probes && claim.probes.length > 0 && <div className="mt-0.5 break-words text-[11px] text-fg-3">{`${w0.probesLead}${claim.probes.join(", ")}`}</div>}
                   {claim?.notes && <div className="mt-0.5 break-words text-[11px] text-fg-3">{`Notes: ${claim.notes}`}</div>}
                 </td>
               </tr>
@@ -162,7 +166,7 @@ export function CoverageMatrix({
 
       {showCounts && pt && rows.length > 0 && (
         <p className="m-0 text-[11.5px] text-fg-2" data-testid="assess-coverage-counts">
-          {coverageCountsLine(pt)}
+          {coverageCountsLine(pt, maker)}
         </p>
       )}
     </div>

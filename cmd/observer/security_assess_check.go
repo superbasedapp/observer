@@ -127,6 +127,16 @@ const securityAssessCheckMaxLines = 40
 // the command's exit status says so. The report itself is on the output.
 var errSecurityAssessCheck = errors.New("the assessment would not be accepted as written")
 
+// errSecurityAssessNotDone is the error a penetration test's check returns when
+// the assessment is valid but the gate says the test is not done: time and
+// requests are left and test categories are under the bar of logged requests. A distinct
+// non-zero exit, so an agent that only looks at the status does not read it as
+// finished.
+var errSecurityAssessNotDone = errors.New("not done yet: time and requests are left, and some test categories are under the bar of logged requests")
+
+// securityAssessCheckNow is the clock the gate reads (a var so a test can set it).
+var securityAssessCheckNow = time.Now
+
 // securityAssessSubcommands are the `observer security assess` verbs.
 func securityAssessSubcommands() []*cobra.Command {
 	assess := &cobra.Command{
@@ -161,6 +171,11 @@ func newSecurityAssessCheckCmd() *cobra.Command {
 			"each result names one of the findings the retest replayed (the list in the run folder), once, with\n" +
 			"a label from the closed list. It prints which items would be refused or left out and why, and the\n" +
 			"reference counts. Exit status 0 means nothing would be refused or left out.\n\n" +
+			"For a penetration test launched with the request helper it also reads the helper's request log and\n" +
+			"prints the log's own request count (the one to quote in the report's limits), the bar of logged\n" +
+			"requests each test category is held to (worked out from the run's request budget and time box),\n" +
+			"each category under it with how many more requests it should get, how many minutes are left, and\n" +
+			"whether the test is DONE or NOT DONE YET (a separate non-zero exit status).\n\n" +
 			"It checks structure and file references only. It does not check that the reasoning is right.\n" +
 			"It opens no database and no configuration, makes no network call and writes nothing, so it uses\n" +
 			"the default settings (a reference reads found within 5 lines of the cited line); the file\n" +
@@ -190,6 +205,9 @@ type securityAssessCheckJS struct {
 	Refs   secassess.RefTally    `json:"refs"`
 	Counts map[string]countsJSON `json:"counts,omitempty"`
 	Note   string                `json:"note,omitempty"`
+	// Gate is a penetration test's completeness check (absent for a run with no
+	// request log gate).
+	Gate *secassess.GateResult `json:"gate,omitempty"`
 }
 
 type countsJSON struct {
@@ -285,8 +303,16 @@ func runSecurityAssessCheck(out io.Writer, project, path, runFlag string, asJSON
 		}
 	}
 	clean := rep.State == secassess.ValidationValid && !hasNonWarn(issues)
+	// A penetration test also gets the gate: which categories have few logged
+	// requests and how much time and budget is left (secassess.EvaluateGate).
+	var gate *secassess.GateResult
+	if contract == secassess.ContractPentest {
+		if g, ok := secassesssvc.CheckGate(projectAbs, runID, data, securityAssessCheckNow()); ok {
+			gate = &g
+		}
+	}
 	if asJSON {
-		js := securityAssessCheckJS{File: rel, Schema: contract.Schema(), Run: runID, State: string(rep.State), Fatal: rep.Fatal, Issues: issues, More: rep.IssuesMore, Refs: rep.Refs, Counts: map[string]countsJSON{}, Note: note}
+		js := securityAssessCheckJS{File: rel, Schema: contract.Schema(), Run: runID, State: string(rep.State), Fatal: rep.Fatal, Issues: issues, More: rep.IssuesMore, Refs: rep.Refs, Counts: map[string]countsJSON{}, Note: note, Gate: gate}
 		for k, c := range rep.Counts {
 			js.Counts[k] = countsJSON{Read: c.Read, Refused: c.Refused, LeftOut: c.LeftOut, Kept: c.Kept}
 		}
@@ -300,9 +326,17 @@ func runSecurityAssessCheck(out io.Writer, project, path, runFlag string, asJSON
 		if note != "" {
 			_, _ = fmt.Fprintln(out, note)
 		}
+		if gate != nil {
+			for _, l := range secassess.GateLines(*gate) {
+				_, _ = fmt.Fprintln(out, l)
+			}
+		}
 	}
 	if !clean {
 		return errSecurityAssessCheck
+	}
+	if gate != nil && gate.State == secassess.GateNotDone {
+		return errSecurityAssessNotDone
 	}
 	return nil
 }

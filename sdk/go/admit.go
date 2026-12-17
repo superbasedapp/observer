@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,7 +22,11 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// DefaultAdmissionEndpoint is the local machine's admission check.
+// DefaultAdmissionEndpoint is the local machine's admission check before Init
+// has asked the machine (a route of its local dashboard). After Init the
+// edge route goes where discovery said, and calls nothing when no dashboard
+// answers (a node started with --no-dashboard): see
+// sdk/contract/admission-route-cases.json machine_admission.
 const DefaultAdmissionEndpoint = "http://127.0.0.1:8081/api/obs/admission/check"
 
 // DefaultAdmitTimeout: the client waits longer than the server's judge budget
@@ -143,6 +148,7 @@ var degradedFixes = []struct {
 	anyWhere bool
 }{
 	{DegradedUnavailable, 404, 404, "this machine has no admission check: update Observer (a current machine answers allow while no admission policy is set), or turn admission on", true, false},
+	{DegradedUnavailable, 0, 0, machineAdmissionFix, false, true},
 	{DegradedHTTPError, 300, 399, "the address redirects, and admit() never follows a redirect (the key must not move hosts): use the final URL", false, true},
 	{DegradedHTTPError, 401, 401, "the SDK key was refused: check APIKey / SUPERBASED_API_KEY, or sign in again", false, true},
 	{DegradedUnavailable, 403, 403, "the key may not run admission checks, or admission is off for this app", false, true},
@@ -150,6 +156,7 @@ var degradedFixes = []struct {
 	{DegradedHTTPError, 429, 429, "the server is rate limiting admission checks", false, true},
 	{DegradedHTTPError, 0, 999, "the admission server answered with an error", false, true},
 	{DegradedTimeout, 0, 999, "no answer within the timeout: raise Timeout, or check the server", false, true},
+	{DegradedTransport, 0, 999, machineTransportFix, true, false},
 	{DegradedTransport, 0, 999, "nothing answered at this address: check the URL and that Observer is running", false, true},
 	{DegradedBadResponse, 0, 999, "the address did not answer like an admission check: check the URL", false, true},
 	{DegradedRouteNotConfigured, 0, 999, "no admission route is set, so nothing was checked: run superbased-sdk setup, or set SUPERBASED_ADMISSION_ROUTE (in-sdk, org, edge or both); see " + docsRoute, false, true},
@@ -198,8 +205,100 @@ var admitStats = &admitCounters{loggedAt: map[string]time.Time{}}
 
 const degradedLogInterval = time.Minute
 
+// serverFieldLimits are the fields of the server's error envelope a
+// refusal warning may quote (AE-2), each with its limit in characters;
+// contract admit_degraded. The other SDKs have the same table.
+var serverFieldLimits = []struct {
+	name  string
+	limit int
+}{{"error", 64}, {"message", 300}, {"next", 300}, {"link", 200}}
+
+// serverSaid is the server's own account of a refusal.
+type serverSaid struct{ error, message, next, link string }
+
+var spaceRuns = regexp.MustCompile(" +")
+
+func cleanServerText(text, key string, limit int) string {
+	if key != "" {
+		text = strings.ReplaceAll(text, key, "[key]")
+	}
+	text = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, text)
+	text = strings.Trim(spaceRuns.ReplaceAllString(text, " "), " ")
+	if r := []rune(text); len(r) > limit {
+		text = string(r[:limit])
+	}
+	return text
+}
+
+// parseServerSaid reads the server's error envelope from a refusal body:
+// error, message, next and link, each with the key replaced by [key],
+// control characters turned into spaces and cut to its limit. nil when the
+// body is not a JSON object with a string error.
+func parseServerSaid(body []byte, key string) *serverSaid {
+	var d map[string]any
+	if json.Unmarshal(body, &d) != nil {
+		return nil
+	}
+	if _, ok := d["error"].(string); !ok {
+		return nil
+	}
+	got := map[string]string{}
+	for _, f := range serverFieldLimits {
+		s, _ := d[f.name].(string)
+		got[f.name] = cleanServerText(s, key, f.limit)
+	}
+	if got["error"] == "" {
+		return nil
+	}
+	return &serverSaid{error: got["error"], message: got["message"], next: got["next"], link: got["link"]}
+}
+
+// fix is what a warning names when the server said why: its next step,
+// else the SDK's own fix and the server's code.
+func (s *serverSaid) fix(own string) string {
+	if s.next != "" {
+		out := "the server said " + s.error + ": " + s.next
+		if s.link != "" {
+			out += " (see " + s.link + ")"
+		}
+		return out
+	}
+	told := s.error
+	if s.message != "" {
+		told += ": " + s.message
+	}
+	if own != "" {
+		own += " "
+	}
+	return own + "(the server said " + told + ")"
+}
+
+// told is the server's code and its next step (else its message), for the
+// verdict's Error.
+func (s *serverSaid) told() string {
+	more := s.next
+	if more == "" {
+		more = s.message
+	}
+	if more == "" {
+		return " " + s.error
+	}
+	return " " + s.error + ": " + more
+}
+
 // noteDegraded counts a degraded verdict and warns once a minute per cause.
 func noteDegraded(v Verdict, rawURL string) {
+	noteDegradedSaid(v, rawURL, nil)
+}
+
+// noteDegradedSaid is noteDegraded with the server's own words, which
+// replace the SDK's guess.
+func noteDegradedSaid(v Verdict, rawURL string, said *serverSaid) {
 	detail := v.Error
 	if v.HTTPStatus != 0 {
 		detail = fmt.Sprintf("HTTP %d", v.HTTPStatus)
@@ -211,6 +310,8 @@ func noteDegraded(v Verdict, rawURL string) {
 		// The org's plan refused it: its own words and where to fix it.
 		fix = strings.Join(strings.Fields(r.Message), " ") + " (upgrade: " + r.UpgradeURL + ")"
 		notePlanRefusal(r, "")
+	} else if said != nil {
+		fix = said.fix(fix)
 	}
 	outcome := "admitted (fail open)"
 	if !v.Allowed {
@@ -224,11 +325,14 @@ func noteDegraded(v Verdict, rawURL string) {
 	if fix != "" {
 		msg += ". Fix: " + fix
 	}
-	key := fmt.Sprintf("%s:%d", v.Degraded, v.HTTPStatus)
+	key := fmt.Sprintf("%s:%d:", v.Degraded, v.HTTPStatus)
+	if said != nil {
+		key += said.error
+	}
 	now := time.Now()
 	admitStats.mu.Lock()
 	admitStats.degraded++
-	admitStats.lastError = clip(msg, 500)
+	admitStats.lastError = clip(msg, 1000)
 	admitStats.lastErrorAt = now
 	due := now.Sub(admitStats.loggedAt[key]) >= degradedLogInterval
 	if due {
@@ -430,21 +534,47 @@ func resolveAdmitURL(endpoint, orgURL string, env envFunc) (string, string, stri
 		}
 		return p.admitURL, originMachine, ""
 	}
+	if p != nil && p.machineWhy != "" {
+		// Init found no admission check on this machine: "" makes no call
+		// until a re-ask finds one.
+		u, _ := machineAdmissionURL()
+		return u, originMachine, ""
+	}
 	if org := strings.TrimSpace(env.get("SUPERBASED_ORG_URL")); org != "" {
 		return strings.TrimRight(org, "/") + sdkAdmitPath, originOrg, initKey
 	}
 	return DefaultAdmissionEndpoint, originMachine, ""
 }
 
-func machineAdmissionURL() string {
+// machineAdmissionURL is this machine's admission check and "", or "" and
+// why none answers there (Init's machineAdmission, re-asked while none
+// answers: machineRecheck).
+func machineAdmissionURL() (string, string) {
 	p := activePlan()
 	if p == nil {
-		return DefaultAdmissionEndpoint
+		return DefaultAdmissionEndpoint, ""
 	}
-	if p.machineAdmit != "" {
-		return p.machineAdmit
+	if p.machineRecheck != nil {
+		return p.machineRecheck.current()
 	}
-	return strings.TrimRight(p.nodeURL, "/") + admissionPath
+	if p.machineAdmit != "" || p.machineWhy != "" {
+		return p.machineAdmit, p.machineWhy
+	}
+	return strings.TrimRight(p.nodeURL, "/") + admissionPath, ""
+}
+
+// machineUnavailableVerdict answers admit() when no admission check answers
+// on this machine: no check and no call (admission-route-cases.json
+// machine_admission). It starts a background re-ask when one is due.
+func machineUnavailableVerdict(why string, failClosed bool, started time.Time) Verdict {
+	if p := activePlan(); p != nil && p.machineRecheck != nil {
+		p.machineRecheck.askWhenDue()
+	}
+	reason := machineReasonPrefix + why
+	v := degradedVerdict(DegradedUnavailable, failClosed, 0, reason, started)
+	v.Reason = reason
+	noteDegraded(v, "")
+	return v
 }
 
 // Admit checks an incoming user message against the app's admission policy
@@ -456,7 +586,13 @@ func machineAdmissionURL() string {
 // Address: Endpoint, else OrgURL + /v1/sdk/admit, else
 // SUPERBASED_ADMISSION_ENDPOINT, else the destination plan of Init (the org
 // gateway under a usable online or both, else this machine), else
-// SUPERBASED_ORG_URL + /v1/sdk/admit, else the local machine. The credential
+// SUPERBASED_ORG_URL + /v1/sdk/admit, else the local machine. When Init
+// found no admission check on this machine (nothing listens at the node URL,
+// as on a node started with --no-dashboard), the machine's routes make no
+// check and no call: the verdict is degraded admission-unavailable with the
+// reason, and Init said so once. Admit then asks the machine's discovery
+// again in the background, at most every 30 seconds and never on the call's
+// path, and uses the machine's check once it answers. The credential
 // rides only to an org address or a remote explicit endpoint; an explicit
 // APIKey also goes to a loopback endpoint. Redirects are never followed. An org
 // verdict with mode off is no decision: under destination both this machine
@@ -467,6 +603,8 @@ func machineAdmissionURL() string {
 // ApprovalRequired and an ApprovalID: wait with WaitForApproval, then redeem
 // the decision once with ConsumeApproval. Those options go to the
 // organization only.
+//
+//nolint:gocyclo // one ordered step per route of the contract's admission order (explicit endpoint, organization, machine, the off and defer cases); splitting it would hide that order
 func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 	started := time.Now()
 	// Resolve fail-closed before any other work, so the last-resort panic
@@ -494,6 +632,15 @@ func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 		return early
 	}
 	rawURL, origin, initKey := st.target(o, env, explicit)
+	if rawURL == "" && origin == originMachine {
+		u, why := machineAdmissionURL()
+		if u == "" {
+			v = machineUnavailableVerdict(why, failClosed, started)
+			stampVerdict(ctx, v)
+			return v
+		}
+		rawURL = u // a re-ask found the machine's check meanwhile
+	}
 
 	scope := currentScope(ctx).public()
 	base := CurrentSettings()
@@ -567,7 +714,11 @@ func Admit(ctx context.Context, message string, o AdmitOptions) (v Verdict) {
 					mo.Headers[k] = val
 				}
 			}
-			v = admitPost(ctx, machineAdmissionURL(), originMachine, "", payload, mo, env, failClosed, started)
+			if mu, why := machineAdmissionURL(); mu == "" {
+				v = machineUnavailableVerdict(why, failClosed, started)
+			} else {
+				v = admitPost(ctx, mu, originMachine, "", payload, mo, env, failClosed, started)
+			}
 		} else {
 			v = degradedVerdict(DegradedAdmissionOff, failClosed, v.HTTPStatus, "the organization answered mode off", started)
 			noteDegraded(v, rawURL)
@@ -604,6 +755,7 @@ func stampVerdict(ctx context.Context, v Verdict) {
 	}
 }
 
+//nolint:gocyclo // one branch per answer class of the admission POST (transport error, each status and refusal code, the verdict body), in the contract's order
 func admitPost(ctx context.Context, rawURL, origin, initKey string, payload []byte, o AdmitOptions, env envFunc, failClosed bool, started time.Time) Verdict {
 	fail := func(cause string, status int, errText string) Verdict {
 		v := degradedVerdict(cause, failClosed, status, errText, started)
@@ -659,9 +811,9 @@ func admitPost(ctx context.Context, rawURL, origin, initKey string, payload []by
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		var refusal *PlanRefusalError
 		if resp.StatusCode == 403 || resp.StatusCode == 429 {
-			raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 			refusal = ParsePlanRefusal(resp.StatusCode, raw, resp.Header)
 		}
 		switch {
@@ -670,10 +822,19 @@ func admitPost(ctx context.Context, rawURL, origin, initKey string, payload []by
 		case refusal != nil:
 			return refused(DegradedHTTPError, resp.StatusCode, refusal)
 		}
-		if resp.StatusCode == 403 || resp.StatusCode == 404 {
-			return fail(DegradedUnavailable, resp.StatusCode, fmt.Sprintf("HTTP %d", resp.StatusCode))
+		// The server's own error and next step (AE-2), not the SDK's guess.
+		said := parseServerSaid(raw, key)
+		errText := fmt.Sprintf("HTTP %d", resp.StatusCode)
+		if said != nil {
+			errText += said.told()
 		}
-		return fail(DegradedHTTPError, resp.StatusCode, fmt.Sprintf("HTTP %d", resp.StatusCode))
+		cause := DegradedHTTPError
+		if resp.StatusCode == 403 || resp.StatusCode == 404 {
+			cause = DegradedUnavailable
+		}
+		v := degradedVerdict(cause, failClosed, resp.StatusCode, errText, started)
+		noteDegradedSaid(v, rawURL, said)
+		return v
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
@@ -745,7 +906,8 @@ func (st *routeState) target(o AdmitOptions, env envFunc, explicit bool) (rawURL
 			initKey = st.key
 		}
 	case RouteEdge:
-		rawURL, origin, initKey = machineAdmissionURL(), originMachine, ""
+		rawURL, _ = machineAdmissionURL()
+		origin, initKey = originMachine, ""
 	}
 	return rawURL, origin, initKey
 }

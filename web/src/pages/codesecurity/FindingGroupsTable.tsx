@@ -29,7 +29,17 @@ type By = Exclude<FindingsGroupBy, "none">;
 export function groupLines(by: By, g: FindingGroup, projectName: (hash: string) => string): { main: string; sub: string; mono: boolean } {
   switch (by) {
     case "issue": {
-      const where = g.package ? `${g.package} · ${ecosystemLabel(g.ecosystem)}` : g.rel_path || "the project";
+      // A dependency issue leads with the package (the generic "Known
+      // vulnerability in a Go dependency" sentence says nothing about which
+      // one); the advisory ids and sentence are the second line.
+      if (g.package) {
+        // The message usually names the advisory ids already; the rule id
+        // leads only when it does not.
+        const named = g.rule_id && g.message && g.message.includes(g.rule_id);
+        const advisory = named ? g.message : [g.rule_id, g.message].filter(Boolean).join(" · ");
+        return { main: g.package, sub: [advisory, ecosystemLabel(g.ecosystem)].filter(Boolean).join(" · "), mono: true };
+      }
+      const where = g.rel_path || "the project";
       return { main: g.message || g.rule_id || where, sub: [g.rule_id, where].filter(Boolean).join(" · "), mono: false };
     }
     case "package":
@@ -97,6 +107,11 @@ export function FindingGroupsTable({
             <div className="min-w-0" data-testid="code-security-group-row">
               <div className={l.mono ? "truncate font-mono text-[12px] text-fg-1" : "truncate text-fg-1"}>{l.main}</div>
               {l.sub && <div className="mt-0.5 truncate font-mono text-[11px] text-fg-3">{l.sub}</div>}
+              {row.original.live && (
+                <div className="mt-1" data-testid="code-security-group-live">
+                  <Pill variant="danger">Still works</Pill>
+                </div>
+              )}
             </div>
           );
         },

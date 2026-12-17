@@ -36,10 +36,31 @@ type npmAbbrevDoc struct {
 // npmAbbrevVersion is one version of the abbreviated packument.
 type npmAbbrevVersion struct {
 	Dist struct {
+		Integrity    string `json:"integrity"`
 		Attestations *struct {
+			URL        string          `json:"url"`
 			Provenance json.RawMessage `json:"provenance"`
 		} `json:"attestations"`
 	} `json:"dist"`
+}
+
+// npmAttestRefs is the target version's attestation to verify: the URL the
+// packument names (only on registry.npmjs.org) and the tarball integrity.
+func npmAttestRefs(d npmAbbrevDoc, target string) []secfeed.AttestRef {
+	var v npmAbbrevVersion
+	if json.Unmarshal(d.Versions[target], &v) != nil || v.Dist.Attestations == nil {
+		return nil
+	}
+	if !onHost(v.Dist.Attestations.URL, "registry.npmjs.org") || !strings.HasPrefix(v.Dist.Integrity, "sha512-") {
+		return nil
+	}
+	return []secfeed.AttestRef{{URL: v.Dist.Attestations.URL, Artifact: target, Digest: v.Dist.Integrity}}
+}
+
+// onHost reports an https URL on exactly host.
+func onHost(raw, host string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.User == nil && u.Host == host
 }
 
 // npmHasProvenance reports a version published with npm provenance: its
@@ -100,28 +121,70 @@ func npmProvenanceFacts(d npmAbbrevDoc, pinned string) secfeed.ProvenanceFacts {
 // pypiSimpleDoc is the part of PyPI's simple JSON page the lane reads.
 type pypiSimpleDoc struct {
 	Files []struct {
-		Filename   string          `json:"filename"`
-		Provenance json.RawMessage `json:"provenance"`
-		UploadTime string          `json:"upload-time"`
-		Yanked     json.RawMessage `json:"yanked"`
+		Filename   string            `json:"filename"`
+		Hashes     map[string]string `json:"hashes"`
+		Provenance json.RawMessage   `json:"provenance"`
+		UploadTime string            `json:"upload-time"`
+		Yanked     json.RawMessage   `json:"yanked"`
 	} `json:"files"`
+}
+
+// maxAttestFiles caps the files of one PyPI version whose attestations are
+// verified: the source archive and the universal wheel first, then the
+// rest in index order.
+const maxAttestFiles = 3
+
+// pypiAttestRefs is the target version's attestations to verify: each
+// non-yanked file of the version with a provenance URL on pypi.org and a
+// SHA-256, at most maxAttestFiles, the sdist and a py3-none-any wheel first.
+func pypiAttestRefs(d pypiSimpleDoc, name, target string) []secfeed.AttestRef {
+	var refs []secfeed.AttestRef
+	for _, f := range d.Files {
+		if yanked(f.Yanked) || pypiFileVersion(f.Filename, name) != target {
+			continue
+		}
+		var prov string
+		if json.Unmarshal(f.Provenance, &prov) != nil || !onHost(prov, "pypi.org") || len(f.Hashes["sha256"]) != 64 {
+			continue
+		}
+		refs = append(refs, secfeed.AttestRef{URL: prov, Artifact: f.Filename, Digest: strings.ToLower(f.Hashes["sha256"])})
+	}
+	rank := func(r secfeed.AttestRef) int {
+		switch {
+		case !strings.HasSuffix(r.Artifact, ".whl"):
+			return 0
+		case strings.HasSuffix(r.Artifact, "-none-any.whl"):
+			return 1
+		}
+		return 2
+	}
+	sort.SliceStable(refs, func(i, j int) bool { return rank(refs[i]) < rank(refs[j]) })
+	if len(refs) > maxAttestFiles {
+		refs = refs[:maxAttestFiles]
+	}
+	return refs
 }
 
 // pypiProvenance is PyPI's provenance reader: one GET of the simple index
 // page for name, under its own back-off key so a 429 there never cools
 // down the verdict's JSON request. Any failure is unknown; it never sets a
 // status or a reason.
-func pypiProvenance(ctx context.Context, c *Client, name, pinned string) policy.InstallProvenance {
+func pypiProvenance(ctx context.Context, c *Client, name, pinned string) (policy.InstallProvenance, []secfeed.AttestRef) {
 	raw := "https://pypi.org/simple/" + url.PathEscape(name) + "/"
 	b, status, _, err := c.doKeyed(ctx, "pypi.org/simple", http.MethodGet, raw, nil, maxRegistryBytes, pypiSimpleAccept, "")
 	if err != nil || status != http.StatusOK {
-		return policy.InstallProvenanceUnknown
+		return policy.InstallProvenanceUnknown, nil
 	}
 	var d pypiSimpleDoc
 	if err := json.Unmarshal(b, &d); err != nil {
-		return policy.InstallProvenanceUnknown
+		return policy.InstallProvenanceUnknown, nil
 	}
-	return secfeed.DecideProvenance(pypiProvenanceFacts(d, name, pinned))
+	facts := pypiProvenanceFacts(d, name, pinned)
+	st := secfeed.DecideProvenance(facts)
+	if st != policy.InstallProvenancePresent {
+		return st, nil
+	}
+	return st, pypiAttestRefs(d, name, facts.Target)
 }
 
 // pypiProvenanceFacts builds the provenance facts of a PyPI install from
@@ -234,22 +297,22 @@ func pypiFileVersion(filename, name string) string {
 // provenance off or no reader for its ecosystem; the facts reader's state
 // when it set one (npm); else the row's extra request (PyPI), made only
 // when the install wait still holds provenanceMinLeft.
-func (c *Client) provenanceOf(ctx context.Context, s secfeed.InstallSpec, reg regResult) policy.InstallProvenance {
+func (c *Client) provenanceOf(ctx context.Context, s secfeed.InstallSpec, reg regResult) (policy.InstallProvenance, []secfeed.AttestRef) {
 	if !c.provenanceEnabled() {
-		return policy.InstallProvenanceNotChecked
+		return policy.InstallProvenanceNotChecked, nil
 	}
 	if reg.provSet {
-		return reg.prov
+		return reg.prov, reg.attest
 	}
 	row, ok := registryTable[s.Eco]
 	if !ok || row.provenance == nil {
-		return policy.InstallProvenanceNotChecked
+		return policy.InstallProvenanceNotChecked, nil
 	}
 	if dl, ok := ctx.Deadline(); ok && dl.Sub(c.now()) < provenanceMinLeft {
-		return policy.InstallProvenanceUnknown
+		return policy.InstallProvenanceUnknown, nil
 	}
 	if ctx.Err() != nil {
-		return policy.InstallProvenanceUnknown
+		return policy.InstallProvenanceUnknown, nil
 	}
 	return row.provenance(ctx, c, secfeed.Normalize(s.Eco, s.Name), s.Version)
 }

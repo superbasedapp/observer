@@ -188,7 +188,8 @@ func TestLineVarBudget(t *testing.T) {
 // this machine. Under -race the ceilings are not checked and the long line
 // is a sixteenth as long (raceDetectorOn).
 func TestLineVarsOncePerLine(t *testing.T) {
-	t.Parallel()
+	// Not parallel: it measures time, and the package's other tests beside it
+	// took most of the machine in a full run (6 s against 1 s alone).
 	eng, err := New(Config{Mode: ModeEnforce, Home: "/home/u"})
 	if err != nil {
 		t.Fatalf("New: %v", err)

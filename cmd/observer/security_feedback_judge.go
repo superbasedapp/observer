@@ -4,9 +4,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/judgeclient"
+	"github.com/marmutapp/superbased-observer/internal/scrub"
 )
 
 // security_feedback_judge.go builds the explain flow's judge from the
@@ -38,5 +41,13 @@ func securityExplainJudgeFor(cfg config.Config) *securityExplainJudge {
 	return &securityExplainJudge{
 		complete: func(ctx context.Context, prompt string) (string, error) { return client.Complete(ctx, model, prompt) },
 		baseURL:  baseURL, model: model, hosting: hosting,
+		scrub: scrub.NewWithExtra(cfg.Observer.Secrets.ExtraPatterns),
 	}
+}
+
+// judgePromptTooLarge reports whether err is the judge client refusing a
+// prompt over the model's size limit (nothing was sent).
+func judgePromptTooLarge(err error) bool {
+	var tooLarge *judgeclient.PromptTooLargeError
+	return errors.As(err, &tooLarge)
 }

@@ -126,8 +126,15 @@ func (e *Engine) rebuild() {
 	for id, mp := range cfg.Pricing.Models {
 		local[id] = pricingFromConfig(mp)
 	}
-	localKeys := make(map[string]bool, len(local))
+	// The developer's DATED rows are their own prices as surely as the flat
+	// ones (lane L-495): a model named only under [intelligence.pricing.dated]
+	// beats a price-list row and, on an individual node, the org's row too.
+	dated, warnings := DatedFromConfig(cfg.Pricing)
+	localKeys := make(map[string]bool, len(local)+len(dated))
 	for id := range local {
+		localKeys[id] = true
+	}
+	for id := range dated {
 		localKeys[id] = true
 	}
 
@@ -140,11 +147,11 @@ func (e *Engine) rebuild() {
 	var orgTimelines map[string][]DatedPricing
 	var orgWarnings []string
 	if authoritative {
-		t.Merge(local)
+		t.mergeOwn(local)
 		orgOwned, orgTimelines, orgWarnings = composeOrgRows(t, doc, localKeys, now)
 	} else {
 		orgOwned, orgTimelines, orgWarnings = composeOrgRows(t, doc, localKeys, now)
-		t.Merge(local)
+		t.mergeOwn(local)
 	}
 
 	// Dated overrides land AFTER the flat overrides so MergeDated's
@@ -152,7 +159,6 @@ func (e *Engine) rebuild() {
 	// no flat entry" rule can see an operator's flat override too. Zero
 	// [intelligence.pricing.dated] → nothing is touched and the table
 	// stays on the pre-dated code path.
-	dated, warnings := DatedFromConfig(cfg.Pricing)
 	t.MergeDated(dated)
 
 	// An org-owned key keeps NO dated timeline. The org authored ONE rate for
@@ -179,7 +185,7 @@ func (e *Engine) rebuild() {
 	// first). Marking both is what lets one surface answer "seed, mine, or
 	// the org's" without re-reading the config.
 	localOwned := map[string]bool{}
-	for id := range local {
+	for id := range localKeys {
 		if !orgOwned[id] {
 			localOwned[id] = true
 		}

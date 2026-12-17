@@ -4,6 +4,382 @@ All notable changes to SuperBased Observer are documented here.
 
 ## [Unreleased]
 
+## [1.50.0] - 2026-12-18
+
+Minor release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code
+Marketplace and Open VSX). Everything below is new since 1.49.2. You can try a dependency upgrade
+in a sandbox before you touch your project, check your servers, cloud accounts and web domains,
+and replay a pen test finding. A pen test that stops early gets a second pass. An organization
+sees the logs, errors, metrics and services of its AI apps. Model prices stay up to date by
+themselves, and Observer restarts with one command. The SDKs move to 0.6.0, with new add-ons for
+logs and runtime metrics.
+
+Like 1.37.x to 1.49.2 it needs macOS 13 Ventura or later: a Mac on macOS 12 stays on v1.36.0.
+
+Price snapshot: 2026-12-16 (aws us-east-1, azure eastus2, gcp us-central1)
+
+### Upgrade notes
+
+- **Organization servers run PostgreSQL migrations 0712 to 0722 and 0725 to 0728** (0723 and
+  0724 are not used). Run them first. 0714 builds an index on `gateway_log` without locking the
+  table, but it takes time on a large one.
+- **The node runs migrations 272, 273, 275, 279, 280 and 281** (274 and 276 to 278 are not used).
+  280 and 281 add indexes, so the first start after the update can take longer on a machine with
+  a long history.
+- **The hosted cloud runs no new migration.**
+- **The SDKs move to 0.6.0 and this release publishes them** (npm `@superbased/sdk`,
+  `@superbased/feedback-widget` and, for the first time, `@superbased/sdk-apm`; PyPI
+  `superbased-sdk`; Go `sdk/go/v0.6.0` and, for the first time, `sdk/go/apm/v0.6.0`). The Java
+  SDK's version moves to 0.6.0 too; it is still not on Maven Central.
+- **New price lists apply by themselves.** On a self-hosted organization server with no
+  `[pricing_feed] mode` set, price lists that waited for approval now apply by themselves. One that
+  is already waiting, or was rejected, keeps waiting until the next price list. Set
+  `mode = "park"` before the update to keep approving each one. On the hosted service a waiting
+  list is applied on the next check.
+- **AI apps log messages follow the capture level.** With a stored capture policy below
+  `full_redacted`, new log messages are kept as a hash only. Rows already stored are not
+  rewritten.
+- **Hosted logs are kept for 14 days.** On the hosted service, log records older than 14 days are
+  deleted, and AI apps data counts toward the organization's storage.
+- **A model you run yourself has no price until you set one.** A local model that borrowed a
+  hosted price now reads "No price". Dollar budgets count its tokens only, and the local app cap
+  in enforce mode refuses it (`model_unpriced`) until a price is set.
+- **The first scan after the update can change a lot.** It can find many more issues (advisories
+  that were dropped before are read now), merges double findings once and changes some
+  severities. It also closes findings in files you deleted and in linked git worktrees inside a
+  project.
+- **Pull request checks with `--driver-dir` need both scanners.** A policy with no `require` list
+  needs both scanners as soon as `--driver-dir` is used, so a run where one did not finish ends as
+  unknown (exit 2).
+- **Consent commands refuse an agent.** Scripts and agents that ran a consent command with `--yes`
+  from an agent's process now get exit 6. Tools of another account that posted to the local
+  dashboard get 403.
+- **Native Windows: restart once by hand.** A native Windows daemon from before this release
+  cannot restart itself: quit it once and run `observer start`.
+- **Pen tests go deeper by default.** The agent's own check now holds each test category to a bar of
+  logged requests that grows with the run's request budget and time box (9 a category at the default
+  600 requests and 45 minutes), and a second pass starts by itself if the agent stops under it. We
+  expect a pen test to cost about 2 to 3 times what it cost in 1.49.2; that estimate comes from our
+  own test runs on a sample app. To spend less, lower the request budget or the time box in
+  Settings. To keep one pass, turn off `security.assessments.pentest_second_pass` (the bar stays).
+
+### Added
+
+- **Code security: fix what was found**
+  - **Try this upgrade.** On a vulnerable dependency, Observer installs, builds and tests a copy of
+    your committed work, applies the fixed version, does it all again and says what changed. It
+    never says a version is safe. npm, Go and Python, on Linux and WSL, with `[terminal.sandbox]`
+    on. Start it from the finding or with `observer security upgrade try --finding <id>`. The
+    limits are in `[security.upgrade_trial]` (15 minutes a step by default).
+  - **The result has buttons for the next step**: create a branch, apply the change to your folder,
+    open a pull request, scan again, delete the trial, or hand a failed one to an agent. The same
+    steps are `observer security upgrade branch`, `apply`, `pull-request` and `forget`.
+  - **Packages pulled in by other packages** can be tried too, for npm, Go and uv: upgrade the
+    package that brings them in, refresh the lockfile, or force the version.
+  - **Secret check.** On a leaked key, ask the company that issued it whether it still works:
+    GitHub, AWS, Slack or Stripe. It sends one harmless request, only when you start it, and never
+    from an agent. Off by default (component `security.secret-check`); `observer security secret
+    check <finding id>`. On a managed machine the organization has to allow it.
+  - **Sort findings with a model.** Your own configured model orders a project's code findings into
+    likely real, cannot tell and likely false. It closes and hides nothing, and secret findings are
+    never sent. Off by default, with its own consent: `observer security triage accept`, `run`,
+    `stop` and `revoke`.
+  - **Every blocked line now has its fix.** Where Code security says something is off, missing or
+    not checked, the button or link that fixes it is beside it.
+  - **One "Set up scanning" dialog** installs the scanners and databases in one go. Downloads show
+    their progress and can be cancelled.
+  - **Scan a folder no AI tool has worked in.** The Scan dialog takes a folder path.
+- **Code security: more to check**
+  - **Hosts.** The new Infrastructure security page checks the operating system packages of this
+    machine, of a server you reach with your own SSH, or of files you collected from one. Debian 11
+    to 13, Ubuntu 20.04 to 26.04 LTS, Alpine 3.20 to 3.23, and Red Hat and Rocky 8 to 10; anything
+    else reads "not scanned". Nothing is installed on the server. Component `security.scan.host`,
+    which the developer and minimal editions do not carry; `observer security scan host`.
+  - **Cloud accounts (beta).** Checks the settings of your cloud accounts with your own login and
+    read-only access. AWS, Azure, Google Cloud and Oracle Cloud are checked with Prowler: Observer
+    passes it only a profile name or an account id and never reads their keys. Hetzner Cloud,
+    Scaleway and OVHcloud get 14 read-only checks of Observer's own: the key is read from your own
+    command line tool's settings at each check, sent only to that provider, and never kept or
+    shown. The card gives each cloud's steps in order, each with its button. A check that could
+    not run reads "not checked", never clean. Off by default (component `security.cloud`);
+    `observer security cloud`. Not yet tested against a live account of any cloud, only against
+    local stand-ins and recorded Prowler results.
+  - **Domains (beta).** Checks the web hosts of a domain you proved you own: about ten web ports,
+    the certificate, and exposed files and panels. It sends two requests a second and 500 per host
+    at most unless you change `[security.surface]`. A host on another company's service or on a
+    cloud's shared platform, such as object storage websites or shared web hosting, is listed and
+    not checked. Off by default (component `security.surface`); `observer security surface`.
+    Tested against local web servers, not yet against a public domain.
+  - **Opengrep installs on every platform.** Version 2.1.0 is pinned for Linux, macOS and Windows.
+    Before, Observer could install it on Linux x64 only.
+  - **Pull requests run the code and infrastructure scanners.** With `--driver-dir`, `observer
+    security verify` runs Opengrep and Trivy on the change and counts only what the change added. A
+    scanner that could not run reads "not checked", never clean. The GitHub workflow in
+    `docs/security-verify.md` is set up for it.
+  - **The same check on GitLab merge requests.** `observer security verify template --gitlab`
+    prints the CI file, and `--codequality` writes GitLab's own report. Results are not uploaded to
+    an organization from GitLab.
+  - **Cross-site scripting in server responses.** The code rules now report an Express handler or a
+    Flask view that sends request input back as a page.
+- **Security assessments**
+  - **A deeper pen test, with a second pass when it stops early (beta).** The agent's self-check now
+    holds each test category to a bar of logged requests that grows with the run's own limits: half
+    the requests the run can send, shared over its categories, never fewer than 3 or more than 25 a
+    category (9 at the default 600 requests and 45 minutes). It lists the categories under the bar
+    and how many more requests each needs, and it quotes the request log's own count for the report.
+    When the agent has written its report with at least 8 minutes and 60 requests left and a
+    category is still under the bar, Observer starts a second pass in the same box, aimed at those
+    categories. It stays inside the run's time box and request budget, and the run page says what it
+    did or why it did not. The plan screen names the bar and the cost: we expect a pen test that
+    reaches the bar to cost about 2 to 3 times what it cost before, an estimate from our own test
+    runs on a sample app. The second pass is on by default; turn it off in Settings ("Second pass
+    when a penetration test stops early", `security.assessments.pentest_second_pass`). With it off,
+    a run that stopped early offers Run a second pass while its terminal is open (`observer security
+    assess second-pass <run>`). It needs the request helper, which is on by default. In three live
+    runs on a sample app, agents reached the bar in every category (109 to 113 logged requests, up
+    from 42 to 62) and solved more (10.7 test challenges a run on average, up from 7.3), at 2 to 2.5
+    times the cost of earlier runs with no bar. Because they reached the bar, the second pass did not
+    start in those runs; it was tested with a scripted terminal only.
+  - **"Not supported" findings.** A pen test or retest finding whose logged answer does not meet the
+    finding's own condition now reads "Not supported" instead of "No log". It stays in the report,
+    is never counted as backed, and shows the next step: a replay, a retest or a new run. The log
+    keeps the first 1,024 characters of each answer, so when a finding's expected text is not in
+    that part of a longer answer, the finding reads "No log" with the reason that the answer was
+    only partly logged; a replay or a retest reads the whole answer.
+  - **Which model did the work.** When you validate a threat model, pen test, red team or retest
+    run, Observer reads its own record of the agent's requests and shows the models used and the
+    effort level. It warns when the provider stopped the model you chose and another model did
+    most of the work. An effort level the agent never reported reads "not recorded", never low. A
+    session of the same AI tool that you start in that project during the run is counted with it.
+  - **Replay this finding.** Observer starts a fresh copy of your app in a sealed box and sends a
+    pen test finding's stored requests again, with no agent. Linux and WSL2 with bubblewrap;
+    `replay_ready_wait_seconds` (90) and `replay_copy_max_mib` (512) in `[security.assessments]`.
+  - **Close a finding after a replay.** A finding a fresh replay could not reproduce can be closed
+    as "Not reproduced by one replay", and it opens again when a later run finds it. An API access
+    test's finding closes from a newer test. Only a person can close one.
+  - **Recorded traffic.** A pen test, red team exercise or retest records what reached your app,
+    from outside the agent's box, so a finding can show its request really went out. On by default
+    on Linux and WSL2 (`record`, `record_max_mib` 32).
+  - **API access test.** Give it your OpenAPI file and test accounts, and it checks your app on this
+    machine, with no agent: calls that need a login but answer without one, one account reading
+    another's record, and an ordinary account calling an admin operation. It sends only safe
+    methods unless you tick more, and at most 400 requests by default (`api_max_requests`).
+  - **Techniques beside findings.** Pen test findings name their MITRE ATT&CK or ATLAS technique
+    beside CWE and the OWASP list for LLM apps.
+  - **Up to three local addresses in one pen test (beta)**, for an app with a separate front end
+    and API. Not yet run with a real model, only with a scripted stand-in agent.
+  - **Let the pen test's agent use its own sub-agents (beta)**, a choice per run, off by default.
+    Not yet run with a real model, only with a scripted stand-in agent.
+  - **A "Due" reminder (beta)** shows which projects need another pen test: after a release tag, or
+    after 30 days (`due_after_release`, `due_after_days`). It starts nothing. Tried only against a
+    throwaway git repository with made-up run dates.
+- **Package checks**
+  - **Hijacked versions ask before they install.** A version of a real package that an advisory
+    says carried malicious code, such as ua-parser-js 0.7.29 or event-stream 3.3.6, is treated like
+    any malicious package. The list of these versions downloads with the signed package index, so it
+    works without online checks.
+  - **Build provenance is verified.** For npm and PyPI packages that publish it, Observer checks the
+    signature and the package digest, and shows which repository and CI built the package. One that
+    does not verify is flagged (S-758), never blocked. Needs online checks.
+- **Model prices**
+  - **Prices in use.** Settings > Pricing and `observer pricing status` list what each model costs
+    now and where the price comes from: yours, your organization's, the price list, built in, or an
+    estimate from a similar model. They say when the prices were last checked and warn after three
+    days without a good check.
+- **Restart and running without a dashboard**
+  - **One restart.** `observer restart`, a Restart control at the top of the dashboard, and
+    **SuperBased: Restart Daemon** in VS Code do the same thing however the daemon was started.
+    Each asks first in the dashboard and the editor, and says why when it cannot restart.
+  - **The daemon restarts itself on native Windows.** It starts a new copy and leaves only once that
+    one answers; when the new copy fails, the old one keeps running.
+  - **A build without the local web app** (component `ui.webapp`) keeps the command line, the MCP
+    server and the VS Code views. `docs/examples/headless-developer.toml` is the build file.
+  - **`get_node_status`, a read-only MCP tool.** An agent can read what waits for your approval, the
+    guard's state, components, health and updates. A setting that needs your approval now comes
+    back with the exact command for you to type.
+- **AI apps** (needs an organization)
+  - **Services.** Requests, errors and latency of each app, the messages it processed and the
+    databases and services it called. It reads the traces your apps already send.
+  - **Logs.** Every log record your apps send, by level, app and time, with exceptions grouped by
+    type and place. A trace has its own Logs tab. Reading the messages needs the "Conversation
+    content" permission and is audited.
+  - **Metrics.** The counters, gauges and histograms your apps send over OpenTelemetry. Pick one to
+    chart it, split by an attribute or filter it.
+  - **Runtime.** A tab of Explorer charts each app's CPU, memory, garbage collection and threads.
+  - **A trace shows its errors.** The span panel shows the error, the exceptions and the attributes.
+- **SDKs 0.6.0** for Python, TypeScript and Go, and the feedback widget 0.6.0, published with this
+  release
+  - **Logs, uncaught exceptions and runtime metrics in Python, TypeScript and Go.** All off by
+    default (`logs`, `metrics`, or `SUPERBASED_LOGS` and `SUPERBASED_METRICS`). The modes are
+    `errors`, `trace` and `all`, with a limit of 100 records a minute. They go to your organization
+    only. Runtime metrics, and logs in TypeScript and Go, need an add-on, new in 0.6.0: the
+    `superbased-sdk[apm]` extra on PyPI, `@superbased/sdk-apm` on npm (published for the first
+    time) or the Go module `sdk/go/apm`.
+  - **`observer sdk sign-in --app <service name>`** binds the key to your app. Settings > AI Apps
+    asks for the app's name too.
+  - **`whoami` says what a key may send**: traces, logs and metrics, each on its own.
+  - **Java.** The Java SDK can send the app's log records, its uncaught exceptions and JVM runtime
+    metrics to the organization's gateway, all off by default (`logs`, `metrics` and the other
+    settings in `docs/sdk/logs-and-metrics.md`). Logs from `java.util.logging` need nothing extra.
+    A new add-on, `app.superbased:superbased-sdk-apm` (`sdk/java-apm`), adds the Logback and Log4j2
+    appenders and six JVM metrics; the core SDK's runtime jars do not change. The Java SDK is not
+    on Maven Central yet: install both from a checkout of the repository (`docs/sdk/java.md`).
+- **Organization server**
+  - **Run the security relay from the dashboard.** On a self-hosted server the super admin turns the
+    package relay and scanner mirror on or off, syncs them, imports from a folder and sets the
+    private package names, with no config file and no restart.
+  - **Machine settings.** Each enrolled machine reports about 180 on/off and fixed-choice settings,
+    never a path, address, text or secret. Admins see them under Control Center > Settings, with
+    what differs from a pinned setting on a managed machine.
+  - **Seven more settings to pin** in Coding-agent policies > Governance, among them shell output
+    compression, tool output indexing and cache expiry warnings.
+  - **A security policy can apply to a team**, beside the whole organization and one member.
+- **Hosted service**
+  - **Security policy, pull request results and a GitHub App for each hosted organization**, each
+    with its own credentials. A second admin approves the GitHub App, and Observer checks the
+    installation with GitHub first. Scanners still come from their vendors' releases: the hosted
+    copy is not published yet.
+  - **A personal organization sees its machines' Code security state**, with the command to type on
+    the machine. Nothing there changes a machine.
+  - **This machine** (personal organizations) lists what can only be set on the machine itself, with
+    the exact command or what to ask your agent.
+- **Documentation**
+  - New pages: Services, app metrics, logs and runtime metrics, and running an OpenTelemetry
+    Collector beside your app for host metrics and log files. `examples/security/ejs-upgrade` is a
+    small project for trying an upgrade from the finding to a clean scan.
+
+### Changed
+
+- **Code security**
+  - The section is easier to find your way around: assessments have their own tab, findings are
+    grouped by package, and each scan says what ran, what did not and why.
+  - The suggested upgrade is the version that clears every known advisory of the package. A smaller
+    version that fixes only one finding is offered as a choice.
+  - A vulnerable dependency with no fixed version yet no longer stops an agent's commit, push or
+    install. It is counted on its own, as "no fix yet".
+  - 23 code rules were rewritten to report fewer false results. Each rule shows its measured
+    precision, from two independent AI reviewers, or says "not measured": 27 of 107 have a figure.
+    No code rule blocks a commit.
+  - Two dependency scanners run at the same time on Linux when at least 4 GB of memory is
+    free.
+- **Security assessments**
+  - The pen test's instructions ask for a full sweep: list every route, send each one a harmless
+    control request and a test request of each category before going deeper, name the routes not
+    reached, and confirm a weakness with one more harmless step on test accounts only. The agent is
+    also told to leave the app's environment mode (such as `NODE_ENV`) alone. The red team shares
+    the method. A run started before the update keeps the instructions it was given.
+- **Model prices**
+  - On the hosted service a new price list applies by itself, with no approval. On a self-hosted
+    server `[pricing_feed] mode` now defaults to `auto`; set `park` to keep approving each one.
+  - A price you set yourself always wins over the price list, on every machine, managed ones
+    included. An organization's own price wins over the list in the same way.
+  - A personal machine that does not take its organization's prices uses the public price list.
+- **AI apps**
+  - Analytics follows the app you picked: every figure on the page is that app's.
+  - Request names (method, route, database system and operation) no longer need the content
+    permission. Full addresses, query text and headers still do.
+  - Logs may use at most half of the monthly AI apps allowance, so a flood of logs cannot stop
+    traces. Past it the dashboard says "Logs paused" until the next month.
+  - The hosted service keeps logs for 14 days on every plan. Stored spans, logs and metrics now
+    count toward the organization's storage.
+- **Daemon**
+  - Observer uses less CPU and reads less from disk, most of all with many sessions, a large
+    database or a slow disk. It re-reads fewer files and checks fewer rows on each pass. A machine
+    in an organization no longer sends the same summaries again when nothing changed. The scan of
+    a project's AI tool instruction and settings files reads each file once. An idle AI tool that
+    keeps its history in a database is read again when that database changes, not on every pass.
+    The per-minute Fixed check of security findings looks again only at a finding whose file or
+    session changed.
+  - What this trades: a change to an idle AI tool's database is found within 30 seconds instead of
+    about 2. A finding waiting on a test command's result can take up to 15 minutes to read Fixed.
+    An organization server restored from a backup gets a machine's unchanged rows again within 6
+    hours instead of 1, or as soon as the machine restarts.
+  - Usage telemetry is a component of its own (`telemetry`). It stays on by default as before, and a
+    custom build can now leave it out.
+
+### Fixed
+
+- **Code security**
+  - Advisories in a newer format were dropped without a word, so many vulnerable packages read as
+    clean, most of all on Ubuntu. They are read now, and a database Observer still cannot read in
+    full shows as "partly checked".
+  - Ubuntu 26.04 container images were never scanned.
+  - A package two scanners reported was listed twice. It is one finding now, and existing pairs are
+    merged once.
+  - An advisory with no severity label read as medium. It now takes the rating of its CVSS score.
+  - In a project with more than 1,000 open findings, a fixed one past the first 1,000 was never
+    closed or marked Fixed. Every step that closes or checks findings now reads them all.
+  - A finding in a file you deleted never closed. It now closes as "Cleared: file removed" on the
+    next full scan, unless another checkout of the repository still has the file, and it opens
+    again if the file comes back.
+  - Linked git worktrees inside a project, such as `.claude/worktrees/<name>`, were scanned as part
+    of it. They are left out now, their old findings close as "Cleared: in another checkout", and
+    the scan result names the folders it left out. Submodules are still scanned.
+  - A file a scanner could not read counted as checked, and a machine that was never scanned showed
+    a tick.
+  - An assessment that ended with no result only said so. It now opens the recorded session, or the
+    terminal history and the agent when none was recorded, and has Start again.
+  - Importing an assessment's findings while SARIF import was off did nothing. One button now turns
+    it on and imports them.
+  - A security assessment was refused on a machine with the default sandbox network. With
+    bubblewrap, the run now narrows its own box to the model connection, and your setting stays as
+    it is. Other sandbox kinds still refuse and say why.
+  - Findings imported from an assessment all had the same title and a link that did not work.
+- **Package checks**
+  - A name one letter away from a popular package passed with no question when the project's folder
+    was not known.
+  - `observer guard test` and "Test a command" did not run the package checks, so their answer could
+    differ from the real one.
+- **Sandboxes**
+  - A sandbox run in a project with git submodules brought nothing back, on your machine and in a
+    sandbox the organization hosts. A submodule the run itself added or moved is still refused.
+- **Daemon and dashboard**
+  - A model call could be lost when the database was busy, mostly right after a restart. Observer
+    now keeps it and saves it again for up to 10 minutes.
+  - `observer start` said "dashboard ready" when another program held the port. It now names the
+    likely holder and the command to use.
+  - A daemon started with `--no-dashboard` never applied updates or reported its version.
+  - A dashboard link that opens a plain terminal opened an agent instead when plain terminals were
+    switched off.
+  - `observer privacy` counted automatic network calls that a smaller edition does not make.
+- **Model prices**
+  - A model you run yourself, such as `qwen2.5:1.5b-instruct` in Ollama, was priced like the hosted
+    model of the same family. It has no price now unless you set one.
+  - Your own price did not apply to past dates when the built-in list had a dated price.
+- **SDKs** (0.6.0)
+  - A refused admission check showed the SDK's guess. It now shows the server's own reason and the
+    next step.
+  - `admit()` called a machine that serves no admission check and failed on every call.
+  - A refused SDK key on trace export now says so in one line, with where the key came from.
+  - TypeScript: a second copy of `@opentelemetry/api` lost spans silently. The SDK names it now.
+  - Python: a folder named like a library was reported as an installed library.
+  - An app key that is not bound to an app now gets the exact command that binds it, and a refused
+    key request shows the organization's reason.
+
+### Security
+
+- **The local dashboard refuses changes from another account on the same computer** (403
+  `peer_other_account`). Root and the Windows system account still pass. macOS lets a caller through
+  when it cannot read whose it is.
+- **An optional token for programs that change things through the dashboard.** With `[dashboard]
+  require_client_token = true`, a program other than a browser must send the token in
+  `~/.observer/dashboard-client-token`. Off by default. The `observer` command and the VS Code
+  extension send it for you.
+- **An AI agent cannot give your consent in any guard mode.** Commands that record your yes
+  (database and scanner downloads, online checks, guard approvals, settings proposals, telemetry and
+  cloud consents) refuse to run from an agent's process and print the line for you to type.
+- **Guard: an agent that restarts the daemon asks first** in both modes (R-165): `observer restart`,
+  `observer service restart` and the dashboard's restart route.
+- **Guard: starting a pen test's second pass is the person's.** An AI agent's `observer security
+  assess second-pass` and its dashboard route are denied in enforce mode and flagged in observe mode
+  (R-165), as stopping a run is.
+- **AI apps: log messages follow the organization's capture level.** The gateway stored the message
+  at every level. Below `full_redacted` it now keeps only a hash and a length, and at
+  `full_redacted` it removes secrets and personal data such as card numbers and emails. The same
+  goes for exception messages and other free-text fields.
+- **SDKs: with content capture off, spans no longer carry exception messages.** The type and the
+  place in the code stay. In SDK 0.6.0.
+
 ## [1.49.2] - 2026-12-13
 
 Patch release on the `stable` channel (npm dist-tags `latest` and `stable`, PyPI, the VS Code

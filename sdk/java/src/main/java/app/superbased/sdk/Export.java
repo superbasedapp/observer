@@ -44,6 +44,7 @@ final class Export {
     double lastErrorAt;
     long lastLoggedAtMs;
     long unloggedFailures;
+    boolean localhostExport; // an export address in use has the host localhost
 
     synchronized void reset() {
       handedSpans = 0;
@@ -55,6 +56,7 @@ final class Export {
       lastErrorAt = 0;
       lastLoggedAtMs = 0;
       unloggedFailures = 0;
+      localhostExport = false;
     }
 
     long pendingLocked() {
@@ -139,6 +141,22 @@ final class Export {
 
   private static boolean fromSdkExporter() {
     return IN_SDK_EXPORT.get() || Thread.currentThread().getName().startsWith(EXPORT_THREAD_PREFIX);
+  }
+
+  /** Whether this thread runs the SDK's own export (a span, log or metric export). */
+  static boolean inSdkExport() {
+    return fromSdkExporter();
+  }
+
+  /** Run {@code r} marked as the SDK's own export on this thread. */
+  static void markedExport(Runnable r) {
+    boolean was = IN_SDK_EXPORT.get();
+    IN_SDK_EXPORT.set(Boolean.TRUE);
+    try {
+      r.run();
+    } finally {
+      IN_SDK_EXPORT.set(was);
+    }
   }
 
   private static final Object LOG_LOCK = new Object();
@@ -238,15 +256,21 @@ final class Export {
     private final SpanExporter inner;
     private final SwitchableProcessor owner;
     private final String dest; // the destination it exports to: local or online
+    private final String keySource; // where the online key came from, for a 401's line
 
     CountingExporter(SpanExporter inner, SwitchableProcessor owner) {
-      this(inner, owner, "");
+      this(inner, owner, "", "");
     }
 
     CountingExporter(SpanExporter inner, SwitchableProcessor owner, String dest) {
+      this(inner, owner, dest, "");
+    }
+
+    CountingExporter(SpanExporter inner, SwitchableProcessor owner, String dest, String keySource) {
       this.inner = inner;
       this.owner = owner;
       this.dest = dest == null ? "" : dest;
+      this.keySource = keySource == null ? "" : keySource;
     }
 
     @Override
@@ -273,6 +297,9 @@ final class Export {
             PlanRefusalException refusal = null;
             if (!done.isSuccess()) {
               refusal = exportRefusal(done.getFailureThrowable());
+              if ("online".equals(dest) && exportStatus(done.getFailureThrowable()) == 401) {
+                STATS.noteError(unauthorizedText(keySource));
+              }
             }
             counted(done.isSuccess(), n);
             FirstTrace.note(dest, out, done.isSuccess(), refusal);
@@ -332,6 +359,39 @@ final class Export {
    */
   static boolean noteExportRefusal(Throwable failure) {
     return exportRefusal(failure) != null;
+  }
+
+  private static final String FIX_ORG_KEY = "check that it is a current key of this organization";
+
+  /**
+   * What a 401 from the organization's trace export says, by where the SDK key came from (the
+   * plan's credential_source), instead of only the exporter's own error (review AE-13); contract
+   * export_unauthorized. The other SDKs have the same table.
+   */
+  static final Map<String, String> UNAUTHORIZED =
+      Map.of(
+          "argument", "the key came from the app's init options: " + FIX_ORG_KEY,
+          "env", "the key came from the environment (SUPERBASED_API_KEY): " + FIX_ORG_KEY,
+          "file", "the key came from this machine's sign-in file: sign in again with `observer sdk sign-in`",
+          "sdk_file",
+              "the key came from the SDK key file: run `uvx superbased-sdk setup --online --replace` "
+                  + "(or `npx @superbased/sdk setup --online --replace`)",
+          "", "no key was sent: set SUPERBASED_API_KEY, or sign in with `observer sdk sign-in`");
+
+  /** The one line a 401 from the organization's trace export reads as. */
+  static String unauthorizedText(String keySource) {
+    String why = UNAUTHORIZED.get(keySource == null ? "" : keySource);
+    return "the organization refused the SDK key (HTTP 401); " + (why == null ? UNAUTHORIZED.get("") : why);
+  }
+
+  /** A failed export's HTTP status, read as {@link #exportRefusal} reads it; 0 when there is none. */
+  static int exportStatus(Throwable failure) {
+    try {
+      Object status = invokePublic(invokePublic(failure, "getResponse"), "statusCode");
+      return status instanceof Integer ? (Integer) status : 0;
+    } catch (ReflectiveOperationException | RuntimeException e) {
+      return 0;
+    }
   }
 
   /** {@link #noteExportRefusal}'s refusal (noted the same way), or null when the failure is not one. */
@@ -590,6 +650,27 @@ final class Export {
     }
   }
 
+  /** Contract export_timeout_text: what a timed-out flush or shutdown adds. */
+  static final String TIMEOUT_SETTING_TEXT = "; raise shutdownTimeout (SUPERBASED_SHUTDOWN_TIMEOUT_MS) for a longer wait";
+
+  static final String TIMEOUT_LOCALHOST_TEXT =
+      "; an export address names localhost, which can try ::1 first and wait there "
+          + "(about 2 s a connection on Windows when nothing listens on ::1): use 127.0.0.1";
+
+  /**
+   * init()'s exporters: remembers whether one of them names localhost, for the
+   * timed-out line (only an organization address can by then).
+   */
+  static void noteExportAddresses(Collection<String> urls) {
+    boolean found = false;
+    for (String u : urls) {
+      found = found || "localhost".equals(Http.urlHost(u));
+    }
+    synchronized (STATS) {
+      STATS.localhostExport = found;
+    }
+  }
+
   /** A flush or shutdown ran out of time: the unresolved spans are written off as dropped. */
   static void noteTimeout(String op, Duration timeout) {
     synchronized (STATS) {
@@ -605,6 +686,8 @@ final class Export {
               + "s with "
               + pending
               + " span(s) not exported"
+              + TIMEOUT_SETTING_TEXT
+              + (STATS.localhostExport ? TIMEOUT_LOCALHOST_TEXT : "")
               + (STATS.lastError.isEmpty() ? "" : "; exporter: " + STATS.lastError);
       STATS.lastError = Util.head(msg, 500);
       STATS.lastErrorAt = System.currentTimeMillis() / 1000.0;

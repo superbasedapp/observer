@@ -27,3 +27,93 @@ rules:
       - pattern-not-inside: |
           if ($COND) { ... }
       - pattern-not-inside: "$COND ? $A : $B"
+      # Not after an early return or throw on an opt-in condition (the
+      # setting is reached only when the user asked for it). The second
+      # branch keeps a sink after any other early exit (a missing argument,
+      # an error): its condition text contains none of verify, insecure,
+      # skip, debug, allow, unsafe (any case), one generated lookahead-free
+      # regex per word (the pack validator compiles every regex as Go RE2).
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: '{..., rejectUnauthorized: false, ...}'
+                  - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+                  - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+                  - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = 0
+                  - pattern: '{..., strictSSL: false, ...}'
+                  - pattern: '{..., checkServerIdentity: () => undefined, ...}'
+              - pattern-not-inside: |
+                  if ($GUARD) { ... return; }
+                  ...
+              - pattern-not-inside: |
+                  if ($GUARD) { ... return $R; }
+                  ...
+              - pattern-not-inside: |
+                  if ($GUARD) { ... throw $E; }
+                  ...
+              - pattern-not-inside: |
+                  if ($GUARD) return;
+                  ...
+              - pattern-not-inside: |
+                  if ($GUARD) return $R;
+                  ...
+          - patterns:
+              - pattern-either:
+                  - pattern: '{..., rejectUnauthorized: false, ...}'
+                  - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+                  - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+                  - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = 0
+                  - pattern: '{..., strictSSL: false, ...}'
+                  - pattern: '{..., checkServerIdentity: () => undefined, ...}'
+              - pattern-either:
+                  - pattern-inside: |
+                      if ($GUARD) { ... return; }
+                      ...
+                  - pattern-inside: |
+                      if ($GUARD) { ... return $R; }
+                      ...
+                  - pattern-inside: |
+                      if ($GUARD) { ... throw $E; }
+                      ...
+                  - pattern-inside: |
+                      if ($GUARD) return;
+                      ...
+                  - pattern-inside: |
+                      if ($GUARD) return $R;
+                      ...
+              - metavariable-regex:
+                  metavariable: $GUARD
+                  regex: '^(?:(?:[^vV]|[vV](?:(?:[vV]|[eE](?:[vV]|[rR](?:[vV]|[iI](?:[vV]|[fF][vV])))))*(?:[^eEvV]|[eE](?:[^rRvV]|[rR](?:[^iIvV]|[iI](?:[^fFvV]|[fF][^vVyY]))))))*(?:|[vV](?:(?:[vV]|[eE](?:[vV]|[rR](?:[vV]|[iI](?:[vV]|[fF][vV])))))*(?:|[eE](?:|[rR](?:|[iI](?:|[fF])))))\z'
+              - metavariable-regex:
+                  metavariable: $GUARD
+                  regex: '^(?:(?:[^iI]|[iI](?:(?:[iI]|[nN](?:[iI]|[sS](?:[iI]|[eE](?:[iI]|[cC](?:[iI]|[uU](?:[iI]|[rR][iI])))))))*(?:[^iInN]|[nN](?:[^iIsS]|[sS](?:[^eEiI]|[eE](?:[^cCiI]|[cC](?:[^iIuU]|[uU](?:[^iIrR]|[rR][^eEiI]))))))))*(?:|[iI](?:(?:[iI]|[nN](?:[iI]|[sS](?:[iI]|[eE](?:[iI]|[cC](?:[iI]|[uU](?:[iI]|[rR][iI])))))))*(?:|[nN](?:|[sS](?:|[eE](?:|[cC](?:|[uU](?:|[rR])))))))\z'
+              - metavariable-regex:
+                  metavariable: $GUARD
+                  regex: '^(?:(?:[^sS]|[sS](?:(?:[sS]|[kK](?:[sS]|[iI][sS])))*(?:[^kKsS]|[kK](?:[^iIsS]|[iI][^pPsS]))))*(?:|[sS](?:(?:[sS]|[kK](?:[sS]|[iI][sS])))*(?:|[kK](?:|[iI])))\z'
+              - metavariable-regex:
+                  metavariable: $GUARD
+                  regex: '^(?:(?:[^dD]|[dD](?:(?:[dD]|[eE](?:[dD]|[bB](?:[dD]|[uU][dD]))))*(?:[^dDeE]|[eE](?:[^bBdD]|[bB](?:[^dDuU]|[uU][^dDgG])))))*(?:|[dD](?:(?:[dD]|[eE](?:[dD]|[bB](?:[dD]|[uU][dD]))))*(?:|[eE](?:|[bB](?:|[uU]))))\z'
+              - metavariable-regex:
+                  metavariable: $GUARD
+                  regex: '^(?:(?:[^aA]|[aA](?:(?:[aA]|[lL](?:[aA]|[lL](?:[aA]|[oO][aA]))))*(?:[^aAlL]|[lL](?:[^aAlL]|[lL](?:[^aAoO]|[oO][^aAwW])))))*(?:|[aA](?:(?:[aA]|[lL](?:[aA]|[lL](?:[aA]|[oO][aA]))))*(?:|[lL](?:|[lL](?:|[oO]))))\z'
+              - metavariable-regex:
+                  metavariable: $GUARD
+                  regex: '^(?:(?:[^uU]|[uU](?:[nN](?:[sS](?:[aA](?:[fF][uU]|[uU])|[uU])|[uU])|[uU])*(?:[^nNuU]|[nN](?:[^sSuU]|[sS](?:[^aAuU]|[aA](?:[^fFuU]|[fF][^eEuU]))))))*(?:|[uU](?:[nN](?:[sS](?:[aA](?:[fF][uU]|[uU])|[uU])|[uU])|[uU])*(?:|[nN](?:|[sS](?:|[aA](?:|[fF])))))\z'
+      # Not the options of a CONNECT request to a proxy: the tunnel carries
+      # its own end-to-end TLS. It stays a finding when the request sends
+      # proxy credentials, which an impostor proxy would read.
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: '{..., rejectUnauthorized: false, ...}'
+                  - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"
+                  - pattern: process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
+                  - pattern: process.env.NODE_TLS_REJECT_UNAUTHORIZED = 0
+                  - pattern: '{..., strictSSL: false, ...}'
+                  - pattern: '{..., checkServerIdentity: () => undefined, ...}'
+              - pattern-not: '{..., method: "CONNECT", ...}'
+          - patterns:
+              - pattern: '{..., method: "CONNECT", ...}'
+              - pattern-either:
+                  - pattern: '{..., headers: {..., "Proxy-Authorization": $PROXYAUTH, ...}, ...}'
+                  - pattern: '{..., headers: {..., "proxy-authorization": $PROXYAUTH, ...}, ...}'

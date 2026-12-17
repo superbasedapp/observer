@@ -24,6 +24,8 @@ import { ElementMatrix } from "@/components/secassess/ElementMatrix";
 import { ExportMenu, exportItems } from "@/components/secassess/ExportMenu";
 import { fmtDateTime } from "@/lib/format";
 import { FINDING_BATCH, FINDING_COLUMN_WIDTHS, FindingBody, FindingEvidence, FindingList, ProbeCard } from "@/components/secassess/FindingEvidence";
+import { AssessReplayContext, type AssessReplayContextValue } from "@/components/secassess/AssessReplay";
+import { AssessRetestContext, type AssessRetestContextValue } from "@/components/secassess/AssessRetestLabel";
 import { FlowTable } from "@/components/secassess/FlowTable";
 import { LimitsStrip } from "@/components/secassess/LimitsStrip";
 import { SecAssessCard } from "@/components/secassess/SecAssessCard";
@@ -473,6 +475,27 @@ test("Overview: the agent's summary, the band counts, the coverage line, scope, 
   assert.match(html, /aria-label="Compare with an earlier run"/);
   assert.match(html, /data-testid="assess-since-select"/);
   assert.doesNotMatch(html, /data-testid="assess-model-reading"/);
+});
+
+test("Overview: the models that did the work are named, and a provider fallback is a warning, not a footnote", async () => {
+  const r = run({ id: "tm-model-use" });
+  const report = {
+    ...FIXTURE_TM.record.result.report,
+    model_use: { models: [{ model: "opus-4-8", turns: 35 }], effort: "medium", stops: 1, fallback: { from: "opus-5-5", to: "opus-4-8", why: "provider_refusal" } },
+  };
+  await seed(r.id, { ...FIXTURE_TM, record: { ...FIXTURE_TM.record, result: { ...FIXTURE_TM.record.result, report } } });
+  const html = view(r, { initialTab: "overview" });
+  const use = text(between(html, 'data-testid="assess-model-use"', 'data-testid="assess-since-control"'));
+  assert.match(use, /opus-4-8 \(35 turns\)/);
+  assert.match(use, /Effort level recorded most often: medium\./);
+  assert.match(html, /data-testid="assess-model-fallback"/);
+  assert.match(use, /The provider's safeguards replaced opus-5-5 with opus-4-8/);
+  // A run with no record says nothing about a fallback either way.
+  const r2 = run({ id: "tm-no-model-use" });
+  await seed(r2.id, FIXTURE_TM);
+  const plain = view(r2, { initialTab: "overview" });
+  assert.doesNotMatch(plain, /data-testid="assess-model-use"/);
+  assert.doesNotMatch(text(plain), /no fallback|not replaced/i);
 });
 
 test("Overview: a model with nothing in it carries the reading sentence", async () => {
@@ -1875,7 +1898,7 @@ test("Evidence: a matching finding opens to its attack and control requests, as 
   assert.ok(p3.includes(`Category: Input validation · Account: user-a · Logged ${fmtDateTime("2026-11-14T10:31:44Z")}`));
   assert.ok(!p3.includes("2026-11-14T10:31:44Z"), "the probe time is formatted, never a raw ISO string");
   assert.match(p3, /The agent's note: term that closes the quote/);
-  assert.match(p3, /first 1 KiB of the response, secrets Observer recognised hidden \(65536 bytes read; the response was longer than the helper reads\)/);
+  assert.match(p3, /first 1 KiB of the response, secrets Observer recognised hidden \(65536 bytes read; the response reached the helper's read limit and only its start is kept here\)/);
   assert.match(p3, /Authorization: \[REDACTED\]/);
   assert.match(p3, /"total":412/);
   const p4 = text(between(d, 'data-probe-id="p4"', "Reproduction"));
@@ -1932,6 +1955,52 @@ test("Evidence: a finding that cites a request not in the log says so, and one i
   assert.match(p5, /Attack request p5 Refused/);
   assert.match(p5, /Refused by the helper\. The address was not the target's host and port, and the helper sends to the target only\. The request never reached the target\./);
   assert.match(text(f4), /A request the finding cites was refused by the helper, so it never reached the target\./);
+});
+
+/** A finding of the evidence fixture read as not supported: its attack answer is in the log and does not meet its own condition. */
+const UNSUPPORTED_F = { ...EV_PT.findings![0], evidence_state: "unsupported" as const, evidence_reason: "condition_not_met" };
+
+/** The two contexts a finding body reads, with what a run offers filled in. */
+function withNext(el: ReactElement, replay: Partial<AssessReplayContextValue>, retest: Partial<AssessRetestContextValue>): string {
+  const rc: AssessReplayContextValue = { runId: "run-1", enabled: false, byFinding: new Map(), closes: new Map(), anyRunning: false, reload: () => undefined, ...replay };
+  const tc: AssessRetestContextValue = { byFinding: new Map(), canOpen: () => false, ...retest };
+  return render(
+    <AssessReplayContext.Provider value={rc}>
+      <AssessRetestContext.Provider value={tc}>{el}</AssessRetestContext.Provider>
+    </AssessReplayContext.Provider>,
+  );
+}
+
+test("Evidence: a finding the log does not support is kept and marked Not supported, with its reason, the answers it cites and a way on, never a bare label", () => {
+  const body = <FindingBody f={UNSUPPORTED_F} probes={EV_PROBES} probeLog={FIXTURE_PT_EVIDENCE.probe_log} evidence={EV_REPORT.evidence} />;
+  const html = withNext(body, { enabled: true }, { retestOffered: true });
+  const t = text(html);
+  assert.match(t, /Observer's evidence Not supported The logged attack response does not meet the finding's condition\./);
+  assert.match(t, /The finding is kept and marked not supported, with the answers it cites shown below\./);
+  // The cited answers are still on the page.
+  assert.equal(testIds(html, "assess-probe"), 2);
+  // The way on: the Replay block below sends its stored request again.
+  assert.match(text(between(html, 'data-testid="assess-finding-unsupported-next"', "</div>")), /Next step The Replay block below sends this finding's stored request again/);
+  assert.doesNotMatch(html, /assess-finding-run-again/);
+  assert.doesNotMatch(t, BANNED, t.match(BANNED)?.[0] ?? "");
+  // No replay but a retest: it points at Retest findings. Neither: it says so and names the way on.
+  assert.match(text(between(withNext(body, {}, { retestOffered: true }), 'data-testid="assess-finding-unsupported-next"', "</div>")), /Use Retest findings above/);
+  assert.match(text(between(withNext(body, {}, {}), 'data-testid="assess-finding-unsupported-next"', "</div>")), /Start a new penetration test to look at it again\./);
+  // A run Observer made itself carries the one button, and it asks to run the test again.
+  const own = withNext(body, { maker: "observer", onRunAgain: () => undefined }, {});
+  assert.match(text(between(own, 'data-testid="assess-finding-unsupported-next"', "</div>")), /Run this test again/);
+  assert.match(own, /data-testid="assess-finding-run-again"/);
+  // A logged finding has no such block.
+  assert.doesNotMatch(withNext(<FindingBody f={EV_PT.findings![0]} probes={EV_PROBES} probeLog={FIXTURE_PT_EVIDENCE.probe_log} />, { enabled: true }, {}), /assess-finding-unsupported-next/);
+});
+
+test("Evidence: the findings table counts a not supported finding on its own, in its row, the filter and the one line above the table", () => {
+  const findings = [EV_PT.findings![0], { ...UNSUPPORTED_F, id: "F-9" }];
+  const ev: EvidenceReport = { ...(EV_REPORT.evidence as EvidenceReport), logged: 1, unlogged: 0, unsupported: 1, not_started: 0 };
+  const html = render(<FindingList findings={findings} vocab={FIXTURE_VOCAB} evidence={ev} />);
+  assert.match(rowText(html, "F-9"), /Not supported/);
+  assert.match(between(html, 'aria-label="Filter findings by evidence"', "</select>"), /Not supported \(1\)/);
+  assert.match(text(html), /1 not supported by the log/);
 });
 
 test("Evidence: a run with no log, or no answer member for it, draws no request cards and no line of not in the log", () => {

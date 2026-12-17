@@ -4,11 +4,14 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"io"
 
 	"github.com/spf13/cobra"
 
 	"github.com/marmutapp/superbased-observer/internal/components"
+	"github.com/marmutapp/superbased-observer/internal/config"
 )
 
 // pricing_omit.go stands in for pricing.go and pricingautosync.go in a build
@@ -28,3 +31,12 @@ func newPricingCmd() *cobra.Command {
 
 // runPricingAutoSyncFromConfig starts no poller.
 func runPricingAutoSyncFromConfig(context.Context, io.Writer, io.Writer, string) {}
+
+// priceListFetchable: this build cannot fetch the public price list, so no
+// surface offers Check now.
+const priceListFetchable = false
+
+// pricingCheckNow refuses: the price-list client is not in this build.
+func pricingCheckNow(context.Context, config.Config, *sql.DB) (string, error) {
+	return "", errors.New("checking the public price list is not in this build")
+}

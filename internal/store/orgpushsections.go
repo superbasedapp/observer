@@ -67,6 +67,14 @@ func (s *Store) composeEnvelopeSections(ctx context.Context, batch *PushBatch, b
 	if batch.ComponentPosture != nil {
 		budget.est += jsonSize(batch.ComponentPosture)
 	}
+	// The settings snapshot (headless plan O2): allow-listed bools and
+	// closed enums only, composed through the func seam in
+	// settingssnapshot.go; configuration metadata, so it ships in every
+	// share mode. Attached only when it changed or is due for a resend.
+	batch.SettingsSnapshot = s.composeSettingsSnapshot()
+	if batch.SettingsSnapshot != nil {
+		budget.est += jsonSize(batch.SettingsSnapshot)
+	}
 
 	// The org AI tool policy state (adapter config P7): a managed node's
 	// applied state, composed through the func seam in agentconfigorg.go so

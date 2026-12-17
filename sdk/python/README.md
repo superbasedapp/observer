@@ -70,6 +70,14 @@ pip install "superbased-sdk[openai]"  # also [anthropic], [langchain] (LangGraph
                                       # [bedrock], [llama-index], [crewai], [pydantic-ai], [openai-agents], [all]
 ```
 
+Runtime metrics (CPU, memory, threads, open files, garbage collection) need
+the `apm` extra, on Python 3.10 or later. `[all]` does not include it. Logs
+and exceptions need no extra.
+
+```bash
+pip install "superbased-sdk[apm]"
+```
+
 ## Quick start
 
 ```python
@@ -113,6 +121,7 @@ receives spans on `127.0.0.1:4318`, the SDK's default.
 | Experiments | `run_experiment`, `async_run_experiment`, `get_dataset`, `Evaluation` |
 | Prompts | `get_prompt`, `async_get_prompt`, `Prompt.compile` |
 | Admission | `admit` |
+| Logs and metrics | `init(logs=..., metrics=...)`: your `logging` records, uncaught exceptions and runtime metrics, sent to your organization's gateway (see below) |
 | Cost | `get_trace_cost`, `async_get_trace_cost` (each span's `cost_source`: gateway exact, proxy exact, computed, reported or unpriced) |
 | AI gateway | `openai_client`, `anthropic_client`, `gateway_base_url`, `gateway_endpoint`, `gateway_key` (point a model client at the AI gateway; see below); `parse_gateway_refusal`, `gateway_refusal`, `GatewayRefusalError`; `gateway_event_hooks`, `async_gateway_event_hooks`, `GatewayAuth`, `gateway_headers`, `stamp_gateway_request_id` (send the app's end user, service and trace context to the AI gateway, and record its request id) |
 
@@ -120,7 +129,11 @@ Nothing on the tracing path raises into your app: export failures are counted
 (`sb.diagnostics()`) and summarized in at most one `superbased_sdk` log line a
 minute. Content (prompts, responses, tool arguments) is captured by default;
 `mask=` rewrites it before it leaves the process and `capture_content=False`
-drops it.
+drops it. With content off, span errors go without their text too: an
+exception keeps its type, an ERROR status's description becomes that type
+(even one your code set), and a stack trace goes without messages or not at
+all ([details](https://superbased.app/docs/sdk/python/tracing#errors-with-content-off)).
+`mask` never sees exception text.
 
 ## Sandboxes for your app
 
@@ -168,6 +181,13 @@ in the environment. `sb.settings()` returns what was resolved;
 | `gateway_request_id` (stamp the AI gateway's `X-SBO-Request-Id` on the span that made the call) | `SUPERBASED_GATEWAY_REQUEST_ID` | on |
 | `quiet` (keep exporter warnings out of your logs) | `SUPERBASED_QUIET` | on |
 | `console` (also print spans) | `SUPERBASED_CONSOLE` | off |
+| `logs` (`off`, `errors`, `trace`, `all`) | `SUPERBASED_LOGS` | `off` |
+| `log_level` (`TRACE` ... `FATAL`) | `SUPERBASED_LOG_LEVEL` | the mode's: `ERROR` for `errors`, `INFO` for `trace`, `WARN` for `all` |
+| `log_rate` (records a minute, bursts to twice that; a fifth of the burst is kept for ERROR and above) | `SUPERBASED_LOG_RATE` | 100 |
+| `log_body_max_chars` (256 to 8000) | `SUPERBASED_LOG_BODY_MAX_CHARS` | 4096 |
+| `log_attributes` (send `extra` fields; never with `capture_content=False`) | `SUPERBASED_LOG_ATTRIBUTES` | off |
+| `metrics` (`off`, `runtime`; needs `[apm]`) | `SUPERBASED_METRICS` | `off` |
+| `metrics_interval` (10 to 600 s) | `SUPERBASED_METRICS_INTERVAL_MS` | 60 s |
 | `should_export(span) -> bool`, `mask(value, key) -> value` | code only | none |
 | `exporter`, `tracer_provider` | code only | OTLP/HTTP; the global provider |
 
@@ -176,6 +196,19 @@ in the environment. `sb.settings()` returns what was resolved;
 (`SUPERBASED_ADMISSION_FAIL_CLOSED`, off). Without them it follows the
 destination: the gateway for `online` / `both`, else this machine. Re-recording
 the instrumentation fixtures uses `SUPERBASED_RECORD_FIXTURES=1` (tests only).
+
+### Logs, exceptions and runtime metrics
+
+Off by default. With `logs=` on, `init()` reads each record that reaches the
+root `logging` logger, without adding a handler there, and catches uncaught
+exceptions (`sys.excepthook`, `threading.excepthook`); your own logging
+setup, handlers and hooks keep working as before. With
+`metrics="runtime"` and the `apm` extra, it sends a few process metrics every
+minute. All of it goes only to your organization's gateway (destination
+`online` or `both`). The root logger passes `WARNING` and above unless your
+app lowers it, so set your level for `trace` mode's `INFO` records. See
+[Logs, exceptions and runtime metrics](https://github.com/superbasedapp/observer/blob/main/docs/sdk/logs-and-metrics.md)
+and the [Python details](https://github.com/superbasedapp/observer/blob/main/docs/sdk/python/logs-and-metrics.md).
 
 ### The SDK-held key file
 
@@ -296,6 +329,17 @@ key, and `init()` raises with the next step. The route is logged once
 (`superbased: admission route in-sdk (sdk_file)`, then ` - policy v12` once a
 policy applies) and stamped on every verdict span (`sbo.admission.route`,
 `sbo.admission.route_source`, `sbo.admission.policy_version`).
+
+A machine whose Observer serves no admission check (started with
+`--no-dashboard`, or not running) is found out when `init()` asks the machine:
+it logs once `superbased: admission route edge asks this machine, but ...`
+with the fix, and while nothing answers there the `edge` route, and the
+machine half of `both`, makes no call. The verdict is allowed (denied with fail-closed),
+`degraded` is `admission-unavailable`, with no HTTP status, and the reason
+says why. Start Observer with its dashboard (`observer start`): `admit()`
+asks the machine again in the background, at most every 30 seconds and never
+on the call's path, and uses its check once it answers, so the app needs no
+restart. Or use the `org` route with an SDK key.
 
 `setup` binds the key it mints to your app, and writes `admission_route=in-sdk`,
 the organization's key pin (`policy_key_pin=`), its id (`org_id=`) and the app
@@ -450,6 +494,46 @@ telemetry superbased emitted itself, and a resource carrying it is dropped at
 ingestion.
 
 ## Changelog
+
+### Unreleased
+
+- **`localhost` on this machine is sent to `127.0.0.1`.** The machine copy's
+  address and the dashboard address no longer wait on `::1` first, which
+  cost about 2 seconds a connection on Windows and could lose a short
+  script's spans and logs. A timed-out flush or shutdown now names
+  `shutdown_timeout` and, when the organization's address names
+  `localhost`, suggests `127.0.0.1`.
+- **A folder named like a library is not the library.** A directory beside
+  the app named `openai`, `anthropic` or `agents` (no `__init__.py`) no
+  longer makes `init()` report that library as installed, warn that its
+  calls are not recorded, or list it in `diagnostics()` as pending.
+- **Span errors with content off.** With `capture_content=False`, exported
+  spans no longer carry error text, an instrumentor's spans included. An
+  `exception` event keeps `exception.type` and `exception.escaped` and loses
+  `exception.message`. The stack trace of an error the SDK records itself
+  goes without messages; one another library recorded is left out. An ERROR
+  status's description becomes the exception's type (else `error.type`, else
+  empty), and that includes a description your own code set. Attributes
+  holding error text, such as `error.message`, are dropped. An experiment
+  item's error is posted as its type alone; `result.items` keeps the
+  message. If you read status descriptions from exported spans with content
+  off, expect the type where the message was. With content on nothing
+  changes.
+- **Logs, exceptions and runtime metrics** (all off by default): `logs=`
+  (`off`, `errors`, `trace`, `all`), `log_level`, `log_rate`,
+  `log_body_max_chars`, `log_attributes`, `metrics="runtime"` and
+  `metrics_interval`, each with its `SUPERBASED_*` variable. Your `logging`
+  records go to the gateway's logs endpoint with the trace and span they were
+  written in; uncaught exceptions are recorded before the previous hook runs.
+  A 403 turns logs off for the process; the plan's logs cap pauses them
+  ("Logs paused") until it resets. Traces are not affected by either.
+- **The `apm` extra** (`pip install "superbased-sdk[apm]"`, Python 3.10 or
+  later) adds runtime metrics. The core install gains no dependency.
+- `diagnostics()` gains `collectors`, `logs`, `logs_source`, `log_floor`,
+  `metrics`, `metrics_source`, `logs_exported`, `logs_dropped`,
+  `logs_failed_exports`, `metrics_exports` and `metrics_failed_exports`.
+- `flush()` and `shutdown()` also send queued log records and metrics, within
+  the same `shutdown_timeout`.
 
 ### 0.2.0
 

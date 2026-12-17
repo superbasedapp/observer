@@ -711,8 +711,13 @@ def _run_item(task: Callable[..., Any], evaluators: Sequence[Any], it: Mapping[s
                 try:
                     from opentelemetry.trace import Status, StatusCode
 
-                    sp.record_exception(exc)
-                    sp.set_status(Status(StatusCode.ERROR, res.error))
+                    from . import _CAPTURE_CONTENT, _pipeline
+
+                    if _CAPTURE_CONTENT:
+                        sp.record_exception(exc)
+                        sp.set_status(Status(StatusCode.ERROR, res.error))
+                    else:  # the span never holds the message (SDKLOG-5)
+                        _pipeline.record_exception_without_content(sp, exc)
                 except Exception:  # noqa: BLE001
                     pass
     finally:
@@ -748,7 +753,9 @@ def _result_row(item_id: str, res: ItemResult) -> Dict[str, Any]:
     if res.trace_id:
         row["trace_id"] = res.trace_id
     if res.error:
-        row["error"] = res.error
+        # With capture_content off the server gets the error's type alone
+        # (res.error is "Type: message"); the caller's result keeps all of it.
+        row["error"] = res.error if _CAPTURE_CONTENT else res.error.split(": ", 1)[0]
     elif _CAPTURE_CONTENT and res.output is not None:
         row["output"] = res.output if isinstance(res.output, str) else json.dumps(res.output, ensure_ascii=False, default=str)
     scores = []

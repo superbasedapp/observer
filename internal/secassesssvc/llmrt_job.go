@@ -623,7 +623,7 @@ func FinishLLMRT(ctx context.Context, d LLMRTDeps, projectRoot string, run Run, 
 	file, merr := secassess.LLMRTMarshalFile(doc)
 	var werr error
 	if merr == nil && projectRoot != "" {
-		_, werr = WriteRunnerFiles(projectRoot, run.ID, file, []byte(secassess.LLMRTReportMarkdown(doc, d.Redact)))
+		_, werr = WriteRunnerFiles(projectRoot, run.ID, file, []byte(secassess.LLMRTReportMarkdownFor(doc, d.Redact, run.LLMEdition())))
 	} else if merr == nil {
 		werr = ErrAbsent // the project's folder is gone: the record still ends
 	}
@@ -676,8 +676,8 @@ func RestartLLMRT(ctx context.Context, d LLMRTDeps, rootOf func(Run) string, now
 	for _, r := range d.Runs.All() {
 		// A run another process still owns is that process's to finish: its job is
 		// going, only not in this process.
-		if !r.Runner.Running() || d.runLive(r) {
-			continue
+		if !r.Runner.Running() || d.runLive(r) || r.Kind == string(secassess.APIAccessTest) {
+			continue // an API access test is finished by RestartAPITest
 		}
 		attempts, _ := ReadAttempts(d.Runs.Side(), r.ID)
 		root := ""

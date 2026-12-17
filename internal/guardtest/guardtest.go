@@ -1,6 +1,7 @@
 package guardtest
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -90,11 +91,28 @@ type Result struct {
 // change this event's decision.
 func (r Result) ModeChangesVerdict() bool { return r.EnforceVerdict.Decision != r.Verdict.Decision }
 
+// Extras are what the hook adds to the configured guard, so a dry run
+// answers as the hook would (lane sec-install-gate item 3): the module rule
+// packs the hook composes, and the step that stamps the facts those rules
+// read (Event.Security; for the install gate, the package checks against
+// the node's package index). The cmd layer builds them; the zero value adds
+// nothing (the dry run then sees only the configured rules).
+type Extras struct {
+	PackRules []policy.Rule
+	// Enrich stamps ev's facts in place. It must not change any state: a
+	// dry run executes and records nothing.
+	Enrich func(ctx context.Context, ev *policy.Event)
+}
+
 // Run evaluates ev with two fresh engines over cfg: one in the configured
-// mode, one in enforce. roots is the known-project set (R-151's reference);
-// nil leaves it empty, as the CLI always has.
-func Run(cfg config.GuardConfig, home string, roots []string, ev policy.Event) (Result, error) {
-	g, err := guard.New(guard.Options{Config: cfg, Home: home, KnownProjectRoots: roots})
+// mode, one in enforce, both with x's pack rules and ev enriched once by
+// x.Enrich. roots is the known-project set (R-151's reference); nil leaves
+// it empty, as the CLI always has.
+func Run(ctx context.Context, cfg config.GuardConfig, home string, roots []string, ev policy.Event, x Extras) (Result, error) {
+	if x.Enrich != nil {
+		x.Enrich(ctx, &ev)
+	}
+	g, err := guard.New(guard.Options{Config: cfg, Home: home, KnownProjectRoots: roots, PackRules: x.PackRules})
 	if err != nil {
 		return Result{}, fmt.Errorf("construct guard: %w", err)
 	}
@@ -104,7 +122,7 @@ func Run(cfg config.GuardConfig, home string, roots []string, ev policy.Event) (
 	}
 	enforceCfg := cfg
 	enforceCfg.Mode = "enforce"
-	eg, err := guard.New(guard.Options{Config: enforceCfg, Home: home, KnownProjectRoots: roots})
+	eg, err := guard.New(guard.Options{Config: enforceCfg, Home: home, KnownProjectRoots: roots, PackRules: x.PackRules})
 	if err != nil {
 		return Result{}, fmt.Errorf("construct enforce-mode guard: %w", err)
 	}

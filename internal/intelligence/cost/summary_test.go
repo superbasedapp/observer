@@ -302,6 +302,37 @@ func TestSummary_PricingSource(t *testing.T) {
 	}
 }
 
+// TestSummary_EstimatedFrom (lane L-495 part 7): a per-model row priced from
+// a similar model's row names that model; a row priced by its own row, and a
+// model with no price, carry no estimate.
+func TestSummary_EstimatedFrom(t *testing.T) {
+	database := openTestDB(t)
+	now := time.Now().UTC()
+	exact := seedSession(t, database, "/repo/p", "sess-exact", "claude-code")
+	insertAPITurn(t, database, exact, now, "claude-sonnet-4-20250514", 1_000, 0)
+	insertAPITurn(t, database, exact, now, "claude-opus-4-99", 1_000, 0)
+	insertAPITurn(t, database, exact, now, "qwen2.5:1.5b-instruct", 1_000, 0)
+
+	e := NewEngine(config.IntelligenceConfig{})
+	got, err := e.Summary(context.Background(), database, Options{GroupBy: GroupByModel, Source: SourceProxy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]Row{}
+	for _, r := range got.Rows {
+		by[r.Key] = r
+	}
+	if r := by["claude-opus-4-99"]; r.EstimatedFrom["claude-opus-4-99"] != "claude-opus-4" {
+		t.Errorf("family row estimated_from = %v, want claude-opus-4", r.EstimatedFrom)
+	}
+	if r := by["claude-sonnet-4-20250514"]; len(r.EstimatedFrom) != 0 {
+		t.Errorf("exact row estimated_from = %v, want none", r.EstimatedFrom)
+	}
+	if r := by["qwen2.5:1.5b-instruct"]; len(r.EstimatedFrom) != 0 || r.PricingSource != "miss" || r.CostUSD != 0 {
+		t.Errorf("local tag row = %+v, want unpriced with no estimate", r)
+	}
+}
+
 // TestSummary_CursorGrokAliasCost pins the dashboard cost-summary path for
 // the live Cursor hook model shape. The row must use the explicit Cursor
 // pricing entry, include cached-input tokens, and retain a non-zero cost.

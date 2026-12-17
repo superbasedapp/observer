@@ -744,7 +744,7 @@ func TestRenderMarkdownReproductionRequestForms(t *testing.T) {
 		})
 	}
 	var w mdWriter
-	mdPTRepro(&w, []PTRepro{{Step: "Try it", Request: &PTRequest{Method: "POST", Path: "/x", Body: "<script>alert(1)</script> [a](http://evil)"}}})
+	mdPTRepro(&w, makerText[MakerAgent], []PTRepro{{Step: "Try it", Request: &PTRequest{Method: "POST", Path: "/x", Body: "<script>alert(1)</script> [a](http://evil)"}}})
 	out := w.String()
 	exHas(t, out, `- Step 1: Try it Request: POST /x \(body\: &lt;script&gt;alert`, "!<script>", "!](http://evil)")
 }
@@ -773,4 +773,18 @@ func TestRenderMarkdownStatesTheConditionsOfTheReferenceTally(t *testing.T) {
 			exInOrder(t, out, "The references the agent cited, by what Observer found when it looked at each:", "Issues listed:")
 		})
 	}
+}
+
+// TestRenderMarkdownSaysAFindingIsNotSupported: the Markdown export prints no
+// reading of a request log for a finding, so a finding the log does not support
+// is said in its validation issues, which the export prints in full; the
+// exported file never shows it as backed by a log without saying so.
+func TestRenderMarkdownSaysAFindingIsNotSupported(t *testing.T) {
+	log := evLog(t, evRec(1, `{"rows":[]}`, nil), evRec(2, `{"rows":[1]}`, nil))
+	res := evValidate(t, evDoc(t, nil), evFacts(t, log))
+	out := RenderMarkdown(exMeta(PentestLocal), res)
+	exHas(t, out, `finding\_not\_supported`, "does not meet the condition the finding states", "stays in the report as not supported")
+	// The same finding with a matching answer says no such thing.
+	ok := evValidate(t, evDoc(t, nil), evFacts(t, evGoodLog(t)))
+	exHas(t, RenderMarkdown(exMeta(PentestLocal), ok), `!finding\_not\_supported`)
 }

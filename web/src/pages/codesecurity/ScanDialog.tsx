@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, EntityMultiPicker, Modal, type EntityMultiPickerOption } from "@/components/primitives";
-import { projectLabel, type SecurityProject } from "@/lib/codeSecurity";
+import { useApi } from "@/lib/useApi";
+import { pickerProjects, type SecurityProject } from "@/lib/codeSecurity";
+import { stepUnavailable, unavailableStepFix, unavailableStepWhy, unavailableStepsLine } from "@/lib/scannerProblems";
+import { FixActions } from "@/components/security/FixActions";
 import {
+  NO_PROJECT_WORDS,
   SCAN_ONLINE_KEY,
   SCAN_STEPS_KEY,
   defaultSteps,
@@ -15,12 +19,25 @@ import {
   startLabel,
   stepInfo,
 } from "@/lib/scanSteps";
-import type { SecurityScan } from "./useSecurityScan";
+import type { ScanFolderPartOf, SecurityScan } from "./useSecurityScan";
 
 // ScanDialog is where a scan is chosen: which projects (all active ones, or a
 // picked set) and which scanners. A scanner that is not ready is listed with
-// the reason and a way to set it up. The last scanner choice is remembered in
-// this browser. While a scan runs the dialog says so and offers Cancel.
+// the reason and a way to set it up. A scanner nobody can set up here (the
+// organization blocks its install on this managed machine, or it is not in
+// this build or for this platform: lib/scannerProblems stepUnavailable) is
+// not offered at all; all of them fold into one line whose "Why?" opens
+// their reasons (audit P3-10), so "Set up in Scanners" shows only where
+// setting up is possible. The last scanner choice is remembered in this
+// browser. While a scan runs the dialog says so and offers Cancel.
+//
+// The project picker lists the projects with a folder on this machine
+// (lib/codeSecurity pickerProjects; the path beside a shared name). "Scan a
+// folder" names any folder, which need not be a project yet (no AI tool has
+// had a session in it): the daemon checks it as it checks a New Terminal
+// folder and records it as a project, so the scan is listed on every page.
+// It suggests the folders New Terminal offers (the launch allow-list) and the
+// known projects. With nothing to scan the button is disabled and says why.
 //
 // Under the dependency scanner, "Also check online" (decision P-1 of
 // docs/plans/dashboard-cli-parity-plan-2026-11-06.md; the CLI's `observer
@@ -61,14 +78,9 @@ function rememberOnline(on: boolean) {
   }
 }
 
-/** projectOptions lists active projects first, then idle ones. */
+/** projectOptions lists the pickable projects, active first, then idle ones. */
 function projectOptions(projects: SecurityProject[]): EntityMultiPickerOption[] {
-  const mk = (p: SecurityProject, group: string): EntityMultiPickerOption => ({
-    id: p.project_root_hash,
-    label: projectLabel(p),
-    group,
-  });
-  return [...projects.filter((p) => p.active).map((p) => mk(p, "Active")), ...projects.filter((p) => !p.active).map((p) => mk(p, "Idle"))];
+  return pickerProjects(projects).map((p) => ({ id: p.project_root_hash, label: p.label, group: p.active ? "Active" : "Idle" }));
 }
 
 export function ScanDialog({
@@ -88,30 +100,46 @@ export function ScanDialog({
 }) {
   const steps = scan.view?.steps ?? [];
   const ready = useMemo(() => steps.filter((s) => s.ready).map((s) => s.id), [steps]);
+  // Scanners nobody can set up here: one folded line, not one row each.
+  const unavailable = useMemo(() => steps.filter((s) => stepUnavailable(s, steps)), [steps]);
+  const offered = useMemo(() => steps.filter((s) => !stepUnavailable(s, steps)), [steps]);
   const activeCount = projects.filter((p) => p.active).length;
   const options = useMemo(() => projectOptions(projects), [projects]);
 
-  const [mode, setMode] = useState<"all" | "choose">("all");
+  const [mode, setMode] = useState<"all" | "choose" | "folder">("all");
   const [picked, setPicked] = useState<string[]>([]);
+  const [folder, setFolder] = useState("");
+  // The folders New Terminal offers, as suggestions for "Scan a folder".
+  const launchMeta = useApi<{ allowed_project_roots?: string[] }>(open ? "/api/terminal/sessions" : null);
+  const folderHints = useMemo(() => {
+    const out = new Set<string>(launchMeta.data?.allowed_project_roots ?? []);
+    for (const p of projects) if (p.root_path) out.add(p.root_path);
+    return [...out].sort();
+  }, [launchMeta.data, projects]);
   // null: the default choice (remembered, else every ready step).
   const [chosen, setChosen] = useState<string[] | null>(null);
   // null: the remembered online choice (off when none).
   const [wantOnline, setWantOnline] = useState<boolean | null>(null);
   const [problem, setProblem] = useState("");
+  // The named folder is part of a project: the dialog offers that project.
+  const [partOf, setPartOf] = useState<ScanFolderPartOf | null>(null);
 
   const initialKey = (initialProjects ?? []).join(",");
   useEffect(() => {
     if (!open) return;
     const init = initialKey ? initialKey.split(",") : [];
-    setMode(init.length > 0 ? "choose" : "all");
+    setMode(init.length > 0 ? "choose" : activeCount === 0 ? "folder" : "all");
     setPicked(init);
+    setFolder("");
+    setPartOf(null);
     setChosen(null);
     setWantOnline(null);
     setProblem("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the mode is chosen once, when the dialog opens
   }, [open, initialKey]);
 
   const effective = chosen ?? defaultSteps(steps, readRemembered());
-  const projectCount = mode === "all" ? activeCount : picked.length;
+  const projectCount = mode === "all" ? activeCount : mode === "folder" ? (folder.trim() ? 1 : 0) : picked.length;
   const online = onlineOption({
     online: scan.view?.online,
     chosen: effective.filter((id) => ready.includes(id)),
@@ -124,7 +152,7 @@ export function ScanDialog({
     setProblem("");
   }
 
-  async function begin() {
+  async function begin(folderOverride?: string) {
     const msg = scanChoiceProblem({ projectCount, stepCount: effective.length, readyCount: ready.length });
     if (msg) {
       setProblem(msg);
@@ -134,9 +162,20 @@ export function ScanDialog({
     const ordered = ready.filter((id) => effective.includes(id));
     remember(ordered);
     if (online.enabled) rememberOnline(online.checked);
-    await scan.start(
-      scanStartBody({ all: mode === "all", projects: picked, chosen: ordered, ready, online: online.enabled && online.checked }),
+    const answer = await scan.start(
+      scanStartBody({
+        all: mode === "all",
+        projects: picked,
+        chosen: ordered,
+        ready,
+        online: online.enabled && online.checked,
+        folder: mode === "folder" ? (folderOverride ?? folder).trim() : undefined,
+      }),
     );
+    if (answer) {
+      setPartOf(answer);
+      return;
+    }
     onClose();
   }
 
@@ -176,7 +215,13 @@ export function ScanDialog({
           <Button variant="secondary" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" loading={scan.sending} onClick={() => void begin()}>
+          <Button
+            variant="primary"
+            loading={scan.sending}
+            disabled={projectCount === 0}
+            title={projectCount === 0 ? NO_PROJECT_WORDS : undefined}
+            onClick={() => void begin()}
+          >
             {startLabel(projectCount, effective.length)}
           </Button>
         </div>
@@ -222,8 +267,69 @@ export function ScanDialog({
               placeholder="Search projects"
               ariaLabel="Projects to scan"
               hideIds
-              emptyHint="No project matches."
+              emptyHint="No project matches. Pick Scan a folder to scan a folder that is no project yet."
             />
+          )}
+          <label className="flex items-center gap-2 text-fg-1">
+            <input
+              type="radio"
+              name="scan-dialog-mode"
+              checked={mode === "folder"}
+              onChange={() => {
+                setMode("folder");
+                setProblem("");
+              }}
+            />
+            Scan a folder
+          </label>
+          {mode === "folder" && (
+            <div className="space-y-1 pl-6">
+              <input
+                type="text"
+                value={folder}
+                onChange={(e) => {
+                  setFolder(e.target.value);
+                  setProblem("");
+                  setPartOf(null);
+                }}
+                list="scan-dialog-folders"
+                placeholder="/path/to/your/project"
+                aria-label="Folder to scan"
+                data-testid="scan-dialog-folder"
+                className="w-full rounded-2 border border-line-2 bg-bg-0 px-2 py-1.5 font-mono text-[12px] text-fg-1"
+              />
+              {partOf && (
+                <p className="m-0 flex flex-wrap items-center gap-2 text-[12px] text-fg-1" data-testid="scan-dialog-part-of">
+                  <span>{partOf.words}</span>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={scan.sending}
+                    onClick={() => {
+                      setFolder(partOf.root);
+                      setPartOf(null);
+                      void begin(partOf.root);
+                    }}
+                  >
+                    {`Scan ${partOf.name}`}
+                  </Button>
+                </p>
+              )}
+              <datalist id="scan-dialog-folders">
+                {folderHints.map((f) => (
+                  <option key={f} value={f} />
+                ))}
+              </datalist>
+              <p className="m-0 text-[11.5px] text-fg-3">
+                Any folder inside your home folder or one the launch policy allows; it need not have had an AI tool session. Observer records it as a
+                project, so this scan shows on every page.
+              </p>
+            </div>
+          )}
+          {projectCount === 0 && (
+            <p className="m-0 text-[11.5px] text-warn" data-testid="scan-dialog-no-project">
+              {NO_PROJECT_WORDS}
+            </p>
           )}
         </section>
 
@@ -233,7 +339,7 @@ export function ScanDialog({
           </h3>
           {steps.length === 0 && <p className="m-0 text-fg-3">No scanner list yet.</p>}
           <ul className="m-0 list-none space-y-2 p-0">
-            {steps.map((s) => {
+            {offered.map((s) => {
               const info = stepInfo(s.id, s.label);
               const checked = s.ready && effective.includes(s.id);
               return (
@@ -289,6 +395,9 @@ export function ScanDialog({
                           </span>
                         </span>
                       </label>
+                      {!online.enabled && online.fix === "none" && (
+                        <FixActions family="online" code={scan.view?.online?.reason} showWords={false} className="ml-6" />
+                      )}
                       {!online.enabled && onOpenScanners && onlineFixLabel(online.fix) && (
                         <button
                           type="button"
@@ -307,11 +416,54 @@ export function ScanDialog({
               );
             })}
           </ul>
+          {unavailable.length > 0 && (
+            <details className="text-fg-3" data-testid="scan-dialog-unavailable">
+              <summary className="cursor-pointer">
+                {unavailableStepsLine(unavailable.length, steps)}. <span className="text-accent hover:underline">Why?</span>
+              </summary>
+              <ul className="mb-0 ml-4 mt-1 list-disc space-y-0.5 pl-2">
+                {unavailable.map((s) => {
+                  const fix = unavailableStepFix(s, steps);
+                  return (
+                    <li key={s.id}>
+                      <span className="text-fg-2">{s.label}</span>: {unavailableStepWhy(s, steps)}
+                      {fix?.block ? (
+                        <FixActions family="engine" code={fix.block.code} subject={s.label} showWords={false} className="ml-1 inline-flex" />
+                      ) : fix?.action && onOpenScanners ? (
+                        <button
+                          type="button"
+                          className="ml-2 text-accent hover:text-accent-strong hover:underline"
+                          onClick={() => {
+                            onClose();
+                            onOpenScanners();
+                          }}
+                        >
+                          {fix.action.label}
+                        </button>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </details>
+          )}
         </section>
 
         {problem && (
           <p role="alert" className="m-0 text-danger" data-testid="scan-dialog-problem">
             {problem}
+            {ready.length === 0 && onOpenScanners && (
+              <button
+                type="button"
+                className="ml-2 text-accent hover:text-accent-strong hover:underline"
+                onClick={() => {
+                  onClose();
+                  onOpenScanners();
+                }}
+              >
+                Set up scanning
+              </button>
+            )}
           </p>
         )}
       </div>

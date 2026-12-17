@@ -138,6 +138,9 @@ type Watcher struct {
 	// order is always liveMu → rootMu, never the reverse.
 	rootMu    sync.Mutex
 	rootCache map[string]rootCacheEntry
+	// detected is the last detection pass's root -> adapter map, which
+	// the cursor poller routes grown files through (detectsnap.go).
+	detected detectedRoots
 	// dedupRoots is the identity-fold seam watchRoots calls on a cache
 	// miss. Set to adapter.DedupRootsByIdentity by New; a test may
 	// substitute a counting wrapper to observe memoization. Per-Watcher
@@ -155,6 +158,10 @@ type Watcher struct {
 	// before the last successful normal parse; see skipUnchangedStore.
 	unchangedMu   sync.Mutex
 	unchangedSeen map[string]budgetFileSnapshot
+	// steady remembers, per watermark store, the snapshot of its own files
+	// at its last clean poll re-parse, so an idle unchanged store is not
+	// re-parsed on every tick (steadyidle.go).
+	steady steadyIdle
 
 	// poll is the cursor poller's planner: which known files to stat on a
 	// tick (pollplan.go).
@@ -169,6 +176,10 @@ type Watcher struct {
 	// (pollDiscoverEvery, pollFullScanPeriod; tests shorten them).
 	discoverEvery time.Duration
 	fullScanEvery time.Duration
+	// scanSkipFresh is how recent the poller's at-cursor finding must be
+	// for the safety-net scan to leave a file to it (pollScanSkipFresh;
+	// tests shorten it).
+	scanSkipFresh time.Duration
 	// discoverMu serializes discovery passes and guards discoverSeen: per
 	// (adapter, root), the session files the last discovery walk found.
 	discoverMu   sync.Mutex
@@ -309,6 +320,7 @@ func New(s *store.Store, r *adapter.Registry, opts Options) *Watcher {
 		pollStat:           osStat,
 		discoverEvery:      pollDiscoverEvery,
 		fullScanEvery:      pollFullScanPeriod,
+		scanSkipFresh:      pollScanSkipFresh,
 	}
 }
 
@@ -382,7 +394,7 @@ func (w *Watcher) applyDetectedRoots(ctx context.Context) []rootBinding {
 		w.pendingRoots = map[string]struct{}{}
 	}
 	var todo []rootBinding
-	for _, a := range w.registry.Detected(w.allow) {
+	for _, a := range w.detect() {
 		for _, root := range w.watchRoots(a) {
 			if root == "" {
 				continue
@@ -629,7 +641,7 @@ func (w *Watcher) SurfaceSeams() (
 // session file from its saved offset. Returns the total number of newly
 // inserted actions + a count of errors (non-fatal).
 func (w *Watcher) Scan(ctx context.Context) (ScanResult, error) {
-	return w.scan(ctx, false, nil)
+	return w.scan(ctx, false, nil, nil)
 }
 
 // Rescan is Scan with the saved cursor ignored — every JSONL is parsed
@@ -644,7 +656,7 @@ func (w *Watcher) Scan(ctx context.Context) (ScanResult, error) {
 // via a separate path) get ingested while assistant turns + tool
 // calls go missing.
 func (w *Watcher) Rescan(ctx context.Context) (ScanResult, error) {
-	return w.scan(ctx, true, nil)
+	return w.scan(ctx, true, nil, nil)
 }
 
 // ScanFile processes one recognized transcript through the normal ingestion
@@ -693,13 +705,18 @@ func (w *Watcher) ScanFile(ctx context.Context, path string, forceFromZero bool)
 // file read (the initial scan's history-capture progress, T-922); nil
 // records nothing. A nil *Tracker accepts Record, so the calls below need
 // no guard.
-func (w *Watcher) scan(ctx context.Context, forceFromZero bool, prog *captureprogress.Tracker) (ScanResult, error) {
+//
+// skip, when non-nil, is asked about every walked file before it is
+// processed; a file it accepts is counted in Skipped and not processed
+// (the safety-net scan's scanSkipper, scanskip.go). nil processes every
+// file.
+func (w *Watcher) scan(ctx context.Context, forceFromZero bool, prog *captureprogress.Tracker, skip func(a adapter.Adapter, path string) bool) (ScanResult, error) {
 	var res ScanResult
 	prog.Record(captureprogress.Event{Kind: captureprogress.ScanStarted})
 	defer func() {
 		prog.Record(captureprogress.Event{Kind: captureprogress.ScanFinished, Cancelled: ctx.Err() != nil})
 	}()
-	detected := w.registry.Detected(w.allow)
+	detected := w.detect()
 	if len(detected) == 0 {
 		w.logger.Info("watcher.Scan: no adapters detected - nothing to do")
 		return res, nil
@@ -804,7 +821,11 @@ func (w *Watcher) scan(ctx context.Context, forceFromZero bool, prog *capturepro
 			}
 			continue
 		}
-		w.scanOneFile(ctx, lanes[idx].adapter, path, forceFromZero, &res, prog)
+		if skip != nil && skip(lanes[idx].adapter, path) {
+			res.Skipped++
+		} else {
+			w.scanOneFile(ctx, lanes[idx].adapter, path, forceFromZero, &res, prog)
+		}
 		next = (idx + 1) % len(lanes)
 	}
 	return res, nil
@@ -855,10 +876,20 @@ func (w *Watcher) gatedScan(ctx context.Context, trigger string) {
 	if trigger == "initial" {
 		prog = w.progress.Load()
 	}
-	res, err := w.scan(ctx, false, prog)
+	// Only the safety-net scan leaves files to the poller (scanskip.go).
+	var skip func(adapter.Adapter, string) bool
+	if trigger == "poll" {
+		skip = w.scanSkipper()
+	}
+	res, err := w.scan(ctx, false, prog, skip)
 	if err != nil && ctx.Err() == nil {
 		w.logger.Warn("watcher: full scan failed", "trigger", trigger, "err", err)
 		return
+	}
+	if trigger == "poll" && ctx.Err() == nil {
+		w.logger.Debug("watcher: safety-net scan complete",
+			"files", res.FilesProcessed, "left_to_poller", res.Skipped, "errors", res.Errors,
+			"took_ms", time.Since(started).Milliseconds())
 	}
 	if trigger == "initial" && ctx.Err() == nil {
 		w.logger.Info("watcher: initial scan complete",
@@ -1011,6 +1042,10 @@ func (w *Watcher) inModifiedWindow(path string, d fs.DirEntry) bool {
 type ScanResult struct {
 	FilesProcessed int
 	Errors         int
+	// Skipped counts the files a safety-net scan left to the poller because
+	// the poller had just found them at their cursor (scanskip.go). Only a
+	// poll-triggered scan skips; Scan, Rescan and the initial scan never do.
+	Skipped int
 }
 
 // Watch starts an fsnotify watch on every detected adapter's roots (plus an
@@ -1326,7 +1361,12 @@ func (w *Watcher) readNewDir(ctx context.Context, fsw watchAdder, a adapter.Adap
 // that resolve back inside a watch root return false (the fast path); a
 // dangling or looping symlink returns true (refuse). The returned string is the
 // resolved target, for the skip log.
-func symlinkLeafEscapes(path string, roots []string) (bool, string) {
+//
+// roots is called only for a symlink, the one case that compares against
+// the roots. An adapter's WatchPaths resolves every home and root (stats and
+// EvalSymlinks on a slow mount), and the safety-net scan runs this for every
+// session file it visits, nearly all of them regular files.
+func symlinkLeafEscapes(path string, roots func() []string) (bool, string) {
 	fi, err := os.Lstat(path)
 	if err != nil || fi.Mode()&os.ModeSymlink == 0 {
 		return false, "" // regular file (or vanished) — unchanged behaviour.
@@ -1335,7 +1375,7 @@ func symlinkLeafEscapes(path string, roots []string) (bool, string) {
 	if err != nil {
 		return true, "" // dangling / looping symlink — refuse.
 	}
-	for _, r := range roots {
+	for _, r := range roots() {
 		if r == "" {
 			continue
 		}
@@ -1567,7 +1607,7 @@ func (w *Watcher) skipProcessFile(ctx context.Context, a adapter.Adapter, path s
 	// symlink planted under a watched dir (~/.claude/projects/x.jsonl ->
 	// /etc/passwd) would otherwise be opened and its contents excerpted into
 	// the DB. Regular files and in-tree symlinks take the fast path unchanged.
-	if escapes, real := symlinkLeafEscapes(path, a.WatchPaths()); escapes {
+	if escapes, real := symlinkLeafEscapes(path, a.WatchPaths); escapes {
 		out.unsafeSymlink = true
 		if !strict {
 			w.logger.Warn("watcher.processFile: skipping symlink whose target escapes the watch root",
@@ -1857,8 +1897,16 @@ const (
 	// pollDiscoverEvery is the pause between the end of one discovery walk
 	// and the start of the next. A walk lists the watch roots without
 	// stat'ing a file (about 1.2 s for 9,300 files over DrvFs), so a new
-	// session file is found within about this period plus one walk.
+	// session file is found within about this period plus one walk. A
+	// walk that takes longer than this period waits its own duration
+	// instead, up to pollDiscoverMaxPause (discoverPause), so a new file is
+	// then found within about two walks, and never later than one walk
+	// plus pollDiscoverMaxPause.
 	pollDiscoverEvery = 10 * time.Second
+	// pollDiscoverMaxPause caps the pause after a slow discovery walk
+	// (ruling L-500): a walk that took five minutes waits a minute, not
+	// another five.
+	pollDiscoverMaxPause = 60 * time.Second
 	// pollFullScanPeriod is the pause between the end of one safety-net
 	// full scan and the start of the next. The scan opens every session
 	// file (minutes on a large DrvFs corpus), so it is spaced from its own
@@ -1984,6 +2032,11 @@ func (w *Watcher) pollCursors(ctx context.Context) error {
 		}
 		w.poll.observe(c.SourceFile, fi.ModTime(), false, w.now())
 		if fi.Size() == c.ByteOffset {
+			if fi.Mode().IsRegular() {
+				// The safety-net scan leaves this file to the poller while
+				// this finding is fresh (scanskip.go).
+				w.poll.noteAtCursor(c.SourceFile, c.ByteOffset, w.now())
+			}
 			continue
 		}
 		a := w.adapterFor(c.SourceFile)
@@ -2016,14 +2069,28 @@ func (w *Watcher) pollCursors(ctx context.Context) error {
 			continue
 		}
 		sem := fileCursorSemantics(a, c.SourceFile)
-		if !sem.Kind.LagMeaningful() {
+		steady := !sem.Kind.LagMeaningful()
+		var steadyPre []steadyFile
+		if steady {
 			// A watermark store: its size never equals its cursor, and only
-			// a re-parse shows new rows. Keep it on every tick, as before
-			// the planner.
+			// a re-parse shows new rows. It is checked on every tick, as
+			// before the planner, and re-parsed when its own files changed
+			// or it is not idle (steadyidle.go).
 			w.poll.markSteady(c.SourceFile)
+			if files, ok := w.steadySnapshot(c.SourceFile, fi); ok {
+				parse, pre := w.steady.check(steadyKey(a, c.SourceFile), files, steadyHot(c.SourceFile, t.Class), w.now())
+				if !parse {
+					continue
+				}
+				steadyPre = pre
+			}
 		}
 		processed++
-		if err := w.processFile(ctx, a, c.SourceFile, false); err != nil {
+		out, err := w.processFileFrom(ctx, a, c.SourceFile, false, false, 0)
+		if err != nil {
+			if steady {
+				w.steady.parsed(steadyKey(a, c.SourceFile), nil, false, false, w.now())
+			}
 			w.logger.Warn("watcher.poll: process failed",
 				"adapter", a.Name(), "path", c.SourceFile, "err", err)
 			continue
@@ -2039,6 +2106,10 @@ func (w *Watcher) pollCursors(ctx context.Context) error {
 		// safety net a watermark store has between full scans, and it
 		// early-returns on an unchanged watermark.
 		after, getErr := w.store.GetCursor(ctx, c.SourceFile)
+		if steady {
+			clean := out.parsed && !out.retrySuggested && getErr == nil
+			w.steady.parsed(steadyKey(a, c.SourceFile), steadyPre, clean, after != c.ByteOffset, w.now())
+		}
 		if getErr != nil || after == c.ByteOffset {
 			continue
 		}
@@ -2088,8 +2159,9 @@ func (w *Watcher) noteSlowPoll(plan pollPlan, processed int, took, tick time.Dur
 //
 // Post-fix: dispatch uses longest-watched-root prefix — same rule
 // the fsnotify event-handler path has always used (adapterForPath).
-// The registry is still queried per call so dynamically-added
-// adapters appear without restarting Watch.
+// Dynamically-added adapters still appear without restarting Watch:
+// the map is the last detection pass's (detectsnap.go), and the root
+// detector re-detects every rootDetectInterval.
 // fileCursorSemantics resolves one adapter's declaration about one file,
 // which is what the MaxFileBytes DoS guard branches on: whether the
 // guard applies at all (CursorKind.SizeGateMeaningful) and, when it
@@ -2106,18 +2178,21 @@ func fileCursorSemantics(a adapter.Adapter, path string) adapter.FileCursorSeman
 }
 
 func (w *Watcher) adapterFor(path string) adapter.Adapter {
-	byRoot := map[string]adapter.Adapter{}
-	for _, a := range w.registry.Detected(w.allow) {
-		for _, root := range w.watchRoots(a) {
-			byRoot[root] = a
-		}
-	}
+	// The last detection pass's map, not a fresh Detected: detecting
+	// stats every adapter's watch paths, and this runs for every grown
+	// cursor row (detectsnap.go).
+	byRoot := w.detectedByRoot()
 	// A sandbox run's live projection roots (G27) get the poll safety net
 	// too (lane SBX-P3C audit finding 7): they are only in the live map.
-	for root, a := range w.snapshotByRoot() {
-		if _, ok := a.(*projectionAdapter); ok {
-			byRoot[root] = a
+	if proj := w.liveProjectionRoots(); len(proj) > 0 {
+		merged := make(map[string]adapter.Adapter, len(byRoot)+len(proj))
+		for root, a := range byRoot {
+			merged[root] = a
 		}
+		for root, a := range proj {
+			merged[root] = a
+		}
+		byRoot = merged
 	}
 	return adapterForPath(byRoot, path)
 }
@@ -2143,9 +2218,10 @@ func (w *Watcher) adapterFor(path string) adapter.Adapter {
 // symlinked root spelling is still recognised as in-tree.
 //
 // MEMOIZED. The fold above is filesystem work — os.Stat, EvalSymlinks
-// and an os.SameFile sweep for every root — while adapterFor rebuilds
-// the whole root→adapter map on EVERY grown cursor row the poller sees
-// (pollCursors), i.e. potentially per file per tick. The deduped result
+// and an os.SameFile sweep for every root — and it runs on every
+// detection pass (detectsnap.go), which used to mean on EVERY grown
+// cursor row the poller sees (pollCursors), i.e. potentially per file
+// per tick. The deduped result
 // is therefore cached per adapter, keyed on a fingerprint of the RAW
 // WatchPaths slice: the same adapter returning the same roots costs one
 // map lookup, while an adapter whose roots CHANGE (a tool installed

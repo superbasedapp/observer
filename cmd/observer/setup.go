@@ -837,15 +837,16 @@ func runSetupLaunch(o setupLaunchOptions) error {
 }
 
 // setupRestartHint is how the upgrade notice says to restart the daemon that
-// still runs the previous version. Where the daemon can restart itself in
-// place (or a service manager runs it), `observer service restart` does it
-// with the proxy routes off; where it cannot (a native Windows daemon), the
-// way is to quit it and start it again between AI turns.
+// still runs the previous version: `observer restart`, however the daemon
+// was started (a service manager, the daemon's own restart in place, or on
+// native Windows a second daemon it starts and hands over to, L-495). The
+// daemon still running is the previous release, so on native Windows it may
+// predate its own restart: then the verb says so and how to restart it.
 func setupRestartHint() string {
 	if reexecSupported() {
-		return "Restart it with: observer service restart\n" +
-			"It takes the proxy routes your AI tools use off first and puts them back once the new version answers.\n"
+		return "Restart it with: observer restart\n" +
+			"AI sessions routed through its proxy stay connected (or, where the proxy cannot be handed over, the routes come off first and go back once the new version answers).\n"
 	}
-	return "The daemon is the proxy your AI tools may route through, so restart it between AI turns:\n" +
-		"quit superbased and start it again.\n"
+	return "Restart it with: observer restart (from the dashboard: Restart in the top bar).\n" +
+		"A daemon from a release before 2026-12 cannot restart itself on Windows; then restart it between AI turns: quit superbased and start it again.\n"
 }

@@ -21,7 +21,7 @@ func cloudPrintConfiguredEnableExplanation(w io.Writer, background bool, level s
 		settings.ActionSummaries, settings.Milestones, settings.Outcomes)
 	fmt.Fprintln(w, "Raw tool output, file contents, paths, and reasoning are excluded. Saving cancels queued background uploads from previous settings.")
 	fmt.Fprintf(w, "%s (privacy policy v%s)\n", cloudcontract.ProviderPostureDisclosure, cloudcontract.ProviderPosturePolicyVersion)
-	fmt.Fprintln(w, "Every send appears in the dashboard's What we sent ledger. Turn off any time with `observer cloud disable`.")
+	fmt.Fprintln(w, "Every send is listed in `observer cloud consent list`"+onlyWithDashboard(" and the dashboard's What we sent ledger")+". Turn off any time with `observer cloud disable`.")
 }
 
 // buildCloudEnvelopeConfigured captures settings and generation in one policy

@@ -41,11 +41,23 @@ func (s *Server) handleSecurityAssessStop(w http.ResponseWriter, _ *http.Request
 	writeCompiledOut(w, "security")
 }
 
+func (s *Server) handleSecurityAssessSecondPass(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
 func (s *Server) handleSecurityAssessDeleteData(w http.ResponseWriter, _ *http.Request) {
 	writeCompiledOut(w, "security")
 }
 
 func (s *Server) handleSecurityAssessLLMRTCredential(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+func (s *Server) handleSecurityAssessAPITestAccounts(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+func (s *Server) handleSecurityAssessAPITestResults(w http.ResponseWriter, _ *http.Request) {
 	writeCompiledOut(w, "security")
 }
 
@@ -73,6 +85,14 @@ func (s *Server) handleSecurityAssessExport(w http.ResponseWriter, _ *http.Reque
 	writeCompiledOut(w, "security")
 }
 
+func (s *Server) handleSecurityAssessReplay(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+func (s *Server) handleSecurityAssessClose(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
 // securityAssessBodySandboxed says no assessment launch is sandboxed by its
 // route: without the module the route answers 404 and no launch is ever held
 // for it.
@@ -85,5 +105,35 @@ func (s *Server) securityAssessFixHeld(_ *http.Request, _ []byte) heldExtra {
 }
 
 func (s *Server) securityAssessLaunchHeld(_ *http.Request, _ []byte) heldExtra {
+	return heldExtra{}
+}
+
+func (s *Server) securityAssessReplayHeld(_ *http.Request, _ []byte) heldExtra {
+	return heldExtra{}
+}
+
+func (s *Server) securityAssessSecondPassHeld(_ *http.Request, _ []byte) heldExtra {
+	return heldExtra{}
+}
+
+func (s *Server) handleSecurityAssessReopen(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+func (s *Server) handleSecurityAssessDue(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+func (s *Server) handleSecurityAssessDuePlan(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+func (s *Server) handleSecurityAssessDueReminder(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+// securityAssessDueHeld has nothing to add without the security module: the
+// reminder route answers 404 and nothing is held for it.
+func (s *Server) securityAssessDueHeld(_ *http.Request, _ []byte) heldExtra {
 	return heldExtra{}
 }

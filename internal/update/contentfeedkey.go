@@ -26,11 +26,14 @@ const (
 	// ContentFeedPublicKeyV1 is the CURRENT content-feed verification key,
 	// base64 of the 32 raw Ed25519 public-key bytes.
 	//
-	// Generated on the publisher host sbo-cloud-1 on 2026-11-03 (key id
-	// ca02fc513f073cc73540d7203a06bed5). An empty slot would contribute no
-	// key, so a build without one verifies no feed-signed manifest (fail
-	// closed: content.ContentReasonNoKey).
-	ContentFeedPublicKeyV1 = "vm07CiuTcWCPYlu/QUQRZU0dwQ4VcR0g2fn0nS+diVE="
+	// Generated on the publisher host sbo-prod-feed on 2026-12-14 (key id
+	// 99a4c079a68362e041434dbc1f96390d; the private half waits at
+	// /etc/sbo-feed/next/content-feed.key for step 4 below). The publisher
+	// keeps signing with the previous key until a release carrying this one
+	// has reached the fleet. An empty slot would contribute no key, so a
+	// build without one verifies no feed-signed manifest (fail closed:
+	// content.ContentReasonNoKey).
+	ContentFeedPublicKeyV1 = "Er2xWZw9czeo1kOVmS/XK+IlB2iZ6+1lFQfmwh97Lxc="
 
 	// ContentFeedPublicKeyV0Previous is the ROTATION SLOT: the key
 	// retained for ONE release after a rotation, so an agent released
@@ -50,7 +53,12 @@ const (
 	//     they never received is a key they will never accept;
 	//  4. switch the publisher to the new private key, then clear this slot
 	//     one release later.
-	ContentFeedPublicKeyV0Previous = ""
+	//
+	// Holds the key generated on sbo-cloud-1 on 2026-11-03 (key id
+	// ca02fc513f073cc73540d7203a06bed5), which moved to sbo-prod-feed with
+	// the publisher on 2026-12-14 (L-491) and still signs every feed
+	// manifest. Rotation is at step 2.
+	ContentFeedPublicKeyV0Previous = "vm07CiuTcWCPYlu/QUQRZU0dwQ4VcR0g2fn0nS+diVE="
 )
 
 // contentFeedPublicKeysB64 is the ACCEPTED set, newest first. A variable

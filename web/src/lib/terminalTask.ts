@@ -7,11 +7,25 @@
 // dialog knows nothing about what the task is. Pure: no fetch, no React.
 
 import type { ToolPickerItem } from "./toolPicker.ts";
+import type { ErrorNote } from "./needsSetting.ts";
 
 /** TaskSeedKind is how a tool's TUI takes a first prompt on argv
  *  (integration.TaskSeedFor). "none" (or a tool the table does not name)
  *  means the terminal opens bare and the task is pasted. */
 export type TaskSeedKind = "leading_positional" | "trailing_positional" | "trailing_after_dashdash" | "flag" | "none";
+
+/** TaskNotice is a line the task shows above the agent picker and, when it
+ *  carries a choice, a tick the person must make before Start. The dialog
+ *  knows nothing of what the notice is about (a security assessment uses it for
+ *  "Cannot be recorded here: ..." and the choice to run without a recording). */
+export type TaskNotice = {
+  /** The notice, one or two sentences ("Cannot be recorded here: ..."). */
+  text: string;
+  /** The key of the table of fixes the reason's fix is read with (lib/secAssessFixes.ts); absent: no fix is shown. */
+  fix?: string;
+  /** Present when the person must choose: Start waits for the tick, and a ticked choice sets `field` to true in the launch body. */
+  choice?: { field: string; label: string };
+};
 
 /** NewTerminalTask is what task mode is given. */
 export type NewTerminalTask = {
@@ -41,12 +55,18 @@ export type NewTerminalTask = {
    *  derives them and refuses a launch it cannot confine), and shows this
    *  sentence in the banner. Absent: the dialog's own controls apply. */
   serverSandbox?: string;
+  /** A line to show before the person starts, with the choice it may ask for. */
+  notice?: TaskNotice;
+  /** A refusal of the task's route that is the notice's own (the launch found
+   *  out only now that it needs the choice): the notice to show from then on,
+   *  or null for any other refusal. */
+  refusalNotice?: (e: unknown) => TaskNotice | null;
   /** Called once the launch started (e.g. to refresh an attempts list). */
   onStarted?: (r: TaskLaunchResponse) => void;
   /** A task's own words for a refusal of its launch route, or null to show the
    *  server's text as the dialog always has. A security assessment uses it for
    *  "the task changed after you read it", which the server answers as JSON. */
-  refusalText?: (e: unknown) => string | null;
+  refusalText?: (e: unknown) => string | ErrorNote | null;
 };
 
 /** TaskLaunchResponse is the task route's answer: the terminal launch

@@ -11,6 +11,7 @@
 // category, driver or language the daemon starts reporting still reads as
 // words until it gets its row here.
 
+import { ASSESS_ITEM_PARAM, ASSESS_RUN_PARAM } from "./secAssessCard.ts";
 import type {
   FindingsFacets,
   FindingsFacetKey,
@@ -49,6 +50,7 @@ const CATEGORY_LABEL: Readonly<Record<string, string>> = {
   git_bypass: "Git hook bypass",
   provenance: "Provenance",
   license: "Licence",
+  misconfiguration: "Misconfiguration",
 };
 
 /** categoryLabel is a finding category in words ("Dependency"). */
@@ -112,6 +114,21 @@ export function driverLabel(id: string | undefined | null): string {
     if (v.startsWith(row.prefix)) return row.label(v.slice(row.prefix.length));
   }
   return readableId(v, "Unknown scanner");
+}
+
+/** seenByLine names every engine that reported a finding, each with its
+ *  version: "OSV-SCALIBR 0.5.3 and osv-scanner 2.6.0". With no list (an
+ *  older daemon) it falls back to the row's own driver and version. */
+export function seenByLine(
+  engines: readonly { driver: string; version?: string }[] | undefined,
+  driver: string | undefined,
+  version: string | undefined,
+): string {
+  const list = engines && engines.length > 0 ? engines : driver ? [{ driver, version }] : [];
+  const words = list.map((e) => `${driverLabel(e.driver)}${e.version ? ` ${e.version}` : ""}`);
+  if (words.length === 0) return "Unknown scanner";
+  if (words.length === 1) return words[0];
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }
 
 // The language ids of internal/seclang (one table, from the file name),
@@ -198,6 +215,18 @@ const BASELINE_LABEL: Readonly<Record<string, string>> = {
   "": "Not judged",
 };
 
+// Whether a dependency finding has a fix (internal/store SecFixNow,
+// SecFixNone).
+const FIX_LABEL: Readonly<Record<string, string>> = {
+  now: "You can fix now",
+  none: "No fix available yet",
+};
+
+/** fixLabel is a fix facet value in words ("No fix available yet"). */
+export function fixLabel(id: string | undefined | null): string {
+  return lookup(FIX_LABEL, id, "You can fix now");
+}
+
 /** baselineLabel is a baseline value in words ("Pre-existing"). */
 export function baselineLabel(id: string | undefined | null): string {
   return lookup(BASELINE_LABEL, id, "Not judged");
@@ -218,14 +247,15 @@ export function severityLabel(id: string | undefined | null): string {
 }
 
 /** FINDING_STATUS_OPTIONS is the Status filter, in order: Open (the
- *  default), the three exception kinds, Not reproduced, and every status
+ *  default), the three exception kinds, Cleared by a rescan (not
+ *  reproduced: a later scan no longer saw it), and every status
  *  (the value ""). */
 export const FINDING_STATUS_OPTIONS: readonly { value: string; label: string }[] = [
   { value: "open", label: "Open" },
   { value: "suppressed", label: "Excepted: test fixture" },
   { value: "false_positive", label: "Excepted: false positive" },
   { value: "accepted_risk", label: "Excepted: risk accepted" },
-  { value: "not_reproduced", label: "Not reproduced" },
+  { value: "not_reproduced", label: "Cleared by a rescan" },
   { value: "", label: "Every status" },
 ];
 
@@ -237,6 +267,33 @@ const STATUS_LABEL: Readonly<Record<string, string>> = {
 /** statusLabel is a finding status in words; "" is every status. */
 export function statusLabel(id: string | undefined | null): string {
   return lookup(STATUS_LABEL, id, "Every status");
+}
+
+// Why a cleared finding cleared, when its close named it (the finding's
+// closed_by): the list and the drawer say it instead of the plain "Cleared
+// by a rescan".
+const CLEARED_BY_LABEL: Readonly<Record<string, string>> = {
+  file_removed: "Cleared: file removed",
+  other_checkout: "Cleared: in another checkout",
+};
+
+/** findingStatusLabel is one finding's status in words, with the reason a
+ *  cleared one cleared when it is known. */
+export function findingStatusLabel(status: string | undefined | null, closedBy?: string | null): string {
+  if (status === "not_reproduced" && closedBy && Object.prototype.hasOwnProperty.call(CLEARED_BY_LABEL, closedBy)) {
+    return CLEARED_BY_LABEL[closedBy];
+  }
+  return statusLabel(status);
+}
+
+/** leftOutLine names the folders a scan left out of a project because each
+ *  is another checkout of the repository, and why; "" for none. */
+export function leftOutLine(dirs: readonly string[] | undefined | null): string {
+  const list = [...new Set(dirs ?? [])].sort();
+  if (list.length === 0) return "";
+  const one = list.length === 1;
+  const what = one ? "another checkout of this repository (a linked git worktree)" : "other checkouts of this repository (linked git worktrees)";
+  return `Not scanned as part of this project: ${list.join(", ")}, ${what}, so ${one ? "its" : "their"} files are not this project's.`;
 }
 
 /** The "Group by" choices, in the order the control shows them. */
@@ -276,6 +333,7 @@ export const FACET_TITLE: Readonly<Record<FindingsFacetKey, string>> = {
   project: "Project",
   status: "Status",
   baseline: "Baseline",
+  fix: "Fix",
 };
 
 /** facetValueLabel is one facet value in words. A project is named by the
@@ -299,6 +357,8 @@ export function facetValueLabel(key: FindingsFacetKey, value: string, projectNam
       return statusLabel(value);
     case "baseline":
       return baselineLabel(value);
+    case "fix":
+      return fixLabel(value);
   }
 }
 
@@ -409,4 +469,19 @@ export function findingsEmptyHint(f: FindingsFilters): string {
   if (narrowed) return "No findings match these filters.";
   if (f.status === "open") return "No open findings. Run a scan to check again.";
   return "No findings with this status.";
+}
+
+/** The rule pack of a finding the assessments' own import recorded (secfinding.AssessmentPack). */
+export const ASSESSMENT_PACK = "observer-assessment";
+
+/** assessmentScannerLine is the drawer's "Scanner" line for a finding an Observer assessment found: it says so, and never "SARIF import". */
+export function assessmentScannerLine(kindTitle: string): string {
+  return kindTitle ? `Observer's own assessment (${kindTitle})` : "Observer's own assessment";
+}
+
+/** assessmentRunHref opens the Assessments tab on one run's result: the run's own view, on the tab that lists its findings. */
+export function assessmentRunHref(a: { run: string; kind: string; item: string }): string {
+  const p = new URLSearchParams({ tab: "assessments", [ASSESS_RUN_PARAM]: a.run });
+  if (a.item) p.set(ASSESS_ITEM_PARAM, a.item);
+  return `/code-security?${p.toString()}`;
 }

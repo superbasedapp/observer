@@ -2,7 +2,7 @@
 // security pillar (security pillar plan
 // docs/plans/security-pillar-plan-2026-10-19.md sections 5.12 and 7.8; lane
 // sec-h): for the framework ids section 7.8 names (OWASP Agentic Top 10
-// 2026: ASI02, ASI04, ASI05; OWASP LLM Top 10 2026: LLM03; MITRE ATLAS
+// 2026: ASI02, ASI04, ASI05; OWASP LLM Top 10 2026: LLM04:2026, Supply Chain; MITRE ATLAS
 // v2026.09: AML.T0081, AML.T0083, AML.M0029, AML.M0030), which of
 // Observer's own controls address it and whether they run on this node.
 //

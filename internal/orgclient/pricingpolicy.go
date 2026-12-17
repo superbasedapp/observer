@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/orgcontract"
 	"github.com/marmutapp/superbased-observer/internal/store"
@@ -648,18 +649,21 @@ func (c *Client) publishPricingDocumentLocked(ctx context.Context, identity stor
 //
 // Every failure is FAIL-OPEN: the outcome names the state, the persisted
 // document stays in force, and the error is for logging only.
-func (c *Client) FetchPricingPolicy(ctx context.Context) (PricingFetchOutcome, error) {
+func (c *Client) FetchPricingPolicy(ctx context.Context) (out PricingFetchOutcome, err error) {
 	authoritative := c.pricingIsAuthoritative()
 	if !c.pricingRailEnabled() {
 		out := PricingFetchOutcome{State: orgcontract.PricingFetchDisabled, Authoritative: authoritative}
 		c.notifyPricing(ctx, out)
 		return out, nil
 	}
-	enr, identity, early, err := c.loadPricingIdentity(ctx, authoritative)
-	if err != nil {
+	enr, identity, early, lerr := c.loadPricingIdentity(ctx, authoritative)
+	if lerr != nil {
 		c.notifyPricing(ctx, early)
-		return early, err
+		return early, lerr
 	}
+	// From here on this node ASKED its organization: record the check,
+	// whatever comes back (agent migration 272, lane L-495 part 5).
+	defer func() { c.recordPricingCheck(ctx, out.State) }()
 	resp, cached, state, err := c.pricingFetchRequest(ctx, enr, identity)
 	if err != nil {
 		return c.failPricingFetch(ctx, identity, authoritative, state, err)
@@ -680,6 +684,36 @@ func (c *Client) FetchPricingPolicy(ctx context.Context) (PricingFetchOutcome, e
 		return c.failPricingFetch(ctx, identity, authoritative, classification.state, classification.err)
 	}
 	return c.acceptPricingDocument(ctx, resp, enr, identity, authoritative, cached)
+}
+
+// pricingCheckRule maps one fetch state onto the check record's outcome and
+// plain-English reason. A state with no row (disabled, not enrolled) was not
+// a check and records nothing.
+type pricingCheckRule struct {
+	outcome, reason string
+}
+
+var pricingCheckRules = map[string]pricingCheckRule{
+	orgcontract.PricingFetchVerified:     {store.PricingCheckOK, ""},
+	orgcontract.PricingFetchNoPricing:    {store.PricingCheckOK, ""},
+	orgcontract.PricingFetchUnreachable:  {store.PricingCheckFailed, "your organization's server did not answer"},
+	orgcontract.PricingFetchNotSupported: {store.PricingCheckRefused, "your organization's server is too old to send prices"},
+	orgcontract.PricingFetchAuthFailed:   {store.PricingCheckRefused, "your organization's server refused this machine's credential"},
+	orgcontract.PricingFetchChannelOff:   {store.PricingCheckRefused, "your organization has no signing key set up, so it cannot send prices"},
+	orgcontract.PricingFetchUnverified:   {store.PricingCheckRefused, "your organization's price list could not be verified, so this machine keeps the one it has"},
+}
+
+// recordPricingCheck records one org price check (pricingCheckRules). It is
+// fail-soft: the record is for display, and a write error must never fail the
+// fetch or the push cycle it rides on.
+func (c *Client) recordPricingCheck(ctx context.Context, state string) {
+	rule, ok := pricingCheckRules[state]
+	if !ok || c.store == nil || ctx.Err() != nil {
+		return
+	}
+	if err := c.store.RecordPricingCheck(ctx, store.PricingCheckSourceOrganization, rule.outcome, rule.reason, time.Now().UTC()); err != nil && c.logger != nil {
+		c.logger.Warn("org pricing: could not record the price check", "err", err)
+	}
 }
 
 func (c *Client) loadPricingIdentity(ctx context.Context, authoritative bool) (*store.Enrolment, store.OrgBudgetIdentity, PricingFetchOutcome, error) {

@@ -4,6 +4,7 @@ import { GatedLink } from "@/components/GatedLink";
 import { Select } from "@/components/primitives";
 import type { ConfigResponse } from "@/lib/types";
 import { LLMRTHostsEditor } from "@/components/secassess/LLMRTHostsEditor";
+import { AssessDueUndo } from "@/components/secassess/AssessDue";
 import { markRestartPending } from "@/lib/restartPending";
 import type { ConfigKeysDryRun, ConfigKeysResponse } from "@/lib/configSchema";
 import { putConfigKeys } from "@/lib/configKeysPut";
@@ -158,6 +159,8 @@ export function CodeSecurityCard({
           <SettingRow key={row.key} row={row} config={config} readOnly={readOnly} onSaved={onSaved} />
         ))}
       </div>
+      {/* The Due reminders a person hid or turned off, each with its undo (lane A8, beta): a choice made on a chip is never a dead end. */}
+      <AssessDueUndo />
     </div>
   );
 }

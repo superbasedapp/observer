@@ -187,7 +187,7 @@ func (c *boxCLIClient) do(ctx context.Context, method, p string, q url.Values, b
 	}
 	req.Header.Set(setupApplyConfirmHeader, c.token)
 	req.AddCookie(&http.Cookie{Name: setupApplyConfirmCookie, Value: c.token}) //nolint:gosec // G124: a request cookie (the double-submit half)
-	c.t.setDBIdentity(req)
+	c.t.identify(req)
 	resp, err := c.http.Do(req) //nolint:gosec // G704: the request built above
 	if err != nil {
 		return nil, 0, err

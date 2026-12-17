@@ -280,7 +280,7 @@ func buildProxy(ctx context.Context, configPath, recipeName string, portOverride
 		AutoDefaultLane:  cfg.Proxy.AutoDefaultLane,
 		ForceChatGPTHTTP: cfg.Proxy.ForceChatGPTHTTP,
 		PrewarmTargets:   cfg.Proxy.PrewarmTargets,
-		Sink:             s,
+		Sink:             newTurnRetrySink(s, logger),
 		ObserverLog:      s,
 		SessionResolver:  resolver,
 		CostComputer:     costEngineAdapter{e: acquireProcessCostEngine(ctx, cfg, database, logger)},

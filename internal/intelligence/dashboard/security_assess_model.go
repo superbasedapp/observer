@@ -3,6 +3,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/secassess"
 	"github.com/marmutapp/superbased-observer/internal/secassesssvc"
+	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
 // security_assess_model.go is the model part of the Security assessments routes
@@ -119,8 +121,10 @@ func (s *Server) handleSecurityAssessValidate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
+	opts := s.securityAssessValidateOptions(run)
+	opts.ModelUse = s.securityAssessModelUse(ctx, run, root, time.Now())
 	_, rec, err := secassesssvc.ValidateRun(ctx, runs.Side(), secassesssvc.ModelInput{
-		ProjectRoot: root, Run: run, Options: s.securityAssessValidateOptions(run), Anyway: body.Anyway, Now: time.Now(),
+		ProjectRoot: root, Run: run, Options: opts, Anyway: body.Anyway, Now: time.Now(),
 		Budget:      securityAssessRefBudget(s.securityAssessConfig().Security.Assessments),
 		PreviousRun: run.PreviousRun, Previous: secassesssvc.PreviousModel(runs.Side(), run.PreviousRun),
 		Retest: securityAssessRetestBasisOf(runs, run),
@@ -138,6 +142,53 @@ func (s *Server) handleSecurityAssessValidate(w http.ResponseWriter, r *http.Req
 		s.securityAssessAudit(ctx, true, "validated", run.ProjectRootHash, "", securityAssessValidatedDetail(run.ID, rec))
 	}
 	writeJSON(w, map[string]any{"run": s.securityAssessRunViewFull(ctx, run, root)})
+}
+
+// securityAssessModelUseSlack is how far either side of its window a session
+// may start and still count as the run's (clock and rounding: the agent's first
+// turn is recorded a moment after the launch was confirmed, and the end is the
+// moment the terminal was seen gone).
+const securityAssessModelUseSlack = 5 * time.Second
+
+// securityAssessModelUse reads which models answered the agent run's requests,
+// at what effort, and whether the provider's safeguards stopped one and another
+// carried on, from Observer's own stored API turns and the effort levels
+// recorded on the sessions' actions (store.SecAssessRunTurns, then the pure
+// secassess.ReadModelUse). The sessions are the run's agent tool's in the
+// project folder that began between the launch and the end of the run (up to now
+// for a run still going); a session of that tool the developer started in the
+// same project in that window is read with them. Nil when the run has no agent
+// to read (an Observer-run kind), the project folder or the database is not
+// there, or nothing was recorded: the stored copy then keeps an earlier reading
+// (secassesssvc.ValidateRun) and says nothing about a fallback either way.
+func (s *Server) securityAssessModelUse(ctx context.Context, run secassesssvc.Run, root string, now time.Time) *secassess.ModelUse {
+	if s.db() == nil || root == "" || run.Tool == "" || run.Runner != nil {
+		return nil
+	}
+	from := run.ConfirmedAt
+	if from.IsZero() {
+		from = run.CreatedAt
+	}
+	to := run.EndedAt
+	if to.IsZero() {
+		to = now
+	}
+	turns, efforts, err := store.New(s.db()).SecAssessRunTurns(ctx, run.Tool, root, from.Add(-securityAssessModelUseSlack), to.Add(securityAssessModelUseSlack))
+	if err != nil {
+		if s.opts.Logger != nil {
+			s.opts.Logger.Warn("security assessments: the model record of a run could not be read", "run", run.ID, "error", err)
+		}
+		return nil
+	}
+	mt := make([]secassess.ModelTurn, len(turns))
+	for i, t := range turns {
+		mt[i] = secassess.ModelTurn{Model: t.Model, StopReason: t.StopReason, HTTPStatus: t.HTTPStatus, ErrorClass: t.ErrorClass, ErrorMessage: t.ErrorMessage}
+	}
+	ec := make([]secassess.EffortCount, len(efforts))
+	for i, e := range efforts {
+		ec[i] = secassess.EffortCount{Level: e.Level, Actions: e.Actions}
+	}
+	return secassess.ReadModelUse(mt, ec)
 }
 
 // writeSecurityAssessValidateError maps a refused validation to its status and
@@ -193,6 +244,11 @@ type securityAssessRedactionJS struct {
 // securityAssessModelJS is the stored, checked copy with what has changed since.
 type securityAssessModelJS struct {
 	Record secassesssvc.ModelRecord `json:"record"`
+	// Maker is who made the run: "agent" or "observer" (secassess.Maker, from the
+	// kind's launch shape). It is ONE closed value, and every sentence of the page
+	// and of the exports that depends on who did the work is chosen by it, so an
+	// API access test (Observer sent the requests) never reads as an agent's claim.
+	Maker secassess.Maker `json:"maker"`
 	// Stale: assessment.json is not the file that was validated.
 	Stale bool `json:"stale"`
 	// Drift lists the project files the references were checked against that
@@ -205,8 +261,15 @@ type securityAssessModelJS struct {
 	CoverageLine string `json:"coverage_line,omitempty"`
 	// Mermaid is the data-flow diagram source (a threat model only).
 	Mermaid *secassess.MermaidDiagram `json:"mermaid,omitempty"`
-	// Vocab names the categories of the closed word lists.
-	Vocab     secassess.ModelVocabulary `json:"vocab"`
+	// Vocab names the categories of the closed word lists; its owasp_llm list is
+	// the one of the run's edition.
+	Vocab secassess.ModelVocabulary `json:"vocab"`
+	// OWASPLLMEdition is the OWASP LLM Top 10 edition year the run's AI-risk ids
+	// are numbered by: the run's stamp, "2025" for a run recorded before it.
+	OWASPLLMEdition string `json:"owasp_llm_edition"`
+	// Standards is the run's technique view (MITRE ATT&CK or ATLAS), nil for a
+	// kind with none (security_assess_standards.go).
+	Standards *secassess.StandardsView  `json:"standards,omitempty"`
 	Redaction securityAssessRedactionJS `json:"redaction"`
 	// Since is the comparison with the earlier run the request named.
 	Since *secassess.ModelDiff `json:"since,omitempty"`
@@ -223,6 +286,26 @@ type securityAssessModelJS struct {
 	// LLMRT is the LLM red team's part of the answer: the policy suggestions and
 	// the corpus candidates (security_assess_llmrt_export.go).
 	LLMRT *securityAssessLLMRTViewJS `json:"llmrt,omitempty"`
+	// Replays are the replays in a clean box of this run's findings (lane A2:
+	// Observer started a clean copy of the app and sent the finding's own
+	// requests), oldest first, each with how its own record checked out, and
+	// ReplayState says whether another can be asked for now and, if not, why.
+	// Both are present for a penetration test run only.
+	Replays     []secassess.ReplayView       `json:"replays,omitempty"`
+	ReplayState *securityAssessReplayStateJS `json:"replay_state,omitempty"`
+	// Closes is, for each finding of a pen test run, whether "Not reproduced by
+	// one replay" is offered and, when it is not, which condition is missing
+	// (lane A6), with how the finding's row in findings stands.
+	Closes []securityAssessCloseJS `json:"closes,omitempty"`
+	// Recording is the run's live recording as the evidence shows it (lane A3):
+	// the label, the counts and how each request of the agent's own log stands
+	// against Observer's recording. Present for a pen test, red team or retest
+	// run; a run with no recording carries one that says Not recorded.
+	Recording *secassess.RecordingView `json:"recording,omitempty"`
+	// SubAgents says the developer let the agent use its own sub-agents on this
+	// run (lane A7, step 2: the run's recorded choice), so the findings read with
+	// that context. Absent when they did not.
+	SubAgents bool `json:"sub_agents,omitempty"`
 }
 
 // securityAssessProbeLogJS is how much of the helper's log an answer carries.
@@ -278,7 +361,7 @@ func (s *Server) handleSecurityAssessModel(w http.ResponseWriter, r *http.Reques
 	}
 	cfg := s.securityAssessConfig()
 	a := cfg.Security.Assessments
-	out := securityAssessModelJS{Record: rec, Vocab: secassess.ModelVocab()}
+	out := securityAssessModelJS{Record: rec, Maker: secassess.MakerOfKind(run.Kind), Vocab: secassess.ModelVocabFor(run.LLMEdition()), OWASPLLMEdition: run.LLMEdition(), SubAgents: run.SubAgents}
 	if root != "" {
 		out.Stale = secassesssvc.Describe(root, run).ModelStale
 		out.Drift, _ = secassesssvc.StampsDriftWithin(root, rec.Files, securityAssessRefBudget(a))
@@ -303,8 +386,12 @@ func (s *Server) handleSecurityAssessModel(w http.ResponseWriter, r *http.Reques
 	res, hidden := s.displayResult(rec, redact, identity)
 	out.finish(res, hidden, redact, a)
 	out.attachProbes(side, run.ID, redact)
+	out.Standards = s.securityAssessStandards(side, run, res)
 	out.attachRetests(secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)), run.ID, redact)
-	out.LLMRT = s.securityAssessLLMRTView(r, rec)
+	s.attachReplays(ctx, &out, run, side, redact)
+	s.attachCloses(ctx, &out, run, side, redact)
+	out.attachRecording(side, run, redact)
+	out.LLMRT = s.securityAssessLLMRTView(r, rec, run.LLMEdition())
 	if out.LLMRT != nil {
 		out.LLMRT.Compare = llmrtCompare
 	}
@@ -345,7 +432,10 @@ func (s *Server) securityAssessDiff(side *secassesssvc.SideData, run secassesssv
 	if !ok || old.Result.TM == nil {
 		return secassess.ModelDiff{}, codeSinceNoModel, "the earlier run has no stored model to compare with (it was deleted, or its model was not kept)"
 	}
-	diff := secassess.DiffModels(old.Result.TM, cur.Result.TM)
+	// The two runs may be numbered by different editions of the OWASP LLM list:
+	// carry the earlier model's AI categories to this run's edition by the risk
+	// they name, so LLM03 of one list is not matched with LLM03 of the other.
+	diff := secassess.DiffModels(secassess.RetagLLMThreats(old.Result.TM, prev.LLMEdition(), run.LLMEdition()), cur.Result.TM)
 	diff.PrevRun = prev.ID
 	return diff, "", ""
 }

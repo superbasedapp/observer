@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/guard"
@@ -62,7 +63,13 @@ func servePromptJudge(ctx context.Context, configPath string, logger *slog.Logge
 		}
 		return
 	}
-	ln, ep, err := promptjudgeipc.Listen(cfg.Observer.DBPath)
+	// L-495: through the daemon's listener seam (daemon_listeners.go).
+	var ep string
+	ln, err := processDaemonListeners.listen(ctx, "prompt judge endpoint", func() (net.Listener, error) {
+		ln, e, err := promptjudgeipc.Listen(cfg.Observer.DBPath)
+		ep = e
+		return ln, err
+	})
 	if err != nil {
 		if logger != nil {
 			logger.Warn("prompt judge: the hook ask endpoint is not served", "err", err)

@@ -14,6 +14,8 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/extrun"
 	"github.com/marmutapp/superbased-observer/internal/integration"
+	"github.com/marmutapp/superbased-observer/internal/pkgname"
+	"github.com/marmutapp/superbased-observer/internal/scanroot"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/depdriver"
 	"github.com/marmutapp/superbased-observer/internal/secscan/depscan"
@@ -77,6 +79,9 @@ type Env struct {
 	DBDir string
 	// Epochs are the installed ecosystems' epochs.
 	Epochs map[string]string
+	// Unreadable counts, per installed ecosystem, the advisory records its
+	// database holds that the matcher cannot read (depdriver.Input).
+	Unreadable map[string]int
 	// Ecosystems narrows the databases the run requires to these osv-scanner
 	// ecosystems; nil requires every one (the machine's own scan). A caller
 	// that narrows it (a SandHold box, which holds only the databases the
@@ -176,7 +181,7 @@ func (d *Driver) Probe(context.Context) secscan.Probe {
 // Scan runs osv-scanner once over the project and the canary directory.
 func (d *Driver) Scan(ctx context.Context, t secscan.Target) (secscan.Result, error) {
 	ident := secscan.EngineIdentity{Name: depscan.OSVID}
-	in := depdriver.Input{DriverID: depscan.OSVID, Target: t, Engine: ident}
+	in := depdriver.Input{DriverID: depscan.OSVID, Target: t, Engine: ident, Unreadable: d.env.Unreadable}
 	bin, ok := d.resolve()
 	if !ok {
 		in.RunReason = depscan.ReasonNotInstalled
@@ -206,7 +211,7 @@ func (d *Driver) Scan(ctx context.Context, t secscan.Target) (secscan.Result, er
 	if run.Digests.Binary != "" {
 		in.Engine.Digest = run.Digests.Binary
 	}
-	facts := readStderr(run.Stderr, run.StderrTruncated, t.ProjectRoot, d.env.CanaryDir)
+	facts := readStderr(run.Stderr, run.StderrTruncated, t.ProjectRoot, d.env.CanaryDir, t.SkipDirs...)
 	switch run.ExitMeaning {
 	case extrun.ExitClean, extrun.ExitFindings:
 	case extrun.ExitNoInput:
@@ -222,7 +227,7 @@ func (d *Driver) Scan(ctx context.Context, t secscan.Target) (secscan.Result, er
 		in.Failed, in.RunReason = true, "budget_exceeded"
 		return depdriver.Result(in), nil
 	}
-	resp, err := Parse(run.Stdout, t.ProjectRoot, d.env.CanaryDir, d.env.Epochs)
+	resp, err := parse(run.Stdout, t.ProjectRoot, d.env.CanaryDir, d.env.Epochs, t.SkipDirs)
 	if err != nil {
 		in.Failed, in.RunReason = true, depscan.ReasonEngineFailed
 		return depdriver.Result(in), nil
@@ -352,7 +357,7 @@ type stderrFacts struct {
 }
 
 // readStderr reads osv-scanner's stderr into facts (ExtractionFailures).
-func readStderr(stderr []byte, truncated bool, root, canaryDir string) stderrFacts {
+func readStderr(stderr []byte, truncated bool, root, canaryDir string, skip ...string) stderrFacts {
 	f := stderrFacts{byEco: map[string][]string{}, unplaced: truncated}
 	for _, line := range strings.Split(string(stderr), "\n") {
 		line = strings.TrimSpace(line)
@@ -377,6 +382,10 @@ func readStderr(stderr []byte, truncated bool, root, canaryDir string) stderrFac
 		rel, ok := pathUnder(line, root)
 		if !ok || rel == "" || rel == "." {
 			f.unplaced = true
+			continue
+		}
+		if _, other := scanroot.InOtherCheckout(rel, skip); other {
+			// A file in another checkout is not part of the project.
 			continue
 		}
 		eco := lockfileEcosystem(path.Base(rel))
@@ -659,32 +668,78 @@ type output struct {
 				Ecosystem string `json:"ecosystem"`
 			} `json:"package"`
 			Groups []struct {
-				IDs         []string `json:"ids"`
-				Aliases     []string `json:"aliases"`
-				MaxSeverity string   `json:"max_severity"`
+				IDs     []string `json:"ids"`
+				Aliases []string `json:"aliases"`
 			} `json:"groups"`
-			Vulnerabilities []struct {
-				ID string `json:"id"`
-			} `json:"vulnerabilities"`
+			Vulnerabilities []record `json:"vulnerabilities"`
 		} `json:"packages"`
 	} `json:"results"`
 }
 
-// severityBand maps osv-scanner's max_severity (a CVSS base score) onto the
-// label vocabulary depscan reads.
-func severityBand(score string) string {
-	f, err := strconv.ParseFloat(strings.TrimSpace(score), 64)
-	switch {
-	case err != nil || f <= 0:
-		return ""
-	case f >= 9:
-		return "critical"
-	case f >= 7:
-		return "high"
-	case f >= 4:
-		return "medium"
+// record is the part of one OSV advisory record (osv-scanner lists each
+// record it matched under the package) the driver reads: its label, its
+// severity list and the ranges that name a fix.
+type record struct {
+	ID               string `json:"id"`
+	DatabaseSpecific struct {
+		Severity any `json:"severity"`
+	} `json:"database_specific"`
+	Severity []struct {
+		Type  string `json:"type"`
+		Score string `json:"score"`
+	} `json:"severity"`
+	Affected []struct {
+		Package struct {
+			Name      string `json:"name"`
+			Ecosystem string `json:"ecosystem"`
+		} `json:"package"`
+		Ranges []struct {
+			Events []map[string]string `json:"events"`
+		} `json:"ranges"`
+		Versions []string `json:"versions"`
+	} `json:"affected"`
+}
+
+// label is the record's severity under the one rule every engine applies
+// (depscan.RecordSeverity); scored reports a CVSS rating, not a label.
+func (r record) label() (string, bool) {
+	l, _ := r.DatabaseSpecific.Severity.(string)
+	scores := make([]depscan.SeverityScore, 0, len(r.Severity))
+	for _, s := range r.Severity {
+		scores = append(scores, depscan.SeverityScore{Type: s.Type, Score: s.Score})
 	}
-	return "low"
+	return depscan.RecordSeverity(l, scores)
+}
+
+// noFix reports that the record names no fixed version for the package
+// (eco, name): an affected entry names it and no range of any entry that
+// names it has a fixed event. It never claims "no fix" when the record
+// names one, for any version: osv-scanner reports no comparator, so a fix
+// for another branch keeps the upgrade hint (the linked driver, which
+// orders versions, decides per range).
+func (r record) noFix(eco, name string) bool {
+	named := false
+	for _, a := range r.Affected {
+		if !sameBase(a.Package.Ecosystem, eco) || pkgname.Canon(eco, a.Package.Name) != pkgname.Canon(eco, name) {
+			continue
+		}
+		named = true
+		for _, rg := range a.Ranges {
+			for _, ev := range rg.Events {
+				if ev["fixed"] != "" {
+					return false
+				}
+			}
+		}
+	}
+	return named
+}
+
+// sameBase reports two OSV ecosystems with the same base (before ':').
+func sameBase(a, b string) bool {
+	x, _, _ := strings.Cut(a, ":")
+	y, _, _ := strings.Cut(b, ":")
+	return x == y
 }
 
 // slashPath normalizes a path to forward slashes.
@@ -707,6 +762,13 @@ func relUnder(root, p string) (string, bool) {
 // results as each ecosystem's self-test, and nothing from outside the
 // project root.
 func Parse(stdout []byte, root, canaryDir string, epochs map[string]string) (depscan.ChildResponse, error) {
+	return parse(stdout, root, canaryDir, epochs, nil)
+}
+
+// parse is Parse leaving out the results of files inside skip, the other
+// checkouts in the project (secscan.Target.SkipDirs): osv-scanner has no
+// flag to leave a folder out, so it reads them and they are dropped here.
+func parse(stdout []byte, root, canaryDir string, epochs map[string]string, skip []string) (depscan.ChildResponse, error) {
 	var out output
 	if err := json.Unmarshal(stdout, &out); err != nil {
 		return depscan.ChildResponse{}, fmt.Errorf("osvscanner.Parse: %w", err)
@@ -729,14 +791,33 @@ func Parse(stdout []byte, root, canaryDir string, epochs map[string]string) (dep
 			if !inRoot {
 				continue
 			}
+			if _, other := scanroot.InOtherCheckout(rel, skip); other {
+				continue
+			}
 			idx := len(resp.Packages)
 			resp.Packages = append(resp.Packages, depscan.Package{Ecosystem: eco, Name: p.Package.Name, Version: p.Package.Version, Path: rel, Extractor: "osv-scanner"})
+			recs := map[string]record{}
+			for _, v := range p.Vulnerabilities {
+				recs[v.ID] = v
+			}
 			for _, g := range p.Groups {
 				if len(g.IDs) == 0 {
 					continue
 				}
-				aliases := append(append([]string(nil), g.IDs[1:]...), g.Aliases...)
-				advs[eco] = append(advs[eco], depscan.Advisory{ID: g.IDs[0], Aliases: aliases, Severity: severityBand(g.MaxSeverity), Index: idx})
+				// One advisory per record, as the linked driver reports
+				// them, each with its own label and fix reading, so the
+				// group's severity and its "no fix yet" are decided by the
+				// same rule whichever engine saw it (depscan.GroupByAliases).
+				// The group's max_severity (a CVSS score) is not read.
+				aliases := append(append([]string(nil), g.IDs...), g.Aliases...)
+				for _, id := range g.IDs {
+					a := depscan.Advisory{ID: id, Aliases: aliases, Index: idx}
+					if rec, ok := recs[id]; ok {
+						a.Severity, a.SeverityScored = rec.label()
+						a.NoFix = rec.noFix(eco, p.Package.Name)
+					}
+					advs[eco] = append(advs[eco], a)
+				}
 			}
 		}
 	}

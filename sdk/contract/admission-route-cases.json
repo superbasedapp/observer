@@ -1,5 +1,5 @@
 {
-  "_doc": "admission_route resolution (docs/plans/ai-apps-seam-build-contract-2026-12-02.md 2.7), walked top-down and identical in Python, TypeScript, Go and Java. admission_route comes from the init argument, then SUPERBASED_ADMISSION_ROUTE, then the SDK-held file's admission_route= line (each trimmed and lowercased; blank = unset). A set value must be in routes, else init fails (no fallback). Unset: destination online (sources argument/env/sdk_file/inferred) -> org, local (argument/env/sdk_file) -> edge, both (argument/env/sdk_file) -> both, all with route_source legacy_destination; anything else (machine discovery, default) -> none/default: no admission check is made and no network call happens (never 127.0.0.1:8081). A route never changes after init. announce gives the exact init log line and the stale-policy warning; examples are rendered.",
+  "_doc": "admission_route resolution (docs/plans/ai-apps-seam-build-contract-2026-12-02.md 2.7), walked top-down and identical in Python, TypeScript, Go and Java. admission_route comes from the init argument, then SUPERBASED_ADMISSION_ROUTE, then the SDK-held file's admission_route= line (each trimmed and lowercased; blank = unset). A set value must be in routes, else init fails (no fallback). Unset: destination online (sources argument/env/sdk_file/inferred) -> org, local (argument/env/sdk_file) -> edge, both (argument/env/sdk_file) -> both, all with route_source legacy_destination; anything else (machine discovery, default) -> none/default: no admission check is made and no network call happens (never 127.0.0.1:8081). A route never changes after init; machine_admission says where the edge route goes and when it calls nothing. announce gives the exact init log line and the stale-policy warning; examples are rendered.",
   "routes": [
     "in-sdk",
     "org",
@@ -50,6 +50,204 @@
     "allowed_when_fail_open": true,
     "degraded": "route_not_configured",
     "reason": "admission is not configured: run superbased-sdk setup or set SUPERBASED_ADMISSION_ROUTE"
+  },
+  "machine_admission": {
+    "_doc": "Where the edge route sends admit() (and the both route, when the organization answers mode off): this machine's admission check, a route of the local dashboard (POST /api/obs/admission/check). It is decided at init from the machine's discovery answer (GET <node_url>/api/sdk/destination, a route of the same dashboard), walked top-down and identical in Python, TypeScript, Go and Java. outcome is what discovery gave: not_asked (discovery is off, or the destination needed nothing from the machine), refused (the connection was refused: nothing listens at node_url, as on a node started with --no-dashboard or with Observer stopped), failed (any other failure: a timeout, an HTTP error, a body that is not api_version 1, a node_url that is not loopback) or answered (local is the answer's local object). Rows: 1. answered with a loopback local.admission_url: that address. 2. answered with a non-blank local.admission_unavailable (a machine that serves no dashboard says so; sdkcredsvc.NoDashboardAdmission, \"no dashboard\"): no address, why unavailable_why. 3. refused: no address, why refused_why. 4. anything else: node_url + path (an older machine, a slow one, or one not asked: the SDK keeps the address it was given). With no address, init logs init_warning once (route edge or both), and admit() on that route makes no check and calls nothing: it answers a degraded verdict (degraded, http_status 0, allowed unless fail_closed) whose reason is reason with why filled in, counted and warned with fix. No address is not final: such a call starts one discovery ask in the background when recheck_seconds have passed since init's ask or the last re-ask, one ask at a time, and never waits for it (the call answers that degraded verdict at once, so admit() costs no more than before, and a machine that stays down is asked at most once per recheck_seconds). The answer goes through the same rows: an address replaces the empty one for every later call and logs recovered once at info level ({url} filled in); no address keeps calling nothing, with the new why, until the next re-ask. Fail-open and fail-closed keep their meaning while there is no address. init_cases run that end to end: init(destination, node_url=<a loopback port nothing listens on>, discovery on, no endpoint, no org), then admit(); expect.why names the template whose {node_url} is that dead address; warned: the init_warning line was logged at init. A call to the dead address would answer client-transport instead. recheck_case runs the recovery end to end: init as in an init case; then a machine starts at that node_url (discovery answers api_version 1 with local.admission_url = node_url + path, and the check answers machine_answer) and the test shortens recheck_seconds to 0; the next admit() answers expect.while_down and starts the ask; once the ask has finished, admit() answers expect.after from the machine, and recovered was logged once with that address. Before init no machine was asked, so admit() on route edge uses the default address; a call that finds nothing there warns with sdk-behaviour-cases.json admit_degraded's machine transport fix.",
+    "path": "/api/obs/admission/check",
+    "outcomes": [
+      "not_asked",
+      "refused",
+      "failed",
+      "answered"
+    ],
+    "degraded": "admission-unavailable",
+    "refused_why": "nothing answered at {node_url} (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)",
+    "unavailable_why": "this machine serves no admission check ({detail})",
+    "reason": "admission goes to this machine, but {why}",
+    "init_warning": "superbased: admission route {route} asks this machine, but {why}; admit() makes no check there and calls nothing. Start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key; see https://superbased.app/docs/sdk#admission-route",
+    "fix": "start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key",
+    "recheck_seconds": 30,
+    "recovered": "superbased: this machine's admission check answers at {url}; admit() uses it from now on",
+    "examples": [
+      {
+        "route": "edge",
+        "why": "nothing answered at http://127.0.0.1:8081 (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)",
+        "reason": "admission goes to this machine, but nothing answered at http://127.0.0.1:8081 (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)",
+        "init_warning": "superbased: admission route edge asks this machine, but nothing answered at http://127.0.0.1:8081 (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running); admit() makes no check there and calls nothing. Start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key; see https://superbased.app/docs/sdk#admission-route"
+      },
+      {
+        "route": "both",
+        "why": "this machine serves no admission check (no dashboard)",
+        "reason": "admission goes to this machine, but this machine serves no admission check (no dashboard)",
+        "init_warning": "superbased: admission route both asks this machine, but this machine serves no admission check (no dashboard); admit() makes no check there and calls nothing. Start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key; see https://superbased.app/docs/sdk#admission-route"
+      }
+    ],
+    "init_cases": [
+      {
+        "id": "edge-nothing-listens",
+        "destination": "local",
+        "fail_closed": false,
+        "expect": {
+          "route": "edge",
+          "allowed": true,
+          "degraded": "admission-unavailable",
+          "http_status": 0,
+          "why": "refused_why",
+          "warned": true
+        }
+      },
+      {
+        "id": "edge-nothing-listens-fail-closed",
+        "destination": "local",
+        "fail_closed": true,
+        "expect": {
+          "route": "edge",
+          "allowed": false,
+          "degraded": "admission-unavailable",
+          "http_status": 0,
+          "why": "refused_why",
+          "warned": true
+        }
+      }
+    ],
+    "recheck_case": {
+      "id": "edge-machine-comes-up",
+      "destination": "local",
+      "fail_closed": true,
+      "machine_answer": {
+        "allowed": true,
+        "decision": "allow",
+        "mode": "enforce"
+      },
+      "expect": {
+        "route": "edge",
+        "while_down": {
+          "allowed": false,
+          "degraded": "admission-unavailable"
+        },
+        "after": {
+          "allowed": true,
+          "degraded": ""
+        }
+      }
+    },
+    "cases": [
+      {
+        "id": "answered-admission-url",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "answered",
+        "local": {
+          "admission_url": "http://127.0.0.1:18081/api/obs/admission/check"
+        },
+        "expect": {
+          "url": "http://127.0.0.1:18081/api/obs/admission/check",
+          "why": ""
+        }
+      },
+      {
+        "id": "answered-admission-unavailable",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "answered",
+        "local": {
+          "admission_url": "",
+          "admission_unavailable": "no dashboard"
+        },
+        "expect": {
+          "url": "",
+          "why": "this machine serves no admission check (no dashboard)"
+        }
+      },
+      {
+        "id": "answered-url-wins",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "answered",
+        "local": {
+          "admission_url": "http://127.0.0.1:8081/api/obs/admission/check",
+          "admission_unavailable": "no dashboard"
+        },
+        "expect": {
+          "url": "http://127.0.0.1:8081/api/obs/admission/check",
+          "why": ""
+        }
+      },
+      {
+        "id": "answered-older-machine",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "answered",
+        "local": {
+          "otlp_traces_url": "http://127.0.0.1:4318/v1/traces"
+        },
+        "expect": {
+          "url": "http://127.0.0.1:8081/api/obs/admission/check",
+          "why": ""
+        }
+      },
+      {
+        "id": "answered-non-loopback-url",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "answered",
+        "local": {
+          "admission_url": "http://10.0.0.5:8081/api/obs/admission/check"
+        },
+        "expect": {
+          "url": "http://127.0.0.1:8081/api/obs/admission/check",
+          "why": ""
+        }
+      },
+      {
+        "id": "answered-blank-unavailable",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "answered",
+        "local": {
+          "admission_url": "",
+          "admission_unavailable": "  "
+        },
+        "expect": {
+          "url": "http://127.0.0.1:8081/api/obs/admission/check",
+          "why": ""
+        }
+      },
+      {
+        "id": "refused",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "refused",
+        "local": null,
+        "expect": {
+          "url": "",
+          "why": "nothing answered at http://127.0.0.1:8081 (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)"
+        }
+      },
+      {
+        "id": "refused-other-port",
+        "node_url": "http://127.0.0.1:18081",
+        "outcome": "refused",
+        "local": null,
+        "expect": {
+          "url": "",
+          "why": "nothing answered at http://127.0.0.1:18081 (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)"
+        }
+      },
+      {
+        "id": "failed",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "failed",
+        "local": null,
+        "expect": {
+          "url": "http://127.0.0.1:8081/api/obs/admission/check",
+          "why": ""
+        }
+      },
+      {
+        "id": "not-asked",
+        "node_url": "http://127.0.0.1:8081",
+        "outcome": "not_asked",
+        "local": null,
+        "expect": {
+          "url": "http://127.0.0.1:8081/api/obs/admission/check",
+          "why": ""
+        }
+      }
+    ]
   },
   "span_attributes": [
     "sbo.admission.route",

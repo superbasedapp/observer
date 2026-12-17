@@ -46,6 +46,11 @@ type OSImageRequest struct {
 	// Epoch is the installed release database's epoch ("" when none is
 	// installed: the release is then not matched).
 	Epoch string `json:"epoch,omitempty"`
+	// RunningKernel is the release of the kernel a scanned host is running
+	// (`uname -r`), set by a host scan only: that kernel's packages are
+	// matched, every other kernel package is left out. "" for an image (it
+	// runs its host's kernel, so all of its kernel packages are left out).
+	RunningKernel string `json:"running_kernel,omitempty"`
 }
 
 // The OS image reasons (EcoResult.Reason and run reasons), beside the
@@ -82,6 +87,12 @@ const (
 	// ReasonDatabaseLinkFailed: the release's export could not be linked
 	// into the scan's run directory (never copied), so nothing ran.
 	ReasonDatabaseLinkFailed = "database_link_failed"
+	// ReasonRecordsDropped: the release's second self-test failed: a
+	// record of its own file that carries a severity block was not
+	// returned for a package it names as affected, so the matcher dropped
+	// records of that shape (osv-scalibr skips a record its schema binding
+	// cannot read) and the release is not scanned, never clean.
+	ReasonRecordsDropped = "self_test_records_dropped"
 )
 
 // KernelDropRule is the drop rule that leaves kernel packages out.
@@ -103,26 +114,48 @@ type OSCanary struct {
 	Version string
 	// Advisory is the advisory it is known for (documentation and tests).
 	Advisory string
+	// Fixed is the version Advisory names as fixed: the release's file
+	// must not flag it by Advisory, which proves the version ordering
+	// and the backport handling (documentation and tests).
+	Fixed string
 }
 
 // osCanaries is the per-release canary table, keyed by the release's
-// ecosystem label. Each row matched the release's stripped file in the
-// JSP-OS spike (2026-11-04): Debian 12 libc6 (glibc) at deb12u2 by
-// DSA-5514-1 (fixed in 2.36-9+deb12u3, which proves backports: deb12u3 is
-// not flagged); Ubuntu 24.04 libpcre2-8-0 (pcre2) at 10.42-4ubuntu2.1 by
-// USN-8974-1 (fixed in 10.42-4ubuntu2.2), the row that also proves the
+// ecosystem label: one row for every release in osvdb.OSReleases, so a
+// release with a database can be scanned. A release with no row reads
+// "not scanned: no_canary". Each row is a version the distribution
+// really shipped (the fix of an earlier advisory) that the release's own
+// stripped file flags by Advisory, and Fixed is that advisory's fix.
+//
+// Grounding: Debian 12, Ubuntu 24.04, Alpine 3.20, RHEL 9 and Rocky 9 in
+// the JSP-OS spike (2026-11-04); the Ubuntu 24.04 row also proves the
 // facade's ":LTS" repair, since SCALIBR's own "Ubuntu:24.04" matches
-// nothing; Alpine 3.20 libcrypto3 (openssl) at 3.3.0-r0 by
-// ALPINE-CVE-2024-5535 (fixed in 3.3.1-r1); RHEL 9 and Rocky 9 glib2 at
-// 2.68.4-11.el9 by RHSA-2024:6464 and RLSA-2024:6464 (fixed in
-// 2.68.4-14.el9_4.1). A release with no row reads "not scanned:
-// no_canary" until the publisher lane grounds one against its file.
+// nothing. The other twelve on 2026-12-15 (lane C1), against the files
+// the publisher's own `vendorsign osvosexport` built from that day's OSV
+// exports: each Version flagged by its Advisory, and each Fixed flagged
+// by nothing in its file that day. The package is one every official
+// image of the release installs (glibc, xz, openssl), so a scan of that
+// image finds the advisory for real when it is unpatched.
+// TestOSCanariesFlagTheirAdvisory (internal/secscan/scalibrfacade) checks
+// every row against the published files (SBO_OS_RELEASE_FILES).
 var osCanaries = map[string]OSCanary{
-	"Debian:12":                  {Kind: "deb", Name: "libc6", Source: "glibc", Version: "2.36-9+deb12u2", Advisory: "DSA-5514-1"},
-	"Ubuntu:24.04:LTS":           {Kind: "deb", Name: "libpcre2-8-0", Source: "pcre2", Version: "10.42-4ubuntu2.1", Advisory: "USN-8974-1"},
-	"Alpine:v3.20":               {Kind: "apk", Name: "libcrypto3", Source: "openssl", Version: "3.3.0-r0", Advisory: "ALPINE-CVE-2024-5535"},
-	"Red Hat:enterprise_linux:9": {Kind: "rpm", Name: "glib2", Version: "2.68.4-11.el9", Advisory: "RHSA-2024:6464"},
-	"Rocky Linux:9":              {Kind: "rpm", Name: "glib2", Version: "2.68.4-11.el9", Advisory: "RLSA-2024:6464"},
+	"Debian:11":                   {Kind: "deb", Name: "libc6", Source: "glibc", Version: "2.31-13+deb11u13", Advisory: "DLA-4621-1", Fixed: "2.31-13+deb11u14"},
+	"Debian:12":                   {Kind: "deb", Name: "libc6", Source: "glibc", Version: "2.36-9+deb12u2", Advisory: "DSA-5514-1", Fixed: "2.36-9+deb12u3"},
+	"Debian:13":                   {Kind: "deb", Name: "liblzma5", Source: "xz-utils", Version: "5.8.1-1+deb13u1", Advisory: "DSA-6549-1", Fixed: "5.8.1-1+deb13u2"},
+	"Ubuntu:20.04:LTS":            {Kind: "deb", Name: "libc6", Source: "glibc", Version: "2.31-0ubuntu9.17", Advisory: "USN-7541-1", Fixed: "2.31-0ubuntu9.18"},
+	"Ubuntu:22.04:LTS":            {Kind: "deb", Name: "libc6", Source: "glibc", Version: "2.35-0ubuntu3.18", Advisory: "USN-9730-1", Fixed: "2.35-0ubuntu3.19"},
+	"Ubuntu:24.04:LTS":            {Kind: "deb", Name: "libpcre2-8-0", Source: "pcre2", Version: "10.42-4ubuntu2.1", Advisory: "USN-8974-1", Fixed: "10.42-4ubuntu2.2"},
+	"Ubuntu:26.04:LTS":            {Kind: "deb", Name: "libc6", Source: "glibc", Version: "2.43-2ubuntu2.7", Advisory: "USN-9730-1", Fixed: "2.43-2ubuntu2.8"},
+	"Alpine:v3.20":                {Kind: "apk", Name: "libcrypto3", Source: "openssl", Version: "3.3.0-r0", Advisory: "ALPINE-CVE-2024-5535", Fixed: "3.3.1-r1"},
+	"Alpine:v3.21":                {Kind: "apk", Name: "libcrypto3", Source: "openssl", Version: "3.3.7-r1", Advisory: "ALPINE-CVE-2026-35189", Fixed: "3.3.7-r2"},
+	"Alpine:v3.22":                {Kind: "apk", Name: "libcrypto3", Source: "openssl", Version: "3.5.9-r2", Advisory: "ALPINE-CVE-2026-107494", Fixed: "3.5.10-r0"},
+	"Alpine:v3.23":                {Kind: "apk", Name: "libcrypto3", Source: "openssl", Version: "3.5.9-r1", Advisory: "ALPINE-CVE-2026-107494", Fixed: "3.5.10-r0"},
+	"Red Hat:enterprise_linux:8":  {Kind: "rpm", Name: "glibc", Version: "2.28-251.el8_10.53", Advisory: "RHSA-2026:110773", Fixed: "2.28-251.el8_10.55"},
+	"Red Hat:enterprise_linux:9":  {Kind: "rpm", Name: "glib2", Version: "2.68.4-11.el9", Advisory: "RHSA-2024:6464", Fixed: "2.68.4-14.el9_4.1"},
+	"Red Hat:enterprise_linux:10": {Kind: "rpm", Name: "glibc", Version: "2.39-147.el10_3", Advisory: "RHSA-2026:110775", Fixed: "2.39-147.el10_3.2"},
+	"Rocky Linux:8":               {Kind: "rpm", Name: "glibc", Version: "2.28-251.el8_10.53", Advisory: "RLSA-2026:110773", Fixed: "2.28-251.el8_10.55"},
+	"Rocky Linux:9":               {Kind: "rpm", Name: "glib2", Version: "2.68.4-11.el9", Advisory: "RLSA-2024:6464", Fixed: "2.68.4-14.el9_4.1"},
+	"Rocky Linux:10":              {Kind: "rpm", Name: "glibc", Version: "2.39-147.el10_3", Advisory: "RLSA-2026:110775", Fixed: "2.39-147.el10_3.2"},
 }
 
 // OSCanaryFor returns a release's canary.
@@ -186,6 +219,111 @@ func KernelPackage(p Package) bool {
 		}
 	}
 	return false
+}
+
+// runningKernelRules say whether a kernel package belongs to the running
+// kernel release, walked top-down (the first row whose Kind matches the
+// package decides):
+//
+//   - a Debian or Ubuntu kernel package carries the release in its binary
+//     name ("linux-image-6.1.0-18-amd64" for 6.1.0-18-amd64, and
+//     "linux-headers-6.8.0-45" for 6.8.0-45-generic);
+//   - an rpm kernel package's version-release is the release without its
+//     architecture ("5.14.0-362.8.1.el9_3" for 5.14.0-362.8.1.el9_3.x86_64).
+var runningKernelRules = []struct {
+	Name  string
+	Kind  func(p Package) bool
+	Match func(p Package, release string) bool
+}{
+	{
+		Name: "dpkg binary name", Kind: func(p Package) bool { return strings.HasPrefix(binaryName(p), "linux-") },
+		Match: func(p Package, release string) bool {
+			b := binaryName(p)
+			if strings.HasSuffix(b, "-"+release) {
+				return true
+			}
+			// The flavour-less headers ("linux-headers-6.8.0-45") of a
+			// flavoured release ("6.8.0-45-generic").
+			if i := strings.LastIndexByte(release, '-'); i > 0 && strings.Count(release, "-") >= 2 {
+				return strings.HasSuffix(b, "-"+release[:i])
+			}
+			return false
+		},
+	},
+	{
+		Name: "rpm version-release", Kind: func(p Package) bool { b := binaryName(p); return b == "kernel" || strings.HasPrefix(b, "kernel-") },
+		Match: func(p Package, release string) bool {
+			v := p.Version
+			if _, after, ok := strings.Cut(v, ":"); ok {
+				v = after
+			}
+			return v != "" && (release == v || strings.HasPrefix(release, v+"."))
+		},
+	},
+}
+
+// MarkRunningKernel marks the kernel packages of the running kernel
+// release (runningKernelRules) so the drop table keeps them; release ""
+// marks nothing. It returns how many it marked.
+func MarkRunningKernel(pkgs []Package, release string) int {
+	if release == "" {
+		return 0
+	}
+	n := 0
+	for i := range pkgs {
+		if !KernelPackage(pkgs[i]) {
+			continue
+		}
+		for _, r := range runningKernelRules {
+			if !r.Kind(pkgs[i]) {
+				continue
+			}
+			if r.Match(pkgs[i], release) {
+				pkgs[i].RunningKernel = true
+				n++
+			}
+			break
+		}
+	}
+	return n
+}
+
+// HostKernelNote is a host scan's kernel note: which kernel was checked
+// and that the other installed kernels were not. Never silent: every
+// kernel package left out is counted.
+func HostKernelNote(pkgs []Package, release string) string {
+	var running, other []string
+	seen := map[string]bool{}
+	for _, p := range pkgs {
+		if !KernelPackage(p) || seen[binaryName(p)] {
+			continue
+		}
+		seen[binaryName(p)] = true
+		if p.RunningKernel {
+			running = append(running, binaryName(p))
+		} else {
+			other = append(other, binaryName(p))
+		}
+	}
+	sort.Strings(running)
+	sort.Strings(other)
+	left := ""
+	if len(other) > 0 {
+		names := other
+		more := ""
+		if len(names) > maxNamedKernel {
+			more = fmt.Sprintf(" and %d more", len(names)-maxNamedKernel)
+			names = names[:maxNamedKernel]
+		}
+		left = fmt.Sprintf(" Other installed kernels and kernel packages were not checked: %d left out (%s%s).", len(other), strings.Join(names, ", "), more)
+	}
+	switch {
+	case release == "":
+		return KernelNotePrefix + ": the running kernel could not be read, so no kernel package was checked." + left
+	case len(running) == 0:
+		return fmt.Sprintf("%s: the running kernel %s is not an installed package this scan could read, so it was not checked.%s", KernelNotePrefix, release, left)
+	}
+	return fmt.Sprintf("%s: the running kernel %s was checked (%s).%s", KernelNotePrefix, release, strings.Join(running, ", "), left)
 }
 
 // KernelNotePrefix starts the run note naming the kernel packages left out.
@@ -266,6 +404,11 @@ type OSFacts struct {
 	MatchError bool
 	// CanaryHit: the canary matched at least one advisory.
 	CanaryHit bool
+	// ProbeRan: the release's file held a record with a severity block to
+	// sample (osvrecord.SeveritySample) and it was matched as a second
+	// self-test; ProbeHit: the matcher returned that record. A file with
+	// no such record runs only the canary.
+	ProbeRan, ProbeHit bool
 }
 
 // osRules is the release outcome table, walked top-down.
@@ -280,6 +423,7 @@ var osRules = []struct {
 	{func(f OSFacts) bool { return !f.DatabaseInstalled || f.NoDatabase }, EcoNotScanned, ReasonNoDatabase},
 	{func(f OSFacts) bool { return f.MatchError }, EcoNotScanned, ReasonMatchFailed},
 	{func(f OSFacts) bool { return !f.CanaryHit }, EcoNotScanned, ReasonSelfTestFailed},
+	{func(f OSFacts) bool { return f.ProbeRan && !f.ProbeHit }, EcoNotScanned, ReasonRecordsDropped},
 	{func(OSFacts) bool { return true }, EcoScanned, ""},
 }
 
@@ -305,8 +449,9 @@ func osEcosystemOf(evidence string) string {
 	return best
 }
 
-// osFixHint is an OS package finding's fix hint.
-const osFixHint = "Rebuild the image on an updated base image, or upgrade the package with the distribution's package manager to a version the advisory lists as fixed."
+// osFixHint is an OS package finding's fix hint, worded for both a host
+// and a container image.
+const osFixHint = "Upgrade the package with the distribution's package manager to a version the advisory lists as fixed. For a container image, rebuild it on an updated base image."
 
 // SortedOSPackages returns the image's OS packages for the node-local
 // inventory record: binary name, match name and version, sorted, kernel

@@ -15,7 +15,7 @@ import "strings"
 // organization hid" reads the way the sidebar does.
 
 // NavSectionIDs is the closed set of hideable/lockable node-dashboard nav
-// sections (29 today; "you" joined with the You page; "plans" joined with the Plans & limits page, "requests" with the request-grants design, G6,
+// sections (30 today; "you" joined with the You page; "plans" joined with the Plans & limits page, "requests" with the request-grants design, G6,
 // "agent-config" with adapter config P4/P5, "messages" with admin and
 // developer messaging, T-854, and "code-security" with the security pillar's
 // Code security page; the eight "app-*" Your apps pages joined with Plane A
@@ -24,7 +24,7 @@ import "strings"
 // Policies moved into that group in the SPA but keep their place here, since
 // this list is a set).
 var NavSectionIDs = []string{
-	"overview", "live", "sessions", "actions", "projects", "security", "code-security", "egress", "search",
+	"overview", "live", "sessions", "actions", "projects", "security", "code-security", "infrastructure-security", "egress", "search",
 	"cost", "plans", "analysis", "tools",
 	"compression", "cache", "suggestions", "routing", "benchmarks", "discovery", "patterns",
 	"app-traces", "app-sessions", "app-analytics", "app-end-users", "app-evals", "app-scores", "app-prompts", "app-alerts",

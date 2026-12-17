@@ -163,7 +163,7 @@ func TestForwardPlanStatusLine_ChangeOnlyAndNumbersOnly(t *testing.T) {
 	now := time.Now()
 	payload := func(pct int) []byte { return []byte(strings.Replace(planSLPayload, "%d", plansItoa(pct), 1)) }
 
-	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(42), now)
+	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(42), now, "")
 	if posts.Load() != 1 {
 		t.Fatalf("first reading: %d posts", posts.Load())
 	}
@@ -172,24 +172,24 @@ func TestForwardPlanStatusLine_ChangeOnlyAndNumbersOnly(t *testing.T) {
 			t.Fatalf("forward carries %q: %s", leak, last)
 		}
 	}
-	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(42), now)
+	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(42), now, "")
 	if posts.Load() != 1 {
 		t.Fatal("an unchanged reading was forwarded again")
 	}
-	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(43), now)
+	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(43), now, "")
 	if posts.Load() != 2 {
 		t.Fatal("a changed reading was not forwarded")
 	}
 	// A refused forward is retried next time (the state file is not advanced).
 	status = http.StatusServiceUnavailable
-	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(44), now)
+	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(44), now, "")
 	status = http.StatusNoContent
-	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(44), now)
+	forwardPlanStatusLine(context.Background(), srv.URL, dir, payload(44), now, "")
 	if posts.Load() != 4 {
 		t.Fatalf("a refused forward was not retried: %d posts", posts.Load())
 	}
 	// No rate_limits (an API-key user): nothing is sent.
-	forwardPlanStatusLine(context.Background(), srv.URL, dir, []byte(`{"session_id":"s1"}`), now)
+	forwardPlanStatusLine(context.Background(), srv.URL, dir, []byte(`{"session_id":"s1"}`), now, "")
 	if posts.Load() != 4 {
 		t.Fatal("a payload without rate_limits was forwarded")
 	}

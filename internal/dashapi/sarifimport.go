@@ -34,4 +34,11 @@ type SARIFImport struct {
 	// it) makes the kinds that keep every result answer that the import is
 	// unavailable, never fall back to the capped Import.
 	ImportUncapped func(ctx context.Context, root, tool string, data []byte) (any, error)
+	// ImportOwn is Import for a file Observer derived itself from a model it
+	// checked (the assessments' own import): each result's message is Observer's
+	// own title from closed tables and is kept as the finding's title, and the
+	// finding carries the assessment rule pack. The upload route never calls it,
+	// so a file a person picked keeps the generic line; nil (a seam that cannot do
+	// it) makes the assessments' import fall back to Import.
+	ImportOwn func(ctx context.Context, root, tool string, data []byte) (any, error)
 }

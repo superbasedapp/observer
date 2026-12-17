@@ -9,6 +9,11 @@ release tag).
 ## [Unreleased]
 
 ### Added
+- **SuperBased: Restart Daemon**: asks, then runs `observer restart`,
+  the same restart as the dashboard's Restart control, however the
+  daemon was started. When a daemon the extension started restarts
+  itself by starting a new copy (native Windows), the extension
+  attaches to the copy instead of treating the exit as a crash.
 - **SuperBased: Sign in and connect** (replaces the "Enroll in Org"
   placeholder). Runs `observer connect --json --no-browser`, opens the
   approval page in your browser and waits with a code and Cancel. You

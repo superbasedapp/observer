@@ -96,6 +96,8 @@ func TestResultFromSARIF(t *testing.T) {
 		{"another tool", "unknown", UploadRuleSARIFInvalid, []byte(`{"runs":[{"tool":{"driver":{"name":"other"}},"properties":{"superbased/verdict":"pass","superbased/head":"` + head + `"}}]}`)},
 		{"another commit", "unknown", UploadRuleHeadMismatch, testSARIF(t, Report{Verdict: VerdictPass, Base: base, Head: strings.Repeat("c", 40)})},
 		{"bad verdict", "unknown", UploadRuleSARIFInvalid, []byte(`{"runs":[{"tool":{"driver":{"name":"` + ToolName + `"}},"properties":{"superbased/verdict":"success","superbased/head":"` + head + `"}}]}`)},
+		{"with engine runs", "fail", "secret.added", testSARIF(t, withEngines(rep))},
+		{"an engine run of another tool", "unknown", UploadRuleSARIFInvalid, []byte(`{"runs":[{"tool":{"driver":{"name":"` + ToolName + `"}},"properties":{"superbased/verdict":"pass","superbased/head":"` + head + `"}},{"tool":{"driver":{"name":"other"}},"properties":{"superbased/engine":"trivy","superbased/head":"` + head + `"}}]}`)},
 		{"bad rule word", "unknown", UploadRuleSARIFInvalid, []byte(`{"runs":[{"tool":{"driver":{"name":"` + ToolName + `"}},"properties":{"superbased/verdict":"pass","superbased/verdict_rule":"a b","superbased/head":"` + head + `"}}]}`)},
 	}
 	for _, c := range cases {
@@ -149,4 +151,15 @@ func TestResultCarriesTheRunsVersions(t *testing.T) {
 	if u, _ = ResultFromSARIF(b.Bytes(), in); u.PackVersion != "" {
 		t.Errorf("a development build reported pack %q", u.PackVersion)
 	}
+}
+
+// withEngines adds both scan engines' coverage, as a --driver-dir run has,
+// so the SARIF carries their runs.
+func withEngines(rep Report) Report {
+	rep.EnginesSupplied = true
+	rep.EngineVersions = map[string]string{EngineOpengrep: "2.1.0", EngineTrivy: "0.75.0"}
+	for _, id := range EngineIDs() {
+		rep.Coverage = append(rep.Coverage, Coverage{Detector: id, Status: CoverageComplete})
+	}
+	return rep
 }

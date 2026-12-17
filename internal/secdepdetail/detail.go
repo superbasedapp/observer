@@ -19,6 +19,10 @@ var (
 	ErrDatabaseNotInstalled = errors.New("secdepdetail: local OSV database not installed")
 	// ErrRecordNotFound: the local database holds no record of that id.
 	ErrRecordNotFound = errors.New("secdepdetail: record not in the local database")
+	// ErrTooManyAdvisories: LookupPackage found more advisory records of
+	// the package than one lookup returns. It comes with the first ids
+	// (sorted); an answer built from them is not checked against the rest.
+	ErrTooManyAdvisories = errors.New("secdepdetail: more advisories of the package than one lookup reads")
 )
 
 // Advisory sources (Detail.AdvisorySource).
@@ -49,6 +53,16 @@ type Input struct {
 	// CleanLine, when set, is applied to every shown lockfile line (the
 	// caller's secret scrubber).
 	CleanLine func(string) string
+	// LookupPackage returns the ids of the local database's advisory
+	// records that name a package (ErrDatabaseNotInstalled; the first ids
+	// with ErrTooManyAdvisories when it cut the list). With
+	// OtherFindings it lets the suggested version clear every known
+	// advisory of the package, not only this finding's (packagefix.go).
+	// Nil reads only this finding's advisories.
+	LookupPackage func(ecosystem, name string) ([]string, error)
+	// OtherFindings are the other open findings of the same package and
+	// version in the same project.
+	OtherFindings []OtherFinding
 }
 
 // Detail is the dependency block of one finding.
@@ -60,6 +74,10 @@ type Detail struct {
 	SuggestedVersion string
 	AdvisorySource   string
 	Advisories       []Advisory
+	// PackageFix is the version that clears every known advisory of the
+	// package (nil when neither LookupPackage nor OtherFindings was given);
+	// SuggestedVersion is its Version when it has one.
+	PackageFix *PackageFix
 }
 
 // Build composes the detail of a dependency finding: the package from the
@@ -77,6 +95,14 @@ func Build(in Input) (Detail, bool) {
 	d.Advisories, d.AdvisorySource = lookupAdvisories(in, pkg)
 	fix := SuggestFix(pkg.Ecosystem, pkg.Version, d.Advisories)
 	d.FixedVersions, d.SuggestedVersion = fix.FixedVersions, fix.Suggested
+	if in.LookupPackage != nil || len(in.OtherFindings) > 0 {
+		known, checked, capped := packageAdvisories(in, pkg, d.Advisories, in.OtherFindings)
+		pf := pickPackageFix(pkg.Ecosystem, pkg.Version, d.Advisories, known, checked, capped, pkg.Name)
+		d.PackageFix = &pf
+		if pf.Version != "" {
+			d.SuggestedVersion = pf.Version
+		}
+	}
 	return d, true
 }
 

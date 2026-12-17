@@ -250,7 +250,7 @@ func newConfigAdoptDefaultsCmd() *cobra.Command {
 				// real restart happens — that was the exact
 				// misleading message this comment replaces.
 				pokeReload()
-				fmt.Fprintln(out, "config.toml updated. enabled_adapters is read at daemon start - restart the daemon (observer start) for the newly-added adapter(s) to begin watching; nothing captures from them until then.")
+				fmt.Fprintln(out, "config.toml updated. enabled_adapters is read at daemon start - restart the daemon (observer restart) for the newly-added adapter(s) to begin watching; nothing captures from them until then.")
 			}
 			return nil
 		},

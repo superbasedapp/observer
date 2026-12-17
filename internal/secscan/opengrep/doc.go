@@ -17,11 +17,14 @@
 //     pinned (the compiled pin or a verified engine manifest), refusing an
 //     unverified engine on a managed node and labelling it on an individual
 //     one, and refusing a platform whose pin is owed;
-//  3. checks the companion tree Opengrep unpacked into its own cache
-//     against the record of the first verified run (X9) and hands the
-//     recorded digests to the runner, which refuses on a mismatch;
-//  4. asks the version (1.30.1 is the tested version; another runs
-//     labelled "untested engine version"; older is refused).
+//  3. for 1.30.1, checks the companion tree its self-extracting bundle
+//     unpacked into its own cache against the record of the first verified
+//     run (X9); for 2.x on Windows, hands the pinned DLLs beside
+//     opengrep.exe to the runner; the runner refuses on any mismatch
+//     (2.x on Linux and macOS is one native program and unpacks nothing);
+//  4. asks the version (2.1.0 is the tested version and 1.30.1 the one
+//     before it; another runs labelled "untested engine version"; older
+//     than 1.30.1 is refused).
 //
 // The flags are fixed (FlagsAlways): --disable-version-check, --sarif, the
 // pack's rules directory as the only --config, --no-rewrite-rule-ids,

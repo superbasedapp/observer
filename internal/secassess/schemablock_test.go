@@ -168,7 +168,7 @@ func categoriesLine(t *testing.T, block string) string {
 // and the example's indicator, and nothing else of the shape.
 func TestSchemaBlockFollowsTheHelper(t *testing.T) {
 	build := func(helper bool) string {
-		b, err := SchemaBlock(SchemaInput{Contract: ContractPentest, RunID: modelRun, PromptVersion: "pt.7", Helper: helper})
+		b, err := SchemaBlock(SchemaInput{Contract: ContractPentest, RunID: modelRun, PromptVersion: "pt.9", Helper: helper})
 		if err != nil {
 			t.Fatal(err)
 		}

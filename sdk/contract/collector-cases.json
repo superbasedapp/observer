@@ -1,0 +1,470 @@
+{
+  "_doc": "Logs, uncaught exceptions and runtime metrics: the behaviours every superbased SDK shares (plan docs/plans/sdk-on-demand-logs-and-apm-plan-2026-12-14.md sections 4.1 to 4.5 and 4.7; ruling L-490). The prose contract, with the per-language API names, packaging and the install-weight method, is docs/plans/plane-a-sdk-buildout/contracts/collectors.md. Spelling: option names, diagnostics keys and want fields are the SDK-neutral snake_case; TypeScript reads them in camelCase. Severity is the OpenTelemetry severity number (TRACE 1, DEBUG 5, INFO 9, WARN 13, ERROR 17, FATAL 21). Times in cases are milliseconds on a fake clock that starts at 0 when the collector starts. Every section names the SDKs that run it; a case may narrow that with its own sdks. Runners: Python sdk/python/tests/test_collector_cases.py, TypeScript sdk/typescript-apm/test/collectors.test.mjs (sections the core owns in sdk/typescript/test/collectors.test.mjs), Java CollectorCasesTest in sdk/java and sdk/java-apm, Go sdk/go/collectors_test.go and sdk/go/apm/collectors_test.go. Each runner fails when a section that names its language has no runner. The Go test tests/sdkcontract/collectors_test.go (repository root module) pins this file to the server: the runtime series equal internal/orgserver/gateway/runtimeseries, every emitted metric classifies to its series, the exception samples group as internal/orgserver/obslog groups them, the level rows read as obslog reads them, the volume scenarios match the reference rules, and the refusal codes and whoami fields equal the server's.",
+
+  "options": {
+    "_doc": "The collector options. Resolution order, as for every SDK option: the explicit argument, then the SUPERBASED_* variable, then the default (no OTEL_* variable is read for these). An env value is trimmed and read case-insensitively; an empty value is unset. An env value that does not parse or is out of range is IGNORED with one warning naming the variable, and the next source applies. An explicit argument that does not parse or is out of range is a programmer error (Python ValueError, TypeScript RangeError, Java IllegalArgumentException, Go: Init returns an error). Integers are decimal digits only. Booleans parse as the SDK's existing boolean variables do (SUPERBASED_CAPTURE_CONTENT). log_level accepts the names in level_names (an alias reads as its canonical name). log_level lower than ERROR has no effect in errors mode: the floor stays ERROR and one warning says to use all. log_burst is not an option: it is always 2 x log_rate. log_console exists only in TypeScript (the opt-in console capture of @superbased/sdk-apm).",
+    "sdks": ["python", "typescript", "java", "go"],
+    "table": [
+      {"option": "logs", "env": "SUPERBASED_LOGS", "type": "enum", "values": ["off", "errors", "trace", "all"], "default": "off"},
+      {"option": "log_level", "env": "SUPERBASED_LOG_LEVEL", "type": "level", "default": null},
+      {"option": "log_rate", "env": "SUPERBASED_LOG_RATE", "type": "int", "min": 1, "max": 10000, "default": 100, "unit": "records per minute"},
+      {"option": "log_body_max_chars", "env": "SUPERBASED_LOG_BODY_MAX_CHARS", "type": "int", "min": 256, "max": 8000, "default": 4096, "unit": "code points"},
+      {"option": "log_attributes", "env": "SUPERBASED_LOG_ATTRIBUTES", "type": "bool", "default": false},
+      {"option": "log_console", "env": "SUPERBASED_LOG_CONSOLE", "type": "bool", "default": false, "sdks": ["typescript"]},
+      {"option": "metrics", "env": "SUPERBASED_METRICS", "type": "enum", "values": ["off", "runtime"], "default": "off"},
+      {"option": "metrics_interval_ms", "env": "SUPERBASED_METRICS_INTERVAL_MS", "type": "int", "min": 10000, "max": 600000, "default": 60000, "unit": "milliseconds"}
+    ],
+    "level_names": {"TRACE": 1, "DEBUG": 5, "INFO": 9, "WARN": 13, "WARNING": 13, "ERROR": 17, "FATAL": 21, "CRITICAL": 21},
+    "cases": [
+      {"name": "defaults", "args": {}, "env": {}, "want": {"logs": "off", "logs_source": "default", "metrics": "off", "log_rate": 100, "log_burst": 200, "log_body_max_chars": 4096, "log_attributes": false, "metrics_interval_ms": 60000, "warnings": []}},
+      {"name": "env mode, any case", "args": {}, "env": {"SUPERBASED_LOGS": "ERRORS"}, "want": {"logs": "errors", "logs_source": "env", "log_floor": 17, "warnings": []}},
+      {"name": "env mode, trimmed", "args": {}, "env": {"SUPERBASED_LOGS": " trace "}, "want": {"logs": "trace", "log_floor": 9, "warnings": []}},
+      {"name": "env mode unknown: ignored, named", "args": {}, "env": {"SUPERBASED_LOGS": "verbose"}, "want": {"logs": "off", "logs_source": "default", "warnings": ["SUPERBASED_LOGS"]}},
+      {"name": "env mode empty is unset", "args": {}, "env": {"SUPERBASED_LOGS": ""}, "want": {"logs": "off", "warnings": []}},
+      {"name": "explicit unknown mode is an error", "args": {"logs": "verbose"}, "env": {}, "want": {"error": true}},
+      {"name": "argument beats env", "args": {"logs": "errors"}, "env": {"SUPERBASED_LOGS": "all"}, "want": {"logs": "errors", "logs_source": "argument", "warnings": []}},
+      {"name": "all mode's default floor", "args": {"logs": "all"}, "env": {}, "want": {"log_floor": 13, "warnings": []}},
+      {"name": "level alias", "args": {"logs": "all"}, "env": {"SUPERBASED_LOG_LEVEL": "warning"}, "want": {"log_floor": 13, "warnings": []}},
+      {"name": "level lowers the trace floor", "args": {"logs": "trace", "log_level": "DEBUG"}, "env": {}, "want": {"log_floor": 5, "warnings": []}},
+      {"name": "env level unknown: ignored", "args": {"logs": "all"}, "env": {"SUPERBASED_LOG_LEVEL": "loud"}, "want": {"log_floor": 13, "warnings": ["SUPERBASED_LOG_LEVEL"]}},
+      {"name": "explicit unknown level is an error", "args": {"logs": "all", "log_level": "loud"}, "env": {}, "want": {"error": true}},
+      {"name": "errors mode never goes below ERROR", "args": {}, "env": {"SUPERBASED_LOGS": "errors", "SUPERBASED_LOG_LEVEL": "INFO"}, "want": {"logs": "errors", "log_floor": 17, "warnings": ["SUPERBASED_LOG_LEVEL"]}},
+      {"name": "errors mode may raise its floor", "args": {"logs": "errors", "log_level": "FATAL"}, "env": {}, "want": {"log_floor": 21, "warnings": []}},
+      {"name": "rate from env, burst follows", "args": {}, "env": {"SUPERBASED_LOG_RATE": "500"}, "want": {"log_rate": 500, "log_burst": 1000, "warnings": []}},
+      {"name": "rate zero from env: ignored", "args": {}, "env": {"SUPERBASED_LOG_RATE": "0"}, "want": {"log_rate": 100, "warnings": ["SUPERBASED_LOG_RATE"]}},
+      {"name": "rate not an integer: ignored", "args": {}, "env": {"SUPERBASED_LOG_RATE": "1e3"}, "want": {"log_rate": 100, "warnings": ["SUPERBASED_LOG_RATE"]}},
+      {"name": "explicit rate zero is an error", "args": {"log_rate": 0}, "env": {}, "want": {"error": true}},
+      {"name": "body cap below the minimum: ignored", "args": {}, "env": {"SUPERBASED_LOG_BODY_MAX_CHARS": "100"}, "want": {"log_body_max_chars": 4096, "warnings": ["SUPERBASED_LOG_BODY_MAX_CHARS"]}},
+      {"name": "body cap in range", "args": {}, "env": {"SUPERBASED_LOG_BODY_MAX_CHARS": "8000"}, "want": {"log_body_max_chars": 8000, "warnings": []}},
+      {"name": "attributes on", "args": {}, "env": {"SUPERBASED_LOG_ATTRIBUTES": "true"}, "want": {"log_attributes": true, "warnings": []}},
+      {"name": "metrics from env, any case", "args": {}, "env": {"SUPERBASED_METRICS": "RUNTIME"}, "want": {"metrics": "runtime", "metrics_source": "env", "warnings": []}},
+      {"name": "host metrics are a sidecar's job", "args": {}, "env": {"SUPERBASED_METRICS": "host"}, "want": {"metrics": "off", "warnings": ["SUPERBASED_METRICS"]}},
+      {"name": "interval below the minimum: ignored", "args": {}, "env": {"SUPERBASED_METRICS_INTERVAL_MS": "5000"}, "want": {"metrics_interval_ms": 60000, "warnings": ["SUPERBASED_METRICS_INTERVAL_MS"]}},
+      {"name": "interval in range", "args": {}, "env": {"SUPERBASED_METRICS_INTERVAL_MS": "30000"}, "want": {"metrics_interval_ms": 30000, "warnings": []}},
+      {"name": "explicit interval out of range is an error", "args": {"metrics_interval_ms": 1000}, "env": {}, "want": {"error": true}}
+    ]
+  },
+
+  "log_modes": {
+    "_doc": "Which records a mode exports. floor is the log_level when set, else the mode's default floor. errors: records at or above max(ERROR, floor), anywhere in the process. trace: records at or above the floor while a SAMPLED span is active in the record's context (the span context's sampled flag), plus records at or above max(ERROR, floor) anywhere. all: records at or above the floor, anywhere. off: nothing, and no handler, hook or exporter is installed. A record with severity 0 (unspecified) is read as INFO (9) for selection and exported as sent. Uncaught exceptions (section uncaught) are exported in every mode but off, whatever the floor. span is none, sampled or unsampled.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "modes": [
+      {"mode": "off", "default_floor": null},
+      {"mode": "errors", "default_floor": 17},
+      {"mode": "trace", "default_floor": 9},
+      {"mode": "all", "default_floor": 13}
+    ],
+    "cases": [
+      {"mode": "off", "severity": 21, "span": "none", "want": "skip"},
+      {"mode": "errors", "severity": 17, "span": "none", "want": "export"},
+      {"mode": "errors", "severity": 21, "span": "none", "want": "export"},
+      {"mode": "errors", "severity": 13, "span": "none", "want": "skip"},
+      {"mode": "errors", "severity": 9, "span": "sampled", "want": "skip"},
+      {"mode": "trace", "severity": 9, "span": "sampled", "want": "export"},
+      {"mode": "trace", "severity": 9, "span": "unsampled", "want": "skip"},
+      {"mode": "trace", "severity": 9, "span": "none", "want": "skip"},
+      {"mode": "trace", "severity": 5, "span": "sampled", "want": "skip"},
+      {"mode": "trace", "severity": 13, "span": "none", "want": "skip"},
+      {"mode": "trace", "severity": 17, "span": "none", "want": "export"},
+      {"mode": "trace", "log_level": "DEBUG", "severity": 5, "span": "sampled", "want": "export"},
+      {"mode": "trace", "log_level": "DEBUG", "severity": 13, "span": "none", "want": "skip"},
+      {"mode": "trace", "log_level": "FATAL", "severity": 17, "span": "sampled", "want": "skip"},
+      {"mode": "all", "severity": 13, "span": "none", "want": "export"},
+      {"mode": "all", "severity": 9, "span": "none", "want": "skip"},
+      {"mode": "all", "log_level": "INFO", "severity": 9, "span": "none", "want": "export"},
+      {"mode": "all", "log_level": "INFO", "severity": 0, "span": "none", "want": "export"},
+      {"mode": "all", "severity": 0, "span": "none", "want": "skip"}
+    ]
+  },
+
+  "level_mapping": {
+    "_doc": "How each language's logger levels map to severity numbers (severity_text is the level's own name as the logger spells it). server_level is how the server reads the record (internal/orgserver/obslog Level), pinned by the Go test. A level not listed follows the upstream bridge (Go: severity = slog level + 9, clamped to 1..24).",
+    "sdks": ["python", "typescript", "java", "go"],
+    "rows": [
+      {"sdk": "python", "logger": "logging", "level": "CRITICAL", "severity": 21, "severity_text": "CRITICAL", "server_level": "fatal"},
+      {"sdk": "python", "logger": "logging", "level": "ERROR", "severity": 17, "severity_text": "ERROR", "server_level": "error"},
+      {"sdk": "python", "logger": "logging", "level": "WARNING", "severity": 13, "severity_text": "WARNING", "server_level": "warn"},
+      {"sdk": "python", "logger": "logging", "level": "INFO", "severity": 9, "severity_text": "INFO", "server_level": "info"},
+      {"sdk": "python", "logger": "logging", "level": "DEBUG", "severity": 5, "severity_text": "DEBUG", "server_level": "debug"},
+      {"sdk": "typescript", "logger": "console", "level": "error", "severity": 17, "severity_text": "error", "server_level": "error"},
+      {"sdk": "typescript", "logger": "console", "level": "warn", "severity": 13, "severity_text": "warn", "server_level": "warn"},
+      {"sdk": "typescript", "logger": "console", "level": "info", "severity": 9, "severity_text": "info", "server_level": "info"},
+      {"sdk": "typescript", "logger": "console", "level": "log", "severity": 9, "severity_text": "log", "server_level": "info"},
+      {"sdk": "typescript", "logger": "console", "level": "debug", "severity": 5, "severity_text": "debug", "server_level": "debug"},
+      {"sdk": "typescript", "logger": "console", "level": "trace", "severity": 1, "severity_text": "trace", "server_level": "trace"},
+      {"sdk": "typescript", "logger": "pino", "level": "fatal", "severity": 21, "severity_text": "fatal", "server_level": "fatal"},
+      {"sdk": "typescript", "logger": "pino", "level": "error", "severity": 17, "severity_text": "error", "server_level": "error"},
+      {"sdk": "typescript", "logger": "pino", "level": "warn", "severity": 13, "severity_text": "warn", "server_level": "warn"},
+      {"sdk": "typescript", "logger": "pino", "level": "info", "severity": 9, "severity_text": "info", "server_level": "info"},
+      {"sdk": "typescript", "logger": "winston", "level": "error", "severity": 17, "severity_text": "error", "server_level": "error"},
+      {"sdk": "typescript", "logger": "winston", "level": "warn", "severity": 13, "severity_text": "warn", "server_level": "warn"},
+      {"sdk": "typescript", "logger": "winston", "level": "info", "severity": 9, "severity_text": "info", "server_level": "info"},
+      {"sdk": "java", "logger": "jul", "level": "SEVERE", "severity": 17, "severity_text": "SEVERE", "server_level": "error"},
+      {"sdk": "java", "logger": "jul", "level": "WARNING", "severity": 13, "severity_text": "WARNING", "server_level": "warn"},
+      {"sdk": "java", "logger": "jul", "level": "INFO", "severity": 9, "severity_text": "INFO", "server_level": "info"},
+      {"sdk": "java", "logger": "jul", "level": "CONFIG", "severity": 8, "severity_text": "CONFIG", "server_level": "debug"},
+      {"sdk": "java", "logger": "jul", "level": "FINE", "severity": 5, "severity_text": "FINE", "server_level": "debug"},
+      {"sdk": "java", "logger": "jul", "level": "FINER", "severity": 2, "severity_text": "FINER", "server_level": "trace"},
+      {"sdk": "java", "logger": "jul", "level": "FINEST", "severity": 1, "severity_text": "FINEST", "server_level": "trace"},
+      {"sdk": "java", "logger": "logback", "level": "ERROR", "severity": 17, "severity_text": "ERROR", "server_level": "error"},
+      {"sdk": "java", "logger": "logback", "level": "WARN", "severity": 13, "severity_text": "WARN", "server_level": "warn"},
+      {"sdk": "java", "logger": "log4j2", "level": "FATAL", "severity": 21, "severity_text": "FATAL", "server_level": "fatal"},
+      {"sdk": "go", "logger": "slog", "level": "ERROR", "severity": 17, "severity_text": "ERROR", "server_level": "error"},
+      {"sdk": "go", "logger": "slog", "level": "WARN", "severity": 13, "severity_text": "WARN", "server_level": "warn"},
+      {"sdk": "go", "logger": "slog", "level": "INFO", "severity": 9, "severity_text": "INFO", "server_level": "info"},
+      {"sdk": "go", "logger": "slog", "level": "DEBUG", "severity": 5, "severity_text": "DEBUG", "server_level": "debug"}
+    ]
+  },
+
+  "rate_cap": {
+    "_doc": "The per-process rate cap: a token bucket in integer units, so every language gets the same counts. A token is 60000 units. The bucket holds at most burst x 60000 units (burst = 2 x log_rate) and starts full when the collector starts (time 0). Each record at time t (ms): units = min(capacity, units + (t - last) x log_rate); last = t; if units >= 60000 the record is kept and units -= 60000, else it is dropped and counted rate_cap. The cap applies to selected records after the duplicate check (a duplicate takes no token). Uncaught exception records and the drop summary take no token. A reserve is kept for ERROR and above (ruling L-497 m): reserve = floor(burst / reserve_divisor) tokens, raised to 1 when that is 0 (log_rate is at least 1, so the burst is at least 2 and has room for it); reserve_cases pins it. A record of severity ERROR (17) or above needs units >= 60000, as above; a record below ERROR needs units >= (reserve + 1) x 60000, so it never takes the bucket under the reserve, while ERROR and above may spend it. Each group is count records starting at at_ms, every_ms apart, each with its own template (no duplicates), of the group's severity number (17 when it names none). The records of all groups are offered in time order: at the same time in group order, and within a group in order. want.kept_error, when given, is how many kept records are ERROR or above.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "units_per_token": 60000,
+    "reserve_divisor": 5,
+    "reserve_cases": [{"log_rate": 1, "reserve": 1}, {"log_rate": 2, "reserve": 1}, {"log_rate": 3, "reserve": 1}, {"log_rate": 5, "reserve": 2}, {"log_rate": 10, "reserve": 4}, {"log_rate": 100, "reserve": 40}, {"log_rate": 10000, "reserve": 4000}],
+    "cases": [
+      {"name": "a burst of 250 at once", "log_rate": 100, "groups": [{"at_ms": 0, "count": 250, "every_ms": 0}], "want": {"kept": 200, "rate_cap": 50}},
+      {"name": "refill after 30 s", "log_rate": 100, "groups": [{"at_ms": 0, "count": 200, "every_ms": 0}, {"at_ms": 30000, "count": 60, "every_ms": 0}], "want": {"kept": 250, "rate_cap": 10}},
+      {"name": "four a second for five minutes", "log_rate": 100, "groups": [{"at_ms": 0, "count": 1200, "every_ms": 250}], "want": {"kept": 699, "rate_cap": 501}},
+      {"name": "a lower rate", "log_rate": 10, "groups": [{"at_ms": 0, "count": 30, "every_ms": 0}, {"at_ms": 6000, "count": 1, "every_ms": 0}], "want": {"kept": 21, "rate_cap": 10}},
+      {"name": "an idle bucket never holds more than the burst", "log_rate": 100, "groups": [{"at_ms": 0, "count": 1, "every_ms": 0}, {"at_ms": 600000, "count": 300, "every_ms": 0}], "want": {"kept": 201, "rate_cap": 100}},
+      {"name": "under the rate nothing drops", "log_rate": 100, "groups": [{"at_ms": 0, "count": 1000, "every_ms": 600}], "want": {"kept": 1000, "rate_cap": 0}},
+      {"name": "a flood of INFO, then one ERROR a second: every ERROR is kept", "log_rate": 100, "groups": [{"at_ms": 0, "count": 300, "every_ms": 0, "severity": 9}, {"at_ms": 100, "count": 600, "every_ms": 100, "severity": 9}, {"at_ms": 1000, "count": 60, "every_ms": 1000, "severity": 17}], "want": {"kept": 261, "rate_cap": 699, "kept_error": 60}},
+      {"name": "a flood of ERROR and FATAL alone: the same total as without a reserve", "log_rate": 100, "groups": [{"at_ms": 0, "count": 150, "every_ms": 0, "severity": 17}, {"at_ms": 0, "count": 100, "every_ms": 0, "severity": 21}], "want": {"kept": 200, "rate_cap": 50, "kept_error": 200}},
+      {"name": "a burst of 250 INFO stops at the reserve", "log_rate": 100, "groups": [{"at_ms": 0, "count": 250, "every_ms": 0, "severity": 9}], "want": {"kept": 160, "rate_cap": 90, "kept_error": 0}},
+      {"name": "INFO four a second for five minutes", "log_rate": 100, "groups": [{"at_ms": 0, "count": 1200, "every_ms": 250, "severity": 9}], "want": {"kept": 659, "rate_cap": 541, "kept_error": 0}},
+      {"name": "a very small log_rate: a reserve of one", "log_rate": 1, "groups": [{"at_ms": 0, "count": 3, "every_ms": 0, "severity": 9}, {"at_ms": 0, "count": 2, "every_ms": 0, "severity": 17}, {"at_ms": 60000, "count": 1, "every_ms": 0, "severity": 9}, {"at_ms": 60000, "count": 1, "every_ms": 0, "severity": 17}], "want": {"kept": 3, "rate_cap": 4, "kept_error": 2}},
+      {"name": "log_rate 2: a fifth of the burst rounds to 0 and is raised to 1; WARN is below ERROR", "log_rate": 2, "groups": [{"at_ms": 0, "count": 5, "every_ms": 0, "severity": 9}, {"at_ms": 0, "count": 2, "every_ms": 0, "severity": 13}, {"at_ms": 0, "count": 2, "every_ms": 0, "severity": 21}], "want": {"kept": 4, "rate_cap": 5, "kept_error": 1}}
+    ]
+  },
+
+  "dedup": {
+    "_doc": "Duplicate suppression. The key is (scope name, severity number, template), and, for a record written while a SAMPLED span is active in its context (the span context's sampled flag), also its trace id (ruling L-495, 7): such a record is a duplicate only of the same record in the same trace, in every mode that sends it. A record with no span, or in an unsampled one, keeps the key without a trace id. The template is the message before formatting: Python record.msg, Java the unformatted message (JUL getMessage, Logback getMessage, Log4j2 getFormat), Go the slog message, pino/winston the msg field, console the first argument when it is a string (else the formatted line); an uncaught exception's template is its exception.type, and its key takes the trace id by the same rule. A record logged with an exception and its stack follows the same rule as any other record. The first record of a key opens a window of 60000 ms; a record of the same key while t - window_start < 60000 is dropped and counted duplicate; the first one at or after the window's end is kept and opens a new window, counted from its own start. At most max_keys windows are tracked, keys with and without a trace id alike; a new key past that evicts the window that started first, and of windows that started in the same millisecond the one opened first. The check runs before the rate cap. Each record is [t_ms, logger, severity, template], optionally followed by message (the formatted text, which does not take part in the key; null when not given) and span: \"trace:<label>\" for a sampled span of the trace <label>, \"unsampled:<label>\" for an unsampled one; with no span field no span is active. A runner gives each label one valid trace id (for example the label's UTF-8 bytes in hex, zero-padded on the left to 32 characters). logs, when a case gives it, is the mode the case runs in, with log_level TRACE (else all with log_level TRACE); every record of a case is selected by its mode, so its counts come from the volume rules alone. fill, when given, inserts count records [at_ms, \"app\", 17, \"fill-<i>\"] (i from 0) before records[before].",
+    "sdks": ["python", "typescript", "java", "go"],
+    "window_ms": 60000,
+    "max_keys": 1024,
+    "cases": [
+      {"name": "a retry loop", "log_rate": 100, "records": [[0, "app", 17, "payment %s failed"], [1000, "app", 17, "payment %s failed"], [2000, "app", 17, "payment %s failed"], [3000, "app", 17, "payment %s failed"], [4000, "app", 17, "payment %s failed"]], "want": {"kept": 1, "duplicate": 4, "rate_cap": 0}},
+      {"name": "the window ends at 60 s", "log_rate": 100, "records": [[0, "app", 17, "x"], [59999, "app", 17, "x"], [60000, "app", 17, "x"], [119999, "app", 17, "x"], [120000, "app", 17, "x"]], "want": {"kept": 3, "duplicate": 2, "rate_cap": 0}},
+      {"name": "another severity is another key", "log_rate": 100, "records": [[0, "app", 17, "x"], [1, "app", 13, "x"]], "want": {"kept": 2, "duplicate": 0, "rate_cap": 0}},
+      {"name": "another logger is another key", "log_rate": 100, "records": [[0, "app.a", 17, "x"], [1, "app.b", 17, "x"]], "want": {"kept": 2, "duplicate": 0, "rate_cap": 0}},
+      {"name": "the template, not the formatted text", "log_rate": 100, "records": [[0, "app", 17, "user %s failed", "user alice failed"], [1, "app", 17, "user %s failed", "user bob failed"]], "want": {"kept": 1, "duplicate": 1, "rate_cap": 0}},
+      {"name": "a duplicate takes no token", "log_rate": 1, "records": [[0, "app", 17, "A"], [10, "app", 17, "A"], [20, "app", 17, "B"], [30, "app", 17, "C"]], "want": {"kept": 2, "duplicate": 1, "rate_cap": 1}},
+      {"name": "past max_keys the oldest window is forgotten", "log_rate": 10000, "generate": {"distinct_keys": 1025, "every_ms": 1, "then_repeat_key": 0}, "want": {"kept": 1026, "duplicate": 0, "rate_cap": 0}},
+      {"name": "a recent window is kept past max_keys", "log_rate": 10000, "generate": {"distinct_keys": 1025, "every_ms": 1, "then_repeat_key": 1024}, "want": {"kept": 1025, "duplicate": 1, "rate_cap": 0}},
+      {"name": "the same line in 20 traces in one minute is sent 20 times", "log_rate": 100, "logs": "trace", "records": [[0, "app", 9, "question received", null, "trace:t00"], [3000, "app", 9, "question received", null, "trace:t01"], [6000, "app", 9, "question received", null, "trace:t02"], [9000, "app", 9, "question received", null, "trace:t03"], [12000, "app", 9, "question received", null, "trace:t04"], [15000, "app", 9, "question received", null, "trace:t05"], [18000, "app", 9, "question received", null, "trace:t06"], [21000, "app", 9, "question received", null, "trace:t07"], [24000, "app", 9, "question received", null, "trace:t08"], [27000, "app", 9, "question received", null, "trace:t09"], [30000, "app", 9, "question received", null, "trace:t10"], [33000, "app", 9, "question received", null, "trace:t11"], [36000, "app", 9, "question received", null, "trace:t12"], [39000, "app", 9, "question received", null, "trace:t13"], [42000, "app", 9, "question received", null, "trace:t14"], [45000, "app", 9, "question received", null, "trace:t15"], [48000, "app", 9, "question received", null, "trace:t16"], [51000, "app", 9, "question received", null, "trace:t17"], [54000, "app", 9, "question received", null, "trace:t18"], [57000, "app", 9, "question received", null, "trace:t19"]], "want": {"kept": 20, "duplicate": 0, "rate_cap": 0}},
+      {"name": "a repeat in the same trace is a duplicate", "log_rate": 100, "logs": "trace", "records": [[0, "app", 9, "step", null, "trace:a"], [10, "app", 9, "step", null, "trace:a"], [20, "app", 9, "step", null, "trace:b"], [30, "app", 9, "step", null, "trace:a"]], "want": {"kept": 2, "duplicate": 2, "rate_cap": 0}},
+      {"name": "the same error in five traces is sent five times", "log_rate": 100, "logs": "errors", "records": [[0, "app", 17, "lookup %s failed", "lookup a failed", "trace:e1"], [1000, "app", 17, "lookup %s failed", "lookup b failed", "trace:e2"], [2000, "app", 17, "lookup %s failed", "lookup c failed", "trace:e3"], [3000, "app", 17, "lookup %s failed", "lookup d failed", "trace:e4"], [4000, "app", 17, "lookup %s failed", "lookup e failed", "trace:e5"]], "want": {"kept": 5, "duplicate": 0, "rate_cap": 0}},
+      {"name": "a record outside a trace keeps the key without a trace id", "log_rate": 100, "logs": "errors", "records": [[0, "app", 17, "x"], [1, "app", 17, "x", null, "trace:a"], [2, "app", 17, "x"], [3, "app", 17, "x", null, "trace:b"], [4, "app", 17, "x", null, "trace:a"]], "want": {"kept": 3, "duplicate": 2, "rate_cap": 0}},
+      {"name": "an unsampled trace keeps the key without a trace id", "log_rate": 100, "logs": "errors", "records": [[0, "app", 17, "x", null, "unsampled:a"], [1, "app", 17, "x", null, "unsampled:b"], [2, "app", 17, "x"]], "want": {"kept": 1, "duplicate": 2, "rate_cap": 0}},
+      {"name": "trace keys share the table: past max_keys the window that started first goes", "log_rate": 10000, "logs": "errors", "records": [[0, "app", 17, "x", null, "trace:a"], [2, "app", 17, "new"], [3, "app", 17, "x", null, "trace:a"], [4, "app", 17, "x", null, "trace:a"]], "fill": {"before": 1, "count": 1023, "at_ms": 1}, "want": {"kept": 1026, "duplicate": 1, "rate_cap": 0}},
+      {"name": "a reopened window counts from its new start", "log_rate": 10000, "records": [[0, "app", 17, "x"], [0, "app", 17, "y"], [60000, "app", 17, "x"], [60002, "app", 17, "new"], [60003, "app", 17, "x"]], "fill": {"before": 3, "count": 1022, "at_ms": 60001}, "want": {"kept": 1026, "duplicate": 1, "rate_cap": 0}},
+      {"name": "of windows opened in the same millisecond the first opened goes first", "log_rate": 10000, "records": [[0, "app", 17, "z"], [0, "app", 17, "a"], [1, "app", 17, "new"], [2, "app", 17, "a"]], "fill": {"before": 2, "count": 1022, "at_ms": 0}, "want": {"kept": 1025, "duplicate": 1, "rate_cap": 0}}
+    ]
+  },
+
+  "drop_summary": {
+    "_doc": "Dropped records are never silent. A summary timer ticks every interval_ms from the collector's start; at a tick, when any record was dropped since the last summary (rate_cap, duplicate, queue_full or paused), the SDK emits ONE summary record and resets the counts; at shutdown it emits one more when counts are pending. The summary bypasses mode, floor, duplicate check and rate cap, and carries no content. Its body is body_format with {total} the sum of the counts and {reasons} one sentence per reason with a count above zero, in the order of reasons, joined by reasons_separator; each sentence is its text with {n} the count and {log_rate} the collector's log_rate. The sentences say what to do, so the line can be acted on as read. records in a case use the dedup case shape (with its span field and logs); ticks are the tick times the case runs; want lists the summaries in order (none: an empty list).",
+    "sdks": ["python", "typescript", "java", "go"],
+    "interval_ms": 60000,
+    "scope_name": "superbased",
+    "severity": 13,
+    "severity_text": "WARN",
+    "body_format": "superbased: {total} log records dropped in the last 60 s. {reasons}",
+    "reasons_separator": " ",
+    "reasons": [
+      {"key": "rate_cap", "text": "Over the rate cap of {log_rate} a minute: {n} (raise SUPERBASED_LOG_RATE to keep more)."},
+      {"key": "duplicate", "text": "Repeats of a line already sent: {n} (a line is kept once a minute, or once per trace inside a sampled trace)."},
+      {"key": "queue_full", "text": "Send queue full: {n} (the gateway answered too slowly or not at all)."},
+      {"key": "paused", "text": "Logs paused by the plan's logs cap: {n} (they resume when the cap resets)."}
+    ],
+    "attributes": ["sbo.logs.dropped.rate_cap", "sbo.logs.dropped.duplicate", "sbo.logs.dropped.queue_full", "sbo.logs.dropped.paused"],
+    "cases": [
+      {"name": "rate cap drops are summarised once", "log_rate": 1, "records": [[0, "app", 17, "a"], [0, "app", 17, "b"], [0, "app", 17, "c"], [0, "app", 17, "d"], [0, "app", 17, "e"]], "ticks": [60000, 120000], "want": [{"at_ms": 60000, "total": 3, "rate_cap": 3, "duplicate": 0, "queue_full": 0, "paused": 0}]},
+      {"name": "duplicates are summarised", "log_rate": 100, "records": [[0, "app", 17, "a"], [1, "app", 17, "a"], [2, "app", 17, "a"]], "ticks": [60000], "want": [{"at_ms": 60000, "total": 2, "rate_cap": 0, "duplicate": 2, "queue_full": 0, "paused": 0}]},
+      {"name": "nothing dropped, no summary", "log_rate": 100, "records": [[0, "app", 17, "a"]], "ticks": [60000], "want": []},
+      {"name": "the same line in separate traces is not a drop", "log_rate": 100, "logs": "trace", "records": [[0, "app", 9, "question received", null, "trace:a"], [3000, "app", 9, "question received", null, "trace:b"], [6000, "app", 9, "question received", null, "trace:c"]], "ticks": [60000], "want": []},
+      {"name": "two reasons, in order", "log_rate": 1, "records": [[0, "app", 17, "a"], [0, "app", 17, "a"], [0, "app", 17, "b"], [0, "app", 17, "c"], [0, "app", 17, "d"]], "ticks": [60000], "want": [{"at_ms": 60000, "total": 3, "rate_cap": 2, "duplicate": 1, "queue_full": 0, "paused": 0}]}
+    ]
+  },
+
+  "self_loop_guard": {
+    "_doc": "The SDK never exports its own diagnostics or its exporter's logs: otherwise an export failure would log, export and loop. Two rules, before mode and floor. (1) Source: a record whose logger name equals one of drop_logger_prefixes or starts with it followed by '.', or whose message starts with one of drop_message_prefixes, is dropped. (2) Export context: a record emitted while the SDK's own export runs in the record's context or thread (Python: the context carries OpenTelemetry's suppress-instrumentation key, or the thread is one of the SDK's export threads; TypeScript: isTracingSuppressed on the active context; Java: the SDK's export threads) is dropped. Both count self in diagnostics only, never in the drop summary. Go has no export-context rule: while logs are on, the apm module routes OpenTelemetry Go's global logger and error handler to the SDK's own logger (its lines start with 'superbased: '), so they meet rule 1. A case's in_export is the export-context rule's input.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "rules": {
+      "python": {"drop_logger_prefixes": ["superbased_sdk", "opentelemetry"], "drop_message_prefixes": [], "export_context": true},
+      "typescript": {"drop_logger_prefixes": [], "drop_message_prefixes": ["@superbased/sdk:", "superbased:"], "export_context": true},
+      "java": {"drop_logger_prefixes": ["app.superbased.sdk", "io.opentelemetry"], "drop_message_prefixes": [], "export_context": true},
+      "go": {"drop_logger_prefixes": [], "drop_message_prefixes": ["superbased: "], "export_context": false}
+    },
+    "cases": [
+      {"sdks": ["python"], "logger": "superbased_sdk", "message": "export failed", "in_export": false, "want": "self"},
+      {"sdks": ["python"], "logger": "superbased_sdk.destination", "message": "machine: no answer", "in_export": false, "want": "self"},
+      {"sdks": ["python"], "logger": "opentelemetry.exporter.otlp.proto.http._log_exporter", "message": "Failed to export logs batch", "in_export": false, "want": "self"},
+      {"sdks": ["python"], "logger": "opentelemetryx", "message": "app logger with a similar name", "in_export": false, "want": "selected"},
+      {"sdks": ["python"], "logger": "urllib3.connectionpool", "message": "Retrying (Retry(total=2))", "in_export": true, "want": "self"},
+      {"sdks": ["python"], "logger": "urllib3.connectionpool", "message": "Retrying (Retry(total=2))", "in_export": false, "want": "selected"},
+      {"sdks": ["typescript"], "logger": "console", "message": "@superbased/sdk: logs paused until 2027-01-01T00:00:00Z", "in_export": false, "want": "self"},
+      {"sdks": ["typescript"], "logger": "console", "message": "superbased: export failed", "in_export": false, "want": "self"},
+      {"sdks": ["typescript"], "logger": "console", "message": "order 42 shipped", "in_export": true, "want": "self"},
+      {"sdks": ["typescript"], "logger": "console", "message": "order 42 shipped", "in_export": false, "want": "selected"},
+      {"sdks": ["java"], "logger": "app.superbased.sdk", "message": "export failed", "in_export": false, "want": "self"},
+      {"sdks": ["java"], "logger": "io.opentelemetry.exporter.internal.http.HttpExporter", "message": "Failed to export logs", "in_export": false, "want": "self"},
+      {"sdks": ["java"], "logger": "app.superbased.sdkfan", "message": "app logger with a similar name", "in_export": false, "want": "selected"},
+      {"sdks": ["java"], "logger": "com.acme.billing", "message": "connection reset", "in_export": true, "want": "self"},
+      {"sdks": ["go"], "logger": "slog", "message": "superbased: export failed", "in_export": false, "want": "self"},
+      {"sdks": ["go"], "logger": "slog", "message": "superbased: otel: exporter error", "in_export": false, "want": "self"},
+      {"sdks": ["go"], "logger": "slog", "message": "payment failed", "in_export": false, "want": "selected"}
+    ]
+  },
+
+  "log_record": {
+    "_doc": "The OTLP log record an SDK exports. Resource: the SDK's trace resource plus service.instance.id (section runtime_metrics). Scope name: the logger name where the logger has one (Python logging, JUL, Logback, Log4j2, a pino or winston logger's name when set); else console for the console capture, the handler's name for Go slog (default the service name), superbased.uncaught for uncaught exceptions. time is the event time, observed_time when the SDK saw it. trace_id, span_id and flags are set whenever the record's context has a valid span, in every mode. severity_number and severity_text per level_mapping. body is a string, capped (section content). Attributes: only allowed_attributes, unless log_attributes is on (section content). Code location uses the current spellings; an upstream bridge that writes the older spellings (code.function, code.filepath, code.lineno, code.namespace) is accepted, since the server reads both. No event_name is set.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "allowed_attributes": ["exception.type", "exception.message", "exception.stacktrace", "code.function.name", "code.file.path", "code.line.number", "code.function", "code.filepath", "code.lineno", "code.namespace"],
+    "sdk_owned_attributes": ["sbo.logs.dropped.rate_cap", "sbo.logs.dropped.duplicate", "sbo.logs.dropped.queue_full", "sbo.logs.dropped.paused"],
+    "queue": {"max_queue_size": 2048, "max_export_batch_size": 512, "schedule_delay_ms": 5000},
+    "cases": [
+      {"name": "a plain error with an extra field", "log_attributes": false, "record": {"logger": "billing", "severity": 17, "template": "charge failed for %s", "message": "charge failed for o-1", "extras": {"customer_email": "a@example.com"}, "span": "sampled"}, "want": {"scope_name": "billing", "body": "charge failed for o-1", "has_trace_id": true, "attribute_keys_subset_of": "allowed_attributes", "absent_attributes": ["customer_email"]}},
+      {"name": "the extra field with log_attributes on", "log_attributes": true, "record": {"logger": "billing", "severity": 17, "template": "charge failed for %s", "message": "charge failed for o-1", "extras": {"customer_email": "a@example.com"}, "span": "none"}, "want": {"scope_name": "billing", "body": "charge failed for o-1", "has_trace_id": false, "present_attributes": {"customer_email": "a@example.com"}}}
+    ]
+  },
+
+  "exceptions": {
+    "_doc": "Exception attributes, as the server groups them (internal/orgserver/obslog: one group per exception type plus top-frame fingerprint). exception.type is the fully qualified type: Python module.qualname (no module for builtins), TypeScript the error's name (else its constructor's name; a thrown value that is not an Error has no type and its String() as the message), Java Class.getName(), Go the error's dynamic type (fmt %T). exception.message is the error's text, capped like the body. exception.stacktrace is the runtime's own rendering, unedited: Python traceback.format_exception (chained causes included), V8 error.stack, Java printStackTrace (Caused by included); Go errors carry no stack, so a Go record has none and groups by the code location of the logging call. With capture_content off (ruling L-494, section content) the stack carries no message: every exception line keeps only its type and the frames stay. content_off is each sample's envelope as an SDK sends it with capture_content off, built from the exception object (Python leaves out the source lines too; Java keeps each Caused by line as its type alone); the server must read the same type, top frame and fingerprint from it as from attributes. Where an SDK has only the rendered text (TypeScript; Java's Logback and Log4j2 records) it keeps the frames that follow the head line and leaves a cause's part out, which the server reads the same. The samples are attribute envelopes as the gateway stores them at L2 (they hold no secret, so stored equals sent); want is what the server reads from them: the type, the top frame (obslog Frame String), where it came from (frame_source), the stack state and the fingerprint. The Go test runs every sample through obslog. A language runner checks that its own rendering of the same exception yields a stack the same rule parses (frame_source stacktrace, the same top frame function and file base name).",
+    "sdks": ["python", "typescript", "java", "go"],
+    "samples": [
+      {"name": "python builtin", "sdk": "python", "attributes": {"exception.type": "ValueError", "exception.message": "card declined", "exception.stacktrace": "Traceback (most recent call last):\n  File \"/srv/app/main.py\", line 42, in handle\n    result = charge(order)\n  File \"/srv/app/billing.py\", line 17, in charge\n    raise ValueError(\"card declined\")\nValueError: card declined\n"}, "content_off": {"exception.type": "ValueError", "exception.stacktrace": "Traceback (most recent call last):\n  File \"/srv/app/main.py\", line 42, in handle\n  File \"/srv/app/billing.py\", line 17, in charge\nValueError\n"}, "want": {"type": "ValueError", "top_frame": "charge (/srv/app/billing.py:17)", "frame_source": "stacktrace", "stack_state": "parsed", "fingerprint": "c1f679aa828a3920"}},
+      {"name": "python chained, app type", "sdk": "python", "attributes": {"exception.type": "repo.RepoError", "exception.message": "query failed", "exception.stacktrace": "Traceback (most recent call last):\n  File \"/srv/app/db.py\", line 8, in fetch\n    return conn.execute(q)\nConnectionError: reset\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/srv/app/main.py\", line 42, in handle\n    rows = fetch_rows(q)\n  File \"/srv/app/repo.py\", line 30, in fetch_rows\n    raise RepoError(\"query failed\")\nrepo.RepoError: query failed\n"}, "content_off": {"exception.type": "repo.RepoError", "exception.stacktrace": "Traceback (most recent call last):\n  File \"/srv/app/db.py\", line 8, in fetch\nConnectionError\n\nDuring handling of the above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File \"/srv/app/main.py\", line 42, in handle\n  File \"/srv/app/repo.py\", line 30, in fetch_rows\nrepo.RepoError\n"}, "want": {"type": "repo.RepoError", "top_frame": "fetch_rows (/srv/app/repo.py:30)", "frame_source": "stacktrace", "stack_state": "parsed", "fingerprint": "c805ff8b36ffb9a9"}},
+      {"name": "python, same frame on another line and path", "sdk": "python", "attributes": {"exception.type": "ValueError", "exception.message": "card declined", "exception.stacktrace": "Traceback (most recent call last):\n  File \"/opt/release-7/main.py\", line 44, in handle\n    result = charge(order)\n  File \"/opt/release-7/billing.py\", line 19, in charge\n    raise ValueError(\"card declined\")\nValueError: card declined\n"}, "content_off": {"exception.type": "ValueError", "exception.stacktrace": "Traceback (most recent call last):\n  File \"/opt/release-7/main.py\", line 44, in handle\n  File \"/opt/release-7/billing.py\", line 19, in charge\nValueError\n"}, "want": {"type": "ValueError", "top_frame": "charge (/opt/release-7/billing.py:19)", "frame_source": "stacktrace", "stack_state": "parsed", "fingerprint_equals": "python builtin"}},
+      {"name": "typescript", "sdk": "typescript", "attributes": {"exception.type": "TypeError", "exception.message": "Cannot read properties of undefined (reading 'id')", "exception.stacktrace": "TypeError: Cannot read properties of undefined (reading 'id')\n    at chargeCard (/srv/app/dist/billing.js:17:11)\n    at async handle (/srv/app/dist/main.js:42:5)"}, "content_off": {"exception.type": "TypeError", "exception.stacktrace": "TypeError\n    at chargeCard (/srv/app/dist/billing.js:17:11)\n    at async handle (/srv/app/dist/main.js:42:5)"}, "want": {"type": "TypeError", "top_frame": "chargeCard (/srv/app/dist/billing.js:17)", "frame_source": "stacktrace", "stack_state": "parsed", "fingerprint": "470cc369fdf75e56"}},
+      {"name": "typescript, anonymous top level", "sdk": "typescript", "attributes": {"exception.type": "Error", "exception.message": "boom", "exception.stacktrace": "Error: boom\n    at /srv/app/dist/main.js:3:9"}, "content_off": {"exception.type": "Error", "exception.stacktrace": "Error\n    at /srv/app/dist/main.js:3:9"}, "want": {"type": "Error", "top_frame": "/srv/app/dist/main.js:3", "frame_source": "stacktrace", "stack_state": "parsed", "fingerprint": "ff16d4e57c78c0ab"}},
+      {"name": "java with a cause", "sdk": "java", "attributes": {"exception.type": "java.lang.IllegalStateException", "exception.message": "card declined", "exception.stacktrace": "java.lang.IllegalStateException: card declined\n\tat com.acme.billing.Charger.charge(Charger.java:17)\n\tat com.acme.web.Handler.handle(Handler.java:42)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)\nCaused by: java.io.IOException: reset\n\tat com.acme.net.Client.send(Client.java:88)\n\t... 2 more\n"}, "content_off": {"exception.type": "java.lang.IllegalStateException", "exception.stacktrace": "java.lang.IllegalStateException\n\tat com.acme.billing.Charger.charge(Charger.java:17)\n\tat com.acme.web.Handler.handle(Handler.java:42)\n\tat java.base/java.lang.Thread.run(Thread.java:1583)\nCaused by: java.io.IOException\n\tat com.acme.net.Client.send(Client.java:88)\n\t... 2 more\n"}, "want": {"type": "java.lang.IllegalStateException", "top_frame": "com.acme.billing.Charger.charge (Charger.java:17)", "frame_source": "stacktrace", "stack_state": "parsed", "fingerprint": "25c630a6b88e5b09"}},
+      {"name": "go error with the code location", "sdk": "go", "attributes": {"exception.type": "*fs.PathError", "exception.message": "open /etc/app.yaml: no such file or directory", "code.function.name": "main.loadConfig", "code.file.path": "/srv/app/config.go", "code.line.number": 23}, "content_off": {"exception.type": "*fs.PathError", "code.function.name": "main.loadConfig", "code.file.path": "/srv/app/config.go", "code.line.number": 23}, "want": {"type": "*fs.PathError", "top_frame": "main.loadConfig (/srv/app/config.go:23)", "frame_source": "code_attributes", "stack_state": "absent", "fingerprint": "3b02561be6204d0d"}}
+    ]
+  },
+
+  "stacktrace_cap": {
+    "_doc": "exception.stacktrace is capped at max_lines lines and max_chars code points (well under the gateway's 1 MiB per-value bound, past which the gateway keeps only a marker, and under the 400 lines the server reads to find the top frame). The cut keeps the innermost frame, which the server groups on: where the runtime prints the innermost frame last (Python), keep the LAST max_lines lines, then the LAST max_chars code points of those, and put marker_head before them; where it prints it first (V8, JVM, Go), keep the FIRST max_lines lines, then the FIRST max_chars code points, and put marker_tail after them. A stack within both bounds is sent unchanged. Lines are the pieces of a split on \\n, joined back with \\n (a trailing newline leaves an empty last piece, which counts). The Go test cuts long stacks of each shape by this rule and checks the server reads the innermost frame.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "max_lines": 300,
+    "max_chars": 16384,
+    "marker_head": "…[truncated]\n",
+    "marker_tail": "\n…[truncated]",
+    "innermost_last": ["python"],
+    "innermost_first": ["typescript", "java", "go"]
+  },
+
+  "uncaught": {
+    "_doc": "Uncaught exceptions, captured in every logs mode but off (no new install weight in Python and Java; TypeScript needs @superbased/sdk-apm for the exporter; Go has no global hook in phase 1). Each hook chains: the previous hook (or the runtime's default) is called after the record is queued, exactly once, and its behaviour (the crash, the exit code, the printed trace) is unchanged. init() twice installs one hook; shutdown() restores the previous hook only when the SDK's is still the installed one. The record: scope superbased.uncaught, the hook's severity, body '<exception.type>: <exception.message>' capped, the exception attributes, the active span's ids when any. It takes no rate-cap token and is exported whatever the floor; it does pass the duplicate check (template: its exception.type). Before chaining, Python and Java flush the logs pipeline, bounded by the SDK's shutdown timeout. TypeScript cannot flush inside uncaughtExceptionMonitor (the export is asynchronous and the process is about to end), so the record is delivered only when the process survives (another listener handles the error); the docs say so. TypeScript never adds an unhandledRejection or uncaughtException listener: either would suppress Node's default crash. Since Node 15 an unhandled rejection reaches uncaughtExceptionMonitor with origin unhandledRejection.",
+    "sdks": ["python", "typescript", "java"],
+    "hooks": {
+      "python": [{"hook": "sys.excepthook", "severity": 21, "severity_text": "FATAL", "flush": true}, {"hook": "threading.excepthook", "severity": 17, "severity_text": "ERROR", "flush": true}],
+      "typescript": [{"hook": "process.on('uncaughtExceptionMonitor')", "severity": 21, "severity_text": "FATAL", "flush": false}],
+      "java": [{"hook": "Thread.setDefaultUncaughtExceptionHandler", "severity": 17, "severity_text": "ERROR", "flush": true}],
+      "go": []
+    },
+    "never": {"typescript": ["process.on('unhandledRejection')", "process.on('uncaughtException')"]},
+    "cases": [
+      {"name": "chains the previous hook once", "mode": "errors", "previous_hook": true, "want": {"records": 1, "previous_calls": 1}},
+      {"name": "no previous hook: the runtime default still runs", "mode": "errors", "previous_hook": false, "want": {"records": 1, "default_runs": true}},
+      {"name": "init twice installs one hook", "mode": "errors", "init_calls": 2, "previous_hook": true, "want": {"records": 1, "previous_calls": 1}},
+      {"name": "off installs nothing", "mode": "off", "previous_hook": true, "want": {"records": 0, "previous_calls": 1, "hook_installed": false}},
+      {"name": "the floor does not apply", "mode": "errors", "log_level": "FATAL", "thread_hook": true, "sdks": ["python", "java"], "previous_hook": false, "want": {"records": 1}},
+      {"name": "no token taken", "mode": "errors", "log_rate": 1, "prior_records_at_0": 2, "previous_hook": false, "want": {"records": 1, "rate_cap": 0}}
+    ]
+  },
+
+  "content": {
+    "_doc": "What leaves the process. Body cap: a body longer than log_body_max_chars code points is cut to that many code points plus mark (the SDK's existing mark); exception.message is capped the same way. capture_content off drops the body, exception.message and every logger extra field, even with log_attributes on (content off wins, ruling L-494), and sends exception.stacktrace with every message taken out: each exception line (the head, each chained cause or context, a suppressed or grouped exception) keeps only its type, and the frames stay. An SDK that has the exception object builds that stack from it, type and frames, walking the causes (Python leaves out the source lines as well: a line such as raise ValueError(\"...\") repeats a literal message). An SDK that has only the rendered text (V8 error.stack; Java's Logback and Log4j2 records) finds the head line from the message it knows (the whole message, a part of it before ': ' or after ' ', as pino and winston join them), keeps the type and the frame lines that directly follow it, and drops everything else, a cause's part included; when it cannot find the head line it sends the type alone. The record is kept; exception.type, that stack and the code location stay: they are what the server groups on, and it reads the same type and top frame either way (exceptions samples content_off). With capture_content on nothing changes, byte for byte. mask(value, key) runs on the body (key log.body), exception.message, exception.stacktrace and each extra attribute (its own key), after capture_content (so on the message-free stack when it is off) and before the caps: a None/null/nil return drops that value, a hook that raises drops it and counts mask_errors, never the record. log_attributes on adds the logger's extra fields (Python extra, MDC, slog attributes, pino/winston fields): at most 32 keys (the lexically smallest kept), a key over 128 chars is dropped, a value is stringified (non-scalar: compact JSON) and capped at 512 code points plus mark; an extra whose key is an allowed attribute never replaces the SDK's value. A body given as repeat x times is that string repeated. A case's exception is raised for real where the runner can (its language's generic error type; type ValueError names it); exception.cause is raised as its cause (the language's generic error type), and {frame_line} in a message is replaced by the runner's own line from frame_lines, a line in that runtime's frame shape. Want keys: no_extras, no attribute outside log_record.allowed_attributes; stack_unchanged, the stack is the runtime's own rendering byte for byte (capture_content on); absent_text, the text appears nowhere in the record (the body, any attribute key or value, the stack); stack_has_frame, the exported stack still holds a frame the server's rule for the language reads.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "mark": "…[truncated]",
+    "extras_limits": {"max_keys": 32, "max_key_chars": 128, "max_value_chars": 512},
+    "cases": [
+      {"name": "a body at the cap is unchanged", "log_body_max_chars": 4096, "body": {"repeat": "a", "times": 4096}, "want": {"body": {"repeat": "a", "times": 4096}}},
+      {"name": "one past the cap", "log_body_max_chars": 4096, "body": {"repeat": "a", "times": 4097}, "want": {"body": {"repeat": "a", "times": 4096, "suffix": "…[truncated]"}}},
+      {"name": "the cap counts code points, not bytes", "log_body_max_chars": 4096, "body": {"repeat": "é", "times": 5000}, "want": {"body": {"repeat": "é", "times": 4096, "suffix": "…[truncated]"}}},
+      {"name": "an astral code point is one", "log_body_max_chars": 256, "body": {"repeat": "😀", "times": 300}, "want": {"body": {"repeat": "😀", "times": 256, "suffix": "…[truncated]"}}},
+      {"name": "capture_content off", "capture_content": false, "body": "charge failed for o-1", "exception": {"type": "ValueError", "message": "card 4242 declined"}, "want": {"body": null, "exception.message": null, "exception.type": "ValueError", "stacktrace_kept": true, "absent_text": "card 4242 declined"}},
+      {"name": "mask drops the body", "mask": "drop:log.body", "body": "charge failed for o-1", "want": {"body": null, "mask_errors": 0}},
+      {"name": "mask rewrites the body", "mask": "upper:log.body", "body": "charge failed", "want": {"body": "CHARGE FAILED", "mask_errors": 0}},
+      {"name": "a raising mask drops only that value", "mask": "raise:exception.message", "body": "charge failed", "exception": {"type": "ValueError", "message": "card declined"}, "want": {"body": "charge failed", "exception.message": null, "exception.type": "ValueError", "mask_errors": 1}},
+      {"name": "too many extras", "log_attributes": true, "extras": {"generate": {"count": 40, "key_prefix": "k", "pad": 2}}, "want": {"extra_keys": {"first": "k00", "last": "k31", "count": 32}}},
+      {"name": "a long key is dropped, a long value capped", "log_attributes": true, "extras": {"ok": {"repeat": "v", "times": 600}, "long_key": {"key_repeat": "x", "key_times": 129, "value": "1"}}, "want": {"present_attributes": {"ok": {"repeat": "v", "times": 512, "suffix": "…[truncated]"}}, "dropped_key_chars": 129}},
+      {"name": "an extra cannot replace an exception attribute", "log_attributes": true, "exception": {"type": "ValueError", "message": "card declined"}, "extras": {"exception.type": "Spoofed"}, "want": {"exception.type": "ValueError"}},
+      {"name": "capture_content off sends no extra field, even with log_attributes on", "capture_content": false, "log_attributes": true, "body": "charge failed for o-1", "extras": {"customer_email": "a@example.com", "order_id": "o-1"}, "want": {"body": null, "no_extras": true, "absent_text": "a@example.com"}},
+      {"name": "capture_content off: the stack carries no message", "capture_content": false, "body": "charge failed SENTINEL-4242", "exception": {"type": "ValueError", "message": "card SENTINEL-4242 declined"}, "want": {"body": null, "exception.message": null, "stacktrace_kept": true, "stack_has_frame": true, "absent_text": "SENTINEL-4242"}},
+      {"name": "capture_content off: a chained cause's message is left out too", "capture_content": false, "exception": {"type": "ValueError", "message": "card SENTINEL-4242 declined", "cause": {"message": "gateway reset SENTINEL-4242"}}, "want": {"body": null, "exception.message": null, "stacktrace_kept": true, "stack_has_frame": true, "absent_text": "SENTINEL-4242"}},
+      {"name": "capture_content off: a multi-line message", "capture_content": false, "exception": {"type": "ValueError", "message": "card declined\nfor SENTINEL-4242\n  on the third line"}, "want": {"body": null, "exception.message": null, "stacktrace_kept": true, "stack_has_frame": true, "absent_text": "SENTINEL-4242"}},
+      {"name": "capture_content off: a message that imitates a frame line", "capture_content": false, "exception": {"type": "ValueError", "message": "card declined\n{frame_line}\nend"}, "frame_lines": {"python": "  File \"/srv/app/SENTINEL-4242.py\", line 1, in fake", "typescript": "    at fake (/srv/app/SENTINEL-4242.js:1:1)", "java": "\tat com.acme.Fake.fake(SENTINEL-4242.java:1)", "go": "main.fake()\n\t/srv/app/SENTINEL-4242.go:1 +0x1d"}, "want": {"body": null, "exception.message": null, "stacktrace_kept": true, "stack_has_frame": true, "absent_text": "SENTINEL-4242"}},
+      {"name": "capture_content on: the stack is unchanged", "exception": {"type": "ValueError", "message": "card SENTINEL-4242 declined"}, "want": {"exception.message": "card SENTINEL-4242 declined", "stacktrace_kept": true, "stack_has_frame": true, "stack_unchanged": true}}
+    ]
+  },
+
+  "destination": {
+    "_doc": "Where logs and metrics go (contracts destination.md sections 4.1 and 5; finding G6). Only to the organization's gateway: <gateway>/v1/logs and <gateway>/v1/metrics with the same Authorization as traces. Never to the machine (local.otlp_logs_url and local.otlp_metrics_url are not used). destination local, or an online leg that is degraded (no gateway or no credential), leaves both collectors in state not_online with one note. both uses the online leg only. When a collector would start, the SDK asks GET <gateway>/v1/sdk/whoami once (it may answer after init returns): app.can_send_logs or org_signals.logs false puts logs in signal_refused with one warning naming the fix (a key with the logs signal; Telemetry Ingest > Signal acceptance); the same for metrics. A missing field (an older server), a non-200 answer or no answer leaves the collector on; the export then decides (section export_refusals). The Go test pins the field names to the server's whoami.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "whoami_fields": {"app": ["can_send_logs", "can_send_metrics"], "org_signals": "org_signals"},
+    "cases": [
+      {"name": "local: nothing is sent", "destination": "local", "gateway": "https://gw.example.com", "credential": true, "whoami": null, "logs": "errors", "metrics": "runtime", "want": {"logs_state": "not_online", "metrics_state": "not_online", "notes": 1}},
+      {"name": "online", "destination": "online", "gateway": "https://gw.example.com", "credential": true, "whoami": {"app": {"can_send_logs": true, "can_send_metrics": true}, "org_signals": {"traces": true, "logs": true, "metrics": true}}, "logs": "errors", "metrics": "runtime", "want": {"logs_state": "on", "metrics_state": "on", "logs_url": "https://gw.example.com/v1/logs", "metrics_url": "https://gw.example.com/v1/metrics"}},
+      {"name": "both: the online leg only", "destination": "both", "gateway": "https://gw.example.com", "credential": true, "whoami": {"app": {"can_send_logs": true, "can_send_metrics": true}}, "logs": "errors", "metrics": "off", "want": {"logs_state": "on", "metrics_state": "off", "logs_url": "https://gw.example.com/v1/logs", "local_log_exports": 0}},
+      {"name": "online without a credential", "destination": "online", "gateway": "https://gw.example.com", "credential": false, "whoami": null, "logs": "errors", "metrics": "runtime", "want": {"logs_state": "not_online", "metrics_state": "not_online"}},
+      {"name": "the key has no logs signal", "destination": "online", "gateway": "https://gw.example.com", "credential": true, "whoami": {"app": {"can_send_logs": false, "can_send_metrics": true}, "org_signals": {"logs": true, "metrics": true}}, "logs": "errors", "metrics": "runtime", "want": {"logs_state": "signal_refused", "metrics_state": "on", "warnings": 1}},
+      {"name": "the organization refuses metrics", "destination": "online", "gateway": "https://gw.example.com", "credential": true, "whoami": {"app": {"can_send_logs": true, "can_send_metrics": true}, "org_signals": {"logs": true, "metrics": false}}, "logs": "errors", "metrics": "runtime", "want": {"logs_state": "on", "metrics_state": "signal_refused", "warnings": 1}},
+      {"name": "an older server says nothing", "destination": "online", "gateway": "https://gw.example.com", "credential": true, "whoami": {"app": {}}, "logs": "errors", "metrics": "runtime", "want": {"logs_state": "on", "metrics_state": "on", "warnings": 0}},
+      {"name": "whoami fails", "destination": "online", "gateway": "https://gw.example.com", "credential": true, "whoami": "error", "logs": "errors", "metrics": "runtime", "want": {"logs_state": "on", "metrics_state": "on", "warnings": 0}}
+    ]
+  },
+
+  "export_refusals": {
+    "_doc": "What a logs or metrics export does with a refusal. 403 (the key or the organization refuses the signal): the collector goes to signal_refused for the life of the process (a re-init resets it), one warning, traces unaffected. 429 with error logs_quota_code: logs are paused (state paused) until Retry-After seconds, else the body's quota.resets_at, else 1 hour; records selected meanwhile are dropped and counted paused; one warning per pause, naming when logs resume and that traces keep flowing; after the pause logs resume. A 429 or 403 the plan-refusal parser reads (plan-refusal-cases.json) is handled as for traces. Any other failure follows the exporter's retry and is counted as a failed export. The Go test pins logs_quota_code to the gateway's.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "logs_quota_code": "planea_logs_quota_exceeded",
+    "cases": [
+      {"name": "403 on logs", "signal": "logs", "status": 403, "body": {"error": "forbidden"}, "headers": {}, "want": {"state": "signal_refused", "warnings": 1, "traces_affected": false}},
+      {"name": "403 on metrics", "signal": "metrics", "status": 403, "body": {"error": "forbidden"}, "headers": {}, "want": {"state": "signal_refused", "warnings": 1, "traces_affected": false}},
+      {"name": "logs share used, Retry-After", "signal": "logs", "status": 429, "headers": {"Retry-After": "3600"}, "body": {"error": "planea_logs_quota_exceeded", "message": "this organization's logs have used their share (50%) of its AI Apps allowance this month", "quota": {"quota": "logs_events_monthly", "unit": "events", "used": 50000, "limit": 50000, "resets_at": "2027-01-01T00:00:00Z", "signal": "logs", "share_percent": 50}}, "want": {"state": "paused", "paused_for_ms": 3600000, "warnings": 1, "traces_affected": false}},
+      {"name": "logs share used, no Retry-After", "signal": "logs", "status": 429, "headers": {}, "now": "2026-12-31T23:00:00Z", "body": {"error": "planea_logs_quota_exceeded", "quota": {"quota": "logs_bytes_monthly", "unit": "bytes", "resets_at": "2027-01-01T00:00:00Z", "signal": "logs", "share_percent": 50}}, "want": {"state": "paused", "paused_for_ms": 3600000, "warnings": 1}},
+      {"name": "records during a pause are counted", "signal": "logs", "status": 429, "headers": {"Retry-After": "60"}, "body": {"error": "planea_logs_quota_exceeded"}, "then_records_within_pause": 5, "want": {"state": "paused", "paused": 5}},
+      {"name": "logs resume after the pause", "signal": "logs", "status": 429, "headers": {"Retry-After": "60"}, "body": {"error": "planea_logs_quota_exceeded"}, "advance_ms": 60000, "want": {"state": "on"}}
+    ]
+  },
+
+  "serverless": {
+    "_doc": "In a serverless runtime a periodic metric reader is waste: metrics = runtime from the ENVIRONMENT is turned off there (state serverless_off, one note); an explicit argument wins (the developer asked in code). Logs are unaffected and are flushed by the SDK's existing exit flush. A runtime is serverless when one of env_markers is set and not empty.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "env_markers": ["AWS_LAMBDA_FUNCTION_NAME", "FUNCTIONS_WORKER_RUNTIME", "FUNCTION_TARGET", "VERCEL"],
+    "cases": [
+      {"name": "env metrics on Lambda", "args": {}, "env": {"SUPERBASED_METRICS": "runtime", "AWS_LAMBDA_FUNCTION_NAME": "checkout"}, "want": {"metrics_state": "serverless_off", "notes": 1}},
+      {"name": "the argument wins", "args": {"metrics": "runtime"}, "env": {"AWS_LAMBDA_FUNCTION_NAME": "checkout"}, "want": {"metrics_state": "on"}},
+      {"name": "logs are unaffected", "args": {}, "env": {"SUPERBASED_LOGS": "errors", "VERCEL": "1"}, "want": {"logs_state": "on"}},
+      {"name": "not serverless", "args": {}, "env": {"SUPERBASED_METRICS": "runtime"}, "want": {"metrics_state": "on"}}
+    ]
+  },
+
+  "runtime_metrics": {
+    "_doc": "metrics = runtime exports the curated runtime series and nothing else. series is the server's closed list (internal/orgserver/gateway/runtimeseries, PostgreSQL 0712/0713): name, unit, kind, in chart order; the Go test fails when it drifts. emits is, per language, the exact OpenTelemetry metrics the apm add-on exports (a view drops every other metric its instruments produce) and the series each feeds; the Go test classifies each row through the server's source table. source is the upstream package that emits it, or sdk for the add-on's own small reader. A series a language cannot measure cheaply is left out, never faked. Rules: cumulative temporality for every sum and histogram (the server ignores delta points), whatever OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE says; one export every metrics_interval_ms; the resource carries service.instance.id (a random UUID per process start, unless the app set one), so the server tells instances apart; the resource never carries forbidden_resource_attributes (command lines can carry secrets); no host-wide (system.*) metric is ever exported by the SDK. unit is the unit the SDK exports today. A row may name accepts_units, every unit a runner accepts for that metric (otherwise unit alone): Python's opentelemetry-instrumentation-system-metrics (0.58b0 to 0.67b1) creates process.thread.count and process.open_file_descriptor.count with an empty unit, not the semantic conventions' {thread} and {file_descriptor}, so those two rows accept both. The server reads a count in any unit and never scales it, and the Go test checks that each accepted unit classifies to the same series with the same value.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "temporality": "cumulative",
+    "instance_attribute": "service.instance.id",
+    "forbidden_resource_attributes": ["process.command", "process.command_line", "process.command_args", "process.executable.path", "process.owner"],
+    "series": [
+      {"name": "cpu.time", "unit": "s", "kind": "counter"},
+      {"name": "cpu.utilization", "unit": "1", "kind": "gauge"},
+      {"name": "memory.rss", "unit": "By", "kind": "gauge"},
+      {"name": "heap.used", "unit": "By", "kind": "gauge"},
+      {"name": "heap.limit", "unit": "By", "kind": "gauge"},
+      {"name": "gc.count", "unit": "{count}", "kind": "counter"},
+      {"name": "gc.pause", "unit": "s", "kind": "counter"},
+      {"name": "threads", "unit": "{count}", "kind": "gauge"},
+      {"name": "goroutines", "unit": "{count}", "kind": "gauge"},
+      {"name": "eventloop.delay.p99", "unit": "s", "kind": "gauge"},
+      {"name": "eventloop.utilization", "unit": "1", "kind": "gauge"},
+      {"name": "fd.open", "unit": "{count}", "kind": "gauge"}
+    ],
+    "emits": {
+      "python": [
+        {"metric": "process.cpu.time", "unit": "s", "instrument": "sum", "attributes": {"type": "user"}, "series": ["cpu.time"], "source": "opentelemetry-instrumentation-system-metrics"},
+        {"metric": "process.cpu.utilization", "unit": "1", "instrument": "gauge", "attributes": {}, "series": ["cpu.utilization"], "source": "opentelemetry-instrumentation-system-metrics"},
+        {"metric": "process.memory.usage", "unit": "By", "instrument": "sum", "attributes": {}, "series": ["memory.rss"], "source": "opentelemetry-instrumentation-system-metrics"},
+        {"metric": "process.thread.count", "unit": "", "accepts_units": ["", "{thread}"], "instrument": "sum", "attributes": {}, "series": ["threads"], "source": "opentelemetry-instrumentation-system-metrics"},
+        {"metric": "process.open_file_descriptor.count", "unit": "", "accepts_units": ["", "{file_descriptor}"], "instrument": "sum", "attributes": {}, "series": ["fd.open"], "source": "opentelemetry-instrumentation-system-metrics", "platforms": ["linux", "darwin"]},
+        {"metric": "cpython.gc.collections", "unit": "{collection}", "instrument": "sum", "attributes": {"cpython.gc.generation": "0"}, "series": ["gc.count"], "source": "opentelemetry-instrumentation-system-metrics"}
+      ],
+      "typescript": [
+        {"metric": "process.cpu.time", "unit": "s", "instrument": "sum", "attributes": {"cpu.mode": "user"}, "series": ["cpu.time"], "source": "sdk"},
+        {"metric": "process.memory.usage", "unit": "By", "instrument": "sum", "attributes": {}, "series": ["memory.rss"], "source": "sdk"},
+        {"metric": "v8js.memory.heap.used", "unit": "By", "instrument": "gauge", "attributes": {"v8js.heap.space.name": "old_space"}, "series": ["heap.used"], "source": "@opentelemetry/instrumentation-runtime-node"},
+        {"metric": "v8js.memory.heap.limit", "unit": "By", "instrument": "sum", "attributes": {}, "series": ["heap.limit"], "source": "sdk"},
+        {"metric": "v8js.gc.duration", "unit": "s", "instrument": "histogram", "attributes": {"v8js.gc.type": "major"}, "series": ["gc.count", "gc.pause"], "source": "@opentelemetry/instrumentation-runtime-node"},
+        {"metric": "nodejs.eventloop.delay.p99", "unit": "s", "instrument": "gauge", "attributes": {}, "series": ["eventloop.delay.p99"], "source": "@opentelemetry/instrumentation-runtime-node"},
+        {"metric": "nodejs.eventloop.utilization", "unit": "1", "instrument": "gauge", "attributes": {}, "series": ["eventloop.utilization"], "source": "@opentelemetry/instrumentation-runtime-node"}
+      ],
+      "java": [
+        {"metric": "jvm.cpu.time", "unit": "s", "instrument": "sum", "attributes": {}, "series": ["cpu.time"], "source": "opentelemetry-runtime-telemetry-java17"},
+        {"metric": "jvm.cpu.recent_utilization", "unit": "1", "instrument": "gauge", "attributes": {}, "series": ["cpu.utilization"], "source": "opentelemetry-runtime-telemetry-java17"},
+        {"metric": "jvm.memory.used", "unit": "By", "instrument": "sum", "attributes": {"jvm.memory.type": "heap", "jvm.memory.pool.name": "G1 Eden Space"}, "series": ["heap.used"], "source": "opentelemetry-runtime-telemetry-java17"},
+        {"metric": "jvm.memory.limit", "unit": "By", "instrument": "sum", "attributes": {"jvm.memory.type": "heap", "jvm.memory.pool.name": "G1 Old Gen"}, "series": ["heap.limit"], "source": "opentelemetry-runtime-telemetry-java17"},
+        {"metric": "jvm.gc.duration", "unit": "s", "instrument": "histogram", "attributes": {"jvm.gc.name": "G1 Young Generation", "jvm.gc.action": "end of minor GC"}, "series": ["gc.count", "gc.pause"], "source": "opentelemetry-runtime-telemetry-java17"},
+        {"metric": "jvm.thread.count", "unit": "{thread}", "instrument": "sum", "attributes": {"jvm.thread.daemon": "false", "jvm.thread.state": "runnable"}, "series": ["threads"], "source": "opentelemetry-runtime-telemetry-java17"}
+      ],
+      "go": [
+        {"metric": "process.cpu.time", "unit": "s", "instrument": "sum", "attributes": {"cpu.mode": "user"}, "series": ["cpu.time"], "source": "sdk"},
+        {"metric": "process.memory.usage", "unit": "By", "instrument": "sum", "attributes": {}, "series": ["memory.rss"], "source": "sdk", "platforms": ["linux"]},
+        {"metric": "go.memory.used", "unit": "By", "instrument": "sum", "attributes": {"go.memory.type": "other"}, "series": ["heap.used"], "source": "go.opentelemetry.io/contrib/instrumentation/runtime"},
+        {"metric": "go.memory.limit", "unit": "By", "instrument": "sum", "attributes": {}, "series": ["heap.limit"], "source": "go.opentelemetry.io/contrib/instrumentation/runtime"},
+        {"metric": "go.goroutine.count", "unit": "{goroutine}", "instrument": "sum", "attributes": {}, "series": ["goroutines"], "source": "go.opentelemetry.io/contrib/instrumentation/runtime"},
+        {"metric": "process.runtime.go.gc.count", "unit": "{gc_cycle}", "instrument": "sum", "attributes": {}, "series": ["gc.count"], "source": "sdk"},
+        {"metric": "process.runtime.go.gc.pause_total_ns", "unit": "ns", "instrument": "sum", "attributes": {}, "series": ["gc.pause"], "source": "sdk"}
+      ]
+    }
+  },
+
+  "addon": {
+    "_doc": "The tier-2 add-on per language (plan section 4.1, ruling L-490 Q7: apm in all four). The core never imports it at load time. When a collector needs it and it is missing, init() writes ONE note that contains install exactly, sets the collector's state to addon_missing and carries on; it never raises. needed_for lists the collectors that need it; the others work without it. Python's metrics also need Python 3.10 or later: on 3.9 the state is unavailable with one note.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "rows": {
+      "python": {"package": "superbased-sdk[apm]", "install": "pip install \"superbased-sdk[apm]\"", "needed_for": ["metrics"], "min_python_for_metrics": "3.10"},
+      "typescript": {"package": "@superbased/sdk-apm", "install": "npm i @superbased/sdk-apm", "needed_for": ["logs", "exceptions", "metrics"]},
+      "java": {"package": "app.superbased:superbased-sdk-apm", "install": "add app.superbased:superbased-sdk-apm to your build", "needed_for": ["metrics", "logback", "log4j2"]},
+      "go": {"package": "github.com/superbasedapp/observer/sdk/go/apm", "install": "go get github.com/superbasedapp/observer/sdk/go/apm", "needed_for": ["logs", "metrics"]}
+    },
+    "cases": [
+      {"name": "metrics without the add-on", "sdks": ["python", "java", "go", "typescript"], "args": {"metrics": "runtime"}, "addon_installed": false, "want": {"metrics_state": "addon_missing", "notes_containing_install": 1, "raised": false}},
+      {"name": "Python logs need no add-on", "sdks": ["python"], "args": {"logs": "errors"}, "addon_installed": false, "want": {"logs_state": "on"}},
+      {"name": "Java JUL logs need no add-on", "sdks": ["java"], "args": {"logs": "errors"}, "addon_installed": false, "want": {"logs_state": "on"}},
+      {"name": "TypeScript logs need the add-on", "sdks": ["typescript"], "args": {"logs": "errors"}, "addon_installed": false, "want": {"logs_state": "addon_missing", "notes_containing_install": 1, "raised": false}},
+      {"name": "nothing asked, nothing said", "sdks": ["python", "typescript", "java", "go"], "args": {}, "addon_installed": false, "want": {"logs_state": "off", "metrics_state": "off", "notes_containing_install": 0}}
+    ]
+  },
+
+  "diagnostics": {
+    "_doc": "The keys diagnostics() adds (TypeScript camelCase). Every count starts at 0. collectors maps logs, exceptions and metrics to one of states. Never a body, a message or a key.",
+    "sdks": ["python", "typescript", "java", "go"],
+    "keys": ["logs", "logs_source", "log_floor", "metrics", "metrics_source", "collectors", "logs_exported", "logs_dropped", "logs_failed_exports", "metrics_exports", "metrics_failed_exports", "mask_errors"],
+    "logs_dropped_keys": ["rate_cap", "duplicate", "queue_full", "paused", "self"],
+    "states": ["off", "on", "addon_missing", "unavailable", "not_online", "signal_refused", "paused", "serverless_off"]
+  },
+
+  "install_weight": {
+    "_doc": "The no-bloat gate (plan section 4.7). Each language's test installs the CORE alone, fresh, by method, and fails when its dependency set has a name not in allowed, when count exceeds max_count, or when bytes exceeds max_bytes. max_count is the measured count: the core may not grow a dependency. max_bytes is the measured size plus about 10 percent, room for upstream patch releases only. A deliberate change edits the baseline here in the same change, with a reason in the commit. The add-on is measured too: its extra names (the set it adds over the core) must be a subset of addon_allowed. Measured 2026-12-14 by the contract lane in a cloud container (linux/amd64). Python measured on 3.13 (16 names); 3.9 resolves 1.41.x and adds importlib-metadata and zipp (16 names too, both on the list).",
+    "sdks": ["python", "typescript", "java", "go"],
+    "python": {
+      "method": "a fresh venv; pip install <copy of sdk/python> (no extras); the dependency set is every installed distribution except pip, setuptools, wheel and superbased-sdk; bytes is the sum of their RECORD files on disk, __pycache__ and .pyc left out",
+      "measured": {"python": "3.13", "count": 16, "bytes": 6381736},
+      "max_count": 16,
+      "max_bytes": 7100000,
+      "allowed": ["certifi", "charset-normalizer", "googleapis-common-protos", "idna", "importlib-metadata", "opentelemetry-api", "opentelemetry-exporter-http-transport", "opentelemetry-exporter-otlp-common", "opentelemetry-exporter-otlp-proto-common", "opentelemetry-exporter-otlp-proto-http", "opentelemetry-proto", "opentelemetry-sdk", "opentelemetry-semantic-conventions", "protobuf", "requests", "typing-extensions", "urllib3", "zipp"],
+      "addon_allowed": ["opentelemetry-instrumentation", "opentelemetry-instrumentation-system-metrics", "packaging", "psutil", "wrapt"],
+      "addon_rule": "installing superbased-sdk[apm] resolves the same opentelemetry-sdk version as the core alone (the add-on never moves the core's OpenTelemetry train)"
+    },
+    "typescript": {
+      "method": "a copy of sdk/typescript with its package-lock.json; npm ci --omit=dev --omit=optional --omit=peer --ignore-scripts; the dependency set is every package directory under node_modules (scoped names whole); bytes is du -sb of node_modules",
+      "measured": {"node": "22", "count": 19, "bytes": 18246721},
+      "max_count": 19,
+      "max_bytes": 20100000,
+      "allowed": ["@opentelemetry/api", "@opentelemetry/api-logs", "@opentelemetry/context-async-hooks", "@opentelemetry/core", "@opentelemetry/exporter-trace-otlp-http", "@opentelemetry/otlp-exporter-base", "@opentelemetry/otlp-transformer", "@opentelemetry/resources", "@opentelemetry/sdk-logs", "@opentelemetry/sdk-metrics", "@opentelemetry/sdk-trace", "@opentelemetry/sdk-trace-base", "@opentelemetry/sdk-trace-node", "@opentelemetry/semantic-conventions", "acorn", "acorn-import-attributes", "cjs-module-lexer", "import-in-the-middle", "module-details-from-path"],
+      "addon_allowed": ["@opentelemetry/instrumentation", "@opentelemetry/instrumentation-runtime-node", "require-in-the-middle", "debug", "ms", "es-module-lexer"],
+      "addon_rule": "@superbased/sdk-apm's OpenTelemetry packages are on the core's train: @opentelemetry/core 2.x, the 0.223.x experimental line, instrumentation-runtime-node 0.36.1 (0.37 and later need @opentelemetry/core 3 and Node 22.15). The add-on posts OTLP JSON itself through @opentelemetry/otlp-transformer, so it installs no OTLP exporter package. Measured 2026-12-14 by the TypeScript lane: the add-on adds these 6 names over the core (es-module-lexer comes from import-in-the-middle 3, which @opentelemetry/instrumentation 0.223.x needs)"
+    },
+    "java": {
+      "method": "mvn dependency:list -DincludeScope=runtime on sdk/java's pom; the dependency set is groupId:artifactId of each resolved jar; bytes is the sum of the jar files' sizes",
+      "measured": {"jdk": "17+", "count": 15, "bytes": 1606455},
+      "max_count": 15,
+      "max_bytes": 1770000,
+      "allowed": ["io.opentelemetry:opentelemetry-api", "io.opentelemetry:opentelemetry-context", "io.opentelemetry:opentelemetry-common", "io.opentelemetry:opentelemetry-sdk", "io.opentelemetry:opentelemetry-sdk-common", "io.opentelemetry:opentelemetry-sdk-trace", "io.opentelemetry:opentelemetry-sdk-metrics", "io.opentelemetry:opentelemetry-sdk-logs", "io.opentelemetry:opentelemetry-exporter-otlp", "io.opentelemetry:opentelemetry-exporter-otlp-common", "io.opentelemetry:opentelemetry-sdk-extension-autoconfigure-spi", "io.opentelemetry:opentelemetry-exporter-sender-jdk", "io.opentelemetry:opentelemetry-exporter-common", "com.google.code.gson:gson", "com.google.errorprone:error_prone_annotations"],
+      "addon_allowed": ["io.opentelemetry.instrumentation:opentelemetry-runtime-telemetry-java17", "io.opentelemetry.instrumentation:opentelemetry-runtime-telemetry-java8", "io.opentelemetry.instrumentation:opentelemetry-instrumentation-api", "io.opentelemetry.semconv:opentelemetry-semconv", "io.opentelemetry:opentelemetry-api-incubator", "io.opentelemetry.instrumentation:opentelemetry-logback-appender-1.0", "io.opentelemetry.instrumentation:opentelemetry-log4j-appender-2.17"],
+      "addon_rule": "superbased-sdk-apm's instrumentation artifacts are 2.22.0-alpha, the line built on the core's OpenTelemetry 1.56.0; the Logback and Log4j2 appenders are optional dependencies. Two upstream transitive jars are left out on purpose, so neither is on addon_allowed (sdk/java-apm/pom.xml, the exclusions): io.opentelemetry.instrumentation:opentelemetry-instrumentation-api-incubator, which each instrumentation artifact brings and which serves only the Java agent's configuration path, one the add-on never takes; and io.opentelemetry.instrumentation:opentelemetry-log4j-context-data-2.17-autoconfigure, which would put trace ids into every Log4j2 event's context data (a change to the app's own log output) and which the add-on's Log4j2 appender never reads"
+    },
+    "go": {
+      "method": "the modules that provide the non-standard-library packages of go list -deps on the core package github.com/superbasedapp/observer/sdk/go; bytes is the size of a program that only calls Init (destination local, discovery off) minus an empty program, both built CGO_ENABLED=0 with -trimpath -ldflags='-s -w' on linux/amd64 by the toolchain on PATH",
+      "measured": {"go": "go1.27.4", "count": 21, "bytes": 13443072},
+      "max_count": 21,
+      "max_bytes": 14800000,
+      "allowed": ["github.com/cenkalti/backoff/v5", "github.com/cespare/xxhash/v2", "github.com/go-logr/logr", "github.com/go-logr/stdr", "github.com/google/uuid", "github.com/grpc-ecosystem/grpc-gateway/v2", "go.opentelemetry.io/auto/sdk", "go.opentelemetry.io/otel", "go.opentelemetry.io/otel/exporters/otlp/otlptrace", "go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp", "go.opentelemetry.io/otel/metric", "go.opentelemetry.io/otel/sdk", "go.opentelemetry.io/otel/trace", "go.opentelemetry.io/proto/otlp", "golang.org/x/net", "golang.org/x/sys", "golang.org/x/text", "google.golang.org/genproto/googleapis/api", "google.golang.org/genproto/googleapis/rpc", "google.golang.org/grpc", "google.golang.org/protobuf"],
+      "addon_allowed": ["github.com/superbasedapp/observer/sdk/go", "go.opentelemetry.io/otel/log", "go.opentelemetry.io/otel/sdk/log", "go.opentelemetry.io/otel/sdk/metric", "go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp", "go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp", "go.opentelemetry.io/contrib/bridges/otelslog", "go.opentelemetry.io/contrib/instrumentation/runtime", "go.opentelemetry.io/otel/semconv"],
+      "addon_rule": "sdk/go/apm is its own module and pins the core's OpenTelemetry v1.45.0 line: otel/sdk/log and otlploghttp v0.21.0, otelslog v0.20.0, otlpmetrichttp v1.45.0, contrib runtime v0.70.0; the core's go.mod requires none of the add-on's modules"
+    }
+  }
+}

@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -92,6 +93,14 @@ var containerModules = []string{
 	"github.com/opencontainers/image-spec",
 }
 
+// containerModuleAllowed are the packages of a container module a binary may
+// link: text only, no registry client. pkg/name parses an image reference;
+// sigstore's signature payload type imports it, and internal/secattest (npm
+// and PyPI build provenance) links that.
+var containerModuleAllowed = map[string]bool{
+	"github.com/google/go-containerregistry/pkg/name": true,
+}
+
 func TestScalibrNoContainerModulesInAnyBinary(t *testing.T) {
 	toolchainTest(t)
 	bins := []string{"cmd/observer", "cmd/observer-org"}
@@ -100,7 +109,7 @@ func TestScalibrNoContainerModulesInAnyBinary(t *testing.T) {
 			continue
 		}
 		for _, goos := range []string{"linux", "windows", "darwin"} {
-			pkgs := scalibrBinaryClosure(t, bin, goos, "")
+			pkgs := slices.DeleteFunc(scalibrBinaryClosure(t, bin, goos, ""), func(p string) bool { return containerModuleAllowed[p] })
 			for _, m := range containerModules {
 				if n := countPrefix(pkgs, m); n != 0 {
 					t.Errorf("%s (GOOS=%s) links %d packages of %s: no container or image module may reach a binary", bin, goos, n, m)

@@ -120,7 +120,9 @@ func superviseNewBinary(ctx context.Context, exePath string, argv []string, stat
 	defer ch.Close()
 
 	cmd := exec.Command(exePath, argv...) //nolint:gosec // exePath is this daemon's own path, just replaced under verification
-	cmd.Env = append(os.Environ(), ch.Env...)
+	// L-495: the new binary knows which daemon it replaces, so its other
+	// listeners wait for this one's (daemon_listeners.go).
+	cmd.Env = predecessorEnv(append(os.Environ(), ch.Env...), os.Getpid())
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.ExtraFiles = ch.ExtraFiles

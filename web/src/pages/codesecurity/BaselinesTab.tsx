@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button, Card, EmptyState, Select } from "@/components/primitives";
 import { ChartState } from "@/components/ChartState";
 import { ApiErrorNotice } from "@/components/NeedsSettingNotice";
@@ -17,9 +17,11 @@ import {
   type GithooksResponse,
   type ProvenanceResponse,
 } from "@/lib/codeSecurityExceptions";
-import { projectLabel, type SecurityProject } from "@/lib/codeSecurity";
+import { pickerProjects, type SecurityProject } from "@/lib/codeSecurity";
 import { EditorFindingsCard, HistoryScanCard } from "./HistoryAndEditorCards";
+import { NamedLoading } from "./NamedLoading";
 import { ProvenanceExportCard } from "./ProvenanceExportCard";
+import { FixActions } from "@/components/security/FixActions";
 
 // BaselinesTab is the Code security page's Baselines tab (lane sec-c3): the
 // commit a project's findings are judged against (a finding the same rules
@@ -30,9 +32,31 @@ import { ProvenanceExportCard } from "./ProvenanceExportCard";
 // the git hooks and the change records stay under Baselines). Every action
 // here is also a CLI verb (`observer security baseline`, `observer security
 // provenance consent`).
+//
+// One project picker at the top (lib/codeSecurity pickerProjects: only
+// projects with a folder on this machine, opening on the best scanned
+// repository) drives the cards in order (audit P2-10): the baseline;
+// Repository protection (the local git hooks and the history scan, under
+// one heading because neither card says it); the AI change records and
+// their export; the editor view. A card that is its own heading gets none
+// above it. While the page's status read has not answered, the tab says it
+// is loading the projects, never that there are none.
+
+/** Section is a heading over cards whose titles do not say it; it hides
+ *  with them when they all render nothing (the component is off). */
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-3 has-[[data-section-body]:empty]:hidden" aria-label={title}>
+      <h2 className="m-0 text-[15px] font-medium text-fg-1">{title}</h2>
+      <div className="space-y-3" data-section-body>
+        {children}
+      </div>
+    </section>
+  );
+}
 
 /** GithooksCard is the opt-in local git hooks of one repository (component security.githooks). */
-function GithooksCard({ project }: { project: string }) {
+function GithooksCard({ project, folder }: { project: string; folder?: string }) {
   const state = useApi<GithooksResponse>(project ? "/api/security/githooks" : null, { project }, [project]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<ErrorNote | null>(null);
@@ -65,7 +89,12 @@ function GithooksCard({ project }: { project: string }) {
             <span className="font-mono">{h.hook}</span>: {githooksStateLabel(h)}
           </p>
         ))}
-        {d.refusal && <p className="m-0 text-fg-3">Not installable here: {d.refusal}</p>}
+        {d.refusal && (
+          <p className="m-0 text-fg-3">
+            Not installable here: {d.refusal}
+            {/core\.hooksPath/.test(d.refusal) && <FixActions family="githooks" code="hooks_outside_repo" showWords={false} className="ml-2" folder={folder} />}
+          </p>
+        )}
         <div className="flex gap-2">
           {d.active && !d.refusal && (
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void act("install")}>
@@ -202,9 +231,11 @@ function ProvenanceCard({ project }: { project: string }) {
   );
 }
 
-export function BaselinesTab({ projects }: { projects: SecurityProject[] }) {
+export function BaselinesTab({ projects, loading = false }: { projects: SecurityProject[]; loading?: boolean }) {
   const [project, setProject] = useState("");
-  const chosen = project || projects[0]?.project_root_hash || "";
+  const options = useMemo(() => pickerProjects(projects), [projects]);
+  const chosen = project || options[0]?.project_root_hash || "";
+  const chosenRow = projects.find((p) => p.project_root_hash === chosen);
   const view = useApi<BaselineResponse>(chosen ? "/api/security/baseline" : null, { project: chosen }, [chosen]);
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false);
@@ -225,19 +256,23 @@ export function BaselinesTab({ projects }: { projects: SecurityProject[] }) {
       setBusy(false);
     }
   }
-  if (projects.length === 0) {
+  if (options.length === 0) {
+    if (loading) {
+      return (
+        <Card title="Baselines">
+          <NamedLoading active label="Loading projects" />
+        </Card>
+      );
+    }
     return (
       <Card title="Baselines">
-        <EmptyState title="No projects yet" body="A project appears once an AI tool session runs in it." variant="inline" />
+        <EmptyState title="No projects yet" body="A project appears once an AI tool session runs in a folder on this machine." variant="inline" />
       </Card>
     );
   }
   return (
-    <Card
-      title="Baselines"
-      sub="Approve a commit as the project's starting point: a finding the same rules also report at that commit is pre-existing, a backlog rather than a wall. Secrets and malicious packages are never pre-existing."
-    >
-      <div className="grid max-w-xl gap-3">
+    <div className="space-y-6" data-testid="baselines-tab">
+      <div className="max-w-xl">
         <Select
           label="Project"
           value={chosen}
@@ -245,68 +280,67 @@ export function BaselinesTab({ projects }: { projects: SecurityProject[] }) {
             setProject(e.target.value);
             setPick("");
           }}
-          options={projects.map((p) => ({ value: p.project_root_hash, label: projectLabel(p) }))}
+          options={options.map((p) => ({ value: p.project_root_hash, label: p.label }))}
         />
-        <ChartState
-          kind="table"
-          loading={view.loading}
-          stale={view.isStale}
-          onRetry={view.reload}
-          error={view.error}
-          denied={view.denied}
-          empty={false}
-          emptyHint=""
-        >
-          <div className="grid gap-3 text-[13px]">
-            <BaselineStatus current={b?.current ?? null} />
-            {b?.proposal_error && <p className="m-0 text-fg-3">No commits to offer: {b.proposal_error}.</p>}
-            {proposed.length > 0 && (
-              <>
-                <Select
-                  label="Commit"
-                  value={selected}
-                  onChange={(e) => setPick(e.target.value)}
-                  options={proposed.map((c) => ({ value: c.sha, label: baselineCommitLabel(c) }))}
-                />
-                <div className="flex gap-2">
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={busy}
-                    onClick={() => {
-                      const body = baselineApproveBody(chosen, selected, proposed);
-                      if (body) void send(body);
-                    }}
-                  >
-                    Approve as baseline
-                  </Button>
-                  {b?.current && (
-                    <Button size="sm" variant="danger-outline" disabled={busy} onClick={() => void send({ project: chosen, action: "reset" })}>
-                      Reset baseline
+      </div>
+      <Card
+        title="Baseline"
+        sub="Approve a commit as the project's starting point: a finding the same rules also report at that commit is pre-existing, a backlog rather than a wall. Secrets and malicious packages are never pre-existing."
+      >
+        <div className="grid max-w-xl gap-3">
+          <ChartState
+            kind="table"
+            loading={view.loading}
+            stale={view.isStale}
+            onRetry={view.reload}
+            error={view.error}
+            denied={view.denied}
+            empty={false}
+            emptyHint=""
+          >
+            <div className="grid gap-3 text-[13px]">
+              <BaselineStatus current={b?.current ?? null} />
+              {b?.proposal_error && <p className="m-0 text-fg-3">No commits to offer: {b.proposal_error}.</p>}
+              {proposed.length > 0 && (
+                <>
+                  <Select
+                    label="Commit"
+                    value={selected}
+                    onChange={(e) => setPick(e.target.value)}
+                    options={proposed.map((c) => ({ value: c.sha, label: baselineCommitLabel(c) }))}
+                  />
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={busy}
+                      onClick={() => {
+                        const body = baselineApproveBody(chosen, selected, proposed);
+                        if (body) void send(body);
+                      }}
+                    >
+                      Approve as baseline
                     </Button>
-                  )}
-                </div>
-              </>
-            )}
-            {err && <p className="m-0 text-danger">{err}</p>}
-          </div>
-        </ChartState>
-      </div>
-      <div className="mt-4">
-        <GithooksCard project={chosen} />
-      </div>
-      <div className="mt-4">
-        <ProvenanceCard project={chosen} />
-      </div>
-      <div className="mt-4">
-        <ProvenanceExportCard root={projects.find((p) => p.project_root_hash === chosen)?.root_path} />
-      </div>
-      <div className="mt-4">
+                    {b?.current && (
+                      <Button size="sm" variant="danger-outline" disabled={busy} onClick={() => void send({ project: chosen, action: "reset" })}>
+                        Reset baseline
+                      </Button>
+                    )}
+                  </div>
+                </>
+              )}
+              {err && <p className="m-0 text-danger">{err}</p>}
+            </div>
+          </ChartState>
+        </div>
+      </Card>
+      <Section title="Repository protection">
+        <GithooksCard project={chosen} folder={chosenRow?.root_path} />
         <HistoryScanCard project={chosen} />
-      </div>
-      <div className="mt-4">
-        <EditorFindingsCard project={projects.find((p) => p.project_root_hash === chosen)} />
-      </div>
-    </Card>
+      </Section>
+      <ProvenanceCard project={chosen} />
+      <ProvenanceExportCard root={chosenRow?.root_path} />
+      <EditorFindingsCard project={chosenRow} />
+    </div>
   );
 }

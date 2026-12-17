@@ -30,7 +30,7 @@ type Target struct {
 // generation, whenever PinnableKeys, ShareKeys or Features grows. target_test.go
 // fails when a key is missing from both the first-generation baseline and the
 // since tables.
-const CurrentKeyGen = 7
+const CurrentKeyGen = 8
 
 // FirstKeyGen is the key vocabulary of the first node.governance build
 // (v1.31.0).
@@ -38,10 +38,10 @@ const FirstKeyGen = 1
 
 // pinSince / shareSince / featureSince name the generation at which each key
 // joined its vocabulary; a key absent from its table has been there since
-// FirstKeyGen. Generations 1-6 are released builds (literal key lists in
+// FirstKeyGen. Generations 1-7 are released builds (literal key lists in
 // target_test.go, taken from the tags; 4, v1.36.0, is the first that
-// advertises its generation; 5 is v1.37.0 and v1.37.1; 6 is v1.39.0); 7 is
-// unreleased.
+// advertises its generation; 5 is v1.37.0 and v1.37.1; 6 is v1.39.0 and
+// v1.40.0; 7 is v1.41.0 to v1.49.2); 8 is unreleased.
 var (
 	pinSince = map[string]int{
 		"guard.strict":          3, // v1.33.0
@@ -151,6 +151,15 @@ var (
 		// decision SBXD-8 (uploading a folder that is not a repository).
 		"terminal.sandbox.hosted.upload_non_git": 7,
 		"terminal.sandbox.hosted.upload_ignore":  7,
+		// Headless plan O4 (L-490): the plain on/off rows, generation 8
+		// (7 shipped in v1.41.0 to v1.49.2).
+		"compression.shell.enabled":           8,
+		"compression.indexing.enabled":        8,
+		"cachewarm.enabled":                   8,
+		"advisor.enabled":                     8,
+		"observer.process.env.enabled":        8,
+		"observer.process.network.enabled":    8,
+		"observer.process.filesystem.enabled": 8,
 	}
 	shareSince = map[string]int{
 		"full_tool_bodies":            2, // v1.32.0
@@ -270,6 +279,8 @@ var capabilityEra = map[int]struct{ MaxSchema, KeyGen int }{
 	// Level 15 (Terminals > Sandboxes, SandHold lane P5-TAB): same as
 	// level 14.
 	15: {3, 4},
+	// Level 16 (the Infrastructure security page): same as level 15.
+	16: {3, 4},
 }
 
 // TargetForCapabilities resolves the Target a node advertises, and false when

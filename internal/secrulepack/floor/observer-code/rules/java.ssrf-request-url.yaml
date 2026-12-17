@@ -33,12 +33,18 @@ rules:
           - metavariable-regex:
               metavariable: $LIT
               regex: ^https?://[^/?#]+[/?#]
+      # A number, a boolean or a UUID cannot carry a host name.
+      - patterns:
+          - pattern: ($TY $N)
+          - metavariable-regex:
+              metavariable: $TY
+              regex: ^(long|Long|int|Integer|short|Short|double|Double|float|Float|boolean|Boolean|UUID)$
+      - pattern: Integer.parseInt(...)
+      - pattern: Long.parseLong(...)
     pattern-sinks:
+      # A client call that sends the request.
       - patterns:
           - pattern-either:
-              - pattern: new URL($U)
-              - pattern: URI.create($U)
-              - pattern: new URI($U)
               - pattern: $RT.getForObject($U, ...)
               - pattern: $RT.getForEntity($U, ...)
               - pattern: $RT.postForObject($U, ...)
@@ -48,4 +54,32 @@ rules:
               - pattern: WebClient.create($U)
               - pattern: new HttpGet($U)
               - pattern: new HttpPost($U)
+          - focus-metavariable: $U
+      # Parsing the address. A parse does no I/O, so it is reported when the
+      # parsed address is kept (stored, returned or passed on), not when it is
+      # only inspected or normalized in place or handed to a URI builder; a
+      # client call that later sends the built address is reported above.
+      - patterns:
+          - pattern-either:
+              - pattern: new URL($U)
+              - pattern: URI.create($U)
+              - pattern: new URI($U)
+          - pattern-not-inside: new URL($U).$M(...)
+          - pattern-not-inside: URI.create($U).$M(...)
+          - pattern-not-inside: new URI($U).$M(...)
+          - pattern-not-inside: UriComponentsBuilder.fromUri(...)
+          - pattern-not-inside: UriBuilder.fromUri(...)
+          - pattern-not-inside: new URIBuilder(...)
+          - focus-metavariable: $U
+      # Parsing the address and opening it in the same expression.
+      - patterns:
+          - pattern-either:
+              - pattern: new URL($U).$M(...)
+              - pattern: URI.create($U).$M(...)
+              - pattern: new URI($U).$M(...)
+              - pattern: URI.create($U).$P(...).$M(...)
+              - pattern: new URI($U).$P(...).$M(...)
+          - metavariable-regex:
+              metavariable: $M
+              regex: ^(openConnection|openStream|getContent|toURL)$
           - focus-metavariable: $U

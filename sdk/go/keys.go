@@ -18,6 +18,8 @@ const (
 // (internal/genaiattr and internal/otelident in the superbased repository);
 // sdk/contract/sdk-attribute-keys.json is the machine-readable list and the
 // tests pin this file to it.
+//
+//nolint:gosec // G101: OpenTelemetry attribute key names such as gen_ai.usage.input_tokens, not credentials
 const (
 	keySpanKind  = "openinference.span.kind"
 	keyOperation = "gen_ai.operation.name"
@@ -85,6 +87,8 @@ const (
 )
 
 // requestParamKeys maps a RequestParams field (by its wire name) to its key.
+//
+//nolint:gosec // G101: OpenTelemetry attribute key names such as gen_ai.request.max_tokens, not credentials
 var requestParamKeys = map[string]string{
 	"max_tokens":        "gen_ai.request.max_tokens",
 	"temperature":       "gen_ai.request.temperature",

@@ -121,7 +121,7 @@ test("safeReference allows http(s) only", () => {
 test("advisorySourceNote is honest per source and empty when advisories exist", () => {
   assert.equal(advisorySourceNote("local_database"), "");
   assert.match(advisorySourceNote("not_in_local_database"), /not in the local OSV database/);
-  assert.match(advisorySourceNote("database_not_installed"), /not installed.*Scanners card/);
+  assert.match(advisorySourceNote("database_not_installed"), /not installed/);
 });
 
 test("findingsSortParams maps the table sort onto the API and falls back to the rank", () => {

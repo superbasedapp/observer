@@ -541,7 +541,7 @@ func pinnedAbsenceReason(reason string) string {
 	case sidecar.ReasonUnreadable:
 		return "the settings file exists but cannot be read - check its permissions"
 	case sidecar.ReasonOversize, sidecar.ReasonMalformed:
-		return "the settings file is unreadable or damaged and is being ignored - delete it and restart `observer start`"
+		return "the settings file is unreadable or damaged and is being ignored - delete it and run `observer restart`"
 	case sidecar.ReasonSchemaTooNew:
 		return "the settings file was written by a NEWER version of Observer and is being ignored"
 	case sidecar.ReasonGrantExpired:

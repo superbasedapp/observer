@@ -120,3 +120,38 @@ func (f *sandboxProbeFlights) run(ctx context.Context, prober SandboxProber, fl 
 	}()
 	fl.av = prober.ProbeSandbox(ctx)
 }
+
+// recordProbeTTL is how long a plan reuses the live recording's last preflight.
+// A launch never reuses it.
+const recordProbeTTL = 10 * time.Second
+
+// recordProbeCache remembers the last answer of RecordProber.ProbeRecording for
+// one set of ports. The preflight starts a process in a namespace of its own,
+// cheap but not free, and the launch dialog reads the plan on every change of
+// its choices.
+type recordProbeCache struct {
+	mu  sync.Mutex
+	key string
+	at  time.Time
+	err error
+	has bool
+}
+
+// probe returns the recorder's preflight for ports. fresh asks the machine now
+// and remembers the answer; otherwise an answer under recordProbeTTL old for the
+// same ports is returned.
+func (c *recordProbeCache) probe(ctx context.Context, p RecordProber, ports []int, fresh bool) error {
+	key := fmt.Sprint(ports)
+	c.mu.Lock()
+	if !fresh && c.has && c.key == key && time.Since(c.at) < recordProbeTTL {
+		err := c.err
+		c.mu.Unlock()
+		return err
+	}
+	c.mu.Unlock()
+	err := p.ProbeRecording(ctx, ports)
+	c.mu.Lock()
+	c.key, c.at, c.err, c.has = key, time.Now(), err, true
+	c.mu.Unlock()
+	return err
+}

@@ -473,7 +473,7 @@ function RunHistory({
 
 function Shell({ badge, children }: { badge?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="mt-6 space-y-3 rounded-3 border border-line-2 bg-bg-2 p-4">
+    <section id="reprice-stored-costs" className="mt-6 space-y-3 rounded-3 border border-line-2 bg-bg-2 p-4">
       <header className="flex items-baseline justify-between gap-3">
         <h4 className="text-[13px] font-semibold text-fg-0">Re-price stored costs</h4>
         {badge}

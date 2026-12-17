@@ -55,22 +55,34 @@ func init() {
 			runner := extrunhost.NewRunner(extrunhost.Options{})
 			run := e.depsRunMatchers(root, opts.Online)
 			out := dashapi.SecurityScanResult{Outcome: string(secscan.OutcomeClean)}
-			var reasons []string
+			var runs []depsRun
 			for _, id := range ids {
 				d, err := e.depsDriverAt(id, runner, run.matcher, root, nil)
 				if err != nil {
 					return scanNowFailed(err)
 				}
-				res, err := e.scanOne(ctx, d, root, secscan.Target{Scope: policy.FindingScopeManual}, false, nil, depsOnlineAttached(id, run.matcher))
-				if err != nil {
-					return scanNowFailed(err, errDepsScanBusy)
+				runs = append(runs, depsRun{Driver: d, Online: depsOnlineAttached(id, run.matcher)})
+			}
+			if err := e.scanDrivers(ctx, runs, root, secscan.Target{Scope: policy.FindingScopeManual}, false, nil); err != nil {
+				return scanNowFailed(err, errDepsScanBusy)
+			}
+			var outcomes []string
+			var reasons []string
+			for _, r := range runs {
+				if r.Err != nil {
+					return scanNowFailed(r.Err, errDepsScanBusy)
 				}
-				out.Findings += len(res.Findings)
-				out.Outcome = worseScanOutcome(out.Outcome, string(res.Coverage.Outcome))
-				if res.Coverage.Reason != "" {
-					reasons = append(reasons, d.Row().ID+": "+res.Coverage.Reason)
+				// Findings are the distinct findings both drivers reported
+				// (one advisory two engines report is one finding), New the
+				// ones this scan created.
+				out.New += r.New
+				outcomes = append(outcomes, string(r.Result.Coverage.Outcome))
+				if r.Result.Coverage.Reason != "" {
+					reasons = append(reasons, r.Driver.Row().ID+": "+r.Result.Coverage.Reason)
 				}
 			}
+			out.Findings = depsDistinctFindings(runs)
+			out.Outcome = foldDriverOutcomes(outcomes)
 			out.Reason = strings.Join(reasons, "; ")
 			out.Online = scanNowOnlineNote(opts.Online, run, slices.Contains(ids, depscan.ScalibrComponent))
 			return out
@@ -152,4 +164,25 @@ func worseScanOutcome(a, b string) string {
 		return b
 	}
 	return a
+}
+
+// foldDriverOutcomes folds the outcomes of several drivers' runs into the
+// step's one outcome: the worst among the drivers that ran. A driver that
+// did not run (not_scanned, e.g. osv-scanner not installed) never hides one
+// that did; only when no driver ran is the step not_scanned. With no
+// outcomes at all the step is clean, as before.
+func foldDriverOutcomes(outcomes []string) string {
+	out := string(secscan.OutcomeClean)
+	ran := false
+	for _, o := range outcomes {
+		if o == string(secscan.OutcomeNotScanned) {
+			continue
+		}
+		ran = true
+		out = worseScanOutcome(out, o)
+	}
+	if !ran && len(outcomes) > 0 {
+		return string(secscan.OutcomeNotScanned)
+	}
+	return out
 }

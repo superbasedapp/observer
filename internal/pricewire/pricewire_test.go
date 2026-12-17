@@ -134,3 +134,31 @@ func TestOrgRailFastMultiplierReachesTheEngine(t *testing.T) {
 		t.Fatalf("fast input cost = %v, want 1 x 3", b.InputCost)
 	}
 }
+
+// TestPriceListRowsAreMarked pins lane L-495's wire rule: only an org row the
+// server marked as the price-list feed's (source "feed") yields to the
+// developer's own price on a managed node; an admin's imported sheet, a
+// negotiated or list row and a row from an older server (no such spelling)
+// stay the organization's own. Every public-feed row is the price list.
+func TestPriceListRowsAreMarked(t *testing.T) {
+	in, out := 1.0, 2.0
+	for _, tc := range []struct {
+		source string
+		want   bool
+	}{
+		{orgcontract.PricingRowSourceFeed, true},
+		{"imported", false},
+		{"negotiated", false},
+		{"list", false},
+		{"", false},
+	} {
+		rows := OrgPriceRows([]orgcontract.PricingPolicyRow{{Model: "m", InputPerMTok: &in, OutputPerMTok: &out, Source: tc.source}})
+		if rows[0].FromPriceList != tc.want {
+			t.Errorf("org row with source %q: FromPriceList = %v, want %v", tc.source, rows[0].FromPriceList, tc.want)
+		}
+	}
+	feed := FeedPriceRows([]orgcontract.PricingPolicyRow{{Model: "m", InputPerMTok: &in, OutputPerMTok: &out}})
+	if !feed[0].FromPriceList {
+		t.Error("a public-feed row must be marked as the price list")
+	}
+}

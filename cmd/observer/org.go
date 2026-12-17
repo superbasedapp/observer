@@ -611,7 +611,7 @@ the machine, enrolling with any other server is refused.`,
 					}
 				}
 			} else if !enabled {
-				fmt.Fprintln(out, "\nNote: [org_client] enabled = false - set it to true and restart `observer start` to begin pushing.")
+				fmt.Fprintln(out, "\nNote: [org_client] enabled = false - set it to true and run `observer restart` to begin pushing.")
 			}
 			// Policy families (org_policy_cmd.go): an organization of one is
 			// told its policy is accepted automatically; a team is asked
@@ -1852,7 +1852,7 @@ when the daemon that answers serves another database (another HOME or
 			// L-125); another one is never handed the push.
 			if dashboardNotInBuildNote() == "" {
 				if t := resolveDaemonHandoff(cmd.Context(), configPath); t.Use {
-					if got := daemonPushNow(cmd.Context(), t.Base, t.DBIdentity); got.Answered {
+					if got := daemonPushNow(cmd.Context(), t); got.Answered {
 						if got.Err != nil {
 							return got.Err
 						}

@@ -441,6 +441,28 @@ class VerdictCasesTest extends SdkTestBase {
     assertEquals(0, fake.calls.size());
   }
 
+  /** A check that did not run is easy to notice (review AE-6): one warning for the cause, every call counted. */
+  @Test
+  void admit_with_no_route_warns_once_and_counts_every_call() {
+    Http.transport = new Fake();
+    for (int i = 0; i < 3; i++) {
+      Superbased.admit("hello", AdmitOptions.defaults());
+    }
+    List<String> said = new ArrayList<>();
+    synchronized (logs) {
+      for (String l : logs) {
+        if (l.contains("admit()")) {
+          said.add(l);
+        }
+      }
+    }
+    assertEquals(1, said.size(), said.toString());
+    assertTrue(said.get(0).contains(Seam.ROUTE_NOT_CONFIGURED) && said.get(0).contains("no admission route is set"), said.get(0));
+    Map<String, Object> d = Superbased.diagnostics();
+    assertEquals(3L, d.get("admission_degraded"));
+    assertTrue(String.valueOf(d.get("admission_last_error")).contains("no admission route is set"), d.toString());
+  }
+
   @Test
   void init_rejects_an_invalid_route_and_an_unreachable_explicit_one() {
     assertThrows(

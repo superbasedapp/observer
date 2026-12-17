@@ -1,3 +1,5 @@
+//go:build !sbo_omit_telemetry
+
 package main
 
 import (
@@ -93,7 +95,10 @@ func printTelemetryShow(out io.Writer, cfg config.Config, d telemetrySettingsVie
 			fmt.Fprintf(out, "WARN:          %s\n", d.EndpointWarning)
 		}
 	} else {
-		fmt.Fprintf(out, "state:         %s\n", telemetryDecision(cfg).Rule.Text())
+		// The advice names the dashboard only when one serves this
+		// machine (noLocalDashboardReason: the build, the component
+		// selection, a daemon started with --no-dashboard).
+		fmt.Fprintf(out, "state:         %s\n", telemetryDecision(cfg).Rule.Text(noLocalDashboardReason(cfg) == ""))
 		fmt.Fprintln(out, "source:        this shell (the running daemon's state could not be read)")
 		ep := tc.ResolveEndpoint()
 		fmt.Fprintf(out, "endpoint:      %s\n", ep.Describe())

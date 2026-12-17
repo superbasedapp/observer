@@ -19,6 +19,39 @@ func mustLeaf(t *testing.T, path string) Leaf {
 	return l
 }
 
+// TestSecurityAssessmentsApplyAtOnce: every [security.assessments] key is read
+// from the config file by the request or the run that uses it, so a save takes
+// effect with no restart (the Settings card reported "Restart pending" for the
+// Due reminder keys before this row). They stay in the Guard section, plain
+// tier, like the rest of [security].
+func TestSecurityAssessmentsApplyAtOnce(t *testing.T) {
+	n := 0
+	for _, l := range Leaves() {
+		if !strings.HasPrefix(l.Path, "security.assessments.") {
+			continue
+		}
+		n++
+		if l.Restart != RestartLive {
+			t.Errorf("%s: restart class %q, want live", l.Path, l.Restart)
+		}
+		if l.Section != "guard" || l.Tier != TierPlain {
+			t.Errorf("%s: section %q tier %q, want guard and plain", l.Path, l.Section, l.Tier)
+		}
+	}
+	if n < 40 {
+		t.Fatalf("found %d [security.assessments] keys; the walk is broken", n)
+	}
+	for _, k := range []string{"due_after_release", "due_after_days", "due_without_run"} {
+		if l := mustLeaf(t, "security.assessments."+k); l.Restart != RestartLive {
+			t.Errorf("%s: restart class %q, want live", k, l.Restart)
+		}
+	}
+	// A key beside it keeps its own class.
+	if l := mustLeaf(t, "security.deps.match"); l.Tier != TierSensitive {
+		t.Errorf("security.deps.match tier %q", l.Tier)
+	}
+}
+
 func TestParseValue(t *testing.T) {
 	cases := []struct {
 		path string

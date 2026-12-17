@@ -6,3 +6,6 @@ agent:sec-g3-reviewer-b	SEC-G3
 agent:sec-g4-reviewer-a	SEC-G4
 agent:sec-g4-reviewer-b	SEC-G4
 agent:sec-g5-reviewer-a	SEC-G5
+agent:sec-s3-reviewer-a	S3
+agent:sec-s3-reviewer-b	S3
+agent:sec-s3-joint	S3

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"log/slog"
 	"sync/atomic"
 	"time"
@@ -224,7 +223,8 @@ func (h *orgPricingHandle) bindOutcomeToCurrentIdentity(o orgclient.PricingFetch
 	// also removes standalone feed rows when an enrollment appears in a live
 	// process; the org rail starts empty until a current signed body arrives.
 	if h.engine != nil {
-		if table := h.engine.Table(); table != nil && h.engine.HasOrgPricing() && table.EnrollmentBinding() != identity.Binding {
+		if table := h.engine.Table(); table != nil && h.engine.HasOrgPricing() && table.EnrollmentBinding() != identity.Binding &&
+			!h.keepsPriceList(ctx, o, table.EnrollmentBinding()) {
 			h.clearOrgRows(identity.Binding)
 		}
 	}
@@ -252,6 +252,23 @@ func (h *orgPricingHandle) bindOutcomeToCurrentIdentity(o orgclient.PricingFetch
 		o.Binding = identity.Binding
 	}
 	return o
+}
+
+// keepsPriceList reports whether rows composed with no enrollment binding -
+// the public price list - stay in force on this enrolled node: the org rail is
+// off for it (the outcome is disabled) and orgpricing.FeedApplies names the
+// public list as its source, which is an individual node that declined its
+// org's prices (lane L-495). A managed node, or one whose enrolment cannot be
+// read, keeps the old rule and drops them.
+func (h *orgPricingHandle) keepsPriceList(ctx context.Context, o orgclient.PricingFetchOutcome, tableBinding string) bool {
+	if tableBinding != "" || o.State != orgcontract.PricingFetchDisabled || h.identityStore == nil {
+		return false
+	}
+	enr, err := h.identityStore.LoadEnrolment(ctx)
+	if err != nil || enr == nil {
+		return false
+	}
+	return orgpricing.FeedApplies(orgpricing.FeedNode{Enrolled: true, Managed: enr.IsManaged(), FromOrg: false})
 }
 
 // clearOrgRows removes every org-authored row from the live table while
@@ -387,44 +404,17 @@ func resolvePricingSource(in pricingSourceInput) string {
 }
 
 // guardPricingLine renders the one-line pricing answer `observer guard status`
-// prints beside the budget rules.
+// prints beside the budget rules: the machine's pricing posture
+// (machinePricingPosture, the one answer every surface shows, lane L-495),
+// with its warning when the answer has gone stale.
 //
-// It reads the PERSISTED document rather than the live posture because the CLI
-// runs in its own process: nodePricingPosture is daemon state and would be
-// empty here, and printing "not determined" over a node that is correctly
-// applying the org's rates would be worse than saying nothing. The stored
-// document is the same one the daemon composed from, so the two agree.
-//
-// It never fails the command. Every degradation is a sentence.
+// It reads the PERSISTED documents rather than the daemon's live state because
+// the CLI runs in its own process; the stored documents are the ones the daemon
+// composed from, so the two agree. It never fails the command.
 func guardPricingLine(ctx context.Context, cfg config.Config, database *sql.DB) string {
-	fromOrg, authoritative := orgpricing.Mode(cfg.Guard.Budget, budgetEnforcementGranted(ctx, cfg, database, slog.Default()))
-	localOverrides := len(cfg.Intelligence.Pricing.Models) > 0 || len(cfg.Intelligence.Pricing.Dated) > 0
-	if !fromOrg {
-		if localOverrides {
-			return "your own [intelligence.pricing] rates over the built-in table " +
-				"([guard.budget].from_org is off, so the org's negotiated rates are not applied)"
-		}
-		return "the built-in rate table ([guard.budget].from_org is off, so the org's negotiated rates are not applied)"
+	p := machinePricingPosture(ctx, cfg, database)
+	if p.Warning != "" {
+		return p.Line + ". " + p.Warning
 	}
-	cached, err := store.New(database).LoadOrgPricing(ctx)
-	switch {
-	case err != nil:
-		return "the built-in rate table; the stored org document could not be read (" + err.Error() + ")"
-	case !cached.Have:
-		return "the built-in rate table; no org price document has been fetched yet"
-	case func() bool {
-		identity, active, ierr := orgclient.CurrentBudgetIdentity(ctx, store.New(database))
-		return ierr != nil || !active || cached.Binding == "" || cached.Binding != identity.Binding
-	}():
-		return "the built-in rate table; the stored org document belongs to a different or unverifiable enrollment"
-	case len(cached.Body.Rows) == 0:
-		return fmt.Sprintf("the built-in rate table; the org signed an empty price list at v%d (it has negotiated nothing)",
-			cached.Body.Version)
-	case authoritative:
-		return fmt.Sprintf("org rates v%d for %d model(s), ABOVE your own overrides (this node is managed and holds enforce.budget)",
-			cached.Body.Version, len(cached.Body.Rows))
-	default:
-		return fmt.Sprintf("org rates v%d for %d model(s), under any [intelligence.pricing] override you set",
-			cached.Body.Version, len(cached.Body.Rows))
-	}
+	return p.Line
 }

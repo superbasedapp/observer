@@ -1,0 +1,13 @@
+# A file that refers to another file: the test refuses it (a case of the deliberately vulnerable fixture, local testing only).
+openapi: 3.0.3
+info: {title: Refers elsewhere, version: 1.0.0}
+paths:
+  /api/v1/things:
+    get:
+      responses:
+        "200":
+          description: the things
+          content:
+            application/json:
+              schema:
+                $ref: "./things-schema.yaml#/Things"

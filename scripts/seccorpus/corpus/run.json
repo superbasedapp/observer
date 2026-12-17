@@ -1,7 +1,7 @@
 {
-  "date": "2026-11-04",
-  "engine": "opengrep 1.30.1",
-  "engine_digest": "d3195b9d8d5ae93179f6aa5f5daaba6a920a5a09d38c5d5ae5e60924050210c4",
+  "date": "2026-12-15",
+  "engine": "opengrep 2.1.0",
+  "engine_digest": "d6a68a84c01a3d8ee933f60847decf1b4d0fd7791a26833b32b95922baf28974",
   "pack_version": "1.5.0",
   "pack_digest": "e943b5a4f5056c27f358db6d0f39ceba88b3f828b588569cce0be23f9ab2fcd6",
   "platform": "linux/amd64",
@@ -11,47 +11,45 @@
       "commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 166,
-      "partially_parsed": 1,
-      "seconds": 16
+      "files_scanned": 163,
+      "partially_parsed": 3,
+      "seconds": 3
     },
     {
       "repo": "https://github.com/BurntSushi/ripgrep",
       "commit": "3fce3b5bb0236da2df6d99672afb8a719642eca7",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 3,
-      "seconds": 9
+      "files_scanned": 3
     },
     {
       "repo": "https://github.com/Kilo-Org/kilocode",
       "commit": "5cc65d1212b00609f9bba7bd25780aa5e64f516d",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 7299,
-      "partially_parsed": 121,
+      "files_scanned": 7365,
+      "partially_parsed": 55,
       "findings": 1,
-      "seconds": 145
+      "seconds": 111
     },
     {
       "repo": "https://github.com/QwenLM/qwen-code",
       "commit": "e7fa410a1d12f8446c40e1a679baf7c53de6fb15",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 8760,
-      "partially_parsed": 68,
+      "files_scanned": 8823,
+      "partially_parsed": 7,
       "findings": 4,
-      "seconds": 401
+      "seconds": 317
     },
     {
       "repo": "https://github.com/RooCodeInc/Roo-Code",
       "commit": "b867ec9145750d0ae1ff7f02d35406e9bf2a0b16",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 1580,
-      "partially_parsed": 1,
+      "files_scanned": 1581,
       "findings": 1,
-      "seconds": 26
+      "seconds": 11
     },
     {
       "repo": "https://github.com/anthropics/anthropic-sdk-python",
@@ -59,16 +57,15 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 2603,
-      "seconds": 19
+      "seconds": 7
     },
     {
       "repo": "https://github.com/anthropics/claude-code",
       "commit": "a6e289a2e772a17b3614a9ef43303003de5cd887",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 1387,
-      "partially_parsed": 2,
-      "seconds": 13
+      "files_scanned": 1389,
+      "seconds": 3
     },
     {
       "repo": "https://github.com/anthropics/claude-code-action",
@@ -76,16 +73,16 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 126,
-      "seconds": 11
+      "seconds": 2
     },
     {
       "repo": "https://github.com/astral-sh/ruff",
       "commit": "3e3f22dcc47a534d5bb6668817464b02c6e6e133",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 3916,
-      "partially_parsed": 4,
-      "seconds": 17
+      "files_scanned": 3915,
+      "partially_parsed": 5,
+      "seconds": 6
     },
     {
       "repo": "https://github.com/astral-sh/uv",
@@ -93,72 +90,69 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 101,
-      "seconds": 10
+      "seconds": 1
     },
     {
       "repo": "https://github.com/block/goose",
       "commit": "9920efa16d078777a4d9715b2f00d8800a4da188",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 697,
+      "files_scanned": 694,
       "partially_parsed": 1,
       "findings": 1,
-      "seconds": 32
+      "seconds": 5
     },
     {
       "repo": "https://github.com/charmbracelet/crush",
       "commit": "8fa35a0f10e675aae222fe8626d2d13c2dcb49f5",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 764,
-      "partially_parsed": 3,
-      "seconds": 15
+      "files_scanned": 758,
+      "partially_parsed": 9,
+      "seconds": 4
     },
     {
       "repo": "https://github.com/cline/cline",
       "commit": "ca7402c5abced42da9c7c50500b7a9bae82cb6fa",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 3434,
-      "partially_parsed": 11,
-      "seconds": 50
+      "files_scanned": 3453,
+      "seconds": 27
     },
     {
       "repo": "https://github.com/continuedev/continue",
       "commit": "5522c6f44ca0ac3528b37244818fbfa39b5af470",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 1992,
-      "partially_parsed": 6,
-      "seconds": 23
+      "files_scanned": 1998,
+      "seconds": 9
     },
     {
       "repo": "https://github.com/denoland/deno",
       "commit": "a18ce33715e30cd2b0d99c7e322ef11a65490e4d",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 5152,
-      "partially_parsed": 38,
-      "seconds": 35
+      "files_scanned": 5291,
+      "partially_parsed": 4,
+      "seconds": 19
     },
     {
       "repo": "https://github.com/django/django",
       "commit": "9b83f7513c06aef91a20669450809ddd944e0792",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 3051,
+      "files_scanned": 3047,
       "partially_parsed": 2,
       "findings": 21,
-      "seconds": 28
+      "seconds": 11
     },
     {
       "repo": "https://github.com/excalidraw/excalidraw",
       "commit": "d3a9c2a195182bf65b526ccb7a19de96f4bdfdb3",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 710,
-      "partially_parsed": 1,
-      "seconds": 24
+      "files_scanned": 714,
+      "seconds": 9
     },
     {
       "repo": "https://github.com/expressjs/express",
@@ -167,16 +161,16 @@
       "outcome": "findings",
       "files_scanned": 141,
       "findings": 2,
-      "seconds": 11
+      "seconds": 1
     },
     {
       "repo": "https://github.com/facebook/react",
       "commit": "a679270829ac5786fe7cd3b65acd289d5338dbc7",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 4419,
-      "partially_parsed": 47,
-      "seconds": 50
+      "files_scanned": 4449,
+      "partially_parsed": 7,
+      "seconds": 31
     },
     {
       "repo": "https://github.com/fastapi/fastapi",
@@ -184,7 +178,7 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 1180,
-      "seconds": 12
+      "seconds": 3
     },
     {
       "repo": "https://github.com/getsentry/sentry-python",
@@ -193,36 +187,36 @@
       "outcome": "findings",
       "files_scanned": 518,
       "findings": 2,
-      "seconds": 14
+      "seconds": 4
     },
     {
       "repo": "https://github.com/github/github-mcp-server",
       "commit": "e3809fe91c7546633241006bf0b91f23b2595e28",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 309,
-      "partially_parsed": 4,
+      "files_scanned": 298,
+      "partially_parsed": 15,
       "findings": 1,
-      "seconds": 18
+      "seconds": 6
     },
     {
       "repo": "https://github.com/google-gemini/gemini-cli",
       "commit": "76e4d7c046c7dab5727787da378b9c06bf0948cf",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 2301,
-      "partially_parsed": 6,
-      "seconds": 41
+      "files_scanned": 2306,
+      "partially_parsed": 1,
+      "seconds": 20
     },
     {
       "repo": "https://github.com/grafana/k6",
       "commit": "a435c42fe5d24acaf33f9c192e032b9b6f0b0775",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 3551,
-      "partially_parsed": 2,
+      "files_scanned": 3552,
+      "partially_parsed": 1,
       "findings": 1,
-      "seconds": 48
+      "seconds": 26
     },
     {
       "repo": "https://github.com/hashicorp/terraform",
@@ -230,7 +224,7 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 2043,
-      "seconds": 29
+      "seconds": 13
     },
     {
       "repo": "https://github.com/junegunn/fzf",
@@ -238,7 +232,7 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 102,
-      "seconds": 11
+      "seconds": 2
     },
     {
       "repo": "https://github.com/langchain-ai/langchain",
@@ -246,75 +240,72 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 2640,
-      "seconds": 18
+      "seconds": 8
     },
     {
       "repo": "https://github.com/laravel/framework",
       "commit": "d794ce96ed2f08906e88619de1ae4b22746f2a0e",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 3175,
+      "files_scanned": 3171,
       "partially_parsed": 1,
       "findings": 1,
-      "seconds": 47
+      "seconds": 23
     },
     {
       "repo": "https://github.com/microsoft/playwright",
       "commit": "27219bd2cc94e1ebceec58f188760a6bf458c192",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 1587,
-      "partially_parsed": 12,
-      "seconds": 64
+      "files_scanned": 1593,
+      "partially_parsed": 2,
+      "seconds": 32
     },
     {
       "repo": "https://github.com/microsoft/vscode",
       "commit": "8c00dcbe4de257039c8c507753e6813cd31c584b",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 15283,
-      "partially_parsed": 51,
+      "files_scanned": 15417,
+      "partially_parsed": 2,
       "findings": 1,
-      "seconds": 295
+      "seconds": 185
     },
     {
       "repo": "https://github.com/microsoft/vscode-copilot-chat",
       "commit": "5863f5a7088958050792b5dccbe8b46c6e13eccc",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 2848,
-      "partially_parsed": 3,
+      "files_scanned": 2852,
+      "partially_parsed": 2,
       "findings": 1,
-      "seconds": 37
+      "seconds": 19
     },
     {
       "repo": "https://github.com/modelcontextprotocol/servers",
       "commit": "51b6382a3e827aceb6bce430b1208d69b93d95ea",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 224,
-      "partially_parsed": 1,
-      "seconds": 13
+      "files_scanned": 225,
+      "seconds": 3
     },
     {
       "repo": "https://github.com/modelcontextprotocol/typescript-sdk",
       "commit": "9bc40e903fde15534ec06ff4c1347d47000dbe16",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 693,
-      "partially_parsed": 16,
+      "files_scanned": 711,
       "findings": 3,
-      "seconds": 26
+      "seconds": 11
     },
     {
       "repo": "https://github.com/nodejs/undici",
       "commit": "9f06d6bc64736ce3475eed4589c41cadc8a73953",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 732,
-      "partially_parsed": 5,
+      "files_scanned": 737,
       "findings": 6,
-      "seconds": 21
+      "seconds": 8
     },
     {
       "repo": "https://github.com/openai/codex",
@@ -322,7 +313,7 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 980,
-      "seconds": 14
+      "seconds": 4
     },
     {
       "repo": "https://github.com/openai/openai-agents-python",
@@ -330,7 +321,7 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 1025,
-      "seconds": 23
+      "seconds": 10
     },
     {
       "repo": "https://github.com/pallets/flask",
@@ -338,7 +329,7 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 83,
-      "seconds": 9
+      "seconds": 1
     },
     {
       "repo": "https://github.com/prometheus/prometheus",
@@ -348,7 +339,7 @@
       "files_scanned": 1012,
       "partially_parsed": 2,
       "findings": 2,
-      "seconds": 28
+      "seconds": 14
     },
     {
       "repo": "https://github.com/psf/requests",
@@ -356,35 +347,34 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 37,
-      "seconds": 10
+      "seconds": 1
     },
     {
       "repo": "https://github.com/pydantic/pydantic-ai",
       "commit": "19b1eafbbef19c8891666576c438ae9e0d90ef16",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 2029,
-      "partially_parsed": 2,
-      "seconds": 46
+      "files_scanned": 2028,
+      "partially_parsed": 3,
+      "seconds": 34
     },
     {
       "repo": "https://github.com/rails/rails",
       "commit": "8ff98114566311ab204df79bf85e935912310910",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 3571,
-      "partially_parsed": 2,
+      "files_scanned": 3573,
       "findings": 14,
-      "seconds": 44
+      "seconds": 19
     },
     {
       "repo": "https://github.com/shadcn-ui/ui",
       "commit": "ba1503c64472b82256d9de95e2e62c5901a38e8b",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 4426,
+      "files_scanned": 4432,
       "partially_parsed": 1,
-      "seconds": 20
+      "seconds": 10
     },
     {
       "repo": "https://github.com/spring-projects/spring-petclinic",
@@ -392,61 +382,58 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 50,
-      "seconds": 10
+      "seconds": 1
     },
     {
       "repo": "https://github.com/sst/opencode",
       "commit": "d30e990c69efd8a954413a724b35c5a27462f320",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 5088,
-      "partially_parsed": 52,
+      "files_scanned": 5136,
+      "partially_parsed": 4,
       "findings": 1,
-      "seconds": 95
+      "seconds": 52
     },
     {
       "repo": "https://github.com/sveltejs/svelte",
       "commit": "40bb08482f4857d91221638dec544a532bc35389",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 3573,
-      "partially_parsed": 4,
-      "seconds": 20
+      "files_scanned": 3577,
+      "seconds": 8
     },
     {
       "repo": "https://github.com/tailwindlabs/tailwindcss",
       "commit": "8cc0551b1217d36dc565840b90920964d37cb46c",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 325,
-      "partially_parsed": 4,
-      "seconds": 14
+      "files_scanned": 343,
+      "partially_parsed": 1,
+      "seconds": 4
     },
     {
       "repo": "https://github.com/tokio-rs/tokio",
       "commit": "ce685ee6916549ed7e52dbfd5430858bbdc734d3",
       "cloned": true,
-      "outcome": "clean",
-      "seconds": 8
+      "outcome": "clean"
     },
     {
       "repo": "https://github.com/vercel/ai",
       "commit": "a1db2092f9cbdf20b35c7d374c79a0aeceefef2a",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 7500,
-      "partially_parsed": 2,
+      "files_scanned": 7503,
       "findings": 3,
-      "seconds": 59
+      "seconds": 34
     },
     {
       "repo": "https://github.com/vuejs/core",
       "commit": "08f5abf9bc89594f94ac22882bcbc2ed55b1c9df",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 525,
+      "files_scanned": 527,
       "partially_parsed": 1,
-      "seconds": 15
+      "seconds": 5
     },
     {
       "repo": "https://github.com/zed-industries/zed",
@@ -455,18 +442,18 @@
       "outcome": "findings",
       "files_scanned": 71,
       "findings": 1,
-      "seconds": 15
+      "seconds": 5
     },
     {
       "repo": "https://github.com/marmutapp/superbased-observer-private",
       "commit": "1909234af291a2130cacfbb46b9c3819d991efba",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 13228,
-      "partially_parsed": 14,
+      "files_scanned": 13238,
+      "partially_parsed": 4,
       "private_only_dropped": 7,
       "findings": 27,
-      "seconds": 216
+      "seconds": 124
     },
     {
       "repo": "https://github.com/macrozheng/mall",
@@ -475,7 +462,7 @@
       "outcome": "findings",
       "files_scanned": 524,
       "findings": 4,
-      "seconds": 12
+      "seconds": 3
     },
     {
       "repo": "https://github.com/elunez/eladmin",
@@ -484,16 +471,17 @@
       "outcome": "findings",
       "files_scanned": 274,
       "findings": 5,
-      "seconds": 10
+      "seconds": 1
     },
     {
       "repo": "https://github.com/halo-dev/halo",
       "commit": "35d441a1907ebe99e725b154e7a89c6312de44b4",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 2288,
+      "files_scanned": 2285,
+      "partially_parsed": 3,
       "findings": 6,
-      "seconds": 28
+      "seconds": 11
     },
     {
       "repo": "https://github.com/linlinjava/litemall",
@@ -501,8 +489,7 @@
       "cloned": true,
       "outcome": "clean",
       "files_scanned": 678,
-      "partially_parsed": 1,
-      "seconds": 27
+      "seconds": 4
     },
     {
       "repo": "https://github.com/apache/shenyu",
@@ -511,153 +498,465 @@
       "outcome": "findings",
       "files_scanned": 3563,
       "findings": 4,
-      "seconds": 40
+      "seconds": 18
     },
     {
       "repo": "https://github.com/dotnet/eShop",
       "commit": "913acea66708a59595351174cee9b29f37179d29",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 565,
-      "partially_parsed": 2,
-      "seconds": 11
+      "files_scanned": 566,
+      "seconds": 2
     },
     {
       "repo": "https://github.com/jasontaylordev/CleanArchitecture",
       "commit": "968abf7dc4884d14d558e04828dff6d3324b1775",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 149,
-      "partially_parsed": 2,
-      "seconds": 9
+      "files_scanned": 151,
+      "seconds": 1
     },
     {
       "repo": "https://github.com/bitwarden/server",
       "commit": "6fd6ce88d176372ee1404ba6fbda5de3be299394",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 5921,
-      "partially_parsed": 83,
-      "seconds": 175
+      "files_scanned": 6002,
+      "partially_parsed": 2,
+      "seconds": 97
     },
     {
       "repo": "https://github.com/jellyfin/jellyfin",
       "commit": "c7ce6a1b56ee7dcc1896250df0f2f9deaa828a81",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 2246,
-      "partially_parsed": 5,
+      "files_scanned": 2251,
       "findings": 3,
-      "seconds": 39
+      "seconds": 17
     },
     {
       "repo": "https://github.com/nopSolutions/nopCommerce",
       "commit": "f9e883bc9586b9a2138f8580fc1cbbdc6ec561c6",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 4006,
-      "partially_parsed": 116,
+      "files_scanned": 3958,
       "findings": 1,
-      "seconds": 110
+      "seconds": 29
     },
     {
       "repo": "https://github.com/mastodon/mastodon",
       "commit": "ca2f092f4f580b1993bae3ac4f4742b748f18ad1",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 4309,
-      "seconds": 26
+      "files_scanned": 4315,
+      "seconds": 10
     },
     {
       "repo": "https://github.com/chatwoot/chatwoot",
       "commit": "a8364f9c4385b12b4f217649c1dad23755459215",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 4254,
+      "files_scanned": 4256,
       "findings": 2,
-      "seconds": 38
+      "seconds": 19
     },
     {
       "repo": "https://github.com/forem/forem",
       "commit": "5f0276dce15e3859f7bf4d39c5460efbdc398288",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 4966,
+      "files_scanned": 4962,
       "partially_parsed": 1,
       "findings": 13,
-      "seconds": 43
+      "seconds": 18
     },
     {
       "repo": "https://github.com/BookStackApp/BookStack",
       "commit": "0b6b667e0d84ebb3406de6de9fadbf4230c29c0b",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 2228,
-      "partially_parsed": 4,
+      "files_scanned": 2200,
+      "partially_parsed": 1,
       "findings": 1,
-      "seconds": 43
+      "seconds": 10
     },
     {
       "repo": "https://github.com/FreshRSS/FreshRSS",
       "commit": "4e8a258b011aad190597d7953b7122fc43f4658f",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 724,
-      "partially_parsed": 1,
-      "findings": 11,
-      "seconds": 22
+      "files_scanned": 723,
+      "findings": 13,
+      "seconds": 5
     },
     {
       "repo": "https://github.com/phpmyadmin/phpmyadmin",
       "commit": "6f240a8f64d0a4c62a02b0ef484568fe39017480",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 1346,
-      "partially_parsed": 5,
-      "findings": 8,
-      "seconds": 30
+      "files_scanned": 1351,
+      "findings": 9,
+      "seconds": 11
     },
     {
       "repo": "https://github.com/gotson/komga",
       "commit": "ff800c21253793d4d3fd855651b82d4924915950",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 1087,
-      "seconds": 23
+      "files_scanned": 1074,
+      "partially_parsed": 14,
+      "seconds": 9
     },
     {
       "repo": "https://github.com/ktorio/ktor-samples",
       "commit": "e9763d69954723094da05c3d57b34755b9a1359a",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 207,
-      "partially_parsed": 1,
+      "files_scanned": 202,
+      "partially_parsed": 4,
       "findings": 1,
-      "seconds": 40
+      "seconds": 15
     },
     {
       "repo": "https://github.com/spring-petclinic/spring-petclinic-kotlin",
       "commit": "817dba3b02261e4291f138d5d8bb8c85c7d49758",
       "cloned": true,
       "outcome": "clean",
-      "files_scanned": 40,
-      "seconds": 9
+      "files_scanned": 40
     },
     {
       "repo": "https://github.com/thunderbird/thunderbird-android",
       "commit": "1d8a4caf60e372b25eb791de216f9409d441a7ca",
       "cloned": true,
       "outcome": "findings",
-      "files_scanned": 3951,
-      "partially_parsed": 6,
+      "files_scanned": 3860,
+      "partially_parsed": 97,
       "findings": 2,
-      "seconds": 52
+      "seconds": 25
+    },
+    {
+      "repo": "https://github.com/netbox-community/netbox",
+      "commit": "006e26d505f64d386988a4d220444c94779a378c",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 1366,
+      "findings": 17,
+      "seconds": 16
+    },
+    {
+      "repo": "https://github.com/getredash/redash",
+      "commit": "4b6a2fad4c304960cc3a3c97d38184a86f6335fc",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 971,
+      "findings": 6,
+      "seconds": 5
+    },
+    {
+      "repo": "https://github.com/saleor/saleor",
+      "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 4394,
+      "partially_parsed": 3,
+      "findings": 1,
+      "seconds": 9
+    },
+    {
+      "repo": "https://github.com/zulip/zulip",
+      "commit": "72006fe6d674eb932b4d54bbdb284a46af6ea158",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 2858,
+      "findings": 5,
+      "seconds": 20
+    },
+    {
+      "repo": "https://github.com/go-gitea/gitea",
+      "commit": "11aadf6fc5096e39523e4e9b50fcf32cbfb7a84f",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 3529,
+      "partially_parsed": 5,
+      "findings": 4,
+      "seconds": 13
+    },
+    {
+      "repo": "https://github.com/gogs/gogs",
+      "commit": "43bf2190ee540967c0564fddfd9ae8168a37d0c1",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 693,
+      "partially_parsed": 3,
+      "findings": 56,
+      "seconds": 5
+    },
+    {
+      "repo": "https://github.com/minio/minio",
+      "commit": "7aac2a2c5b7c882e68c1ce017d8256be2feea27f",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 911,
+      "findings": 2,
+      "seconds": 7
+    },
+    {
+      "repo": "https://github.com/goharbor/harbor",
+      "commit": "854dbca641a5f2f6f4bb2ec0c2537a872038d34d",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 2317,
+      "findings": 1,
+      "seconds": 7
+    },
+    {
+      "repo": "https://github.com/openmrs/openmrs-core",
+      "commit": "7aa67f9a05f61ea72f0ddd9ac5e2f12927b7f190",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 1510,
+      "partially_parsed": 1,
+      "findings": 17,
+      "seconds": 12
+    },
+    {
+      "repo": "https://github.com/apache/ofbiz-framework",
+      "commit": "1b7b28415ddaa06256da4e9412c5f592e03c66f5",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 1139,
+      "partially_parsed": 4,
+      "findings": 18,
+      "seconds": 25
+    },
+    {
+      "repo": "https://github.com/DSpace/DSpace",
+      "commit": "1937b97687fc9d59062391364027cfb4fcc17863",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 3945,
+      "findings": 12,
+      "seconds": 29
+    },
+    {
+      "repo": "https://github.com/jenkinsci/jenkins",
+      "commit": "9d22d609bf60f437ac9fc983ecd3cecbd8d2a49c",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 2182,
+      "partially_parsed": 11,
+      "findings": 23,
+      "seconds": 16
+    },
+    {
+      "repo": "https://github.com/TryGhost/Ghost",
+      "commit": "acab488ad61eec3f7f875213423f89ce669f2aee",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 8160,
+      "findings": 3,
+      "seconds": 57
+    },
+    {
+      "repo": "https://github.com/NodeBB/NodeBB",
+      "commit": "06140025eb926032bb23a415237d4e8ac101f664",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 1235,
+      "partially_parsed": 1,
+      "findings": 13,
+      "seconds": 10
+    },
+    {
+      "repo": "https://github.com/parse-community/parse-server",
+      "commit": "86147869a11779f9a4942d7c7db5d90c0c109dc7",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 378,
+      "partially_parsed": 2,
+      "findings": 2,
+      "seconds": 27
+    },
+    {
+      "repo": "https://github.com/nocodb/nocodb",
+      "commit": "d19d0ffb0fe7c3f8f91878c0182560c0907c95c9",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 2565,
+      "partially_parsed": 1,
+      "findings": 4,
+      "seconds": 23
+    },
+    {
+      "repo": "https://github.com/OrchardCMS/OrchardCore",
+      "commit": "0b7d6d620432f7ec3492b87a2738b05bf6d53219",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 7902,
+      "partially_parsed": 4,
+      "findings": 1,
+      "seconds": 84
+    },
+    {
+      "repo": "https://github.com/umbraco/Umbraco-CMS",
+      "commit": "ec845048e362df28ad5943891df73ed678e44c20",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 18323,
+      "partially_parsed": 5,
+      "findings": 4,
+      "seconds": 66
+    },
+    {
+      "repo": "https://github.com/smartstore/Smartstore",
+      "commit": "9f3c7820d9b76ff838942081eecc475e9af11e21",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 3650,
+      "partially_parsed": 31,
+      "findings": 5,
+      "seconds": 33
+    },
+    {
+      "repo": "https://github.com/Squidex/squidex",
+      "commit": "b9b7f7952a08194c235afb61cf6fb3f433cafa32",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 3682,
+      "partially_parsed": 4,
+      "findings": 2,
+      "seconds": 35
+    },
+    {
+      "repo": "https://github.com/element-hq/element-android",
+      "commit": "c19d01cc46b8996f56c11e634a42226045229a1f",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 4219,
+      "partially_parsed": 23,
+      "findings": 2,
+      "seconds": 24
+    },
+    {
+      "repo": "https://github.com/bitwarden/android",
+      "commit": "cf7bf367b0600ed4438cb61ab356f94e950f7734",
+      "cloned": true,
+      "outcome": "clean",
+      "files_scanned": 2673,
+      "partially_parsed": 45,
+      "seconds": 26
+    },
+    {
+      "repo": "https://github.com/mihonapp/mihon",
+      "commit": "2cf5477dd03632af1ba30b5a1a5da0dfaedb8637",
+      "cloned": true,
+      "outcome": "clean",
+      "files_scanned": 940,
+      "partially_parsed": 41,
+      "seconds": 8
+    },
+    {
+      "repo": "https://github.com/WordPress/WordPress",
+      "commit": "8b9a6f2c344a66dc4577b6da1750a04a9d8fa9e3",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 2460,
+      "partially_parsed": 1,
+      "findings": 162,
+      "seconds": 64
+    },
+    {
+      "repo": "https://github.com/matomo-org/matomo",
+      "commit": "a16864b153e3bd52ab17c11d11e6d872ff627c77",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 4583,
+      "partially_parsed": 1,
+      "findings": 12,
+      "seconds": 47
+    },
+    {
+      "repo": "https://github.com/opencart/opencart",
+      "commit": "68eab1933d3181f0155940821e866f594babc8f2",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 5267,
+      "partially_parsed": 16,
+      "findings": 2,
+      "seconds": 60
+    },
+    {
+      "repo": "https://github.com/nextcloud/server",
+      "commit": "a925bdb5e51ddd28f17b72e079e6a7714f7f7a94",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 9176,
+      "findings": 5,
+      "seconds": 63
+    },
+    {
+      "repo": "https://github.com/discourse/discourse",
+      "commit": "299a18af82464d9ae0e572dc97a49508b77654c4",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 17494,
+      "partially_parsed": 2,
+      "findings": 56,
+      "seconds": 100
+    },
+    {
+      "repo": "https://github.com/redmine/redmine",
+      "commit": "467937a6ca2966da803ae5646fa228a7db08f440",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 1189,
+      "partially_parsed": 2,
+      "findings": 5,
+      "seconds": 6
+    },
+    {
+      "repo": "https://github.com/huginn/huginn",
+      "commit": "28536debb2bb93d62fadce667b6fa5c4000a47c0",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 557,
+      "findings": 1,
+      "seconds": 5
+    },
+    {
+      "repo": "https://github.com/spree/spree",
+      "commit": "a4879b738616a954e56185d37fa08fb3eebd065a",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 8121,
+      "partially_parsed": 3,
+      "findings": 3,
+      "seconds": 27
+    },
+    {
+      "repo": "https://github.com/hedgedoc/hedgedoc",
+      "commit": "389206fce19abb92c8a2490e0ae95c66f1ea0903",
+      "cloned": true,
+      "outcome": "clean",
+      "files_scanned": 1410,
+      "partially_parsed": 1,
+      "seconds": 3
+    },
+    {
+      "repo": "https://github.com/Suwayomi/Suwayomi-Server",
+      "commit": "4081b05f02456ec099c85127dfa5253e968d48a7",
+      "cloned": true,
+      "outcome": "findings",
+      "files_scanned": 1007,
+      "partially_parsed": 7,
+      "findings": 2,
+      "seconds": 9
     }
   ],
-  "candidates": 132,
+  "candidates": 575,
   "excluded": {
     "self.rule-fixtures": 15
   },
   "dropped_invalid": 0,
-  "dropped_duplicate": 1
+  "dropped_duplicate": 7
 }

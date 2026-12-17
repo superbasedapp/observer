@@ -85,6 +85,17 @@ type securityReachJS struct {
 	// SymbolNote says why a symbol check that covered the finding could
 	// not decide ("stripped_binary"); the tier is then the import level's.
 	SymbolNote string `json:"symbol_note,omitempty"`
+	// The affected-functions matcher's (source "affected-functions", or a
+	// function-list answer kept beside a higher tier): At is the call's
+	// "file:line" and In the app function it is in; NoCallFound marks
+	// "imported, no call found" (never "not affected"); FunctionNote says
+	// why the list was not checked; Credit names the list's sources and
+	// licence, set whenever a list's answer shows.
+	At           string `json:"at,omitempty"`
+	In           string `json:"in,omitempty"`
+	NoCallFound  bool   `json:"no_call_found,omitempty"`
+	FunctionNote string `json:"function_note,omitempty"`
+	Credit       string `json:"credit,omitempty"`
 	// Label is the tier in words ("imported (go imports)").
 	Label string `json:"label"`
 }
@@ -126,9 +137,13 @@ func securityReachJSOf(t secreach.Tier) *securityReachJS {
 	out := &securityReachJS{
 		Level: string(t.Level), TestsOnly: t.TestsOnly, Approximate: t.Approximate, Source: t.Source, Reason: string(t.Reason), Label: t.Label(),
 		Target: t.Target, SymbolNote: string(t.SymbolNote),
+		At: t.At, In: t.In, NoCallFound: t.NoCallFound, FunctionNote: string(t.FunctionNote), Credit: t.Credit,
 	}
 	if t.Level == secreach.Called && t.Target != "" {
 		out.Symbol = t.Match
+	}
+	if t.FunctionMatch != "" {
+		out.Symbol = t.FunctionMatch
 	}
 	return out
 }

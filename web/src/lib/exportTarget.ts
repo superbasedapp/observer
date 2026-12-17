@@ -80,6 +80,7 @@ export const EXPORT_ROUTES: readonly ExportRow[] = [
   { path: "/security", tab: "mcp", endpoint: "/api/guard/mcp" },
   { path: "/security", tab: "coverage", endpoint: "/api/guard/conformance" },
   { path: "/code-security", endpoint: "/api/security/findings", base: { status: "open", limit: 1000 } },
+  { path: "/infrastructure-security", endpoint: "/api/security/findings", base: { status: "open", subject_kind: "host,cloud,domain", limit: 1000 } },
   {
     path: "/egress",
     none: "Nothing to export here: egress decisions stream on the page and the policy is exported from its own editor.",

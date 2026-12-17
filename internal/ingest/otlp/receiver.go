@@ -228,6 +228,11 @@ type OutcomeHook func(signal string, outcome Outcome, reason string)
 // MetricHandler must be set; each signal (logs / traces / metrics) is served
 // only when its handler is.
 type Options struct {
+	// Listen, when non-nil, opens each listener in place of net.Listen.
+	// The node daemon passes its one listener seam, so a listener the daemon
+	// it replaces still holds is waited for rather than failed (operator
+	// ruling L-495). nil keeps net.Listen.
+	Listen func(network, addr string) (net.Listener, error)
 	// GRPCAddr / HTTPAddr are host:port binds. Empty disables that transport.
 	GRPCAddr string
 	HTTPAddr string
@@ -296,6 +301,14 @@ type Options struct {
 	maxBody int
 }
 
+// listen opens a listener through Options.Listen, else net.Listen.
+func (o Options) listen(network, addr string) (net.Listener, error) {
+	if o.Listen != nil {
+		return o.Listen(network, addr)
+	}
+	return net.Listen(network, addr)
+}
+
 // Receiver owns the OTLP gRPC + HTTP listeners and their lifecycle.
 type Receiver struct {
 	opts       Options
@@ -333,7 +346,7 @@ func New(opts Options) (*Receiver, error) {
 		if err := guardLoopback(opts.GRPCAddr, opts.AllowNonLoopback); err != nil {
 			return nil, err
 		}
-		ln, err := net.Listen("tcp", opts.GRPCAddr)
+		ln, err := opts.listen("tcp", opts.GRPCAddr)
 		if err != nil {
 			return nil, fmt.Errorf("ingest/otlp: grpc listen %s: %w", opts.GRPCAddr, err)
 		}
@@ -378,7 +391,7 @@ func New(opts Options) (*Receiver, error) {
 			r.closeListeners()
 			return nil, err
 		}
-		ln, err := net.Listen("tcp", opts.HTTPAddr)
+		ln, err := opts.listen("tcp", opts.HTTPAddr)
 		if err != nil {
 			r.closeListeners()
 			return nil, fmt.Errorf("ingest/otlp: http listen %s: %w", opts.HTTPAddr, err)

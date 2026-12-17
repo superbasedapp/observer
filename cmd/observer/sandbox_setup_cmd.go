@@ -770,7 +770,7 @@ var sandboxSetupAfterText = map[string]string{
 	"relogin":        "Afterwards: sign out and back in (or start a new login shell) so the change applies.",
 	"reboot":         "Afterwards: restart the computer.",
 	"engine_restart": "Afterwards: restart the container engine.",
-	"daemon_restart": "Afterwards: restart Observer (`observer service restart` when it runs as a service, otherwise stop `observer start` and run it again).",
+	"daemon_restart": "Afterwards: restart Observer with `observer restart` (however it was started).",
 }
 
 func sandboxSetupPrintAfter(w io.Writer, st dashapi.SandboxSetupStep) {

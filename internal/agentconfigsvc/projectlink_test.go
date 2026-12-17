@@ -193,10 +193,11 @@ func TestProjectLinkEscapes(t *testing.T) {
 	// Built by hand: filepath.Join would clean the ".." away lexically.
 	sep := string(filepath.Separator)
 	viaLinkedDotDot := link("dl"+sep+".."+sep+"missing.json", filepath.Join(root, ".claude", "viadl.json"))
-	for _, tc := range []struct {
+	type linkCase struct {
 		name, path, project string
 		want                bool
-	}{
+	}
+	cases := []linkCase{
 		{"plain file", plain, root, false},
 		{"link to a file outside", escLink, root, true},
 		{"file under a linked directory outside", filepath.Join(dirLink, "x.json"), root, true},
@@ -212,7 +213,28 @@ func TestProjectLinkEscapes(t *testing.T) {
 		{"dangling link chain past maxLinkHops", longChain, root, true},
 		{"relative dangling target climbing through a linked component", viaLinkedDotDot, root, true},
 		{"no project", escLink, "", false},
-	} {
+	}
+	// The memo of one whole-node read (linkMemo) gives every row the same
+	// answer, whether the rows share one memo (in table order and in
+	// reverse, so each prefix is met first by a different path) or each
+	// gets a fresh one.
+	for _, order := range []string{"forward", "reverse", "fresh"} {
+		shared := (&Service{}).withLinkMemo()
+		for i := range cases {
+			tc := cases[i]
+			if order == "reverse" {
+				tc = cases[len(cases)-1-i]
+			}
+			svc := shared
+			if order == "fresh" {
+				svc = (&Service{}).withLinkMemo()
+			}
+			if got := svc.projectLinkEscapes(tc.path, tc.project); got != tc.want {
+				t.Errorf("%s (memo, %s): projectLinkEscapes = %v, want %v", tc.name, order, got, tc.want)
+			}
+		}
+	}
+	for _, tc := range cases {
 		if got := projectLinkEscapes(tc.path, tc.project); got != tc.want {
 			t.Errorf("%s: projectLinkEscapes = %v, want %v", tc.name, got, tc.want)
 		}

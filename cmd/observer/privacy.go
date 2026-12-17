@@ -110,9 +110,26 @@ func buildPrivacyReport(cfg config.Config) privacyReport {
 func buildPrivacyLanes() []privacyLane {
 	out := make([]privacyLane, 0, len(netlanes.Lanes))
 	for _, l := range netlanes.Lanes {
-		out = append(out, privacyLane{ID: l.ID, Name: l.Name, Sends: l.Sends, To: l.To, When: l.When, Default: string(l.Default), TurnOff: l.TurnOff})
+		out = append(out, privacyLaneInBuild(privacyLane{ID: l.ID, Name: l.Name, Sends: l.Sends, To: l.To, When: l.When, Default: string(l.Default), TurnOff: l.TurnOff}))
 	}
 	return out
+}
+
+// privacyLaneInBuild is a network lane as this build has it: in a build
+// without usage telemetry (-tags sbo_omit_telemetry, ledger PSA-2) its lane
+// sends nothing and has nothing to turn off, and names no `observer
+// telemetry` command that build does not have. Every other lane is
+// unchanged.
+func privacyLaneInBuild(l privacyLane) privacyLane {
+	if l.ID != "usage-telemetry" || telemetryInBuild() {
+		return l
+	}
+	l.Sends = "nothing: this build has no usage telemetry (the telemetry component is compiled out)"
+	l.To = "nowhere"
+	l.When = "never"
+	l.Default = "not in this build"
+	l.TurnOff = "nothing to turn off"
+	return l
 }
 
 // buildPrivacySockets lists every listener the daemon can open, under
@@ -288,6 +305,198 @@ func pricingFeedInBuild() bool {
 	return !slices.Contains(components.Omitted(), "egress.pricing-feed")
 }
 
+// telemetryInBuild reports whether this binary carries the telemetry
+// component (a -tags sbo_omit_telemetry build links no collector or sender
+// and never sends usage telemetry, see telemetry_omit.go).
+func telemetryInBuild() bool {
+	return !slices.Contains(components.Omitted(), "telemetry")
+}
+
+// privacyAutomaticCall is one of the calls a default install makes on its
+// own, as the help and the closing paragraph of `observer privacy` name it.
+// Only the calls this build carries are counted and named; the egress row of
+// one that is compiled out says "not in this build".
+type privacyAutomaticCall struct {
+	// inBuild reports whether this binary carries the call.
+	inBuild func() bool
+	// usage marks usage telemetry, the one that carries content-free usage
+	// events rather than none of your data; it is named after the others.
+	usage bool
+	// long names the call in the help, short in the closing paragraph.
+	long, short string
+}
+
+// privacyAutomaticCalls are the four automatic calls, in the order the help
+// and the closing paragraph name them.
+var privacyAutomaticCalls = []privacyAutomaticCall{
+	{
+		inBuild: pricingFeedInBuild,
+		long:    `the pricing feed fetch of the public model price table (once at daemon start, then daily; not where an organization supplies the prices - see the "pricing feed" row)`,
+		short:   "the pricing feed fetch",
+	},
+	{
+		inBuild: packageListsInBuild,
+		long:    `the package list download while package checks are on (every 6 hours; see "Package list downloads" under "Every network lane")`,
+		short:   "the package list download",
+	},
+	{
+		inBuild: func() bool { return !proxyNotInBuild() },
+		long:    `the TLS pre-warm HEAD requests the proxy fires at startup against [proxy].prewarm_targets (see the "TLS pre-warm" row)`,
+		short:   "the TLS pre-warm HEAD requests",
+	},
+	{
+		inBuild: telemetryInBuild,
+		usage:   true,
+		long:    `usage telemetry at the content-free baseline tier, on by default on a machine not signed in to SuperBased Cloud, after a one-time notice: event names, counts, sizes and timings about every 15 minutes, never prompt or output text, code, file paths or commands (see the "usage telemetry" row; 'observer telemetry consent off' turns it off)`,
+		short:   "content-free usage telemetry",
+	},
+}
+
+// privacyCountWords and privacyOrdinals spell a count of automatic calls.
+var (
+	privacyCountWords = []string{"No", "One", "Two", "Three", "Four"}
+	privacyOrdinals   = []string{"", "first", "second", "third", "fourth"}
+)
+
+// privacyNoTelemetryHelp and privacyNoTelemetryClosing say plainly, in a
+// build without the telemetry component, that it has none and sends none.
+const (
+	privacyNoTelemetryHelp    = "This build has no usage telemetry (the telemetry component is compiled out), so it sends none."
+	privacyNoTelemetryClosing = "This build has no usage telemetry and sends none."
+)
+
+// privacyHelpWidth and privacyClosingWidth are the line widths of the help's
+// consent paragraph and the closing paragraph: the widths of the hand-wrapped
+// paragraphs they replaced, so the default build reads the same.
+const (
+	privacyHelpWidth    = 77
+	privacyClosingWidth = 72
+)
+
+// privacyConsentPromise opens the help's consent paragraph.
+const privacyConsentPromise = "Your session content (prompts, code, responses, file contents) never leaves this machine on this product's behalf without your explicit consent."
+
+// privacyConsentParagraph is the help's consent paragraph: the promise, then
+// the automatic calls this build makes, wrapped at privacyHelpWidth.
+func privacyConsentParagraph(calls []privacyAutomaticCall) string {
+	return strings.Join(wrapNote(privacyConsentPromise+" "+privacyAutomaticHelp(calls), privacyHelpWidth), "\n")
+}
+
+// privacyCallsInBuild splits calls into those in this build that carry none
+// of your data and the usage-telemetry call (nil if not in this build), and
+// says whether usage telemetry is compiled out.
+func privacyCallsInBuild(calls []privacyAutomaticCall) (free []privacyAutomaticCall, usage *privacyAutomaticCall, usageOmitted bool) {
+	for i := range calls {
+		c := calls[i]
+		switch {
+		case !c.inBuild():
+			usageOmitted = usageOmitted || c.usage
+		case c.usage:
+			usage = &calls[i]
+		default:
+			free = append(free, c)
+		}
+	}
+	return free, usage, usageOmitted
+}
+
+// privacyAutomaticHelp is the help's account of the automatic calls this
+// build makes (calls is privacyAutomaticCalls; a parameter so a test can
+// play every build).
+func privacyAutomaticHelp(calls []privacyAutomaticCall) string {
+	free, usage, usageOmitted := privacyCallsInBuild(calls)
+	longs := make([]string, len(free))
+	for i, c := range free {
+		longs[i] = c.long
+	}
+	total := len(free)
+	if usage != nil {
+		total++
+	}
+	var b strings.Builder
+	switch total {
+	case 0:
+		b.WriteString("No automatic background requests run on a default install.")
+	case 1:
+		b.WriteString("One automatic background request runs on a default install")
+	default:
+		b.WriteString(privacyCountWords[total] + " automatic background requests run on a default install")
+	}
+	switch {
+	case usage != nil && len(free) > 0:
+		b.WriteString(". " + privacyCarryNone(len(free)) + " none of your data: " + privacyList(longs) + ". The " + privacyOrdinals[total] + " is " + usage.long + ".")
+	case usage != nil:
+		b.WriteString(": " + usage.long + ".")
+	case len(free) == 1:
+		b.WriteString(", and it carries none of your data: " + longs[0] + ".")
+	case len(free) > 1:
+		b.WriteString(", and none carries your data: " + privacyList(longs) + ".")
+	}
+	if usageOmitted {
+		b.WriteString(" " + privacyNoTelemetryHelp)
+	}
+	return b.String()
+}
+
+// privacyAutomaticClosing is the text report's closing paragraph over the
+// automatic calls this build makes, wrapped at privacyClosingWidth.
+func privacyAutomaticClosing(calls []privacyAutomaticCall) string {
+	free, usage, usageOmitted := privacyCallsInBuild(calls)
+	names := make([]string, 0, len(free)+1)
+	for _, c := range free {
+		names = append(names, c.short)
+	}
+	if usage != nil {
+		names = append(names, usage.short)
+	}
+	var s string
+	switch len(names) {
+	case 0:
+		s = "No automatic calls run by default."
+	case 1:
+		s = "One automatic call runs by default, carrying no session content: " + names[0] + " above"
+	default:
+		s = privacyCountWords[len(names)] + " automatic calls run by default, none carrying session content: " + privacyList(names) + " above"
+	}
+	if usage != nil {
+		s += " (on a machine not signed in to SuperBased Cloud, after a one-time notice; 'observer telemetry consent off' turns it off)"
+	}
+	if len(names) > 0 {
+		s += "."
+	}
+	if usageOmitted {
+		s += " " + privacyNoTelemetryClosing
+	}
+	s += " Everything else needs an explicit opt-in or your own tool's request."
+	return strings.Join(wrapNote(s, privacyClosingWidth), "\n") + "\n"
+}
+
+// privacyCarryNone is "<N> carry" ("One carries") for the calls that carry
+// none of your data.
+func privacyCarryNone(n int) string {
+	if n == 1 {
+		return "One carries"
+	}
+	return privacyCountWords[n] + " carry"
+}
+
+// privacyList joins names as "a", "a and b", "a, b and c".
+func privacyList(names []string) string {
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// privacyReads is what the report reads besides the config file: the small
+// telemetry records too, in a build with usage telemetry.
+func privacyReads() string {
+	if !telemetryInBuild() {
+		return ""
+	}
+	return " and the small telemetry records beside your\ndatabase"
+}
+
 // pricingFeedHours is the effective auto-poll cadence, mirroring
 // runPricingAutoSync's own fallback (a non-positive value polls daily).
 func pricingFeedHours(fc config.PricingFeedConfig) int {
@@ -307,44 +516,13 @@ func urlHost(raw string) string {
 	return u.Host
 }
 
-// privacyTelemetryDecision is the telemetry decision the usage-telemetry row
-// reports (telemetry_gate.go): the notice, a sign-in's consent and the kill
-// switch count, not only the two config keys (v1.49.2 FMR1-3, node e2e F6).
-// It reads the small telemetry records beside the store and, only when the
-// answer depends on it, whether this machine is signed in; never the
-// network. A var so tests can set it.
-var privacyTelemetryDecision = telemetryDecision
-
-// usageTelemetryRow is the usage-telemetry egress row. Active is this
-// process's decision on the local facts; the running daemon also folds in
-// the telemetry server's answer (`observer telemetry show`).
-func usageTelemetryRow(cfg config.Config) privacyEgress {
-	dec := privacyTelemetryDecision(cfg)
-	return privacyEgress{
-		// The usage telemetry rail (internal/telemetry,
-		// cmd/observer/telemetry_loop.go): content-free baseline tier on
-		// by default when not signed in, after a one-time notice.
-		Name: "usage telemetry",
-		Gate: "[telemetry].enabled = true AND a tier above off AND OBSERVER_TELEMETRY unset or \"on\" AND the one-time notice shown to you; " +
-			"on a machine not signed in to SuperBased Cloud it is on by default at the content-free baseline tier, on a signed-in machine only after you consent (`observer telemetry consent`). " +
-			"The telemetry server can lower the tier or pause it, never raise it",
-		Active: dec.On,
-		Detail: fmt.Sprintf("Sends a batch of content-free usage events about every 15 minutes (the published telemetry contract: event names, counts, sizes, timings) to %s at your tier. "+
-			"At the baseline tier it never sends prompt or output text, code, file contents, file paths, project names or commands; the Diagnostics (deep) tier, only after you consent to it, may add shortened, scrubbed command lines (this version sends none yet). "+
-			"A one-time notice says so before the first batch. Off with the dashboard switch (Settings, Account), `observer telemetry consent off`, OBSERVER_TELEMETRY=off, or [telemetry] enabled = false; an organization's policy cannot turn it on or change it. "+
-			"Each prompt cycle carries a label (your prompt, a system nudge or a tool call) that a local classifier assigns on this machine, and a turn id (made on this machine from a random key; it only ties the parts of one prompt together); the prompt text is never sent for it. "+
-			"The install is identified by an id derived from a key this machine makes only for usage telemetry (no account); `observer telemetry data` shows what the server holds and `observer telemetry delete --yes` removes it. "+
-			"`observer telemetry link` says whether the server offers linking your machines. A node registered with a self-hosted reporter sends there instead. "+
-			"Now, on this machine's settings: %s.",
-			cfg.Telemetry.ResolveEndpoint().Describe(), dec.Rule.Text()),
-	}
-}
-
 // pricingFeedRow is the [pricing.feed] egress row (T-931): the default-on
-// background fetch of the signed public price table, which runs only on a
-// node that is not enrolled with an org server. Active reflects the config
-// flags and the build; enrolment is a DB fact this config-only report cannot
-// see, so the gate says so instead of guessing.
+// background fetch of the signed public price table, which runs on a node
+// that is not enrolled with an org server and on an individual enrolled node
+// with [guard.budget].from_org off (orgpricing.FeedApplies, lane L-495).
+// Active reflects the config flags and the build; enrolment and tenancy are
+// DB facts this config-only report cannot see, so the gate says so instead of
+// guessing.
 func pricingFeedRow(cfg config.Config) privacyEgress {
 	fc := cfg.Pricing.Feed
 	hours := pricingFeedHours(fc)
@@ -354,11 +532,11 @@ func pricingFeedRow(cfg config.Config) privacyEgress {
 		detail = "Not in this build (the egress.pricing-feed component is compiled out): no feed is ever fetched. " + detail
 	}
 	if cfg.OrgClient.Enabled {
-		detail += " For this config: [org_client].enabled = true. If this node is enrolled, its prices come through the org rail and the feed poller refuses on every tick; run `observer org status` to check enrolment."
+		detail += " For this config: [org_client].enabled = true. If this node is enrolled and takes its organization's prices ([guard.budget].from_org on), or is managed, its prices come through the org rail and the feed poller refuses on every tick; an individual enrolled node with from_org off uses the public price list. Run `observer org status` to check enrolment."
 	}
 	return privacyEgress{
 		Name:   "pricing feed",
-		Gate:   fmt.Sprintf("[pricing.feed].enabled = true AND [pricing.feed].auto = true (both on by default) AND this node is not enrolled with an org server (an enrolled node gets prices from the org rail; enrolment is not checked by this report). Fires automatically at daemon start and every [pricing.feed].poll_interval_hours (now %d), no operator action needed", hours),
+		Gate:   fmt.Sprintf("[pricing.feed].enabled = true AND [pricing.feed].auto = true (both on by default) AND the organization does not supply this node's prices (not enrolled, or an individual enrolment with [guard.budget].from_org off; a managed node or one with from_org on gets prices from the org rail; enrolment is not checked by this report). Fires automatically at daemon start and every [pricing.feed].poll_interval_hours (now %d), no operator action needed", hours),
 		Active: fc.Enabled && fc.Auto && pricingFeedInBuild(),
 		Detail: detail,
 	}
@@ -631,23 +809,10 @@ outbound call it can make, each with the condition that has to be true
 before it fires.
 
 This command makes no network calls itself and reads no external state
-beyond your config file and the small telemetry records beside your
-database - it's a report on what the binary CAN do given its current
+beyond your config file` + privacyReads() + ` - it's a report on what the binary CAN do given its current
 configuration, not a live traffic capture.
 
-Your session content (prompts, code, responses, file contents) never leaves
-this machine on this product's behalf without your explicit consent. Four
-automatic background requests run on a default install. Three carry none of
-your data: the pricing feed fetch of the public model price table (once at
-daemon start, then daily; standalone nodes only - see the "pricing feed"
-row), the package list download while package checks are on (every 6 hours;
-see "Package list downloads" under "Every network lane") and the TLS pre-warm
-HEAD requests the proxy fires at startup against [proxy].prewarm_targets (see
-the "TLS pre-warm" row). The fourth is usage telemetry at the content-free
-baseline tier, on by default on a machine not signed in to SuperBased Cloud,
-after a one-time notice: event names, counts, sizes and timings about every
-15 minutes, never prompt or output text, code, file paths or commands (see
-the "usage telemetry" row; 'observer telemetry consent off' turns it off). Every other outbound row below is either forwarding a request your own
+` + privacyConsentParagraph(privacyAutomaticCalls) + ` Every other outbound row below is either forwarding a request your own
 AI tool already made, or something you explicitly configured, consented to,
 or clicked.
 
@@ -720,12 +885,7 @@ func writePrivacyText(w io.Writer, report privacyReport) {
 	}
 
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Four automatic calls run by default, none carrying session content: the")
-	fmt.Fprintln(w, "pricing feed fetch, the package list download, the TLS pre-warm HEAD")
-	fmt.Fprintln(w, "requests and content-free usage telemetry above (on a machine not signed")
-	fmt.Fprintln(w, "in to SuperBased Cloud, after a one-time notice; 'observer telemetry")
-	fmt.Fprintln(w, "consent off' turns it off). Everything else needs an explicit opt-in or")
-	fmt.Fprintln(w, "your own tool's request.")
+	fmt.Fprint(w, privacyAutomaticClosing(privacyAutomaticCalls))
 	fmt.Fprintf(w, "Full detail: %s\n", report.DocsURL)
 }
 

@@ -897,9 +897,7 @@ func (s *Store) CorrelateProcessActions(ctx context.Context, sessionID string) (
 // consecutive (unlinkedRuns, actionMark) pairs can tell "nothing new" from
 // "worth a correlate pass" without loading process_runs/actions rows.
 func (s *Store) SessionActionCursor(ctx context.Context, sessionID string) (unlinkedRuns int64, actionMark int64, err error) {
-	err = s.db.QueryRowContext(ctx, `
-		SELECT (SELECT COUNT(*) FROM process_runs WHERE session_id = ? AND action_id IS NULL),
-		       COALESCE((SELECT MAX(id) FROM actions WHERE session_id = ? AND action_type = ?), 0)`,
+	err = s.db.QueryRowContext(ctx, sessionActionCursorQuery,
 		sessionID, sessionID, models.ActionRunCommand).Scan(&unlinkedRuns, &actionMark)
 	if err != nil {
 		return 0, 0, fmt.Errorf("store.SessionActionCursor: %w", err)
@@ -1112,12 +1110,38 @@ func (s *Store) loadProcessRunRefs(ctx context.Context, sessionID string) ([]pro
 	return out, rows.Err()
 }
 
-func (s *Store) loadRunCommandActions(ctx context.Context, sessionID string) ([]procmodel.ActionRef, error) {
-	const q = `
+// runCommandActionsQuery loads one session's run_command actions for the
+// correlators. It is a package constant so a test can EXPLAIN the exact
+// string production runs.
+//
+// The unary `+` on action_type keeps the planner on a session_id-leading
+// index. Without it, and with no sqlite_stat1 (nothing here runs ANALYZE),
+// the planner prefers idx_actions_type_target_cover (action_type, target,
+// ...) for the type equality plus the non-empty target range: a range over
+// every run_command action in HISTORY, all sessions, with a row fetch for
+// each. The 90 s correlation sweep runs this for every active session whose
+// cursor moved, so a long-lived node read the whole index (hundreds of MB)
+// each time. With the `+` the plan seeks idx_actions_session_target_action_ts
+// (session_id, target, action_type, ...): only this session's entries, the
+// type checked in the index, a row fetch only for its run_command actions.
+// The rows are the same; only the plan changes.
+const runCommandActionsQuery = `
 		SELECT id, turn_index, COALESCE(target, ''), timestamp, COALESCE(duration_ms, 0), COALESCE(success, 1)
 		FROM actions
-		WHERE session_id = ? AND action_type = ? AND target IS NOT NULL AND target != ''`
-	rows, err := s.db.QueryContext(ctx, q, sessionID, models.ActionRunCommand)
+		WHERE session_id = ? AND +action_type = ? AND target IS NOT NULL AND target != ''`
+
+// sessionActionCursorQuery is SessionActionCursor's change detector. The
+// unary `+` on action_type has the same purpose as in
+// runCommandActionsQuery: without it MAX(id) walks idx_actions_type, every
+// run_command action in history, once per active session per sweep tick.
+// With it the MAX is a covering read of this session's entries in
+// idx_actions_session_target_action_ts.
+const sessionActionCursorQuery = `
+		SELECT (SELECT COUNT(*) FROM process_runs WHERE session_id = ? AND action_id IS NULL),
+		       COALESCE((SELECT MAX(id) FROM actions WHERE session_id = ? AND +action_type = ?), 0)`
+
+func (s *Store) loadRunCommandActions(ctx context.Context, sessionID string) ([]procmodel.ActionRef, error) {
+	rows, err := s.db.QueryContext(ctx, runCommandActionsQuery, sessionID, models.ActionRunCommand)
 	if err != nil {
 		return nil, fmt.Errorf("store.loadRunCommandActions: query: %w", err)
 	}

@@ -88,11 +88,11 @@ func sessionStartTrustLine(out repoTrustOutcome, n int, launched bool) string {
 		codes += "; your [security.trust] prelaunch setting asks before a launch here"
 	}
 	if launched {
-		return fmt.Sprintf("observer: repository trust: %s is %s (%s), as its launch check reported; %d finding(s) recorded; review and accept in the dashboard's New Terminal dialog or with `observer security trust check` there",
-			out.target.root, out.result.Verdict, codes, n)
+		return fmt.Sprintf("observer: repository trust: %s is %s (%s), as its launch check reported; %d finding(s) recorded; review and accept with `observer security trust check` there%s",
+			out.target.root, out.result.Verdict, codes, n, orOnDashboard("New Terminal dialog"))
 	}
-	return fmt.Sprintf("observer: repository trust: this session started outside Observer, so its launch was not checked; %s is %s (%s); %d finding(s) recorded; review and accept in the dashboard's New Terminal dialog or with `observer security trust check` there",
-		out.target.root, out.result.Verdict, codes, n)
+	return fmt.Sprintf("observer: repository trust: this session started outside Observer, so its launch was not checked; %s is %s (%s); %d finding(s) recorded; review and accept with `observer security trust check` there%s",
+		out.target.root, out.result.Verdict, codes, n, orOnDashboard("New Terminal dialog"))
 }
 
 // flagSessionStartTrust runs the check at dir and records one finding per
@@ -152,7 +152,7 @@ func sessionStartTrustFinding(rootHash, tool string, r sectrust.Reason, launched
 		Project:    secfinding.Project{RootHash: rootHash},
 		Location:   secfinding.Location{RelPath: r.File},
 		Message:    sessionStartTrustWho(launched) + " in a repository the trust check reports as " + r.Level.String() + ": " + what + ".",
-		FixHint:    "Review it in the dashboard's New Terminal dialog for the project, or run `observer security trust check` there; accept a repository command only after reading it.",
+		FixHint:    "Review it with `observer security trust check` in the project" + orOnDashboard("New Terminal dialog for the project") + "; accept a repository command only after reading it.",
 		Lineage:    secfinding.Lineage{Tool: tool},
 		FirstSeen:  now,
 		LastSeen:   now,

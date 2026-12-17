@@ -14,6 +14,7 @@ import { SandboxIsolationPicker } from "@/components/SandboxIsolationPicker";
 import { NewTerminalDialog, branchField, withSetupBackend, worktreeBranchProblem, type NewTerminalDraft } from "@/components/NewTerminalDialog";
 import { ISOLATION_AUTO, ISOLATION_NONE, isolationOptions } from "@/lib/sandboxIsolation";
 import { isolationPickerProps, sandboxLaunchFields } from "@/lib/newTerminalSandbox";
+import type { NewTerminalTask } from "@/lib/terminalTask";
 import type { SandboxAvailability } from "@/lib/types";
 import type { SandboxSetupPlan, SandboxSetupSummary } from "@/lib/sandboxSetupTypes";
 
@@ -520,4 +521,36 @@ test("a hosted row says the upload, its network and a tool it cannot install, be
   assert.match(html, /default image has no npm/);
   const sentence = html.slice(html.indexOf('data-testid="new-terminal-hosted-tool"'));
   assert.doesNotMatch(sentence.slice(0, sentence.indexOf("aria-label")), /tool_unavailable/);
+});
+
+test("a task whose box cannot be recorded shows the reason, its fix and the Run without recording tick, and Start waits for the tick", () => {
+  const why = "Cannot be recorded here: The recorder could not start on this machine: this machine does not allow a user namespace.";
+  const task: NewTerminalTask = {
+    title: "Penetration test",
+    summary: "In api against http://localhost:3000/.",
+    projectRoot: "/home/u/api",
+    launchPath: "/api/security/assessments/launch",
+    launchBody: { assessment: "pentest_local" },
+    seeds: {},
+    notice: { text: why, fix: "record_probe_failed", choice: { field: "run_without_recording", label: "Run without recording" } },
+  };
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <NewTerminalDialog onClose={() => {}} onLaunched={() => {}} task={task} />
+    </MemoryRouter>,
+  );
+  assert.match(html, /data-testid="new-terminal-task-notice"[^>]*data-fix="record_probe_failed"/);
+  assert.match(html, /Cannot be recorded here: The recorder could not start on this machine/);
+  assert.match(html, /data-testid="new-terminal-task-choice"[^>]*data-field="run_without_recording"/);
+  assert.match(html, /Run without recording/);
+  assert.doesNotMatch(html, /data-testid="new-terminal-task-choice"[^>]*checked/);
+  // The reason's fix is drawn by the notice (a setting, a place or "nobody can fix this here").
+  assert.match(html, /assess-reason-fix/);
+  // A task with no notice draws no banner row and no tick.
+  const plain = renderToStaticMarkup(
+    <MemoryRouter>
+      <NewTerminalDialog onClose={() => {}} onLaunched={() => {}} task={{ ...task, notice: undefined }} />
+    </MemoryRouter>,
+  );
+  assert.doesNotMatch(plain, /new-terminal-task-notice|new-terminal-task-choice/);
 });

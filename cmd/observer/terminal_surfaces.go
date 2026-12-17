@@ -67,6 +67,9 @@ type terminalSurfaces struct {
 	// (dashapi.Options.LaunchCaller, lane cli-2); nil when no terminal
 	// stack was built.
 	launchCaller func(ctx context.Context, client, server netip.AddrPort) (string, string)
+	// mayConfirm is the daemon's rule for what only a person's click may do
+	// (dashapi.Options.MayConfirm); nil when no terminal stack was built.
+	mayConfirm func(initiator string) (ok bool, why, rule string)
 	// pendingLaunches is the daemon's store of launches held for a human
 	// (dashapi.Options.PendingLaunches, lane cli-2 fixes-1); nil when no
 	// terminal stack was built.

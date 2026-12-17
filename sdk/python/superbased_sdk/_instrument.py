@@ -319,7 +319,10 @@ def findable(name: str) -> bool:
     """True when ``name`` could be imported, decided without running any
     module: each package level is located with the import system's finders
     (``sys.meta_path``), never executed. A name already imported is
-    findable."""
+    findable. A bare directory found for the last level (a namespace package:
+    no ``__init__.py``, no module) is not: a folder named ``anthropic`` or
+    ``agents`` beside the app is not the library, and a parent level may
+    still be one (``google`` of ``google.genai``)."""
     if name in sys.modules:
         return True
     parts = name.split(".")
@@ -340,12 +343,17 @@ def findable(name: str) -> bool:
         if spec is None:
             return False
         if last:
-            return True
+            return not _bare_directory(spec)
         locs = spec.submodule_search_locations
         if locs is None:
             return False
         path = list(locs)
     return True
+
+
+def _bare_directory(spec: Any) -> bool:
+    """The spec is a namespace package: directories only, no module."""
+    return spec.submodule_search_locations is not None and getattr(spec, "origin", None) in (None, "namespace")
 
 
 def _find_spec(name: str, path: Optional[List[str]]) -> Any:

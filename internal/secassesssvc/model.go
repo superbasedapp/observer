@@ -224,11 +224,12 @@ func ValidateRun(ctx context.Context, side *SideData, in ModelInput) (ModelRecor
 	}
 	var mod time.Time
 	var facts secassess.ProbeFacts
+	var rawLog []byte
 	if err == nil {
 		sum := sha256.Sum256(data)
 		rec.SourceSHA, rec.SourceBytes, mod = hex.EncodeToString(sum[:8]), int64(len(data)), fi.ModTime()
 		if contract == secassess.ContractPentest || contract == secassess.ContractRetest {
-			facts = ReadProbeFacts(in.ProjectRoot, in.Run)
+			facts, rawLog = readProbeFacts(in.ProjectRoot, in.Run)
 		}
 		out, verr := runValidator(ctx, in, contract, data, facts)
 		if verr != nil {
@@ -241,6 +242,7 @@ func ValidateRun(ctx context.Context, side *SideData, in ModelInput) (ModelRecor
 		compare(&rec, in)
 		keepComparison(&rec, side)
 	}
+	keepModelUse(&rec, in.Options.ModelUse, side)
 	scalars := rec.scalars(mod)
 	if side != nil {
 		scalars.CompareState = storedCompareState(rec, sideCaps[SideModel])
@@ -250,7 +252,7 @@ func ValidateRun(ctx context.Context, side *SideData, in ModelInput) (ModelRecor
 				return rec, scalars, nil // the verdict stands; only the stored copy was lost
 			}
 		}
-		storeProbes(side, rec, facts, in.Options.Redact)
+		storeProbes(side, rec, facts, in.Options.Redact, rawLog)
 	}
 	return rec, scalars, nil
 }
@@ -302,6 +304,27 @@ func keepComparison(rec *ModelRecord, side *SideData) {
 		return
 	}
 	rec.CompareState, rec.Diff = CompareOK, old.Diff
+}
+
+// keepModelUse makes the stored copy carry the models and effort of the run's
+// agent: the reading made for this validation (ModelInput.Options.ModelUse,
+// from Observer's own stored API turns), else the one an earlier validation
+// stored. The turns can be gone by a later validation (the node pruned them),
+// and which model did the work does not change with the file, so a validation
+// that read nothing keeps what was read before instead of dropping it; with
+// neither, the copy carries none and says nothing about a fallback either way.
+// A file that was refused unread carries the reading too, since it is about the
+// run, not the file.
+func keepModelUse(rec *ModelRecord, fresh *secassess.ModelUse, side *SideData) {
+	if rec.Result.Report.ModelUse == nil {
+		rec.Result.Report.ModelUse = fresh
+	}
+	if rec.Result.Report.ModelUse != nil || side == nil {
+		return
+	}
+	if old, ok := ReadModel(side, rec.RunID); ok && old.Result.Report.ModelUse != nil {
+		rec.Result.Report.ModelUse = old.Result.Report.ModelUse
+	}
 }
 
 // runValidator runs the pure validator over data with a reference checker

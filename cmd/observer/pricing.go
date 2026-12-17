@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,9 +15,11 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/cost"
 	"github.com/marmutapp/superbased-observer/internal/orgpricing"
 	"github.com/marmutapp/superbased-observer/internal/pricingfeedgate"
+	"github.com/marmutapp/superbased-observer/internal/pricingposture"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
@@ -60,10 +63,13 @@ type pricingSyncResult struct {
 func newPricingCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pricing",
-		Short: "Standalone-node public pricing-feed controls (sync / status)",
-		Long: "Manages the OPT-IN public pricing feed for a STANDALONE (non-enrolled) node.\n" +
-			"An org-enrolled node receives prices through its org rail and ignores the\n" +
-			"public feed entirely, so `pricing sync` refuses there.\n\n" +
+		Short: "Public price list controls (sync / status)",
+		Long: "Manages the public price list (the signed pricing feed). A standalone machine\n" +
+			"uses it, and so does an individual machine enrolled with an organization that\n" +
+			"turned the organization's prices off ([guard.budget].from_org = false). A\n" +
+			"machine that takes its organization's prices, and every managed machine,\n" +
+			"receives them from the organization instead, so `pricing sync` refuses there.\n" +
+			"Your own [intelligence.pricing] rows always win over the public price list.\n\n" +
 			"The compiled Go seed remains the last-resort fallback; the feed only\n" +
 			"supersedes it at runtime, for the models it names, without a package update.",
 	}
@@ -93,9 +99,7 @@ func newPricingSyncCmd() *cobra.Command {
 			if eerr != nil {
 				return fmt.Errorf("observer pricing sync: read enrolment: %w", eerr)
 			}
-			enrolled := enr != nil
-
-			res, err := runPricingSync(ctx, st, enrolled, pricingfeedgate.Options{
+			res, err := runPricingSync(ctx, st, pricingFeedNode(cfg, enr), pricingfeedgate.Options{
 				URL: cfg.Pricing.Feed.URL,
 				// Keys zero -> the compiled vendor key set (pricingfeed.CompiledKeySet).
 			})
@@ -135,12 +139,49 @@ func newPricingSyncCmd() *cobra.Command {
 // empty this node's table" true by construction. The function never returns an
 // error for a refusal — a refusal is a STATE — and returns an error only for an
 // unexpected local failure (a DB write that fails after verification).
-func runPricingSync(ctx context.Context, st *store.Store, enrolled bool, opts pricingfeedgate.Options) (pricingSyncResult, error) {
-	if enrolled {
+//
+// Every check that reached the price list is recorded (feedCheckRules) so a
+// surface can say when this machine last checked, and warn when the list has
+// not answered for days. A node that does not use the list records nothing.
+func runPricingSync(ctx context.Context, st *store.Store, node orgpricing.FeedNode, opts pricingfeedgate.Options) (pricingSyncResult, error) {
+	res, err := syncPricingFeed(ctx, st, node, opts)
+	if err == nil {
+		recordFeedCheck(ctx, st, res.State)
+	}
+	return res, err
+}
+
+// feedCheckRule maps one sync state onto the check record's outcome and the
+// plain reason a surface shows. A state with no row is not a check (the node
+// does not use the price list).
+type feedCheckRule struct {
+	outcome string
+	reason  string
+}
+
+var feedCheckRules = map[string]feedCheckRule{
+	pricingSyncVerified:    {store.PricingCheckOK, ""},
+	pricingSyncNotModified: {store.PricingCheckOK, ""},
+	pricingSyncUnreachable: {store.PricingCheckFailed, "the public price list did not answer"},
+	pricingSyncUnverified:  {store.PricingCheckRefused, "the public price list could not be verified, so this machine keeps the prices it has"},
+}
+
+// recordFeedCheck records one price-list check. Fail-soft: a record that cannot
+// be written never changes the sync's outcome.
+func recordFeedCheck(ctx context.Context, st *store.Store, state string) {
+	rule, ok := feedCheckRules[state]
+	if !ok {
+		return
+	}
+	_ = st.RecordPricingCheck(ctx, store.PricingCheckSourcePriceList, rule.outcome, rule.reason, time.Now().UTC())
+}
+
+// syncPricingFeed is runPricingSync's ladder; see there.
+func syncPricingFeed(ctx context.Context, st *store.Store, node orgpricing.FeedNode, opts pricingfeedgate.Options) (pricingSyncResult, error) {
+	if !orgpricing.FeedApplies(node) {
 		return pricingSyncResult{
-			State: pricingSyncRefusedEnrolled,
-			Message: "this node is enrolled with an organization - prices arrive through your org rail " +
-				"(GET /api/agent/pricing); the public pricing feed is not consulted (plan §C.3/D8).",
+			State:   pricingSyncRefusedEnrolled,
+			Message: feedRefusalMessage(node),
 		}, nil
 	}
 
@@ -225,6 +266,49 @@ func runPricingSync(ctx context.Context, st *store.Store, enrolled bool, opts pr
 	}, nil
 }
 
+// priceListFetchable: this build links the price-list client, so a check of
+// the public price list is possible (pricing_omit.go says false).
+const priceListFetchable = true
+
+// pricingCheckNow runs one price-list check now, the dashboard's Check now: the
+// same runPricingSync `observer pricing sync` runs, then the process engine
+// re-reads the stored list. It returns the sync's plain message.
+func pricingCheckNow(ctx context.Context, cfg config.Config, database *sql.DB) (string, error) {
+	st := store.New(database)
+	enr, err := st.LoadEnrolment(ctx)
+	if err != nil {
+		return "", fmt.Errorf("pricingCheckNow: read enrolment: %w", err)
+	}
+	res, err := runPricingSync(ctx, st, pricingFeedNode(cfg, enr), pricingfeedgate.Options{URL: cfg.Pricing.Feed.URL})
+	if err != nil {
+		return "", err
+	}
+	if res.Applied {
+		applyStoredPriceListLive(ctx, cfg, st)
+	}
+	return res.Message, nil
+}
+
+// pricingFeedNode resolves orgpricing.FeedNode at the CLI/daemon boundary:
+// enrolment and its tenancy from the store's enrolment row, the org opt-in
+// through orgpricing.Mode (the same resolver the cost engine's loader uses).
+func pricingFeedNode(cfg config.Config, enr *store.Enrolment) orgpricing.FeedNode {
+	fromOrg, _ := orgpricing.Mode(cfg.Guard.Budget, false)
+	return orgpricing.FeedNode{Enrolled: enr != nil, Managed: enr.IsManaged(), FromOrg: fromOrg}
+}
+
+// feedRefusalMessage says why the public price list is not fetched on this
+// node, and where its prices come from instead.
+func feedRefusalMessage(node orgpricing.FeedNode) string {
+	if node.Managed {
+		return "this machine is managed by an organization - its prices arrive from the organization " +
+			"(GET /api/agent/pricing); the public price list is not fetched."
+	}
+	return "this machine takes its organization's prices ([guard.budget].from_org is on) - they arrive " +
+		"from the organization (GET /api/agent/pricing); the public price list is not fetched. Turn " +
+		"from_org off to use the public price list instead."
+}
+
 func newPricingStatusCmd() *cobra.Command {
 	var (
 		configPath string
@@ -243,7 +327,6 @@ func newPricingStatusCmd() *cobra.Command {
 			st := store.New(database)
 
 			enr, _ := st.LoadEnrolment(ctx)
-			enrolled := enr != nil
 			cache, _ := st.LoadPricingFeed(ctx)
 			engine := acquireProcessCostEngine(ctx, cfg, database, slog.Default())
 
@@ -253,7 +336,13 @@ func newPricingStatusCmd() *cobra.Command {
 			orgRail, _ := orgpricing.Mode(cfg.Guard.Budget,
 				budgetEnforcementGranted(ctx, cfg, database, slog.Default()))
 			rep := buildPricingStatus(cfg.Pricing.Feed.Enabled, cfg.Pricing.Feed.Auto, cfg.Pricing.Feed.URL,
-				cfg.Pricing.Feed.PollIntervalHours, enrolled, orgRail, cache, engine)
+				cfg.Pricing.Feed.PollIntervalHours, pricingFeedNode(cfg, enr), orgRail, cache, engine)
+			rep.Posture = machinePricingPosture(ctx, cfg, database)
+			used, err := st.PricedModelsInUse(ctx)
+			if err != nil {
+				slog.Default().Warn("pricing status: models used recently", "err", err)
+			}
+			rep.InUse = engine.PricesInUse(used...)
 			if jsonOut {
 				body, _ := json.MarshalIndent(rep, "", "  ")
 				fmt.Fprintln(cmd.OutOrStdout(), string(body))
@@ -277,12 +366,21 @@ type pricingStatusModelEconomics struct {
 
 // pricingStatusReport is the `observer pricing status` payload.
 type pricingStatusReport struct {
+	// Posture is the one answer to "where do this machine's prices come from,
+	// and is that answer current" (internal/pricingposture, lane L-495), the
+	// same one the dashboard, `observer doctor` and `observer guard status`
+	// show.
+	Posture pricingposture.Posture `json:"posture"`
+
 	FeedEnabled       bool   `json:"feed_enabled"`
 	FeedAuto          bool   `json:"feed_auto"`
 	FeedURL           string `json:"feed_url"`
 	PollIntervalHours int    `json:"poll_interval_hours"`
 	Enrolled          bool   `json:"enrolled"`
-	FeedApplies       bool   `json:"feed_applies"`
+	// Managed is the enrolment's tenancy: a managed machine keeps its one
+	// price source, its organization, whatever [guard.budget].from_org says.
+	Managed     bool `json:"managed,omitempty"`
+	FeedApplies bool `json:"feed_applies"`
 	// OrgRailApplies is [guard.budget].from_org resolved through
 	// orgpricing.Mode — the SAME resolver `observer guard status`'s pricing
 	// line reads (cmd/observer/orgpricing_wire.go::guardPricingLine).
@@ -294,12 +392,17 @@ type pricingStatusReport struct {
 	// with from_org off consults NEITHER the public feed (it is enrolled) NOR
 	// its org's rates (it opted out), so it prices at seed plus any local
 	// override. One resolver, two surfaces.
-	OrgRailApplies bool                          `json:"org_rail_applies"`
-	FeedVersion    int64                         `json:"feed_version"`
-	FeedFetchedAt  string                        `json:"feed_fetched_at,omitempty"`
-	FeedState      string                        `json:"feed_state,omitempty"`
-	ModelSources   map[string]string             `json:"model_sources"`
-	Economics      []pricingStatusModelEconomics `json:"economics,omitempty"`
+	OrgRailApplies bool              `json:"org_rail_applies"`
+	FeedVersion    int64             `json:"feed_version"`
+	FeedFetchedAt  string            `json:"feed_fetched_at,omitempty"`
+	FeedState      string            `json:"feed_state,omitempty"`
+	ModelSources   map[string]string `json:"model_sources"`
+	// InUse is the prices in use, one row per model with where it came from
+	// and, for the developer's own row, what it replaces: the same table
+	// Settings > Pricing shows (cost.Engine.PricesInUse, lane L-495), with
+	// the models this machine used recently added.
+	InUse     []cost.PriceInUse             `json:"in_use,omitempty"`
+	Economics []pricingStatusModelEconomics `json:"economics,omitempty"`
 	// ExtendedRates lists, per model, the extended rate dimensions the
 	// effective table quotes (the 2026-09-30 pricing-chain contract). Only
 	// the reasoning rate is APPLIED by the cost math; the rest are CARRIED -
@@ -343,16 +446,17 @@ func extendedRatesOf(model string, p cost.Pricing) (pricingStatusExtendedRates, 
 // relabel: on a standalone node a composed "org" rate IS the feed, because a
 // standalone node has no org rows — the only org-shaped input it has is the
 // public feed.
-func buildPricingStatus(enabled, auto bool, url string, interval int, enrolled, orgRailApplies bool, cache store.PricingFeedCache, engine *cost.Engine) pricingStatusReport {
+func buildPricingStatus(enabled, auto bool, url string, interval int, node orgpricing.FeedNode, orgRailApplies bool, cache store.PricingFeedCache, engine *cost.Engine) pricingStatusReport {
 	rep := pricingStatusReport{
 		FeedEnabled:       enabled,
 		FeedAuto:          auto,
 		FeedURL:           url,
 		PollIntervalHours: interval,
-		Enrolled:          enrolled,
-		// orgpricing.FeedApplies, not a restatement of it: the standalone rule
-		// has one owner (§C.3 / D8).
-		FeedApplies:    orgpricing.FeedApplies(enrolled),
+		Enrolled:          node.Enrolled,
+		Managed:           node.Managed,
+		// orgpricing.FeedApplies, not a restatement of it: the rule has one
+		// owner (§C.3 / D8, lane L-495).
+		FeedApplies:    orgpricing.FeedApplies(node),
 		OrgRailApplies: orgRailApplies,
 		ModelSources:   map[string]string{},
 	}
@@ -377,7 +481,7 @@ func buildPricingStatus(enabled, auto bool, url string, interval int, enrolled, 
 		_ = models
 	}
 
-	feedActive := !enrolled && cache.Have
+	feedActive := rep.FeedApplies && cache.Have
 	if engine != nil {
 		if table := engine.Table(); table != nil {
 			for _, model := range table.Known() {
@@ -395,18 +499,21 @@ func buildPricingStatus(enabled, auto bool, url string, interval int, enrolled, 
 	return rep
 }
 
-// enrolledFeedLine renders the "applies" line for an ENROLLED node. The feed
-// never applies there (orgpricing.FeedApplies); what differs is what the node
-// prices from INSTEAD, and that is the org rail only when the node opted into
-// it. Two rows, because the two states are different facts and the old single
-// sentence asserted the wrong one for every node with from_org off.
-func enrolledFeedLine(orgRailApplies bool) string {
-	if orgRailApplies {
+// enrolledFeedLine renders the "applies" line for an enrolled node the public
+// price list does not apply to (orgpricing.FeedApplies): what the node prices
+// from INSTEAD. An individual node that declined its org's prices is not here:
+// the public list applies to it like a standalone node (lane L-495).
+func enrolledFeedLine(managed, orgRailApplies bool) string {
+	switch {
+	case orgRailApplies:
 		return "no - node is enrolled; prices come from the org rail"
+	case managed:
+		return "no - node is managed and [guard.budget].from_org is off, so neither the " +
+			"organization's prices nor the public list apply; prices come from the built-in table " +
+			"plus any [intelligence.pricing] override"
+	default:
+		return "no"
 	}
-	return "no - node is enrolled, and [guard.budget].from_org is off, so the org's " +
-		"negotiated rates are not applied either; prices come from the built-in table " +
-		"plus any [intelligence.pricing] override"
 }
 
 // pricingSourceLabel maps the engine's resolution onto the four-value source
@@ -431,6 +538,7 @@ func pricingSourceLabel(src cost.PricingSource, feedActive bool) string {
 func printPricingStatus(w io.Writer, rep pricingStatusReport) {
 	bw := tabwriter.NewWriter(w, 0, 2, 2, ' ', 0)
 	defer func() { _ = bw.Flush() }()
+	printPricingPosture(bw, rep.Posture)
 	posture := "manual only"
 	switch {
 	case !rep.FeedEnabled:
@@ -441,8 +549,8 @@ func printPricingStatus(w io.Writer, rep pricingStatusReport) {
 	fmt.Fprintf(bw, "Pricing feed\t%s\n", posture)
 	fmt.Fprintf(bw, "  url\t%s\n", rep.FeedURL)
 	switch {
-	case rep.Enrolled:
-		fmt.Fprintf(bw, "  applies\t%s\n", enrolledFeedLine(rep.OrgRailApplies))
+	case !rep.FeedApplies:
+		fmt.Fprintf(bw, "  applies\t%s\n", enrolledFeedLine(rep.Managed, rep.OrgRailApplies))
 	case rep.FeedVersion > 0:
 		fmt.Fprintf(bw, "  applied\tfeed v%d (fetched %s, %s)\n", rep.FeedVersion, rep.FeedFetchedAt, rep.FeedState)
 	default:
@@ -463,6 +571,10 @@ func printPricingStatus(w io.Writer, rep pricingStatusReport) {
 				e.Model, e.ReasoningPerMTok, e.RequestFeeUSD, e.CacheWriteOtherPerMTok,
 				e.ImageInputPerMTok, e.ImageOutputPerImage, e.AudioInputPerMTok, e.AudioOutputPerMTok)
 		}
+	}
+	if len(rep.InUse) > 0 {
+		printPricesInUse(bw, rep.InUse)
+		return
 	}
 	if len(rep.ModelSources) > 0 {
 		fmt.Fprintln(bw, "Price source per model")

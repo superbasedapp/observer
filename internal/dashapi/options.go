@@ -13,8 +13,10 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/cloudagentssvc"
 	"github.com/marmutapp/superbased-observer/internal/componentstate"
 	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/dashauth"
 	"github.com/marmutapp/superbased-observer/internal/diag"
 	"github.com/marmutapp/superbased-observer/internal/frontdoor"
+	"github.com/marmutapp/superbased-observer/internal/guardtest"
 	"github.com/marmutapp/superbased-observer/internal/handoffsvc"
 	"github.com/marmutapp/superbased-observer/internal/hook"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/alignment"
@@ -175,11 +177,44 @@ type Options struct {
 	// connection and refuses one that runs inside a live Observer box. NIL
 	// gates nothing (a dashboard without a terminal stack has no boxes).
 	LoopbackCallerGate func(ctx context.Context, client, server netip.AddrPort, mutating bool) (reason string, refuse bool)
+	// PeerOwner reads which OS account owns the client end of a local
+	// connection (security ledger PSA-1; the daemon wires
+	// internal/peerproc.Owner). The dashboard's owner guard asks it on every
+	// write from a local peer, box or no box, and refuses a write from
+	// another account's socket (internal/dashauth.Decide). NIL checks
+	// nothing (test servers, embedders without a lookup).
+	PeerOwner func(ctx context.Context, client, server netip.AddrPort) dashauth.Peer
+	// PeerPlatform is where the daemon runs, for the rule a write whose
+	// owner could not be read gets (dashauth.UnknownRule).
+	PeerPlatform dashauth.Platform
+	// RequireClientToken is [dashboard].require_client_token: a write from a
+	// non-browser local client must carry ClientToken in the
+	// dashauth.HeaderName header (default off). It takes effect only with
+	// PeerOwner set.
+	RequireClientToken bool
+	// ClientToken is the per-install dashboard client token
+	// ([dashboard].client_token_file), loaded only while RequireClientToken
+	// is on. Empty or malformed while required matches no presented token,
+	// so every non-browser write is refused (fail closed).
+	ClientToken string
 	// LaunchCaller resolves who started a dashboard launch from the
 	// connection's two ends (lane cli-2, migration 220): the initiator
 	// (termrun's closed set) and, for an agent, its parent session. Nil
 	// records every dashboard launch as human_dashboard.
 	LaunchCaller func(ctx context.Context, client, server netip.AddrPort) (initiator, parentSession string)
+	// MayConfirm decides whether the caller LaunchCaller resolved (its
+	// initiator) may do what only a person's click may: confirm a held launch,
+	// and close or reopen a finding from a replay. It is the daemon's one rule
+	// for that, internal/agentlaunch.MayConfirm over the same facts a held
+	// launch's confirm is judged by (rows K0 to K3: a caller that is gone, a
+	// caller inside a box, an agent: refused; everyone else, an unidentified
+	// caller included, allowed: the owner's browser under WSL2 is often
+	// unidentified, security ledger LAUNCH-2). It returns ok, the refusal line
+	// and the deciding row. A caller inside a box never gets this far: the
+	// loopback caller gate (LoopbackCallerGate) refuses every mutating request
+	// from one first. Nil refuses every such request, since this build cannot
+	// say who sent it.
+	MayConfirm func(initiator string) (ok bool, why, rule string)
 	// PendingLaunches is the daemon's store of launches held for a human
 	// (lane cli-2 fixes-1): a launch route whose caller is an agent's is
 	// held there, never started. Nil refuses such a launch (it cannot be
@@ -460,6 +495,11 @@ type Options struct {
 	// card (GET /api/reprice/status, POST /api/reprice/plan, /apply and
 	// /revert; gap PRICE-REPRICE-1). Nil is the honest not-wired state (501).
 	Reprice RepriceService
+	// Pricing, when non-nil, serves where this machine's prices come from on
+	// the Settings > Pricing card (the "posture" of GET /api/config/pricing)
+	// and its Check now (POST /api/config/pricing/check; lane L-495). Nil is
+	// the honest not-wired state: no posture, and 501 for the check.
+	Pricing PricingService
 	// AllowToolInstall, when non-nil, reports whether the guided install
 	// endpoint (POST /api/terminal/install) is enabled - a LIVE read of the
 	// [terminal.launch].allow_install kill-switch (default true). Nil is treated
@@ -547,10 +587,24 @@ type Options struct {
 	// GET restart report adds listener_handover and invocation_digest; nil
 	// leaves the report as it was.
 	RestartHandover func() (handover bool, invocationDigest string)
+	// RestartSelf, when non-nil, reports how this daemon restarts itself
+	// and whether the dashboard may start it (operator ruling L-495: the
+	// frame's Restart control). The GET restart report adds self_restart,
+	// a refusal with the command to run instead, and the last restart that
+	// did not take; a refusal also refuses POST (501, the command named).
+	// Nil leaves the report as it was.
+	RestartSelf func() RestartSelfReport
 	// LiveSandboxRuns, when non-nil, makes the restart route ask before it
 	// ends a live sandboxed run (livesandbox.go, SBX-UPD-1). Nil keeps the
 	// route exactly as it was.
 	LiveSandboxRuns LiveSandboxRuns
+	// GuardTestExtras, when non-nil, is what POST /api/guard/test adds to
+	// the configured guard so the Test a command card answers as the hook
+	// does (the install gate's rows and package check; lane
+	// sec-install-gate item 3). cmd/observer sets it; nil keeps the
+	// configured rules only.
+	GuardTestExtras func(sec config.SecurityConfig) guardtest.Extras
+
 	// UpdateApplyFunc, when non-nil, runs an in-place binary update in the
 	// DAEMON process (POST /api/update/apply) - the enterprise-update
 	// management plan's §3.7 sequence.
@@ -766,6 +820,38 @@ type Options struct {
 	// state, candidates, the accept and one run. Nil answers 404 on
 	// /api/security/dast*.
 	SecurityDAST *SecurityDAST
+	// SecurityTriage is the Findings tab's sorting card seam (lane S4,
+	// security.feedback, wired from cmd/observer/security_triage.go): the
+	// state, the preview of what would be sent, the accept, the revoke and
+	// one background run. Nil answers compiled out on /api/security/triage*.
+	SecurityTriage *SecurityTriage
+	// UpgradeTrials is the finding drawer's "Try this upgrade" seam
+	// (security gap closure S7, wired from
+	// cmd/observer/security_upgrade_trial.go): the plan, one person-started
+	// run and its records. Nil answers 404 on /api/security/upgrade*.
+	UpgradeTrials UpgradeTrials
+	// SecurityHosts is the Infrastructure security page's Hosts card seam
+	// (component security.scan.host, wired from
+	// cmd/observer/security_scan_host_dashboard.go): state and one scan a
+	// person started. Nil answers 404 on /api/security/hosts*.
+	SecurityHosts *SecurityHosts
+	// SecuritySurface is the Infrastructure security page's Domains card
+	// seam (component security.surface, wired from
+	// cmd/observer/security_surface_dashboard.go): state, the person's
+	// changes, a run and its stop. Nil answers 404 on
+	// /api/security/surface*.
+	SecuritySurface *SecuritySurface
+	// SecurityCloud is the Infrastructure security page's Cloud card seam
+	// (component security.cloud, wired from
+	// cmd/observer/security_cloud_dashboard.go): registered accounts, the
+	// registration with its accept, and one scan or import a person
+	// started. Nil answers 404 on /api/security/cloud*.
+	SecurityCloud *SecurityCloud
+	// SecuritySecretCheck is a secret finding's "Check if this still
+	// works" seam (component security.secret-check, lane S9, wired from
+	// cmd/observer/security_secret_check_dashboard.go): state, the accept and
+	// one check. Nil answers 404 on /api/security/secret-check*.
+	SecuritySecretCheck *SecuritySecretCheck
 	// SecurityProjectSBOM is the Projects tab's SBOM export seam (component
 	// security.deps, cmd/observer/security_sbom_dashboard.go). Nil answers
 	// 404 on /api/security/sbom.
@@ -869,6 +955,20 @@ type Options struct {
 	// (security_assess_box_wire.go). Nil reads as "this machine cannot run a box
 	// assessment".
 	Box *Box
+
+	// Replay, when non-nil, is the seam of "Replay in a clean box" (lane A2,
+	// internal/dashapi/replay.go): whether a clean box can be built here and the
+	// function that starts one. Injected by cmd/observer
+	// (security_assess_replay_wire.go). Nil reads as "this machine cannot
+	// replay".
+	Replay *Replay
+
+	// APITest, when non-nil, is the API access tests' seam (lane A5,
+	// internal/dashapi/apitest.go): the one egress function a test sends its
+	// requests with and the keychain-backed test accounts. Injected by
+	// cmd/observer (security_assess_apitest_wire.go). Nil reads as "this machine
+	// cannot run an API access test".
+	APITest *APITest
 }
 
 // RuleRelaxationFact is Options.RuleRelaxation's answer for one rule: the
@@ -947,8 +1047,11 @@ const InitiatorHumanDashboard = "human_dashboard"
 type SDKSeams struct {
 	// Status describes the stored SDK key (never the key).
 	Status func() sdkcredsvc.Status
-	// SignIn mints the member's SDK key on the org and stores it.
-	SignIn func(ctx context.Context) (sdkcredsvc.Status, error)
+	// SignIn mints the member's SDK key on the org, bound to the app the
+	// request names, and stores it: the same path as `observer sdk sign-in`
+	// (sdkcredsvc.Service.SignInAs). The result carries the key's status
+	// and the plain lines about its app.
+	SignIn func(ctx context.Context, in sdkcredsvc.SignInRequest) (sdkcredsvc.SignInResult, error)
 	// SignOut revokes it on the org and removes the local copies; it
 	// returns how many keys the org revoked. An admin-issued key is removed
 	// and not revoked (sdkcredsvc.ErrAdminIssuedKeyKept in the error).

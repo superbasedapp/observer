@@ -39,3 +39,10 @@ func acceptTrivyDBDash(*depsScanEnv) error { return errTrivyImageNotInBuild }
 // maybeRefreshTrivyDB refreshes nothing: Trivy's database is not in this
 // build.
 func maybeRefreshTrivyDB(context.Context, *depsScanEnv, time.Time) bool { return false }
+
+// trivyDBAccepted is false: Trivy's database is not in this build.
+func trivyDBAccepted(*depsScanEnv) bool { return false }
+
+// trivyDBDownloadNow downloads nothing: Trivy's database is not in this
+// build.
+func trivyDBDownloadNow(context.Context, *depsScanEnv) error { return errTrivyImageNotInBuild }

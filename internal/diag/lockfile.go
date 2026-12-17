@@ -22,6 +22,28 @@ type LockInfo struct {
 	// Version is the daemon's release version (U3, FIX-UPGRADE). Absent
 	// in a lock an older build wrote.
 	Version string `json:"version,omitempty"`
+	// UpdateLoop records that the daemon runs its update runtime (update
+	// posture, boot recovery, the auto-apply loop), which since headless
+	// phase 0 it does whatever serves its dashboard. False when
+	// [update].enabled was off at start or the build has no updater, and
+	// absent in a lock an older build wrote, whose update runtime ran only
+	// beside a dashboard. `observer update apply` reads it to say truthfully
+	// whether the daemon will apply an update itself.
+	UpdateLoop bool `json:"update_loop,omitempty"`
+	// NoDashboard records that the daemon serves no local dashboard: it
+	// was started with --no-dashboard, its build has no dashboard, or the
+	// dashboard component is inactive (headless plan phase 0). Absent in a
+	// lock an older build wrote. The VS Code extension reads it to show
+	// "this daemon serves no dashboard" instead of a dead panel and
+	// failing polls.
+	NoDashboard bool `json:"no_dashboard,omitempty"`
+	// NoWebApp records that the daemon serves no web app: the build has
+	// none (-tags sbo_omit_ui_webapp) or the ui.webapp component was
+	// inactive at start (headless plan phase 2). The dashboard's JSON API
+	// may still run (NoDashboard says whether it does). Absent in a lock an
+	// older build wrote. The VS Code extension reads it to show the CLI
+	// command for a page instead of framing the no-web-app page.
+	NoWebApp bool `json:"no_web_app,omitempty"`
 }
 
 // lockGlob matches per-PID lock files written into the DB directory.
@@ -123,6 +145,10 @@ func cleanStaleLocks(dbDir string) {
 		}
 	}
 }
+
+// ProcessAlive reports whether pid names a running process (processAlive,
+// for callers outside diag: a new daemon waiting for the one it replaces).
+func ProcessAlive(pid int) bool { return processAlive(pid) }
 
 // processAlive reports whether pid corresponds to a running process.
 // Cross-platform: on Unix uses Signal(0); on Windows trusts

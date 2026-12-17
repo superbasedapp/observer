@@ -2,6 +2,10 @@ package config
 
 // This file holds the config types of [dashboard].
 
+// DefaultDashboardClientTokenFile is where the dashboard client token lives
+// when [dashboard].client_token_file is unset (security ledger PSA-1).
+const DefaultDashboardClientTokenFile = "~/.observer/dashboard-client-token" //nolint:gosec // G101: a PATH, not a credential
+
 // DashboardConfig controls the local analytics dashboard listener. LOCAL-ONLY
 // (never distributed via [org_client.share]). The zero value (no [dashboard]
 // section) preserves today's behaviour: `observer start` binds the dashboard on
@@ -52,4 +56,23 @@ type DashboardConfig struct {
 	// chip and the strip; the nav's Live count stays. Seeded true in
 	// Default() for the same partial-merge reason as OrgAnnouncements.
 	LiveRibbon bool `toml:"live_ribbon"`
+	// RequireClientToken makes a write to the loopback dashboard from a
+	// non-browser client (one that sends no Origin or Referer: the observer
+	// CLI's daemon-backed verbs, the VS Code extension, a script) carry the
+	// per-install client token in the X-Observer-Dashboard-Token header
+	// (security ledger PSA-1). Default false this release: with it off the
+	// token is not read and a presented one is ignored. Writes from another
+	// OS account's socket are refused either way; the token narrows who
+	// may write to processes that can read the owner-only token file. The
+	// observer CLI and the VS Code extension send the token whenever they
+	// can read the file. Restart required.
+	RequireClientToken bool `toml:"require_client_token"`
+	// ClientTokenFile is where the dashboard client token lives (32 random
+	// bytes, hex, mode 0600, created by the daemon on start while
+	// RequireClientToken is on). Default ~/.observer/dashboard-client-token.
+	// The observer CLI reads the file this key names; the VS Code extension
+	// does not parse config.toml and reads dashboard-client-token in the
+	// observer home (OBSERVER_HOME, else ~/.observer), the loc editor
+	// token's rule.
+	ClientTokenFile string `toml:"client_token_file"`
 }

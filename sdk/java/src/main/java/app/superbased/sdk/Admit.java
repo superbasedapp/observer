@@ -21,6 +21,12 @@ import java.util.Map;
  * fix (review E-39).
  */
 public final class Admit {
+  /**
+   * This machine's admission check before init has asked the machine (a route
+   * of its local dashboard). After init the edge route goes where discovery
+   * said, and calls nothing when no dashboard answers (a node started with
+   * --no-dashboard): admission-route-cases.json machine_admission.
+   */
   public static final String DEFAULT_ADMISSION_ENDPOINT = "http://127.0.0.1:8081/api/obs/admission/check";
   public static final String SDK_ADMIT_PATH = "/v1/sdk/admit";
   /** Longer than the server's judge budget (10 s), so the client does not fail open early. */
@@ -54,6 +60,7 @@ public final class Admit {
       "this machine has no admission check: update Observer (a current machine answers allow while no admission policy is set), or turn admission on",
       "machine"
     },
+    {UNAVAILABLE, 0, 0, Destination.MACHINE_ADMISSION_FIX, ""},
     {
       HTTP_ERROR,
       300,
@@ -73,6 +80,7 @@ public final class Admit {
     {HTTP_ERROR, 429, 429, "the server is rate limiting admission checks", ""},
     {HTTP_ERROR, 0, 999, "the admission server answered with an error", ""},
     {TIMEOUT, 0, 999, "no answer within the timeout: raise the timeout, or check the server", ""},
+    {TRANSPORT, 0, 999, Destination.MACHINE_TRANSPORT_FIX, "machine"},
     {TRANSPORT, 0, 999, "nothing answered at this address: check the URL and that Observer is running", ""},
     {BAD_RESPONSE, 0, 999, "the address did not answer like an admission check: check the URL", ""},
     {
@@ -146,8 +154,77 @@ public final class Admit {
 
   static final Stats STATS = new Stats();
 
+  /**
+   * The fields of the server's error envelope a refusal warning may quote (AE-2), each with its
+   * limit in characters (code points), contract admit_degraded.
+   */
+  static final List<Map.Entry<String, Integer>> SERVER_FIELD_LIMITS =
+      List.of(Map.entry("error", 64), Map.entry("message", 300), Map.entry("next", 300), Map.entry("link", 200));
+
+  static String cleanServerText(String text, String key, int limit) {
+    String t = key.isEmpty() ? text : text.replace(key, "[key]");
+    StringBuilder b = new StringBuilder(t.length());
+    for (int i = 0; i < t.length(); i++) {
+      char c = t.charAt(i);
+      b.append(c < 0x20 || c == 0x7f ? ' ' : c);
+    }
+    t = b.toString().replaceAll(" +", " ");
+    int start = 0;
+    int end = t.length();
+    while (start < end && t.charAt(start) == ' ') {
+      start++;
+    }
+    while (end > start && t.charAt(end - 1) == ' ') {
+      end--;
+    }
+    t = t.substring(start, end);
+    return t.codePointCount(0, t.length()) <= limit ? t : t.substring(0, t.offsetByCodePoints(0, limit));
+  }
+
+  /**
+   * The server's error envelope in a refusal body: error, message, next and link, each with the key
+   * replaced by [key], control characters turned into spaces and cut to its limit. null when the
+   * body is not a JSON object with a string error.
+   */
+  @SuppressWarnings("unchecked")
+  static Map<String, String> serverSaid(byte[] body, String key) {
+    if (body == null || body.length == 0) {
+      return null;
+    }
+    Object data;
+    try {
+      data = Json.parse(new String(body, StandardCharsets.UTF_8));
+    } catch (RuntimeException e) {
+      return null;
+    }
+    if (!(data instanceof Map) || !(((Map<String, Object>) data).get("error") instanceof String)) {
+      return null;
+    }
+    Map<String, Object> d = (Map<String, Object>) data;
+    Map<String, String> out = new LinkedHashMap<>();
+    for (Map.Entry<String, Integer> f : SERVER_FIELD_LIMITS) {
+      Object v = d.get(f.getKey());
+      out.put(f.getKey(), v instanceof String ? cleanServerText((String) v, key == null ? "" : key, f.getValue()) : "");
+    }
+    return out.get("error").isEmpty() ? null : out;
+  }
+
+  /** The fix a warning names when the server said why: its next step, else the SDK's own fix and the server's code. */
+  static String serverFix(String own, Map<String, String> said) {
+    if (!said.get("next").isEmpty()) {
+      return "the server said " + said.get("error") + ": " + said.get("next") + (said.get("link").isEmpty() ? "" : " (see " + said.get("link") + ")");
+    }
+    String told = said.get("error") + (said.get("message").isEmpty() ? "" : ": " + said.get("message"));
+    return (own.isEmpty() ? "" : own + " ") + "(the server said " + told + ")";
+  }
+
   /** Count a degraded verdict and warn once a minute per cause. */
   static void noteDegraded(Verdict v, String url) {
+    noteDegraded(v, url, null);
+  }
+
+  /** As noteDegraded(v, url), with the server's own words (serverSaid), which replace the SDK's guess. */
+  static void noteDegraded(Verdict v, String url, Map<String, String> said) {
     try {
       int status = v.httpStatus;
       String detail = status != 0 ? "HTTP " + status : (v.error.isEmpty() ? v.degraded : v.error);
@@ -156,6 +233,8 @@ public final class Admit {
         // The org's plan refused it: its own words and where to fix it.
         fix = String.join(" ", v.planRefusal.getMessage().trim().split("\\s+")) + " (upgrade: " + v.planRefusal.upgradeUrl() + ")";
         PlanRefusalException.note(v.planRefusal, "");
+      } else if (said != null) {
+        fix = serverFix(fix, said);
       }
       String verdict = v.allowed ? "admitted (fail open)" : "denied (failClosed)";
       String whereText = url.isEmpty() ? "" : " from " + where(url);
@@ -169,12 +248,12 @@ public final class Admit {
               + "); the message was "
               + verdict
               + (fix.isEmpty() ? "" : ". Fix: " + fix);
-      String key = v.degraded + ":" + status;
+      String key = v.degraded + ":" + status + ":" + (said == null ? "" : said.get("error"));
       long now = System.currentTimeMillis();
       boolean due;
       synchronized (STATS) {
         STATS.degraded++;
-        STATS.lastError = Util.head(msg, 500);
+        STATS.lastError = Util.head(msg, 1000);
         STATS.lastErrorAt = now / 1000.0;
         Long last = STATS.loggedAt.get(key);
         due = last == null || now - last >= DEGRADED_LOG_INTERVAL.toMillis();
@@ -240,6 +319,11 @@ public final class Admit {
       }
       return new String[] {plan.admitUrl, MACHINE, ""};
     }
+    if (plan != null && !plan.machineAdmitWhy.isEmpty()) {
+      // Init found no admission check on this machine: "" makes no call
+      // until a re-ask finds one.
+      return new String[] {machineAdmission()[0], MACHINE, ""};
+    }
     String org = Util.first(env.get("SUPERBASED_ORG_URL"));
     if (!org.isEmpty()) {
       return new String[] {Http.stripRight(org, '/') + SDK_ADMIT_PATH, ORG, initKey};
@@ -266,14 +350,44 @@ public final class Admit {
     }
   }
 
-  private static String machineAdmissionUrl() {
+  /**
+   * This machine's admission check and "", or "" and why none answers there
+   * (init's machineAdmission, re-asked while none answers).
+   */
+  static String[] machineAdmission() {
     Destination.Plan plan = Superbased.plan();
     if (plan == null) {
-      return DEFAULT_ADMISSION_ENDPOINT;
+      return new String[] {DEFAULT_ADMISSION_ENDPOINT, ""};
     }
-    return !plan.machineAdmitUrl.isEmpty()
-        ? plan.machineAdmitUrl
-        : Http.stripRight(plan.nodeUrl, '/') + Destination.ADMISSION_PATH;
+    if (plan.machineRecheck != null) {
+      return plan.machineRecheck.current();
+    }
+    if (!plan.machineAdmitUrl.isEmpty() || !plan.machineAdmitWhy.isEmpty()) {
+      return new String[] {plan.machineAdmitUrl, plan.machineAdmitWhy};
+    }
+    return new String[] {Http.stripRight(plan.nodeUrl, '/') + Destination.ADMISSION_PATH, ""};
+  }
+
+  /** This machine's admission check, or "" when none answers there. */
+  private static String machineAdmissionUrl() {
+    return machineAdmission()[0];
+  }
+
+  /**
+   * admit() when no admission check answers on this machine: no check and no
+   * call (admission-route-cases.json machine_admission). Starts a background
+   * re-ask when one is due.
+   */
+  private static Verdict machineUnavailable(String why, boolean failClosed, long started) {
+    Destination.Plan plan = Superbased.plan();
+    if (plan != null && plan.machineRecheck != null) {
+      plan.machineRecheck.askWhenDue();
+    }
+    String reason = Destination.MACHINE_REASON.replace("{why}", why);
+    Verdict v = degraded(UNAVAILABLE, failClosed, 0, reason, started);
+    v.reason = reason;
+    noteDegraded(v, "");
+    return v;
   }
 
   /**
@@ -424,6 +538,15 @@ public final class Admit {
         initKey = "";
       }
     }
+    if (url.isEmpty() && MACHINE.equals(origin)) {
+      String[] m = machineAdmission(); // a re-ask may have found it meanwhile
+      if (m[0].isEmpty()) {
+        Verdict v = machineUnavailable(m[1], failClosed, started);
+        stampSpan(v);
+        return v;
+      }
+      url = m[0];
+    }
 
     // Identity: the argument, else the request scope, else init()'s (contract section 2).
     Map<String, Object> scope = AttributeContext.current(null).publicView();
@@ -465,7 +588,11 @@ public final class Admit {
             }
           }
         }
-        v = post(machineAdmissionUrl(), MACHINE, "", body, null, hdrs, o.timeout, env, failClosed, started);
+        String[] m = machineAdmission();
+        v =
+            m[0].isEmpty()
+                ? machineUnavailable(m[1], failClosed, started)
+                : post(m[0], MACHINE, "", body, null, hdrs, o.timeout, env, failClosed, started);
       } else {
         v = degraded(ADMISSION_OFF, failClosed, v.httpStatus, "the organization answered mode off", started);
         noteDegraded(v, url);
@@ -534,10 +661,16 @@ public final class Admit {
         noteDegraded(v, url);
         return v;
       }
-      if (status == 403 || status == 404) {
-        return fail(UNAVAILABLE, status, "HTTP " + status, failClosed, started, url);
+      // The server's own error and next step (AE-2), not the SDK's guess.
+      Map<String, String> said = serverSaid(raw.body, key);
+      String told = "";
+      if (said != null) {
+        String more = !said.get("next").isEmpty() ? said.get("next") : said.get("message");
+        told = " " + said.get("error") + (more.isEmpty() ? "" : ": " + more);
       }
-      return fail(HTTP_ERROR, status, "HTTP " + status, failClosed, started, url);
+      Verdict v = degraded(status == 403 || status == 404 ? UNAVAILABLE : HTTP_ERROR, failClosed, status, "HTTP " + status + told, started);
+      noteDegraded(v, url, said);
+      return v;
     }
     for (String h : TIMEOUT_HEADERS) {
       String hv = raw.headers.get(h);

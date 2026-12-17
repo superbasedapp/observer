@@ -103,7 +103,7 @@ export function registerSecurityDiagnostics(
 
   const refresh = async (): Promise<void> => {
     if (disposed) return;
-    if (daemon.getState().status === 'idle' || gate.componentInactive(SECURITY_COMPONENT)) {
+    if (!daemon.servesDashboard() || gate.componentInactive(SECURITY_COMPONENT)) {
       clear();
       return;
     }

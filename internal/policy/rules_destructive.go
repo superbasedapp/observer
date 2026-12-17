@@ -125,7 +125,7 @@ func destructiveRules() []Rule {
 			AppliesTo: shell, MatchCmd: matchProtectedDeletion,
 			Observe: DecisionFlag, Enforce: DecisionAsk,
 			Doc:    "deletion of a protected branch or tag",
-			Advice: "Confirm the ref is disposable; protected patterns are Protected branches (Observer dashboard Settings > Guard, Boundary; [guard.boundary]).",
+			Advice: "Confirm the ref is disposable; protected patterns are Protected branches (" + dashboardPlace("Settings > Guard, Boundary") + "[guard.boundary]).",
 		},
 		{
 			ID: "R-120", Category: CategoryDestructive, Severity: SeverityCritical,

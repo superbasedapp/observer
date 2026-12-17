@@ -9,13 +9,18 @@ import (
 //
 // The agent says how it knows (a finding's basis: "seen in a request" or "read
 // from code"). Observer separately computes whether the helper's log backs the
-// finding, in one of three words:
+// finding, in one of four words:
 //
 //	logged       a request the helper logged returned the indicated response in
 //	             that copy of the application for the attack request and not for
 //	             its control request. Shown as "Helper log matches".
 //	unlogged     nothing in the log backs the finding, with a closed reason.
 //	             Shown as "No log".
+//	unsupported  the log holds the cited attack request and it was sent and
+//	             answered, but its logged answer does not meet the condition
+//	             the finding itself states (row E17). The finding is kept, with
+//	             the answers it cites; it is never dropped, and it is never
+//	             shown as backed or as clean. Shown as "Not supported by the log".
 //	not_started  the application did not start, so nothing ran.
 //
 // What this is and is not. The log is a file in the live, agent-writable
@@ -53,9 +58,10 @@ type EvidenceState string
 
 // The evidence states.
 const (
-	EvidenceLogged     EvidenceState = "logged"
-	EvidenceUnlogged   EvidenceState = "unlogged"
-	EvidenceNotStarted EvidenceState = "not_started"
+	EvidenceLogged      EvidenceState = "logged"
+	EvidenceUnlogged    EvidenceState = "unlogged"
+	EvidenceUnsupported EvidenceState = "unsupported"
+	EvidenceNotStarted  EvidenceState = "not_started"
 )
 
 // The reason codes an unlogged or not-started finding carries. The web has one
@@ -77,8 +83,13 @@ const (
 	ReasonNoIndicator      = "no_indicator"
 	ReasonNoControl        = "no_control"
 	ReasonNoCondition      = "no_condition"
-	ReasonConditionNotMet  = "condition_not_met"
-	ReasonNotDifferential  = "not_differential"
+	// ReasonAnswerPartlyLogged: the condition names a text that is not in the logged
+	// excerpt of the attack's answer, and the answer was longer than the excerpt, so
+	// the text may be in the part that was not kept. The finding is not checked, and
+	// is never called not supported on this evidence.
+	ReasonAnswerPartlyLogged = "answer_partly_logged"
+	ReasonConditionNotMet    = "condition_not_met"
+	ReasonNotDifferential    = "not_differential"
 	// ReasonNotReplayed and ReasonConditionStillHolds belong to a retest result
 	// (depth plan W7.2): the request named as the attack was not the helper's
 	// replay of the finding, and a result that says the weakness is gone while the
@@ -96,7 +107,7 @@ var EvidenceReasons = []string{
 	ReasonTargetNotStarted, ReasonHelperOff, ReasonHelperWithheld, ReasonHelperChanged, ReasonHelperMissing,
 	ReasonLogAbsent, ReasonLogUnreadable, ReasonLogTooLarge, ReasonLogInconsistent,
 	ReasonNoProbe, ReasonProbeNotInLog, ReasonProbeNotSent, ReasonProbeNoResponse,
-	ReasonNoIndicator, ReasonNoControl, ReasonNoCondition, ReasonConditionNotMet, ReasonNotDifferential,
+	ReasonNoIndicator, ReasonNoControl, ReasonNoCondition, ReasonAnswerPartlyLogged, ReasonConditionNotMet, ReasonNotDifferential,
 	ReasonNotReplayed, ReasonConditionStillHolds, ReasonReplayIncomplete,
 }
 
@@ -144,7 +155,7 @@ type evRow struct {
 // evidenceRows is the V14 table, top to bottom.
 var evidenceRows = []evRow{
 	{"E1", ReasonTargetNotStarted, EvidenceNotStarted, func(c *evCtx) bool { return !c.started }},
-	{"E2", ReasonHelperOff, EvidenceUnlogged, func(c *evCtx) bool { return c.mode != HelperOn && c.mode != HelperWithheld }},
+	{"E2", ReasonHelperOff, EvidenceUnlogged, func(c *evCtx) bool { return c.mode != HelperOn && c.mode != HelperObserver && c.mode != HelperWithheld }},
 	{"E3", ReasonHelperWithheld, EvidenceUnlogged, func(c *evCtx) bool { return c.mode == HelperWithheld }},
 	{"E4", ReasonHelperChanged, EvidenceUnlogged, func(c *evCtx) bool { return c.helper == HelperChanged }},
 	{"E5", ReasonHelperMissing, EvidenceUnlogged, func(c *evCtx) bool { return c.helper == HelperMissing }},
@@ -165,7 +176,8 @@ var evidenceRows = []evRow{
 		return c.f.Indicator.Control == "" || c.f.Indicator.Control == c.f.Indicator.Attack
 	}},
 	{"E16", ReasonNoCondition, EvidenceUnlogged, func(c *evCtx) bool { return c.f.Indicator.When == nil || c.f.Indicator.When.Empty() }},
-	{"E17", ReasonConditionNotMet, EvidenceUnlogged, func(c *evCtx) bool { return !c.holds(c.attack) }},
+	{"E17a", ReasonAnswerPartlyLogged, EvidenceUnlogged, func(c *evCtx) bool { return c.attackVerdict() == matchUnknown }},
+	{"E17", ReasonConditionNotMet, EvidenceUnsupported, func(c *evCtx) bool { return !c.holds(c.attack) }},
 	{"E18", ReasonNotDifferential, EvidenceUnlogged, func(c *evCtx) bool { return c.holds(c.control) }},
 	{"E19", "", EvidenceLogged, func(*evCtx) bool { return true }},
 }
@@ -189,45 +201,84 @@ func (c *evCtx) holds(r *ProbeRecord) bool {
 	return c.f.Indicator.When.holdsView(c.view(r))
 }
 
+// matchVerdict is a condition's standing for one logged response.
+type matchVerdict int
+
+const (
+	// matchHolds: every part of the condition that is set holds.
+	matchHolds matchVerdict = iota
+	// matchFails: a part of the condition is shown not to hold by what was logged.
+	matchFails
+	// matchUnknown: nothing logged shows the condition failing, but a text it
+	// requires is not in the logged excerpt of an answer that was longer than the
+	// excerpt, so it may be in the part that was not kept.
+	matchUnknown
+)
+
+// attackVerdict is the finding's condition for its attack request's record. A
+// record the log does not hold fails (an earlier row has already caught it).
+func (c *evCtx) attackVerdict() matchVerdict {
+	if c.attack == nil || c.f.Indicator == nil || c.f.Indicator.When == nil {
+		return matchFails
+	}
+	return c.f.Indicator.When.verdictView(c.view(c.attack), c.attack.ExcerptPartial())
+}
+
 // Holds reports whether every part of the condition that is set holds for a
 // logged response. An empty condition holds for nothing.
 func (m PTMatch) Holds(status int, body string, headers []ProbeHeader) bool {
 	return m.holdsView(probeView{status: status, bodies: bodyForms(body, nil), headers: headers})
 }
 
-func (m PTMatch) holdsView(p probeView) bool {
+func (m PTMatch) holdsView(p probeView) bool { return m.verdictView(p, false) == matchHolds }
+
+// verdictView is holdsView with the third answer a partly logged response needs.
+// partial says the excerpt is shorter than the answer: a text the condition
+// requires (body_contains) that is not in the excerpt is then unknown, not
+// absent, unless something else already shows the condition failing (the status,
+// a header, a text it forbids that is in the excerpt). A text the condition
+// forbids (body_not_contains) is read as it always was: one that is not in the
+// excerpt holds.
+func (m PTMatch) verdictView(p probeView, partial bool) matchVerdict {
 	if m.Empty() {
-		return false
+		return matchFails
 	}
 	if m.Status != 0 && p.status != m.Status {
-		return false
+		return matchFails
 	}
+	unknown := false
 	for _, s := range m.BodyContains {
 		if !anyContains(p.bodies, s) {
-			return false
+			if !partial {
+				return matchFails
+			}
+			unknown = true
 		}
 	}
 	for _, s := range m.BodyNotContains {
 		if anyContains(p.bodies, s) {
-			return false
+			return matchFails
 		}
 	}
 	for _, n := range m.HeaderPresent {
 		if !hasHeader(p.headers, n) {
-			return false
+			return matchFails
 		}
 	}
 	for _, n := range m.HeaderAbsent {
 		if hasHeader(p.headers, n) {
-			return false
+			return matchFails
 		}
 	}
 	for _, h := range m.HeaderContains {
 		if !headerHolds(p.headers, h) {
-			return false
+			return matchFails
 		}
 	}
-	return true
+	if unknown {
+		return matchUnknown
+	}
+	return matchHolds
 }
 
 // hasHeader reports whether a header of that name is among hs.
@@ -263,12 +314,15 @@ type EvidenceReport struct {
 	Sent     int `json:"sent"`
 	Refused  int `json:"refused"`
 	Requests int `json:"requests"`
-	// Logged, Unlogged and NotStarted count the findings by evidence; ByReason
-	// counts the unlogged and not-started ones by their reason code.
-	Logged     int            `json:"logged"`
-	Unlogged   int            `json:"unlogged"`
-	NotStarted int            `json:"not_started"`
-	ByReason   map[string]int `json:"by_reason,omitempty"`
+	// Logged, Unlogged, Unsupported and NotStarted count the findings by
+	// evidence; ByReason counts the unlogged, unsupported and not-started ones by
+	// their reason code. A copy stored before the unsupported state existed has
+	// no count of it (zero) and counted those findings as unlogged.
+	Logged      int            `json:"logged"`
+	Unlogged    int            `json:"unlogged"`
+	Unsupported int            `json:"unsupported"`
+	NotStarted  int            `json:"not_started"`
+	ByReason    map[string]int `json:"by_reason,omitempty"`
 }
 
 // evidenceWalk decides one finding's evidence: the first row of the table that
@@ -398,6 +452,8 @@ func (r *EvidenceReport) tally(st EvidenceState, reason string) {
 		r.Logged++
 	case EvidenceNotStarted:
 		r.NotStarted++
+	case EvidenceUnsupported:
+		r.Unsupported++
 	default:
 		r.Unlogged++
 	}
@@ -424,16 +480,42 @@ func ruleV14(v *validator) {
 		}
 		st, reason, _ := evidenceWalk(c)
 		f.EvidenceState, f.EvidenceReason = st, reason
+		f.EvidenceAddress = evidenceAddress(v.o.Probe, b, c)
 		b.rep.tally(st, reason)
+		if st == EvidenceUnsupported {
+			v.issueItem("V14", "finding_not_supported", SevWarn, f.ID, f.ID,
+				"The logged answer to the attack request of "+findingWords(f.ID)+" does not meet the condition the finding states, so the request log does not support it. It stays in the report as not supported, with the answers it cites.")
+		}
 	}
 	v.rep.Evidence = b.rep
 	promoteCoverage(v, b.rep, b.byID)
 }
 
+// evidenceAddress is the name of the address a finding's logged request went to,
+// in a run of several addresses: the attack request's origin when that request
+// is in the log and reached its target, else the first request the finding
+// cites that did. "" for a run of one address, or when nothing the finding cites
+// is in a log that can back anything.
+func evidenceAddress(pf ProbeFacts, b evBase, c *evCtx) string {
+	if len(pf.Addresses) < 2 || b.state != LogFileOK {
+		return ""
+	}
+	cands := []*ProbeRecord{c.attack}
+	for _, id := range c.cited {
+		cands = append(cands, b.byID[id])
+	}
+	for _, r := range cands {
+		if r != nil && r.Backs() && r.Origin != "" {
+			return pf.OriginName(r.Origin)
+		}
+	}
+	return ""
+}
+
 // usable says the log can back anything: the helper ran and is intact and the
 // log reads like the helper's.
 func (r *EvidenceReport) usable() bool {
-	return r.Mode == HelperOn && r.Helper == HelperIntact && r.Log == LogFileOK
+	return (r.Mode == HelperOn || r.Mode == HelperObserver) && r.Helper == HelperIntact && r.Log == LogFileOK
 }
 
 // promoteCoverage turns a coverage row the agent marked tested into "tested,

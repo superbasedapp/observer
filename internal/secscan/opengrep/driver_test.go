@@ -86,10 +86,23 @@ type fake struct {
 	gitExit   int
 }
 
+// pin130 is the kept 1.30.1 linux amd64 pin: the self-extracting bundle
+// whose unpacked tree (X9) the fake models.
+func pin130(t *testing.T) secengine.Pin {
+	t.Helper()
+	for _, p := range secengine.CompiledPins() {
+		if p.Version == secengine.PreviousVersion && p.OS == "linux" && p.Arch == "amd64" {
+			return p
+		}
+	}
+	t.Fatal("no 1.30.1 linux amd64 pin")
+	return secengine.Pin{}
+}
+
 func newFake(t *testing.T) *fake {
-	pin, _ := secengine.CompiledPin("linux", "amd64")
+	pin := pin130(t)
 	return &fake{
-		t: t, version: secengine.TestedVersion, written: map[string][]byte{},
+		t: t, version: secengine.PreviousVersion, written: map[string][]byte{},
 		files: extruntest.Files{
 			bin:                         {Digest: pin.SHA256},
 			"/usr/bin/git":              {},
@@ -290,7 +303,7 @@ func TestScanRefusals(t *testing.T) {
 		runs    int
 	}{
 		{"not installed starts nothing", func(f *fake, _ *Env) { delete(f.files, bin) }, full(), secscan.OutcomeNotScanned, ReasonNotInstalled, 0},
-		{"a pin-owed platform is refused", func(_ *fake, e *Env) { e.GOOS = "windows" }, full(), secscan.OutcomeFailed, secengine.ReasonUnverified, 0},
+		{"a pin-owed platform is refused", func(_ *fake, e *Env) { e.GOOS = "freebsd" }, full(), secscan.OutcomeFailed, secengine.ReasonUnverified, 0},
 		{"an unpinned binary on a managed node is refused", func(f *fake, e *Env) {
 			f.files[bin] = extruntest.File{Digest: strings.Repeat("9", 64)}
 			e.Managed = true
@@ -556,4 +569,56 @@ func floorVersion(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return p.Version()
+}
+
+// TestNativeEngineHasNoTree: a 2.x Opengrep is one native program; nothing
+// is unpacked, so no tree is recorded, the self-test stands on the binary,
+// and the next run is verified as well.
+func TestNativeEngineHasNoTree(t *testing.T) {
+	pin, _ := secengine.CompiledPin("linux", "amd64")
+	f := newFake(t)
+	f.version = pin.Version
+	f.files[bin] = extruntest.File{Digest: pin.SHA256}
+	st := &memState{s: State{Tree: &secengine.TreeRecord{BinaryDigest: pin130(t).SHA256, Version: secengine.PreviousVersion}}}
+	for i := 0; i < 2; i++ {
+		res, _, err := New(f.env(&extruntest.Executor{}, st)).ScanFiles(context.Background(), full())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Coverage.Outcome != secscan.OutcomeFindings || hasNote(res.Coverage.Notes, UnverifiedPrefix) || hasNote(res.Coverage.Notes, UntestedPrefix) || res.Engine.Version != pin.Version {
+			t.Fatalf("run %d: %+v %+v", i, res.Coverage, res.Engine)
+		}
+	}
+	s, _ := st.Load()
+	if s.Tree != nil || s.SelfTest == nil || s.SelfTest.BinaryDigest != pin.SHA256 {
+		t.Fatalf("state %+v", s)
+	}
+}
+
+// TestWindowsCompanionsAreChecked: the six DLLs beside opengrep.exe are
+// handed to the runner with their pinned digests, from the program's own
+// directory, so a swapped library refuses the run before it starts.
+func TestWindowsCompanionsAreChecked(t *testing.T) {
+	pin, _ := secengine.CompiledPin("windows", "amd64")
+	d := New(newFake(t).env(&extruntest.Executor{}, &memState{}))
+	rs := resolved{
+		bin: `C:\Users\u\AppData\Local\superbased-observer\scanners\opengrep\bin\opengrep.exe`, digest: pin.RunDigest(),
+		decision: secengine.Decision{Status: secengine.StatusVerified, Pin: pin},
+	}
+	rs.real = rs.bin
+	req := d.request(rs, ModeFull, root, "")
+	if len(req.Program.Companions) != len(pin.Companions) || req.Expect == nil {
+		t.Fatalf("companions %v, expect %+v", req.Program.Companions, req.Expect)
+	}
+	for _, c := range pin.Companions {
+		p := `C:\Users\u\AppData\Local\superbased-observer\scanners\opengrep\bin\` + c.Name
+		if !slices.Contains(req.Program.Companions, p) || req.Expect.Companions[p] != c.SHA256 {
+			t.Errorf("%s is not checked against its pin: %v", c.Name, req.Expect.Companions)
+		}
+	}
+	// Another binary (not the pin's program) carries no pin's companions.
+	rs.digest = strings.Repeat("9", 64)
+	if req := d.request(rs, ModeFull, root, ""); len(req.Program.Companions) != 0 {
+		t.Errorf("an unpinned binary got the pin's companions: %v", req.Program.Companions)
+	}
 }

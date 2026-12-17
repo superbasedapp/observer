@@ -76,7 +76,12 @@ final class Destination {
     String gatewayUrl = "";
     boolean onlineReady;
     String admitUrl = "";
+    /** This machine's admission check (loopback); "" when none answers. */
     String machineAdmitUrl = "";
+    /** Why none answers there ({@link #machineAdmission}); "" when machineAdmitUrl is set. */
+    String machineAdmitWhy = "";
+    /** Re-asks the machine while machineAdmitWhy is set; null otherwise. */
+    MachineRecheck machineRecheck;
     String degraded = "";
     List<String> warnings = List.of();
     List<String> notes = List.of();
@@ -135,6 +140,8 @@ final class Destination {
   static final class Discovered {
     final Map<String, Object> body;
     final String error;
+    /** The connection was refused: nothing listens at the node URL. */
+    boolean refused;
 
     Discovered(Map<String, Object> body, String error) {
       this.body = body;
@@ -173,13 +180,137 @@ final class Destination {
     }
     Http.Response resp = Http.request("GET", Http.join(nodeUrl, DISCOVERY_PATH, null), null, null, DISCOVERY_TIMEOUT);
     if (resp.status != 200) {
-      return new Discovered(null, "machine destination discovery failed: " + resp.describe());
+      Discovered d = new Discovered(null, "machine destination discovery failed: " + resp.describe());
+      d.refused = resp.refused;
+      return d;
     }
     Map<String, Object> body = resp.object();
     if (body == null || !Long.valueOf(1).equals(body.get("api_version"))) {
       return new Discovered(null, "machine destination discovery answered an unknown api_version");
     }
     return new Discovered(body, "");
+  }
+
+  // --- this machine's admission check (admission-route-cases.json machine_admission)
+
+  /** Discovery outcomes, as {@link #machineAdmission} reads them. */
+  static final String DISCOVERY_NOT_ASKED = "not_asked";
+
+  static final String DISCOVERY_REFUSED = "refused";
+  static final String DISCOVERY_FAILED = "failed";
+  static final String DISCOVERY_ANSWERED = "answered";
+
+  static final String MACHINE_REFUSED_WHY =
+      "nothing answered at {node_url} (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)";
+  static final String MACHINE_UNAVAILABLE_WHY = "this machine serves no admission check ({detail})";
+  static final String MACHINE_REASON = "admission goes to this machine, but {why}";
+  static final String MACHINE_INIT_WARNING =
+      "superbased: admission route {route} asks this machine, but {why}; admit() makes no check there and calls nothing. Start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key; see "
+          + Seam.DOCS_ROUTE;
+  static final String MACHINE_ADMISSION_FIX =
+      "start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key";
+  static final String MACHINE_RECOVERED =
+      "superbased: this machine's admission check answers at {url}; admit() uses it from now on";
+  /** How long admit() waits before it asks discovery again while no admission check answers on this machine (recheck_seconds). */
+  static final int MACHINE_RECHECK_SECONDS = 30;
+  /** The re-ask interval in force (tests shorten it). */
+  static volatile long machineRecheckMillis = MACHINE_RECHECK_SECONDS * 1000L;
+  static final String MACHINE_TRANSPORT_FIX =
+      "nothing answered at this machine's admission check: start Observer with its dashboard (observer start); a node started with --no-dashboard serves none";
+
+  /**
+   * This machine's admission check for what discovery gave ({@code outcome},
+   * and the answer's local object when it answered): {address, ""}, or {"",
+   * why} when nothing on the machine answers one. The admission check and
+   * discovery are routes of the same local dashboard, so a refused discovery
+   * means no admission check either. Rows, top-down: a loopback
+   * admission_url; a non-blank admission_unavailable; refused; else the node
+   * URL's route (an older, slow or unasked machine keeps the address the SDK
+   * was given).
+   */
+  static String[] machineAdmission(String nodeUrl, String outcome, Map<String, Object> local) {
+    if (DISCOVERY_ANSWERED.equals(outcome) && local != null) {
+      Object u = local.get("admission_url");
+      if (u instanceof String && !((String) u).isBlank() && Http.isLoopbackUrl(((String) u).strip())) {
+        return new String[] {((String) u).strip(), ""};
+      }
+      Object why = local.get("admission_unavailable");
+      if (why instanceof String && !((String) why).isBlank()) {
+        return new String[] {"", MACHINE_UNAVAILABLE_WHY.replace("{detail}", ((String) why).strip())};
+      }
+    }
+    if (DISCOVERY_REFUSED.equals(outcome)) {
+      return new String[] {"", MACHINE_REFUSED_WHY.replace("{node_url}", Http.stripRight(nodeUrl, '/'))};
+    }
+    return new String[] {Http.stripRight(nodeUrl, '/') + ADMISSION_PATH, ""};
+  }
+
+  /**
+   * This machine's admission check when init found none there: admit() asks
+   * discovery again on a daemon thread, at most once per
+   * {@link #machineRecheckMillis} and one ask at a time, and never waits for
+   * the ask (admission-route-cases.json machine_admission). The answer goes
+   * through {@link #machineAdmission}; an address it gives is used by every
+   * later call.
+   */
+  static final class MachineRecheck {
+    private final String nodeUrl;
+    private String url = "";
+    private String why;
+    private long askedAt = System.nanoTime();
+    private boolean asking;
+
+    MachineRecheck(String nodeUrl, String why) {
+      this.nodeUrl = nodeUrl;
+      this.why = why;
+    }
+
+    /** {address, ""}, or {"", why none answers}. */
+    synchronized String[] current() {
+      return new String[] {url, why};
+    }
+
+    /** Start a re-ask when there is no address, none is in flight and the interval has passed. */
+    synchronized void askWhenDue() {
+      if (!url.isEmpty() || asking || System.nanoTime() - askedAt < machineRecheckMillis * 1_000_000L) {
+        return;
+      }
+      asking = true;
+      askedAt = System.nanoTime();
+      try {
+        Thread t = new Thread(this::ask, "superbased-machine-recheck");
+        t.setDaemon(true);
+        t.start();
+      } catch (RuntimeException | Error e) {
+        asking = false; // no thread: the next call asks again when due
+      }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void ask() {
+      String[] got = null;
+      try {
+        Discovered d = discoverer.discover(nodeUrl); // the machine, not the cache
+        synchronized (CACHE) {
+          CACHE.put(nodeUrl, d);
+        }
+        String outcome = d.body != null ? DISCOVERY_ANSWERED : d.refused ? DISCOVERY_REFUSED : DISCOVERY_FAILED;
+        Object local = d.body != null ? d.body.get("local") : null;
+        got = machineAdmission(nodeUrl, outcome, local instanceof Map ? (Map<String, Object>) local : null);
+        if (!got[0].isEmpty()) {
+          Util.LOG.info(MACHINE_RECOVERED.replace("{url}", got[0])); // before any call can use it
+        }
+      } catch (RuntimeException e) {
+        got = null; // never into the app: the old answer stays
+      }
+      synchronized (this) {
+        asking = false;
+        if (got != null) {
+          url = got[0];
+          why = got[1];
+        }
+      }
+    }
   }
 
   // --- credential file -----------------------------------------------------------------
@@ -449,6 +580,7 @@ final class Destination {
     if (nodeUrl.isEmpty()) {
       nodeUrl = Settings.DEFAULT_NODE_URL;
     }
+    nodeUrl = Http.machineAddress(nodeUrl); // never localhost (contract machine_address)
     String gateway = Util.first(s.orgUrl);
     String key = "";
     String keySource = "";
@@ -462,12 +594,14 @@ final class Destination {
             || ((ONLINE.equals(dest) || BOTH.equals(dest)) && (gateway.isEmpty() || key.isEmpty()))
             || ((LOCAL.equals(dest) || BOTH.equals(dest)) && !localEndpointNamed(explicitEndpoint, env, dest));
     Map<String, Object> found = null;
+    String outcome = DISCOVERY_NOT_ASKED;
     if (needMachine && s.discover) {
       Discovered d = discover(nodeUrl);
       found = d.body;
       if (!d.error.isEmpty()) {
         notes.add(d.error);
       }
+      outcome = found != null ? DISCOVERY_ANSWERED : d.refused ? DISCOVERY_REFUSED : DISCOVERY_FAILED;
     }
     Boolean signedIn = null;
     Map<String, Object> localInfo = Map.of();
@@ -554,7 +688,7 @@ final class Destination {
     List<Target> exporters = new ArrayList<>();
     if (LOCAL.equals(dest) || BOTH.equals(dest)) {
       Object[] le = localEndpoint(explicitEndpoint, env, dest, localInfo);
-      String endpoint = (String) le[0];
+      String endpoint = Http.machineAddress((String) le[0]); // never localhost (contract machine_address)
       boolean named = (Boolean) le[1];
       Map<String, String> hdrs = new LinkedHashMap<>();
       if (LOCAL.equals(dest)) {
@@ -584,8 +718,8 @@ final class Destination {
       exporters.add(new Target(Http.stripRight(gateway, '/') + Settings.TRACES_PATH, hdrs, s.exportTimeout, ONLINE));
     }
 
-    Object adm = localInfo.get("admission_url");
-    String machineAdmitUrl = adm instanceof String && !((String) adm).isEmpty() ? (String) adm : nodeUrl + ADMISSION_PATH;
+    String[] machine = machineAdmission(nodeUrl, outcome, localInfo);
+    String machineAdmitUrl = machine[0];
     Plan p = new Plan();
     p.destination = dest;
     p.source = source;
@@ -598,6 +732,8 @@ final class Destination {
             ? Http.stripRight(gateway, '/') + SDK_ADMIT_PATH
             : machineAdmitUrl;
     p.machineAdmitUrl = machineAdmitUrl;
+    p.machineAdmitWhy = machine[1];
+    p.machineRecheck = machine[1].isEmpty() ? null : new MachineRecheck(nodeUrl, machine[1]);
     p.degraded = degraded;
     p.warnings = Collections.unmodifiableList(warnings);
     p.notes = Collections.unmodifiableList(notes);

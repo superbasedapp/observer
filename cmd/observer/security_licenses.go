@@ -19,11 +19,13 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/scanroot"
 	"github.com/marmutapp/superbased-observer/internal/secinventory"
 	"github.com/marmutapp/superbased-observer/internal/seclicense"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
 	"github.com/marmutapp/superbased-observer/internal/secsvc"
+	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
 // security_licenses.go is the cmd seam of licence compliance (security
@@ -53,12 +55,15 @@ type licenceWalk struct {
 	Files []string
 	// Capped: a cap stopped the walk, so the read is partial.
 	Capped bool
+	// Others are the folders the walk left out as other checkouts
+	// (internal/scanroot), slash paths relative to the root.
+	Others []string
 }
 
 // walkProjectLicences reads every dependency file seclicense has a reader
 // for, under root.
 func walkProjectLicences(ctx context.Context, root string) licenceWalk {
-	var w licenceWalk
+	w := licenceWalk{Others: securityOtherCheckouts(root)}
 	visited, read, bytes := 0, 0, 0
 	stop := errors.New("stop")
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error { //nolint:gosec // G703: false positive; the project root the person chose (the CLI flag or the owner-local dashboard route), walked read-only to find dependency files
@@ -72,6 +77,11 @@ func walkProjectLicences(ctx context.Context, root string) licenceWalk {
 		if d.IsDir() {
 			if p != root && licenceSkipDirs[d.Name()] {
 				return filepath.SkipDir
+			}
+			if rel, err := filepath.Rel(root, p); err == nil && len(w.Others) > 0 {
+				if _, other := scanroot.InOtherCheckout(filepath.ToSlash(rel), w.Others); other {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
@@ -144,8 +154,9 @@ func licencePolicy(cfg config.Config) seclicense.Policy {
 
 // recordProjectLicences evaluates the policy over a walk and records the
 // run. A capped walk is unknown and closes nothing; a complete one closes
-// the licence findings of the files it read (when there are at most 256 of
-// them, the store's per-close cap; more closes nothing).
+// the licence findings of the files it read (in chunks the store accepts),
+// and by fullRunGone's rule those of files no checkout of the repository
+// holds or in another checkout it left out.
 func recordProjectLicences(ctx context.Context, st secsvc.RunStore, root string, p seclicense.Policy, w licenceWalk, now time.Time) (int, error) {
 	findings := seclicense.ProjectFindings(secposture.ProjectRootHash(root), p, w.Entries, now)
 	cov := secscan.Coverage{Outcome: secscan.OutcomeClean, FilesScanned: len(w.Files)}
@@ -155,11 +166,21 @@ func recordProjectLicences(ctx context.Context, st secsvc.RunStore, root string,
 	gone := secsvc.Gone{}
 	if w.Capped {
 		cov.Outcome, cov.Reason = secscan.OutcomeUnknown, "walk_capped"
-	} else if len(w.Files) <= 256 {
-		gone = secsvc.Gone{Pack: seclicense.Driver, Paths: w.Files}
+	} else {
+		class := store.SecRescanClass{Pack: seclicense.Driver}
+		for i, g := range goneChunked(class, w.Files, "") {
+			if i == 0 {
+				gone = g
+				continue
+			}
+			gone.Also = append(gone.Also, g)
+		}
+		if s, ok := st.(*store.Store); ok {
+			gone = withGone(gone, fullRunGone(ctx, s, root, seclicense.Driver, w.Others, class)...)
+		}
 	}
 	res := secscan.Result{Findings: findings, Coverage: cov, Engine: secscan.EngineIdentity{Name: seclicense.Driver, Version: seclicense.Version, RulePackVersion: seclicense.Version}}
-	return secsvc.RecordRun(ctx, st, secscan.Target{ProjectRoot: root, Scope: policy.FindingScopeManual}, res, now, 0, gone, securityRT.notify)
+	return secsvc.RecordRun(ctx, st, secscan.Target{ProjectRoot: root, Scope: policy.FindingScopeManual, SkipDirs: w.Others}, res, now, 0, gone, securityRT.notify)
 }
 
 // licenceAfterScan runs after a dependency scan stored its inventory:

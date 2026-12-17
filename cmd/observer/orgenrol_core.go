@@ -180,7 +180,7 @@ func printEnrolBlockOutcome(out io.Writer, seq enrolSequence, cfgPath string, en
 		return
 	}
 	if !enabled && !seq.pushEnabledNow {
-		fmt.Fprintln(out, "\nNote: [org_client] enabled = false - set it to true and restart `observer start` to begin pushing.")
+		fmt.Fprintln(out, "\nNote: [org_client] enabled = false - set it to true and run `observer restart` to begin pushing.")
 	}
 }
 

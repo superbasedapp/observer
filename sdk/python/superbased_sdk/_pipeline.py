@@ -3,14 +3,23 @@ sample filter, the ``should_export`` hook, and the content rules
 (``capture_content``, the ``mask`` hook, ``max_content_chars``).
 
 The original span is never changed: when a content rule changes something the
-SDK exports a shallow copy with new attributes and events, so a host's other
-span processors still see the original.
+SDK exports a shallow copy with new attributes, events and status, so a host's
+other span processors still see the original.
+
+With ``capture_content`` off an error leaves with its type and no text
+(SDKLOG-5, sdk/contract/span-content-cases.json): no attribute that names an
+error's free text (``_keys.is_error_text_key``), on the span or an event; an
+``exception`` event keeps ``exception.type`` and ``exception.escaped`` and a
+stack only when it is one the SDK built itself without messages
+(:func:`record_exception_without_content`), since a traceback's text cannot be
+proved free of messages; the status description becomes the error's type.
 """
 
 from __future__ import annotations
 
 import copy
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -22,6 +31,12 @@ MaskFn = Callable[[Any, str], Any]
 ShouldExportFn = Callable[[Any], bool]
 
 TRUNCATED_MARK = "…[truncated]"
+
+# OpenTelemetry's exception event keys (the SDK writes them only on its own
+# exception event, so they are not in sdk-attribute-keys.json).
+EXCEPTION_TYPE = "exception.type"
+EXCEPTION_STACKTRACE = "exception.stacktrace"
+EXCEPTION_ESCAPED = "exception.escaped"
 
 _TRACE_ID_LIMIT = (1 << 64) - 1
 
@@ -111,13 +126,21 @@ def _content_value(key: str, value: Any, p: Pipeline) -> Tuple[bool, Any]:
     return True, _truncate(value, p.max_content_chars)
 
 
-def _rewrite(attrs: Any, p: Pipeline) -> Optional[Dict[str, Any]]:
-    """New attributes when a content rule changes ``attrs``; None when none."""
+def _rewrite(attrs: Any, p: Pipeline, own_stacks: Any = ()) -> Optional[Dict[str, Any]]:
+    """New attributes when a content rule changes ``attrs``; None when none.
+    With content off an error's free text goes too, except a stack in
+    ``own_stacks`` (one the SDK built without messages)."""
     if not attrs:
         return None
     out: Dict[str, Any] = {}
     changed = False
     for key, value in attrs.items():
+        if not p.capture_content and K.is_error_text_key(key):
+            if key == EXCEPTION_STACKTRACE and isinstance(value, str) and value in own_stacks:
+                out[key] = value
+            else:
+                changed = True
+            continue
         if not K.is_content_key(key):
             out[key] = value
             continue
@@ -137,6 +160,7 @@ def _needs_content_rules(p: Pipeline) -> bool:
 
 def apply_content_rules(span: Any, p: Pipeline) -> Any:
     """The span to export: ``span`` itself, or a copy with rewritten content."""
+    own = _take_own_stacks(span) if _OWN_STACKS else frozenset()
     if not _needs_content_rules(p):
         return span
     try:
@@ -144,35 +168,138 @@ def apply_content_rules(span: Any, p: Pipeline) -> Any:
         events = list(getattr(span, "events", ()) or ())
         new_events = None
         for i, ev in enumerate(events):
-            ev_attrs = _rewrite(getattr(ev, "attributes", None), p)
+            ev_attrs = _rewrite(getattr(ev, "attributes", None), p, own if ev.name == "exception" else ())
             if ev_attrs is not None:
                 if new_events is None:
                     new_events = list(events)
                 new_events[i] = _event_copy(ev, ev_attrs)
-        if new_attrs is None and new_events is None:
+        new_status = None if p.capture_content else _status_without_text(span, events)
+        if new_attrs is None and new_events is None and new_status is None:
             return span
         view = copy.copy(span)
         if new_attrs is not None:
             view._attributes = _bounded(new_attrs, getattr(span, "_attributes", None))
         if new_events is not None:
             view._events = _events_like(getattr(span, "_events", None), new_events)
+        if new_status is not None:
+            view._status = new_status
         return view
     except Exception as exc:  # noqa: BLE001
         # A span the rules cannot copy is exported without its content rather
         # than with unmasked content.
         COUNTERS.add("mask_errors", f"content rules: {type(exc).__name__}: {exc}")
-        return _strip_all(span)
+        return _strip_all(span, p)
 
 
-def _strip_all(span: Any) -> Any:
+def _strip_all(span: Any, p: Optional[Pipeline] = None) -> Any:
+    """The span with no content attributes and no events; with content off,
+    no error free text and no status text either."""
+    off = p is not None and not p.capture_content
     try:
         view = copy.copy(span)
-        attrs = {k: v for k, v in (span.attributes or {}).items() if not K.is_content_key(k)}
+        attrs = {k: v for k, v in (span.attributes or {}).items() if not K.is_content_key(k) and not (off and K.is_error_text_key(k))}
         view._attributes = _bounded(attrs, getattr(span, "_attributes", None))
         view._events = _events_like(getattr(span, "_events", None), [])
+        if off:
+            from opentelemetry.trace import Status
+
+            view._status = Status(span.status.status_code)
         return view
     except Exception:  # noqa: BLE001
         return None
+
+
+def _error_type(span: Any, events: Any) -> str:
+    """The type of the span's first exception event that names one, else its
+    error.type attribute; "" when there is neither."""
+    for ev in events:
+        if getattr(ev, "name", "") != "exception":
+            continue
+        t = (getattr(ev, "attributes", None) or {}).get(EXCEPTION_TYPE)
+        if isinstance(t, str) and t.strip():
+            return t.strip()
+    t = (getattr(span, "attributes", None) or {}).get(K.ERROR_TYPE)
+    return t.strip() if isinstance(t, str) else ""
+
+
+def _status_without_text(span: Any, events: Any) -> Any:
+    """The status to export with content off, None when it carries no text:
+    an ERROR's description becomes the error's type (absent when there is
+    none), any other description goes. A description the app set itself is
+    free text too."""
+    st = getattr(span, "status", None)
+    if st is None or not getattr(st, "description", None):
+        return None
+    from opentelemetry.trace import Status, StatusCode
+
+    if st.status_code == StatusCode.ERROR:
+        t = _error_type(span, events)
+        if t == st.description:
+            return None
+        return Status(StatusCode.ERROR, t or None)
+    return Status(st.status_code)
+
+
+# The stacks the SDK built itself, without messages, for spans not yet
+# exported: (trace id, span id) -> the stacks. Only a stack byte-equal to one
+# of these leaves an exception event with content off. Bounded: a span that
+# is never exported (sampled out, filtered) ages out.
+_OWN_STACKS: "OrderedDict[Tuple[int, int], frozenset]" = OrderedDict()
+_OWN_STACKS_LOCK = threading.Lock()
+_OWN_STACKS_MAX = 256
+
+
+def _span_key(span: Any) -> Optional[Tuple[int, int]]:
+    try:
+        ctx = span.get_span_context() if hasattr(span, "get_span_context") else span.context
+        return (ctx.trace_id, ctx.span_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _take_own_stacks(span: Any) -> frozenset:
+    key = _span_key(span)
+    if key is None:
+        return frozenset()
+    with _OWN_STACKS_LOCK:
+        return _OWN_STACKS.pop(key, frozenset())
+
+
+def record_exception_without_content(sp: Any, exc: BaseException) -> str:
+    """Record ``exc`` on ``sp`` the way capture_content off exports it, so the
+    span never holds its message: an ``exception`` event with the type, the
+    stack without messages (``_collectors.stack_without_messages``) and
+    escaped False, and ERROR with the type. Returns the type."""
+    from opentelemetry.trace import Status, StatusCode
+
+    from . import _collectors
+
+    tp = type(exc)
+    name = _collectors.exception_type_name(tp)
+    attrs: Dict[str, Any] = {EXCEPTION_TYPE: name}
+    try:
+        stack = _collectors.stack_without_messages(tp, exc, exc.__traceback__)
+    except Exception:  # noqa: BLE001
+        stack = ""
+    if stack:
+        attrs[EXCEPTION_STACKTRACE] = stack
+    attrs[EXCEPTION_ESCAPED] = "False"
+    recording = True
+    try:
+        recording = bool(sp.is_recording())
+    except Exception:  # noqa: BLE001
+        pass
+    if stack and recording:
+        key = _span_key(sp)
+        if key is not None:
+            with _OWN_STACKS_LOCK:
+                _OWN_STACKS[key] = _OWN_STACKS.get(key, frozenset()) | {stack}
+                _OWN_STACKS.move_to_end(key)
+                while len(_OWN_STACKS) > _OWN_STACKS_MAX:
+                    _OWN_STACKS.popitem(last=False)
+    sp.add_event("exception", attributes=attrs)
+    sp.set_status(Status(StatusCode.ERROR, name))
+    return name
 
 
 def _bounded(attrs: Dict[str, Any], like: Any) -> Any:

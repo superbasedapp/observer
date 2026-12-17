@@ -70,3 +70,29 @@ func TestRetiredSoleSelectionKeepsTheManagedBlock(t *testing.T) {
 		}
 	}
 }
+
+// TestOrgSelectsOptInWithoutABlock pins lane S1b: on a managed node with no
+// [components] block, the organization's own choice (a verified grant, such
+// as the security managed pull's drivers, or its own policy's require list)
+// selects an opt-in id, while a legacy pin of every compiled component
+// selects none.
+func TestOrgSelectsOptInWithoutABlock(t *testing.T) {
+	id := "security.scan.opengrep"
+	legacy := &components.Governance{Policy: &components.PolicySets{Source: "legacy_pinned", Require: []string{id}}}
+	cases := []struct {
+		name string
+		gov  Governed
+		want bool
+	}{
+		{"verified grant under a legacy pin", Governed{OrgManaged: true, Governance: legacy, OrgSelected: []string{id}}, true},
+		{"org policy requires it", Governed{OrgManaged: true, Governance: &components.Governance{Policy: &components.PolicySets{Source: "policy", Require: []string{id}}}}, true},
+		{"legacy pin of everything", Governed{OrgManaged: true, Governance: legacy}, false},
+		{"grant on an individual node", Governed{OrgSelected: []string{id}}, false},
+	}
+	for _, tc := range cases {
+		s := ResolveGoverned(config.ComponentsConfig{}, nil, tc.gov)
+		if got := s.BlockSelects(id); got != tc.want {
+			t.Errorf("%s: BlockSelects = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

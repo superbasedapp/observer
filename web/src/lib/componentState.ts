@@ -227,6 +227,28 @@ export function badgeFor(
   return row.state === "active" ? "active" : "inactive";
 }
 
+/**
+ * runningView is the view with the daemon's opt-in rule applied. An opt-in
+ * security check (SARIF import, Trivy, the Domains check) is in the build's
+ * base set, so the resolver calls it active, and yet it runs only when a
+ * [components] block names it: `security_selected` is the daemon's word on
+ * that. Such a row reads as installed but inactive, with Add, and is left out
+ * of the count. A daemon that does not send the list, or has no component
+ * service, is taken at its word.
+ */
+export function runningView(state: ComponentsStateResponse | null | undefined): ComponentsView | undefined {
+  const view = state?.view;
+  const selected = state?.security_selected;
+  if (!view || !selected || !state.wired) return view;
+  let off = 0;
+  const components = view.components.map((r) => {
+    if (r.state !== "active" || !(r.id === "security" || r.id.startsWith("security.")) || selected.includes(r.id)) return r;
+    off++;
+    return { ...r, state: "available" as const };
+  });
+  return off === 0 ? view : { ...view, components, active_count: view.active_count - off };
+}
+
 /** stateCopy is the honest sentence for a non-active state (plan 7.5). */
 export function stateCopy(state: ComponentStateName, title: string, distros: string[] = []): string {
   switch (state) {

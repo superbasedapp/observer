@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/termcore"
 )
 
 // terminal_first_launch.go is the first-launch consent of the local
@@ -30,6 +31,10 @@ import (
 // the three changes in the one save pipeline (commitConfigEdit: dry run, the
 // masked diff, the save at the previewed etag, read back, audited).
 //
+// The same step serves a plain terminal (the reserved tool "shell"): it needs
+// its own switch, allow_shell, instead of the tool list and fresh launches, so
+// a fix that opens a terminal with a command typed in works in one press too.
+//
 // It applies exactly the previewed changes and refuses anything else:
 //   - the body names the tool, the folder and the change list the person
 //     saw; unknown fields are refused;
@@ -37,7 +42,8 @@ import (
 //     (firstLaunchPlan, a rule table) and refuses with 409 plan_changed
 //     when it differs from the one the person saw;
 //   - it never removes or rewrites anything: a tool and a root are appended,
-//     allow_fresh_agent only ever goes on, every other key is untouched;
+//     allow_fresh_agent and allow_shell only ever go on (allow_shell only for
+//     a plain terminal), every other key is untouched;
 //   - the only folder it creates is the playground path it computes itself.
 //
 // The route is whole-route Local (owner-loopback only) like the policy
@@ -58,6 +64,8 @@ var firstLaunchHome = os.UserHomeDir
 type firstLaunchChange string
 
 const (
+	// changeAllowShell turns [terminal.launch].allow_shell on (a plain terminal).
+	changeAllowShell firstLaunchChange = "allow_shell"
 	// changeAllowTool appends the tool to [terminal.launch].allowed_tools.
 	changeAllowTool firstLaunchChange = "allow_tool"
 	// changeAllowFresh turns [terminal.launch].allow_fresh_agent on.
@@ -73,8 +81,10 @@ const (
 type firstLaunchState struct {
 	allowedTools []string
 	freshOn      bool
+	shellOn      bool
 	allowedRoots []string
-	tool         string
+	// tool is a launchable tool, or termcore.ShellTool for a plain terminal.
+	tool string
 	// folder is the canonical folder ("" = the agent's default directory,
 	// which needs no allow-list entry).
 	folder string
@@ -90,8 +100,11 @@ var firstLaunchRules = []struct {
 	change firstLaunchChange
 	needed func(s firstLaunchState) bool
 }{
-	{changeAllowTool, func(s firstLaunchState) bool { return !containsString(s.allowedTools, s.tool) }},
-	{changeAllowFresh, func(s firstLaunchState) bool { return !s.freshOn }},
+	{changeAllowShell, func(s firstLaunchState) bool { return s.tool == termcore.ShellTool && !s.shellOn }},
+	{changeAllowTool, func(s firstLaunchState) bool {
+		return s.tool != termcore.ShellTool && !containsString(s.allowedTools, s.tool)
+	}},
+	{changeAllowFresh, func(s firstLaunchState) bool { return s.tool != termcore.ShellTool && !s.freshOn }},
 	{changeAllowFolder, func(s firstLaunchState) bool { return s.folder != "" && !rootCovered(s.folder, s.allowedRoots) }},
 	{changeCreateFolder, func(s firstLaunchState) bool { return s.folder != "" && s.folderMissing }},
 }
@@ -254,16 +267,19 @@ func (s *Server) handleTerminalFirstLaunchPost(w http.ResponseWriter, r *http.Re
 		http.Error(w, "decode first-launch consent: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	tools, err := validateLaunchableTools([]string{body.Tool})
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
+	tool := termcore.ShellTool
+	if strings.TrimSpace(body.Tool) != termcore.ShellTool {
+		tools, err := validateLaunchableTools([]string{body.Tool})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if len(tools) != 1 {
+			http.Error(w, "first-launch consent: a tool is required", http.StatusBadRequest)
+			return
+		}
+		tool = tools[0]
 	}
-	if len(tools) != 1 {
-		http.Error(w, "first-launch consent: a tool is required", http.StatusBadRequest)
-		return
-	}
-	tool := tools[0]
 	folder, missing, playground, err := resolveFirstLaunchFolder(body.Folder)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -285,6 +301,7 @@ func (s *Server) handleTerminalFirstLaunchPost(w http.ResponseWriter, r *http.Re
 			plan = firstLaunchPlan(firstLaunchState{
 				allowedTools:  cfg.Terminal.Launch.AllowedTools,
 				freshOn:       cfg.Terminal.Launch.AllowFreshAgent,
+				shellOn:       cfg.Terminal.Launch.AllowShell,
 				allowedRoots:  cfg.Terminal.Launch.AllowedProjectRoots,
 				tool:          tool,
 				folder:        folder,
@@ -298,6 +315,8 @@ func (s *Server) handleTerminalFirstLaunchPost(w http.ResponseWriter, r *http.Re
 			}
 			for _, c := range plan {
 				switch c {
+				case changeAllowShell:
+					cfg.Terminal.Launch.AllowShell = true
 				case changeAllowTool:
 					cfg.Terminal.Launch.AllowedTools = appendSorted(cfg.Terminal.Launch.AllowedTools, tool)
 				case changeAllowFresh:

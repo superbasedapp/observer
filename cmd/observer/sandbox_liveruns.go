@@ -346,16 +346,22 @@ func (d *daemonLiveRuns) waitThen(ctx context.Context, what string, fire func(),
 }
 
 // daemonRestartFunc is the dashboard restart hook (the RestartFunc of
-// `observer start`): preflight the config, then cancel the root context so
-// the daemon runs its normal graceful shutdown; main() re-execs after every
-// defer completes. It refuses up front if the config would not come back,
-// or on an OS without execve. The live-run question runs before it, in the
-// restart route (dashboard restart_liveruns.go), through daemonLiveRuns.
+// `observer start`): preflight the config, then restart by this process's
+// mechanism (restart_respawn.go). In place (unix): cancel the root context
+// so the daemon runs its normal graceful shutdown, and main() re-execs
+// after every defer completes. By respawn (native Windows, L-495): start a
+// second daemon and leave only once it serves the ports. It refuses up
+// front if the config would not come back, or where the daemon cannot
+// restart itself. The live-run question runs before it, in the restart
+// route (dashboard restart_liveruns.go), through daemonLiveRuns.
 func daemonRestartFunc(configPath string, cancel context.CancelFunc) func() error {
 	preflight := daemonRestartPreflight(configPath)
 	return func() error {
 		if perr := preflight(); perr != nil {
 			return perr
+		}
+		if processSelfRestart() == selfRestartRespawn {
+			return processRespawn.schedule(cancel)
 		}
 		restartRequested.Store(true)
 		go func() {
@@ -372,13 +378,13 @@ func daemonRestartFunc(configPath string, cancel context.CancelFunc) func() erro
 }
 
 // daemonRestartPreflight is the restart's refusal checks alone (the
-// RestartPreflight of `observer start`): no re-exec on this OS
-// (dashapi.ErrRestartUnsupported, answered 501), or a config that would not
-// come back. It schedules nothing, so the restart route runs it before it
-// ends live sandboxed runs (SBX-UPD audit finding 1).
+// RestartPreflight of `observer start`): a daemon that cannot restart
+// itself (dashapi.ErrRestartUnsupported, answered 501), or a config that
+// would not come back. It schedules nothing, so the restart route runs it
+// before it ends live sandboxed runs (SBX-UPD audit finding 1).
 func daemonRestartPreflight(configPath string) func() error {
 	return func() error {
-		if !reexecSupported() {
+		if processSelfRestart() == selfRestartNone {
 			return dashapi.ErrRestartUnsupported
 		}
 		return preflightRestart(configPath)
@@ -426,14 +432,14 @@ func handoffLiveRunsClient(resolve func(ctx context.Context) daemonTarget) daemo
 			if !t.Use {
 				return daemonLiveRunsReport{}, nil // no daemon serves this database
 			}
-			return httpLiveRunsClientFor(t.Base+"/api/admin/restart", t.DBIdentity).query(ctx)
+			return httpLiveRunsClientFor(t.Base+"/api/admin/restart", t).query(ctx)
 		},
 		end: func(ctx context.Context) (int, error) {
 			t := resolve(ctx)
 			if !t.Use {
 				return 0, fmt.Errorf("no daemon serving this database answered at %s: %s", strings.TrimPrefix(t.Base, "http://"), t.Reason)
 			}
-			return httpLiveRunsClientFor(t.Base+"/api/admin/restart", t.DBIdentity).end(ctx)
+			return httpLiveRunsClientFor(t.Base+"/api/admin/restart", t).end(ctx)
 		},
 	}
 }
@@ -464,22 +470,22 @@ func daemonDashboardAddrFor(cfg config.Config) string {
 
 // httpLiveRunsClient is the loopback client over the restart route.
 func httpLiveRunsClient(url string) daemonLiveRunsClient {
-	return httpLiveRunsClientFor(url, "")
+	return httpLiveRunsClientFor(url, daemonTarget{})
 }
 
-// httpLiveRunsClientFor is httpLiveRunsClient naming this CLI's database
-// (dbIdentity, "" = none) on every request, so a daemon serving another one
-// refuses it (L-125).
-func httpLiveRunsClientFor(url, dbIdentity string) daemonLiveRunsClient {
+// httpLiveRunsClientFor is httpLiveRunsClient naming this CLI's database on
+// every request (target.identify; the zero target names none), so a daemon
+// serving another one refuses it (L-125), and sending the CLI's dashboard
+// client token.
+func httpLiveRunsClientFor(url string, target daemonTarget) daemonLiveRunsClient {
 	client := &http.Client{Timeout: liveRunsDaemonTimeout}
-	target := daemonTarget{DBIdentity: dbIdentity}
 	return daemonLiveRunsClient{
 		query: func(ctx context.Context) (daemonLiveRunsReport, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 			if err != nil {
 				return daemonLiveRunsReport{}, err
 			}
-			target.setDBIdentity(req)
+			target.identify(req)
 			resp, err := client.Do(req)
 			if err != nil {
 				if isConnRefused(err) {
@@ -507,13 +513,13 @@ func httpLiveRunsClientFor(url, dbIdentity string) daemonLiveRunsClient {
 				return 0, err
 			}
 			req.Header.Set("Content-Type", "application/json")
-			target.setDBIdentity(req)
+			target.identify(req)
 			resp, err := client.Do(req)
 			if err != nil {
 				return 0, fmt.Errorf("the daemon did not answer: %w", err)
 			}
 			defer func() { _ = resp.Body.Close() }()
-			if isDBIdentityRefusal(resp, dbIdentity) {
+			if isDBIdentityRefusal(resp, target.DBIdentity) {
 				return 0, fmt.Errorf("the daemon at %s serves another database; its sandboxed runs were not ended", req.URL.Host)
 			}
 			var body struct {

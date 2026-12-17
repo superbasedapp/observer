@@ -537,7 +537,7 @@ func TestSecurityAssessRedTeamObjective(t *testing.T) {
 		t.Fatalf("launch: %d %v", code, out)
 	}
 	run, _ := h.runs.Get(id)
-	if run.Objective != "Read another user's data" || run.RetestOf != "" || run.PromptVersion != "pt.7" {
+	if run.Objective != "Read another user's data" || run.RetestOf != "" || run.PromptVersion != "pt.9" {
 		t.Errorf("run = %+v", run)
 	}
 	if !strings.Contains(h.lm.lastFreshSpec.TaskPrompt, `OBJECTIVE (developer's words): "Read another user's data"`) {

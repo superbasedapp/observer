@@ -21,7 +21,7 @@ func TestNoForbiddenImports(t *testing.T) {
 // TestMappingNamesOnlyThePlanIDsAndCatalogComponents: exactly the ids
 // section 7.8 names, once each, every component in the node catalog.
 func TestMappingNamesOnlyThePlanIDsAndCatalogComponents(t *testing.T) {
-	want := []string{"ASI02", "ASI04", "ASI05", "LLM03", "AML.T0081", "AML.T0083", "AML.M0029", "AML.M0030"}
+	want := []string{"ASI02", "ASI04", "ASI05", "LLM04:2026", "AML.T0081", "AML.T0083", "AML.M0029", "AML.M0030"}
 	var got []string
 	for _, e := range Mapping {
 		got = append(got, e.ID)
@@ -55,8 +55,8 @@ func TestStatusTable(t *testing.T) {
 		want          Status
 	}{
 		{"everything selected", all, all, "ASI04", StatusCovered},
-		{"one of two groups", all, set("security.deps"), "LLM03", StatusPartial},
-		{"any of a group is enough", all, set("security.deps", "security.scan.osv"), "LLM03", StatusCovered},
+		{"one of two groups", all, set("security.deps"), "LLM04:2026", StatusPartial},
+		{"any of a group is enough", all, set("security.deps", "security.scan.osv"), "LLM04:2026", StatusCovered},
 		{"built, nothing selected", all, none, "AML.T0081", StatusNotSelected},
 		{"not in this build", none, none, "ASI02", StatusNotBuilt},
 		{"selected but not built never counts", none, all, "ASI05", StatusNotBuilt},

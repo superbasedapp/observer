@@ -20,7 +20,7 @@ var ptWantPointers = map[string][]string{
 	"SESS": {"entropy", "cookie attributes", "fixation", "logout", "csrf"},
 	"INPV": {"injection", "xss", "ssrf", "file upload", "deserialisation"},
 	"ERRH": {"stack traces"},
-	"CRYP": {"plain-http"},
+	"CRYP": {"plain http", "loopback"},
 	"BUSL": {"workflow abuse", "limits", "races"},
 	"CLNT": {"open redirect", "dom", "cors", "clickjacking"},
 	"APIT": {"spec", "authorization", "schema abuse"},
@@ -208,6 +208,7 @@ func TestPentestMethodPhases(t *testing.T) {
 		{"Recon:", []string{ptPhaseBound("intelligence")}},
 		{"Map:", []string{ptPhaseBound("threat_modelling")}},
 		{"Discover:", []string{ptPhaseBound("vulnerability_analysis")}},
+		{"Sweep:", nil},
 		{"Validate within scope:", []string{ptPhaseBound("exploitation"), ptPhaseBound("post_exploitation")}},
 		{"Report:", []string{ptPhaseBound("reporting")}},
 	}
@@ -229,8 +230,28 @@ func TestPentestMethodPhases(t *testing.T) {
 		}
 	}
 	// Post-exploitation is bounded to the target and the run directory.
-	if !strings.Contains(m.Phases[3], "Stay inside the target and the run directory") {
-		t.Errorf("the validate step does not bound post-exploitation: %q", m.Phases[3])
+	if !strings.Contains(m.Phases[4], "Stay inside the target and the run directory") {
+		t.Errorf("the validate step does not bound post-exploitation: %q", m.Phases[4])
+	}
+	// The sweep lists every route and sends each a control and an attack
+	// request, with every account role, before going deeper (pt.8); the
+	// discover step lists the routes the sweep sends to.
+	for _, want := range []string{"every route", "from the code and the target"} {
+		if !strings.Contains(m.Phases[2], want) {
+			t.Errorf("the discover step lacks %q: %q", want, m.Phases[2])
+		}
+	}
+	for _, want := range []string{"a control and an attack request", "each account role", "before going deeper", "routes you did not reach"} {
+		if !strings.Contains(m.Phases[3], want) {
+			t.Errorf("the sweep step lacks %q: %q", want, m.Phases[3])
+		}
+	}
+	// A weakness a probe shows is confirmed with one more harmless step, never a
+	// destructive or flooding one, on test accounts only.
+	for _, want := range []string{"one more harmless step", "the category's Next", "test accounts only", "nothing destructive"} {
+		if !strings.Contains(m.Phases[4], want) {
+			t.Errorf("the validate step lacks %q: %q", want, m.Phases[4])
+		}
 	}
 	// Every PTES row the steps name exists, and every row but scoping is used.
 	used := map[string]bool{}
@@ -264,7 +285,7 @@ func TestPentestMethodSize(t *testing.T) {
 	for _, l := range m.Phases {
 		total += len(l) + 1
 	}
-	if len(m.Lines) != 12 || len(m.Phases) != 5 {
+	if len(m.Lines) != 12 || len(m.Phases) != 6 {
 		t.Fatalf("%d category lines and %d phases", len(m.Lines), len(m.Phases))
 	}
 	const cap = 5 << 10
@@ -636,5 +657,97 @@ func TestPentestTextWordsAreHonest(t *testing.T) {
 	}
 	for _, c := range WSTGCategories {
 		mCheckWords(t, "category "+c.ID, c.Title+" "+c.Intent)
+	}
+}
+
+// ptNextStepBanned are the words no next step may use: a step that confirms a
+// weakness is harmless by construction, so it never names a destructive or
+// flooding act or an attack on a secret.
+var ptNextStepBanned = []string{"delete", "drop", "flood", "brute", "dos", "denial", "exhaust", "overwrite", "destroy", "wipe", "crack the", "dump", "all records", "every user", "password hash"}
+
+// TestPTNextStepsAreHarmless: every category has one next step, each step is a
+// single bounded sentence in Observer's words, and none names a destructive
+// act. Each category line carries its step after the label, applicable
+// categories only (a not-applicable line says to record it, not what to try).
+func TestPTNextStepsAreHarmless(t *testing.T) {
+	seen := map[string]bool{}
+	for _, n := range ptNextSteps {
+		if _, ok := WSTGCategoryByID(n.ID); !ok || seen[n.ID] {
+			t.Errorf("next step row %q is not a category or is repeated", n.ID)
+		}
+		seen[n.ID] = true
+		s := n.Step
+		switch {
+		case strings.TrimSpace(s) == "" || strings.ContainsAny(s, "\r\n"):
+			t.Errorf("%s: empty or multi-line step %q", n.ID, s)
+		case !strings.HasSuffix(s, "."):
+			t.Errorf("%s: the step does not end in a full stop: %q", n.ID, s)
+		case len(s) > 120:
+			t.Errorf("%s: the step is %d bytes, over the 120 a line can spare", n.ID, len(s))
+		case clean(s, 400) != s:
+			t.Errorf("%s: the step is changed by clean: %q", n.ID, s)
+		case strings.ToLower(s[:1]) != s[:1]:
+			t.Errorf("%s: the step continues the label, so it starts in lower case: %q", n.ID, s)
+		}
+		low := strings.ToLower(s)
+		for _, w := range ptNextStepBanned {
+			if strings.Contains(low, w) {
+				t.Errorf("%s: the step %q names %q", n.ID, s, w)
+			}
+		}
+	}
+	for _, c := range WSTGCategories {
+		if !seen[c.ID] {
+			t.Errorf("category %s has no next step", c.ID)
+		}
+	}
+	m := PentestMethod(PTMethodInput{Facts: ptAllFacts})
+	if len(m.Lines) != len(WSTGCategories) {
+		t.Fatalf("%d lines for %d categories", len(m.Lines), len(WSTGCategories))
+	}
+	for i, c := range WSTGCategories {
+		want := ptNextLabel + ptNextStepFor(c.ID)
+		if !strings.HasSuffix(m.Lines[i], want) {
+			t.Errorf("%s: the line does not end in its next step %q: %q", c.ID, want, m.Lines[i])
+		}
+	}
+	// A category the project has no use for says so, and offers no step.
+	na := PentestMethod(PTMethodInput{})
+	for _, l := range na.Lines {
+		if strings.Contains(l, "(no ") && strings.Contains(l, ptNextLabel) {
+			t.Errorf("a not-applicable line carries a next step: %q", l)
+		}
+	}
+}
+
+// ptNextStepFor is the step the table holds for a category.
+func ptNextStepFor(id string) string {
+	for _, n := range ptNextSteps {
+		if n.ID == id {
+			return n.Step
+		}
+	}
+	return ""
+}
+
+// TestPentestSetupKeepsTheEnvironmentModeAlone: the setup lines tell the agent
+// not to set or change the app's environment mode and what to check when every
+// route answers 404 (one benchmark run lost 6.5 minutes to an app whose mode the
+// agent had changed).
+func TestPentestSetupKeepsTheEnvironmentModeAlone(t *testing.T) {
+	text := strings.Join(PentestSetupLines(PTSetupInput{Start: "npm start", Source: StartSourcePackageJSON}), "\n")
+	several, err := BuildPrompt(severalFixture(t, 2, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"one address": text, "several addresses": several} {
+		for _, want := range []string{"do not set or change an app's environment mode (NODE_ENV and the like)", "If every route answers 404, check how it was started (mode, port, base path)"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: the setup lines lack %q", name, want)
+			}
+		}
+		if strings.Contains(got, "NODE_ENV=") {
+			t.Errorf("%s: the setup lines show a mode being set", name)
+		}
 	}
 }

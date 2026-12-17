@@ -159,7 +159,7 @@ from ._sandbox import (
     sandbox,
 )
 
-__version__ = "0.5.0"
+__version__ = "0.6.0"
 
 __all__ = [
     "init",
@@ -421,6 +421,13 @@ def init(
     tracer_provider: Any = None,
     admission_route: Optional[str] = None,
     policy_key_pin: Optional[str] = None,
+    logs: Optional[str] = None,
+    log_level: Optional[str] = None,
+    log_rate: Optional[int] = None,
+    log_body_max_chars: Optional[int] = None,
+    log_attributes: Optional[bool] = None,
+    metrics: Optional[str] = None,
+    metrics_interval: Optional[float] = None,
 ) -> Settings:
     """Configure tracing to export to SuperBased over OTLP/HTTP. Idempotent.
 
@@ -486,6 +493,19 @@ def init(
       ``"off"`` (also ``False``) instruments nothing; a list of target names
       instruments exactly those. ``diagnostics()["instrument"]`` reports
       each target.
+    - logs (``$SUPERBASED_LOGS``): ``off`` (default), ``errors``, ``trace``
+      or ``all``: a handler on the root ``logging`` logger, plus uncaught
+      exceptions (``sys.excepthook``, ``threading.excepthook``), exported to
+      the organization's gateway (``<gateway>/v1/logs``). log_level
+      (``$SUPERBASED_LOG_LEVEL``) moves the mode's floor; log_rate
+      (``$SUPERBASED_LOG_RATE``, records a minute, default 100, burst twice
+      that), log_body_max_chars (default 4096) and log_attributes (default
+      off: the logger's ``extra`` fields stay in the process) bound what
+      leaves. metrics (``$SUPERBASED_METRICS``): ``runtime`` exports the
+      process series (CPU, memory, threads, open files, GC) every
+      metrics_interval seconds (default 60); it needs
+      ``pip install "superbased-sdk[apm]"`` and Python 3.10 or later. See
+      docs/sdk/logs-and-metrics.md.
     - exporter: a SpanExporter to use instead of OTLP/HTTP (tests, custom
       transport); a dict ``{"local": e1, "online": e2}`` gives each
       destination its own. tracer_provider: an SDK TracerProvider to attach to instead
@@ -534,6 +554,18 @@ def init(
         prompt_cache_ttl=prompt_cache_ttl,
         gateway_request_id=gateway_request_id,
         extra=tuple(extra),
+    )
+    from . import _apm
+
+    collector_opts = _apm.resolve(
+        env,
+        logs=logs,
+        log_level=log_level,
+        log_rate=log_rate,
+        log_body_max_chars=log_body_max_chars,
+        log_attributes=log_attributes,
+        metrics=metrics,
+        metrics_interval=metrics_interval,
     )
     auto = _instrument.parse_setting(instrument, env)
     plan = _destination.resolve(
@@ -608,6 +640,7 @@ def init(
         else:
             idempotent = False
     if idempotent:
+        _configure_collectors(collector_opts, settings, plan, env, provider_now, mask)
         _missedcalls.note_init(_instrument.auto_instrument(auto, mode, provider_now))
         return settings
     with _lock:
@@ -650,11 +683,34 @@ def init(
         _CONFIG_KEY = config_key
         _TRACER = _PROVIDER.get_tracer(TRACER_NAME, __version__)
         mode, provider_now = _MODE, _PROVIDER
+    _configure_collectors(collector_opts, settings, plan, env, provider_now, mask)
     # Outside the lock: a framework already imported is instrumented here,
     # which imports its instrumentor. A provider client the app installed
     # that is not instrumented is loud (L-455).
     _missedcalls.note_init(_instrument.auto_instrument(auto, mode, provider_now))
     return settings
+
+
+def _configure_collectors(opts: Any, settings: Settings, plan: Any, env: Mapping[str, str], provider: Any, mask: Any) -> None:
+    """Logs, uncaught exceptions and runtime metrics (``_apm``): their
+    resource is the trace resource the spans carry."""
+    from . import _apm
+
+    res = getattr(getattr(provider, "resource", None), "attributes", None) or {}
+    attrs: Dict[str, Any] = dict(res)
+    if not attrs.get("service.name"):
+        attrs["service.name"] = settings.service_name
+    _apm.configure(
+        opts,
+        plan,
+        env,
+        resource=attrs,
+        capture_content=settings.capture_content,
+        mask=mask,
+        export_timeout=settings.export_timeout,
+        shutdown_timeout=settings.shutdown_timeout,
+        api_timeout=settings.api_timeout,
+    )
 
 
 def _same_attr(a: Any, b: Any) -> bool:
@@ -686,6 +742,7 @@ def _build_delegate(settings: Settings, plan: "_destination.Plan", exporter: Any
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
     procs: List[Any] = []
+    _export.note_export_addresses(dest.endpoint for dest in plan.exporters)
     for dest in plan.exporters:
         inner = exporter.get(dest.name) if isinstance(exporter, Mapping) else exporter
         if inner is None:
@@ -696,7 +753,9 @@ def _build_delegate(settings: Settings, plan: "_destination.Plan", exporter: Any
             inner = OTLPSpanExporter(
                 endpoint=dest.endpoint, headers=dict(dest.headers) or None, timeout=dest.timeout, session=_export.refusal_session()
             )
-        procs.append(BatchSpanProcessor(_export.CountingExporter(inner, quiet=settings.quiet, name=dest.name)))
+        procs.append(
+            BatchSpanProcessor(_export.CountingExporter(inner, quiet=settings.quiet, name=dest.name, key_source=plan.credential_source))
+        )
     if settings.quiet:
         _export.install_quiet_filter()
     if settings.console:
@@ -800,11 +859,18 @@ def flush(timeout: Optional[float] = None) -> bool:
     """Export every finished span now. Bounded by ``timeout`` (default: the
     init shutdown_timeout). Returns True when everything was exported in time;
     never raises. Call at the end of a serverless handler."""
+    from . import _apm
+
+    t = _SHUTDOWN_TIMEOUT if timeout is None else timeout
+    try:
+        collectors_ok = _apm.flush(t)
+    except Exception:  # noqa: BLE001
+        collectors_ok = False
     proc = _PROCESSOR
     if proc is None or proc.delegate is None:
-        return True
+        return collectors_ok
     try:
-        return _export.flush_bounded(proc, _SHUTDOWN_TIMEOUT if timeout is None else timeout)
+        return _export.flush_bounded(proc, t) and collectors_ok
     except Exception:  # noqa: BLE001
         return False
 
@@ -815,23 +881,29 @@ def shutdown(timeout: Optional[float] = None) -> bool:
     host's own provider, when the SDK attached to one, is left running. A later
     ``init()`` starts exporting again."""
     global _CONFIG_KEY
+    from . import _apm
+
     _gatewayid.uninstall()
     # Settle the app's token-budget slices at what was spent (ai-apps-seam 2.3).
     _admit.release_leases()
+    t = _SHUTDOWN_TIMEOUT if timeout is None else timeout
+    started = time.monotonic()
+    # Logs and metrics stop beside the spans, inside the same bound.
+    collectors_done = _apm.begin_shutdown(t)
     with _lock:
         proc = _PROCESSOR
-        if proc is None:
-            return True
-        old = proc.detach()
-        _CONFIG_KEY = None
-    if old is None:
-        return True
-    try:
-        return _export.shutdown_bounded(old, _SHUTDOWN_TIMEOUT if timeout is None else timeout)
-    except Exception:  # noqa: BLE001
-        return False
-    finally:
-        _export.maybe_log_failures()
+        old = proc.detach() if proc is not None else None
+        if proc is not None:
+            _CONFIG_KEY = None
+    ok = True
+    if old is not None:
+        try:
+            ok = _export.shutdown_bounded(old, t)
+        except Exception:  # noqa: BLE001
+            ok = False
+        finally:
+            _export.maybe_log_failures()
+    return collectors_done(t - (time.monotonic() - started)) and ok
 
 
 def settings() -> Optional[Settings]:
@@ -893,6 +965,10 @@ def diagnostics() -> Dict[str, Any]:
     out["instrumented"] = _instrument.report()
     out.update(_missedcalls.snapshot())
     out["first_trace_link"] = _firsttrace.printed_link()
+    from . import _apm as _apm_mod
+
+    out.update(_apm_mod.snapshot())
+    out.setdefault("mask_errors", 0)
     out["service_name"] = _SETTINGS.service_name if _SETTINGS is not None else ""
     out["service_name_source"] = _SETTINGS.service_name_source if _SETTINGS is not None else ""
     if _PLAN is not None:
@@ -927,10 +1003,15 @@ def _mark_ok(sp: Any) -> None:
 
 
 def _mark_error(sp: Any, exc: BaseException) -> None:
-    """Record the exception exactly once and set ERROR."""
+    """Record the exception exactly once and set ERROR. With capture_content
+    off the span never holds the message: the event carries the type and a
+    stack without messages, the status the type (SDKLOG-5)."""
     from opentelemetry.trace import Status, StatusCode
 
     try:
+        if not _CAPTURE_CONTENT:
+            _pipeline.record_exception_without_content(sp, exc)
+            return
         sp.record_exception(exc)
         sp.set_status(Status(StatusCode.ERROR, f"{type(exc).__name__}: {exc}"))
     except Exception:  # noqa: BLE001
@@ -1490,6 +1571,9 @@ def _reset_for_tests() -> None:
                 _export.shutdown_bounded(old, 1.0)
         _TRACER = _PROVIDER = _PROCESSOR = _CONFIG_KEY = _SETTINGS = _PLAN = None
         _destination.reset_for_tests()
+        from . import _apm as _apm_mod
+
+        _apm_mod.reset_for_tests()
         from . import _control
 
         _control.reset_for_tests()
@@ -1501,6 +1585,7 @@ def _reset_for_tests() -> None:
         _OWNS_PROVIDER = False
         _MODE = ""
         _export.STATS.reset()
+        _export._localhost_export[0] = False
         from . import _admit
 
         _admit.STATS.reset()

@@ -6,9 +6,11 @@
 // schedule in docs/vscode-extension-tracker.md M3.
 
 import * as vscode from 'vscode';
+import { type LockInfo, NO_DASHBOARD_LABEL, noDashboardDetail } from '../daemon-internals';
 
 export type TreeStatus =
   | { kind: 'idle' }
+  | { kind: 'no-dashboard' }
   | { kind: 'loading' }
   | { kind: 'live' }
   | { kind: 'empty' }
@@ -60,4 +62,15 @@ export function makePlaceholder(
   if (options.command) item.command = options.command;
   if (options.tooltip) item.tooltip = options.tooltip;
   return item;
+}
+
+/**
+ * noDashboardPlaceholder is the single row a view shows while the daemon
+ * serves no dashboard (headless plan phase 0): the view polls nothing.
+ */
+export function noDashboardPlaceholder(lock?: LockInfo): vscode.TreeItem {
+  return makePlaceholder(NO_DASHBOARD_LABEL, {
+    tooltip: noDashboardDetail(lock),
+    command: { command: 'observer.showOutput', title: 'Show Output' },
+  });
 }

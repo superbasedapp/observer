@@ -66,7 +66,7 @@ var releasedKeys = map[int]struct{ pinned, share, features []string }{
 		},
 		share: []string{"hook_activity"},
 	},
-	6: { // v1.39.0 (identical sets at this branch's base; generation 7 opened after it)
+	6: { // v1.39.0 and v1.40.0 (identical sets; generation 7 opened after v1.40.0)
 		pinned: []string{
 			"security.assessments.max_network_tier", "security.assessments.pentest_pace_rps",
 			"security.assessments.pentest_request_budget", "security.assessments.probe_helper",
@@ -77,6 +77,14 @@ var releasedKeys = map[int]struct{ pinned, share, features []string }{
 			"security.assessments.workspace_secret_mode", "terminal.sandbox.seccomp",
 		},
 		share: []string{"scope.denylist_remove", "scope.unrestricted"},
+	},
+	7: { // v1.41.0 .. v1.49.2 (identical sets; generation 8 opened after v1.49.2)
+		pinned: []string{
+			"terminal.sandbox.hosted.allow_private_ranges", "terminal.sandbox.hosted.clone_where",
+			"terminal.sandbox.hosted.diff_against", "terminal.sandbox.hosted.guard_hooks",
+			"terminal.sandbox.hosted.upload_ignore", "terminal.sandbox.hosted.upload_non_git",
+			"terminal.sandbox.returned_copy_retention_days",
+		},
 	},
 }
 

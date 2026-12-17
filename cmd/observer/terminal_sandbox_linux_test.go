@@ -61,6 +61,15 @@ func prepLiveWrapArgvTier(t *testing.T, egress string, proxyPort int, seed func(
 // block (extra binds, allow-lists).
 func prepLiveWrapArgvCfg(t *testing.T, cfg config.TerminalSandboxConfig, proxyPort int, seed func(home, workspace, observerDir string)) (wrap []string, home, workspace, observerDir string) {
 	t.Helper()
+	res, _, home, workspace, observerDir := prepLiveRun(t, cfg, proxyPort, "", seed)
+	return res.WrapArgv, home, workspace, observerDir
+}
+
+// prepLiveRun is prepLiveWrapArgvCfg's body: it also returns the Prepare
+// result and the runtime, and takes the run's narrowing (the security
+// assessments' own-box tier, F8; "" is a launch exactly as before).
+func prepLiveRun(t *testing.T, cfg config.TerminalSandboxConfig, proxyPort int, narrow string, seed func(home, workspace, observerDir string)) (res termsvc.PrepareResult, rt *sandboxRuntime, home, workspace, observerDir string) {
+	t.Helper()
 
 	home = t.TempDir()
 	// Plant a credential that must be BLINDED by the home tmpfs.
@@ -82,7 +91,7 @@ func prepLiveWrapArgvCfg(t *testing.T, cfg config.TerminalSandboxConfig, proxyPo
 	if err != nil {
 		t.Fatal(err)
 	}
-	rt, err := newSandboxRuntime(cfg, nil, observerDir, exe, nil)
+	rt, err = newSandboxRuntime(cfg, nil, observerDir, exe, nil)
 	if err != nil {
 		t.Fatalf("newSandboxRuntime: %v", err)
 	}
@@ -95,10 +104,11 @@ func prepLiveWrapArgvCfg(t *testing.T, cfg config.TerminalSandboxConfig, proxyPo
 		rt.proxyServing = true
 	}
 
-	res, err := rt.Prepare(context.Background(), termsvc.PrepareRequest{
+	res, err = rt.Prepare(context.Background(), termsvc.PrepareRequest{
 		Tool:            "claude-code",
 		ProjectRoot:     workspace,
 		WorkspaceSource: "live",
+		NarrowTier:      narrow,
 	})
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
@@ -115,7 +125,7 @@ func prepLiveWrapArgvCfg(t *testing.T, cfg config.TerminalSandboxConfig, proxyPo
 	// The runtime canonicalizes the observer dir via EvalSymlinks; mirror that
 	// so the bind-writability assertion targets the same path bwrap bound.
 	observerDir = rt.observerDir
-	return res.WrapArgv, home, workspace, observerDir
+	return res, rt, home, workspace, observerDir
 }
 
 // TestBwrapIntegrationBoundary is the plan §8 integration list, run for real on

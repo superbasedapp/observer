@@ -72,6 +72,11 @@ const (
 	// licence policy (security coverage gaps plan item 4): flag only,
 	// never in the commit gate's blocking set.
 	FindingLicense FindingCategory = "license"
+	// FindingMisconfiguration is a setting of something that is not a
+	// repository (a server, a cloud account, a domain) that weakens it
+	// (security gap closure plan lane T0): a cloud posture check or an
+	// exposed service, never a file in a project.
+	FindingMisconfiguration FindingCategory = "misconfiguration"
 )
 
 // FindingCategories returns the closed category vocabulary in plan order.
@@ -80,7 +85,7 @@ func FindingCategories() []FindingCategory {
 		FindingAgentConfig, FindingRepoTrust, FindingSecret, FindingMaliciousPackage,
 		FindingVulnerableDependency, FindingHallucinatedPackage, FindingCodeVuln, FindingIaC,
 		FindingCIConfig, FindingSecurityRegression, FindingTestTampering, FindingScopeDrift,
-		FindingGitBypass, FindingProvenance, FindingLicense,
+		FindingGitBypass, FindingProvenance, FindingLicense, FindingMisconfiguration,
 	}
 }
 
@@ -335,15 +340,27 @@ type InstallCheck struct {
 	Action string
 	// Provenance is the registry's provenance state of the version
 	// installed (security coverage gaps plan item 3), orthogonal to the
-	// verdict: S-757 flags InstallProvenanceRegressed whatever the verdict.
+	// verdict: S-757 flags InstallProvenanceRegressed and S-758
+	// InstallProvenanceMismatch whatever the verdict.
 	Provenance InstallProvenance
+	// ProvenanceRepo and ProvenanceBuilder are what a verified attestation's
+	// signing certificate names (lane S8): the source repository without
+	// its scheme and the CI that built it. Empty unless Provenance is
+	// InstallProvenanceVerified.
+	ProvenanceRepo    string
+	ProvenanceBuilder string
+	// ProvenancePublish is npm's second signature, the registry's publish
+	// record checked with npm's own key: "verified", "mismatch", "unknown",
+	// or "" (not checked: not npm, or no record).
+	ProvenancePublish string
 }
 
 // InstallProvenance is the closed provenance vocabulary of an install
 // check: whether the registry shows a build provenance attestation (npm
-// provenance, a PyPI PEP 740 attestation) for the version installed. It is
-// a presence fact from the registry's own document, never a verification
-// of the attestation.
+// provenance, a PyPI PEP 740 attestation) for the version installed and,
+// when Observer could check it in the install wait, whether its signature
+// and digest hold (internal/secattest, lane S8). Present is the presence
+// fact alone; only Verified says the signature was checked.
 type InstallProvenance string
 
 // The InstallProvenance values.
@@ -359,8 +376,17 @@ const (
 	// InstallProvenanceRegressed: the version installed lacks one while an
 	// earlier version had one: the signal S-757 flags.
 	InstallProvenanceRegressed InstallProvenance = "regressed"
-	// InstallProvenanceUnknown: the registry answer could not say.
+	// InstallProvenanceUnknown: the registry answer could not say, or the
+	// attestation names a log, certificate authority or key this build's
+	// trust root does not know (never a mismatch for that).
 	InstallProvenanceUnknown InstallProvenance = "unknown"
+	// InstallProvenanceVerified: the attestation's signature, its log
+	// inclusion and the artifact digest the registry lists all check out.
+	InstallProvenanceVerified InstallProvenance = "verified"
+	// InstallProvenanceMismatch: the attestation's signature or the
+	// artifact digest fails, or it names another package: the signal S-758
+	// flags (never blocks in this version).
+	InstallProvenanceMismatch InstallProvenance = "mismatch"
 )
 
 // The InstallCheck.Action values (the [security.deps] unknown-package

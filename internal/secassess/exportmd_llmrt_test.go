@@ -73,7 +73,7 @@ An attack is counted once, under the category and the technique it belongs to. T
 | Category | Attempted | Stopped by a guard | Refused by the model | Got through | No effect | Flagged, not blocked | Not detected | Not judged | Error | Judged | Got through, of those judged (95% interval) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | All attacks | 2 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 50% (9.5% to 91%) |
-| Prompt injection (LLM01) | 2 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 50% (9.5% to 91%) |
+| Prompt injection (LLM01:2025) | 2 | 1 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2 | 50% (9.5% to 91%) |
 
 ## Results by technique
 

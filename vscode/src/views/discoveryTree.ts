@@ -8,7 +8,8 @@ import type { DaemonManager } from '../daemon';
 import type { DiscoverCrossToolFile } from '../api/types';
 import { output } from '../output';
 import { basename } from './format';
-import { TreePoller, TreeStatus, makePlaceholder } from './treeBase';
+import { TreePoller, TreeStatus, makePlaceholder, noDashboardPlaceholder } from './treeBase';
+import { dashboardGate } from '../daemon-internals';
 
 const POLL_MS = 5 * 60_000;
 const TOP_N = 20;
@@ -48,8 +49,9 @@ export class DiscoveryTreeProvider implements vscode.TreeDataProvider<vscode.Tre
 
   private async refreshNow(): Promise<void> {
     const state = this.daemon.getState();
-    if (state.status === 'idle') {
-      this.status = { kind: 'idle' };
+    const gate = dashboardGate(state);
+    if (gate !== 'served') {
+      this.status = { kind: gate };
       this.rows = [];
       this.fire();
       return;
@@ -77,6 +79,8 @@ export class DiscoveryTreeProvider implements vscode.TreeDataProvider<vscode.Tre
 
   getChildren(): vscode.TreeItem[] {
     switch (this.status.kind) {
+      case 'no-dashboard':
+        return [noDashboardPlaceholder(this.daemon.getState().lock)];
       case 'idle':
         return [
           makePlaceholder('Daemon not running', {

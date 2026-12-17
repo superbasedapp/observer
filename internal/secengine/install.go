@@ -29,9 +29,14 @@ const (
 	SourceOrgMirror InstallSource = "org_mirror"
 )
 
-// MaxDownloadBytes caps any engine download whose pin states no exact size
-// (the v1.30.1 linux amd64 asset is 46.6 MB).
-const MaxDownloadBytes = 256 << 20
+// MaxDownloadBytes caps any engine download whose pin states no exact size,
+// and any engine file Observer hashes (the v2.1.0 assets are 44 to 176 MB,
+// the Windows program 205 MB once unpacked).
+const MaxDownloadBytes = 512 << 20
+
+// MaxUnpackBytes caps everything an archive pin unpacks (the v2.1.0
+// Windows zip unpacks 209 MB).
+const MaxUnpackBytes = 1 << 30
 
 // The plan's blocked reasons, one per row of installRules.
 const (
@@ -39,14 +44,22 @@ const (
 	BlockSourceNotAllowed = "scanner_source_not_allowed"
 	BlockPinOwed          = "pin_owed"
 	BlockRevoked          = "revoked"
+	// BlockArchiveUnknown: a manifest pins an archive this build does not
+	// know the members of, so nothing it unpacked could be checked.
+	BlockArchiveUnknown = "archive_contents_unknown"
 )
+
+// Blocks lists the plan's blocked reasons, for a surface's table of fixes.
+func Blocks() []string {
+	return []string{BlockManagedNoMirror, BlockSourceNotAllowed, BlockPinOwed, BlockRevoked, BlockArchiveUnknown}
+}
 
 // ManagedNoMirrorWords is BlockManagedNoMirror in words, shared by every
 // engine's blocked line and its Scan dialog row (Opengrep, Trivy, KICS). A
 // node of the developer's own organization is not managed here, so it never
 // reads this.
 const ManagedNoMirrorWords = "your organization manages this machine, so scanner engines come only from the organization's server. " +
-	"That server provides no scanner mirror, so nothing is installed. A hosted organization cannot provide one yet"
+	"That server provides no scanner mirror, so nothing is installed. Ask your administrator to turn it on"
 
 // Where a plan's pin came from.
 const (
@@ -178,8 +191,10 @@ var installRules = []struct {
 				lists = append(lists, m.Revoked)
 			}
 		}
-		return revokedIn(f.pin.SHA256, append(lists, f.in.Revoked)...)
+		return revokedIn(f.pin.SHA256, append(lists, f.in.Revoked)...) ||
+			(f.pin.Archive != "" && revokedIn(f.pin.RunDigest(), append(lists, f.in.Revoked)...))
 	}},
+	{BlockArchiveUnknown, func(f installFacts) bool { return f.pin.Archive != "" && f.pin.RunDigest() == "" }},
 }
 
 // PlanInstall decides what a guided install would do.
@@ -209,11 +224,13 @@ func PlanInstall(in InstallInput) InstallPlan {
 	if p.TreeBytes == 0 {
 		// A manifest row of the measured platform and version unpacks the
 		// same tree the compiled row recorded.
-		if c, ok := CompiledPin(pin.OS, pin.Arch); ok && c.Version == pin.Version {
-			p.TreeBytes, p.TreeFiles = c.TreeBytes, c.TreeFiles
+		for _, c := range compiledFor(pin.OS, pin.Arch) {
+			if c.Version == pin.Version {
+				p.TreeBytes, p.TreeFiles = c.TreeBytes, c.TreeFiles
+			}
 		}
 	}
-	p.Installed = in.InstalledDigest != "" && strings.EqualFold(in.InstalledDigest, pin.SHA256)
+	p.Installed = in.InstalledDigest != "" && strings.EqualFold(in.InstalledDigest, pin.RunDigest())
 	p.NeedsConsent = !in.Managed && !p.Installed
 	return p
 }
@@ -234,9 +251,11 @@ var ErrInstallRefused = fmt.Errorf("secengine: the downloaded engine is refused"
 
 // VerifyDownload decides whether a downloaded file may be installed: its
 // size within the plan's cap, its sha256 the pin's, and then the decision
-// table on that digest (a revoked digest, a platform with no pin, anything
-// but a verified engine is refused). An install Observer performs never
-// installs an engine it would only run labelled.
+// table on the program's digest (a revoked digest, a platform with no pin,
+// anything but a verified engine is refused). An install Observer performs
+// never installs an engine it would only run labelled. For an archive the
+// program's digest is the pinned member's, and each member is then checked
+// by VerifyMember as it is unpacked.
 func VerifyDownload(p InstallPlan, digest string, size int64, goos, goarch string, managed bool) (Decision, error) {
 	if p.Blocked != "" {
 		return Decision{}, fmt.Errorf("%w: the install is blocked (%s)", ErrInstallRefused, p.Blocked)
@@ -250,12 +269,36 @@ func VerifyDownload(p InstallPlan, digest string, size int64, goos, goarch strin
 	if !strings.EqualFold(strings.TrimSpace(digest), p.Pin.SHA256) {
 		return Decision{}, fmt.Errorf("%w: sha256 %s is not the pinned %s", ErrInstallRefused, digest, p.Pin.SHA256)
 	}
-	d := Decide(Input{GOOS: goos, GOARCH: goarch, Digest: digest, Managed: managed, Manifest: p.Decide, Tree: TreeNone})
+	d := Decide(Input{GOOS: goos, GOARCH: goarch, Digest: p.Pin.RunDigest(), Managed: managed, Manifest: p.Decide, Tree: TreeNone})
 	if d.Status != StatusVerified {
 		return d, fmt.Errorf("%w: the decision table says %s (%s)", ErrInstallRefused, d.Status, d.Detail)
 	}
 	return d, nil
 }
+
+// VerifyMember decides whether one unpacked archive member may be
+// installed: a member the pin names, of its pinned size and digest. Members
+// the pin does not name are never unpacked.
+func VerifyMember(p Pin, name, digest string, size int64) error {
+	for _, m := range p.Members() {
+		if m.Name != name {
+			continue
+		}
+		if size != m.Bytes || !strings.EqualFold(strings.TrimSpace(digest), m.SHA256) {
+			return fmt.Errorf("%w: %s is %d bytes with sha256 %s, not the pinned %d bytes and %s", ErrInstallRefused, name, size, digest, m.Bytes, m.SHA256)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: %s is not a member the pin names", ErrInstallRefused, name)
+}
+
+// SigURL and CertURL are the vendor's keyless signature files of the pin's
+// asset (cosign sign-blob --output-signature / --output-certificate).
+func (p Pin) SigURL() string  { return p.URL() + ".sig" }
+func (p Pin) CertURL() string { return p.URL() + ".cert" }
+
+// MaxSignatureFileBytes caps a downloaded .sig or .cert file.
+const MaxSignatureFileBytes = maxCertBytes
 
 // InstallConsentVersion is bumped when the consent text changes materially;
 // an older record reads not given.
@@ -337,10 +380,18 @@ func ConsentText(p InstallPlan) string {
 	if p.TreeFiles > 0 {
 		tree += fmt.Sprintf(" (%d files)", p.TreeFiles)
 	}
+	var disk string
+	switch {
+	case p.Pin.SelfExtracting:
+		disk = "On its first run Opengrep unpacks " + tree + " into its own cache there. "
+	case p.Pin.Archive != "":
+		disk = "The archive unpacks into " + tree + ", each file checked against its own pin. "
+	}
 	return fmt.Sprintf("Observer can install Opengrep %s (LGPL-2.1, a separate program, never bundled) for its code rules. "+
-		"It downloads %s from the vendor's GitHub release (%s), checks its sha256 against the pin %s and installs it in "+
-		"Observer's own scanner directory. On its first run Opengrep unpacks %s into its own cache there. "+
+		"It downloads %s from the vendor's GitHub release (%s) with its signature files, checks the vendor's keyless signature "+
+		"and the sha256 against the pin %s, and installs it in Observer's own scanner directory with the licence text and a "+
+		"source link beside it. %s"+
 		"The download sends nothing about your projects: GitHub sees your IP address and the time. "+
 		"Nothing is downloaded until you accept, and a new pin asks again.",
-		p.Pin.Version, MB(p.DownloadBytes), p.URL, p.Pin.SHA256, tree)
+		p.Pin.Version, MB(p.DownloadBytes), p.URL, p.Pin.SHA256, disk)
 }

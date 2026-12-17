@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
 )
 
@@ -130,6 +131,7 @@ func (c *Client) StreamFeedArtifact(ctx context.Context, kind, file string, size
 	if size <= 0 || size > maxFeedArtifactBytes {
 		return fmt.Errorf("osvnet: feed %s/%s: size %d out of range", kind, file, size)
 	}
+	dlprogress.SetItem(ctx, file)
 	resp, err := c.feedGet(ctx, kind, file, "")
 	if err != nil {
 		return err

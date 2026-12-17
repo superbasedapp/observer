@@ -52,8 +52,8 @@ func TestReadRepos(t *testing.T) {
 	for _, r := range committed {
 		self = self || r.URL == selfURL
 	}
-	if len(committed) != 71 || !self {
-		t.Fatalf("corpus/repos.tsv: %d repositories, this one listed %v (want 50 JSP-7, 10 Java and C# from SEC-G5, 10 Ruby, PHP and Kotlin from M3L-2 1c, plus this one)", len(committed), self)
+	if len(committed) != 104 || !self {
+		t.Fatalf("corpus/repos.tsv: %d repositories, this one listed %v (want 50 JSP-7, 10 Java and C# from SEC-G5, 10 Ruby, PHP and Kotlin from M3L-2 1c, 33 picked for the silent rules in S3, plus this one)", len(committed), self)
 	}
 }
 
@@ -175,7 +175,9 @@ func answer(t *testing.T, p paths, fill func(line string) string) {
 	ls := strings.Split(string(b), "\n")
 	for i, l := range ls {
 		if l != "" && !strings.HasPrefix(l, "#") && l != sampleHeader {
-			ls[i] = l + fill(l)
+			// The operator column is the last: empty on a fresh draw,
+			// replaced on a sample already answered.
+			ls[i] = l[:strings.LastIndex(l, "\t")+1] + fill(l)
 		}
 	}
 	if err := os.WriteFile(p.file("operator-sample.tsv"), []byte(strings.Join(ls, "\n")), 0o600); err != nil {
@@ -427,7 +429,7 @@ func TestRecordRefusesATooSmallSpotcheck(t *testing.T) {
 
 // TestCommittedSampleIsItsDraw pins the committed sample to its draw line:
 // re-drawing from the committed labels with the header's parameters gives
-// the file byte for byte (its operator column empty).
+// the file byte for byte, apart from the answers in its operator column.
 func TestCommittedSampleIsItsDraw(t *testing.T) {
 	p := paths{corpus: "corpus", pack: filepath.Join("..", "..", "internal", "secrulepack", "floor", "observer-code")}
 	b, err := os.ReadFile(p.file("operator-sample.tsv"))
@@ -453,7 +455,14 @@ func TestCommittedSampleIsItsDraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != want {
+	// An answered sample is its draw with only the operator column filled.
+	ls := strings.Split(string(b), "\n")
+	for i, l := range ls {
+		if l != "" && !strings.HasPrefix(l, "#") && l != sampleHeader {
+			ls[i] = l[:strings.LastIndex(l, "\t")+1]
+		}
+	}
+	if strings.Join(ls, "\n") != want {
 		t.Fatal("corpus/operator-sample.tsv is not its seeded draw: run go run ./scripts/seccorpus sample")
 	}
 	rows, err := readSample(p)
@@ -530,12 +539,20 @@ func TestSamePrecision(t *testing.T) {
 // in docs/code-rules-precision.md (regenerate: go run ./scripts/seccorpus
 // table, from the repository root).
 func TestPrecisionDocTableIsCurrent(t *testing.T) {
-	p := paths{corpus: "corpus", pack: filepath.Join("..", "..", "internal", "secrulepack", "floor", "observer-code")}
+	p := paths{corpus: "corpus", pack: filepath.Join("..", "..", "internal", "secrulepack", "floor", "observer-code"), vulnapps: "vulnapps"}
 	var man secrulepack.Manifest
 	if err := readJSON(filepath.Join(p.pack, secrulepack.ManifestFile), &man); err != nil {
 		t.Fatal(err)
 	}
 	c, err := counts(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	training, err := trainingCounts(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewritten, err := readRewritten(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -546,7 +563,7 @@ func TestPrecisionDocTableIsCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(doc), renderTable(man, c)) {
+	if !strings.Contains(string(doc), renderTable(man, c, training, rewritten)) {
 		t.Fatal("docs/code-rules-precision.md's table is stale: run go run ./scripts/seccorpus table")
 	}
 }
@@ -604,8 +621,11 @@ func TestRecordOnTheCommittedCorpus(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, f := range []string{"labelset.jsonl", "labels-a.jsonl", "labels-b.jsonl", "counts.tsv", "operator-sample.tsv", labellersFile, batchesFile} {
+	for _, f := range []string{"labelset.jsonl", "labels-a.jsonl", "labels-b.jsonl", "counts.tsv", "operator-sample.tsv", labellersFile, batchesFile, rewrittenFile} {
 		b, err := os.ReadFile(filepath.Join("corpus", f))
+		if os.IsNotExist(err) && f == rewrittenFile {
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

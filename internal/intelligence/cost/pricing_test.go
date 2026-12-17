@@ -155,7 +155,12 @@ func TestTable_OpenAI2026Q2Pricing(t *testing.T) {
 	}{
 		// GPT-5 family — current frontier (rates per
 		// docs/pricing-reference.md, OpenAI snapshot 2026-04-29).
-		{"gpt-5", "gpt-5", 1.07, 0.107, 8.50},
+		// gpt-5, gpt-5.1 and gpt-5-nano are the compiled price snapshot's
+		// rates (pricing_snapshot.json, published feed v13 onwards, in force
+		// from 2026-11-10): $1.25 / $0.125 cached / $10 and $0.05 / $0.005
+		// cached / $0.40. The hand literal's older $1.07 / $0.107 / $8.50 and
+		// its $0 gpt-5-nano remain only as the rate before that instant.
+		{"gpt-5", "gpt-5", 1.25, 0.125, 10},
 		// GPT-5.6 family (released 2026-07-09). CacheRead is the
 		// explicit 90%-discount read rate; the 1.25×-input cache-WRITE
 		// tier is asserted separately in TestTable_GPT56CacheWriteTier.
@@ -183,10 +188,10 @@ func TestTable_OpenAI2026Q2Pricing(t *testing.T) {
 		{"gpt-5.4-nano", "gpt-5.4-nano", 0.20, 0.02, 1.25},
 		{"gpt-5.3-codex", "gpt-5.3-codex", 1.75, 0.175, 14},
 		{"gpt-5.2", "gpt-5.2", 1.75, 0.175, 14},
-		{"gpt-5.1", "gpt-5.1", 1.07, 0.107, 8.50},
+		{"gpt-5.1", "gpt-5.1", 1.25, 0.125, 10},
 		{"gpt-5.1-codex-max", "gpt-5.1-codex-max", 1.25, 0.125, 10},
 		{"gpt-5-mini", "gpt-5-mini", 0.25, 0.025, 2},
-		{"gpt-5-nano free", "gpt-5-nano", 0, 0, 0},
+		{"gpt-5-nano", "gpt-5-nano", 0.05, 0.005, 0.40},
 		{"gpt-5-pro legacy", "gpt-5-pro", 15, skipCache, 120},
 		{"gpt-5.5-pro cached=input", "gpt-5.5-pro", 30, 30, 180},
 		// GPT-4.1.
@@ -222,8 +227,9 @@ func TestTable_OpenAI2026Q2Pricing(t *testing.T) {
 // TestTable_GPT56CacheWriteTier pins GPT-5.6's explicit cache-WRITE tier
 // — the first non-Anthropic explicit write tier. GPT-5.6 bills cache
 // writes at 1.25× the uncached input rate. It also pins that
-// CacheCreation1h == CacheCreation exactly: OpenAI has no 5m/1h split,
-// and fillDefaults would otherwise derive CacheCreation1h = 2×Input (an
+// CacheCreation1h == CacheCreation exactly: no 5m/1h split is quoted for
+// GPT-5.6 (the GPT-6 snapshot rows carry 1-hour write rates since feed
+// v14), and fillDefaults would otherwise derive CacheCreation1h = 2×Input (an
 // Anthropic-shape default) — the explicit pin keeps that fabricated rate
 // out of the card.
 func TestTable_GPT56CacheWriteTier(t *testing.T) {
@@ -1037,8 +1043,12 @@ func TestTable_OpenWeightFamilies2026Q2Pricing(t *testing.T) {
 		{"qwen family (older qwen3-max anchor)", "qwen-unknown", 0.78, 0.156, 3.90, PricingSourceFamily, false},
 		// Zhipu GLM — 5.3 latest (bumped 2026-09-07); family prefix points
 		// at 5.3, which happens to be numerically identical to 5.2.
+		// glm-5.1 is the compiled price snapshot's rate (published feed v12
+		// onwards, in force from 2026-11-10), the same $1.40 / $0.26 / $4.40
+		// as 5.3; the hand literal's 0.98 / 0.182 / 3.08 remains only as the
+		// rate before that instant.
 		{"glm-5", "glm-5", 1.00, 0.20, 3.20, PricingSourceExact, false},
-		{"glm-5.1", "glm-5.1", 0.98, 0.182, 3.08, PricingSourceExact, false},
+		{"glm-5.1", "glm-5.1", 1.40, 0.26, 4.40, PricingSourceExact, false},
 		{"glm-5.3", "glm-5.3", 1.40, 0.26, 4.40, PricingSourceExact, false},
 		{"glm family → 5.3", "glm-future", 1.40, 0.26, 4.40, PricingSourceFamily, false},
 		// Mistral — batch 50% off known-unmodelled.
@@ -1610,7 +1620,7 @@ func TestTable_2026Q3ResearchBatch(t *testing.T) {
 		{"muse-spark-1.1", "muse-spark-1.1", 1.25, 4.25, 0.15},
 		{"muse-spark-1.2", "muse-spark-1.2", 1.25, 4.25, 0.15},
 		{"muse-spark-1.2-contributor", "muse-spark-1.2-contributor", 0.10, 0.20, 0.002},
-		{"muse-spark (family) → standard rate", "muse-spark-1.3", 1.25, 4.25, 0.15},
+		{"muse-spark (family) → standard rate", "muse-spark-9.9", 1.25, 4.25, 0.15},
 		{"north-mini-code-1-0 (free)", "north-mini-code-1-0", 0, 0, skipCache},
 		{"cohere/north-mini-code (free)", "cohere/north-mini-code", 0, 0, skipCache},
 		{"fugu-ultra", "fugu-ultra", 5, 30, 0.50},
@@ -1667,7 +1677,9 @@ func TestTable_MuseSpark1_2Wave(t *testing.T) {
 		{"1.1 standard", "muse-spark-1.1", 1.25, 4.25, 0.15, 0.0025, PricingSourceExact},
 		{"1.2 standard, same rate as 1.1", "muse-spark-1.2", 1.25, 4.25, 0.15, 0.0025, PricingSourceExact},
 		{"1.2 contributor tier: NOT swallowed by the family row", "muse-spark-1.2-contributor", 0.10, 0.20, 0.002, 0.0025, PricingSourceExact},
-		{"unrecognized future version falls to the family row", "muse-spark-1.3", 1.25, 4.25, 0.15, 0.0025, PricingSourceFamily},
+		// muse-spark-1.3 has its own row since feed v13, so the fallback is
+		// exercised with a version no table or feed carries.
+		{"unrecognized future version falls to the family row", "muse-spark-9.9", 1.25, 4.25, 0.15, 0.0025, PricingSourceFamily},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p, src, ok := tb.LookupWithSource(tc.model)
@@ -2245,15 +2257,20 @@ func TestTable_20260907Sweep(t *testing.T) {
 		if src != PricingSourceExact {
 			t.Errorf("source=%q want exact", src)
 		}
-		if p.Input != 10 || p.Output != 50 || p.CacheRead != 1 || p.CacheCreation != 12.50 || p.CacheCreation1h != 12.50 {
-			t.Errorf("base rates: %+v want input=10 output=50 cacheRead=1 cacheWrite=12.50/12.50", p)
+		// The 1-hour cache-write rates (25 base, 50 long-context, twice the
+		// default write) are the compiled price snapshot's, new in published
+		// feed v14 (OpenAI's 1-hour cache-write prices). The hand literal still
+		// quotes no 1-hour split (12.50/25), now only the rate before
+		// 2026-12-09.
+		if p.Input != 10 || p.Output != 50 || p.CacheRead != 1 || p.CacheCreation != 12.50 || p.CacheCreation1h != 25 {
+			t.Errorf("base rates: %+v want input=10 output=50 cacheRead=1 cacheWrite=12.50 cacheWrite1h=25", p)
 		}
 		if p.FastMultiplier != 2 {
 			t.Errorf("FastMultiplier=%v want 2", p.FastMultiplier)
 		}
 		if p.LongContextThreshold != 272_000 || p.LongContextInput != 20 || p.LongContextOutput != 75 ||
-			p.LongContextCacheRead != 2 || p.LongContextCacheCreation != 25 || p.LongContextCacheCreation1h != 25 {
-			t.Errorf("long-context fields: %+v want threshold=272000 input=20 output=75 (1.5x) cacheRead=2 cacheWrite=25/25", p)
+			p.LongContextCacheRead != 2 || p.LongContextCacheCreation != 25 || p.LongContextCacheCreation1h != 50 {
+			t.Errorf("long-context fields: %+v want threshold=272000 input=20 output=75 (1.5x) cacheRead=2 cacheWrite=25 cacheWrite1h=50", p)
 		}
 	})
 

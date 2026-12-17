@@ -58,18 +58,20 @@ func maybeServePprof(ctx context.Context, addr string, out, errOut io.Writer) {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		fmt.Fprintf(errOut, "pprof disabled - cannot listen on %s: %v\n", addr, err)
-		return
-	}
-	fmt.Fprintf(out, "  (diagnostic) pprof → http://%s/debug/pprof/ - armed via %s\n", addr, pprofEnvVar)
-
+	// L-495: bound through the daemon's listener seam, in the background:
+	// a daemon that replaces another one waits there for this port without
+	// holding up the proxy and the dashboard (daemon_listeners.go).
 	go func() {
-		<-ctx.Done()
-		_ = srv.Close()
-	}()
-	go func() {
+		ln, err := processDaemonListeners.listen(ctx, "pprof", func() (net.Listener, error) { return net.Listen("tcp", addr) })
+		if err != nil {
+			fmt.Fprintf(errOut, "pprof disabled - cannot listen on %s: %v\n", addr, err)
+			return
+		}
+		fmt.Fprintf(out, "  (diagnostic) pprof → http://%s/debug/pprof/ - armed via %s\n", addr, pprofEnvVar)
+		go func() {
+			<-ctx.Done()
+			_ = srv.Close()
+		}()
 		if serr := srv.Serve(ln); serr != nil && serr != http.ErrServerClosed {
 			fmt.Fprintf(errOut, "pprof server exited: %v\n", serr)
 		}

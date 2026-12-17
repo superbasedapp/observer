@@ -16,6 +16,14 @@ instrumentor the example uses loads, and one synthetic trace with fixed usage
 goes through ingest and verify.py. No provider is contacted (not even the
 model-list probe) and provider keys are not passed to the canary.
 
+With an org in the run, one more row checks SDK logs and runtime metrics on
+sdk-direct/python (run_logs_metrics; --skip-logs-metrics leaves it out): the
+canary logs in its trace, logs an exception in its LLM span and exports the
+runtime series, and the org's log, exception and runtime reads are checked.
+Then app_metrics.py sends an app's own counter and histogram through a stock
+OpenTelemetry meter provider (no SDK), and the Metrics page's reads are
+checked against what it recorded. It calls no provider, in a live run either.
+
 Standard library only. Keys come from OPENAI_API_KEY / ANTHROPIC_API_KEY in the
 environment; they are passed to an example process and to the provider host,
 and nowhere else: never printed, never written (every log and the report go
@@ -97,7 +105,9 @@ PROVIDERS = {
 # superbased_sdk extras per framework (sdk/python/pyproject.toml).
 PY_EXTRAS = {
     "openai": "openai", "anthropic": "anthropic", "langgraph": "langgraph", "openai-agents": "openai-agents",
-    "llama-index": "llama-index", "pydantic-ai": "pydantic-ai", "crewai": "crewai,openai", "sdk-direct": "",
+    "llama-index": "llama-index", "pydantic-ai": "pydantic-ai", "crewai": "crewai,openai",
+    # apm: the runtime-metrics add-on, for the logs-and-metrics scenario (run_logs_metrics).
+    "sdk-direct": "apm",
 }
 
 
@@ -327,6 +337,16 @@ def verify_args_from_sh(example: Example) -> list[str]:
     return []
 
 
+def canary_verify_args(example: Example) -> list[str]:
+    """verify.py's flags for a canary's trace: the example's own, with one
+    LLM span at the run's model and list price."""
+    prov = PROVIDERS[example.provider]
+    args = verify_args_from_sh(example)
+    for flag in ("--llm-spans", "--ignore-span", "--model", "--price"):
+        args = strip_flag(args, flag)
+    return args + ["--llm-spans", "1", "--model", prov["model"], "--price", ",".join(str(x) for x in prov["rates"])]
+
+
 def strip_flag(args: list[str], flag: str) -> list[str]:
     out, skip = [], False
     for a in args:
@@ -427,6 +447,7 @@ class Machine:
         self.signed_in = False
         self.sign_in_note = ""
         self.sdk_key = ""
+        self.bound_service = ""  # the app the machine's own key is bound to ("" = none)
 
     def env(self) -> dict:
         env = base_env()
@@ -638,6 +659,11 @@ enabled = true
 listen = "127.0.0.1:{gw}"
 grpc_listen = "127.0.0.1:{gwgrpc}"
 
+# The org's admission policy (ORG_ADMISSION_POLICY) is published signed, so an
+# online admit() gets the org's own verdict (finding AE-2).
+[policy]
+signing_key_path = "{dir}/policy-signing.pem"
+
 # The embedded durable log provisions its whole size up front and refuses to
 # start when the work directory's disk has less free space (the 10 GiB default
 # on a box whose /tmp is a small tmpfs). A throwaway org writes a few MB.
@@ -648,6 +674,16 @@ max_bytes_gb = 1
 ORG_ADMIN = "e2e-admin@example.com"
 ORG_DEV = "e2e-dev@example.com"
 ORG_WORKSPACE = "e2e-l2"
+
+# The org's admission policy (finding AE-2): the same denied topic as the
+# machine's (turn 3 and ADMIT_PROBE), under its own criterion id, so a verdict
+# that names it can only have come from the org.
+ORG_CRITERION = "org-topics"
+ORG_ADMISSION_POLICY = {
+    "mode": "enforce",
+    "criteria": [{"id": ORG_CRITERION, "type": "denied_topics", "topics": ["competitor pricing"],
+                  "decision": "deny", "severity": "high"}],
+}
 
 
 class Org:
@@ -664,6 +700,8 @@ class Org:
         self.proc: subprocess.Popen | None = None
         self.logs = work / "logs"
         self.credential = ""
+        self.sa = ""
+        self.bound_keys: dict = {}
         self.opener = None
 
     def env(self) -> dict:
@@ -697,20 +735,46 @@ class Org:
             if code != 0:
                 raise SetupError(f"observer-org {' '.join(args[:2])} failed; see logs/org-cli.log")
         code, out = self.cli("new-service-account", "--name", "planea-e2e")
-        sa = field(out, "sa_id")
-        if code != 0 or not sa:
+        self.sa = field(out, "sa_id")
+        if code != 0 or not self.sa:
             raise SetupError("observer-org new-service-account printed no sa_id; see logs/org-cli.log")
-        code, out = self.cli("new-ingest-credential", "--sa-id", sa, "--workspace-id", ORG_WORKSPACE,
-                             "--signals", "traces", "--sdk-scopes", "admit,sdk:read,sdk:write,sdk:eval")
-        self.credential = field(out, "credential")
-        if code != 0 or "." not in self.credential:
-            raise SetupError("observer-org new-ingest-credential printed no credential; see logs/org-cli.log")
-        add_secret(self.credential)
+        self.credential = self._mint_key()
         self._admin_session()
+        self._publish_admission()
         for ws in (ORG_WORKSPACE, "default"):  # default: the workspace sign-in keys land in (L-23)
             self._capture_policy(ws)
         for prov in PROVIDERS.values():
             self._price(prov["model"], prov["rates"])
+
+    def _mint_key(self, service: str = "") -> str:
+        """An ingest credential on the run's service account; bound to service
+        (its one allowed resource) when named, unbound otherwise."""
+        args = ["new-ingest-credential", "--sa-id", self.sa, "--workspace-id", ORG_WORKSPACE,
+                "--signals", "traces,logs,metrics", "--sdk-scopes", "admit,sdk:read,sdk:write,sdk:eval"]
+        if service:
+            args += ["--resources", service]
+        code, out = self.cli(*args)
+        cred = field(out, "credential")
+        if code != 0 or "." not in cred:
+            raise SetupError("observer-org new-ingest-credential printed no credential; see logs/org-cli.log")
+        add_secret(cred)
+        return cred
+
+    def bound_key(self, service: str) -> str:
+        """The run's key bound to service (finding AE-2): an org created today
+        requires bound keys, so an unbound key's admit() is refused
+        key_not_bound. One per service, minted on first use."""
+        if service not in self.bound_keys:
+            self.bound_keys[service] = self._mint_key(service)
+        return self.bound_keys[service]
+
+    def _publish_admission(self) -> None:
+        """Publish ORG_ADMISSION_POLICY, so an online admit() has a verdict to
+        get (finding AE-2)."""
+        code, body = self.api("POST", "/api/org/policy-resource/admission.input/publish",
+                              {"body": ORG_ADMISSION_POLICY, "description": "planea-e2e: online admission check"})
+        if code not in (200, 201):
+            raise SetupError(f"org: publishing the admission policy: HTTP {code} {body[:200]}")
 
     def _admin_session(self) -> None:
         jar = cookiejar.CookieJar()
@@ -767,37 +831,67 @@ class Org:
         if code != 0:
             machine.sign_in_note = f"observer sdk sign-in failed (exit {code}); see logs/machine-cli.log"
             return
-        code, out = machine.cli("sdk", "status", "--json")
-        try:
-            online = json.loads(out[out.index("{"):]).get("online") or {}
-        except (ValueError, AttributeError):
-            online = {}
-        # The sign-in key reads back only its own workspace's traces, so the
-        # org checks of a signed-in run use it (never printed: add_secret).
-        cred = online.get("credential_file") or ""
-        try:
-            machine.sdk_key = Path(cred).read_text().splitlines()[0].strip() if cred else ""
-        except OSError:
-            machine.sdk_key = ""
-        add_secret(machine.sdk_key)
-        machine.signed_in = code == 0 and bool(machine.sdk_key)
+        online = read_machine_key(machine)
+        machine.signed_in = bool(machine.sdk_key)
         machine.sign_in_note = (f"signed in (enrolled as a developer, `observer sdk sign-in`; key workspace "
                                 f"`{online.get('workspace_id')}`, capture level `{online.get('capture_level')}`)"
                                 if machine.signed_in else "sdk status showed no SDK key after sign-in")
+
+    def bind_machine(self, machine: Machine, app: str) -> str:
+        """Sign the machine in again with `observer sdk sign-in --app <app>`
+        ("" = a key bound to no app), the way a developer binds their own key
+        (finding AE-2). Returns why it failed, "" on success."""
+        code, out = machine.cli("sdk", "sign-in", "--app", app, timeout=120, input_text="")
+        if code != 0:
+            return f"observer sdk sign-in --app {app!r} failed (exit {code}); see logs/machine-cli.log"
+        online = read_machine_key(machine)
+        if not machine.sdk_key:
+            return "sdk status showed no SDK key after sign-in --app"
+        got = online.get("bound_service") or ""
+        if got != app.lower():
+            return f"the machine's key is bound to {got!r} after sign-in --app {app!r}"
+        return ""
 
     def stop(self) -> None:
         stop_proc(self.proc)
         self.proc = None
 
 
-def write_org_secrets(d: Path) -> None:
-    """The org config's session key, bearer signing key (Ed25519 PKCS#8) and SCIM token."""
-    seed = secrets.token_bytes(32)
-    # PKCS#8 for Ed25519: a fixed 16-byte prefix plus the 32-byte seed (RFC 8410).
-    der = bytes.fromhex("302e020100300506032b657004220420") + seed
+def read_machine_key(machine: Machine) -> dict:
+    """Read the machine's SDK key back after a sign-in: `observer sdk status
+    --json`'s online block, and the key from its credential file into
+    machine.sdk_key (never printed: add_secret) and machine.bound_service.
+    The sign-in key reads back only its own workspace's traces, so the org
+    checks of a signed-in run use it."""
+    code, out = machine.cli("sdk", "status", "--json")
+    try:
+        online = json.loads(out[out.index("{"):]).get("online") or {}
+    except (ValueError, AttributeError):
+        online = {}
+    cred = online.get("credential_file") or ""
+    try:
+        machine.sdk_key = Path(cred).read_text().splitlines()[0].strip() if code == 0 and cred else ""
+    except OSError:
+        machine.sdk_key = ""
+    add_secret(machine.sdk_key)
+    machine.bound_service = online.get("bound_service") or ""
+    return online
+
+
+def ed25519_pem() -> bytes:
+    """A fresh Ed25519 private key, PKCS#8 PEM."""
     import base64
-    pem = "-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(der).decode() + "\n-----END PRIVATE KEY-----\n"
-    for name, data in (("bearer.key", pem.encode()), ("session.key", secrets.token_bytes(32)),
+    # PKCS#8 for Ed25519: a fixed 16-byte prefix plus the 32-byte seed (RFC 8410).
+    der = bytes.fromhex("302e020100300506032b657004220420") + secrets.token_bytes(32)
+    return ("-----BEGIN PRIVATE KEY-----\n" + base64.b64encode(der).decode() + "\n-----END PRIVATE KEY-----\n").encode()
+
+
+def write_org_secrets(d: Path) -> None:
+    """The org config's session key, bearer signing key and policy signing key
+    (Ed25519 PKCS#8 each) and SCIM token."""
+    import base64
+    for name, data in (("bearer.key", ed25519_pem()), ("policy-signing.pem", ed25519_pem()),
+                       ("session.key", secrets.token_bytes(32)),
                        ("scim.token", base64.urlsafe_b64encode(secrets.token_bytes(24)).rstrip(b"="))):
         p = d / name
         p.write_bytes(data)
@@ -1256,12 +1350,81 @@ def parse_checks(out: str, target: str) -> list:
     return checks
 
 
-def org_read_key(dest: str, machine: Machine, org: Org) -> str:
+def org_admission_case(ex: Example, dest: str) -> bool:
+    """Whether the case's admit() goes to the org (finding AE-2): the
+    sdk-direct examples on online and both, unless the example pins local."""
+    return ex.special == "sdk-direct" and dest in ("online", "both") and not ex.machine_only
+
+
+def case_service(ex: Example, dest: str) -> str:
+    """The case's service.name (SUPERBASED_SERVICE_NAME)."""
+    return f"e2e-{ex.path.replace('/', '-')}-{dest}"
+
+
+def case_org_key(ex: Example, dest: str, org: Org) -> str:
+    """The org key a case exports with when it carries one: bound to the case's
+    app when its admit() goes to the org (an org created today refuses an
+    unbound key's checks, key_not_bound), else the run's unbound workspace key."""
+    if org_admission_case(ex, dest):
+        return org.bound_key(case_service(ex, dest))
+    return org.credential
+
+
+def machine_app_for(ex: Example, dest: str, machine: Machine) -> str:
+    """The app the signed-in machine's own key must be bound to for this case:
+    the case's app when its admit() goes to the org through the machine's key
+    (both), else none (every other app on the machine must still be able to
+    send with it)."""
+    if dest == "both" and machine.signed_in and org_admission_case(ex, dest):
+        return case_service(ex, dest)
+    return ""
+
+
+def org_read_key(ex: Example, dest: str, machine: Machine, org: Org) -> str:
     """The key verify.py reads the org with: the one the run exported with
     (keys read back only their own workspace's traces)."""
     if dest == "both" and machine.signed_in:
         return machine.sdk_key
-    return org.credential
+    return case_org_key(ex, dest, org)
+
+
+# The verdict's degraded values that mean the check decided without asking a
+# judge (internal/obs/admission's intended short-cuts, docs/sdk/admit.md "When
+# the check cannot decide"): a decision, not a failure.
+DECIDED_WITHOUT_JUDGE = ("", "prefiltered", "secret-gate", "cache", "budget-gate", "empty-text")
+
+
+def undecided(v: dict) -> bool:
+    """Whether a verdict record is a check that could not decide."""
+    return (v.get("degraded") or "") not in DECIDED_WITHOUT_JUDGE
+
+
+def org_admission_checks(rec: dict, mode: str) -> list:
+    """The online admission check (finding AE-2): an admit() whose route is
+    the org must get the org's own verdict on the denied topic. A refusal of
+    the key (key_not_bound), a check that failed open or closed, no check at
+    all, or a verdict the machine made (its criterion) is a failed check."""
+    verdicts = rec.get("verdicts") or []
+    if mode == "dry-run":
+        probe = [v for v in verdicts if v.get("probe")]
+        v = probe[0] if probe else {}
+        crit = v.get("criterion")
+        ok = (bool(v) and v.get("decision") == "deny" and v.get("allowed") is False and not undecided(v)
+              and (not crit or crit == ORG_CRITERION))  # unnamed: Go and Java say "", Python None
+        detail = (f"decision {v.get('decision')!r}, allowed {v.get('allowed')!r}, degraded {v.get('degraded')!r}, "
+                  f"criterion {crit!r}, http {v.get('http_status')!r}" if v else "no verdict recorded")
+        return [{"ok": ok, "target": "org",
+                 "what": f"org admission refused the denied topic with its own verdict ({detail})"}]
+    degraded = [v for v in verdicts if undecided(v)]
+    denied = [v for v in verdicts if v.get("turn") == 3 and v.get("decision") == "deny" and v.get("allowed") is False]
+    return [
+        {"ok": bool(verdicts) and not degraded, "target": "org",
+         "what": "every admit() got the org's verdict (none degraded"
+                 + (": " + ", ".join(f"turn {v.get('turn')} {v.get('degraded')}" for v in degraded) if degraded else "")
+                 + ")"},
+        {"ok": bool(denied) and not degraded, "target": "org",
+         "what": "org admission refused turn 3 (denied_topics, decision deny)"},
+    ]
 
 
 def stored_costs(trace_ids: list, machine: Machine | None, org: Org | None, check_machine: bool, check_org: bool,
@@ -1288,7 +1451,9 @@ def stored_costs(trace_ids: list, machine: Machine | None, org: Org | None, chec
 
 
 def case_env(ex: Example, dest: str, machine: Machine, org: Org | None, run_out: Path, run_id: str,
-             with_key: bool) -> tuple[dict, list]:
+             with_key: bool, org_key: str = "") -> tuple[dict, list]:
+    """The environment a case runs in. org_key, when given, is the org key it
+    exports with in place of case_org_key's (the logs-and-metrics scenario)."""
     env = machine.env()  # fake HOME: an SDK never finds a real ~/.observer key file
     notes = []
     env.update({
@@ -1296,7 +1461,7 @@ def case_env(ex: Example, dest: str, machine: Machine, org: Org | None, run_out:
         # L-01: with a destination set the SDK does not ask the machine for its
         # receiver; name it, so nothing ever goes to a real :4318.
         "SUPERBASED_OTLP_ENDPOINT": machine.otlp_url,
-        "SUPERBASED_SERVICE_NAME": f"e2e-{ex.path.replace('/', '-')}-{dest}",
+        "SUPERBASED_SERVICE_NAME": case_service(ex, dest),
         "RUN_ID": run_id, "RUN_OUT": str(run_out), "PYTHONUNBUFFERED": "1",
         "ANTHROPIC_OPEN_TELEMETRY": "false",
         # Set explicitly (P-27): an example that reads it (CrewAI) runs the
@@ -1307,12 +1472,17 @@ def case_env(ex: Example, dest: str, machine: Machine, org: Org | None, run_out:
         env["SUPERBASED_DESTINATION"] = "local"
     elif dest == "online":
         env.update({"SUPERBASED_DESTINATION": "online", "SUPERBASED_ORG_URL": org.gateway_url,
-                    "SUPERBASED_API_KEY": org.credential})
+                    "SUPERBASED_API_KEY": org_key or case_org_key(ex, dest, org)})
     elif dest == "both":
         if not machine.signed_in:  # signed in: no destination set, the machine's default (both) and its key
             env.update({"SUPERBASED_DESTINATION": "both", "SUPERBASED_ORG_URL": org.gateway_url,
-                        "SUPERBASED_API_KEY": org.credential})
+                        "SUPERBASED_API_KEY": org_key or case_org_key(ex, dest, org)})
             notes.append("both via an ingest credential (sign-in did not complete: " + machine.sign_in_note + ")")
+        elif org_admission_case(ex, dest):
+            # The machine's default destination (both) leaves admission
+            # unrouted (contract 2.7): name the route, so admit() asks the org
+            # with the machine's key, bound to this app (machine_app_for).
+            env["SUPERBASED_ADMISSION_ROUTE"] = "both"
     if with_key:
         k = PROVIDERS[ex.provider]["key_env"]
         env[k] = os.environ[k]
@@ -1388,6 +1558,269 @@ def crewai_org_checks(org, session_id: str, expect_tokens: int | None, wait_s: f
     return checks
 
 
+# ---------------------------------------------------------------- logs and metrics
+
+# The logs-and-metrics scenario (SDK phase 1; docs/planea-e2e-playbook.md "The
+# logs-and-metrics scenario"). One Python example's own environment runs the
+# canary with the collectors turned on through the environment, against the
+# org: an INFO log in the agent span, a logged exception in the LLM span and
+# the runtime series. No provider call in either mode: the LLM span is the
+# canary's synthetic one, so the scenario costs nothing and runs in a dry run.
+LOGS_METRICS_EXAMPLE = "sdk-direct/python"
+LOGS_METRICS_ENV = {"SUPERBASED_LOGS": "trace", "SUPERBASED_METRICS": "runtime",
+                    "SUPERBASED_METRICS_INTERVAL_MS": "10000"}
+# A gauge has a point after one sample. A counter (cpu.time, gc.count) needs
+# samples in two different minutes, so the scenario reports it as a note.
+LOGS_METRICS_GAUGES = ("memory.rss", "threads")
+LOGS_METRICS_WAIT_S = 30
+# The app's own metrics (app_metrics.py, docs/sdk/app-metrics.md): a stock
+# OpenTelemetry meter provider, no SDK, read back from the Metrics page's
+# routes. Its own app name, so the list holds exactly its two metrics.
+APP_METRICS_SCRIPT = "app_metrics.py"
+APP_METRICS_WAIT_S = 60
+
+
+def logs_metrics_plan(examples: list, destinations: list, skip: bool) -> tuple:
+    """(example, destination, "") the scenario runs on, or (None, "", why not)."""
+    if skip:
+        return None, "", "--skip-logs-metrics"
+    if not any(d in ("online", "both") for d in destinations):
+        return None, "", "no org in this run (logs and metrics go only to the org)"
+    ex = next((e for e in examples if e.path == LOGS_METRICS_EXAMPLE), None)
+    if ex is None:
+        return None, "", f"{LOGS_METRICS_EXAMPLE} is not in the selection"
+    # online: the runner's ingest credential, minted with every signal.
+    return ex, "online", ""
+
+
+def _org_poll(org, path: str, done, wait_s: float, sleep) -> tuple:
+    """GET path as the org admin until done(body) or wait_s passes: (HTTP code, body or {})."""
+    end = time.time() + wait_s
+    while True:
+        code, text = org.api("GET", path)
+        body = {}
+        if code == 200:
+            try:
+                body = json.loads(text) or {}
+            except ValueError:
+                body = {}
+        if (code == 200 and done(body)) or time.time() >= end:
+            return code, body
+        sleep(1)
+
+
+def logs_metrics_checks(org, rec: dict, service: str, wait_s: float = LOGS_METRICS_WAIT_S,
+                        sleep=time.sleep) -> tuple:
+    """The scenario's checks on the SDK's counters and the org's reads: the
+    trace's log records (an INFO on the agent span, the exception as an ERROR
+    on the LLM span), the exception groups and the runtime chart. Returns
+    (checks, notes)."""
+    checks, notes = [], []
+    diag = rec.get("diagnostics") or {}
+    lm = rec.get("logs_metrics") or {}
+    col = diag.get("collectors") or {}
+    checks.append({"ok": col.get("logs") == "on" and col.get("metrics") == "on", "target": "sdk",
+                   "what": f"collectors logs {col.get('logs')!r}, metrics {col.get('metrics')!r} (want 'on', 'on')"})
+    sent, lfail = diag.get("logs_exported") or 0, diag.get("logs_failed_exports") or 0
+    checks.append({"ok": sent >= 2 and not lfail, "target": "sdk",
+                   "what": f"SDK logs_exported = {sent} (want 2 or more), logs_failed_exports = {lfail}"})
+    mexp, mfail = diag.get("metrics_exports") or 0, diag.get("metrics_failed_exports") or 0
+    checks.append({"ok": mexp >= 1 and not mfail, "target": "sdk",
+                   "what": f"SDK metrics_exports = {mexp} (want 1 or more), metrics_failed_exports = {mfail}"})
+
+    tid = (rec.get("trace_ids") or [""])[0]
+    spans = lm.get("span_ids") or {}
+    logger, etype = lm.get("logger") or "", lm.get("exception_type") or ""
+    q = urllib.parse.urlencode({"trace_id": tid, "limit": 100})
+    code, body = _org_poll(org, f"/api/org/obs/logs?{q}", lambda b: len(b.get("records") or []) >= 2, wait_s, sleep)
+    recs = body.get("records") or []
+    info = next((x for x in recs if x.get("logger") == logger and x.get("severity") == "info"), None)
+    checks.append({"ok": bool(info) and bool(spans.get("agent")) and info.get("span_id") == spans.get("agent"),
+                   "target": "org",
+                   "what": f"the trace's INFO record from {logger} is on the agent span "
+                           f"(HTTP {code}, {len(recs)} record(s) in the trace)"})
+    exc = next((x for x in recs if x.get("exception_type") == etype), None)
+    checks.append({"ok": bool(exc) and exc.get("severity") == "error" and bool(spans.get("llm"))
+                   and exc.get("span_id") == spans.get("llm"), "target": "org",
+                   "what": f"the logged {etype} is an ERROR record on the LLM span, beside it in the trace"})
+
+    q = urllib.parse.urlencode({"service": service, "hours": 1})
+    code, body = _org_poll(org, f"/api/org/obs/logs/exceptions?{q}",
+                           lambda b: any(g.get("type") == etype for g in b.get("groups") or []), wait_s, sleep)
+    group = next((g for g in body.get("groups") or [] if g.get("type") == etype), None)
+    top = (group or {}).get("top_frame") or ""
+    checks.append({"ok": bool(group) and (group.get("count") or 0) >= 1 and lm.get("top_function", "?") in top,
+                   "target": "org",
+                   "what": f"exception group {etype} at {top or '(no frame)'} (HTTP {code}; want the frame "
+                           f"{lm.get('top_function')})"})
+
+    def points(b: dict) -> dict:
+        return {s.get("name"): len(s.get("points") or []) for s in b.get("series") or []}
+
+    q = urllib.parse.urlencode({"service": service, "hours": 1})
+    code, body = _org_poll(org, f"/api/org/obs/runtime?{q}",
+                           lambda b: all(points(b).get(g) for g in LOGS_METRICS_GAUGES), wait_s, sleep)
+    pts = points(body)
+    for g in LOGS_METRICS_GAUGES:
+        checks.append({"ok": bool(pts.get(g)), "target": "org",
+                       "what": f"runtime series {g}: {pts.get(g, 0)} point(s) (HTTP {code}, "
+                               f"{len(body.get('instances') or [])} instance(s))"})
+    rest = {k: v for k, v in pts.items() if k not in LOGS_METRICS_GAUGES}
+    if rest:
+        notes.append("other runtime series (a counter needs samples in two minutes): "
+                     + ", ".join(f"{k} {v}" for k, v in sorted(rest.items())))
+    return checks, notes
+
+
+def logs_metrics_env(ex: Example, dest: str, machine: Machine, org: Org, run_out: Path,
+                     run_id: str) -> tuple[dict, list]:
+    """The logs-and-metrics scenario's environment: the run's unbound workspace
+    key, never a case's bound one. Its service (e2e-logs-metrics-<run>) is no
+    case's app and it does no admit(), and the gateway refuses an export from
+    a service a bound key does not name. verify.py reads the org with the same
+    key."""
+    env, notes = case_env(ex, dest, machine, org, run_out, run_id, with_key=False, org_key=org.credential)
+    env.update(LOGS_METRICS_ENV)
+    return env, notes
+
+
+def app_metrics_env(base: dict, org: Org, key: str, service: str) -> dict:
+    """The environment app_metrics.py exports with: the stock OpenTelemetry
+    settings the Metrics page shows for plain OpenTelemetry."""
+    env = dict(base)
+    env.update({
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": org.gateway_url.rstrip("/") + "/v1/metrics",
+        "OTEL_EXPORTER_OTLP_METRICS_PROTOCOL": "http/protobuf",
+        "OTEL_EXPORTER_OTLP_METRICS_HEADERS": f"Authorization=Bearer%20{key}",
+        "OTEL_SERVICE_NAME": service,
+        "OTEL_RESOURCE_ATTRIBUTES": "service.instance.id=planea-e2e-1",
+    })
+    return env
+
+
+def app_metrics_checks(org, rec: dict, service: str, wait_s: float = APP_METRICS_WAIT_S,
+                       sleep=time.sleep) -> list:
+    """The Metrics page's reads for the app's own metrics: the list names the
+    counter and the histogram with their types, the counter's chart split by
+    its attribute adds up to what was recorded per value, and the
+    histogram's chart holds every observation and their sum."""
+    checks = []
+    exports = rec.get("exports") or []
+    checks.append({"ok": bool(exports) and all(e == "SUCCESS" for e in exports), "target": "app",
+                   "what": f"stock OpenTelemetry metric exports: {exports or 'none'} (want SUCCESS)"})
+    counter, hist = rec.get("counter") or "", rec.get("histogram") or ""
+    q = urllib.parse.urlencode({"service": service, "hours": 1})
+
+    def listed(b: dict) -> dict:
+        return {m.get("name"): m for m in b.get("metrics") or []}
+
+    code, body = _org_poll(org, f"/api/org/obs/metrics?{q}",
+                           lambda b: counter in listed(b) and hist in listed(b), wait_s, sleep)
+    ms = listed(body)
+    for name, typ in ((counter, "counter"), (hist, "histogram")):
+        got = (ms.get(name) or {}).get("type")
+        checks.append({"ok": got == typ, "target": "org",
+                       "what": f"Metrics list: {name} as {got or 'missing'} (want {typ}; HTTP {code}, "
+                               f"{len(ms)} metric(s))"})
+
+    def totals(b: dict) -> dict:
+        lines = (b.get("chart") or {}).get("lines") or []
+        return {ln.get("group"): sum(p.get("total") or 0 for p in ln.get("points") or []) for ln in lines}
+
+    want = {k: float(v) for k, v in (rec.get("counter_totals") or {}).items()}
+    if counter in ms:
+        cq = urllib.parse.urlencode({"service": service, "metric": ms[counter].get("id"), "hours": 1,
+                                     "split": rec.get("counter_attr") or ""})
+        code, body = _org_poll(org, f"/api/org/obs/metrics/chart?{cq}", lambda b: totals(b) == want, wait_s, sleep)
+        got = totals(body)
+        checks.append({"ok": bool(want) and got == want, "target": "org",
+                       "what": f"{counter} split by {rec.get('counter_attr')}: {got} (want {want}; HTTP {code})"})
+    if hist in ms:
+        hq = urllib.parse.urlencode({"service": service, "metric": ms[hist].get("id"), "hours": 1})
+        n = float(rec.get("histogram_count") or 0)
+        code, body = _org_poll(org, f"/api/org/obs/metrics/chart?{hq}",
+                               lambda b: sum(totals(b).values()) == n, wait_s, sleep)
+        pts = [p for ln in (body.get("chart") or {}).get("lines") or [] for p in ln.get("points") or []]
+        obs = sum(p.get("total") or 0 for p in pts)
+        total = sum((p.get("mean") or 0) * (p.get("total") or 0) for p in pts)
+        want_sum = float(rec.get("histogram_sum") or 0)
+        checks.append({"ok": n > 0 and obs == n and abs(total - want_sum) < 1e-6, "target": "org",
+                       "what": f"{hist}: {obs:g} observation(s) adding up to {total:g} "
+                               f"(want {n:g} adding up to {want_sum:g}; HTTP {code})"})
+    return checks
+
+
+def run_logs_metrics(ex: Example, dest: str, mode: str, machine: Machine, org: Org, work: Path,
+                     interp: dict, wait_s: float = LOGS_METRICS_WAIT_S) -> Result:
+    """The logs-and-metrics scenario on one Python example (logs_metrics_plan)."""
+    r = Result(f"{ex.path} (logs and metrics)", ex.framework, ex.provider, ex.lang, dest, mode)
+    r.notes.append("no provider call: the LLM span is the canary's synthetic one; logs and runtime metrics on "
+                   "through SUPERBASED_LOGS=trace and SUPERBASED_METRICS=runtime")
+    t0 = time.time()
+    case_dir = work / "runs" / "logs-metrics"
+    case_dir.mkdir(parents=True, exist_ok=True)
+    log_path = work / "logs" / "runs" / "logs-metrics.log"
+    r.log = str(log_path.relative_to(work))
+    run_out = case_dir / "run.json"
+    run_out.unlink(missing_ok=True)
+    handle = interp.get(ex.path)
+    if not handle:
+        r.status, r.reason = "fail", interp.get(ex.path + "#err", "environment not installed")
+        return r
+    run_id = f"{int(time.time())}{secrets.token_hex(2)}"
+    env, notes = logs_metrics_env(ex, dest, machine, org, run_out, run_id)
+    r.notes += notes
+    service = f"e2e-logs-metrics-{run_id}"
+    prov = PROVIDERS[ex.provider]
+    spec = {"targets": [], "service": service, "model": prov["model"], "provider": ex.provider, "out": str(run_out)}
+    cmd, cwd = _py_canary(ex, handle, case_dir, spec)  # the scenario is the Python canary's
+    code, _ = run(cmd + ["--logs-metrics"], cwd=cwd, env=env, timeout=300, log_path=log_path)
+    r.checks.append({"ok": code == 0, "target": "canary",
+                     "what": f"canary --logs-metrics exited {code} (an INFO log, a logged exception, metrics)"})
+    rec, why = read_run_record(run_out)
+    if rec is None:
+        r.status, r.reason = "fail", f"{why}; see {r.log}"
+        r.duration_s = round(time.time() - t0, 1)
+        return r
+    diag = rec.get("diagnostics") or {}
+    dcheck = destination_check(diag, dest)
+    if dcheck:
+        r.checks.append(dcheck)
+    failed, dropped = export_counters(diag)
+    r.checks.append({"ok": not failed and not dropped, "target": "sdk",
+                     "what": f"SDK failed_exports = {failed}, dropped_spans = {dropped}"})
+    # The trace and its LLM span on the org, as every case checks them.
+    vcode, vout = run([sys.executable, str(VERIFY), str(run_out), "--target", "org", "--org-url", org.gateway_url,
+                       *canary_verify_args(ex)], env=env, timeout=300, log_path=log_path)
+    r.checks += parse_checks(vout, "org")
+    r.checks.append({"ok": vcode == 0, "target": "org", "what": f"verify.py --target org exited {vcode}"})
+    checks, notes = logs_metrics_checks(org, rec, service, wait_s=wait_s)
+    r.checks += checks
+    r.notes += notes
+    # The app's own metrics, through a stock OpenTelemetry meter provider in
+    # the same virtualenv (no SDK), on the Metrics page's routes.
+    am_out = case_dir / "app-metrics.json"
+    am_out.unlink(missing_ok=True)
+    am_service = f"e2e-app-metrics-{run_id}"
+    # The run's unbound workspace key, as logs_metrics_env: this service is no
+    # bound key's app.
+    am_env = app_metrics_env(env, org, org.credential, am_service)
+    acode, _ = run([str(handle), str(HERE / APP_METRICS_SCRIPT), "--out", str(am_out)], cwd=case_dir, env=am_env,
+                   timeout=120, log_path=log_path)
+    r.checks.append({"ok": acode == 0, "target": "app",
+                     "what": f"{APP_METRICS_SCRIPT} exited {acode} (a counter and a histogram, stock OpenTelemetry)"})
+    am_rec, am_why = read_run_record(am_out)
+    if am_rec is None:
+        r.checks.append({"ok": False, "target": "app", "what": f"{APP_METRICS_SCRIPT}: {am_why}"})
+    else:
+        r.checks += app_metrics_checks(org, am_rec, am_service, wait_s=max(wait_s, APP_METRICS_WAIT_S))
+    r.status = "pass" if r.checks and all(c["ok"] for c in r.checks) else "fail"
+    if r.status == "fail":
+        r.reason = "; ".join(f"[{c['target']}] {c['what']}" for c in r.checks if not c["ok"])[:600]
+    r.duration_s = round(time.time() - t0, 1)
+    return r
+
+
 def charge(r: "Result", mode: str) -> float:
     """What a finished case counts against --max-spend (P-28): its estimated
     cost, or a worst-case amount when it left no usage record, plus a flat
@@ -1431,6 +1864,16 @@ def run_case(ex: Example, dest: str, mode: str, machine: Machine, org: Org | Non
         r.status = "fail"
         return r
 
+    if org and machine.signed_in and dest == "both":
+        # The machine holds one key: bound to this case's app when its admit()
+        # goes to the org, to none otherwise (finding AE-2).
+        want = machine_app_for(ex, dest, machine)
+        if machine.bound_service != want:
+            why = org.bind_machine(machine, want)
+            if why:
+                r.status, r.reason = "fail", why
+                r.duration_s = round(time.time() - t0, 1)
+                return r
     env, r.notes = case_env(ex, dest, machine, org, run_out, run_id, with_key=(mode == "live"))
     check_machine = dest in ("local", "both")
     check_org = dest in ("online", "both") and not ex.machine_only
@@ -1443,9 +1886,7 @@ def run_case(ex: Example, dest: str, mode: str, machine: Machine, org: Org | Non
 
     # ---- run the chatbot (live) or the canary (dry run)
     if mode == "dry-run":
-        vargs = strip_flag(strip_flag(vargs, "--llm-spans"), "--ignore-span") + ["--llm-spans", "1"]
-        vargs = strip_flag(vargs, "--model") + ["--model", prov["model"]]
-        vargs = strip_flag(vargs, "--price") + ["--price", ",".join(str(x) for x in prov["rates"])]
+        vargs = canary_verify_args(ex)
         spec = {"targets": list(ex.targets), "service": env["SUPERBASED_SERVICE_NAME"], "model": prov["model"],
                 "provider": ex.provider, "out": str(run_out),
                 "admit_probe": ADMIT_PROBE if ex.special == "sdk-direct" else ""}
@@ -1480,13 +1921,18 @@ def run_case(ex: Example, dest: str, mode: str, machine: Machine, org: Org | Non
             denied = [v for v in verdicts if v.get("turn") == 3 and not v.get("allowed")]
             r.checks.append({"ok": bool(denied), "target": "machine",
                              "what": "machine admission refused turn 3 (denied_topics, decision deny)"})
+        elif org_admission_case(ex, dest):
+            r.checks += org_admission_checks(rec, mode)
     for v in rec.get("verdicts") or []:
         if mode == "dry-run" and v.get("probe"):
             r.notes.append(f"admit({v['probe']!r}): {v.get('decision')} mode={v.get('mode')!r}"
+                           + (f" criterion={v.get('criterion')!r}" if v.get("criterion") else "")
                            + (f" degraded={v.get('degraded')!r}" if v.get("degraded") else ""))
             if dest == "local":
                 r.checks.append({"ok": v.get("allowed") is False, "target": "machine",
                                  "what": "machine admission refuses the denied topic (no judge, no provider call)"})
+    if mode == "dry-run" and org_admission_case(ex, dest):
+        r.checks += org_admission_checks(rec, mode)
     dcheck = destination_check(rec.get("diagnostics") or {}, dest)
     if dcheck:
         r.checks.append(dcheck)
@@ -1505,7 +1951,7 @@ def run_case(ex: Example, dest: str, mode: str, machine: Machine, org: Org | Non
         # The same flags as the machine check (verify.py's org target reads
         # every priced span; --ignore-span applies to the machine only).
         oargs = vargs
-        oenv = dict(venv_env, SUPERBASED_API_KEY=org_read_key(dest, machine, org))
+        oenv = dict(venv_env, SUPERBASED_API_KEY=org_read_key(ex, dest, machine, org))
         code, vout = run([sys.executable, str(VERIFY), str(run_out), "--target", "org", "--org-url", org.gateway_url,
                           *oargs], env=oenv, timeout=300, log_path=log_path)
         r.checks += parse_checks(vout, "org")
@@ -1522,7 +1968,7 @@ def run_case(ex: Example, dest: str, mode: str, machine: Machine, org: Org | Non
 
     # Dry runs too: the canary's synthetic usage is priced like a live call.
     r.stored_cost_usd = stored_costs(rec.get("trace_ids") or [], machine, org, check_machine, check_org,
-                                     org_read_key(dest, machine, org) if org else "")
+                                     org_read_key(ex, dest, machine, org) if org else "")
     r.status = "pass" if r.checks and all(c["ok"] for c in r.checks) else "fail"
     if r.status == "fail" and not r.reason:
         r.reason = "; ".join(f"[{c['target']}] {c['what']}" for c in r.checks if not c["ok"])[:600]
@@ -1693,17 +2139,6 @@ def required_tools(langs: list, prebuilt_bin: bool) -> list:
     return tools
 
 
-def real_homes() -> list:
-    """The account's real home directories ($HOME and the password database's)."""
-    homes = {os.path.expanduser("~")}
-    try:
-        import pwd
-        homes.add(pwd.getpwuid(os.getuid()).pw_dir)
-    except (ImportError, KeyError, AttributeError):
-        pass
-    return sorted(h for h in homes if h)
-
-
 def loopback_answers(port: int) -> bool:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=0.5):
@@ -1712,19 +2147,18 @@ def loopback_answers(port: int) -> bool:
         return False
 
 
-def host_refusals(examples: list, allow_live_host: bool, platform: str | None = None, homes: list | None = None,
-                  port_open=None) -> list:
+def host_refusals(examples: list, allow_live_host: bool, platform: str | None = None, port_open=None) -> list:
     """Why this host must not run the playbook (P-30), empty when it may.
 
     Always refused: a platform other than Linux or macOS (process groups, the
     fake HOME, `runuser`), and a node_modules the install would write into
     that is a symlink (`npm ci` deletes through it into another tree).
-    Refused unless --allow-live-host: a real ~/.observer/observer.db, or a
-    superbased answering on 127.0.0.1:8081 or :8820 (a developer's own
-    machine with a live install).
+    Refused unless --allow-live-host: a superbased answering on 127.0.0.1:8081
+    or :8820 (a developer's own machine with a live install). A database file
+    alone is no live daemon (AE-14): the runner never touches the real
+    ~/.observer, and a leftover file stops nothing.
     """
     platform = sys.platform if platform is None else platform
-    homes = real_homes() if homes is None else homes
     port_open = port_open or loopback_answers
     out = []
     if not (platform.startswith("linux") or platform == "darwin"):
@@ -1738,10 +2172,6 @@ def host_refusals(examples: list, allow_live_host: bool, platform: str | None = 
                     out.append(msg)
     if allow_live_host:
         return out
-    for h in homes:
-        db = Path(h) / ".observer" / "observer.db"
-        if db.exists():
-            out.append(f"{db} exists: this looks like a developer's own machine (pass --allow-live-host to run anyway)")
     for port in LIVE_HOST_PORTS:
         if port_open(port):
             out.append(f"127.0.0.1:{port} answers: a superbased looks live here (pass --allow-live-host to run anyway)")
@@ -1844,8 +2274,11 @@ def parse_args(argv: list) -> argparse.Namespace:
                    help="stop starting new live cases once the ESTIMATED spend reaches this many dollars (default "
                         "0.50); not a provider-side limit: set a project budget on the key too")
     p.add_argument("--allow-live-host", action="store_true",
-                   help="run even with a real ~/.observer/observer.db or a superbased answering on :8081/:8820 "
+                   help="run even with a superbased answering on :8081/:8820 "
                         "(never on Windows, never with a symlinked node_modules)")
+    p.add_argument("--skip-logs-metrics", action="store_true",
+                   help=f"do not run the logs-and-metrics scenario (it runs on {LOGS_METRICS_EXAMPLE} when the run "
+                        "has an org; no provider call)")
     p.add_argument("--print-tools", action="store_true", help=argparse.SUPPRESS)  # run.sh: the tools to check
     a = p.parse_args(argv)
     a.providers = [x.strip() for x in a.providers.split(",") if x.strip()]
@@ -1918,10 +2351,11 @@ def main(argv: list) -> int:
                 machine.restart()  # the daemon re-reads its SDK key and default destination
             meta["org"] = {"dashboard": org.dash_url, "gateway": org.gateway_url, "sign_in": machine.sign_in_note}
 
+        lm_ex, lm_dest, lm_why = logs_metrics_plan(examples, a.destinations, a.skip_logs_metrics)
         interp: dict = {}
         for ex in examples:
-            if a.dry_run is False and not providers[ex.provider]["usable"]:
-                continue  # no install for a provider that will be skipped anyway
+            if a.dry_run is False and not providers[ex.provider]["usable"] and ex is not lm_ex:
+                continue  # no install for a provider that will be skipped anyway (the scenario calls none)
             log(f"install {ex.path}")
             handle, err = LANGS[ex.lang].install(ex, cache, work / "logs")
             interp[ex.path], interp[ex.path + "#err"] = handle, err
@@ -1930,6 +2364,19 @@ def main(argv: list) -> int:
 
         run_cases(examples, a.destinations, mode, a.max_spend,
                   lambda ex, dest: run_case(ex, dest, mode, machine, org, work, interp, providers), results)
+        if lm_ex is None:
+            log(f"logs-and-metrics scenario not run: {lm_why}")
+        else:
+            log(f"scenario logs and metrics: {lm_ex.path} -> {lm_dest}")
+            try:
+                r = run_logs_metrics(lm_ex, lm_dest, mode, machine, org, work, interp)
+            except (SetupError, KeyboardInterrupt):
+                raise
+            except Exception as e:  # noqa: BLE001 - the scenario must not end the run
+                r = Result(f"{lm_ex.path} (logs and metrics)", lm_ex.framework, lm_ex.provider, lm_ex.lang, lm_dest,
+                           mode, status="fail", reason=f"runner error in the scenario: {type(e).__name__}: {e}")
+            log(f"  {r.status.upper()}{': ' + r.reason if r.reason else ''}")
+            results.append(r)
     except SetupError as e:
         log(f"SETUP FAILED: {e}")
         meta["setup_error"] = str(e)

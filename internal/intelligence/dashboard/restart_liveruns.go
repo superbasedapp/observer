@@ -25,6 +25,10 @@ const restartBodyLimit = 4 << 10
 // restartRequest is the optional POST body.
 type restartRequest struct {
 	LiveRuns string `json:"live_runs"`
+	// KeepRoutes is `observer restart --keep-routes`: the person accepts
+	// that the proxy routes stay on while the port changes hands, which
+	// waives a refusal that says so (dashapi.RestartSelfReport.Waivable).
+	KeepRoutes bool `json:"keep_routes"`
 }
 
 // readRestartRequest reads the optional body; an empty body is the plain

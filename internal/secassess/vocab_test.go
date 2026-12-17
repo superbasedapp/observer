@@ -2,6 +2,7 @@ package secassess
 
 import (
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -367,6 +368,48 @@ func TestValidItemID(t *testing.T) {
 	for in, want := range cases {
 		if got := ValidItemID(in); got != want {
 			t.Errorf("%q: %v, want %v", in, got, want)
+		}
+	}
+}
+
+// TestWSTGCWEIdsAreCurrent holds the CWE 4.21 fixes: the obsolete (CWE-16),
+// deprecated (CWE-613) and category-only (CWE-840) ids are gone from the
+// category table, their replacements and the access-control ids are in, and a
+// finding stored with an old id still reads as a well-formed id.
+func TestWSTGCWEIdsAreCurrent(t *testing.T) {
+	has := func(cat, cwe string) bool {
+		c, _ := WSTGCategoryByID(cat)
+		return slices.Contains(c.CWEFamilies, cwe)
+	}
+	for _, c := range WSTGCategories {
+		for _, old := range []string{"CWE-16", "CWE-613", "CWE-840"} {
+			if slices.Contains(c.CWEFamilies, old) {
+				t.Errorf("%s still lists %s", c.ID, old)
+			}
+		}
+	}
+	for _, w := range []struct{ cat, cwe string }{
+		{"CONF", "CWE-1188"},
+		{"CONF", "CWE-548"},
+		{"SESS", "CWE-1463"},
+		{"SESS", "CWE-1464"},
+		{"BUSL", "CWE-841"},
+		{"ATHN", "CWE-306"},
+		{"ATHZ", "CWE-639"},
+		{"ATHZ", "CWE-862"},
+		{"ATHZ", "CWE-863"},
+		{"APIT", "CWE-306"},
+		{"APIT", "CWE-639"},
+		{"APIT", "CWE-862"},
+		{"APIT", "CWE-863"},
+	} {
+		if !has(w.cat, w.cwe) {
+			t.Errorf("%s lacks %s", w.cat, w.cwe)
+		}
+	}
+	for _, id := range []string{"CWE-16", "CWE-613", "CWE-840", "CWE-1463"} {
+		if !ValidCWE(id) {
+			t.Errorf("%s no longer reads as a well-formed id, so a stored finding that cites it would not load", id)
 		}
 	}
 }

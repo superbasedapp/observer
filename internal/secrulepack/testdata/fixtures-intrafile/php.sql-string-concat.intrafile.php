@@ -19,6 +19,12 @@ function cleaned($value)
     return (int) $value;
 }
 
+// The helper keeps an identifier's characters only.
+function column_name($value)
+{
+    return preg_replace('/[^a-z_]/', '', $value);
+}
+
 function handler()
 {
     use_value($_GET['name']);
@@ -26,4 +32,6 @@ function handler()
     $rows = mysqli_query($GLOBALS['db'], "SELECT * FROM users WHERE name = '" . wanted() . "'");
     // ok: php.sql-string-concat
     $rows = mysqli_query($GLOBALS['db'], "SELECT * FROM users WHERE name = '" . cleaned($_GET['name']) . "'");
+    // ok: php.sql-string-concat
+    $rows = mysqli_query($GLOBALS['db'], 'SELECT ' . column_name($_GET['col']) . ' FROM users');
 }

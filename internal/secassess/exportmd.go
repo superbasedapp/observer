@@ -42,6 +42,28 @@ type ExportMeta struct {
 	// threat model; 0 reads as the defaults (MermaidOptions).
 	DiagramMaxNodes   int
 	DiagramLabelChars int
+	// LLMEdition is the OWASP LLM Top 10 edition year the run's ids are numbered
+	// by (the run's stamp; "" reads as 2025). Every OWASP LLM id in the export is
+	// shown with it.
+	LLMEdition string
+	// Standards is the run's technique view (TechniqueStatuses); nil when the
+	// kind has none.
+	Standards *StandardsView
+	// Replays are the replays in a clean box of the run's findings (lane A2),
+	// built by Observer from its own hash-chained record and already display
+	// redacted; nil when the run has none.
+	Replays []ReplayView
+	// Recording is the run's live recording (lane A3) as the screen shows it:
+	// the label, the counts and how each request of the agent's own log stands
+	// against it. nil for a kind that is not recorded.
+	Recording *RecordingView
+	// Maker is who made the run (Kind.Maker): the words of the document are the
+	// agent's or Observer's by it. The zero value reads as the agent.
+	Maker Maker
+	// SubAgents says the developer let the agent use its own sub-agents on this
+	// run (lane A7, step 2: the run's recorded choice). The document says so, in
+	// Observer's words, and says what the choice did not change.
+	SubAgents bool
 }
 
 // RenderMarkdown writes the Markdown report of a checked result: the
@@ -53,23 +75,27 @@ func RenderMarkdown(m ExportMeta, res Result) string {
 	var w mdWriter
 	contract := exportContract(res)
 	w.heading(1, mdTitle(m, contract))
+	tx := MakerTextOf(m.Maker)
 	mdProvenance(&w, m, CountRedactionMarkers(res), contract)
-	mdReading(&w, res)
-	mdValidation(&w, res.Report)
+	mdReading(&w, m.Maker, res)
+	mdValidation(&w, tx, res.Report)
 	if res.TM != nil {
 		mdThreatModel(&w, m, res)
 	}
 	if res.PT != nil {
-		mdPenTest(&w, res)
+		mdPenTest(&w, tx, res)
 	}
 	if res.LLMRT != nil {
-		mdLLMRT(&w, res.LLMRT)
+		mdLLMRT(&w, res.LLMRT, m.LLMEdition)
 	}
 	if res.TM == nil && res.PT == nil && res.LLMRT == nil {
 		w.heading(2, "Model")
 		w.para("No model was kept in this copy: the file was refused, or the model did not fit the stored copy. Only the validation report above is shown.")
 	}
-	mdLimits(&w, contract)
+	mdStandards(&w, m, res)
+	mdReplays(&w, m)
+	mdRecording(&w, m)
+	mdLimits(&w, contract, m.Maker)
 	return w.String()
 }
 
@@ -131,23 +157,22 @@ func mdProvenance(w *mdWriter, m ExportMeta, marked int, c Contract) {
 		when = "on " + m.ValidatedAt.UTC().Format("2006-01-02 15:04:05") + " UTC"
 	}
 	runner, byObserver := mdRunnerContracts[c]
+	tx := MakerTextOf(m.Maker)
 	var s string
 	if byObserver {
 		s = runner.Provenance(run, when, m.Anyway)
 	} else {
-		s = "Observer wrote this report from the checked copy of " + run + " that it kept. It is not the agent's own report: " +
-			"the agent's prose is not carried over, and each sentence of the agent's that appears below is marked as the agent's. " +
-			"It was validated " + when + "."
-		if m.Anyway {
-			s += " It was validated before the run ended, so the agent may not have finished writing the model."
-		}
+		s = tx.Provenance(run, when, m.Anyway)
 	}
 	w.para(s)
 	if validExportSHA(m.SourceSHA) {
 		w.para("The file that was checked has the fingerprint " + m.SourceSHA + ".")
 	}
 	w.para(redactionSentence(m, marked))
-	if !byObserver {
+	if m.SubAgents {
+		w.para(SubAgentsExportNote)
+	}
+	if !byObserver && tx.SharedLimit {
 		// The first shared limit is about the agent's file; a run Observer wrote
 		// itself reads its own limits at the end of the document.
 		w.para(limitText("l1"))
@@ -202,8 +227,8 @@ func redactionSentence(m ExportMeta, marked int) string {
 
 // mdReading writes what the result does and does not mean, and what the agent
 // covered, when the result has something to say about either.
-func mdReading(w *mdWriter, res Result) {
-	reading, coverage := CleanReading(res), CoverageLine(res)
+func mdReading(w *mdWriter, m Maker, res Result) {
+	reading, coverage := CleanReadingFor(res, m), CoverageLineFor(res, m)
 	if reading == "" && coverage == "" {
 		return
 	}
@@ -218,7 +243,7 @@ func mdReading(w *mdWriter, res Result) {
 
 // mdValidation writes the validation report: the state, what was read and
 // kept, how the references fared, and every issue.
-func mdValidation(w *mdWriter, rep Report) {
+func mdValidation(w *mdWriter, tx MakerText, rep Report) {
 	w.heading(2, "Validation")
 	state := "State: not stated."
 	if words, ok := validationStateWords[rep.State]; ok {
@@ -233,7 +258,7 @@ func mdValidation(w *mdWriter, rep Report) {
 	mdCounts(w, rep.Counts)
 	if _, byObserver := mdRunnerContracts[rep.Contract]; !byObserver {
 		// A run Observer wrote cites no file, so there is nothing to tally.
-		mdRefTally(w, rep.Refs)
+		mdRefTally(w, tx, rep.Refs)
 	}
 	mdRefCheck(w, rep.RefCheck)
 	mdIgnored(w, rep)
@@ -262,7 +287,7 @@ func mdCounts(w *mdWriter, counts map[string]Count) {
 
 // mdRefTally writes the references the agent cited, by what Observer found
 // when it looked at each.
-func mdRefTally(w *mdWriter, t RefTally) {
+func mdRefTally(w *mdWriter, tx MakerText, t RefTally) {
 	rows := []struct {
 		words string
 		n     int
@@ -274,7 +299,7 @@ func mdRefTally(w *mdWriter, t RefTally) {
 		{refStateWord(RefInvalid) + " (the reference is malformed)", t.Invalid},
 		{refStateWord(RefUnchecked), t.Unchecked},
 	}
-	w.para("The references the agent cited, by what Observer found when it looked at each:")
+	w.para(tx.RefTally)
 	for _, r := range rows {
 		w.bullet(0, r.words+": "+mdInt(r.n))
 	}
@@ -347,9 +372,9 @@ func mdIssues(w *mdWriter, rep Report) {
 
 // mdLimits writes the honest limits that apply to the contract, every row, in
 // the plan's order.
-func mdLimits(w *mdWriter, c Contract) {
+func mdLimits(w *mdWriter, c Contract, m Maker) {
 	w.heading(2, "What this does not tell you")
-	for _, l := range LimitsFor(c) {
+	for _, l := range LimitsForMaker(c, m) {
 		w.bullet(0, l.Text)
 	}
 	w.blank()
@@ -357,7 +382,10 @@ func mdLimits(w *mdWriter, c Contract) {
 
 // mdGenerator writes what the agent's file says about who wrote it, when it
 // says anything.
-func mdGenerator(w *mdWriter, g Generator, promptVersion string) {
+func mdGenerator(w *mdWriter, tx MakerText, g Generator, promptVersion string) {
+	if tx.Generator == "" {
+		return
+	}
 	var parts []string
 	if g.Tool != "" {
 		parts = append(parts, "tool "+mdText(g.Tool))
@@ -369,7 +397,17 @@ func mdGenerator(w *mdWriter, g Generator, promptVersion string) {
 		parts = append(parts, "prompt version "+mdText(promptVersion))
 	}
 	if len(parts) > 0 {
-		w.para("The agent's file names its generator as: " + strings.Join(parts, ", ") + ".")
+		w.para(tx.Generator + strings.Join(parts, ", ") + ".")
+	}
+}
+
+// mdModelUse writes what Observer's own record of the agent's requests says
+// about the models and effort of the run, and says plainly when the provider's
+// safeguards replaced the chosen model. It writes nothing when no record was
+// kept: the agent's own claim above stays the agent's.
+func mdModelUse(w *mdWriter, u *ModelUse) {
+	for _, l := range ModelUseLines(u) {
+		w.para(mdText(l))
 	}
 }
 
@@ -464,8 +502,8 @@ func mdBandOf(b Band, r Rating) Band {
 
 // mdRating says an item's rating: the agent's two numbers, and the band
 // Observer computed from them.
-func mdRating(r Rating, b Band, score int) string {
-	s := "likelihood " + mdInt(r.Likelihood) + ", impact " + mdInt(r.Impact) + " (the agent's ratings); "
+func mdRating(tx MakerText, r Rating, b Band, score int) string {
+	s := "likelihood " + mdInt(r.Likelihood) + ", impact " + mdInt(r.Impact) + tx.RatingTail
 	band := mdBandOf(b, r)
 	if band == "" {
 		return s + "no band, because the ratings are not both whole numbers from 1 to 5"
@@ -496,7 +534,7 @@ func mdBandCounts(bands []Band) string {
 }
 
 // mdBandNote is the sentence that says what a band is, said once per list.
-const mdBandNote = "A band is computed by Observer from the agent's likelihood and impact ratings, each from 1 to 5. It is an ordinal heuristic, not a probability and not a CVSS score."
+var mdBandNote = makerText[MakerAgent].BandNote
 
 // mdByScore returns the indexes 0..n-1 ordered by score, highest first, then by
 // id, then by position. The order is stable and deterministic.
@@ -517,11 +555,11 @@ func mdByScore(n int, score func(i int) int, id func(i int) string) []int {
 
 // mdAgentSection writes the agent's own open questions and limits under one
 // heading, and nothing at all when the agent wrote neither.
-func mdAgentSection(w *mdWriter, heading string, questions, limits []string) {
+func mdAgentSection(w *mdWriter, tx MakerText, heading string, questions, limits []string) {
 	if len(questions)+len(limits) == 0 {
 		return
 	}
 	w.heading(2, heading)
 	mdAgentList(w, "Open questions, as the agent wrote them:", questions)
-	mdAgentList(w, "Limits, as the agent wrote them:", limits)
+	mdAgentList(w, tx.LimitsLead, limits)
 }

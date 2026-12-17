@@ -5,13 +5,16 @@ package peerproc
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net/netip"
+	"os"
 	"strconv"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 
 	"github.com/marmutapp/superbased-observer/internal/callerid"
+	"github.com/marmutapp/superbased-observer/internal/dashauth"
 )
 
 const supported = true
@@ -170,3 +173,65 @@ func startToken(pid int) (string, bool) {
 
 // envMarker reads no other process's environment on this platform.
 func envMarker([]int, []string) (string, bool) { return "", false }
+
+// owner reads the process that owns the connection's client end from the
+// TCP owner table, then that process's token user. A process this account
+// cannot open or whose token it cannot query reads as unreadable, which
+// dashauth refuses on Windows (rule U4): the owner's own unelevated
+// processes are always readable, so such a process is another account's
+// or an elevated one.
+func owner(client, server netip.AddrPort) dashauth.Peer {
+	self := selfAccount()
+	if self.SID == "" {
+		return dashauth.Peer{Cause: dashauth.CauseUnreadable, Detail: "this daemon's own account could not be read"}
+	}
+	pid, ok := ownerPID(client, server)
+	if !ok {
+		return dashauth.Peer{Cause: dashauth.CauseGone, Detail: "the connection is not in the TCP owner table"}
+	}
+	if pid == 0 {
+		return dashauth.Peer{Cause: dashauth.CauseOwnerless, Detail: "the client end of the connection is owned by no process (it was closed after sending)"}
+	}
+	if int(pid) == os.Getpid() {
+		return dashauth.Peer{Owner: dashauth.OwnerSame, Account: self}
+	}
+	sid, err := processSID(pid)
+	if err != nil {
+		return dashauth.Peer{Cause: dashauth.CauseUnreadable, Detail: fmt.Sprintf("the account of process %d could not be read: %v", pid, err)}
+	}
+	acct := dashauth.SIDAccount(sid)
+	return dashauth.Peer{Owner: dashauth.Classify(acct, self), Account: acct}
+}
+
+// processSID is the SID of the user of pid's primary token.
+func processSID(pid uint32) (string, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	var tok windows.Token
+	if err := windows.OpenProcessToken(h, windows.TOKEN_QUERY, &tok); err != nil {
+		return "", err
+	}
+	defer func() { _ = tok.Close() }()
+	return tokenSID(tok)
+}
+
+// tokenSID is the SID of a token's user.
+func tokenSID(tok windows.Token) (string, error) {
+	u, err := tok.GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return u.User.Sid.String(), nil
+}
+
+// selfAccount is this process's token user ("" SID when unreadable).
+func selfAccount() dashauth.Account {
+	sid, err := tokenSID(windows.GetCurrentProcessToken())
+	if err != nil {
+		return dashauth.SIDAccount("")
+	}
+	return dashauth.SIDAccount(sid)
+}

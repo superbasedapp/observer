@@ -77,6 +77,16 @@ type References struct {
 	CWE   []string
 	OWASP []string
 	ATLAS []string
+	// HelpURL is the rule's own documentation page, from the engine's
+	// static rule metadata (an https link on the engine's own host, checked
+	// by the semantic adapter); "" when the rule names none. Node-local: the
+	// org wire reads only the three id lists.
+	HelpURL string `json:",omitempty"`
+}
+
+// Empty reports whether r carries nothing.
+func (r References) Empty() bool {
+	return len(r.CWE)+len(r.OWASP)+len(r.ATLAS) == 0 && r.HelpURL == ""
 }
 
 // Project identifies the project a finding belongs to (sections 4.5 and
@@ -129,6 +139,12 @@ type Lineage struct {
 	// carries it.
 	RunID string
 }
+
+// AssessmentPack is the rule pack of a finding the assessments' own import
+// recorded from a file Observer derived itself (sarifimport.Input.OwnWords):
+// its message is Observer's own title, and the findings store keeps the pack
+// beside it when a later run sees the finding again.
+const AssessmentPack = "observer-assessment"
 
 // UnknownRunID is the Lineage.RunID of box work whose run the host could
 // not confirm (a run id read from a ref name the box can write that no
@@ -185,6 +201,11 @@ type Finding struct {
 	// OrgKey is the org dedupe key, present only when the node holds the
 	// org's dedupe key; never built from the node-keyed HMAC.
 	OrgKey string
+	// ContextKey is the second identity (ContextKey, lane A6): a digest of
+	// the code around the flagged lines, set only by an import that read the
+	// file. It is a fallback the import matches a finding that moved by,
+	// never a lifecycle key, and node-local: never shipped.
+	ContextKey string
 	// Location ships only under shipsRawContent().
 	Location Location
 
@@ -234,3 +255,13 @@ type Finding struct {
 	// VerdictIDs are the guard events that referenced this finding.
 	VerdictIDs []string
 }
+
+// NoFixHint is the fix hint of a dependency finding whose advisories name
+// no fixed version yet: the one string the finding list counts and filters
+// "no fix available yet" by (HasNoFix), and that leaves the finding out of
+// the blocking set by default. It is a template, never engine text; a
+// rescan after a fix is published replaces it with the upgrade hint.
+const NoFixHint = "No fix available yet: no advisory for this package names a fixed version. There is nothing to upgrade to now; it stays listed so you can track it."
+
+// HasNoFix reports whether the finding says no fix is available yet.
+func (f Finding) HasNoFix() bool { return f.FixHint == NoFixHint }

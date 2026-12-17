@@ -39,10 +39,33 @@ func FromManifest(m content.Manifest) (ManifestPins, error) {
 		if u.Method != content.UpstreamCosignKeylessOnline || u.Identity != Identity(e.Version) || u.Issuer != Issuer {
 			return ManifestPins{}, fmt.Errorf("secengine.FromManifest: entry %q was not verified keyless online under %s", e.Name, Identity(e.Version))
 		}
-		out.Pins = append(out.Pins, Pin{Version: e.Version, OS: e.OS, Arch: e.Arch, Asset: e.Name, SHA256: strings.ToLower(e.SHA256), Status: PinPinned, Source: "manifest", SizeBytes: e.SizeBytes, ApproxBytes: e.SizeBytes})
+		out.Pins = append(out.Pins, manifestPin(e))
 	}
 	out.Revoked = RevocationsOf(m)
 	return out, nil
+}
+
+// manifestPin is a manifest entry as a pin. An archive entry's members are
+// known only from the compiled pin of the same archive digest (the entry
+// names the archive alone): an archive this build does not know keeps an
+// empty program, so its RunDigest matches nothing and a guided install
+// refuses it (BlockArchiveUnknown).
+func manifestPin(e content.Entry) Pin {
+	p := Pin{
+		Version: e.Version, OS: e.OS, Arch: e.Arch, Asset: e.Name, SHA256: strings.ToLower(e.SHA256), Status: PinPinned,
+		Source: "manifest", SizeBytes: e.SizeBytes, ApproxBytes: e.SizeBytes,
+	}
+	if v := ParseVersion(e.Version); v != nil && v[0] < 2 {
+		p.SelfExtracting = true
+	}
+	if strings.HasSuffix(strings.ToLower(e.Name), ".zip") {
+		p.Archive = ArchiveZip
+		if c, ok := compiledArchive(p.SHA256); ok {
+			p.Program, p.Companions = c.Program, append([]Member(nil), c.Companions...)
+			p.TreeBytes, p.TreeFiles = c.TreeBytes, c.TreeFiles
+		}
+	}
+	return p
 }
 
 // RevocationsOf returns the digests a manifest revokes, lowercased, whatever
@@ -126,38 +149,59 @@ type facts struct {
 	revoked       bool
 	manifestRows  []Pin
 	manifestMatch *Pin
+	// compiled is the platform's newest compiled pin (what a refusal
+	// names); compiledMatch the compiled pin whose program is the binary.
 	compiled      Pin
 	compiledOK    bool
+	compiledMatch *Pin
 }
 
 func derive(in Input) facts {
 	f := facts{in: in}
-	d := strings.ToLower(in.Digest)
+	d := strings.ToLower(strings.TrimSpace(in.Digest))
 	f.compiled, f.compiledOK = CompiledPin(in.GOOS, in.GOARCH)
+	for _, p := range compiledFor(in.GOOS, in.GOARCH) {
+		if p.Status == PinPinned && d != "" && p.RunDigest() == d {
+			f.compiledMatch = &p
+			break
+		}
+	}
+	var revoked []string
 	if in.Manifest != nil {
-		f.revoked = slices.ContainsFunc(in.Manifest.Revoked, func(r string) bool { return strings.EqualFold(strings.TrimSpace(r), d) })
+		revoked = in.Manifest.Revoked
 		for i, p := range in.Manifest.Pins {
 			if p.OS != in.GOOS || p.Arch != in.GOARCH {
 				continue
 			}
 			f.manifestRows = append(f.manifestRows, p)
-			if p.SHA256 == d && f.manifestMatch == nil {
+			if d != "" && p.RunDigest() == d && f.manifestMatch == nil {
 				f.manifestMatch = &in.Manifest.Pins[i]
 			}
+		}
+	}
+	// A revocation names the release asset: the binary itself, or the
+	// archive the binary came out of.
+	isRevoked := func(sum string) bool {
+		return sum != "" && slices.ContainsFunc(revoked, func(r string) bool { return strings.EqualFold(strings.TrimSpace(r), sum) })
+	}
+	f.revoked = isRevoked(d)
+	for _, m := range []*Pin{f.manifestMatch, f.compiledMatch} {
+		if m != nil && isRevoked(m.SHA256) {
+			f.revoked = true
 		}
 	}
 	return f
 }
 
 // verifiedHere reports whether a pin vouches for the digest: a manifest
-// entry, or the compiled pin of a platform the manifest does not list (a
+// entry, or a compiled pin of a platform the manifest does not list (a
 // manifest supersedes the compiled pins for the platforms it lists).
 func (f facts) verifiedHere() (Pin, string, bool) {
 	if f.manifestMatch != nil {
 		return *f.manifestMatch, DetailManifest, true
 	}
-	if len(f.manifestRows) == 0 && f.compiledOK && f.compiled.Status == PinPinned && f.compiled.SHA256 == strings.ToLower(f.in.Digest) {
-		return f.compiled, DetailCompiled, true
+	if len(f.manifestRows) == 0 && f.compiledMatch != nil {
+		return *f.compiledMatch, DetailCompiled, true
 	}
 	return Pin{}, "", false
 }
@@ -263,6 +307,9 @@ func CompareVersions(a, b string) int {
 	return slices.Compare(pa, pb)
 }
 
-// Tested reports whether a version is the tested one; another readable
-// version at or above the minimum runs labelled "untested".
-func Tested(v string) bool { return CompareVersions(v, TestedVersion) == 0 }
+// Tested reports whether a version is one the driver was measured with
+// (TestedVersion, or PreviousVersion, which JSP-8 measured); another
+// readable version at or above the minimum runs labelled "untested".
+func Tested(v string) bool {
+	return CompareVersions(v, TestedVersion) == 0 || CompareVersions(v, PreviousVersion) == 0
+}

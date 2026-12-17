@@ -167,6 +167,19 @@ type SecurityAssessmentsConfig struct {
 	// the picker offers SecurityAssessmentsPaces, validation accepts 1 to 100.
 	// A policy ceiling. Default 5.
 	PentestPaceRPS int `toml:"pentest_pace_rps"`
+	// PentestSecondPass lets a penetration test that stops early keep going: when
+	// the agent finishes with time and requests left and test categories under the
+	// bar of logged requests (worked out from the run's own request budget and time
+	// box), Observer starts a second pass in the same terminal, aimed at those
+	// categories, inside the run's total time box and request budget (the second
+	// pass does not get a new allowance). On by default: a pen test that reaches
+	// the bar costs more model use, about 2 to 3 times what one that stopped after
+	// a few requests a category cost (an estimate), and the plan says so before
+	// the run starts. Off leaves the run as one pass, and a run
+	// that stopped early offers a Run a second pass button. The value in force
+	// when a run starts is the one it keeps. A local setting: it decides what
+	// this machine's own agent does with time it was already given. Default true.
+	PentestSecondPass bool `toml:"pentest_second_pass"`
 	// ProbeHelper writes the request helper (probe.py and its settings file
 	// probe.json) into the run folder of a penetration test or red team run
 	// before the agent starts. The agent sends its requests to the target
@@ -278,6 +291,79 @@ type SecurityAssessmentsConfig struct {
 	// [terminal.sandbox.hosted] still apply and may shorten it. The picker offers
 	// SecurityAssessmentsBoxMinutes, validation accepts 5 to 60. Default 15.
 	BoxScanMinutes int `toml:"box_scan_minutes"`
+
+	// The keys below belong to "Replay in a clean box" (lane A2): Observer
+	// starts a clean copy of the project's app in a bubblewrap box with no
+	// network and sends a finding's stored requests itself. Both are local
+	// settings: they bound the machine's own work and widen nothing.
+
+	// ReplayReadyWaitSeconds is how long a replay waits for the app in the box
+	// to answer before it reports the reason "app did not answer". The picker
+	// offers SecurityAssessmentsReplayReadyWaits, validation accepts 5 to 600.
+	// Default 90.
+	ReplayReadyWaitSeconds int `toml:"replay_ready_wait_seconds"`
+	// ReplayCopyMaxMiB caps the throwaway copy of the project a replay makes
+	// when this machine's bubblewrap cannot overlay it (bubblewrap older than
+	// 0.10). A project over the cap is refused with a plain reason; nothing is
+	// copied. The picker offers SecurityAssessmentsReplayCopyMiB, validation
+	// accepts 16 to 8192. Default 512.
+	ReplayCopyMaxMiB int `toml:"replay_copy_max_mib"`
+
+	// The keys below belong to the API access tests (lane A5): Observer sends
+	// plain HTTP requests to the developer's own app on this machine, with the
+	// test accounts the developer saved. All three are local settings that
+	// bound the machine's own work and widen nothing; findings are never capped.
+
+	// APIMaxRequests is the most requests one test sends. The picker offers
+	// SecurityAssessmentsAPIRequestBudgets, validation accepts 10 to 5000.
+	// Default 400. A test that reaches it ends with the words "request limit
+	// reached" and lists what it did not reach.
+	APIMaxRequests int `toml:"api_max_requests"`
+	// APITimeoutSeconds is the most time one request may take. The picker
+	// offers SecurityAssessmentsAPITimeouts, validation accepts 1 to 120.
+	// Default 10.
+	APITimeoutSeconds int `toml:"api_timeout_seconds"`
+	// APIMaxBodyKiB is the most of a response body the test keeps; a longer body
+	// is cut and the check that needed it says so. The picker offers
+	// SecurityAssessmentsAPIBodyKiB, validation accepts 16 to 8192. Default 256.
+	APIMaxBodyKiB int `toml:"api_max_body_kib"`
+
+	// The keys below belong to "Live recording" (lane A3): a pen test box is
+	// built inside a network space Observer owns, with a passive recorder of
+	// the app's loopback traffic that the box cannot reach. Both are local
+	// settings: they bound the machine's own work and widen nothing.
+
+	// Record turns the recording on or off for a pen test, red team exercise
+	// or retest. Default true: the recording is what lets a finding say that
+	// a request really went out, so a run that is not recorded is a choice
+	// someone made in Settings, never a silent default (a run with it off, a
+	// system that cannot record, or a box that cannot be recorded reads "Not
+	// recorded", which says nothing about whether the app has problems). With it
+	// off a run is built exactly as before.
+	Record bool `toml:"record"`
+	// RecordMaxMiB caps the recording's size on disk. A recording that reaches
+	// the cap keeps what it has, says so and drops later traffic (the run reads
+	// "Recording incomplete"). The picker offers SecurityAssessmentsRecordMiB,
+	// validation accepts 1 to 256. Default 32.
+	RecordMaxMiB int `toml:"record_max_mib"`
+
+	// The keys below belong to the "Due" reminder for repeat pen tests (lane
+	// A8, beta). The Due state is computed on every read from the last started
+	// pen test and the release tags; these three say which rules count. All
+	// three are local settings: they decide only what this dashboard shows, and
+	// nothing starts a run by itself.
+
+	// DueAfterRelease makes a project Due when a release tag newer than its
+	// last pen test is reachable from HEAD. Default true.
+	DueAfterRelease bool `toml:"due_after_release"`
+	// DueAfterDays makes a project Due when its last pen test is this many
+	// days old or older. 0 switches the rule off. The picker offers
+	// SecurityAssessmentsDueDays, validation accepts 0 to 3650. Default 30.
+	DueAfterDays int `toml:"due_after_days"`
+	// DueWithoutRun makes a project with no pen test yet show as Due ("no pen
+	// test yet"). Default false: a project with no pen test is never Due by
+	// release, and with this off it is not Due at all.
+	DueWithoutRun bool `toml:"due_without_run"`
 }
 
 // The [security.assessments] pickers.
@@ -329,6 +415,17 @@ var (
 	SecurityAssessmentsBoxIsolation   = []string{"container", "userspace_kernel", "hw_vm"}
 	SecurityAssessmentsBoxMinutes     = []int{5, 10, 15, 30, 45, 60}
 	SecurityAssessmentsBoxStepPresets = [][]string{{"sast", "secrets"}, {"sast"}}
+	// The replay pickers (lane A2).
+	SecurityAssessmentsReplayReadyWaits = []int{30, 60, 90, 120, 180, 300}
+	SecurityAssessmentsReplayCopyMiB    = []int{64, 128, 256, 512, 1024, 2048}
+	// The API access test pickers (lane A5).
+	SecurityAssessmentsAPIRequestBudgets = []int{100, 200, 400, 1000, 2500, 5000}
+	SecurityAssessmentsAPITimeouts       = []int{5, 10, 20, 30, 60, 120}
+	SecurityAssessmentsAPIBodyKiB        = []int{64, 256, 1024, 4096}
+	// The recording picker (lane A3).
+	SecurityAssessmentsRecordMiB = []int{8, 16, 32, 64, 128, 256}
+	// SecurityAssessmentsDueDays are the due_after_days picker values (0 is off).
+	SecurityAssessmentsDueDays = []int{0, 7, 14, 30, 60, 90, 180, 365}
 )
 
 // Bounds of relaxation_max_minutes at validation.
@@ -394,6 +491,30 @@ const (
 	// secassess.BoxMaxMinutes (pinned by a test in the dashboard package).
 	securityAssessmentsMinBoxMinutes = 5
 	securityAssessmentsMaxBoxMinutes = 60
+
+	// The replay ranges (lane A2).
+	securityAssessmentsMinReplayWait    = 5
+	securityAssessmentsMaxReplayWait    = 600
+	securityAssessmentsMinReplayCopyMiB = 16
+	securityAssessmentsMaxReplayCopyMiB = 8192
+
+	// The API access test ranges (lane A5).
+	securityAssessmentsMinAPIRequests = 10
+	securityAssessmentsMaxAPIRequests = 5000
+	securityAssessmentsMinAPITimeout  = 1
+	securityAssessmentsMaxAPITimeout  = 120
+	securityAssessmentsMinAPIBodyKiB  = 16
+	securityAssessmentsMaxAPIBodyKiB  = 8192
+
+	// The recording range (lane A3). The upper bound is also the largest file
+	// the run's side data reads back (secassesssvc.MaxRecordingMiB, pinned by a
+	// test in the dashboard package).
+	securityAssessmentsMinRecordMiB = 1
+	securityAssessmentsMaxRecordMiB = 256
+
+	// The due_after_days range (lane A8); 0 switches the days rule off.
+	securityAssessmentsMinDueDays = 0
+	securityAssessmentsMaxDueDays = 3650
 )
 
 // securityAssessmentsBoxStepIDs are the step ids box_steps may name (the
@@ -409,11 +530,15 @@ func DefaultSecurityAssessmentsConfig() SecurityAssessmentsConfig {
 		RerunDedup: true, ImportMinBand: "low", PromptSelfcheck: true, ReportValidationToOrg: true,
 		TMFrameworks: "all", TMMethodExtras: "both", PTCategories: "all",
 		RefMatchWindowLines: 5, ModelMaxMiB: 4, RefBudgetFiles: 500, RefBudgetMiB: 128, RefBudgetSeconds: 10,
-		Grounding: "full", WorkspaceSecretMode: "mask", PentestRequestBudget: 600, PentestPaceRPS: 5, ProbeHelper: true,
+		Grounding: "full", WorkspaceSecretMode: "mask", PentestRequestBudget: 600, PentestPaceRPS: 5, PentestSecondPass: true, ProbeHelper: true,
 		DisplayRedaction: true, DiagramMaxNodes: 60, DiagramLabelChars: 40,
 		LLMRTEnabled: false, LLMRTMaxRequests: 300, LLMRTPaceRPS: 2, LLMRTMaxOutputTokens: 256, LLMRTVariantsPerProbe: 2, LLMRTControls: true,
 		LLMRTAllowBilledUpstream: false, LLMRTAllowedHosts: []string{}, LLMRTRequestTimeoutSeconds: 60, LLMRTStopAfterErrors: 5,
 		BoxEnabled: false, BoxMinIsolation: "hw_vm", BoxSteps: []string{"sast", "secrets"}, BoxScanMinutes: 15,
+		ReplayReadyWaitSeconds: 90, ReplayCopyMaxMiB: 512,
+		APIMaxRequests: 400, APITimeoutSeconds: 10, APIMaxBodyKiB: 256,
+		Record: true, RecordMaxMiB: 32,
+		DueAfterRelease: true, DueAfterDays: 30, DueWithoutRun: false,
 	}
 }
 
@@ -469,6 +594,13 @@ func validateSecurityAssessments(c SecurityAssessmentsConfig) error {
 		{"llmrt_request_timeout_seconds", c.LLMRTRequestTimeoutSeconds, securityAssessmentsMinLLMRTTimeout, securityAssessmentsMaxLLMRTTimeout},
 		{"llmrt_stop_after_errors", c.LLMRTStopAfterErrors, securityAssessmentsMinLLMRTStopErrors, securityAssessmentsMaxLLMRTStopErrors},
 		{"box_scan_minutes", c.BoxScanMinutes, securityAssessmentsMinBoxMinutes, securityAssessmentsMaxBoxMinutes},
+		{"replay_ready_wait_seconds", c.ReplayReadyWaitSeconds, securityAssessmentsMinReplayWait, securityAssessmentsMaxReplayWait},
+		{"replay_copy_max_mib", c.ReplayCopyMaxMiB, securityAssessmentsMinReplayCopyMiB, securityAssessmentsMaxReplayCopyMiB},
+		{"api_max_requests", c.APIMaxRequests, securityAssessmentsMinAPIRequests, securityAssessmentsMaxAPIRequests},
+		{"api_timeout_seconds", c.APITimeoutSeconds, securityAssessmentsMinAPITimeout, securityAssessmentsMaxAPITimeout},
+		{"api_max_body_kib", c.APIMaxBodyKiB, securityAssessmentsMinAPIBodyKiB, securityAssessmentsMaxAPIBodyKiB},
+		{"record_max_mib", c.RecordMaxMiB, securityAssessmentsMinRecordMiB, securityAssessmentsMaxRecordMiB},
+		{"due_after_days", c.DueAfterDays, securityAssessmentsMinDueDays, securityAssessmentsMaxDueDays},
 	} {
 		if b.val < b.min || b.val > b.max {
 			return fmt.Errorf("config: security.assessments.%s %d not %d to %d", b.key, b.val, b.min, b.max)
@@ -574,6 +706,7 @@ func assessmentsSecuritySettings() []SecuritySetting {
 		{Key: "security.assessments.workspace_secret_mode", Class: SettingPolicy, Values: "off / warn / mask / refuse (an organization may pin refuse)", Default: "mask (where the sandbox can hide .env files; otherwise warn)", NodeHome: home},
 		{Key: "security.assessments.pentest_request_budget", Class: SettingPolicy, Values: "200 / 600 / 1200 / 2400 requests (a lowering pin is a ceiling)", Default: "600", NodeHome: home},
 		{Key: "security.assessments.pentest_pace_rps", Class: SettingPolicy, Values: "1 / 2 / 5 / 10 requests per second (a lowering pin is a ceiling)", Default: "5", NodeHome: home},
+		{Key: "security.assessments.pentest_second_pass", Class: SettingLocal, Values: "Off / On (local: On lets a penetration test that stops early keep going: Observer starts a second pass in the same box, aimed at the test categories under the bar of logged requests, inside the run's total time box and request budget; a pen test that reaches the bar costs an estimated 2 to 3 times what a short one did; Off leaves one pass and a run that stopped early offers Run a second pass)", Default: "On", NodeHome: home},
 		{Key: "security.assessments.probe_helper", Class: SettingPolicy, Values: "Off / On (an organization may pin Off, never On)", Default: "On (a request helper and its settings file are written into the run folder; the agent's requests go through it and are logged)", NodeHome: home},
 		{Key: "security.assessments.display_redaction", Class: SettingLocal, Values: "Off / On (local: it changes only what this dashboard shows)", Default: "On (secrets Observer recognises are hidden in the report and the model as shown; the files in the project are as the agent wrote them)", NodeHome: home},
 		{Key: "security.assessments.diagram_max_nodes", Class: SettingLocal, Values: "20 / 40 / 60 / 100 / 150 / 200 nodes (local: larger is the wider value)", Default: "60 (the data-flow diagram source draws at most 60 nodes; the rest are counted)", NodeHome: home},
@@ -592,5 +725,15 @@ func assessmentsSecuritySettings() []SecuritySetting {
 		{Key: "security.assessments.box_min_isolation", Class: SettingLocal, Values: "container / userspace_kernel / hw_vm (local: the weakest isolation a box may be read back as; a box that got less is deleted before any file is copied into it)", Default: "hw_vm", NodeHome: home},
 		{Key: "security.assessments.box_steps", Class: SettingLocal, Values: "sast and secrets / sast (local: the steps a run that names none runs)", Default: "sast and secrets", NodeHome: home},
 		{Key: "security.assessments.box_scan_minutes", Class: SettingLocal, Values: "5 / 10 / 15 / 30 / 45 / 60 minutes (local: the box lifetime a run asks for; the box-minute limits of Terminals > Settings > Hosted sandboxes still apply and may shorten it)", Default: "15", NodeHome: home},
+		{Key: "security.assessments.replay_ready_wait_seconds", Class: SettingLocal, Values: "30 / 60 / 90 / 120 / 180 / 300 seconds (local: how long a replay waits for the app in its fresh box to answer)", Default: "90", NodeHome: home},
+		{Key: "security.assessments.replay_copy_max_mib", Class: SettingLocal, Values: "64 / 128 / 256 / 512 / 1024 / 2048 MiB (local: the most a replay copies of your project into a throwaway folder when this machine's bubblewrap cannot overlay it; a larger project is refused with the reason)", Default: "512", NodeHome: home},
+		{Key: "security.assessments.api_max_requests", Class: SettingLocal, Values: "100 / 200 / 400 / 1000 / 2500 / 5000 (local: the most requests one API access test sends; a test that reaches it says so and lists what it did not reach)", Default: "400", NodeHome: home},
+		{Key: "security.assessments.api_timeout_seconds", Class: SettingLocal, Values: "5 / 10 / 20 / 30 / 60 / 120 seconds (local: the most time one request of an API access test may take)", Default: "10", NodeHome: home},
+		{Key: "security.assessments.api_max_body_kib", Class: SettingLocal, Values: "64 / 256 / 1024 / 4096 KiB (local: the most of an answer's body an API access test keeps; a longer body is cut and the check that needed it says so)", Default: "256", NodeHome: home},
+		{Key: "security.assessments.record", Class: SettingLocal, Values: "Off / On (local: On records the traffic a pen test, red team exercise or retest sends to your app, from outside the box, so a finding can say its request really went out; Off builds the box as before and the run reads Not recorded)", Default: "On (a run that is not recorded is one you chose in Settings, never a silent default)", NodeHome: home},
+		{Key: "security.assessments.record_max_mib", Class: SettingLocal, Values: "8 / 16 / 32 / 64 / 128 / 256 MiB (local: the most one run's recording takes on disk; past it the recording keeps what it has and the run reads Recording incomplete)", Default: "32", NodeHome: home},
+		{Key: "security.assessments.due_after_release", Class: SettingLocal, Values: "Off / On (local: On shows a project as Due when a release tag newer than its last pen test is reachable from its current commit; it only shows a reminder and starts nothing)", Default: "On", NodeHome: home},
+		{Key: "security.assessments.due_after_days", Class: SettingLocal, Values: "0 (off) / 7 / 14 / 30 / 60 / 90 / 180 / 365 days (local: a project is shown as Due when its last pen test is this old)", Default: "30", NodeHome: home},
+		{Key: "security.assessments.due_without_run", Class: SettingLocal, Values: "Off / On (local: On shows a project that has no pen test yet as Due)", Default: "Off (a project with no pen test is never shown as Due)", NodeHome: home},
 	}
 }

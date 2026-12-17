@@ -836,8 +836,8 @@ func unattendedTrustRefusal(out repoTrustOutcome, deps *repoTrustDeps, tool, msg
 	if deps.acceptRoot != "" {
 		root = deps.acceptRoot
 	}
-	return fmt.Errorf("observer %s: launch refused: repository trust: %s; this launch was started by Observer itself (the daemon or a benchmark run), with no terminal to ask in: review the items and accept them for %s with `observer security trust accept --all --dir %s` or in the dashboard's New Terminal dialog for that directory, then start it again",
-		tool, msg, root, quoteTrustDir(root))
+	return fmt.Errorf("observer %s: launch refused: repository trust: %s; this launch was started by Observer itself (the daemon or a benchmark run), with no terminal to ask in: review the items and accept them for %s with `observer security trust accept --all --dir %s` in your own terminal%s, then start it again",
+		tool, msg, root, quoteTrustDir(root), orOnDashboard("New Terminal dialog for that directory"))
 }
 
 // quoteTrustDir quotes a directory for a command line when it holds a

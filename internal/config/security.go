@@ -50,12 +50,18 @@ type SecurityConfig struct {
 	// Reach is [security.reach]: the reachability checks' caps (today the
 	// Go source check's, component security.reach.go).
 	Reach SecurityReachConfig `toml:"reach"`
+	// Surface is [security.surface]: the Domains check's limits (component
+	// security.surface, security_surface.go).
+	Surface SecuritySurfaceConfig `toml:"surface"`
 	// Assessments is [security.assessments]: what the agent-run security
 	// assessments may ask to lift for one run (plan section 13.3).
 	Assessments SecurityAssessmentsConfig `toml:"assessments"`
 	// Licenses is [security.licenses]: the project licence policy
 	// (component security.deps, security_licenses.go).
 	Licenses SecurityLicensesConfig `toml:"licenses"`
+	// UpgradeTrial is [security.upgrade_trial]: the limits of "Try this
+	// upgrade" (component security.deps, security_upgradetrial.go).
+	UpgradeTrial SecurityUpgradeTrialConfig `toml:"upgrade_trial"`
 	// CommitGateFloor is not a setting: the org floor require.commit_gate
 	// (managed only) writes "quick_scan" here through the floors' read seam
 	// (cmd/observer securityFloorsAppliedAt, lane SEC-P4 decision 9); the
@@ -633,9 +639,21 @@ func SecuritySettings() []SecuritySetting {
 		// The Go source check's caps (3b-src, security_reach.go): shown on the
 		// Scanners card's Go source check row, set in the settings editor or
 		// with `observer config set` (the developer's; R-165).
+		// Try this upgrade's limits (security gap closure S7,
+		// security_upgradetrial.go): the developer's, set in the settings
+		// editor or with `observer config set`; no picker on the card.
+		{Key: "security.upgrade_trial.step_timeout_seconds", Class: SettingLocal, Values: "0 (900) / 1 to 14400", Default: "0 (900 s per step)", NodeHome: "Code security > Findings"},
+		{Key: "security.upgrade_trial.output_tail_bytes", Class: SettingLocal, Values: "0 (16384) / 1 to 1048576", Default: "0 (16384)", NodeHome: "Code security > Findings"},
+		{Key: "security.upgrade_trial.diff_max_bytes", Class: SettingLocal, Values: "0 (262144) / 1 to 8388608", Default: "0 (262144)", NodeHome: "Code security > Findings"},
 		{Key: "security.reach.go.source_memory_mib", Class: SettingLocal, Values: "0 (12288) / 512 to 65536", Default: "0 (12288; GOMEMLIMIT at 90 %)", NodeHome: "Code security > Scanners"},
 		{Key: "security.reach.go.source_timeout_seconds", Class: SettingLocal, Values: "0 (1200) / 60 to 7200", Default: "0 (1200 s per go.mod)", NodeHome: "Code security > Scanners"},
 		{Key: "security.reach.go.source_max_modules", Class: SettingLocal, Values: "0 (16) / 1 to 64", Default: "0 (16 go.mod files)", NodeHome: "Code security > Scanners"},
+		// The Domains check's limits (security_surface.go): set in the
+		// settings editor or with `observer config set` (the developer's;
+		// R-165). The Infrastructure security page says when one stopped a
+		// run.
+		{Key: "security.surface.rate_per_second", Class: SettingLocal, Values: "0 (2) / 0.1 to 50", Default: "0 (2 requests a second per host)", NodeHome: "Infrastructure security > Domains"},
+		{Key: "security.surface.max_requests_per_host", Class: SettingLocal, Values: "0 (500) / 1 to 100000", Default: "0 (500 requests per host per run)", NodeHome: "Infrastructure security > Domains"},
 		{Key: "security.feedback.after_write", Class: SettingPolicy, Values: "On / Off", Default: "On (acts only while security.feedback is selected, which is off by default)", NodeHome: "Code security"},
 		// The one share key outside [security] (plan 6.5 "Share findings with
 		// the org", lane SEC-E2): local only, never raised remotely; a

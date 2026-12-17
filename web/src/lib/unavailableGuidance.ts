@@ -98,8 +98,8 @@ export const GUIDANCE: readonly Guidance[] = [
   {
     state: "key_not_bound",
     why: "This app's SDK key is not bound to an app.",
-    next: "Run SDK setup again to mint a key bound to this app, or bind the key on the organization's Apps & SDKs page.",
-    command: "superbased-sdk setup",
+    next: "Bind the key to this app: for your own key from observer sdk sign-in, run the command with the app's service.name (any member may); for a key from superbased-sdk setup, run setup again in the app; an admin can bind any key on the organization's Apps & SDKs page.",
+    command: "observer sdk sign-in --app <service.name>",
     link: "https://superbased.app/docs/sdk/quickstart-machine",
   },
   {

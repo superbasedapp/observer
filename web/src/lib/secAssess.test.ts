@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { HELP_REGISTRY } from "./help.ts";
 import { CODE_SECURITY_SETTINGS } from "./codeSecuritySettings.ts";
+import { defaultPickerProject, pickerProjects } from "./codeSecurity.ts";
 import {
+  ASSESS_SEVERAL_BETA,
+  ASSESS_SEVERAL_BETA_WORDS,
+  ASSESS_SUB_AGENTS_BETA,
+  ASSESS_SUB_AGENTS_LABEL,
+  assessSubAgentsRunLine,
+  assessAddressList,
+  assessConfirmWordsSeveral,
+  assessSeveralAddOutcome,
+  assessSeveralDirty,
+  ASSESS_MAIN_EMPTY,
   ASSESS_BACKEND_UNRECORDED,
   ASSESS_ENV_TOP_LEVEL,
   ASSESS_HELD_WORDS,
@@ -11,6 +22,7 @@ import {
   ASSESS_HELPER_HOLDS,
   ASSESS_HELPER_OFF,
   ASSESS_HELPER_ON,
+  ASSESS_HELPER_ON_SEVERAL,
   ASSESS_HELPER_OTHER_WAY,
   ASSESS_IMPORT_REASONS,
   ASSESS_LAUNCH_PATH,
@@ -53,9 +65,16 @@ import {
   assessImportable,
   assessLaunchBody,
   assessLaunchRefusal,
+  assessLaunchRefusalNote,
+  assessLaunchRefusalNotice,
+  assessRecordingNotice,
+  ASSESS_RUN_WITHOUT_RECORDING,
   assessModelLines,
   assessLimitsLines,
+  assessAgentHomePath,
   assessDefaultProject,
+  assessFolderSkip,
+  ASSESS_MAX_FOLDER_SKIPS,
   assessModeTone,
   assessNoteDraftFor,
   assessPlanNotice,
@@ -222,6 +241,52 @@ test("a confined kind narrows the picker and tells the dialog the server chooses
   assert.equal(task.projectRoot, "/home/u/api");
   assert.match(task.summary, /http:\/\/localhost:3000\//);
   assert.match(task.summary, /\.observer\/assessments\/20261114-ab12cd\//);
+});
+
+test("a box that cannot be recorded says so in the dialog and offers Run without recording", () => {
+  const why = "The recorder could not start on this machine: this machine does not allow a user namespace.";
+  const rec = { mode: "unavailable", code: "record_probe_failed", words: `Cannot be recorded here: ${why}`, choice: true, option: "Run without recording" };
+  const n = assessRecordingNotice(rec);
+  assert.ok(n);
+  assert.equal(n.text, `Cannot be recorded here: ${why}`);
+  assert.equal(n.fix, "record_probe_failed");
+  assert.deepEqual(n.choice, { field: ASSESS_RUN_WITHOUT_RECORDING, label: "Run without recording" });
+  assert.equal(ASSESS_RUN_WITHOUT_RECORDING, "run_without_recording");
+  // The task carries the notice and the reader of a late refusal.
+  const task = assessTaskFor(plan({ recording: rec }));
+  assert.equal(task.notice?.choice?.field, "run_without_recording");
+  assert.equal(task.refusalNotice, assessLaunchRefusalNotice);
+  // A run that starts unrecorded whatever the person chooses says so without a tick.
+  const fixed = assessRecordingNotice({ mode: "unavailable", code: "record_not_linux", words: "Not recorded: this machine is not Linux.", choice: false });
+  assert.equal(fixed?.choice, undefined);
+  assert.equal(fixed?.text, "Not recorded: this machine is not Linux.");
+  // A recorded run and one with the recording switched off say nothing here.
+  assert.equal(assessRecordingNotice({ mode: "on", words: "Observer records the traffic.", choice: false }), undefined);
+  assert.equal(assessRecordingNotice({ mode: "off", words: "Not recorded: the recording is switched off in the settings.", choice: false }), undefined);
+  assert.equal(assessRecordingNotice(undefined), undefined);
+  assert.equal(assessTaskFor(plan()).notice, undefined);
+});
+
+test("a launch refused at the machine because the box cannot be recorded reads as the notice and the choice", () => {
+  const body = JSON.stringify({
+    error: "Cannot be recorded here: The recorder could not start on this machine: x. To run the assessment without a recording, choose \"Run without recording\".",
+    code: "record_refused",
+    record_why: "The recorder could not start on this machine: x.",
+    record_code: "record_probe_failed",
+  });
+  const n = assessLaunchRefusalNotice({ status: 409, body });
+  assert.ok(n);
+  assert.equal(n.text, "Nothing was started. Cannot be recorded here: The recorder could not start on this machine: x.");
+  assert.equal(n.fix, "record_probe_failed");
+  assert.equal(n.choice?.label, "Run without recording");
+  // A refusal with no reason code falls back to the launch row's fix.
+  const bare = assessLaunchRefusalNotice({ status: 409, body: JSON.stringify({ error: "This box cannot be recorded.", code: "record_refused" }) });
+  assert.equal(bare?.fix, "launch_record_refused");
+  assert.match(bare?.text ?? "", /cannot be recorded/);
+  // Any other refusal is not this notice.
+  assert.equal(assessLaunchRefusalNotice({ status: 409, body: JSON.stringify({ error: "x", code: "brand_new" }) }), null);
+  assert.equal(assessLaunchRefusalNotice({ status: 500, body: "" }), null);
+  assert.equal(assessLaunchRefusalNotice(null), null);
 });
 
 test("a confined kind with no agent offers an empty picker, never every agent", () => {
@@ -904,7 +969,7 @@ test("the plan's settings in force name what the task asks for and what the impo
   assert.deepEqual(assessModelLines(undefined), []);
   assert.deepEqual(assessModelLines(null), []);
   const tm = assessModelLines(tmModel).map((l) => l.text);
-  assert.match(tm[0], /structured assessment\.json \(task version tm\.2\)/);
+  assert.match(tm[0], /structured assessment file \(task version tm\.2\)/);
   assert.ok(tm.some((l) => l === "Frameworks asked for: STRIDE, LINDDUN and the AI frameworks."), tm.join("\n"));
   assert.ok(tm.some((l) => l === "Abuse cases and attack trees: both are asked for."), tm.join("\n"));
   assert.ok(tm.some((l) => /told to check its own file/.test(l)));
@@ -951,7 +1016,7 @@ test("a launch refused because the task changed has its own words; any other ref
   assert.equal(assessLaunchRefusal(new Error("boom")), null);
   assert.equal(assessLaunchRefusal(null), null);
   // The task the dialog is opened with carries it.
-  assert.equal(assessTaskFor(plan()).refusalText, assessLaunchRefusal);
+  assert.equal(assessTaskFor(plan()).refusalText, assessLaunchRefusalNote);
 });
 
 // --- Review fixes: local reference credit, unchecked references, the run record ---
@@ -1272,7 +1337,7 @@ test("every button that can be refused turns the answer into words through the o
   const report = readFileSync(new URL("AssessReportDialog.tsx", dir), "utf8");
   assert.match(report, /assessReportError\(res\.status, body\)/);
   // The launch goes through the New terminal dialog's refusalText hook.
-  assert.equal(assessTaskFor(plan()).refusalText, assessLaunchRefusal);
+  assert.equal(assessTaskFor(plan()).refusalText, assessLaunchRefusalNote);
   // The card shows the recovery callout from the one words function, not a literal.
   const card = readFileSync(new URL("SecAssessCard.tsx", dir), "utf8");
   assert.match(card, /assessRunsUnreadableWords\(file\)/);
@@ -2084,6 +2149,12 @@ test("the plan's request helper: on lists the two files and the folder, the budg
     ASSESS_HELPER_ON,
     "Observer writes these two files into the run folder before the agent starts; the helper sends requests to the target address only, applies the pace and the request budget, and logs each request to probes.jsonl. The log is a file the agent can write.",
   );
+  // A pen test of several addresses says addresses, not address: the helper sends to every address of the run.
+  const several = assessHelperView(probeOn, true)!;
+  assert.equal(several.lead, ASSESS_HELPER_ON_SEVERAL);
+  assert.match(several.lead, /sends requests to the target addresses only/);
+  assert.doesNotMatch(several.lead, /target address only/);
+  assert.deepEqual(several.facts, v.facts, "only the lead changes");
   assert.deepEqual(v.files, ["probe.py", "probe.json"]);
   assert.equal(v.dir, ".observer/assessments/20261114-ab12cd");
   assert.deepEqual(v.facts, ["Request budget: 600 requests.", "Pace: at most 5 requests a second.", ASSESS_HELPER_OTHER_WAY]);
@@ -2160,9 +2231,9 @@ test("no sentence of the request helper's plan reads as a clearance or a confirm
 test("the plan dialog mounts the request helper's block from the plan, and the block has its help entry", () => {
   const dir = new URL("../components/secassess/", import.meta.url);
   const dialog = readFileSync(new URL("AssessPlanDialog.tsx", dir), "utf8");
-  assert.match(dialog, /\{data\.probe && <AssessRequestHelper probe=\{data\.probe\} \/>\}/);
+  assert.match(dialog, /\{data\.probe && <AssessRequestHelper probe=\{data\.probe\} several=\{assessSeveral\(data\)\} \/>\}/);
   const block = readFileSync(new URL("AssessRequestHelper.tsx", dir), "utf8");
-  assert.match(block, /assessHelperView\(probe\)/);
+  assert.match(block, /assessHelperView\(probe, several\)/);
   assert.match(block, /data-testid="assess-helper"/);
   assert.ok(block.includes("card.code_security_assess_probe"));
   assert.ok(HELP_REGISTRY.some((h) => h.id === "card.code_security_assess_probe"), "the entry is in the registry");
@@ -2276,12 +2347,11 @@ test("the launch bodies are the checked-in JSON the Go route tests post (UPDATE_
   assert.deepEqual(Object.keys(JSON.parse(got)), Object.keys(LAUNCH_BODY_FIXTURES));
 });
 
+// A project row with a real folder, the shape every Code security picker takes (a row with no folder is never one it opens on).
+const row = (h: string, over: Record<string, unknown> = {}) => ({ project_root_hash: h, root_path: `/home/u/code/${h}`, active: false, ...over });
+
 test("the plan dialog starts on the project assessed last, else the first active project, else the first", () => {
-  const options = [
-    { project_root_hash: "a", active: true },
-    { project_root_hash: "b", active: true },
-    { project_root_hash: "c", active: false },
-  ];
+  const options = [row("a", { active: true }), row("b", { active: true }), row("c")];
   const run = (project_root_hash: string, created_at: string) => ({ project_root_hash, created_at });
   // The newest run decides, whatever the order the list came in.
   assert.equal(assessDefaultProject(options, [run("a", "2026-11-14T10:00:00Z"), run("b", "2026-11-15T10:00:00Z"), run("c", "2026-11-13T10:00:00Z")])?.project_root_hash, "b");
@@ -2291,11 +2361,121 @@ test("the plan dialog starts on the project assessed last, else the first active
   // No run to go by: the first active project, else the first option.
   assert.equal(assessDefaultProject(options, [])?.project_root_hash, "a");
   assert.equal(assessDefaultProject(options, undefined)?.project_root_hash, "a");
-  assert.equal(assessDefaultProject([{ project_root_hash: "c", active: false }, { project_root_hash: "d", active: false }], [])?.project_root_hash, "c");
-  assert.equal(assessDefaultProject([{ project_root_hash: "c", active: false }, { project_root_hash: "d", active: true }], [])?.project_root_hash, "d");
+  assert.equal(assessDefaultProject([row("c"), row("d")], [])?.project_root_hash, "c");
+  assert.equal(assessDefaultProject([row("c"), row("d", { active: true })], [])?.project_root_hash, "d");
   // Stamps that cannot be read are ignored, never trusted.
   assert.equal(assessDefaultProject(options, [run("c", "not a date")])?.project_root_hash, "a");
   assert.equal(assessDefaultProject([], [run("a", "2026-11-14T10:00:00Z")]), undefined);
+  // Options with no real folder path: the first is the start (no picker opens on one with no folder).
+  assert.equal(assessDefaultProject([{ project_root_hash: "x", active: true }, { project_root_hash: "y", active: true }], [])?.project_root_hash, "x");
+});
+
+test("with no run to go by the picker starts on the active project with the newest session, the first by name on a tie", () => {
+  const a = row("a", { active: true, last_session_at: "2026-12-01T10:00:00Z" });
+  const b = row("b", { active: true, last_session_at: "2026-12-13T10:00:00Z" });
+  const c = row("c", { active: false, last_session_at: "2026-12-14T10:00:00Z" });
+  const d = row("d", { active: true });
+  // The newest session among the active ones; an idle project is not preferred to an active one.
+  assert.equal(assessDefaultProject([a, b, c, d], [])?.project_root_hash, "b");
+  // A project with no stamp never beats one with a stamp.
+  assert.equal(assessDefaultProject([d, a], [])?.project_root_hash, "a");
+  // No active project: the newest session among the others.
+  assert.equal(assessDefaultProject([{ ...a, active: false }, { ...c }], [])?.project_root_hash, "c");
+  // Nothing tells two apart: the name decides, not the order the list came in.
+  assert.equal(assessDefaultProject([row("z", { active: true }), row("m", { active: true })], [])?.project_root_hash, "m");
+  // A run still decides before any of that.
+  assert.equal(assessDefaultProject([a, b], [{ project_root_hash: "a", created_at: "2026-12-10T10:00:00Z" }])?.project_root_hash, "a");
+});
+
+const AGENT_HOME_ROWS: { name: string; root: string | undefined; home: boolean }[] = [
+  { name: "a tool's transcript folder under a Windows home", root: "C:\\Users\\dev\\.claude\\projects\\D--programsx-superbased-observer", home: true },
+  { name: "the same folder as a WSL path", root: "/home/dev/.claude/projects/-home-dev-code-app", home: true },
+  { name: "the same folder reached through /mnt", root: "/mnt/c/Users/dev/.claude/projects/-app", home: true },
+  { name: "the case of the folder names does not matter", root: "C:\\Users\\dev\\.Claude\\Projects\\x", home: true },
+  { name: "another tool's own folder", root: "/home/dev/.codex/sessions/2026/12/14", home: true },
+  { name: "a repository on a Windows drive", root: "D:\\programsx\\superbased-observer", home: false },
+  { name: "a repository in a WSL home", root: "/home/dev/code/superbased-observer", home: false },
+  { name: "a repository that is itself named for a tool is not a tool's folder", root: "/home/dev/code/claude-projects", home: false },
+  { name: "a checkout under a repository's .claude/worktrees is code", root: "/home/dev/code/app/.claude/worktrees/feature-x", home: false },
+  { name: "a tool's folder name inside a longer name is not the folder", root: "/home/dev/code/not.codex/app", home: false },
+  { name: "no root is no folder", root: undefined, home: false },
+  { name: "an empty root is no folder", root: "", home: false },
+];
+for (const row of AGENT_HOME_ROWS) {
+  test(`agent-home path: ${row.name}`, () => {
+    assert.equal(assessAgentHomePath(row.root), row.home);
+  });
+}
+
+test("the picker starts on the project every Code security picker opens on, and not on a tool's record folder (code security audit, live check)", () => {
+  const scannedRun = [{ outcome: "clean" }];
+  const transcripts = row("t", { root_path: "/home/dev/.claude/projects/-home-dev-code-app", active: true, last_session_at: "2026-12-14T10:00:00Z", last_scan_at: "2026-12-14T10:00:00Z", runs: scannedRun });
+  const app = row("app", { active: true, last_session_at: "2026-12-12T10:00:00Z", last_scan_at: "2026-12-12T11:00:00Z", runs: scannedRun });
+  const scratch = row("scratch", { active: true, last_session_at: "2026-12-13T10:00:00Z" });
+  const old = (h: string, at: string) => row(h, { last_session_at: at, last_scan_at: "2026-12-01T10:00:00Z", runs: scannedRun });
+  // The record folder is newest, active and scanned, and is still not where the picker starts.
+  assert.equal(assessDefaultProject([transcripts, app], [])?.project_root_hash, "app");
+  assert.equal(assessDefaultProject([app, transcripts], [])?.project_root_hash, "app");
+  // A scan (a run that came back clean or with findings) beats a newer active project that was never scanned; a run that read nothing is no scan.
+  assert.equal(assessDefaultProject([scratch, app], [])?.project_root_hash, "app");
+  assert.equal(assessDefaultProject([scratch, { ...app, last_scan_at: undefined, runs: [{ outcome: "unknown" }] }], [])?.project_root_hash, "scratch");
+  // An idle scanned project still beats an active one that was never scanned; among scanned ones the active, then the newest scan.
+  assert.equal(assessDefaultProject([scratch, old("old", "2026-11-01T10:00:00Z")], [])?.project_root_hash, "old");
+  assert.equal(assessDefaultProject([old("a", "2026-11-30T10:00:00Z"), { ...old("b", "2026-11-01T10:00:00Z"), active: true }], [])?.project_root_hash, "b");
+  // The live case: two active scanned projects, no session stamp on either. The newer scan wins, not the name; so the plan dialog opens
+  // on the project the Code security pickers open on.
+  const agentrelay = row("agentrelay", { active: true, last_scan_at: "2026-12-14T05:58:58Z", runs: scannedRun });
+  const observer = row("superbased-observer", { active: true, last_scan_at: "2026-12-14T06:00:58Z", runs: scannedRun });
+  assert.equal(assessDefaultProject([agentrelay, observer], [])?.project_root_hash, "superbased-observer");
+  assert.equal(assessDefaultProject([observer, agentrelay], [])?.project_root_hash, "superbased-observer");
+  assert.equal(defaultPickerProject(pickerProjects([agentrelay, observer]))?.project_root_hash, "superbased-observer");
+  // The newest scan decides before the newest session.
+  assert.equal(assessDefaultProject([{ ...agentrelay, last_session_at: "2026-12-14T09:00:00Z" }, observer], [])?.project_root_hash, "superbased-observer");
+  // The folder-missing pass and the record-folder pass compose: the project left is the next code project.
+  assert.equal(assessDefaultProject([transcripts, app, old("old", "2026-11-01T10:00:00Z")], [], new Set(["app"]))?.project_root_hash, "old");
+  // A run of the project assessed last still decides, but never one in a record folder while code is left.
+  const run = (h: string, at: string) => ({ project_root_hash: h, created_at: at });
+  assert.equal(assessDefaultProject([transcripts, app, scratch], [run("scratch", "2026-12-10T10:00:00Z")])?.project_root_hash, "scratch");
+  assert.equal(assessDefaultProject([transcripts, app], [run("t", "2026-12-14T10:00:00Z")])?.project_root_hash, "app");
+  // Nothing else is left: the picker starts on the record folder, and the plan says what it finds there.
+  assert.equal(assessDefaultProject([transcripts], [])?.project_root_hash, "t");
+  assert.equal(assessDefaultProject([transcripts, app], [], new Set(["app"]))?.project_root_hash, "t");
+});
+
+test("the picker passes over a project whose folder is known not to be on this machine (code security audit P1-9)", () => {
+  const mk = (h: string, at: string) => row(h, { active: true, last_session_at: at });
+  // The newest-session project is the one whose folder is gone: the next one is the start.
+  const options = [mk("deep", "2026-12-13T10:00:00Z"), mk("here", "2026-12-12T10:00:00Z"), mk("older", "2026-12-01T10:00:00Z")];
+  assert.equal(assessDefaultProject(options, [])?.project_root_hash, "deep");
+  assert.equal(assessDefaultProject(options, [], new Set(["deep"]))?.project_root_hash, "here");
+  assert.equal(assessDefaultProject(options, [], new Set(["deep", "here"]))?.project_root_hash, "older");
+  // The project assessed last is passed over too when its folder is gone.
+  const runs = [{ project_root_hash: "deep", created_at: "2026-12-14T10:00:00Z" }, { project_root_hash: "older", created_at: "2026-12-02T10:00:00Z" }];
+  assert.equal(assessDefaultProject(options, runs)?.project_root_hash, "deep");
+  assert.equal(assessDefaultProject(options, runs, new Set(["deep"]))?.project_root_hash, "older");
+  // Every option missing: the picker still starts somewhere (the first choice), so the plan can say why it cannot start.
+  assert.equal(assessDefaultProject(options, [], new Set(["deep", "here", "older"]))?.project_root_hash, "deep");
+  // An empty set changes nothing.
+  assert.equal(assessDefaultProject(options, [], new Set())?.project_root_hash, "deep");
+});
+
+test("assessFolderSkip moves the picker on only from the project it chose, when that project's plan says its folder is not here", () => {
+  const options = [{ project_root_hash: "deep" }, { project_root_hash: "here" }];
+  const gone = { project_root_hash: "deep", on_disk: false };
+  const base = { auto: true, chosen: "deep", answered: gone, missing: new Set<string>(), options };
+  const rows: { name: string; over: Partial<typeof base>; want: string | null }[] = [
+    { name: "the answer says the folder is not here", over: {}, want: "deep" },
+    { name: "the person picked the project", over: { auto: false }, want: null },
+    { name: "no project is chosen", over: { chosen: undefined }, want: null },
+    { name: "no answer yet", over: { answered: undefined }, want: null },
+    { name: "the answer is for another project (stale data on screen)", over: { answered: { project_root_hash: "here", on_disk: false } }, want: null },
+    { name: "the folder is here", over: { answered: { project_root_hash: "deep", on_disk: true } }, want: null },
+    { name: "already passed over", over: { missing: new Set(["deep"]) }, want: null },
+    { name: "no other project is left to try", over: { options: [{ project_root_hash: "deep" }] }, want: null },
+    { name: "every other project is already known to be missing: nothing is left to try", over: { missing: new Set(["here"]) }, want: null },
+    { name: "the limit is reached", over: { missing: new Set(Array.from({ length: ASSESS_MAX_FOLDER_SKIPS }, (_, i) => `m${i}`)) }, want: null },
+  ];
+  for (const r of rows) assert.equal(assessFolderSkip({ ...base, ...r.over }), r.want, r.name);
 });
 
 // ---- the retest and the red team's objective (depth plan W7.2, W7.3) --------
@@ -2408,5 +2588,171 @@ test("a run held for the organization keeps a red team's objective and a retest'
     const a = assessRequestBody(plan({ kind: k }), ticks, c);
     const b = assessLaunchBody(plan({ kind: k }), ticks, c);
     for (const key of ["objective", "of_run", "finding_ids"]) assert.deepEqual(a[key], b[key], `${k.id}: ${key}`);
+  }
+});
+
+// ---- several addresses in one pen test (lane A7, beta) ----
+
+const SEVERAL_KIND = { id: "pentest_local", target: "required", multi_target: true, max_targets: 3 } as AssessPlan["kind"];
+
+test("a pen test of one address reads and launches exactly as it always did", () => {
+  assert.equal(assessAddressList("http://localhost:3000/", {}), null);
+  assert.equal(assessAddressList("http://localhost:3000/", { targetName: "web" }), null, "a name alone does not make a list");
+  const path = assessPlanPath("pentest_local", "h1", "http://localhost:3000/", undefined, undefined, { targetName: "web" });
+  assert.ok(!path.includes("targets="), path);
+  const body = assessLaunchBody(
+    { kind: SEVERAL_KIND, project: { project_root_hash: "h1" } as AssessPlan["project"], run_id: "r1", target: "http://localhost:3000/", scope: undefined },
+    ASSESS_NO_TICKS,
+    { targetName: "web" },
+  );
+  assert.equal(body.confirm_target, "http://localhost:3000/");
+  assert.equal("targets" in body, false);
+});
+
+test("the plan read of several addresses sends the list, the main address first with its name and start", () => {
+  const choices = {
+    targetName: "web",
+    start: "node front.js",
+    more: [
+      { name: "api", url: "http://localhost:3010/", start: "node api.js" },
+      { name: "", url: " http://localhost:3020/ " },
+    ],
+  };
+  const path = assessPlanPath("pentest_local", "h1", "http://localhost:3000/", undefined, undefined, choices);
+  const list = JSON.parse(new URL(path, "http://x").searchParams.get("targets") ?? "null");
+  assert.deepEqual(list, [
+    { name: "web", url: "http://localhost:3000/", start: "node front.js" },
+    { name: "api", url: "http://localhost:3010/", start: "node api.js" },
+    { name: "", url: "http://localhost:3020/", start: "" },
+  ]);
+});
+
+test("the launch of several addresses confirms the one line that lists each by name, and sends every address with its start", () => {
+  const targets = [
+    { name: "web", url: "http://localhost:3000/", port: 3000 },
+    { name: "api", url: "http://localhost:3010/", port: 3010 },
+    { name: "address 3", url: "http://localhost:3020/", port: 3020 },
+  ];
+  const confirm = "web: http://localhost:3000/; api: http://localhost:3010/; address 3: http://localhost:3020/";
+  const body = assessLaunchBody(
+    { kind: SEVERAL_KIND, project: { project_root_hash: "h1" } as AssessPlan["project"], run_id: "r1", target: "http://localhost:3000/", scope: undefined, targets, confirm_text: confirm },
+    ASSESS_NO_TICKS,
+    { start: "node front.js", more: [{ name: "api", url: "http://localhost:3010/", start: "node api.js" }, { name: "", url: "http://localhost:3020/", start: ASSESS_NONE }] },
+  );
+  assert.equal(body.confirm_target, confirm);
+  assert.deepEqual(body.targets, [
+    { name: "web", url: "http://localhost:3000/", start: "node front.js" },
+    { name: "api", url: "http://localhost:3010/", start: "node api.js" },
+    { name: "address 3", url: "http://localhost:3020/", start: ASSESS_NONE },
+  ]);
+  const sentence = assessConfirmWordsSeveral(targets);
+  for (const t of targets) assert.ok(sentence.includes(`${t.name} (${t.url})`), `${t.name} is named in the sentence the person ticks`);
+});
+
+test("the form's limit is the server's, and a press past it says why instead of adding a row", () => {
+  assert.equal(assessSeveralAddOutcome(1, 3), "add");
+  assert.equal(assessSeveralAddOutcome(2, 3), "add");
+  assert.equal(assessSeveralAddOutcome(3, 3), "limit");
+  assert.equal(assessSeveralAddOutcome(4, 3), "limit");
+  assert.equal(assessSeveralAddOutcome(2, 2), "limit", "the form follows the number the server names");
+});
+
+test("what is typed and not used makes the button wait, and using it makes it ready", () => {
+  const applied = { name: "web", more: [{ name: "api", url: "http://localhost:3010/", start: "" }] };
+  assert.equal(assessSeveralDirty(applied, applied), false);
+  assert.equal(assessSeveralDirty({ name: "web ", more: [{ name: "api", url: " http://localhost:3010/ " }] }, applied), false, "blanks around a value are no change");
+  assert.equal(assessSeveralDirty({ name: "web", more: [...applied.more, { name: "", url: "" }] }, applied), false, "an empty row is no address");
+  assert.equal(assessSeveralDirty({ name: "web", more: [...applied.more, { name: "", url: "http://localhost:3020/" }] }, applied), true);
+  assert.equal(assessSeveralDirty({ name: "site", more: applied.more }, applied), true);
+  // The main address is part of what "Use these addresses" puts in force: typed and not used counts, an unchanged one does not.
+  const withMain = { ...applied, main: "http://localhost:3000/" };
+  assert.equal(assessSeveralDirty(withMain, withMain), false);
+  assert.equal(assessSeveralDirty({ ...withMain, main: " http://localhost:3000/ " }, withMain), false, "blanks around the main address are no change");
+  assert.equal(assessSeveralDirty({ ...withMain, main: "http://localhost:3001/" }, withMain), true);
+  assert.equal(assessSeveralDirty({ ...withMain, main: "http://localhost:3000/" }, { ...applied, main: "" }), true, "a main address typed and never used makes the button wait");
+  assert.match(ASSESS_MAIN_EMPTY, /Type the main address/);
+  assert.match(assessUnapplied("", false, true) ?? "", /Use the addresses you typed/);
+  assert.equal(assessUnapplied("", false, false), null);
+});
+
+test("a run of several addresses names each one in its row, and the beta words say what has not been tested", () => {
+  const where = assessRunWhere({
+    sandboxed: true,
+    backend: "bwrap",
+    target: "http://localhost:3000/",
+    targets: [
+      { name: "web", url: "http://localhost:3000/", port: 3000 },
+      { name: "api", url: "http://localhost:3010/", port: 3010 },
+    ],
+  });
+  assert.match(where, /web http:\/\/localhost:3000\/, api http:\/\/localhost:3010\//);
+  assert.equal(ASSESS_SEVERAL_BETA, "beta");
+  assert.match(ASSESS_SEVERAL_BETA_WORDS, /has not yet been run with a real model, only with the scripted stand-in agent/);
+  assert.ok(!ASSESS_SEVERAL_BETA_WORDS.includes("—"), "no em dashes in user-facing text");
+});
+
+test("the refusals of several addresses have words of their own, each saying what to do", () => {
+  for (const code of ["targets_single_only", "targets_too_many", "targets_conflict", "retest_several_addresses"]) {
+    // With no sentence from the server, the table's own words stand in.
+    const w = assessRefusalWords({ status: 409, body: JSON.stringify({ code }) });
+    assert.ok(w && w.length > 20 && !w.includes("—"), `${code} has words`);
+  }
+});
+
+// ---- sub-agents as a choice per run (lane A7, step 2, beta) ----
+
+const SUBAGENTS_KIND = { id: "pentest_local", target: "required", sub_agents: true } as unknown as AssessPlan["kind"];
+const NO_SUBAGENTS_KIND = { id: "pentest_retest", target: "none" } as unknown as AssessPlan["kind"];
+const SUB_PLAN = { project: { project_root_hash: "h1" } as AssessPlan["project"], run_id: "r1", target: "http://localhost:3000/", scope: undefined };
+
+test("sub-agents are off for an untouched plan: nothing is sent to read, launch or hold the run", () => {
+  const path = assessPlanPath("pentest_local", "h1", "http://localhost:3000/");
+  assert.equal(new URL(path, "http://x").searchParams.has("sub_agents"), false);
+  assert.equal(assessLaunchBody({ ...SUB_PLAN, kind: SUBAGENTS_KIND }).sub_agents, undefined);
+  assert.equal(assessRequestBody({ ...SUB_PLAN, kind: SUBAGENTS_KIND }, ASSESS_NO_TICKS).sub_agents, undefined);
+  // An explicit "off" is the same as no choice: the server's default stands.
+  const off = { subAgents: false };
+  assert.equal(new URL(assessPlanPath("pentest_local", "h1", "http://localhost:3000/", undefined, undefined, off), "http://x").searchParams.has("sub_agents"), false);
+  assert.equal(assessLaunchBody({ ...SUB_PLAN, kind: SUBAGENTS_KIND }, ASSESS_NO_TICKS, off).sub_agents, undefined);
+});
+
+test("a ticked choice is sent on the plan read, the launch and the held request, and only for a kind that has the switch", () => {
+  const on = { subAgents: true };
+  const q = new URL(assessPlanPath("pentest_local", "h1", "http://localhost:3000/", undefined, undefined, on), "http://x").searchParams;
+  assert.equal(q.get("sub_agents"), "yes");
+  assert.equal(assessLaunchBody({ ...SUB_PLAN, kind: SUBAGENTS_KIND }, ASSESS_NO_TICKS, on).sub_agents, true);
+  assert.equal(assessRequestBody({ ...SUB_PLAN, kind: SUBAGENTS_KIND }, ASSESS_NO_TICKS, on).sub_agents, true);
+  assert.equal(assessLaunchBody({ ...SUB_PLAN, kind: NO_SUBAGENTS_KIND }, ASSESS_NO_TICKS, on).sub_agents, undefined, "a kind without the switch never sends it");
+  assert.equal(assessRequestBody({ ...SUB_PLAN, kind: NO_SUBAGENTS_KIND }, ASSESS_NO_TICKS, on).sub_agents, undefined);
+});
+
+test("the confirmation says the choice, and changing the choice clears the tick", () => {
+  // The sentence is the server's (kind.sub_agents_confirm); the form only appends it.
+  const sentence = "The agent may use its own sub-agents, and each must send requests through the same request helper, so the run keeps one budget, one pace and one log.";
+  const plain = "This is my own application, running on this machine, and http://localhost:3000/ is the only thing the agent may test.";
+  assert.equal(assessConfirmWords("http://localhost:3000/"), plain);
+  assert.equal(assessConfirmWords("http://localhost:3000/", ""), plain);
+  assert.equal(assessConfirmWords("http://localhost:3000/", sentence), `${plain} ${sentence}`);
+  const several = assessConfirmWordsSeveral([{ name: "web", url: "http://localhost:3000/", port: 3000 }], sentence);
+  assert.ok(several.endsWith(sentence));
+  assert.notEqual(assessConsentKey("h1", "http://localhost:3000/"), assessConsentKey("h1", "http://localhost:3000/", true));
+  assert.equal(assessConsentKey("h1", "http://localhost:3000/", false), assessConsentKey("h1", "http://localhost:3000/"));
+});
+
+test("a run that used sub-agents says so, in plain words with a beta mark, and a run that did not says nothing", () => {
+  assert.equal(ASSESS_SUB_AGENTS_BETA, "beta");
+  assert.equal(ASSESS_SUB_AGENTS_LABEL, "Let the agent use its own sub-agents");
+  assert.equal(assessSubAgentsRunLine({}), "");
+  assert.equal(assessSubAgentsRunLine({ sub_agents: false }), "");
+  assert.equal(assessSubAgentsRunLine(undefined), "");
+  const line = assessSubAgentsRunLine({ sub_agents: true });
+  assert.match(line, /Sub-agents: allowed for this run \(beta\)/);
+  for (const w of [line, ASSESS_SUB_AGENTS_LABEL]) assert.ok(!w.includes("\u2014"), "no em dashes in user-facing text");
+});
+
+test("the two refusals of the choice have words of their own, each saying what to do", () => {
+  for (const code of ["subagents_not_offered", "subagents_need_helper"]) {
+    const w = assessRefusalWords({ status: 409, body: JSON.stringify({ code }) });
+    assert.ok(w && w.length > 20 && !w.includes("\u2014"), `${code} has words`);
   }
 });

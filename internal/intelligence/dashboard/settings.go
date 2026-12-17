@@ -22,6 +22,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/integration"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/cost"
+	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
 // handleConfig serves GET /api/config — the full live config struct
@@ -287,12 +288,25 @@ func (s *Server) writeEffectivePricing(ctx context.Context, w http.ResponseWrite
 	payload := map[string]any{
 		"models":    out,
 		"available": true,
+		// The prices in use, one row per model with where each came from
+		// (lane L-495): the table the Settings > Pricing card renders. One
+		// resolver owns it (cost.Engine.PricesInUse); the page filters and
+		// searches it and never re-resolves a price. Models used here
+		// recently are added so a model priced only as an estimate from a
+		// similar model, or not priced at all, shows up too.
+		"in_use": engine.PricesInUse(s.recentPricedModels(ctx)...),
 		// The org half, reported even when zero so a surface can say "no org
 		// pricing is applied" rather than leaving the reader to infer it from
 		// an absence of org-sourced rows.
 		"org_version":       engine.OrgPricingVersion(),
 		"org_authoritative": engine.OrgPricingAuthoritative(),
 		"warnings":          engine.PricingWarnings(),
+	}
+	if s.opts.Pricing != nil {
+		// Where these prices come from, when that last changed and was
+		// checked, and a warning when the answer has gone stale (lane L-495):
+		// the same answer `observer pricing status` and `observer doctor` give.
+		payload["posture"] = s.opts.Pricing.Posture(ctx)
 	}
 	if feed.Active {
 		// The standalone public-feed half (§G). Present only when the feed is
@@ -303,6 +317,58 @@ func (s *Server) writeEffectivePricing(ctx context.Context, w http.ResponseWrite
 		payload["feed_state"] = feed.State
 	}
 	writeJSON(w, payload)
+}
+
+// recentPricedModels lists the models used on this machine recently, for the
+// prices-in-use table (store.PricedModelsInUse owns the window). Fail-soft:
+// nil on any error or with no database.
+func (s *Server) recentPricedModels(ctx context.Context) []string {
+	db := s.db()
+	if db == nil {
+		return nil
+	}
+	out, err := store.New(db).PricedModelsInUse(ctx)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
+// handleConfigPricingCheck serves POST /api/config/pricing/check, the Settings
+// > Pricing card's Check now: one check of the public price list, the same one
+// `observer pricing sync` runs. It is offered only where the posture says a
+// check is possible (a machine that uses the public price list, in a build that
+// can fetch it); elsewhere it answers 409 with the reason, and nothing is
+// fetched. The answer carries the check's plain outcome and the fresh posture.
+func (s *Server) handleConfigPricingCheck(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(strings.TrimSpace(ct)), "application/json") {
+		http.Error(w, "unsupported media type: application/json required", http.StatusUnsupportedMediaType)
+		return
+	}
+	if s.opts.Pricing == nil {
+		http.Error(w, "price checks are not wired in this dashboard", http.StatusNotImplemented)
+		return
+	}
+	if p := s.opts.Pricing.Posture(r.Context()); !p.CanCheckNow {
+		writeJSONStatus(w, http.StatusConflict, map[string]any{
+			"error":   "check_not_possible",
+			"message": "This machine does not use the public price list, so there is nothing to check here: " + p.Line + ".",
+			"posture": p,
+		})
+		return
+	}
+	msg, err := s.opts.Pricing.CheckNow(r.Context())
+	if err != nil {
+		writeErrStatus(w, fmt.Errorf("check the price list: %w", err), http.StatusInternalServerError)
+		return
+	}
+	// CheckNow put a newly stored list into this process's live engine (the
+	// same engine this dashboard prices with), so the next read shows it.
+	writeJSON(w, map[string]any{"message": msg, "posture": s.opts.Pricing.Posture(r.Context())})
 }
 
 // effectivePricingSource collapses the engine's resolution vocabulary onto the
@@ -1372,36 +1438,30 @@ func findAntigravityBridge() string {
 	return ""
 }
 
-// handleAdminRestart serves POST /api/admin/restart — schedules an
-// os.Exit(0) ~500ms after returning so the browser response lands
-// before the process tears down. Whether the daemon comes back depends
-// on the supervisor (npm wrapper, systemd, manual relaunch). The UI
-// shows a "if you don't see the dashboard in 10s, relaunch manually"
-// hint after firing this.
+// handleAdminRestart serves POST /api/admin/restart: the daemon's own safe
+// restart, which the dashboard's frame (the Restart control on every page),
+// Settings > Health, the restart-pending banner, the command palette and
+// `observer restart` all reach. GET is the report the confirm dialog and the
+// control read (handleAdminRestartStatus).
 //
-// Q3 DECISION (usability arc P4.14, 2026-06-11): the daemon does NOT
-// self-respawn, and the web UI deliberately ships NO generic
-// restart/stop button — the restart-pending banner naming `observer
-// start` is the product. Reasons, in force-order:
-//  1. The P4.7 live verify showed a routed tool with the daemon down
-//     HANGS (no bypass, no fast fail). A stop button whose comeback
-//     is best-effort turns one failed respawn into frozen AI tools
-//     plus a dead dashboard to debug it from.
-//  2. The daemon doesn't own its log destination — real launches
-//     redirect stdout/stderr at the shell (the operator's live WSL
-//     daemon included). A respawned child silently loses the logs.
-//     Daemon-owned log files are the prerequisite, not a detail.
-//  3. A child must out-race the parent's port teardown on :8820 and
-//     the dashboard port — retry machinery whose failure mode is
-//     exactly case 1.
-//  4. Supervised contexts (VS Code extension, systemd Restart=) make
-//     exit-and-revive work today; this endpoint stays for THEM.
+// DECISION (operator ruling L-495, 2026-12-15; replaces usability arc
+// P4.14's Q3, which shipped no generic restart button because a respawn
+// could leave AI tools pointing at a dead daemon): the restart is a
+// permanent, labelled control. The reasons Q3 gave no longer hold. The
+// daemon restarts itself without a supervisor and never exits before its
+// successor serves: on unix it re-executes in place and hands the proxy's
+// listening socket over (L-168 (ii)), so the port never stops answering; on
+// native Windows it starts a second daemon with the same arguments and log
+// and leaves only once that one has bound the ports, else it stops it and
+// keeps serving (cmd/observer/restart_respawn.go). The proxy routes come off
+// for any restart that cannot hand the socket over and go back once the new
+// proxy answers (L-168 (i)). Where the dashboard cannot start a restart (the
+// standalone `observer dashboard`, a machine whose organization maintains
+// the proxy routes and whose restart would close the port), the report says
+// why and names the command to run on the machine, and POST answers 501
+// with the same words.
 //
-// Revisit only alongside daemon-owned logging.
-//
-// No CSRF token: the dashboard binds to localhost-only by default and
-// the project hasn't shipped a network-mode threat model. Add a
-// per-session token if remote-mode lands later.
+// The route is CapabilityLocal: a remote view never restarts the daemon.
 func (s *Server) handleAdminRestart(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		// The live-traffic report for the confirm dialog (config_keys.go).
@@ -1412,18 +1472,32 @@ func (s *Server) handleAdminRestart(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "GET or POST only", http.StatusMethodNotAllowed)
 		return
 	}
+	// How this daemon restarts itself (L-495): a restart it does not offer
+	// from the dashboard is refused below, before anything is asked or
+	// ended, naming the command to run instead.
+	var self dashapi.RestartSelfReport
+	if s.opts.RestartFunc != nil && s.opts.RestartSelf != nil {
+		self = s.opts.RestartSelf()
+	}
 	// Live sandboxed runs are asked about, never ended silently (sandbox plan
 	// v2 section 5.5, restart_liveruns.go). With no seam or no live run the
-	// route below is the one of before. With no seam wired the body is not
-	// read at all, as before (a body that is not JSON restarts as an empty
-	// one did); with one, a body that is not JSON is refused 400.
+	// route below is the one of before. With no seam wired (and no refusal
+	// keep_routes could waive) the body is not read at all, as before (a
+	// body that is not JSON restarts as an empty one did); with one, a body
+	// that is not JSON is refused 400.
 	var req restartRequest
-	if s.opts.LiveSandboxRuns != nil {
+	if s.opts.LiveSandboxRuns != nil || self.Waivable {
 		var rerr error
 		if req, rerr = readRestartRequest(r); rerr != nil {
 			writeErrStatus(w, rerr, http.StatusBadRequest)
 			return
 		}
+	}
+	if self.Refusal != "" && !(self.Waivable && req.KeepRoutes) {
+		writeJSONStatus(w, http.StatusNotImplemented, map[string]any{
+			"error": self.Refusal, "command": self.Command,
+		})
+		return
 	}
 	if s.handleRestartLiveRuns(w, r, req) {
 		return
@@ -1433,7 +1507,7 @@ func (s *Server) handleAdminRestart(w http.ResponseWriter, r *http.Request) {
 	// native-Windows daemon, or a standalone read-only surface) — report it
 	// honestly rather than os.Exit into a process nothing will revive.
 	if s.opts.RestartFunc == nil {
-		http.Error(w, `{"error":"restart from the dashboard isn't available in this process mode - relaunch the daemon manually"}`, http.StatusNotImplemented)
+		http.Error(w, `{"error":"`+standaloneRestartRefusal+`","command":"observer restart"}`, http.StatusNotImplemented)
 		return
 	}
 	// The owner chose to end the live sandboxed runs: they end with a
@@ -1468,7 +1542,7 @@ func (s *Server) handleAdminRestart(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	s.opts.Logger.Info("admin restart scheduled - graceful shutdown + re-exec")
+	s.opts.Logger.Info("admin restart scheduled - the daemon shuts down gracefully and starts again")
 	if ended >= 0 {
 		writeJSON(w, map[string]any{"restart_scheduled": true, "delay_ms": 300, "ended_sandboxed_runs": ended})
 		return

@@ -86,8 +86,8 @@ export function defaultSteps(steps: ScanStep[], remembered: string[] | null): st
 /** scanStartBody builds the start request. steps goes out only when the
  *  choice is narrower than every ready step (an empty list means all);
  *  online goes out only when true (the dialog's "Also check online"). */
-export function scanStartBody(opts: { all: boolean; projects: string[]; chosen: string[]; ready: string[]; online?: boolean }): ScanStartBody {
-  const body: ScanStartBody = opts.all ? { all: true } : { projects: opts.projects };
+export function scanStartBody(opts: { all: boolean; projects: string[]; chosen: string[]; ready: string[]; online?: boolean; folder?: string }): ScanStartBody {
+  const body: ScanStartBody = opts.folder ? { folder: opts.folder } : opts.all ? { all: true } : { projects: opts.projects };
   const every = opts.ready.length === opts.chosen.length && opts.ready.every((id) => opts.chosen.includes(id));
   if (!every) body.steps = opts.chosen;
   if (opts.online) body.online = true;
@@ -194,11 +194,15 @@ export function jobOnlineSuffix(job: Pick<ScanJob, "online">): string {
 
 /** scanChoiceProblem is why a scan cannot start from this choice, or "". */
 export function scanChoiceProblem(c: { projectCount: number; stepCount: number; readyCount: number }): string {
-  if (c.readyCount === 0) return "No scanner is ready on this node. Set one up in Scanners first.";
-  if (c.projectCount === 0) return "Choose at least one project to scan.";
+  if (c.readyCount === 0) return "No scanner is ready on this machine yet.";
+  if (c.projectCount === 0) return NO_PROJECT_WORDS;
   if (c.stepCount === 0) return "Choose at least one scanner.";
   return "";
 }
+
+/** NO_PROJECT_WORDS is what the dialog says while nothing would be scanned. */
+export const NO_PROJECT_WORDS =
+  "Nothing to scan yet: choose projects, or pick Scan a folder and name your project's folder. A folder you scan becomes a project on every page.";
 
 /** startLabel is the dialog's primary button text. */
 export function startLabel(projectCount: number, stepCount: number): string {

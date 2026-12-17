@@ -121,6 +121,22 @@ func (b *mcpSettingsBackend) propose(ctx context.Context, cfg config.Config, gov
 		return mcp.SetSettingResult{}, fmt.Errorf("set_setting: file the proposal: %w", err)
 	}
 	res.Status, res.Value, res.Proposal = setStatusProposed, req.Value, id
-	res.Next = fmt.Sprintf("nothing changed yet: ask the user to approve proposal %d on the dashboard (Settings, Changes waiting for you) or with `observer config proposals approve %d --yes`; you cannot approve it yourself", id, id)
+	res.Command = proposalApproveCommand(id)
+	res.Next = proposalNext(id, dashboardInBuild)
 	return res, nil
+}
+
+// proposalApproveCommand is the exact command the person types, in a
+// terminal no AI agent started, to approve proposal id (headless plan phase
+// 1, item 2). Run from an agent's process it is refused in every guard mode
+// (person_consent.go), so the agent relays it and never runs it.
+func proposalApproveCommand(id int64) string {
+	return fmt.Sprintf("observer config proposals approve %d --yes", id)
+}
+
+// proposalNext is the set_setting next step for a filed proposal: the
+// command first, the dashboard card only in a build that has it.
+func proposalNext(id int64, withDashboard bool) string {
+	return fmt.Sprintf("nothing changed yet: tell the person proposal %d waits for them; they approve it by typing `%s` in their own terminal%s. You cannot approve it: that command is refused from an AI agent's process, in every guard mode",
+		id, proposalApproveCommand(id), orOnDashboardIn(withDashboard, "Settings, Changes waiting for you"))
 }

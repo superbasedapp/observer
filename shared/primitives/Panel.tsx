@@ -11,9 +11,13 @@ import type { IllustrationKind } from "./EmptyIllustration";
 // re-exports both under their old names.
 
 // PanelCard (web2's Card): the bordered panel body.
-export function PanelCard({ children, className }: { children: ReactNode; className?: string }) {
+export function PanelCard({ children, className, id }: { children: ReactNode; className?: string; id?: string }) {
   return (
-    <div className={clsx("rounded-lg border border-line-2 bg-bg-2 p-4", className)}>{children}</div>
+    // An id makes the card a link target (a remedy's #anchor), landing a
+    // little below the top edge.
+    <div id={id} className={clsx("rounded-lg border border-line-2 bg-bg-2 p-4", id && "scroll-mt-4", className)}>
+      {children}
+    </div>
   );
 }
 

@@ -582,7 +582,7 @@ func newGuardRecipeApplyCmd() *cobra.Command {
 			if res.ConfigChanged {
 				fmt.Fprintf(out, " and [guard] keys in %s", c.configPath)
 			}
-			fmt.Fprintln(out, ".\nRestart the daemon (`observer start`) for the watcher seam; hooks follow immediately.")
+			fmt.Fprintln(out, ".\nRestart the daemon (`observer restart`) for the watcher seam; hooks follow immediately.")
 			return nil
 		},
 	}
@@ -690,7 +690,7 @@ func newGuardRecipeRemoveCmd() *cobra.Command {
 			if res.ConfigChanged {
 				fmt.Fprintf(out, " and put back the [guard] keys in %s", c.configPath)
 			}
-			fmt.Fprintln(out, ".\nRestart the daemon (`observer start`) for the watcher seam; hooks follow immediately.")
+			fmt.Fprintln(out, ".\nRestart the daemon (`observer restart`) for the watcher seam; hooks follow immediately.")
 			return nil
 		},
 	}

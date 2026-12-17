@@ -267,7 +267,7 @@ func (d *appsCLIDaemon) status(ctx context.Context) (appsStatusBody, appsDaemonA
 	if err != nil {
 		return appsStatusBody{}, appsAnswerGone, err
 	}
-	d.t.setDBIdentity(req)
+	d.t.identify(req)
 	resp, err := d.client.Do(req) //nolint:gosec // G704: this node's own dashboard, resolved by resolveDaemonHandoff
 	if err != nil {
 		if isConnRefused(err) {
@@ -309,7 +309,7 @@ func (d *appsCLIDaemon) post(ctx context.Context, path, token string, timeout ti
 		return 0, nil, appsAnswerGone, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	d.t.setDBIdentity(req)
+	d.t.identify(req)
 	req.Header.Set(pushNowConfirmHeader, token)
 	//nolint:gosec // G124: a request cookie (the double-submit half), not one this process sets
 	req.AddCookie(&http.Cookie{Name: pushNowConfirmCookie, Value: token})
@@ -666,8 +666,8 @@ func appsOnWriteConfig(cmd *cobra.Command, o appsOnOptions, local localAppsFacts
 	}
 	if mode == appsNoSeamDaemon {
 		fmt.Fprintln(out, "\nAI Apps is set to on, but the running daemon cannot start it while it runs.")
-		fmt.Fprintln(out, "Restart the daemon to finish: observer service restart (it takes the proxy routes off first")
-		fmt.Fprintln(out, "and puts them back, so an AI session routed through it is not cut). Nothing was restarted.")
+		fmt.Fprintln(out, "Restart the daemon to finish: observer restart (an AI session routed through its proxy")
+		fmt.Fprintln(out, "stays connected, or its routes come off first and go back). Nothing was restarted.")
 		return nil
 	}
 	// The receiver binds when the daemon starts; a port taken now would fail

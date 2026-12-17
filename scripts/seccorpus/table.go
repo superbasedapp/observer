@@ -23,7 +23,26 @@ var docPath = filepath.Join("docs", "code-rules-precision.md")
 // counts reads corpus/counts.tsv: rule to results kept, excluded and
 // repositories.
 func counts(p paths) (map[string][3]int, error) {
-	b, err := os.ReadFile(p.file("counts.tsv"))
+	return countsAt(p.file("counts.tsv"))
+}
+
+// trainingCounts reads the vulnerable training apps' counts.tsv (lane S3);
+// nil when the set has not been scanned. Those results never count
+// towards precision.
+func trainingCounts(p paths) (map[string][3]int, error) {
+	if p.vulnapps == "" {
+		return nil, nil
+	}
+	c, err := countsAt(filepath.Join(p.vulnapps, "counts.tsv"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	return c, err
+}
+
+// countsAt reads one counts.tsv.
+func countsAt(path string) (map[string][3]int, error) {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
@@ -47,8 +66,10 @@ func counts(p paths) (map[string][3]int, error) {
 	return out, nil
 }
 
-// renderTable is the generated block: one row per rule of the pack.
-func renderTable(man secrulepack.Manifest, c map[string][3]int) string {
+// renderTable is the generated block: one row per rule of the pack. c is
+// the precision corpus's counts; training the training apps' counts (nil
+// when not scanned), shown apart and never counted towards precision.
+func renderTable(man secrulepack.Manifest, c, training map[string][3]int, rewritten map[string]rewrittenRule) string {
 	rules := append([]secrulepack.Rule(nil), man.Rules...)
 	sort.Slice(rules, func(i, j int) bool { return rules[i].ID < rules[j].ID })
 	var b strings.Builder
@@ -64,11 +85,12 @@ func renderTable(man secrulepack.Manifest, c map[string][3]int) string {
 			break
 		}
 	}
-	b.WriteString("| Rule | Severity | Results | Excluded | Repos | True (both) | Disagreements | Kappa | Precision | Wilson lower | Status |\n")
-	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("Own samples and training-app results show a rule can fire. They are not precision figures and never count towards blocking.\n\n")
+	b.WriteString("| Rule | Severity | Results | Excluded | Repos | True (both) | Disagreements | Kappa | Precision | Wilson lower | Status | Own samples | Training-app results |\n")
+	b.WriteString("|---|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range rules {
 		n := c[r.ID]
-		prec, lower, tp, dis, kappa := "none", "none", "-", "-", "-"
+		prec, lower, tp, dis, kappa := "not measured", "-", "-", "-", "-"
 		if p := r.Precision; p != nil {
 			prec, lower = fmt.Sprintf("%.3f", p.Figure), fmt.Sprintf("%.3f", p.WilsonLower)
 			tp = strconv.Itoa(int(p.Figure*float64(p.Denominator) + 0.5))
@@ -82,8 +104,23 @@ func renderTable(man secrulepack.Manifest, c map[string][3]int) string {
 				kappa = "n/a"
 			}
 		}
-		fmt.Fprintf(&b, "| `%s` | %s | %d | %d | %d | %s | %s | %s | %s | %s | %s |\n",
-			r.ID, r.Severity, n[0], n[1], n[2], tp, dis, kappa, prec, lower, status(r, n[0]))
+		own := "not checked"
+		if sc := r.SampleCheck; sc != nil {
+			own = fmt.Sprintf("fires %d of %d, quiet %d of %d", sc.Fired, sc.Samples, sc.Quiet, sc.LookAlikes)
+		}
+		train := "not scanned"
+		if training != nil {
+			train = strconv.Itoa(training[r.ID][0])
+		}
+		st := status(r, n[0])
+		if rw, ok := rewritten[r.ID]; ok {
+			st = fmt.Sprintf("flag only, not measured: rewritten %s from its labelled results (%d results before, %d after); its figure needs a fresh labelling", rw.Date, rw.Before, rw.After)
+			if r.ExcludeTests {
+				st += "; test paths excluded"
+			}
+		}
+		fmt.Fprintf(&b, "| `%s` | %s | %d | %d | %d | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+			r.ID, r.Severity, n[0], n[1], n[2], tp, dis, kappa, prec, lower, st, own, train)
 	}
 	b.WriteString("\n" + tableEnd)
 	return b.String()
@@ -105,9 +142,9 @@ func standing(r secrulepack.Rule, results int) string {
 	case r.BlockingEligible():
 		return "blocks (spot-checked " + r.OperatorSpotcheck.Date + ")"
 	case p == nil && results > 0:
-		return "flag only, unmeasured: not yet labelled"
+		return "flag only, not measured: results not yet labelled"
 	case p == nil:
-		return "flag only, unmeasured: no results on the corpus"
+		return "flag only, not measured: no result on the corpus"
 	case r.Noisy():
 		return "flag only, noisy: rewrite or retire at the next pack revision"
 	case p.RecomputedLower() >= secrulepack.BlockingLowerBound && !p.FullyLabelled():
@@ -132,6 +169,14 @@ func writeTable(p paths) error {
 	if err != nil {
 		return err
 	}
+	training, err := trainingCounts(p)
+	if err != nil {
+		return err
+	}
+	rewritten, err := readRewritten(p)
+	if err != nil {
+		return err
+	}
 	b, err := os.ReadFile(docPath)
 	if err != nil {
 		return err
@@ -141,6 +186,6 @@ func writeTable(p paths) error {
 	if i < 0 || j < i {
 		return fmt.Errorf("%s has no generated block", docPath)
 	}
-	s = s[:i] + renderTable(man, c) + s[j+len(tableEnd):]
+	s = s[:i] + renderTable(man, c, training, rewritten) + s[j+len(tableEnd):]
 	return os.WriteFile(docPath, []byte(s), 0o644)
 }

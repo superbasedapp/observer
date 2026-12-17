@@ -34,12 +34,26 @@ import (
 const securityExplainTimeout = 60 * time.Second
 
 // securityExplainJudge is one configured judge: the call, its resolved
-// endpoint (for the egress rule) and its labels.
+// endpoint (for the egress rule), its labels and the scrubber what is sent
+// to it passes through.
 type securityExplainJudge struct {
 	complete func(ctx context.Context, prompt string) (string, error)
 	baseURL  string
 	model    string
 	hosting  string
+	// scrub is built from the loaded config: the built-in patterns plus the
+	// user's [observer.secrets] extra_patterns (nil: the built-in ones).
+	scrub *scrub.Scrubber
+}
+
+// redactor is the scrubber code and evidence pass through before they are
+// sent to the judge: the user's extra patterns included when the judge was
+// built from the config (securityExplainJudgeFor).
+func (j *securityExplainJudge) redactor() *scrub.Scrubber {
+	if j == nil || j.scrub == nil {
+		return scrub.New()
+	}
+	return j.scrub
 }
 
 // securityExplainReader is the read-only store surface the flow needs: by
@@ -89,7 +103,7 @@ func explainSecurityFindingWith(ctx context.Context, r securityExplainReader, ju
 		}
 	}
 	if ok, why := dataauthority.JudgeEgressAllowed(auth, judge.baseURL, false); !ok {
-		out.Reason = "Nothing was sent: " + why + ". Point [observability.judge] base_url at a model on this machine to explain it."
+		out.Reason = "Nothing was sent: " + why + ". Choose a model on this machine (Settings > AI Apps > More settings, the judge model and address) to explain it."
 		return out, nil
 	}
 	in := secexplain.Input{
@@ -100,7 +114,7 @@ func explainSecurityFindingWith(ctx context.Context, r securityExplainReader, ju
 		fx := fix(ctx, f, evidence)
 		in.Fix = &fx
 	}
-	prompt := secexplain.Prompt(in, scrub.New().ScrubForward)
+	prompt := secexplain.Prompt(in, judge.redactor().ScrubForward)
 	cctx, cancel := context.WithTimeout(ctx, securityExplainTimeout)
 	defer cancel()
 	reply, err := judge.complete(cctx, prompt)
@@ -136,7 +150,7 @@ func securityExplainForFix(ctx context.Context, cfg config.Config, database *sql
 	st := store.New(database)
 	var fc securityFixContextFunc
 	if fix {
-		fc = securityFixContextFor(st, securityLocalOSVLookup(configPath))
+		fc = securityFixContextFor(st, securityLocalOSVLookup(configPath), securityLocalOSVPackageLookup(configPath))
 	}
 	return explainSecurityFindingWith(ctx, st, securityExplainJudgeFor(cfg), id, fc)
 }

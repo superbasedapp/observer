@@ -190,6 +190,8 @@ func cannedReturnRunner(sha, tree string, blobs map[string]string) func(context.
 			return nil, errors.New("missing")
 		case strings.Contains(args, " fetch "):
 			return nil, nil
+		case strings.Contains(args, " merge-base "):
+			return nil, errors.New("no shared commit")
 		case strings.Contains(args, " ls-tree "):
 			return []byte(tree), nil
 		case strings.Contains(args, " cat-file blob "):
@@ -248,6 +250,41 @@ func TestSandboxReturnChecksSymlinksAndGitlinks(t *testing.T) {
 			}
 			if wrote {
 				t.Fatal("a refused return wrote the ref")
+			}
+		})
+	}
+}
+
+// TestSandboxReturnKeepsTheProjectsSubmodules: in a project that has a
+// submodule, a run's commit comes back when the submodule is as it was, and
+// is refused when the run moved it.
+func TestSandboxReturnKeepsTheProjectsSubmodules(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		pin  string
+		ok   bool
+	}{{"as it was", strings.Repeat("a", 40), true}, {"moved", strings.Repeat("b", 40), false}} {
+		t.Run(c.name, func(t *testing.T) {
+			req, git := returnFixture(t)
+			inSrc := func(args ...string) {
+				cmd := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@e", "-C", req.SourceRepo}, args...)...)
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v: %s", args, err, out)
+				}
+			}
+			inSrc("update-index", "--add", "--cacheinfo", "160000,"+strings.Repeat("a", 40)+",vendor/lib")
+			inSrc("commit", "-qm", "submodule")
+			git("pull", "-q", "--ff-only")
+			_ = os.WriteFile(filepath.Join(req.CopyDir, "b.txt"), []byte("two\n"), 0o600)
+			git("add", "b.txt")
+			git("update-index", "--cacheinfo", "160000,"+c.pin+",vendor/lib")
+			git("commit", "-qm", "two")
+			res, err := sandboxReturn(context.Background(), req, runReturnGit, nil)
+			if c.ok && (err != nil || res.Commit != git("rev-parse", "HEAD")) {
+				t.Fatalf("res %+v err %v", res, err)
+			}
+			if !c.ok && (err == nil || !strings.Contains(err.Error(), "vendor/lib")) {
+				t.Fatalf("a moved submodule came back: %v", err)
 			}
 		})
 	}

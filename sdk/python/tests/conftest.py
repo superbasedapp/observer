@@ -65,7 +65,7 @@ class Stub:
     (status, body, headers). Every request is recorded (JSON bodies decoded,
     others kept as raw bytes)."""
 
-    def __init__(self):
+    def __init__(self, port=0):
         self.status = 200
         self.body = b"{}"
         self.headers = {}
@@ -114,7 +114,7 @@ class Stub:
             do_PUT = _answer
             do_DELETE = _answer
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), H)
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()

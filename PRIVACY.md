@@ -367,6 +367,7 @@ If you find behavior that contradicts anything on this page (a
 network call we didn't list, a code path that stores something we
 said it doesn't), file an issue at
 https://github.com/superbasedapp/observer/issues with the
-tag `privacy`, or email `contact@superbased.app`.
+tag `privacy`, or email `privacy@superbased.app`. Privacy requests
+about data we hold for the hosted service go to the same address.
 
 We treat any unintentional collection as a bug, not a feature.

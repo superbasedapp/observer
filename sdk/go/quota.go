@@ -137,7 +137,7 @@ func governanceGet(ctx context.Context, path string, query []queryParam, out any
 	switch {
 	case resp.status == 200:
 		if err := json.Unmarshal(resp.raw, out); err != nil {
-			return fmt.Errorf("%w: the answer is not the expected JSON: %v", ErrQuotaUnavailable, err)
+			return fmt.Errorf("%w: the answer is not the expected JSON: %v", ErrQuotaUnavailable, err) //nolint:errorlint // the public chain is ErrQuotaUnavailable only; wrapping the decode error too would widen what errors.Is/As match
 		}
 		return nil
 	case resp.status == 404 && resp.errorCode() == "customer_api_disabled":

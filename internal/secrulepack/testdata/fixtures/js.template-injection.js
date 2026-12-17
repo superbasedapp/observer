@@ -13,6 +13,7 @@ function page(req, res) {
   const d = ejs.render("<p><%= name %></p>", { name: req.query.name });
   // ok: js.template-injection
   const e = Handlebars.compile("<p>{{name}}</p>")({ name: req.query.name });
+  // ruleid: js.xss-request-input
   res.send(a + b() + c() + d + e);
 }
 

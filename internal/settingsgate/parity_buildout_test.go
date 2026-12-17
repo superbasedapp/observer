@@ -29,7 +29,13 @@ const schemaBaselineFile = "testdata/schema-leaves-before-buildout.txt"
 // observability key.
 const sdkSandboxKeyReason = "the SDK sandbox's limits and backend (apps.sandbox): a sandbox setting beside [terminal.sandbox], gated as a D19 budget family, not an AI Apps observability key"
 
+// surfaceKeyReason excepts the Domains check's request limits (security gap
+// closure C3).
+const surfaceKeyReason = "the Domains check's request limits ([security.surface]): a code security setting, not an AI Apps observability key"
+
 var notBuildOutKeys = map[string]string{
+	"dashboard.client_token_file":              "the loopback dashboard's per-install client token file (security ledger PSA-1): a node dashboard access setting, not Plane A",
+	"dashboard.require_client_token":           "the loopback dashboard's opt-in client token switch (security ledger PSA-1): a node dashboard access setting, not Plane A",
 	"launch.start_daemon":                      "the launchers' daemon autostart (L-169, feat/launcher-autostart): a coding-agent launcher setting, not Plane A",
 	"launch.start_daemon_wait_seconds":         "the launchers' daemon autostart wait (L-169, feat/launcher-autostart): a coding-agent launcher setting, not Plane A",
 	"proxy.app_lanes.budget":                   appLaneKeyReason,
@@ -44,6 +50,13 @@ var notBuildOutKeys = map[string]string{
 	"terminal.sandbox.apps.max_lifetime_seconds": sdkSandboxKeyReason,
 	"terminal.sandbox.apps.runs_per_minute":      sdkSandboxKeyReason,
 	"terminal.sandbox.apps.timeout_seconds":      sdkSandboxKeyReason,
+
+	"security.surface.max_requests_per_host": surfaceKeyReason,
+	"security.surface.rate_per_second":       surfaceKeyReason,
+
+	"security.upgrade_trial.step_timeout_seconds": upgradeTrialKeyReason,
+	"security.upgrade_trial.output_tail_bytes":    upgradeTrialKeyReason,
+	"security.upgrade_trial.diff_max_bytes":       upgradeTrialKeyReason,
 
 	"security.assessments.llmrt_enabled":                 llmrtKeyReason,
 	"security.assessments.llmrt_max_requests":            llmrtKeyReason,
@@ -60,6 +73,18 @@ var notBuildOutKeys = map[string]string{
 	"security.assessments.box_min_isolation": boxKeyReason,
 	"security.assessments.box_steps":         boxKeyReason,
 	"security.assessments.box_scan_minutes":  boxKeyReason,
+
+	"security.assessments.replay_ready_wait_seconds": replayKeyReason,
+	"security.assessments.replay_copy_max_mib":       replayKeyReason,
+	"security.assessments.api_max_requests":          apiTestKeyReason,
+	"security.assessments.api_timeout_seconds":       apiTestKeyReason,
+	"security.assessments.api_max_body_kib":          apiTestKeyReason,
+	"security.assessments.pentest_second_pass":       secondPassKeyReason,
+	"security.assessments.record":                    recordKeyReason,
+	"security.assessments.record_max_mib":            recordKeyReason,
+	"security.assessments.due_after_release":         dueKeyReason,
+	"security.assessments.due_after_days":            dueKeyReason,
+	"security.assessments.due_without_run":           dueKeyReason,
 
 	"terminal.sandbox.sandhold.allow_pause":          sandholdKeyReason,
 	"terminal.sandbox.sandhold.box_binary":           sandholdKeyReason,
@@ -93,6 +118,31 @@ const telemetryKeyReason = "the usage telemetry rail's setting (PRIVACY.md, ledg
 // set`, outside the build-out's observability scope.
 const boxKeyReason = "the box assessment's local setting (lane P4-BOXASSESS): a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope"
 
+// apiTestKeyReason excepts the API access test's three local settings (lane A5): the request, timeout and body limits of a test of the developer's own app; a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope.
+const apiTestKeyReason = "the API access test's local setting (lane A5): a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope"
+
+// replayKeyReason excepts the replay's two local settings (lane A2): how long a
+// replay waits for the app and how large a project it copies, both
+// [security.assessments] keys of the same module.
+const replayKeyReason = "the clean-box replay's local setting (lane A2): a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope"
+
+// recordKeyReason excepts the live recording's two local settings (lane A3):
+// whether a pen test box is recorded and how large the recording may grow.
+const recordKeyReason = "the live recording's local setting (lane A3): a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope"
+
+// secondPassKeyReason excepts the pen test's second pass setting: whether a
+// penetration test that stops early is continued in the same box. A
+// [security.assessments] key of the agent-run security assessments module, outside
+// the build-out's observability scope.
+const secondPassKeyReason = "the penetration test's second pass local setting: a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope"
+
+// dueKeyReason excepts the Due reminder's three local settings (lane A8, beta):
+// which rules make a project show as Due for another pen test (a newer release,
+// a number of days, no pen test yet). A [security.assessments] key of the
+// agent-run security assessments module, outside the build-out's observability
+// scope.
+const dueKeyReason = "the Due reminder's local setting (lane A8): a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope"
+
 // hostedModelRouteReason: the hosted sandbox's model route (v1.49.1 SandHold
 // phase 3, the AI gateway as a SandHold box's model route) sits in
 // [terminal.sandbox.hosted], a coding-agent terminal sandbox block; its
@@ -113,6 +163,11 @@ const sandholdKeyReason = "the SandHold sandbox row's setting (v1.49.1 SandHold 
 // security Settings card and `observer config set`, outside the build-out's
 // observability scope.
 const llmrtKeyReason = "the LLM red team's local setting (lane W3-SECASSESS-LLMRT): a [security.assessments] key of the agent-run security assessments module, whose surface is the Code security Settings card and `observer config set`, outside the SDK build-out's observability scope"
+
+// upgradeTrialKeyReason excepts the limits of "Try this upgrade" (security
+// gap closure plan section 3 S7): a Code security setting, not an AI Apps
+// observability key.
+const upgradeTrialKeyReason = "the limits of Try this upgrade (security gap closure S7): a [security.upgrade_trial] key of the dependency scan, set in the config file or `observer config set`, outside the SDK build-out's observability scope"
 
 // appLaneKeyReason: the machine's local app lane keys (hosted AI gateway arc
 // lane L7, decision 8) sit in the proxy block, not the SDK build-out's

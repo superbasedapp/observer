@@ -147,12 +147,13 @@ func TestManagedIndexComesFromTheOrgMirrorOnlyWhenNamed(t *testing.T) {
 	if len(fm.calls) != 0 || publicHits() != 0 {
 		t.Fatalf("no mirror named: mirror calls %v, public paths %d", fm.calls, publicHits())
 	}
-	// Named: both index kinds come from the org mirror, still nothing public.
+	// Named: every index kind comes from the org mirror (the optional
+	// hijacked-versions list too), still nothing public.
 	named = true
 	if err := rt.feedOnce(context.Background()); err != nil {
 		t.Fatalf("feed from the mirror: %v", err)
 	}
-	if len(fm.calls) != 2 || publicHits() != 0 {
+	if len(fm.calls) != 3 || publicHits() != 0 {
 		t.Fatalf("named: mirror calls %v, public paths %d", fm.calls, publicHits())
 	}
 	st := depsContentStore(cfgPath)

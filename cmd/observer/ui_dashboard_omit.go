@@ -10,6 +10,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/components"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/policy"
 )
 
 // ui_dashboard_omit.go stands in for ui_dashboard.go and the `observer
@@ -23,7 +24,14 @@ import (
 // ..."); `observer dashboard` answers "not in this build" (exit 3); a CLI
 // that would print a dashboard link says the dashboard is not in this build
 // instead (dashboard_addr.go).
-func init() { components.MarkOmitted("ui.dashboard") }
+//
+// The policy rules' advice and the guard's block lines read the same fact
+// (policy.SetDashboardInBuild), so no deny text names a dashboard page here
+// either; they name the CLI step instead (headless plan phase 1).
+func init() {
+	components.MarkOmitted("ui.dashboard")
+	policy.SetDashboardInBuild(false)
+}
 
 // dashboardInBuild reports whether this binary carries the node dashboard.
 const dashboardInBuild = false

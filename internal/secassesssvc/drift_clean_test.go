@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/marmutapp/superbased-observer/internal/secassess"
+	"github.com/marmutapp/superbased-observer/internal/secassess/standards"
 	"github.com/marmutapp/superbased-observer/internal/secfixtask"
 	"github.com/marmutapp/superbased-observer/internal/secframework"
 )
@@ -94,5 +95,35 @@ func TestAIFrameworkStringsMatchSecframework(t *testing.T) {
 		if string(want[f.ID]) != f.SecframeworkID {
 			t.Errorf("%s: %q, secframework says %q", f.ID, f.SecframeworkID, want[f.ID])
 		}
+	}
+}
+
+// TestSecframeworkLLMRowFollowsTheCurrentEdition keeps the secframework
+// report on the edition the assessments are made under: its framework string
+// names the current year, and its OWASP LLM row is the id that is Supply Chain
+// in that edition, with the year on it. An edition change that left the report
+// on the old numbering (LLM03 was Supply Chain in 2025, LLM04 is in 2026)
+// fails here.
+func TestSecframeworkLLMRowFollowsTheCurrentEdition(t *testing.T) {
+	ed := standards.CurrentLLMEdition
+	if want := "owasp-llm-" + ed; string(secframework.OWASPLLM) != want {
+		t.Errorf("framework string %q, want %q", secframework.OWASPLLM, want)
+	}
+	var rows int
+	for _, e := range secframework.Mapping {
+		if e.Framework != secframework.OWASPLLM {
+			continue
+		}
+		rows++
+		id, year, _ := strings.Cut(e.ID, ":")
+		if year != ed {
+			t.Errorf("row %q does not carry the current edition year %s", e.ID, ed)
+		}
+		if c, ok := standards.LLMConceptOf(ed, id); !ok || c != standards.ConceptSupplyChain {
+			t.Errorf("row %q is %q in the %s list, want the supply chain risk", e.ID, c, ed)
+		}
+	}
+	if rows == 0 {
+		t.Error("the secframework mapping has no OWASP LLM row")
 	}
 }

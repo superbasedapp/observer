@@ -8,6 +8,8 @@
 
 import * as vscode from 'vscode';
 import { spawn, ChildProcess } from 'node:child_process';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import type { ResolvedBinary } from './binary';
 import { Client, withBackoff } from './api/client';
 import { planNextRestart } from './crashRecovery';
@@ -15,13 +17,49 @@ import {
   DaemonMode,
   LockInfo,
   ModeDecision,
+  attachedLock,
   daemonSpawnEnv,
+  dashboardServed,
   dbDirDefault,
   decideMode,
+  noDashboardDetail,
   processAlive,
+  readLiveDashboardListens,
   readLiveLocks,
+  RESTART_CONFIRM_DETAIL,
+  restartOutcome,
+  successorLock,
 } from './daemon-internals';
+import { EditorTokenSource } from './loc/tracker-internals';
 import { output } from './output';
+
+/**
+ * DASHBOARD_TOKEN_FILENAME is the daemon's default
+ * [dashboard].client_token_file basename, resolved inside the observer home
+ * (OBSERVER_HOME, else ~/.observer), the loc editor token's rule: the
+ * extension does not parse config.toml (security ledger PSA-1).
+ */
+const DASHBOARD_TOKEN_FILENAME = 'dashboard-client-token';
+
+/**
+ * dashboardTokenSource reads the dashboard client token from the daemon's
+ * token file when it exists. The file is absent unless the operator turned
+ * on [dashboard].require_client_token, so a miss is the normal case and is
+ * re-checked at most once a minute (the daemon may start after VS Code).
+ */
+function dashboardTokenSource(): EditorTokenSource {
+  return new EditorTokenSource({
+    setting: () => '',
+    tokenFile: () => path.join(dbDirDefault(), DASHBOARD_TOKEN_FILENAME),
+    readFile: (p) => {
+      try {
+        return fs.readFileSync(p, 'utf8');
+      } catch {
+        return undefined;
+      }
+    },
+  });
+}
 
 export interface DaemonState {
   readonly mode: DaemonMode;
@@ -65,7 +103,32 @@ export class DaemonManager implements vscode.Disposable {
       dashboardPort: opts.dashboardPort,
       proxyPort: opts.proxyPort,
     };
-    this.client = new Client({ dashboardPort: opts.dashboardPort });
+    // Every request to the dashboard port asks first whether a dashboard
+    // is served there (headless plan phase 0): a daemon started without
+    // one gets no polls at a port nothing of ours listens on.
+    this.client = new Client({
+      dashboardPort: opts.dashboardPort,
+      dashboardServed: () => this.servesDashboard(),
+      dashboardToken: dashboardTokenSource(),
+    });
+  }
+
+  /**
+   * servesDashboard: a daemon runs and its lock does not say it serves
+   * no dashboard. Every panel, view and poll asks this (via
+   * dashboardServed) before it talks to the dashboard port.
+   */
+  servesDashboard(): boolean {
+    return dashboardServed(this.state);
+  }
+
+  /** liveLocks reads the live locks, each marked per the live dashboard listens beside it. */
+  private async liveLocks(): Promise<LockInfo[]> {
+    const dir = dbDirDefault();
+    const live = await readLiveLocks(dir);
+    if (!live.some((l) => l.no_dashboard)) return live;
+    const listens = await readLiveDashboardListens(dir);
+    return live.map((l) => attachedLock(l, listens));
   }
 
   getState(): DaemonState {
@@ -82,7 +145,7 @@ export class DaemonManager implements vscode.Disposable {
    * repeatedly — re-evaluates fresh state each time.
    */
   async reconcile(): Promise<DaemonState> {
-    const live = await readLiveLocks(dbDirDefault());
+    const live = await this.liveLocks();
     const decision = decideMode(this.state.mode, live);
     await this.apply(decision);
     return this.state;
@@ -94,6 +157,7 @@ export class DaemonManager implements vscode.Disposable {
         output.appendLine(
           `Attaching to existing daemon PID ${decision.lock.pid} (db_path=${decision.lock.db_path})`,
         );
+        if (decision.lock.no_dashboard) output.appendLine(noDashboardDetail(decision.lock));
         this.setState({ status: 'attached', lock: decision.lock });
         return;
       case 'spawn':
@@ -117,10 +181,12 @@ export class DaemonManager implements vscode.Disposable {
       );
       return this.state;
     }
-    const live = await readLiveLocks(dbDirDefault());
+    const live = await this.liveLocks();
     if (live.length > 0) {
       void vscode.window.showInformationMessage(
-        `SuperBased: already running (PID ${live[0].pid}) - attaching instead.`,
+        live[0].no_dashboard
+          ? `SuperBased: already running (PID ${live[0].pid}) without a dashboard - attaching; the dashboard and the sidebar stay off.`
+          : `SuperBased: already running (PID ${live[0].pid}) - attaching instead.`,
       );
       this.setState({ status: 'attached', lock: live[0] });
       return this.state;
@@ -227,9 +293,10 @@ export class DaemonManager implements vscode.Disposable {
       output.appendLine(`Daemon exited (code=${code} signal=${signal})`);
       if (this.child !== child) return;
       this.child = undefined;
+      const exited = this.state.lock;
       this.setState({ status: 'idle', lock: undefined });
       if (!this.isStopping && this.canAutoSpawn()) {
-        this.scheduleCrashRecovery();
+        void this.afterManagedExit(exited);
       }
     });
     this.child = child;
@@ -252,16 +319,106 @@ export class DaemonManager implements vscode.Disposable {
       await Promise.race([withBackoff(() => this.client.health()), spawnFailure]);
       output.appendLine(`Daemon dashboard ready at ${this.client.url('/')}`);
       this.restartAttempt = 0;
+      // Keep the daemon's own lock (its database), so an exit can be told
+      // apart from a restart that handed over to a new copy (successorLock).
+      const ownLock = child.pid
+        ? (await readLiveLocks(dbDirDefault())).find((l) => l.pid === child.pid)
+        : undefined;
+      if (ownLock && this.child === child) this.setState({ lock: ownLock });
     } catch (err) {
       // If the spawn itself failed, the 'error' handler above already surfaced
       // the accurate toast and marked the daemon idle; returning here keeps
       // that the ONLY user-facing signal and avoids the full retry delay.
       if (spawnErrored) return;
+      // A build or selection without the dashboard starts headless: its
+      // lock says so, and that is the state to show, not an error.
+      const own = child.pid
+        ? (await readLiveLocks(dbDirDefault())).find((l) => l.pid === child.pid)
+        : undefined;
+      if (own?.no_dashboard && this.child === child) {
+        output.appendLine(noDashboardDetail(own));
+        this.setState({ lock: own });
+        this.restartAttempt = 0;
+        void vscode.window.showInformationMessage(
+          'SuperBased: the daemon started without a dashboard - capture and the proxy run; the dashboard and the sidebar stay off.',
+        );
+        return;
+      }
       output.appendLine(`Daemon health probe failed: ${(err as Error).message}`);
       void vscode.window.showErrorMessage(
         `SuperBased: daemon started but dashboard did not respond on :${this.state.dashboardPort}. Check the Output channel.`,
       );
     }
+  }
+
+  /**
+   * afterManagedExit runs when the daemon this extension started exits on
+   * its own. A daemon that restarted itself by starting a new copy (native
+   * Windows, L-495) leaves that copy running: attach to it. Otherwise the
+   * exit is a crash and crash recovery takes over.
+   */
+  private async afterManagedExit(exited: LockInfo | undefined): Promise<void> {
+    const successor = successorLock(await this.liveLocks(), exited);
+    if (successor && !this.child) {
+      output.appendLine(`Daemon PID ${exited?.pid ?? '?'} handed over to PID ${successor.pid} (a restart) - attaching`);
+      this.restartAttempt = 0;
+      this.setState({ status: 'attached', lock: successor });
+      return;
+    }
+    this.scheduleCrashRecovery();
+  }
+
+  /**
+   * Restart: the same restart as the dashboard's Restart control and
+   * `observer restart`, which it runs. With no daemon running it offers
+   * Start instead. The command decides how (in place, a new copy on
+   * native Windows, or the service manager) and keeps routed AI sessions
+   * connected where the daemon can hand its proxy port over.
+   */
+  async restart(): Promise<DaemonState> {
+    const live = await this.liveLocks();
+    if (live.length === 0 && this.state.status === 'idle') {
+      const choice = await vscode.window.showInformationMessage(
+        'SuperBased: no daemon is running, so there is nothing to restart.',
+        'Start Daemon',
+      );
+      if (choice === 'Start Daemon') return this.start();
+      return this.state;
+    }
+    const confirm = await vscode.window.showWarningMessage(
+      'Restart SuperBased Observer now?',
+      { modal: true, detail: RESTART_CONFIRM_DETAIL },
+      'Restart',
+    );
+    if (confirm !== 'Restart') return this.state;
+    output.appendLine(`Running ${this.binary.path} restart`);
+    const outcome = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: 'SuperBased: restarting Observer…' },
+      () =>
+        new Promise<ReturnType<typeof restartOutcome>>((resolve) => {
+          let text = '';
+          const cli = spawn(this.binary.path, ['restart'], {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: process.env,
+          });
+          const take = (buf: Buffer) => {
+            const chunk = buf.toString('utf8');
+            text += chunk;
+            output.appendLine(`[restart] ${chunk.trimEnd()}`);
+          };
+          cli.stdout?.on('data', take);
+          cli.stderr?.on('data', take);
+          cli.once('error', (err: Error) => resolve(restartOutcome(null, err.message)));
+          cli.once('exit', (code) => resolve(restartOutcome(code, text)));
+        }),
+    );
+    if (outcome.ok) {
+      void vscode.window.showInformationMessage(outcome.message);
+    } else {
+      const choice = await vscode.window.showErrorMessage(outcome.message, 'Open Output Channel');
+      if (choice === 'Open Output Channel') void vscode.commands.executeCommand('observer.showOutput');
+    }
+    return this.state;
   }
 
   private canAutoSpawn(): boolean {

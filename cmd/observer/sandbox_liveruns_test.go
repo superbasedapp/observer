@@ -503,8 +503,9 @@ func TestLiveRunPolicyFromConfig(t *testing.T) {
 
 // TestDaemonRestartPreflight (SBX-UPD audit finding 1): the preflight the
 // restart route runs before it ends live runs refuses exactly what the
-// restart refuses (no re-exec on this OS as dashapi.ErrRestartUnsupported, a
-// config that would not come back) and schedules nothing.
+// restart refuses (a daemon that cannot restart itself as
+// dashapi.ErrRestartUnsupported, a config that would not come back) and
+// schedules nothing.
 func TestDaemonRestartPreflight(t *testing.T) {
 	dir := t.TempDir()
 	bad := filepath.Join(dir, "config.toml")
@@ -516,8 +517,8 @@ func TestDaemonRestartPreflight(t *testing.T) {
 	if err == nil || restartRequested.Load() {
 		t.Fatalf("a broken config: err %v, restart requested %v", err, restartRequested.Load())
 	}
-	if !reexecSupported() && !errors.Is(err, dashapi.ErrRestartUnsupported) {
-		t.Fatalf("no re-exec on this OS: err %v", err)
+	if processSelfRestart() == selfRestartNone && !errors.Is(err, dashapi.ErrRestartUnsupported) {
+		t.Fatalf("a daemon that cannot restart itself: err %v", err)
 	}
 	if err := daemonRestartFunc(bad, func() {})(); err == nil || restartRequested.Load() {
 		t.Fatalf("the restart hook went ahead past a refusing preflight: %v", err)

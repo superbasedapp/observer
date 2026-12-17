@@ -1,3 +1,5 @@
+//go:build !sbo_omit_telemetry
+
 package telemetry_test
 
 import (

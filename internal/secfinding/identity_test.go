@@ -110,3 +110,11 @@ func TestNormalizeCapsAndVocabularies(t *testing.T) {
 		t.Error("NeverPreExisting")
 	}
 }
+
+func TestArticle(t *testing.T) {
+	for in, want := range map[string]string{"npm dependency": "an", "NPM": "an", "alpine": "an", "debian": "a", "GitHub Actions action": "a", "": "a", "git submodule": "a"} {
+		if got := Article(in); got != want {
+			t.Errorf("Article(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

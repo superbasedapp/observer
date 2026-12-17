@@ -78,7 +78,7 @@ var daemonAdmissionView = func(ctx context.Context, configPath string) admission
 	if err != nil {
 		return none
 	}
-	t.setDBIdentity(req)
+	t.identify(req)
 	resp, err := (&http.Client{Timeout: 2 * time.Second}).Do(req) //nolint:gosec // G704: this node's own dashboard, resolved by resolveDaemonHandoff
 	if err != nil {
 		return none

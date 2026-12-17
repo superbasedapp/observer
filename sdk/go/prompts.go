@@ -637,7 +637,7 @@ func GetPrompt(ctx context.Context, name string, o PromptOptions) (*Prompt, erro
 		k := promptKey{g, promptCache.sideFor(g, co)}
 		if e, ok := promptCache.get(k); ok {
 			if time.Since(e.fetched) >= ttl && promptCache.claimRefresh(k) {
-				go revalidatePrompt(k, sd, name, query, label)
+				go revalidatePrompt(k, sd, name, query, label) //nolint:gosec // G118: a stale-while-revalidate refresh outlives this call by design, so it must not inherit the caller's context
 			}
 			e.prompt.Stamp(span)
 			return e.prompt, nil

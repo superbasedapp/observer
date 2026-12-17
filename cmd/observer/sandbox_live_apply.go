@@ -164,7 +164,7 @@ func sandboxLiveApplyFor(surface, configPath string) func(ctx context.Context, b
 		default:
 			return sandboxLiveNoDaemon
 		}
-		return askDaemonSandboxApplyFor(ctx, t.Base+"/api/terminal/sandbox/setup/"+url.PathEscape(backend)+"/apply", t.DBIdentity)
+		return askDaemonSandboxApplyFor(ctx, t.Base+"/api/terminal/sandbox/setup/"+url.PathEscape(backend)+"/apply", t)
 	}
 }
 
@@ -172,13 +172,14 @@ func sandboxLiveApplyFor(surface, configPath string) func(ctx context.Context, b
 // now: refused means no daemon, {"applied": true} means applied, anything
 // else means it did not confirm.
 func askDaemonSandboxApply(ctx context.Context, u string) string {
-	return askDaemonSandboxApplyFor(ctx, u, "")
+	return askDaemonSandboxApplyFor(ctx, u, daemonTarget{})
 }
 
 // askDaemonSandboxApplyFor is askDaemonSandboxApply naming this CLI's
-// database (dbIdentity, "" = none): a daemon serving another one refuses,
+// database and sending its dashboard client token (target.identify; the
+// zero target names none): a daemon serving another database refuses,
 // which reads as no daemon for this database.
-func askDaemonSandboxApplyFor(ctx context.Context, u, dbIdentity string) string {
+func askDaemonSandboxApplyFor(ctx context.Context, u string, target daemonTarget) string {
 	ctx, cancel := context.WithTimeout(ctx, liveRunsDaemonTimeout)
 	defer cancel()
 	b := make([]byte, 32)
@@ -193,7 +194,7 @@ func askDaemonSandboxApplyFor(ctx context.Context, u, dbIdentity string) string 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(setupApplyConfirmHeader, token)
 	req.AddCookie(&http.Cookie{Name: setupApplyConfirmCookie, Value: token}) //nolint:gosec // G124: a request cookie (the double-submit half), not one this process sets
-	daemonTarget{DBIdentity: dbIdentity}.setDBIdentity(req)
+	target.identify(req)
 	resp, err := (&http.Client{Timeout: liveRunsDaemonTimeout}).Do(req) //nolint:gosec // G704: false positive; the request to the node's own dashboard built above
 	if err != nil {
 		if isConnRefused(err) {
@@ -202,7 +203,7 @@ func askDaemonSandboxApplyFor(ctx context.Context, u, dbIdentity string) string 
 		return sandboxLiveNoAnswer
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if isDBIdentityRefusal(resp, dbIdentity) {
+	if isDBIdentityRefusal(resp, target.DBIdentity) {
 		return sandboxLiveNoDaemon
 	}
 	var body struct {

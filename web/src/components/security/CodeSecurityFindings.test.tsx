@@ -96,6 +96,7 @@ function facetsOf(total: number, over: Partial<FindingsFacets["facets"]> = {}): 
       project: [],
       status: [],
       baseline: [],
+      fix: [],
       ...over,
     },
   };
@@ -189,8 +190,8 @@ test("the ungrouped tab reads the list and the counts its URL names", async () =
   // A picker with nothing to pick and nothing picked is not drawn.
   assert.doesNotMatch(html, /data-testid="code-security-filter-ecosystem"/);
   assert.match(html, /data-testid="code-security-filter-driver"/);
-  // Below 640 px the filters fold behind a counted button.
-  assert.match(html, /Filters \(2\)/);
+  // The folded filters sit behind a counted button.
+  assert.match(html, /More filters \(1\)/);
   // The reach note, quietly.
   assert.match(html, /Reachability is still being checked, so the order may change/);
   // No mascot in a working surface.
@@ -220,7 +221,7 @@ test("the grouped tab reads the groups and counts issues and findings", async ()
   const html = renderAt(url);
   assert.match(html, /399 issues \(5,137 findings\)/);
   assert.match(html, /lodash@4\.17\.20 has a known vulnerability\./);
-  assert.match(html, /GHSA-35jh-r3h4-6jhm · lodash@4\.17\.20 · npm/);
+  assert.match(html, /GHSA-35jh-r3h4-6jhm · lodash@4\.17\.20 has a known vulnerability\. · npm/);
   // The grouped table's columns.
   assert.match(html, />Issue</);
   assert.match(html, />Projects</);
@@ -270,7 +271,7 @@ test("the filter bar names projects, counts options and keeps a chosen zero-coun
   // Before the status read answers it is not called untracked.
   assert.match(render(false), /Project: Unknown project \(f0291b30\)/);
   assert.match(html, /Baseline: Pre-existing/);
-  assert.match(html, /Filters \(2\)/);
+  assert.match(html, /More filters \(1\)/);
   // The language picker is drawn (it counts something); the ecosystem one is not.
   assert.match(html, /data-testid="code-security-filter-language"/);
   assert.doesNotMatch(html, /data-testid="code-security-filter-ecosystem"/);
@@ -327,4 +328,82 @@ test("the groups table names each grouping's rows and drops the project count fo
   const proj = render("project");
   assert.match(proj, />superbased-observer</);
   assert.doesNotMatch(proj, />Projects</);
+});
+
+test("an issue group of a dependency leads with the package; other issues keep their title", async () => {
+  const { groupLines } = await import("@/pages/codesecurity/FindingGroupsTable");
+  const dep: FindingGroup = {
+    key: "d",
+    rule_id: "GHSA-xxxx-yyyy",
+    category: "vulnerable_dependency",
+    ecosystem: "go",
+    package: "golang.org/x/net@0.1.0",
+    message: "Known vulnerability in a Go dependency (CVE-2023-1, GHSA-xxxx-yyyy)",
+    count: 1,
+    projects: 1,
+    max_severity: "high",
+    first_seen: "2026-11-01T00:00:00Z",
+    last_seen: "2026-11-06T00:00:00Z",
+  };
+  const l = groupLines("issue", dep, () => "p");
+  assert.equal(l.main, "golang.org/x/net@0.1.0");
+  // The message already names the advisory, so the id is not repeated.
+  assert.match(l.sub, /^Known vulnerability in a Go dependency \(CVE-2023-1, GHSA-xxxx-yyyy\)/);
+  const secret = groupLines("issue", { ...dep, package: undefined, category: "secret", message: "A secret is in this file.", rel_path: "a.txt" }, () => "p");
+  assert.equal(secret.main, "A secret is in this file.");
+});
+
+test("the filter bar folds the rarely used pickers behind More filters", async () => {
+  const { moreFiltersActive } = await import("@/pages/codesecurity/FindingsFilterBar");
+  assert.equal(moreFiltersActive(EMPTY_FINDINGS_FILTERS), 0);
+  assert.equal(moreFiltersActive({ ...EMPTY_FINDINGS_FILTERS, project: [OTHER] }), 0);
+  assert.equal(moreFiltersActive({ ...EMPTY_FINDINGS_FILTERS, language: ["go"], baseline: ["new"], driver: ["osv"] }), 3);
+  const html = renderToStaticMarkup(
+    <MemoryRouter>
+      <FindingsFilterBar filters={EMPTY_FINDINGS_FILTERS} facets={api(facetsOf(9, { language: [{ value: "go", count: 9 }] }))} projects={projects} projectsLoaded onChange={() => {}} />
+    </MemoryRouter>,
+  );
+  assert.match(html, />More filters</);
+  assert.doesNotMatch(html, /data-testid="code-security-filter-language"/);
+  assert.match(html, /Severity \(findings\)/);
+});
+
+test("Escape belongs to the topmost dialog only", async () => {
+  const { isTopmostDialog } = await import("@/pages/codesecurity/FindingDrawer");
+  const drawer = {};
+  const modal = {};
+  assert.equal(isTopmostDialog([drawer], drawer), true);
+  assert.equal(isTopmostDialog([drawer, modal], drawer), false);
+  assert.equal(isTopmostDialog([drawer, modal], modal), true);
+  assert.equal(isTopmostDialog([], drawer), true);
+  assert.equal(isTopmostDialog([modal], null), true);
+});
+
+test("a scan line says when checks did not run instead of reading as clean", async () => {
+  const { scanResultLine, stepReasonText } = await import("@/pages/codesecurity/ScanJobGrid");
+  const step = (id: string, outcome: string, findings = 0, fresh = 0) => ({ id, label: id, outcome, findings, new: fresh });
+  const job = (steps: ReturnType<typeof step>[]) =>
+    ({
+      id: "j",
+      state: "done",
+      scope: "project",
+      started_at: "2026-12-14T10:00:00Z",
+      finished_at: "2026-12-14T10:01:33Z",
+      total: 1,
+      done: 1,
+      projects: [{ project_root_hash: HASH, name: "app", steps }],
+    }) as Parameters<typeof scanResultLine>[0];
+  assert.equal(scanResultLine(job([step("a", "clean"), step("b", "clean")])), "Scanned app in 1:33: no findings");
+  assert.equal(scanResultLine(job([step("a", "findings", 3, 3), step("b", "clean")])), "Scanned app in 1:33: 3 new findings");
+  assert.equal(
+    scanResultLine(job([step("a", "clean"), step("b", "not_scanned"), step("c", "unknown")])),
+    "Scanned app in 1:33: nothing new found · 2 of 3 checks did not run",
+  );
+  assert.equal(
+    scanResultLine(job([step("a", "unknown"), step("b", "not_scanned"), step("c", "not_scanned")])),
+    "Scanned app in 1:33: no check ran",
+  );
+  assert.equal(stepReasonText("41 commit(s) read; 7 could not be judged", "Unknown"), "41 commit(s) read; 7 could not be judged");
+  assert.equal(stepReasonText("no_workflows", "Not scanned: no workflows"), "");
+  assert.equal(stepReasonText("gate_closed", "Unknown"), "gate closed");
 });

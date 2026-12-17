@@ -21,7 +21,7 @@ import (
 )
 
 // Version is this SDK's version (lockstep with the Python and TypeScript SDKs).
-const Version = "0.5.0"
+const Version = "0.6.0"
 
 const (
 	tracerName = "superbased_sdk"
@@ -89,9 +89,20 @@ func isDefaultGlobal(tp trace.TracerProvider) bool {
 // Discovery (the machine's default destination) happens inside Init, bounded
 // by 500 ms. Init returns an error only for a sample rate outside 0..1.
 func Init(ctx context.Context, opts Options) (*Settings, error) {
-	s, err := resolveSettings(osEnv, opts)
+	out, s, p, err := initTracing(ctx, opts)
 	if err != nil {
 		return nil, err
+	}
+	startCollectors(ctx, s, p, opts)
+	return out, nil
+}
+
+// initTracing is Init's trace part: the settings, the destination plan and
+// the span pipeline.
+func initTracing(ctx context.Context, opts Options) (*Settings, Settings, *plan, error) {
+	s, err := resolveSettings(osEnv, opts)
+	if err != nil {
+		return nil, s, nil, err
 	}
 	p := resolvePlan(s, osEnv, explicitInputs{opts.Destination, opts.Endpoint, opts.Headers, opts.APIKey})
 	if opts.SampleRate == nil {
@@ -99,9 +110,10 @@ func Init(ctx context.Context, opts Options) (*Settings, error) {
 			p.warnings = append(p.warnings, bad)
 		}
 	}
+	p.warnings = append(p.warnings, s.collectorWarnings...)
 	logPlanOnce(p)
 	if err := configureRoute(p, osEnv, opts.AdmissionRoute, opts.PolicyKeyPin); err != nil {
-		return nil, err
+		return nil, s, p, err
 	}
 
 	mu.Lock()
@@ -114,7 +126,7 @@ func Init(ctx context.Context, opts Options) (*Settings, error) {
 	key := buildConfigKey(s, p, opts)
 	if processor != nil && processor.current() != nil && key == configKey {
 		processor.setPipeline(makePipeline(s, opts, owns))
-		return CurrentSettings(), nil
+		return CurrentSettings(), s, p, nil
 	}
 
 	if provider == nil || (opts.TracerProvider != nil && opts.TracerProvider != provider) {
@@ -125,17 +137,7 @@ func Init(ctx context.Context, opts Options) (*Settings, error) {
 		} else if host, ok := otel.GetTracerProvider().(*sdktrace.TracerProvider); ok {
 			tp = host
 		} else {
-			attrs := []attribute.KeyValue{}
-			keys := make([]string, 0, len(s.ResourceAttrs))
-			for k := range s.ResourceAttrs {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				attrs = append(attrs, attribute.String(k, s.ResourceAttrs[k]))
-			}
-			attrs = append(attrs, s.identity()...)
-			attrs = append(attrs, attribute.String(keyServiceName, s.ServiceName))
+			attrs := resourceAttributes(s)
 			res, err := resource.Merge(resource.Default(), resource.NewSchemaless(attrs...))
 			if err != nil {
 				res = resource.NewSchemaless(attrs...)
@@ -173,7 +175,7 @@ func Init(ctx context.Context, opts Options) (*Settings, error) {
 	configKey = key
 	t := provider.Tracer(tracerName, trace.WithInstrumentationVersion(Version))
 	tracerV.Store(&t)
-	return CurrentSettings(), nil
+	return CurrentSettings(), s, p, nil
 }
 
 func buildConfigKey(s Settings, p *plan, opts Options) string {
@@ -213,6 +215,7 @@ func makePipeline(s Settings, opts Options, owned bool) *pipeline {
 // as dropped.
 func buildDelegate(ctx context.Context, s Settings, p *plan, opts Options) sdktrace.SpanProcessor {
 	var procs []sdktrace.SpanProcessor
+	noteExportAddresses(p.exporters)
 	for _, t := range p.exporters {
 		inner := opts.Exporters[t.name]
 		if inner == nil {
@@ -224,7 +227,7 @@ func buildDelegate(ctx context.Context, s Settings, p *plan, opts Options) sdktr
 		if inner == nil {
 			continue
 		}
-		procs = append(procs, sdktrace.NewBatchSpanProcessor(&countingExporter{inner: inner, quiet: s.Quiet, dest: t.name}, sdktrace.WithExportTimeout(t.timeout)))
+		procs = append(procs, sdktrace.NewBatchSpanProcessor(&countingExporter{inner: inner, quiet: s.Quiet, dest: t.name, keySource: p.credentialFrom}, sdktrace.WithExportTimeout(t.timeout)))
 	}
 	if s.Console {
 		procs = append(procs, sdktrace.NewSimpleSpanProcessor(&consoleExporter{w: stderr}))
@@ -286,13 +289,14 @@ func shutdownTimeout() time.Duration {
 // ctx has one, else by the Init ShutdownTimeout, and returns true when
 // everything was exported in time. Call it at the end of a serverless handler.
 func Flush(ctx context.Context) bool {
+	logsOK := flushCollectors(boundOf(ctx))
 	mu.Lock()
 	proc := processor
 	mu.Unlock()
 	if proc == nil || proc.current() == nil {
-		return true
+		return logsOK
 	}
-	return flushBounded(proc, boundOf(ctx))
+	return flushBounded(proc, boundOf(ctx)) && logsOK
 }
 
 func boundOf(ctx context.Context) time.Duration {
@@ -310,21 +314,22 @@ func boundOf(ctx context.Context) time.Duration {
 func Shutdown(ctx context.Context) bool {
 	// Settle the app's token-budget slices at what was spent (ai-apps-seam 2.3).
 	releaseLeases()
+	logsOK := shutdownCollectors(boundOf(ctx))
 	mu.Lock()
 	proc := processor
 	if proc == nil {
 		mu.Unlock()
-		return true
+		return logsOK
 	}
 	old := proc.detach()
 	configKey = ""
 	mu.Unlock()
 	if old == nil {
-		return true
+		return logsOK
 	}
 	ok := shutdownBounded(old, boundOf(ctx))
 	maybeLogFailures(time.Now())
-	return ok
+	return ok && logsOK
 }
 
 // DestinationInfo is one export target in Diagnostics.
@@ -383,6 +388,27 @@ type Diagnostics struct {
 	// shows here, beside one warning line a minute.
 	PlanRefusal   *PlanRefusalError `json:"plan_refusal"`
 	PlanRefusalAt time.Time         `json:"plan_refusal_at"`
+	// The collectors (docs/sdk/logs-and-metrics.md). Logs and Metrics are
+	// the modes asked for and LogsSource / MetricsSource where they came
+	// from; LogFloor is the lowest severity number sent (0 when off).
+	// Collectors is each collector's state: logs, exceptions (the same as
+	// logs) and metrics, each off, on, addon_missing, unavailable,
+	// not_online, signal_refused, paused or serverless_off.
+	Logs          string            `json:"logs"`
+	LogsSource    string            `json:"logs_source"`
+	LogFloor      int               `json:"log_floor"`
+	Metrics       string            `json:"metrics"`
+	MetricsSource string            `json:"metrics_source"`
+	Collectors    map[string]string `json:"collectors"`
+	// LogsExported counts log records the gateway accepted; LogsDropped
+	// counts the ones never sent, by reason (rate_cap, duplicate,
+	// queue_full, paused, self); LogsFailedExports counts failed log
+	// exports. MetricsExports and MetricsFailedExports count metric exports.
+	LogsExported         int64            `json:"logs_exported"`
+	LogsDropped          map[string]int64 `json:"logs_dropped"`
+	LogsFailedExports    int64            `json:"logs_failed_exports"`
+	MetricsExports       int64            `json:"metrics_exports"`
+	MetricsFailedExports int64            `json:"metrics_failed_exports"`
 }
 
 // GetDiagnostics returns a snapshot of the SDK's export health.
@@ -426,6 +452,7 @@ func GetDiagnostics() Diagnostics {
 		d.SDKFile = p.sdkFile
 	}
 	d.FirstTraceLink = firstTrace.printed()
+	collectorDiagnostics(&d)
 	return d
 }
 
@@ -734,7 +761,7 @@ func spanKindOf(sp trace.Span) string {
 	if ro, ok := sp.(sdktrace.ReadOnlySpan); ok {
 		for _, kv := range ro.Attributes() {
 			if kv.Key == keySpanKind {
-				return strings.ToUpper(kv.Value.Emit())
+				return strings.ToUpper(kv.Value.Emit()) //nolint:staticcheck // SA1019: Value.String renders some value types differently from Emit; moving to it is a separate, reviewed change
 			}
 		}
 	}
@@ -981,6 +1008,7 @@ func SetRequestParams(sp trace.Span, p RequestParams) {
 
 // resetForTests forgets all SDK state (tests only).
 func resetForTests() {
+	resetCollectors()
 	mu.Lock()
 	if processor != nil {
 		if old := processor.detach(); old != nil {

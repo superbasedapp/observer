@@ -17,6 +17,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
 	"github.com/marmutapp/superbased-observer/internal/integration"
 	"github.com/marmutapp/superbased-observer/internal/secassess"
+	"github.com/marmutapp/superbased-observer/internal/secassessapi"
 	"github.com/marmutapp/superbased-observer/internal/secassesssvc"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -79,6 +80,23 @@ type securityAssessKindJS struct {
 	// such a kind out).
 	Endpoint bool   `json:"endpoint,omitempty"`
 	ModeOf   string `json:"mode_of,omitempty"`
+	// MultiTarget says the kind takes up to MaxTargets addresses of one project
+	// (the penetration test, beta); MaxTargets is the limit (the one constant
+	// secassess.MaxTargets) and MaxTargetsWhy says in plain words why it exists,
+	// so the form never writes the number or the reason itself.
+	MultiTarget   bool   `json:"multi_target,omitempty"`
+	MaxTargets    int    `json:"max_targets,omitempty"`
+	MaxTargetsWhy string `json:"max_targets_why,omitempty"`
+	// SubAgents says the plan offers the choice to let the agent use its own
+	// sub-agents (the penetration test, beta, off by default every time);
+	// SubAgentsOffWhy says why the switch starts off and SubAgentsBeta what has
+	// not been tested yet, so the form never words either itself.
+	SubAgents       bool   `json:"sub_agents,omitempty"`
+	SubAgentsOffWhy string `json:"sub_agents_off_why,omitempty"`
+	SubAgentsBeta   string `json:"sub_agents_beta,omitempty"`
+	// SubAgentsConfirm is the sentence the confirmation gains when the choice
+	// is ticked.
+	SubAgentsConfirm string `json:"sub_agents_confirm,omitempty"`
 	// Runner says Observer runs the kind itself (no agent, no terminal, no
 	// sandbox); Disabled is why a runner kind cannot be planned now ("" when it
 	// can), so the card says so without a plan read.
@@ -86,7 +104,10 @@ type securityAssessKindJS struct {
 	// Box says Observer runs the kind itself in a box on a remote sandbox the person
 	// chose (the box assessment); it too has no agent and no terminal, and Disabled
 	// says why it cannot be planned now.
-	Box      bool   `json:"box,omitempty"`
+	Box bool `json:"box,omitempty"`
+	// APITest says Observer sends the requests of the API access test itself to the
+	// person's own app on this machine (no agent, no terminal).
+	APITest  bool   `json:"apitest,omitempty"`
 	Disabled string `json:"disabled,omitempty"`
 	// DisabledCode is the box assessment's closed refusal code for Disabled (box_off, box_unavailable, box_no_sandbox ...),
 	// so the card can link to the fix without reading the sentence. Empty for every other kind.
@@ -102,19 +123,29 @@ type securityAssessFilesJS struct {
 }
 
 type securityAssessRunJS struct {
-	ID              string                     `json:"id"`
-	CreatedAt       time.Time                  `json:"created_at"`
-	Kind            string                     `json:"kind"`
-	KindTitle       string                     `json:"kind_title"`
-	Tool            string                     `json:"tool"`
-	ProjectRootHash string                     `json:"project_root_hash"`
-	ProjectName     string                     `json:"project_name"`
-	Handle          string                     `json:"handle,omitempty"`
-	Seeded          bool                       `json:"seeded"`
-	Sandboxed       bool                       `json:"sandboxed"`
-	Backend         string                     `json:"backend,omitempty"`
-	Tier            string                     `json:"tier,omitempty"`
-	Target          string                     `json:"target,omitempty"`
+	ID              string    `json:"id"`
+	CreatedAt       time.Time `json:"created_at"`
+	Kind            string    `json:"kind"`
+	KindTitle       string    `json:"kind_title"`
+	Tool            string    `json:"tool"`
+	ProjectRootHash string    `json:"project_root_hash"`
+	ProjectName     string    `json:"project_name"`
+	Handle          string    `json:"handle,omitempty"`
+	// StartedAt is when the agent was started (the launch was confirmed), for a run that has been started; ended_at with it says how long the
+	// run lasted. SessionID is the session Observer recorded for an agent run that ended with no result, when one began inside the run's own
+	// window; absent means none was recorded, and is only worked out for that one state.
+	StartedAt *time.Time `json:"started_at,omitempty"`
+	SessionID string     `json:"session_id,omitempty"`
+	// SessionChecked says Observer looked for that session and could read its own record, so an absent session_id means none was recorded.
+	SessionChecked bool   `json:"session_checked,omitempty"`
+	Seeded         bool   `json:"seeded"`
+	Sandboxed      bool   `json:"sandboxed"`
+	Backend        string `json:"backend,omitempty"`
+	Tier           string `json:"tier,omitempty"`
+	Target         string `json:"target,omitempty"`
+	// Targets names every address of a pen test of several, the primary first
+	// (the plan's confirm card shows the same names); absent for one address.
+	Targets         []securityAssessTargetJS   `json:"targets,omitempty"`
 	State           string                     `json:"state"`
 	Files           securityAssessFilesJS      `json:"files"`
 	ReportBytes     int64                      `json:"report_bytes"`
@@ -139,6 +170,9 @@ type securityAssessRunJS struct {
 	Objective      string   `json:"objective,omitempty"`
 	RetestOf       string   `json:"retest_of,omitempty"`
 	RetestFindings []string `json:"retest_findings,omitempty"`
+	// SubAgents says the developer let the agent use its own sub-agents on this
+	// run (the run's recorded choice, never a setting); absent when they did not.
+	SubAgents bool `json:"sub_agents,omitempty"`
 	// SecretModeWhy is the closed reason a configured mask acted as warn, and
 	// SecretMask what the workspace secret mask covered when the run asked for
 	// it (counts and words, never a path).
@@ -171,6 +205,13 @@ type securityAssessRunJS struct {
 	// box assessment's.
 	Runner *securityAssessRunnerJS `json:"runner,omitempty"`
 	Box    *securityAssessBoxJS    `json:"box,omitempty"`
+	// API is the API access test's part of the row: the file, the address, the
+	// accounts' labels (each token is in the keychain) and the counts.
+	API *secassesssvc.APIInfo `json:"api,omitempty"`
+	// SecondPass is a penetration test's second pass: the setting in force when it
+	// started, what Observer did about it (or why not) and the words the page
+	// says; absent for a kind with no second pass and a run made before it.
+	SecondPass *secassess.SecondPassView `json:"second_pass,omitempty"`
 }
 
 // securityAssessRelaxJS is one relaxation on a run, as the runs list shows it.
@@ -224,13 +265,27 @@ type securityAssessPlanJS struct {
 	// Target is the normalized target the prompt names ("" until one is
 	// chosen); TargetTyped says the caller named it (false: a placeholder
 	// stood in for the checks).
-	Target      string                `json:"target,omitempty"`
-	TargetTyped bool                  `json:"target_typed"`
-	Candidates  []secassess.Candidate `json:"candidates"`
-	Boundary    []string              `json:"boundary"`
-	Prompt      string                `json:"prompt,omitempty"`
-	Backend     string                `json:"backend,omitempty"`
-	Tier        string                `json:"tier,omitempty"`
+	Target      string `json:"target,omitempty"`
+	TargetTyped bool   `json:"target_typed"`
+	// Targets names every address of a pen test of several (the primary first)
+	// and ConfirmText is the one line the person confirms, listing each by name;
+	// both absent for one address, whose confirmation is the target itself.
+	Targets     []securityAssessTargetJS `json:"targets,omitempty"`
+	ConfirmText string                   `json:"confirm_text,omitempty"`
+	// SubAgents says the task this plan builds lets the agent use its own
+	// sub-agents (the developer's tick, on a kind that has the switch, with the
+	// request helper in force); the confirm card says it too.
+	SubAgents  bool                  `json:"sub_agents,omitempty"`
+	Candidates []secassess.Candidate `json:"candidates"`
+	Boundary   []string              `json:"boundary"`
+	Prompt     string                `json:"prompt,omitempty"`
+	Backend    string                `json:"backend,omitempty"`
+	Tier       string                `json:"tier,omitempty"`
+	// TierNarrowed says this run's box starts on proxy only while the machine's
+	// sandbox network setting is wider and stays as it is (F8); TierNote is the
+	// one line that says so. Additive: absent when the run keeps the machine's tier.
+	TierNarrowed bool   `json:"tier_narrowed,omitempty"`
+	TierNote     string `json:"tier_note,omitempty"`
 	// AllowedTools narrows the agent picker for a sandboxed kind (a tool that
 	// can be sandboxed and is routed through the proxy); nil means any.
 	AllowedTools []string          `json:"allowed_tools"`
@@ -240,11 +295,19 @@ type securityAssessPlanJS struct {
 	// Relax is the relaxations addendum's part of the plan (plan section 13);
 	// nil for a kind with no relaxation rows.
 	Relax *securityAssessRelaxPlanJS `json:"relax,omitempty"`
+	// Recording is whether the run will be recorded and, when it cannot be, the
+	// reason and the choice to run without a recording (lane A3); nil for a kind
+	// that is not recorded.
+	Recording *securityAssessRecordPlanJS `json:"recording,omitempty"`
 	// Held is the answer for the held run this plan replays (run=...).
 	Held *securityAssessHeldJS `json:"held,omitempty"`
 	// Limits are the time box, the deadline action and the boundary audit in
 	// force for this run: the plan dialog's "settings in force".
 	Limits *securityAssessLimitsJS `json:"limits,omitempty"`
+	// SecondPass is the pen test's second pass setting in force, with what it
+	// costs (the plan's confirmation says it before the run starts); nil for a
+	// kind that has none.
+	SecondPass *securityAssessSecondPassPlanJS `json:"second_pass,omitempty"`
 	// PromptSHA256 is the digest of Prompt: the launch sends it back, and a
 	// launch whose prompt no longer matches is refused (plan_changed) with the
 	// new prompt. Empty while there is no prompt.
@@ -275,6 +338,9 @@ type securityAssessPlanJS struct {
 	// Box is the plan of the box assessment: the sandbox rows, the steps, the
 	// upload's size and scope key, the consent words and the settings in force.
 	Box *securityAssessBoxPlanJS `json:"box,omitempty"`
+	// APITest is the plan of the API access test: the file's operations, what each
+	// check needs, the accounts and the limits.
+	APITest *securityAssessAPIPlanJS `json:"apitest,omitempty"`
 }
 
 // securityAssessRelaxRowJS is one relaxation row of the plan: the table's words
@@ -290,6 +356,9 @@ type securityAssessRelaxRowJS struct {
 	Row    string `json:"row"`
 	Code   string `json:"code,omitempty"`
 	Reason string `json:"reason"`
+	// Setting is the Code security setting to turn on, for a row that is not offered
+	// because a switch is off (secassess.Consent.Setting); the screen links that row.
+	Setting string `json:"setting,omitempty"`
 	// Ticked says the plan (or the held run it replays) has the row ticked.
 	Ticked bool `json:"ticked"`
 }
@@ -353,7 +422,12 @@ func (s *Server) securityAssessFacts(av SandboxAvailability, probed bool, root, 
 			ID: b.ID, Label: b.Label, Available: b.Available, Beta: b.Beta, Local: b.Location == "local",
 			Enabled: b.Enabled, Reason: b.Reason,
 			Tiers: b.Egress, FullCapture: strings.HasPrefix(b.CaptureByTier[capTier], "full"),
-			MasksSecrets: b.MasksWorkspaceSecrets,
+			MasksSecrets:    b.MasksWorkspaceSecrets,
+			RecordsLoopback: b.RecordsLoopback,
+			// F8: one run's box can start on proxy only while the machine's tier
+			// stays as it is; the capture level of that tier is the probe's own.
+			NarrowsTier:         b.NarrowsTierPerRun,
+			FullCaptureNarrowed: strings.HasPrefix(b.CaptureByTier[secassess.NarrowProxyOnly], "full"),
 		})
 	}
 	for _, src := range av.Sources {
@@ -376,11 +450,18 @@ func securityAssessKindOf(k secassess.Kind) securityAssessKindJS {
 	if files == nil {
 		files = []string{}
 	}
-	return securityAssessKindJS{
+	js := securityAssessKindJS{
 		ID: string(k.ID), Title: k.Title, Summary: k.Summary, Mode: k.Mode, Launchable: k.Launchable,
 		Reason: k.Reason, Pointer: k.Pointer, Sandbox: string(k.Sandbox), Target: string(k.Target), Files: files, Note: k.Note,
-		Exercise: k.Exercise, FromRun: k.FromRun(), Runner: k.Runner(), Box: k.Box(), Endpoint: k.Endpoint, ModeOf: string(k.ModeOf),
+		Exercise: k.Exercise, FromRun: k.FromRun(), Runner: k.Runner(), Box: k.Box(), APITest: k.APITest(), Endpoint: k.Endpoint, ModeOf: string(k.ModeOf),
 	}
+	if k.MultiTarget {
+		js.MultiTarget, js.MaxTargets, js.MaxTargetsWhy = true, secassess.MaxTargets, secassess.TooManyTargetsWords
+	}
+	if k.SubAgents {
+		js.SubAgents, js.SubAgentsOffWhy, js.SubAgentsBeta, js.SubAgentsConfirm = true, secassess.SubAgentsOffWhy, secassess.SubAgentsBetaWords, secassess.SubAgentsConfirmWords
+	}
+	return js
 }
 
 // securityAssessPlaceholderTarget stands in for the target while the caller
@@ -421,7 +502,8 @@ func securityAssessRunView(r secassesssvc.Run, root string) securityAssessRunJS 
 		title = k.Title
 	}
 	js := securityAssessRunJS{
-		ID: r.ID, CreatedAt: r.CreatedAt, Kind: r.Kind, KindTitle: title, Tool: r.Tool,
+		Targets: securityAssessTargetsView(r.NamedTargets()),
+		ID:      r.ID, CreatedAt: r.CreatedAt, Kind: r.Kind, KindTitle: title, Tool: r.Tool,
 		ProjectRootHash: r.ProjectRootHash, ProjectName: r.ProjectName, Handle: r.Handle, Seeded: r.Seeded,
 		Sandboxed: r.Sandboxed, Backend: r.Backend, Tier: r.Tier, Target: r.Target,
 		Phase: securityAssessPhase(r), Reported: r.Reported, Tenancy: r.Tenancy, RelaxMinutes: r.RelaxMinutes, Relaxed: r.Relaxed,
@@ -432,11 +514,19 @@ func securityAssessRunView(r secassesssvc.Run, root string) securityAssessRunJS 
 		t := r.EndedAt
 		js.EndedAt = &t
 	}
+	if r.IsStarted() {
+		started := r.ConfirmedAt
+		if started.IsZero() {
+			started = r.CreatedAt
+		}
+		js.StartedAt = &started
+	}
 	if len(r.ScopePaths) > 0 || r.ScopeNote != "" {
 		js.Scope = &securityAssessRunScopeJS{Paths: append([]string{}, r.ScopePaths...), Note: r.ScopeNote}
 	}
 	js.PreviousRun = r.PreviousRun
 	js.Objective, js.RetestOf, js.RetestFindings = r.Objective, r.RetestOf, r.RetestFindings
+	js.SubAgents = r.SubAgents
 	js.SecretMode, js.SecretModeWhy = r.SecretMode, r.SecretModeWhy
 	if r.SecretMask != nil {
 		m := securityAssessMaskView(*r.SecretMask)
@@ -455,6 +545,7 @@ func securityAssessRunView(r secassesssvc.Run, root string) securityAssessRunJS 
 	js.Files = securityAssessFilesJS{Report: v.Files.Report, SARIF: v.Files.SARIF, Commands: v.Files.Commands, Model: v.Files.Model}
 	js.ReportBytes, js.Cloud, js.Import, js.ProjectGone = v.ReportBytes, v.Cloud, r.Import, v.ProjectGone
 	js.Contract, js.Validation = r.Contract, securityAssessValidationView(r, v)
+	js.SecondPass = secassesssvc.SecondPassViewFor(root, r, time.Now())
 	js.BoundaryCrossed = v.Cloud != nil && v.Cloud.Crossed()
 	return js
 }
@@ -496,12 +587,26 @@ func (s *Server) securityAssessRunViewFull(ctx context.Context, r secassesssvc.R
 	js := securityAssessRunView(r, root)
 	js.Runner = securityAssessRunnerView(r, s.llmrtRunners())
 	js.Box = securityAssessBoxView(r, s.llmrtRunners(), s.boxShowUSD(ctx))
+	if r.Runner != nil && r.Runner.API != nil {
+		// An API access test run is a runner run with its own words: the attempts of
+		// the LLM red team are requests here.
+		js.API = r.Runner.API
+		if js.Runner != nil {
+			js.Runner.StopWords = secassessapi.StopSentence(r.Runner.StopWhy)
+		}
+	}
 	if (js.Runner != nil && js.Runner.Live) || (js.Box != nil && js.Box.Live) {
 		js.CanStop = true // an Observer-run job has no terminal; Stop cancels the job
 	}
 	side := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)).Side()
 	js.HasData = side.Has(r.ID)
 	js.HasModel = side.HasFile(r.ID, secassesssvc.SideModel)
+	// An agent that ended without a result: say whether Observer recorded a session from it (and which), so the row can link the session or say there was none.
+	if js.State == string(secassess.StateEndedEmpty) && js.Runner == nil && js.Box == nil && js.StartedAt != nil && js.EndedAt != nil {
+		if id, err := store.New(s.db()).SecAssessSessionIn(ctx, r.Tool, root, *js.StartedAt, *js.EndedAt); err == nil {
+			js.SessionID, js.SessionChecked = id, true
+		}
+	}
 	if js.Phase == secassesssvc.PhaseHeld {
 		js.Held = s.securityAssessHeld(ctx, r)
 	}
@@ -514,6 +619,9 @@ func (s *Server) handleSecurityAssess(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// The daemon's loop types a second pass into a run's terminal through the launch
+	// manager this dashboard was built with.
+	registerSecurityAssessLaunch(s.opts.LaunchManager)
 	ctx := r.Context()
 	st := store.New(s.db())
 	av, probed := s.securityAssessProbe(ctx)
@@ -610,6 +718,10 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 		s.securityAssessBoxPlan(w, r, &out, ref.Root)
 		return
 	}
+	if k.APITest() {
+		s.securityAssessAPITestPlan(w, r, &out, ref.Root)
+		return
+	}
 	src, ok := s.securityAssessPlanSourceOf(w, q, k, &out)
 	if !ok {
 		return
@@ -622,7 +734,7 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 	}
 	av, probed := s.securityAssessProbe(ctx)
 	facts := s.securityAssessFacts(av, probed, ref.Root, "")
-	req := secassess.Request{Kind: k.ID, Sandbox: true, Plan: true}
+	req := secassess.Request{Kind: k.ID, Sandbox: true, Plan: true, TargetName: src.choices.TargetName, More: securityAssessAddressInputs(src.choices.More), SubAgents: src.choices.SubAgents}
 	var relax securityAssessRelaxPlan
 	var sel securityAssessSelection
 	relaxable := len(secassess.RelaxationsFor(k.ID)) > 0
@@ -633,8 +745,12 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 		req.TierRelax = sel.Tier
 	}
 	assessCfg := s.securityAssessConfig().Security.Assessments
+	// The tier the run's box really gets (F8): a machine on the internet tier
+	// can have this run narrow itself, and everything below that reads "the tier
+	// of this run" reads it from here, never from the machine's setting.
+	runFacts := securityAssessRunFactsFor(k, facts, req)
 	ground := s.securityAssessGround(ctx, st, securityAssessGroundIn{
-		Kind: k, Root: ref.Root, Hash: q.Get("project"), RunID: out.RunID, Choices: src.choices, Cfg: assessCfg, Tier: facts.Tier,
+		Kind: k, Root: ref.Root, Hash: q.Get("project"), RunID: out.RunID, Choices: src.choices, Cfg: assessCfg, Tier: runFacts.Tier,
 		TargetPort:      securityAssessTypedPort(src.typed),
 		DefaultFindings: src.held == nil, Endpoint: app,
 	})
@@ -653,7 +769,15 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 	out.OK, out.Rule, out.Code, out.Reason, out.Backend = v.OK, v.Rule, v.Code, v.Reason, v.Backend
 	if k.Target == secassess.TargetRequired && v.Target.Host != "" {
 		out.Target = v.Target.String()
+		if out.Targets = securityAssessTargetsView(v.Targets); out.Targets != nil {
+			out.ConfirmText = secassess.ConfirmText(v.Targets)
+		}
 	}
+	if v.TierNarrowed {
+		out.Tier, out.TierNarrowed, out.TierNote = v.Tier, true, secassess.TierNarrowedWords
+	}
+	out.Recording = s.securityAssessRecordPlan(ctx, k, assessCfg, v, securityAssessRunFacts(facts, v))
+	out.SubAgents = ground.subAgents
 	// The environment-files mode meets the run's sandbox now that the verdict
 	// has named one (a plan with no verdict has no sandbox: mask reads warn).
 	maskBackend := v.Backend
@@ -663,7 +787,7 @@ func (s *Server) handleSecurityAssessPlan(w http.ResponseWriter, r *http.Request
 		// is not on loopback, say) names none, but the sandbox is not undecided:
 		// the line about the environment files reads what the route would pick,
 		// never "no sandbox is chosen for this run yet".
-		maskBackend = secassess.AutoBackend(facts, req.TierRelax)
+		maskBackend = secassess.AutoBackendFor(k, facts, req)
 	}
 	ground.resolveMask(s.securityAssessMaskCap(facts, maskBackend))
 	// A start command that cannot be used, or an open secret under the Refuse
@@ -716,6 +840,9 @@ func (s *Server) securityAssessPlanSourceOf(w http.ResponseWriter, q url.Values,
 	src := securityAssessPlanSource{typed: strings.TrimSpace(q.Get("target"))}
 	src.ticks, src.tier = securityAssessTicks(q)
 	src.choices = securityAssessChoicesFromQuery(q)
+	if k.MultiTarget {
+		securityAssessApplyAddresses(securityAssessAddressesFromQuery(q), &src.typed, &src.choices.TargetName, &src.choices.Start, &src.choices.More)
+	}
 	id := strings.TrimSpace(q.Get("run"))
 	if id == "" {
 		return src, true
@@ -778,6 +905,7 @@ func securityAssessPlanPrompt(out *securityAssessPlanJS, k secassess.Kind, v sec
 	}
 	in := securityAssessPromptInput(k, out.RunID, out.Project.Name, target, inForce, limits, cfg, v.Backend)
 	ground.fill(&in)
+	ground.fillTargets(&in, v.Targets)
 	if p, err := secassess.BuildPrompt(in); err == nil {
 		out.Prompt, out.PromptSHA256 = p, secassess.PromptSHA256(p)
 	}
@@ -797,8 +925,17 @@ func securityAssessPlanViews(out *securityAssessPlanJS, k secassess.Kind, cfg co
 	}
 	out.Scope, out.Grounding, out.Previous = ground.scopeJS(), ground.groundingJS(), ground.previousJS()
 	out.Start, out.Preflight, out.Tools = ground.startJS(), ground.preflightJS(), ground.toolsJS()
-	out.Env, out.Safety = ground.envJS(), securityAssessSafetyView(k, secassess.SafetyFacts{Helper: ground.probe.Mode == secassess.HelperOn, Mask: ground.asksForMask()})
+	// A plan of several addresses (lane A7) lists the several-address wording the
+	// prompt carries: "the addresses", not "the address".
+	several := len(out.Targets) > 1
+	if several {
+		out.Boundary = k.BoundaryLinesFor(true)
+	}
+	out.Env, out.Safety = ground.envJS(), securityAssessSafetyView(k, secassess.SafetyFacts{Helper: ground.probe.Mode == secassess.HelperOn, Mask: ground.asksForMask(), Several: several})
 	out.Probe = ground.probeJS(out.RunID)
+	if out.Limits != nil {
+		out.SecondPass = securityAssessSecondPassPlan(k, cfg, ground.probe.Mode, out.Limits.TimeBoxMinutes)
+	}
 	if k.Exercise {
 		out.Objective = &securityAssessObjectiveJS{Text: ground.objective, Max: secassess.MaxObjective}
 	}
@@ -811,7 +948,16 @@ type securityAssessLaunchRequest struct {
 	ProjectRootHash string `json:"project_root_hash"`
 	RunID           string `json:"run_id"`
 	Target          string `json:"target"`
-	ConfirmTarget   string `json:"confirm_target"`
+	// TargetName is the name the person gave the first address, and Targets the
+	// addresses of a pen test of several (lane A7): when it is present its first
+	// entry is the primary address and takes the place of Target, TargetName and
+	// Start, and the others are the further addresses with their own starts.
+	// ConfirmTarget is then the one line that lists every address by name.
+	TargetName    string                  `json:"target_name"`
+	Targets       []securityAssessAddress `json:"targets"`
+	ConfirmTarget string                  `json:"confirm_target"`
+	// more are the further addresses once the body is read (Targets[1:]).
+	more []securityAssessAddress
 	// Relaxations are the rule ids the developer ticked and TierRelax the
 	// tier row's tick (plan section 13.5). A body naming neither launches
 	// exactly as it did before the addendum.
@@ -833,6 +979,11 @@ type securityAssessLaunchRequest struct {
 	// Prepare says the developer ticked the selected plan's preparation steps
 	// (a migrate, a seed) to run first; the default is off.
 	Prepare bool `json:"prepare"`
+	// SubAgents says the developer ticked "let the agent use its own sub-agents"
+	// (the penetration test only; lane A7, step 2); the default is off. The
+	// prompt digest the plan returned covers the sentence it adds, and a held run
+	// keeps what it was held with.
+	SubAgents bool `json:"sub_agents"`
 	// Objective is a red team run's objective; OfRun and FindingIDs are the
 	// earlier run and the findings of a retest (depth plan W7.3, W7.2). A held run
 	// keeps the ones it was held with.
@@ -847,6 +998,16 @@ type securityAssessLaunchRequest struct {
 	// the plan showed. The body of such a launch names no tool and starts no
 	// terminal.
 	Box *secassess.BoxRequest `json:"box"`
+	// RunWithoutRecording is the person's choice, made in the launch dialog after
+	// the plan said the box cannot be recorded, to start the run anyway: with no
+	// recording, and labelled "Not recorded: <reason>" wherever the run is shown.
+	// It changes nothing for a run that can be recorded. Only a click sets it, so
+	// it rides the launch's confirm token and the launch hold.
+	RunWithoutRecording bool `json:"run_without_recording"`
+	// APITest is the request of the API access test (lane A5): the OpenAPI file,
+	// the loopback address, the tick for calls that change data and the record ids.
+	// It holds no token; the accounts were saved through their own route.
+	APITest *securityAssessAPILaunchJS `json:"apitest"`
 	terminalLaunchRequest
 }
 
@@ -865,6 +1026,12 @@ type securityAssessLaunchJS struct {
 func writeSecurityAssessRefusal(w http.ResponseWriter, status int, rule, code, reason string) {
 	writeJSONStatus(w, status, map[string]string{"error": reason, "code": code, "rule": rule})
 }
+
+// codeRecordRefused is the refusal of a launch that asked to be recorded (lane
+// A3) and cannot be, and did not carry the person's choice to run without a
+// recording: the sentence says why and names that choice and the setting that
+// turns the recording off.
+const codeRecordRefused = "record_refused"
 
 // The refusals of a launch whose request helper could not be put into the run
 // folder; the task says the files are there, so the run does not start without
@@ -927,6 +1094,11 @@ type securityAssessLaunch struct {
 	// helper is what the request helper's write put in the run folder (the
 	// hashes the run records); zero when the helper is not on.
 	helper secassesssvc.ProbeFiles
+	// record is how the run stands as to the live recording (lane A3) and
+	// recordMiB the size cap it was asked to keep; both set by
+	// securityAssessLaunchStart.
+	record    securityAssessRecordOut
+	recordMiB int
 	// Set by securityAssessLaunchStart.
 	launch terminalLaunchRequest
 	name   string
@@ -951,6 +1123,7 @@ func (s *Server) handleSecurityAssessLaunch(w http.ResponseWriter, r *http.Reque
 		http.Error(w, s.noLauncherWords("launch"), http.StatusServiceUnavailable)
 		return
 	}
+	registerSecurityAssessLaunch(s.opts.LaunchManager)
 	l, ok := s.securityAssessLaunchParse(w, r)
 	if !ok {
 		return
@@ -1003,6 +1176,13 @@ func (s *Server) securityAssessLaunchParse(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "bad run id: read the plan again", http.StatusBadRequest)
 		return nil, false
 	}
+	if len(body.Targets) > securityAssessAddressesMax {
+		body.Targets = body.Targets[:securityAssessAddressesMax]
+	}
+	// A list of addresses is the older single fields plus the further addresses.
+	// A kind that tests one address is still given the whole list, so that the
+	// rules refuse it in words (E3a) and nothing is silently dropped.
+	securityAssessApplyAddresses(body.Targets, &body.Target, &body.TargetName, &body.Start, &body.more)
 	runs := secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath))
 	// A run id already recorded is refused, except a run held for the
 	// organization's approval: that is the one this launch starts.
@@ -1057,9 +1237,10 @@ func securityAssessRouteSandboxes(k secassess.Kind) bool {
 // the live workspace.
 func securityAssessEligibilityRequest(k secassess.Kind, body securityAssessLaunchRequest, tierRelax bool) secassess.Request {
 	return secassess.Request{
-		Kind: k.ID, Target: body.Target, ConfirmTarget: body.ConfirmTarget,
-		Sandbox: body.Sandbox || securityAssessRouteSandboxes(k),
-		Backend: body.Backend, WorkspaceSource: body.WorkspaceSource, TierRelax: tierRelax,
+		Kind: k.ID, Target: body.Target, ConfirmTarget: body.ConfirmTarget, TargetName: body.TargetName, More: securityAssessAddressInputs(body.more),
+		SubAgents: body.SubAgents,
+		Sandbox:   body.Sandbox || securityAssessRouteSandboxes(k),
+		Backend:   body.Backend, WorkspaceSource: body.WorkspaceSource, TierRelax: tierRelax,
 	}
 }
 
@@ -1107,7 +1288,10 @@ func (s *Server) securityAssessLaunchDecide(ctx context.Context, w http.Response
 		writeSecurityAssessRefusal(w, http.StatusConflict, l.verdict.Rule, l.verdict.Code, l.verdict.Reason)
 		return false
 	}
-	if l.heldStart && l.prior.Target != "" && l.prior.Target != l.verdict.Target.String() {
+	// From here on every reader of the run's tier (the ground, the recording, the
+	// stored run) reads the tier the box really gets (F8), not the machine's.
+	l.facts = securityAssessRunFacts(l.facts, l.verdict)
+	if l.heldStart && l.prior.Target != "" && (l.prior.Target != l.verdict.Target.String() || !securityAssessSameAddresses(l.prior, l.verdict.Targets)) {
 		writeSecurityAssessRefusal(w, http.StatusConflict, "", codeHeldRunMismatch, "The target is not the one the run was held for. Read the plan again.")
 		return false
 	}
@@ -1117,8 +1301,9 @@ func (s *Server) securityAssessLaunchDecide(ctx context.Context, w http.Response
 	l.cfg = s.securityAssessConfig().Security.Assessments
 	choices := securityAssessChoices{
 		ScopePaths: body.ScopePaths, ScopeNote: body.ScopeNote,
-		PreviousRun: strings.TrimSpace(body.PreviousRun), Start: strings.TrimSpace(body.Start), Prepare: body.Prepare,
+		PreviousRun: strings.TrimSpace(body.PreviousRun), Start: strings.TrimSpace(body.Start), Prepare: body.Prepare, SubAgents: body.SubAgents,
 		Objective: body.Objective, RetestOf: strings.TrimSpace(body.OfRun), RetestFindings: body.FindingIDs,
+		TargetName: body.TargetName, More: body.more,
 	}
 	if len(choices.ScopePaths) > securityAssessMaxScopeQuery {
 		choices.ScopePaths = choices.ScopePaths[:securityAssessMaxScopeQuery]
@@ -1160,11 +1345,35 @@ func (s *Server) securityAssessLaunchStart(w http.ResponseWriter, r *http.Reques
 	launch.Kind, launch.ProjectRoot = "", l.ref.Root
 	if l.verdict.ForceSandbox {
 		launch.Sandbox, launch.WorkspaceSource, launch.Backend = true, l.verdict.ForceSource, l.verdict.Backend
+		// F8: a run that narrows its own box carries the one closed value that
+		// says so, decided here from the verdict alone (no body field sets it, so
+		// the browser cannot ask for it). The sandbox narrows only internet and
+		// refuses anything else, and a backend that cannot refuses the launch.
+		if l.verdict.TierNarrowed {
+			launch.narrowTier = secassess.NarrowProxyOnly
+		}
 	}
 	// The mask is the server's decision alone (no body field sets it): asked only
 	// when the mode in force is mask, which the ground gives a run whose sandbox
 	// row can hide files and whose launcher reports the outcome.
 	launch.maskWorkspaceSecrets = launch.Sandbox && l.ground.asksForMask()
+	// The live recording (lane A3): decided from the kind, the setting, the tier
+	// and the backend's capability. A launch that must be recorded and cannot is
+	// refused here, naming the setting; one that cannot be recorded on this
+	// system starts, and its evidence says Not recorded and why.
+	recSpec, recOut, recRefusal := s.securityAssessRecordLaunch(r.Context(), l, launch.Sandbox)
+	if recRefusal != "" {
+		// record_why and record_code let the launch dialog show the reason, its fix
+		// and the choice to run without a recording, without parsing the sentence.
+		writeJSONStatus(w, http.StatusConflict, map[string]string{
+			"error": recRefusal, "code": codeRecordRefused, "rule": "", "record_why": recOut.Why, "record_code": recOut.Code,
+		})
+		return false
+	}
+	launch.record, l.record = recSpec, recOut
+	if recSpec != nil {
+		l.recordMiB = int(recSpec.CapBytes >> 20)
+	}
 	// The org's terminal gate reads the sandbox flag the launch will carry,
 	// so it runs after the server forced it.
 	if s.opts.TerminalFeatureGate != nil {
@@ -1193,6 +1402,7 @@ func (s *Server) securityAssessLaunchStart(w http.ResponseWriter, r *http.Reques
 	}
 	in := securityAssessPromptInput(l.kind, l.body.RunID, l.name, target, l.sel.promptRelax(l.relax.Policy.Scope, l.relax.Tier.Hosts), l.limits, l.cfg, l.verdict.Backend)
 	l.ground.fill(&in)
+	l.ground.fillTargets(&in, l.verdict.Targets)
 	prompt, err := secassess.BuildPrompt(in)
 	if err != nil {
 		writeErrStatus(w, err, http.StatusInternalServerError)
@@ -1275,12 +1485,14 @@ func (s *Server) securityAssessLaunchRecord(ctx context.Context, l *securityAsse
 		run.RelaxMinutes = relax.Policy.MaxMinutes
 	}
 	securityAssessLaunchModelFields(&run, l.kind, l.cfg)
+	run.SecondPassMode = securityAssessSecondPassMode(l.kind, l.cfg)
 	l.ground.record(&run)
 	if l.launch.maskWorkspaceSecrets {
 		m := securityAssessMaskReportOf(l.resp.secretMask)
 		run.SecretMask = &m
 	}
 	run.HelperSHA, run.ConfigSHA = l.helper.Helper, l.helper.Config
+	run.RecordMode, run.RecordWhy, run.RecordCode, run.RecordMaxMiB = l.record.Mode, l.record.Why, l.record.Code, l.recordMiB
 	if l.launch.Sandbox {
 		run.Tier = l.facts.Tier
 		if run.Tier == "" {
@@ -1289,6 +1501,7 @@ func (s *Server) securityAssessLaunchRecord(ctx context.Context, l *securityAsse
 	}
 	if l.kind.Target == secassess.TargetRequired {
 		run.Target = l.verdict.Target.String()
+		l.ground.recordAddresses(&run, l.verdict.Targets)
 	}
 	var err error
 	if l.heldStart {
@@ -1389,6 +1602,16 @@ func securityAssessSeam(seam *dashapi.SARIFImport) secassesssvc.ImportFunc {
 // securityAssessSeamUncapped is securityAssessSeam over the seam's uncapped
 // import (the one a kind that keeps every result is imported through); nil when
 // the seam has none, so such a kind answers that the import is unavailable.
+// securityAssessSeamOwn is securityAssessSeam over the seam's own-words import (the
+// one a file Observer derived from a checked model goes through); nil when the
+// seam has none, so the import keeps the generic title rather than failing.
+func securityAssessSeamOwn(seam *dashapi.SARIFImport) secassesssvc.ImportFunc {
+	if seam == nil {
+		return nil
+	}
+	return securityAssessSeamOf(seam.ImportOwn)
+}
+
 func securityAssessSeamUncapped(seam *dashapi.SARIFImport) secassesssvc.ImportFunc {
 	if seam == nil {
 		return nil
@@ -1456,7 +1679,7 @@ func (s *Server) handleSecurityAssessImport(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	rec, err := secassesssvc.RunImport(ctx, secassesssvc.ImportInput{
-		ProjectRoot: root, Run: run, Selected: s.securityAssessImportSelected(r), Seam: securityAssessSeam(s.opts.SARIFImport),
+		ProjectRoot: root, Run: run, Selected: s.securityAssessImportSelected(r), Seam: securityAssessSeam(s.opts.SARIFImport), SeamOwn: securityAssessSeamOwn(s.opts.SARIFImport),
 		SeamUncapped: securityAssessSeamUncapped(s.opts.SARIFImport), Now: time.Now(), Known: s.securityAssessKnown(ctx, run),
 		Side: secassesssvc.Shared(secassesssvc.Path(s.opts.DBPath)).Side(), Derive: securityAssessDeriveSettings(s.securityAssessConfig().Security.Assessments),
 	})
@@ -1477,4 +1700,26 @@ func (s *Server) handleSecurityAssessImport(w http.ResponseWriter, r *http.Reque
 	run.Import = &rec
 	s.securityAssessAudit(ctx, run.Reported, "import", run.ProjectRootHash, "", securityAssessImportDetail(run.ID, rec))
 	writeJSON(w, map[string]any{"run": s.securityAssessRunViewFull(ctx, run, root)})
+}
+
+// securityAssessRunFacts is the facts every reader of "the tier of this run" is
+// given once the verdict has decided it (F8): the machine's facts with the tier
+// the run's box really gets. Only a run that narrows its own box changes
+// anything, so a run on the machine's tier reads the facts exactly as before.
+// The verdict is judged on the machine's facts, never on this copy.
+func securityAssessRunFacts(f secassess.Facts, v secassess.Verdict) secassess.Facts {
+	if v.TierNarrowed {
+		f.Tier = v.Tier
+	}
+	return f
+}
+
+// securityAssessRunFactsFor is securityAssessRunFacts for a plan that has not
+// walked the rules yet but must read the run's tier first (the ground's
+// preflight and secret mode): the same row table decides it (RunTierOf).
+func securityAssessRunFactsFor(k secassess.Kind, f secassess.Facts, req secassess.Request) secassess.Facts {
+	if rt := secassess.RunTierOf(k, f, req); rt.Narrowed {
+		f.Tier = rt.Live
+	}
+	return f
 }

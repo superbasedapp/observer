@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button, Card, EmptyState, Pill, Select } from "@/components/primitives";
 import { ChartState } from "@/components/ChartState";
 import { fetchJSON, localConfirmHeaders } from "@/lib/api";
@@ -25,6 +25,12 @@ import {
 // digest, change only what the pickers offer, accept exactly that digest.
 // Every route is owner-local and every write carries the confirm token.
 //
+// The project a scanner runs against is picked from the Code security
+// page's own project list when the page passes it (lib/codeSecurity
+// pickerProjects: only projects with a folder on this machine, audit
+// P2-11); the request still sends that folder. Without the list (a caller
+// that has none) the card reads the projects itself, as before.
+//
 // Working surface: calm register, zero delight elements.
 
 const TONE = { ok: "success", warn: "warn", danger: "danger" } as const;
@@ -43,7 +49,13 @@ function errorText(e: unknown): string {
   return json ? json[1] : m;
 }
 
-export function CustomScannersCard() {
+/** A project the run can take: its folder (what the run sends) and its name. */
+export type CustomScannerProject = { path: string; name: string };
+
+export function CustomScannersCard({
+  projects: known,
+  loading = false,
+}: { projects?: readonly CustomScannerProject[]; loading?: boolean } = {}) {
   const list = useApi<CustomList>(CUSTOM_ROUTE);
   const [template, setTemplate] = useState("");
   const [file, setFile] = useState<string | null>(null);
@@ -55,7 +67,11 @@ export function CustomScannersCard() {
   const [reports, setReports] = useState<Record<string, CustomRunReport>>({});
   // The run takes a project this machine knows, never a typed path (the
   // pickers rule, D-571); the server refuses any other directory.
-  const projects = useProjectRootOptions();
+  const read = useProjectRootOptions(!known);
+  const projects = useMemo(
+    () => (known ? { options: known.map((p) => ({ id: p.path, label: p.name })), loading } : read),
+    [known, loading, read],
+  );
 
   const data = list.data;
   const pickers = data?.pickers;
@@ -184,7 +200,9 @@ export function CustomScannersCard() {
             value={runDir}
             onChange={(e) => setRunDir(e.target.value)}
             disabled={projects.loading}
-            options={runProjectOptions(projects.options)}
+            options={
+              projects.loading && projects.options.length === 0 ? [{ value: "", label: "Loading projects…" }] : runProjectOptions(projects.options)
+            }
           />
 
           <div className="space-y-2 border-t border-line-1 pt-3">

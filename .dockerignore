@@ -35,6 +35,9 @@ web
 # `npm ci` in Dockerfile.observer-org's web2 stage needs every member's
 # manifest. The rest of web/ is not in the context.
 !web/package.json
+# web2 reads the machine dashboard's page list (web2/src/lib/thisMachine.ts),
+# so the web2 stage copies this one file.
+!web/src/lib/navRegistry.json
 # web2/ IS in the context: Dockerfile.observer-org builds the org dashboard
 # from source and syncs it into the embed (P3-07), so an image can never ship
 # a stale committed embed. Its build output is not.
@@ -76,7 +79,9 @@ node_modules
 # carried any of this; working-tree builds could.
 #
 # Box kits' generated state: database, broker and sidecar passwords, keys,
-# rendered config, Caddy's certificate store.
+# rendered config, Caddy's certificate store. deploy/cloud-box (the Hetzner
+# box's kit) was removed at E1.7; a checkout that ran it may still hold its
+# state, so that stays excluded too.
 deploy/demo-box/state
 deploy/cloud-box/state
 deploy/saas-ovh/cloud-app/state

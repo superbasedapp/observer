@@ -586,6 +586,9 @@ func (s *Server) handleAdminRestartStatus(w http.ResponseWriter, r *http.Request
 		"proxy_port": s.opts.ProxyPort,
 		"window_s":   60,
 	}
+	// L-495: how this daemon restarts itself, and, where the dashboard does
+	// not start it, why and the command to run on the machine instead.
+	addRestartSelf(resp, s.opts.RestartFunc != nil, s.opts.RestartSelf)
 	if st := s.remoteManageStore(); st != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()

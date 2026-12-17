@@ -47,6 +47,9 @@ var runners = map[string]func(*testing.T){
 	"local_receiver_discovery":    runLocalReceiverDiscovery,
 	"vendor_self_tracing":         runVendorSelfTracing,
 	"set_usage_net_input":         runSetUsageNetInput,
+	"export_unauthorized":         runExportUnauthorized,
+	"machine_address":             runMachineAddress,
+	"export_timeout_text":         runExportTimeoutText,
 	"admit_org_off":               runAdmitOrgOff,
 	"experiment_strict_gate":      runExperimentStrictGate,
 	"get_dataset_missing":         runGetDatasetMissing,
@@ -137,7 +140,8 @@ func runCompileValues(t *testing.T) {
 	eachCase(t, "compile_values", func(t *testing.T, c struct {
 		Value json.RawMessage `json:"value"`
 		Want  string          `json:"want"`
-	}) {
+	},
+	) {
 		got, err := compileText(prompt, map[string]any{"v": c.Value})
 		if err != nil || got != c.Want {
 			t.Fatalf("compile %s = %q, %v; want %q", c.Value, got, err, c.Want)
@@ -157,7 +161,8 @@ func runScoreTarget(t *testing.T) {
 		InSpan bool              `json:"in_span"`
 		Args   map[string]string `json:"args"`
 		Want   map[string]string `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		st := newStub(t)
 		st.route("POST", "/api/obs/scores", func(stubReq) (int, any, map[string]string) {
@@ -201,7 +206,8 @@ func runScoreOK(t *testing.T) {
 	eachCase(t, "score_ok", func(t *testing.T, c struct {
 		Destinations map[string]bool `json:"destinations"`
 		Want         bool            `json:"want"`
-	}) {
+	},
+	) {
 		r := &ScoreResult{ClientID: "sdk_x", Destinations: map[string]DestinationResult{}}
 		for name, ok := range c.Destinations {
 			st := 500
@@ -224,7 +230,8 @@ func runDestination(t *testing.T) {
 		Env     map[string]string `json:"env"`
 		Machine map[string]string `json:"machine"`
 		Want    map[string]string `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		st := newStub(t)
 		env := map[string]string{"SUPERBASED_DISCOVER": "1"}
@@ -245,8 +252,10 @@ func runDestination(t *testing.T) {
 		}
 		t.Cleanup(func() { discover = real })
 		if c.Machine != nil {
-			st.routeBody("GET", "/api/sdk/destination", map[string]any{"api_version": 1, "destination": c.Machine["destination"], "source": "config",
-				"configured": "", "signed_in": false, "local": map[string]any{"enabled": true}, "online": map[string]any{}, "warnings": []any{}})
+			st.routeBody("GET", "/api/sdk/destination", map[string]any{
+				"api_version": 1, "destination": c.Machine["destination"], "source": "config",
+				"configured": "", "signed_in": false, "local": map[string]any{"enabled": true}, "online": map[string]any{}, "warnings": []any{},
+			})
 			env["SUPERBASED_NODE_URL"] = st.URL
 		} else if _, ok := env["SUPERBASED_MACHINE_URL"]; !ok {
 			env["SUPERBASED_NODE_URL"] = "http://127.0.0.1:1"
@@ -286,7 +295,8 @@ func runControlTargets(t *testing.T) {
 		Destination string   `json:"destination"`
 		OnlineReady bool     `json:"online_ready"`
 		Want        []string `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		gw, key := "", ""
 		if c.OnlineReady {
@@ -309,7 +319,8 @@ func runAdmitIdentity(t *testing.T) {
 		Scope map[string]string `json:"scope"`
 		Init  map[string]string `json:"init"`
 		Want  map[string]string `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		cap := &captured{}
 		cap.install()
@@ -338,7 +349,8 @@ func runAdmitCredential(t *testing.T) {
 		Host    string `json:"host"`
 		Key     string `json:"key"`
 		WantKey bool   `json:"want_key"`
-	}) {
+	},
+	) {
 		setup(t)
 		cap := &captured{}
 		cap.install()
@@ -383,7 +395,8 @@ func runAdmitRedirect(t *testing.T) {
 			Degraded   string `json:"degraded"`
 			HTTPStatus int    `json:"http_status"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		st, st2 := newStub(t), newStub(t)
 		st.reply(map[string]any{}, c.Status, map[string]string{"Location": st2.URL + "/stolen"})
@@ -416,7 +429,8 @@ func runLocalExportCredential(t *testing.T) {
 		EndpointFrom string `json:"endpoint_from"`
 		Endpoint     string `json:"endpoint"`
 		WantKey      bool   `json:"want_key"`
-	}) {
+	},
+	) {
 		setup(t)
 		env := map[string]string{"SUPERBASED_DISCOVER": "0", "SUPERBASED_DESTINATION": "local", "SUPERBASED_API_KEY": "ik_1.s"}
 		explicit := ""
@@ -476,7 +490,8 @@ func runExperimentPassRate(t *testing.T) {
 			PassRate   *float64 `json:"pass_rate"`
 			GateFailed bool     `json:"gate_failed"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		r := resultFromCase(c.Items)
 		for n, body := range c.Sides {
 			r.Server[serverOrder[n]] = body
@@ -509,7 +524,8 @@ func runExperimentStrictGate(t *testing.T) {
 			GateFailed bool `json:"gate_failed"`
 			Reasons    int  `json:"reasons"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		r := resultFromCase(c.Items)
 		r.SkippedSides, r.FailedPosts = c.SkippedSides, c.FailedPosts
 		strict := c.Strict == nil || *c.Strict
@@ -524,7 +540,8 @@ func runLiteralItemIDs(t *testing.T) {
 	eachCase(t, "literal_item_ids", func(t *testing.T, c struct {
 		Items []map[string]any `json:"items"`
 		Want  []string         `json:"want"`
-	}) {
+	},
+	) {
 		var got []string
 		for _, it := range literalItems(c.Items) {
 			got = append(got, it.ID)
@@ -549,7 +566,8 @@ func runExperimentSnapshotVersion(t *testing.T) {
 	eachCase(t, "experiment_snapshot_version", func(t *testing.T, c struct {
 		SnapshotVersion *int `json:"snapshot_version"`
 		Want            int  `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		var mu sync.Mutex
 		var created []map[string]any
@@ -575,7 +593,8 @@ func runExperimentCreateID(t *testing.T) {
 	eachCase(t, "experiment_create_id", func(t *testing.T, c struct {
 		FirstStatus int `json:"first_status"`
 		WantCreates int `json:"want_creates"`
-	}) {
+	},
+	) {
 		setup(t)
 		var mu sync.Mutex
 		var created []map[string]any
@@ -630,7 +649,8 @@ func runGetDatasetMissing(t *testing.T) {
 		Want     struct {
 			Found bool `json:"found"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		if c.Datasets == "no_destination" {
 			memInit(t, Options{Destination: DestinationOnline})
@@ -670,7 +690,8 @@ func runSamplingEnv(t *testing.T) {
 			Ignored     []string `json:"ignored"`
 			Error       bool     `json:"error"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		e := mapEnv(c.Env)
 		rate, parent, err := resolveSampling(c.Explicit, e)
 		if c.Want.Error {
@@ -700,7 +721,8 @@ func runPendingPerDestination(t *testing.T) {
 		Destination string   `json:"destination"`
 		Held        []string `json:"held"`
 		WantPending int64    `json:"want_pending"`
-	}) {
+	},
+	) {
 		setup(t)
 		stubs := map[string]*stub{"local": newStub(t), "online": newStub(t)}
 		for _, h := range c.Held {
@@ -753,39 +775,49 @@ func runPendingPerDestination(t *testing.T) {
 
 func runAdmitDegraded(t *testing.T) {
 	eachCase(t, "admit_degraded", func(t *testing.T, c struct {
-		Status     any    `json:"status"`
-		Path       string `json:"path"`
-		FailClosed bool   `json:"fail_closed"`
+		Status     any            `json:"status"`
+		Path       string         `json:"path"`
+		FailClosed bool           `json:"fail_closed"`
+		Body       map[string]any `json:"body"`
+		Key        string         `json:"key"`
 		Want       struct {
 			Allowed  bool   `json:"allowed"`
 			Degraded string `json:"degraded"`
 			Warnings int    `json:"warnings"`
 			Counted  int64  `json:"counted"`
 			Fix      string `json:"fix"`
+			Not      string `json:"not"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		lc := setup(t)
+		path := c.Path
+		if path == "" {
+			path = "/check"
+		}
 		var u string
 		if c.Status == "transport" {
-			u = deadURL(t) + "/check"
+			u = deadURL(t) + path
 		} else {
 			st := newStub(t)
 			status := int(c.Status.(float64))
 			var body any = map[string]any{}
+			if c.Body != nil {
+				body = c.Body
+			}
 			if status == 200 {
 				body = map[string]any{"allowed": true, "decision": "allow"}
 			}
 			st.reply(body, status, nil)
-			path := c.Path
-			if path == "" {
-				path = "/check"
-			}
 			u = st.URL + path
 		}
 		for i := 0; i < 2; i++ {
-			v := Admit(context.Background(), "hi", AdmitOptions{Endpoint: u, Timeout: time.Second, FailClosed: Bool(c.FailClosed)})
+			v := Admit(context.Background(), "hi", AdmitOptions{Endpoint: u, Timeout: time.Second, FailClosed: Bool(c.FailClosed), APIKey: c.Key})
 			if v.Allowed != c.Want.Allowed || v.Degraded != c.Want.Degraded {
 				t.Fatalf("(%v, %q), want (%v, %q)", v.Allowed, v.Degraded, c.Want.Allowed, c.Want.Degraded)
+			}
+			if c.Want.Not != "" && strings.Contains(v.Error, c.Want.Not) {
+				t.Fatalf("verdict error %q carries %q", v.Error, c.Want.Not)
 			}
 		}
 		lines := lc.warnings("admit()")
@@ -796,9 +828,16 @@ func runAdmitDegraded(t *testing.T) {
 			if !strings.Contains(ln, "Fix:") || !strings.Contains(ln, c.Want.Fix) {
 				t.Fatalf("warning %q lacks the fix %q", ln, c.Want.Fix)
 			}
+			if c.Want.Not != "" && strings.Contains(ln, c.Want.Not) {
+				t.Fatalf("warning %q carries %q", ln, c.Want.Not)
+			}
 		}
-		if got := GetDiagnostics().AdmissionDegraded; got != c.Want.Counted {
-			t.Fatalf("counted %d, want %d", got, c.Want.Counted)
+		d := GetDiagnostics()
+		if d.AdmissionDegraded != c.Want.Counted {
+			t.Fatalf("counted %d, want %d", d.AdmissionDegraded, c.Want.Counted)
+		}
+		if c.Want.Fix != "" && !strings.Contains(d.AdmissionLastError, c.Want.Fix) {
+			t.Fatalf("admission_last_error %q lacks the fix %q", d.AdmissionLastError, c.Want.Fix)
 		}
 	})
 }
@@ -817,7 +856,8 @@ func runAdmitOrgOff(t *testing.T) {
 			AskedMachine bool   `json:"asked_machine"`
 			Counted      int64  `json:"counted"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		machine, gateway := newStub(t), newStub(t)
 		gateway.routeBody("POST", "/v1/sdk/admit", c.Org)
@@ -857,13 +897,16 @@ func runControlBeforeDiscovery(t *testing.T) {
 		Discovery string `json:"discovery"`
 		DelayMS   int    `json:"delay_ms"`
 		Want      string `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		machine, gateway := newStub(t), newStub(t)
 		machine.route("GET", "/api/sdk/destination", func(stubReq) (int, any, map[string]string) {
 			time.Sleep(time.Duration(c.DelayMS) * time.Millisecond)
-			return 200, map[string]any{"api_version": 1, "destination": c.Discovery, "source": "config", "configured": "", "signed_in": true,
-				"local": map[string]any{"enabled": true}, "online": map[string]any{}, "warnings": []any{}}, nil
+			return 200, map[string]any{
+				"api_version": 1, "destination": c.Discovery, "source": "config", "configured": "", "signed_in": true,
+				"local": map[string]any{"enabled": true}, "online": map[string]any{}, "warnings": []any{},
+			}, nil
 		})
 		accepted := func(stubReq) (int, any, map[string]string) {
 			return 200, map[string]any{"accepted": []any{map[string]any{"index": 0, "id": "sc_1"}}, "rejected": []any{}}, nil
@@ -900,17 +943,22 @@ func runLocalReceiverDiscovery(t *testing.T) {
 			Local *string `json:"local"`
 			Asked bool    `json:"asked"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		st := newStub(t)
-		st.routeBody("GET", "/api/sdk/destination", map[string]any{"api_version": 1, "destination": "local", "source": "config", "configured": "", "signed_in": false,
-			"local": map[string]any{"enabled": true, "otlp_traces_url": receiver}, "online": map[string]any{}, "warnings": []any{}})
+		st.routeBody("GET", "/api/sdk/destination", map[string]any{
+			"api_version": 1, "destination": "local", "source": "config", "configured": "", "signed_in": false,
+			"local": map[string]any{"enabled": true, "otlp_traces_url": receiver}, "online": map[string]any{}, "warnings": []any{},
+		})
 		disc := "0"
 		if c.Discover {
 			disc = "1"
 		}
-		env := map[string]string{"SUPERBASED_DISCOVER": disc, "SUPERBASED_DESTINATION": c.Destination, "SUPERBASED_NODE_URL": st.URL,
-			"SUPERBASED_ORG_URL": "https://gw.example.com", "SUPERBASED_API_KEY": "ik_1.s"}
+		env := map[string]string{
+			"SUPERBASED_DISCOVER": disc, "SUPERBASED_DESTINATION": c.Destination, "SUPERBASED_NODE_URL": st.URL,
+			"SUPERBASED_ORG_URL": "https://gw.example.com", "SUPERBASED_API_KEY": "ik_1.s",
+		}
 		explicit, named := "", c.Endpoint
 		switch c.EndpointFrom {
 		case "argument":
@@ -953,7 +1001,8 @@ func runLLMSpanPrompt(t *testing.T) {
 			Version int64  `json:"version"`
 			Content bool   `json:"content"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		raw, err := os.ReadFile(filepath.Join(contractDir(), c.Fixture))
 		if err != nil {
@@ -989,7 +1038,8 @@ func runVendorSelfTracing(t *testing.T) {
 			EnvAfter map[string]string `json:"env_after"`
 			Exported map[string]bool   `json:"exported"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		for k := range c.Want.EnvAfter {
 			t.Setenv(k, "")
@@ -1044,7 +1094,8 @@ func runSetUsageNetInput(t *testing.T) {
 			InputTokens *int64 `json:"input_tokens"`
 			Corrected   int64  `json:"corrected"`
 		} `json:"want"`
-	}) {
+	},
+	) {
 		setup(t)
 		mem := memInit(t, Options{})
 		before := GetDiagnostics().UsageNetInputCorrected
@@ -1075,3 +1126,117 @@ func runSetUsageNetInput(t *testing.T) {
 }
 
 var _ sdktrace.SpanExporter = (*tracetest.InMemoryExporter)(nil)
+
+func runExportUnauthorized(t *testing.T) {
+	eachCase(t, "export_unauthorized", func(t *testing.T, c struct {
+		CredentialSource string `json:"credential_source"`
+		Flow             bool   `json:"flow"`
+		Key              string `json:"key"`
+		Want             struct {
+			Text string `json:"text"`
+		} `json:"want"`
+	},
+	) {
+		if got := unauthorizedText(c.CredentialSource); got != c.Want.Text {
+			t.Fatalf("text %q, want %q", got, c.Want.Text)
+		}
+		if !c.Flow {
+			return
+		}
+		setup(t)
+		st := newStub(t)
+		st.reply(map[string]any{"error": "unauthorized"}, 401, nil)
+		o := Options{Destination: DestinationOnline, OrgURL: st.URL, APIKey: c.Key, ShutdownTimeout: 5 * time.Second, ExportTimeout: 5 * time.Second}
+		if _, err := Init(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		_, sp := StartSpan(context.Background(), "x", SpanOptions{})
+		sp.End()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		Flush(ctx)
+		d := GetDiagnostics()
+		if d.FailedExports < 1 || d.LastError != c.Want.Text || strings.Contains(d.LastError, c.Key) {
+			t.Fatalf("failed %d, last error %q, want %q", d.FailedExports, d.LastError, c.Want.Text)
+		}
+	})
+}
+
+// --- lane L-497 n: machine addresses never name localhost (review AE-17) ----
+
+func runMachineAddress(t *testing.T) {
+	eachCase(t, "machine_address", func(t *testing.T, c struct {
+		In   string `json:"in"`
+		Want string `json:"want"`
+	},
+	) {
+		if got := machineAddress(c.In); got != c.Want {
+			t.Fatalf("machineAddress(%q) = %q, want %q", c.In, got, c.Want)
+		}
+	})
+	var sec struct {
+		Flow struct {
+			Endpoint string `json:"endpoint"`
+			Want     string `json:"want"`
+		} `json:"flow"`
+	}
+	if err := json.Unmarshal(behaviourSections(t)["machine_address"], &sec); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("flow", func(t *testing.T) {
+		e := mapEnv(map[string]string{"SUPERBASED_DISCOVER": "0", "SUPERBASED_DESTINATION": "local"})
+		s, _ := resolveSettings(e, Options{Endpoint: sec.Flow.Endpoint})
+		p := resolvePlan(s, e, explicitInputs{endpoint: sec.Flow.Endpoint})
+		var local []string
+		for _, x := range p.exporters {
+			if x.name == DestinationLocal {
+				local = append(local, x.endpoint)
+			}
+		}
+		if strings.Join(local, ",") != sec.Flow.Want {
+			t.Fatalf("local %v, want %s", local, sec.Flow.Want)
+		}
+	})
+}
+
+func runExportTimeoutText(t *testing.T) {
+	var sec struct {
+		Settings      map[string]string `json:"settings"`
+		SettingText   string            `json:"setting_text"`
+		LocalhostText string            `json:"localhost_text"`
+	}
+	if err := json.Unmarshal(behaviourSections(t)["export_timeout_text"], &sec); err != nil {
+		t.Fatal(err)
+	}
+	eachCase(t, "export_timeout_text", func(t *testing.T, c struct {
+		Name        string `json:"name"`
+		Destination string `json:"destination"`
+		OrgURL      string `json:"org_url"`
+		Endpoint    string `json:"endpoint"`
+		Want        struct {
+			Localhost bool `json:"localhost"`
+		} `json:"want"`
+	},
+	) {
+		setup(t)
+		off := false
+		o := Options{Destination: c.Destination, Discover: &off, Endpoint: c.Endpoint}
+		if c.OrgURL != "" {
+			o.OrgURL, o.APIKey = c.OrgURL, "sbk_test_7f3a91c2"
+		}
+		if _, err := Init(context.Background(), o); err != nil {
+			t.Fatal(err)
+		}
+		noteTimeout("shutdown", 2*time.Second)
+		last := GetDiagnostics().LastError
+		if !strings.HasPrefix(last, "shutdown timed out after 2s") {
+			t.Fatalf("last error %q", last)
+		}
+		if !strings.Contains(last, strings.ReplaceAll(sec.SettingText, "{setting}", sec.Settings["go"])) {
+			t.Fatalf("no setting text in %q", last)
+		}
+		if strings.Contains(last, sec.LocalhostText) != c.Want.Localhost {
+			t.Fatalf("%s: localhost text = %v, want %v: %q", c.Name, !c.Want.Localhost, c.Want.Localhost, last)
+		}
+	})
+}

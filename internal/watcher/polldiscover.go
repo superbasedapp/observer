@@ -9,8 +9,9 @@ import (
 )
 
 // runDiscovery runs the discovery walk once at start (which only records
-// what is there) and then discoverEvery after the previous walk ended,
-// until ctx ends.
+// what is there) and then, until ctx ends, again after a pause from the
+// previous walk's end: discoverEvery, or the previous walk's own duration
+// when that is longer, never more than pollDiscoverMaxPause (discoverPause).
 //
 // Discovery is what finds a NEW session file when fsnotify cannot: a WSL2
 // daemon gets no inotify event for a file a Windows process creates under
@@ -18,18 +19,41 @@ import (
 // which opened every session file and, on a large DrvFs corpus, came round
 // once every three to four minutes.
 func (w *Watcher) runDiscovery(ctx context.Context) {
-	w.discoverOnce(ctx)
-	timer := time.NewTimer(w.discoverEvery)
+	timer := time.NewTimer(discoverPause(w.discoverEvery, w.timedDiscover(ctx)))
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-timer.C:
-			w.discoverOnce(ctx)
-			timer.Reset(w.discoverEvery)
+			timer.Reset(discoverPause(w.discoverEvery, w.timedDiscover(ctx)))
 		}
 	}
+}
+
+// timedDiscover runs one discovery walk and returns how long it took.
+func (w *Watcher) timedDiscover(ctx context.Context) time.Duration {
+	started := w.now()
+	w.discoverOnce(ctx)
+	return w.now().Sub(started)
+}
+
+// discoverPause is the wait between the end of one discovery walk and the
+// start of the next: the walk's own duration, at least every and at most
+// pollDiscoverMaxPause (ruling L-500). A fast walk keeps the fixed period, so
+// a new session file is still found within about every plus one walk. A slow
+// walk (a minute of directory listing over DrvFs on a loaded node) spaces
+// itself by its own length instead, so the walks take at most about half of
+// the time rather than nearly all of it, and a new file is then found within
+// about two walks. The cap keeps a very slow walk (five minutes) from adding
+// as long again: it waits pollDiscoverMaxPause, so a new file is found within
+// about one walk plus that cap. A period longer than the cap (a test, or a
+// future setting) is kept as it is.
+func discoverPause(every, took time.Duration) time.Duration {
+	if took <= every {
+		return every
+	}
+	return min(took, max(every, pollDiscoverMaxPause))
 }
 
 // discoverCandidate is one new session file a discovery walk found.
@@ -79,7 +103,7 @@ func (w *Watcher) discoverOnce(ctx context.Context) int {
 		known []string
 		files int
 	)
-	for _, a := range w.registry.Detected(w.allow) {
+	for _, a := range w.detect() {
 		for _, root := range w.watchRoots(a) {
 			if ctx.Err() != nil {
 				return 0

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+
+	"github.com/marmutapp/superbased-observer/internal/dashauth"
 )
 
 // Peer is the process at the client end of a local connection.
@@ -84,3 +86,26 @@ func EnvMarker(pids []int, keys []string) (string, bool) {
 
 // Supported reports whether Find works on this platform.
 func Supported() bool { return supported }
+
+// Owner returns the account that owns the client end of the connection
+// from client to server (both as the daemon saw them), classified against
+// this process's own account (Self): the dashboard's owner check (security
+// ledger PSA-1, internal/dashauth). It reads only the kernel's socket table
+// (Linux /proc/self/net/tcp and tcp6, macOS sysctl net.inet.tcp.pcblist_n)
+// or the TCP owner table and the owning process's token (Windows), never a
+// process tree, so it is cheap enough for every dashboard write. When the
+// owner cannot be read the answer is OwnerUnknown with its Cause; what
+// that means is dashauth.UnknownRule's, per platform.
+func Owner(ctx context.Context, client, server netip.AddrPort) dashauth.Peer {
+	if !client.IsValid() || !server.IsValid() {
+		return dashauth.Peer{Cause: dashauth.CauseUnreadable, Detail: "the connection's addresses are unknown"}
+	}
+	if ctx.Err() != nil {
+		return dashauth.Peer{Cause: dashauth.CauseUnreadable, Detail: ctx.Err().Error()}
+	}
+	return owner(client, server)
+}
+
+// Self is this process's own account: its effective uid on POSIX, its
+// token user's SID on Windows.
+func Self() dashauth.Account { return selfAccount() }

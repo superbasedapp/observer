@@ -13,8 +13,10 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/dataauthority"
 	"github.com/marmutapp/superbased-observer/internal/db"
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/scrub"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
@@ -103,6 +105,52 @@ func TestExplainNeverChangesAFinding(t *testing.T) {
 	}
 	if !strings.Contains(seen, "<untrusted_repository_text>") || !strings.Contains(seen, "Rule: S-771") {
 		t.Fatalf("prompt:\n%s", seen)
+	}
+}
+
+// fixedExplainReader serves one finding and its evidence, from no session.
+type fixedExplainReader struct {
+	f        secfinding.Finding
+	evidence string
+}
+
+func (r fixedExplainReader) SecFindingByID(context.Context, string) (secfinding.Finding, bool, error) {
+	return r.f, true, nil
+}
+
+func (r fixedExplainReader) SecFindingEvidence(context.Context, string) (string, string, bool, error) {
+	return r.evidence, "", true, nil
+}
+
+func (r fixedExplainReader) SessionAuthority(context.Context, string) (dataauthority.Classification, bool, error) {
+	return dataauthority.Classification{}, false, nil
+}
+
+// TestExplainAppliesTheUsersSecretPatterns: the evidence in the prompt is
+// redacted with the user's [observer.secrets] extra_patterns as well as the
+// built-in patterns (v1.50.0 review NODE-3).
+func TestExplainAppliesTheUsersSecretPatterns(t *testing.T) {
+	token := "ACMEKEY-" + "Q7R8S9T0U1V2W3X4"
+	evidence := "connect(\"" + token + "\")"
+	if !strings.Contains(string(scrub.New().ScrubForward([]byte(evidence))), token) {
+		t.Fatal("the built-in patterns already catch the test token; pick another")
+	}
+	var seen string
+	judge := &securityExplainJudge{
+		complete: func(_ context.Context, prompt string) (string, error) {
+			seen = prompt
+			return "It connects with a hard-coded key.", nil
+		},
+		baseURL: "http://127.0.0.1:11434/v1", model: "m", hosting: "local",
+		scrub: scrub.NewWithExtra([]string{`ACMEKEY-[0-9A-Z]{16}`}),
+	}
+	f := secfinding.Finding{ID: "f1", Rule: secfinding.Rule{ID: "S-1"}, Location: secfinding.Location{RelPath: "a.py", StartLine: 1}}
+	ex, err := explainSecurityFinding(context.Background(), fixedExplainReader{f: f, evidence: evidence}, judge, "f1")
+	if err != nil || !ex.Available {
+		t.Fatalf("explanation %+v, %v", ex, err)
+	}
+	if seen == "" || strings.Contains(seen, token) {
+		t.Fatalf("the user's secret reached the judge:\n%s", seen)
 	}
 }
 

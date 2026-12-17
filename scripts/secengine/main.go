@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/secengine"
+	"github.com/marmutapp/superbased-observer/internal/seciac"
 	"github.com/marmutapp/superbased-observer/internal/update/content"
 )
 
@@ -29,7 +30,7 @@ const cosignSHA256 = "c3b4f5410e608af03a5eb0aaac84a4313d8da131248e08ff1759ac70c7
 // (a variable so the tests can stand in their own certificate authority).
 var trustRoots = secengine.FulcioRoots
 
-// maxAssetBytes caps the asset read (the linux amd64 asset is 46.6 MB).
+// maxAssetBytes caps the asset read (the v2.1.0 assets are 44 to 176 MB).
 const maxAssetBytes = 512 << 20
 
 func main() {
@@ -40,7 +41,9 @@ func main() {
 }
 
 const usage = `usage:
-  secengine verify -asset FILE -sig FILE -cert FILE -cosign PATH [-version 1.30.1] [-os linux] [-arch amd64] [-where release_pipeline] [-cosign-sha256 HEX]`
+  secengine verify [-engine opengrep] -asset FILE -sig FILE -cert FILE -cosign PATH [-version V] [-os linux] [-arch amd64] [-where release_pipeline] [-cosign-sha256 HEX]
+  secengine verify -engine trivy -asset FILE -bundle FILE -cosign PATH [-version V] [-os linux] [-arch amd64] [-where release_pipeline] [-cosign-sha256 HEX]
+  secengine fetch -out DIR -cosign PATH [-engines opengrep,trivy] [-from DIR] [-where release_pipeline] [-cosign-sha256 HEX]`
 
 // cosignFunc starts cosign with args and returns its combined output and
 // whether it exited 0. Tests replace it.
@@ -70,81 +73,169 @@ func execCosign(ctx context.Context, path string, args []string) ([]byte, bool, 
 }
 
 func run(ctx context.Context, args []string, out io.Writer, cosign cosignFunc, now func() time.Time) error {
-	if len(args) == 0 || args[0] != "verify" {
+	if len(args) == 0 {
 		return errors.New(usage)
 	}
+	switch args[0] {
+	case "verify":
+		return runVerify(ctx, args[1:], out, cosign, now)
+	case "fetch":
+		return runFetch(ctx, args[1:], out, cosign, now, httpGet)
+	}
+	return errors.New(usage)
+}
+
+func runVerify(ctx context.Context, args []string, out io.Writer, cosign cosignFunc, now func() time.Time) error {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
+	engine := fs.String("engine", engineOpengrep, "opengrep or trivy")
 	asset := fs.String("asset", "", "the release asset")
-	sigPath := fs.String("sig", "", "the asset's .sig file")
-	certPath := fs.String("cert", "", "the asset's .cert file")
+	sigPath := fs.String("sig", "", "the asset's .sig file (Opengrep)")
+	certPath := fs.String("cert", "", "the asset's .cert file (Opengrep)")
+	bundlePath := fs.String("bundle", "", "the asset's .sigstore.json bundle (Trivy)")
 	cosignPath := fs.String("cosign", "", "the cosign binary")
 	cosignPin := fs.String("cosign-sha256", cosignSHA256, "the cosign binary's expected sha256")
-	version := fs.String("version", secengine.TestedVersion, "the Opengrep version")
+	version := fs.String("version", "", "the engine version (default: the version this tree pins)")
 	goos := fs.String("os", "linux", "the asset's GOOS")
 	goarch := fs.String("arch", "amd64", "the asset's GOARCH")
 	where := fs.String("where", "release_pipeline", "release_pipeline or org_mirror_import")
-	if err := fs.Parse(args[1:]); err != nil {
+	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w\n%s", err, usage)
 	}
-	if *asset == "" || *sigPath == "" || *certPath == "" || *cosignPath == "" {
+	if *asset == "" || *cosignPath == "" {
 		return errors.New(usage)
 	}
-	if *where != "release_pipeline" && *where != "org_mirror_import" {
-		return fmt.Errorf("-where %q: want release_pipeline or org_mirror_import", *where)
+	v := *version
+	if v == "" {
+		v = pinnedVersion(*engine)
 	}
-	if secengine.ParseVersion(*version) == nil {
-		return fmt.Errorf("-version %q is not MAJOR.MINOR.PATCH", *version)
-	}
-	digest, size, err := hashFile(*asset, maxAssetBytes)
+	e, err := verifyAsset(ctx, verifyInput{
+		Engine: *engine, Version: v, OS: *goos, Arch: *goarch, Where: *where,
+		Asset: *asset, Sig: *sigPath, Cert: *certPath, Bundle: *bundlePath,
+		Cosign: *cosignPath, CosignPin: *cosignPin,
+	}, cosign, now)
 	if err != nil {
-		return fmt.Errorf("asset: %w", err)
-	}
-	sig, err := readSmall(*sigPath)
-	if err != nil {
-		return fmt.Errorf("sig: %w", err)
-	}
-	cert, err := readSmall(*certPath)
-	if err != nil {
-		return fmt.Errorf("cert: %w", err)
-	}
-	identity := secengine.Identity(*version)
-	root, inter := trustRoots()
-	if _, err := secengine.Precheck(secengine.PrecheckInput{
-		Digest: digest, SigB64: sig, CertB64: cert, Identity: identity, Issuer: secengine.Issuer,
-		RootPEM: root, IntermediatePEM: inter,
-	}); err != nil {
-		return fmt.Errorf("refused before going online: %w", err)
-	}
-	got, _, err := hashFile(*cosignPath, 1<<30)
-	if err != nil {
-		return fmt.Errorf("cosign: %w", err)
-	}
-	if !strings.EqualFold(got, *cosignPin) {
-		return fmt.Errorf("cosign %s has sha256 %s, not the pinned %s", *cosignPath, got, *cosignPin)
-	}
-	cargs := []string{
-		"verify-blob", *asset, "--signature", *sigPath, "--certificate", *certPath,
-		"--certificate-identity", identity, "--certificate-oidc-issuer", secengine.Issuer,
-	}
-	cout, ok, err := cosign(ctx, *cosignPath, cargs)
-	if err != nil {
-		return fmt.Errorf("cosign did not run: %w", err)
-	}
-	if !ok || !bytes.Contains(cout, []byte("Verified OK")) {
-		return fmt.Errorf("cosign verify-blob did not verify (online, against Rekor):\n%s", strings.TrimSpace(string(cout)))
-	}
-	e := content.Entry{
-		Name: filepath.Base(*asset), Version: *version, OS: *goos, Arch: *goarch, SizeBytes: size, SHA256: digest,
-		Source: "github.com/opengrep/opengrep", License: "LGPL-2.1-only",
-		Upstream: content.UpstreamCheck{
-			Method: content.UpstreamCosignKeylessOnline, Identity: identity, Issuer: secengine.Issuer,
-			VerifiedAt: now().UTC().Format(time.RFC3339), VerifiedWhere: *where,
-		},
+		return err
 	}
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(e)
+}
+
+// The engines this tool verifies.
+const (
+	engineOpengrep = "opengrep"
+	engineTrivy    = "trivy"
+)
+
+// pinnedVersion is the version this tree pins for engine (read from the
+// pin tables, never copied here).
+func pinnedVersion(engine string) string {
+	if engine == engineTrivy {
+		if e, ok := seciac.Lookup(seciac.Trivy); ok {
+			return e.TestedVersion
+		}
+	}
+	return secengine.TestedVersion
+}
+
+// verifyInput is one asset's verification.
+type verifyInput struct {
+	Engine, Version, OS, Arch, Where string
+	// Asset is the asset file; Sig and Cert its Opengrep signature files,
+	// Bundle its Trivy sigstore bundle.
+	Asset, Sig, Cert, Bundle string
+	Cosign, CosignPin        string
+	// PinSHA256 is the compiled pin's digest, when the tree records one: an
+	// asset with another digest is refused before anything goes online.
+	PinSHA256 string
+}
+
+// verifyAsset hashes the asset, runs the offline pre-check, checks the
+// cosign binary against its pin, runs cosign verify-blob online with the
+// pinned identity and issuer, and returns the unsigned manifest entry.
+func verifyAsset(ctx context.Context, in verifyInput, cosign cosignFunc, now func() time.Time) (content.Entry, error) {
+	if in.Where != "release_pipeline" && in.Where != "org_mirror_import" {
+		return content.Entry{}, fmt.Errorf("-where %q: want release_pipeline or org_mirror_import", in.Where)
+	}
+	if secengine.ParseVersion(in.Version) == nil {
+		return content.Entry{}, fmt.Errorf("-version %q is not MAJOR.MINOR.PATCH", in.Version)
+	}
+	digest, size, err := hashFile(in.Asset, maxAssetBytes)
+	if err != nil {
+		return content.Entry{}, fmt.Errorf("asset: %w", err)
+	}
+	if in.PinSHA256 != "" && !strings.EqualFold(in.PinSHA256, digest) {
+		return content.Entry{}, fmt.Errorf("%s has sha256 %s, not the %s this tree pins", filepath.Base(in.Asset), digest, in.PinSHA256)
+	}
+	root, inter := trustRoots()
+	var identity, issuer, source, license string
+	var cargs []string
+	switch in.Engine {
+	case engineOpengrep:
+		if in.Sig == "" || in.Cert == "" {
+			return content.Entry{}, errors.New("an Opengrep asset needs -sig and -cert")
+		}
+		sig, err := readSmall(in.Sig)
+		if err != nil {
+			return content.Entry{}, fmt.Errorf("sig: %w", err)
+		}
+		cert, err := readSmall(in.Cert)
+		if err != nil {
+			return content.Entry{}, fmt.Errorf("cert: %w", err)
+		}
+		identity, issuer = secengine.Identity(in.Version), secengine.Issuer
+		if _, err := secengine.Precheck(secengine.PrecheckInput{
+			Digest: digest, SigB64: sig, CertB64: cert, Identity: identity, Issuer: issuer,
+			RootPEM: root, IntermediatePEM: inter,
+		}); err != nil {
+			return content.Entry{}, fmt.Errorf("refused before going online: %w", err)
+		}
+		cargs = []string{"verify-blob", in.Asset, "--signature", in.Sig, "--certificate", in.Cert}
+		source, license = "github.com/opengrep/opengrep", "LGPL-2.1-only"
+	case engineTrivy:
+		if in.Bundle == "" {
+			return content.Entry{}, errors.New("a Trivy asset needs -bundle (its .sigstore.json)")
+		}
+		bundle, err := readSmall(in.Bundle)
+		if err != nil {
+			return content.Entry{}, fmt.Errorf("bundle: %w", err)
+		}
+		e, _ := seciac.Lookup(seciac.Trivy)
+		identity, issuer = e.Identity(in.Version), e.Issuer
+		if _, err := seciac.PrecheckBundle(seciac.BundleInput{
+			Engine: seciac.Trivy, Version: in.Version, Digest: digest, Bundle: bundle, RootPEM: root, IntermediatePEM: inter,
+		}); err != nil {
+			return content.Entry{}, fmt.Errorf("refused before going online: %w", err)
+		}
+		cargs = []string{"verify-blob", in.Asset, "--bundle", in.Bundle}
+		source, license = "github.com/aquasecurity/trivy", "Apache-2.0"
+	default:
+		return content.Entry{}, fmt.Errorf("-engine %q: want opengrep or trivy", in.Engine)
+	}
+	got, _, err := hashFile(in.Cosign, 1<<30)
+	if err != nil {
+		return content.Entry{}, fmt.Errorf("cosign: %w", err)
+	}
+	if !strings.EqualFold(got, in.CosignPin) {
+		return content.Entry{}, fmt.Errorf("cosign %s has sha256 %s, not the pinned %s", in.Cosign, got, in.CosignPin)
+	}
+	cargs = append(cargs, "--certificate-identity", identity, "--certificate-oidc-issuer", issuer)
+	cout, ok, err := cosign(ctx, in.Cosign, cargs)
+	if err != nil {
+		return content.Entry{}, fmt.Errorf("cosign did not run: %w", err)
+	}
+	if !ok || !bytes.Contains(cout, []byte("Verified OK")) {
+		return content.Entry{}, fmt.Errorf("cosign verify-blob did not verify %s (online, against Rekor):\n%s", filepath.Base(in.Asset), strings.TrimSpace(string(cout)))
+	}
+	return content.Entry{
+		Name: filepath.Base(in.Asset), Version: in.Version, OS: in.OS, Arch: in.Arch, SizeBytes: size, SHA256: digest,
+		Source: source, License: license,
+		Upstream: content.UpstreamCheck{
+			Method: content.UpstreamCosignKeylessOnline, Identity: identity, Issuer: issuer,
+			VerifiedAt: now().UTC().Format(time.RFC3339), VerifiedWhere: in.Where,
+		},
+	}, nil
 }
 
 // hashFile returns a regular file's sha256 and size, refusing one over limit.

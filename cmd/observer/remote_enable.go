@@ -126,7 +126,7 @@ func newRemoteEnableCmd(configPath *string) *cobra.Command {
 			fmt.Fprintf(out, "       tailscale serve --bg %s\n", remotecfg.BackendPortOnly(info.BackendAddr))
 			fmt.Fprintf(out, "     (this terminates HTTPS on the tailnet and forwards to %s)\n", info.BackendAddr)
 			fmt.Fprintf(out, "  2. Restart the observer daemon so the backend listener binds:\n")
-			fmt.Fprintf(out, "       observer service restart   (takes the proxy routes off first and puts them back)\n")
+			fmt.Fprintf(out, "       observer restart   (routed AI sessions stay connected, or the routes come off and go back)\n")
 			fmt.Fprintf(out, "  3. On your phone/laptop (same tailnet), open the pairing URL and pair:\n\n")
 			fmt.Fprintf(out, "     %s\n\n", info.PairingURL)
 			fmt.Fprintf(out, "  The secret rides the URL FRAGMENT (after #) - it is never sent to or logged\n")

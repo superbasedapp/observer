@@ -10,20 +10,22 @@ import { projectLabel, type SecurityProject } from "@/lib/codeSecurity";
 import {
   ASSESS_HELPER_SETTING,
   ASSESS_LIST_PATH,
+  ASSESS_MAIN_EMPTY,
   ASSESS_SETTINGS_WHERE,
   ASSESS_NONE,
   ASSESS_NO_CHOICES,
   ASSESS_NO_TICKS,
   ASSESS_REQUEST_PATH,
   assessConfirmWords,
+  assessConfirmWordsSeveral,
   assessConsentKey,
-  assessDefaultProject,
   assessHeldRuleLine,
   assessModeTone,
   assessPlanNotice,
   assessPlanPath,
   assessPreflightApart,
   assessPrimary,
+  assessRefusalCode,
   assessRefusalWords,
   assessReportLine,
   assessRequestBody,
@@ -31,6 +33,7 @@ import {
   assessRowOffered,
   assessSandboxWords,
   assessScopeLine,
+  assessSeveral,
   assessSettingsLines,
   assessStartNote,
   assessStartText,
@@ -46,14 +49,21 @@ import {
 } from "@/lib/secAssess";
 import { SANDBOX_RETURN_WORDS } from "@/lib/secAssessFix";
 import { retestChoices, retestTargetSuggestion, type RetestRequest } from "@/lib/secAssessRetest";
+import { dueReadyIntro, dueReadyTitle, type AssessReady } from "@/lib/secAssessDue";
+import { fixKeyOf, fixRowOf } from "@/lib/secAssessFixes";
 import { AssessBeforeStart } from "./AssessBeforeStart";
 import { AssessObjectiveField } from "./AssessObjectiveField";
 import { AssessSettingLink } from "./AssessSettingLink";
 import { AssessPreviousPicker } from "./AssessPreviousPicker";
+import { AssessReasonFix, jumpTo, jumpToTestId, type FixButtons } from "./AssessReasonFix";
+import { AssessSeveralTargets } from "./AssessSeveralTargets";
 import { AssessRequestHelper } from "./AssessRequestHelper";
+import { AssessSecondPassPlanBlock } from "./AssessSecondPass";
 import { AssessRetestPlanBlock } from "./AssessRetestPlan";
 import { AssessScopePicker } from "./AssessScopePicker";
 import { AssessStartPlan } from "./AssessStartPlan";
+import { AssessSubAgents } from "./AssessSubAgents";
+import { useAssessFolderSkip, useAssessMissingFolders, useAssessStartProject } from "./useAssessStartProject";
 import { useOverlayEscape } from "./useOverlayEscape";
 
 // AssessPlanDialog is the plan of one assessment (docs/plans/security-
@@ -104,7 +114,14 @@ function choicesOfRun(run: AssessRun | null | undefined): AssessChoices {
   if (run?.previous_run) out.previousRun = run.previous_run;
   if (run?.objective) out.objective = run.objective;
   if (run?.retest_of) out.ofRun = run.retest_of;
+  // A held run keeps the sub-agents choice it was filed with; nothing else ever carries the choice over.
+  if (run?.sub_agents === true) out.subAgents = true;
   if (run?.retest_findings && run.retest_findings.length > 0) out.findings = run.retest_findings;
+  // A run of several addresses is replayed with the same names and addresses; the start choices are the held run's own (the server reads them).
+  if (assessSeveral(run) && run?.targets) {
+    out.targetName = run.targets[0].name;
+    out.more = run.targets.slice(1).map((t) => ({ name: t.name, url: t.url }));
+  }
   return out;
 }
 
@@ -117,6 +134,10 @@ export function AssessPlanDialog({
   heldRun,
   runs,
   retest,
+  ready,
+  initialProject,
+  missingFolders,
+  onMissingFolder,
 }: {
   /** The kind to plan; null keeps the dialog closed. */
   kind: AssessKind | null;
@@ -133,19 +154,28 @@ export function AssessPlanDialog({
   runs?: AssessRun[];
   /** A retest: the earlier run and the findings the picker chose. The project is the earlier run's and is not offered for change. */
   retest?: RetestRequest | null;
+  /** The ready plan of the Due reminder (lane A8, beta): the last pen test's addresses with their names, start choices and settings, filled in. Nothing starts: the person reads the plan, confirms the addresses and presses the button, as for any plan. The sub-agents choice is never in it. */
+  ready?: AssessReady | null;
+  /** The project the picker opens on: "Start again" on a run that ended without a result opens the same assessment for the same project. Used only when the project's folder is usable on this machine, and a person's own pick is never moved. */
+  initialProject?: string;
+  /** Projects whose folder is known not to be on this machine (the card remembers them): the picker does not start on one. */
+  missingFolders?: ReadonlySet<string>;
+  /** Told when this dialog learns a project's folder is not on this machine. */
+  onMissingFolder?: (hash: string) => void;
 }) {
   const dock = useOptionalLaunchDock();
   const options = useMemo(() => projects.filter((p) => !!p.root_path), [projects]);
   // The project the picker starts on is chosen once, when the dialog opens: a run that appears while it is open never moves the picker.
-  const [startHash] = useState(() => assessDefaultProject(options, runs)?.project_root_hash);
-  const startProject = options.find((p) => p.project_root_hash === startHash) ?? assessDefaultProject(options, undefined);
-  const [picked, setPicked] = useState<string | null>(heldRun?.project_root_hash ?? retest?.projectHash ?? null);
-  // A retest never falls back to another project: the earlier run's own is the only one its findings belong to.
-  const project = options.find((p) => p.project_root_hash === picked) ?? (retest ? undefined : startProject);
+  // It passes over a project whose folder is not on this machine (useAssessStartProject).
+  const { missing, learn } = useAssessMissingFolders(missingFolders, onMissingFolder);
+  const startProject = useAssessStartProject(options, runs, missing, initialProject);
+  const [picked, setPicked] = useState<string | null>(heldRun?.project_root_hash ?? retest?.projectHash ?? ready?.projectHash ?? null);
+  // A retest never falls back to another project: the earlier run's own is the only one its findings belong to. A ready plan is the same: it is never shown for a project other than the one it was read from.
+  const project = options.find((p) => p.project_root_hash === picked) ?? (retest || ready ? undefined : startProject);
   // The target the plan is read for ("" until one is chosen), and the text
   // being typed.
-  const [applied, setApplied] = useState(heldRun?.target ?? "");
-  const [typed, setTyped] = useState(heldRun?.target ?? "");
+  const [applied, setApplied] = useState(heldRun?.target ?? ready?.target ?? "");
+  const [typed, setTyped] = useState(heldRun?.target ?? ready?.target ?? "");
   const [confirmedFor, setConfirmedFor] = useState("");
   // The guardrails the developer ticked. They belong to one project (its
   // locks are read per project), so choosing another project clears them.
@@ -153,11 +183,19 @@ export function AssessPlanDialog({
   // The scope, comparison and start command the developer chose: they belong
   // to one project too. What is typed and not yet applied (a place, a start
   // command) is kept apart, and the button waits for it.
-  const [choices, setChoices] = useState<AssessChoices>(() => (retest ? retestChoices(retest) : choicesOfRun(heldRun)));
+  const [choices, setChoices] = useState<AssessChoices>(() => (retest ? retestChoices(retest) : ready ? ready.choices : choicesOfRun(heldRun)));
   const [scopeTyped, setScopeTyped] = useState("");
   const [startDraft, setStartDraft] = useState<string | undefined>(undefined);
+  // Further addresses typed and not yet used (a pen test of several, beta).
+  const [addrDirty, setAddrDirty] = useState(false);
+  // How many further addresses the form holds (typed or in force): with any, "Use these addresses" takes the main address too, so the main address has no button of its own.
+  const [moreRows, setMoreRows] = useState(0);
+  // "Use these addresses" was pressed with the main address empty: said beside that field until it is typed.
+  const [mainEmpty, setMainEmpty] = useState(false);
   const [asking, setAsking] = useState(false);
   const [askErr, setAskErr] = useState("");
+  // The closed code of the refusal behind askErr ("" when it carried none): the key the table of fixes is read with.
+  const [askCode, setAskCode] = useState("");
   // The plan read a press on the button is waiting for ("" read address, null: no press waiting).
   const [pressedFor, setPressedFor] = useState<string | null>(null);
   const nonce = useRef(Math.random().toString(36).slice(2, 10));
@@ -168,16 +206,23 @@ export function AssessPlanDialog({
     ? `${assessPlanPath(kind.id, project.project_root_hash, applied, ticks, heldRun?.id, choices)}&n=${encodeURIComponent(key)}`
     : null;
   const plan = useApi<AssessPlan>(path);
-  const data = plan.data;
+  // The picker left on the project it chose for itself learns from this answer that the folder is not here and moves on; the answer
+  // for a project it is leaving is not shown (no refusal flashes for a project the person never chose).
+  const skipping = useAssessFolderSkip({ auto: picked === null && !heldRun && !retest, chosen: project?.project_root_hash, answered: plan.data?.project, options, missing, learn });
+  const data = skipping ? undefined : plan.data;
   // The consent is for one target in one project, not for one read of the
   // plan: every read mints a new run id, so a consent tied to it was lost each
   // time a choice below it (a guardrail, the scope, the objective) read the
   // plan again. A new target or project clears it (applyTarget).
-  const confirmKey = data?.target ? assessConsentKey(project?.project_root_hash, data.target) : "";
+  // For several addresses the consent is for the one line that lists each by name, so a new address, a new name or a removed one clears it.
+  // The sub-agents choice is part of what is confirmed: changing it clears the tick, and the sentence the person ticks says it.
+  const subAgentsOn = kind?.sub_agents === true && choices.subAgents === true;
+  const subAgentsWords = subAgentsOn ? (kind?.sub_agents_confirm ?? "") : "";
+  const confirmKey = data?.target ? assessConsentKey(project?.project_root_hash, assessSeveral(data) ? (data.confirm_text ?? data.target) : data.target, subAgentsOn) : "";
   const confirmed = confirmKey !== "" && confirmedFor === confirmKey;
   // Data kept on screen from the previous target or project while the new
   // plan is read is not a plan to launch from: it carries the old run id.
-  const reading = plan.isStale || plan.isRefreshing;
+  const reading = plan.isStale || plan.isRefreshing || skipping;
   // Only a row the server offers can be sent: a stale tick for a row that is
   // no longer offered is dropped here and again by the server.
   const effTicks = useMemo<AssessTicks>(() => {
@@ -188,6 +233,13 @@ export function AssessPlanDialog({
     };
   }, [data, ticks]);
   const primary = data ? assessPrimary(data, effTicks, confirmed, dock != null, launch) : null;
+  // The buttons the rows of "why this cannot start here" (family start) can press in this plan; a button the plan cannot do is not drawn.
+  const startButtons: FixButtons = {
+    recheck: { run: plan.reload },
+    edit_base: { run: () => jumpToTestId("assess-target-input") },
+    focus_tick: { run: () => jumpTo(document.querySelector('[data-testid="assess-confirm"] input')) },
+    ...(dock && project ? { new_terminal: { run: () => dock.openNewTerminalWithCommand("", project.root_path) } } : {}),
+  };
   // The start command in force, as the field shows it (a plan's command, not
   // its choice string), and whether what is typed in it differs: a place or a
   // command typed and not yet used is not in the task, so the button waits for
@@ -198,7 +250,7 @@ export function AssessPlanDialog({
       ? ""
       : choices.start;
   const startDirty = startDraft !== undefined && startDraft.trim() !== startInForce.trim();
-  const unapplied = assessUnapplied(scopeTyped, startDirty);
+  const unapplied = assessUnapplied(scopeTyped, startDirty, addrDirty);
   // A plan being read again does not turn the button off: a choice that is
   // applied when its field loses focus (the objective, the scope note) reads
   // the plan again between the moment a press begins on the button and the
@@ -230,6 +282,7 @@ export function AssessPlanDialog({
     const t = url.trim();
     setTyped(t);
     setApplied(t);
+    setMainEmpty(false);
     setConfirmedFor("");
   }
 
@@ -256,6 +309,7 @@ export function AssessPlanDialog({
     if (!data || block) return;
     setAsking(true);
     setAskErr("");
+    setAskCode("");
     try {
       await fetchJSON(ASSESS_REQUEST_PATH, undefined, {
         method: "POST",
@@ -266,6 +320,7 @@ export function AssessPlanDialog({
       onClose();
     } catch (e) {
       setAskErr(assessRefusalWords(e) ?? apiReason(e));
+      setAskCode(assessRefusalCode(e));
     } finally {
       setAsking(false);
     }
@@ -356,6 +411,13 @@ export function AssessPlanDialog({
             </p>
           )}
 
+          {ready && !options.some((p) => p.project_root_hash === ready.projectHash) && (
+            <div data-testid="assess-ready-gone">
+              <p className="m-0 text-fg-2">This plan is for a project whose folder is not on this machine, so there is nothing to fill in.</p>
+              <AssessReasonFix fix="due_folder_gone" buttons={{ recheck: { run: onClose, label: "Close this" } }} />
+            </div>
+          )}
+
           {kind.launchable && options.length > 0 && (
             <Select
               label="Project"
@@ -367,6 +429,7 @@ export function AssessPlanDialog({
                 setChoices(ASSESS_NO_CHOICES);
                 setScopeTyped("");
                 setStartDraft(undefined);
+                setAddrDirty(false);
                 applyTarget("");
               }}
               data-testid="assess-project"
@@ -377,6 +440,21 @@ export function AssessPlanDialog({
                 </option>
               ))}
             </Select>
+          )}
+
+          {ready && project?.project_root_hash === ready.projectHash && (
+            <div className="space-y-1" data-testid="assess-ready">
+              <Callout tone="info" title={dueReadyTitle(ready.hasPlan)}>
+                <p className="m-0" data-testid="assess-ready-intro">
+                  {dueReadyIntro(ready.hasPlan)}
+                </p>
+                {ready.notes.map((n) => (
+                  <p key={n} className="m-0 mt-1" data-testid="assess-ready-note">
+                    {n}
+                  </p>
+                ))}
+              </Callout>
+            </div>
           )}
 
           {plan.loading && !data && wantsPlan && (
@@ -440,20 +518,66 @@ export function AssessPlanDialog({
                           label={assessTypeLabel("the address of your development server", data.candidates.length > 0)}
                           placeholder="http://localhost:3000/"
                           value={typed}
-                          onChange={(e) => setTyped(e.target.value)}
+                          onChange={(e) => {
+                            setTyped(e.target.value);
+                            setMainEmpty(false);
+                          }}
                           help="Loopback only: localhost, 127.0.0.1 or ::1, with the port."
+                          error={mainEmpty ? ASSESS_MAIN_EMPTY : undefined}
                           data-testid="assess-target-input"
                         />
                       </div>
-                      <Button type="submit" size="sm" variant="secondary" disabled={typed.trim() === ""}>
-                        Use this address
-                      </Button>
+                      {moreRows === 0 && (
+                        <Button type="submit" size="sm" variant="secondary" disabled={typed.trim() === ""} data-testid="assess-target-use">
+                          Use this address
+                        </Button>
+                      )}
                     </form>
                   )}
-                  {data.target_typed && data.target && (
+                  {kind.multi_target && !locked && (
+                    <AssessSeveralTargets
+                      key={project?.project_root_hash ?? ""}
+                      kind={kind}
+                      start={data.start}
+                      name={choices.targetName ?? ""}
+                      more={choices.more ?? []}
+                      main={{ typed, applied }}
+                      locked={locked}
+                      onApply={(name, more) => {
+                        // The main address is typed in its own field above: it goes in with the others, so one press puts every address in force.
+                        if (typed.trim() === "") {
+                          setMainEmpty(true);
+                          return false;
+                        }
+                        setChoices((c) => ({ ...c, targetName: name === "" ? undefined : name, more: more.length > 0 ? more : undefined }));
+                        applyTarget(typed);
+                        return true;
+                      }}
+                      onClearMain={() => {
+                        setTyped(applied);
+                        setMainEmpty(false);
+                      }}
+                      onDirty={setAddrDirty}
+                      onRows={setMoreRows}
+                    />
+                  )}
+                  {data.target_typed && data.target && !assessSeveral(data) && (
                     <p className="m-0 text-fg-2">
                       Target: <span className="font-mono text-fg-1">{data.target}</span>
                     </p>
+                  )}
+                  {assessSeveral(data) && data.targets && (
+                    <div className="space-y-1" data-testid="assess-targets-named">
+                      <p className="m-0 text-fg-2">Targets, by name:</p>
+                      <ul className="m-0 list-none space-y-0.5 p-0">
+                        {data.targets.map((t) => (
+                          <li key={`${t.name}-${t.port}`} className="flex flex-wrap gap-x-2" data-testid="assess-target-named">
+                            <span className="text-fg-1">{t.name}</span>
+                            <span className="break-all font-mono text-[11.5px] text-fg-1">{t.url}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
                   )}
                   {/* The consent sits directly under the target it is about, not below the guardrails and the list of what the agent is told not to do: the button waits for it, so it must be where the target was just chosen. */}
                   {data.ok && data.target_typed && data.target && (
@@ -464,7 +588,7 @@ export function AssessPlanDialog({
                         checked={confirmed}
                         onChange={(e) => setConfirmedFor(e.target.checked ? confirmKey : "")}
                       />
-                      <span className="text-fg-1">{assessConfirmWords(data.target)}</span>
+                      <span className="text-fg-1">{assessSeveral(data) && data.targets ? assessConfirmWordsSeveral(data.targets, subAgentsWords) : assessConfirmWords(data.target, subAgentsWords)}</span>
                     </label>
                   )}
                 </section>
@@ -490,12 +614,23 @@ export function AssessPlanDialog({
                       <AssessSettingLink settingKey={ASSESS_HELPER_SETTING} />
                     </span>
                   )}
+                  {/* A refusal about the addresses (too many, a shared port or name, several for a kind that takes one) says what to do and takes the person to the form. */}
+                  {data.code && fixRowOf(fixKeyOf("launch", data.code)) && (
+                    <AssessReasonFix fix={fixKeyOf("launch", data.code)} buttons={{ focus_address: { run: () => jumpToTestId("assess-several") }, focus_sub_agents: { run: () => jumpToTestId("assess-subagents") } }} />
+                  )}
+                  {/* Every other refusal of the eligibility table says what to do and where: the sandbox settings, the network field, the proxy route of the agent, or the address field. */}
+                  {data.code && !fixRowOf(fixKeyOf("launch", data.code)) && fixRowOf(fixKeyOf("start", data.code)) && <AssessReasonFix fix={fixKeyOf("start", data.code)} buttons={startButtons} />}
                 </Callout>
               )}
 
               {data.ok && data.backend && (
                 <p className="m-0 text-fg-2" data-testid="assess-sandbox">
                   {`Sandbox: ${data.backend}${data.tier ? `, network ${data.tier === "proxy_only" ? "through Observer's model proxy only" : data.tier}` : ""}.`}
+                </p>
+              )}
+              {data.ok && data.tier_narrowed && data.tier_note && (
+                <p className="m-0 text-fg-2" data-testid="assess-tier-narrowed">
+                  {data.tier_note}
                 </p>
               )}
               {data.residual && <p className="m-0 text-[11.5px] text-fg-3">{data.residual}</p>}
@@ -542,12 +677,27 @@ export function AssessPlanDialog({
                   }}
                   onPrepare={(on) => setChoices((c) => ({ ...c, prepare: on ? true : undefined }))}
                   note={assessStartNote(data.preflight)}
+                  title={assessSeveral(data) && data.targets ? `How ${data.targets[0].name} starts` : undefined}
                 />
               )}
 
-              <AssessBeforeStart preflight={assessPreflightApart(data.preflight, data.start)} env={data.env} tools={data.tools} safety={data.safety} />
+              <AssessBeforeStart preflight={assessPreflightApart(data.preflight, data.start)} fixButtons={startButtons} env={data.env} tools={data.tools} safety={data.safety} />
 
-              {data.probe && <AssessRequestHelper probe={data.probe} />}
+              {kind.sub_agents && (
+                <AssessSubAgents
+                  kind={kind}
+                  on={subAgentsOn}
+                  locked={locked}
+                  onChange={(on) => {
+                    setChoices((c) => ({ ...c, subAgents: on ? true : undefined }));
+                    setConfirmedFor("");
+                  }}
+                />
+              )}
+
+              {data.probe && <AssessRequestHelper probe={data.probe} several={assessSeveral(data)} />}
+
+              {data.second_pass && <AssessSecondPassPlanBlock plan={data.second_pass} />}
 
               {limitLines.length > 0 && (
                 <section aria-labelledby="assess-limits" className="space-y-1.5" data-testid="assess-limits">
@@ -607,6 +757,9 @@ export function AssessPlanDialog({
                           </div>
                           <p className="m-0 text-[11.5px] text-fg-3">{row.lifts}</p>
                           <p className="m-0 text-[11.5px] text-fg-2">{row.reason}</p>
+                          {/* A row that is not offered says where to change that: the exact setting when a switch is off, else the place or button its refusal names. */}
+                          {!offered && row.setting && <AssessSettingLink settingKey={row.setting} />}
+                          {!offered && !row.setting && row.code && fixRowOf(fixKeyOf("start", row.code)) && <AssessReasonFix fix={fixKeyOf("start", row.code)} buttons={startButtons} compact />}
                         </li>
                       );
                     })}
@@ -645,9 +798,13 @@ export function AssessPlanDialog({
               </section>
 
               {askErr && (
-                <p role="alert" className="m-0 text-danger" data-testid="assess-ask-error">
-                  {askErr}
-                </p>
+                <div className="space-y-1">
+                  <p role="alert" className="m-0 text-danger" data-testid="assess-ask-error">
+                    {askErr}
+                  </p>
+                  {/* A guardrail that cannot be lifted says what to change and where. */}
+                  {askCode !== "" && fixRowOf(fixKeyOf("start", askCode)) && <AssessReasonFix fix={fixKeyOf("start", askCode)} buttons={startButtons} />}
+                </div>
               )}
 
               {data.prompt ? (

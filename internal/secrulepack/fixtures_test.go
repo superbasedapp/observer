@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -53,8 +52,6 @@ const (
 	fixturesIntrafileDir = "fixtures-intrafile"
 )
 
-var annotation = regexp.MustCompile(`(?:#|//) (ruleid|ok): ([a-z0-9.\-]+)\s*$`)
-
 type mark struct {
 	rule, file string
 	line       int
@@ -80,17 +77,12 @@ func fixtureMarksIn(t *testing.T, dir string) (positives, nearMisses map[mark]bo
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, l := range strings.Split(string(b), "\n") {
-			m := annotation.FindStringSubmatch(l)
-			if m == nil {
-				continue
-			}
-			k := mark{rule: m[2], file: e.Name(), line: i + 2}
-			if m[1] == "ruleid" {
-				positives[k] = true
-			} else {
-				nearMisses[k] = true
-			}
+		samples, lookAlikes := SampleMarks(e.Name(), b)
+		for _, m := range samples {
+			positives[mark{rule: m.Rule, file: m.File, line: m.Line}] = true
+		}
+		for _, m := range lookAlikes {
+			nearMisses[mark{rule: m.Rule, file: m.File, line: m.Line}] = true
 		}
 	}
 	return positives, nearMisses

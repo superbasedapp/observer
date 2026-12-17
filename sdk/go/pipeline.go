@@ -2,12 +2,14 @@ package superbased
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"unicode/utf8"
 
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 )
@@ -19,6 +21,12 @@ const truncatedMark = "…[truncated]"
 // and the content rules (CaptureContent, Mask, MaxContentChars). The original
 // span is never changed: a rewritten span is exported as a copy, so a host's
 // other processors see the original.
+//
+// With CaptureContent off an error leaves with its type and no text
+// (SDKLOG-5, sdk/contract/span-content-cases.json): no attribute that names
+// an error's free text (isErrorTextKey), on the span or an event, so an
+// exception event keeps exception.type and exception.escaped and never a
+// message or a stack; an Error status description becomes the error's type.
 type pipeline struct {
 	captureContent    bool
 	maxContentChars   int
@@ -136,11 +144,148 @@ func callMask(fn func(any, string) (any, error), v any, key string) (out any, er
 	return fn(v, key)
 }
 
-// rewrite returns new attributes when a content rule changes attrs (nil: no change).
+// freeTextWords are the words that name free text: the gateway classifier's
+// own (internal/orgserver/gateway/classify freeTextWords; suffix: also the
+// end of the last word, so errorMessage matches), pinned by
+// sdk/contract/span-content-cases.json.
+var freeTextWords = []struct {
+	word   string
+	suffix bool
+}{
+	{"message", true},
+	{"messages", true},
+	{"description", true},
+	{"reason", true},
+	{"detail", true},
+	{"details", true},
+	{"summary", true},
+	{"explanation", true},
+	{"comment", true},
+	{"comments", true},
+	{"stacktrace", true},
+	{"traceback", true},
+	{"text", false},
+	{"body", false},
+	{"msg", false},
+	{"desc", false},
+	{"note", false},
+	{"notes", false},
+	{"content", false},
+}
+
+var (
+	// stackWords are last words that name a stack (error.stack, error.stack_trace).
+	stackWords = []string{"stack", "trace"}
+	// errorWordPrefixes and errorWords: a word that starts with one, or is one, names an error.
+	errorWordPrefixes = []string{"error", "exception", "status"}
+	errorWords        = []string{"err"}
+)
+
+const (
+	keyExceptionEventType = "exception.type"
+	keyErrorTypeAttr      = "error.type"
+)
+
+// isErrorTextKey reports whether key names an error's free text (a message,
+// a stack, a status description): its last word names free text and one of
+// its words names an error. With CaptureContent off such an attribute never
+// leaves.
+func isErrorTextKey(key string) bool {
+	words := strings.FieldsFunc(strings.ToLower(key), func(r rune) bool { return strings.ContainsRune("._-/:", r) })
+	if len(words) == 0 {
+		return false
+	}
+	last := words[len(words)-1]
+	free := false
+	for _, w := range stackWords {
+		free = free || last == w
+	}
+	for _, w := range freeTextWords {
+		free = free || last == w.word || (w.suffix && strings.HasSuffix(last, w.word))
+	}
+	if !free {
+		return false
+	}
+	for _, w := range words {
+		for _, e := range errorWords {
+			if w == e {
+				return true
+			}
+		}
+		for _, pre := range errorWordPrefixes {
+			if strings.HasPrefix(w, pre) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// errorTypeName is an error's type as the OpenTelemetry SDK names it in
+// exception.type (RecordError).
+func errorTypeName(err error) string {
+	t := reflect.TypeOf(err)
+	if t == nil {
+		return ""
+	}
+	if t.PkgPath() == "" && t.Name() == "" {
+		return t.String()
+	}
+	return t.PkgPath() + "." + t.Name()
+}
+
+// spanErrorType is the type of the span's first exception event that names
+// one, else its error.type; "" when neither.
+func spanErrorType(s sdktrace.ReadOnlySpan) string {
+	for _, ev := range s.Events() {
+		if ev.Name != "exception" {
+			continue
+		}
+		for _, kv := range ev.Attributes {
+			if string(kv.Key) == keyExceptionEventType && kv.Value.Type() == attribute.STRING {
+				if t := strings.TrimSpace(kv.Value.AsString()); t != "" {
+					return t
+				}
+			}
+		}
+	}
+	for _, kv := range s.Attributes() {
+		if string(kv.Key) == keyErrorTypeAttr && kv.Value.Type() == attribute.STRING {
+			return strings.TrimSpace(kv.Value.AsString())
+		}
+	}
+	return ""
+}
+
+// statusWithoutText is the status to export with content off, nil when it
+// carries no text: an Error's description becomes the error's type (none
+// when there is no type), any other description goes. A description the app
+// set itself is free text too.
+func statusWithoutText(s sdktrace.ReadOnlySpan) *sdktrace.Status {
+	st := s.Status()
+	if st.Description == "" {
+		return nil
+	}
+	if st.Code != codes.Error {
+		return &sdktrace.Status{Code: st.Code}
+	}
+	t := spanErrorType(s)
+	if t == st.Description {
+		return nil
+	}
+	return &sdktrace.Status{Code: codes.Error, Description: t}
+}
+
+// rewrite returns new attributes when a content rule changes attrs (nil: no
+// change). With content off an error's free text goes too.
 func (p *pipeline) rewrite(attrs []attribute.KeyValue) []attribute.KeyValue {
 	out := make([]attribute.KeyValue, 0, len(attrs))
 	changed := false
 	for _, kv := range attrs {
+		if !p.captureContent && isErrorTextKey(string(kv.Key)) {
+			changed = true
+			continue
+		}
 		if !IsContentKey(string(kv.Key)) {
 			out = append(out, kv)
 			continue
@@ -165,10 +310,18 @@ func (p *pipeline) needsContentRules() bool {
 	return !p.captureContent || p.mask != nil || p.maxContentChars > 0
 }
 
-func (p *pipeline) applyContentRules(s sdktrace.ReadOnlySpan) sdktrace.ReadOnlySpan {
+func (p *pipeline) applyContentRules(s sdktrace.ReadOnlySpan) (out sdktrace.ReadOnlySpan) {
 	if !p.needsContentRules() {
 		return s
 	}
+	defer func() {
+		// A span the rules cannot process is exported without its content,
+		// never with it.
+		if r := recover(); r != nil {
+			pipeCounters.add(&pipeCounters.maskErrors, fmt.Sprintf("content rules: panic: %v", r))
+			out = p.stripAll(s)
+		}
+	}()
 	newAttrs := p.rewrite(s.Attributes())
 	events := s.Events()
 	var newEvents []sdktrace.Event
@@ -180,7 +333,11 @@ func (p *pipeline) applyContentRules(s sdktrace.ReadOnlySpan) sdktrace.ReadOnlyS
 			newEvents[i].Attributes = ea
 		}
 	}
-	if newAttrs == nil && newEvents == nil {
+	var status *sdktrace.Status
+	if !p.captureContent {
+		status = statusWithoutText(s)
+	}
+	if newAttrs == nil && newEvents == nil && status == nil {
 		return s
 	}
 	stub := tracetest.SpanStubFromReadOnlySpan(s)
@@ -189,6 +346,33 @@ func (p *pipeline) applyContentRules(s sdktrace.ReadOnlySpan) sdktrace.ReadOnlyS
 	}
 	if newEvents != nil {
 		stub.Events = newEvents
+	}
+	if status != nil {
+		stub.Status = *status
+	}
+	return stub.Snapshot()
+}
+
+// stripAll is the span with no content attributes and no events; with
+// content off, no error free text and no status text either. nil (the span
+// is dropped) when even that cannot be built.
+func (p *pipeline) stripAll(s sdktrace.ReadOnlySpan) (out sdktrace.ReadOnlySpan) {
+	defer func() {
+		if recover() != nil {
+			out = nil
+		}
+	}()
+	stub := tracetest.SpanStubFromReadOnlySpan(s)
+	attrs := make([]attribute.KeyValue, 0, len(stub.Attributes))
+	for _, kv := range stub.Attributes {
+		if !IsContentKey(string(kv.Key)) && (p.captureContent || !isErrorTextKey(string(kv.Key))) {
+			attrs = append(attrs, kv)
+		}
+	}
+	stub.Attributes = attrs
+	stub.Events = nil
+	if !p.captureContent {
+		stub.Status = sdktrace.Status{Code: stub.Status.Code}
 	}
 	return stub.Snapshot()
 }

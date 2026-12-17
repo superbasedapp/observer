@@ -7,12 +7,14 @@ rules:
       category: code_vuln
       cwe: CWE-295
     patterns:
-      # Not under a flag- or config-named condition (an explicit opt-in).
-      # The second branch keeps a sink under any other condition (an error
-      # or status-code branch): its condition text contains none of verify,
-      # insecure, skip, tls, ssl, debug, allow, config, opt, flag (any
-      # case), one generated lookahead-free regex per word (the pack
-      # validator compiles every regex as Go RE2).
+      # Not under a flag- or config-named condition (an explicit opt-in), nor
+      # under a check that the peer is this machine (the traffic never
+      # crosses a network). The second branch keeps a sink under any other
+      # condition (an error or status-code branch): its condition text
+      # contains none of verify, insecure, skip, tls, ssl, debug, allow,
+      # config, opt, flag, local, loopback (any case), one generated
+      # lookahead-free regex per word (the pack validator compiles every
+      # regex as Go RE2).
       - pattern-either:
           - patterns:
               - pattern-either:
@@ -61,6 +63,86 @@ rules:
               - metavariable-regex:
                   metavariable: $COND
                   regex: '^(?:(?:[^fF]|[fF](?:(?:[fF]|[lL](?:[fF]|[aA][fF])))*(?:[^fFlL]|[lL](?:[^aAfF]|[aA][^fFgG]))))*(?:|[fF](?:(?:[fF]|[lL](?:[fF]|[aA][fF])))*(?:|[lL](?:|[aA])))\z'
+              - metavariable-regex:
+                  metavariable: $COND
+                  regex: '^(?:(?:[^lL]|[lL](?:[lL]|[oO](?:[cC][lL]|[lL]))*(?:[^lLoO]|[oO](?:[^cClL]|[cC](?:[^aAlL]|[aA][^lL])))))*(?:|[lL](?:[lL]|[oO](?:[cC][lL]|[lL]))*(?:|[oO](?:|[cC](?:|[aA]))))\z'
+              - metavariable-regex:
+                  metavariable: $COND
+                  regex: '^(?:(?:[^lL]|[lL](?:[lL]|[oO](?:[lL]|[oO](?:[lL]|[pP](?:[bB](?:[aA](?:[cC][lL]|[lL])|[lL])|[lL]))))*(?:[^lLoO]|[oO](?:[^lLoO]|[oO](?:[^lLpP]|[pP](?:[^bBlL]|[bB](?:[^aAlL]|[aA](?:[^cClL]|[cC][^kKlL]))))))))*(?:|[lL](?:[lL]|[oO](?:[lL]|[oO](?:[lL]|[pP](?:[bB](?:[aA](?:[cC][lL]|[lL])|[lL])|[lL]))))*(?:|[oO](?:|[oO](?:|[pP](?:|[bB](?:|[aA](?:|[cC])))))))\z'
+      # Not the value of a variable declared as the insecure alternative
+      # (its name holds insecure or skip, any case): a program that keeps a
+      # verifying and a non-verifying transport side by side chooses
+      # between them where the variable is used.
+      - pattern-either:
+          - patterns:
+              - pattern-either:
+                  - pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
+                  - pattern: $C.InsecureSkipVerify = true
+              - pattern-not-inside: var $V = $INIT
+          - patterns:
+              - pattern-either:
+                  - pattern: 'tls.Config{..., InsecureSkipVerify: true, ...}'
+                  - pattern: $C.InsecureSkipVerify = true
+              - pattern-inside: var $V = $INIT
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: '^(?:(?:[^iI]|[iI](?:(?:[iI]|[nN](?:[iI]|[sS](?:[iI]|[eE](?:[iI]|[cC](?:[iI]|[uU](?:[iI]|[rR][iI])))))))*(?:[^iInN]|[nN](?:[^iIsS]|[sS](?:[^eEiI]|[eE](?:[^cCiI]|[cC](?:[^iIuU]|[uU](?:[^iIrR]|[rR][^eEiI]))))))))*(?:|[iI](?:(?:[iI]|[nN](?:[iI]|[sS](?:[iI]|[eE](?:[iI]|[cC](?:[iI]|[uU](?:[iI]|[rR][iI])))))))*(?:|[nN](?:|[sS](?:|[eE](?:|[cC](?:|[uU](?:|[rR])))))))\z'
+              - metavariable-regex:
+                  metavariable: $V
+                  regex: '^(?:(?:[^sS]|[sS](?:(?:[sS]|[kK](?:[sS]|[iI][sS])))*(?:[^kKsS]|[kK](?:[^iIsS]|[iI][^pPsS]))))*(?:|[sS](?:(?:[sS]|[kK](?:[sS]|[iI][sS])))*(?:|[kK](?:|[iI])))\z'
+      # Not with a verification callback of its own on the same config:
+      # turning the built-in check off is how Go lets a program verify the
+      # chain itself (pinning, fetching missing intermediates).
+      - pattern-not: 'tls.Config{..., VerifyPeerCertificate: $VERIFY, ...}'
+      - pattern-not: 'tls.Config{..., VerifyConnection: $VERIFY, ...}'
+      - pattern-not-inside: |
+          $CFG := &tls.Config{..., InsecureSkipVerify: true, ...}
+          ...
+          $CFG.VerifyPeerCertificate = $VERIFY
+      - pattern-not-inside: |
+          $CFG = &tls.Config{..., InsecureSkipVerify: true, ...}
+          ...
+          $CFG.VerifyPeerCertificate = $VERIFY
+      - pattern-not-inside: |
+          $CFG := tls.Config{..., InsecureSkipVerify: true, ...}
+          ...
+          $CFG.VerifyPeerCertificate = $VERIFY
+      - pattern-not-inside: |
+          $CFG = tls.Config{..., InsecureSkipVerify: true, ...}
+          ...
+          $CFG.VerifyPeerCertificate = $VERIFY
+      - pattern-not-inside: |
+          $C.InsecureSkipVerify = true
+          ...
+          $C.VerifyPeerCertificate = $VERIFY
+      - pattern-not-inside: |
+          $C.VerifyPeerCertificate = $VERIFY
+          ...
+          $C.InsecureSkipVerify = true
+      - pattern-not-inside: |
+          $CFG := &tls.Config{..., InsecureSkipVerify: true, ...}
+          ...
+          $CFG.VerifyConnection = $VERIFY
+      - pattern-not-inside: |
+          $CFG = &tls.Config{..., InsecureSkipVerify: true, ...}
+          ...
+          $CFG.VerifyConnection = $VERIFY
+      - pattern-not-inside: |
+          $CFG := tls.Config{..., InsecureSkipVerify: true, ...}
+          ...
+          $CFG.VerifyConnection = $VERIFY
+      - pattern-not-inside: |
+          $CFG = tls.Config{..., InsecureSkipVerify: true, ...}
+          ...
+          $CFG.VerifyConnection = $VERIFY
+      - pattern-not-inside: |
+          $C.InsecureSkipVerify = true
+          ...
+          $C.VerifyConnection = $VERIFY
+      - pattern-not-inside: |
+          $C.VerifyConnection = $VERIFY
+          ...
+          $C.InsecureSkipVerify = true
       - pattern-not-inside: |
           func $F($T *testing.T) { ... }
       - pattern-not-inside: |

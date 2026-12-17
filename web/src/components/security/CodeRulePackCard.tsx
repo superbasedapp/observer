@@ -68,7 +68,8 @@ export function CodeRulePackCard() {
                   <th className="px-2 py-1 font-medium">Severity</th>
                   <th className="px-2 py-1 font-medium">CWE</th>
                   <th className="px-2 py-1 font-medium">Languages</th>
-                  <th className="px-2 py-1 font-medium">Precision</th>
+                  <th className="px-2 py-1 font-medium" title="Labelled by two independent AI reviewers on public code. Not measured means no labelled result yet.">Precision</th>
+                  <th className="px-2 py-1 font-medium" title="The rule's own small vulnerable samples and safe look-alikes, run through the engine. This shows the rule can fire; it is not a precision figure.">Own samples</th>
                 </tr>
               </thead>
               <tbody>
@@ -79,6 +80,7 @@ export function CodeRulePackCard() {
                     <td className="px-2 py-1">{r.cwe}</td>
                     <td className="px-2 py-1">{(r.languages ?? []).join(", ")}</td>
                     <td className="px-2 py-1 text-fg-3">{r.precision}</td>
+                    <td className="px-2 py-1 text-fg-3">{r.samples}</td>
                   </tr>
                 ))}
               </tbody>

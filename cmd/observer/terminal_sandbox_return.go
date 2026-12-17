@@ -124,7 +124,7 @@ func sandboxReturnChecked(ctx context.Context, req workspace.ReturnRequest, plan
 	if err != nil {
 		return res, fmt.Errorf("list the returned tree: %w", err)
 	}
-	links, err := workspace.CheckReturnedTree(tree)
+	links, err := workspace.CheckReturnedTree(tree, sandboxReturnOwnGitlinks(ctx, req, plan, sha, tree, run))
 	if err != nil {
 		return res, err
 	}
@@ -158,6 +158,31 @@ func sandboxReturnChecked(ctx context.Context, req workspace.ReturnRequest, plan
 		return res, fmt.Errorf("read %s back: it names %q, not the returned commit", plan.Ref, strings.TrimSpace(string(got)))
 	}
 	return res, nil
+}
+
+// sandboxReturnOwnGitlinks reads the submodule pins the project itself had
+// at the commit the copy was made from, when the returned tree holds any. A
+// base that cannot be read answers none, so every gitlink refuses.
+func sandboxReturnOwnGitlinks(ctx context.Context, req workspace.ReturnRequest, plan workspace.ReturnPlan, sha string, tree []byte, run func(context.Context, workspace.Step) ([]byte, error)) workspace.Gitlinks {
+	if len(workspace.ReadGitlinks(tree)) == 0 {
+		return nil
+	}
+	base := req.BaseCommit
+	if !req.Bare {
+		out, err := run(ctx, plan.BaseOfReturn(sha))
+		if err != nil {
+			return nil
+		}
+		base = workspace.ParseBase(out)
+	}
+	if base == "" {
+		return nil
+	}
+	out, err := run(ctx, plan.ListTree(base))
+	if err != nil {
+		return nil
+	}
+	return workspace.ReadGitlinks(out)
 }
 
 // sandboxReturnBare is the return of a clone-remote copy (lane SBX-P3C):

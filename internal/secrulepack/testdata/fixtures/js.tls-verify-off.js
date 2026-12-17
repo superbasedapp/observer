@@ -36,3 +36,39 @@ test("http2 with a local certificate", async (t) => {
 });
 
 module.exports = { agent, opts, strict, proxyAgent };
+
+// An early return on an opt-in condition: the setting is reached only when
+// the user asked for it.
+function debugProxyTls(settings) {
+  if (!settings.debugMode || !settings.insecureTls) {
+    return;
+  }
+  // ok: js.tls-verify-off
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
+}
+
+// An early exit on a missing argument is no opt-in.
+function connectDb(url) {
+  if (!url) {
+    throw new Error("a database url is required");
+  }
+  // ruleid: js.tls-verify-off
+  return createPool({ url, ssl: { rejectUnauthorized: false } });
+}
+
+// The CONNECT hop to a proxy: the tunnel carries its own TLS.
+function probeProxy(proxy, target) {
+  // ok: js.tls-verify-off
+  return https.request({ method: "CONNECT", host: proxy.hostname, port: proxy.port, path: target, rejectUnauthorized: false });
+}
+
+// Proxy credentials on that hop would reach an impostor proxy.
+function tunnel(proxy, target, auth) {
+  // ruleid: js.tls-verify-off
+  return https.request({ method: "CONNECT", host: proxy.hostname, path: target, headers: { "Proxy-Authorization": auth }, rejectUnauthorized: false });
+}
+
+function maybeTunnel(proxy, target, auth, opts) {
+  // ok: js.tls-verify-off
+  return opts.allowSelfSigned ? https.request({ method: "CONNECT", host: proxy.hostname, path: target, headers: { "Proxy-Authorization": auth }, rejectUnauthorized: false }) : undefined;
+}

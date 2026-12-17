@@ -68,6 +68,8 @@ const (
 // categories the agent claimed, and how many of those a logged request backs.
 const coverageCountsHead = "%d of %d categories claimed, %d with a logged request"
 
+// The Observer-made run's heads and leads live in maker_words.go (MakerText).
+
 // coverageCountParts are the parts of the counts line that follow the head,
 // in order; a part is written only when its count is above zero.
 var coverageCountParts = []struct{ key, format string }{
@@ -83,9 +85,13 @@ var coverageCountParts = []struct{ key, format string }{
 // with a tool unavailable". A category counts as claimed when the agent says it
 // tested it, whether or not a logged request backs the claim; it counts as
 // logged only with a logged request.
-func coverageCounts(pt *PTCoverage) string {
+func coverageCounts(pt *PTCoverage) string { return coverageCountsFor(pt, MakerAgent) }
+
+// coverageCountsFor is coverageCounts in a maker's words: an agent claims a
+// category, a run Observer made itself tested it.
+func coverageCountsFor(pt *PTCoverage, m Maker) string {
 	logged := pt.Counts[CovTestedLogged]
-	s := fmt.Sprintf(coverageCountsHead, pt.Counts[CovTestedClaimed]+logged, len(pt.Rows), logged)
+	s := fmt.Sprintf(MakerTextOf(m).CoverageCountsHead, pt.Counts[CovTestedClaimed]+logged, len(pt.Rows), logged)
 	for _, p := range coverageCountParts {
 		if n := pt.Counts[p.key]; n > 0 {
 			s += fmt.Sprintf(p.format, n)
@@ -146,7 +152,12 @@ func refusedAll(c Count, kept int) bool { return c.Read > 0 && kept == 0 }
 // threat), when the file was refused, and when the result carries no coverage
 // report to say what was covered. A result whose items were all refused or left
 // out by the check reads as exactly that, not as "none was reported".
-func CleanReading(res Result) string {
+func CleanReading(res Result) string { return CleanReadingFor(res, MakerAgent) }
+
+// CleanReadingFor is CleanReading in the words of the maker of the run: a result
+// an agent wrote says what the agent wrote, a run Observer made itself says what
+// the run recorded.
+func CleanReadingFor(res Result, m Maker) string {
 	if res.Report.State == ValidationInvalid {
 		return ""
 	}
@@ -171,7 +182,7 @@ func CleanReading(res Result) string {
 			return ""
 		}
 		if refusedAll(c, n) {
-			s := fmt.Sprintf(ReadingRefused, counted(c.Read, "finding", "findings"), refusedClause(c), "weakness")
+			s := fmt.Sprintf(readingRefusedFor(m), counted(c.Read, "finding", "findings"), refusedClause(c), "weakness")
 			if !pt.Started {
 				s += " " + ReadingNotStartedHead + ReadingNotStartedStop
 			}
@@ -187,7 +198,7 @@ func CleanReading(res Result) string {
 			}
 			return s + ReadingNotStartedTail
 		}
-		return fmt.Sprintf(ReadingPenTestStarted, coverageCounts(pt))
+		return fmt.Sprintf(ReadingPenTestStarted, coverageCountsFor(pt, m))
 	}
 	if tm := res.Report.TM; tm != nil {
 		c, n, ok := itemsCount(res, "threats", func() (int, bool) {
@@ -209,14 +220,23 @@ func CleanReading(res Result) string {
 
 // CoverageLine says what the agent covered, in one sentence. It returns ""
 // when the result carries no coverage report (a refused file, an old run).
-func CoverageLine(res Result) string {
+func CoverageLine(res Result) string { return CoverageLineFor(res, MakerAgent) }
+
+// readingRefusedFor is ReadingRefused with the maker's own first words ("The agent
+// wrote", "This run recorded").
+func readingRefusedFor(m Maker) string {
+	return strings.Replace(ReadingRefused, "The agent wrote", MakerTextOf(m).ReadingWho, 1)
+}
+
+// CoverageLineFor is CoverageLine in the words of the maker of the run.
+func CoverageLineFor(res Result, m Maker) string {
 	switch {
 	case res.LLMRT != nil:
 		sum := LLMRTSummarize(res.LLMRT.Attempts)
 		return fmt.Sprintf(CoverageLineLLMRT, counted(len(res.LLMRT.Attempts), "request", "requests"),
 			counted(sum.Attacks.Attempted, "attack", "attacks"), counted(sum.Controls.Sent, "benign request", "benign requests"), res.LLMRT.Planned)
 	case res.Report.PT != nil:
-		return fmt.Sprintf(CoverageLinePenTest, coverageCounts(res.Report.PT))
+		return fmt.Sprintf(MakerTextOf(m).CoverageLine, coverageCountsFor(res.Report.PT, m))
 	case res.Report.TM != nil:
 		tm := res.Report.TM
 		return fmt.Sprintf(CoverageLineThreatModel, pairs(tm.Analysed), tm.Waived, tm.Empty)

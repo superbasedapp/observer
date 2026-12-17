@@ -2,7 +2,7 @@ rules:
   - id: js.xss-request-input
     languages: [javascript, typescript]
     severity: ERROR
-    message: Web request input or the page URL is written into the page as HTML, so a caller can run script in it; set textContent, or sanitize the HTML (DOMPurify) first.
+    message: Web request input or the page URL is written into the page as HTML, so a caller can run script in it; set textContent or sanitize the HTML (DOMPurify) in the browser, and on the server escape it, render it through a template or send it as JSON or plain text.
     metadata:
       category: code_vuln
       cwe: CWE-79
@@ -41,6 +41,10 @@ rules:
       - pattern: encodeURIComponent(...)
       - pattern: parseInt(...)
       - pattern: Number(...)
+      # The body of a fetched response is the server's reply, not the page
+      # URL or request value that was used to ask for it.
+      - pattern: $RESP.text()
+      - pattern: $RESP.json()
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -54,4 +58,43 @@ rules:
               - pattern: '<$TAG dangerouslySetInnerHTML={{__html: $X}}>...</$TAG>'
               - pattern: $J.html($X)
               - pattern: $EL.setHTMLUnsafe($X)
+          - focus-metavariable: $X
+      # A server response body. Express sends a string as text/html unless
+      # the handler set another type, and Node's own response has no type,
+      # so a browser sniffs it. Quiet when the handler or the call chain
+      # names a type a browser does not run as a page, and when the value is
+      # an object or array literal (Express sends those as JSON).
+      - patterns:
+          - pattern-either:
+              - pattern: $RES.send($X)
+              - pattern: $RES.write($X, ...)
+              - pattern: $RES.end($X, ...)
+              - pattern: $RES.$CHAIN(...).send($X)
+              - pattern: $RES.$CHAIN(...).end($X, ...)
+          - metavariable-regex:
+              metavariable: $RES
+              regex: ^(res|response|resp)$
+          - pattern-not: $RES.send({...})
+          - pattern-not: $RES.send([...])
+          - pattern-not: $RES.$CHAIN(...).send({...})
+          - pattern-not: $RES.$CHAIN(...).send([...])
+          - pattern-not: $RES.type("=~/(?i)(json|plain|^te?xt$|csv|octet-stream|javascript|css)/").$M($X)
+          - pattern-not: $RES.contentType("=~/(?i)(json|plain|^te?xt$|csv|octet-stream|javascript|css)/").$M($X)
+          - pattern-not: $RES.set("=~/(?i)^content-type$/", "=~/(?i)(json|plain|csv|octet-stream|javascript|css)/").$M($X)
+          - pattern-not: $RES.status(...).type("=~/(?i)(json|plain|^te?xt$|csv|octet-stream|javascript|css)/").$M($X)
+          - pattern-not-inside: |
+              $RES.type("=~/(?i)(json|plain|^te?xt$|csv|octet-stream|javascript|css)/");
+              ...
+          - pattern-not-inside: |
+              $RES.contentType("=~/(?i)(json|plain|^te?xt$|csv|octet-stream|javascript|css)/");
+              ...
+          - pattern-not-inside: |
+              $RES.$SET("=~/(?i)^content-type$/", "=~/(?i)(json|plain|csv|octet-stream|javascript|css)/");
+              ...
+          - pattern-not-inside: |
+              $RES.writeHead($S, {..., "=~/(?i)^content-type$/": "=~/(?i)(json|plain|csv|octet-stream|javascript|css)/", ...});
+              ...
+          - pattern-not-inside: |
+              $RES.set({..., "=~/(?i)^content-type$/": "=~/(?i)(json|plain|csv|octet-stream|javascript|css)/", ...});
+              ...
           - focus-metavariable: $X

@@ -38,8 +38,13 @@ type OnlineAnswer struct {
 	// FirstPublished is the registry's first publish time (zero: unknown,
 	// as in mirror mode).
 	FirstPublished time.Time `json:"first_published,omitzero"`
-	// MalIDs are OSV MAL- reports the online source returned. Only MAL-
-	// ids are malicious; other advisories are VulnIDs (Phase D2's).
+	// MalIDs are the reports that the package (or the version asked) is
+	// malicious: OSV MAL- reports, and advisories whose CWE list names
+	// CWE-506, embedded malicious code (lane sec-install-gate, L-513: a
+	// hijacked release), which the online client moves here only after it
+	// read the record in full (MaliciousCodeRecord) and an org mirror only
+	// from its signed hijacked-versions list. Other advisories are VulnIDs
+	// (Phase D2's). A build before that lane reads only the MAL- ids here.
 	MalIDs  []string `json:"mal_ids,omitempty"`
 	VulnIDs []string `json:"vuln_ids,omitempty"`
 	// MalAllVersions reports that one of MalIDs, read in full, covers every
@@ -51,6 +56,18 @@ type OnlineAnswer struct {
 	// an ecosystem with no reader). It never changes the verdict; Decide
 	// copies it onto the check only for an answered public name.
 	Provenance policy.InstallProvenance `json:"provenance,omitempty"`
+	// Attest names where the target version's attestations live and the
+	// exact artifact digests they must cover (lane S8), set by the public
+	// client with a present state so the verifier can check them after the
+	// verdict. Public registry facts only, used in memory by the daemon:
+	// never written to the cache file or sent to the hook (an entry's
+	// size stays as it was, so the capped file still fits).
+	Attest []AttestRef `json:"-"`
+	// ProvenanceRepo, ProvenanceBuilder and ProvenancePublish are the
+	// verifier's findings (policy.InstallCheck's fields of the same names).
+	ProvenanceRepo    string `json:"provenance_repo,omitempty"`
+	ProvenanceBuilder string `json:"provenance_builder,omitempty"`
+	ProvenancePublish string `json:"provenance_publish,omitempty"`
 	// Private reports that the asked side classified the name private and
 	// sent it nowhere (status not_asked).
 	Private bool `json:"private,omitempty"`
@@ -62,17 +79,21 @@ type OnlineAnswer struct {
 // The reason codes a check records (InstallCheck.Reason). Closed: a surface
 // may print them, and nothing repository-controlled reaches one.
 const (
-	ReasonListedOffline   = "listed_offline"
-	ReasonListedOnline    = "listed_online"
-	ReasonListedVersion   = "listed_some_versions"
-	ReasonPopular         = "popular"
-	ReasonNearMiss        = "near_miss"
-	ReasonNotFound        = "registry_not_found"
-	ReasonTooNew          = "too_new"
-	ReasonExists          = "registry_exists"
-	ReasonOnlineFailed    = "online_failed"
-	ReasonIndexUnusable   = "index_unusable"
-	ReasonPrivateOffline  = "private_offline_only"
+	ReasonListedOffline  = "listed_offline"
+	ReasonListedOnline   = "listed_online"
+	ReasonListedVersion  = "listed_some_versions"
+	ReasonPopular        = "popular"
+	ReasonNearMiss       = "near_miss"
+	ReasonNotFound       = "registry_not_found"
+	ReasonTooNew         = "too_new"
+	ReasonExists         = "registry_exists"
+	ReasonOnlineFailed   = "online_failed"
+	ReasonIndexUnusable  = "index_unusable"
+	ReasonPrivateOffline = "private_offline_only"
+	// ReasonNoFolder: checked offline only because the install's project
+	// folder is not known, so its configuration (which may make a name
+	// private) could not be read and nothing was sent online.
+	ReasonNoFolder        = "no_project_folder"
 	ReasonNotAsked        = "online_not_asked"
 	ReasonInvalidLocation = "not_a_registry_name"
 	// ReasonNotSetUp: no signed index was ever installed and online checks
@@ -89,6 +110,12 @@ type DecideInput struct {
 	Spec InstallSpec
 	// Private is the classifier's verdict: the name is never sent online.
 	Private bool
+	// NoFolder reports a name that is Private only because the install's
+	// project folder is not known (GateInput.Configured): it is never sent
+	// online either, but the near-miss check still runs, and a name with
+	// nothing against it reads "not checked online: no project folder",
+	// not "private".
+	NoFolder bool
 	// Offline is the index's answer; IndexFreshness is how usable the
 	// index is (content.Unknown means it cannot vouch for anything).
 	Offline        Answer
@@ -126,6 +153,9 @@ type decideRow struct {
 //     known good;
 //   - an online check that was asked and did not answer is online_unknown
 //     (S-748): the offline verdict above it already stood;
+//   - a name kept offline only because the project folder is not known
+//     still gets the near-miss check, and with nothing against it reads
+//     "no project folder" (after an unusable index, which says so);
 //   - a private name is decided by the offline index alone: nothing listed
 //     means no verdict, also when the index cannot vouch (lane SEC-D1FIX2
 //     milestone 2d: a private name can never be checked online, so an
@@ -146,7 +176,7 @@ var decideTable = []decideRow{
 		return in.Online.Status == OnlineAnswered && len(malOnly(in.Online.MalIDs)) > 0
 	}, policy.InstallListedVersion, policy.InstallSourceOnline},
 	{ReasonPopular, func(in DecideInput) bool { return in.Offline.Popular }, policy.InstallKnownGood, policy.InstallSourceOffline},
-	{ReasonNearMiss, func(in DecideInput) bool { return in.Offline.NearMiss != "" && !in.Private }, policy.InstallNearMiss, policy.InstallSourceOffline},
+	{ReasonNearMiss, func(in DecideInput) bool { return in.Offline.NearMiss != "" && (!in.Private || in.NoFolder) }, policy.InstallNearMiss, policy.InstallSourceOffline},
 	{ReasonNotFound, func(in DecideInput) bool { return in.Online.Status == OnlineNotFound }, policy.InstallUnknownName, policy.InstallSourceOnline},
 	{ReasonTooNew, func(in DecideInput) bool {
 		return in.Online.Status == OnlineAnswered && in.MinAge > 0 && !in.Online.FirstPublished.IsZero() &&
@@ -154,20 +184,21 @@ var decideTable = []decideRow{
 	}, policy.InstallTooNew, policy.InstallSourceOnline},
 	{ReasonExists, func(in DecideInput) bool { return in.Online.Status == OnlineAnswered }, policy.InstallKnownGood, policy.InstallSourceOnline},
 	{ReasonOnlineFailed, func(in DecideInput) bool { return in.Online.Status == OnlineFailed }, policy.InstallOnlineUnknown, policy.InstallSourceOnline},
-	{ReasonPrivateOffline, func(in DecideInput) bool { return in.Private }, policy.InstallNotChecked, policy.InstallSourceOffline},
+	{ReasonPrivateOffline, func(in DecideInput) bool { return in.Private && !in.NoFolder }, policy.InstallNotChecked, policy.InstallSourceOffline},
 	{ReasonIndexUnusable, func(in DecideInput) bool {
 		return in.IndexFreshness == content.Unknown || in.Offline.MaliciousMissing
 	}, policy.InstallUnknownName, policy.InstallSourceOffline},
+	{ReasonNoFolder, func(in DecideInput) bool { return in.NoFolder }, policy.InstallNotChecked, policy.InstallSourceOffline},
 	{ReasonNotAsked, func(DecideInput) bool { return true }, policy.InstallNotChecked, policy.InstallSourceOffline},
 }
 
 // Decide returns one package's check.
 func Decide(in DecideInput) policy.InstallCheck {
 	if in.Online.Private {
-		in.Private = true
+		in.Private, in.NoFolder = true, false
 	}
 	c := policy.InstallCheck{
-		Ecosystem: string(in.Spec.Eco), Name: SafeName(in.Spec.Name), Version: SafeName(in.Spec.Version), Private: in.Private,
+		Ecosystem: string(in.Spec.Eco), Name: SafeName(in.Spec.Name), Version: SafeName(in.Spec.Version), Private: in.Private && !in.NoFolder,
 	}
 	if in.Spec.Invalid {
 		c.Name = SafeName(in.Spec.Spec)
@@ -183,6 +214,12 @@ func Decide(in DecideInput) policy.InstallCheck {
 	}
 	if in.Online.Status == OnlineAnswered && !in.Private && !in.Spec.Invalid {
 		c.Provenance = in.Online.Provenance
+		if c.Provenance == policy.InstallProvenanceVerified {
+			c.ProvenanceRepo, c.ProvenanceBuilder = SafeName(in.Online.ProvenanceRepo), SafeName(in.Online.ProvenanceBuilder)
+		}
+		if knownPublish[in.Online.ProvenancePublish] {
+			c.ProvenancePublish = in.Online.ProvenancePublish
+		}
 	}
 	return c
 }
@@ -198,10 +235,13 @@ func Summarize(checks []policy.InstallCheck) (policy.InstallVerdict, policy.Inst
 	return v, s
 }
 
+// malOnly returns the malicious report ids of an online answer: every id
+// MalIDs holds (MAL- reports and checked CWE-506 advisories), never an
+// empty one.
 func malOnly(ids []string) []string {
 	var out []string
 	for _, id := range ids {
-		if strings.HasPrefix(id, "MAL-") {
+		if id != "" {
 			out = append(out, id)
 		}
 	}

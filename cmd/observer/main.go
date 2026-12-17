@@ -53,12 +53,23 @@ func main() {
 	if code, ok := docextractproc.Dispatch(os.Args); ok {
 		os.Exit(code)
 	}
+	// The clean-box replay's own process (internal/secassessreplay): the box
+	// runs this binary as its relay and the app's parent. It runs before any
+	// other start-up work and never reaches cobra.
+	if code, ok := replayBoxDispatch(os.Args); ok {
+		os.Exit(code)
+	}
 	// The node proxy has one tenant, so it gets every file-read slot.
 	installFileExtraction(promptturn.MaxConcurrentFileReads)
 	// L-168 (ii): the proxy socket a restarting daemon handed over arrives
 	// without close-on-exec; claim it before this process can start any
 	// child, so none inherits it (proxy_handover.go).
 	claimProxyHandover()
+	// L-495: a restarting daemon on a platform with no in-place re-exec
+	// starts this one with a handshake; read it and clear it from the
+	// environment before any child can inherit it (restart_respawn.go).
+	claimRespawnHandshake()
+	claimPredecessor()
 	// Sandbox network helpers (SR27-SBX-1) run before cobra and before the
 	// OOB channel below: they must hand the inherited OOB fd to the real
 	// launcher inside the sandbox untouched (sandbox_helpers.go).
@@ -224,6 +235,7 @@ func newRootCmdWith(deps usageDeps) *cobra.Command {
 	root.AddCommand(newCodeIntelCmd())
 	root.AddCommand(newRunCmd())
 	root.AddCommand(newServiceCmd())
+	root.AddCommand(newRestartCmd())
 	root.AddCommand(newSetupCmd())
 	root.AddCommand(newStartCmd())
 	root.AddCommand(newRemoteCmd())
@@ -275,6 +287,10 @@ func newRootCmdWith(deps usageDeps) *cobra.Command {
 	// modular packaging P1): an inactive component's verb refuses with its
 	// state and the fix, exit code 3. Inert with no [components] block.
 	gateComponentVerbs(root)
+	// A consent verb run from an AI agent's process is refused in every
+	// guard mode, with the command for the person to type (headless plan
+	// phase 1, decision 5; person_consent.go).
+	guardPersonConsentVerbs(root)
 	// The reporting commands render under the developer cost display (T-204,
 	// costdisplay_cli.go::costReportCommands).
 	installCostDisplay(root)

@@ -3,8 +3,10 @@ package proxy
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -191,4 +193,67 @@ func (s stringReader) Read(p []byte) (int, error) {
 		return n, nil
 	}
 	return n, io.EOF
+}
+
+// TestProxy_PrewarmStaysQuietWhileShuttingDown pins L-495: a daemon
+// whose context is cancelled (it is shutting down, for instance because
+// its dashboard port was taken) logs no "prewarm failed" line carrying
+// the shutdown's cause as a request error, and sends nothing more.
+func TestProxy_PrewarmStaysQuietWhileShuttingDown(t *testing.T) {
+	var hits int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	var logs strings.Builder
+	p, err := New(Options{
+		AnthropicUpstream: "https://api.anthropic.com",
+		Sink:              &fakeSink{},
+		PrewarmTargets:    []string{srv.URL, srv.URL + "/second"},
+		Logger:            slog.New(slog.NewTextHandler(&logs, nil)),
+	})
+	if err != nil {
+		t.Fatalf("proxy.New: %v", err)
+	}
+
+	cases := []struct {
+		name     string
+		ctx      func() (context.Context, context.CancelFunc)
+		maxHits  int32
+		cancelIn time.Duration
+	}{
+		{name: "cancelled before the first target", ctx: func() (context.Context, context.CancelFunc) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, cancel
+		}, maxHits: 0},
+		{name: "cancelled while the first target answers", ctx: func() (context.Context, context.CancelFunc) {
+			return context.WithCancel(context.Background())
+		}, maxHits: 1, cancelIn: 100 * time.Millisecond},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			atomic.StoreInt32(&hits, 0)
+			logs.Reset()
+			ctx, cancel := tc.ctx()
+			defer cancel()
+			if tc.cancelIn > 0 {
+				time.AfterFunc(tc.cancelIn, cancel)
+			}
+			p.Prewarm(ctx, p.prewarmTargets)
+			if got := atomic.LoadInt32(&hits); got > tc.maxHits {
+				t.Errorf("hits = %d, want at most %d", got, tc.maxHits)
+			}
+			if strings.Contains(logs.String(), "prewarm failed") {
+				t.Errorf("logged a prewarm failure while shutting down:\n%s", logs.String())
+			}
+		})
+	}
 }

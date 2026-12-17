@@ -20,7 +20,7 @@ import (
 // and before it ends any live sandboxed run for an "end and restart" answer
 // (Options.RestartPreflight), so no run is ended for a restart that cannot
 // happen.
-var ErrRestartUnsupported = errors.New("restart from the dashboard is not supported on this OS - relaunch the daemon manually")
+var ErrRestartUnsupported = errors.New("this daemon cannot restart itself here - run `observer restart` on the machine")
 
 // Live-run answers the restart route accepts in its POST body
 // ({"live_runs": "<answer>"}).

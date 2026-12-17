@@ -1,7 +1,7 @@
 import { Callout, Pill, Select } from "@/components/primitives";
 import { fmtDateTime } from "@/lib/format";
 import { assessRunLabel, assessRunState, type AssessRun } from "@/lib/secAssess";
-import { bandCounts, bandTone, type AssessModelResponse, type ModelSince, type ModelVocab, type ThreatModelDoc } from "@/lib/secAssessModel";
+import { bandCounts, bandTone, modelUseLines, type AssessModelResponse, type ModelSince, type ModelVocab, type ThreatModelDoc } from "@/lib/secAssessModel";
 import { SinceDiff } from "./SinceDiff";
 import { AgentText, SubHeading } from "./modelParts";
 
@@ -27,6 +27,33 @@ export function ModelHeader({ data }: { data: AssessModelResponse }) {
           {data.coverage_line}
         </p>
       )}
+      <ModelUseLines data={data} />
+    </div>
+  );
+}
+
+/** ModelUseLines says which model and effort did the work, from Observer's own record of the agent's requests, and says plainly when the provider's safeguards replaced the chosen model. It shows nothing for a run with no record (never "no fallback"). A fallback is a warning callout so it is not read past. */
+function ModelUseLines({ data }: { data: AssessModelResponse }) {
+  const use = data.record?.result?.report?.model_use;
+  const lines = modelUseLines(use);
+  if (lines.length === 0) return null;
+  const fell = Boolean(use?.fallback);
+  return (
+    <div className="space-y-1" data-testid="assess-model-use">
+      {lines.map((l, i) => {
+        const isFallback = fell && i === lines.length - 1;
+        return isFallback ? (
+          <div key={i} data-testid="assess-model-fallback">
+            <Callout tone="warn" title="The provider replaced the chosen model">
+              {l}
+            </Callout>
+          </div>
+        ) : (
+          <p key={i} className="m-0 text-[11.5px] text-fg-3">
+            {l}
+          </p>
+        );
+      })}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
+	"github.com/marmutapp/superbased-observer/internal/termcore"
 )
 
 // TestFirstLaunchPlanRules walks firstLaunchRules: one case per row, plus
@@ -38,6 +39,14 @@ func TestFirstLaunchPlanRules(t *testing.T) {
 			s.folder = "/home/u/observer-playground"
 			s.folderMissing = true
 		}, []firstLaunchChange{changeAllowFolder, changeCreateFolder}},
+		{"row allow_shell: a plain terminal needs only its own switch", func(s *firstLaunchState) {
+			s.tool = termcore.ShellTool
+			s.allowedTools, s.freshOn = nil, false
+			s.folder = "/srv/other"
+		}, []firstLaunchChange{changeAllowShell, changeAllowFolder}},
+		{"a plain terminal already on needs nothing", func(s *firstLaunchState) {
+			s.tool, s.shellOn, s.freshOn = termcore.ShellTool, true, false
+		}, []firstLaunchChange{}},
 		{"fresh machine: everything", func(s *firstLaunchState) {
 			s.allowedTools = nil
 			s.freshOn = false
@@ -190,6 +199,24 @@ func TestFirstLaunchApplyWritesExactlyThePlan(t *testing.T) {
 	}
 }
 
+// TestFirstLaunchPlainTerminal pins the plain terminal's step: it turns on
+// allow_shell and nothing else (no tool, no fresh launches).
+func TestFirstLaunchPlainTerminal(t *testing.T) {
+	firstLaunchHomeAt(t)
+	s, h := newManageServer(t)
+	code, out, raw := postFirstLaunch(t, h, "", `{"tool":"shell","folder":"","changes":["allow_shell"]}`)
+	if code != http.StatusOK || out["saved"] != true {
+		t.Fatalf("save = %d %s", code, raw)
+	}
+	cfg, err := config.Load(config.LoadOptions{GlobalPath: s.opts.ConfigPath})
+	if err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if l := cfg.Terminal.Launch; !l.AllowShell || l.AllowFreshAgent || len(l.AllowedTools) != 0 || len(l.AllowedProjectRoots) != 0 {
+		t.Fatalf("launch policy = %+v", l)
+	}
+}
+
 // TestFirstLaunchRefusals pins what the route refuses, and that a refused
 // save leaves no folder behind.
 func TestFirstLaunchRefusals(t *testing.T) {
@@ -203,6 +230,7 @@ func TestFirstLaunchRefusals(t *testing.T) {
 		code int
 	}{
 		{"the plan the person saw differs", `{"tool":"` + tool + `","folder":"` + jsonPath(pg) + `","changes":["allow_tool"]}`, http.StatusConflict},
+		{"a plain terminal asked for as an agent", `{"tool":"shell","folder":"","changes":["allow_tool","allow_fresh"]}`, http.StatusConflict},
 		{"an unknown field", `{"tool":"` + tool + `","folder":"","changes":["allow_tool","allow_fresh"],"allow_shell":true}`, http.StatusBadRequest},
 		{"a tool that is not launchable", `{"tool":"not-a-tool","folder":"","changes":["allow_tool","allow_fresh"]}`, http.StatusBadRequest},
 		{"no tool", `{"tool":"","folder":"","changes":["allow_fresh"]}`, http.StatusBadRequest},

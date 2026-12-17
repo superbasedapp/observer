@@ -14,6 +14,11 @@ func (s *Server) securityOSVLookup() func(eco, id string) ([]byte, error) {
 	return func(string, string) ([]byte, error) { return nil, secdepdetail.ErrDatabaseNotInstalled }
 }
 
+// securityOSVPackageLookup answers "database not installed" too.
+func (s *Server) securityOSVPackageLookup() func(eco, name string) ([]string, error) {
+	return func(string, string) ([]string, error) { return nil, secdepdetail.ErrDatabaseNotInstalled }
+}
+
 // securityExploitLookup is nil: the KEV and EPSS data live in the OSV
 // store, so every dependency finding reads "exploit data unavailable".
 func (s *Server) securityExploitLookup() func(ids []string) secexploit.Exploit { return nil }

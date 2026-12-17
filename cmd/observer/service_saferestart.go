@@ -65,8 +65,12 @@ const safeRestartDefaultTimeout = 90 * time.Second
 // safeRestartPollEvery is the readiness poll interval.
 const safeRestartPollEvery = 250 * time.Millisecond
 
-// safeRestartOptions is one `observer service restart` request.
+// safeRestartOptions is one `observer service restart` (or `observer
+// restart`) request.
 type safeRestartOptions struct {
+	// verb names the command in its messages ("observer restart"); empty
+	// is "observer service restart".
+	verb       string
 	scope      service.Scope
 	configPath string
 	keepRoutes bool
@@ -74,6 +78,14 @@ type safeRestartOptions struct {
 	timeout    time.Duration
 	liveRuns   cliLiveRunChoice
 	out        io.Writer
+}
+
+// verbName is the command the request came from, for its messages.
+func (o safeRestartOptions) verbName() string {
+	if o.verb == "" {
+		return "observer service restart"
+	}
+	return o.verb
 }
 
 // daemonStatus is what the running daemon's dashboard said about itself.
@@ -129,8 +141,14 @@ type safeRestartEnv struct {
 	// restartUnit runs verb (restart, start, stop) on the unit; startOnly
 	// turns a restart into a start.
 	restartUnit func(m service.RestartManager, scope service.Scope, startOnly bool, verb string) error
-	// restartInPlace asks the daemon to restart itself.
-	restartInPlace func(ctx context.Context) error
+	// restartInPlace asks the daemon to restart itself; keepRoutes waives a
+	// refusal the daemon gives for the routes (`--keep-routes`).
+	restartInPlace func(ctx context.Context, keepRoutes bool) error
+	// restartFailure reports the daemon's last restart that did not take
+	// (GET /api/admin/restart last_restart_failure; L-495): the daemon kept
+	// running, so the verb stops waiting and says why. nil, or zero, is
+	// none.
+	restartFailure func(ctx context.Context) (at time.Time, reason string)
 	// guardSignals keeps Ctrl-C from ending the run between the route hold
 	// and the put-back; the returned func releases the guard.
 	guardSignals func(w io.Writer) func()
@@ -157,7 +175,7 @@ var newSafeRestartEnv = func(configPath string) safeRestartEnv {
 		unit:         serviceUnitState,
 		status:       func(ctx context.Context) daemonStatus { return daemonStatusFor(ctx, configPath) },
 		proxyServing: proxyServing,
-		inPlace:      reexecSupported,
+		inPlace:      func() bool { return daemonRestartsItself(context.Background(), configPath) },
 		daemonChild: func(daemonPID int) bool {
 			return runningAsDaemonChild() || (daemonPID > 0 && processDescendsFrom(os.Getpid(), daemonPID))
 		},
@@ -177,10 +195,16 @@ var newSafeRestartEnv = func(configPath string) safeRestartEnv {
 		registrar:          routeHoldRegistrar,
 		liveRuns:           newDaemonLiveRunsClient(configPath),
 		restartUnit:        restartServiceUnit,
-		restartInPlace:     func(ctx context.Context) error { return postDaemonRestart(ctx, resolveDaemonHandoff(ctx, configPath)) },
-		guardSignals:       guardRestartSignals,
-		sleep:              time.Sleep,
-		now:                time.Now,
+		restartInPlace: func(ctx context.Context, keepRoutes bool) error {
+			return postDaemonRestart(ctx, resolveDaemonHandoff(ctx, configPath), keepRoutes)
+		},
+		restartFailure: func(ctx context.Context) (time.Time, string) {
+			rep, _ := daemonRestartReportFor(ctx, configPath)
+			return rep.LastFailure.At, rep.LastFailure.Reason
+		},
+		guardSignals: guardRestartSignals,
+		sleep:        time.Sleep,
+		now:          time.Now,
 	}
 }
 
@@ -230,6 +254,24 @@ func restartServiceUnit(m service.RestartManager, scope service.Scope, startOnly
 	return errNoSystemd
 }
 
+// daemonLocalTransport carries every call the restart verbs make to this
+// machine's own daemon on a new connection (no keep-alive): the call after
+// a restart that gave the port to a new daemon reaches that daemon, never
+// the old one on a connection the client kept (lead review of L-495: the
+// wait for the new daemon took 23 s on Windows while the old dashboard
+// answered on a kept connection).
+var daemonLocalTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableKeepAlives = true
+	return t
+}()
+
+// daemonLocalClient is a client to this machine's own daemon with timeout,
+// on daemonLocalTransport.
+func daemonLocalClient(timeout time.Duration) *http.Client {
+	return &http.Client{Timeout: timeout, Transport: daemonLocalTransport}
+}
+
 // daemonStatusFor asks the dashboard of the daemon serving configPath's
 // database for its process start (GET /api/status started_at).
 func daemonStatusFor(ctx context.Context, configPath string) daemonStatus {
@@ -243,8 +285,8 @@ func daemonStatusFor(ctx context.Context, configPath string) daemonStatus {
 	if err != nil {
 		return daemonStatus{}
 	}
-	t.setDBIdentity(req)
-	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
+	t.identify(req)
+	resp, err := daemonLocalClient(3 * time.Second).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
 	if err != nil {
 		return daemonStatus{}
 	}
@@ -286,8 +328,8 @@ func daemonProxyPortFor(ctx context.Context, configPath string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	t.setDBIdentity(req)
-	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
+	t.identify(req)
+	resp, err := daemonLocalClient(3 * time.Second).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
 	if err != nil {
 		return 0, false
 	}
@@ -313,8 +355,8 @@ func daemonHandoverFor(ctx context.Context, configPath string) (bool, string) {
 	if err != nil {
 		return false, ""
 	}
-	t.setDBIdentity(req)
-	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
+	t.identify(req)
+	resp, err := daemonLocalClient(3 * time.Second).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
 	if err != nil {
 		return false, ""
 	}
@@ -323,6 +365,58 @@ func daemonHandoverFor(ctx context.Context, configPath string) (bool, string) {
 		return false, ""
 	}
 	return daemonHandoverFromBody(resp.Body)
+}
+
+// daemonRestartReport is the part of GET /api/admin/restart the CLI reads
+// about the daemon's own restart (L-495).
+type daemonRestartReport struct {
+	// SelfRestart is "in_place", "respawn" or "" (the field absent on a
+	// daemon that predates it: Reported false).
+	SelfRestart *string `json:"self_restart"`
+	LastFailure struct {
+		At     time.Time `json:"at"`
+		Reason string    `json:"reason"`
+	} `json:"last_restart_failure"`
+}
+
+// daemonRestartReportFor reads the running daemon's restart report; ok is
+// false when no daemon serving this config's database answered.
+func daemonRestartReportFor(ctx context.Context, configPath string) (daemonRestartReport, bool) {
+	var rep daemonRestartReport
+	t := resolveDaemonHandoff(ctx, configPath)
+	if !t.Use {
+		return rep, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.Base+"/api/admin/restart", nil)
+	if err != nil {
+		return rep, false
+	}
+	t.identify(req)
+	resp, err := daemonLocalClient(3 * time.Second).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
+	if err != nil {
+		return rep, false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK || isDBIdentityRefusal(resp, t.DBIdentity) {
+		return rep, false
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&rep) != nil {
+		return daemonRestartReport{}, false
+	}
+	return rep, true
+}
+
+// daemonRestartsItself reports whether the running daemon restarts itself
+// when asked: its own report says so (self_restart in place, or by respawn
+// on native Windows), else, for a daemon that predates the field or does
+// not answer, whether this OS re-executes in place.
+func daemonRestartsItself(ctx context.Context, configPath string) bool {
+	if rep, ok := daemonRestartReportFor(ctx, configPath); ok && rep.SelfRestart != nil {
+		return *rep.SelfRestart != ""
+	}
+	return reexecSupported()
 }
 
 // daemonHandoverFromBody reads listener_handover and invocation_digest from
@@ -452,19 +546,23 @@ func restartOrgMaintainsRoutes(ctx context.Context, configPath string) (bool, er
 // postDaemonRestart asks the daemon at t for its in-place restart (POST
 // /api/admin/restart, the dashboard's Restart now): a graceful shutdown and
 // a re-exec of the same binary with the same arguments and environment.
-func postDaemonRestart(ctx context.Context, t daemonTarget) error {
+func postDaemonRestart(ctx context.Context, t daemonTarget, keepRoutes bool) error {
 	if !t.Use {
 		return fmt.Errorf("no daemon serving this database answered at %s: %s", strings.TrimPrefix(t.Base, "http://"), t.Reason)
 	}
 	ctx, cancel := context.WithTimeout(ctx, liveRunsDaemonTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.Base+"/api/admin/restart", bytes.NewReader([]byte(`{}`)))
+	payload := []byte(`{}`)
+	if keepRoutes {
+		payload = []byte(`{"keep_routes":true}`)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.Base+"/api/admin/restart", bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	t.setDBIdentity(req)
-	resp, err := (&http.Client{Timeout: liveRunsDaemonTimeout}).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
+	t.identify(req)
+	resp, err := daemonLocalClient(liveRunsDaemonTimeout).Do(req) //nolint:gosec // G704: this node's own dashboard address from its config or listen record
 	if err != nil {
 		return fmt.Errorf("the daemon did not answer the restart request: %w", err)
 	}
@@ -695,7 +793,7 @@ func holdRoutesFor(ctx context.Context, w io.Writer, env safeRestartEnv, reg *pr
 	return h, nil
 }
 
-// runSafeRestart is `observer service restart`.
+// runSafeRestart is `observer service restart` and `observer restart`.
 func runSafeRestart(ctx context.Context, opts safeRestartOptions, envFor safeRestartEnvFor) error {
 	w := opts.out
 	tgt := resolveSafeRestartTarget(ctx, opts, envFor)
@@ -706,7 +804,7 @@ func runSafeRestart(ctx context.Context, opts safeRestartOptions, envFor safeRes
 	}
 	reg, err := env.registrar(port, opts.dryRun)
 	if err != nil {
-		return fmt.Errorf("observer service restart: %w", err)
+		return fmt.Errorf("%s: %w", opts.verbName(), err)
 	}
 	unlock, err := lockRouteHoldForVerb(reg)
 	if err != nil {
@@ -754,7 +852,8 @@ func runSafeRestart(ctx context.Context, opts safeRestartOptions, envFor safeRes
 	defer release()
 
 	oldPID := unitPID
-	if err := safeRestartRun(ctx, plan, m, opts.scope, env); err != nil {
+	asked := env.now()
+	if err := safeRestartRun(ctx, plan, m, opts.scope, opts.keepRoutes, env); err != nil {
 		// The restart did not happen (or its outcome is unknown): put the
 		// routes back only onto a proxy that serves.
 		if env.proxyServing(ctx, port) {
@@ -766,7 +865,16 @@ func runSafeRestart(ctx context.Context, opts safeRestartOptions, envFor safeRes
 	}
 
 	wantProxy := serving || !hold.Empty()
-	if !safeRestartWait(ctx, env, opts, m, port, st, oldPID, wantProxy) {
+	ok, failure := safeRestartWait(ctx, env, opts, m, port, st, oldPID, wantProxy, plan.Mechanism == service.RestartInPlace, asked)
+	if failure != "" {
+		// The daemon's own restart did not take, and it kept running and
+		// serving (L-495): put the routes back onto it and say why.
+		if !hold.Empty() && env.proxyServing(ctx, port) {
+			reportRelease(w, reg.ReleaseRoutes(hold))
+		}
+		return fmt.Errorf("the restart did not take and the daemon kept running: %s", failure)
+	}
+	if !ok {
 		if hold.Empty() {
 			return fmt.Errorf("the daemon did not answer within %s; check it with `observer service status` or its log", opts.timeout)
 		}
@@ -776,7 +884,7 @@ func runSafeRestart(ctx context.Context, opts safeRestartOptions, envFor safeRes
 	reportRestarted(w, plan, serving, wantProxy, port)
 	if !hold.Empty() {
 		if failed := reportRelease(w, reg.ReleaseRoutes(hold)); failed > 0 {
-			return fmt.Errorf("%d proxy route(s) could not be put back; they stay listed in %s for the next `observer service restart`", failed, reg.RouteHoldPath())
+			return fmt.Errorf("%d proxy route(s) could not be put back; they stay listed in %s for the next `%s`", failed, reg.RouteHoldPath(), opts.verbName())
 		}
 	}
 	return nil
@@ -856,12 +964,12 @@ func reportRestarted(w io.Writer, plan service.RestartPlan, serving, wantProxy b
 }
 
 // safeRestartRun performs the plan's restart.
-func safeRestartRun(ctx context.Context, plan service.RestartPlan, m service.RestartManager, scope service.Scope, env safeRestartEnv) error {
+func safeRestartRun(ctx context.Context, plan service.RestartPlan, m service.RestartManager, scope service.Scope, keepRoutes bool, env safeRestartEnv) error {
 	switch plan.Mechanism {
 	case service.RestartViaSystemd, service.RestartViaLaunchd:
 		return env.restartUnit(m, scope, plan.StartOnly, "restart")
 	case service.RestartInPlace:
-		return env.restartInPlace(ctx)
+		return env.restartInPlace(ctx, keepRoutes)
 	}
 	return fmt.Errorf("no restart mechanism (%s)", plan.Mechanism)
 }
@@ -869,9 +977,18 @@ func safeRestartRun(ctx context.Context, plan service.RestartPlan, m service.Res
 // safeRestartWait waits, bounded by opts.timeout, for the NEW daemon: its
 // dashboard start time changed (or, without a dashboard, the unit's pid
 // changed) and, when wantProxy, its proxy answers.
-func safeRestartWait(ctx context.Context, env safeRestartEnv, opts safeRestartOptions, m service.RestartManager, port int, before daemonStatus, oldPID int, wantProxy bool) bool {
+//
+// For the daemon's own restart (inPlace) it also reads the daemon's last
+// restart that did not take: one recorded since asked ends the wait with
+// its reason, the daemon having kept running.
+func safeRestartWait(ctx context.Context, env safeRestartEnv, opts safeRestartOptions, m service.RestartManager, port int, before daemonStatus, oldPID int, wantProxy, inPlace bool, asked time.Time) (bool, string) {
 	deadline := env.now().Add(opts.timeout)
 	for {
+		if inPlace && env.restartFailure != nil {
+			if at, reason := env.restartFailure(ctx); reason != "" && !at.Before(asked.Add(-time.Second)) {
+				return false, reason
+			}
+		}
 		fresh := true
 		switch {
 		case before.StartedAt != "":
@@ -882,10 +999,10 @@ func safeRestartWait(ctx context.Context, env safeRestartEnv, opts safeRestartOp
 			fresh = pid > 0 && pid != oldPID
 		}
 		if fresh && (!wantProxy || env.proxyServing(ctx, port)) {
-			return true
+			return true, ""
 		}
 		if !env.now().Before(deadline) || ctx.Err() != nil {
-			return false
+			return false, ""
 		}
 		env.sleep(safeRestartPollEvery)
 	}

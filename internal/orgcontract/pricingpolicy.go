@@ -157,6 +157,10 @@ type PeakRates struct {
 	Schedule PeakSchedule `json:"schedule"`
 }
 
+// PricingRowSourceFeed is the wire spelling of [PricingPolicyRow.Source] for
+// a row the org's price-list feed imported (lane L-495). See the field's doc.
+const PricingRowSourceFeed = "feed"
+
 // PricingPolicyRow is ONE model's authored rate set, in the vocabulary of
 // internal/intelligence/cost.Pricing (the node's own price table) so the node
 // composes a row into its engine with no translation.
@@ -217,9 +221,21 @@ type PricingPolicyRow struct {
 	// started, "" meaning "since forever". The server has already resolved
 	// the timeline; this is provenance, not a second resolution axis.
 	EffectiveFrom string `json:"effective_from,omitempty"`
-	// Source is the row's provenance vocabulary (negotiated|list|imported),
+	// Source is the row's provenance vocabulary (negotiated|list|imported|feed),
 	// carried so a node surface can say "org (negotiated)" rather than
 	// merely "org".
+	//
+	// "feed" ([PricingRowSourceFeed]) is a WIRE-ONLY spelling: the org stores
+	// a row its price-list feed imported as source imported, created by the
+	// feed, and a server built for L-495 writes it here as "feed" so a node
+	// can tell the public price list apart from a rate sheet an admin
+	// imported (both are "imported" in the org's store). A node lets a "feed"
+	// row yield to the developer's own price for that model even where the
+	// org's own rows are authoritative. An older server writes "imported" for
+	// both and a node then treats every row as the org's own, exactly as
+	// before; an older node never read Source at all, and the field is a
+	// plain string inside the signed rows, so the spelling verifies on every
+	// deployed node.
 	Source string `json:"source,omitempty"`
 
 	// Peak is the org-authored peak (time-of-day) rate variant, mirroring
@@ -531,6 +547,24 @@ type PricingPolicyDoc struct {
 	// book's rows. Absent or empty = the org states no windows; each model
 	// then reads as unknown on the node, never 0.
 	ContextWindows []ModelContextWindow `json:"context_windows,omitempty"`
+
+	// PriceListVersion is the version of the public price list (the vendor's
+	// signed pricing feed) the organization's price-list rows were last
+	// applied from, so a machine can say "your organization's list v4, from
+	// price list v15" (lane L-495). It is never a rate and nothing prices from
+	// it.
+	//
+	// UNSIGNED DISPLAY DATA beside the signature, exactly like ContextWindows
+	// and for the same reason: every node verifies over version, generated_at
+	// and rows only and ignores an unknown top-level key, so a document
+	// carrying it verifies on every deployed node, and an older server simply
+	// never sends it. The ETag ([PricingPolicyDigest]) hashes the whole
+	// document, so a new price-list version moves the validator.
+	//
+	// Zero or absent means not stated: an older server, an organization that
+	// does not import the price list, or one whose last import is not settled
+	// (parked, refused, failed). A node then names no price-list version.
+	PriceListVersion int64 `json:"price_list_version,omitempty"`
 
 	// rawRows holds the RAW RECEIVED bytes of the body's `rows` field,
 	// populated by [PricingPolicyDoc.UnmarshalJSON] and read only by

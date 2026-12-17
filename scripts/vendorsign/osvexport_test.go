@@ -242,7 +242,7 @@ func TestOSVExportBaseDeltaAndReissue(t *testing.T) {
 	firstBase := entryNamed(t, res1.Manifest, "npm.zip")
 
 	// A changed, an added and a removed record.
-	npm2 := map[string]string{"A.json": `{"id":"A"}`, "B.json": `{"id":"B","modified":"2"}`, "D.json": `{"id":"D"}`}
+	npm2 := map[string]string{"A.json": `{"id":"A"}`, "B.json": `{"id":"B","modified":"2026-01-02T00:00:00Z"}`, "D.json": `{"id":"D"}`}
 	osvWriteEco(t, f.in, "npm", osvZip(t, npm2, osvT0.Add(time.Hour)), nil)
 	t1 := osvT0.Add(time.Hour)
 	r2, err := buildOSVExport(f.opts(t1, 1))
@@ -359,7 +359,7 @@ func TestOSVExportRebase(t *testing.T) {
 				next[k] = v
 			}
 			for _, n := range tc.change {
-				next[n+".json"] = `{"id":"` + n + `","v":2}`
+				next[n+".json"] = `{"id":"` + n + `","summary":"2"}`
 			}
 			osvWriteEco(t, f.in, "npm", osvZip(t, next, osvT0), nil)
 			now := osvT0.Add(tc.after)

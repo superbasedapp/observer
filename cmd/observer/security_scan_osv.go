@@ -13,15 +13,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
-	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
 	"github.com/marmutapp/superbased-observer/internal/extrun"
 	extrunhost "github.com/marmutapp/superbased-observer/internal/extrun/host"
 	"github.com/marmutapp/superbased-observer/internal/filehash"
+	"github.com/marmutapp/superbased-observer/internal/secengine"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/depscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvscanner"
@@ -35,13 +37,13 @@ import (
 
 // depsOSVDriver returns the driver; the canary project and Observer's empty
 // osv-scanner config are written under canaryDir first.
-func depsOSVDriver(runner *extrun.Runner, dbDir string, epochs map[string]string, canaryDir string, sink func(root, driver string, pkgs []depscan.Package)) secscan.Driver {
+func depsOSVDriver(runner *extrun.Runner, dbDir string, epochs map[string]string, unreadable map[string]int, canaryDir string, sink func(root, driver string, pkgs []depscan.Package)) secscan.Driver {
 	// A canary that could not be written fails every ecosystem's
 	// self-test: "not scanned", never clean, so the error needs no path of
 	// its own.
 	_ = writeOSVCanary(canaryDir)
 	return osvscanner.New(osvscanner.Env{
-		Runner: runner, DBDir: dbDir, Epochs: epochs, CanaryDir: canaryDir,
+		Runner: runner, DBDir: dbDir, Epochs: epochs, Unreadable: unreadable, CanaryDir: canaryDir,
 		HomeDir: filepath.Join(filepath.Dir(canaryDir), "osv-scanner-home"),
 		GOOS:    runtime.GOOS, GOARCH: runtime.GOARCH, InventorySink: sink, Installed: osvInstalledPath(),
 	})
@@ -104,24 +106,29 @@ func osvInstalledPath() string {
 	return filepath.Join(base, "superbased-observer", "scanners", "osv-scanner", "bin", name)
 }
 
-// osvJob is the one install that may run in this process, and how the last ended.
-var osvJob struct {
-	mu      sync.Mutex
-	running bool
-	err     string
-}
-
 // osvBlocked is why this machine may not download osv-scanner ("" when it may).
 func osvBlocked(managed bool, goos, goarch string) string {
+	why, _ := osvBlockedReason(managed, goos, goarch)
+	return why
+}
+
+// osvNoDownloadLane is a build with no download lane for osv-scanner (the
+// sandbox module is not in it), beside the engine family's codes.
+const osvNoDownloadLane = "no_download_lane"
+
+// osvBlockedReason is osvBlocked with its reason code (the engine family's
+// codes the page's table of fixes keys on): managed_node_uses_org_mirror,
+// pin_owed or no_download_lane.
+func osvBlockedReason(managed bool, goos, goarch string) (string, string) {
 	switch {
 	case managed:
-		return "Your organization manages this machine and installs scanners only from its own mirror, which does not carry osv-scanner yet, so it is not downloaded here. Ask your administrator to install it."
+		return "Your organization manages this machine and installs scanners only from its own mirror, which does not carry osv-scanner yet, so it is not downloaded here.", secengine.BlockManagedNoMirror
 	case !osvPinned(goos, goarch):
-		return "The pinned download is osv-scanner's linux amd64 build and this machine is " + goos + " " + goarch + ", so install osv-scanner yourself from the vendor's ways."
+		return "The pinned download is osv-scanner's linux amd64 build and this machine is " + goos + " " + goarch + ", so install osv-scanner yourself from the vendor's ways.", secengine.BlockPinOwed
 	case osvFetch == nil:
-		return "This build of Observer has no download lane for osv-scanner (the sandbox module is not in it), so install osv-scanner yourself from the vendor's ways."
+		return "This build of Observer has no download lane for osv-scanner (the sandbox module is not in it), so install osv-scanner yourself from the vendor's ways.", osvNoDownloadLane
 	}
-	return ""
+	return "", ""
 }
 
 // osvPinned reports a pinned asset for the platform.
@@ -139,7 +146,8 @@ func osvConsentText(a depscan.OSVScannerAsset) string {
 
 // osvScannerStatus is the install state the Scanners card and the box dialog read.
 func osvScannerStatus(managed bool) dashapi.OSVScannerStatus {
-	st := dashapi.OSVScannerStatus{Version: depscan.OSVScannerMinVersion, Path: osvInstalledPath(), Blocked: osvBlocked(managed, runtime.GOOS, runtime.GOARCH)}
+	st := dashapi.OSVScannerStatus{Version: depscan.OSVScannerMinVersion, Path: osvInstalledPath()}
+	st.Blocked, st.BlockedCode = osvBlockedReason(managed, runtime.GOOS, runtime.GOARCH)
 	if a, ok := depscan.OSVScannerAssetFor(runtime.GOOS, runtime.GOARCH); ok {
 		st.Asset, st.URL, st.SHA256, st.Bytes, st.About, st.ConsentText = a.Name, a.URL(), a.SHA256, a.MaxBytes, a.About, osvConsentText(a)
 		if st.Path != "" {
@@ -158,9 +166,8 @@ func osvScannerStatus(managed bool) dashapi.OSVScannerStatus {
 			}
 		}
 	}
-	osvJob.mu.Lock()
-	st.Installing, st.LastError = osvJob.running, osvJob.err
-	osvJob.mu.Unlock()
+	st.Installing, st.LastError = securityDownloads.Running(dlOSVScanner), downloadLastError(dlOSVScanner)
+	st.Download = securityDownloads.Ptr(dlOSVScanner)
 	return st
 }
 
@@ -174,23 +181,28 @@ func startOSVScannerInstall(ctx context.Context, managed bool, sha string) error
 	if why := osvBlocked(managed, runtime.GOOS, runtime.GOARCH); why != "" {
 		return errors.New(why)
 	}
-	osvJob.mu.Lock()
-	if osvJob.running {
-		osvJob.mu.Unlock()
-		return errors.New("osv-scanner is already being installed")
-	}
-	osvJob.running, osvJob.err = true, ""
-	osvJob.mu.Unlock()
-	go func() {
-		_, err := downloadOSVScanner(ctx)
-		osvJob.mu.Lock()
-		osvJob.running = false
-		if err != nil {
-			osvJob.err = err.Error()
+	// The page shows the bytes against the size the consent names (the
+	// pin's "about 58 MB": an estimate, its cap is larger) and offers
+	// Cancel.
+	return startSecurityDownload(ctx, dlOSVScanner, aboutMB(a.About), true, "osv-scanner is already being installed", func(jctx context.Context) error {
+		_, err := downloadOSVScanner(jctx)
+		return err
+	})
+}
+
+// aboutMB reads a size the consent names ("about 58 MB") as bytes, 0 when
+// it names none.
+func aboutMB(about string) int64 {
+	f := strings.Fields(about)
+	for i := 0; i+1 < len(f); i++ {
+		if f[i+1] != "MB" {
+			continue
 		}
-		osvJob.mu.Unlock()
-	}()
-	return nil
+		if n, err := strconv.ParseFloat(f[i], 64); err == nil && n > 0 {
+			return int64(n * 1e6)
+		}
+	}
+	return 0
 }
 
 // downloadOSVScanner fetches this platform's pinned asset, checks it and installs it.
@@ -200,7 +212,9 @@ func downloadOSVScanner(ctx context.Context) (string, error) {
 		return "", errors.New(osvBlocked(false, runtime.GOOS, runtime.GOARCH))
 	}
 	var buf bytes.Buffer
-	n, _, err := osvFetch(ctx, a.URL(), a.MaxBytes, &buf)
+	// The page's job counts the bytes (dlprogress); a cancel stops the
+	// transfer and nothing reaches the disk (the buffer is dropped).
+	n, _, err := osvFetch(ctx, a.URL(), a.MaxBytes, dlprogress.Writer(ctx, &buf))
 	if err != nil {
 		return "", fmt.Errorf("the download did not finish: %w", err)
 	}

@@ -58,6 +58,9 @@ func serverRows() []Component {
 				// internal/orgserver/sdkapps (the AI Apps app inventory) uses
 				// x/sync (v1.49.0 gate fix).
 				"golang.org/x/sync",
+				// internal/secscan/osvrecord: checks and repairs the OSV records the
+				// organization mirrors, as the node does (L-517).
+				"github.com/ossf/osv-schema/bindings/go",
 			},
 			Surface: Surface{
 				Listeners: []Listener{{Proto: "tcp", Addr: ":8443", Auth: "SSO / local sign-in sessions", Trigger: TriggerAutomatic}},
@@ -598,16 +601,16 @@ func serverRows() []Component {
 			Levels:        l1Done,
 			Routes:        []string{"/api/agent/security/lookup", "/api/agent/security/content", "/api/agent/security/shards", "/api/org/security/relay"},
 			Packages:      []string{"internal/orgserver/secrelay", "internal/secfeed", "internal/secfeed/online", "internal/secscan/osvshard/shardnet"},
-			DirectModules: []string{"golang.org/x/mod", "github.com/BurntSushi/toml", "gopkg.in/yaml.v3"},
+			DirectModules: []string{"golang.org/x/mod", "golang.org/x/sys", "github.com/BurntSushi/toml", "gopkg.in/yaml.v3"},
 			Requires:      []string{"org.security"},
 			Surface: Surface{Egress: []Egress{
-				{Host: "api.osv.dev, the public package registries, superbased.app", Purpose: "Relayed package checks and mirror sync", Gate: "config: [security.relay].enabled; the scheduled mirror sync also needs [security.relay].mirror_sync_interval (default off)", Trigger: TriggerOptIn},
-				{Host: "shards.superbased.app", Purpose: "Mirror the package lookup's advisory shards for managed nodes", Gate: "config: [security.relay].enabled; `observer-org security mirror shards sync`, or the scheduled sync with [security.relay].mirror_shards = true (default off)", Trigger: TriggerOptIn},
+				{Host: "api.osv.dev, the public package registries, superbased.app", Purpose: "Relayed package checks and mirror sync", Gate: "config: [security.relay].enabled, or the super admin's switch on the org dashboard's Code security relay card; the scheduled mirror sync also needs [security.relay].mirror_sync_interval or the dashboard's schedule (default off); the dashboard's Sync now runs it by hand", Trigger: TriggerOptIn},
+				{Host: "shards.superbased.app", Purpose: "Mirror the package lookup's advisory shards for managed nodes", Gate: "config: [security.relay].enabled or the dashboard switch; `observer-org security mirror shards sync` or the dashboard's Sync now with the shards ticked, or the scheduled sync with [security.relay].mirror_shards = true or the dashboard's schedule with the shards (default off)", Trigger: TriggerOptIn},
 			}},
 			Ledger:    []string{"SECP-26"},
 			Stability: StabilityPreview,
 			Images:    img(ImageOff, ImageOut),
-			Note:      "Off by default ([security.relay].enabled in the server config, then a relay mode chosen by the super admin). Without it, or in an image built with -tags sbo_omit_org_security_relay, the lookup and content routes answer 404 not_supported and a managed node keeps showing online_unknown or not scanned, never a public fallback (X19).",
+			Note:      "Off by default. On a self-hosted server the super admin turns it on from the org dashboard (the Code security relay card, no file edit or restart), or the server config sets [security.relay].enabled; then the super admin chooses a relay mode. Without it, or in an image built with -tags sbo_omit_org_security_relay, the lookup and content routes answer 404 not_supported and a managed node keeps showing online_unknown or not scanned, never a public fallback (X19).",
 		},
 		{
 			// Security pillar Phase F2 (security plan 4.2, 7.9 F2 and 7.10,

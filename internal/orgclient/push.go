@@ -512,8 +512,9 @@ func (c *Client) pushCycle(ctx context.Context, state *pushCycleState, kind cycl
 	c.FetchPendingUpdateManifests(ctx)
 	// Managed nodes only (ReportManagedIntegrity gates itself on
 	// IsManagedEnrolment: a managed enrolment, or a node its org switched to
-	// enterprise, P-205).
-	c.ReportManagedIntegrity(ctx)
+	// enterprise, P-205). Skipped while the heartbeat's own report is recent
+	// (SetIntegrityCycleGap).
+	c.reportManagedIntegrityInCycle(ctx)
 	return res, err
 }
 

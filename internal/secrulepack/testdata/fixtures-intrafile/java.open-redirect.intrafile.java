@@ -1,6 +1,7 @@
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Set;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
 
@@ -34,5 +35,21 @@ class Redirects {
     void bounce(HttpServletRequest request, HttpServletResponse response) throws IOException {
         // ok: java.open-redirect
         response.sendRedirect(encoded(request.getParameter("next")));
+    }
+
+    static final Set<String> ALLOWED = Set.of("/home", "/account");
+
+    // The allow-list check sits in the helper: anything not on the list is
+    // replaced with the home page before the caller redirects.
+    String allowedOrHome(String target) {
+        if (!ALLOWED.contains(target)) {
+            return "/home";
+        }
+        return target;
+    }
+
+    void land(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        // ok: java.open-redirect
+        response.sendRedirect(allowedOrHome(request.getParameter("next")));
     }
 }

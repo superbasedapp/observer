@@ -23,17 +23,18 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/update/content"
 )
 
-// The recorded release files of Opengrep v1.30.1 linux amd64 (the .sig and
-// .cert JSP-8 verified; the 46 MB binary itself is not in the repository:
-// the signature is over its digest, which is the pin).
-func recorded(t *testing.T) (sig, cert []byte) {
+// recorded returns a release asset's recorded .sig and .cert: Opengrep
+// v1.30.1 linux amd64 (JSP-8) and the five v2.1.0 assets (lane S1a, read
+// from the vendor's release on 2026-12-15). The binaries are not in the
+// repository: the signature is over their digest, which is the pin.
+func recorded(t *testing.T, version, asset string) (sig, cert []byte) {
 	t.Helper()
-	dir := filepath.Join("testdata", "opengrep-1.30.1")
-	sig, err := os.ReadFile(filepath.Join(dir, "opengrep_manylinux_x86.sig"))
+	dir := filepath.Join("testdata", "opengrep-"+version)
+	sig, err := os.ReadFile(filepath.Join(dir, asset+".sig"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cert, err = os.ReadFile(filepath.Join(dir, "opengrep_manylinux_x86.cert"))
+	cert, err = os.ReadFile(filepath.Join(dir, asset+".cert"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,15 +46,33 @@ func recorded(t *testing.T) (sig, cert []byte) {
 const tamperedDigest = "dac8140efce6ffb03736a9fd493695679ade9b0f33686a47db294eb743963087"
 
 func TestPrecheckRecordedRelease(t *testing.T) {
-	sig, cert := recorded(t)
-	pin, _ := CompiledPin("linux", "amd64")
-	base := PrecheckInput{Digest: pin.SHA256, SigB64: sig, CertB64: cert, Identity: Identity(TestedVersion), Issuer: Issuer}
-	res, err := Precheck(base)
-	if err != nil {
-		t.Fatalf("the recorded release does not pre-check: %v", err)
+	// Every compiled pin is the vendor's signed release: its digest
+	// pre-checks against its recorded signature under its own identity.
+	for _, p := range CompiledPins() {
+		sig, cert := recorded(t, p.Version, p.Asset)
+		in := PrecheckInput{Digest: p.SHA256, SigB64: sig, CertB64: cert, Identity: Identity(p.Version), Issuer: Issuer}
+		res, err := Precheck(in)
+		if err != nil {
+			t.Errorf("%s %s does not pre-check: %v", p.Version, p.Asset, err)
+			continue
+		}
+		if res.NotAfter.Sub(res.NotBefore) != 10*time.Minute || res.Issuer != Issuer {
+			t.Errorf("%s certificate %+v", p.Asset, res)
+		}
+		// The other version line's identity form is refused.
+		other := Identity("1.30.1")
+		if p.Version == PreviousVersion {
+			other = Identity("2.1.0")
+		}
+		in.Identity = other
+		if _, err := Precheck(in); err == nil || !strings.Contains(err.Error(), "identity") {
+			t.Errorf("%s pre-checked under %s: %v", p.Asset, other, err)
+		}
 	}
-	if res.NotAfter.Sub(res.NotBefore) != 10*time.Minute || res.Issuer != Issuer {
-		t.Errorf("certificate %+v", res)
+	sig, cert := recorded(t, PreviousVersion, "opengrep_manylinux_x86")
+	base := PrecheckInput{Digest: pinned130, SigB64: sig, CertB64: cert, Identity: Identity(PreviousVersion), Issuer: Issuer}
+	if _, err := Precheck(base); err != nil {
+		t.Fatalf("the recorded release does not pre-check: %v", err)
 	}
 	cases := []struct {
 		name   string
@@ -157,8 +176,12 @@ func TestDecide(t *testing.T) {
 		{"the compiled pin, upper case", Input{GOOS: "linux", GOARCH: "amd64", Digest: strings.ToUpper(pin.SHA256)}, StatusVerified, DetailCompiled},
 		{"another digest on an individual node runs labelled", Input{GOOS: "linux", GOARCH: "amd64", Digest: other}, StatusUnverifiedLabelled, DetailNoMatch},
 		{"another digest on a managed node is refused", Input{GOOS: "linux", GOARCH: "amd64", Digest: other, Managed: true}, StatusRefused, DetailNoMatch},
-		{"a pin-owed platform is refused, individual", Input{GOOS: "windows", GOARCH: "amd64", Digest: other}, StatusRefused, DetailPinOwed},
-		{"a pin-owed platform is refused, managed", Input{GOOS: "darwin", GOARCH: "arm64", Digest: other, Managed: true}, StatusRefused, DetailPinOwed},
+		{"a pin-owed platform is refused, individual", Input{GOOS: "freebsd", GOARCH: "arm64", Digest: other}, StatusRefused, DetailPinOwed},
+		{"a pin-owed platform is refused, managed", Input{GOOS: "openbsd", GOARCH: "amd64", Digest: other, Managed: true}, StatusRefused, DetailPinOwed},
+		{"the 1.30.1 pin still runs", Input{GOOS: "linux", GOARCH: "amd64", Digest: pinned130}, StatusVerified, DetailCompiled},
+		{"a macOS compiled pin runs", Input{GOOS: "darwin", GOARCH: "arm64", Digest: "0beb60121c3f1702c0aee34c0a7ca02599902f16676f54e4a95f317838f19bdd"}, StatusVerified, DetailCompiled},
+		{"the Windows zip's own digest is not a program", Input{GOOS: "windows", GOARCH: "amd64", Digest: "de250811f7209619e4fdafff55e5f13cb24a70c9cb0ea86435c2c92393ea04ab"}, StatusUnverifiedLabelled, DetailNoMatch},
+		{"the Windows program runs", Input{GOOS: "windows", GOARCH: "amd64", Digest: "fae553cdfd1badcb30a480ec5c47e3e14355744167bff4303dc45ab436253e7a"}, StatusVerified, DetailCompiled},
 		{"an unknown platform is refused", Input{GOOS: "freebsd", GOARCH: "amd64", Digest: other}, StatusRefused, DetailPinOwed},
 		{"a manifest fills an owed platform", Input{GOOS: "windows", GOARCH: "amd64", Digest: other, Manifest: winMan}, StatusVerified, DetailManifest},
 		{"a manifest pin runs", Input{GOOS: "linux", GOARCH: "amd64", Digest: other, Manifest: man}, StatusVerified, DetailManifest},
@@ -261,14 +284,23 @@ func TestPinsTable(t *testing.T) {
 		} else if p.SHA256 != "" {
 			t.Errorf("%s/%s owed but carries a digest", p.OS, p.Arch)
 		}
-		if !strings.HasPrefix(p.URL(), "https://github.com/opengrep/opengrep/releases/download/v1.30.1/opengrep_") {
+		if !strings.HasPrefix(p.URL(), "https://github.com/opengrep/opengrep/releases/download/v"+p.Version+"/opengrep_") {
 			t.Errorf("URL %s", p.URL())
 		}
 	}
-	if pinned != 1 {
-		t.Errorf("%d pinned platforms, want 1 (linux amd64 from JSP-8)", pinned)
+	// 2.1.0 on the five release platforms, 1.30.1 kept on linux amd64.
+	if pinned != 6 {
+		t.Errorf("%d pins, want 6", pinned)
+	}
+	for _, pl := range [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "amd64"}, {"darwin", "arm64"}, {"windows", "amd64"}} {
+		if p, ok := CompiledPin(pl[0], pl[1]); !ok || p.Version != TestedVersion {
+			t.Errorf("%s/%s newest pin %+v", pl[0], pl[1], p)
+		}
 	}
 	if Identity("1.30.1") != "https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/release-v1.30.1" {
 		t.Error("the branch-form identity changed")
+	}
+	if Identity("2.1.0") != "https://github.com/opengrep/opengrep/.github/workflows/rolling-release.yml@refs/heads/main" {
+		t.Error("the 2.x identity changed")
 	}
 }

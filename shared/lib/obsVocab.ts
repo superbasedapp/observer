@@ -29,6 +29,29 @@ export const SPAN_KIND: VocabDef<"llm" | "tool" | "agent" | "retriever" | "chain
   },
 };
 
+// SPAN_CATEGORY: what a span with a generic stored kind (chain, other or
+// none) did, read from its attribute keys by the server
+// (internal/genaiattr.SpanCategory, lane L-497). Display only: the stored
+// kind stays SPAN_KIND's.
+export const SPAN_CATEGORY: VocabDef<"http_server" | "http_client" | "http" | "database" | "rpc" | "messaging"> = {
+  vocab: "spanCategory",
+  entries: {
+    http_server: { tone: "neutral", label: "HTTP server", case: "none", hint: "A request this app served, read from the span's attributes" },
+    http_client: { tone: "neutral", label: "HTTP client", case: "none", hint: "A request this app made, read from the span's attributes" },
+    http: { tone: "neutral", label: "HTTP", case: "none", hint: "An HTTP span, read from the span's attributes" },
+    database: { tone: "neutral", label: "Database", case: "none", hint: "A database call, read from the span's attributes" },
+    rpc: { tone: "neutral", label: "RPC", case: "none", hint: "A remote procedure call, read from the span's attributes" },
+    messaging: { tone: "neutral", label: "Messaging", case: "none", hint: "A message queue call, read from the span's attributes" },
+  },
+};
+
+/** spanCategoryOf is the SPAN_CATEGORY value of a display kind, or null
+ *  for an absent or unknown one (the stored kind shows then). */
+export function spanCategoryOf(displayKind: string | null | undefined): keyof typeof SPAN_CATEGORY.entries | null {
+  if (!displayKind || !Object.prototype.hasOwnProperty.call(SPAN_CATEGORY.entries, displayKind)) return null;
+  return displayKind as keyof typeof SPAN_CATEGORY.entries;
+}
+
 // TRACE_STATUS: a trace's or span's status.
 export const TRACE_STATUS: VocabDef<"ok" | "error"> = {
   vocab: "traceStatus",

@@ -42,7 +42,7 @@ type securityFindingsFacetsJS struct {
 // /api/security/findings/facets?<the list's filters>.
 func (s *Server) handleSecurityFindingsFacets(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	filter := securityFindingsFilter(r.URL.Query())
+	filter := s.securityFindingsFilterOf(r.Context(), r.URL.Query())
 	st := store.New(s.db())
 	total, err := st.CountSecFindings(ctx, filter)
 	if err != nil {
@@ -86,6 +86,12 @@ type securityFindingGroupJS struct {
 	MaxSeverity string `json:"max_severity"`
 	FirstSeen   string `json:"first_seen"`
 	LastSeen    string `json:"last_seen"`
+	// Live: the group holds a secret whose issuer said it still works at
+	// the last check (lane S9); such a group comes first.
+	Live bool `json:"live,omitempty"`
+	// FindingID is the one finding of a group that holds exactly one, so
+	// opening the group opens it (absent otherwise).
+	FindingID string `json:"finding_id,omitempty"`
 }
 
 // securityFindingGroupsJS is GET /api/security/findings/groups. BySeverity
@@ -123,7 +129,7 @@ func (s *Server) handleSecurityFindingsGroups(w http.ResponseWriter, r *http.Req
 	if page < 1 {
 		page = 1
 	}
-	got, err := store.New(s.db()).SecFindingGroups(r.Context(), securityFindingsFilter(q), store.SecGroupQuery{
+	got, err := store.New(s.db()).SecFindingGroups(r.Context(), s.securityFindingsFilterOf(r.Context(), q), store.SecGroupQuery{
 		By: by, Sort: q.Get("sort"), Desc: q.Get("dir") != "asc", Limit: limit, Offset: (page - 1) * limit,
 	})
 	if errors.Is(err, store.ErrSecGroupBy) {
@@ -155,6 +161,7 @@ func securityFindingGroupJSOf(by string, g store.SecFindingGroup) securityFindin
 	js := securityFindingGroupJS{
 		RuleID: g.RuleID, Category: g.Category, Message: g.Message, Count: g.Count, Projects: g.Projects,
 		MaxSeverity: g.MaxSeverity, FirstSeen: g.FirstSeen.UTC().Format(time.RFC3339), LastSeen: g.LastSeen.UTC().Format(time.RFC3339),
+		Live: g.Live, FindingID: g.OnlyID,
 	}
 	if g.Dependency {
 		// The evidence of a dependency group is its public package

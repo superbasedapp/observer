@@ -35,3 +35,7 @@ func securityExplainDash(string, *sql.DB) dashapi.SecurityExplain { return nil }
 // securityExplainFixDash is nil for the same reason: the drawer's "Suggest a
 // fix" answers compiled out.
 func securityExplainFixDash(string, *sql.DB) dashapi.SecurityExplain { return nil }
+
+// securityTriageDash is nil without the security module: the sorting card's
+// routes answer compiled out.
+func securityTriageDash(string, *sql.DB) *dashapi.SecurityTriage { return nil }

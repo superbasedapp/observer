@@ -60,7 +60,7 @@ func TestSecurityReportOnALegacyInstall(t *testing.T) {
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "LLM03") || strings.Contains(out.String(), "ASI02") {
+	if !strings.Contains(out.String(), "LLM04:2026") || strings.Contains(out.String(), "ASI02") {
 		t.Fatalf("text report:\n%s", out.String())
 	}
 	cmd = newSecurityCmd()

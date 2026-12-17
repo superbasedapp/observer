@@ -45,6 +45,8 @@ final class AdmitRoute {
 
   private static final Object LOCK = new Object();
   private static AdmitRoute active;
+  /** Init warnings already logged (each said once per process). */
+  private static final java.util.Set<String> WARNED = new java.util.HashSet<>();
   private static String instanceId = "";
   static volatile Seam.Fetch fetch = Seam.HTTP;
   private static ExecutorService reporter;
@@ -119,6 +121,18 @@ final class AdmitRoute {
     // admits logs nothing new.
     if (source.equals(Seam.SRC_ARGUMENT) || source.equals(Seam.SRC_ENV) || source.equals(Seam.SRC_SDK_FILE)) {
       st.announce();
+    }
+    // The edge route asks this machine; say once, not as a connection error
+    // on every admit(), that nothing there answers an admission check.
+    if ((route.equals(Seam.EDGE) || route.equals(Seam.BOTH)) && !p.machineAdmitWhy.isEmpty()) {
+      String line = Destination.MACHINE_INIT_WARNING.replace("{route}", route).replace("{why}", p.machineAdmitWhy);
+      boolean first;
+      synchronized (LOCK) {
+        first = WARNED.add(line);
+      }
+      if (first) {
+        Seam.log(Level.WARNING, line);
+      }
     }
     return st;
   }
@@ -377,6 +391,7 @@ final class AdmitRoute {
   static void resetForTests() {
     synchronized (LOCK) {
       active = null;
+      WARNED.clear();
       fetch = Seam.HTTP;
     }
   }

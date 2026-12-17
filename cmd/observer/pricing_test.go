@@ -13,6 +13,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/cost"
 	"github.com/marmutapp/superbased-observer/internal/orgcontract"
+	"github.com/marmutapp/superbased-observer/internal/orgpricing"
 	"github.com/marmutapp/superbased-observer/internal/pricingfeed"
 	"github.com/marmutapp/superbased-observer/internal/pricingfeed/client"
 	"github.com/marmutapp/superbased-observer/internal/pricingfeedgate"
@@ -100,7 +101,7 @@ func TestPricingSyncLadder(t *testing.T) {
 	t.Run("200 applies", func(t *testing.T) {
 		st, _ := feedTestStore(t)
 		env := signedFeed(t, priv, 5, 4)
-		res, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		res, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: env},
 		})
 		if err != nil {
@@ -119,13 +120,13 @@ func TestPricingSyncLadder(t *testing.T) {
 		st, _ := feedTestStore(t)
 		env := signedFeed(t, priv, 5, 4)
 		// First apply so there is a cache (and a digest to match on).
-		if _, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: env},
 		}); err != nil {
 			t.Fatalf("seed apply: %v", err)
 		}
 		// Now a fetcher that 304s when the last digest matches the applied one.
-		res, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		res, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{notModifiedDigest: env.Digest},
 		})
 		if err != nil {
@@ -140,7 +141,7 @@ func TestPricingSyncLadder(t *testing.T) {
 		st, _ := feedTestStore(t)
 		env := signedFeed(t, priv, 5, 4)
 		env.Signature = ""
-		res, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		res, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: env},
 		})
 		if err != nil {
@@ -159,7 +160,7 @@ func TestPricingSyncLadder(t *testing.T) {
 		st, _ := feedTestStore(t)
 		env := signedFeed(t, priv, 5, 4)
 		env.Signature = "QUJD" // valid base64, wrong signature
-		res, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		res, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: env},
 		})
 		if err != nil {
@@ -173,12 +174,12 @@ func TestPricingSyncLadder(t *testing.T) {
 	t.Run("version regression refused", func(t *testing.T) {
 		st, _ := feedTestStore(t)
 		// Apply v5, then offer a correctly-signed v3 (same key) — a replay.
-		if _, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 4)},
 		}); err != nil {
 			t.Fatalf("seed v5: %v", err)
 		}
-		res, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		res, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 3, 99)},
 		})
 		if err != nil {
@@ -194,13 +195,79 @@ func TestPricingSyncLadder(t *testing.T) {
 	})
 }
 
-// An enrolled node refuses sync and never writes the feed cache.
+// Every price-list check is recorded (lane L-495 part 5): a verified body and a
+// 304 are good checks; a transport failure is "failed" and keeps the last good
+// check; a refused body is "refused"; a node that does not use the list records
+// nothing.
+func TestPricingSyncRecordsTheCheck(t *testing.T) {
+	keys, priv := feedTestKeys(t)
+	ctx := context.Background()
+	st, _ := feedTestStore(t)
+	check := func() (store.PricingCheck, bool) {
+		got, err := st.LoadPricingChecks(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, ok := got[store.PricingCheckSourcePriceList]
+		return c, ok
+	}
+
+	if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{Enrolled: true, FromOrg: true}, pricingfeedgate.Options{
+		URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 4)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := check(); ok {
+		t.Fatalf("a node that does not use the price list recorded a check: %+v", c)
+	}
+
+	env := signedFeed(t, priv, 5, 4)
+	if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
+		URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: env},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	good, ok := check()
+	if !ok || good.Outcome != store.PricingCheckOK || good.GoodAt.IsZero() {
+		t.Fatalf("after a verified body: %+v %v, want ok", good, ok)
+	}
+	if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
+		URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{notModifiedDigest: env.Digest},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := check(); c.Outcome != store.PricingCheckOK {
+		t.Fatalf("after a 304: %+v, want ok", c)
+	}
+	if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
+		URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{err: client.ErrTransport},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failed, _ := check()
+	if failed.Outcome != store.PricingCheckFailed || failed.Reason == "" || failed.GoodAt.IsZero() {
+		t.Fatalf("after a transport failure: %+v, want failed with the last good check kept", failed)
+	}
+	if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
+		URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 3, 9)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := check(); c.Outcome != store.PricingCheckRefused {
+		t.Fatalf("after a replayed older list: %+v, want refused", c)
+	}
+}
+
+// A node that takes its organization's prices refuses sync and never writes
+// the feed cache; so does a managed node with from_org off (one source). An
+// individual node that declined its organization's prices syncs like a
+// standalone one (lane L-495).
 func TestPricingSyncRefusesWhenEnrolled(t *testing.T) {
 	keys, priv := feedTestKeys(t)
 	ctx := context.Background()
 	st, _ := feedTestStore(t)
 
-	res, err := runPricingSync(ctx, st, true /* enrolled */, pricingfeedgate.Options{
+	res, err := runPricingSync(ctx, st, orgpricing.FeedNode{Enrolled: true, FromOrg: true}, pricingfeedgate.Options{
 		URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 4)},
 	})
 	if err != nil {
@@ -212,6 +279,19 @@ func TestPricingSyncRefusesWhenEnrolled(t *testing.T) {
 	cache, _ := st.LoadPricingFeed(ctx)
 	if cache.Have {
 		t.Fatal("an enrolled node must never write the public-feed cache")
+	}
+
+	managed, err := runPricingSync(ctx, st, orgpricing.FeedNode{Enrolled: true, Managed: true}, pricingfeedgate.Options{
+		URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 4)},
+	})
+	if err != nil || managed.State != pricingSyncRefusedEnrolled {
+		t.Fatalf("managed node with from_org off: %+v %v, want refused", managed, err)
+	}
+	declined, err := runPricingSync(ctx, st, orgpricing.FeedNode{Enrolled: true}, pricingfeedgate.Options{
+		URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 4)},
+	})
+	if err != nil || !declined.Applied {
+		t.Fatalf("an individual node that declined its org's prices must sync the public list: %+v %v", declined, err)
 	}
 }
 
@@ -242,7 +322,7 @@ func TestPricingFeedPrecedence(t *testing.T) {
 	// seed+feed: a synced feed row composes NON-authoritatively (source org/feed).
 	t.Run("seed plus feed", func(t *testing.T) {
 		st, database := feedTestStore(t)
-		if _, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 7)},
 		}); err != nil {
 			t.Fatalf("apply feed: %v", err)
@@ -262,7 +342,7 @@ func TestPricingFeedPrecedence(t *testing.T) {
 	// seed+feed+local: a developer's own override wins over the public feed.
 	t.Run("seed plus feed plus local wins", func(t *testing.T) {
 		st, database := feedTestStore(t)
-		if _, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 7)},
 		}); err != nil {
 			t.Fatalf("apply feed: %v", err)
@@ -329,22 +409,40 @@ func TestPricingFeedPrecedence(t *testing.T) {
 		}
 	})
 
-	// enrolled -> feed ignored: the loader returns no rows even with a synced feed.
-	t.Run("enrolled ignores the feed", func(t *testing.T) {
-		st, database := feedTestStore(t)
-		if _, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
-			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 7)},
-		}); err != nil {
-			t.Fatalf("apply feed (pre-enrolment): %v", err)
-		}
-		if err := st.WriteEnrolment(ctx, store.Enrolment{OrgID: "org-1", OrgServerURL: "https://org.example"}); err != nil {
-			t.Fatalf("enrol: %v", err)
-		}
-		cfg := config.Config{} // from_org false by default
-		if rows, ok := orgPricingLoaderRows(ctx, cfg, database, logger); ok {
-			t.Fatalf("an enrolled node must ignore the public feed, got %+v", rows)
-		}
-	})
+	// Enrolled: the public feed applies only to an INDIVIDUAL node that
+	// declined its organization's prices (lane L-495); a node that takes them,
+	// and a managed node either way, ignores it.
+	for _, tc := range []struct {
+		name    string
+		enr     store.Enrolment
+		fromOrg bool
+		want    bool
+	}{
+		{"individual, from_org off, takes the public feed", store.Enrolment{OrgID: "org-1", OrgServerURL: "https://org.example"}, false, true},
+		{"individual, from_org on, ignores the public feed", store.Enrolment{OrgID: "org-1", OrgServerURL: "https://org.example"}, true, false},
+		{"managed, from_org off, ignores the public feed", store.Enrolment{OrgID: "org-1", OrgServerURL: "https://org.example", Tenancy: orgcontract.TenancyManaged}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st, database := feedTestStore(t)
+			if _, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
+				URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 7)},
+			}); err != nil {
+				t.Fatalf("apply feed (pre-enrolment): %v", err)
+			}
+			if err := st.WriteEnrolment(ctx, tc.enr); err != nil {
+				t.Fatalf("enrol: %v", err)
+			}
+			cfg := config.Config{}
+			cfg.Guard.Budget.FromOrg = tc.fromOrg
+			rows, ok := orgPricingLoaderRows(ctx, cfg, database, logger)
+			if ok != tc.want {
+				t.Fatalf("loader ok = %v (rows %+v), want %v", ok, rows, tc.want)
+			}
+			if tc.want && (len(rows.Rows) != 1 || rows.Authoritative || !rows.Rows[0].FromPriceList) {
+				t.Fatalf("rows = %+v, want one non-authoritative price-list row", rows)
+			}
+		})
+	}
 }
 
 // orgPricingLoaderRows invokes the real loader against a DB and returns its

@@ -104,6 +104,13 @@ type OSMatchRequest struct {
 	Indices []int
 	// Canary, when set, is matched with them and reported as CanaryHit.
 	Canary *OSCanary
+	// Probe, when set, is a second self-test package built from a record
+	// of the release's own file that carries a severity block
+	// (osvrecord.SeveritySample); ProbeHit reports that the matcher
+	// returned that record, ProbeID, for it, which proves the reader
+	// loaded records of that shape.
+	Probe   *OSCanary
+	ProbeID string
 }
 
 // OSExtractOptions tunes ExtractOS.
@@ -187,11 +194,18 @@ type MatchOptions struct {
 type Vuln struct {
 	ID      string
 	Aliases []string
-	// Severity is the advisory's database_specific severity label when it
-	// carries one (GHSA: LOW, MODERATE, HIGH, CRITICAL), else "".
+	// Severity is the advisory's severity under the one rule
+	// (depscan.RecordSeverity): its database_specific label (GHSA: LOW,
+	// MODERATE, HIGH, CRITICAL), else its Ubuntu priority, else the rating
+	// of its CVSS base score, else "".
 	Severity string
+	// SeverityScored: Severity is a CVSS rating, not a label.
+	SeverityScored bool
 	// Index is the Inventory.Packages index of the affected package.
 	Index int
+	// NoFix: every range of the advisory holding the installed version is
+	// open, so it names no fixed version yet (nofix.go).
+	NoFix bool
 }
 
 // MatchResult is one ecosystem's answer.
@@ -200,6 +214,9 @@ type MatchResult struct {
 	// CanaryHit reports that the request's canary matched at least one
 	// advisory.
 	CanaryHit bool
+	// ProbeHit reports that the request's probe matched its record
+	// (OSMatchRequest.Probe).
+	ProbeHit bool
 	// Matcher is SCALIBR's enricher name.
 	Matcher string
 }

@@ -1,8 +1,9 @@
 package secfeed
 
 import (
-	"regexp"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/pkgname"
 )
 
 // Ecosystem is the install gate's closed ecosystem vocabulary.
@@ -36,9 +37,13 @@ type EcosystemSpec struct {
 	// NearMissMin is the shortest name the near-miss check considers:
 	// shorter names are one edit from too many others to say anything.
 	NearMissMin int
+	// SemverOrder reports that OSV orders the ecosystem's versions by
+	// SemVer 2.0 precedence, so an advisory's ECOSYSTEM range can be
+	// evaluated with golang.org/x/mod/semver (the hijacked-versions list,
+	// lane sec-install-gate). An ecosystem without it keeps such a range
+	// unevaluated: "some versions", never a guess.
+	SemverOrder bool
 }
-
-var pep503 = regexp.MustCompile(`[-_.]+`)
 
 func lower(s string) string { return strings.ToLower(s) }
 
@@ -60,10 +65,10 @@ func lower(s string) string { return strings.ToLower(s) }
 // honest options; a row is added only with a classifier that proves the
 // name public.
 var ecosystems = []EcosystemSpec{
-	{Eco: EcoNpm, OSV: "npm", PublicHost: "registry.npmjs.org", MetadataHost: "registry.npmjs.org", Normalize: lower, NearMissMin: 4},
-	{Eco: EcoPyPI, OSV: "PyPI", PublicHost: "pypi.org", MetadataHost: "pypi.org", Normalize: func(s string) string { return lower(pep503.ReplaceAllString(s, "-")) }, NearMissMin: 4},
-	{Eco: EcoGo, OSV: "Go", PublicHost: "proxy.golang.org", MetadataHost: "proxy.golang.org", Normalize: func(s string) string { return s }, NearMissMin: 8},
-	{Eco: EcoCargo, OSV: "crates.io", PublicHost: "crates.io", MetadataHost: "crates.io", Normalize: func(s string) string { return strings.ReplaceAll(lower(s), "_", "-") }, NearMissMin: 4},
+	{Eco: EcoNpm, OSV: "npm", PublicHost: "registry.npmjs.org", MetadataHost: "registry.npmjs.org", Normalize: lower, NearMissMin: 4, SemverOrder: true},
+	{Eco: EcoPyPI, OSV: "PyPI", PublicHost: "pypi.org", MetadataHost: "pypi.org", Normalize: pkgname.PEP503, NearMissMin: 4},
+	{Eco: EcoGo, OSV: "Go", PublicHost: "proxy.golang.org", MetadataHost: "proxy.golang.org", Normalize: func(s string) string { return s }, NearMissMin: 8, SemverOrder: true},
+	{Eco: EcoCargo, OSV: "crates.io", PublicHost: "crates.io", MetadataHost: "crates.io", Normalize: func(s string) string { return strings.ReplaceAll(lower(s), "_", "-") }, NearMissMin: 4, SemverOrder: true},
 	{Eco: EcoNuGet, OSV: "NuGet", PublicHost: "api.nuget.org", MetadataHost: "api.nuget.org", Normalize: lower, NearMissMin: 4},
 	{Eco: EcoRubyGems, OSV: "RubyGems", PublicHost: "rubygems.org", MetadataHost: "rubygems.org", Normalize: lower, NearMissMin: 4},
 	{Eco: EcoPackagist, OSV: "Packagist", PublicHost: "repo.packagist.org", MetadataHost: "repo.packagist.org", Normalize: lower, NearMissMin: 6},

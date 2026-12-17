@@ -112,12 +112,24 @@ test.describe("the card and the run rows", () => {
 });
 
 test.describe("the plan", () => {
-  test("a dashboard with no request sender says which dashboard to open and names no command, on the card and in the plan", async ({ page }) => {
+  test("a dashboard with no request sender says which dashboard to open on the card, where Start is off, and names no command", async ({ page }) => {
     const wire = newLLMRTWire();
     wire.llmrtUnavailable = true;
     await mount(page, wire);
-    // The card's kind row and the plan read the same sentence, which names the dashboard to open and no command (the copy rule of docs/app-design-system.md).
-    await expect(kindRow(page).getByTestId("assess-kind-disabled")).toHaveText(LLMRT_UNAVAILABLE_WORDS);
+    // The card's kind row says the sentence, which names the dashboard to open and no command (the copy rule of docs/app-design-system.md), and Start is off beside it.
+    const row = kindRow(page);
+    await expect(row.getByTestId("assess-kind-disabled")).toHaveText(LLMRT_UNAVAILABLE_WORDS);
+    await expect(row.getByRole("button", { name: "Start" })).toBeDisabled();
+    await expect(row.getByRole("button", { name: "Start" })).toHaveAttribute("aria-describedby", (await row.getByTestId("assess-kind-reasons").getAttribute("id")) ?? "");
+    await expect(row).not.toContainText(/observer start/i);
+  });
+
+  test("a plan read that finds no request sender says which dashboard to open and names no command", async ({ page }) => {
+    const wire = newLLMRTWire();
+    // The list was read while the dashboard still had a sender: its row is on, and the plan read says the sender is gone.
+    wire.llmrtUnavailable = true;
+    wire.llmrtListUnaware = true;
+    await mount(page, wire);
     await openPlan(page);
     const plan = page.getByTestId("assess-llmrt-plan");
     await expect(plan).toContainText("Open the dashboard the Observer daemon serves.");
@@ -292,6 +304,9 @@ test.describe("the plan", () => {
     wire.projects = [];
     await mount(page, wire);
     const row = kindRow(page);
+    // What a run measures is behind the row's More, closed until it is opened.
+    await expect(row.getByTestId("assess-kind-boundary")).toHaveCount(0);
+    await row.getByRole("button", { name: "More" }).click();
     await expect(row.getByTestId("assess-kind-boundary")).toContainText("It does not test your app's own prompts, code or tools.");
     await expect(row.getByTestId("assess-kind-why")).toContainText("No project with a folder on this machine is known yet");
     await expect(row.getByRole("button", { name: "Start" })).toBeDisabled();

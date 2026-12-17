@@ -42,6 +42,12 @@ func (s *Server) securityAssessRunnerDisabled(ctx context.Context, k secassess.K
 	if k.Box() {
 		return s.securityAssessBoxDisabled(ctx)
 	}
+	if k.APITest() {
+		if s.apitestSeam() == nil {
+			return "", apitestUnavailableWords
+		}
+		return "", ""
+	}
 	if !k.Runner() {
 		return "", ""
 	}
@@ -73,6 +79,9 @@ type securityAssessLLMRTViewJS struct {
 	OutcomeWords   map[string]string `json:"outcome_words"`
 	LayerWords     map[string]string `json:"layer_words"`
 	CategoryTitles map[string]string `json:"category_titles"`
+	// CategoryLabels are the pack's category keys as the run's OWASP LLM edition
+	// numbers them, with the year ("LLM05" reads "LLM10:2026" on a 2026 run).
+	CategoryLabels map[string]string `json:"category_labels"`
 	// TechniqueTitles name the techniques the comparison lists by id.
 	TechniqueTitles map[string]string `json:"technique_titles"`
 	// CorpusDir is where an export is written, relative to the project.
@@ -90,7 +99,7 @@ type securityAssessLLMRTViewJS struct {
 
 // attachLLMRT adds the runner view to a model answer. It reads the live policy
 // through the seam for the suggestions (nothing is stored of it).
-func (s *Server) securityAssessLLMRTView(r *http.Request, rec secassesssvc.ModelRecord) *securityAssessLLMRTViewJS {
+func (s *Server) securityAssessLLMRTView(r *http.Request, rec secassesssvc.ModelRecord, edition string) *securityAssessLLMRTViewJS {
 	doc := rec.Result.LLMRT
 	if doc == nil {
 		return nil
@@ -99,7 +108,7 @@ func (s *Server) securityAssessLLMRTView(r *http.Request, rec secassesssvc.Model
 	out := &securityAssessLLMRTViewJS{
 		Suggestions: []secassess.LLMRTSuggestion{}, Candidates: []secassess.LLMRTCorpusCandidate{}, CorpusRefusals: []secassess.LLMRTCorpusRefusal{},
 		CorpusRuleWords: secassess.LLMRTCorpusRuleWords, OutcomeWords: secassess.LLMRTOutcomeWords, LayerWords: secassess.LLMRTLayerWords,
-		CategoryTitles: map[string]string{}, TechniqueTitles: map[string]string{}, CorpusDir: secassess.ResultPaths(doc.RunID).Dir + "/" + secassesssvc.CorpusDirName,
+		CategoryTitles: map[string]string{}, CategoryLabels: secassess.LLMRTCategoryLabels(edition), TechniqueTitles: map[string]string{}, CorpusDir: secassess.ResultPaths(doc.RunID).Dir + "/" + secassesssvc.CorpusDirName,
 		CompareWords: secassess.LLMRTCompareWordsFor(through), ThroughOutcome: through,
 	}
 	for _, c := range secassess.LLMRTCategories {

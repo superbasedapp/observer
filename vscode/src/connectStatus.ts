@@ -61,7 +61,7 @@ export function createConnectStatus(
   let nudgeChecked = false;
 
   const read = async (): Promise<ConnectStatus | null> => {
-    if (daemon.getState().status === 'idle') return null;
+    if (!daemon.servesDashboard()) return null;
     try {
       return await fetchConnectStatus(daemon.getClient().url(CONNECT_STATUS_PATH), fetch, REQUEST_TIMEOUT_MS);
     } catch (err) {

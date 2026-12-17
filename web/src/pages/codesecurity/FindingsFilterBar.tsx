@@ -1,3 +1,4 @@
+import { fmtRelative } from "@/lib/format";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import {
@@ -47,8 +48,10 @@ import {
 // URL): every change goes through onChange, and nothing here keeps a copy
 // but the search box's draft, which is written 300 ms after typing stops.
 //
-// Below 640 px the facet filters fold behind a "Filters (N)" button; the
-// search box and the grouping stay in view.
+// One row stays in view: search, grouping, severity chips, status and
+// project. Type, scanner, ecosystem, language and baseline sit behind a
+// "More filters (N)" button (N = how many of them are active); the panel
+// opens by itself when the URL already carries one of them.
 
 /** How long the search box waits after the last keystroke. */
 export const SEARCH_DEBOUNCE_MS = 300;
@@ -84,7 +87,19 @@ const PICKERS: readonly {
     vocabulary: (projects) => sortProjects([...projects]).filter((p) => p.open > 0).map((p) => p.project_root_hash),
   },
   { key: "baseline", placeholder: "New or pre-existing", vocabulary: () => ["new", "pre_existing", "untrusted_baseline"] },
+  // A dependency finding with a fixed version to move to, or none yet.
+  { key: "fix", placeholder: "Fix now or no fix yet", vocabulary: () => ["now", "none"] },
 ];
+
+/** The pickers the bar always shows; the rest sit behind "More filters". */
+const PRIMARY_PICKER_KEYS: readonly string[] = ["project"];
+
+/** moreFiltersActive is how many of the folded pickers have a value chosen:
+ *  the number on the "More filters" button, and the reason it opens by
+ *  itself. */
+export function moreFiltersActive(filters: FindingsFilters): number {
+  return PICKERS.filter((p) => !PRIMARY_PICKER_KEYS.includes(p.key) && filters[p.key].length > 0).length;
+}
 
 /** countSuffix is an option's count in words, "" while uncounted. */
 function countSuffix(o: FacetOption): string {
@@ -107,6 +122,8 @@ function chipLabel(a: ActiveFindingsFilter, projectName: (hash: string) => strin
       return `Path: ${v(a.value, true)}`;
     case "q":
       return `Search: ${v(a.value)}`;
+    case "cleared":
+      return `Cleared since ${fmtRelative(a.value)}`;
     default:
       return `${FACET_TITLE[a.field]}: ${v(facetValueLabel(a.field, a.value, projectName))}`;
   }
@@ -163,7 +180,11 @@ export function FindingsFilterBar({
   projectsLoaded: boolean;
   onChange: FindingsFiltersChange;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const moreActive = moreFiltersActive(filters);
+  // Open by itself when the URL carries a folded filter; the person's own
+  // toggle wins after that.
+  const [moreOpen, setMoreOpen] = useState<boolean | null>(null);
+  const expanded = moreOpen ?? moreActive > 0;
   const counts = facets.data?.facets ?? null;
   const projectName = useMemo(() => {
     const byHash = projectsLoaded ? new Map<string, SecurityProject>(projects.map((p) => [p.project_root_hash, p])) : null;
@@ -205,12 +226,84 @@ export function FindingsFilterBar({
     onClear: () => onChange(() => a.without),
   }));
 
+  const renderPicker = (p: (typeof PICKERS)[number]) => {
+    const options = visibleFacetOptions(counts?.[p.key], filters[p.key], counts ? [] : (p.vocabulary?.(projects) ?? []));
+    // A facet with nothing to pick and nothing picked adds nothing
+    // (no dependency findings: no ecosystem picker).
+    if (counts && options.length === 0) return null;
+    const pickerOptions: EntityMultiPickerOption[] = options.map((o) => ({
+      id: o.value,
+      label: facetValueLabel(p.key, o.value, projectName),
+      sublabel: o.count == null ? undefined : `${countSuffix(o)} ${o.count === 1 ? "finding" : "findings"}`,
+    }));
+    // Uncounted options read best in name order.
+    if (!counts) pickerOptions.sort((a, b) => a.label.localeCompare(b.label));
+    const headingId = `code-security-filter-${p.key}`;
+    return (
+      <div key={p.key} className="min-w-0" data-testid={headingId}>
+        <span id={headingId} className="mb-1 block text-[11.5px] text-fg-3">
+          {FACET_TITLE[p.key]}
+        </span>
+        <EntityMultiPicker
+          options={pickerOptions}
+          value={filters[p.key]}
+          onChange={(next) => onChange((f) => setFindingsFilter(f, p.key, next))}
+          placeholder={p.placeholder}
+          ariaLabel={FACET_TITLE[p.key]}
+          hideIds
+          loading={facets.loading}
+          loadingHint="Counting findings"
+          notice={facets.error ? "The counts did not load, so only known values are listed." : undefined}
+          emptyHint="Nothing else to pick in this view."
+          maxVisibleChips={3}
+        />
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-3" data-testid="code-security-findings-filters">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div className="min-w-0 basis-full sm:basis-auto">
           <SearchBox value={filters.q} onCommit={onSearch} />
         </div>
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Severity">
+          <span
+            className="mr-1 text-[11.5px] text-fg-3"
+            title="Each chip counts findings. The Overview counts issues: one issue can be many findings."
+          >
+            Severity (findings)
+          </span>
+          {severities.map((o) => {
+            const on = filters.severity.includes(o.value);
+            return (
+              <button
+                key={o.value}
+                type="button"
+                aria-pressed={on}
+                data-testid={`code-security-severity-${o.value}`}
+                title={o.count == null ? undefined : `${countWords(o.count)} ${o.count === 1 ? "finding" : "findings"}`}
+                onClick={() => onChange((f) => toggleFindingsFilter(f, "severity", o.value))}
+                className={clsx(
+                  "inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring",
+                  on ? "border-accent/50 bg-accent-soft text-fg-0" : "border-line-2 bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg-1",
+                )}
+              >
+                {facetValueLabel("severity", o.value, projectName)}
+                {o.count != null && <span className="tabular-nums text-fg-3">{countSuffix(o)}</span>}
+              </button>
+            );
+          })}
+        </div>
+        <ComboChip
+          label="Status"
+          value={filters.status}
+          onChange={(status) => onChange((f) => ({ ...f, status }))}
+          options={statusOptions}
+          popoverWidth={280}
+          placeholder="Find a status"
+        />
+        <div className="w-full min-w-0 sm:w-64">{PICKERS.filter((p) => PRIMARY_PICKER_KEYS.includes(p.key)).map(renderPicker)}</div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-[11.5px] text-fg-3">Group by</span>
           <SegmentedControl<FindingsGroupBy>
@@ -223,86 +316,20 @@ export function FindingsFilterBar({
         <Button
           size="sm"
           variant="secondary"
-          className="sm:hidden"
           aria-expanded={expanded}
           aria-controls="code-security-findings-filter-panel"
-          onClick={() => setExpanded((v) => !v)}
+          data-testid="code-security-more-filters"
+          onClick={() => setMoreOpen(!expanded)}
         >
-          {active.length > 0 ? `Filters (${active.length})` : "Filters"}
+          {moreActive > 0 ? `More filters (${moreActive})` : "More filters"}
         </Button>
       </div>
 
-      <div id="code-security-findings-filter-panel" className={clsx("space-y-3 sm:block", expanded ? "block" : "hidden")}>
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Severity">
-            <span className="mr-1 text-[11.5px] text-fg-3">Severity</span>
-            {severities.map((o) => {
-              const on = filters.severity.includes(o.value);
-              return (
-                <button
-                  key={o.value}
-                  type="button"
-                  aria-pressed={on}
-                  data-testid={`code-security-severity-${o.value}`}
-                  onClick={() => onChange((f) => toggleFindingsFilter(f, "severity", o.value))}
-                  className={clsx(
-                    "inline-flex h-7 items-center gap-1.5 rounded-pill border px-2.5 text-[11px] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-ring",
-                    on ? "border-accent/50 bg-accent-soft text-fg-0" : "border-line-2 bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg-1",
-                  )}
-                >
-                  {facetValueLabel("severity", o.value, projectName)}
-                  {o.count != null && <span className="tabular-nums text-fg-3">{countSuffix(o)}</span>}
-                </button>
-              );
-            })}
-          </div>
-          <ComboChip
-            label="Status"
-            value={filters.status}
-            onChange={(status) => onChange((f) => ({ ...f, status }))}
-            options={statusOptions}
-            popoverWidth={280}
-            placeholder="Find a status"
-          />
+      {expanded && (
+        <div id="code-security-findings-filter-panel" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {PICKERS.filter((p) => !PRIMARY_PICKER_KEYS.includes(p.key)).map(renderPicker)}
         </div>
-
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {PICKERS.map((p) => {
-            const options = visibleFacetOptions(counts?.[p.key], filters[p.key], counts ? [] : (p.vocabulary?.(projects) ?? []));
-            // A facet with nothing to pick and nothing picked adds nothing
-            // (no dependency findings: no ecosystem picker).
-            if (counts && options.length === 0) return null;
-            const pickerOptions: EntityMultiPickerOption[] = options.map((o) => ({
-              id: o.value,
-              label: facetValueLabel(p.key, o.value, projectName),
-              sublabel: o.count == null ? undefined : `${countSuffix(o)} ${o.count === 1 ? "finding" : "findings"}`,
-            }));
-            // Uncounted options read best in name order.
-            if (!counts) pickerOptions.sort((a, b) => a.label.localeCompare(b.label));
-            const headingId = `code-security-filter-${p.key}`;
-            return (
-              <div key={p.key} className="min-w-0" data-testid={headingId}>
-                <span id={headingId} className="mb-1 block text-[11.5px] text-fg-3">
-                  {FACET_TITLE[p.key]}
-                </span>
-                <EntityMultiPicker
-                  options={pickerOptions}
-                  value={filters[p.key]}
-                  onChange={(next) => onChange((f) => setFindingsFilter(f, p.key, next))}
-                  placeholder={p.placeholder}
-                  ariaLabel={FACET_TITLE[p.key]}
-                  hideIds
-                  loading={facets.loading}
-                  loadingHint="Counting findings"
-                  notice={facets.error ? "The counts did not load, so only known values are listed." : undefined}
-                  emptyHint="Nothing else to pick in this view."
-                  maxVisibleChips={3}
-                />
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      )}
 
       {chips.length > 0 && (
         <div className="flex flex-wrap items-start gap-2" data-testid="code-security-findings-active">

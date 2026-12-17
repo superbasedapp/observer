@@ -27,10 +27,11 @@ func newCodeGuidedInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "install",
 		Short: "Install the pinned Opengrep for the code rules (individual node: after your one-time size consent; managed node: from the org mirror only)",
-		Long: "Shows what the install fetches (the pinned version, its sha256, the download and the\n" +
-			"unpacked tree's size, the host) and, on an individual node, asks once before anything is\n" +
+		Long: "Shows what the install fetches (the pinned version, its sha256, the download and what\n" +
+			"it unpacks, the host) and, on an individual node, asks once before anything is\n" +
 			"downloaded; a new pin asks again. A managed node installs only from its org mirror and asks\n" +
-			"nothing. The download is checked against the pin, then secengine's decision table, before it\n" +
+			"nothing. The vendor's keyless signature and the sha256 are checked against the pin, then\n" +
+			"secengine's decision table, before it\n" +
 			"is renamed into place. --plan prints the plan and writes nothing.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -61,7 +62,15 @@ func writeCodePlan(w io.Writer, p secengine.InstallPlan, managed bool) {
 	if p.TreeFiles > 0 {
 		tree += fmt.Sprintf(", %d files", p.TreeFiles)
 	}
-	fmt.Fprintf(w, "unpacked on first run: %s\n", tree)
+	switch {
+	case p.Pin.SelfExtracting:
+		fmt.Fprintf(w, "unpacked on first run: %s\n", tree)
+	case p.Pin.Archive != "":
+		fmt.Fprintf(w, "unpacked at install: %s\n", tree)
+	}
+	if !managed {
+		fmt.Fprintf(w, "signature: the vendor's keyless signature (%s, .cert), identity %s\n", p.Pin.Asset+".sig", secengine.Identity(p.Pin.Version))
+	}
 	if p.Installed {
 		fmt.Fprintln(w, "installed: yes, this pin is already at", codeInstalledPath())
 	}
@@ -94,7 +103,7 @@ func runCodeInstall(ctx context.Context, w io.Writer, in io.Reader, e *codeEnv, 
 			yes = readYes(in)
 		}
 		if !yes {
-			fmt.Fprintln(w, "\nNothing downloaded. Install from the dashboard's Code security page (Code rules card), or re-run with --yes.")
+			fmt.Fprintln(w, "\nNothing downloaded. To install, type `observer security code install` in your own terminal and answer yes, or re-run with --yes"+orOnDashboard("Code security page, Code rules card")+".")
 			return nil
 		}
 	}
@@ -102,7 +111,7 @@ func runCodeInstall(ctx context.Context, w io.Writer, in io.Reader, e *codeEnv, 
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "\nInstalled Opengrep %s at %s (sha256 checked against the pin, then verified).\n", got.Pin.Version, codeInstalledPath())
+	fmt.Fprintf(w, "\nInstalled Opengrep %s at %s (keyless signature and sha256 checked against the pin, then verified).\n", got.Pin.Version, codeInstalledPath())
 	return nil
 }
 

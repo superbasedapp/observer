@@ -122,6 +122,7 @@ export const GUARD_RULE_NAMES: Readonly<Record<string, string>> = {
   "S-748": "Install the online check could not answer",
   "S-749": "Install of a package with malicious versions",
   "S-757": "Install without the build provenance earlier versions had",
+  "S-758": "Install whose build provenance does not verify",
   // Commit gate
   "S-791": "Agent commit with a new high-confidence finding open",
   "S-792": "Agent push with a new high-confidence finding open",

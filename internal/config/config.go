@@ -1508,6 +1508,7 @@ func Default() Config {
 		Dashboard: DashboardConfig{
 			OrgAnnouncements: true,
 			LiveRibbon:       true,
+			ClientTokenFile:  DefaultDashboardClientTokenFile,
 		},
 		// CacheTrack is default-ON per spec §11: local, passive,
 		// network-free, hashes/counts/enums only. An install with

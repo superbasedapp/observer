@@ -838,7 +838,7 @@ func toolGateWarnField(tool, nativeEvent string) string {
 
 // toolGateWarnText is the developer-facing notice for a flagged tool call.
 func toolGateWarnText(ruleID, reason string) string {
-	return "SuperBased Observer flagged this tool call (" + ruleID + "): " + reason
+	return "Observer flagged this tool call (" + ruleID + "): " + reason
 }
 
 // WithWarnField returns reply with field set to warn, as a JSON object

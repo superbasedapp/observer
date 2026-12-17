@@ -29,3 +29,28 @@ func (s *Server) handleSecurityFinding(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) handleSecurityScan(w http.ResponseWriter, _ *http.Request) {
 	writeCompiledOut(w, "security")
 }
+
+// handleSecuritySubjects refuses: security is not in this build.
+func (s *Server) handleSecuritySubjects(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+// handleSecurityHosts refuses: security is not in this build.
+func (s *Server) handleSecurityHosts(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+// handleSecurityHostScan refuses: security is not in this build.
+func (s *Server) handleSecurityHostScan(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+// handleSecuritySurface refuses: security is not in this build.
+func (s *Server) handleSecuritySurface(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}
+
+// handleSecuritySurfaceAction refuses: security is not in this build.
+func (s *Server) handleSecuritySurfaceAction(w http.ResponseWriter, _ *http.Request) {
+	writeCompiledOut(w, "security")
+}

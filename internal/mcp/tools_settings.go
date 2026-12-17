@@ -53,13 +53,17 @@ type SetSettingRequest struct {
 // SetSettingResult is what set_setting did.
 type SetSettingResult struct {
 	// Status is "applied", "proposed" or "refused".
-	Status   string   `json:"status"`
-	Key      string   `json:"key"`
-	Value    string   `json:"value,omitempty"`
-	Category string   `json:"category,omitempty"`
-	Reason   string   `json:"reason"`
-	Proposal int64    `json:"proposal_id,omitempty"`
-	Next     string   `json:"next,omitempty"`
+	Status   string `json:"status"`
+	Key      string `json:"key"`
+	Value    string `json:"value,omitempty"`
+	Category string `json:"category,omitempty"`
+	Reason   string `json:"reason"`
+	Proposal int64  `json:"proposal_id,omitempty"`
+	Next     string `json:"next,omitempty"`
+	// Command, on a proposal, is the exact command the person types in
+	// their own terminal to approve it; an agent relays it and cannot run
+	// it (it is refused from an agent's process in every guard mode).
+	Command  string   `json:"command,omitempty"`
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -71,7 +75,7 @@ type SettingsBackend interface {
 }
 
 // errSettingsUnwired is the honest answer when the host gave no backend.
-var errSettingsUnwired = errors.New("settings are not available from this MCP server (no settings backend wired); use `observer config get|list|set` or the dashboard's Settings page")
+var errSettingsUnwired = errors.New("settings are not available from this MCP server (no settings backend wired); the person can use `observer config get|list|set` in their own terminal")
 
 type getSettingsTool struct{ b SettingsBackend }
 
@@ -134,8 +138,8 @@ func (*setSettingTool) Description() string {
 		"true/false, numbers, comma-separated lists). An ordinary setting is applied at once. " +
 		"A security-sensitive one (the guard, what is captured or shared, where data or requests go, " +
 		"admission, budgets, or an SDK destination of online or both) is NOT applied: it becomes a " +
-		"proposal the user approves on the dashboard or with `observer config proposals approve <id>`. " +
-		"Tell the user when you file one. Credentials and keys another surface owns are refused."
+		"proposal only the user can approve: tell them, with the result's `command`, which they type in " +
+		"their own terminal (you cannot run it). Credentials and keys another surface owns are refused."
 }
 
 func (*setSettingTool) InputSchema() map[string]any {

@@ -95,6 +95,18 @@ type statuslineDeps struct {
 	// nothing. Nil = the segment is off. Production builds it from the
 	// config resolve already loaded.
 	security func(statusline.Input) *string
+	// dashToken returns the dashboard client token the plans forward sends
+	// (security ledger PSA-1), "" when none. Nil = none. Production reads
+	// it from the config resolve already loaded.
+	dashToken func() string
+}
+
+// dashboardToken is deps.dashToken, defaulted.
+func (d statuslineDeps) dashboardToken() string {
+	if d.dashToken != nil {
+		return d.dashToken()
+	}
+	return ""
 }
 
 // messagesSettings is deps.messages, defaulted.
@@ -109,6 +121,7 @@ func (d statuslineDeps) messagesSettings() config.MessagesConfig {
 func defaultStatuslineDeps() statuslineDeps {
 	msgs := config.DefaultMessagesConfig()
 	var security func(statusline.Input) *string
+	var dashToken string
 	return statuslineDeps{
 		getenv: os.Getenv,
 		resolve: func() (string, string, error) {
@@ -118,12 +131,14 @@ func defaultStatuslineDeps() statuslineDeps {
 			}
 			msgs = cfg.Messages
 			security = statuslineSecurityProvider(cfg)
+			dashToken = cliDashboardClientToken(cfg.Dashboard)
 			dbDir := filepath.Dir(cfg.Observer.DBPath)
 			base := "http://" + resolveDashboardAddr("", cfg.Dashboard.Addr, "127.0.0.1:8081")
 			return dbDir, base, nil
 		},
-		stdinTTY: statuslineStdinIsTerminal,
-		messages: func() config.MessagesConfig { return msgs },
+		stdinTTY:  statuslineStdinIsTerminal,
+		messages:  func() config.MessagesConfig { return msgs },
+		dashToken: func() string { return dashToken },
 		security: func(in statusline.Input) *string {
 			if security == nil {
 				return nil
@@ -446,7 +461,7 @@ func computeStatusline(ctx context.Context, cmd *cobra.Command, deps statuslineD
 				// rate_limits forwards (a look-alike host never feeds
 				// Claude's plan meter).
 				if statuslineHostForwardsPlanLimits(opts.host) {
-					forwardPlanStatusLine(ctx, loopbackBase, dbDir, rawStdin, time.Now())
+					forwardPlanStatusLine(ctx, loopbackBase, dbDir, rawStdin, time.Now(), deps.dashboardToken())
 				}
 			} else {
 				daemonReason = fmt.Sprintf("unreachable (%v, %s)", ferr, daemonLatency.Round(time.Millisecond))

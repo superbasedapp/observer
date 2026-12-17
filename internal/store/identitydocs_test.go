@@ -118,6 +118,11 @@ func TestClearIdentityBoundDocs(t *testing.T) {
 	if err := s.SaveVerifiedManifest(ctx, VerifiedManifest{Channel: update.ChannelStable, ManifestVersion: 40, TargetVersion: "9.9.9", ManifestJSON: `{"m":1}`, State: update.StateAvailable}); err != nil {
 		t.Fatal(err)
 	}
+	for _, src := range []string{PricingCheckSourceOrganization, PricingCheckSourcePriceList} {
+		if err := s.RecordPricingCheck(ctx, src, PricingCheckRefused, "refused by org-a", now); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if err := s.ClearIdentityBoundDocs(ctx, leaving); err != nil {
 		t.Fatalf("ClearIdentityBoundDocs: %v", err)
@@ -134,6 +139,16 @@ func TestClearIdentityBoundDocs(t *testing.T) {
 	}
 	if etag, err := s.LoadOrgPolicyETag(ctx); err != nil || etag != "" {
 		t.Errorf("guard bundle ETag survived: %q err=%v", etag, err)
+	}
+	checks, err := s.LoadPricingChecks(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := checks[PricingCheckSourceOrganization]; ok {
+		t.Errorf("the departed org's price check survived: %+v", checks[PricingCheckSourceOrganization])
+	}
+	if _, ok := checks[PricingCheckSourcePriceList]; !ok {
+		t.Errorf("the price list's check (the node's own) was cleared")
 	}
 	st, err := s.LoadUpdateState(ctx)
 	if err != nil {

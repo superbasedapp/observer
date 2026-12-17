@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/scanroot"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
@@ -61,6 +62,10 @@ type Options struct {
 	// IncludeUntrusted counts untrusted_baseline findings as blocking (a
 	// managed floor, section 4.8).
 	IncludeUntrusted bool
+	// BlockWithoutFix lets a dependency finding with no fix available yet
+	// (secfinding.NoFixHint) block like any other; off by default, so a
+	// finding nobody can fix now never stops a commit, a push or an install.
+	BlockWithoutFix bool
 	// ProjectMatch, when set, reads a project root's project audience match
 	// (security plan section 7.11, lane sec-p) by its root hash: the org
 	// project ids and the assignment epoch, copied into the reserved posture
@@ -221,8 +226,12 @@ func (s *Service) compute(ctx context.Context, hash, root string, now time.Time)
 		scanning = s.o.Scanning(root)
 	}
 	sevs := s.blockingAt(scanning.MinBlocking)
+	exceptHint := secfinding.NoFixHint
+	if s.o.BlockWithoutFix {
+		exceptHint = ""
+	}
 	keys, err := s.o.Store.SecBlockingKeys(ctx, store.SecBlockingQuery{
-		ProjectRootHash: hash, Severities: sevs, IncludeUntrusted: s.o.IncludeUntrusted,
+		ProjectRootHash: hash, Severities: sevs, IncludeUntrusted: s.o.IncludeUntrusted, ExceptFixHint: exceptHint,
 	}, secposture.MaxBlocking+1)
 	if err != nil {
 		return secposture.File{}, err
@@ -230,7 +239,7 @@ func (s *Service) compute(ctx context.Context, hash, root string, now time.Time)
 	// The blocking findings only an unpushed commit holds open gate the
 	// push, not another commit (lane sec-gate3 audit finding 2).
 	held, err := s.o.Store.SecBlockingKeys(ctx, store.SecBlockingQuery{
-		ProjectRootHash: hash, Severities: sevs, IncludeUntrusted: s.o.IncludeUntrusted, HistoryOnly: true,
+		ProjectRootHash: hash, Severities: sevs, IncludeUntrusted: s.o.IncludeUntrusted, HistoryOnly: true, ExceptFixHint: exceptHint,
 	}, secposture.MaxBlocking+1)
 	if err != nil {
 		return secposture.File{}, err
@@ -241,7 +250,7 @@ func (s *Service) compute(ctx context.Context, hash, root string, now time.Time)
 	var reflogCapped []string
 	if len(held) > 0 {
 		rows, err := s.o.Store.SecHeldHistory(ctx, store.SecBlockingQuery{
-			ProjectRootHash: hash, Severities: sevs, IncludeUntrusted: s.o.IncludeUntrusted, HistoryOnly: true,
+			ProjectRootHash: hash, Severities: sevs, IncludeUntrusted: s.o.IncludeUntrusted, HistoryOnly: true, ExceptFixHint: exceptHint,
 		}, maxHeldRows+1)
 		if err != nil {
 			return secposture.File{}, err
@@ -640,6 +649,26 @@ type Gone struct {
 	// Also are further closes the same run proves, each with its own paths
 	// and rules (a commit's workflow checks and its deleted files).
 	Also []Gone
+	// Detail is the close's event detail (store.SecClosedFileRemoved,
+	// store.SecClosedOtherCheckout); empty is the plain not_reproduced
+	// close.
+	Detail string
+}
+
+// withoutOtherCheckouts drops the findings sighted in a folder the run left
+// out as another checkout (secscan.Target.SkipDirs, internal/scanroot): an
+// engine that walked one anyway records nothing for the project from it.
+func withoutOtherCheckouts(fs []secfinding.Finding, skip []string) []secfinding.Finding {
+	if len(skip) == 0 {
+		return fs
+	}
+	out := fs[:0:0]
+	for _, f := range fs {
+		if _, in := scanroot.InOtherCheckout(f.Location.RelPath, skip); !in {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // RecordRun writes one driver run's normalized findings and its scan-run
@@ -657,6 +686,7 @@ func RecordRun(ctx context.Context, st RunStore, t secscan.Target, res secscan.R
 	}
 	created := 0
 	box, isBox := BoxCommitFrom(ctx)
+	res.Findings = withoutOtherCheckouts(res.Findings, t.SkipDirs)
 	for _, f := range res.Findings {
 		f.Project.RootHash = hash
 		if f.Scope == "" {
@@ -698,7 +728,7 @@ func RecordRun(ctx context.Context, st RunStore, t secscan.Target, res secscan.R
 			if _, err := st.CloseGoneSecFindings(ctx, store.SecGoneQuery{
 				ProjectRootHash: hash, Driver: res.Engine.Name, RulePack: g.Pack,
 				Paths: g.Paths, Removed: g.Removed, Keep: keep, RulePrefixes: g.RulePrefixes,
-				PackVersion: res.Engine.RulePackVersion,
+				PackVersion: res.Engine.RulePackVersion, Detail: g.Detail,
 			}, started); err != nil {
 				return created, err
 			}

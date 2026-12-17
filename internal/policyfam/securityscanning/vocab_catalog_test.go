@@ -23,6 +23,17 @@ var notChildren = map[string]string{
 	"security.scan.os":          "image OS package scanning is manual only (`observer security scan image`) and needs the developer's own OS database accept (R-165); not in the managed pull vocabulary yet, so no floor may require it",
 	"security.scan.image.trivy": "Trivy's image driver needs the developer's own Trivy database accept (R-165), and a managed node's org mirror does not serve that database yet, so no floor may require it",
 	"security.reach.go":         "Go symbol reachability ranks and labels findings only (it never closes or hides one), and its source mode runs per project on the developer's own opt-in, so a floor requiring it would enforce nothing",
+	// The security gap closure lanes' manual checks (host, domain, cloud and
+	// secret liveness). Each is opt-in, off in every edition until chosen,
+	// and runs only when a person starts it after a one-time accept naming
+	// what is sent and to whom (never an agent, R-165), so a floor requiring
+	// one would enforce nothing. Their process and egress columns are
+	// declared in the catalog; they join Children only with a change to the
+	// signed managed-pull vocabulary (orgcontract.SecurityManagedComponents).
+	"security.scan.host":    "the host OS package scan (SSH or a collected folder) starts only when a person runs it, after their own accept; not in the managed pull vocabulary, so no floor may require it",
+	"security.surface":      "the Domains outside check needs the person's proof of owning each domain and a run they start; a floor requiring it could not make a run happen, and it is not in the managed pull vocabulary",
+	"security.cloud":        "cloud posture scans use the person's own cloud login and an account they register with an accept naming it, started by them; not in the managed pull vocabulary, so no floor may require it",
+	"security.secret-check": "asking a key's issuer whether a leaked key still works is a request a person starts on one finding after a one-time accept, and on a managed machine stays off until the organization allows it; no floor may require it",
 }
 
 // TestChildrenArePinnedToTheCatalog (SEC-E merge audit item 10): every node

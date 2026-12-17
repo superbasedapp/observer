@@ -42,22 +42,33 @@ func TestSymlinkLeafEscapes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	roots := []string{root}
+	calls := 0
+	roots := func() []string {
+		calls++
+		return []string{root}
+	}
 	cases := []struct {
 		name string
 		path string
 		want bool
+		// wantRoots: whether the check needs the roots at all. A regular
+		// file and a dangling link are decided without them.
+		wantRoots bool
 	}{
-		{"regular file", regular, false},
-		{"symlink escaping root", escaping, true},
-		{"symlink inside root", inside, false},
-		{"dangling symlink", dangling, true},
+		{"regular file", regular, false, false},
+		{"symlink escaping root", escaping, true, true},
+		{"symlink inside root", inside, false, true},
+		{"dangling symlink", dangling, true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			calls = 0
 			got, _ := symlinkLeafEscapes(tc.path, roots)
 			if got != tc.want {
 				t.Errorf("symlinkLeafEscapes(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+			if (calls > 0) != tc.wantRoots {
+				t.Errorf("symlinkLeafEscapes(%s) computed the roots %d times, want roots computed = %v", tc.name, calls, tc.wantRoots)
 			}
 		})
 	}

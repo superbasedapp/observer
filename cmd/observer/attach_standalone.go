@@ -903,6 +903,7 @@ func buildTerminalSurfaces(ctx context.Context, cfg config.Config, database *sql
 	// reach this daemon's loopback listener (loopback_exposure.go).
 	surf.loopbackCallerGate = stack.loopbackCallerGate()
 	surf.launchCaller = stack.launchInitiator().dashboardOrigin
+	surf.mayConfirm = dashboardMayConfirm
 	surf.pendingLaunches = dashboardPending{p: stack.pending}
 	// Assign the launch manager only when the gate is on so the field stays a
 	// nil interface (not a non-nil interface over a nil pointer) when disabled —

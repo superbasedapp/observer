@@ -560,7 +560,7 @@ func serviceRestartNote(proxyActive bool) string {
 		return "\nNote: the API proxy (capture.proxy) is not active on this machine, so the service\n" +
 			"runs the watcher and dashboard only and restarting it interrupts no AI tool session."
 	}
-	return "\nNote: the service IS the proxy on :8820. Restart it with `observer service restart`:\n" +
+	return "\nNote: the service IS the proxy on :8820. Restart it with `observer restart`:\n" +
 		"the daemon restarts in place and hands its proxy socket to the new process, so the port\n" +
 		"keeps answering (where it cannot, the proxy routes come off first and go back after).\n" +
 		"`observer service stop` takes the routes off, and the next start puts them back."
@@ -685,7 +685,9 @@ func newServiceRestartCmd() *cobra.Command {
 			"  1. take off the proxy routes that reach this proxy (Claude Code, Codex and the\n" +
 			"     other tools Observer routes), so live sessions reach their providers directly;\n" +
 			"  2. restart: through systemd or launchd when they run the daemon, otherwise the\n" +
-			"     daemon restarts itself in place (same terminal, log and arguments);\n" +
+			"     daemon restarts itself (in place on Linux and macOS, same terminal, log and\n" +
+			"     arguments; on native Windows by starting a second daemon, same arguments and\n" +
+			"     log, and handing over once it serves);\n" +
 			"  3. wait until the new daemon's proxy answers, then put back exactly the routes\n" +
 			"     it took off (the file as it was, or the same route written again when the\n" +
 			"     file changed meanwhile).\n" +
@@ -694,7 +696,7 @@ func newServiceRestartCmd() *cobra.Command {
 			"routes or where that cannot be read (use --keep-routes there), when the daemon's\n" +
 			"dashboard answers but its proxy does not answer on the port resolved for it, when\n" +
 			"another restart, stop or start is running, and when the daemon cannot be restarted\n" +
-			"(native Windows with no service manager). Routes your organization wrote stay on,\n" +
+			"(a native Windows daemon from before its own restart). Routes your organization wrote stay on,\n" +
 			"and so does a route whose put-back could change a setting beside it.\n" +
 			"If it is interrupted, the routes still off are listed in ~/.observer/route-hold.json;\n" +
 			"the daemon puts them back itself once its proxy answers.",

@@ -127,7 +127,7 @@ func (e *depsScanEnv) onlineMatcher(root string) depdriver.OnlineMatcher {
 			default:
 				facts.CanaryHit = m.CanaryHit
 				for _, v := range m.Vulns {
-					res.Advisories = append(res.Advisories, depscan.Advisory{ID: v.ID, Aliases: v.Aliases, Severity: v.Severity, Index: v.Index})
+					res.Advisories = append(res.Advisories, depscan.Advisory{ID: v.ID, Aliases: v.Aliases, Severity: v.Severity, Index: v.Index, NoFix: v.NoFix})
 				}
 			}
 		}

@@ -33,7 +33,7 @@ export class WatcherLagNotifier implements vscode.Disposable {
   constructor(private readonly daemon: DaemonManager) {
     this.disposables.push(
       this.daemon.onDidChangeState(() => {
-        if (this.daemon.getState().status === 'idle') this.lastFiredAtMs.clear();
+        if (!this.daemon.servesDashboard()) this.lastFiredAtMs.clear();
       }),
     );
   }
@@ -51,7 +51,7 @@ export class WatcherLagNotifier implements vscode.Disposable {
   }
 
   private async poll(): Promise<void> {
-    if (this.daemon.getState().status === 'idle') return;
+    if (!this.daemon.servesDashboard()) return;
     try {
       const data = await this.daemon.getClient().watcherHealth();
       const decision = decideWatcherLag(data, this.lastFiredAtMs, Date.now());

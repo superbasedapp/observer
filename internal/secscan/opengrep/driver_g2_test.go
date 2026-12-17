@@ -11,7 +11,6 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/extrun"
 	"github.com/marmutapp/superbased-observer/internal/extrun/extruntest"
 	"github.com/marmutapp/superbased-observer/internal/policy"
-	"github.com/marmutapp/superbased-observer/internal/secengine"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
 )
 
@@ -22,7 +21,7 @@ const guided = "/home/u/.cache/sbo/scanners/opengrep/bin/opengrep"
 // even when another Opengrep is on the PATH, and is decided by its digest.
 func TestGuidedInstallIsUsedBeforeThePath(t *testing.T) {
 	f := newFake(t)
-	pin, _ := secengine.CompiledPin("linux", "amd64")
+	pin := pin130(t)
 	f.files[bin] = extruntest.File{Digest: "f00d"} // an unpinned PATH copy
 	f.files[guided] = extruntest.File{Digest: pin.SHA256}
 	ex := &extruntest.Executor{}

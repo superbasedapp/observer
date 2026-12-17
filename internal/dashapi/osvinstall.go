@@ -3,6 +3,8 @@ package dashapi
 import (
 	"fmt"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
 )
 
 // OSVScannerInstall is the vendor install offer of osv-scanner (the
@@ -122,8 +124,15 @@ type OSVScannerStatus struct {
 	Installing bool   `json:"installing"`
 	LastError  string `json:"last_error,omitempty"`
 	// Blocked says why this machine may not download it ("" when it may).
-	Blocked     string `json:"blocked,omitempty"`
+	Blocked string `json:"blocked,omitempty"`
+	// BlockedCode is Blocked's reason code (the engine family's codes:
+	// managed_node_uses_org_mirror, pin_owed, no_download_lane), the key of
+	// the page's table of fixes.
+	BlockedCode string `json:"blocked_code,omitempty"`
 	ConsentText string `json:"consent_text,omitempty"`
+	// Download is the install's download: bytes done of the total, or how
+	// it ended; nil when none ran in this process.
+	Download *dlprogress.Progress `json:"download,omitempty"`
 }
 
 // OSVScannerPinChanged refuses an accept of a pin that is not the current one.

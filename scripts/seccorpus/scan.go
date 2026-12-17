@@ -154,7 +154,7 @@ func scanAll(p paths, dest, bin string, jobs int) error {
 		clonedOK[c.Repo+"@"+c.Commit] = c.Cloned
 	}
 	rec := runRecord{
-		Date: time.Now().UTC().Format("2006-01-02"), Engine: "opengrep " + "1.30.1", EngineDigest: digest,
+		Date: time.Now().UTC().Format("2006-01-02"), Engine: "opengrep", EngineDigest: digest,
 		PackVersion: pack.Version(), PackDigest: pack.Digest(), Platform: runtime.GOOS + "/" + runtime.GOARCH,
 	}
 	st := &memState{}
@@ -193,6 +193,9 @@ func scanAll(p paths, dest, bin string, jobs int) error {
 		_ = os.RemoveAll(out)
 		if err != nil {
 			row.Reason = "scan_error: " + firstLine(err.Error())
+		}
+		if rec.Engine == "opengrep" && res.Engine.Version != "" {
+			rec.Engine += " " + res.Engine.Version
 		}
 		row.Outcome, row.FilesScanned, row.Truncated = string(res.Coverage.Outcome), res.Coverage.FilesScanned, res.Coverage.Truncated
 		if row.Reason == "" {

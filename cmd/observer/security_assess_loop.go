@@ -68,6 +68,8 @@ func startSecurityAssessRelax(ctx context.Context, ng *gatedGroup, configPath, d
 		runs := secassesssvc.Shared(secassesssvc.Path(dbPath))
 		ports := dashboard.SecAssessFullPorts(store.New(database), term, runs, dashboard.SecAssessExtra{
 			Close: closeTerminal, RetentionDays: func() int { return securityAssessRetentionDays(configPath) }, Snapshots: true,
+			// The loop starts a pen test's second pass in the run's own terminal.
+			SecondPass: true,
 		})
 		pass := func() {
 			pctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -118,6 +120,11 @@ func startSecurityAssessLLMRT(ctx context.Context, ng *gatedGroup, configPath, d
 		// checkpoint; a box that cannot be confirmed deleted stays in the leftover list.
 		if n := dashboard.SecAssessBoxRestart(pctx, store.New(database), runs, cfg, time.Now(), llmrtStartToken, boxCleanupFor()); n > 0 {
 			slog.Default().Info("security assessments: a box assessment run was interrupted by a restart", "runs", n)
+		}
+		// An API access test run the same restart cut off is marked interrupted and its
+		// result built from what was recorded.
+		if n := dashboard.SecAssessAPITestRestart(pctx, runs, time.Now(), llmrtStartToken); n > 0 {
+			slog.Default().Info("security assessments: an API access test run was interrupted by a restart", "runs", n)
 		}
 		cancel()
 		<-ctx.Done()

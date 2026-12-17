@@ -359,7 +359,7 @@ func TestDeriveCarriesNoAgentProse(t *testing.T) {
 		t.Fatalf("agent prose reached the document: %s", d.Doc)
 	}
 	msg := parseDoc(t, d).Runs[0].Results[0].Message.Text
-	if !strings.Contains(msg, "high risk") || !strings.Contains(msg, "T-1") || !strings.Contains(msg, modelRun) {
+	if msg != "Spoofing, a missing mitigation at cmd/api/main.go:12" {
 		t.Fatalf("message = %q", msg)
 	}
 }

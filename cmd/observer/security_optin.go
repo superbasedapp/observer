@@ -49,6 +49,20 @@ var securityOptIn = map[string]bool{
 	// Plan 14.5 item 3b (spike RG-0): the Go symbol check in binary mode,
 	// opt-in in every distro (14.13); with no block no binary is checked.
 	"security.reach.go": true,
+	// Security gap closure lane C1: the host scan, off in every distro and
+	// opt-in: with no block no host is read and no ssh starts.
+	"security.scan.host": true,
+	// Security gap closure lane C3: the Domains check, off in every distro
+	// and opt-in: with no block no domain is proved and nothing is sent.
+	"security.surface": true,
+	// Security gap closure lane C2: cloud posture, off in every distro and
+	// opt-in: with no block no Prowler starts and no account is read.
+	"security.cloud": true,
+	// Security gap closure lane S9: the secret check, off in every distro
+	// and opt-in: with no block no secret is read again and nothing is sent.
+	// On a managed machine it also waits for the organization's own policy
+	// to allow it (secretCheckGate).
+	"security.secret-check": true,
 }
 
 // securitySelected is the optional-module predicate for a security id with

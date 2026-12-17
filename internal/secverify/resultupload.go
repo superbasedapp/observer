@@ -96,10 +96,30 @@ func fillFromSARIF(u *orgcontract.CIResultUpload, sarif []byte) (string, bool) {
 		return UploadRuleSARIFMissing, false
 	}
 	var log sarifLog
-	if err := json.Unmarshal(sarif, &log); err != nil || len(log.Runs) != 1 || log.Runs[0].Tool.Driver.Name != ToolName {
+	if err := json.Unmarshal(sarif, &log); err != nil || len(log.Runs) == 0 || log.Runs[0].Tool.Driver.Name != ToolName {
 		return UploadRuleSARIFInvalid, false
 	}
 	run := log.Runs[0]
+	// The verdict is verify's own run; any further run must be one scan
+	// engine's (lane S2a), once each, for the same head.
+	if len(log.Runs) > 1+len(EngineIDs()) {
+		return UploadRuleSARIFInvalid, false
+	}
+	seenEngine := map[string]bool{}
+	for _, er := range log.Runs[1:] {
+		id, _ := er.Properties["superbased/engine"].(string)
+		head, _ := er.Properties["superbased/head"].(string)
+		if !IsEngine(id) || seenEngine[id] || er.Tool.Driver.Name != engineTitle(id) {
+			return UploadRuleSARIFInvalid, false
+		}
+		if !strings.EqualFold(head, u.HeadSHA) {
+			return UploadRuleHeadMismatch, false
+		}
+		if len(er.Results) > uploadMaxSARIFResultCap {
+			return UploadRuleSARIFInvalid, false
+		}
+		seenEngine[id] = true
+	}
 	word := func(k string) string {
 		s, _ := run.Properties[k].(string)
 		return s
@@ -123,9 +143,11 @@ func fillFromSARIF(u *orgcontract.CIResultUpload, sarif []byte) (string, bool) {
 	}
 	u.PackVersion = word("superbased/pack_version")
 	counts := map[string]int{}
-	for _, r := range run.Results {
-		if r.RuleID != "" && len(r.RuleID) <= uploadMaxRuleIDBytes {
-			counts[r.RuleID]++
+	for _, rn := range log.Runs {
+		for _, r := range rn.Results {
+			if r.RuleID != "" && len(r.RuleID) <= uploadMaxRuleIDBytes {
+				counts[r.RuleID]++
+			}
 		}
 	}
 	if len(counts) > orgcontract.MaxCIResultRules {

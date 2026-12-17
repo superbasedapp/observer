@@ -27,6 +27,39 @@ rules:
       - pattern: json_escape(...)
       - pattern: ERB::Util.json_escape(...)
       - pattern: $X.to_i
+      # A request value used only as the key into a constant table
+      # (TEMPLATES[params[:kind]]) picks one of the program's own entries;
+      # the entry is not request text.
+      - patterns:
+          - pattern-either:
+              - pattern: $T[$K]
+              - pattern: $T.fetch($K)
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^([A-Z]\w*::)*[A-Z][A-Z0-9_]*$
+      # A record looked up by the request value (Page.find(params[:id])): the
+      # page shows what the application stored, not the request text. A
+      # lookup over the request value itself (params[:list].find) stays
+      # tainted.
+      - patterns:
+          - pattern-either:
+              - pattern: $M.find(...)
+              - pattern: $M.find_by(...)
+              - pattern: $M.find_by!(...)
+          - pattern-not: params.$F(...)
+          - pattern-not: params[$K].$F(...)
+          - pattern-not: params[$K][$K2].$F(...)
+          - pattern-not: cookies[$K].$F(...)
+      # A value stripped down to letters, digits, underscore, dash, dot and
+      # space (gsub(/[^a-z0-9_-]/, "")) cannot carry a tag, a quote or an
+      # entity.
+      - patterns:
+          - pattern-either:
+              - pattern: $X.gsub($RE, "")
+              - pattern: $X.gsub($RE, '')
+          - metavariable-regex:
+              metavariable: $RE
+              regex: ^/\[\^(\\[wdsh_.\- ]|[a-z]-[a-z]|[A-Z]-[A-Z]|[0-9]-[0-9]|[A-Za-z0-9_. ]|\\?-)+\]\+?/[imx]*$
     pattern-sinks:
       - patterns:
           - pattern-either:

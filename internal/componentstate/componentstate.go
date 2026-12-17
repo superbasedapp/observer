@@ -102,6 +102,12 @@ type Governed struct {
 	// Governance is the resolver input (ceiling, policy sets, grants); nil
 	// means ungoverned.
 	Governance *components.Governance
+	// OrgSelected are the ids a verified grant of the organization switches
+	// on (a component access grant, or the security managed pull's
+	// drivers), whatever the policy source. They select an opt-in component
+	// with or without a [components] block; whether it runs is still the
+	// resolver's decision (ceiling, build, availability).
+	OrgSelected []string
 	// Notes are governance facts an operator should see (a ceiling source
 	// that failed a check, an ignored policy id).
 	Notes []string

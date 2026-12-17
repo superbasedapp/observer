@@ -15,12 +15,18 @@ import (
 // halves live only with the document signer on the worker VM
 // (`observer-cloud signer document`), never in this tree.
 //
-// STATUS: both slots are EMPTY. The key is generated under the operator's
-// key custody plan (operator dependency C12, docs/plans/managed-saas/
-// 07-operator-dependencies-2026-11-13.md), which is not settled. An empty
-// slot contributes no key, so until a key is compiled in every document is
-// refused and every org resolves to its floor; the zero value never means
-// "accept anything" (the internal/update/vendorkey.go rule).
+// STATUS: V1 holds the entitlements key of the platform key ceremony of
+// 2026-11-15 (`platform-ca.sh signer-keys`; decision log L-125), the
+// public half app-0 pins as /etc/observer-org/platform/entitlements.pub,
+// key id USSbeL6BLmNMIdcZTgY8UEwIPogb4xEJvhGWhoHm11E (DocumentKeyID). Its
+// private half is held only by the document signer on the worker VM, sealed
+// as a systemd credential, with the operator's offline copy. Compiled in by
+// the operator's ruling on dependency C12 (SOC 2 question Q-09, 2026-12-14;
+// ledger ENTL-1). The previous slot is empty: no rotation is in progress.
+// An empty slot still contributes no key: a build whose slots were both
+// empty would refuse every document and every org would resolve to its
+// floor; the zero value never means "accept anything" (the
+// internal/update/vendorkey.go rule).
 //
 // Rotation, as for the vendor artifact key: (1) generate the new key on the
 // signer; (2) move EntitlementsPublicKeyV1 here to the previous slot and put
@@ -29,8 +35,8 @@ import (
 // previous slot one release later.
 const (
 	// EntitlementsPublicKeyV1 is the current key: base64 (standard, padded)
-	// of the 32 raw Ed25519 public-key bytes. Empty: see STATUS.
-	EntitlementsPublicKeyV1 = ""
+	// of the 32 raw Ed25519 public-key bytes. See STATUS.
+	EntitlementsPublicKeyV1 = "g4GI62tsr+Zlf3kHvJKBOWeEUi2Z3mFgkom0UPJsS/c="
 	// EntitlementsPublicKeyV0Previous is the rotation slot. Empty between
 	// rotations.
 	EntitlementsPublicKeyV0Previous = ""
@@ -65,7 +71,10 @@ func ParsePublicKeys(slots ...string) (platformcontract.KeySet, error) {
 // loaded and passes only in pooled tenancy; a self-hosted licence never
 // reaches this function (internal/orgserver/licence verifies under
 // CompiledKeys only, so a self-hosted customer cannot pin their own key and
-// sign their own licence; tests/invariant pins both rules).
+// sign their own licence; tests/invariant pins both rules). With the ceremony
+// key compiled in (STATUS) the answer is that key whatever the host pins: a
+// pinned file is still read and checked at boot
+// (internal/orgserver/platformkeys), but its keys are not used.
 func HostKeys(pinned platformcontract.KeySet) (platformcontract.KeySet, error) {
 	compiled, err := CompiledKeys()
 	if err != nil {

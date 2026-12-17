@@ -12,3 +12,13 @@ func (c *Client) SetComponentPostureProvider(p store.ComponentPostureProvider) {
 	}
 	c.store.SetComponentPostureProvider(p)
 }
+
+// SetSettingsSnapshotProvider forwards the node's settings snapshot seam
+// (headless plan O2) onto the store this client pushes from, the same
+// forwarder shape as SetComponentPostureProvider. Nil-safe; idempotent.
+func (c *Client) SetSettingsSnapshotProvider(p store.SettingsSnapshotProvider) {
+	if c == nil || c.store == nil {
+		return
+	}
+	c.store.SetSettingsSnapshotProvider(p)
+}

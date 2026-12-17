@@ -52,6 +52,10 @@ const (
 	// SectionCodeSecurity is the security pillar's Code security page,
 	// beside Guard's page (security pillar plan section 4.10).
 	SectionCodeSecurity Section = "code-security"
+	// SectionInfrastructureSecurity is the Infrastructure security page
+	// (hosts, cloud accounts, domains and secret checks), governed apart
+	// from Code security since nodegov vocabulary level 16.
+	SectionInfrastructureSecurity Section = "infrastructure-security"
 
 	SectionSearch      Section = "search"
 	SectionCost        Section = "cost"
@@ -103,7 +107,7 @@ const (
 // need to validate a section id.
 var AllSections = []Section{
 	SectionOverview, SectionLive, SectionSessions, SectionActions, SectionProjects, SectionSecurity,
-	SectionCodeSecurity, SectionEgress, SectionSearch, SectionCost, SectionPlans, SectionAnalysis, SectionTools,
+	SectionCodeSecurity, SectionInfrastructureSecurity, SectionEgress, SectionSearch, SectionCost, SectionPlans, SectionAnalysis, SectionTools,
 	SectionCompression, SectionCache, SectionSuggestions, SectionRouting,
 	SectionBenchmarks, SectionDiscovery, SectionPatterns, SectionPolicies, SectionAgentConfig,
 	SectionPrivacy, SectionTerminals, SectionRemote, SectionMessages, SectionRequests, SectionSettings, SectionYou,
@@ -616,6 +620,12 @@ func buildGovernanceOnline(addr string, owner bool) *governanceOnline {
 			out.Pages[id] = l
 		}
 	}
+	out.Places = map[string]governanceOnlineLink{}
+	for _, p := range settingslink.OrgPlaces() {
+		if l, ok := settingslink.OrgFor(addr, p); ok {
+			out.Places[string(p)] = governanceOnlineLink{Href: l.Href, Label: l.Label}
+		}
+	}
 	return out
 }
 
@@ -777,6 +787,10 @@ type governanceOnline struct {
 	// Pages maps a local page id to its equivalent on the online dashboard
 	// (settingslink.OrgPageFor); a page with none is absent.
 	Pages map[string]settingslink.OrgPageLink `json:"pages,omitempty"`
+	// Places maps each team-dashboard place (settingslink.OrgPlaces) to its
+	// link, so a local line whose fix is the organization's can open the
+	// exact place (Code security's scanner mirror, for one).
+	Places map[string]governanceOnlineLink `json:"places,omitempty"`
 }
 
 // governanceOnlineLink is one place on the online dashboard.

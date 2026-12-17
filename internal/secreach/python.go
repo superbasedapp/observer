@@ -3,30 +3,14 @@ package secreach
 import (
 	"sort"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/pkgname"
 )
 
 // NormalizePEP503 is PEP 503's name normalisation: lower case, every run
-// of '-', '_' and '.' a single '-'.
-func NormalizePEP503(name string) string {
-	var b strings.Builder
-	sep := false
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		if c == '-' || c == '_' || c == '.' {
-			sep = true
-			continue
-		}
-		if sep && b.Len() > 0 {
-			b.WriteByte('-')
-		}
-		sep = false
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		b.WriteByte(c)
-	}
-	return b.String()
-}
+// of '-', '_' and '.' a single '-' (internal/pkgname owns the rule), with
+// a separator at either end dropped (no valid distribution name has one).
+func NormalizePEP503(name string) string { return strings.Trim(pkgname.PEP503(name), "-") }
 
 // pythonDistModules is the built-in table of distributions whose import
 // names differ from their own name (PEP 503 normalised distribution ->

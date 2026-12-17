@@ -24,6 +24,11 @@ func TestCheckProcessObservability_DisabledIsOK(t *testing.T) {
 	if c.Remediations[0].Tool != "process" {
 		t.Errorf("remediation %+v, want the process section", c.Remediations)
 	}
+	// The message names the config command first, so a build without the
+	// dashboard's pages still says how (L-495 part 8).
+	if !strings.Contains(c.Message, "`observer config set observer.process.enabled true`") {
+		t.Errorf("message lacks the config command: %q", c.Message)
+	}
 }
 
 func TestCheckProcessObservability_EnabledNoRowsWarns(t *testing.T) {

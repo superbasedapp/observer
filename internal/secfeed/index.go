@@ -45,6 +45,10 @@ type MaliciousEntry struct {
 	// or last_affected event): some versions are affected, which ones is
 	// not known offline. Written as a "?" version token.
 	Ranged bool
+	// Ranges are SemVer ranges the hijacked-versions list carries for an
+	// advisory whose versions OSV did not enumerate (hijacked.go); the
+	// malicious list never writes one.
+	Ranges []VersionRange
 }
 
 // rangedToken marks an entry's unenumerated ranges in the versions field.
@@ -62,6 +66,12 @@ var ErrIndex = errors.New("secfeed: install index refused")
 // versions made a 3,972-byte line on 2026-11-06, so a few more versions
 // would have made the whole list unreadable.
 func EncodeMalicious(entries []MaliciousEntry) []byte {
+	return encodeEntries(maliciousHeader, entries)
+}
+
+// encodeEntries writes a list of entries under header (the malicious and
+// the hijacked lists share the line format).
+func encodeEntries(header string, entries []MaliciousEntry) []byte {
 	es := append([]MaliciousEntry(nil), entries...)
 	sort.SliceStable(es, func(i, j int) bool {
 		if es[i].Eco != es[j].Eco {
@@ -70,7 +80,7 @@ func EncodeMalicious(entries []MaliciousEntry) []byte {
 		return es[i].Name < es[j].Name
 	})
 	var b bytes.Buffer
-	b.WriteString(maliciousHeader + "\n")
+	b.WriteString(header + "\n")
 	for _, e := range es {
 		for _, l := range maliciousLines(e) {
 			b.WriteString(l)
@@ -90,8 +100,11 @@ func EncodeMalicious(entries []MaliciousEntry) []byte {
 // chunk.
 func maliciousLines(e MaliciousEntry) []string {
 	vers := []string{"*"}
-	if len(e.Versions) > 0 || e.Ranged {
+	if len(e.Versions) > 0 || len(e.Ranges) > 0 || e.Ranged {
 		vers = append([]string(nil), e.Versions...)
+		for _, r := range e.Ranges {
+			vers = append(vers, r.token())
+		}
 		if e.Ranged {
 			vers = append(vers, rangedToken)
 		}
@@ -156,12 +169,17 @@ func EncodePopular(names map[Ecosystem][]string) []byte {
 type Index struct {
 	malicious map[Ecosystem][]MaliciousEntry
 	popular   map[Ecosystem][]string
-	// malRaw and popRaw back a verified index (ParseIndexVerified): the
-	// artifacts' own sorted lines, searched in place instead of parsed.
-	malRaw, popRaw *rawList
+	// hijacked is the hijacked-versions list (hijacked.go, WithHijacked).
+	hijacked map[Ecosystem][]MaliciousEntry
+	// malRaw, popRaw and hijRaw back a verified index (ParseIndexVerified,
+	// WithHijacked): the artifacts' own sorted lines, searched in place
+	// instead of parsed.
+	malRaw, popRaw, hijRaw *rawList
 	// HasMalicious and HasPopular report which artifact was loaded; a
 	// lookup against a missing half says so (Answer.IndexMissing).
-	HasMalicious, HasPopular bool
+	// HasHijacked reports the hijacked-versions list (optional: without it
+	// the MAL- list still answers).
+	HasMalicious, HasPopular, HasHijacked bool
 }
 
 // ParseIndex reads the two artifacts; either may be nil (not installed).
@@ -182,16 +200,7 @@ func ParseIndex(malicious, popular []byte) (*Index, error) {
 					return fmt.Errorf("id %q is not a MAL- report", clip(id, 40))
 				}
 			}
-			e := MaliciousEntry{Eco: eco, Name: f[1], IDs: ids}
-			if f[3] != "*" {
-				for _, v := range strings.Split(f[3], ",") {
-					if v == rangedToken {
-						e.Ranged = true
-						continue
-					}
-					e.Versions = append(e.Versions, v)
-				}
-			}
+			e, _ := maliciousEntryOf(f)
 			ix.malicious[eco] = append(ix.malicious[eco], e)
 			return nil
 		}); err != nil {
@@ -300,14 +309,21 @@ func (ix *Index) Lookup(eco Ecosystem, name, version string) Answer {
 		es = ix.malRaw.entries(eco, n)
 	}
 	i := sort.Search(len(es), func(i int) bool { return es[i].Name >= n })
-	for ; i < len(es) && es[i].Name == n; i++ {
-		switch versionListed(es[i], version) {
+	j := i
+	for j < len(es) && es[j].Name == n {
+		j++
+	}
+	// The hijacked-versions list answers the same way: a version it lists
+	// is malicious (S-741) like a MAL- listing.
+	listed := append(append([]MaliciousEntry(nil), es[i:j]...), ix.hijackedEntries(eco, n)...)
+	for _, e := range listed {
+		switch versionListed(e, version) {
 		case listedCovers:
 			a.Malicious = true
-			a.IDs = appendNew(a.IDs, es[i].IDs)
+			a.IDs = appendNew(a.IDs, e.IDs)
 		case listedSome:
 			a.ListedVersions = true
-			a.IDs = appendNew(a.IDs, es[i].IDs)
+			a.IDs = appendNew(a.IDs, e.IDs)
 		}
 	}
 	if a.Malicious {
@@ -317,8 +333,8 @@ func (ix *Index) Lookup(eco Ecosystem, name, version string) Answer {
 	if ix.popRaw != nil {
 		pop = ix.popRaw.names(eco)
 	}
-	j := sort.SearchStrings(pop, n)
-	a.Popular = j < len(pop) && pop[j] == n
+	k := sort.SearchStrings(pop, n)
+	a.Popular = k < len(pop) && pop[k] == n
 	if !a.Popular {
 		a.NearMiss = nearMiss(eco, n, pop)
 	}
@@ -350,7 +366,7 @@ const (
 // against a version-specific listing, or any install the entry's
 // unenumerated ranges may contain, is "some" (S-749, never S-741).
 func versionListed(e MaliciousEntry, version string) listedMatch {
-	if len(e.Versions) == 0 && !e.Ranged {
+	if len(e.Versions) == 0 && len(e.Ranges) == 0 && !e.Ranged {
 		return listedCovers
 	}
 	if version == "" {
@@ -361,7 +377,21 @@ func versionListed(e MaliciousEntry, version string) listedMatch {
 			return listedCovers
 		}
 	}
-	if e.Ranged {
+	// A SemVer range (the hijacked list) is read only for an ecosystem
+	// that orders by SemVer, and only for a version that reads as SemVer;
+	// otherwise the install may be in it ("some versions").
+	spec, _ := EcosystemOf(e.Eco)
+	unsure := e.Ranged
+	for _, r := range e.Ranges {
+		in, known := r.contains(version)
+		switch {
+		case !spec.SemverOrder || !known:
+			unsure = true
+		case in:
+			return listedCovers
+		}
+	}
+	if unsure {
 		return listedSome
 	}
 	return listedNone
@@ -546,6 +576,10 @@ func maliciousEntryOf(f []string) (MaliciousEntry, bool) {
 				e.Ranged = true
 				continue
 			}
+			if r, ok := parseRangeToken(v); ok {
+				e.Ranges = append(e.Ranges, r)
+				continue
+			}
 			e.Versions = append(e.Versions, v)
 		}
 	}
@@ -568,6 +602,12 @@ func ValidateIndex(b []byte, popular bool) error {
 	if err != nil {
 		return err
 	}
+	return checkOrder(b, header)
+}
+
+// checkOrder checks that an artifact's lines are in strict (ecosystem,
+// name) order, so it can be searched in place.
+func checkOrder(b []byte, header string) error {
 	r, err := newRawList(b, header)
 	if err != nil {
 		return err

@@ -116,7 +116,7 @@ func newGuardEnableCmd() *cobra.Command {
 			if err := setGuardConfigMode(path, true, mode); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "guard enabled (mode %s) in %s\nRestart the daemon (`observer start`) for the watcher seam; hooks follow immediately.\n", mode, path)
+			fmt.Fprintf(cmd.OutOrStdout(), "guard enabled (mode %s) in %s\nRestart the daemon (`observer restart`) for the watcher seam; hooks follow immediately.\n", mode, path)
 			return nil
 		},
 	}
@@ -184,7 +184,7 @@ func newGuardApproveCmd() *cobra.Command {
 				return fmt.Errorf("unknown rule id %q (see `observer guard rules`)", ruleID)
 			}
 			if policy.AsksEveryUse(ruleID) {
-				return fmt.Errorf("%s asks on every use and no approval covers it; start the run yourself (the dashboard's New Terminal or `observer launch`)", ruleID)
+				return fmt.Errorf("%s asks on every use and no approval covers it; start the run yourself (`observer launch` in your own terminal%s)", ruleID, orOnDashboard("New Terminal"))
 			}
 			scopeCount := 0
 			scope, anchorSession, anchorHash := "", "", ""

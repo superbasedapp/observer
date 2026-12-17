@@ -145,7 +145,9 @@ tmp/
 .env.local
 # The one-box demo's generated passwords, keys and rendered config.
 deploy/demo-box/state/
-# The standalone cloud kit's generated state (cloud-box.sh default).
+# The retired standalone cloud kit's generated state (cloud-box.sh default;
+# the kit was removed at E1.7, 2026-12-14). Kept so a checkout that ran it
+# never commits the secrets left there.
 deploy/cloud-box/state/
 .aider*
 
@@ -361,6 +363,16 @@ model-pricing/scripts/extract-cache/
 /tools/canaryprobe/
 # The AI Apps seam's SDK contract fixture generator (imports internal/obs).
 /tools/sdkverdictgen/
+# The daemon CPU harness: maintainer measurement tooling.
+/tools/daemoncpu/
+# Runtime protection for Node and Python apps: unpublished until the legal check is done.
+/sdk/typescript-app-guard/
+/docs/sdk/app-guard.md
+/sdk/python-app-guard/
+/docs/sdk/app-guard-python.md
+/examples/app-guard/
+# The assessment benchmark runner: lab measurement tooling, results not for quoting.
+/tools/assessbench/
 # Private CI + release pipelines. ci.yml stays (it is the public
 # contributor gate); ci-private.yml holds the five jobs whose inputs are
 # private-only paths.
@@ -371,6 +383,7 @@ model-pricing/scripts/extract-cache/
 /.github/workflows/website-deploy.yml
 /.github/workflows/org-postgres.yml
 /.github/workflows/agent-access-images.yml
+/.github/workflows/security-engines-publish.yml
 /scripts/agent-access-supply-chain-check.sh
 /tests/invariant/agent_access_supply_chain_test.go
 # The on-demand half of release.sh's green-before-tag check (P-229).

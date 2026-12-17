@@ -121,9 +121,23 @@ this process: https://.../trajectories?trace=...&service=...&model_calls=any`
 | AI gateway | `GatewayBaseURL(provider, upstream)`, `ResolveGateway(provider, GatewayOptions) (GatewayEndpoint, error)`, `GatewayEndpoint.HTTPClient(base)`, `GatewayEndpoint.APIKey()`, `GatewayKey()`; `GatewayTransport(base)` (an `http.RoundTripper` that sends `X-Superbased-User`, `X-Superbased-Service` (on the machine's app lane only), `X-SBO-Request-Id` and `traceparent`, and stamps the answer's request id), `GatewayHeaders(ctx)` (never the service), `GatewayHeadersFor(ctx, url)`, `StampGatewayRequestID`; refusals `*GatewayRefusalError`, `ParseGatewayRefusal`, `GatewayRefusalFromResponse`; see below |
 | Plan refusals | `*PlanRefusalError` (`ErrPlanRequired`, `ErrAllowanceExceeded`), `ParsePlanRefusal`; see below |
 | Logging | `SetLogger(*slog.Logger)` (default `slog.Default()`) |
+| Logs, exceptions, runtime metrics | the `apm` add-on: `apm.Handler(next, ...)`, `apm.WithName`, `apm.RecordPanic(ctx, v)`, `apm.RecordPanics(handler)`; options `Logs`, `Metrics` and the rest below |
 
 Go has no ambient context, so every call that reads the current span, trace
 or per-request identity takes a `context.Context`.
+
+Content (prompts, responses, tool arguments) is captured by default; `Mask`
+rewrites it before export and `CaptureContent` false drops it, from every
+exported span, another library's included. With content off, span errors go
+without their text too: an `exception` event keeps `exception.type` and
+`exception.escaped` and loses `exception.message` and
+`exception.stacktrace`; an ERROR status's description becomes the
+exception's type (else `error.type`, else empty), even one your code set;
+attributes holding error text, such as `error.message`, are dropped; and an
+experiment item's error is posted as the error's type (`*errors.errorString`,
+as OpenTelemetry names it), while the result's `Items` keep the message
+([details](https://superbased.app/docs/sdk/go#errors-with-content-off)).
+`Mask` and `MaxContentChars` never see exception text.
 
 ## Where `admit()` checks: the admission route
 
@@ -146,6 +160,17 @@ key, and `Init` returns an error with the next step. The route is logged once
 (`superbased: admission route in-sdk (sdk_file)`, then ` - policy v12` once a
 policy applies) and stamped on every verdict span (`sbo.admission.route`,
 `sbo.admission.route_source`, `sbo.admission.policy_version`).
+
+A machine whose Observer serves no admission check (started with
+`--no-dashboard`, or not running) is found out when `Init` asks the machine:
+it logs once `superbased: admission route edge asks this machine, but ...`
+with the fix, and while nothing answers there the `edge` route, and the
+machine half of `both`, makes no call. The verdict is allowed (denied with fail-closed),
+`degraded` is `admission-unavailable`, with no HTTP status, and the reason
+says why. Start Observer with its dashboard (`observer start`): `admit()`
+asks the machine again in the background, at most every 30 seconds and never
+on the call's path, and uses its check once it answers, so the app needs no
+restart. Or use the `org` route with an SDK key.
 
 `setup` binds the key it mints to your app, and writes `admission_route=in-sdk`,
 the organization's key pin (`policy_key_pin=`), its id (`org_id=`) and the app
@@ -312,6 +337,87 @@ environment name a command cannot take) and `sandbox_unsupported` (an older
 Observer). The token is only sent in the `Authorization` header and never
 appears in an error.
 
+## Logs, exceptions and runtime metrics
+
+The SDK can also send your app's own log records, the errors it logs and a
+small set of Go runtime metrics. All three are off until you turn them on,
+and they go only to your organization's gateway (destination `online` or
+`both`), never to the superbased app on your machine. The full rules are in
+[Logs, exceptions and runtime metrics](../../docs/sdk/logs-and-metrics.md).
+
+They come from a small add-on module, `apm`, so the core gains no
+dependency:
+
+```bash
+go get github.com/superbasedapp/observer/sdk/go/apm
+```
+
+```go
+import (
+	"log/slog"
+	"os"
+
+	superbased "github.com/superbasedapp/observer/sdk/go"
+	"github.com/superbasedapp/observer/sdk/go/apm"
+)
+
+settings, err := superbased.Init(ctx, superbased.Options{Logs: "trace", Metrics: "runtime"})
+// handle err, keep settings for Shutdown
+slog.SetDefault(slog.New(apm.Handler(slog.NewTextHandler(os.Stderr, nil))))
+```
+
+Wrap the handler your app writes with, here a text handler on stderr. Do not
+wrap `slog.Default().Handler()`: Go's default handler writes through the `log`
+package, which `slog.SetDefault` points back at the new handler, so the app
+would hang on its first log line. Given that handler, `apm.Handler` uses a
+text handler on stderr instead and says so in one line.
+
+Importing `apm` registers it with the core. Without it, `Init` sends traces
+only and `GetDiagnostics().Collectors` says `addon_missing` with the
+install command.
+
+- **Logs.** `apm.Handler` wraps your own `slog.Handler`. Your records still
+  go where they went; the ones the log mode selects also go to the gateway.
+  `apm.WithName("billing")` sets the logger name (the default is the service
+  name). A record logged inside a sampled span carries its trace and span.
+- **Errors.** An attribute whose value is an `error` gives the record
+  `exception.type` (the error's Go type) and `exception.message`; the code
+  location of the log call groups it.
+- **Panics.** Go has no hook for a panic nobody recovers. Call
+  `apm.RecordPanic(ctx, v)` with the value `recover` returned: it sends an
+  ERROR record with the panic's type, message and stack, grouped on the frame
+  that panicked. The stack's argument values are left out (`(...)`). With
+  `CaptureContent` off the message is not sent, and the stack never holds the
+  panic's value.
+- **Handler panics.** `net/http` recovers a handler's panic and closes the
+  connection, so the server span ends with no status and no route, as if the
+  request had succeeded. Wrap the handler inside the one that starts the
+  span, `otelhttp.NewHandler(apm.RecordPanics(mux), "server")`: a panic then
+  marks the span as an error, names it after the route the mux matched,
+  goes through `RecordPanic`, and panics again so `net/http` handles it as
+  before.
+- **Runtime metrics.** CPU time, resident memory (Linux), heap in use, the
+  memory limit (only when one is set with `GOMEMLIMIT` or
+  `debug.SetMemoryLimit`), goroutines, and GC count and pause, every
+  `MetricsInterval`. Numbers only: never the command line, the executable
+  path or the user.
+
+The add-on also routes OpenTelemetry Go's global logger and error handler to
+the SDK's own log lines (`superbased: otel: ...`) while logs are on, so a
+failed export cannot log, export and loop. It sends at most `LogRate`
+records a minute, keeping a fifth of the burst for ERROR and above (records
+below ERROR stop at that reserve), the same message once a minute (once per
+trace inside a sampled trace), at most 2,048 waiting, and one `superbased`
+warning a minute that names each cause of a drop.
+
+`GetDiagnostics()` shows `logs`, `metrics`, each collector's state
+(`on`, `off`, `addon_missing`, `not_online`, `signal_refused`, `paused`,
+`serverless_off`, `unavailable`), `logs_exported`, `logs_dropped` by reason
+and the failed exports. A key without the `logs` or `metrics` signal, or an
+organization that turned the signal off, is said once and sends nothing. When
+the logs reach their share of the monthly allowance the SDK pauses logs until
+the time the gateway gives, and traces keep flowing.
+
 ## Settings
 
 Every option resolves as: the `Options` field, then the `SUPERBASED_*`
@@ -344,6 +450,13 @@ set it with `superbased.Bool`, `Int` or `Float`.
 | `Quiet` | `SUPERBASED_QUIET` | on |
 | `Console` | `SUPERBASED_CONSOLE` | off |
 | `Exporter`, `Exporters`, `TracerProvider` | code only | the OTLP/HTTP exporter; the global provider |
+| `Logs` | `SUPERBASED_LOGS` | `off` (`errors`, `trace` or `all`; needs `apm`) |
+| `LogLevel` | `SUPERBASED_LOG_LEVEL` | the mode's floor (`errors` ERROR, `trace` INFO, `all` WARN); in `errors` it can only raise it |
+| `LogRate` | `SUPERBASED_LOG_RATE` | 100 records a minute, bursts to twice that |
+| `LogBodyMaxChars` | `SUPERBASED_LOG_BODY_MAX_CHARS` | 4096 (256 to 8000) |
+| `LogAttributes` | `SUPERBASED_LOG_ATTRIBUTES` | off (on: slog attributes, at most 32, each up to 512 characters; never with `CaptureContent` off) |
+| `Metrics` | `SUPERBASED_METRICS` | `off` (`runtime`; needs `apm`; off in serverless when set only by env) |
+| `MetricsInterval` | `SUPERBASED_METRICS_INTERVAL_MS` | 60 s (10 s to 10 minutes) |
 
 `Admit` also reads `SUPERBASED_ADMISSION_ENDPOINT` and
 `SUPERBASED_ADMISSION_FAIL_CLOSED`. `SUPERBASED_FIRST_TRACE_LINK=0` turns the
@@ -361,7 +474,51 @@ The tests read the shared contract files from `../contract`
 (`SUPERBASED_CONTRACT_DIR` overrides it); `TestEverySectionHasARunner` fails
 when the case file gains a section with no Go runner.
 
+The `apm` add-on is its own module, so `./...` above leaves it out:
+
+```bash
+cd sdk/go/apm
+go vet ./...
+go test -race ./...
+```
+
+`sdk/contract/collector-cases.json` is split between the two:
+`collectors_test.go` in each module runs the sections it owns, and
+`TestCollectorSectionsHaveGoRunners` fails when a section that names Go has
+no runner. `installweight_test.go` is the no-bloat gate: the core may not
+gain a module, a program that only calls `Init` stays under the size ceiling,
+and the add-on adds only modules on its allowed list and keeps the core's
+OpenTelemetry version.
+
 ## Changelog
+
+### 0.6.0
+
+- Span errors with content off. With `CaptureContent` false, exported spans
+  no longer carry error text, another library's spans included. An
+  `exception` event keeps `exception.type` and `exception.escaped` and loses
+  `exception.message` and `exception.stacktrace`. An ERROR status's
+  description becomes the exception's type (else `error.type`, else
+  empty), and that includes a description your own code set. Attributes
+  holding error text, such as `error.message`, are dropped. An experiment
+  item's error is posted as its type; the result's `Items` keep the
+  message. If you read status descriptions from exported spans with content
+  off, expect the type where the message was. With content on spans are
+  sent as before.
+- A span the content rules cannot process (one whose methods panic) is sent
+  without its content attributes and events, and with content off without
+  status text or error-text attributes, counted in `mask_errors`. Before,
+  the panic reached the code that ended the span.
+- Logs, logged errors, recovered panics and Go runtime metrics, sent to the
+  organization's gateway (`/v1/logs`, `/v1/metrics`). New options `Logs`,
+  `LogLevel`, `LogRate`, `LogBodyMaxChars`, `LogAttributes`, `Metrics`,
+  `MetricsInterval` and their `SUPERBASED_*` variables; all off by default.
+- The new add-on module `github.com/superbasedapp/observer/sdk/go/apm`
+  carries the `slog` handler, `RecordPanic` and runtime metrics. The core
+  gains no dependency. Use the add-on of the same release as the core: it
+  is tagged `sdk/go/apm/v<x.y.z>` beside `sdk/go/v<x.y.z>` and requires
+  that core.
+- `GetDiagnostics()` gains the collectors' states and counts.
 
 ### 0.2.0 (not yet published)
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -441,4 +442,26 @@ func (s *Store) moveProjectRows(ctx context.Context, fromID, toID int64, mark st
 		return ProjectMove{}, fmt.Errorf("store.MoveProjectRows: %w", err)
 	}
 	return m, nil
+}
+
+// WorktreeRootMovedTarget parses the target project id out of a
+// WorktreeRootMovedMark name. ok is false when name is not a mark or its id
+// does not parse.
+func WorktreeRootMovedTarget(name string) (id int64, ok bool) {
+	if !IsWorktreeRootMovedMark(name) {
+		return 0, false
+	}
+	rest := strings.TrimPrefix(name, worktreeRootMovedPrefix)
+	end := 0
+	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+		end++
+	}
+	if end == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(rest[:end], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }

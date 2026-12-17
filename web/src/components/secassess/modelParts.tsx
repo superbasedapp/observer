@@ -1,15 +1,30 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import clsx from "clsx";
 import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
 import type { Tone } from "@shared/lib/tone";
 import { Icon } from "@/components/primitives";
 import { writeClipboard } from "@/lib/clipboard";
+import { makerWords, type Maker, type MakerWords } from "@/lib/secAssessMaker";
 
 // modelParts holds the small pieces every part of the assessment model view
 // shares: the tone to text-colour table, the sub-heading and "the agent says"
 // tag, the sort button of a table header and the copy hook. The words of the
 // closed values (statuses, frameworks, kinds) are in lib/secAssessModel.
 // Presentational; nothing here reads the network.
+
+/** MakerContext carries who made the run being shown (secAssessMaker): the model view sets it once from the one closed value the server sends, and every part that words who did the work reads it, so no part asks which kind it is showing. An agent's run is the default. */
+const MakerContext = createContext<Maker>("agent");
+export const MakerProvider = MakerContext.Provider;
+
+/** useMaker is who made the run being shown. */
+export function useMaker(): Maker {
+  return useContext(MakerContext);
+}
+
+/** useMakerWords is the words of the maker of the run being shown. */
+export function useMakerWords(): MakerWords {
+  return makerWords(useContext(MakerContext));
+}
 
 /** TONE_TEXT is a tone's text colour, for a line that is not a pill. */
 export const TONE_TEXT: Readonly<Record<Tone, string>> = {
@@ -109,9 +124,11 @@ export function useSortFocus(sortToken: string): { ref: RefObject<HTMLDivElement
   return { ref, pressed };
 }
 
-/** AgentTag marks text as the agent's own claim. */
+/** AgentTag marks text as the agent's own claim. A run Observer made itself has no agent to say it, so no tag is shown. */
 export function AgentTag() {
-  return <span className="text-[10.5px] font-normal normal-case tracking-normal text-fg-3">the agent says</span>;
+  const tag = useMakerWords().tag;
+  if (tag === "") return null;
+  return <span className="text-[10.5px] font-normal normal-case tracking-normal text-fg-3">{tag}</span>;
 }
 
 /** AgentText is a block of text the agent wrote, shown as text. */

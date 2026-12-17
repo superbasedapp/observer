@@ -51,12 +51,12 @@ func TestSecurityAssessPlanCarriesTheDigestAndSettings(t *testing.T) {
 		t.Fatalf("threat model plan: ok %v digest %q", tm.OK, tm.PromptSHA256)
 	}
 	m := tm.Model
-	if m == nil || m.PromptVersion != "tm.7" || m.Frameworks != "stride" || m.MethodExtras != "abuse_cases" || m.Categories != "" ||
+	if m == nil || m.PromptVersion != "tm.8" || m.Frameworks != "stride" || m.MethodExtras != "abuse_cases" || m.Categories != "" ||
 		!m.SelfCheck || m.ImportMinBand != "medium" || m.FindingsCap != 50 || m.RerunDedup {
 		t.Fatalf("model block = %+v", m)
 	}
 	// The prompt follows the settings: STRIDE only, abuse cases but no tree.
-	for _, must := range []string{"schema observer.threatmodel.v1", "Prompt version: tm.7.", "SELF-CHECK", "an abuse_case on the five"} {
+	for _, must := range []string{"schema observer.threatmodel.v1", "Prompt version: tm.8.", "SELF-CHECK", "an abuse_case on the five"} {
 		if !strings.Contains(tm.Prompt, must) {
 			t.Errorf("the prompt lacks %q", must)
 		}
@@ -69,7 +69,7 @@ func TestSecurityAssessPlanCarriesTheDigestAndSettings(t *testing.T) {
 	// A pen test names its categories; a kind without a model has no block and
 	// still carries a digest.
 	pt := h.plan("")
-	if pt.Model == nil || pt.Model.PromptVersion != "pt.7" || pt.Model.Categories != "all" || pt.Model.Frameworks != "" || pt.PromptSHA256 == "" {
+	if pt.Model == nil || pt.Model.PromptVersion != "pt.9" || pt.Model.Categories != "all" || pt.Model.Frameworks != "" || pt.PromptSHA256 == "" {
 		t.Fatalf("pen test plan: %+v", pt.Model)
 	}
 	cs := h.planFor("cspm_readonly", "")
@@ -134,7 +134,7 @@ func TestSecurityAssessLaunchRecordsTheContract(t *testing.T) {
 		t.Fatalf("launch: %d %v", code, out)
 	}
 	run, ok := h.runs.Get(id)
-	if !ok || run.Contract != "pentest.v1" || run.PromptVersion != "pt.7" || run.Sets == nil || run.Sets.Categories != "auth_access" || run.Sets.Frameworks != "all" {
+	if !ok || run.Contract != "pentest.v1" || run.PromptVersion != "pt.9" || run.Sets == nil || run.Sets.Categories != "auth_access" || run.Sets.Frameworks != "all" {
 		t.Fatalf("run = %+v", run)
 	}
 	// The prompt the agent was handed carries the contract and the settings.

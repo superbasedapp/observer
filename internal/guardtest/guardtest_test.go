@@ -1,6 +1,7 @@
 package guardtest
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -45,7 +46,7 @@ func TestRunAnswersBothModes(t *testing.T) {
 	cfg := config.Default().Guard
 	cfg.Mode = "observe"
 	home := t.TempDir()
-	res, err := Run(cfg, home, nil, Command(base(), "git push --force origin main"))
+	res, err := Run(context.Background(), cfg, home, nil, Command(base(), "git push --force origin main"), Extras{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,7 @@ func TestRunAnswersBothModes(t *testing.T) {
 		t.Fatalf("mode = %q", res.Mode)
 	}
 
-	quiet, err := Run(cfg, home, nil, Command(base(), "ls -la"))
+	quiet, err := Run(context.Background(), cfg, home, nil, Command(base(), "ls -la"), Extras{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +74,7 @@ func TestRunAnswersBothModes(t *testing.T) {
 // the CLI answer with the same document.
 func TestReportJSONKeys(t *testing.T) {
 	cfg := config.Default().Guard
-	res, err := Run(cfg, t.TempDir(), nil, Command(base(), "git push --force origin main"))
+	res, err := Run(context.Background(), cfg, t.TempDir(), nil, Command(base(), "git push --force origin main"), Extras{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +118,7 @@ func TestCommandDialectOnWindows(t *testing.T) {
 			if tc.reasonContain == "" {
 				return
 			}
-			res, err := Run(config.Default().Guard, `C:\Users\developer`, nil, tc.ev)
+			res, err := Run(context.Background(), config.Default().Guard, `C:\Users\developer`, nil, tc.ev, Extras{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -133,5 +134,29 @@ func TestCommandDialectOnWindows(t *testing.T) {
 	}
 	if _, ok := ShellDialect("fish"); ok {
 		t.Error("ShellDialect(fish) accepted")
+	}
+}
+
+// TestRunExtras: the hook's pack rules and enrich step reach both engines,
+// so a dry run answers as the hook does (lane sec-install-gate item 3).
+func TestRunExtras(t *testing.T) {
+	rule := policy.Rule{
+		ID: "X-1", Category: policy.CategoryCodeSecurity, Severity: policy.SeverityHigh,
+		AppliesTo: []policy.EventKind{policy.KindShellExec},
+		Match: func(ctx *policy.MatchContext) (bool, string) {
+			return ctx.Event.Security != nil && ctx.Event.Security.Install == policy.InstallNearMiss, "near miss"
+		},
+		Observe: policy.DecisionAsk, Enforce: policy.DecisionAsk, Doc: "test row", Source: policy.SourcePackSecurity,
+	}
+	enrich := func(_ context.Context, ev *policy.Event) {
+		ev.Security = &policy.Security{Install: policy.InstallNearMiss}
+	}
+	cfg := config.Default().Guard
+	res, err := Run(context.Background(), cfg, t.TempDir(), nil, Command(base(), "npm install loadsh"), Extras{PackRules: []policy.Rule{rule}, Enrich: enrich})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Verdict.RuleID != "X-1" || res.EnforceVerdict.RuleID != "X-1" {
+		t.Errorf("verdicts %+v / %+v", res.Verdict, res.EnforceVerdict)
 	}
 }

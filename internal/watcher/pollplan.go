@@ -161,6 +161,11 @@ type pollFile struct {
 	steady bool
 	// listed is merge bookkeeping: present in the current cursor list.
 	listed bool
+	// atCursorAt is when the poller's latest check of this file found its
+	// size equal to its cursor offset (noteAtCursor); zero when the latest
+	// check found anything else, failed, or the cursor moved since. The
+	// safety-net scan reads it (atCursorSince).
+	atCursorAt time.Time
 }
 
 // pollRule is one row of the classification table, walked top-down; the
@@ -393,6 +398,7 @@ func (p *pollPlanner) merge(now time.Time, cursors []store.CursorEntry) {
 		case ok && f.hasCursor:
 			if f.offset != c.ByteOffset {
 				f.activeAt = now
+				f.atCursorAt = time.Time{}
 			}
 		case first:
 			if !ok {
@@ -433,6 +439,10 @@ func (p *pollPlanner) observe(path string, modTime time.Time, gone bool, now tim
 		return
 	}
 	f.fresh = false
+	// A new check supersedes the last one's at-cursor finding; the poller
+	// records it again (noteAtCursor) when this check found the file at
+	// its cursor.
+	f.atCursorAt = time.Time{}
 	if gone {
 		if f.discovered && !f.hasCursor {
 			delete(p.files, path)
@@ -449,6 +459,32 @@ func (p *pollPlanner) observe(path string, modTime time.Time, gone bool, now tim
 	if now.Sub(modTime) < p.tune.hotQuiet && modTime.After(f.activeAt) {
 		f.activeAt = modTime
 	}
+}
+
+// noteAtCursor records that the poller's check at now found path, a regular
+// file, with its size equal to offset, the cursor the planner loaded for it:
+// nothing past the cursor. It is called after observe for the same check.
+func (p *pollPlanner) noteAtCursor(path string, offset int64, now time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if f, ok := p.files[path]; ok && f.hasCursor && f.offset == offset {
+		f.atCursorAt = now
+	}
+}
+
+// atCursorSince reports whether the poller's latest check of path found it
+// at its cursor at or after since, with the cursor past 0 and not moved
+// since, on a file the poller does not re-parse on every check (steady). A
+// path the planner does not track, or whose latest check failed or found
+// anything else, answers false.
+func (p *pollPlanner) atCursorSince(path string, since time.Time) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f, ok := p.files[path]
+	if !ok || !f.hasCursor || f.offset <= 0 || f.steady || f.atCursorAt.IsZero() {
+		return false
+	}
+	return !f.atCursorAt.Before(since)
 }
 
 // markDiscovered records that the discovery pass ingested path, a session

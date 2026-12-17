@@ -15,10 +15,11 @@ import logging
 import os
 import stat
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-from . import _credfile, _http
+from . import _credfile, _http, _seam
 from ._config import DEFAULT_ENDPOINT, TRACES_PATH, Destination, Settings, parse_kv_list
 
 LOG = logging.getLogger("superbased_sdk")
@@ -33,6 +34,28 @@ DISCOVERY_PATH = "/api/sdk/destination"
 DISCOVERY_TIMEOUT = 0.5  # seconds, one attempt (contract section 4)
 ADMISSION_PATH = "/api/obs/admission/check"
 SDK_ADMIT_PATH = "/v1/sdk/admit"
+
+# This machine's admission check (admission-route-cases.json
+# machine_admission): what discovery gave, and the words when none answers.
+DISCOVERY_NOT_ASKED, DISCOVERY_REFUSED, DISCOVERY_FAILED, DISCOVERY_ANSWERED = "not_asked", "refused", "failed", "answered"
+MACHINE_REFUSED_WHY = "nothing answered at {node_url} (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)"
+MACHINE_UNAVAILABLE_WHY = "this machine serves no admission check ({detail})"
+MACHINE_REASON = "admission goes to this machine, but {why}"
+MACHINE_INIT_WARNING = (
+    "superbased: admission route {route} asks this machine, but {why}; admit() makes no check there and calls nothing. "
+    "Start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, "
+    "or use admission route org with an SDK key; see " + _seam.DOCS_ROUTE
+)
+MACHINE_ADMISSION_FIX = (
+    "start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, "
+    "or use admission route org with an SDK key"
+)
+MACHINE_RECOVERED = "superbased: this machine's admission check answers at {url}; admit() uses it from now on"
+# How long admit() waits before it asks discovery again while no admission
+# check answers on this machine (recheck_seconds). Read at each call, so tests
+# can shorten it.
+MACHINE_RECHECK_SECONDS = 30
+MACHINE_TRANSPORT_FIX = "nothing answered at this machine's admission check: start Observer with its dashboard (observer start); a node started with --no-dashboard serves none"
 
 # A warning the machine's discovery answer carried is relayed as
 # ``machine: <its text>`` (contract section 4: the SDK logs them once).
@@ -60,7 +83,11 @@ class Plan:
     admit_url: str = ""
     # This machine's admission check (loopback), whatever the destination:
     # where admit() goes when the org answers "admission off" under both.
+    # "" when none answers there; machine_admit_why then says why.
     machine_admit_url: str = ""
+    machine_admit_why: str = ""
+    # Re-asks the machine while machine_admit_why is set; None otherwise.
+    machine_recheck: Optional["MachineRecheck"] = field(default=None, repr=False, compare=False)
     degraded: str = ""  # what is missing for the chosen destination, "" when nothing
     warnings: Tuple[str, ...] = ()
     # The warnings above that the machine's discovery answer carried (each
@@ -122,6 +149,7 @@ class Plan:
 
 _cache_lock = threading.Lock()
 _cache: Dict[str, Tuple[Optional[Dict[str, Any]], str]] = {}
+_refused: Dict[str, bool] = {}  # discovery at the node URL was refused
 
 
 def discover(node_url: str, fetch: Optional[Callable[..., _http.Response]] = None) -> Tuple[Optional[Dict[str, Any]], str]:
@@ -134,6 +162,8 @@ def discover(node_url: str, fetch: Optional[Callable[..., _http.Response]] = Non
         out: Tuple[Optional[Dict[str, Any]], str] = (None, f"SUPERBASED_NODE_URL {node_url} is not a loopback address; destination discovery skipped")
     else:
         resp = (fetch or _http.request)("GET", _http.join(node_url, DISCOVERY_PATH), timeout=DISCOVERY_TIMEOUT)
+        with _cache_lock:
+            _refused[node_url] = bool(getattr(resp, "refused", False))
         if resp.status != 200:
             out = (None, f"machine destination discovery failed: {resp.describe()}")
         elif not isinstance(resp.body, dict) or resp.body.get("api_version") != 1:
@@ -145,9 +175,96 @@ def discover(node_url: str, fetch: Optional[Callable[..., _http.Response]] = Non
     return out
 
 
+def discovery_refused(node_url: str) -> bool:
+    """Whether the machine's discovery call at ``node_url`` was refused
+    (nothing listens there)."""
+    with _cache_lock:
+        return _refused.get(node_url, False)
+
+
+def machine_admission(node_url: str, outcome: str, local: Optional[Mapping[str, Any]]) -> Tuple[str, str]:
+    """This machine's admission check for what discovery gave (``outcome``,
+    and the answer's ``local`` object when it answered): (address, ""), or
+    ("", why nothing on the machine answers one). The admission check and
+    discovery are routes of the same local dashboard, so a refused discovery
+    means no admission check either. Rows, top-down: a loopback
+    admission_url; a non-blank admission_unavailable; refused; else the node
+    URL's route (an older, slow or unasked machine keeps the address the SDK
+    was given)."""
+    local = local or {}
+    if outcome == DISCOVERY_ANSWERED:
+        url = local.get("admission_url")
+        if isinstance(url, str) and url.strip() and _http.is_loopback_url(url.strip()):
+            return url.strip(), ""
+        detail = local.get("admission_unavailable")
+        if isinstance(detail, str) and detail.strip():
+            return "", MACHINE_UNAVAILABLE_WHY.replace("{detail}", detail.strip())
+    if outcome == DISCOVERY_REFUSED:
+        return "", MACHINE_REFUSED_WHY.replace("{node_url}", node_url.rstrip("/"))
+    return node_url.rstrip("/") + ADMISSION_PATH, ""
+
+
+class MachineRecheck:
+    """This machine's admission check when init found none there: admit()
+    asks discovery again in a background thread, at most once per
+    MACHINE_RECHECK_SECONDS and one ask at a time, and never waits for the
+    ask (admission-route-cases.json machine_admission). The answer goes
+    through machine_admission; an address it gives is used by every later
+    call."""
+
+    def __init__(self, node_url: str, why: str, fetch: Optional[Callable[..., _http.Response]] = None) -> None:
+        self._node_url = node_url
+        self._fetch = fetch
+        self._lock = threading.Lock()
+        self._url = ""
+        self._why = why
+        self._asked_at = time.monotonic()
+        self._asking = False
+
+    def current(self) -> Tuple[str, str]:
+        """(address, ""), or ("", why none answers)."""
+        with self._lock:
+            return self._url, self._why
+
+    def ask_when_due(self) -> None:
+        """Start a re-ask when there is no address, none is in flight and
+        MACHINE_RECHECK_SECONDS have passed since the last ask. Never waits."""
+        with self._lock:
+            if self._url or self._asking or time.monotonic() - self._asked_at < MACHINE_RECHECK_SECONDS:
+                return
+            self._asking, self._asked_at = True, time.monotonic()
+            try:
+                threading.Thread(target=self._ask, name="superbased-machine-recheck", daemon=True).start()
+            except Exception:  # noqa: BLE001 - no thread: the next call asks again when due
+                self._asking = False
+
+    def _ask(self) -> None:
+        url = why = ""
+        try:
+            with _cache_lock:  # ask the machine, not the cache
+                _cache.pop(self._node_url, None)
+                _refused.pop(self._node_url, None)
+            found, _ = discover(self._node_url, self._fetch)
+            if found is not None:
+                outcome = DISCOVERY_ANSWERED
+            else:
+                outcome = DISCOVERY_REFUSED if discovery_refused(self._node_url) else DISCOVERY_FAILED
+            local = found.get("local") if found is not None else None
+            url, why = machine_admission(self._node_url, outcome, local if isinstance(local, dict) else None)
+            if url:
+                LOG.info(MACHINE_RECOVERED.replace("{url}", url))  # before any call can use it
+        except Exception:  # noqa: BLE001 - never into the app: the old answer stays
+            url = why = ""
+        with self._lock:
+            self._asking = False
+            if url or why:
+                self._url, self._why = url, why
+
+
 def reset_cache() -> None:
     with _cache_lock:
         _cache.clear()
+        _refused.clear()
 
 
 # --- credential file ---------------------------------------------------------------
@@ -321,7 +438,7 @@ def resolve(
         if rec.state == _credfile.VALID and rec.destination:
             dest, source = rec.destination, "sdk_file"
 
-    node_url = settings.node_url.rstrip("/") or DEFAULT_NODE_URL
+    node_url = _http.machine_address(settings.node_url.rstrip("/") or DEFAULT_NODE_URL)
     gateway = _first(settings.org_url)
     key, key_source = "", ""
     dashboard = ""
@@ -338,10 +455,15 @@ def resolve(
         or (dest in (LOCAL, BOTH) and not _local_endpoint_named(explicit_endpoint, env, dest))
     )
     found: Optional[Dict[str, Any]] = None
+    outcome = DISCOVERY_NOT_ASKED
     if need_machine and settings.discover:
         found, err = discover(node_url, fetch)
         if err:
             notes.append(err)
+        if found is not None:
+            outcome = DISCOVERY_ANSWERED
+        else:
+            outcome = DISCOVERY_REFUSED if discovery_refused(node_url) else DISCOVERY_FAILED
     signed_in: Optional[bool] = None
     local_info: Mapping[str, Any] = {}
     if found is not None:
@@ -423,6 +545,7 @@ def resolve(
     timeout = settings.export_timeout
     if dest in (LOCAL, BOTH):
         endpoint, named = _local_endpoint(explicit_endpoint, env, dest, local_info)
+        endpoint = _http.machine_address(endpoint)  # never localhost (contract machine_address)
         hdrs: Dict[str, str] = {}
         if dest == LOCAL:
             for name in _LOCAL_HEADER_ENVS:
@@ -448,7 +571,7 @@ def resolve(
         hdrs["Authorization"] = "Bearer " + key
         exporters.append(Destination(gateway.rstrip("/") + TRACES_PATH, tuple(sorted(hdrs.items())), timeout, name=ONLINE))
 
-    machine_admit_url = str(local_info.get("admission_url") or "") or node_url + ADMISSION_PATH
+    machine_admit_url, machine_admit_why = machine_admission(node_url, outcome, local_info)
     if dest in (ONLINE, BOTH) and online_ready:
         admit_url = gateway.rstrip("/") + SDK_ADMIT_PATH
     else:
@@ -462,6 +585,8 @@ def resolve(
         online_ready=online_ready,
         admit_url=admit_url,
         machine_admit_url=machine_admit_url,
+        machine_admit_why=machine_admit_why,
+        machine_recheck=MachineRecheck(node_url, machine_admit_why, fetch) if machine_admit_why else None,
         degraded=degraded,
         warnings=tuple(warnings),
         machine_warnings=tuple(machine_warnings),

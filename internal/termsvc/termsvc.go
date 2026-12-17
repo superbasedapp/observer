@@ -360,6 +360,28 @@ type PrepareRequest struct {
 	// (FreshRequest.MaskWorkspaceSecrets). A backend that cannot refuses the
 	// launch; check the backend's CanMaskWorkspaceSecrets first. Additive.
 	MaskWorkspaceSecrets bool
+	// Record is FreshRequest.Record, carried to the Sandboxer. Additive.
+	Record *RecordSpec
+	// NarrowTier is FreshRequest.NarrowTier, carried to the Sandboxer. Additive.
+	NarrowTier string
+}
+
+// RecordSpec is the plain-data request to record a box's loopback traffic
+// (lane A3; the sandbox package's RecordRequest, flattened so termsvc imports
+// no sandbox package). File and LogFile are absolute paths in a folder outside
+// every mount of the box; the holder creates both and neither may exist.
+type RecordSpec struct {
+	// Run is the id every line of the recording names (the assessment run's).
+	Run string
+	// File is the recording (hash-chained JSON lines).
+	File string
+	// LogFile is the holder's own stderr, kept next to the recording.
+	LogFile string
+	// Ports are the TCP ports of the app under test; every other port is
+	// dropped by the kernel filter at once.
+	Ports []int
+	// CapBytes is the recording's size cap; 0 means the default (32 MiB).
+	CapBytes int64
 }
 
 // PrepareResult is what a successful Sandboxer.Prepare returns.
@@ -790,6 +812,23 @@ type FreshRequest struct {
 	// launch, so a caller checks it first and falls back to a warning.
 	// Ignored when Sandbox is false. Additive.
 	MaskWorkspaceSecrets bool
+	// Record asks for the box to be built inside a network space the daemon
+	// owns, with a passive recorder of the app's loopback traffic in it that
+	// the box cannot reach (lane A3 of the security gap closure plan; see
+	// RecordSpec). Server-decided only, like MaskWorkspaceSecrets; nil is a
+	// launch exactly as before. A backend that cannot record, or a tier that
+	// shares the host's network, refuses the launch with a plain reason.
+	// Ignored when Sandbox is false. Additive.
+	Record *RecordSpec
+	// NarrowTier asks the sandbox to start this one run's box on a tighter
+	// network tier than the machine's setting and leave the setting as it is
+	// (security assessments, F8). The closed value is "proxy_only" and it can
+	// only narrow internet: any other value, or the same value on another
+	// machine tier, is refused (sandbox.NarrowedEgress). A backend whose registry
+	// row has no CanNarrowTierPerRun refuses the launch, never starts it on the
+	// wider tier. Server-decided only (no client body field sets it); "" is a
+	// launch exactly as before. Ignored when Sandbox is false. Additive.
+	NarrowTier string
 	// Origin is who started the run (lane cli-2, migration 220), recorded
 	// on its terminal_run row. The zero value records nothing. Additive.
 	Origin termrun.Origin
@@ -1007,6 +1046,8 @@ func (s *Service) prepareSandbox(ctx context.Context, req FreshRequest, tool, va
 		SignInAsk:       req.SignInAsk,
 		// The per-launch workspace secret mask (bwrap only; others refuse).
 		MaskWorkspaceSecrets: req.MaskWorkspaceSecrets,
+		Record:               req.Record,
+		NarrowTier:           req.NarrowTier,
 		// SBXD-5: where a hosted row clones a clone-remote URL.
 		WorkspaceCloneWhere: req.WorkspaceCloneWhere,
 		SandboxProfile:      req.SandboxProfile,

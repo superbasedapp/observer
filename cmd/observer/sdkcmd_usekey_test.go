@@ -195,7 +195,7 @@ func TestSDKSignInRefusalNamesUseKey(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no SDK key file on windows")
 	}
-	_, err := sdkSignIn(context.Background(), sdkcredsvc.Service{Dir: filepath.Join(t.TempDir(), "sdk")}, notSupportedMinter{})
+	_, err := sdkSignIn(context.Background(), sdkcredsvc.Service{Dir: filepath.Join(t.TempDir(), "sdk")}, notSupportedMinter{}, sdkcredsvc.SignInRequest{}, sdkcredsvc.OrgDashboard{})
 	if err == nil {
 		t.Fatal("sign-in succeeded")
 	}

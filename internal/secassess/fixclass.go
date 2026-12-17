@@ -1,6 +1,10 @@
 package secassess
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/secassess/standards"
+)
 
 // The weakness class of an assessment item, in Observer's own words, for the
 // fix task (plan section 4, W6b; decision D24). Two seams share this table:
@@ -60,16 +64,38 @@ func strideByLetter(letter string) (StrideCategory, bool) {
 }
 
 // aiClassByCategory names an AI-framework category ("LLM01", "asi04"): the
-// framework's name and the bare category id (the published lists are not
-// typed in, so the category has no name here).
-func aiClassByCategory(cat string) (FixClass, bool) {
+// framework's name and the category. For the OWASP LLM list the category is
+// shown with its year and OWASP's name under the edition ("LLM03:2026 Excessive
+// Agency"); edition is the year the category's numbering belongs to ("" reads as
+// 2025, the edition of every run made before the stamp). The agentic list's
+// ids carry no name here (the list is not typed in).
+func aiClassByCategory(cat, edition string) (FixClass, bool) {
 	up := strings.ToUpper(cat)
 	for _, f := range AIFrameworks {
-		if ValidAICategory(f.ID, up) {
-			return FixClass{Name: f.Name + ", category " + up}, true
+		if !ValidAICategory(f.ID, up) {
+			continue
 		}
+		if f.ID == FrameworkOWASPLLM {
+			return FixClass{Name: f.Name + ", " + standards.LLMLabelName(edition, up)}, true
+		}
+		return FixClass{Name: f.Name + ", category " + up}, true
 	}
 	return FixClass{}, false
+}
+
+// aiClassBySuffix resolves the suffix form of an AI category: "llm03" (an
+// OWASP LLM id of the 2025 list, the form every derivation wrote before the
+// edition stamp), "llm03-2026" (the id with its edition, written for any other
+// edition) or "asi04". An edition this build does not know is not resolved.
+func aiClassBySuffix(rest string) (FixClass, bool) {
+	cat, year, hasYear := strings.Cut(rest, "-")
+	if !hasYear {
+		return aiClassByCategory(cat, "")
+	}
+	if standards.ResolveLLMEdition(year) != year {
+		return FixClass{}, false
+	}
+	return aiClassByCategory(cat, year)
 }
 
 // fixSuffixRules is the table of the rule-id suffix forms a derivation writes
@@ -107,7 +133,7 @@ var fixSuffixRules = []struct {
 		}
 		return FixClass{Name: "WSTG " + c.ID + ", " + c.Title, Question: c.Intent}, true
 	}},
-	{"", aiClassByCategory},
+	{"", aiClassBySuffix},
 }
 
 // FixClassOfSuffix resolves the suffix of a derived rule id (the part after the

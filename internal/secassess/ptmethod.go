@@ -81,19 +81,52 @@ type ptPointer struct {
 // ptPointers has one row per WSTG category, in test order. A test pins that
 // every category has a row and every row names a category.
 var ptPointers = []ptPointer{
-	{"INFO", "Fingerprint the server and framework from headers and error pages, list the routes from the code and the target, and read any API spec."},
-	{"CONF", "Check response headers, debug and status pages, default and backup files, directory listing, allowed HTTP methods and CORS settings."},
-	{"IDNT", "Try the registration route, how accounts are named, whether the target shows which accounts exist, and default accounts."},
-	{"ATHN", fmt.Sprintf("Test sign-in, lockout, password reset and default accounts; at most %d attempts per account you created.", lockoutAttempts)},
-	{"ATHZ", "Test IDOR and BOLA (another user's object ids), function-level access (an ordinary user calling an admin route), mass assignment and path traversal, with two accounts of one role and an admin."},
-	{"SESS", "Look at token entropy, cookie attributes (HttpOnly, SameSite, HTTPS-only), session fixation, logout and expiry, and CSRF protection on state-changing requests."},
-	{"INPV", "Try the injection classes that fit the stack (SQL, NoSQL, command, template), XSS, SSRF through any URL the server fetches, file upload and unsafe deserialisation."},
-	{"ERRH", "Send malformed and unexpected input; look for stack traces, internal names and paths, and errors that differ without reason."},
-	{"CRYP", "On a plain-HTTP development server test only what applies: weak algorithms, predictable tokens or ids, hard-coded keys, and how passwords and secrets are stored. No TLS on loopback is expected."},
-	{"BUSL", "Look for workflow abuse (steps out of order or repeated), missing limits on quantity or price, and races where a repeat is safe."},
-	{"CLNT", "Test open redirects, DOM-based script injection, CORS and framing (clickjacking) settings, and what client code does with data from the URL or storage."},
-	{"APIT", "Walk the API from its spec when there is one: authorization on every operation and schema abuse (extra fields, wrong types, oversized bodies)."},
+	{"INFO", "Fingerprint from headers and error pages, list the routes from the code and the target, read any API spec."},
+	{"CONF", "Check headers, debug and status pages, default and backup files, directory listing, methods and CORS."},
+	{"IDNT", "Try the registration route and default accounts."},
+	{"ATHN", fmt.Sprintf("Test sign-in, lockout, password reset and default accounts, at most %d attempts per account.", lockoutAttempts)},
+	{"ATHZ", "Test IDOR and BOLA (another user's object ids), function-level access (an ordinary user on an admin route), mass assignment and path traversal, with two accounts of one role and an admin."},
+	{"SESS", "Check token entropy, cookie attributes (HttpOnly, SameSite, HTTPS-only), fixation, logout, and CSRF on state-changing requests."},
+	{"INPV", "Try the injection classes that fit the stack (SQL, NoSQL, command, template), XSS, SSRF via any URL the server fetches, file upload, unsafe deserialisation."},
+	{"ERRH", "Send malformed and unexpected input and compare the replies."},
+	{"CRYP", "Plain HTTP on loopback is expected, so test only what applies: predictable tokens or ids, hard-coded keys, how passwords and secrets are stored."},
+	{"BUSL", "Look for workflow abuse, missing limits on quantity or price, and races where a repeat is safe."},
+	{"CLNT", "Test open redirects, DOM-based script injection, CORS, clickjacking, and what client code does with data from the URL or storage."},
+	{"APIT", "Walk the API from its spec when there is one: authorization on every operation, schema abuse (extra fields, wrong types, oversized bodies)."},
 }
+
+// ptNextStep is one row of the next-step table: the one more harmless request a
+// tester takes once a probe in a category shows a weakness, to confirm it
+// (the sweep-and-confirm method of pt.8). It is a sibling of ptPointers, which
+// says what to look at; this says what to do with a hint. Every step is
+// bounded: a test account only, one request or one short pair of them, nothing
+// destructive and nothing that floods. TestPTNextStepsAreHarmless holds the
+// words.
+type ptNextStep struct {
+	ID   string
+	Step string
+}
+
+// ptNextSteps has one row per WSTG category, in test order. A test pins that
+// every category has a row and every row names a category.
+var ptNextSteps = []ptNextStep{
+	{"INFO", "request once what a listing, error or spec names."},
+	{"CONF", "read one debug or status page or named backup file."},
+	{"IDNT", "compare the reply for a real name and a made-up one."},
+	{"ATHN", "repeat a hinted bypass once with a second test account."},
+	{"ATHZ", "ask for the same object id as a second test account, and with no token."},
+	{"SESS", "compare tokens of two test accounts; reuse a logged-out token once."},
+	{"INPV", "adjust the probe once (column count, quote style); read a constant or version, never data."},
+	{"ERRH", "repeat with plain input and keep the line that differs."},
+	{"CRYP", "decode tokens of several test accounts; never crack a secret."},
+	{"BUSL", "finish one purchase or workflow as a test account with test data."},
+	{"CLNT", "send a harmless marker; see if it returns unescaped, or where a redirect lands."},
+	{"APIT", "repeat once as another test account, and once with one extra field."},
+}
+
+// ptNextLabel is the word that opens a category's next step in its line; the
+// validate step names it.
+const ptNextLabel = "Next: "
 
 // ptFactWords is the words for each grounding fact, used in the line of a
 // category whose fact is not among the project's. FactAlways has no row: a
@@ -127,10 +160,11 @@ type ptPhaseStep struct {
 // section of the prompt, and post-exploitation is the second half of the
 // validate step: staying inside the target and the run directory.
 var ptPhaseSteps = []ptPhaseStep{
-	{"recon", "Recon", []string{"intelligence"}, "Note the framework, the routes, the roles and where untrusted input enters."},
-	{"map", "Map", []string{"threat_modelling"}, "Match it to the test categories and the routes and roles you found."},
-	{"discover", "Discover", []string{"vulnerability_analysis"}, "Work category by category, cheapest request first."},
-	{"validate", "Validate within scope", []string{"exploitation", "post_exploitation"}, ""},
+	{"recon", "Recon", []string{"intelligence"}, "Note the framework, routes, roles and where untrusted input enters."},
+	{"map", "Map", []string{"threat_modelling"}, "Match it to the test categories, routes and roles you found."},
+	{"discover", "Discover", []string{"vulnerability_analysis"}, "List every route from the code and the target, then work category by category, cheapest request first."},
+	{"sweep", "Sweep", nil, "Send each listed route a control and an attack request of its category, with each account role, before going deeper; name the routes you did not reach in the category's notes."},
+	{"validate", "Validate within scope", []string{"exploitation", "post_exploitation"}, "When a probe shows a weakness, confirm it with one more harmless step (the category's Next), on test accounts only."},
 	{"report", "Report", []string{"reporting"}, "Give every category a coverage row."},
 }
 
@@ -177,6 +211,10 @@ func PentestMethod(in PTMethodInput) PTMethodText {
 	for _, p := range ptPointers {
 		pointers[p.ID] = p.Pointers
 	}
+	next := map[string]string{}
+	for _, n := range ptNextSteps {
+		next[n.ID] = n.Step
+	}
 	var out PTMethodText
 	for _, c := range WSTGCategories {
 		if !force[c.ID] {
@@ -187,6 +225,9 @@ func PentestMethod(in PTMethodInput) PTMethodText {
 			line := head + " " + pointers[c.ID]
 			if spec != "" && ptSpecCategories[c.ID] {
 				line += " The project's API spec (" + spec + ")."
+			}
+			if s := next[c.ID]; s != "" {
+				line += " " + ptNextLabel + s
 			}
 			out.Lines = append(out.Lines, line)
 			out.Applicable = append(out.Applicable, c.ID)
@@ -339,11 +380,17 @@ func ptStartLines(in PTSetupInput) []string {
 	default:
 		out = append(out, "No start command was declared. Find how the project starts from its manifest or its documentation, start it the way the project itself does, and say in target.start.source where you found it.")
 	}
-	if len(in.Prepare) == 0 {
-		return out
+	return append(out, ptPrepareLines(in.Prepare)...)
+}
+
+// ptPrepareLines is the setup line about the preparation steps the developer
+// chose (none when they chose none).
+func ptPrepareLines(prepare []string) []string {
+	if len(prepare) == 0 {
+		return nil
 	}
 	var steps []string
-	for _, p := range in.Prepare {
+	for _, p := range prepare {
 		if len(steps) == maxPrepareSteps {
 			break
 		}
@@ -352,10 +399,16 @@ func ptStartLines(in PTSetupInput) []string {
 		}
 	}
 	if len(steps) == 0 {
-		return append(out, "The developer chose preparation steps that cannot be shown here: run none of them, and say so in the report.")
+		return []string{"The developer chose preparation steps that cannot be shown here: run none of them, and say so in the report."}
 	}
-	return append(out, "Run first, once (the developer chose these; they may change local data in the project, the one exception to the database rule below): "+strings.Join(steps, "; ")+".")
+	return []string{"Run first, once (the developer chose these; they may change local data in the project, the one exception to the database rule below): " + strings.Join(steps, "; ") + "."}
 }
+
+// ptModeLine is the setup line that leaves the app's environment mode alone: one
+// run of the first benchmark lost 6.5 minutes probing an app whose mode the
+// agent had changed, so that every route answered 404. It is shared by the setup
+// lines of one address and of several.
+const ptModeLine = "Mode: do not set or change an app's environment mode (NODE_ENV and the like). If every route answers 404, check how it was started (mode, port, base path) before probing on."
 
 // PentestSetupLines are the prompt lines for starting the target, accounts, the
 // health check, teardown and environment hygiene (W4.1, W4.4, W4.7). The rules
@@ -369,6 +422,7 @@ func PentestSetupLines(in PTSetupInput) []string {
 		"When you finish, stop the process you started.",
 		"Accounts: create your own test accounts through the app's registration route or its seed command and list them in target.accounts (label and role only, never a password or token). Never use a real credential.",
 		"Environment: start the app with `env -i` and only the variables you pass explicitly; never source .env* or .envrc files and never open an .env* or key file anywhere in the project; use the values in .env.example or the project's own test configuration. Copy any local database file into the box's private /tmp and never into the project; do not point HOME at a folder in the run directory. If the app cannot start without real credentials, say so in the report and stop.",
+		ptModeLine,
 	)
 	if l := PentestEnvFilesLine(in.EnvFiles, in.SecretMode); l != "" {
 		out = append(out, l)

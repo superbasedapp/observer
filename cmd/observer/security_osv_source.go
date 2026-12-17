@@ -379,8 +379,9 @@ func runDBImport(ctx context.Context, w io.Writer, e *depsScanEnv, dir string) e
 	fi, err := os.Stat(filepath.Join(abs, string(content.OSVExport)))
 	hasOSV := err == nil && fi.IsDir()
 	hasExploit := exploitImportPresent(abs)
-	if !hasOSV && !hasExploit {
-		return fmt.Errorf("%s has no %s directory (the layout is <dir>/%s/manifest.json and its artifacts; <dir>/%s/ and <dir>/%s/ carry the exploit data)", abs, content.OSVExport, content.OSVExport, content.KEV, content.EPSS)
+	hasAffected := affectedImportPresent(abs)
+	if !hasOSV && !hasExploit && !hasAffected {
+		return fmt.Errorf("%s has no %s directory (the layout is <dir>/%s/manifest.json and its artifacts; <dir>/%s/ and <dir>/%s/ carry the exploit data, <dir>/%s/ the function lists)", abs, content.OSVExport, content.OSVExport, content.KEV, content.EPSS, content.AffectedFunctions)
 	}
 	if hasOSV {
 		res, err := e.importOSVSet(ctx, abs)
@@ -402,6 +403,10 @@ func runDBImport(ctx context.Context, w io.Writer, e *depsScanEnv, dir string) e
 	// its directory is present, verified as the feed's are.
 	if hasExploit {
 		writeExploitRefresh(w, e.importExploitSets(ctx, abs, time.Now()))
+	}
+	// The function lists (security.affected_functions), when present.
+	if hasAffected {
+		e.importAffectedSet(ctx, w, abs)
 	}
 	if !hasOSV {
 		return nil

@@ -646,6 +646,7 @@ final class Experiments {
         Spans.setOutput(sp, res.output);
       } catch (Exception e) {
         res.error = Util.head(e.getClass().getSimpleName() + ": " + e.getMessage(), 500);
+        res.errorType = e.getClass().getSimpleName().isEmpty() ? e.getClass().getName() : e.getClass().getSimpleName();
         try {
           sp.recordException(e);
           sp.setStatus(StatusCode.ERROR, res.error);
@@ -677,7 +678,9 @@ final class Experiments {
       row.put("trace_id", res.traceId);
     }
     if (!res.error.isEmpty()) {
-      row.put("error", res.error);
+      // With captureContent off the server gets the error's type alone; the
+      // caller's result keeps all of it.
+      row.put("error", Superbased.captureContent() ? res.error : res.errorType);
     } else if (Superbased.captureContent() && res.output != null) {
       row.put("output", res.output instanceof String ? res.output : Json.write(res.output));
     }

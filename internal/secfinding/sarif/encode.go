@@ -204,6 +204,7 @@ type outText struct {
 type outRule struct {
 	ID               string         `json:"id"`
 	ShortDescription outText        `json:"shortDescription"`
+	HelpURI          string         `json:"helpUri,omitempty"`
 	Properties       map[string]any `json:"properties,omitempty"`
 }
 
@@ -262,7 +263,7 @@ func Encode(findings []secfinding.Finding, tool ToolInfo) ([]byte, error) {
 		}
 		if _, ok := rules[id]; !ok {
 			rules[id] = outRule{
-				ID: id, ShortDescription: outText{Text: firstNonEmpty(f.Message, id)},
+				ID: id, ShortDescription: outText{Text: firstNonEmpty(f.Message, id)}, HelpURI: f.References.HelpURL,
 				Properties: map[string]any{"security-severity": securitySeverity(f.Severity), "tags": []string{"security", string(f.Category)}},
 			}
 		}

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/dashauth"
 	"github.com/marmutapp/superbased-observer/internal/planlimits"
 )
 
@@ -33,7 +34,10 @@ const planForwardTimeout = 400 * time.Millisecond
 // planForwardClient is swapped by tests.
 var planForwardClient = &http.Client{Timeout: planForwardTimeout}
 
-func forwardPlanStatusLine(ctx context.Context, base, dbDir string, raw []byte, now time.Time) {
+// forwardPlanStatusLine forwards the payload's plan readings to the daemon
+// at base when they changed, sending dashToken (the dashboard client token,
+// "" = none; security ledger PSA-1).
+func forwardPlanStatusLine(ctx context.Context, base, dbDir string, raw []byte, now time.Time, dashToken string) {
 	if len(raw) == 0 || base == "" || dbDir == "" {
 		return
 	}
@@ -60,6 +64,9 @@ func forwardPlanStatusLine(ctx context.Context, base, dbDir string, raw []byte, 
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if dashToken != "" {
+		req.Header.Set(dashauth.HeaderName, dashToken)
+	}
 	resp, err := planForwardClient.Do(req)
 	if err != nil {
 		return

@@ -77,7 +77,7 @@ func TestRenderExportJSONThreatModel(t *testing.T) {
 	if !reflect.DeepEqual(&tm, res.TM) {
 		t.Errorf("the model decoded from the export differs from the checked model:\n got %+v\nwant %+v", tm, *res.TM)
 	}
-	want := []string{"anyway", "contract", "kind", "model", "note", "redaction", "run_id", "schema", "source_sha", "validated_at", "validation"}
+	want := []string{"anyway", "contract", "kind", "model", "note", "owasp_llm_edition", "redaction", "run_id", "schema", "source_sha", "validated_at", "validation"}
 	if got := exKeys(t, b); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("keys = %v, want %v", got, want)
 	}

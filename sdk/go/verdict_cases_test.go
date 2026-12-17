@@ -450,6 +450,23 @@ func TestAdmitRouteNoneMakesNoCall(t *testing.T) {
 	}
 }
 
+// A check that did not run is easy to notice (review AE-6): one warning for
+// the cause, and every call counted.
+func TestAdmitRouteNoneWarnsOnceAndCounts(t *testing.T) {
+	lc := setup(t)
+	for i := 0; i < 3; i++ {
+		Admit(context.Background(), "hello", AdmitOptions{})
+	}
+	lines := lc.warnings("admit()")
+	if len(lines) != 1 || !strings.Contains(lines[0], DegradedRouteNotConfigured) || !strings.Contains(lines[0], "no admission route is set") {
+		t.Fatalf("warnings %q", lines)
+	}
+	d := GetDiagnostics()
+	if d.AdmissionDegraded != 3 || !strings.Contains(d.AdmissionLastError, "no admission route is set") {
+		t.Fatalf("counted %d, last %q", d.AdmissionDegraded, d.AdmissionLastError)
+	}
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

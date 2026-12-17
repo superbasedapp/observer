@@ -54,6 +54,9 @@ func TestInstallGateDecisionTable(t *testing.T) {
 		{"provenance regressed, not checked S-757", policy.KindShellExec, depsSec(prov(policy.InstallNotChecked, policy.InstallProvenanceRegressed)), "S-757", policy.DecisionFlag, policy.DecisionFlag},
 		{"provenance regressed under malicious S-741", policy.KindShellExec, depsSec(prov(policy.InstallMalicious, policy.InstallProvenanceRegressed)), "S-741", policy.DecisionAsk, policy.DecisionDeny},
 		{"provenance present", policy.KindShellExec, depsSec(prov(policy.InstallKnownGood, policy.InstallProvenancePresent)), "", policy.DecisionAllow, policy.DecisionAllow},
+		{"provenance verified", policy.KindShellExec, depsSec(prov(policy.InstallKnownGood, policy.InstallProvenanceVerified)), "", policy.DecisionAllow, policy.DecisionAllow},
+		{"provenance mismatch S-758", policy.KindShellExec, depsSec(prov(policy.InstallKnownGood, policy.InstallProvenanceMismatch)), "S-758", policy.DecisionFlag, policy.DecisionFlag},
+		{"provenance mismatch under malicious S-741", policy.KindShellExec, depsSec(prov(policy.InstallMalicious, policy.InstallProvenanceMismatch)), "S-741", policy.DecisionAsk, policy.DecisionDeny},
 		{"provenance absent", policy.KindShellExec, depsSec(prov(policy.InstallKnownGood, policy.InstallProvenanceAbsent)), "", policy.DecisionAllow, policy.DecisionAllow},
 		{"provenance unknown", policy.KindShellExec, depsSec(prov(policy.InstallKnownGood, policy.InstallProvenanceUnknown)), "", policy.DecisionAllow, policy.DecisionAllow},
 		{"provenance regressed in a manifest edit", policy.KindFileAccess, func() *policy.Security {

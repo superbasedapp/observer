@@ -73,7 +73,10 @@ import (
 // 2026-10-24, 87 GB of archived 1,127-row session_loc prefixes). Once every row
 // of a recompute is delivered the family commits, its delivered set is
 // dropped, and it goes quiet until its probe changes or the freshness floor
-// starts a new cycle.
+// starts a new cycle. A family in snapHeldFamilies keeps the delivered set
+// across cycles instead (snapEntry.held), so its next cycle ships only the
+// rows that changed; snapHeldMaxAge, a restart and a new enrolment bound
+// how long that memory is trusted.
 //
 // Why per natural key and not an offset: the org server applies every snapshot
 // family as a per-row upsert by the row's natural key (internal/orgserver/
@@ -250,6 +253,47 @@ var snapProbes = map[snapFamily]func(*Store, context.Context) (string, error){
 	snapFamSecurityChangeRecords: (*Store).probeSecChangeRecords,
 }
 
+// snapHeldFamilies are the families whose delivered rows the gate remembers
+// ACROSS cycles (snapEntry.held), not only within one: the big windowed
+// families of the process, cache and line-of-code wires (lane node-cpu-2,
+// 2026-12-16). On a busy node each holds thousands of rows, far more than
+// one push carries, so every cycle paged through the whole window again:
+// the family stayed open, was re-read and re-digested on every push tick
+// (15 to 120 s), and re-sent rows the server already held, which on the
+// operator's node kept the push select at 12 to 30% of the daemon's CPU.
+// With the memory a cycle ships only the rows that changed, closes in one
+// page, and the family is read again only when its probe moves (at most
+// every snapshot interval) or the freshness floor comes round.
+//
+// A family belongs here only when no org read windows on its rows'
+// pushed_at (the server's receive stamp, refreshed only by a re-send):
+// those (the advisor, codeintel, session quality, verbosity, hook activity
+// and commit ownership wires) keep today's full re-send per cycle, and so
+// do the security wires, whose server retention keeps a finding while its
+// pushed_at is recent. Every family here is a per-row upsert on the server
+// (orgsnapkeys.go) whose rollups window on the rows' own times.
+var snapHeldFamilies = map[snapFamily]bool{
+	snapFamSessionProcess:        true,
+	snapFamSessionProcessCapture: true,
+	snapFamSessionCacheEvents:    true,
+	snapFamSessionCache:          true,
+	snapFamSessionLOC:            true,
+	snapFamLOCDays:               true,
+}
+
+// snapHeldMaxAge is how long a held memory is trusted. Past it the next
+// cycle re-ships the family in full, which bounds how long a server that
+// lost rows (a restore from backup) goes without them. Before the memory a
+// closed family re-shipped in full at least every freshness floor (an hour);
+// six hours keeps the cost of the full re-ship (one cycle of pages) small
+// while the bound stays well inside the org's day-scale windows. A daemon
+// restart and a change of enrolment also start a full re-ship.
+const snapHeldMaxAge = 6 * time.Hour
+
+// snapHeldMaxRows bounds one family's held memory (about 70 bytes a row).
+// A family past it forgets the memory and behaves as before it existed.
+const snapHeldMaxRows = 500000
+
 // snapGateDefaultMaxSkipAge is the freshness floor: the longest a clean family
 // may go without a recompute. An hour is chosen against the org rollups'
 // DAY-scale windows (rollup.DefaultWindowDays is 30, and the narrowest
@@ -313,6 +357,20 @@ type snapEntry struct {
 	// 4, 2026-12-02).
 	tickReadAt  time.Time
 	cycleReadAt time.Time
+	// held is what the server holds across CYCLES (snapHeldFamilies only):
+	// the digest the server accepted for each natural key (hashed, to keep
+	// the memory small), kept when a cycle closes instead of dropped, so the
+	// next cycle ships only the rows that changed. heldSince is when the
+	// memory was started; a memory older than snapHeldMaxAge is dropped at
+	// the next recompute, which re-ships the family in full. A complete
+	// compose prunes the keys it no longer read (rows that left the window).
+	held      map[snapRowKey]snapRowKey
+	heldSince time.Time
+	// dropped holds this compose's session ids whose rows the org
+	// attribution filter took out of the batch after they were staged
+	// (authorityorgkey.go): such a row never reached the server, so it is
+	// not remembered as held.
+	dropped map[string]struct{}
 }
 
 // snapTickOversize is one tick's oversized-row observation for a family.
@@ -324,10 +382,12 @@ type snapTickOversize struct {
 // (less snapVolatileFields).
 type snapRowKey [16]byte
 
-// snapStaged is one row a tick composed: its natural key and digest.
+// snapStaged is one row a tick composed: its natural key and digest, and
+// the session it belongs to ("" when the row type carries none).
 type snapStaged struct {
-	id string
-	d  snapRowKey
+	id   string
+	d    snapRowKey
+	sess string
 }
 
 // snapMinRoomBytes is the least snapshot room in which a row could still be
@@ -360,6 +420,13 @@ type snapGate struct {
 	// budget is the running compose's envelope budget (beginCompose), read
 	// by changed() to defer a recompute that could not place a single row.
 	budget *envelopeBudget
+	// audience names who the composes are for (org, user, server and
+	// enrolment time, beginCompose). A change drops every family's held
+	// memory: a new enrolment, even to the same organization, may be a
+	// server that holds none of the rows.
+	audience string
+	// heldMaxAge is snapHeldMaxAge (a field so a test can shorten it).
+	heldMaxAge time.Duration
 }
 
 // newSnapGate returns a gate with the freshness floor set and no cadence
@@ -367,6 +434,7 @@ type snapGate struct {
 func newSnapGate() *snapGate {
 	return &snapGate{
 		maxSkipAge: snapGateDefaultMaxSkipAge,
+		heldMaxAge: snapHeldMaxAge,
 		entries:    map[snapFamily]*snapEntry{},
 		skipped:    map[snapFamily]int64{},
 		recomputes: map[snapFamily]int64{},
@@ -459,6 +527,15 @@ func (g *snapGate) changed(ctx context.Context, s *Store, fam snapFamily, now ti
 	e = g.entryLocked(fam)
 	e.tick, e.seen, e.ticked, e.complete = nil, nil, true, true
 	e.obs = snapOversizeObservation{ticked: true, complete: true}
+	if e.held != nil && !e.open {
+		// A held memory older than its limit (or from a clock that went
+		// back) is dropped when a new cycle starts, never mid-cycle: this
+		// cycle then re-ships the whole family, which is what heals a
+		// server that lost rows the node believes it holds.
+		if held := now.Sub(e.heldSince); held < 0 || held >= g.heldMaxAge {
+			e.held, e.heldSince = nil, time.Time{}
+		}
+	}
 	g.mu.Unlock()
 
 	probe := snapProbes[fam]
@@ -528,7 +605,7 @@ func (g *snapGate) commit(now time.Time) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, e := range g.entries {
+	for fam, e := range g.entries {
 		// readAt is when the oldest rows the server now holds for this cycle
 		// were read: this tick's read, or an earlier page's when the cycle
 		// was already open. Zero for a family read outside snapRows, whose
@@ -548,6 +625,9 @@ func (g *snapGate) commit(now time.Time) {
 			}
 			e.committed, e.committedAt = e.pending, at
 		}
+		if snapHeldFamilies[fam] && (len(e.tick) > 0 || (e.ticked && e.complete)) {
+			e.holdLocked(now)
+		}
 		switch {
 		case e.ticked && e.complete:
 			e.accepted, e.open = nil, false
@@ -565,6 +645,15 @@ func (g *snapGate) commit(now time.Time) {
 			}
 			e.open = true
 			e.cycleReadAt = readAt
+		case e.ticked && e.rows != nil && snapHeldFamilies[fam]:
+			// Read, but starved: the families composed before it took this
+			// tick's room and none of its rows fitted. The read is its
+			// cycle's all the same, so the cycle opens with nothing accepted
+			// and the next tick pages from the read (cachedRows) instead of
+			// reading the same window again, which a busy node's moving
+			// probe would otherwise force on every tick (lane node-cpu-2).
+			e.open = true
+			e.cycleReadAt = readAt
 		}
 		// Clear the per-tick state either way: a fingerprint that was not
 		// committable this cycle must not be promoted by a later commit. The
@@ -573,6 +662,72 @@ func (g *snapGate) commit(now time.Time) {
 		e.pending, e.hasPending, e.committable = "", false, false
 		e.tick, e.seen, e.ticked, e.complete = nil, nil, false, false
 		e.tickReadAt = time.Time{}
+		e.dropped = nil
+	}
+}
+
+// holdLocked records what this tick delivered in the family's held memory:
+// every staged row the server accepted (a row whose session the attribution
+// filter dropped never reached it), and, when the tick composed the family
+// completely, forgets the keys the tick no longer read. Caller holds g.mu.
+func (e *snapEntry) holdLocked(now time.Time) {
+	if e.held == nil {
+		e.held, e.heldSince = map[snapRowKey]snapRowKey{}, now
+	}
+	for _, r := range e.tick {
+		if _, gone := e.dropped[r.sess]; gone && r.sess != "" {
+			continue
+		}
+		e.held[snapHeldKey(r.id)] = r.d
+	}
+	if e.ticked && e.complete {
+		keep := e.seenHashed()
+		for k := range e.held {
+			if _, ok := keep[k]; !ok {
+				delete(e.held, k)
+			}
+		}
+	}
+	if len(e.held) > snapHeldMaxRows {
+		// Past the bound the memory costs more than it saves: forget it
+		// and behave as before it existed (the cycle re-ships in full).
+		e.held, e.heldSince = nil, time.Time{}
+	}
+}
+
+// seenHashed returns the tick's natural keys as held keys.
+func (e *snapEntry) seenHashed() map[snapRowKey]struct{} {
+	out := make(map[snapRowKey]struct{}, len(e.seen))
+	for id := range e.seen {
+		out[snapHeldKey(id)] = struct{}{}
+	}
+	return out
+}
+
+// snapHeldKey is the held memory's key for a natural key.
+func snapHeldKey(id string) snapRowKey {
+	sum := sha256.Sum256([]byte(id))
+	var k snapRowKey
+	copy(k[:], sum[:])
+	return k
+}
+
+// dropSession records that the org attribution filter took sess's rows out
+// of the composed batch, so commit does not remember them as held.
+func (g *snapGate) dropSession(sess string) {
+	if g == nil || sess == "" {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for fam, e := range g.entries {
+		if !snapHeldFamilies[fam] {
+			continue
+		}
+		if e.dropped == nil {
+			e.dropped = map[string]struct{}{}
+		}
+		e.dropped[sess] = struct{}{}
 	}
 }
 
@@ -591,6 +746,29 @@ func (g *snapGate) beginCompose(budget *envelopeBudget) {
 		e.tick, e.seen, e.ticked, e.complete = nil, nil, false, false
 		e.obs = snapOversizeObservation{}
 		e.tickReadAt = time.Time{}
+		e.dropped = nil
+	}
+}
+
+// useAudience names who the next compose is for. When it differs from the
+// last compose's, every family's held memory is dropped (snapEntry.held): a
+// new enrolment, even to the same organization, may be a server that holds
+// none of the rows. So is every cached read (snapEntry.rows): the audience
+// carries the share and scope options a read was filtered under, and a read
+// taken under other options must never be reused.
+func (g *snapGate) useAudience(audience string) {
+	if g == nil {
+		return
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if audience == g.audience {
+		return
+	}
+	g.audience = audience
+	for _, e := range g.entries {
+		e.held, e.heldSince = nil, time.Time{}
+		e.rows, e.rowsFP, e.rowsAt = nil, "", time.Time{}
 	}
 }
 
@@ -609,6 +787,14 @@ func (g *snapGate) endCompose() {
 // fingerprint for this tick (set by changed) is the one the cache was read
 // under and the cache is younger than the freshness floor, so a floor-forced
 // recompute always reads again.
+//
+// A family in snapHeldFamilies whose delivery cycle is open reuses the read
+// the cycle is paging even when its probe has moved since: on a busy node the
+// probe moves on every tick, and re-reading a window larger than the push
+// budget on every page was the push's largest cost (lane node-cpu-2). The
+// tick then commits the fingerprint that read was taken under, not the new
+// one, so the change the probe saw is still owed: the next cycle reads again
+// and, with the held memory, ships just what changed.
 func (g *snapGate) cachedRows(fam snapFamily, now time.Time) (any, bool) {
 	if g == nil {
 		return nil, false
@@ -616,11 +802,18 @@ func (g *snapGate) cachedRows(fam snapFamily, now time.Time) (any, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	e := g.entryLocked(fam)
-	if !e.hasPending || e.rows == nil || e.rowsFP != e.pending {
+	if !e.hasPending || e.rows == nil {
+		return nil, false
+	}
+	paging := e.rowsFP != e.pending && snapHeldFamilies[fam] && e.open
+	if e.rowsFP != e.pending && !paging {
 		return nil, false
 	}
 	if age := now.Sub(e.rowsAt); age < 0 || age >= g.effectiveMaxSkipAgeLocked() {
 		return nil, false
+	}
+	if paging {
+		e.pending = e.rowsFP
 	}
 	g.rowReuses[fam]++
 	e.tickReadAt = e.rowsAt
@@ -828,19 +1021,26 @@ func (g *snapGate) resolve(fam snapFamily, id string, d snapRowKey, mark bool) (
 		}
 		e.seen[id] = struct{}{}
 	}
-	got, ok := e.accepted[id]
-	return id, ok && got == d
+	if got, ok := e.accepted[id]; ok && got == d {
+		return id, true
+	}
+	if e.held != nil {
+		if got, ok := e.held[snapHeldKey(id)]; ok && got == d {
+			return id, true
+		}
+	}
+	return id, false
 }
 
 // stage records a row this tick composed for fam.
-func (g *snapGate) stage(fam snapFamily, id string, d snapRowKey) {
+func (g *snapGate) stage(fam snapFamily, id string, d snapRowKey, sess string) {
 	if g == nil {
 		return
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	e := g.entryLocked(fam)
-	e.tick = append(e.tick, snapStaged{id: id, d: d})
+	e.tick = append(e.tick, snapStaged{id: id, d: d, sess: sess})
 }
 
 // oversize settles a row that is larger than the whole snapshot budget (it can
@@ -854,6 +1054,7 @@ func (g *snapGate) oversize(fam snapFamily, id string, k snapRowKey, rowBytes, l
 		g.mu.Lock()
 		e := g.entryLocked(fam)
 		if stage {
+			// Settled, never shipped: there is no session to drop it for.
 			e.tick = append(e.tick, snapStaged{id: id, d: k})
 		}
 		e.obs.rows++
@@ -944,6 +1145,8 @@ type snapRowState struct {
 	// ok is false when the row could not be marshalled; such a row is never
 	// staged or skipped (jsonSize's historical zero-cost treatment).
 	ok bool
+	// sess is the row's SessionID field, "" when its type has none.
+	sess string
 }
 
 // snapRow marshals one row once for its budget size, and derives its paging
@@ -985,7 +1188,13 @@ func snapRowValue(rv reflect.Value) snapRowState {
 		}
 		id = b.String()
 	}
-	return snapRowState{id: id, key: k, bytes: int64(len(raw)), ok: true}
+	st := snapRowState{id: id, key: k, bytes: int64(len(raw)), ok: true}
+	if rv.Kind() == reflect.Struct {
+		if f := rv.FieldByName("SessionID"); f.IsValid() && f.Kind() == reflect.String {
+			st.sess = f.String()
+		}
+	}
+	return st
 }
 
 // snapKeyPart renders one natural-key field. Key fields are strings, integers
@@ -1044,7 +1253,7 @@ func fitSnapshot[T any](s *Store, b *envelopeBudget, fam snapFamily, rows []T) [
 		}
 		b.est += st.bytes
 		kept = append(kept, rows[i])
-		s.snap.stage(fam, id, st.key)
+		s.snap.stage(fam, id, st.key, st.sess)
 	}
 	s.snap.recomputed(fam, complete)
 	if complete && !skipped {
@@ -1102,6 +1311,7 @@ func (s *Store) CommitPushedSnapshots() {
 	s.snap.commit(time.Now().UTC())
 	s.commitAgentConfigDigest()
 	s.commitComponentPostureDigest()
+	s.commitSettingsSnapshotDigest()
 	s.commitAgentConfigInventory()
 }
 

@@ -10,6 +10,7 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/extrun"
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/scanroot"
 	"github.com/marmutapp/superbased-observer/internal/secengine"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/secfinding/sarif"
@@ -163,6 +164,9 @@ func (d *Driver) now() time.Time {
 // resolved is what resolution and the decision found.
 type resolved struct {
 	bin, git string
+	// real is bin with its symlinks resolved: a pin's companions are
+	// beside it.
+	real     string
 	digest   string
 	decision secengine.Decision
 	tree     secengine.TreeState
@@ -206,7 +210,7 @@ func (d *Driver) resolve() (resolved, string) {
 	if err != nil {
 		return out, secengine.ReasonUnverified
 	}
-	out.digest = sum
+	out.digest, out.real = sum, real
 	if d.env.State != nil {
 		st, err := d.env.State.Load()
 		if err != nil {
@@ -363,7 +367,7 @@ const (
 	UnverifiedPrefix   = "Unverified engine"
 	notIsolatedNoHost  = NotIsolatedPrefix + ": no isolation provider is available on this host (the isolation component is off, or the host is not Linux with bwrap), so Opengrep ran with network access."
 	notIsolatedNoWrap  = NotIsolatedPrefix + ": the isolation provider did not wrap the run, so Opengrep ran with network access."
-	untestedNote       = UntestedPrefix + ": this Opengrep is not the tested " + secengine.TestedVersion + "; its results are shown, labelled untested."
+	untestedNote       = UntestedPrefix + ": this Opengrep is not the tested " + secengine.TestedVersion + " (or " + secengine.PreviousVersion + "); its results are shown, labelled untested."
 	unverifiedNoMatch  = UnverifiedPrefix + ": this Opengrep binary's sha256 is not pinned (driver_unverified); it ran on this individual node, labelled. A managed node refuses it."
 	unverifiedTreeNote = UnverifiedPrefix + ": the files Opengrep unpacked into its cache changed since the first verified run (driver_unverified); it ran on this individual node, labelled. A managed node refuses it."
 	unverifiedRecNote  = UnverifiedPrefix + ": Observer's record of the files Opengrep unpacked could not be read (driver_unverified), so they were not checked; it ran on this individual node, labelled. A managed node refuses it."
@@ -453,6 +457,9 @@ func (d *Driver) ScanFiles(ctx context.Context, t secscan.Target) (secscan.Resul
 		return *res, Scanned{}, nil
 	}
 	req := d.request(rs, mode, dir, t.BaseRev, t.Paths...)
+	if mode == ModeFull {
+		req.Args = WithExcludes(req.Args, t.SkipDirs)
+	}
 	run := runner.Run(ctx, req)
 	if isolated && run.Isolation == "" && run.Outcome != extrun.OutcomeRefused {
 		notes = append(notes, notIsolatedNoWrap)
@@ -477,7 +484,23 @@ func (d *Driver) ScanFiles(ctx context.Context, t secscan.Target) (secscan.Resul
 		// say nothing about the project's own.
 		scanned.Files = nil
 	}
+	scanned.Files = outsideCheckouts(scanned.Files, t.SkipDirs)
 	return out, scanned, nil
+}
+
+// outsideCheckouts drops the files inside a folder the run left out as
+// another checkout: such a file was never this project's to read.
+func outsideCheckouts(files, skip []string) []string {
+	if len(skip) == 0 || len(files) == 0 {
+		return files
+	}
+	out := files[:0:0]
+	for _, f := range files {
+		if _, in := scanroot.InOtherCheckout(f, skip); !in {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // adaptWithTaintPass adapts the core run, after the intrafile taint pass
@@ -628,6 +651,20 @@ func (d *Driver) request(rs resolved, mode Mode, root, base string, paths ...str
 			expect.Companions[p] = rec.Files[n]
 		}
 	}
+	// A pin's companions (the DLLs beside opengrep.exe on Windows) are
+	// loaded from the program's own directory: each is checked against its
+	// pin before the start, so a swapped library refuses the run.
+	if pin := rs.decision.Pin; len(pin.Companions) > 0 && pin.RunDigest() == strings.ToLower(rs.digest) {
+		dir := binDir(rs.real)
+		if expect.Companions == nil {
+			expect.Companions = map[string]string{}
+		}
+		for _, c := range pin.Companions {
+			p := dir + c.Name
+			prog.Companions = append(prog.Companions, p)
+			expect.Companions[p] = c.SHA256
+		}
+	}
 	return extrun.Request{
 		Component: ComponentID,
 		Program:   prog,
@@ -638,6 +675,14 @@ func (d *Driver) request(rs resolved, mode Mode, root, base string, paths ...str
 		CacheDir:  d.env.CacheDir,
 		Engine:    &e,
 	}
+}
+
+// binDir is the directory of a program path with its trailing separator.
+func binDir(p string) string {
+	if i := strings.LastIndexAny(p, `/\`); i >= 0 {
+		return p[:i+1]
+	}
+	return ""
 }
 
 // refusedReason maps a runner refusal.
@@ -748,6 +793,11 @@ func (d *Driver) adapt(cr coreRead, t secscan.Target, dir string, mode Mode, ide
 	for i := range findings {
 		f := &findings[i]
 		f.Rule.Pack, f.Rule.PackVersion = secrulepack.PackID, pack.Version()
+		// The title is the verified pack's own message for the rule, never
+		// the engine's per-result text (which can quote the file).
+		if m := pack.Message(f.Rule.ID); m != "" {
+			f.Message = m
+		}
 		if r, ok := pack.Rule(f.Rule.ID); ok {
 			// Confidence high only for a rule that cleared the precision bar
 			// (PR7): none in G1, so every finding stays flag-only.
@@ -761,6 +811,9 @@ func (d *Driver) adapt(cr coreRead, t secscan.Target, dir string, mode Mode, ide
 	for _, p := range scanned.Partial {
 		cov.Skipped = append(cov.Skipped, secscan.Skip{Path: p, Reason: skipPartial})
 	}
+	// A file Opengrep could not parse in full was not checked: the run is
+	// not clean while one is listed.
+	cov.MarkUnparsed()
 	if cov.Outcome == secscan.OutcomeUnknown && !passed && cov.Reason == "no_self_test" {
 		cov.Reason = "canary_not_reported"
 	}
@@ -854,7 +907,18 @@ func (d *Driver) recordAfterVerifiedRun(rs resolved, version string, canaryPasse
 	if st.Tree == nil || st.Tree.BinaryDigest != rs.digest || rs.tree == secengine.TreeNone {
 		dir := d.treeDir(version)
 		l := d.env.ListTree(dir)
-		if l.Err != "" || l.Irregular {
+		switch {
+		case l.Missing && !rs.decision.Pin.SelfExtracting:
+			// Nothing was unpacked (a 2.x native program): there is no tree
+			// to record (a record of another binary's tree is dropped), and
+			// the self-test stands on the binary and the pack.
+			st.Tree = nil
+			if canaryPassed {
+				st.SelfTest = &SelfTest{BinaryDigest: rs.digest, PackDigest: d.env.Pack.Digest(), PassedAt: d.now().UTC()}
+				_ = d.env.State.Save(st)
+			}
+			return
+		case l.Err != "" || l.Irregular:
 			return
 		}
 		sums := map[string]string{}

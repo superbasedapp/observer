@@ -59,6 +59,9 @@ type Request struct {
 	// Provenance is the AI change record step's input (provenance.go); nil
 	// when the caller named no keys file, and the report says so.
 	Provenance *ProvenanceInput
+	// Engines are the engine runs (engines.go), keyed by engine id; nil
+	// when the caller supplied no engines.
+	Engines map[string]EngineRun
 }
 
 // Report is one verify run's outcome.
@@ -77,6 +80,10 @@ type Report struct {
 	// Provenance is the change record step's outcome (Checked false when
 	// it did not run).
 	Provenance ProvenanceReport
+	// EngineVersions are the versions of the engines that ran, by id.
+	EngineVersions map[string]string
+	// EnginesSupplied is true when the caller ran engines (--driver-dir).
+	EnginesSupplied bool
 }
 
 // facts are what the verdict table reads.
@@ -161,7 +168,12 @@ func Verify(ctx context.Context, req Request, detectors []Detector) Report {
 	if detectors == nil {
 		detectors = Detectors()
 	}
-	rep := Report{Base: req.Base, Head: req.Head, Policy: req.Policy}
+	rep := Report{Base: req.Base, Head: req.Head, Policy: req.Policy, EngineVersions: map[string]string{}, EnginesSupplied: req.Engines != nil}
+	for id, r := range req.Engines {
+		if r.Version != "" {
+			rep.EngineVersions[id] = r.Version
+		}
+	}
 	var ff facts
 	ff.mode = req.Policy.Mode
 	ff.truncated = req.Truncated
@@ -194,7 +206,7 @@ func Verify(ctx context.Context, req Request, detectors []Detector) Report {
 		case ff.err:
 			res.Coverage = Coverage{Detector: d.ID, Status: CoverageFailed, Note: "not run: the change could not be read"}
 		default:
-			res = runDetector(ctx, d, Input{Files: files, ReadHead: req.ReadHead, Dependencies: req.Dependencies})
+			res = runDetector(ctx, d, Input{Files: files, ReadHead: req.ReadHead, Dependencies: req.Dependencies, Engines: req.Engines})
 		}
 		if required[d.ID] && res.Coverage.Status != CoverageComplete {
 			ff.requiredMissing = append(ff.requiredMissing, d.ID)

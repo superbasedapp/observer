@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 )
 
@@ -188,3 +189,25 @@ func Wanted(p string) bool {
 func isPackageDB(p string) bool {
 	return Wanted(p) && p != "etc/os-release" && p != "usr/lib/os-release"
 }
+
+// WantedFiles returns every file path the allow-list names exactly
+// (os-release, the dpkg and apk databases, each rpm database name in each
+// rpm directory), and WantedDirs the directories whose every file is wanted
+// (dpkg status.d), both sorted: what a host collector reads, so the host
+// scan and the image reader share one allow-list.
+func WantedFiles() []string {
+	out := make([]string, 0, len(wantExact)+len(rpmDirs)*len(rpmNames))
+	for p := range wantExact {
+		out = append(out, p)
+	}
+	for _, d := range rpmDirs {
+		for n := range rpmNames {
+			out = append(out, d+"/"+n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// WantedDirs returns the directories whose every file is on the allow-list.
+func WantedDirs() []string { return append([]string(nil), wantDirAny...) }

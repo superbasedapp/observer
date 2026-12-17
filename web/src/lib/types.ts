@@ -1028,6 +1028,9 @@ export type CostRow = {
   reliability: Reliability;
   unknown_models?: string[];
   pricing_source?: string;
+  /** Model id -> the similar model whose price was used, when the model has
+   *  no price of its own (an estimate). */
+  estimated_from?: Record<string, string>;
   compression: CompressionStats;
   // Fast-tier (Opus 4.8 speed:"fast") subset of this group's turns.
   // fast_cost_usd already carries the 2x FastMultiplier premium.
@@ -3878,7 +3881,7 @@ export type ProfileShowResponse = {
   };
 };
 
-// The baked-in defaults come from `cost.Pricing` (snake_case JSON
+// The built-in prices come from `cost.Pricing` (snake_case JSON
 // tags), NOT `config.ModelPricing` (PascalCase). Two distinct Go
 // structs, two distinct wire shapes. Convert between them at the
 // override-add boundary.
@@ -3946,7 +3949,7 @@ export type DatedCostPricing = CostPricing & {
 
 export type PricingDefaultsResponse = {
   defaults: Record<string, CostPricing>;
-  // The baked-in HISTORICAL rate timelines, keyed like `defaults`.
+  // The built-in HISTORICAL rate timelines, keyed like `defaults`.
   // Only present for models whose price actually changed — absent or
   // empty on a stock build with no dated entries. See
   // internal/intelligence/cost/dated.go.

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +42,11 @@ const (
 	maxConcurrent    = 8
 	// maxMalReads caps the MAL- records one lookup reads in full to learn
 	// whether a report covers every version (an unpinned install).
-	maxMalReads     = 16
+	maxMalReads = 16
+	// maxCodeReads caps the GHSA advisories one lookup reads in full to
+	// learn whether one names CWE-506, embedded malicious code (a hijacked
+	// release, lane sec-install-gate): those count as malicious reports.
+	maxCodeReads    = 16
 	defaultCooldown = 60 * time.Second
 	maxCooldown     = 15 * time.Minute
 )
@@ -83,6 +88,11 @@ type Options struct {
 	// Provenance, so a setting change applies without a new client (the
 	// daemon's live [security.deps] provenance).
 	ProvenanceOn func() bool
+	// Attest verifies attestation bundles (lane S8: internal/secattest,
+	// injected by the daemon, so this package and the org relay never link
+	// the Sigstore verifier). Nil: VerifyProvenance fetches nothing and
+	// every answer keeps its presence state.
+	Attest Attester
 }
 
 // provenanceEnabled reports whether provenance is read on this lookup.
@@ -102,6 +112,7 @@ type Client struct {
 	// provenance mirrors Options.Provenance; provenanceOn overrides it.
 	provenance   bool
 	provenanceOn func() bool
+	attest       Attester
 
 	mu       sync.Mutex
 	cooldown map[string]time.Time
@@ -130,7 +141,7 @@ func New(o Options) *Client {
 	for _, e := range secfeed.Ecosystems() {
 		allowed[e.MetadataHost] = true
 	}
-	return &Client{http: hc, endpoints: o.Endpoints, now: now, allowed: allowed, provenance: o.Provenance, provenanceOn: o.ProvenanceOn, cooldown: map[string]time.Time{}}
+	return &Client{http: hc, endpoints: o.Endpoints, now: now, allowed: allowed, provenance: o.Provenance, provenanceOn: o.ProvenanceOn, attest: o.Attest, cooldown: map[string]time.Time{}}
 }
 
 // AllowedHosts returns the exact host allow-list.
@@ -299,7 +310,7 @@ func (c *Client) Lookup(ctx context.Context, specs []secfeed.InstallSpec) []secf
 			defer func() { <-sem }()
 			reg := c.registry(ctx, specs[i])
 			if reg.err == nil && !reg.notFound && osvErr == nil {
-				reg.prov = c.provenanceOf(ctx, specs[i], reg)
+				reg.prov, reg.attest = c.provenanceOf(ctx, specs[i], reg)
 			}
 			now := c.now()
 			a := &out[i]
@@ -315,6 +326,9 @@ func (c *Client) Lookup(ctx context.Context, specs []secfeed.InstallSpec) []secf
 				a.Status, a.Reason = secfeed.OnlineFailed, ReasonOSV
 			default:
 				a.Status, a.FirstPublished, a.Provenance = secfeed.OnlineAnswered, reg.first, reg.prov
+				if reg.prov == policy.InstallProvenancePresent {
+					a.Attest = reg.attest
+				}
 				for _, id := range osvIDs[i] {
 					if strings.HasPrefix(id, "MAL-") {
 						a.MalIDs = append(a.MalIDs, id)
@@ -326,8 +340,61 @@ func (c *Client) Lookup(ctx context.Context, specs []secfeed.InstallSpec) []secf
 		}(i)
 	}
 	wg.Wait()
+	c.resolveMaliciousCode(ctx, specs, out)
 	c.resolveMalCoverage(ctx, specs, out)
 	return out
+}
+
+// resolveMaliciousCode reads GHSA advisories of answered lookups in full
+// (`/v1/vulns/{id}`, the same host and client) and moves each one whose
+// database_specific.cwe_ids name CWE-506 from VulnIDs to MalIDs: a
+// hijacked release (ua-parser-js 0.7.29, event-stream 3.3.6) is published
+// that way, never as a MAL- report. OSV answers a pinned query with the
+// version's own advisories, so for a pinned install the version is
+// malicious; for an unpinned one it is "some versions" unless the record
+// covers every version. At most maxCodeReads records per lookup, one per
+// answer per round; a record that cannot be read leaves the answer as it
+// was (an ordinary advisory).
+func (c *Client) resolveMaliciousCode(ctx context.Context, specs []secfeed.InstallSpec, out []secfeed.OnlineAnswer) {
+	jobs := readJobs(out, maxCodeReads, func(a secfeed.OnlineAnswer, _ secfeed.InstallSpec) []string {
+		var ids []string
+		for _, id := range a.VulnIDs {
+			if strings.HasPrefix(id, "GHSA-") {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}, specs)
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		sem = make(chan struct{}, maxConcurrent)
+	)
+	for _, j := range jobs {
+		wg.Add(1)
+		go func(j malReadJob) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			b, status, err := c.do(ctx, http.MethodGet, "https://"+OSVHost+"/v1/vulns/"+url.PathEscape(j.id), nil, maxOSVBytes)
+			if err != nil || status != http.StatusOK {
+				return
+			}
+			all, ok := secfeed.MaliciousCodeRecord(b, j.id, specs[j.i].Eco, specs[j.i].Name)
+			if !ok {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			a := &out[j.i]
+			a.VulnIDs = slices.DeleteFunc(a.VulnIDs, func(id string) bool { return id == j.id })
+			a.MalIDs = append(a.MalIDs, j.id)
+			if all {
+				a.MalAllVersions = true
+			}
+		}(j)
+	}
+	wg.Wait()
 }
 
 // resolveMalCoverage reads, for each unpinned answer with MAL- reports, the
@@ -381,16 +448,40 @@ type malReadJob struct {
 // many reports cannot use up the cap and leave another package's
 // all-versions report unread (S-749 instead of S-741).
 func malReadJobs(specs []secfeed.InstallSpec, out []secfeed.OnlineAnswer, limit int) []malReadJob {
+	return readJobs(out, limit, func(a secfeed.OnlineAnswer, s secfeed.InstallSpec) []string {
+		if s.Version != "" {
+			return nil
+		}
+		var ids []string
+		for _, id := range a.MalIDs {
+			if strings.HasPrefix(id, "MAL-") {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}, specs)
+}
+
+// readJobs picks records to read, at most limit, round-robin across the
+// answered lookups: each answer's first id (as pick lists them) before any
+// answer's second.
+func readJobs(out []secfeed.OnlineAnswer, limit int, pick func(secfeed.OnlineAnswer, secfeed.InstallSpec) []string, specs []secfeed.InstallSpec) []malReadJob {
+	lists := make([][]string, len(out))
+	for i := range out {
+		if out[i].Status == secfeed.OnlineAnswered && i < len(specs) {
+			lists[i] = pick(out[i], specs[i])
+		}
+	}
 	var jobs []malReadJob
 	for round := 0; len(jobs) < limit; round++ {
 		added := false
 		for i := range out {
-			if out[i].Status != secfeed.OnlineAnswered || specs[i].Version != "" || round >= len(out[i].MalIDs) {
+			if round >= len(lists[i]) {
 				continue
 			}
 			added = true
 			if len(jobs) < limit {
-				jobs = append(jobs, malReadJob{i, out[i].MalIDs[round]})
+				jobs = append(jobs, malReadJob{i, lists[i][round]})
 			}
 		}
 		if !added {
@@ -460,6 +551,9 @@ type regResult struct {
 	// verdict's own document (npm) sets it, provenanceOf fills the rest.
 	prov    policy.InstallProvenance
 	provSet bool
+	// attest are the target version's attestations to verify (lane S8),
+	// set by a reader alongside a present state.
+	attest []secfeed.AttestRef
 }
 
 // registryRow is one ecosystem's metadata request and reader. facts, when
@@ -472,7 +566,7 @@ type registryRow struct {
 	url        func(name string) (string, error)
 	read       func(b []byte) (time.Time, error)
 	facts      func(ctx context.Context, c *Client, name, version string) regResult
-	provenance func(ctx context.Context, c *Client, name, version string) policy.InstallProvenance
+	provenance func(ctx context.Context, c *Client, name, version string) (policy.InstallProvenance, []secfeed.AttestRef)
 }
 
 // npmAbbreviated is the abbreviated packument's media type: the version
@@ -512,7 +606,11 @@ func npmFacts(ctx context.Context, c *Client, name, version string) regResult {
 	}
 	r := npmFactsFrom(ctx, c, raw, d)
 	if c.provenanceEnabled() && r.err == nil && !r.notFound {
-		r.prov, r.provSet = secfeed.DecideProvenance(npmProvenanceFacts(d, version)), true
+		facts := npmProvenanceFacts(d, version)
+		r.prov, r.provSet = secfeed.DecideProvenance(facts), true
+		if r.prov == policy.InstallProvenancePresent {
+			r.attest = npmAttestRefs(d, facts.Target)
+		}
 	}
 	return r
 }

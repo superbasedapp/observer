@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,6 +60,11 @@ type fakeRestart struct {
 	// during runs inside the restart action (the daemon is down).
 	during func()
 	clock  time.Time
+	// failure is the daemon's report of a restart that did not take
+	// (L-495): set, the restart action leaves the daemon as it was.
+	failure string
+	// keepRoutesSent is what the in-place restart request carried.
+	keepRoutesSent bool
 }
 
 // envFor is the verbs' environment factory: it records the config path the
@@ -162,10 +168,23 @@ func (f *fakeRestart) env() safeRestartEnv {
 			}
 			return restart(string(m) + " " + verb)
 		},
-		restartInPlace: func(context.Context) error { return restart("in_place") },
-		guardSignals:   func(io.Writer) func() { return func() {} },
-		sleep:          func(d time.Duration) { f.clock = f.clock.Add(d) },
-		now:            func() time.Time { return f.clock },
+		restartInPlace: func(_ context.Context, keep bool) error {
+			f.keepRoutesSent = keep
+			if f.failure != "" {
+				f.ran = append(f.ran, "in_place")
+				return nil
+			}
+			return restart("in_place")
+		},
+		restartFailure: func(context.Context) (time.Time, string) {
+			if f.failure == "" {
+				return time.Time{}, ""
+			}
+			return f.clock, f.failure
+		},
+		guardSignals: func(io.Writer) func() { return func() {} },
+		sleep:        func(d time.Duration) { f.clock = f.clock.Add(d) },
+		now:          func() time.Time { return f.clock },
 	}
 }
 
@@ -280,7 +299,7 @@ func TestSafeRestartRefusals(t *testing.T) {
 		{"native Windows, no manager", func(f *fakeRestart) {
 			f.manager, f.installed, f.active, f.inPlace = service.ManagerNone, false, false, false
 			f.status = daemonStatus{Answers: true, StartedAt: "x"}
-		}, "cannot restart itself in place"},
+		}, "cannot restart itself"},
 		{"nothing running", func(f *fakeRestart) {
 			f.manager, f.installed, f.active, f.serving = service.ManagerNone, false, false, false
 		}, "no Observer daemon is running"},
@@ -459,5 +478,60 @@ func TestServiceStopRefusesInsideADaemonSession(t *testing.T) {
 	}
 	if after, _ := os.ReadFile(path); string(after) != string(before) {
 		t.Fatal("a refused stop changed the route")
+	}
+}
+
+// TestSafeRestartStopsWhenTheDaemonsRestartDidNotTake: the daemon restarts
+// itself (on native Windows by starting a second daemon and watching it,
+// L-495); when it reports that the restart did not take, the verb stops
+// waiting, puts the routes back onto the proxy that still serves and says
+// why, instead of waiting out its timeout.
+func TestSafeRestartStopsWhenTheDaemonsRestartDidNotTake(t *testing.T) {
+	f := newFakeRestart(t)
+	f.manager, f.installed, f.active = service.ManagerNone, false, false
+	f.status = daemonStatus{Answers: true, StartedAt: "2026-11-23T10:00:00Z"}
+	f.failure = "the new daemon did not bind the proxy port"
+	path, before := f.routeClaude()
+	start := f.clock
+	out, err := f.run(safeRestartOptions{timeout: time.Minute})
+	if err == nil || !strings.Contains(err.Error(), "did not take") || !strings.Contains(err.Error(), f.failure) {
+		t.Fatalf("err = %v, want the daemon's reason\n%s", err, out)
+	}
+	if f.clock.Sub(start) >= time.Minute {
+		t.Fatalf("waited %s: the verb should stop as soon as the daemon reports the failure", f.clock.Sub(start))
+	}
+	after, _ := os.ReadFile(path)
+	if string(after) != string(before) {
+		t.Fatalf("the route was not put back:\n%s\nwant\n%s", after, before)
+	}
+}
+
+// TestSafeRestartCarriesKeepRoutes: --keep-routes reaches the daemon's own
+// restart, which waives the route refusal it gives on a node whose
+// organization maintains the routes (L-495).
+func TestSafeRestartCarriesKeepRoutes(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		f := newFakeRestart(t)
+		f.manager, f.installed, f.active = service.ManagerNone, false, false
+		f.status = daemonStatus{Answers: true, StartedAt: "2026-11-23T10:00:00Z"}
+		f.newStatus = daemonStatus{Answers: true, StartedAt: "2026-11-23T10:05:00Z"}
+		if out, err := f.run(safeRestartOptions{keepRoutes: keep}); err != nil {
+			t.Fatalf("keep=%v: %v\n%s", keep, err, out)
+		}
+		if f.keepRoutesSent != keep {
+			t.Fatalf("keep=%v: the restart request carried keep_routes=%v", keep, f.keepRoutesSent)
+		}
+	}
+}
+
+// TestDaemonLocalClientKeepsNoConnection pins lead review FIX 3 of L-495:
+// the restart verbs open a new connection for each call to the daemon, so
+// the wait for the new daemon reaches it as soon as it serves, not the old
+// one on a connection kept from the call before.
+func TestDaemonLocalClientKeepsNoConnection(t *testing.T) {
+	c := daemonLocalClient(time.Second)
+	tr, ok := c.Transport.(*http.Transport)
+	if !ok || !tr.DisableKeepAlives || c.Timeout != time.Second {
+		t.Fatalf("daemonLocalClient: transport %T keep-alives disabled=%v timeout=%s", c.Transport, ok && tr.DisableKeepAlives, c.Timeout)
 	}
 }

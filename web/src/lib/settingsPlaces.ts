@@ -28,6 +28,7 @@ export const PLACES = {
   process_capture: { href: "/settings?section=process", label: "Settings > Process capture" },
   guard_network: { href: "/security?tab=mcp", label: "Security > MCP > Network features" },
   terminal_sandbox: { href: "/terminals?tab=settings#sandbox-backends", label: "Terminals > Settings > Sandbox isolation" },
+  terminal_sandbox_network: { href: "/terminals?tab=settings#sandbox-network", label: "Terminals > Settings > Sandbox isolation > Network" },
   terminal_sandbox_hosted: { href: "/terminals?tab=settings#hosted-sandboxes", label: "Terminals > Settings > Hosted sandboxes" },
   team_summaries: { href: "/settings?section=intel", label: "Settings > Team AI summaries" },
   terminal_remote_systems: { href: "/terminals?tab=settings#remote-systems", label: "Terminals > Settings > Remote systems (SSH)" },
@@ -37,11 +38,15 @@ export const PLACES = {
   observability_settings: { href: "/settings?section=observability", label: "Settings > AI Apps" },
   intelligence_settings: { href: "/settings?section=intelligence", label: "Settings > Intelligence" },
   security_mode: { href: "/security?tab=overview", label: "Security > Overview > Mode" },
+  code_security_assessments: { href: "/code-security?tab=assessments", label: "Code security > Assessments" },
+  code_security_exceptions: { href: "/code-security?tab=exceptions", label: "Code security > Exceptions" },
 } as const satisfies Record<string, PlaceRow>;
 
 export const ORG_PLACES = {
   org_session_enrichment: { href: "/intelligence?tab=session-enrichment", label: "Intelligence > Session enrichment" },
   org_developer_dashboards: { href: "/settings?section=developer-dashboards", label: "Settings > Developer dashboards" },
+  org_node_components: { href: "/node-components", label: "Node components" },
+  org_security_relay: { href: "/coding/policies?tab=governance#org-mirror", label: "Coding agents > Policies > Governance > Online package checks and the org mirror" },
 } as const satisfies Record<string, PlaceRow>;
 
 export type Place = keyof typeof PLACES;

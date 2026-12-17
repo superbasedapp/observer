@@ -67,6 +67,10 @@ type securityFixLaunchRequest struct {
 	Query           string `json:"query"`
 	Finding         string `json:"finding"`
 	ProjectRootHash string `json:"project_root_hash"`
+	// UpgradeTrial names a finished "Try this upgrade" trial of Finding
+	// that broke (security gap closure S7): the task is handed the change
+	// and the failing step's output.
+	UpgradeTrial string `json:"upgrade_trial,omitempty"`
 	terminalLaunchRequest
 }
 
@@ -104,7 +108,7 @@ type securityFixProject struct {
 // secfixtask.MaxSelect did.
 func (s *Server) securityFixSelection(r *http.Request, st *store.Store, q url.Values) (projects []securityFixProject, total int, truncated bool, err error) {
 	ctx := r.Context()
-	filter := securityFindingsFilter(q)
+	filter := s.securityFindingsFilterOf(r.Context(), q)
 	if id := strings.TrimSpace(q.Get("finding")); id != "" {
 		if len(id) > 64 {
 			return nil, 0, false, errors.New("bad finding id")
@@ -126,11 +130,11 @@ func (s *Server) securityFixSelection(r *http.Request, st *store.Store, q url.Va
 		return nil, 0, false, err
 	}
 	evidence := s.securityDependencyEvidence(r, st, got)
-	lookup := s.securityOSVLookup()
+	reads := s.securityDepReadsOf()
 	fixes := map[string]*securityDependencyJS{}
 	var fs []secfixtask.Finding
 	for _, f := range got {
-		fs = append(fs, securityFixFindingOf(f, evidence[f.ID], lookup, fixes))
+		fs = append(fs, securityFixFindingOf(ctx, st, f, evidence[f.ID], reads, fixes))
 	}
 	for _, g := range secfixtask.GroupByProject(fs) {
 		ref, ok := index[g.ProjectKey]
@@ -145,13 +149,15 @@ func (s *Server) securityFixSelection(r *http.Request, st *store.Store, q url.Va
 
 // securityFixFindingOf is one store finding as the prompt builder's plain
 // value. A dependency finding gets its package and the advisories' fixed
-// versions (no lockfile read: the root is not passed); fixes memoizes the
-// advisory lookup per evidence within one request.
-func securityFixFindingOf(f secfinding.Finding, evidence string, lookup func(eco, id string) ([]byte, error), fixes map[string]*securityDependencyJS) secfixtask.Finding {
+// versions (no lockfile read: the root is not passed), the suggested one
+// clearing every known advisory of the package; fixes memoizes the advisory
+// lookup per project and evidence within one request.
+func securityFixFindingOf(ctx context.Context, st *store.Store, f secfinding.Finding, evidence string, reads securityDepReads, fixes map[string]*securityDependencyJS) secfixtask.Finding {
 	out := secfixtask.Finding{
 		ID: f.ID, ProjectKey: f.Project.RootHash, RuleID: f.Rule.ID, Category: string(f.Category),
 		Severity: string(f.Severity), Driver: f.Engine.Driver, RelPath: f.Location.RelPath,
 		StartLine: f.Location.StartLine, Message: f.Message, FixHint: f.FixHint, CWE: f.References.CWE,
+		HelpURL: f.References.HelpURL,
 	}
 	if hint, ok := secassesssvc.FixContext(f.Rule.ID); ok {
 		out.FixHint = hint
@@ -160,13 +166,19 @@ func securityFixFindingOf(f secfinding.Finding, evidence string, lookup func(eco
 		return out
 	}
 	out.Package, out.Ecosystem = securityDependencyPackage(f, evidence)
-	dep, seen := fixes[evidence]
+	key := f.Project.RootHash + "\x00" + evidence
+	dep, seen := fixes[key]
 	if !seen {
-		dep = securityDependencyDetail(f, evidence, "", lookup)
-		fixes[evidence] = dep
+		r := reads
+		r.others = securityOtherPackageFindings(ctx, st, f, evidence)
+		dep = securityDependencyDetail(f, evidence, "", r)
+		fixes[key] = dep
 	}
 	if dep != nil {
 		out.FixedVersions, out.SuggestedVersion = dep.FixedVersions, dep.SuggestedVersion
+		if dep.PackageFix != nil {
+			out.SuggestedWords = dep.PackageFix.Words
+		}
 	}
 	return out
 }
@@ -220,6 +232,11 @@ func (s *Server) handleSecurityFixPlan(w http.ResponseWriter, r *http.Request) {
 		writeErrStatus(w, err, http.StatusBadRequest)
 		return
 	}
+	broke, err := s.securityFixUpgrade(q.Get("upgrade_trial"), q.Get("finding"))
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	out := securityFixPlanJS{
 		ConfirmToken: setConfirmCookie(w, r), Total: total, Truncated: truncated,
 		Projects: []securityFixProjectJS{}, Seeds: securityFixSeeds(),
@@ -229,7 +246,7 @@ func (s *Server) handleSecurityFixPlan(w http.ResponseWriter, r *http.Request) {
 		task := secfixtask.Build(name, p.findings, securityFixTotalIn(ctx, st, q, p, truncated))
 		out.Projects = append(out.Projects, securityFixProjectJS{
 			Hash: p.hash, Name: name, RootPath: p.ref.Root, OnDisk: securityFixOnDisk(p.ref.Root),
-			Findings: task.Listed + task.Omitted, Listed: task.Listed, Prompt: task.Prompt,
+			Findings: task.Listed + task.Omitted, Listed: task.Listed, Prompt: securityFixWithUpgrade(task.Prompt, broke),
 		})
 	}
 	writeJSON(w, out)
@@ -277,6 +294,11 @@ func (s *Server) handleSecurityFixLaunch(w http.ResponseWriter, r *http.Request)
 	if body.Finding != "" {
 		q = url.Values{"finding": {body.Finding}}
 	}
+	broke, err := s.securityFixUpgrade(body.UpgradeTrial, body.Finding)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	ctx := r.Context()
 	st := store.New(s.db())
 	projects, _, truncated, err := s.securityFixSelection(r, st, q)
@@ -297,6 +319,7 @@ func (s *Server) handleSecurityFixLaunch(w http.ResponseWriter, r *http.Request)
 	}
 	name := securityProjectName(project.ref)
 	task := secfixtask.Build(name, project.findings, securityFixTotalIn(ctx, st, q, *project, truncated))
+	task.Prompt = securityFixWithUpgrade(task.Prompt, broke)
 	seeded := integration.TaskSeedFor(body.Tool).Seeds()
 	prompt := ""
 	if seeded {

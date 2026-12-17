@@ -24,6 +24,7 @@ import {
   distrosWith,
   groupOf,
   manifestFor,
+  runningView,
   selectionSentence,
   stateCopy,
   verdictCopy,
@@ -32,6 +33,7 @@ import {
   type ComponentRowState,
   type ComponentVerdict,
 } from "@/lib/componentState";
+import { selectionFlips, type ComponentSelection } from "@/lib/securityComponents";
 
 // Settings > Components (modular packaging plan 7.2, lane MP-DASH): what
 // Observer runs on this machine, one row per catalog component, each with
@@ -52,6 +54,8 @@ type Preview = {
   restart_required: boolean;
   fingerprint: string;
   no_change: boolean;
+  current?: ComponentSelection;
+  proposed?: ComponentSelection;
 };
 
 type Change = { set_base?: string; add?: string[]; remove?: string[] };
@@ -95,7 +99,8 @@ export function ComponentsPage() {
   const [err, setErr] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const view = st.data?.view;
+  // The opt-in security checks read as the daemon runs them, not as resolved.
+  const view = useMemo(() => runningView(st.data), [st.data]);
   // AI Apps turned on in the running daemon (POLISH-F1 hot enable): the
   // component set was recorded at start, so its activation would still read
   // as waiting for a restart. While AI Apps is on, that row is not pending.
@@ -315,6 +320,7 @@ export function ComponentsPage() {
       {pending?.kind === "change" && (
         <PreviewCard
           preview={pending.preview}
+          change={pending.change}
           deleteData={pending.deleteData}
           busy={busy}
           onApply={apply}
@@ -435,12 +441,14 @@ function ArtifactStatesCard({ states }: { states: ArtifactStatus[] }) {
 
 function PreviewCard({
   preview,
+  change,
   deleteData,
   busy,
   onApply,
   onCancel,
 }: {
   preview: Preview;
+  change: Change;
   deleteData: string | null;
   busy: boolean;
   onApply: (skipTeardown: boolean) => void;
@@ -454,6 +462,12 @@ function PreviewCard({
     (preview.refused?.length ?? 0) > 0 &&
     (preview.activated?.length ?? 0) === 0 &&
     (preview.deactivated?.length ?? 0) === 0;
+  // An opt-in security check is already in the build's base set, so the
+  // resolver lists no change for it: being named is the change.
+  const withFlips = (moved: string[], named: string[] | undefined) => [
+    ...moved,
+    ...(named ?? []).filter((id) => !moved.includes(id) && !preview.refused.includes(id) && selectionFlips(preview, id)),
+  ];
   const list = (label: string, xs: string[]) =>
     xs.length > 0 && (
       <p className="text-small text-fg-2">
@@ -466,8 +480,8 @@ function PreviewCard({
         <p className="text-small text-fg-2">Nothing changes.</p>
       ) : (
         <div className="flex flex-col gap-1">
-          {list("Becomes active", preview.activated)}
-          {list("Becomes inactive", preview.deactivated)}
+          {list("Becomes active", withFlips(preview.activated, change.add))}
+          {list("Becomes inactive", withFlips(preview.deactivated, change.remove))}
           {list("Also inactive (they need it)", preview.cascade)}
           {list("Refused", preview.refused)}
           {list("Selection problems", preview.issues)}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/components"
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/procmodel"
 	"github.com/marmutapp/superbased-observer/internal/remedy"
@@ -30,7 +31,7 @@ func checkProcessObservability(ctx context.Context, database *sql.DB, cfg config
 		return Check{
 			Name:         "process observability",
 			Status:       StatusOK,
-			Message:      "[observer.process] disabled (opt-in; OS-level process capture off; turn it on in Settings > Process capture)",
+			Message:      "[observer.process] disabled (opt-in; OS-level process capture off; " + processCaptureTurnOn() + ")",
 			Remediations: []remedy.Remediation{remedy.Of(remedy.OpenSettings, "process")},
 		}
 	}
@@ -212,4 +213,15 @@ func processHealthDetails(h ProcessHealth, ok bool, now time.Time) []string {
 		out = append(out, fmt.Sprintf("last error:    %s", h.LastError))
 	}
 	return out
+}
+
+// processCaptureTurnOn is the "how to turn it on" clause: the config command,
+// and the Settings page only in a binary that has the dashboard's pages
+// (L-495 part 8).
+func processCaptureTurnOn() string {
+	cli := "turn it on with `observer config set observer.process.enabled true`"
+	if components.PagesInBuild() {
+		return cli + " or in Settings > Process capture"
+	}
+	return cli
 }

@@ -155,6 +155,7 @@ var coverageLevel = map[CoverageStatus]string{
 	CoverageNotInBuild: "warning",
 	CoveragePartial:    "warning",
 	CoverageFailed:     "error",
+	CoverageNotChecked: "error",
 }
 
 // WriteSARIF writes the report as SARIF 2.1.0. root is the absolute
@@ -213,24 +214,110 @@ func WriteSARIF(w io.Writer, rep Report, root, version string) error {
 		})
 	}
 	for _, c := range rep.Coverage {
-		msg := fmt.Sprintf("Detector %s: %s, %d file(s) read", c.Detector, c.Status, c.Files)
-		if c.Skipped > 0 {
-			msg += fmt.Sprintf(", %d skipped (%s)", c.Skipped, c.SkipReason)
+		if IsEngine(c.Detector) {
+			continue // in the engine's own run
 		}
-		if c.Note != "" {
-			msg += "; " + c.Note
-		}
-		inv.Notifications = append(inv.Notifications, sarifNotification{
-			Descriptor: sarifDescriptor{ID: c.Detector},
-			Level:      coverageLevel[c.Status],
-			Message:    sarifText{Text: msg},
-			Properties: map[string]any{"superbased/coverage": string(c.Status)},
-		})
+		inv.Notifications = append(inv.Notifications, coverageNotification(c))
 	}
 	run.Invocations = []sarifInvocation{inv}
 
-	ruleIndex := map[string]int{}
+	var native []Finding
 	for _, f := range rep.Findings {
+		if !IsEngine(f.Detector) {
+			native = append(native, f)
+		}
+	}
+	if err := addSARIFResults(&run, native, root); err != nil {
+		return err
+	}
+	addProvenanceResults(&run, rep.Provenance)
+	runs := []sarifRun{run}
+	// An engine gets its own run when engines were supplied or the policy
+	// requires it; otherwise the summary lists it as not checked and the
+	// SARIF stays as it was before engines existed.
+	required := map[string]bool{}
+	for _, id := range rep.Policy.Require {
+		required[id] = true
+	}
+	for _, c := range rep.Coverage {
+		if !IsEngine(c.Detector) || !(rep.EnginesSupplied || required[c.Detector]) {
+			continue
+		}
+		er, err := engineSARIFRun(rep, c, root)
+		if err != nil {
+			return err
+		}
+		runs = append(runs, er)
+	}
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(sarifLog{Schema: sarifSchema, Version: sarifVersion, Runs: runs}); err != nil {
+		return fmt.Errorf("secverify.WriteSARIF: %w", err)
+	}
+	return nil
+}
+
+// coverageNotification is one detector's coverage as a notification.
+func coverageNotification(c Coverage) sarifNotification {
+	msg := fmt.Sprintf("Detector %s: %s, %d file(s) read", c.Detector, c.Status, c.Files)
+	if c.Skipped > 0 {
+		msg += fmt.Sprintf(", %d skipped (%s)", c.Skipped, c.SkipReason)
+	}
+	if c.Note != "" {
+		msg += "; " + c.Note
+	}
+	return sarifNotification{
+		Descriptor: sarifDescriptor{ID: c.Detector},
+		Level:      coverageLevel[c.Status],
+		Message:    sarifText{Text: msg},
+		Properties: map[string]any{"superbased/coverage": string(c.Status)},
+	}
+}
+
+// engineSARIFRun is one engine's run (lane S2a): its own tool, its coverage
+// as the invocation, and its new findings. An engine that did not check
+// the change is an unsuccessful execution, so an empty result list there
+// never reads as clean.
+func engineSARIFRun(rep Report, c Coverage, root string) (sarifRun, error) {
+	run := sarifRun{
+		Tool: sarifTool{Driver: sarifDriver{
+			Name:            engineTitle(c.Detector),
+			InformationURI:  engineURI[c.Detector],
+			SemanticVersion: clipSafe(rep.EngineVersions[c.Detector], 32),
+			Rules:           []sarifRule{},
+		}},
+		AutomationDetails: sarifAutomation{ID: "observer-security-verify/"},
+		Results:           []sarifResult{},
+		Properties: map[string]any{
+			"superbased/engine":   c.Detector,
+			"superbased/coverage": string(c.Status),
+			"superbased/base":     clipSafe(rep.Base, 64),
+			"superbased/head":     clipSafe(rep.Head, 64),
+		},
+		Invocations: []sarifInvocation{{
+			ExecutionSuccessful: c.Status == CoverageComplete,
+			Notifications:       []sarifNotification{coverageNotification(c)},
+		}},
+	}
+	var mine []Finding
+	for _, f := range rep.Findings {
+		if f.Detector == c.Detector {
+			mine = append(mine, f)
+		}
+	}
+	return run, addSARIFResults(&run, mine, root)
+}
+
+var engineURI = map[string]string{
+	EngineOpengrep: "https://github.com/opengrep/opengrep",
+	EngineTrivy:    "https://github.com/aquasecurity/trivy",
+}
+
+// addSARIFResults adds findings and their rules to a run.
+func addSARIFResults(run *sarifRun, findings []Finding, root string) error {
+	ruleIndex := map[string]int{}
+	for _, f := range findings {
 		rel, err := ProjectRelPath(root, f.Path)
 		if err != nil {
 			return fmt.Errorf("secverify.WriteSARIF: finding %s: %w", f.RuleID, err)
@@ -276,13 +363,6 @@ func WriteSARIF(w io.Writer, rep Report, root, version string) error {
 			PartialFingerprints: map[string]string{FingerprintKey: f.Fingerprint},
 			Properties:          props,
 		})
-	}
-	addProvenanceResults(&run, rep.Provenance)
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(sarifLog{Schema: sarifSchema, Version: sarifVersion, Runs: []sarifRun{run}}); err != nil {
-		return fmt.Errorf("secverify.WriteSARIF: %w", err)
 	}
 	return nil
 }

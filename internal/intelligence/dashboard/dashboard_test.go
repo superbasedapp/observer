@@ -66,6 +66,12 @@ func TestIndexHTML_Served(t *testing.T) {
 	if rr.Code != 200 {
 		t.Fatalf("GET /: %d", rr.Code)
 	}
+	if compiledOutInTest("ui.webapp") {
+		// Headless phase 2: a build without the web app serves the plain
+		// no-web-app page instead (webapp_root_test.go pins it).
+		wantRootPage(t, "/", rr)
+		return
+	}
 	body, _ := io.ReadAll(rr.Body)
 	if !strings.Contains(string(body), "<title>superbased</title>") {
 		t.Errorf("missing title: %s", body)

@@ -14,7 +14,7 @@ maintainers, and lets us collaborate on a fix before anything is
 disclosed publicly.
 
 If you're unable to use GitHub's reporting flow, email
-**contact@superbased.app** with as much detail as you can provide
+**security@superbased.app** with as much detail as you can provide
 (affected version, reproduction steps, impact).
 
 Do not include exploit details, secrets, or sensitive data in a
@@ -41,8 +41,8 @@ take that into account.
 
 ## Scope
 
-Observer is a local-first tool. Its real attack surface is narrower
-than a hosted product's, but it's still real:
+Observer is a local-first tool. We also run a hosted service for it
+(see "The hosted service we run" below). Both are in scope:
 
 **In scope:**
 
@@ -67,6 +67,12 @@ than a hosted product's, but it's still real:
   node ships versus what it keeps local. (Deployments of the org
   rollup server itself are not part of this repository; report those
   privately through the same channels.)
+- The hosted service we run: `superbased.app`, `www.superbased.app`,
+  `cloud.superbased.app` (the portal and the Cloud API) and the team and
+  personal dashboards at `<name>.superbased.app`. Report it privately
+  through the same channels. Test only with an account or organization
+  of your own, never read, change or delete another customer's data,
+  and run no load or denial-of-service tests.
 - The secrets-scrubbing pipeline: cases where scrubbing silently
   fails to redact something it claims to handle.
 
@@ -80,6 +86,11 @@ than a hosted product's, but it's still real:
   the attacker by design: Observer stores everything locally in
   plain SQLite, as documented in `PRIVACY.md`).
 - Denial-of-service against your own local instance.
+- Hosts under `superbased.app` that are not listed above, except a
+  subdomain takeover, which we want to hear about.
+- Services run by our providers (for example Cloudflare, WorkOS or
+  Paddle); please report those to the provider.
+- Load, volume or denial-of-service testing against the hosted service.
 
 ## A note on secrets scrubbing
 

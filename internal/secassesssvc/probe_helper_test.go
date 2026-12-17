@@ -76,6 +76,8 @@ type probeHelperRec struct {
 	Cost            int              `json:"cost"`
 	// Replay is on a record of a retest's replayed request only (probe.py --replay).
 	Replay string `json:"replay,omitempty"`
+	// Origin is on a record of a run of several addresses only (probe.json lists origins).
+	Origin string `json:"origin,omitempty"`
 }
 
 type probeHelperOut struct {
@@ -187,6 +189,10 @@ func newProbeHelperServer(t testing.TB, useTLS ...bool) *probeHelperServer {
 			w.Write(bytes.Repeat([]byte("a"), 200<<10))
 		case p == "/exact":
 			w.Write(bytes.Repeat([]byte("c"), 65536))
+		case p == "/page":
+			w.Write(bytes.Repeat([]byte("d"), 3000))
+		case p == "/whole":
+			w.Write(bytes.Repeat([]byte("e"), 1024))
 		case p == "/huge":
 			w.Write(bytes.Repeat([]byte("b"), 3<<19))
 		case p == "/utf8":
@@ -397,9 +403,11 @@ func (r *probeHelperRun) log() []probeHelperRec {
 		}
 		sort.Strings(got)
 		wantLine := want
-		if _, has := keys["replay"]; has { // the one key a line may carry beyond the spec's: a replayed request
-			wantLine = append(append([]string{}, want...), "replay")
-			sort.Strings(wantLine)
+		for _, extra := range []string{"replay", "origin"} { // the keys a line may carry beyond the spec's: a replayed request, the address of a run of several
+			if _, has := keys[extra]; has {
+				wantLine = append(append([]string{}, wantLine...), extra)
+				sort.Strings(wantLine)
+			}
 		}
 		if strings.Join(got, ",") != strings.Join(wantLine, ",") {
 			r.t.Fatalf("line %d keys = %v, want %v", i+1, got, wantLine)
@@ -713,17 +721,23 @@ func TestProbeHelperHeaders(t *testing.T) {
 func TestProbeHelperBodyCap(t *testing.T) {
 	t.Parallel()
 	rows := []struct {
-		name      string
-		maxBytes  int
-		path      string
-		bytes     int
+		name     string
+		maxBytes int
+		path     string
+		bytes    int
+		// cut says the helper read only max_bytes of the answer (the notice it prints);
+		// truncated says the logged excerpt is shorter than the answer, whatever cut it
+		// (body_truncated, 2026-12-17).
+		cut       bool
 		truncated bool
 		excerpt   int
 	}{
-		{"200 KiB is cut to 64 KiB", 65536, "/big", 65536, true, 1024},
-		{"exactly 64 KiB is not truncated", 65536, "/exact", 65536, false, 1024},
-		{"a small max_bytes", 100, "/big", 100, true, 100},
-		{"max_bytes is clamped to 1 MiB", 5000000, "/huge", 1048576, true, 1024},
+		{"200 KiB is cut to 64 KiB", 65536, "/big", 65536, true, true, 1024},
+		{"exactly 64 KiB is not cut, but the excerpt is shorter than the answer", 65536, "/exact", 65536, false, true, 1024},
+		{"a small max_bytes", 100, "/big", 100, true, true, 100},
+		{"max_bytes is clamped to 1 MiB", 5000000, "/huge", 1048576, true, true, 1024},
+		{"3,000 bytes: not cut, and the excerpt keeps 1,024 characters of it", 65536, "/page", 3000, false, true, 1024},
+		{"exactly 1,024 bytes: the whole answer is kept", 65536, "/whole", 1024, false, false, 1024},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -735,8 +749,8 @@ func TestProbeHelperBodyCap(t *testing.T) {
 				t.Errorf("exit %d, body_bytes %d, truncated %v, excerpt %d chars", out.Exit, rec.BodyBytes, rec.BodyTruncated, utf8.RuneCountInString(rec.BodyExcerpt))
 			}
 			notice := fmt.Sprintf("[body cut at %d bytes]", row.bytes)
-			if strings.Contains(out.Stdout, notice) != row.truncated {
-				t.Errorf("cut notice present = %v, want %v", !row.truncated, row.truncated)
+			if strings.Contains(out.Stdout, notice) != row.cut {
+				t.Errorf("cut notice present = %v, want %v", !row.cut, row.cut)
 			}
 			if len(out.Stdout) < row.bytes {
 				t.Errorf("stdout has %d bytes, want the whole capped body", len(out.Stdout))

@@ -3,6 +3,8 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -14,12 +16,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/contentchan"
 	"github.com/marmutapp/superbased-observer/internal/dblease"
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
 	"github.com/marmutapp/superbased-observer/internal/guardposture"
 	"github.com/marmutapp/superbased-observer/internal/orgclient"
 	"github.com/marmutapp/superbased-observer/internal/secengine"
@@ -172,6 +174,11 @@ type codeDownloader interface {
 // codeInstallNet returns the release download client; tests swap it.
 var codeInstallNet = func() codeDownloader { return opengrepnet.New(opengrepnet.Options{}) }
 
+// codeSignatureCheck is the offline check of the vendor's keyless
+// signature over a downloaded asset (secengine.Precheck); tests swap it,
+// since a fake release cannot hold a Fulcio-chained certificate.
+var codeSignatureCheck = secengine.Precheck
+
 // codeMirrorInstaller is the org client's mirror fetch (a test seam).
 type codeMirrorInstaller interface {
 	InstallSecurityContent(ctx context.Context, st contentchan.Store, kind content.Kind, tr contentchan.Trust) (orgclient.SecurityContentResult, error)
@@ -246,15 +253,6 @@ func hashRegularFile(path string, limit int64) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-// codeInstallJob is the daemon's one in-flight dashboard install (one owner
-// of its state): the dialog starts it and the card polls it.
-var codeInstallJob struct {
-	mu      sync.Mutex
-	running bool
-	lastErr string
-	doneAt  time.Time
-}
-
 // codeInstallSurface names the two places a consent may be given.
 const (
 	codeSurfaceCLI       = "cli"
@@ -308,7 +306,9 @@ func (e *codeEnv) installEngine(ctx context.Context, surface string, consent boo
 	}
 	name := tmp.Name()
 	defer func() { _ = os.Remove(name) }()
-	n, digest, derr := codeInstallNet().Download(ctx, plan.URL, plan.CapBytes, tmp)
+	// The dashboard's job counts the bytes (dlprogress); a cancel stops the
+	// transfer and the deferred remove takes the partial file away.
+	n, digest, derr := codeInstallNet().Download(ctx, plan.URL, plan.CapBytes, dlprogress.Writer(ctx, tmp))
 	if cerr := tmp.Close(); derr == nil {
 		derr = cerr
 	}
@@ -318,14 +318,150 @@ func (e *codeEnv) installEngine(ctx context.Context, surface string, consent boo
 	if _, err := secengine.VerifyDownload(plan, digest, n, runtime.GOOS, runtime.GOARCH, false); err != nil {
 		return plan, err
 	}
+	if err := checkReleaseSignature(ctx, plan, digest); err != nil {
+		return plan, err
+	}
 	if err := e.acceptPendingEngine(plan, name); err != nil {
 		return plan, err
 	}
-	if err := placeEngine(name, codeInstalledPath()); err != nil {
+	if err := installAsset(name, plan.Pin, dir); err != nil {
 		return plan, err
 	}
 	e.recordInstall(plan, digest)
 	return plan, nil
+}
+
+// checkReleaseSignature downloads the asset's .sig and .cert from the same
+// release through the same lane and checks the vendor's keyless signature
+// over the downloaded digest offline: the signature, the Fulcio chain at
+// signing time, the pinned identity and the issuer. The digest itself was
+// verified online against Rekor where the pin was recorded; this check
+// refuses an asset whose signature files do not match it.
+func checkReleaseSignature(ctx context.Context, plan secengine.InstallPlan, digest string) error {
+	var sig, cert bytes.Buffer
+	for _, f := range []struct {
+		url string
+		w   *bytes.Buffer
+	}{{plan.Pin.SigURL(), &sig}, {plan.Pin.CertURL(), &cert}} {
+		if _, _, err := codeInstallNet().Download(ctx, f.url, secengine.MaxSignatureFileBytes, f.w); err != nil {
+			return fmt.Errorf("%w: the signature file %s could not be downloaded: %w", secengine.ErrInstallRefused, f.url, err)
+		}
+	}
+	if _, err := codeSignatureCheck(secengine.PrecheckInput{
+		Digest: digest, SigB64: sig.Bytes(), CertB64: cert.Bytes(),
+		Identity: secengine.Identity(plan.Pin.Version), Issuer: secengine.Issuer,
+	}); err != nil {
+		return fmt.Errorf("%w: %w", secengine.ErrInstallRefused, err)
+	}
+	return nil
+}
+
+// installAsset places a checked download in dir: a bare program is renamed
+// over the install path; an archive's pinned members are unpacked, each
+// checked against its own pin, companions first and the program last. The
+// licence text and the source link are written beside it.
+func installAsset(tmp string, pin secengine.Pin, dir string) error {
+	if pin.Archive == "" {
+		if err := placeEngine(tmp, codeInstalledPath()); err != nil {
+			return err
+		}
+	} else if err := unpackArchive(tmp, pin, dir); err != nil {
+		return err
+	}
+	return writeEngineNotices(dir, pin)
+}
+
+// unpackArchive unpacks the pin's members of a zip into dir, never any
+// other entry, each to a temporary file that is checked and then renamed.
+func unpackArchive(zipPath string, pin secengine.Pin, dir string) error {
+	if pin.Archive != secengine.ArchiveZip {
+		return fmt.Errorf("%w: archive kind %q is not supported", secengine.ErrInstallRefused, pin.Archive)
+	}
+	zr, err := zip.OpenReader(zipPath)
+	if err != nil {
+		return fmt.Errorf("%w: the archive does not open: %w", secengine.ErrInstallRefused, err)
+	}
+	defer func() { _ = zr.Close() }()
+	byName := map[string]*zip.File{}
+	for _, f := range zr.File {
+		byName[f.Name] = f
+	}
+	members := pin.Members()
+	var placed []string
+	defer func() {
+		for _, p := range placed {
+			_ = os.Remove(p)
+		}
+	}()
+	tmps := make([]string, len(members))
+	var total int64
+	for i, m := range members {
+		f, ok := byName[m.Name]
+		if !ok || !f.Mode().IsRegular() || m.Bytes <= 0 {
+			return fmt.Errorf("%w: the archive has no regular file %s", secengine.ErrInstallRefused, m.Name)
+		}
+		if total += m.Bytes; total > secengine.MaxUnpackBytes {
+			return fmt.Errorf("%w: the archive unpacks more than %d bytes", secengine.ErrInstallRefused, int64(secengine.MaxUnpackBytes))
+		}
+		tmp, n, sum, err := extractHashed(f, dir, m.Bytes)
+		if err != nil {
+			return fmt.Errorf("%w: %s: %w", secengine.ErrInstallRefused, m.Name, err)
+		}
+		placed = append(placed, tmp)
+		if err := secengine.VerifyMember(pin, m.Name, sum, n); err != nil {
+			return err
+		}
+		tmps[i] = tmp
+	}
+	// Companions first, so the program never starts beside a missing or
+	// older companion; the program's rename is the last step.
+	for i := len(members) - 1; i >= 0; i-- {
+		dst := filepath.Join(dir, members[i].Name)
+		if i == 0 {
+			dst = codeInstalledPath()
+		}
+		if err := placeEngine(tmps[i], dst); err != nil {
+			return err
+		}
+	}
+	placed = nil
+	return nil
+}
+
+// extractHashed copies one zip member into a new temporary file in dir
+// while hashing it, at most limit bytes.
+func extractHashed(f *zip.File, dir string, limit int64) (string, int64, string, error) {
+	rc, err := f.Open()
+	if err != nil {
+		return "", 0, "", err
+	}
+	defer func() { _ = rc.Close() }()
+	tmp, err := os.CreateTemp(dir, ".unpack-*")
+	if err != nil {
+		return "", 0, "", err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(rc, limit+1))
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil && n > limit {
+		err = fmt.Errorf("over its %d byte pin", limit)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return "", 0, "", err
+	}
+	return tmp.Name(), n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// writeEngineNotices writes the LGPL-2.1 text and the source link beside
+// the installed engine (the engine is the vendor's release, unmodified).
+func writeEngineNotices(dir string, pin secengine.Pin) error {
+	if err := writeCodeFile(filepath.Join(dir, secengine.LicenceFile), secengine.LicenceText()); err != nil {
+		return err
+	}
+	return writeCodeFile(filepath.Join(dir, secengine.SourceFile), []byte(secengine.SourceNotice(pin)))
 }
 
 // installFromMirror installs on a managed node: the security.engine kind
@@ -380,7 +516,7 @@ func (e *codeEnv) installFromMirror(ctx context.Context) (secengine.InstallPlan,
 	if _, err := secengine.VerifyDownload(plan, digest, n, runtime.GOOS, runtime.GOARCH, true); err != nil {
 		return plan, err
 	}
-	if err := placeEngine(tmp, codeInstalledPath()); err != nil {
+	if err := installAsset(tmp, plan.Pin, dir); err != nil {
 		return plan, err
 	}
 	e.recordInstall(plan, digest)
@@ -472,6 +608,8 @@ func codeBlockedWords(reason string) string {
 		return "no verified pin exists for " + runtime.GOOS + "/" + runtime.GOARCH + " yet (" + reason + "); install Opengrep yourself, it then runs labelled unverified on an individual node"
 	case secengine.BlockRevoked:
 		return "the pinned engine was revoked (" + reason + ")"
+	case secengine.BlockArchiveUnknown:
+		return "the engine manifest pins an archive whose files this version of Observer does not know, so nothing it unpacks could be checked (" + reason + "); update Observer"
 	}
 	return reason
 }

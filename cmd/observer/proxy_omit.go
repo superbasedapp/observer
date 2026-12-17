@@ -134,3 +134,6 @@ func buildProxy(ctx context.Context, configPath, _ string, portOverride int, bin
 		Admission: admissionHandle,
 	}, nil
 }
+
+// EndKeepAlives has nothing to end: no proxy serves in this build.
+func (inertProxy) EndKeepAlives() {}

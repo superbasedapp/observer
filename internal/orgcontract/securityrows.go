@@ -90,6 +90,16 @@ type SecurityFindingRow struct {
 	OrgProjectID        string `json:"org_project_id,omitempty" wire:"always"`
 	EvidenceHash        string `json:"evidence_hash,omitempty" wire:"always"`
 
+	// A finding about something other than a repository (security gap
+	// closure plan lane T0: a container image, a host, a cloud account, a
+	// domain) names its subject: the kind (a closed vocabulary) and an
+	// opaque hash of the subject's node-local key ship always, the
+	// subject's name only under raw content, like RelPath. An older server
+	// ignores the three fields.
+	SubjectKind  string `json:"subject_kind,omitempty" wire:"always"`
+	SubjectHash  string `json:"subject_hash,omitempty" wire:"always"`
+	SubjectLabel string `json:"subject_label,omitempty" wire:"raw"`
+
 	// Baseline is the judgement; the reference's kind and versions ship
 	// always, the reference itself (a commit sha or a CI result id) only
 	// under raw content, like CommitSHA.
@@ -389,7 +399,7 @@ var (
 	SecurityFindingCategories = []string{
 		"agent_config", "repo_trust", "secret", "malicious_package", "vulnerable_dependency",
 		"hallucinated_package", "code_vuln", "iac", "ci_config", "security_regression",
-		"test_tampering", "scope_drift", "git_bypass", "provenance", "license",
+		"test_tampering", "scope_drift", "git_bypass", "provenance", "license", "misconfiguration",
 	}
 	SecurityFindingSeverities   = []string{"info", "low", "medium", "high", "critical"}
 	SecurityFindingConfidences  = []string{"low", "medium", "high"}
@@ -512,6 +522,23 @@ func SecurityRelPathOK(p string) bool {
 	return true
 }
 
+// SecuritySubjectKinds is the closed vocabulary of a finding's subject
+// (internal/secsubject's kinds table; the wire keeps its own copy so an
+// older server's vocabulary is explicit).
+var SecuritySubjectKinds = []string{"image", "host", "cloud", "domain"}
+
+// maxSecSubjectLabel bounds a subject's name on the wire.
+const maxSecSubjectLabel = 200
+
+// secLabel keeps a subject name that is valid UTF-8, holds no control or
+// invisible character and fits the bound; anything else drops it.
+func secLabel(s string) string {
+	if s == "" || len(s) > maxSecSubjectLabel || !utf8.ValidString(s) || strings.IndexFunc(s, secInvisible) >= 0 {
+		return ""
+	}
+	return strings.TrimSpace(s)
+}
+
 func secPath(p string) string {
 	if SecurityRelPathOK(p) {
 		return p
@@ -590,6 +617,9 @@ func NormalizeSecurityFinding(r SecurityFindingRow) (SecurityFindingRow, bool) {
 		ProjectIdentityHash:   secShaped(r.ProjectIdentityHash, secHexShape, maxSecIDLen),
 		OrgProjectID:          secShaped(r.OrgProjectID, secOpaqueShape, maxSecIDLen),
 		EvidenceHash:          secShaped(r.EvidenceHash, secHexShape, maxSecIDLen),
+		SubjectKind:           secClosed(r.SubjectKind, SecuritySubjectKinds),
+		SubjectHash:           secShaped(r.SubjectHash, secHexShape, maxSecIDLen),
+		SubjectLabel:          secLabel(r.SubjectLabel),
 		Baseline:              secClosed(r.Baseline, SecurityFindingBaselines),
 		BaselineRefKind:       secClosed(r.BaselineRefKind, SecurityBaselineRefKinds),
 		BaselinePackVersion:   secShaped(r.BaselinePackVersion, secIDShape, maxSecVersionLen),

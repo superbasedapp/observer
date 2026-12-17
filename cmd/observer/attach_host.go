@@ -1400,7 +1400,7 @@ func (h *attachHost) holdAttach(req attachsock.SpawnRequest, o termrun.Origin) e
 	return &attachsock.ControlError{
 		Code: agentlaunch.CodeConfirmRequired,
 		Message: "an agent asked for this launch, so it waits for a human: confirm it with `observer terminals confirm " + held.ID +
-			"` or on the dashboard's Terminals page before " + stamp(held.ExpiresAt) + "; once confirmed it runs as a dashboard terminal",
+			"` in your own terminal" + orOnDashboard("Terminals page") + " before " + stamp(held.ExpiresAt) + "; once confirmed it runs as a dashboard terminal",
 	}
 }
 

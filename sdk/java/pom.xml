@@ -15,7 +15,7 @@
 
   <groupId>app.superbased</groupId>
   <artifactId>superbased-sdk</artifactId>
-  <version>0.5.0</version>
+  <version>0.6.0</version>
   <packaging>jar</packaging>
 
   <name>superbased SDK for Java</name>
@@ -84,6 +84,13 @@
       <groupId>io.opentelemetry</groupId>
       <artifactId>opentelemetry-exporter-sender-jdk</artifactId>
     </dependency>
+    <!-- Already on the runtime path through opentelemetry-exporter-otlp: the
+         logs and metrics collectors marshal OTLP with it and send with the
+         SDK's own client, so they can read a refusal's Retry-After. -->
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-exporter-otlp-common</artifactId>
+    </dependency>
     <dependency>
       <groupId>com.google.code.gson</groupId>
       <artifactId>gson</artifactId>
@@ -115,6 +122,26 @@
           </compilerArgs>
         </configuration>
       </plugin>
+      <!-- The install-weight gate (contracts/collectors.md section 7): the
+           runtime dependency set, as mvn dependency:list -DincludeScope=runtime
+           prints it, read by InstallWeightTest. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.7.0</version>
+        <executions>
+          <execution>
+            <id>install-weight</id>
+            <phase>generate-test-resources</phase>
+            <goals><goal>list</goal></goals>
+            <configuration>
+              <includeScope>runtime</includeScope>
+              <outputAbsoluteArtifactFilename>true</outputAbsoluteArtifactFilename>
+              <outputFile>${project.build.directory}/runtime-deps.txt</outputFile>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
@@ -122,6 +149,7 @@
         <configuration>
           <systemPropertyVariables>
             <superbased.contract.dir>${superbased.contract.dir}</superbased.contract.dir>
+            <superbased.deps.file>${project.build.directory}/runtime-deps.txt</superbased.deps.file>
           </systemPropertyVariables>
           <!-- The SDK is process-wide state: one JVM, tests one at a time. -->
           <forkCount>1</forkCount>

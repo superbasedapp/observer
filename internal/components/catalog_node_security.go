@@ -41,7 +41,10 @@ func securityRows() []Component {
 					{Proto: "pipe", Addr: `\\.\pipe\observer-attach-<hash of the security endpoint>`, Loopback: true, Auth: "owner-only ACL, deny network", Trigger: TriggerAutomatic},
 				},
 				FilesWritten: []string{"~/.observer/security/ (signed per-project posture files, dirty markers, seen marks)"},
-				Credentials:  []string{"OS keychain service sbo-secassess-target-v1 (the credential you save for an LLM red team target; sent only to that target's own address)"},
+				Credentials: []string{
+					"OS keychain service sbo-secassess-target-v1 (the credential you save for an LLM red team target; sent only to that target's own address)",
+					"OS keychain service sbo-secassess-api-v1 (the test accounts you save for an API access test of your own API; sent only to that API's loopback address)",
+				},
 			},
 			Tables:       []string{"sec_findings", "sec_finding_events", "sec_scan_runs", "sec_baselines", "sec_finding_exceptions", "sec_finding_sightings", "sec_finding_commits"},
 			Routes:       []string{"/api/security"},
@@ -167,8 +170,11 @@ func securityRows() []Component {
 				// 2 and 4): the inventory snapshot owner, the SBOM reader and
 				// the local licence check.
 				"internal/secinventory", "internal/secsbom", "internal/seclicense",
+				// Lane S8: verifies npm and PyPI build provenance against the
+				// embedded Sigstore trusted root and npm's registry keys.
+				"internal/secattest",
 			},
-			DirectModules: []string{"github.com/BurntSushi/toml", "golang.org/x/mod", "gopkg.in/yaml.v3"},
+			DirectModules: []string{"github.com/BurntSushi/toml", "golang.org/x/mod", "gopkg.in/yaml.v3", "github.com/sigstore/sigstore-go", "github.com/sigstore/sigstore"},
 			Requires:      []string{"security"},
 			ConfigKeys:    []string{"security"},
 			Surface: Surface{
@@ -178,7 +184,7 @@ func securityRows() []Component {
 				},
 				Egress: []Egress{
 					{Host: "api.osv.dev", Purpose: "Online package check: ecosystem, public package name and version", Gate: "default on where the component is active, disclosed at first run, off per node; never on a managed node", Trigger: TriggerAutomatic},
-					{Host: "<public package registries>", Purpose: "Online package check: whether a public package exists, when it was first published and, for npm and PyPI, which versions carry build provenance (PyPI: one more request to pypi.org/simple/<name>/)", Gate: "as api.osv.dev; provenance also needs [security.deps].provenance (default flag)", Trigger: TriggerAutomatic},
+					{Host: "<public package registries>", Purpose: "Online package check: whether a public package exists, when it was first published and, for npm and PyPI, which versions carry build provenance (PyPI: one more request to pypi.org/simple/<name>/); for a version that carries it, its attestation documents (npm: registry.npmjs.org/-/npm/v1/attestations/<name>@<version>; PyPI: pypi.org/integrity/<name>/<version>/<file>/provenance, at most 3 files), verified on the machine", Gate: "as api.osv.dev; provenance also needs [security.deps].provenance (default flag); the attestation documents are fetched only on an individual node", Trigger: TriggerAutomatic},
 					{Host: "superbased.app", Purpose: "The signed malicious-packages and popular-names lists (signed content channel)", Gate: "where the component is active, with no consent (a plain download of public files, not a query about packages; operator ruling PT-19); [security.deps].index_download = false switches it off and the checks then use the index on disk; never on a managed node", Trigger: TriggerAutomatic},
 				},
 				FilesWritten: []string{"~/.observer/security/content/ (the signed index)", "~/.observer/security/pkgcache.json (online answers for the hook)", "~/.observer/security/deps-settings.json", "~/.observer/security/online-disclosure.json", "~/.observer/security/deps-index-verified.json (the index verified once per version)", "~/.observer/security/deps-notes/ (one marker per session that had the not-set-up note)", "~/.observer/security/deps-feed-etag.json (the feed envelopes' ETags)", "~/.observer/security/inventory/<project_root_hash>.json (each project's last dependency inventory: ecosystems, names, versions, dependency file paths; never file contents)"},
@@ -226,18 +232,22 @@ func securityRows() []Component {
 			// like security.secrets.
 			ID: "security.feedback", Class: ClassFeature, Binary: BinaryNode,
 			Title:      "Feedback to the agent",
-			About:      "After a write that produced a new high-confidence finding, the agent reads one templated line per finding in its own tool result, built from rule data only. Off unless you turn it on.",
+			About:      "After a write that produced a new high-confidence finding, the agent reads one templated line per finding in its own tool result, built from rule data only. With a judge model configured, it also explains a finding on request and, once you accept sending code to that model, sorts a project's findings into likely real, cannot tell and likely false (an order only; nothing is closed or hidden). Off unless you turn it on.",
 			Levels:     lv([]Level{L2, L3}, l1l2l3, "P2"),
 			Requires:   []string{"security"},
 			Recommends: []string{"judge.client"},
 			Surface: Surface{
-				FilesWritten: []string{"the post-tool hook entries of Gemini CLI, Qwen Code and Qoder, the plugin shim's tool.execute.after handler, and ~/.cline/hooks/PostToolUse (only while selected, removed when deselected)"},
+				FilesWritten: []string{
+					"the post-tool hook entries of Gemini CLI, Qwen Code and Qoder, the plugin shim's tool.execute.after handler, and ~/.cline/hooks/PostToolUse (only while selected, removed when deselected)",
+					"<security dir>/triage-consent.json (the accept to sort findings with a model, bound to the model and its address) and <security dir>/triage/<project root hash>.json (each project's last sorting run)",
+				},
 			},
+			Routes:       []string{"/api/security/triage"},
 			ConfigKeys:   []string{"security"},
-			Ledger:       []string{"SECP-4", "SECP-15"},
+			Ledger:       []string{"SECP-4", "SECP-15", "TRIAGE-1"},
 			RestartClass: "restart",
 			Stability:    StabilityPreview,
-			Note:         "No package of its own yet: the pure internal/secfeedback, internal/secexplain and internal/secframework are compiled with the module root, so a build without the root drops them and this row is inactive (L2) otherwise.",
+			Note:         "No package of its own yet: the pure internal/secfeedback, internal/secexplain, internal/secframework and internal/sectriage (with its triageconsent record) are compiled with the module root, so a build without the root drops them and this row is inactive (L2) otherwise.",
 			Distros:      dist(out, off, off, off),
 		},
 		{
@@ -401,6 +411,152 @@ func securityRows() []Component {
 			Distros:      dist(out, out, off, on),
 		},
 		{
+			// Security gap closure lane C1: the host scan. A host's OS
+			// packages (this machine, a server through the person's own ssh,
+			// or files collected from a host into a folder) matched in the
+			// same scan child as an image. Manual only; off in every edition
+			// until chosen. Its findings are a host subject's (lane T0).
+			ID: "security.scan.host", Class: ClassFeature, Binary: BinaryNode,
+			Title:    "Host OS packages",
+			About:    "Checks the OS packages of this machine, of a server you reach with your own ssh, or of files collected from a host, against the host's release database (Debian, Ubuntu, Alpine, Red Hat, Rocky). Over SSH the server runs one fixed read-only command that sends back only its package database files; nothing is installed there. The running kernel's packages are checked and other installed kernels are named as not checked. Any other system shows as \"not scanned\", never clean. You start every scan.",
+			Levels:   lv(l1l2l3, l1l2l3, ""),
+			Packages: []string{"internal/sechost"},
+			Requires: []string{"security.scan.os"},
+			Surface: Surface{
+				Processes: []string{
+					"ssh (your own ssh client and config, only for `observer security scan host --ssh <alias>` or the Hosts card: one fixed read-only command on the server)",
+					"observer (the scan child, `observer security scan-child`, through the shared runner)",
+				},
+				FilesWritten: []string{
+					"<user cache>/superbased-observer/scanners/deps/runs/ (the host scan's run directory: the host's allow-listed package database files and a link to the release database, removed after each run)",
+				},
+			},
+			Ledger:       []string{"SECP-8", "SECHOST-1"},
+			RestartClass: "restart",
+			Stability:    StabilityPreview,
+			Reach:        ReachOf(StabilityPreview),
+			Distros:      dist(out, out, off, off),
+		},
+		{
+			// Security gap closure lane C3: the Domains check. An outside look
+			// at web hosts under a domain the person proved they own (a DNS
+			// TXT record or a file on the site, checked again before every
+			// run), only the hosts they tick. Off in every edition until
+			// chosen and compiled out of minimal, like security.dast (it links
+			// no library driver, so developer carries it); the person starts
+			// every run (R-165). Its
+			// findings are a domain subject's (lane T0).
+			ID: "security.surface", Class: ClassFeature, Binary: BinaryNode,
+			Title:    "Domains (outside check of web hosts you own) (beta)",
+			About:    "Checks web hosts under a domain you proved you own (a DNS TXT record or a file on the site, checked again before every run) and ticked: about 10 web ports, the certificate, exposed files and panels with Observer's own checks, and optionally nuclei in two separate ticks (exposures, panels and versions; then templates that send a working attack; intrusive, denial-of-service, brute-force and fuzzing templates always left out). Private, loopback, link-local and cloud metadata addresses are refused, only the address that was resolved and checked is connected to, no redirect off the host is followed, and a host pointing at someone else's service is listed and not checked. Two requests a second and 500 per host by default, both configurable; the page says when a limit stopped a run. You start every run. Beta: tested against local web servers, not yet against a public domain.",
+			Levels:   lv(l1l2l3, l1l2l3, ""),
+			Packages: []string{"internal/secsurface", "internal/secsurfacenet"},
+			// golang.org/x/net/publicsuffix: refusing public suffixes.
+			DirectModules:    []string{"golang.org/x/net"},
+			Requires:         []string{"security"},
+			RequiresCompiled: []string{"security.dast"},
+			// [security.surface]; config.ComponentSections sets it aside while
+			// this component is not active.
+			ConfigKeys: []string{"security"},
+			Surface: Surface{
+				Processes: []string{"nuclei (the pinned release `observer security assess box install-nuclei` installs, Linux amd64 only, only for a ticked nuclei run, with a throwaway HOME, no out-of-band server, no update check, and every request through the lane's own loopback proxy; not on a managed node: nuclei is not in the organization's mirror)"},
+				Egress: []Egress{
+					{Host: "<the hosts you proved and ticked (their checked public address only)>", Purpose: "TCP connects to about 10 web ports, TLS handshakes, plain GETs of the HTTP check table, and with a nuclei tick nuclei's requests through the lane's proxy; no cookie or credential; at most 2 requests a second and 500 per host per run by default", Gate: "security.surface selected (opt-in), the domain added with its own accept, its proof holding at the start of the run, the host ticked; started by the person on the Infrastructure security page's Domains card or with `observer security surface run` (never an agent: R-165)", Trigger: TriggerUserTriggered},
+					{Host: "<DNS: the resolver this machine uses>", Purpose: "the proof's TXT record and each ticked host's alias and addresses", Gate: "as above", Trigger: TriggerUserTriggered},
+					{Host: "api.certspotter.com", Purpose: "the names under a proven domain seen in certificate logs, asked with your own Cert Spotter key (listed, never checked until you add them)", Gate: "only when you set your own key (`observer security surface certspotter set`), only after the proof holds", Trigger: TriggerUserTriggered},
+					{Host: "github.com, codeload.github.com", Purpose: "the pinned nuclei-templates release, checked by a digest of its template files before anything is kept (no project or host data sent)", Gate: "`observer security surface templates install`, run by you", Trigger: TriggerUserTriggered},
+				},
+				Credentials: []string{"OS keychain service " + "sbo-surface-certspotter-v1 (your own Cert Spotter key; sent only to api.certspotter.com, never printed or logged)"},
+				FilesWritten: []string{
+					"~/.observer/security/surface/domains.json (the domains you added, each with its accept and proof token, signed with this machine's key)",
+					"~/.observer/security/surface/last-<domain>.json (each domain's last run: per-host facts, never a page body)",
+					"<user cache>/superbased-observer/scanners/nuclei-templates/<version>/ (the pinned templates the nuclei ticks run, and their licence)",
+				},
+			},
+			// Only the action route: the card reads its state (GET
+			// /api/security/surface, owned by security) while this component
+			// is off or blocked, so it can show the fix (a Turn on, or the
+			// organization's setting and a request) and never a dead end.
+			Routes:       []string{"/api/security/surface/action"},
+			Ledger:       []string{"SHR-3", "SECSURF-1"},
+			RestartClass: "hot",
+			Stability:    StabilityPreview,
+			Reach:        ReachOf(StabilityPreview),
+			Distros:      dist(out, off, off, off),
+		},
+		{
+			// Security gap closure lane C2: cloud posture. The customer's own
+			// Prowler, found on PATH and version-checked, run with a fixed,
+			// checked argument list against a cloud account the person
+			// registered with an accept that names it; or Prowler's OCSF
+			// results from CI imported. Hetzner Cloud, Scaleway and OVHcloud
+			// are read by Observer's own read-only checks (internal/seccloudapi,
+			// lane security.cloud.api). Off in every edition until chosen; a
+			// cloud account is a subject (lane T0).
+			ID: "security.cloud", Class: ClassFeature, Binary: BinaryNode,
+			Title:    "Cloud posture (beta)",
+			About:    "Checks the settings of your own AWS, Azure, Google Cloud or Oracle Cloud accounts with Prowler (yours, or the tested version Observer installs into its own folder when you press Install Prowler), signed in with your own login and a basic read-only role: Observer passes only a profile name or an account id and never reads a cloud key. Prowler's fix, upload and secret-checking options are never passed. Hetzner Cloud, Scaleway and OVHcloud are read by Observer's own read-only checks (GET only) through the provider's API, with the read-only key from your own hcloud, scw or ovhcloud config, read at each check, sent only to that provider and never kept or printed. You register each account once with an accept that names it; results from another account are refused. You can also import Prowler's results from CI. A check that returned nothing, or could not run, is shown as not checked, never clean. You start every scan. Beta: tested with Prowler 5.55.0 against a local AWS stand-in and against recorded Prowler output, and Observer's own checks against local stand-ins of the Hetzner Cloud, Scaleway and OVHcloud APIs; not yet against a live account of any of the seven clouds.",
+			Levels:   lv(l1l2l3, l1l2l3, ""),
+			Packages: []string{"internal/seccloud", "internal/seccloudapi", "internal/seccloudapinet", "internal/prowlerinstall", "internal/prowlerget"},
+			// hcloud's cli.toml and scw's config.yaml, read for the key.
+			DirectModules: []string{"github.com/BurntSushi/toml", "gopkg.in/yaml.v3"},
+			Requires:      []string{"security"},
+			Surface: Surface{
+				Processes: []string{
+					"prowler (a tested install found on PATH, else Observer's own install, else an untested one on PATH: `prowler --version`, `prowler <cloud> --list-checks-json`, and the scan with a fixed argument list, only for `observer security cloud scan` or the Cloud card)",
+					"python3 (this machine's, 3.10 to 3.13, `--version` and `-m venv --without-pip`; or the pinned standalone CPython 3.12.16 Observer unpacks), only for Install Prowler or `observer security cloud install-prowler`",
+					"pip 26.3.1 run from its pinned wheel inside Observer's Prowler environment (`--require-hashes --no-deps --only-binary` for the build tools, then the hash-locked Prowler 5.55.0 requirements), only for that install",
+				},
+				Egress: []Egress{
+					{Host: "<the cloud provider's own APIs (AWS, Azure, Google Cloud, Oracle Cloud)>", Purpose: "Prowler, run as your process with your own login, reads the registered account's settings (read-only role); Observer itself opens no connection and passes no key", Gate: "a registered account (a one-time accept naming it), a scan a person starts; never an agent (R-165)", Trigger: TriggerUserTriggered},
+					{Host: "api.hetzner.cloud, api.scaleway.com, api.eu.ovhcloud.com, api.ca.ovhcloud.com, api.us.ovhcloud.com", Purpose: "Observer's own read-only checks (GET only) of a registered Hetzner Cloud, Scaleway or OVHcloud account, signed with the read-only key from your own command line config, read at each check and never kept (lane security.cloud.api)", Gate: "a registered account (a one-time accept naming it), a scan a person starts; never an agent (R-165)", Trigger: TriggerUserTriggered},
+					{Host: "files.pythonhosted.org", Purpose: "the pinned pip wheel (Observer's lane, sha256 checked) and the hash-locked Prowler requirements pip downloads", Gate: "Install Prowler after the accept that names what is downloaded and its size, or `observer security cloud install-prowler`; never an agent (R-165)", Trigger: TriggerUserTriggered},
+					{Host: "pypi.org", Purpose: "pip's package index, for the hash-locked Prowler requirements (every file checked against the lock's sha256)", Gate: "the same install", Trigger: TriggerUserTriggered},
+					{Host: "github.com (release-assets.githubusercontent.com, objects.githubusercontent.com)", Purpose: "the pinned standalone CPython archive, only on a machine with no Python 3.10 to 3.13 (sha256 checked before it is unpacked)", Gate: "the same install", Trigger: TriggerUserTriggered},
+				},
+				FilesWritten: []string{
+					"<user cache>/superbased-observer/scanners/cloud/runs/ (one run's Prowler output, removed after the run)",
+					"<user cache>/superbased-observer/scanners/prowler/<version>/ (Observer's own Prowler: its Python environment, the standalone Python when used, install.json and install.log; the downloads are removed after the install)",
+				},
+			},
+			Ledger:       []string{"SECCLOUD-1", "SECCLOUD-2", "PROWLER-INSTALL-1"},
+			RestartClass: "restart",
+			Stability:    StabilityPreview,
+			Reach:        ReachOf(StabilityPreview),
+			Distros:      dist(out, off, off, off),
+		},
+		{
+			// Security gap closure lane S9: does a leaked secret still work.
+			// One request to the key's own issuer (GitHub, AWS, Slack or
+			// Stripe), started by a person from a finding's drawer or the
+			// command line, after a one-time accept naming what is sent and
+			// to whom. Off in every edition until chosen; on a managed
+			// machine also off until the organization's component policy
+			// allows it.
+			ID: "security.secret-check", Class: ClassFeature, Binary: BinaryNode,
+			Title:    "Secret check (does a leaked key still work)",
+			About:    "On an open secret finding, asks the key's own issuer whether it still works: one harmless request to GitHub, AWS, Slack or Stripe and nobody else, only when you start it from the finding's drawer or `observer security secret check`. The value is read again from the file at that moment, used once and forgotten; only the answer (still works, refused or could not tell) and its time are kept. Never automatic and never by an agent. You accept once what is sent and to whom; on a machine managed by an organization it stays off until the organization allows it.",
+			Levels:   lv(l1l2l3, l1l2l3, ""),
+			Packages: []string{"internal/secliveness", "internal/secliveness/checkconsent", "internal/seclivenessnet"},
+			Requires: []string{"security"},
+			Surface: Surface{
+				Egress: []Egress{
+					{Host: "api.github.com", Purpose: "GET /user with a GitHub token from an open secret finding: does it still work", Gate: "a check a person starts on one finding, after the one-time accept; never an agent (R-165)", Trigger: TriggerUserTriggered},
+					{Host: "sts.amazonaws.com", Purpose: "GetCallerIdentity signed with an AWS key pair from one file (the secret key is never sent)", Gate: "a check a person starts on one finding, after the one-time accept; never an agent (R-165)", Trigger: TriggerUserTriggered},
+					{Host: "slack.com", Purpose: "POST /api/auth.test with a Slack token from an open secret finding", Gate: "a check a person starts on one finding, after the one-time accept; never an agent (R-165)", Trigger: TriggerUserTriggered},
+					{Host: "api.stripe.com", Purpose: "GET of a customer id no account has, with a Stripe secret key from an open secret finding (no account data comes back)", Gate: "a check a person starts on one finding, after the one-time accept; never an agent (R-165)", Trigger: TriggerUserTriggered},
+				},
+				FilesWritten: []string{
+					"<security dir>/secret-check-consent-<issuer>.json (the signed one-time accept, one per issuer)",
+				},
+			},
+			Ledger:       []string{"SECLIVE-1"},
+			RestartClass: "restart",
+			Stability:    StabilityPreview,
+			Reach:        ReachOf(StabilityPreview),
+			Distros:      dist(out, off, off, off),
+		},
+		{
 			// Security Phase D2 (lane sec-d2): the osv-scanner subprocess
 			// driver, the configurable alternative to SCALIBR (Q17) and the
 			// developer distro's default (D-766: dist(out, on, off, off)),
@@ -459,11 +615,11 @@ func securityRows() []Component {
 			ConfigKeys: []string{"security"},
 			Surface: Surface{
 				Egress: []Egress{
-					{Host: "github.com (release downloads, redirected only to release-assets.githubusercontent.com or objects.githubusercontent.com)", Purpose: "the guided install of the pinned Opengrep release, about 47 MB, checked against its sha256 pin", Gate: "consent", Trigger: TriggerUserTriggered},
+					{Host: "github.com (release downloads, redirected only to release-assets.githubusercontent.com or objects.githubusercontent.com)", Purpose: "the guided install of the pinned Opengrep release (about 160 to 175 MB; a 44 MB zip on Windows) and its keyless signature files, checked against the signature and its sha256 pin", Gate: "consent", Trigger: TriggerUserTriggered},
 					{Host: "superbased.app", Purpose: "the signed observer-code rule pack and engine pins (individual node; a managed node uses its org mirror)", Gate: "config: [security.scan.opengrep].feed, and only while an Opengrep engine is installed (P-061)", Trigger: TriggerOptIn},
 				},
 				Processes: []string{
-					"opengrep (separately installed, pinned by sha256, with the files its self-extracting bundle unpacks into its own cache checked against the first verified run)",
+					"opengrep (separately installed, pinned by sha256; on Windows with its pinned DLLs beside it, and at 1.30.1 with the files its self-extracting bundle unpacks into its own cache checked against the first verified run)",
 					"git (Opengrep's own git ls-files and baseline, with the git hardening; and `git rev-parse` to resolve a --diff ref)",
 					"bwrap (isolated runs, through the isolation component)",
 				},
@@ -662,7 +818,7 @@ func securityRows() []Component {
 			// project reads not_scanned.
 			ID: "security.scan.kics", Class: ClassFeature, Binary: BinaryNode,
 			Title:    "IaC checks (KICS)",
-			About:    "Checks a project's infrastructure-as-code files with KICS (installed by you; KICS publishes no release binaries), only inside the isolation component's no-network run, with its queries tree checked against the first verified run. Not installed or not isolated: no process starts. Findings are flag only.",
+			About:    "Checks a project's infrastructure-as-code files with KICS (installed by you; KICS publishes no release binaries for 2.2.x), only inside the isolation component's no-network run, with its queries tree checked against the first verified run. Not installed or not isolated: no process starts. Findings are flag only.",
 			Levels:   lv(l1l2l3, l1l2l3, ""),
 			Packages: []string{"internal/secscan/kics"},
 			Requires: []string{"security.code"},

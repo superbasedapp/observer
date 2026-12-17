@@ -62,6 +62,12 @@ const depTestRecord = `{
 // config path's security directory, the store the drawer reads.
 func installTestOSV(t *testing.T, s *Server) {
 	t.Helper()
+	installTestOSVRecords(t, s, map[string]string{"GHSA-35jh-r3h4-6jhm": depTestRecord})
+}
+
+// installTestOSVRecords writes an npm export of these records (id to JSON).
+func installTestOSVRecords(t *testing.T, s *Server, records map[string]string) {
+	t.Helper()
 	cfg := filepath.Join(t.TempDir(), "config.toml")
 	s.opts.ConfigPath = cfg
 	dir := filepath.Join(secposture.LayoutFor(cfg).Dir, "osv")
@@ -71,12 +77,14 @@ func installTestOSV(t *testing.T, s *Server) {
 	}
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	w, err := zw.Create("GHSA-35jh-r3h4-6jhm.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := w.Write([]byte(depTestRecord)); err != nil {
-		t.Fatal(err)
+	for id, rec := range records {
+		w, err := zw.Create(id + ".json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(rec)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatal(err)
@@ -177,6 +185,10 @@ func TestSecurityFindingDependencyDetail(t *testing.T) {
 	}
 	if d.FixHint != "Upgrade lodash from 4.17.20 to 4.17.21 or later, then regenerate the lockfile." {
 		t.Fatalf("fix hint: %q", d.FixHint)
+	}
+	// The engines that reported it are always a list, never absent.
+	if _, ok := raw["seen_by"].([]any); !ok {
+		t.Fatalf("seen_by not a list: %v", raw["seen_by"])
 	}
 	// The contract: location.found always present; empty fields omitted.
 	depRaw := raw["dependency"].(map[string]any)
@@ -307,5 +319,62 @@ func TestReadProjectFile(t *testing.T) {
 	}
 	if _, err := readProjectFile(root, "link.lock", 32); !errors.Is(err, secdepdetail.ErrOutsideProject) {
 		t.Fatalf("symlink escape: %v", err)
+	}
+}
+
+// ejsRecord is a minimal npm advisory of ejs fixed in fixed.
+func ejsRecord(id, alias, fixed string) string {
+	return `{"id":"` + id + `","aliases":["` + alias + `"],"summary":"ejs advisory","modified":"2024-01-01T00:00:00Z",` +
+		`"affected":[{"package":{"ecosystem":"npm","name":"ejs"},"ranges":[{"type":"SEMVER","events":[{"introduced":"0"},{"fixed":"` + fixed + `"}]}]}]}`
+}
+
+// TestSecurityUpgradeVersionClearsEveryFinding: ejs 2.7.4 has two open
+// findings, CVE-2022-29078 fixed in 3.1.7 and CVE-2024-33883 fixed in
+// 3.1.10. The drawer, the trial and the agent brief of the first all offer
+// 3.1.10 and say why; 3.1.7 would leave the second open.
+func TestSecurityUpgradeVersionClearsEveryFinding(t *testing.T) {
+	s, root := newTestServer(t)
+	installTestOSVRecords(t, s, map[string]string{
+		"GHSA-phwq-j96m-2c2q": ejsRecord("GHSA-phwq-j96m-2c2q", "CVE-2022-29078", "3.1.7"),
+		"GHSA-ghr5-ch3p-vcr6": ejsRecord("GHSA-ghr5-ch3p-vcr6", "CVE-2024-33883", "3.1.10"),
+	})
+	st := store.New(s.db())
+	hash := secposture.ProjectRootHash(root)
+	seed := func(cve, ghsa string) string {
+		id, _, err := st.UpsertSecFinding(context.Background(), secfinding.Normalize(secfinding.Finding{
+			LocalKey: "dep-ejs-" + cve, Rule: secfinding.Rule{ID: cve, Pack: "osv"},
+			Category: policy.FindingVulnerableDependency, Severity: policy.FindingSeverityHigh, Confidence: policy.FindingConfidenceHigh,
+			Baseline: policy.FindingBaselineNew, Project: secfinding.Project{RootHash: hash},
+			Location: secfinding.Location{RelPath: "package-lock.json"}, EvidenceRedacted: "npm ejs@2.7.4",
+			Message: "Known vulnerability in a npm dependency (" + cve + ", " + ghsa + ").",
+			Status:  policy.FindingStatusOpen,
+		}), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	first := seed("CVE-2022-29078", "GHSA-phwq-j96m-2c2q")
+	second := seed("CVE-2024-33883", "GHSA-ghr5-ch3p-vcr6")
+	const words = "3.1.10 fixes this and 1 other finding in ejs. 3.1.7 fixes only this one."
+
+	d, _ := getFindingDetail(t, s, first)
+	dep := d.Dependency
+	if dep == nil || dep.SuggestedVersion != "3.1.10" || dep.PackageFix == nil || dep.PackageFix.Words != words ||
+		len(dep.PackageFix.Clears) != 1 || dep.PackageFix.Clears[0] != second || !dep.PackageFix.Checked {
+		t.Fatalf("drawer: %+v %+v", dep, dep.PackageFix)
+	}
+	if !strings.Contains(d.FixHint, "to 3.1.10") || !strings.Contains(d.FixHint, words) {
+		t.Fatalf("fix hint: %q", d.FixHint)
+	}
+
+	f, _, code, err := s.securityUpgradeFinding(httptest.NewRequest(http.MethodGet, "/", nil), first)
+	if err != nil || f.Suggested != "3.1.10" || f.SuggestedWords != words || len(f.Affected) != 2 {
+		t.Fatalf("trial finding: %+v %d %v", f, code, err)
+	}
+
+	p := getFixPlan(t, s, "finding="+first)
+	if len(p.Projects) != 1 || !strings.Contains(p.Projects[0].Prompt, "upgrade to 3.1.10") || !strings.Contains(p.Projects[0].Prompt, "version: "+words) {
+		t.Fatalf("brief: %+v", p)
 	}
 }

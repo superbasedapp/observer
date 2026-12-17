@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Card, Select } from "@/components/primitives";
+import { Button, Card, InlineLoading, Select } from "@/components/primitives";
 import { useApi } from "@/lib/useApi";
 import {
   SARIF_IMPORT_ROUTE,
@@ -27,7 +27,16 @@ import {
 // (which reads as a git commit id).
 export type SARIFImportProject = { project_root_hash: string; label?: string };
 
-export function SARIFImportCard({ projects, onImported }: { projects: SARIFImportProject[]; onImported?: () => void }) {
+/** SARIFImportCard is the card; loading says the projects are not read yet, so it never claims there are none. */
+export function SARIFImportCard({
+  projects,
+  loading = false,
+  onImported,
+}: {
+  projects: SARIFImportProject[];
+  loading?: boolean;
+  onImported?: () => void;
+}) {
   const api = useApi<SARIFImportResponse>(SARIF_IMPORT_ROUTE);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
@@ -60,7 +69,9 @@ export function SARIFImportCard({ projects, onImported }: { projects: SARIFImpor
       setBusy(false);
     }
   }
-  return <SARIFImportCardView tools={data.tools} maxBytes={data.max_bytes} projects={projects} busy={busy} note={note} onUpload={upload} />;
+  return (
+    <SARIFImportCardView tools={data.tools} maxBytes={data.max_bytes} projects={projects} loading={loading} busy={busy} note={note} onUpload={upload} />
+  );
 }
 
 /** SARIFImportCardView is the card's markup, pure in its props (tests render it). */
@@ -68,6 +79,7 @@ export function SARIFImportCardView({
   tools,
   maxBytes,
   projects,
+  loading = false,
   busy,
   note,
   onUpload,
@@ -75,6 +87,7 @@ export function SARIFImportCardView({
   tools: SARIFImportTool[];
   maxBytes: number;
   projects: SARIFImportProject[];
+  loading?: boolean;
   busy: boolean;
   note: { ok: boolean; text: string } | null;
   onUpload: (project: string, tool: string, file: File) => void;
@@ -86,7 +99,9 @@ export function SARIFImportCardView({
   return (
     <Card title="Import SARIF" sub="Findings from a scanner you ran yourself, flag only, each with an inferred lineage to the latest AI edit of its file">
       <div className="space-y-3 text-[12.5px]" data-testid="sarif-import-card">
-        {projects.length === 0 ? (
+        {projects.length === 0 && loading ? (
+          <InlineLoading label="Loading projects" />
+        ) : projects.length === 0 ? (
           <p className="m-0 text-fg-3">No projects yet: a project appears once an AI tool session runs in it.</p>
         ) : (
           <>

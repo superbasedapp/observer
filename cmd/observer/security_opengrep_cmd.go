@@ -47,6 +47,10 @@ import (
 // opengrepComponent is the catalog id.
 const opengrepComponent = opengrep.ComponentID
 
+// codeScanVerb is the code rules' own scan, as the dependency scan's
+// closing note names it (depsOnlyNote); "" in a build without them.
+const codeScanVerb = "`observer security code scan DIR`"
+
 // codeScanLeaseName is the cross-process lease of one Opengrep scan (one
 // heavy scan at a time per machine, security plan section 4.4).
 const codeScanLeaseName = "code-scan"
@@ -194,7 +198,14 @@ func readPackDir(dir string) (map[string][]byte, error) {
 		if err != nil {
 			return err
 		}
-		b, err := readCappedFile(p, secrulepack.MaxRuleBytes)
+		// A rule file has its own cap; the manifest grows with every rule's
+		// measurement records, and the pack caps it only as part of the
+		// whole pack.
+		limit := int64(secrulepack.MaxRuleBytes)
+		if filepath.ToSlash(rel) == secrulepack.ManifestFile {
+			limit = secrulepack.MaxPackBytes
+		}
+		b, err := readCappedFile(p, limit)
 		if err != nil {
 			return err
 		}
@@ -352,6 +363,9 @@ func (e *codeEnv) inspector() (*opengrep.Driver, error) {
 // check, and the recorded state with its age (its file digests are compared
 // before each scan, never by status or doctor).
 func treeWords(in opengrep.Inspection, now time.Time) string {
+	if in.Tree == secengine.TreeNone && in.Decision.Pin.Version != "" && !in.Decision.Pin.SelfExtracting {
+		return "none: this Opengrep unpacks nothing (its program, and on Windows its pinned libraries, are checked before each scan)"
+	}
 	s := string(in.Tree)
 	if !in.TreeRecordedAt.IsZero() {
 		s += fmt.Sprintf(" (recorded %s, %s ago; its file digests are checked before each scan, not here)",
@@ -366,10 +380,13 @@ func securityCodeSubcommands() []*cobra.Command {
 		Use:   "code",
 		Short: "Code rules run by a separately installed Opengrep (component security.scan.opengrep; opt-in)",
 		Long: "Runs Observer's own observer-code rule pack with a separately installed Opengrep\n" +
-			"(LGPL-2.1, never bundled), pinned and verified (v1.30.1 on linux amd64). Findings are\n" +
+			"(LGPL-2.1, never bundled), pinned and verified (v2.1.0 on Linux, macOS and Windows). Findings are\n" +
 			"flag only: no rule clears the precision bar yet. Opt-in: add\n" +
 			"security.scan.opengrep under [components].",
 	}
+	// Every subcommand reads --config; it was never registered, so a
+	// --config path was refused as an unknown flag (lane S1a).
+	cmd.PersistentFlags().String("config", "", "path to config.toml (defaults to ~/.observer/config.toml)")
 	cmd.AddCommand(newCodeStatusCmd(), newCodeScanCmd(), newCodeRulesCmd(), newCodeInstallCmd(), newCodeGuidedInstallCmd(), newCodeRefreshCmd())
 	return []*cobra.Command{cmd}
 }
@@ -463,7 +480,11 @@ func codeExtraLines(ctx context.Context, e *codeEnv) []string {
 	case readCodeInstallConsent(e.secDir).Covers(p):
 		out = append(out, "guided install: consent given for "+p.Pin.Version+", not installed yet (observer security code install)")
 	default:
-		out = append(out, fmt.Sprintf("guided install: Opengrep %s, %s download, %s unpacked; waits for your one-time consent (observer security code install, or the Code rules card)", p.Pin.Version, secengine.MB(p.DownloadBytes), secengine.MB(p.TreeBytes)))
+		size := secengine.MB(p.DownloadBytes) + " download"
+		if p.TreeBytes > 0 {
+			size += ", " + secengine.MB(p.TreeBytes) + " unpacked"
+		}
+		out = append(out, fmt.Sprintf("guided install: Opengrep %s, %s; waits for your one-time consent (observer security code install, or the Code rules card)", p.Pin.Version, size))
 	}
 	fresh := string(e.pack.Freshness)
 	if fresh == "" {
@@ -584,7 +605,7 @@ func runCodeScanCmd(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	t := secscan.Target{ProjectRoot: root, CheckoutRoot: checkout, Scope: policy.FindingScopeManual}
+	t := secscan.Target{ProjectRoot: root, CheckoutRoot: checkout, Scope: policy.FindingScopeManual, SkipDirs: securityOtherCheckouts(checkout)}
 	mode := "full"
 	if base != "" {
 		commit, err := resolveDiffBase(ctx, checkout, base)
@@ -725,7 +746,7 @@ func newCodeRulesCmd() *cobra.Command {
 			l := codeRulesListing(e)
 			fmt.Fprintf(w, "%s %s (%s), licence %s\n", l.ID, l.Version, l.Source, l.Licence)
 			for _, r := range l.Rules {
-				fmt.Fprintf(w, "  %-36s %-6s %-8s %s [%s] %s\n", r.ID, r.Severity, r.CWE, strings.Join(r.Languages, ","), r.Category, r.Precision)
+				fmt.Fprintf(w, "  %-36s %-6s %-8s %s [%s] %s; %s\n", r.ID, r.Severity, r.CWE, strings.Join(r.Languages, ","), r.Category, r.Precision, r.Samples)
 			}
 			return nil
 		},
@@ -764,9 +785,13 @@ type codeRuleRow struct {
 	CWE       string   `json:"cwe"`
 	Languages []string `json:"languages"`
 	Category  string   `json:"category"`
-	// Precision is the rule's precision line in words.
+	// Precision is the rule's precision line in words: a figure from two
+	// independent AI reviewers, or "not measured".
 	Precision string `json:"precision"`
-	MayBlock  bool   `json:"may_block"`
+	// Samples is the rule's own-sample check in words, apart from
+	// precision: it shows the rule can fire, never how precise it is.
+	Samples  string `json:"samples"`
+	MayBlock bool   `json:"may_block"`
 }
 
 // codeRulesList is the pack in use and its rules.
@@ -785,15 +810,38 @@ func codeRulesListing(e *codeEnv) codeRulesList {
 	p := e.pack.Pack
 	out := codeRulesList{ID: p.Manifest.ID, Version: p.Version(), Source: fmt.Sprint(e.pack.Source), Licence: p.Manifest.Licence, Note: e.pack.Note, Rules: []codeRuleRow{}}
 	for _, r := range p.Manifest.Rules {
-		prec := "no precision figure (flag only)"
-		mayBlock := false
-		if r.Precision != nil {
-			mayBlock = r.BlockingEligible()
-			prec = fmt.Sprintf("precision %.2f, Wilson lower %.2f of %d (%s)", r.Precision.Figure, r.Precision.WilsonLower, r.Precision.Denominator, map[bool]string{true: "may block", false: "flag only"}[mayBlock])
-		}
-		out.Rules = append(out.Rules, codeRuleRow{ID: r.ID, Severity: fmt.Sprint(r.Severity), CWE: r.CWE, Languages: r.Languages, Category: fmt.Sprint(r.Category), Precision: prec, MayBlock: mayBlock})
+		mayBlock := r.Precision != nil && r.BlockingEligible()
+		out.Rules = append(out.Rules, codeRuleRow{
+			ID: r.ID, Severity: fmt.Sprint(r.Severity), CWE: r.CWE, Languages: r.Languages, Category: fmt.Sprint(r.Category),
+			Precision: precisionWords(r.Precision, mayBlock), Samples: sampleWords(r.SampleCheck), MayBlock: mayBlock,
+		})
 	}
 	return out
+}
+
+// precisionWords is a rule's precision line: "not measured" when the pack
+// carries no figure, otherwise the figure, who labelled it and whether the
+// rule may block. Every label was made by an AI reviewer, never a person.
+func precisionWords(p *secrulepack.Precision, mayBlock bool) string {
+	gate := map[bool]string{true: "may block", false: "flag only"}[mayBlock]
+	if p == nil {
+		return "not measured (flag only)"
+	}
+	who := "two independent AI reviewers"
+	if p.OneEffectivePass() {
+		who = "one AI reviewer pass"
+	}
+	return fmt.Sprintf("precision %.2f from %s, Wilson lower %.2f of %d labelled (%s)", p.Figure, who, p.WilsonLower, p.Denominator, gate)
+}
+
+// sampleWords is a rule's own-sample line: how many of its vulnerable
+// samples the engine reported and how many look-alikes it left alone. It
+// is no precision figure; a rule never checked says so.
+func sampleWords(c *secrulepack.SampleCheck) string {
+	if c == nil {
+		return "own samples not checked"
+	}
+	return fmt.Sprintf("fires on %d of %d own samples, quiet on %d of %d look-alikes (%s, %s)", c.Fired, c.Samples, c.Quiet, c.LookAlikes, c.Engine, c.Date)
 }
 
 // codeRulesImported is what an import installed and the pack now in use.

@@ -353,6 +353,7 @@ func runCodeScanCounted(ctx context.Context, e *codeEnv, t secscan.Target) (secs
 	if checkout, ok := git.FindCheckoutRoot(t.ProjectRoot); ok && checkout != "" {
 		t.CheckoutRoot = checkout
 	}
+	t.SkipDirs = securityOtherCheckouts(targetCheckout(t))
 	d, cleanup, err := e.driver(0)
 	if err != nil {
 		return secscan.Result{}, 0, err

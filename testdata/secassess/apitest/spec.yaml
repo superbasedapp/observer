@@ -1,0 +1,90 @@
+# OpenAPI description of the deliberately vulnerable demo API in server.py (local testing only).
+openapi: 3.0.3
+info:
+  title: Orders demo API
+  version: 1.0.0
+servers:
+  - url: http://127.0.0.1:8080
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      summary: Liveness check
+      security: []
+      responses:
+        "200": {description: ok}
+  /api/v1/products/{id}:
+    get:
+      summary: One product of the public catalogue
+      security: []
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": {description: the product}
+  /api/v1/me:
+    get:
+      summary: The signed-in account
+      responses:
+        "200": {description: the account}
+        "401": {description: no login}
+  /api/v1/profiles/{id}:
+    get:
+      summary: One profile
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": {description: the profile}
+        "403": {description: not yours}
+  /api/v1/orders/{id}:
+    get:
+      summary: One order
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": {description: the order}
+  /api/v1/exports/{id}:
+    get:
+      summary: One data export
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": {description: the export}
+  /api/v1/invoices/{id}:
+    get:
+      summary: One invoice
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": {description: the invoice}
+        "403": {description: not yours}
+  /api/v1/reports/summary:
+    get:
+      summary: The sales summary
+      responses:
+        "200": {description: the summary}
+        "401": {description: no login}
+  /api/v1/admin/users:
+    get:
+      summary: Every account (admin)
+      tags: [admin]
+      responses:
+        "200": {description: the accounts}
+  /api/v1/admin/audit:
+    get:
+      summary: The audit trail (admin)
+      tags: [admin]
+      responses:
+        "200": {description: the trail}
+        "403": {description: not an admin}
+  /api/v1/admin/users/{id}/disable:
+    post:
+      summary: Disable an account (admin)
+      tags: [admin]
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200": {description: disabled}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer}

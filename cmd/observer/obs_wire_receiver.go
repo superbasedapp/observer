@@ -75,6 +75,10 @@ func runOTLPReceiver(ctx context.Context, configPath string, stderr io.Writer, a
 			HTTPAddr:         rcfg.Ingest.OTel.HTTPAddr,
 			AllowNonLoopback: rcfg.Ingest.OTel.AllowNonLoopback,
 			Logger:           rlogger,
+			// L-495: both ports through the daemon's listener seam, so a
+			// daemon that replaces another one waits for them instead of
+			// recording a bind failure (daemon_listeners.go).
+			Listen: processDaemonListeners.listenFunc(ctx, "otlp receiver"),
 		}
 		// A receiver opened to the network authenticates every request
 		// (SR27-B5, T-475): the shared token is generated once and kept 0600

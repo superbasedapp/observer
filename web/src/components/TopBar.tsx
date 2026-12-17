@@ -45,6 +45,7 @@ import { avatarInitials, identityLabel, type MeMachine } from "@/lib/you";
 import { PhoneTerminalButton } from "@/components/LaunchDock";
 import { RibbonChip } from "@/components/ribbon/RibbonChip";
 import { TOPBAR_WIDE_CHIP_CLASS, TOPBAR_WIDE_TEXT_CLASS } from "@/lib/topBarWidths";
+import { RestartControl } from "@/components/RestartControl";
 
 // `dashboard-refresh` is a window-level CustomEvent that useApi
 // listens for to re-fire its fetch. TopBar's Refresh button is the
@@ -255,6 +256,12 @@ export function TopBar({
             <span className="hidden sm:inline">Refresh</span>
           </button>
         </Tooltip>
+        {/* Restart (L-495): the daemon restart, on every page, beside
+            Refresh. Below sm the bar has no room, so it lives in the
+            navigation drawer (Sidebar) as the theme does. */}
+        <span className="hidden sm:inline-flex">
+          <RestartControl variant="bar" />
+        </span>
         {/* No "Open in new tab" / "Copy link" here (L-266 item 7): this
             address is a 127.0.0.1 URL nobody else can open, and a browser
             tab already has a new tab. Inside the VS Code panel, which has no

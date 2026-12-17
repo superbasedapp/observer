@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   COST_SOURCES,
   costSourceRow,
+  estimateTitle,
   isPriced,
   parseCostDetail,
   provenanceText,
@@ -92,4 +93,15 @@ test("a span with nothing to price made no model call: no cost block (e2e m8)", 
   assert.equal(spanMadeModelCall({ model: "", cost_source: "computed", cost_usd: null, total_tokens: 0 }), true);
   assert.equal(spanMadeModelCall({ model: "", cost_source: "", cost_usd: 0.001, total_tokens: 0 }), true);
   assert.equal(spanMadeModelCall({ model: "", cost_source: "", cost_usd: null, total_tokens: 12 }), true);
+});
+
+// Lane L-495 part 7: a computed cost priced from a similar model's price
+// says so; an unpriced span says there is no price and how to add one.
+test("a similar-model estimate is named, and no price says how to add one", () => {
+  const d = parseCostDetail('{"computed":0.01,"estimate_from":"grok"}');
+  assert.equal(d.estimate_from, "grok");
+  assert.match(estimateTitle(d) ?? "", /estimate from a similar model's price \(grok\)/);
+  assert.equal(estimateTitle(parseCostDetail({ computed: 1 })), undefined);
+  assert.match(costSourceRow("").help, /No price for this model/);
+  assert.match(costSourceRow("").help, /Add a price of your own/);
 });

@@ -17,7 +17,7 @@ func TestBuildPrompt(t *testing.T) {
 	}{
 		{ThreatModel, nil, []string{
 			"Threat model", "STEPS:", "This is a read-only assessment", "do not run any network command",
-			"Directory: .observer/assessments/" + testRun + "/", "report.md", "assessment.json", "RESULT MODEL", "Prompt version: tm.7.", "Do not commit, push",
+			"Directory: .observer/assessments/" + testRun + "/", "report.md", "assessment.json", "RESULT MODEL", "Prompt version: tm.8.", "Do not commit, push",
 		}, []string{"TARGET", "commands.txt"}},
 		{PentestLocal, &target, []string{
 			"TARGET (confirmed by the developer", "http://localhost:3000/", "The only target is the address given below",
@@ -141,9 +141,9 @@ func TestPromptSectionsFollowTheInput(t *testing.T) {
 		must    []string
 		mustNot []string
 	}{
-		{"model kind, plain", PromptInput{Kind: ThreatModel}, []string{"RESULT MODEL (assessment.json, schema observer.threatmodel.v1)", "Prompt version: tm.7.", "Write no findings.sarif"}, []string{"SELF-CHECK", "findings.sarif: SARIF 2.1.0"}},
+		{"model kind, plain", PromptInput{Kind: ThreatModel}, []string{"RESULT MODEL (assessment.json, schema observer.threatmodel.v1)", "Prompt version: tm.8.", "Write no findings.sarif"}, []string{"SELF-CHECK", "findings.sarif: SARIF 2.1.0"}},
 		{"model kind, self-check on", PromptInput{Kind: ThreatModel, SelfCheck: true}, []string{"SELF-CHECK", selfCheck, "do not look for another way"}, nil},
-		{"pen test, self-check on", PromptInput{Kind: PentestLocal, Target: &target, SelfCheck: true}, []string{"schema observer.pentest.v1", "Prompt version: pt.7.", selfCheck, `"url":"http://localhost:3000/"`}, []string{"findings.sarif: SARIF 2.1.0"}},
+		{"pen test, self-check on", PromptInput{Kind: PentestLocal, Target: &target, SelfCheck: true}, []string{"schema observer.pentest.v1", "Prompt version: pt.9.", selfCheck, `"url":"http://localhost:3000/"`}, []string{"findings.sarif: SARIF 2.1.0"}},
 		{"stride only", PromptInput{Kind: ThreatModel, Frameworks: stride, MethodExtras: none}, []string{"framework stride, category"}, []string{"framework linddun", "owasp_llm", "an abuse_case on", "an attack_trees entry"}},
 		{"auth categories only", PromptInput{Kind: RedTeamLocal, Target: &target, Categories: auth}, []string{"- ATHN ", "- SESS "}, []string{"- INFO ", "- CRYP ", "- APIT "}},
 		{"a kind with no model keeps its SARIF file", PromptInput{Kind: CSPMReadonly, SelfCheck: true}, []string{"findings.sarif: SARIF 2.1.0", "commands.txt"}, []string{"RESULT MODEL", "SELF-CHECK", "Prompt version", "assessment.json"}},

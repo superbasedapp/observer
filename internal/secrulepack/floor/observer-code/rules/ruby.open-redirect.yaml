@@ -8,15 +8,31 @@ rules:
       cwe: CWE-601
     mode: taint
     pattern-sources:
-      - pattern: params
+      # The controller's params, not a local variable that happens to be
+      # named params and holds a hash the code built itself.
+      - patterns:
+          - pattern: params
+          - pattern-not-inside: |
+              params = {...}
+              ...
+          - pattern-not-inside: |
+              params = {...}.$M
+              ...
+          - pattern-not-inside: |
+              params = {...}.$M(...)
+              ...
       - pattern: cookies
+      # The referer is the page the browser came from: sending the user back
+      # there is what Rails's redirect_back does.
       - patterns:
           - pattern: request.$ATTR
           - metavariable-regex:
               metavariable: $ATTR
-              regex: ^(params|query_parameters|request_parameters|query_string|headers|cookies|GET|POST|referer|referrer)$
+              regex: ^(params|query_parameters|request_parameters|query_string|headers|cookies|GET|POST)$
     pattern-sanitizers:
       - pattern: url_for(...)
+      # Rails's url_from returns the URL only when it points at this host.
+      - pattern: url_from(...)
       # Route helpers build a path on this site; a record looked up by an
       # id is not a URL.
       - patterns:
@@ -24,12 +40,130 @@ rules:
           - metavariable-regex:
               metavariable: $HELPER
               regex: ^\w+_(path|url)$
+      - patterns:
+          - pattern-either:
+              - pattern: main_app.$HELPER(...)
+              - pattern: main_app.$HELPER
+          - metavariable-regex:
+              metavariable: $HELPER
+              regex: ^\w+_(path|url)$
+      - patterns:
+          - pattern-either:
+              - pattern: $ENGINE.$HELPER(...)
+              - pattern: $ENGINE.$HELPER
+          - metavariable-regex:
+              metavariable: $HELPER
+              regex: ^(\w{3,}|[0-9A-Za-su-z_]\w|t[0-9A-Za-np-z_]|\w)_path$
+      # A constant table read with a request key gives the table's value,
+      # not the key.
+      - patterns:
+          - pattern-either:
+              - pattern: $T[$K]
+              - pattern: $T.fetch($K)
+          - metavariable-regex:
+              metavariable: $T
+              regex: ^([A-Z]\w*::)*[A-Z][A-Z0-9_]*$
+      # The same for a local copy of constant tables (DEFAULTS.merge(EXTRA)).
+      - patterns:
+          - pattern-inside: |
+              $T = $INIT
+              ...
+          - pattern-either:
+              - pattern: $T[$K]
+              - pattern: $T.fetch($K)
+          - metavariable-regex:
+              metavariable: $INIT
+              regex: ^([A-Z]\w*::)*[A-Z][A-Z0-9_]*(\.\w+(\(([A-Z]\w*::)*[A-Z][A-Z0-9_]*\))?)*$
       - pattern: $M.find(...)
       - pattern: $M.find_by(...)
       - pattern: $M.find_by!(...)
       - pattern: ERB::Util.url_encode(...)
       - pattern: CGI.escape(...)
       - pattern: $X.to_i
+      - pattern: request.headers["Referer"]
+      - pattern: request.headers["HTTP_REFERER"]
+      # A string that starts with a fixed path on this site, a fixed host, or
+      # a query string: the value inside cannot choose the host.
+      - patterns:
+          - pattern: $S
+          - metavariable-regex:
+              metavariable: $S
+              regex: ^"(/[^/\\"#{]|https?://[^/"#?{}]+[/?#]|\?)
+      # A value interpolated after a literal path segment or query mark that
+      # follows an earlier interpolation ("#{base}/tags/#{x}",
+      # "#{url}?#{query}"): it lands in the path or the query string.
+      - pattern-regex: \}(/[^/\\"#{]|\?|#[^{"])[^"]*
+      # A value appended after a literal query mark (url + "?" + value).
+      - patterns:
+          - pattern: $A + "$Q" + $B
+          - metavariable-regex:
+              metavariable: $Q
+              regex: ^[?#&]
+          - focus-metavariable: $B
+      # A value under a named option that cannot set the host (an id, a page,
+      # a disposition), in a hash or keyword arguments.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '{..., $KEY: $V, ...}'
+              - pattern-inside: '{..., $KEY => $V, ...}'
+              - pattern-inside: '$F(..., $KEY: $V, ...)'
+              - pattern-inside: '$O.$F(..., $KEY: $V, ...)'
+              - pattern-inside: '$F(..., $KEY => $V, ...)'
+          - pattern: $V
+          - metavariable-pattern:
+              metavariable: $KEY
+              patterns:
+                - pattern-regex: \w
+                - pattern-not-regex: ^[:"']?(host|domain|subdomain|tld_length|protocol|port|user|password|only_path|script_name|url|uri|location|to|path|redirect\w*|return\w*|next|back\w*|target|destination|dest|origin|href|link|fallback\w*|allow_other_host)["']?:?$
+      # A check named for a redirect target (valid_redirect_url?,
+      # safe_return_path?): a value tested by it in an if or unless (a guard
+      # such as `return ... unless valid_redirect_url?(url)` included), in a
+      # conditional expression, or whose result is kept in a variable, is
+      # checked in that statement and the code after it.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: '<... $CHECK($X, ...) ...> ? $A : $B'
+              - pattern-inside: |
+                  $OK = <... $CHECK($X, ...) ...>
+                  ...
+              - pattern-inside: |
+                  if <... $CHECK($X, ...) ...>
+                    ...
+                  end
+                  ...
+              - pattern-inside: |
+                  unless <... $CHECK($X, ...) ...>
+                    ...
+                  end
+                  ...
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^([\w:@]+\.)*\w*(valid|safe|allowed|trusted|permitted|whitelist|allowlist)\w*(url|uri|redirect|host|location|domain|origin|return|path|destination)\w*\?$|^([\w:@]+\.)*\w*(url|uri|redirect|host|location|domain|origin|return|path|destination)\w*(valid|safe|allowed|trusted|permitted|whitelist|allowlist)\w*\?$
+          - pattern: $X
+      # The same check run on the parsed URI of the value.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $U = URI($X)
+                  ...
+              - pattern-inside: |
+                  $U = URI.parse($X)
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  if <... $CHECK($U, ...) ...>
+                    ...
+                  end
+                  ...
+              - pattern-inside: |
+                  unless <... $CHECK($U, ...) ...>
+                    ...
+                  end
+                  ...
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^([\w:@]+\.)*\w*(valid|safe|allowed|trusted|permitted|whitelist|allowlist)\w*(url|uri|redirect|host|location|domain|origin|return|path|destination)\w*\?$|^([\w:@]+\.)*\w*(url|uri|redirect|host|location|domain|origin|return|path|destination)\w*(valid|safe|allowed|trusted|permitted|whitelist|allowlist)\w*\?$
+          - pattern: $X
     pattern-sinks:
       - patterns:
           - pattern-either:

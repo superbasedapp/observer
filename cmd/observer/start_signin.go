@@ -16,7 +16,8 @@ import (
 
 // startSignInHint returns the nudge lines: none when signed in, connected,
 // or in a build with no SuperBased sign-in (identity unknown). dashboard says
-// whether a dashboard is being served to sign in from.
+// whether a dashboard web app is being served to sign in from (false with no
+// dashboard, and with a dashboard that serves no web app).
 func startSignInHint(id frontdoor.Identity, connected, dashboard bool) []string {
 	if id != frontdoor.IdentitySignedOut || connected {
 		return nil

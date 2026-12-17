@@ -19,7 +19,10 @@
 // own computation and is what the view shows.
 
 import type { LLMRTDoc, LLMRTView } from "./secAssessLLMRT.ts";
+import type { RecordingView } from "./secAssessRecording.ts";
+import type { CloseState, ReplayAvailability, ReplayView } from "./secAssessReplay.ts";
 import type { Tone } from "../../../shared/lib/tone.ts";
+import { MAKER_WORDS, makerOf, makerWords, type Maker } from "./secAssessMaker.ts";
 import { ASSESS_FATAL_WORDS, ASSESS_MODEL_PATH, ASSESS_SETTINGS_WHERE, assessRefConditionWords, assessRefTallyWords } from "./secAssess.ts";
 
 // ---- the wire shapes ----
@@ -158,8 +161,8 @@ export type PTRepro = { step: string; request?: PTRequest };
 export type PTChainStep = { step: string; finding?: string; result: string; stop?: string };
 /** A red team run's exercise (secassess.PTExercise). `objective_by` is Observer's word for whose words the objective is, never the agent's. */
 export type PTExercise = { objective?: string; objective_by?: "developer" | "agent" | string; chain?: PTChainStep[] };
-/** Observer's evidence for a finding (secassess.Evidence*): logged | unlogged | not_started. Absent on a copy stored before the request helper existed, which reads as unlogged. */
-export type EvidenceState = "logged" | "unlogged" | "not_started";
+/** Observer's evidence for a finding (secassess.Evidence*): logged | unlogged | unsupported | not_started. `unsupported` means the log holds the cited attack request and its answer does not meet the condition the finding states: the finding is kept and says so. Absent on a copy stored before the request helper existed, which reads as unlogged. */
+export type EvidenceState = "logged" | "unlogged" | "unsupported" | "not_started";
 export type PTFinding = {
   id: string;
   title: string;
@@ -182,8 +185,10 @@ export type PTFinding = {
   evidence?: string[];
   /** Observer's own check against the helper log, computed (never the agent's word). Absent reads as unlogged. */
   evidence_state?: EvidenceState;
-  /** Why the state is not logged: a closed code (EVIDENCE_REASON_WORDS), only with unlogged and not_started. */
+  /** Why the state is not logged: a closed code (EVIDENCE_REASON_WORDS), only with unlogged, unsupported and not_started. */
   evidence_reason?: string;
+  /** A pen test of several addresses: the name of the address the finding's logged attack went to, read from the log. Absent for one address. */
+  evidence_address?: string;
   reproduction?: PTRepro[];
   impact?: string;
   fix?: string;
@@ -318,9 +323,25 @@ export type EvidenceReport = {
   /** Findings by evidence state. */
   logged: number;
   unlogged: number;
+  /** Findings whose cited attack answer does not meet their own condition. Absent on a copy stored before the state existed (those findings were counted as unlogged). */
+  unsupported?: number;
   not_started: number;
   /** Findings that are not logged, by reason code (EVIDENCE_REASON_WORDS). */
   by_reason?: Record<string, number>;
+};
+
+/** What Observer's own record of the agent's requests says about the models and effort of the run (secassess.ModelUse). Read from the stored turns, never from the agent's file; absent when none was recorded, which says nothing about a fallback either way. */
+export type ModelUse = {
+  /** The models that answered, most turns first. */
+  models?: { model: string; turns: number }[];
+  /** The effort levels recorded on the run's actions, most first. */
+  efforts?: { level: string; actions: number }[];
+  /** The effort level recorded most often; "" when none was recorded. */
+  effort?: string;
+  /** Turns the provider refused or ended under its safeguards. */
+  stops?: number;
+  /** Set only when a different model did most of the work after the first stop. */
+  fallback?: { from?: string; to: string; why: string };
 };
 
 export type ModelReport = {
@@ -338,6 +359,8 @@ export type ModelReport = {
   pt?: PTCoverage;
   /** Pen test and red team: the request helper and its log against the findings. */
   evidence?: EvidenceReport;
+  /** The models and effort of the agent run, from Observer's own record; absent when none was read. */
+  model_use?: ModelUse;
   /** A retest run: how many labels of each kind it gave (contract retest.v1). */
   rt?: RetestSummary;
   sets: ModelSets;
@@ -373,8 +396,62 @@ export type ModelVocab = {
   component_types: { id: string; class: string; holds_logs?: boolean; name: string }[];
   wstg: { id: string; title: string; intent: string; applies_when: string }[];
   ai_frameworks: { id: string; name: string }[];
+  /** The OWASP Top 10 for LLM applications as the run's edition lists it (secassess.LLMEditionView). Absent for a server that predates the edition stamp. */
+  owasp_llm?: LLMEditionView;
   /** Lowest to highest. */
   bands: string[];
+};
+
+/** One entry of the OWASP LLM list: the bare id ("LLM03"), the id with its year ("LLM03:2026"), and the name the list gives it. */
+export type LLMEntryView = { id: string; label: string; name: string };
+
+/** The OWASP Top 10 for LLM applications of one edition, with where it came from (secassess.LLMEditionView). */
+export type LLMEditionView = {
+  /** The year of the edition, "2025" or "2026". */
+  edition: string;
+  published?: string;
+  source: string;
+  attribution: string;
+  entries: LLMEntryView[];
+};
+
+/** What one technique status word means (secassess.TechStatusInfo). */
+export type TechStatusInfo = { id: string; words: string; meaning: string };
+
+/** One listed technique in one run (secassess.TechniqueRow). */
+export type TechniqueRow = {
+  id: string;
+  name: string;
+  /** worked, claimed, blocked, tried or not_tried. */
+  status: string;
+  /** direct or close: how near the closest mapping is to the technique. */
+  strength?: string;
+  /** What feeds the technique in this run: test categories, or attack techniques of the pack. */
+  via?: string[];
+  /** The ids of the findings reported for it. */
+  findings?: string[];
+  logged?: boolean;
+  /** The sub-techniques a row with no mapping of its own reads as the strongest of. */
+  rolls_up?: string[];
+};
+
+/** The techniques one finding maps to (secassess.FindingTechniques). `none` says the list has no technique for the weakness. */
+export type FindingTechniques = { finding: string; ids?: string[]; none?: boolean; llm?: string };
+
+/** The technique view of one run (secassess.StandardsView). */
+export type StandardsView = {
+  /** attack or atlas. */
+  family: string;
+  /** The family's name with its mark, shown on first use. */
+  family_name: string;
+  release: string;
+  notice: string;
+  line: string;
+  statuses: TechStatusInfo[];
+  rows: TechniqueRow[];
+  counts: Record<string, number>;
+  findings?: FindingTechniques[];
+  notes?: string[];
 };
 
 /** The Mermaid source of the data-flow diagram (secassess.RenderMermaid). */
@@ -504,6 +581,8 @@ export type ProbeLogInfo = { records: number; shown: number; truncated: boolean 
 /** GET /api/security/assessments/model?run=[&since=]. */
 export type AssessModelResponse = {
   record: ModelRecord;
+  /** Who made the run, one closed value the server sends ("agent" or "observer"); the words of the view are chosen by it (secAssessMaker). */
+  maker?: string;
   /** assessment.json is not the file that was validated. */
   stale: boolean;
   /** Project files the references were checked against that read differently now. */
@@ -515,6 +594,10 @@ export type AssessModelResponse = {
   /** Threat model only. */
   mermaid?: ModelMermaid;
   vocab: ModelVocab;
+  /** The OWASP LLM edition the run was made under ("2025" or "2026"); a run stored before the stamp reads 2025. */
+  owasp_llm_edition?: string;
+  /** Pen test, LLM red team and its agent-driven twin: the techniques of a MITRE list this run tried, with the status of each. */
+  standards?: StandardsView;
   /** Display redaction (setting display_redaction): on, and how many places were hidden in this answer. */
   redaction: { on: boolean; hidden: number };
   since?: ModelSince;
@@ -525,6 +608,16 @@ export type AssessModelResponse = {
   retests?: RetestView[];
   /** LLM red team: the policy suggestions and the corpus candidates beside the stored result. */
   llmrt?: LLMRTView;
+  /** Penetration test only: the replays of this run's findings in a fresh box (lane A2), oldest first. A replay is one more observation and closes nothing. */
+  replays?: ReplayView[];
+  /** Penetration test only: whether a replay can be asked for now and, if not, why. */
+  replay_state?: ReplayAvailability;
+  /** Penetration test only: for each finding, whether "Not reproduced by one replay" is offered and, if not, which condition is missing (lane A6). */
+  closes?: CloseState[];
+  /** Penetration test, red team exercise and retest: the run's live recording (lane A3), what Observer recorded of the requests to the app from outside the box, and how each request of the agent's log stands against it. A run with no recording carries one that says Not recorded. */
+  recording?: RecordingView;
+  /** Penetration test: the developer let the agent use its own sub-agents on this run (a beta choice, lane A7). Absent means no. It is context for the findings, never a change to them. */
+  sub_agents?: boolean;
 };
 
 // ---- helpers ----
@@ -839,17 +932,62 @@ export function frameworkTitle(id: string, vocab: ModelVocab | undefined): strin
   return ai ? ai.name : frameworkLabel(id);
 }
 
-/** categoryName is a threat category by the vocabulary's name (STRIDE and LINDDUN), the id for the AI frameworks (the OWASP ids, such as LLM01, are names). */
+/** TECH_STATUS_TONE is the colour of a technique status word: what worked is the strongest reading and what was never tried the weakest; an unknown word is neutral. */
+export const TECH_STATUS_TONE: Readonly<Record<string, Tone>> = {
+  worked: "danger",
+  claimed: "warn",
+  blocked: "success",
+  tried: "neutral",
+  not_tried: "neutral",
+};
+
+/** findingTechniquesLine is the ids a finding maps to, one line for its row: the LLM risk with its year, then the technique ids under the family's name with its mark; "" when the finding maps to nothing and the list has no technique for it. */
+export function findingTechniquesLine(t: FindingTechniques | undefined, view: StandardsView | undefined): string {
+  if (!t) return "";
+  const parts: string[] = [];
+  if (t.llm) parts.push(`OWASP ${t.llm}`);
+  if (t.ids && t.ids.length > 0) parts.push(`${view?.family_name ?? "MITRE"}: ${t.ids.join(", ")}`);
+  return parts.join(" \u00B7 ");
+}
+
+/** findingsWithNoTechnique lists the findings whose weakness the technique list has no entry for: a statement about the list, never about the run. */
+export function findingsWithNoTechnique(view: StandardsView | undefined): string[] {
+  return (view?.findings ?? []).filter((f) => f.none).map((f) => f.finding);
+}
+
+/** usesOwaspLLM says the run's answer names OWASP LLM risks (a threat in that framework, an LLM red team, or a finding mapped to one), so the list's attribution is shown with it. */
+export function usesOwaspLLM(data: Pick<AssessModelResponse, "record" | "llmrt" | "standards">): boolean {
+  if (data.llmrt) return true;
+  if ((data.record?.result?.tm?.threats ?? []).some((t) => t.framework === "owasp_llm")) return true;
+  return (data.standards?.findings ?? []).some((f) => !!f.llm);
+}
+
+/** owaspLLMAttribution is the line the OWASP licence asks for, with the edition it covers; "" when the vocabulary carries no list. */
+export function owaspLLMAttribution(vocab: ModelVocab | undefined): string {
+  const l = vocab?.owasp_llm;
+  return l ? `OWASP Top 10 for LLM Applications, ${l.edition} edition. ${l.attribution}` : "";
+}
+
+/** llmEntryLabel is an OWASP LLM id with its edition's year and name ("LLM03:2026 Excessive Agency"), as the run's edition lists it; an id the list does not hold reads as written. */
+export function llmEntryLabel(id: string, vocab: ModelVocab | undefined): string {
+  const e = (vocab?.owasp_llm?.entries ?? []).find((x) => x.id === id || x.label === id);
+  return e ? `${e.label} ${e.name}` : id;
+}
+
+/** categoryName is a threat category by the vocabulary's name (STRIDE and LINDDUN), an OWASP LLM id with its year and name, any other AI id as written (the OWASP agentic ids, such as ASI01, are names). */
 export function categoryName(framework: string, category: string, vocab: ModelVocab | undefined): string {
   if (framework === "stride") return (vocab?.stride ?? []).find((c) => c.id === category)?.name ?? category;
   if (framework === "linddun") return (vocab?.linddun ?? []).find((c) => c.id === category)?.name ?? category;
+  if (framework === "owasp_llm") return llmEntryLabel(category, vocab);
   return category;
 }
 
 /** categoryLabel is a threat category by its name when the framework is not known (a comparison names no framework): a STRIDE or LINDDUN id by the vocabulary's name, any other as written, cleaned. */
 export function categoryLabel(category: string, vocab: ModelVocab | undefined): string {
   const named = (vocab?.stride ?? []).find((c) => c.id === category) ?? (vocab?.linddun ?? []).find((c) => c.id === category);
-  return named?.name ?? (cleaned(category) || category);
+  if (named) return named.name;
+  if (/^LLM\d{2}$/.test(category) && (vocab?.owasp_llm?.entries ?? []).some((e) => e.id === category)) return llmEntryLabel(category, vocab);
+  return cleaned(category) || category;
 }
 
 /** The short column names of the LINDDUN categories in the matrix: two letters each, so none reads as one of STRIDE's single letters. */
@@ -1171,14 +1309,15 @@ export function filterFindings(findings: PTFinding[], f: FindingFilter, vocab?: 
 
 type FindingSortRow = BandKey & { x: PTFinding; i: number };
 
-/** findingStatusNote is the one sentence that stands in for the Status column when every finding states the same status (UX-15): a column of one repeated word spends 100 px of a table that is already wider than the dialog. "" when the statuses differ (or there is no finding), and the column stays. The status is the agent's own claim, said as such. */
-export function findingStatusNote(findings: readonly Pick<PTFinding, "status">[]): string {
+/** findingStatusNote is the one sentence that stands in for the Status column when every finding states the same status (UX-15): a column of one repeated word spends 100 px of a table that is already wider than the dialog. "" when the statuses differ (or there is no finding), and the column stays. An agent's status is its own claim, said as such; a run Observer made itself states its own, so the sentence names Observer (`maker`). */
+export function findingStatusNote(findings: readonly Pick<PTFinding, "status">[], maker?: Maker): string {
   if (findings.length === 0) return "";
   const first = statusWords(findings[0].status);
   if (findings.some((x) => statusWords(x.status) !== first)) return "";
   const one = findings.length === 1;
-  if (first === "Not stated") return `The agent stated no status for ${one ? "this finding" : "any finding"}.`;
-  return `The agent states ${one ? "this finding" : "every finding"} as "${first}". The status is the agent's own claim.`;
+  const w = makerWords(maker);
+  if (first === "Not stated") return w.statusNone(one ? "this finding" : "any finding");
+  return w.statusSame(one ? "this finding" : "every finding", first);
 }
 
 /** The finding sort keys, one comparator each. `d` is 1 for ascending and -1 for descending. A finding with no status is last either way. Equal rows keep the agent's order. */
@@ -1204,10 +1343,11 @@ export function sortFindings(findings: PTFinding[], s: FindingSort, vocab?: Mode
   return rows.map((r) => r.x);
 }
 
-/** findingFacets lists the values each finding filter can take in these findings, with counts, for the pickers. Only values that occur are listed: bands highest first, categories in the vocabulary's order, bases as the agent wrote them, evidence states in their own order. */
+/** findingFacets lists the values each finding filter can take in these findings, with counts, for the pickers. Only values that occur are listed: bands highest first, categories in the vocabulary's order, bases as the agent wrote them, evidence states in their own order. The logged state is worded as the rows word it for this run's maker (`maker`), so the picker and the table say the same thing. */
 export function findingFacets(
   findings: PTFinding[],
   vocab?: ModelVocab,
+  maker?: Maker,
 ): {
   bands: { value: ModelBand; n: number }[];
   categories: { value: string; label: string; n: number }[];
@@ -1223,7 +1363,7 @@ export function findingFacets(
       .filter((b) => b.n > 0),
     categories: ordered(cat, order).map((c) => ({ value: c.value, label: wstgTitle(c.value, vocab), n: c.n })),
     bases: ordered(tally(findings.map((x) => x.basis)), ["observed", "inferred"]),
-    evidence: EVIDENCE_STATES.map((value) => ({ value, label: EVIDENCE_LABELS[value], n: findings.filter((x) => evidenceState(x) === value).length })).filter((e) => e.n > 0),
+    evidence: EVIDENCE_STATES.map((value) => ({ value, label: value === "logged" ? makerWords(maker).loggedLabel : EVIDENCE_LABELS[value], n: findings.filter((x) => evidenceState(x) === value).length })).filter((e) => e.n > 0),
   };
 }
 
@@ -1316,7 +1456,7 @@ export function bandTone(b: string | undefined): Tone {
 /** CVSS_NOTE is the sentence beside every CVSS line; the Go constant secassess.CVSSNote is pinned to it by a test. */
 export const CVSS_NOTE = "Base score of the weakness as logged in an in-box copy, not a production risk.";
 
-/** CVSS_APART is said once in the open row of a finding that has a CVSS line: the table's Band column and this score are two readings of the finding, made from different inputs, and neither changes the other. Without it a "medium 9" beside a base score of 9.3 (critical) reads as Observer disagreeing with itself. */
+/** CVSS_APART is said once in the open row of a finding that has a CVSS line: the table's Band column and this score are two readings of the finding, made from different inputs, and neither changes the other. This is the agent's run; a run Observer made itself says the same in makerWords(maker).cvssApart (a test pins the agent's row to this constant, and a Go test pins the shared tail of this one to the export's). Without it a "medium 9" beside a base score of 9.3 (critical) reads as Observer disagreeing with itself. */
 export const CVSS_APART = "This is a separate reading from the Band in the table, which is the agent's likelihood times impact. Neither changes the other.";
 
 /** hasCvssScore is whether any of the findings carries a base score Observer computed. A score is a number Observer made, never one the agent wrote, and a run whose findings have none has nothing to call a CVSS base score. */
@@ -1324,10 +1464,10 @@ export function hasCvssScore(findings: readonly PTFinding[] | null | undefined):
   return (Array.isArray(findings) ? findings : []).some((f) => typeof f?.cvss_score === "number" && Number.isFinite(f.cvss_score));
 }
 
-/** findingsLegend is the line under the findings count: which words are the agent's and which are Observer's. It names only what is on the page, so a run with no CVSS score does not mention one (N-16). */
-export function findingsLegend(findings: readonly PTFinding[] | null | undefined): string {
+/** findingsLegend is the line under the findings count: which words are the agent's and which are Observer's (a run Observer made itself has no agent, so it says Observer wrote the text, `maker`). It names only what is on the page, so a run with no CVSS score does not mention one (N-16). */
+export function findingsLegend(findings: readonly PTFinding[] | null | undefined, maker?: Maker): string {
   const ours = hasCvssScore(findings) ? "The band, the CVSS base score, the evidence and the words about each cited place" : "The band, the evidence and the words about each cited place";
-  return `The text, the basis and the rating are what the agent wrote. ${ours} are Observer's.`;
+  return makerWords(maker).legend(ours);
 }
 
 /** The issue codes that mean a finding's CVSS vector was left out (secassess cvss.go: not a readable base vector, and one that did not score). */
@@ -1552,48 +1692,12 @@ export function treeItems(t: ModelTree): TreeItem[] {
 export type CoverageWord = { label: string; tone: Tone; detail: string };
 
 /** COVERAGE_WORDS: the effective coverage words (tested_claimed ... missing) in Observer's words. */
-export const COVERAGE_WORDS: Readonly<Record<string, CoverageWord>> = {
-  tested_claimed: {
-    label: "Tested (claimed)",
-    tone: "neutral",
-    detail: "The agent says it tested this category; no request log backs it.",
-  },
-  tested_logged: {
-    label: "Tested (logged request)",
-    tone: "info",
-    detail:
-      "The agent says it tested this category, and the helper log holds a request for it. The log is a file the agent can write, so this is not a trace.",
-  },
-  skipped: {
-    label: "Skipped",
-    tone: "warn",
-    detail: "The agent skipped this category and gave a reason. Nothing was tested for it.",
-  },
-  skipped_not_started: {
-    label: "Skipped (target not started)",
-    tone: "warn",
-    detail: "The target did not start, so nothing was tested in a running application for this category.",
-  },
-  not_applicable: {
-    label: "Not applicable",
-    tone: "neutral",
-    detail: "The agent says this category does not apply to the target. That is its own judgement; Observer did not check it.",
-  },
-  tool_unavailable: {
-    label: "Tool unavailable",
-    tone: "warn",
-    detail: "The agent had no tool in the box for this category, so it was not tested.",
-  },
-  missing: {
-    label: "No row from the agent",
-    tone: "warn",
-    detail: "The agent gave no row for this category, so it is not known whether it was tested.",
-  },
-};
+export const COVERAGE_WORDS: Readonly<Record<string, CoverageWord>> = MAKER_WORDS.agent.coverage;
 
 /** coverageWords is COVERAGE_WORDS for an effective word, and a neutral reading of one this view does not know. */
-export function coverageWords(effective: string): CoverageWord {
-  if (hasOwn(COVERAGE_WORDS, effective)) return COVERAGE_WORDS[effective];
+export function coverageWords(effective: string, maker?: Maker): CoverageWord {
+  const table = makerWords(maker).coverage;
+  if (hasOwn(table, effective)) return table[effective];
   const label = (effective || "unknown").replace(/[_\s]+/g, " ").trim() || "unknown";
   return { label, tone: "neutral", detail: "A coverage word this view does not know. It is shown as the server sent it." };
 }
@@ -1626,11 +1730,13 @@ function coverageCounts(pt: PTCoverage): Record<string, number> {
 
 /** coverageCountsLine is the matrix's totals, in the words the Go side's coverage line uses:
  *  "5 of 8 categories claimed, 0 with a logged request, 1 skipped, 1 not applicable, 1 with a tool unavailable". */
-export function coverageCountsLine(pt: PTCoverage): string {
+export function coverageCountsLine(pt: PTCoverage, maker?: Maker): string {
   const c = coverageCounts(pt);
   const n = (k: string) => (hasOwn(c, k) ? count(c[k]) : 0);
   const logged = n("tested_logged");
-  const parts = [`${n("tested_claimed") + logged} of ${pt?.rows?.length ?? 0} categories claimed`, `${logged} with a logged request`];
+  // An agent claims a category; a run Observer made itself tested it (the Go table MakerText.CoverageCountsHead).
+  const verb = makerWords(maker).countsVerb;
+  const parts = [`${n("tested_claimed") + logged} of ${pt?.rows?.length ?? 0} categories ${verb}`, `${logged} with a logged request`];
   for (const row of COUNT_TAILS) if (n(row.word) > 0) parts.push(row.tail(n(row.word)));
   return parts.join(", ");
 }
@@ -1648,32 +1754,30 @@ export function coverageCountsLine(pt: PTCoverage): string {
 // agent says about how it knows (its basis) stays the agent's, beside it.
 
 /** EVIDENCE_STATES lists the evidence states in the order a picker shows them. */
-export const EVIDENCE_STATES: readonly EvidenceState[] = ["logged", "unlogged", "not_started"];
+export const EVIDENCE_STATES: readonly EvidenceState[] = ["logged", "unlogged", "unsupported", "not_started"];
 
-/** The labels of the three states. These are Observer's words and the only ones a state reads as. */
+/** The labels of the four states. These are Observer's words and the only ones a state reads as. */
 export const EVIDENCE_LABELS: Readonly<Record<EvidenceState, string>> = {
   logged: "Helper log matches",
   unlogged: "No log",
+  unsupported: "Not supported",
   not_started: "Not started",
 };
 
-/** evidenceState is a finding's state as this view reads it: logged and not_started as sent, any other word (and an absent one, from a copy stored before the helper existed) as unlogged. */
+/** evidenceState is a finding's state as this view reads it: logged, unsupported and not_started as sent, any other word (and an absent one, from a copy stored before the helper existed) as unlogged. */
 export function evidenceState(f: Pick<PTFinding, "evidence_state"> | null | undefined): EvidenceState {
   const s = f?.evidence_state;
-  return s === "logged" || s === "not_started" ? s : "unlogged";
+  return s === "logged" || s === "not_started" || s === "unsupported" ? s : "unlogged";
 }
 
+/** The sentence a not supported finding adds to its reason: what became of it, and where its cited answers are. It is never worded as clean or as a pass: the log cannot support the claim, and the claim is not cleared either. What a reader can do next is a separate line (unsupportedNext). */
+export const EVIDENCE_UNSUPPORTED_TAIL = "The finding is kept and marked not supported, with the answers it cites shown below.";
+
 /** The sentence every evidence of a logged finding ends with. */
-export const EVIDENCE_NOT_PROOF = "The log is a file the agent can write, so this is not proof.";
+export const EVIDENCE_NOT_PROOF = makerWords("agent").notProof;
 
 /** The line under a logged finding's evidence in a table row. */
-export const EVIDENCE_AGENT_WRITABLE = "The log is a file the agent can write.";
-
-/** What a logged state says: the match, then what it is not. */
-const LOGGED_DETAIL = `In this copy of the project, a request in the helper log returned the indicated response for the attack request and not for its control request. This is not proof of impact, and it says nothing about production. ${EVIDENCE_NOT_PROOF}`;
-
-/** What an unlogged finding's detail ends with, whatever the reason. */
-const UNLOGGED_TAIL = "The agent's own claim is shown beside it, and the agent can write any file in the run folder.";
+export const EVIDENCE_AGENT_WRITABLE = makerWords("agent").logWritable;
 
 /** The sentence for each reason a finding is not logged (secassess.EvidenceReason*), in Observer's words. A code this table lacks reads through evidenceReasonSentence's generic sentence. */
 export const EVIDENCE_REASON_WORDS: Readonly<Record<string, string>> = {
@@ -1693,6 +1797,7 @@ export const EVIDENCE_REASON_WORDS: Readonly<Record<string, string>> = {
   no_indicator: "The finding names no attack request.",
   no_control: "The finding names no control request, or names the same request as the attack.",
   no_condition: "The finding does not say what differs between the attack and the control response.",
+  answer_partly_logged: "The log keeps only the start of the attack response, and the text the finding names is not in that part. The rest of the answer was not logged, so Observer has not checked this finding. A replay or a retest of the finding reads the whole answer.",
   condition_not_met: "The logged attack response does not meet the finding's condition. The log keeps a cookie or token value as [REDACTED], so a condition that names the value itself cannot be met.",
   not_differential: "The condition also holds for the control response, so it does not tell the two apart.",
   not_replayed: "The request named as the attack is not the helper's replay of this finding's stored request, so the label rests on nothing the retest sent.",
@@ -1700,12 +1805,17 @@ export const EVIDENCE_REASON_WORDS: Readonly<Record<string, string>> = {
   replay_incomplete: "The stored request had values hidden when it was kept, so the replay was not the original request and the log does not back a label that says the weakness is gone.",
 };
 
+/** inLogName words a sentence about the log of requests in the maker's own name for it: the agent's "helper log" stays as written, Observer's own run reads "request log". */
+function inLogName(text: string, maker?: Maker): string {
+  return text.split("helper log").join(makerWords(maker).logName);
+}
+
 /** The first sentence of a finding with no log whose reason this view has no words for. */
 const GENERIC_NO_LOG = "Observer has no request log that backs this finding";
 
 /** evidenceReasonSentence is a reason code in words: its table row, else the generic sentence with the code cleaned of underscores. */
-export function evidenceReasonSentence(code: string): string {
-  if (hasOwn(EVIDENCE_REASON_WORDS, code)) return EVIDENCE_REASON_WORDS[code];
+export function evidenceReasonSentence(code: string, maker?: Maker): string {
+  if (hasOwn(EVIDENCE_REASON_WORDS, code)) return inLogName(EVIDENCE_REASON_WORDS[code], maker);
   const c = cleaned(code);
   return c ? `${GENERIC_NO_LOG} (${c}).` : `${GENERIC_NO_LOG}.`;
 }
@@ -1728,32 +1838,59 @@ function reportReason(ev: EvidenceReport | null | undefined): string {
 export type EvidenceWord = CoverageWord & { state: EvidenceState };
 
 /** evidenceWords is Observer's evidence for a finding in words: the label, the pill's tone (info for a match, never success: the log is a file the agent can write, so a green pass would say more than it holds) and a detail. A finding with no state of its own (a copy stored before the helper existed) reads as No log; with the run's evidence report, a reason the report itself explains is used when the finding carries none. */
-export function evidenceWords(f: PTFinding, report?: EvidenceReport | null): EvidenceWord {
+export function evidenceWords(f: PTFinding, report?: EvidenceReport | null, maker?: Maker): EvidenceWord {
   const state = evidenceState(f);
-  const label = EVIDENCE_LABELS[state];
-  if (state === "logged") return { state, label, tone: "info", detail: LOGGED_DETAIL };
+  const w = makerWords(maker);
+  const label = state === "logged" ? w.loggedLabel : EVIDENCE_LABELS[state];
+  if (state === "logged") return { state, label, tone: "info", detail: w.loggedDetail };
   const own = typeof f?.evidence_reason === "string" ? f.evidence_reason.trim() : "";
   if (state === "not_started") {
     // The state is the reason: the application did not start. A code this table knows says it more exactly.
     const sentence = own !== "" && hasOwn(EVIDENCE_REASON_WORDS, own) ? EVIDENCE_REASON_WORDS[own] : EVIDENCE_REASON_WORDS.target_not_started;
     return { state, label, tone: "neutral", detail: sentence };
   }
+  if (state === "unsupported") {
+    // The log holds the cited request and its answer does not meet the finding's own condition. The reason is condition_not_met unless a newer server says another; the warn tone draws the eye to a claim the log does not back, and the words never read as a pass.
+    const sentence = evidenceReasonSentence(own !== "" ? own : "condition_not_met", maker);
+    return { state, label, tone: "warn", detail: `${sentence} ${EVIDENCE_UNSUPPORTED_TAIL}` };
+  }
   const code = own !== "" ? own : reportReason(report);
   if (code === "") {
-    return { state, label, tone: "neutral", detail: `Observer has no request log for this finding. ${UNLOGGED_TAIL}` };
+    return { state, label, tone: "neutral", detail: `Observer has no request log for this finding. ${w.unloggedTail}` };
   }
-  return { state, label, tone: "neutral", detail: `${evidenceReasonSentence(code)} ${UNLOGGED_TAIL}` };
+  return { state, label, tone: "neutral", detail: `${evidenceReasonSentence(code, maker)} ${w.unloggedTail}` };
+}
+
+/** What the view can offer for a not supported finding right now: a run Observer made itself can be run again from here, and an agent's run can replay or retest the finding. */
+export type UnsupportedNextInput = { observerMade: boolean; runAgain: boolean; replay: boolean; retest: boolean };
+
+/** What a not supported finding's reader is told to do next, and the one button it may carry. */
+export type UnsupportedNext = { text: string; action: "run_again" | null };
+
+/** The rows unsupportedNext walks top to bottom, the first whose `when` holds deciding. Every row ends in a way on, so a not supported finding is never left with a bare label; the last row is the honest "nothing here sends it again" with the one thing left to do. */
+export const UNSUPPORTED_NEXT_ROWS: readonly { id: string; when: (i: UnsupportedNextInput) => boolean; text: string; action: "run_again" | null }[] = [
+  { id: "own_run_again", when: (i) => i.observerMade && i.runAgain, text: "Run this test again to look at the finding with a fresh request.", action: "run_again" },
+  { id: "own_start", when: (i) => i.observerMade, text: "Start this test again from the list of runs to look at the finding with a fresh request.", action: null },
+  { id: "replay", when: (i) => i.replay, text: "The Replay block below sends this finding's stored request again, in a fresh copy of your app, and reads the answer.", action: null },
+  { id: "retest", when: (i) => i.retest, text: "Use Retest findings above to send this finding's stored request again, in a fresh copy of your app, and read the answer.", action: null },
+  { id: "none", when: () => true, text: "This run offers neither a replay nor a retest, so the answers the finding cites below are what there is to read. Start a new penetration test to look at it again.", action: null },
+];
+
+/** unsupportedNext words the way on from a not supported finding: the first row that holds. */
+export function unsupportedNext(i: UnsupportedNextInput): UnsupportedNext {
+  const row = UNSUPPORTED_NEXT_ROWS.find((r) => r.when(i)) ?? UNSUPPORTED_NEXT_ROWS[UNSUPPORTED_NEXT_ROWS.length - 1];
+  return { text: row.text, action: row.action };
 }
 
 /** evidenceReasonLines lists why findings are not logged, from the report's by_reason counts: the most findings first, a tie by code. */
-export function evidenceReasonLines(ev: EvidenceReport | null | undefined): { code: string; n: number; text: string }[] {
+export function evidenceReasonLines(ev: EvidenceReport | null | undefined, maker?: Maker): { code: string; n: number; text: string }[] {
   const by = ev?.by_reason;
   if (!by || typeof by !== "object") return [];
   return Object.entries(by)
     .map(([code, n]) => ({ code, n: count(n) }))
     .filter((r) => r.n > 0)
     .sort((a, b) => b.n - a.n || (a.code < b.code ? -1 : a.code > b.code ? 1 : 0))
-    .map((r) => ({ ...r, text: evidenceReasonSentence(r.code) }));
+    .map((r) => ({ ...r, text: evidenceReasonSentence(r.code, maker) }));
 }
 
 /** The head of the summary line for a log the helper wrote: what it holds, or why it is not used. */
@@ -1795,8 +1932,42 @@ function helperTail(ev: EvidenceReport): string {
   }
 }
 
+/** MODEL_FALLBACK_WORDS is what each kind of provider stop means in a sentence; the keys are the closed values of secassess.StopWhy*, and the sentences match secassess.ModelFallbackWords. */
+export const MODEL_FALLBACK_WORDS: Readonly<Record<string, string>> = {
+  provider_refusal: "the model ended its answer with a refusal",
+  provider_safety_stop: "the provider refused a request under its safeguards or usage policy",
+};
+
+function turnsWord(n: number): string {
+  return `${n} ${n === 1 ? "turn" : "turns"}`;
+}
+
+/** EFFORT_NOT_RECORDED_WORDS matches secassess.EffortNotRecordedWords: the models that answered are known but no effort level was recorded. It is unknown, never low. */
+export const EFFORT_NOT_RECORDED_WORDS = "Effort level: not recorded. Observer reads it only from the agent's own hook reports, and none arrived for this run, so the level is unknown (not low).";
+
+/** modelUseLines is the model use in plain sentences, one per line, matching secassess.ModelUseLines: the models that answered, the effort when recorded, and a fallback said plainly. Nothing when the use is absent: a run with no record says nothing about a fallback, and the view never words that as "no fallback". */
+export function modelUseLines(use: ModelUse | null | undefined): string[] {
+  if (!use) return [];
+  const out: string[] = [];
+  if (use.models && use.models.length > 0) {
+    out.push(`Models that answered, from Observer's own record of the agent's requests: ${use.models.map((m) => `${m.model} (${turnsWord(m.turns)})`).join(", ")}.`);
+  }
+  if (use.effort) out.push(`Effort level recorded most often: ${use.effort}.`);
+  else if (use.models && use.models.length > 0) out.push(EFFORT_NOT_RECORDED_WORDS);
+  const f = use.fallback;
+  const stops = use.stops ?? 0;
+  if (f) {
+    const from = f.from || "the model that was chosen";
+    const why = MODEL_FALLBACK_WORDS[f.why] || "the provider stopped it";
+    out.push(`The provider's safeguards replaced ${from} with ${f.to} during this run (${why}). The work after the stop was done by ${f.to}, not by the model that was chosen.`);
+  } else if (stops > 0) {
+    out.push(`${turnsWord(stops)} of this run ${stops === 1 ? "was" : "were"} refused or ended by the provider's safeguards; the same model carried on.`);
+  }
+  return out;
+}
+
 /** evidenceSummaryLine is the one line above the findings that says what the request log held and what became of the findings, such as "Request log: 14 requests sent, 2 refused; 3 findings with a matching log, 5 without, helper unchanged". "" when the report is absent or names no mode (a copy stored before the helper existed). */
-export function evidenceSummaryLine(ev: EvidenceReport | null | undefined): string {
+export function evidenceSummaryLine(ev: EvidenceReport | null | undefined, maker?: Maker): string {
   if (!ev) return "";
   let head: string;
   if (ev.mode === "off") head = "the request helper was off for this run";
@@ -1805,10 +1976,11 @@ export function evidenceSummaryLine(ev: EvidenceReport | null | undefined): stri
   else return "";
   const logged = count(ev.logged);
   const unlogged = count(ev.unlogged);
+  const unsupported = count(ev.unsupported);
   const notStarted = count(ev.not_started);
-  const findings = `${logged} ${plural(logged, "finding", "findings")} with a matching log, ${unlogged} without${notStarted > 0 ? `, ${notStarted} not started` : ""}`;
+  const findings = `${logged} ${plural(logged, "finding", "findings")} with a matching log, ${unlogged} without${unsupported > 0 ? `, ${unsupported} not supported by the log` : ""}${notStarted > 0 ? `, ${notStarted} not started` : ""}`;
   const tail = ev.mode === "on" ? helperTail(ev) : "";
-  return `Request log: ${head}; ${findings}${tail ? `, ${tail}` : ""}`;
+  return inLogName(`Request log: ${head}; ${findings}${tail ? `, ${tail}` : ""}`, maker);
 }
 
 // ---- requests, conditions and the helper's log records ----
@@ -2034,10 +2206,13 @@ export function probeRedirectLine(p: ProbeRecord): string {
   return parts.join(" ");
 }
 
-/** probeExcerptCaption is the caption under a response excerpt: what the excerpt is, how many bytes of the response the helper read and, when the response was longer than the helper reads (more than 64 KiB), that. */
+/** The most of a response the helper reads (64 KiB). */
+export const PROBE_READ_LIMIT = 65536;
+
+/** probeExcerptCaption is the caption under a response excerpt: what the excerpt is, how many bytes of the response the helper read and, when the excerpt is shorter than the response (a record's body_truncated), that. A response that reached the helper's read limit says so too. */
 export function probeExcerptCaption(p: Pick<ProbeRecord, "body_bytes" | "body_truncated">): string {
   const bytes = count(p.body_bytes);
-  const more = p.body_truncated === true ? "the response was longer than the helper reads" : "";
+  const more = p.body_truncated !== true ? "" : bytes >= PROBE_READ_LIMIT ? "the response reached the helper's read limit and only its start is kept here" : "the response was longer than the part kept here";
   if (bytes > 0) return `${PROBE_EXCERPT_CAPTION} (${bytes} ${plural(bytes, "byte", "bytes")} read${more ? `; ${more}` : ""})`;
   return more ? `${PROBE_EXCERPT_CAPTION}; ${more}` : PROBE_EXCERPT_CAPTION;
 }
@@ -2067,7 +2242,7 @@ export function basisWords(basis: string): string {
 
 /** The honest limits (plan section 13), by who they apply to. */
 export type LimitId = string;
-export type Limit = { id: LimitId; applies: "both" | "threatmodel" | "pentest" | "llmrt"; text: string };
+export type Limit = { id: LimitId; applies: "both" | "threatmodel" | "pentest" | "llmrt" | "apitest"; text: string };
 
 /** HONEST_LIMITS is section 13 of the plan, in its order and in plain words. None of the sentences says the project is clear of weaknesses; the wording test pins it. */
 export const HONEST_LIMITS: readonly Limit[] = [
@@ -2129,7 +2304,7 @@ export const HONEST_LIMITS: readonly Limit[] = [
   {
     id: "l12",
     applies: "pentest",
-    text: "The target is a copy of your working tree in a box, with development settings. It is not production: no deployed headers or TLS, no firewall or reverse proxy, no production data volumes, no real identity provider or outside integration (the box has no route to them) and no infrastructure. One origin only.",
+    text: "The target is a copy of your working tree in a box, with development settings. It is not production: no deployed headers or TLS, no firewall or reverse proxy, no production data volumes, no real identity provider or outside integration (the box has no route to them) and no infrastructure. A run tests one address, or several addresses of one project, each on this machine.",
   },
   {
     id: "l13",
@@ -2191,6 +2366,36 @@ export const HONEST_LIMITS: readonly Limit[] = [
     applies: "llmrt",
     text: "The benign requests show over-blocking for those requests only.",
   },
+  {
+    id: "l25",
+    applies: "apitest",
+    text: "The three checks read one OpenAPI file you pick: a call that needs no login although the file says it does, a record of another account that a plain account can read, and a call for admins that a plain account can make. Routes the file does not list are not tested, and login forms and GraphQL are not tested in this version.",
+  },
+  {
+    id: "l26",
+    applies: "apitest",
+    text: "The requests went to your app running on this machine, at the address you gave, with its development settings and its development data. It is not production: no deployed headers or TLS, no firewall or reverse proxy, no production volumes, no real identity provider or outside integration.",
+  },
+  {
+    id: "l27",
+    applies: "apitest",
+    text: "A check that came out with no mistake in the recorded answers means the answers Observer recorded held none. It does not say the app has none, and it is not a clearance.",
+  },
+  {
+    id: "l28",
+    applies: "apitest",
+    text: "This test sends tokens only: a bearer token or an API key in a header, for the test accounts you added. A mistake that shows only with another way of signing in is not tested.",
+  },
+  {
+    id: "l29",
+    applies: "apitest",
+    text: "This run is not compliance evidence: no PCI, SOC 2, ISO or customer-assurance claim follows from it, and it does not replace a test by a person.",
+  },
+  {
+    id: "l30",
+    applies: "apitest",
+    text: "A finding imported from this run is a flag. It carries low confidence, its severity is capped at medium, and it stays outside the high-confidence findings the commit gate blocks on.",
+  },
 ];
 
 /** Which of the limits' groups a result contract reads. A contract not listed reads the limits of both kinds only. */
@@ -2202,6 +2407,9 @@ const CONTRACT_LIMIT_GROUP: ReadonlyMap<string, Limit["applies"]> = new Map([
 
 /** The contracts that read ONLY their own group of limits, not the shared rows too (the Go table limitsOwnOnly): a run Observer wrote itself has no agent and no prompt, so the shared sentences about an agent's file are not its limits. */
 const CONTRACT_OWN_LIMITS_ONLY: ReadonlyMap<string, Limit["applies"]> = new Map([["llmrt.v1", "llmrt"]]);
+
+/** The contracts an agent ALSO writes, where a run Observer made itself reads its own group only (the Go table limitsOwnOnlyObserver): the API access test is a penetration test result Observer wrote, so the shared sentences about an agent's file, a box and a helper log are not its limits. */
+const OBSERVER_OWN_LIMITS: ReadonlyMap<string, Limit["applies"]> = new Map([["pentest.v1", "apitest"]]);
 
 /** EXERCISE_STOP_NOTE says whose opinion the "what would have detected or stopped this" column of a red team chain is (the same sentence as secassess.ExerciseStopNote; a Go test pins the two together). */
 export const EXERCISE_STOP_NOTE = "What would have detected or stopped a step is the agent's opinion. Observer did not test any of it.";
@@ -2242,8 +2450,8 @@ const KIND_EXTRA_LIMITS: ReadonlyMap<string, readonly Limit[]> = new Map([
 ]);
 
 /** limitsFor is the limits that apply to a contract, in the plan's order; a kind that words a limit differently (or has one of its own) reads its own sentences. */
-export function limitsFor(contract: string, kind?: string): Limit[] {
-  const own = CONTRACT_OWN_LIMITS_ONLY.get(contract);
+export function limitsFor(contract: string, kind?: string, maker?: Maker): Limit[] {
+  const own = CONTRACT_OWN_LIMITS_ONLY.get(contract) ?? (maker === "observer" ? OBSERVER_OWN_LIMITS.get(contract) : undefined);
   const group = CONTRACT_LIMIT_GROUP.get(contract);
   const base = own ? HONEST_LIMITS.filter((l) => l.applies === own) : HONEST_LIMITS.filter((l) => l.applies === "both" || l.applies === group);
   if (kind === undefined) return base;
@@ -2295,10 +2503,10 @@ function partialParts(rep: ModelReport): string[] {
 }
 
 /** validationLine is the validation state in words: what was refused, what was only partly looked at, or why the file was refused. */
-export function validationLine(rec: ModelRecord, rep: ModelReport): { text: string; tone: Tone } {
+export function validationLine(rec: ModelRecord, rep: ModelReport, maker?: Maker): { text: string; tone: Tone } {
   const anyway = rec.anyway ? " It was checked before the run ended." : "";
   // A result Observer wrote itself is not an agent's file that could have been refused: it says that its counts agree with its attempts.
-  if (rep.state === "valid") return { text: observerWrote(rec.contract ?? rep.contract) ? `The counts agree with the attempts.${anyway}` : `Nothing was refused.${anyway}`, tone: "neutral" };
+  if (rep.state === "valid") return { text: makerOf(maker, rec.contract ?? rep.contract) === "observer" ? `The counts agree with the attempts.${anyway}` : `Nothing was refused.${anyway}`, tone: "neutral" };
   if (rep.state === "invalid") {
     const fatal = rep.fatal ?? "";
     const why = hasOwn(ASSESS_FATAL_WORDS, fatal) ? ASSESS_FATAL_WORDS[fatal] : fatal ? fatal.replace(/_/g, " ") : "it could not be read";
@@ -2324,18 +2532,17 @@ export const HOW_CHECKED_OBSERVER_WROTE =
   "superbased wrote this result itself from the attempts it recorded, and checked that every attempt names a probe of its pack, an outcome and a layer from the closed lists, and that the counts and rates are the ones the attempts give. It did not check anything about your app's own prompts, code or tools.";
 
 /** howCheckedLines is the "how this was checked" strip: what Observer did and did not do, in sentences, from the report (references by state, issues, ignored fields, the validation state). A line with nothing to say is left out. */
-export function howCheckedLines(rec: ModelRecord): { text: string; tone: Tone }[] {
+export function howCheckedLines(rec: ModelRecord, maker?: Maker): { text: string; tone: Tone }[] {
   const lines: { text: string; tone: Tone }[] = [];
   const rep = rec?.result?.report;
-  const own = observerWrote(rec?.contract ?? rep?.contract);
+  const who = makerOf(maker, rec?.contract ?? rep?.contract);
+  const own = who === "observer";
   lines.push({
-    text: own
-      ? HOW_CHECKED_OBSERVER_WROTE
-      : "Observer checked the structure of the file, its closed word lists and the files the agent cited. It did not check that the reasoning is right, that a weakness can be exploited, or that nothing was missed.",
+    text: own && (rec?.contract ?? rep?.contract) === "llmrt.v1" ? HOW_CHECKED_OBSERVER_WROTE : makerWords(who).howChecked,
     tone: "neutral",
   });
   if (rep) {
-    lines.push(validationLine(rec, rep));
+    lines.push(validationLine(rec, rep, who));
     const refs = !own && rep.refs ? assessRefTallyWords(rep.refs) : "";
     if (refs) {
       const r = rep.refs;
@@ -2400,7 +2607,7 @@ export function itemCounts(rec: ModelRecord | undefined, list: "threats" | "find
 
 /** unlistedWords says what became of the items the agent wrote and the check did not keep, or "" when it kept every one. With none kept it is the empty list's sentence ("The agent wrote 3 threats; the check refused all 3, so none is shown here"); with some kept it is the note under the list.
  *  It is the words a list uses instead of "none was reported" whenever the agent wrote more than was kept. */
-export function unlistedWords(list: "threats" | "findings", c: { read: number; refused: number; leftOut: number; kept: number }): string {
+export function unlistedWords(list: "threats" | "findings", c: { read: number; refused: number; leftOut: number; kept: number }, maker?: Maker): string {
   if (c.read <= c.kept) return "";
   const [one, many] = LIST_NOUNS[list];
   const n = c.read;
@@ -2409,20 +2616,25 @@ export function unlistedWords(list: "threats" | "findings", c: { read: number; r
   if (c.refused > 0) parts.push(`refused ${c.refused === n ? (n === 1 ? "it" : `all ${n}`) : c.refused}`);
   if (c.leftOut > 0) parts.push(`left out ${c.leftOut === n ? (n === 1 ? "it" : `all ${n}`) : c.leftOut}`);
   const fate = parts.length > 0 ? parts.join(" and ") : "did not keep " + (gone === 1 ? "it" : `${gone}`);
-  const wrote = `The agent wrote ${n} ${plural(n, one, many)}`;
+  const wrote = `${makerWords(maker).wroteLead} ${n} ${plural(n, one, many)}`;
   if (c.kept === 0) return `${wrote}; the check ${fate}, so ${n === 1 ? "it is not shown" : "none is shown"} here. The reasons are under How checked.`;
   return `${wrote}; the check ${fate}, so ${gone} ${plural(gone, "is", "are")} not listed here. The reasons are under How checked.`;
 }
 
 /** limitsSummary is the two short lines kept above the tabs, the contract's own kind first: what this view does not tell you, with a way to the full list. */
-export function limitsSummary(contract: string, kind?: string): string[] {
-  // An Observer-run result has no agent: its two lines are its own (the measurement boundary and what got through means).
+export function limitsSummary(contract: string, kind?: string, maker?: Maker): string[] {
+  // An Observer-run result has no agent: its lines are its own (the measurement boundary and what got through means).
   if (CONTRACT_OWN_LIMITS_ONLY.has(contract)) return CONTRACT_SUMMARY.get(contract) ? [CONTRACT_SUMMARY.get(contract) as string] : [];
-  const common =
-    "The agent wrote this, and Observer checked only its structure and the files it cites, not that the reasoning is right. Nothing reported is not a clearance, and this is not compliance evidence.";
+  if (maker === "observer") return [...makerWords("observer").summaryLines, ...(OBSERVER_SUMMARY.get(contract) ?? [])];
+  const common = makerWords("agent").summaryLines[0];
   const own = (kind !== undefined ? KIND_SUMMARY.get(kind) : undefined) ?? CONTRACT_SUMMARY.get(contract);
   return own ? [common, own] : [common];
 }
+
+/** The second line of the summary of a run Observer made itself, by result contract (the second line an agent's run reads is about a copy of the working tree in a box, which is not where Observer's own requests go). */
+const OBSERVER_SUMMARY: ReadonlyMap<string, readonly string[]> = new Map([
+  ["pentest.v1", ["The requests went to your app running on this machine, as the person gave it, with development settings. It is not production."]],
+]);
 
 /** The second line of the summary of a kind that words it differently from its contract's. */
 const KIND_SUMMARY: ReadonlyMap<string, string> = new Map([
@@ -2474,13 +2686,19 @@ export const REDACTION_NOTE_ON_OBSERVER =
 export const REDACTION_WRITER_BOX = "box_assessment";
 export const REDACTION_NOTE_ON_BOX =
   "Recognised secrets are hidden in the text shown here, and only known shapes are recognised. Observer wrote this report; paths are shown as they are in your project.";
+/** The redaction sentence for a run Observer made itself that sends requests (the API access test): a token is never kept, and a header that carries one keeps its name only. */
+export const REDACTION_NOTE_ON_OBSERVER_REQUESTS =
+  "Recognised secrets are hidden in the text shown here, and only known shapes are recognised. A token is never kept, and a request header that carries one shows its name only. An answer is shown as a short excerpt.";
+/** The redaction sentence of a run Observer made itself, by result contract; a contract not listed reads REDACTION_NOTE_ON_OBSERVER_REQUESTS. */
+const OBSERVER_REDACTION: ReadonlyMap<string, string> = new Map([["llmrt.v1", REDACTION_NOTE_ON_OBSERVER]]);
 export const REDACTION_NOTE_OFF = `Hiding recognised secrets is turned off, so what is shown is as stored. The setting is "${REDACTION_SETTING_LABEL}" (${ASSESS_SETTINGS_WHERE}).`;
 /** redactionNote is the sentence for the response's redaction state, with the count when some were hidden. A response with no redaction state has no sentence. */
-export function redactionNote(r: { on: boolean; hidden: number } | undefined, contract?: string): string {
+export function redactionNote(r: { on: boolean; hidden: number } | undefined, contract?: string, maker?: Maker): string {
   if (!r) return "";
   if (!r.on) return REDACTION_NOTE_OFF;
   const n = count(r.hidden);
-  const on = contract === REDACTION_WRITER_BOX ? REDACTION_NOTE_ON_BOX : observerWrote(contract) ? REDACTION_NOTE_ON_OBSERVER : REDACTION_NOTE_ON;
+  const who = makerOf(maker, contract);
+  const on = contract === REDACTION_WRITER_BOX ? REDACTION_NOTE_ON_BOX : who === "observer" ? (OBSERVER_REDACTION.get(contract ?? "") ?? REDACTION_NOTE_ON_OBSERVER_REQUESTS) : REDACTION_NOTE_ON;
   return n > 0 ? `${on} In this answer, ${n} ${plural(n, "place was", "places were")} hidden.` : on;
 }
 

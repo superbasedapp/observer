@@ -19,6 +19,12 @@ function cleaned($value)
     return htmlspecialchars($value);
 }
 
+// The helper turns the value into a number.
+function page_number($value)
+{
+    return absint($value);
+}
+
 function handler()
 {
     use_value($_GET['title']);
@@ -26,4 +32,6 @@ function handler()
     echo '<p>' . wanted() . '</p>';
     // ok: php.xss-request-input
     echo '<p>' . cleaned($_GET['title']) . '</p>';
+    // ok: php.xss-request-input
+    echo '<p>Page ' . page_number($_GET['page']) . '</p>';
 }

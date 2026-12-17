@@ -391,7 +391,7 @@ function fmtResetClock(unixSec: number): string {
 
 // ForecastWidget — operator-facing surface for the model-switch
 // cost forecaster. Pick a candidate model from the dropdown
-// (populated from the cost engine's baked-in pricing table via
+// (populated from the cost engine's built-in pricing table via
 // /api/config/pricing/defaults), fetch /api/session/<id>/cache/
 // forecast?model=X, render the headline numbers (switch_cost,
 // break_even, savings/turn, net_savings) + the closed-set warning

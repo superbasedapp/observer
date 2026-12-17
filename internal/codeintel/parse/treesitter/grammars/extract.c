@@ -207,6 +207,55 @@ static int predicates_ok(const TSQuery *q, const TSQueryMatch *m,
   return 1;
 }
 
+// Compiled-query cache. Compiling a query (ts_query_new) costs far more than
+// parsing a typical file, and the host passes the same query text on every
+// call, so an instance keeps the queries it has compiled, keyed by their
+// exact bytes. A compiled query is never changed by running it, so reuse
+// gives the same matches. An instance is single-threaded: no locking. The
+// host uses at most two queries per language (the base query and the
+// decision query), so four slots never evict in practice; when they do, the
+// oldest slot is freed and reused.
+#define QCACHE_SLOTS 4
+typedef struct {
+  uint8_t *text;
+  uint32_t len;
+  TSQuery *q;
+} qslot;
+static qslot g_qcache[QCACHE_SLOTS];
+static uint32_t g_qnext = 0;
+
+// cached_query returns the compiled query for text, compiling it on first
+// use. *owned is set when the query could not be kept (no memory for the
+// key copy): the caller then deletes it after the run.
+static TSQuery *cached_query(const uint8_t *text, uint32_t len,
+                             uint32_t *err_off, TSQueryError *err_type,
+                             int *owned) {
+  *owned = 0;
+  for (uint32_t i = 0; i < QCACHE_SLOTS; i++) {
+    qslot *s = &g_qcache[i];
+    if (s->q && s->len == len && memcmp(s->text, text, len) == 0) return s->q;
+  }
+  TSQuery *q =
+      ts_query_new(TS_LANGUAGE_FN(), (const char *)text, len, err_off, err_type);
+  if (!q) return NULL;
+  uint8_t *copy = (uint8_t *)malloc(len ? len : 1);
+  if (!copy) {
+    *owned = 1;
+    return q;
+  }
+  memcpy(copy, text, len);
+  qslot *s = &g_qcache[g_qnext];
+  g_qnext = (g_qnext + 1) % QCACHE_SLOTS;
+  if (s->q) {
+    ts_query_delete(s->q);
+    free(s->text);
+  }
+  s->text = copy;
+  s->len = len;
+  s->q = q;
+  return q;
+}
+
 __attribute__((export_name("ci_run"))) int32_t ci_run(const uint8_t *src,
                                                       uint32_t src_len,
                                                       const uint8_t *query,
@@ -228,8 +277,8 @@ __attribute__((export_name("ci_run"))) int32_t ci_run(const uint8_t *src,
 
   uint32_t err_off = 0;
   TSQueryError err_type = TSQueryErrorNone;
-  TSQuery *q = ts_query_new(TS_LANGUAGE_FN(), (const char *)query, query_len,
-                            &err_off, &err_type);
+  int q_owned = 0;
+  TSQuery *q = cached_query(query, query_len, &err_off, &err_type, &q_owned);
   if (!q) {
     ts_tree_delete(tree);
     ts_parser_delete(parser);
@@ -281,7 +330,7 @@ __attribute__((export_name("ci_run"))) int32_t ci_run(const uint8_t *src,
   }
 
   ts_query_cursor_delete(cur);
-  ts_query_delete(q);
+  if (q_owned) ts_query_delete(q);
   ts_tree_delete(tree);
   ts_parser_delete(parser);
   return 0;

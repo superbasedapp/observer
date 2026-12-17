@@ -241,6 +241,16 @@ var registry = map[string]Capability{
 			// files behind /dev/null (internal/sandbox secretmask.go); the
 			// other rows have no such planner.
 			MasksWorkspaceSecrets: true,
+			// The RecordRequest option of the plan starts the box in the
+			// holder's network space (internal/sandbox record.go, the
+			// holder in cmd/observer sandbox_holder_linux.go); the other
+			// rows have no such planner.
+			RecordsLoopback: true,
+			// The launch builds the plan's NetRequest from a tier row of its
+			// own (cmd/observer terminal_sandbox.go, sandbox.NarrowedEgress), so
+			// one run can start on proxy only while the machine stays on
+			// internet; the other rows read the machine's tier in their driver.
+			NarrowsTierPerRun: true,
 		},
 		Control: Control{
 			Interface: InterfaceCLI, Stability: StabilityVendorStable,

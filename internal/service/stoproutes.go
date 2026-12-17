@@ -44,6 +44,12 @@ const (
 	// StopEventUpdateHandover: an in-place update released the listeners
 	// for its successor, which serves the port.
 	StopEventUpdateHandover StopEvent = "update_handover"
+	// StopEventRestartRespawn: a restart on a platform with no in-place
+	// re-exec (native Windows; L-495) started a second daemon, which bound
+	// the proxy port and said so before this one began to stop. The routes
+	// came off before the port changed hands, and the new daemon puts them
+	// back once its proxy answers.
+	StopEventRestartRespawn StopEvent = "restart_respawn"
 	// StopEventFailure: a part of the daemon failed and took the run down;
 	// nobody asked for a stop.
 	StopEventFailure StopEvent = "failure"
@@ -123,6 +129,12 @@ var stopRoutesRules = []stopRoutesRule{
 		match:  func(in StopRoutesInputs) bool { return in.Event == StopEventRestartHandover },
 		action: StopRoutesLeave,
 		reason: "the proxy's listening socket passes to the restarted daemon, so the port keeps answering",
+	},
+	{
+		name:   "restart handed the port to a new daemon",
+		match:  func(in StopRoutesInputs) bool { return in.Event == StopEventRestartRespawn },
+		action: StopRoutesLeave,
+		reason: "the restart started a new daemon, which serves the proxy port now; the routes taken off while the port changed hands go back once its proxy answers",
 	},
 	{
 		name:   "a part of the daemon failed",

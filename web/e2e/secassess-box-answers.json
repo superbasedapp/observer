@@ -108,6 +108,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "report_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -194,6 +195,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "imported",
       "tenancy": "unresolved",
       "tool": ""
@@ -276,6 +278,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "findings_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -353,6 +356,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "report_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -437,6 +441,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "imported",
       "tenancy": "unresolved",
       "tool": ""
@@ -519,6 +524,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "report_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -596,6 +602,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "report_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -672,6 +679,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "report_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -750,6 +758,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "report_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -825,6 +834,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "report_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -903,6 +913,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "report_ready",
       "tenancy": "unresolved",
       "tool": ""
@@ -998,6 +1009,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "imported",
       "tenancy": "unresolved",
       "tool": ""
@@ -1082,6 +1094,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "imported",
       "tenancy": "unresolved",
       "tool": ""
@@ -1169,6 +1182,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "ended_empty",
       "tenancy": "unresolved",
       "tool": ""
@@ -1245,6 +1259,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "ended_empty",
       "tenancy": "unresolved",
       "tool": ""
@@ -1322,6 +1337,7 @@
       "reported": true,
       "sandboxed": false,
       "seeded": false,
+      "started_at": "<time>",
       "state": "ended_empty",
       "tenancy": "unresolved",
       "tool": ""
@@ -4548,6 +4564,7 @@
     "reported": true,
     "sandboxed": false,
     "seeded": false,
+    "started_at": "<time>",
     "state": "running",
     "tenancy": "unresolved",
     "tool": ""
@@ -4620,6 +4637,7 @@
     "reported": true,
     "sandboxed": false,
     "seeded": false,
+    "started_at": "<time>",
     "state": "report_ready",
     "tenancy": "unresolved",
     "tool": ""

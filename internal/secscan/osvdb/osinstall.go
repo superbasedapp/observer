@@ -45,6 +45,10 @@ func (s Store) InstallOS(r OSRelease, src string, in OSInstall, now time.Time) (
 	if r.Artifact == "" {
 		return Epoch{}, errors.New("osvdb.InstallOS: no release")
 	}
+	st, err := repairExport(src)
+	if err != nil {
+		return Epoch{}, fmt.Errorf("osvdb.InstallOS: %w", err)
+	}
 	n, crc, err := fileCRC32C(src)
 	if err != nil {
 		return Epoch{}, fmt.Errorf("osvdb.InstallOS: %w", err)
@@ -73,6 +77,7 @@ func (s Store) InstallOS(r OSRelease, src string, in OSInstall, now time.Time) (
 		Ecosystem: key, LastModified: in.IssuedAt, CRC32C: crc, Size: n,
 		FetchedAt: now, CheckedAt: now, BaseFetchedAt: now, Source: in.Source,
 	}
+	e.setRepair(st)
 	eps[key] = e
 	if err := s.writeEpochs(eps); err != nil {
 		return Epoch{}, fmt.Errorf("osvdb.InstallOS: %w", err)

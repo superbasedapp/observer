@@ -150,6 +150,7 @@ Open the command palette (`Ctrl+Shift+P` / `⌘⇧P`) and search for
 | `SuperBased: Doctor` | Run `observer doctor` against the resolved binary in a new terminal. |
 | `SuperBased: Start Daemon` | Spawn `observer start` (only in `managed`/`auto` mode). |
 | `SuperBased: Stop Daemon` | SIGTERM the extension-managed daemon (graceful 5 s window before SIGKILL). |
+| `SuperBased: Restart Daemon` | Ask, then run `observer restart` (the dashboard's Restart control), however the daemon was started. Routed AI sessions stay connected where the proxy can be handed over. |
 | `SuperBased: Open Dashboard` | Open the dashboard webview panel. |
 | `SuperBased: Copy Proxy Env Vars` | Copy the three proxy env vars to the clipboard in your shell's syntax (bash/zsh/fish → `export …`; PowerShell → `$env:…`; cmd → `set …`). |
 | `SuperBased: Refresh All Trees` | Force a refresh on all four sidebar trees. |

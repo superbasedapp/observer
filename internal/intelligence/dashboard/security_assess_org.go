@@ -30,11 +30,16 @@ import (
 
 // securityAssessRequestBody is POST /api/security/assessments/request.
 type securityAssessRequestBody struct {
-	Assessment      string   `json:"assessment"`
-	ProjectRootHash string   `json:"project_root_hash"`
-	RunID           string   `json:"run_id"`
-	Target          string   `json:"target"`
-	Relaxations     []string `json:"relaxations"`
+	Assessment      string `json:"assessment"`
+	ProjectRootHash string `json:"project_root_hash"`
+	RunID           string `json:"run_id"`
+	Target          string `json:"target"`
+	// TargetName and Targets are the several addresses of a pen test (lane A7),
+	// read exactly as the launch route reads them: the first entry of Targets is
+	// the primary address and takes the place of Target, TargetName and Start.
+	TargetName  string                  `json:"target_name"`
+	Targets     []securityAssessAddress `json:"targets"`
+	Relaxations []string                `json:"relaxations"`
 	// Start is the start command chosen on the plan ("none" declares none, ""
 	// takes the plan's default); the held run keeps the command it resolves to,
 	// so the run that starts later is the run the organization approved.
@@ -42,6 +47,9 @@ type securityAssessRequestBody struct {
 	// Prepare says the developer ticked the selected plan's preparation steps (the
 	// default is off); the held run keeps it too.
 	Prepare bool `json:"prepare"`
+	// SubAgents says the developer ticked "let the agent use its own sub-agents"
+	// (the penetration test only, lane A7 step 2); the held run keeps it.
+	SubAgents bool `json:"sub_agents"`
 	// Objective is a red team run's own objective, kept on the held run like the
 	// start command (a retest has no relaxation to hold: nothing_to_request). OfRun
 	// and FindingIDs are carried for the same reason, so a kind that could be held
@@ -190,7 +198,12 @@ func (s *Server) handleSecurityAssessRequest(w http.ResponseWriter, r *http.Requ
 	}
 	av, probed := s.securityAssessProbe(ctx)
 	facts := s.securityAssessFacts(av, probed, ref.Root, "")
-	req := secassess.Request{Kind: kind.ID, Sandbox: true, Plan: true}
+	var more []securityAssessAddress
+	if len(body.Targets) > securityAssessAddressesMax {
+		body.Targets = body.Targets[:securityAssessAddressesMax]
+	}
+	securityAssessApplyAddresses(body.Targets, &body.Target, &body.TargetName, &body.Start, &more)
+	req := secassess.Request{Kind: kind.ID, Sandbox: true, Plan: true, TargetName: body.TargetName, More: securityAssessAddressInputs(more), SubAgents: body.SubAgents}
 	if kind.Target == secassess.TargetRequired {
 		req.Target = strings.TrimSpace(body.Target)
 		if req.Target == "" {
@@ -223,11 +236,11 @@ func (s *Server) handleSecurityAssessRequest(w http.ResponseWriter, r *http.Requ
 	ground := s.securityAssessGround(ctx, store.New(s.db()), securityAssessGroundIn{
 		Kind: kind, Root: ref.Root, Hash: body.ProjectRootHash, RunID: body.RunID,
 		Choices: securityAssessChoices{
-			Start: strings.TrimSpace(body.Start), Prepare: body.Prepare,
+			Start: strings.TrimSpace(body.Start), Prepare: body.Prepare, SubAgents: body.SubAgents, TargetName: body.TargetName, More: more,
 			Objective: body.Objective, RetestOf: strings.TrimSpace(body.OfRun), RetestFindings: body.FindingIDs,
 		},
 		TargetPort: verdict.Target.PortNumber(),
-		Cfg:        s.securityAssessConfig().Security.Assessments, Tier: facts.Tier,
+		Cfg:        s.securityAssessConfig().Security.Assessments, Tier: securityAssessRunFacts(facts, verdict).Tier,
 	})
 	if code, reason := ground.refusal(true); code != "" {
 		writeSecurityAssessRefusal(w, http.StatusConflict, "", code, reason)
@@ -251,9 +264,10 @@ func (s *Server) handleSecurityAssessRequest(w http.ResponseWriter, r *http.Requ
 	}
 	if kind.Target == secassess.TargetRequired {
 		run.Target = verdict.Target.String()
+		ground.recordAddresses(&run, verdict.Targets)
 	}
 	if kind.Probing {
-		run.Start, run.Prepare = ground.start.Choice, ground.prepare
+		run.Start, run.Prepare, run.SubAgents = ground.start.Choice, ground.prepare, ground.subAgents
 		if run.Start == securityAssessNone {
 			run.Start = ""
 		}

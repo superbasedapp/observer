@@ -58,9 +58,17 @@ func (s *Store) transcriptChildForRequest(ctx context.Context, parent, request s
 	if parent == "" || request == "" {
 		return parent, nil
 	}
+	// Every proxy turn runs this before its insert. Joined from token_usage,
+	// the planner walked the whole (session_id, message_id) index, a cost
+	// that grows with every token row on the node (0.15 s a turn at 1M rows,
+	// and the whole index read again on a cold cache). CROSS JOIN keeps
+	// sessions as the outer table: one pass over the sessions, then a seek
+	// into that index for each child of parent (0.02 s at 1M rows). Same
+	// rows, same answer.
 	var child string
-	err := s.db.QueryRowContext(ctx, `SELECT MIN(t.session_id) FROM token_usage t JOIN sessions c ON c.id=t.session_id
-	 WHERE c.parent_thread_id=? AND t.message_id=? HAVING COUNT(DISTINCT t.session_id)=1`, parent, request).Scan(&child)
+	err := s.db.QueryRowContext(ctx, `SELECT MIN(t.session_id) FROM sessions c CROSS JOIN token_usage t
+	 ON t.session_id=c.id AND t.message_id=?
+	 WHERE c.parent_thread_id=? HAVING COUNT(DISTINCT t.session_id)=1`, request, parent).Scan(&child)
 	if errors.Is(err, sql.ErrNoRows) {
 		return parent, nil
 	}

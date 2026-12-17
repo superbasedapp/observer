@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvrecord"
 )
 
 // The incremental update's limits (static feed mirroring plan section 4,
@@ -98,6 +100,7 @@ type rebaseRule struct {
 // after the listing (refreshDelta), not here.
 var rebaseRules = []rebaseRule{
 	{"no_export", func(f rebaseFacts) bool { return !f.Installed() || !f.FileOK }},
+	{"redownload", func(f rebaseFacts) bool { return f.Redownload }},
 	{"no_watermark", func(f rebaseFacts) bool { return f.Watermark.IsZero() }},
 	{"base_stale", func(f rebaseFacts) bool { return f.BaseFetchedAt.IsZero() || f.Now.Sub(f.BaseFetchedAt) > MaxBaseAge }},
 	{"watermark_stale", func(f rebaseFacts) bool { return f.Now.Sub(f.Watermark) > MaxWatermarkAge }},
@@ -217,6 +220,7 @@ func (s Store) refreshDelta(ctx context.Context, dr DeltaRemote, eco string, cur
 		}
 		replace[m.ID] = b
 	}
+	repaired, unreadable, known := deltaRepair(cur, replace, drop)
 	tmp, err := os.CreateTemp(filepath.Dir(final), "all.zip.*.part")
 	if err != nil {
 		return fail(err)
@@ -242,7 +246,17 @@ func (s Store) refreshDelta(ctx context.Context, dr DeltaRemote, eco string, cur
 	if err := checkZip(tmpName, st.Total); err != nil {
 		return fail(err)
 	}
-	note, err := s.install(tmpName, eco)
+	var have *osvrecord.Stats
+	if known {
+		have = &osvrecord.Stats{
+			Records: cur.Records + st.Added - st.Dropped, Repaired: cur.Repaired + repaired,
+			Unreadable: len(unreadable), Examples: unreadable,
+		}
+		if len(have.Examples) > osvrecord.MaxExamples {
+			have.Examples = have.Examples[:osvrecord.MaxExamples]
+		}
+	}
+	note, rst, err := s.install(tmpName, eco, have)
 	if err != nil {
 		return fail(err)
 	}
@@ -253,6 +267,7 @@ func (s Store) refreshDelta(ctx context.Context, dr DeltaRemote, eco string, cur
 	next.DeltaFailures = 0
 	next.FetchedAt, next.CheckedAt = now, now
 	next.LastError = note
+	next.setRepair(rst)
 	return n, next, false, nil
 }
 

@@ -28,14 +28,68 @@ rules:
       - pattern: parseInt(...)
       - pattern: Number(...)
       # A fixed origin, or a fixed path on this site ("/x..." but never "/"
-      # alone, which "/evil.example" turns into a host), comes first.
+      # alone, which "/evil.example" turns into a host), comes first: in a
+      # concatenation, a template literal, or the path template of a URL
+      # builder that fills it from a named-parameter object.
       - patterns:
           - pattern-either:
               - pattern: '"$LIT" + $X'
               - pattern: '"$LIT" + $X + $Y'
+              - pattern: '`$LIT${$X}...`'
+              - pattern: '$F("$LIT", {...}, ...)'
           - metavariable-regex:
               metavariable: $LIT
               regex: ^(https?://[^/?#]+[/?#]|/[^/\\])
+      # The program's own base (a configured prefix or origin) followed by a
+      # fixed path segment: what comes after the segment cannot change the
+      # host. The base itself is still checked.
+      - patterns:
+          - pattern: '`${$B}$LIT${$X}...`'
+          - metavariable-regex:
+              metavariable: $LIT
+              regex: ^/[^/\\]
+          - focus-metavariable: $X
+      # A query string serialized by URLSearchParams is form-encoded, so it
+      # holds no slash, colon or at sign of its own.
+      - pattern: new URLSearchParams(...).toString()
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $P = new URLSearchParams(...);
+                  ...
+              - pattern-inside: |
+                  const $P = new URLSearchParams(...);
+                  ...
+              - pattern-inside: |
+                  let $P = new URLSearchParams(...);
+                  ...
+              - pattern-inside: |
+                  var $P = new URLSearchParams(...);
+                  ...
+          - pattern: $P.toString()
+      # A value looked up in a constant object literal by the input is one
+      # of the program's own values; the input only picks which.
+      - patterns:
+          - pattern-inside: |
+              const $M = {...};
+              ...
+          - pattern: $M[$K]
+      # The page's own query string or fragment, whole, at the end of the
+      # target: it starts with ? or #, so it cannot reach the host.
+      - patterns:
+          - pattern-either:
+              - pattern: '`...${$H}`'
+              - pattern: $A + $H
+          - metavariable-pattern:
+              metavariable: $H
+              pattern-either:
+                - pattern: location.hash
+                - pattern: location.search
+                - pattern: window.location.hash
+                - pattern: window.location.search
+                - pattern: document.location.hash
+                - pattern: document.location.search
+          - focus-metavariable: $H
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -43,6 +97,11 @@ rules:
                   - pattern-either:
                       - pattern: $RES.redirect($U)
                       - pattern: $RES.redirect($CODE, $U)
+                  - metavariable-regex:
+                      metavariable: $RES
+                      regex: ^(res|response|reply|ctx|this\.ctx)$
+              - patterns:
+                  - pattern-either:
                       - pattern: $RES.location($U)
                       - pattern: $RES.setHeader("Location", $U)
                       - pattern: $RES.set("Location", $U)
@@ -50,6 +109,25 @@ rules:
                   - metavariable-regex:
                       metavariable: $RES
                       regex: ^(res|response|reply|ctx|this\.ctx)$
+                  # A Location header on a 201 Created or 202 Accepted
+                  # response names the new resource; a browser does not
+                  # follow it.
+                  - pattern-not-inside: |
+                      $RES.status(201);
+                      ...
+                  - pattern-not-inside: |
+                      $RES.status(202);
+                      ...
+                  - pattern-not-inside: |
+                      $RES.statusCode = 201;
+                      ...
+                  - pattern-not-inside: |
+                      $RES.statusCode = 202;
+                      ...
+                  - pattern-not-inside: $X.status(201)
+                  - pattern-not-inside: $X.status(202)
+                  - pattern-not-inside: $X.sendStatus(201)
+                  - pattern-not-inside: $X.sendStatus(202)
               - pattern: location.href = $U
               - pattern: window.location.href = $U
               - pattern: window.location = $U

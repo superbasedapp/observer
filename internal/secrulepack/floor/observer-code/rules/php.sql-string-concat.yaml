@@ -33,6 +33,11 @@ rules:
           - metavariable-regex:
               metavariable: $GET
               regex: ^(input|get|query|post|all|only|except|cookie|header|json|string|str|route|getContent|getQueryString|getRequestUri|getPathInfo)$
+          # route() with no argument is the matched route object, not a
+          # parameter of the request.
+          - pattern-not: $REQ->route()
+          - pattern-not: request()->route()
+          - pattern-not: Request::route()
       - patterns:
           - pattern: $REQ->$BAG->$GET(...)
           - metavariable-regex:
@@ -48,6 +53,86 @@ rules:
       - pattern: (bool) $X
       - pattern: intval(...)
       - pattern: floatval(...)
+      - pattern: absint(...)
+      - pattern: array_map('intval', ...)
+      - pattern: array_map('absint', ...)
+      - pattern: wp_parse_id_list(...)
+      - pattern: isset(...)
+      - pattern: empty(...)
+      # An element looked up by a request key is the table's value, not the
+      # key (the array itself keeps its own taint).
+      - patterns:
+          - pattern: $TABLE[$KEY]
+          - focus-metavariable: $KEY
+      # sanitize_key() keeps only lowercase letters, digits, "_" and "-".
+      - pattern: sanitize_key(...)
+      # A replace that deletes every character outside a class of letters,
+      # digits, "_", "-" and ".", so no quote survives.
+      - patterns:
+          - pattern: preg_replace($RE, '', ...)
+          - metavariable-regex:
+              metavariable: $RE
+              regex: ^["'](/(?:[^|()\[\]/]*\|)*\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?(?:\|[^|()\[\]/]*)*/|#(?:[^|()\[\]#]*\|)*\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?(?:\|[^|()\[\]#]*)*#|~(?:[^|()\[\]~]*\|)*\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?(?:\|[^|()\[\]~]*)*~|\|\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?\|)[a-zA-Z]*["']$
+      # A value checked before use. Inside an if whose condition holds the
+      # check (not negated), and after an if that rejects the failing value.
+      - patterns:
+          - pattern-inside: |
+              if (<... $CHECK($X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !ctype_alnum($X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !ctype_alpha($X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !ctype_digit($X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !ctype_xdigit($X) ...>) { ... }
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: ^ctype_(alnum|alpha|digit|xdigit)$
+          - pattern: $X
+      - patterns:
+          - pattern-inside: |
+              if (<... !$CHECK($X) ...>) { ... }
+              ...
+          - pattern-not-inside: |
+              if (<... !$CHECK($X) ...>) { ... }
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: ^ctype_(alnum|alpha|digit|xdigit)$
+          - pattern: $X
+      # preg_match with a pattern that is only an anchored class of letters,
+      # digits, "_", "-" and ".": the whole value is checked.
+      - patterns:
+          - pattern-inside: |
+              if (<... preg_match($RE, $X) ...>) { ... }
+          - pattern-not-inside: |
+              if (<... !preg_match($RE, $X) ...>) { ... }
+          - metavariable-regex:
+              metavariable: $RE
+              regex: ^["'](/\^(?:\[(?:[A-Za-z0-9_.-]|\\[wd-])+\]|\\[wd])(?:[+*]|\{\d+(?:,\d*)?\})\$/|#\^(?:\[(?:[A-Za-z0-9_.-]|\\[wd-])+\]|\\[wd])(?:[+*]|\{\d+(?:,\d*)?\})\$#|~\^(?:\[(?:[A-Za-z0-9_.-]|\\[wd-])+\]|\\[wd])(?:[+*]|\{\d+(?:,\d*)?\})\$~|\|\^(?:\[(?:[A-Za-z0-9_.-]|\\[wd-])+\]|\\[wd])(?:[+*]|\{\d+(?:,\d*)?\})\$\|)[a-zA-Z]*["']$
+          - pattern: $X
+      - patterns:
+          - pattern-inside: |
+              if (<... !preg_match($RE, $X) ...>) { ... }
+              ...
+          - pattern-not-inside: |
+              if (<... !preg_match($RE, $X) ...>) { ... }
+          - metavariable-regex:
+              metavariable: $RE
+              regex: ^["'](/\^(?:\[(?:[A-Za-z0-9_.-]|\\[wd-])+\]|\\[wd])(?:[+*]|\{\d+(?:,\d*)?\})\$/|#\^(?:\[(?:[A-Za-z0-9_.-]|\\[wd-])+\]|\\[wd])(?:[+*]|\{\d+(?:,\d*)?\})\$#|~\^(?:\[(?:[A-Za-z0-9_.-]|\\[wd-])+\]|\\[wd])(?:[+*]|\{\d+(?:,\d*)?\})\$~|\|\^(?:\[(?:[A-Za-z0-9_.-]|\\[wd-])+\]|\\[wd])(?:[+*]|\{\d+(?:,\d*)?\})\$\|)[a-zA-Z]*["']$
+          - pattern: $X
+      # preg_match with a pattern that is only a negated class finds a
+      # character outside the allowed set; the value is refused on a match.
+      - patterns:
+          - pattern-inside: |
+              if (<... preg_match($RE, $X) ...>) { ... }
+              ...
+          - pattern-not-inside: |
+              if (<... preg_match($RE, $X) ...>) { ... }
+          - metavariable-regex:
+              metavariable: $RE
+              regex: ^["'](/\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?/|#\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?#|~\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?~|\|\[\^(?:[A-Za-z0-9_.-]|\\[wd-])+\][+*]?\|)[a-zA-Z]*["']$
+          - pattern: $X
       - pattern: $DB->quote(...)
       - pattern: $DB->real_escape_string(...)
       - pattern: $DB->escape(...)

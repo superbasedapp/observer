@@ -124,18 +124,6 @@ func readLog(t *testing.T, p string) string {
 	return string(b)
 }
 
-func evalDir(t *testing.T, p string) string {
-	t.Helper()
-	if err := os.MkdirAll(p, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	r, err := filepath.EvalSymlinks(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
 // TestOpengrepLinkedWorktreeLive (audit finding 2): a scan from a linked
 // worktree reads the worktree's files, lands its findings on the main
 // project and closes nothing of main's; a clean complete run of main itself

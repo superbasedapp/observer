@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvrecord"
 	"github.com/marmutapp/superbased-observer/internal/update"
 	"github.com/marmutapp/superbased-observer/internal/update/content"
 )
@@ -57,11 +58,23 @@ import (
 // becomes '-': "GitHub-Actions.zip"), the one rule the node reads them by;
 // the input and state keep the bucket's own spelling.
 //
-// Per ecosystem the manifest lists a BASE (an upstream all.zip, bytes
-// unchanged) and a cumulative DELTA over it (every record of today's
-// export that is new or changed against the base, copied raw, plus the
-// names the base has and today's export does not), so a node holding the
-// base fetches only the delta. The base is replaced by today's export when
+// Per ecosystem the manifest lists a BASE (an upstream all.zip) and a
+// cumulative DELTA over it (every record of today's export that is new or
+// changed against the base, copied raw, plus the names the base has and
+// today's export does not), so a node holding the base fetches only the
+// delta.
+//
+// Every input is first checked record by record with the reader released
+// agents run (internal/secscan/osvrecord: the strict osv-schema read
+// osv-scalibr's matcher does, which silently skips a record it cannot
+// read), and only the records that reader refuses are rewritten, with the
+// fields and enum names it does not know removed; every other record keeps
+// its upstream bytes. The base and the delta are cut from that repaired
+// input, so a released agent reads every published record with no update
+// of its own. A record that still cannot be read refuses the run, naming
+// the artifact and the count, and nothing is published (the last output
+// stays) unless -allow-unreadable is given; the summary prints the counts
+// per artifact either way. The base is replaced by today's export when
 // there is none, when it is older than -rebase-days, or when the delta
 // would carry more than -rebase-ratio of the export's records.
 
@@ -133,6 +146,10 @@ type osvExportOptions struct {
 	RebaseRatio     float64
 	Reissue         time.Duration
 	Now             time.Time
+	// AllowUnreadable publishes an input that still holds records the
+	// pinned reader cannot read (they are published as they are, and
+	// counted); without it such an input refuses the run.
+	AllowUnreadable bool
 }
 
 // osvEcoResult is one ecosystem's outcome, for the summary line.
@@ -146,6 +163,11 @@ type osvEcoResult struct {
 	DeltaEntries int
 	Dropped      int
 	Records      int
+	// Repaired and Unreadable are the input's record check
+	// (osvrecord.Stats): records rewritten so released agents read them,
+	// and records they still cannot read.
+	Repaired   int
+	Unreadable int
 }
 
 // osvExportResult is one publish's outcome.
@@ -201,6 +223,8 @@ type osvInput struct {
 	path string
 	sum  osvFileSum
 	src  osvSource
+	// fix is the record check repairOSVInputs ran over the input.
+	fix osvrecord.Stats
 }
 
 // osvEcoBuild is one ecosystem's work.
@@ -245,6 +269,7 @@ func parseOSVExportFlags(verb, inHelp string, args []string) (osvExportOptions, 
 	rebaseDays := fsx.Int("rebase-days", 7, "replace a base older than this many days")
 	rebaseRatio := fsx.Float64("rebase-ratio", 0.10, "replace a base when the delta would carry more than this share of the records")
 	reissueHours := fsx.Int("reissue-hours", 20, "re-sign an unchanged manifest once it is this many hours old")
+	allowUnreadable := fsx.Bool("allow-unreadable", false, "publish an input that still holds records released agents cannot read (published as they are, and counted)")
 	allowUnpinned := fsx.Bool("allow-unpinned-key", false, "sign with a key this tree's agents do not accept as a content-feed key (rotation step 4 only)")
 	if err := fsx.Parse(args); err != nil {
 		return osvExportOptions{}, err
@@ -263,6 +288,7 @@ func parseOSVExportFlags(verb, inHelp string, args []string) (osvExportOptions, 
 		Key: priv, In: *in, State: *state, Out: *outDir, ManifestVersion: *version,
 		RebaseAge: time.Duration(*rebaseDays) * 24 * time.Hour, RebaseRatio: *rebaseRatio,
 		Reissue: time.Duration(*reissueHours) * time.Hour, Now: time.Now().UTC(),
+		AllowUnreadable: *allowUnreadable,
 	}, nil
 }
 
@@ -278,7 +304,7 @@ func printOSVExport(out io.Writer, res osvExportResult) {
 		if e.Rebased {
 			base = "base rebased (" + e.Reason + ")"
 		}
-		fmt.Fprintf(out, "%s: %s, delta %d entries, %d dropped, %d records\n", e.Eco, base, e.DeltaEntries, e.Dropped, e.Records)
+		fmt.Fprintf(out, "%s: %s, delta %d entries, %d dropped, %d records, %d repaired, %d unreadable\n", e.Eco, base, e.DeltaEntries, e.Dropped, e.Records, e.Repaired, e.Unreadable)
 	}
 	for _, k := range res.Omitted {
 		fmt.Fprintf(out, "%s: no record, left out of the manifest\n", k)
@@ -439,6 +465,10 @@ func publishOSVSet(o osvExportOptions, spec osvSetSpec, inputs []osvInput) (osvE
 	if err != nil {
 		return osvExportResult{}, err
 	}
+	inputs, err = repairOSVInputs(o, spec, inputs)
+	if err != nil {
+		return osvExportResult{}, err
+	}
 	builds := make([]osvEcoBuild, 0, len(inputs))
 	for _, in := range inputs {
 		b, err := planOSVBase(o, spec, st, in, now)
@@ -547,7 +577,7 @@ func planOSVBase(o osvExportOptions, spec osvSetSpec, st osvExportState, in osvI
 	if b.baseName == "" || b.deltaName == "" {
 		return fail("no artifact name")
 	}
-	b.res = osvEcoResult{Eco: eco, Records: len(inEntries)}
+	b.res = osvEcoResult{Eco: eco, Records: len(inEntries), Repaired: in.fix.Repaired, Unreadable: in.fix.Unreadable}
 	fresh := osvBaseState{
 		BaseSHA256: in.sum.sha256, BaseSize: in.sum.size, BaseCreatedAt: now.Format(time.RFC3339),
 		BaseEntries: len(inEntries), Source: in.src, VerifiedAt: now.Format(time.RFC3339),

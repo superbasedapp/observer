@@ -2,7 +2,7 @@ rules:
   - id: python.xss-request-input
     languages: [python]
     severity: ERROR
-    message: Web request input is marked safe HTML or returned as an HTML response, so a caller can run script in the page; escape it, or render it through an autoescaping template.
+    message: Web request input is marked safe HTML or returned as an HTML response, so a caller can run script in the page; escape it, render it through an autoescaping template, or return it as JSON.
     metadata:
       category: code_vuln
       cwe: CWE-79
@@ -25,10 +25,39 @@ rules:
       - pattern: bleach.clean(...)
       - pattern: int(...)
       - pattern: float(...)
+      # Django's format_html escapes every argument it puts in the markup.
+      - pattern: django.utils.html.format_html(...)
+      - pattern: django.utils.html.format_html_join(...)
+      # Percent-encoding leaves no quote or angle bracket in the value.
+      - pattern: urllib.parse.quote(...)
+      - pattern: urllib.parse.quote_plus(...)
+      - pattern: urllib.parse.urlencode(...)
+      # A model's own canonical address (Django's get_absolute_url) is built
+      # by reverse(), which percent-encodes it.
+      - pattern: $OBJ.get_absolute_url()
       # A rendered template escaped the values itself.
       - pattern: render_template(...)
       - pattern: render_to_string(...)
       - pattern: render(...)
+      # Values placed in a Django template context, and a Django template's
+      # own render(): Django templates autoescape what they output.
+      - pattern: django.template.Context(...)
+      - pattern: django.template.RequestContext(...)
+      - pattern: django.template.Template(...).render(...)
+      - pattern: django.template.loader.get_template(...).render(...)
+      - pattern: django.template.loader.select_template(...).render(...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $T = django.template.Template(...)
+                  ...
+              - pattern-inside: |
+                  $T = django.template.loader.get_template(...)
+                  ...
+              - pattern-inside: |
+                  $T = django.template.loader.select_template(...)
+                  ...
+          - pattern: $T.render(...)
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -40,15 +69,66 @@ rules:
               - pattern: django.utils.safestring.mark_safe($X)
               - pattern: SafeString($X)
           - focus-metavariable: $X
-      # A Django response whose content type is not set to something other
-      # than HTML (the default is text/html).
+      # A Django response with no content type of its own (the default is
+      # text/html). A response that names a literal content type is a sink
+      # only when that type is one a browser runs as a page (below).
       - patterns:
           - pattern-either:
               - pattern: HttpResponse($X, ...)
               - pattern: django.http.HttpResponse($X, ...)
-          - pattern-not: HttpResponse($X, ..., content_type="application/json", ...)
-          - pattern-not: HttpResponse($X, ..., content_type="text/plain", ...)
-          - pattern-not: HttpResponse($X, ..., content_type="text/csv", ...)
-          - pattern-not: HttpResponse($X, "application/json", ...)
-          - pattern-not: HttpResponse($X, "text/plain", ...)
+          - pattern-not: HttpResponse($X, ..., content_type="$CT", ...)
+          - pattern-not: HttpResponse($X, ..., content_type="$CT" % $Y, ...)
+          - pattern-not: HttpResponse($X, ..., content_type="$CT".format(...), ...)
+          - pattern-not: HttpResponse($X, "$CT", ...)
+          - focus-metavariable: $X
+      # A literal HTML, SVG or XML content type.
+      - patterns:
+          - pattern-either:
+              - pattern: HttpResponse($X, ..., content_type="$CT", ...)
+              - pattern: HttpResponse($X, ..., content_type="$CT" % $Y, ...)
+              - pattern: HttpResponse($X, "$CT", ...)
+              - pattern: django.http.HttpResponse($X, ..., content_type="$CT", ...)
+              - pattern: django.http.HttpResponse($X, "$CT", ...)
+          - metavariable-regex:
+              metavariable: $CT
+              regex: (?i)^.*(html|svg|xml)
+          - focus-metavariable: $X
+      # A Flask view's return value: Flask sends a string as text/html. Only
+      # a string built in the view (concatenation, an f-string, % or
+      # .format) or a plain name is a sink; a call such as redirect() or
+      # jsonify() decides its own response, and a dict or list is JSON.
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  from flask import $N
+                  ...
+              - pattern-inside: |
+                  import flask
+                  ...
+          - pattern-either:
+              - pattern-inside: |
+                  @$APP.route(...)
+                  def $F(...):
+                      ...
+              - patterns:
+                  - pattern-inside: |
+                      @$APP.$VERB(...)
+                      def $F(...):
+                          ...
+                  - metavariable-regex:
+                      metavariable: $VERB
+                      regex: ^(get|post|put|patch|delete)$
+          - pattern-either:
+              - pattern: return $X
+              - pattern: return $X, $STATUS
+              - pattern: make_response($X, ...)
+              - pattern: flask.make_response($X, ...)
+              - pattern: Response($X)
+              - pattern: flask.Response($X)
+          # The value's own text starts with a string literal (a
+          # concatenation, an f-string, % or .format) or is a name, or a name
+          # joined with + or %; a call or a literal dict or list does not.
+          - metavariable-regex:
+              metavariable: $X
+              regex: (?s)^\(*\s*(?:[rRbBuUfF]{0,2}["']|[A-Za-z_][A-Za-z0-9_]*\s*(?:[+%]|$))
           - focus-metavariable: $X

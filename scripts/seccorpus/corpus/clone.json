@@ -353,5 +353,170 @@
     "repo": "https://github.com/thunderbird/thunderbird-android",
     "commit": "1d8a4caf60e372b25eb791de216f9409d441a7ca",
     "cloned": true
+  },
+  {
+    "repo": "https://github.com/netbox-community/netbox",
+    "commit": "006e26d505f64d386988a4d220444c94779a378c",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/getredash/redash",
+    "commit": "4b6a2fad4c304960cc3a3c97d38184a86f6335fc",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/saleor/saleor",
+    "commit": "b53cd6818e1bfa31037f27285a248bd89aa1dd06",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/zulip/zulip",
+    "commit": "72006fe6d674eb932b4d54bbdb284a46af6ea158",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/go-gitea/gitea",
+    "commit": "11aadf6fc5096e39523e4e9b50fcf32cbfb7a84f",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/gogs/gogs",
+    "commit": "43bf2190ee540967c0564fddfd9ae8168a37d0c1",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/minio/minio",
+    "commit": "7aac2a2c5b7c882e68c1ce017d8256be2feea27f",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/goharbor/harbor",
+    "commit": "854dbca641a5f2f6f4bb2ec0c2537a872038d34d",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/openmrs/openmrs-core",
+    "commit": "7aa67f9a05f61ea72f0ddd9ac5e2f12927b7f190",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/apache/ofbiz-framework",
+    "commit": "1b7b28415ddaa06256da4e9412c5f592e03c66f5",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/DSpace/DSpace",
+    "commit": "1937b97687fc9d59062391364027cfb4fcc17863",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/jenkinsci/jenkins",
+    "commit": "9d22d609bf60f437ac9fc983ecd3cecbd8d2a49c",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/TryGhost/Ghost",
+    "commit": "acab488ad61eec3f7f875213423f89ce669f2aee",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/NodeBB/NodeBB",
+    "commit": "06140025eb926032bb23a415237d4e8ac101f664",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/parse-community/parse-server",
+    "commit": "86147869a11779f9a4942d7c7db5d90c0c109dc7",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/nocodb/nocodb",
+    "commit": "d19d0ffb0fe7c3f8f91878c0182560c0907c95c9",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/OrchardCMS/OrchardCore",
+    "commit": "0b7d6d620432f7ec3492b87a2738b05bf6d53219",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/umbraco/Umbraco-CMS",
+    "commit": "ec845048e362df28ad5943891df73ed678e44c20",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/smartstore/Smartstore",
+    "commit": "9f3c7820d9b76ff838942081eecc475e9af11e21",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/Squidex/squidex",
+    "commit": "b9b7f7952a08194c235afb61cf6fb3f433cafa32",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/element-hq/element-android",
+    "commit": "c19d01cc46b8996f56c11e634a42226045229a1f",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/bitwarden/android",
+    "commit": "cf7bf367b0600ed4438cb61ab356f94e950f7734",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/mihonapp/mihon",
+    "commit": "2cf5477dd03632af1ba30b5a1a5da0dfaedb8637",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/WordPress/WordPress",
+    "commit": "8b9a6f2c344a66dc4577b6da1750a04a9d8fa9e3",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/matomo-org/matomo",
+    "commit": "a16864b153e3bd52ab17c11d11e6d872ff627c77",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/opencart/opencart",
+    "commit": "68eab1933d3181f0155940821e866f594babc8f2",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/nextcloud/server",
+    "commit": "a925bdb5e51ddd28f17b72e079e6a7714f7f7a94",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/discourse/discourse",
+    "commit": "299a18af82464d9ae0e572dc97a49508b77654c4",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/redmine/redmine",
+    "commit": "467937a6ca2966da803ae5646fa228a7db08f440",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/huginn/huginn",
+    "commit": "28536debb2bb93d62fadce667b6fa5c4000a47c0",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/spree/spree",
+    "commit": "a4879b738616a954e56185d37fa08fb3eebd065a",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/hedgedoc/hedgedoc",
+    "commit": "389206fce19abb92c8a2490e0ae95c66f1ea0903",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/Suwayomi/Suwayomi-Server",
+    "commit": "4081b05f02456ec099c85127dfa5253e968d48a7",
+    "cloned": true
   }
 ]

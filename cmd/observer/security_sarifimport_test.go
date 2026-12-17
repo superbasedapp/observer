@@ -4,7 +4,10 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +16,8 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/loc"
 	"github.com/marmutapp/superbased-observer/internal/models"
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/secassess"
+	"github.com/marmutapp/superbased-observer/internal/secposture"
 	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
@@ -107,5 +112,75 @@ func TestSARIFImportIsOptIn(t *testing.T) {
 	snap := componentstate.Resolve(config.ComponentsConfig{Add: []string{sarifImportComponent, "security.code"}}, nil)
 	if !sarifImportSelected(snap) {
 		t.Fatal("not selected although added")
+	}
+}
+
+// TestImportSARIFFileMovedFlawKeepsItsRow is the second-identity fallback
+// through the real import seam (lane A6): an assessment finding closed from a
+// replay comes back with code inserted above it, so its line, and with it the
+// key the import derives, changes; the import still lands it on the row it was
+// closed on, reopens that row, and leaves the row's own key alone.
+func TestImportSARIFFileMovedFlawKeepsItsRow(t *testing.T) {
+	st, _ := openTestStore(t)
+	ctx := context.Background()
+	root := t.TempDir()
+	const flaw = "def route_notes(h):\n    q = validate_query(h.query(\"q\"))\n    sql = f\"SELECT id FROM notes WHERE title LIKE '%{q}%'\"\n    h.json(200, db_all(sql))\n"
+	write := func(above string) int {
+		src := above + flaw
+		if err := os.WriteFile(filepath.Join(root, "server.py"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(above, "\n") + 3
+	}
+	derive := func(line int) []byte {
+		d := secassess.DeriveSARIF(secassess.Result{PT: &secassess.PentestDoc{Findings: []secassess.PTFinding{{
+			ID: "PT-01", Category: "INPV", CWE: []string{"CWE-89"}, Rating: secassess.Rating{Likelihood: 4, Impact: 5}, Band: secassess.BandHigh, Score: 20,
+			Where: secassess.PTWhere{Refs: []secassess.Ref{{Path: "server.py", Line: line, State: secassess.RefExists}}},
+		}}}}, secassess.DeriveOptions{Tag: "pt", RunID: "run1", Dedup: true})
+		if d.Kept != 1 {
+			t.Fatalf("derived %+v", d)
+		}
+		return d.Doc
+	}
+	hash := secposture.ProjectRootHash(root)
+	rowOf := func() (id, key, status string, n int) {
+		rows, err := st.ListSecFindings(ctx, store.SecFindingFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			id, key, status = r.ID, r.LocalKey, string(r.Status)
+		}
+		return id, key, status, len(rows)
+	}
+
+	first := write("import os\n\n\n")
+	if rep, err := importSARIFFileWith(ctx, st, root, "other", derive(first), false); err != nil || rep.New != 1 {
+		t.Fatalf("first import: %+v %v", rep, err)
+	}
+	id, key, _, n := rowOf()
+	if n != 1 {
+		t.Fatalf("%d rows after the first import", n)
+	}
+	if ok, err := st.CloseSecFindingByReplay(ctx, id, "rp1", "run1", "2026-12-01T09:00:00Z", store.SecSenderPerson, time.Now()); err != nil || !ok {
+		t.Fatalf("close: %v %v", ok, err)
+	}
+
+	// Code inserted above the flaw: the line, so the key, differs.
+	moved := write("import os\n\n\ndef helper():\n    return 1\n\n\ndef other():\n    return 2\n\n\n")
+	if moved == first {
+		t.Fatal("the line did not move")
+	}
+	rep, err := importSARIFFileWith(ctx, st, root, "other", derive(moved), false)
+	if err != nil || rep.New != 0 {
+		t.Fatalf("second import: %+v %v, want the row reused", rep, err)
+	}
+	id2, key2, status, n := rowOf()
+	if n != 1 || id2 != id || key2 != key || status != string(policy.FindingStatusOpen) {
+		t.Fatalf("after the return: %d rows, id %s/%s, key %s/%s, status %s", n, id, id2, key, key2, status)
+	}
+	state, ok, err := st.SecFindingByLocalKey(ctx, hash, key)
+	if err != nil || !ok || !strings.HasPrefix(state.LastReopened.Detail, store.SecReopenedAfterReplay) || state.Line != moved {
+		t.Fatalf("state %+v %v %v, want reopened after a replay at line %d", state, ok, err, moved)
 	}
 }

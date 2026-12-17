@@ -77,10 +77,65 @@ func depsScopeClassifier(scope secfeed.Scope, envs []depsEnvSource) secfeed.Clas
 	if !scope.Public() {
 		return nil
 	}
-	dirs := scope.ConfigDirs()
+	return depsConfigClassifier(scope.ConfigDirs(), envs)
+}
+
+// depsConfigured is the daemon's classifier for a scope whose project
+// folder is not known (secfeed.GateInput.Configured): the user and machine
+// files under the same environments as depsClassifier, plus whatever
+// directories the scope does name. It decides only which names skip the
+// offline near-miss check; it never makes a name public for an online ask.
+func depsConfigured(scope secfeed.Scope) secfeed.Classifier {
+	envs := []depsEnvSource{depsDaemonEnv()}
+	if e, ok := depsScopeEnv(scope); ok {
+		envs = append(envs, e)
+	}
+	return depsConfigClassifier(depsKnownDirs(scope), envs)
+}
+
+// depsClassifiers is the daemon's pair for secfeed.GateInput: the public
+// classifier, and the no-folder one only when that is nil.
+func depsClassifiers(scope secfeed.Scope) (public, configured secfeed.Classifier) {
+	if public = depsClassifier(scope); public == nil {
+		configured = depsConfigured(scope)
+	}
+	return public, configured
+}
+
+// hookDepsConfigured is depsConfigured under the hook's environments.
+func hookDepsConfigured(scope secfeed.Scope) secfeed.Classifier {
+	envs := []depsEnvSource{{}}
+	if e, ok := depsScopeEnv(scope); ok {
+		envs = append(envs, e)
+	}
+	return depsConfigClassifier(depsKnownDirs(scope), envs)
+}
+
+// depsKnownDirs is the scope's directories that are absolute and clean, up
+// to the cap: what a scope with no known folder can still read.
+func depsKnownDirs(scope secfeed.Scope) []string {
+	var out []string
+	for _, d := range scope.ConfigDirs() {
+		if len(out) == secfeed.MaxScopeDirs {
+			break
+		}
+		if filepath.IsAbs(d) && filepath.Clean(d) == d {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// depsConfigClassifier is the conjunction of the user files under every
+// environment with each directory's project files (the user files alone
+// when there is no directory).
+func depsConfigClassifier(dirs []string, envs []depsEnvSource) secfeed.Classifier {
 	projects := make([]depsFiles, len(dirs))
 	for i, d := range dirs {
 		projects[i] = depsProjectFiles(d)
+	}
+	if len(projects) == 0 {
+		projects = []depsFiles{newDepsFiles()}
 	}
 	var cs []secfeed.Classifier
 	for _, env := range envs {

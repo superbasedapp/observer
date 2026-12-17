@@ -93,6 +93,15 @@ func hiddenHeaders(in []ProbeHeader, redact func(string) string) []ProbeHeader {
 	return out
 }
 
+// HiddenHeaderValue is the stored form of one header's value, the rule every
+// stored request shares (the probe helper's log, a replay, the live recording):
+// a credential-named header keeps only its shape, any other value goes through
+// redact (the line "Name: value", so a pattern that needs the name sees it).
+// redact may be nil.
+func HiddenHeaderValue(name, value string, redact func(string) string) string {
+	return hiddenHeaderValue(name, value, redact)
+}
+
 // hiddenHeaderValue is one header's value as hiddenHeaders keeps it.
 func hiddenHeaderValue(name, value string, redact func(string) string) string {
 	if CredentialHeaderName(name) {

@@ -1,3 +1,5 @@
+//go:build !sbo_omit_telemetry
+
 package main
 
 import (
@@ -6,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -98,7 +99,7 @@ func telemetryNoticeFor(cfg config.Config) telemetryNoticeView {
 		Pending:         dec.Rule == telemetrygate.RuleNoticePending,
 		Recorded:        telemetryNoticeRecorded(cfg),
 		Rule:            string(dec.Rule),
-		Reason:          dec.Rule.Text(),
+		Reason:          dec.Rule.Text(true), // served by the dashboard, so its reader has one
 		Tier:            cfg.Telemetry.EffectiveTier(),
 		Endpoint:        ep.URL,
 		EndpointSource:  ep.Source,
@@ -217,7 +218,7 @@ func telemetrySettingsFor(cfg config.Config) telemetrySettingsView {
 		PauseDropped:    dropped,
 		PauseDroppedAt:  droppedAtText,
 		Rule:            string(dec.Rule),
-		Reason:          dec.Rule.Text(),
+		Reason:          dec.Rule.Text(true), // served by the dashboard, so its reader has one
 		SignedIn:        facts.SignedIn,
 		Consented:       facts.Consented(),
 		KillSwitch:      config.TelemetryKillSwitchActive(),
@@ -404,24 +405,4 @@ func telemetryJSONError(w http.ResponseWriter, status int, msg, code string) {
 		body["code"] = code
 	}
 	telemetryJSON(w, status, body)
-}
-
-// telemetryRequestEnds is the request's client and server address, for the
-// agent check (the same reading the other consent routes use).
-func telemetryRequestEnds(r *http.Request) (client, server netip.AddrPort) {
-	client, _ = netip.ParseAddrPort(r.RemoteAddr)
-	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
-		if tcp, ok := a.(*net.TCPAddr); ok {
-			server = tcp.AddrPort()
-		} else {
-			server, _ = netip.ParseAddrPort(a.String())
-		}
-	}
-	unmap := func(ap netip.AddrPort) netip.AddrPort {
-		if !ap.IsValid() {
-			return ap
-		}
-		return netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())
-	}
-	return unmap(client), unmap(server)
 }

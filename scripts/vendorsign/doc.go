@@ -35,6 +35,7 @@
 //	vendorsign osvshardsweep -state DIR -objects DIR -uploaded FILE -pending FILE [-days 30] [-dry-run]
 //	vendorsign kev -key FILE -in FILE -state DIR -out DIR
 //	vendorsign epss -key FILE -in FILE -state DIR -out DIR [-osv DIR]...
+//	vendorsign affectedfn -key FILE -in FILE -state DIR -out DIR
 //	vendorsign secindex -kind security.malicious_packages -key FILE -osv-export DIR -state DIR -out DIR
 //	vendorsign secindex -kind security.popular_names -key FILE -popular eco=FILE... -source TEXT
 //	        -license SPDX -source-url URL -state DIR -out DIR
@@ -65,6 +66,10 @@
 // catalog compacted, and the FIRST EPSS scores cut to the CVEs of the
 // published OSV exports and quantized, in the formats internal/secexploit
 // owns.
+// affectedfn publishes security.affected_functions (security gap closure
+// plan section 3, S6; affectedfn.go): the reviewed per-advisory function
+// lists scripts/affectedfn builds, in the format internal/secaffected
+// owns, crediting the GitHub and PyPI advisory databases (CC-BY 4.0).
 //
 // The private key is a base64 32-byte Ed25519 seed on one line, held in
 // the OBSERVER_VENDOR_SIGNING_KEY repository secret on the private

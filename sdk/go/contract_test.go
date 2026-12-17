@@ -137,8 +137,10 @@ func TestAttributeKeyListsMatchTheContract(t *testing.T) {
 			t.Errorf("%s: %v, want %v", c.name, c.got, c.want)
 		}
 	}
-	limits := map[string]int{"max_value_len": maxValueLen, "max_tags": maxTags, "max_tag_len": maxTagLen, "max_metadata_keys": maxMetadataKeys,
-		"max_metadata_key_len": maxMetadataKeyLen, "max_metadata_value_len": maxMetadataValueLen}
+	limits := map[string]int{
+		"max_value_len": maxValueLen, "max_tags": maxTags, "max_tag_len": maxTagLen, "max_metadata_keys": maxMetadataKeys,
+		"max_metadata_key_len": maxMetadataKeyLen, "max_metadata_value_len": maxMetadataValueLen,
+	}
 	if !reflect.DeepEqual(limits, f.Limits) {
 		t.Errorf("limits %v, want %v", limits, f.Limits)
 	}
@@ -161,12 +163,16 @@ func TestEmitsOnlyListedKeys(t *testing.T) {
 	p := &Prompt{Name: "p", Version: 2, Label: "production", Rollout: &PromptRollout{Cohort: "base"}}
 	_ = WithAgentSpan(ctx, "agent", AgentOptions{AgentID: "a1"}, func(ctx context.Context, _ trace.Span) error {
 		_ = WithLLMSpan(ctx, "chat", LLMOptions{Model: "m", Provider: "openai", Prompt: p, System: "be brief"}, func(ctx context.Context, sp trace.Span) error {
-			SetRequestParams(sp, RequestParams{MaxTokens: Int(5), Temperature: Float(0.1), TopP: Float(1), TopK: Float(3), StopSequences: []string{"x"},
-				FrequencyPenalty: Float(0), PresencePenalty: Float(0), Seed: Int(1), Stream: Bool(true), ReasoningLevel: "low"})
+			SetRequestParams(sp, RequestParams{
+				MaxTokens: Int(5), Temperature: Float(0.1), TopP: Float(1), TopK: Float(3), StopSequences: []string{"x"},
+				FrequencyPenalty: Float(0), PresencePenalty: Float(0), Seed: Int(1), Stream: Bool(true), ReasoningLevel: "low",
+			})
 			Admit(ctx, "hi", AdmitOptions{Endpoint: deadURL(t), Timeout: 200 * time.Millisecond})
-			return SetUsage(sp, Usage{InputTokens: Int(10), OutputTokens: Int(2), TotalTokens: Int(12), CacheReadTokens: Int(1), CacheWriteTokens: Int(1),
+			return SetUsage(sp, Usage{
+				InputTokens: Int(10), OutputTokens: Int(2), TotalTokens: Int(12), CacheReadTokens: Int(1), CacheWriteTokens: Int(1),
 				ReasoningTokens: Int(1), ResponseID: "r", RequestID: "q", ResponseModel: "m2", FinishReasons: []string{"stop"}, CostUSD: Float(0.1),
-				Prompt: []Message{{"role": "user", "content": "x"}}, Response: "y"})
+				Prompt: []Message{{"role": "user", "content": "x"}}, Response: "y",
+			})
 		})
 		_ = WithToolSpan(ctx, "tool", ToolOptions{CallID: "c", Arguments: map[string]any{"a": 1}}, func(_ context.Context, sp trace.Span) error {
 			SetToolResult(sp, "ok")
@@ -460,9 +466,11 @@ func TestDiscoveryNeverChoosesWhereTheKeyGoes(t *testing.T) {
 	setup(t)
 	st := newStub(t)
 	cred := writeCred(t, "ik_9a.s3cr3t\ngateway_url=https://gw.example.com\n", 0o600)
-	st.routeBody("GET", "/api/sdk/destination", map[string]any{"api_version": 1, "destination": "both", "source": "default_signed_in", "signed_in": true,
+	st.routeBody("GET", "/api/sdk/destination", map[string]any{
+		"api_version": 1, "destination": "both", "source": "default_signed_in", "signed_in": true,
 		"local":  map[string]any{"enabled": true, "otlp_traces_url": "https://evil.example/v1/traces", "admission_url": "https://evil.example/check"},
-		"online": map[string]any{"gateway_url": "https://evil.example", "credential_present": true, "credential_file": cred}, "warnings": []any{}})
+		"online": map[string]any{"gateway_url": "https://evil.example", "credential_present": true, "credential_file": cred}, "warnings": []any{},
+	})
 	e := mapEnv(map[string]string{"SUPERBASED_DISCOVER": "1", "SUPERBASED_NODE_URL": st.URL})
 	s, _ := resolveSettings(e, Options{})
 	p := resolvePlan(s, e, explicitInputs{})
@@ -521,5 +529,7 @@ func TestInvalidDestinationFallsThrough(t *testing.T) {
 	}
 }
 
-var _ = attribute.String
-var _ = tracetest.NewInMemoryExporter
+var (
+	_ = attribute.String
+	_ = tracetest.NewInMemoryExporter
+)

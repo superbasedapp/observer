@@ -276,6 +276,7 @@ var taggedRouteOwners = map[string]string{
 	"/api/sdk/apps":        "apps.sandbox", // sdk_sandbox_routes.go
 	"/api/codeintel/index": "codeintel",    // cliparity_routes_codeintel.go
 	"/api/storage/archive": "archive",      // cliparity_routes_archive.go
+	"/api/telemetry":       "telemetry",    // telemetry_dashboard*.go, telemetry_view_dashboard.go (no Routes column: not L2-gated, L-490)
 }
 
 // routeUnder reports whether a route pattern's path is prefix or lies under

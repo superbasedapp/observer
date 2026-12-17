@@ -49,6 +49,9 @@ type opengrepDriverRow struct {
 	Note      string   `json:"note"`
 	Labels    []string `json:"labels"`
 	Selected  bool     `json:"selected"`
+	// The newest recorded run, as securityScannerRow carries it (unset here).
+	LastRunAt      string `json:"last_run_at,omitempty"`
+	LastRunOutcome string `json:"last_run_outcome,omitempty"`
 }
 
 type securityOpengrepResponse struct {
@@ -88,14 +91,26 @@ func (s *Server) handleSecurityOpengrep(w http.ResponseWriter, r *http.Request) 
 		}
 		// The body carries the pin the dialog showed (lane SEC-G2 audit
 		// finding 3); a missing or other pin is refused with the current one.
+		// {"cancel":true} stops the running download instead (the partial
+		// file is removed, the engine installed before stays).
 		var body struct {
 			SHA256 string `json:"sha256"`
+			Cancel bool   `json:"cancel"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
 			http.Error(w, "bad request body", http.StatusBadRequest)
 			return
 		}
-		if err := og.Install(r.Context(), body.SHA256); err != nil {
+		if body.Cancel {
+			if og.Cancel == nil {
+				writeCompiledOut(w, opengrepComponent)
+				return
+			}
+			if err := og.Cancel(r.Context()); err != nil {
+				writeJSONStatus(w, http.StatusConflict, map[string]string{"error": "not_running", "message": err.Error()})
+				return
+			}
+		} else if err := og.Install(r.Context(), body.SHA256); err != nil {
 			var changed *dashapi.OpengrepPinChanged
 			if errors.As(err, &changed) {
 				writeJSONStatus(w, http.StatusConflict, map[string]string{

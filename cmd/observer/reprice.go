@@ -20,6 +20,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/govern"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/cost"
 	"github.com/marmutapp/superbased-observer/internal/pricewire"
+	"github.com/marmutapp/superbased-observer/internal/pricingposture"
 	"github.com/marmutapp/superbased-observer/internal/reprice"
 	"github.com/marmutapp/superbased-observer/internal/repricesvc"
 	"github.com/marmutapp/superbased-observer/internal/store"
@@ -41,33 +42,29 @@ import (
 // re-price uses too.
 func enginePriceFunc(e *cost.Engine) reprice.PriceFunc { return pricewire.RepricePriceFunc(e) }
 
-// repricePricingInfo names the price table a re-price prices under. On an
-// enrolled node it reuses the `observer guard status` "Pricing:" sentence
-// (guardPricingLine) so the two surfaces never describe the table
-// differently; a standalone node's table is the public feed when one is
-// composed into the engine, else the built-in table.
+// repricePricingInfo names the price table a re-price prices under. The
+// description is the machine's pricing posture summary (machinePricingPosture),
+// the same answer the Settings > Pricing card and `observer pricing status`
+// give, so no two surfaces describe the table differently. Source and Version
+// come from the engine itself, which is what the plan prices with.
 func repricePricingInfo(ctx context.Context, cfg config.Config, database *sql.DB, e *cost.Engine) repricesvc.PricingInfo {
-	localOverrides := len(cfg.Intelligence.Pricing.Models) > 0 || len(cfg.Intelligence.Pricing.Dated) > 0
-	enr, err := store.New(database).LoadEnrolment(ctx)
-	if err == nil && enr != nil {
-		info := repricesvc.PricingInfo{Source: repricesvc.PricingSourceSeed, Description: guardPricingLine(ctx, cfg, database)}
-		if e.HasOrgPricing() {
-			info.Source, info.Version = repricesvc.PricingSourceOrg, e.OrgPricingVersion()
+	p := machinePricingPosture(ctx, cfg, database)
+	if !e.HasOrgPricing() {
+		return repricesvc.PricingInfo{Source: repricesvc.PricingSourceSeed, Description: p.Summary}
+	}
+	info := repricesvc.PricingInfo{Source: repricesvc.PricingSourceOrg, Version: e.OrgPricingVersion(), Description: p.Summary}
+	if p.Checks == pricingposture.SourcePriceList {
+		info.Source = repricesvc.PricingSourceFeed
+	}
+	if p.Kind == pricingposture.KindBuiltIn {
+		// The engine holds a list the stored documents no longer name (it is
+		// replaced at the next check); name what the engine prices with.
+		info.Description = fmt.Sprintf("the stored price list v%d", info.Version)
+		if info.Source == repricesvc.PricingSourceOrg {
+			info.Description = fmt.Sprintf("your organization's list v%d", info.Version)
 		}
-		return info
 	}
-	if e.HasOrgPricing() {
-		d := fmt.Sprintf("the public price feed v%d", e.OrgPricingVersion())
-		if localOverrides {
-			d += ", under the [intelligence.pricing] rates you set"
-		}
-		return repricesvc.PricingInfo{Source: repricesvc.PricingSourceFeed, Version: e.OrgPricingVersion(), Description: d}
-	}
-	d := "the built-in rate table"
-	if localOverrides {
-		d = "your own [intelligence.pricing] rates over the built-in table"
-	}
-	return repricesvc.PricingInfo{Source: repricesvc.PricingSourceSeed, Description: d}
+	return info
 }
 
 // newRepriceService composes the one re-price service over database and the

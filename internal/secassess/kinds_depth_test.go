@@ -113,9 +113,10 @@ func maximalBinary() BinaryFacts {
 // a 300 character note, the longest start command the validator admits in the
 // longest folder from every source and the longest preparation steps, every
 // tool present, a spec line, five environment files) and pins it under the
-// plan's 22 KiB (plan 3.8): two KiB of margin under the 24 KiB argv cap, which
-// no valid input may reach. The fixture holds the validator's own bounds, so a
-// bound raised there without room here fails this test.
+// pin: 23 KiB, one KiB of margin under the 24 KiB argv cap, which no valid input
+// may reach (the plan's 3.8 pin was 22 KiB; pt.8 raised it by one KiB, see the
+// numbers below). The fixture holds the validator's own bounds, so a bound
+// raised there without room here fails this test.
 func TestPromptBudget(t *testing.T) {
 	target, _ := ParseTarget("http://localhost:3000/")
 	// The longest address a launch accepts (E3): it stands in the prompt twice.
@@ -168,7 +169,29 @@ func TestPromptBudget(t *testing.T) {
 	// count your requests" in a step the request budget already says, "is" in the
 	// check's fallback, and a few clauses); the pen test took the shared savings
 	// (20 more than before, not 120), the retest 102 more.
-	sizesBeforeD33Rows := map[ID]int{"pentest_local": 22147, "red_team_local": 22515, "pentest_retest": 13314}
+	// Prompt pt.8 (the pen test depth work of 2026-12-16) added the sweep step and the
+	// instruction to confirm a weakness with one more harmless step, and shortened a
+	// clause in two phase steps: 317 bytes net on the pen test task and the red team
+	// task (the retest has no method and did not move). The red team task stood over
+	// the old 22 KiB pin, so the pin rose to 23 KiB.
+	// The next-step table (one harmless step per category, shown after the
+	// category's pointers) and the pointers shortened where they repeated their
+	// category's one-line intent are the second part of the change.
+	// The setup line that leaves the app's environment mode alone added 176 bytes to
+	// every task that shows the setup lines (the retest too). Net of all three
+	// changes: 1,002 bytes on the pen test task and the red team task, which stand
+	// 35 (red team, 23,517) and 195 (pen test with the sub-agents sentence, 23,357)
+	// bytes under the pin, and the red team task with the longest address 226 under
+	// the hard cap (24,350). About 650 bytes of existing wording were shortened to
+	// the same meaning to pay for the three.
+	// Prompt pt.9 (the second-pass work of 2026-12-17) adds one sentence to the pen
+	// test's self-check line only, SelfCheckDoneLine ("A pen test is finished only
+	// when the check says DONE or the request budget is spent.", 85 bytes), which
+	// says what the check's gate answer means (gate.go). The red team has no gate
+	// and no second pass (Kind.SecondPass), so its task did not move and stands 35
+	// bytes under the pin. The pen test task is now 23,234 bytes and 23,442 with
+	// the sub-agents sentence, 110 bytes under the pin.
+	sizesBeforeD33Rows := map[ID]int{"pentest_local": 23234, "red_team_local": 23517, "pentest_retest": 13490}
 	var scope []string
 	for i := 0; i < MaxScopeChoices; i++ {
 		scope = append(scope, strings.Repeat("d", 110)+string(rune('a'+i)))
@@ -177,7 +200,7 @@ func TestPromptBudget(t *testing.T) {
 	if err := ValidStartArgv(strings.Fields(cmd)); err != nil {
 		t.Fatalf("the fixture's command is not valid: %v", err)
 	}
-	const pin = 22 << 10
+	const pin = 23 << 10
 	// retestPin is the retest's own pin: its task carries no test method and a
 	// replay section of at most 6 KiB.
 	const retestPin = 16 << 10
@@ -185,7 +208,7 @@ func TestPromptBudget(t *testing.T) {
 		if !k.Launchable || k.DaemonRun() { // a runner has no prompt (TestRunnerKindHasNoPrompt)
 			continue
 		}
-		worst := 0
+		worst, worstSub := 0, 0
 		for _, src := range ptStartSources {
 			// Every effective environment-files mode (decision D32: the prompt
 			// carries no mask state, so none may be larger than warn).
@@ -217,6 +240,23 @@ func TestPromptBudget(t *testing.T) {
 					t.Errorf("%s from %s: the maximal start, folder or preparation steps are not in the prompt", k.ID, src.Source)
 				}
 				worst = max(worst, len(p))
+				// The sub-agents choice (lane A7, step 2) adds exactly its one line to a
+				// kind that takes it, and a task without the tick has none of it.
+				if strings.Contains(p, SubAgentsLine) {
+					t.Errorf("%s from %s: the task has the sub-agents sentence with no tick", k.ID, src.Source)
+				}
+				if k.SubAgents {
+					on := in
+					on.SubAgents = true
+					q, err := BuildPrompt(on)
+					if err != nil {
+						t.Fatalf("%s with sub-agents: %v", k.ID, err)
+					}
+					if want := len(p) + len("- "+SubAgentsLine+"\n"); len(q) != want || strings.Count(q, SubAgentsLine) != 1 {
+						t.Errorf("%s from %s: with sub-agents %d bytes, want %d (one line more), sentence %d times", k.ID, src.Source, len(q), want, strings.Count(q, SubAgentsLine))
+					}
+					worstSub = max(worstSub, len(q))
+				}
 				// A row kept out of the prompt adds no byte and changes none:
 				// the same task with only the listed rows in the facts is the
 				// same bytes.
@@ -227,6 +267,12 @@ func TestPromptBudget(t *testing.T) {
 			}
 		}
 		t.Logf("%s: %d bytes", k.ID, worst)
+		if k.SubAgents {
+			t.Logf("%s with the sub-agents sentence: %d bytes (pin %d)", k.ID, worstSub, pin)
+			if worstSub > pin || worstSub >= MaxPromptBytes {
+				t.Errorf("%s with the sub-agents sentence: %d bytes, over its pin (%d)", k.ID, worstSub, pin)
+			}
+		}
 		if want, ok := sizesBeforeD33Rows[k.ID]; ok && worst != want {
 			t.Errorf("%s: %d bytes, want exactly %d (the size before the D33 tool rows; see sizesBeforeD33Rows)", k.ID, worst, want)
 		}

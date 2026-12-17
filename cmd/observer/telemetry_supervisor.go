@@ -1,3 +1,5 @@
+//go:build !sbo_omit_telemetry
+
 package main
 
 import (
@@ -19,6 +21,12 @@ import (
 // telemetry is permitted. While it waits it reads one local file and makes
 // no network call. Once the loop runs, the loop itself follows the config in
 // both directions every cycle (runTelemetryLoop).
+
+// telemetryCollectorRef is the collector handle `observer start` carries
+// from buildTelemetryCollector to superviseTelemetry, so start.go names no
+// telemetry package (a build without the telemetry component links
+// telemetry_omit.go's stand-in instead).
+type telemetryCollectorRef = *telemetry.Collector
 
 // telemetrySupervisorPoll is how often a waiting supervisor re-reads the
 // config (a var so tests can shorten it).

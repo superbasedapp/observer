@@ -172,6 +172,9 @@ func TestSelfApprovalRuleR165(t *testing.T) {
 		sh("POST the assessment org request route", `curl -X POST -H 'X-Observer-Confirm: t' http://127.0.0.1:8821/api/security/assessments/request -d '{"assessment":"pentest_local","relaxations":["R-179"]}'`, "R-165", DecisionDeny),
 		sh("POST the assessment cancel route", `curl -X POST -H 'X-Observer-Confirm: t' http://127.0.0.1:8821/api/security/assessments/cancel -d '{"run":"3fa9c2d17b0e4a56"}'`, "R-165", DecisionDeny),
 		sh("POST the assessment stop route", `curl -X POST -H 'X-Observer-Confirm: t' http://127.0.0.1:8821/api/security/assessments/stop -d '{"run":"3fa9c2d17b0e4a56"}'`, "R-165", DecisionDeny),
+		// The second pass route is also R-168's held launch route (SA-3): R-168 asks in
+		// observe mode and R-165 denies in enforce mode, which TestAgentLaunchRuleR168
+		// pins ("POST security assessments second pass"), as for the box assessment's ticks.
 		sh("POST the assessment delete-data route", `curl -X POST -H 'X-Observer-Confirm: t' http://127.0.0.1:8821/api/security/assessments/delete-data -d '{"run":"3fa9c2d17b0e4a56"}'`, "R-165", DecisionDeny),
 		// The box assessment's switches are under [security]. Its consent tick
 		// (--consent) also hits R-168, which asks in observe mode and so wins there;
@@ -187,6 +190,7 @@ func TestSelfApprovalRuleR165(t *testing.T) {
 		sh("assess request verb", `observer security assess request pentest_local --project h1 --run-id 3fa9c2d17b0e4a56 --relaxations R-179`, "R-165", DecisionDeny),
 		sh("assess cancel verb", `observer security assess cancel 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
 		sh("assess stop verb", `observer security assess stop 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
+		sh("assess second pass verb", `observer security assess second-pass 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
 		sh("assess delete-data verb", `observer security assess delete-data 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),
 		sh("assess stop verb, flag before the run", `observer security assess stop --yes 3fa9c2d17b0e4a56`, "R-165", DecisionDeny),
 		sh("assess stop verb, config flag first", `observer --config /tmp/c.toml security assess stop 3fa9c2d17b0e4a56 --yes`, "R-165", DecisionDeny),

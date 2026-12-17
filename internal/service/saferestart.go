@@ -151,7 +151,7 @@ var restartRules = []restartRule{
 		plan:  func(RestartInputs) RestartPlan { return RestartPlan{Mechanism: RestartRefuse} },
 		reason: "your organization maintains this machine's proxy routes, so they are not Observer's to take off: the daemon would put them back " +
 			"and report each one to your organization as a removed route. Restart between AI turns with the routes left on " +
-			"(observer service restart --keep-routes); the proxy is back within seconds",
+			"(observer restart --keep-routes); the proxy is back within seconds",
 	},
 	{
 		name:  "organization route posture unreadable",
@@ -159,7 +159,7 @@ var restartRules = []restartRule{
 		plan:  func(RestartInputs) RestartPlan { return RestartPlan{Mechanism: RestartRefuse} },
 		reason: "Observer could not read whether your organization maintains this machine's proxy routes, and where it does, the daemon " +
 			"would write the routes a restart takes off back as your organization's. Restart between AI turns with the routes left on " +
-			"(observer service restart --keep-routes), or fix what could not be read",
+			"(observer restart --keep-routes), or fix what could not be read",
 	},
 	{
 		name: "proxy not at the resolved port",
@@ -169,7 +169,7 @@ var restartRules = []restartRule{
 		plan: func(RestartInputs) RestartPlan { return RestartPlan{Mechanism: RestartRefuse} },
 		reason: "the daemon answers on its dashboard, but nothing answers on the proxy port Observer resolved for it, so Observer cannot " +
 			"tell which AI tools route through it. Name the daemon's own config (--config), or restart between AI turns with the routes " +
-			"left on (observer service restart --keep-routes)",
+			"left on (observer restart --keep-routes)",
 	},
 	{
 		name:  "systemd runs it",
@@ -193,16 +193,16 @@ var restartRules = []restartRule{
 		plan: func(in RestartInputs) RestartPlan {
 			return RestartPlan{Mechanism: RestartInPlace, HoldRoutes: hold(in)}
 		},
-		reason: "no service manager runs the daemon, so it restarts itself in place (same terminal, log and arguments)",
+		reason: "no service manager runs the daemon, so it restarts itself with the same arguments and log (in place on Linux and macOS, as a new copy of itself on native Windows)",
 	},
 	{
 		name:  "running, cannot restart in place",
 		match: func(in RestartInputs) bool { return in.DashboardAnswers },
 		plan:  func(RestartInputs) RestartPlan { return RestartPlan{Mechanism: RestartRefuse} },
-		reason: "no service manager runs the daemon and it cannot restart itself in place on this operating system " +
-			"(a Windows daemon, including one started at sign-in, is not run by a service manager Observer can restart). " +
+		reason: "no service manager runs the daemon and it cannot restart itself " +
+			"(a native Windows daemon from a release before 2026-12, which predates the Windows restart). " +
 			"Restart it between AI turns: quit it (Ctrl-C in its terminal, or quit superbased) and start it again (observer start); " +
-			"routes a restart left off go back on once its proxy answers",
+			"routes a restart left off go back on once its proxy answers. After that, `observer restart` restarts it",
 	},
 	{
 		name:  "proxy without a dashboard",

@@ -12,6 +12,9 @@ import {
   readLiveLocks,
   daemonSpawnEnv,
   TELEMETRY_KILL_SWITCH_ENV,
+  successorLock,
+  restartOutcome,
+  RESTART_CONFIRM_DETAIL,
 } from '../../src/daemon-internals';
 
 describe('parseLockInfo', () => {
@@ -195,5 +198,46 @@ describe('daemonSpawnEnv (TEL-S2)', () => {
     const base: NodeJS.ProcessEnv = { PATH: '/bin' };
     daemonSpawnEnv(base, false);
     assert.equal(base[TELEMETRY_KILL_SWITCH_ENV], undefined);
+  });
+});
+
+describe('successorLock (L-495)', () => {
+  const lock = (pid: number, db: string) => ({ pid, started_at: '', db_path: db, binary_path: '' });
+  const cases: Array<{ name: string; live: ReturnType<typeof lock>[]; exited?: ReturnType<typeof lock>; want?: number }> = [
+    { name: 'a new copy on the same database takes over', live: [lock(20, '/h/.observer/observer.db')], exited: lock(10, '/h/.observer/observer.db'), want: 20 },
+    { name: 'nothing running is a crash', live: [], exited: lock(10, '/h/.observer/observer.db') },
+    { name: 'a daemon on another database is not a successor', live: [lock(30, '/other/observer.db')], exited: lock(10, '/h/.observer/observer.db') },
+    { name: 'the exited pid itself never counts', live: [lock(10, '/h/.observer/observer.db')], exited: lock(10, '/h/.observer/observer.db') },
+    { name: 'an exited daemon whose database is unknown takes any live one', live: [lock(40, '/x/observer.db')], exited: lock(10, ''), want: 40 },
+    { name: 'no exited lock at all takes any live one', live: [lock(50, '/x/observer.db')], want: 50 },
+  ];
+  for (const c of cases) {
+    test(c.name, () => {
+      assert.equal(successorLock(c.live, c.exited)?.pid, c.want);
+    });
+  }
+});
+
+describe('restartOutcome (L-495)', () => {
+  test('exit 0 is done', () => {
+    const o = restartOutcome(0, 'restarted\n');
+    assert.equal(o.ok, true);
+    assert.match(o.message, /restarted/);
+  });
+  test('a refusal names its last line', () => {
+    const o = restartOutcome(1, 'checking\nError: 2 sandboxed runs are live: run observer restart --end-sandboxed-runs\n\n');
+    assert.equal(o.ok, false);
+    assert.match(o.message, /exit 1/);
+    assert.match(o.message, /--end-sandboxed-runs$/);
+  });
+  test('a spawn error has no exit code', () => {
+    const o = restartOutcome(null, 'spawn ENOENT');
+    assert.equal(o.ok, false);
+    assert.match(o.message, /did not finish: spawn ENOENT/);
+  });
+  test('the confirmation names the command and the proxy hand-over', () => {
+    assert.match(RESTART_CONFIRM_DETAIL, /observer restart/);
+    assert.match(RESTART_CONFIRM_DETAIL, /stay connected/);
+    assert.doesNotMatch(RESTART_CONFIRM_DETAIL, /\u2014/);
   });
 });

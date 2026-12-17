@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
 
 import * as sb from "../dist/esm/index.js";
 import * as seam from "../dist/esm/seam.js";
+import * as dest from "../dist/esm/destination.js";
+import { degradedFix, _machineRecheckForTests, _setMachineRecheckMsForTests } from "../dist/esm/admit.js";
 import { parseCredentialText } from "../dist/esm/credfile.js";
-import { reset, NO_CREDENTIAL_FILE } from "./helpers.mjs";
+import { deadUrl, reset, startStub, NO_CREDENTIAL_FILE } from "./helpers.mjs";
 import { dirname } from "node:path";
 import { rmSync } from "node:fs";
 
@@ -285,6 +287,24 @@ test("admit with no route makes no call", async () => {
   }
 });
 
+test("admit with no route warns once and counts every call", async () => {
+  // A check that did not run is easy to notice (review AE-6).
+  const warn = console.warn;
+  const lines = [];
+  console.warn = (m) => lines.push(String(m));
+  try {
+    for (let i = 0; i < 3; i++) await sb.admit("hello");
+  } finally {
+    console.warn = warn;
+  }
+  const said = lines.filter((l) => l.includes("admit()"));
+  assert.equal(said.length, 1, said.join("\n"));
+  assert.ok(said[0].includes("route_not_configured") && said[0].includes("no admission route is set"), said[0]);
+  const d = sb.diagnostics();
+  assert.equal(d.admissionDegraded, 3);
+  assert.ok(d.admissionLastError.includes("no admission route is set"), d.admissionLastError);
+});
+
 test("init rejects an invalid admission route", () => {
   assert.throws(() => sb.init({ admissionRoute: "anywhere", exporter: { export() {}, shutdown: async () => {} } }), seam.RouteError);
 });
@@ -457,4 +477,108 @@ test("the stale warning is logged once per published version", async () => {
   for (let i = 0; i < 3; i++) await pc.refresh();
   assert.equal(pc.version, 7);
   assert.equal(logs.filter((l) => l === seam.staleLine(7, 10)).length, 1);
+});
+
+// --- admission-route-cases.json machine_admission: where the edge route sends
+// admit(), and that it calls nothing when no admission check answers on this
+// machine (a node started with --no-dashboard).
+const MACHINE = ROUTES.machine_admission;
+const fill = (tmpl, vars) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), tmpl);
+
+test("machine admission strings match the contract", () => {
+  assert.equal(dest.MACHINE_ADMISSION_PATH, MACHINE.path);
+  assert.equal(sb.Degraded.UNAVAILABLE, MACHINE.degraded);
+  assert.equal(dest.MACHINE_REFUSED_WHY, MACHINE.refused_why);
+  assert.equal(dest.MACHINE_UNAVAILABLE_WHY, MACHINE.unavailable_why);
+  assert.equal(dest.MACHINE_REASON, MACHINE.reason);
+  assert.equal(dest.MACHINE_INIT_WARNING, MACHINE.init_warning);
+  assert.equal(dest.MACHINE_ADMISSION_FIX, MACHINE.fix);
+  for (const e of MACHINE.examples) {
+    assert.equal(fill(MACHINE.reason, { why: e.why }), e.reason);
+    assert.equal(fill(MACHINE.init_warning, { route: e.route, why: e.why }), e.init_warning);
+  }
+  assert.equal(degradedFix(sb.Degraded.UNAVAILABLE, 0, ""), MACHINE.fix);
+  assert.equal(dest.MACHINE_RECHECK_SECONDS, MACHINE.recheck_seconds);
+  assert.equal(dest.MACHINE_RECOVERED, MACHINE.recovered);
+});
+
+for (const c of MACHINE.cases) {
+  test(`machine admission case ${c.id}`, () => {
+    assert.ok(MACHINE.outcomes.includes(c.outcome));
+    const found = c.outcome === "answered" ? dest.parseDiscovery({ api_version: 1, destination: "local", local: c.local }) : null;
+    assert.deepEqual(dest.machineAdmission(c.node_url, c.outcome, found), { url: c.expect.url, why: c.expect.why });
+  });
+}
+
+for (const c of MACHINE.init_cases) {
+  test(`machine admission init case ${c.id}`, async () => {
+    const node = await deadUrl();
+    const warn = console.warn;
+    const lines = [];
+    console.warn = (m) => lines.push(String(m));
+    try {
+      // No exporter: with one, TypeScript never asks the machine.
+      sb.init({ destination: c.destination, nodeUrl: node, discover: true });
+      await sb.ready();
+      const why = fill(MACHINE[c.expect.why], { node_url: node });
+      const line = fill(MACHINE.init_warning, { route: c.expect.route, why });
+      assert.equal(lines.filter((l) => l === line).length, c.expect.warned ? 1 : 0, lines.join("\n"));
+      const realFetch = globalThis.fetch;
+      let calls = 0;
+      globalThis.fetch = async (...a) => {
+        if (String(a[0]).includes(MACHINE.path)) calls++;
+        return realFetch(...a);
+      };
+      try {
+        for (let i = 0; i < 2; i++) {
+          const v = await sb.admit("hi", { failClosed: c.fail_closed });
+          assert.deepEqual([v.allowed, v.degraded, v.httpStatus], [c.expect.allowed, c.expect.degraded, c.expect.http_status]);
+          assert.equal(v.reason, fill(MACHINE.reason, { why }));
+          assert.equal(v.error, v.reason);
+        }
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+      assert.equal(calls, 0);
+      assert.equal(lines.filter((l) => l === line).length, c.expect.warned ? 1 : 0);
+      assert.equal(sb.diagnostics().admissionDegraded, 2);
+    } finally {
+      console.warn = warn;
+      await sb.shutdown(2000);
+    }
+  });
+}
+
+// A machine that comes up after init is found by a background re-ask, and
+// admit() then asks it.
+test(`machine admission recheck case ${MACHINE.recheck_case.id}`, async () => {
+  const c = MACHINE.recheck_case;
+  const node = await deadUrl();
+  const [info, warn] = [console.info, console.warn];
+  const lines = [];
+  console.info = (m) => lines.push(String(m));
+  console.warn = (m) => lines.push(String(m));
+  let machine;
+  try {
+    sb.init({ destination: c.destination, nodeUrl: node, discover: true });
+    await sb.ready();
+    // The machine comes up at the node URL.
+    machine = await startStub(Number(new URL(node).port));
+    const local = { admission_url: node + MACHINE.path };
+    machine.handler = (r) =>
+      r.path === dest.DISCOVERY_PATH ? { body: { api_version: 1, destination: "local", local } } : r.path === MACHINE.path ? { body: c.machine_answer } : undefined;
+    _setMachineRecheckMsForTests(0);
+    let v = await sb.admit("hi", { failClosed: c.fail_closed });
+    assert.deepEqual([v.allowed, v.degraded], [c.expect.while_down.allowed, c.expect.while_down.degraded]);
+    await _machineRecheckForTests();
+    v = await sb.admit("hi", { failClosed: c.fail_closed });
+    assert.deepEqual([v.allowed, v.degraded], [c.expect.after.allowed, c.expect.after.degraded]);
+    assert.equal(machine.requests.filter((r) => r.path === MACHINE.path).length, 1);
+    assert.equal(lines.filter((l) => l === fill(MACHINE.recovered, { url: node + MACHINE.path })).length, 1, lines.join("\n"));
+  } finally {
+    [console.info, console.warn] = [info, warn];
+    _setMachineRecheckMsForTests(MACHINE.recheck_seconds * 1000);
+    await sb.shutdown(2000);
+    await machine?.close();
+  }
 });

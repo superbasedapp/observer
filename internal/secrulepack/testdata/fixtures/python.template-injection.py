@@ -18,6 +18,7 @@ def hello():
     safe = render_template_string("<h1>Hello {{ name }}</h1>", name=name)
     # ok: python.template-injection
     other = render_template("hello.html", name=name)
+    # ruleid: python.xss-request-input
     return page + t.render() + u.render() + safe + other
 
 

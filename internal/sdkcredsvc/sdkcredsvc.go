@@ -84,6 +84,12 @@ type Meta struct {
 	// InstalledAt is when `observer sdk use-key` installed an admin-issued
 	// key (RFC 3339; "" for a sign-in key, which has MintedAt).
 	InstalledAt string `json:"installed_at,omitempty"`
+	// BoundService is the app the organization bound a sign-in key to (the
+	// mint answer's service, canonical): the one service.name the key may
+	// speak for. "" for an unbound key, an admin-issued key (whose binding
+	// the machine is not told) and a description written before binding
+	// was recorded. binding.go.
+	BoundService string `json:"bound_service,omitempty"`
 }
 
 // Key origins (Meta.Origin, Discovery's online.key_origin).
@@ -246,13 +252,21 @@ const NoKeyFileProblem = "this machine cannot keep an SDK key file (Windows is n
 // written to the delivery file first (what the SDK reads), then to the
 // keychain, then the description; a failure after the mint leaves the org
 // holding a key this machine does not, which the next sign-in replaces.
+//
+// SignIn asks for a key bound to no app; SignInFor names the app.
 func (s Service) SignIn(ctx context.Context, m Minter) (Status, error) {
+	return s.signIn(ctx, m, "")
+}
+
+// signIn is SignIn with the app (canonical; "" = none) the key is bound to.
+func (s Service) signIn(ctx context.Context, m Minter, app string) (Status, error) {
 	if s.CredentialFile() == "" {
 		return Status{}, ErrNoHardenedFile
 	}
 	// Name the key this machine already holds, so the org replaces only it
-	// and a sign-in here never ends another machine's key (R-B05).
-	minted, err := m.MintSDKCredential(ctx, orgcontract.SDKCredentialRequest{KeyID: s.heldKeyID()})
+	// and a sign-in here never ends another machine's key (R-B05). The app,
+	// when named, binds the new key to it (binding.go).
+	minted, err := m.MintSDKCredential(ctx, orgcontract.SDKCredentialRequest{KeyID: s.heldKeyID(), Service: app})
 	if err != nil {
 		return Status{}, err
 	}
@@ -284,6 +298,7 @@ func (s Service) SignIn(ctx context.Context, m Minter) (Status, error) {
 		EnvironmentID: minted.EnvironmentID, Scopes: minted.Scopes, Signals: minted.Signals,
 		GatewayURL: minted.GatewayURL, MintedAt: minted.MintedAt, ExpiresAt: minted.ExpiresAt,
 		CaptureLevel: minted.CaptureLevel, Origin: KeyOriginSignIn,
+		BoundService: orgcontract.CanonicalSDKService(minted.Service),
 	}
 	raw, err := json.Marshal(meta)
 	if err != nil {
@@ -716,7 +731,16 @@ type DiscoveryLocal struct {
 	OTLPTracesURL  string `json:"otlp_traces_url"`
 	OTLPLogsURL    string `json:"otlp_logs_url"`
 	OTLPMetricsURL string `json:"otlp_metrics_url"`
-	AdmissionURL   string `json:"admission_url"`
+	// AdmissionURL is the machine's admission check (what sb.admit()
+	// calls), a route of the local dashboard. "" when no local dashboard
+	// serves this machine; AdmissionUnavailable then says so.
+	AdmissionURL string `json:"admission_url"`
+	// AdmissionUnavailable is NoDashboardAdmission when no local dashboard
+	// serves this machine (a headless daemon, or a build without
+	// ui.dashboard), so the body names no address rather than a dead one
+	// (headless plan phase 0). "" when AdmissionURL is set. Additive
+	// (api_version stays 1).
+	AdmissionUnavailable string `json:"admission_unavailable,omitempty"`
 	// AppLanes are this machine's local app lanes (hosted AI gateway plan
 	// L7): the /up/<id> routes on the proxy an app points its model client
 	// at, each with its client base URL. Additive (api_version stays 1);
@@ -770,6 +794,11 @@ type DiscoveryOnline struct {
 	// key's organization's (BuildDiscoveryWithOrg, dashboardurl.go).
 	// Additive (api_version stays 1).
 	DashboardURL string `json:"dashboard_url"`
+	// BoundService is the app the held sign-in key is bound to
+	// (Meta.BoundService), "" when unbound or unknown. Additive
+	// (api_version stays 1): the SDKs do not read it; the machine's
+	// Settings card does, to show and prefill the key's app.
+	BoundService string `json:"bound_service"`
 }
 
 // obsCompiledIn reports whether this build includes app observability (the
@@ -785,10 +814,20 @@ const (
 	GatewaySourceOrg            = "org"
 )
 
+// NoDashboardAdmission is DiscoveryLocal.AdmissionUnavailable when no local
+// dashboard serves this machine: the admission check is a dashboard route
+// (POST /api/obs/admission/check), so nothing on the machine answers it.
+const NoDashboardAdmission = "no dashboard"
+
+// admissionCheckPath is the dashboard route of the machine's admission check.
+const admissionCheckPath = "/api/obs/admission/check"
+
 // BuildDiscovery composes the discovery body from the config, the key's
 // status and the dashboard's own base URL (scheme://host:port of the request
-// that asked). Pure apart from reading the build's compiled-in component
-// list.
+// that asked). An empty dashboardBase means no local dashboard serves this
+// machine: the body then names no admission address and says
+// NoDashboardAdmission instead. Pure apart from reading the build's
+// compiled-in component list.
 func BuildDiscovery(cfg config.Config, st Status, dashboardBase string) Discovery {
 	compiled := obsCompiledIn()
 	localOn := compiled && cfg.Observability.Enabled
@@ -804,8 +843,12 @@ func BuildDiscovery(cfg config.Config, st Status, dashboardBase string) Discover
 		OTLPTracesURL:  otlp + "/v1/traces",
 		OTLPLogsURL:    otlp + "/v1/logs",
 		OTLPMetricsURL: otlp + "/v1/metrics",
-		AdmissionURL:   strings.TrimRight(dashboardBase, "/") + "/api/obs/admission/check",
 		AppLanes:       discoveryAppLanes(cfg),
+	}
+	if base := strings.TrimRight(strings.TrimSpace(dashboardBase), "/"); base != "" {
+		d.Local.AdmissionURL = base + admissionCheckPath
+	} else {
+		d.Local.AdmissionUnavailable = NoDashboardAdmission
 	}
 	on := DiscoveryOnline{CredentialFile: st.CredentialFile, Scopes: nonNil(st.Scopes), Signals: nonNil(st.Signals)}
 	if st.SignedIn {
@@ -815,6 +858,7 @@ func BuildDiscovery(cfg config.Config, st Status, dashboardBase string) Discover
 		on.OrgID, on.MintedAt, on.ExpiresAt = st.OrgID, st.MintedAt, st.ExpiresAt
 		on.CaptureLevel = st.CaptureLevel
 		on.KeyOrigin = st.KeyOrigin()
+		on.BoundService = st.BoundService
 	}
 	// Informational: the SDKs take the address from the key file itself
 	// (E-04). With a key, that file's address is the one apps use.
@@ -851,6 +895,7 @@ func discoveryWarnings(d Discovery, st Status, override string, compiled bool) [
 		{sendsLocal && !compiled, "this build of Observer does not include AI Apps observability, so it cannot receive an app's spans; choose destination online, or install an edition that includes it"},
 		{sendsLocal && compiled && !d.Local.Enabled, "observability is off on this machine ([observability] enabled = false), so it refuses an app's spans; turn it on in Settings"},
 		{d.Source == config.SDKSourceSignedInNoLocal, "this machine does not receive app data (AI Apps observability is off or not in this build), so a signed-in SDK sends online only"},
+		{d.Local.AdmissionUnavailable != "" && !(online && d.Online.CredentialPresent), "no local dashboard serves this machine, so nothing here answers an app's admission check (sb.admit()); start the daemon with its dashboard, or send online with an SDK key, whose admission check your organization answers"},
 	}
 	out := []string{}
 	for _, r := range rows {

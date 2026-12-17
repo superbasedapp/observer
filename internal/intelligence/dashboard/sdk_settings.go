@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -116,13 +117,21 @@ func (s *Server) handleSDKCredential(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "SDK sign-in is not available in this build", http.StatusNotImplemented)
 			return
 		}
-		st, err := s.opts.SDK.SignIn(r.Context())
-		if err != nil {
+		in, ok := readSDKSignInBody(w, r)
+		if !ok {
+			return
+		}
+		res, err := s.opts.SDK.SignIn(r.Context(), in)
+		switch {
+		case errors.Is(err, sdkcredsvc.ErrOneAppPerKey), errors.Is(err, sdkcredsvc.ErrAppTooLong):
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "invalid_app", "message": err.Error()})
+			return
+		case err != nil:
 			writeJSONStatus(w, http.StatusBadGateway, map[string]any{"error": "sign_in_failed", "message": err.Error()})
 			return
 		}
-		s.recordManageAudit(r, "sdk_sign_in", "key_id="+st.KeyID)
-		writeJSON(w, map[string]any{"status": st})
+		s.recordManageAudit(r, "sdk_sign_in", "key_id="+res.Status.KeyID+" app="+res.Status.BoundService)
+		writeJSON(w, map[string]any{"status": res.Status, "app": res.App, "notes": res.Notes})
 		return
 	}
 	if s.opts.SDK.SignOut == nil {
@@ -136,6 +145,34 @@ func (s *Server) handleSDKCredential(w http.ResponseWriter, r *http.Request) {
 		out["warning"] = err.Error()
 	}
 	writeJSON(w, out)
+}
+
+// sdkSignInBodyLimit bounds the sign-in body: one app name.
+const sdkSignInBodyLimit = 4 << 10
+
+// readSDKSignInBody reads the sign-in's optional {"app": "<name>"}: an "app"
+// key, even empty, is an answer (an empty one asks for a key bound to no
+// app); a body without it, or no body, keeps the held key's app. A body
+// that is not that JSON is a 400.
+func readSDKSignInBody(w http.ResponseWriter, r *http.Request) (sdkcredsvc.SignInRequest, bool) {
+	var body struct {
+		App *string `json:"app"`
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, sdkSignInBodyLimit+1))
+	if err == nil && len(raw) > sdkSignInBodyLimit {
+		err = errors.New("too long")
+	}
+	if err == nil && len(bytes.TrimSpace(raw)) > 0 {
+		err = json.Unmarshal(raw, &body)
+	}
+	if err != nil {
+		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "bad_request", "message": `send {"app": "<the app's service.name>"} or {}`})
+		return sdkcredsvc.SignInRequest{}, false
+	}
+	if body.App == nil {
+		return sdkcredsvc.SignInRequest{}, true
+	}
+	return sdkcredsvc.SignInRequest{Apps: []string{*body.App}, AppGiven: true}, true
 }
 
 // sdkInstallKeyBodyLimit bounds the install body: a key is at most 512

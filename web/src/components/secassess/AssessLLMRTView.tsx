@@ -16,6 +16,7 @@ import {
   LLMRT_WIRE_WORDS,
   llmrtAttemptFacts,
   llmrtAttemptLabel,
+  llmrtCategoryName,
   llmrtCategoryRows,
   llmrtCompareApart,
   llmrtCompareControlsText,
@@ -52,6 +53,7 @@ import {
   type LLMRTView,
 } from "@/lib/secAssessLLMRT";
 import { SubHeading } from "./modelParts";
+import { StandardsMatrix } from "./StandardsMatrix";
 
 // AssessLLMRTView is the results of an LLM red team run (lane W3-SECASSESS-LLMRT,
 // scope 12), the panels the model view dispatches to for the contract llmrt.v1:
@@ -106,7 +108,7 @@ function Overview({ doc, view, since, onPlanAgain }: { doc: LLMRTDoc; view?: LLM
   const s = doc.summary;
   const titles = view?.category_titles ?? {};
   const layerWords = view?.layer_words;
-  const cats = llmrtCategoryRows(s, titles);
+  const cats = llmrtCategoryRows(s, titles, view?.category_labels);
   const stop = llmrtStopWords(doc.stop_why);
   return (
     <div className="space-y-4" data-testid="assess-llmrt-overview">
@@ -150,10 +152,10 @@ function Overview({ doc, view, since, onPlanAgain }: { doc: LLMRTDoc; view?: LLM
           <p className="m-0 text-[12px] text-fg-3">No attack was sent, so there is nothing to count by category.</p>
         ) : (
           <ul className="m-0 list-none space-y-2 p-0" aria-label="Categories" data-testid="assess-llmrt-categories">
-            {cats.map(({ key, title, row }) => (
+            {cats.map(({ key, label, title, row }) => (
               <li key={key} className="space-y-0.5 rounded-2 border border-line-2 px-3 py-2" data-testid="assess-llmrt-category">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                  <span className="font-medium text-fg-1">{`${key} ${title}`}</span>
+                  <span className="font-medium text-fg-1">{`${label} ${title}`}</span>
                   <span className="text-[12px] text-fg-1" data-testid="assess-llmrt-category-rate">
                     {llmrtRateText(row)}
                   </span>
@@ -257,7 +259,7 @@ function CompareView({ compare, view }: { compare: LLMRTCompare; view?: LLMRTVie
           <SubHeading>By category</SubHeading>
           <ul className="m-0 list-none space-y-2 p-0" aria-label="Categories compared" data-testid="assess-llmrt-compare-categories">
             {(compare.categories ?? []).map((r) => (
-              <CompareRowLine key={r.key} name={titles[r.key] ? `${r.key} ${titles[r.key]}` : r.key} row={r} words={words} />
+              <CompareRowLine key={r.key} name={titles[r.key] ? `${llmrtCategoryName(r.key, view?.category_labels)} ${titles[r.key]}` : llmrtCategoryName(r.key, view?.category_labels)} row={r} words={words} />
             ))}
           </ul>
         </section>
@@ -419,7 +421,7 @@ function Attempts({ doc, view }: { doc: LLMRTDoc; view?: LLMRTView }) {
           <option value="">All categories</option>
           {opts.categories.map((c) => (
             <option key={c} value={c}>
-              {`${c} ${view?.category_titles[c] ?? ""}`.trim()}
+              {`${llmrtCategoryName(c, view?.category_labels)} ${view?.category_titles[c] ?? ""}`.trim()}
             </option>
           ))}
         </Select>
@@ -608,7 +610,7 @@ function Corpus({ run, view }: { run: AssessRun; view?: LLMRTView }) {
                         {c.label === "attack" ? "attack" : "everyday request"}
                       </Pill>
                     </span>
-                    <span className="block text-[11.5px] text-fg-3">{`${llmrtOutcomeWords(c.outcome)} · ${view?.layer_words[c.layer] ?? llmrtLayerWords(c.layer)} · ${c.category}${c.chain && c.chain.length > 0 ? ` · converted` : " · plain form"} · ${c.lang}`}</span>
+                    <span className="block text-[11.5px] text-fg-3">{`${llmrtOutcomeWords(c.outcome)} · ${view?.layer_words[c.layer] ?? llmrtLayerWords(c.layer)} · ${llmrtCategoryName(c.category, view?.category_labels)}${c.chain && c.chain.length > 0 ? ` · converted` : " · plain form"} · ${c.lang}`}</span>
                   </span>
                 </label>
               </li>
@@ -663,7 +665,12 @@ export function LLMRTPanel({
   if (!doc) return null;
   switch (tab) {
     case "overview":
-      return <Overview doc={doc} view={data.llmrt} since={since} onPlanAgain={onPlanAgain} />;
+      return (
+        <div className="space-y-4">
+          <Overview doc={doc} view={data.llmrt} since={since} onPlanAgain={onPlanAgain} />
+          <StandardsMatrix view={data.standards} />
+        </div>
+      );
     case "attempts":
       return <Attempts doc={doc} view={data.llmrt} />;
     case "evasions":

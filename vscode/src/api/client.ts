@@ -83,11 +83,49 @@ export class LocEndpointMissingError extends Error {
   }
 }
 
+/**
+ * NoDashboardError is thrown, before any request is sent, when the
+ * daemon serves no dashboard (headless plan phase 0): the dashboard port
+ * then has nothing of ours behind it, so nothing is sent there.
+ */
+export class NoDashboardError extends Error {
+  constructor() {
+    super('the running SuperBased daemon serves no dashboard');
+    this.name = 'NoDashboardError';
+  }
+}
+
+/**
+ * DASHBOARD_TOKEN_HEADER carries the per-install dashboard client token
+ * (security ledger PSA-1; internal/dashauth.HeaderName). The daemon requires
+ * it on a write from a non-browser client only while the operator turned on
+ * [dashboard].require_client_token, and ignores it otherwise.
+ */
+export const DASHBOARD_TOKEN_HEADER = 'X-Observer-Dashboard-Token';
+
+/**
+ * DashboardTokenSource is where the client finds the dashboard client
+ * token: get() returns '' when there is none (the daemon's token file is
+ * absent, the normal case while the switch is off), invalidate() drops a
+ * cached value the daemon refused so the next get() re-reads the file.
+ */
+export interface DashboardTokenSource {
+  get(): string;
+  invalidate(): void;
+}
+
 export interface ClientOptions {
   dashboardPort: number;
   host?: string; // defaults to 127.0.0.1
   fetchImpl?: typeof fetch;
   signalTimeoutMs?: number; // per-request timeout; default 5_000
+  /**
+   * dashboardServed is asked before every request; false refuses it with
+   * NoDashboardError. Absent means the dashboard is assumed served.
+   */
+  dashboardServed?: () => boolean;
+  /** The dashboard client token, sent on every write when present. */
+  dashboardToken?: DashboardTokenSource;
 }
 
 /** The AI Apps enable waits for the receiver's bind (30 s) plus margin. */
@@ -98,12 +136,21 @@ export class Client {
   readonly port: number;
   private readonly fetchImpl: typeof fetch;
   private readonly timeoutMs: number;
+  private readonly dashboardServed: () => boolean;
+  private readonly dashboardToken?: DashboardTokenSource;
 
   constructor(opts: ClientOptions) {
     this.host = opts.host ?? '127.0.0.1';
     this.port = opts.dashboardPort;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.timeoutMs = opts.signalTimeoutMs ?? 5_000;
+    this.dashboardServed = opts.dashboardServed ?? (() => true);
+    this.dashboardToken = opts.dashboardToken;
+  }
+
+  /** servesDashboard: whether a dashboard answers on this client's port. */
+  servesDashboard(): boolean {
+    return this.dashboardServed();
   }
 
   url(pathAndQuery: string): string {
@@ -373,14 +420,46 @@ export class Client {
   }
 
   private async fetchWithTimeout(input: string, init: RequestInit, timeoutMs?: number): Promise<Response> {
+    if (!this.dashboardServed()) throw new NoDashboardError();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs ?? this.timeoutMs);
+    const token = isWrite(init.method) ? (this.dashboardToken?.get() ?? '') : '';
+    const sent = token ? withHeader(init, DASHBOARD_TOKEN_HEADER, token) : init;
     try {
-      return await this.fetchImpl(input, { ...init, signal: controller.signal });
+      const res = await this.fetchImpl(input, { ...sent, signal: controller.signal });
+      if (token && res.status === 401) {
+        // The daemon refused the token (it was recreated, say): re-read the
+        // file next time rather than resend a stale value.
+        this.dashboardToken?.invalidate();
+      }
+      return res;
     } finally {
       clearTimeout(timer);
     }
   }
+}
+
+/** isWrite: a method the daemon judges as a write (anything but GET/HEAD). */
+function isWrite(method: string | undefined): boolean {
+  const m = (method ?? 'GET').toUpperCase();
+  return m !== 'GET' && m !== 'HEAD';
+}
+
+/**
+ * withHeader returns init with one header set, whatever shape its headers
+ * take (a Headers object, an array of pairs or a plain record).
+ */
+export function withHeader(init: RequestInit, name: string, value: string): RequestInit {
+  const h = init.headers;
+  if (h instanceof Headers) {
+    const copy = new Headers(h);
+    copy.set(name, value);
+    return { ...init, headers: copy };
+  }
+  if (Array.isArray(h)) {
+    return { ...init, headers: [...h.filter(([k]) => k.toLowerCase() !== name.toLowerCase()), [name, value]] };
+  }
+  return { ...init, headers: { ...(h ?? {}), [name]: value } };
 }
 
 export interface BackoffOptions {

@@ -147,6 +147,7 @@ func TestManagedDefaultsClassification(t *testing.T) {
 		// Code security is hidden by default like Guard's page (roadmap
 		// section 8 item 4, lane gov-tabs); the organization exposes it.
 		{"code-security", H, V},
+		{"infrastructure-security", H, V},
 		{"egress", H, V},
 		{"search", V, V},
 		{"cost", V, V},

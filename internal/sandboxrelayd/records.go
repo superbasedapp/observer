@@ -82,6 +82,13 @@ type RunRecord struct {
 	// never list this machine's tool state. Additive: a record without it
 	// reads false (a local box, which sees this machine's home).
 	RemoteBox bool `json:"remote_box,omitempty"`
+	// EgressAllowHosts is a per-run host list (lane S7, an upgrade trial's
+	// package registry hosts): when set, the run's egress gateway reaches
+	// only hosts on this list AND on the machine's list (the config's
+	// [terminal.sandbox].egress_allow_hosts, org pins applied), so a run can
+	// narrow the machine's list but never widen it. Additive: a record
+	// without it adds no limit of its own.
+	EgressAllowHosts []string `json:"egress_allow_hosts,omitempty"`
 }
 
 // HomeIsThisMachines reports whether a payload's "~/" names this machine's

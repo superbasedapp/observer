@@ -24,9 +24,6 @@ import (
 // dialog gives the developer's size consent and starts the guided install
 // through installEngine, the same seam the CLI calls.
 
-// codeInstallTimeout bounds one dashboard install (a 47 MB download).
-const codeInstallTimeout = 20 * time.Minute
-
 // codeEnvForDash builds the env over the dashboard's own database handle;
 // nil when the component is not selected.
 func codeEnvForDash(configPath string, database *sql.DB) (*codeEnv, error) {
@@ -77,6 +74,9 @@ func opengrepDash(configPath string, database *sql.DB) *dashapi.Opengrep {
 			}
 			return startCodeInstallJob(ctx, e, sha256)
 		},
+		// Cancel stops the running download: the partial file is removed and
+		// the engine installed before (if any) stays as it was.
+		Cancel: func(context.Context) error { return cancelSecurityDownload(dlOpengrep) },
 	}
 }
 
@@ -106,27 +106,17 @@ func startCodeInstallJob(ctx context.Context, e *codeEnv, seen string) error {
 			return err
 		}
 	}
-	codeInstallJob.mu.Lock()
-	if codeInstallJob.running {
-		codeInstallJob.mu.Unlock()
-		return errors.New("an install is already running")
+	// The download outlives the request: the job keeps the request's values
+	// but not its cancellation. A managed node's bytes come through the org
+	// client, which reports none, so its total is left unknown.
+	var total int64
+	if !e.managed {
+		total = p.DownloadBytes
 	}
-	codeInstallJob.running, codeInstallJob.lastErr = true, ""
-	codeInstallJob.mu.Unlock()
-	go func() {
-		// The download outlives the request: the job keeps the request's
-		// values but not its cancellation.
-		bg, cancel := context.WithTimeout(context.WithoutCancel(ctx), codeInstallTimeout)
-		defer cancel()
+	return startSecurityDownload(context.WithoutCancel(ctx), dlOpengrep, total, false, "an install is already running", func(bg context.Context) error {
 		_, err := e.installEngine(bg, codeSurfaceDashboard, false)
-		codeInstallJob.mu.Lock()
-		defer codeInstallJob.mu.Unlock()
-		codeInstallJob.running, codeInstallJob.doneAt = false, time.Now()
-		if err != nil {
-			codeInstallJob.lastErr = err.Error()
-		}
-	}()
-	return nil
+		return err
+	})
 }
 
 // dashStatus assembles the card's state; it starts no process.
@@ -150,13 +140,12 @@ func (e *codeEnv) dashStatus(ctx context.Context) dashapi.OpengrepStatus {
 	if s, ok := readCodeInstallState(e.secDir); ok {
 		out.InstalledAt = s.At.UTC().Format(time.RFC3339)
 	}
-	codeInstallJob.mu.Lock()
-	out.Installing, out.LastError = codeInstallJob.running, codeInstallJob.lastErr
-	codeInstallJob.mu.Unlock()
+	out.Installing, out.LastError = securityDownloads.Running(dlOpengrep), downloadLastError(dlOpengrep)
+	out.Download = securityDownloads.Ptr(dlOpengrep)
 	if d, err := e.inspector(); err == nil {
 		if pr := d.Probe(ctx); pr.Installed {
 			info := d.Inspect()
-			out.Engine, out.Verification = info.Binary, decisionWords(info.Decision)
+			out.Engine, out.Verification = info.Binary, dashDecisionWords(info.Decision)
 		}
 	}
 	out.PackVersion, out.PackSource, out.PackNote = e.pack.Pack.Version(), string(e.pack.Source), e.pack.Note

@@ -7,10 +7,15 @@
 // Nothing here decides a rule. The server's own rules (E1 to E10) say whether
 // a launch may start; this file only carries the answer and the sentences.
 
-import type { NewTerminalTask, TaskLaunchResponse } from "./terminalTask.ts";
+import type { NewTerminalTask, TaskLaunchResponse, TaskNotice } from "./terminalTask.ts";
 import type { Tone } from "../../../shared/lib/tone.ts";
 import { CODE_SECURITY_SETTINGS } from "./codeSecuritySettings.ts";
+import { fixRowOf } from "./secAssessFixes.ts";
+import { PLACES } from "./settingsPlaces.ts";
+import type { ErrorNote } from "./needsSetting.ts";
+import { pickerProjects, type PickerSourceRow } from "./codeSecurity.ts";
 import type { BoxPlan, BoxRun } from "./secAssessBox.ts";
+import type { ApiPlan, ApiRunInfo } from "./secAssessApi.ts";
 import type { LLMRTPlan, LLMRTRunner } from "./secAssessLLMRT.ts";
 
 export const ASSESS_LIST_PATH = "/api/security/assessments";
@@ -25,6 +30,14 @@ export const ASSESS_DELETE_DATA_PATH = "/api/security/assessments/delete-data";
 export const ASSESS_VALIDATE_PATH = "/api/security/assessments/validate";
 export const ASSESS_MODEL_PATH = "/api/security/assessments/model";
 export const ASSESS_FIX_PATH = "/api/security/assessments/fix";
+export const ASSESS_REPLAY_PATH = "/api/security/assessments/replay";
+/** The route a person's click on "Run a second pass" posts to (the pen test's second pass). */
+export const ASSESS_SECOND_PASS_PATH = "/api/security/assessments/second-pass";
+
+/** The route a person's click on "Not reproduced by one replay" posts to (lane A6). */
+export const ASSESS_CLOSE_PATH = "/api/security/assessments/close";
+/** ASSESS_REOPEN_PATH opens a finding again that a replay closed (a person's click, same confirm token as the close). */
+export const ASSESS_REOPEN_PATH = "/api/security/assessments/reopen";
 export const ASSESS_EXPORT_PATH = "/api/security/assessments/export";
 
 /** The reference tally of a validation (what Observer found when it looked at each reference). */
@@ -110,11 +123,47 @@ export type AssessKind = {
   disabled_code?: string;
   /** Observer runs the kind itself in a box on a remote sandbox the person chose (the box assessment): no agent and no terminal either. */
   box?: boolean;
+  /** Observer sends the API access test's requests itself, from this machine, to the person's own app: no agent, no terminal, no sandbox. */
+  apitest?: boolean;
   /** The target is an app lane the run starts nothing behind (the agent-driven LLM red team). */
   endpoint?: boolean;
   /** The id of the kind whose dialog offers this one as a mode; the card does not list such a kind. */
   mode_of?: string;
+  /** The kind takes up to `max_targets` local addresses of one project in one run (the pen test, beta). */
+  multi_target?: boolean;
+  /** The most addresses one run takes. The server's one constant: the form never writes its own number. */
+  max_targets?: number;
+  /** Why there is a limit, in plain words, shown where a person tries to add one more. */
+  max_targets_why?: string;
+  /** The kind has a switch for letting the agent use its own sub-agents (the pen test, beta). Off by default, every run. */
+  sub_agents?: boolean;
+  /** Why the switch is off, in plain words: the benchmark that would show whether sub-agents help has not been run. The server's words. */
+  sub_agents_off_why?: string;
+  /** What has not been tested yet about sub-agents, beside the beta mark. The server's words. */
+  sub_agents_beta?: string;
+  /** The sentence the confirmation gains when the switch is ticked. The server's words. */
+  sub_agents_confirm?: string;
 };
+
+/** One address of a run of several, as the plan and the runs list show it: the name the person gave it (or the default for its position), its normalized URL and its port. */
+export type AssessAddress = { name: string; url: string; port: number };
+
+/** One further address of the form: what the person typed, and the start choice for it ("" lets Observer pick the plan that listens on its port, ASSESS_NONE says none, anything else is a plan's choice or a typed command). */
+export type AssessMoreAddress = { name: string; url: string; start?: string };
+
+/** The beta mark of the several-addresses control and the one sentence about what has not been tested yet. Beta loosens no rule: every address keeps the local-only rules and the guard. */
+export const ASSESS_SEVERAL_BETA = "beta";
+export const ASSESS_SEVERAL_BETA_WORDS =
+  "A pen test against several addresses has not yet been run with a real model, only with the scripted stand-in agent. Every safety rule applies to each address as it does to one.";
+
+/** The beta mark and the label of the sub-agents switch (lane A7, step 2). The longer words, the reason it is off and what has not been tested, are the server's (`kind.sub_agents_off_why`, `kind.sub_agents_beta`). */
+export const ASSESS_SUB_AGENTS_BETA = "beta";
+export const ASSESS_SUB_AGENTS_LABEL = "Let the agent use its own sub-agents";
+
+/** assessSubAgentsRunLine is the line a run's details, its findings' context and its exports carry when the person let the agent use its own sub-agents (a beta choice); "" for a run that did not. */
+export function assessSubAgentsRunLine(run: { sub_agents?: boolean } | null | undefined): string {
+  return run?.sub_agents === true ? "Sub-agents: allowed for this run (beta). Each had to send its requests through the same request helper, so the budget, the pace and the log are the run's own." : "";
+}
 
 /** What the derivation of a model's findings did: how many candidates it
  *  considered, how many it kept, and why each of the others was not imported. */
@@ -180,6 +229,8 @@ export type AssessRelaxRow = {
   code?: string;
   /** The sentence that says who consents, or why the row is not offered. */
   reason: string;
+  /** For a row that is not offered because a switch is off: the Code security setting to turn on (a config key the settings table holds). */
+  setting?: string;
   ticked: boolean;
 };
 
@@ -246,11 +297,21 @@ export type AssessRun = {
   project_root_hash: string;
   project_name: string;
   handle?: string;
+  /** When the agent was started (the launch was confirmed); with ended_at it says how long the run lasted. */
+  started_at?: string;
+  /** The session Observer recorded from an agent run that ended with no result, when one began inside the run's own window. */
+  session_id?: string;
+  /** Observer looked for that session and could read its own record: with no session_id, none was recorded. */
+  session_checked?: boolean;
   seeded: boolean;
   sandboxed: boolean;
   backend?: string;
   tier?: string;
   target?: string;
+  /** A run of several addresses names every one, the main one first; absent for one address. */
+  targets?: AssessAddress[];
+  /** The developer let the agent use its own sub-agents on this run (a beta choice); absent means no. */
+  sub_agents?: boolean;
   /** started | ended_empty | report_ready | model_ready | validated | invalid | findings_ready | imported | no_findings | import_failed | import_unavailable. */
   state: string;
   files: { report: boolean; sarif: boolean; commands: boolean; model?: boolean };
@@ -284,6 +345,8 @@ export type AssessRun = {
   over_time_box?: boolean;
   /** The run has a terminal that has not ended: Stop applies. */
   can_stop?: boolean;
+  /** Pen test: what the run's second pass is doing or did, in the server's words; absent for a kind with none. */
+  second_pass?: AssessSecondPassRun;
   /** terminal_gone | time_box | stopped. */
   end_why?: string;
   /** The git check: no_change | changed | partly_checked | could_not_check | not_audited | not_checked | pending | unrecorded.
@@ -322,6 +385,8 @@ export type AssessRun = {
   runner?: LLMRTRunner;
   /** A box assessment: the sandbox it ran on, the steps and what each said, what the box was read back as and whether it was deleted. */
   box?: BoxRun;
+  /** An API access test: the file, the address, the accounts' labels (each token is in the keychain) and the counts. It is also a runner run. */
+  api?: ApiRunInfo;
 };
 
 /** What the sandbox's workspace secret mask covered for a run: counts and closed reasons, never a path.
@@ -447,6 +512,19 @@ export type AssessStart = {
   none_found: boolean;
   /** The project names start commands but none was chosen for the developer (the likeliest one is no well-known program), so the dialog asks. */
   not_preselected?: boolean;
+  /** A run of several addresses: the start choice in force for each, the main one first (the fields above are the main one's). */
+  addresses?: AssessAddressStart[];
+};
+
+/** The start choice in force for one address of a run of several. */
+export type AssessAddressStart = {
+  name: string;
+  port: number;
+  selected_command: string;
+  edit: string;
+  edited: boolean;
+  error?: string;
+  not_preselected?: boolean;
 };
 
 /** A fact noticed before the run starts: advice, never a refusal. */
@@ -520,6 +598,20 @@ export type AssessPlanProject = {
   on_disk: boolean;
 };
 
+/** AssessRecordingPlan is the plan's word on the live recording (Go: securityAssessRecordPlanJS). */
+export type AssessRecordingPlan = {
+  /** on, off, refused or unavailable. */
+  mode: string;
+  /** The closed reason code of a mode that is not on (the key of its fix). */
+  code?: string;
+  /** One line: "Cannot be recorded here: <reason>", "Not recorded: <reason>", or what is recorded. */
+  words: string;
+  /** The launch is refused unless the person chooses to run without a recording. */
+  choice: boolean;
+  /** The words of that choice ("Run without recording"). */
+  option?: string;
+};
+
 /** GET /api/security/assessments/plan. */
 export type AssessPlan = {
   confirm_token: string;
@@ -535,11 +627,19 @@ export type AssessPlan = {
   target?: string;
   /** The caller named the target (false: a placeholder stood in for the checks). */
   target_typed: boolean;
+  /** A pen test of several addresses names every one by name, the main one first; absent for one address. */
+  targets?: AssessAddress[];
+  /** The one line the person confirms for several addresses, listing each by name; absent for one address (whose confirmation is the target itself). */
+  confirm_text?: string;
   candidates: AssessCandidate[];
   boundary: string[];
   prompt?: string;
   backend?: string;
   tier?: string;
+  /** This run's box starts on proxy only while the machine's sandbox network setting is wider and stays as it is (the run narrows itself); `tier` then reads proxy_only. */
+  tier_narrowed?: boolean;
+  /** The one line that says so: the server's own words, shown as they are. */
+  tier_note?: string;
   /** Agents that can run a confined kind; null means any agent. */
   allowed_tools: string[] | null;
   seeds: Record<string, string>;
@@ -581,6 +681,14 @@ export type AssessPlan = {
   llmrt?: LLMRTPlan;
   /** The box assessment: the sandbox rows, the steps, the size of the copy, the consent sentences and the settings in force. */
   box?: BoxPlan;
+  /** The API access test: the file's operations and what each check needs, the accounts and the limits. */
+  apitest?: ApiPlan;
+  /** Whether the run will be recorded and, when it cannot be, why and the choice to run without a recording (lane A3); absent for a kind that is not recorded. */
+  recording?: AssessRecordingPlan;
+  /** The sub-agents choice in force for this plan, as the server read it; absent means off. */
+  sub_agents?: boolean;
+  /** Pen test: the second pass line of the confirmation (on or off, its cost and the setting), absent for a kind with none. */
+  second_pass?: AssessSecondPassPlan;
 };
 
 /** The red team's objective block of the plan: `text` is the objective in force, cleaned (no line breaks, no backticks), `max` its bound in characters. */
@@ -649,31 +757,111 @@ export function assessSandboxWords(sandbox: string): string {
   return ASSESS_SANDBOX_WORDS[sandbox] ?? sandbox;
 }
 
+/** The folders an AI tool keeps its own records in, as runs of path segments (matched anywhere in a project's root, any
+ *  separator, any case). A tool's transcript folder is named like a project and has a "folder on this machine", but it holds
+ *  session files, not code: the picker never starts on one while another project can be used. A run of segments, not one name,
+ *  so a repository's own `.claude/worktrees` checkout (which is code) is not taken for one. */
+const AGENT_HOME_PATHS: readonly (readonly string[])[] = [
+  [".claude", "projects"],
+  [".claude", "todos"],
+  [".claude", "plugins"],
+  [".codex"],
+  [".cursor"],
+  [".gemini"],
+  [".factory"],
+  [".openclaw"],
+  [".kiro"],
+  [".qwen"],
+  [".commandcode"],
+  [".prime"],
+  [".copilot"],
+  [".cline"],
+  [".kimi"],
+  [".observer"],
+];
+
+/** assessAgentHomePath says whether a project root lies in an AI tool's own record folder (AGENT_HOME_PATHS), not in code. */
+export function assessAgentHomePath(root: string | undefined): boolean {
+  if (!root) return false;
+  const seg = root.replace(/\\/g, "/").toLowerCase().split("/").filter(Boolean);
+  return AGENT_HOME_PATHS.some((run) => seg.some((_, i) => run.every((name, k) => seg[i + k] === name)));
+}
+
+/** What the picker's choice reads of a project: the status read's own row (the shape every Code security picker takes). */
+export type AssessStartCandidate = PickerSourceRow;
+
 /** assessDefaultProject is the project the plan dialog opens on. The Code security page is not scoped to one project, so the
  *  project "in context" is the one the developer last assessed: the project of the newest run in the list that is still among
- *  the options. With no run to go by it is the first active project, else the first option (the order the page lists them in).
- *  The developer can always pick another; this only decides where the picker starts. undefined when there is no option. */
-export function assessDefaultProject<P extends { project_root_hash: string; active?: boolean }>(
+ *  the options. With no run to go by it is the project every Code security picker opens on (defaultPickerProject, so the two
+ *  tabs show the same one: outside a tool home, scanned, active, the newest scan, the newest session, then the name).
+ *  `missing` is the projects whose folder is known not to be on this machine: they are passed over, so the picker never starts
+ *  on one while another can be used (and starts on one only when every option is missing, so the plan can say so). So is a
+ *  project rooted in an AI tool's own record folder (assessAgentHomePath): the picker starts on it only when nothing else is
+ *  left. An option with no real folder path is never the project a picker opens on; the first option is the start when none
+ *  has one. The developer can always pick another; this only decides where the picker starts. undefined when there is no
+ *  option. */
+export function assessDefaultProject<P extends AssessStartCandidate>(
   options: readonly P[],
   runs: readonly { project_root_hash: string; created_at: string }[] | undefined,
+  missing?: ReadonlySet<string>,
 ): P | undefined {
+  const usable = missing && missing.size > 0 ? options.filter((p) => !missing.has(p.project_root_hash)) : options;
+  const here = usable.length > 0 ? usable : options;
+  const code = here.filter((p) => !assessAgentHomePath(p.root_path));
+  const pool = code.length > 0 ? code : here;
   let newest: { hash: string; at: number } | null = null;
   for (const r of runs ?? []) {
     const at = Date.parse(r.created_at);
-    if (Number.isNaN(at) || !options.some((p) => p.project_root_hash === r.project_root_hash)) continue;
+    if (Number.isNaN(at) || !pool.some((p) => p.project_root_hash === r.project_root_hash)) continue;
     if (newest === null || at > newest.at) newest = { hash: r.project_root_hash, at };
   }
-  const recent = newest ? options.find((p) => p.project_root_hash === newest.hash) : undefined;
-  return recent ?? options.find((p) => p.active) ?? options[0];
+  const recent = newest ? pool.find((p) => p.project_root_hash === newest.hash) : undefined;
+  if (recent) return recent;
+  // The one default of every picker on the page; it needs a real folder path to name a project, so an option without one only
+  // counts when no option has one.
+  const first = pickerProjects(pool)[0];
+  return (first ? pool.find((p) => p.project_root_hash === first.project_root_hash) : undefined) ?? pool[0];
+}
+
+/** The most folders the picker passes over by itself before it stays where it is: each is one plan read, so a long run of
+ *  missing folders must not become a long run of reads. */
+export const ASSESS_MAX_FOLDER_SKIPS = 12;
+
+/** What assessFolderSkip reads. */
+export type AssessFolderSkipInput = {
+  /** The picker is on the project it chose for itself: the person picked none, and no held run or retest fixed it. */
+  auto: boolean;
+  /** The project the picker is on. */
+  chosen: string | undefined;
+  /** The project the latest plan read answered for, and whether its folder is on this machine. */
+  answered: { project_root_hash: string; on_disk: boolean } | undefined;
+  /** The projects whose folder is already known not to be here. */
+  missing: ReadonlySet<string>;
+  /** Every project the picker lists. */
+  options: readonly { project_root_hash: string }[];
+};
+
+/**
+ * assessFolderSkip says which project the picker must stop starting on: the one it chose for itself, when the plan read for
+ * exactly that project says its folder is not on this machine, while another project is left to try and the limit is not
+ * reached. null in every other case (the person picked it, the answer is for another project or says nothing about the folder,
+ * it was already passed over, nothing else is left). The answer is the dialog's own plan read: nothing is read for this.
+ */
+export function assessFolderSkip(i: AssessFolderSkipInput): string | null {
+  if (!i.auto || i.chosen === undefined) return null;
+  if (i.answered === undefined || i.answered.project_root_hash !== i.chosen || i.answered.on_disk !== false) return null;
+  if (i.missing.has(i.chosen) || i.missing.size >= ASSESS_MAX_FOLDER_SKIPS) return null;
+  if (!i.options.some((p) => p.project_root_hash !== i.chosen && !i.missing.has(p.project_root_hash))) return null;
+  return i.chosen;
 }
 
 /** assessModeTone is a kind's badge tone: sandboxed and read-only kinds are
  *  calm, a kind that uses the developer's own cloud session or is partial is
  *  a caution, and one with no launch is neutral. */
-export function assessModeTone(k: Pick<AssessKind, "launchable" | "sandbox" | "mode"> & Partial<Pick<AssessKind, "runner" | "box">>): Tone {
+export function assessModeTone(k: Pick<AssessKind, "launchable" | "sandbox" | "mode"> & Partial<Pick<AssessKind, "runner" | "box" | "apitest">>): Tone {
   if (!k.launchable) return "neutral";
   // An Observer-run kind has no sandbox to speak of: it is information about who sends the requests, not a calm word.
-  if (k.runner || k.box) return "info";
+  if (k.runner || k.box || k.apitest) return "info";
   if (k.sandbox === "required") return "info";
   if (k.mode === "Your cloud session" || k.mode === "Partial") return "warn";
   return "success";
@@ -712,6 +900,12 @@ export type AssessChoices = {
   /** Retest: the earlier run whose findings are replayed, and the finding ids chosen, in the order chosen. */
   ofRun?: string;
   findings?: string[];
+  /** Pen test: let the agent use its own sub-agents, all through the same request helper (beta). Only an explicit tick sets this; it is off for every new plan and a run never inherits it. */
+  subAgents?: boolean;
+  /** Pen test of several addresses: the name of the main address (empty takes "address 1"). */
+  targetName?: string;
+  /** Pen test of several addresses: the further addresses, each with a name and a start choice. */
+  more?: AssessMoreAddress[];
 };
 
 /** ASSESS_NO_CHOICES is the dialog before anything is chosen. */
@@ -733,6 +927,45 @@ function assessChosenFindings(c: AssessChoices | undefined): string[] {
   return (c?.findings ?? []).map((id) => id.trim()).filter((id) => id !== "");
 }
 
+/** assessAddressList is the list of addresses a pen test of several sends: the main address (the target applied, the name and the start choice made for it) first, then each further address. null for one address, so a single-address read and launch are exactly what they always were. */
+export function assessAddressList(target: string, choices: AssessChoices | undefined): { name: string; url: string; start: string }[] | null {
+  const more = (choices?.more ?? []).filter((a) => a.url.trim() !== "" || a.name.trim() !== "");
+  if (more.length === 0) return null;
+  const first = { name: (choices?.targetName ?? "").trim(), url: target.trim(), start: (choices?.start ?? "").trim() };
+  return [first, ...more.map((a) => ({ name: a.name.trim(), url: a.url.trim(), start: (a.start ?? "").trim() }))];
+}
+
+/** assessSeveralRowsOf is the further addresses as they are used: each trimmed, a row with neither a name nor an address left out. */
+export function assessSeveralRowsOf(rows: readonly AssessMoreAddress[]): AssessMoreAddress[] {
+  return rows
+    .map((r) => ({ name: r.name.trim(), url: r.url.trim(), start: (r.start ?? "").trim() }))
+    .filter((r) => r.name !== "" || r.url !== "");
+}
+
+/** assessSeveralDirty says what the form holds differs from what is in force (the main address's name, the further addresses and, when given, the main address itself), so the button waits for "Use these addresses". `main` is the main address as typed and as in force; leave it out while the form holds no further address, when the main address has its own button. */
+export function assessSeveralDirty(
+  draft: { name: string; more: readonly AssessMoreAddress[]; main?: string },
+  applied: { name: string; more: readonly AssessMoreAddress[]; main?: string },
+): boolean {
+  const key = (x: { name: string; more: readonly AssessMoreAddress[]; main?: string }) =>
+    JSON.stringify([x.name.trim(), assessSeveralRowsOf(x.more).map((r) => [r.name, r.url, r.start]), (x.main ?? "").trim()]);
+  return key(draft) !== key(applied);
+}
+
+/** ASSESS_MAIN_EMPTY is said beside the main address field when "Use these addresses" is pressed while it is empty: the several addresses go in force together with the main one, so it has to be typed first. */
+export const ASSESS_MAIN_EMPTY = 'Type the main address here first. "Use these addresses" puts it in force with the others.';
+
+/** assessSeveralAddOutcome is what pressing "Add another address" does: `add` a row while the count is under the limit, else `limit`, which shows the server's reason for the limit at that press. The limit is the server's (`kind.max_targets`); 3 only stands in for an older answer that names none. */
+export function assessSeveralAddOutcome(count: number, max: number | undefined): "add" | "limit" {
+  const limit = max && max > 0 ? max : 3;
+  return count >= limit ? "limit" : "add";
+}
+
+/** assessSeveral says a plan or a run holds several addresses (the main one and at least one more). */
+export function assessSeveral(x: { targets?: AssessAddress[] } | null | undefined): boolean {
+  return (x?.targets?.length ?? 0) > 1;
+}
+
 /** assessPlanPath is the plan read's URL for one kind, one project, an
  *  optional typed target, the ticked guardrails (so the prompt shows their
  *  lines), to replay a run held for the organization its run id and, last, the
@@ -749,6 +982,9 @@ export function assessPlanPath(
   const qs = new URLSearchParams({ kind, project });
   const t = (target ?? "").trim();
   if (t) qs.set("target", t);
+  // A pen test of several addresses sends the whole list (the main address first); the server reads it in place of the single target and start.
+  const list = assessAddressList(t, choices);
+  if (list) qs.set("targets", JSON.stringify(list));
   if (ticks && ticks.rules.length > 0) qs.set("relax", ticks.rules.join(","));
   if (ticks?.tier) qs.set("tier_relax", "1");
   if (run) qs.set("run", run);
@@ -761,6 +997,8 @@ export function assessPlanPath(
   if (start) qs.set("start", start);
   // Preparation steps are opt-in: absent means no.
   if (choices?.prepare === true) qs.set("prepare", "yes");
+  // Sub-agents are opt-in too: absent means no, so an untouched plan has no sentence in its prompt.
+  if (choices?.subAgents === true) qs.set("sub_agents", "yes");
   const objective = (choices?.objective ?? "").trim();
   if (objective) qs.set("objective", objective);
   const ofRun = (choices?.ofRun ?? "").trim();
@@ -803,7 +1041,7 @@ export function assessReportPath(run: string): string {
  *  paths are the ones the server accepted when it read the plan (a typed path it
  *  refused is not sent), so the launch rebuilds the task the developer read. */
 export function assessLaunchBody(
-  plan: Pick<AssessPlan, "kind" | "project" | "run_id" | "target" | "prompt_sha256" | "scope">,
+  plan: Pick<AssessPlan, "kind" | "project" | "run_id" | "target" | "prompt_sha256" | "scope"> & Partial<Pick<AssessPlan, "targets" | "confirm_text">>,
   ticks: AssessTicks = ASSESS_NO_TICKS,
   choices: AssessChoices = ASSESS_NO_CHOICES,
 ): Record<string, unknown> {
@@ -814,7 +1052,10 @@ export function assessLaunchBody(
   };
   if (plan.kind.target === "required") {
     body.target = plan.target ?? "";
-    body.confirm_target = plan.target ?? "";
+    // One address confirms the target itself; several confirm the one line that lists each by name.
+    body.confirm_target = assessSeveral(plan) ? (plan.confirm_text ?? "") : (plan.target ?? "");
+    const list = assessPlanAddresses(plan, choices);
+    if (list) body.targets = list;
   }
   if (ticks.rules.length > 0) body.relaxations = ticks.rules;
   if (ticks.tier) body.tier_relax = true;
@@ -830,6 +1071,8 @@ export function assessLaunchBody(
   const start = (choices.start ?? "").trim();
   if (start) body.start = start;
   if (choices.prepare === true) body.prepare = true;
+  // Sub-agents travel only from a kind that has the switch and only when it is ticked, so no other launch gains a member.
+  if (plan.kind.sub_agents === true && choices.subAgents === true) body.sub_agents = true;
   // A red team's objective and a retest's earlier run and findings are sent
   // only by the kind that takes them, so no other launch gains a member.
   const objective = (choices.objective ?? "").trim();
@@ -850,7 +1093,7 @@ export function assessLaunchBody(
  *  the opt-in to its preparation steps when they gave it, so the run held for the
  *  organization keeps both. */
 export function assessRequestBody(
-  plan: Pick<AssessPlan, "kind" | "project" | "run_id" | "target">,
+  plan: Pick<AssessPlan, "kind" | "project" | "run_id" | "target"> & Partial<Pick<AssessPlan, "targets">>,
   ticks: AssessTicks,
   choices: AssessChoices = ASSESS_NO_CHOICES,
 ): Record<string, unknown> {
@@ -860,10 +1103,15 @@ export function assessRequestBody(
     run_id: plan.run_id,
     relaxations: ticks.rules,
   };
-  if (plan.kind.target === "required") body.target = plan.target ?? "";
+  if (plan.kind.target === "required") {
+    body.target = plan.target ?? "";
+    const list = assessPlanAddresses(plan, choices);
+    if (list) body.targets = list;
+  }
   const start = (choices.start ?? "").trim();
   if (start) body.start = start;
   if (choices.prepare === true) body.prepare = true;
+  if (plan.kind.sub_agents === true && choices.subAgents === true) body.sub_agents = true;
   // A red team run held for the organization keeps its objective; a retest's earlier run and findings travel the same way (a retest has no guardrail to ask about, so the server answers nothing to request).
   const objective = (choices.objective ?? "").trim();
   if (plan.kind.exercise === true && objective) body.objective = objective;
@@ -874,10 +1122,30 @@ export function assessRequestBody(
   return body;
 }
 
+/** assessPlanAddresses is the addresses a launch or a held request sends for a plan of several: the names and the addresses as the server normalized them, each with the start choice the form holds for it. null for one address. */
+function assessPlanAddresses(plan: { targets?: AssessAddress[] }, choices: AssessChoices): { name: string; url: string; start: string }[] | null {
+  if (!assessSeveral(plan)) return null;
+  const ts = plan.targets ?? [];
+  return ts.map((t, i) => ({
+    name: t.name,
+    url: t.url,
+    start: ((i === 0 ? choices.start : (choices.more ?? [])[i - 1]?.start) ?? "").trim(),
+  }));
+}
+
 /** assessConfirmWords is the one sentence the developer ticks before a
- *  target kind starts, naming the exact target. */
-export function assessConfirmWords(target: string): string {
-  return `This is my own application, running on this machine, and ${target} is the only thing the agent may test.`;
+ *  target kind starts, naming the exact target. With the sub-agents choice on it also says that choice,
+ *  in the server's words (the kind's `sub_agents_confirm`). */
+export function assessConfirmWords(target: string, subAgentsWords = ""): string {
+  const base = `This is my own application, running on this machine, and ${target} is the only thing the agent may test.`;
+  return subAgentsWords ? `${base} ${subAgentsWords}` : base;
+}
+
+/** assessConfirmWordsSeveral is the sentence for a run of several addresses: it names every one, so the person confirms each of them and nothing else. */
+export function assessConfirmWordsSeveral(targets: readonly AssessAddress[], subAgentsWords = ""): string {
+  const list = targets.map((t) => `${t.name} (${t.url})`).join(", ");
+  const base = `These are my own applications, running on this machine, and ${list} are the only things the agent may test.`;
+  return subAgentsWords ? `${base} ${subAgentsWords}` : base;
 }
 
 /** assessReady is why the plan's Choose agent button is disabled, or null. */
@@ -909,6 +1177,63 @@ export function assessLaunchRefusal(e: unknown): string | null {
   return (e as { status?: unknown } | null)?.status === 409 ? assessRefusalWords(e) : null;
 }
 
+/** assessRefusalCode is the closed code a refused assess request carries
+ *  ("" when the error has none): the key the table of fixes
+ *  (lib/secAssessFixes.ts) is read with. */
+export function assessRefusalCode(e: unknown): string {
+  const body = (e as { body?: unknown } | null)?.body;
+  if (typeof body !== "string") return "";
+  const code = refusalBody(body)?.code;
+  return typeof code === "string" ? code : "";
+}
+
+/** assessLaunchRefusalNote is assessLaunchRefusal with the fix attached: a
+ *  refusal whose row in the table of fixes (family launch, then family start)
+ *  names a Code security setting or a place reads as that sentence plus the link, so the
+ *  New terminal dialog never ends in "turn it on" with nowhere to go. Any other
+ *  refusal reads as assessLaunchRefusal does. */
+export function assessLaunchRefusalNote(e: unknown): string | ErrorNote | null {
+  const words = assessLaunchRefusal(e);
+  if (words === null) return null;
+  const code = assessRefusalCode(e);
+  // A launch refusal row first, then the row of why an assessment cannot start (family start): the first link either names.
+  for (const key of [`launch_${code}`, `start_${code}`]) {
+    for (const act of fixRowOf(key)?.actions ?? []) {
+      if (act.kind === "setting") {
+        const label = CODE_SECURITY_SETTINGS.find((r) => r.key === act.key)?.label;
+        if (!label) continue;
+        return { text: words, settings: { href: `${PLACES.guard_settings.href}#${act.key}`, label: `Settings > Guard > Code security > ${label}`, command: null, component: null, componentState: null } };
+      }
+      if (act.kind === "place") return { text: words, settings: { href: PLACES[act.place].href, label: PLACES[act.place].label, command: null, component: null, componentState: null } };
+    }
+  }
+  return words;
+}
+
+/** The launch body member the person's choice to run without a recording sets. */
+export const ASSESS_RUN_WITHOUT_RECORDING = "run_without_recording";
+
+/** assessRecordingNotice is the line the dialog shows about the recording, and the choice it asks for when the box cannot be recorded. A run that will be recorded, and one whose recording the person switched off, say nothing here; one that starts unrecorded whatever they choose (a machine that is not Linux) says so without a tick. */
+export function assessRecordingNotice(rec: AssessRecordingPlan | undefined): TaskNotice | undefined {
+  if (!rec || rec.mode === "on" || rec.mode === "off" || rec.words === "") return undefined;
+  return {
+    text: rec.words,
+    fix: rec.code || undefined,
+    choice: rec.choice ? { field: ASSESS_RUN_WITHOUT_RECORDING, label: rec.option || "Run without recording" } : undefined,
+  };
+}
+
+/** assessLaunchRefusalNotice reads a launch refused because the box cannot be recorded (the plan said it could; the machine said otherwise at launch) as the notice and choice the dialog then shows. null for any other refusal. */
+export function assessLaunchRefusalNotice(e: unknown): TaskNotice | null {
+  if ((e as { status?: unknown } | null)?.status !== 409 || assessRefusalCode(e) !== "record_refused") return null;
+  const body = (e as { body?: unknown } | null)?.body;
+  const j = typeof body === "string" ? refusalBody(body) : null;
+  const why = typeof j?.record_why === "string" ? j.record_why.trim() : "";
+  const code = typeof j?.record_code === "string" ? j.record_code : "";
+  const text = why ? `Nothing was started. Cannot be recorded here: ${why}` : (assessRefusalWords(e) ?? "Nothing was started. This box cannot be recorded.");
+  return { text, fix: code || "launch_record_refused", choice: { field: ASSESS_RUN_WITHOUT_RECORDING, label: "Run without recording" } };
+}
+
 /** assessTaskFor is the task the New terminal dialog is opened with. */
 export function assessTaskFor(
   plan: AssessPlan,
@@ -928,7 +1253,9 @@ export function assessTaskFor(
     seeds: plan.seeds,
     confirmToken: plan.confirm_token,
     allowedTools: confined ? (plan.allowed_tools ?? []) : undefined,
-    refusalText: assessLaunchRefusal,
+    refusalText: assessLaunchRefusalNote,
+    notice: assessRecordingNotice(plan.recording),
+    refusalNotice: assessLaunchRefusalNotice,
     serverSandbox: confined
       ? ticks.tier
         ? `This assessment runs in a sandbox${plan.backend ? ` (${plan.backend})` : ""} that Observer sets up for it. Its network is wider than usual for this run: besides the model connection it can reach only ${hosts.length > 0 ? hosts.join(", ") : "the hosts you listed"}. If the sandbox cannot be built the launch is refused, never run unsandboxed.`
@@ -951,7 +1278,7 @@ export const ASSESS_STATE: Readonly<Record<string, { label: string; tone: Tone; 
   ended_empty: {
     label: "ended without a result",
     tone: "warn",
-    next: "The run ended and the agent wrote nothing into the run folder, so there is nothing to read or check. Open the run's terminal session to see why, then start the assessment again.",
+    next: "The run ended and the agent wrote nothing into the run folder, so there is nothing to read or check.",
   },
   report_ready: {
     label: "report ready",
@@ -1069,7 +1396,7 @@ export const ASSESS_IMPORT_REASONS: Readonly<Record<string, string>> = {
   unreadable: "The findings file could not be read.",
   import_refused: "The import refused the file.",
   node_error: "The node could not record the findings.",
-  component_not_selected: "The SARIF import is not turned on. Turn it on in Settings, then import again.",
+  component_not_selected: "The SARIF import is not turned on. Turn it on under Code security > Scanners > SARIF import, then import again.",
   import_not_in_build: "This build has no SARIF import.",
   model_unavailable: "The stored copy of the checked model is gone. Check the model again, then import.",
   model_too_large_to_keep:
@@ -1155,10 +1482,12 @@ export function assessCrossed(c: AssessCloud | null | undefined): boolean {
 export const ASSESS_BACKEND_UNRECORDED = "backend not recorded for this run";
 
 /** assessRunTarget is a run's one line of where it ran. */
-export function assessRunWhere(r: Pick<AssessRun, "sandboxed" | "backend" | "target">): string {
+export function assessRunWhere(r: Pick<AssessRun, "sandboxed" | "backend" | "target"> & Partial<Pick<AssessRun, "targets">>): string {
   if ((r as Pick<AssessRun, "runner" | "box">).runner || (r as Pick<AssessRun, "runner" | "box">).box) return "";
   const parts: string[] = [];
-  if (r.target) parts.push(r.target);
+  // A run of several addresses names each one, so the row says which addresses were tested and by what name.
+  if (assessSeveral(r)) parts.push((r.targets ?? []).map((t) => `${t.name} ${t.url}`).join(", "));
+  else if (r.target) parts.push(r.target);
   parts.push(r.sandboxed ? `in a sandbox (${r.backend ? r.backend : ASSESS_BACKEND_UNRECORDED})` : "not sandboxed");
   return parts.join(" · ");
 }
@@ -1258,8 +1587,8 @@ export function assessPolling(l: Pick<AssessList, "runs"> | null | undefined): b
   );
 }
 
-/** ASSESS_IMPORT_SETTINGS is where the SARIF import is turned on: the Components page, opened on the import's own row. */
-export const ASSESS_IMPORT_SETTINGS = "/settings/components?component=security.scan.sarif-import";
+/** ASSESS_IMPORT_COMPONENT is the component that is the SARIF import: it runs only when a components block names it, and the Scanners tab of Code security shows it as the switch named SARIF import. */
+export const ASSESS_IMPORT_COMPONENT = "security.scan.sarif-import";
 
 /** assessImportable is whether the run's Import button is offered: a findings
  *  file exists and the import is not already done. */
@@ -1474,7 +1803,8 @@ export function assessRunState(r: Pick<AssessRun, "state" | "phase" | "held" | "
   if (r.runner && r.state === "validated") return { label: "ended", tone: "neutral", next: "The run ended and its result was written. Open the model to read it." };
   if (r.state === "ended_empty") {
     const why = ASSESS_END_WHY[r.end_why ?? ""] ?? "it ended";
-    return { ...words, next: `The agent wrote nothing into the run folder (${why}), so there is nothing to read or check. Open the run's terminal session to see why, then start the assessment again.` };
+    // What to do about it is built from the run's own facts (lib/secAssessEnded.ts) and drawn under this sentence by the row.
+    return { ...words, next: `The agent wrote nothing into the run folder (${why}), so there is nothing to read or check.` };
   }
   return words;
 }
@@ -1697,6 +2027,9 @@ export function assessSecretModeLine(configured: string | undefined, effective: 
   return { text: `Environment files: ${words}.`, tone: "neutral" };
 }
 
+/** GROUNDING_HELP_ID is the help entry (lib/help.ts) the project-facts line opens. It is an id, not text a person reads. */
+const GROUNDING_HELP_ID = "card.code_security_assess_grounding";
+
 /** assessModelLines are the model contract's lines of the plan's "settings in
  *  force": what the task asks the agent for, what it carries about the project,
  *  what happens to environment files, and what the import will do. [] for a
@@ -1706,7 +2039,7 @@ export function assessModelLines(m: AssessModelSettings | null | undefined, grou
   if (!m) return [];
   const out: AssessLine[] = [
     {
-      text: `Result: the agent writes a structured assessment.json (task version ${m.prompt_version}) and a report. Observer checks the structure and file references, and derives the importable findings from it; the agent writes no findings file.`,
+      text: `Result: the agent writes a structured assessment file (task version ${m.prompt_version}) and a report. Observer checks the structure and file references, and derives the importable findings from it; the agent writes no findings file.`,
       tone: "neutral",
     },
   ];
@@ -1714,12 +2047,12 @@ export function assessModelLines(m: AssessModelSettings | null | undefined, grou
   if (m.method_extras) out.push({ text: `Abuse cases and attack trees: ${m.method_extras === "both" ? "both are asked for" : settingLabel("security.assessments.tm_method_extras", m.method_extras)}.`, tone: "neutral" });
   if (m.categories) out.push({ text: `Test categories: ${settingLabel("security.assessments.pt_categories", m.categories)}.`, tone: "neutral" });
   if (grounding) {
-    out.push({ text: assessGroundingLine(grounding), tone: "neutral", help: "card.code_security_assess_grounding" });
+    out.push({ text: assessGroundingLine(grounding), tone: "neutral", help: GROUNDING_HELP_ID });
   } else if (m.grounding) {
     out.push({
       text: `Project facts in the task: ${settingLabel("security.assessments.grounding", m.grounding)}.`,
       tone: "neutral",
-      help: "card.code_security_assess_grounding",
+      help: GROUNDING_HELP_ID,
     });
   }
   const env = assessSecretModeLine(m.secret_mode, m.secret_mode_effective, m.secret_mode_downgrade);
@@ -1786,9 +2119,10 @@ export function assessScopeToggle(current: readonly string[], place: string, on:
 /** assessUnapplied is why the plan's button waits when the developer has typed
  *  something that is not in the task yet: a place not yet added to the scope, or
  *  a start command not yet used. null when everything typed has been applied. */
-export function assessUnapplied(scopeTyped: string, startDirty: boolean): string | null {
+export function assessUnapplied(scopeTyped: string, startDirty: boolean, addressesDirty = false): string | null {
   if (scopeTyped.trim() !== "") return "Add the place you typed to the scope, or clear it first";
   if (startDirty) return "Use the start command you typed, or clear it first";
+  if (addressesDirty) return "Use the addresses you typed, or clear them first";
   return null;
 }
 
@@ -1796,8 +2130,9 @@ export function assessUnapplied(scopeTyped: string, startDirty: boolean): string
  *  project. It is deliberately not tied to the plan read (every read mints a new
  *  run id): the consent holds while the plan is read again for a choice that
  *  does not change the target, and a new target or project clears it. */
-export function assessConsentKey(projectHash: string | undefined, target: string): string {
-  return `${projectHash ?? ""}|${target}`;
+export function assessConsentKey(projectHash: string | undefined, target: string, subAgents = false): string {
+  // The sub-agents choice is part of what is confirmed, so changing it clears the tick.
+  return `${projectHash ?? ""}|${target}${subAgents ? "|sub-agents" : ""}`;
 }
 
 /** The line beside a button that cannot be pressed when the plan's own refusal is already on screen in its note (the note names it in full). */
@@ -2145,6 +2480,9 @@ export function assessSafetyRows(rows: readonly AssessSafetyRow[] | null | undef
 export const ASSESS_HELPER_ON =
   "Observer writes these two files into the run folder before the agent starts; the helper sends requests to the target address only, applies the pace and the request budget, and logs each request to probes.jsonl. The log is a file the agent can write.";
 
+/** ASSESS_HELPER_ON_SEVERAL is ASSESS_HELPER_ON for a pen test of several addresses: the helper sends to the addresses of the run, not to one. */
+export const ASSESS_HELPER_ON_SEVERAL = ASSESS_HELPER_ON.replace("to the target address only", "to the target addresses only");
+
 /** What the plan says when the setting is off. */
 export const ASSESS_HELPER_OFF = "The request helper is off (a setting): nothing is written, and every finding's evidence reads No log.";
 
@@ -2160,6 +2498,75 @@ const ASSESS_HELPER_FILES: readonly string[] = ["probe.py", "probe.json"];
 
 /** ASSESS_SETTINGS_WHERE is where the assessment settings are on the screen: the Settings page, its Guard section and the Code security card in it. A sentence that sends a reader to a setting names this and the row's label, never a config key. */
 export const ASSESS_SETTINGS_WHERE = "Settings > Guard > Code security";
+
+/** The settings-card row that switches the pen test's second pass. */
+export const ASSESS_SECOND_PASS_SETTING = "security.assessments.pentest_second_pass";
+
+/** AssessSecondPassPlan is the confirmation's line about the second pass: whether it is on, whether this run can have one, what it costs and the words. */
+export type AssessSecondPassPlan = {
+  /** on | off: what the run will record at launch. */
+  mode: string;
+  /** The request helper is in force, so the run's log can say what is thin. When false the words say why there is none. */
+  available: boolean;
+  /** An estimate, not a measurement: a pen test that reaches the bar costs about cost_times to cost_times_high times what a pen test cost before the bar was added (our own test runs on a sample app, not a measurement of your app). */
+  cost_times: number;
+  cost_times_high?: number;
+  /** The logged requests each test category needs before the agent's own check says it is done (0 when the plan has no bar). */
+  bar?: number;
+  /** The config key that switches it. */
+  setting: string;
+  /** The keys of the settings the words tell the developer to lower to spend less (the request budget, then the run's time box). Each gets a link to its row; absent when the words do not say it (no request helper). */
+  spend_settings?: string[];
+  words: string;
+};
+
+/** The saved outcome of a run's second pass. Scalars and category ids only. */
+export type AssessSecondPassRecord = {
+  /** ran | not_run. */
+  state: string;
+  /** Why none ran: a closed word (setting_off, could_not_type, terminal_closed, stopped, no_first_pass or a gate reason). */
+  why?: string;
+  at?: string;
+  /** observer | developer. */
+  by?: string;
+  categories?: string[];
+  requests_left: number;
+  requests_used: number;
+  minutes_left: number;
+};
+
+/** AssessSecondPassRun is what a pen test run row says about its second pass. `words` is always set; `can_start` shows the button; `why_not` explains a missing button on a live run. */
+export type AssessSecondPassRun = {
+  /** on | off: the setting as recorded at launch. */
+  mode: string;
+  record?: AssessSecondPassRecord;
+  words: string;
+  can_start: boolean;
+  why_not?: string;
+  thin?: string[];
+  /** The logged requests each test category needs, the same bar the agent's check and the second pass use. */
+  bar?: number;
+  requests_left: number;
+  minutes_left: number;
+};
+
+/** assessSecondPassLine is the sentence the run row shows about a second pass, or "" when the run's kind has none. */
+export function assessSecondPassLine(run: { second_pass?: AssessSecondPassRun } | null | undefined): string {
+  const sp = run?.second_pass;
+  if (!sp) return "";
+  const parts = [sp.words];
+  // A button that is missing on a live run is always explained.
+  if (!sp.can_start && sp.why_not) parts.push(sp.why_not);
+  return parts.filter((x) => x !== "").join(" ");
+}
+
+/** assessSecondPassCanStart says the row offers Run a second pass: the server says it can start now (the terminal is live, none ran, room is left, categories are thin). */
+export function assessSecondPassCanStart(run: { second_pass?: AssessSecondPassRun } | null | undefined): boolean {
+  return run?.second_pass?.can_start === true;
+}
+
+/** AssessSecondPassStart is the answer of POST /second-pass: started, or the task text to paste when Observer could not type it. */
+export type AssessSecondPassStart = { started: boolean; prompt?: string; words?: string };
 
 /** The settings-card row that switches the helper, so the plan names it by its label and a refusal links to it. */
 export const ASSESS_HELPER_SETTING = "security.assessments.probe_helper";
@@ -2177,8 +2584,8 @@ export type AssessHelperView = {
   facts: string[];
 };
 
-/** assessHelperView words the plan's request helper block: what is written and where, the budget and pace, and what a finding reads when nothing is. A state this view does not know reads as withheld (nothing is written, every finding reads No log), never as on. */
-export function assessHelperView(p: AssessProbePlan | null | undefined): AssessHelperView | null {
+/** assessHelperView words the plan's request helper block: what is written and where, the budget and pace, and what a finding reads when nothing is. `several` is a plan of several addresses (the helper then sends to "the target addresses"). A state this view does not know reads as withheld (nothing is written, every finding reads No log), never as on. */
+export function assessHelperView(p: AssessProbePlan | null | undefined, several = false): AssessHelperView | null {
   if (!p) return null;
   const dot = (t: string) => {
     const x = t.trim();
@@ -2190,7 +2597,7 @@ export function assessHelperView(p: AssessProbePlan | null | undefined): AssessH
     const pace = p.pace_rps > 0 ? `Pace: at most ${p.pace_rps} ${p.pace_rps === 1 ? "request" : "requests"} a second.` : "";
     return {
       state: "on",
-      lead: ASSESS_HELPER_ON,
+      lead: several ? ASSESS_HELPER_ON_SEVERAL : ASSESS_HELPER_ON,
       files: files.length > 0 ? files : [...ASSESS_HELPER_FILES],
       dir: p.dir ?? "",
       facts: [budget, pace, ASSESS_HELPER_OTHER_WAY].filter((x) => x !== ""),
@@ -2280,6 +2687,15 @@ const HELPER_SWITCH = CODE_SECURITY_SETTINGS.find((r) => r.key === ASSESS_HELPER
 
 /** Every machine code an assess route answers a refusal with, in words. */
 export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
+  // Run a second pass (the pen test's second pass). The server's sentence says which and what is left, so it is shown.
+  unknown_run: { words: "That run is not on this machine.", own: true },
+  no_second_pass: { words: "Only a penetration test has a second pass.", own: true },
+  not_live: { words: "The run's terminal is not open, so a second pass cannot be started. Start a new pen test to test more.", own: true },
+  already_ran: { words: "A second pass already ran for this run. A run gets one.", own: true },
+  no_first_pass: { words: "The agent has not written its report and assessment file yet, so there is no first pass to continue.", own: true },
+  nothing_left: { words: "There is nothing left for a second pass to do: the time or the request budget is spent, or every category has enough requests.", own: true },
+  no_launcher: { words: "This process cannot type into a terminal. Open the dashboard from the running Observer and try again.", own: true },
+  second_pass_failed: { words: "The second pass could not be started. Nothing was typed into the terminal.", own: true },
   // The run record cannot be used.
   run_record_unreadable: {
     words: `The run record cannot be read, so no assessment run is started or changed: a run that could not be recorded would have no time limit, no Stop and no closing check. Nothing in the file was changed. ${RUN_RECORD_RECOVERY}`,
@@ -2325,12 +2741,24 @@ export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
     words:
       "The request helper could not be written into the run folder, so the run did not start. The folder may be missing or not writable. Check that the project folder can be written to, or turn off \"" + HELPER_SWITCH + "\" in " + ASSESS_SETTINGS_WHERE + ", then try again.",
   },
+  // The live recording (lane A3): a launch that asked to be recorded and cannot be. The server's sentence says why and names the setting.
+  record_refused: {
+    words:
+      "This test cannot be recorded, so it did not start. To run the assessment without a recording, choose \"Run without recording\" in the launch dialog, or turn off the recording in " + ASSESS_SETTINGS_WHERE + ", then try again.",
+    own: true,
+  },
   // The eligibility rules (E1 to E10): the server's sentence says which one and what to do.
   not_agent_shaped: { words: "This assessment has no agent launch, so nothing was started.", own: true },
   project_missing: { words: "The project's folder is not on this machine, so nothing was started.", own: true },
   target_required: { words: "This assessment needs a target on this machine. Name one, then start it again.", own: true },
   target_unconfirmed: { words: "The confirmation does not match the target. Confirm the exact target shown, then start it again.", own: true },
   target_reserved_port: { words: "The target is on a port that Observer or its sandbox needs. Use the port your development server uses.", own: true },
+  targets_single_only: { words: "This kind of test takes one address. Remove the extra addresses and start it again.", own: true },
+  targets_too_many: { words: "A pen test covers up to three local addresses of one project. Remove one and start it again.", own: true },
+  targets_conflict: { words: "Two addresses share a port or a name. Give each address its own, then start it again.", own: true },
+  subagents_not_offered: { words: "This kind of test has no switch for the agent's own sub-agents. Only the pen test has one. Leave it off and start it again.", own: true },
+  subagents_need_helper: { words: "Sub-agents need Observer's request helper, because it keeps one budget, one pace and one log for all of them, and the helper is not in use for this run. Turn the request helper on, or leave sub-agents off, then start it again.", own: true },
+  retest_several_addresses: { words: "A retest checks one finding of a run that tested one address. This run tested several, so start a new pen test of the same addresses.", own: true },
   sandbox_required: { words: "This assessment runs only in a sandbox, so nothing was started.", own: true },
   sandbox_unavailable: { words: "No sandbox is available for this agent on this machine, so nothing was started. The assessment is never run unsandboxed.", own: true },
   tier_not_confined: { words: "The sandbox network is not confined enough for this assessment, so nothing was started.", own: true },
@@ -2414,6 +2842,17 @@ export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
   retest_no_export: {
     words: "A retest has no export of its own: its labels are shown on the findings of the run it replayed.",
   },
+  // Replay this finding (lane A2): the other refusals of the replay route are the replay reasons table's own sentences (secassess.ReplayReasons), shown as the server sends them.
+  bad_finding: { words: "Name the finding to replay by its id. Nothing was started.", own: true },
+  // Close and reopen from a replay (lane A6): decided by the held-launch confirm rule; an agent's or a box's sender is refused, one Observer could not place is allowed and recorded as such.
+  agent_cannot_close: { words: "A process an AI agent started cannot close a finding. Closing one is a person's reading of a replay: open the finding in the dashboard and click the button there.", own: true },
+  agent_cannot_reopen: { words: "A process an AI agent started cannot reopen a finding. Open the finding in the dashboard and click the button there.", own: true },
+  caller_refused: { words: "Observer did not change the finding: the check it uses for releasing a held launch refused this sender (it came from inside a box). Click the button in this dashboard, in your own browser window, not from a terminal, a script or a program running inside a box.", own: true },
+  caller_check_off: { words: "Observer did not change the finding: this dashboard cannot check who sent the request, because terminals are off on this machine. Turn them on under Session attach and Components in the settings, then restart.", own: true },
+  caller_check_unbuilt: { words: "Observer did not change the finding: this dashboard cannot check who sent the request, because this build or this machine has no terminals. Nothing in this dashboard changes that.", own: true },
+  store_unreadable: { words: "The findings store could not be read, so nothing was changed.", own: true },
+  store_failed: { words: "The findings store could not be written, so nothing was changed.", own: true },
+  not_closed_by_replay: { words: "This finding is not closed from a replay now, so there is nothing to reopen here.", own: true },
   not_validated: { words: "Check the model first: use Validate, then import. The import takes the findings Observer derives from a checked model." },
   internal: { words: "The approvals could not be read.", own: true },
   // The LLM red team (lane W3-SECASSESS-LLMRT): Observer-run, so there is no agent
@@ -2446,7 +2885,18 @@ export const ASSESS_REFUSALS: Readonly<Record<string, AssessRefusal>> = {
   model_missing: { words: "Name the model the requests carry.", own: true },
   budget_zero_or_over_model_size: { words: "The send budget is zero, or the run would not fit in the size a result file may take. Change it in Settings.", own: true },
   confirm_target_mismatch: { words: "The target you read is not the one the run would use. Read the plan again.", own: true },
-  run_in_progress: { words: "An LLM red team run is already going on this machine. Wait for it to end, or stop it, then start another." },
+  // The API access test (lane A5): the file, the address and the accounts it needs.
+  apitest_unavailable: { words: "This dashboard cannot run an API access test, because its request sender or its account keeper is not part of this process. Open the dashboard the Observer daemon serves.", own: true },
+  apitest_bad_request: { words: "The API access test needs the OpenAPI file and the address of the app. Fill in the plan, read it again, then start.", own: true },
+  apitest_file: { words: "The OpenAPI file cannot be used. The test reads one OpenAPI 3.0 or 3.1 file inside the project and nothing else.", own: true },
+  spec_missing: { words: "Choose the OpenAPI file of the project.", own: true },
+  spec_path: { words: "The OpenAPI file must be a path inside the project.", own: true },
+  spec_absent: { words: "There is no file at that path in the project.", own: true },
+  spec_not_file: { words: "That path is a folder or a link, not a file. Name the OpenAPI file itself.", own: true },
+  spec_unreadable: { words: "The file could not be read.", own: true },
+  apitest_account: { words: "The test account could not be kept or removed. Nothing was changed.", own: true },
+  accounts_same_token: { words: "Accounts a and b hold the same token, so the app sees one person and a check of one account against the other would prove nothing. Give each account a token of its own.", own: true },
+  run_in_progress: { words: "An LLM red team run or an API access test is already going on this machine. Wait for it to end, or stop it, then start another.", own: true },
   // The agent-driven mode of the LLM red team: the target is an app lane an agent in a sandbox can reach, and the request helper records every attempt.
   endpoint_helper: { words: "The agent-driven red team records every attempt through the request helper, which is off or was left out. Turn it on in Settings, Code security (python3 is needed too). Nothing was started.", own: true },
   agent_target_unavailable: { words: "An agent can attack only your machine's app lane. Choose the app lane, or use the fixed attack set for this target.", own: true },
@@ -2514,7 +2964,7 @@ function sentence(s: string): string {
 
 /** The JSON a refusal carries: the machine code, the server's own sentence and,
  *  for the run record, the file's path. */
-type RefusalBody = { code?: unknown; error?: unknown; file?: unknown };
+type RefusalBody = { code?: unknown; error?: unknown; file?: unknown; record_why?: unknown; record_code?: unknown };
 
 /** refusalBody reads a response body as a JSON object, or null when it is plain
  *  text (the older routes' refusals), an array or a scalar. */

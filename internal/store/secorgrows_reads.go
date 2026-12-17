@@ -37,8 +37,9 @@ func (s *Store) SelectSecurityFindingRows(ctx context.Context, max int, scope Se
 		evidence_redacted, evidence_hash, baseline, baseline_ref_json,
 		attribution, attribution_method, attribution_confidence, COALESCE(session_id, ''), action_id, prompt_action_id,
 		tool, tool_version, model, surface, taint_at_write, taint_origin_class, commit_sha, patch_fp, landed,
-		status, first_seen, last_seen, closed_at, fix_json, exception_id, verdict_ids_json
-		FROM sec_findings
+		status, first_seen, last_seen, closed_at, fix_json, exception_id, verdict_ids_json,
+		COALESCE(sub.kind, ''), COALESCE(sub.label, ''), COALESCE(sub.root_hash, '')
+		FROM sec_findings LEFT JOIN sec_subjects sub ON sub.root_hash = sec_findings.project_root_hash
 		WHERE (status = 'open' OR last_seen >= ? OR closed_at >= ?)`+scoped+`
 		ORDER BY last_seen DESC, id LIMIT ?`, args...)
 	if err != nil {
@@ -48,17 +49,25 @@ func (s *Store) SelectSecurityFindingRows(ctx context.Context, max int, scope Se
 	var out []orgcontract.SecurityFindingRow
 	for rows.Next() {
 		var r orgcontract.SecurityFindingRow
-		var id, aliases, refs, baseRef, fix, verdicts string
+		var id, aliases, refs, baseRef, fix, verdicts, subjectRoot string
 		if err := rows.Scan(&id, &r.OrgKey, &r.RelPath, &r.StartLine, &r.EndLine, &aliases,
 			&r.RuleID, &r.RuleVersion, &r.RulePack, &r.RulePackVersion, &r.Driver, &r.DriverVersion, &r.EngineDigest, &r.DatabaseEpoch,
 			&r.Category, &r.Severity, &r.Confidence, &refs, &r.Scope, &r.ProjectIdentityHash, &r.OrgProjectID,
 			&r.EvidenceRedacted, &r.EvidenceHash, &r.Baseline, &baseRef,
 			&r.Attribution, &r.AttributionMethod, &r.AttributionConfidence, &r.SessionID, &r.ActionID, &r.PromptActionID,
 			&r.Tool, &r.ToolVersion, &r.Model, &r.Surface, &r.Tainted, &r.TaintOriginClass, &r.CommitSHA, &r.PatchFP, &r.Landed,
-			&r.Status, &r.FirstSeen, &r.LastSeen, &r.ClosedAt, &fix, &r.ExceptionID, &verdicts); err != nil {
+			&r.Status, &r.FirstSeen, &r.LastSeen, &r.ClosedAt, &fix, &r.ExceptionID, &verdicts,
+			&r.SubjectKind, &r.SubjectLabel, &subjectRoot); err != nil {
 			return nil, fmt.Errorf("store.SelectSecurityFindingRows: scan: %w", err)
 		}
 		r.FindingRef = SecurityFindingRef(id)
+		if subjectRoot != "" {
+			// A subject's finding (lane T0): the subject's hash always, its
+			// name only under raw content (StripSecurityRaw drops it).
+			r.SubjectHash = SecuritySubjectRef(subjectRoot)
+		} else {
+			r.SubjectKind, r.SubjectLabel = "", ""
+		}
 		secJSON(aliases, &r.PathAliases)
 		secJSON(verdicts, &r.VerdictIDs)
 		var rf struct{ CWE, OWASP, ATLAS []string }

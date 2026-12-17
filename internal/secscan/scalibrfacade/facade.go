@@ -3,6 +3,7 @@
 package scalibrfacade
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -64,6 +65,7 @@ import (
 	"google.golang.org/grpc"
 
 	"github.com/marmutapp/superbased-observer/internal/secscan/depscan"
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvrecord"
 )
 
 // Compiled reports whether SCALIBR is linked into this binary.
@@ -444,7 +446,7 @@ func Match(ctx context.Context, inv *Inventory, req MatchRequest, opts MatchOpti
 	if len(sub.Packages) == 0 {
 		return MatchResult{}, nil
 	}
-	res, err := runEnrich(ctx, &sub, canary, index, opts)
+	res, err := runEnrich(ctx, &sub, canary, nil, "", index, opts)
 	if err != nil || req.Ecosystem != "Go" || opts.Online {
 		return res, err
 	}
@@ -456,7 +458,7 @@ func Match(ctx context.Context, inv *Inventory, req MatchRequest, opts MatchOpti
 // runEnrich runs the matcher over sub (whose canary, when set, is reported
 // as CanaryHit and never as a Vuln) and maps the results back to the
 // inventory's indices. Match and MatchOS share it.
-func runEnrich(ctx context.Context, sub *inventory.Inventory, canary *extractor.Package, index map[*extractor.Package]int, opts MatchOptions) (MatchResult, error) {
+func runEnrich(ctx context.Context, sub *inventory.Inventory, canary, probe *extractor.Package, probeID string, index map[*extractor.Package]int, opts MatchOptions) (MatchResult, error) {
 	e, err := newEnricher(opts)
 	if err != nil {
 		return MatchResult{}, fmt.Errorf("scalibrfacade.Match: %w", err)
@@ -486,15 +488,24 @@ func runEnrich(ctx context.Context, sub *inventory.Inventory, canary *extractor.
 			res.CanaryHit = true
 			continue
 		}
+		if probe != nil && pv.Package == probe {
+			if pv.Vulnerability.GetId() == probeID {
+				res.ProbeHit = true
+			}
+			continue
+		}
 		i, ok := index[pv.Package]
 		if !ok {
 			continue
 		}
+		sev, scored := severityLabel(pv)
 		res.Vulns = append(res.Vulns, Vuln{
-			ID:       pv.Vulnerability.GetId(),
-			Aliases:  slices.Clone(pv.Vulnerability.GetAliases()),
-			Severity: severityLabel(pv),
-			Index:    i,
+			ID:             pv.Vulnerability.GetId(),
+			Aliases:        slices.Clone(pv.Vulnerability.GetAliases()),
+			Severity:       sev,
+			SeverityScored: scored,
+			Index:          i,
+			NoFix:          noFixYet(pv.Vulnerability, pv.Package),
 		})
 	}
 	sort.Slice(res.Vulns, func(a, b int) bool {
@@ -522,13 +533,16 @@ func enrichSafely(ctx context.Context, e enricher.Enricher, inv *inventory.Inven
 	return e.Enrich(ctx, &enricher.ScanInput{}, inv)
 }
 
-// severityLabel reads the advisory's database_specific severity label.
-func severityLabel(pv *inventory.PackageVuln) string {
-	ds := pv.Vulnerability.GetDatabaseSpecific()
-	if ds == nil {
-		return ""
+// severityLabel is the advisory record's severity label under the one
+// rule every engine applies (depscan.RecordSeverity): its
+// database_specific label, else its Ubuntu priority, else the rating of its
+// CVSS base score (scored).
+func severityLabel(pv *inventory.PackageVuln) (string, bool) {
+	var scores []depscan.SeverityScore
+	for _, s := range pv.Vulnerability.GetSeverity() {
+		scores = append(scores, depscan.SeverityScore{Type: s.GetType().String(), Score: s.GetScore()})
 	}
-	return ds.GetFields()["severity"].GetStringValue()
+	return depscan.RecordSeverity(pv.Vulnerability.GetDatabaseSpecific().GetFields()["severity"].GetStringValue(), scores)
 }
 
 // newEnricher builds the matcher for opts: osvlocal with Download false, or
@@ -545,6 +559,13 @@ func newEnricher(opts MatchOptions) (enricher.Enricher, error) {
 		if opts.HTTPClient == nil {
 			return nil, errors.New("online matching needs the egress lane's client")
 		}
+		// The osvdev client decodes each advisory strictly: one record with
+		// a field its osv-schema binding does not know fails the whole
+		// match. Each advisory is repaired as it arrives (osvrecord), as an
+		// installed database is.
+		rc := *client
+		rc.Transport = repairTransport{next: client.Transport}
+		pc.ClientFactories = staticFactories{c: &rc}
 		secs := int64(opts.OnlineTimeout / time.Second)
 		if secs <= 0 {
 			secs = 30
@@ -571,6 +592,40 @@ type refuseTransport struct{}
 
 func (refuseTransport) RoundTrip(*http.Request) (*http.Response, error) {
 	return nil, errors.New("scalibrfacade: the local matcher may not open a connection")
+}
+
+// maxAdvisoryBytes caps one advisory read for repair; a larger body is
+// passed on as it came.
+const maxAdvisoryBytes = 16 << 20
+
+// repairTransport repairs each advisory the online matcher fetches
+// (GET /v1/vulns/<id>, a 200 answer): a record the strict reader refuses as
+// written comes back with the fields and enum names it does not know
+// removed; anything else passes unchanged. It opens no connection of its
+// own: next is the egress lane's.
+type repairTransport struct{ next http.RoundTripper }
+
+func (t repairTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	next := t.next
+	if next == nil {
+		next = refuseTransport{}
+	}
+	resp, err := next.RoundTrip(r)
+	if err != nil || resp.StatusCode != http.StatusOK || r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/v1/vulns/") {
+		return resp, err
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAdvisoryBytes+1))
+	_ = resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(b) <= maxAdvisoryBytes {
+		b, _, _ = osvrecord.Repair(b)
+	}
+	resp.Body = io.NopCloser(bytes.NewReader(b))
+	resp.ContentLength = int64(len(b))
+	resp.Header.Del("Content-Length")
+	return resp, nil
 }
 
 // staticFactories hands SCALIBR one injected HTTP client and refuses gRPC

@@ -46,7 +46,13 @@ func (f *fakeOSVAPI) RoundTrip(r *http.Request) (*http.Response, error) {
 		}
 		return reply(map[string]any{"results": results})
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/vulns/"):
-		return reply(map[string]any{"id": strings.TrimPrefix(r.URL.Path, "/v1/vulns/"), "modified": "2024-01-01T00:00:00Z", "aliases": []string{"CVE-2021-23337"}})
+		// The severity entry carries "source", which the pinned osv-schema
+		// binding does not know: unrepaired, the strict client fails the
+		// whole match.
+		return reply(map[string]any{
+			"id": strings.TrimPrefix(r.URL.Path, "/v1/vulns/"), "modified": "2024-01-01T00:00:00Z", "aliases": []string{"CVE-2021-23337"},
+			"severity": []map[string]string{{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H", "source": "CNA"}},
+		})
 	}
 	return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("")), Request: r}, nil
 }

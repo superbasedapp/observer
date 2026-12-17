@@ -18,6 +18,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/policy"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/seclang"
+	"github.com/marmutapp/superbased-observer/internal/secposture"
 )
 
 // The security pillar's findings store (agent migration 177; security
@@ -114,9 +115,9 @@ func (s *Store) UpsertSecFinding(ctx context.Context, f secfinding.Finding, now 
 	// of the same identity. So a secret that lives only on a box ref gates
 	// the push that would send it, not the developer's own commits.
 	box := f.Lineage.RunID != ""
-	var id, status, rowRun string
-	err = tx.QueryRowContext(ctx, `SELECT id, status, run_id FROM sec_findings WHERE project_root_hash = ? AND local_key = ?`,
-		f.Project.RootHash, f.LocalKey).Scan(&id, &status, &rowRun)
+	var id, status, rowRun, rowDriver string
+	err = tx.QueryRowContext(ctx, `SELECT id, status, run_id, driver FROM sec_findings WHERE project_root_hash = ? AND local_key = ?`,
+		f.Project.RootHash, f.LocalKey).Scan(&id, &status, &rowRun, &rowDriver)
 	created := false
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -142,24 +143,12 @@ func (s *Store) UpsertSecFinding(ctx context.Context, f secfinding.Finding, now 
 		// A host finding keeps its path, lines, grading and status; the box
 		// commit only adds its commit row below.
 	default:
-		reopen := closedStatuses[policy.FindingStatus(status)]
-		if _, err := tx.ExecContext(ctx, `UPDATE sec_findings SET
-			rel_path = ?, start_line = ?, end_line = ?, path_aliases_json = ?, severity = ?, confidence = ?,
-			scope = ?, engine_digest = ?, driver_version = ?, database_epoch = ?, last_seen = ?,
-			status = CASE WHEN ? THEN 'open' ELSE status END,
-			closed_at = CASE WHEN ? THEN '' ELSE closed_at END,
-			org_key = CASE WHEN ? <> '' THEN ? ELSE org_key END
-			WHERE id = ?`,
-			f.Location.RelPath, f.Location.StartLine, f.Location.EndLine, jsonOrEmpty(f.Location.PathAliases, len(f.Location.PathAliases) == 0),
-			string(f.Severity), string(f.Confidence), string(f.Scope), f.Engine.EngineDigest, f.Engine.DriverVersion,
-			f.Engine.DatabaseEpoch, ts, reopen, reopen, f.OrgKey, f.OrgKey, id); err != nil {
-			return "", false, fmt.Errorf("store.UpsertSecFinding: %w", err)
+		if err := updateSecFinding(ctx, tx, id, status, rowDriver, f, ts); err != nil {
+			return "", false, err
 		}
-		if reopen {
-			if err := appendSecEvent(ctx, tx, id, f.Project.RootHash, SecEventReopened, "", ts); err != nil {
-				return "", false, err
-			}
-		}
+	}
+	if err := refreshSecContextKey(ctx, tx, id, f.ContextKey, box); err != nil {
+		return "", false, err
 	}
 	if f.Location.RelPath != "" && !box {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sec_finding_sightings (finding_id, rel_path, last_seen) VALUES (?,?,?)
@@ -189,6 +178,66 @@ func (s *Store) UpsertSecFinding(ctx context.Context, f secfinding.Finding, now 
 		return "", false, fmt.Errorf("store.UpsertSecFinding: %w", err)
 	}
 	return id, created, nil
+}
+
+// updateSecFinding refreshes an existing finding row (UpsertSecFinding) from
+// a new sighting of it: status is the row's status, rowDriver its own
+// driver.
+func updateSecFinding(ctx context.Context, tx *sql.Tx, id, status, rowDriver string, f secfinding.Finding, ts string) error {
+	reopen := closedStatuses[policy.FindingStatus(status)]
+	// A sighting of the same file with no line (an engine that reports
+	// none) keeps the line an earlier sighting knew. The engine fields,
+	// the severity and the fix hint are the row's own driver's: a second
+	// engine seeing the same finding is recorded as a seen event naming
+	// it (SecSeenEngine), never by overwriting the first one's version,
+	// digest, grade or hint, so the order the engines ran in changes
+	// nothing. The row's own driver refreshes all of them (a fix
+	// published since turns "no fix available yet" back into an upgrade
+	// hint).
+	own := rowDriver == "" || rowDriver == f.Engine.Driver
+	// A later run's title and references replace the stored ones (a newer
+	// build words a rule better, or adds its help link); a run that has
+	// none keeps them, and so does a second engine's sighting.
+	msg := secfinding.Clip(f.Message, secfinding.MaxMessage)
+	refs := jsonOrEmpty(f.References, f.References.Empty())
+	if _, err := tx.ExecContext(ctx, `UPDATE sec_findings SET
+		start_line = CASE WHEN ? = 0 AND rel_path = ? THEN start_line ELSE ? END,
+		end_line = CASE WHEN ? = 0 AND rel_path = ? THEN end_line ELSE ? END,
+		rel_path = ?, path_aliases_json = ?,
+		severity = CASE WHEN ? THEN ? ELSE severity END,
+		confidence = CASE WHEN ? THEN ? ELSE confidence END,
+		scope = ?,
+		engine_digest = CASE WHEN ? THEN ? ELSE engine_digest END,
+		driver_version = CASE WHEN ? THEN ? ELSE driver_version END,
+		database_epoch = CASE WHEN ? THEN ? ELSE database_epoch END,
+		last_seen = ?,
+		fix_hint = CASE WHEN ? AND ? <> '' THEN ? ELSE fix_hint END,
+		status = CASE WHEN ? THEN 'open' ELSE status END,
+		closed_at = CASE WHEN ? THEN '' ELSE closed_at END,
+		org_key = CASE WHEN ? <> '' THEN ? ELSE org_key END,
+		message = CASE WHEN ? AND ? <> '' THEN ? ELSE message END,
+		rule_pack = CASE WHEN ? THEN ? ELSE rule_pack END,
+		refs_json = CASE WHEN ? AND ? <> '' THEN ? ELSE refs_json END
+		WHERE id = ?`,
+		f.Location.StartLine, f.Location.RelPath, f.Location.StartLine,
+		f.Location.EndLine, f.Location.RelPath, f.Location.EndLine,
+		f.Location.RelPath, jsonOrEmpty(f.Location.PathAliases, len(f.Location.PathAliases) == 0),
+		own, string(f.Severity), own, string(f.Confidence), string(f.Scope),
+		own, f.Engine.EngineDigest, own, f.Engine.DriverVersion, own, f.Engine.DatabaseEpoch,
+		ts, own, f.FixHint, f.FixHint, reopen, reopen, f.OrgKey, f.OrgKey, own, msg, msg, own && f.Rule.Pack == secfinding.AssessmentPack, f.Rule.Pack, own, refs, refs, id); err != nil {
+		return fmt.Errorf("store.UpsertSecFinding: %w", err)
+	}
+	if !own && f.Engine.Driver != "" {
+		if err := noteSecEngine(ctx, tx, id, f.Project.RootHash, f.Engine.Driver, f.Engine.DriverVersion, ts); err != nil {
+			return err
+		}
+	}
+	if reopen {
+		if err := appendSecReopened(ctx, tx, id, f.Project.RootHash, ts); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // IsCommitSHA reports whether s is a full commit id (40 or 64 hex
@@ -222,6 +271,21 @@ const SecPushedNote = "already pushed: rotate the secret"
 // and the finding is never eligible for fixed_verified (lane sec-g5 audit
 // finding 5).
 const SecClosedPackChanged = "not_reproduced:pack_changed"
+
+// SecClosedFileRemoved is the closed-event detail of a not_reproduced close
+// a complete full run made because the finding's file no longer exists in
+// the project (lane sec-findings-close). The page reads it "Cleared: file
+// removed". A removal is no evidence of a fix (a renamed file's finding
+// comes back at its new path), so such a close is never eligible for
+// fixed_verified.
+const SecClosedFileRemoved = "not_reproduced:file_removed"
+
+// SecClosedOtherCheckout is the closed-event detail of a not_reproduced
+// close a complete full run made because the finding's file lies in another
+// checkout inside the project folder (a linked git worktree,
+// internal/scanroot), which the project's scans now leave out. Never
+// eligible for fixed_verified either.
+const SecClosedOtherCheckout = "not_reproduced:other_checkout"
 
 // secPushedHint is the fix hint a finding is read with: SecPushedNote
 // first when its secret reached a remote (reached is reached_remote_at),
@@ -372,7 +436,11 @@ func (s *Store) MarkSecFindingFixedVerified(ctx context.Context, id, detail stri
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("store.MarkSecFindingFixedVerified: %w", err)
 	}
-	if lastClose == SecClosedPackChanged {
+	if lastClose == SecClosedPackChanged || lastClose == SecClosedMerged || lastClose == SecClosedFileRemoved || lastClose == SecClosedOtherCheckout || strings.HasPrefix(lastClose, SecClosedByReplay) || strings.HasPrefix(lastClose, SecClosedByRerun) {
+		// A close a person made from one replay's answer, or from a newer API access
+		// test's, stays what it says (not reproduced by one replay, or by a newer
+		// test): the edits and test commands of the fix that followed are not a
+		// second look at the flaw (lane A6).
 		return false, nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE sec_findings SET status = ?, fix_json = ? WHERE id = ? AND status = ?`,
@@ -389,7 +457,7 @@ func (s *Store) MarkSecFindingFixedVerified(ctx context.Context, id, detail stri
 }
 
 func insertSecFinding(ctx context.Context, tx *sql.Tx, id string, f secfinding.Finding, ts string) error {
-	refs := jsonOrEmpty(f.References, len(f.References.CWE)+len(f.References.OWASP)+len(f.References.ATLAS) == 0)
+	refs := jsonOrEmpty(f.References, f.References.Empty())
 	_, err := tx.ExecContext(ctx, `INSERT INTO sec_findings (
 		id, project_root_hash, local_key, org_key, rel_path, start_line, end_line, path_aliases_json,
 		rule_id, rule_version, rule_pack, rule_pack_version, driver, driver_version, engine_digest, database_epoch,
@@ -482,6 +550,11 @@ type SecGoneQuery struct {
 	// another non-empty version closes with SecClosedPackChanged, which
 	// MarkSecFindingFixedVerified refuses. Empty compares nothing.
 	PackVersion string
+	// Detail is the closed event's detail (SecClosedFileRemoved,
+	// SecClosedOtherCheckout); empty is the plain not_reproduced close,
+	// with the PackVersion comparison above. A set Detail is the reason
+	// as it is, whatever the pack version.
+	Detail string
 }
 
 // maxSecGone bounds the paths and removals one close names.
@@ -555,7 +628,9 @@ func (s *Store) CloseGoneSecFindings(ctx context.Context, q SecGoneQuery, now ti
 			continue
 		}
 		closeDetail := string(policy.FindingStatusNotReproduced)
-		if q.PackVersion != "" {
+		if q.Detail != "" {
+			closeDetail = q.Detail
+		} else if q.PackVersion != "" {
 			var recorded string
 			if err := tx.QueryRowContext(ctx, `SELECT rule_pack_version FROM sec_findings WHERE id = ?`, id).Scan(&recorded); err != nil {
 				return 0, fmt.Errorf("store.CloseGoneSecFindings: %w", err)
@@ -1048,6 +1123,11 @@ func (s *Store) DropSecFindingCommit(ctx context.Context, c SecFindingCommit, re
 // values dropped, later ones ignored), and every value is a bound
 // parameter.
 type SecFindingFilter struct {
+	// OnlyLocalKeys keeps only the findings whose local key is one of LocalKeys (none
+	// at all when LocalKeys is empty): the findings one assessment run recorded,
+	// named by the keys the run's own derivation gives (secassessclose.PlacesBySource).
+	OnlyLocalKeys bool
+	LocalKeys     []string
 	// ID, when set, selects that one finding (the Code security page's
 	// finding drawer).
 	ID              string
@@ -1081,6 +1161,21 @@ type SecFindingFilter struct {
 	// Package keeps a dependency finding whose package coordinate (its
 	// evidence after the last space) is exactly "name@version".
 	Package string
+	// Fixes keeps the dependency findings you can fix now (SecFixNow: a
+	// fix is named) and/or the ones with no fix available yet (SecFixNone,
+	// secfinding.NoFixHint); empty keeps every finding.
+	Fixes []string
+	// SubjectKinds keeps only the findings of subjects of these kinds
+	// (sec_subjects, lane T0: the Infrastructure security page);
+	// ExcludeSubjectKinds leaves them out (the Code security page leaves
+	// hosts, clouds and domains out). A repository's findings have no
+	// subject row, so only ExcludeSubjectKinds keeps them.
+	SubjectKinds        []string
+	ExcludeSubjectKinds []string
+	// ClosedSince, when set, keeps a finding closed at or after it (the
+	// findings a rescan cleared: status not_reproduced, closed since the
+	// scan started).
+	ClosedSince time.Time
 	// Query keeps a finding whose rule id, message or path holds it, case
 	// insensitive (ASCII), at most SecFilterMaxQuery bytes; a dependency
 	// finding's evidence (its public package coordinate) is searched too.
@@ -1098,6 +1193,16 @@ type SecFindingFilter struct {
 	Sort string
 	Desc bool
 }
+
+// The SecFindingFilter.Fix values and the fix facet's values.
+const (
+	SecFixNow  = "now"
+	SecFixNone = "none"
+)
+
+// secFixCase names a dependency finding's fix state (SecFixNow or
+// SecFixNone).
+const secFixCase = "CASE WHEN fix_hint = ? THEN '" + SecFixNone + "' ELSE '" + SecFixNow + "' END"
 
 // The SecFindingFilter.Sort values.
 const (
@@ -1281,6 +1386,33 @@ func secFindingConds(f SecFindingFilter) ([]string, []any) {
 	if f.Package != "" {
 		add("(category = ? AND "+secDepPackageSQL+" = ?)", dep, f.Package)
 	}
+	if fixes := secFilterList(f.Fixes); len(fixes) > 0 {
+		ph, a := secPlaceholders(fixes)
+		add("(category = ? AND "+secFixCase+" IN ("+ph+"))", append([]any{dep, secfinding.NoFixHint}, a...)...)
+	}
+	if kinds := secFilterList(f.SubjectKinds); len(kinds) > 0 {
+		ph, a := secPlaceholders(kinds)
+		add("project_root_hash IN (SELECT root_hash FROM sec_subjects WHERE kind IN ("+ph+"))", a...)
+	}
+	if kinds := secFilterList(f.ExcludeSubjectKinds); len(kinds) > 0 {
+		ph, a := secPlaceholders(kinds)
+		add("project_root_hash NOT IN (SELECT root_hash FROM sec_subjects WHERE kind IN ("+ph+"))", a...)
+	}
+	if !f.ClosedSince.IsZero() {
+		// closed_at is RFC3339Nano, whose fraction is optional, so a plain
+		// string compare against a full stamp misorders a close in the same
+		// second ("...27.3Z" sorts before "...27Z"). Comparing against the
+		// whole second with no zone keeps every close from that second on.
+		add("closed_at <> '' AND closed_at >= ?", f.ClosedSince.UTC().Truncate(time.Second).Format("2006-01-02T15:04:05"))
+	}
+	if f.OnlyLocalKeys {
+		if len(f.LocalKeys) == 0 {
+			add("1 = 0")
+		} else {
+			ph, a := secPlaceholders(f.LocalKeys)
+			add("local_key IN ("+ph+")", a...)
+		}
+	}
 	if p := secQueryPattern(f.Query); p != "" {
 		add(`(lower(rule_id) LIKE ? ESCAPE '\' OR lower(message) LIKE ? ESCAPE '\' OR lower(rel_path) LIKE ? ESCAPE '\'`+
 			` OR (category = ? AND lower(evidence_redacted) LIKE ? ESCAPE '\'))`, p, p, p, dep, p)
@@ -1310,7 +1442,9 @@ type secCond struct {
 	args []any
 }
 
-// secFindingOrder is the ORDER BY clause and its arguments. The severity
+// secFindingOrder is the ORDER BY clause and its arguments. A secret its
+// issuer said still works comes first in every order (secLiveFirst, lane
+// S9). The severity
 // rank is a CASE built from policy.FindingSeverities() (weakest first), its
 // labels bound as parameters; an unknown severity ranks below info.
 func secFindingOrder(f SecFindingFilter) (string, []any) {
@@ -1321,7 +1455,7 @@ func secFindingOrder(f SecFindingFilter) (string, []any) {
 	if f.Sort == SecSortSeverity {
 		var b strings.Builder
 		var args []any
-		b.WriteString(" ORDER BY CASE severity")
+		b.WriteString(" ORDER BY " + secLiveFirst + "CASE severity")
 		for i, sev := range policy.FindingSeverities() {
 			b.WriteString(" WHEN ? THEN " + fmt.Sprint(i))
 			args = append(args, string(sev))
@@ -1330,9 +1464,9 @@ func secFindingOrder(f SecFindingFilter) (string, []any) {
 		return b.String(), args
 	}
 	if col, ok := secSortColumns[f.Sort]; ok {
-		return " ORDER BY " + col + dir + ", last_seen DESC, id", nil
+		return " ORDER BY " + secLiveFirst + col + dir + ", last_seen DESC, id", nil
 	}
-	return " ORDER BY last_seen DESC, id", nil
+	return " ORDER BY " + secLiveFirst + "last_seen DESC, id", nil
 }
 
 // CountSecFindings returns how many findings f selects (Limit, Offset and
@@ -1397,23 +1531,56 @@ func (s *Store) ListSecFindings(ctx context.Context, f SecFindingFilter) ([]secf
 	if limit <= 0 {
 		limit = 200
 	}
-	if limit > 1000 {
-		limit = 1000
+	if limit > maxSecListPage {
+		limit = maxSecListPage
 	}
 	where, args := secFindingWhere(f)
+	order, orderArgs := secFindingOrder(f)
+	return s.listSecFindings(ctx, where, args, order, orderArgs, limit, f.Offset)
+}
+
+// maxSecListPage is the most findings one ListSecFindings call returns.
+const maxSecListPage = 1000
+
+// ListAllSecFindings returns every finding f selects (Limit, Offset, Sort
+// and Desc ignored), read in pages of maxSecListPage ordered by id, each
+// page after the last id read, so a finding written or moved while the
+// pages are read is never skipped by a shifted offset. Every path that
+// decides from the list what closes or what is verified fixed reads it
+// this way (lane sec-findings-close): a fixed page would leave the findings
+// past it open for good.
+func (s *Store) ListAllSecFindings(ctx context.Context, f SecFindingFilter) ([]secfinding.Finding, error) {
+	var out []secfinding.Finding
+	after := ""
+	for {
+		where, args := secFindingWhere(f, secCond{sql: "id > ?", args: []any{after}})
+		page, err := s.listSecFindings(ctx, where, args, " ORDER BY id", nil, maxSecListPage, 0)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page...)
+		if len(page) < maxSecListPage {
+			return out, nil
+		}
+		after = page[len(page)-1].ID
+	}
+}
+
+// listSecFindings is one page of the findings list.
+func (s *Store) listSecFindings(ctx context.Context, where string, args []any, order string, orderArgs []any, limit, offset int) ([]secfinding.Finding, error) {
 	//nolint:gosec // G202: the WHERE and ORDER BY clauses are fixed literals (secFindingWhere, secFindingOrder); every value is a bound parameter.
 	q := `SELECT id, project_root_hash, local_key, org_key, rel_path, start_line, end_line, rule_id, rule_pack,
 		driver, driver_version, category, severity, confidence, scope, evidence_hash, message, fix_hint, baseline,
 		attribution, COALESCE(session_id, ''), action_id, tool, model, status, first_seen, last_seen, closed_at, exception_id,
-		reached_remote_at, prompt_action_id, tool_version, surface, attribution_method, attribution_confidence, taint_at_write
+		reached_remote_at, prompt_action_id, tool_version, surface, attribution_method, attribution_confidence, taint_at_write,
+		refs_json
 		FROM sec_findings` + where
-	order, orderArgs := secFindingOrder(f)
 	args = append(args, orderArgs...)
 	q += order + " LIMIT ?"
 	args = append(args, limit)
-	if f.Offset > 0 {
+	if offset > 0 {
 		q += " OFFSET ?"
-		args = append(args, f.Offset)
+		args = append(args, offset)
 	}
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -1423,15 +1590,16 @@ func (s *Store) ListSecFindings(ctx context.Context, f SecFindingFilter) ([]secf
 	var out []secfinding.Finding
 	for rows.Next() {
 		var x secfinding.Finding
-		var cat, sev, conf, scope, base, attr, status, first, last, closed, reached, attrConf string
+		var cat, sev, conf, scope, base, attr, status, first, last, closed, reached, attrConf, refs string
 		if err := rows.Scan(&x.ID, &x.Project.RootHash, &x.LocalKey, &x.OrgKey, &x.Location.RelPath, &x.Location.StartLine,
 			&x.Location.EndLine, &x.Rule.ID, &x.Rule.Pack, &x.Engine.Driver, &x.Engine.DriverVersion, &cat, &sev, &conf, &scope,
 			&x.EvidenceHash, &x.Message, &x.FixHint, &base, &attr, &x.Lineage.SessionID, &x.Lineage.ActionID, &x.Lineage.Tool,
 			&x.Lineage.Model, &status, &first, &last, &closed, &x.ExceptionID, &reached,
 			&x.Lineage.PromptActionID, &x.Lineage.ToolVersion, &x.Lineage.Surface, &x.Attribution.Method, &attrConf,
-			&x.TaintAtWrite.Tainted); err != nil {
+			&x.TaintAtWrite.Tainted, &refs); err != nil {
 			return nil, fmt.Errorf("store.ListSecFindings: %w", err)
 		}
+		secJSON(refs, &x.References)
 		x.Attribution.Confidence = secfinding.Confidence(attrConf)
 		x.FixHint = secPushedHint(secReachedNote(reached, cat, conf), x.FixHint)
 		x.Category, x.Severity, x.Confidence = secfinding.Category(cat), secfinding.Severity(sev), secfinding.Confidence(conf)
@@ -1456,6 +1624,10 @@ type SecBlockingQuery struct {
 	// alone holds open: a sec_finding_commits row and no file sighting
 	// left (lane sec-gate3 audit finding 2).
 	HistoryOnly bool
+	// ExceptFixHint, when set, leaves out the findings carrying this fix
+	// hint: a dependency finding with no fix available yet
+	// (secfinding.NoFixHint) is shown and never blocks by default.
+	ExceptFixHint string
 }
 
 // secBlockingWhere is the WHERE clause and arguments SecBlockingKeys and
@@ -1492,6 +1664,10 @@ func secBlockingWhere(q SecBlockingQuery) (string, []any) {
 		AND NOT (sec_findings.run_id <> ''
 			AND NOT EXISTS (SELECT 1 FROM sec_finding_commits c WHERE c.finding_id = sec_findings.id)
 			AND NOT EXISTS (SELECT 1 FROM sec_finding_sightings s WHERE s.finding_id = sec_findings.id))` + history
+	if q.ExceptFixHint != "" {
+		where += ` AND sec_findings.fix_hint <> ?`
+		args = append(args, q.ExceptFixHint)
+	}
 	return where, args
 }
 
@@ -1861,7 +2037,8 @@ func (s *Store) SecProjects(ctx context.Context) ([]string, error) {
 
 // SecActiveProjectRoots returns the project roots active since the given
 // time, sorted: a session of the project started or ended then or later,
-// or the project was first recorded then or later. It is the set the
+// the project was first recorded then or later, or it was scanned then or
+// later (a folder scanned with no AI tool session in it). It is the set the
 // security posture writer signs (security pillar plan section 4.8) and the
 // set the scheduled scans walk. A root that is not a path
 // (projectRootIsPath; FU-193's "Xcode (project unknown)") is left out:
@@ -1888,7 +2065,61 @@ func (s *Store) SecActiveProjectRoots(ctx context.Context, since time.Time) ([]s
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store.SecActiveProjectRoots: %w", err)
+	}
+	return s.withRecentlyScanned(ctx, ts, out)
+}
+
+// withRecentlyScanned adds to roots the projects a person scanned since ts
+// (a run of scope manual under the project's root hash,
+// secposture.ProjectRootHash: the dashboard's Scan dialog or `observer
+// security scan`), so a folder scanned that way counts as active though no
+// AI tool has had a session in it. Scheduled runs never count: the
+// scheduled loops pick their projects from this list, so counting their own
+// runs would keep a scanned project active forever.
+func (s *Store) withRecentlyScanned(ctx context.Context, ts string, roots []string) ([]string, error) {
+	scanned := map[string]bool{}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT project_root_hash FROM sec_scan_runs WHERE started_at >= ? AND scope = ?`, ts, string(policy.FindingScopeManual))
+	if err != nil {
+		return nil, fmt.Errorf("store.SecActiveProjectRoots: %w", err)
+	}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("store.SecActiveProjectRoots: %w", err)
+		}
+		scanned[h] = true
+	}
+	_ = rows.Close()
+	if len(scanned) == 0 {
+		return roots, nil
+	}
+	have := map[string]bool{}
+	for _, r := range roots {
+		have[r] = true
+	}
+	all, err := s.db.QueryContext(ctx, `SELECT root_path FROM projects WHERE root_path <> '' ORDER BY root_path`)
+	if err != nil {
+		return nil, fmt.Errorf("store.SecActiveProjectRoots: %w", err)
+	}
+	defer func() { _ = all.Close() }()
+	for all.Next() {
+		var r string
+		if err := all.Scan(&r); err != nil {
+			return nil, fmt.Errorf("store.SecActiveProjectRoots: %w", err)
+		}
+		if have[r] || !projectRootIsPath(r) || !scanned[secposture.ProjectRootHash(r)] {
+			continue
+		}
+		roots = append(roots, r)
+	}
+	if err := all.Err(); err != nil {
+		return nil, fmt.Errorf("store.SecActiveProjectRoots: %w", err)
+	}
+	sort.Strings(roots)
+	return roots, nil
 }
 
 // PruneSecFindings deletes closed and suppressed findings closed before
@@ -1954,6 +2185,9 @@ func (s *Store) PruneSecFindingsScoped(ctx context.Context, cutoff time.Time, sc
 	}
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sec_finding_commits WHERE finding_id NOT IN (SELECT id FROM sec_findings)`); err != nil {
 		return n, fmt.Errorf("store.PruneSecFindings: commits: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM sec_secret_checks WHERE finding_id NOT IN (SELECT id FROM sec_findings)`); err != nil {
+		return n, fmt.Errorf("store.PruneSecFindings: secret checks: %w", err)
 	}
 	//nolint:gosec // G202: where is scope.clause()'s fixed text with ? placeholders; every value is a bound parameter.
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM sec_scan_runs WHERE started_at < ? AND `+where, args...); err != nil {
@@ -2280,6 +2514,41 @@ func (s *Store) SecFindingEvents(ctx context.Context, findingID string, limit in
 	return out, rows.Err()
 }
 
+// SecLastCloseDetails returns, for each listed finding that has a closed
+// event, that last event's detail (SecClosedFileRemoved, a plain
+// "not_reproduced", ...): the Code security list reads why a cleared
+// finding cleared. At most maxSecListPage ids are read; the rest are not
+// in the map.
+func (s *Store) SecLastCloseDetails(ctx context.Context, ids []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	if len(ids) > maxSecListPage {
+		ids = ids[:maxSecListPage]
+	}
+	args := []any{SecEventClosed}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	//nolint:gosec // G202: only a placeholder list is concatenated; every value is a bound parameter.
+	rows, err := s.db.QueryContext(ctx, `SELECT e.finding_id, e.detail FROM sec_finding_events e
+		JOIN (SELECT finding_id, MAX(id) AS id FROM sec_finding_events WHERE kind = ? AND finding_id IN (`+placeholders(len(ids))+`) GROUP BY finding_id) l
+		ON l.id = e.id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("store.SecLastCloseDetails: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id, detail string
+		if err := rows.Scan(&id, &detail); err != nil {
+			return nil, fmt.Errorf("store.SecLastCloseDetails: %w", err)
+		}
+		out[id] = detail
+	}
+	return out, rows.Err()
+}
+
 // SecSessionHasCategory reports whether the session has any finding of the
 // category, open or closed (security coverage gaps plan item 6: a session
 // with a test_tampering finding never verifies a fix).
@@ -2293,4 +2562,289 @@ func (s *Store) SecSessionHasCategory(ctx context.Context, sessionID string, cat
 		return false, fmt.Errorf("store.SecSessionHasCategory: %w", err)
 	}
 	return n > 0, nil
+}
+
+// SecSeenEngine prefixes the detail of a seen event recording that another
+// engine saw a finding its row's own driver recorded first ("engine:osv
+// 2.6.0"). The event kinds are closed by migration 189's CHECK, so the
+// engine rides on a seen event, as a push's reach does (markReached); the
+// critical-finding notification (SecSeenAfter) skips these.
+const SecSeenEngine = "engine:"
+
+// SecClosedMerged is the closed-event detail of a finding folded into
+// another one that keys the same advisory (RekeyDependencyFindings): the
+// close is no evidence of a fix, so MarkSecFindingFixedVerified refuses it.
+const SecClosedMerged = "not_reproduced:merged"
+
+// noteSecEngine records once that engine driver at version saw finding id.
+func noteSecEngine(ctx context.Context, tx *sql.Tx, id, rootHash, driver, version, ts string) error {
+	detail := strings.TrimSpace(SecSeenEngine + driver + " " + version)
+	var one int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM sec_finding_events WHERE finding_id = ? AND kind = ? AND detail = ? LIMIT 1`,
+		id, SecEventSeen, detail).Scan(&one)
+	switch {
+	case err == nil:
+		return nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("store.noteSecEngine: %w", err)
+	}
+	return appendSecEvent(ctx, tx, id, rootHash, SecEventSeen, detail, ts)
+}
+
+// SecEngineSighting is one engine that saw a finding.
+type SecEngineSighting struct {
+	Driver  string `json:"driver"`
+	Version string `json:"version"`
+}
+
+// SecFindingEngines returns the engines that saw a finding: the row's own
+// driver first, then each other engine at the latest version it saw the
+// finding with, in the order each first saw it.
+func (s *Store) SecFindingEngines(ctx context.Context, id string) ([]SecEngineSighting, error) {
+	var driver, version string
+	err := s.db.QueryRowContext(ctx, `SELECT driver, driver_version FROM sec_findings WHERE id = ?`, id).Scan(&driver, &version)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("store.SecFindingEngines: %w", err)
+	}
+	var out []SecEngineSighting
+	at := map[string]int{}
+	if driver != "" {
+		out = append(out, SecEngineSighting{Driver: driver, Version: version})
+		at[driver] = 0
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT detail FROM sec_finding_events WHERE finding_id = ? AND kind = ? AND detail LIKE ? ORDER BY id`,
+		id, SecEventSeen, SecSeenEngine+"%")
+	if err != nil {
+		return nil, fmt.Errorf("store.SecFindingEngines: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var d string
+		if err := rows.Scan(&d); err != nil {
+			return nil, fmt.Errorf("store.SecFindingEngines: %w", err)
+		}
+		drv, ver, _ := strings.Cut(strings.TrimPrefix(d, SecSeenEngine), " ")
+		if drv == "" {
+			continue
+		}
+		if i, ok := at[drv]; ok {
+			if drv != driver {
+				out[i].Version = ver
+			}
+			continue
+		}
+		at[drv] = len(out)
+		out = append(out, SecEngineSighting{Driver: drv, Version: ver})
+	}
+	return out, rows.Err()
+}
+
+// SecRekey is one stored finding's move to a new local key: the key it is
+// stored under, the key it moves to and its new evidence hash.
+type SecRekey struct {
+	OldKey, NewKey, EvidenceHash string
+}
+
+// SecRekeyResult counts RekeyDependencyFindings' one pass: rows moved to
+// their new key, rows folded into a finding that already held it, rows left
+// because their stored key is not the one their evidence gives, and Done
+// when the pass had already run.
+type SecRekeyResult struct {
+	Moved, Folded, Skipped int
+	Done                   bool
+}
+
+// secDependencyKeyMeta is the schema_meta key RekeyDependencyFindings sets
+// once its pass has run, so it runs once per database.
+const secDependencyKeyMeta = "sec_dependency_key_v2"
+
+// RekeyDependencyFindings moves every stored dependency finding to the key
+// rekey gives it (depscan.RekeyOf: the package name in its registry's
+// folded form), once per database, in one transaction. A finding whose key
+// nobody holds yet is moved with its events, exceptions, sightings and
+// commits (they reference its id, which does not change). Two findings
+// that now key the same advisory fold into one (secFoldFinding): the older
+// survives with both histories, and the other is closed, never deleted, so
+// an organization that holds its copy closes it too.
+func (s *Store) RekeyDependencyFindings(ctx context.Context, rekey func(rootHash, ruleID, evidence string) (SecRekey, bool), now time.Time) (SecRekeyResult, error) {
+	var res SecRekeyResult
+	ts := now.UTC().Format(secTime)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var done string
+	err = tx.QueryRowContext(ctx, `SELECT value FROM schema_meta WHERE key = ?`, secDependencyKeyMeta).Scan(&done)
+	switch {
+	case err == nil:
+		res.Done = true
+		return res, nil
+	case !errors.Is(err, sql.ErrNoRows):
+		return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+	}
+	type row struct{ id, root, rule, key, evidence string }
+	rows, err := tx.QueryContext(ctx, `SELECT id, project_root_hash, rule_id, local_key, evidence_redacted FROM sec_findings
+		WHERE category = ? ORDER BY first_seen, id`, string(policy.FindingVulnerableDependency))
+	if err != nil {
+		return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+	}
+	var all []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.root, &r.rule, &r.key, &r.evidence); err != nil {
+			_ = rows.Close()
+			return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+		}
+		all = append(all, r)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+	}
+	for _, r := range all {
+		rk, ok := rekey(r.root, r.rule, r.evidence)
+		if !ok || r.key == rk.NewKey {
+			continue
+		}
+		if r.key != rk.OldKey {
+			res.Skipped++
+			continue
+		}
+		var holder string
+		err := tx.QueryRowContext(ctx, `SELECT id FROM sec_findings WHERE project_root_hash = ? AND local_key = ?`, r.root, rk.NewKey).Scan(&holder)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if _, err := tx.ExecContext(ctx, `UPDATE sec_findings SET local_key = ?, evidence_hash = ? WHERE id = ?`, rk.NewKey, rk.EvidenceHash, r.id); err != nil {
+				return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE sec_finding_exceptions SET local_key = ? WHERE finding_id = ?`, rk.NewKey, r.id); err != nil {
+				return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+			}
+			res.Moved++
+		case err != nil:
+			return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+		default:
+			if err := secFoldFinding(ctx, tx, r.id, holder, r.root, rk, ts); err != nil {
+				return res, err
+			}
+			res.Folded++
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO schema_meta (key, value) VALUES (?, ?)`, secDependencyKeyMeta, ts); err != nil {
+		return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return res, fmt.Errorf("store.RekeyDependencyFindings: %w", err)
+	}
+	return res, nil
+}
+
+// secFoldRow is the part of a finding the fold reads.
+type secFoldRow struct {
+	id, status, firstSeen, lastSeen, closedAt, exceptionID, relPath, driver, version string
+	startLine, endLine                                                               int
+}
+
+// secStatusRank orders the statuses a fold keeps (secMergeStatus): a
+// person's triage wins over anything a scan decided, an open finding over a
+// closed one.
+var secStatusRank = map[policy.FindingStatus]int{
+	policy.FindingStatusFalsePositive: 3, policy.FindingStatusAcceptedRisk: 3, policy.FindingStatusSuppressed: 3,
+	policy.FindingStatusOpen:          2,
+	policy.FindingStatusNotReproduced: 1, policy.FindingStatusFixedVerified: 1,
+}
+
+// secMergeStatus picks the folded finding's status: the higher rank of
+// secStatusRank, the survivor's on a tie. It returns the row whose status,
+// exception and close time the folded finding keeps.
+func secMergeStatus(survivor, other secFoldRow) secFoldRow {
+	if secStatusRank[policy.FindingStatus(other.status)] > secStatusRank[policy.FindingStatus(survivor.status)] {
+		return other
+	}
+	return survivor
+}
+
+func readSecFoldRow(ctx context.Context, tx *sql.Tx, id string) (secFoldRow, error) {
+	r := secFoldRow{id: id}
+	err := tx.QueryRowContext(ctx, `SELECT status, first_seen, last_seen, closed_at, exception_id, rel_path, start_line, end_line, driver, driver_version
+		FROM sec_findings WHERE id = ?`, id).Scan(&r.status, &r.firstSeen, &r.lastSeen, &r.closedAt, &r.exceptionID,
+		&r.relPath, &r.startLine, &r.endLine, &r.driver, &r.version)
+	if err != nil {
+		return r, fmt.Errorf("store.readSecFoldRow: %w", err)
+	}
+	return r, nil
+}
+
+// secFoldFinding folds the finding moving (stored under rk.OldKey) and the
+// one holding rk.NewKey into one. The one first seen earlier survives under
+// rk.NewKey with its id (so its org copy keeps its handle), its baseline and
+// its engine; it takes the earliest first sighting, the latest last one,
+// the status secMergeStatus picks with its exception, a known line where it
+// had none, and the other's events, exceptions, sightings and commits. The
+// other is closed as not reproduced (SecClosedMerged) under a key no scan
+// produces, with the folded evidence hash, never deleted.
+func secFoldFinding(ctx context.Context, tx *sql.Tx, moving, holder, rootHash string, rk SecRekey, ts string) error {
+	a, err := readSecFoldRow(ctx, tx, moving)
+	if err != nil {
+		return err
+	}
+	b, err := readSecFoldRow(ctx, tx, holder)
+	if err != nil {
+		return err
+	}
+	survivor, loser := b, a
+	if a.firstSeen < b.firstSeen {
+		survivor, loser = a, b
+	}
+	st := secMergeStatus(survivor, loser)
+	relPath, start, end := survivor.relPath, survivor.startLine, survivor.endLine
+	if start == 0 && loser.startLine > 0 && (relPath == "" || relPath == loser.relPath) {
+		relPath, start, end = loser.relPath, loser.startLine, loser.endLine
+	}
+	lastSeen := survivor.lastSeen
+	if loser.lastSeen > lastSeen {
+		lastSeen = loser.lastSeen
+	}
+	steps := []struct {
+		q    string
+		args []any
+	}{
+		// The loser first leaves the key, which may be the survivor's.
+		{
+			`UPDATE sec_findings SET local_key = ?, status = ?, closed_at = ?, exception_id = '', evidence_hash = ? WHERE id = ?`,
+			[]any{"folded:" + loser.id, string(policy.FindingStatusNotReproduced), ts, rk.EvidenceHash, loser.id},
+		},
+		{
+			`UPDATE sec_findings SET local_key = ?, evidence_hash = ?, status = ?, exception_id = ?, closed_at = ?,
+			rel_path = ?, start_line = ?, end_line = ?, last_seen = ? WHERE id = ?`,
+			[]any{rk.NewKey, rk.EvidenceHash, st.status, st.exceptionID, st.closedAt, relPath, start, end, lastSeen, survivor.id},
+		},
+		{`UPDATE sec_finding_events SET finding_id = ? WHERE finding_id = ?`, []any{survivor.id, loser.id}},
+		{
+			`UPDATE sec_finding_exceptions SET finding_id = ?, local_key = ? WHERE finding_id IN (?, ?)`,
+			[]any{survivor.id, rk.NewKey, survivor.id, loser.id},
+		},
+		{`INSERT OR IGNORE INTO sec_finding_sightings (finding_id, rel_path, last_seen)
+			SELECT ?, rel_path, last_seen FROM sec_finding_sightings WHERE finding_id = ?`, []any{survivor.id, loser.id}},
+		{`DELETE FROM sec_finding_sightings WHERE finding_id = ?`, []any{loser.id}},
+		{`INSERT OR IGNORE INTO sec_finding_commits (finding_id, commit_sha, last_seen, remotes_json, reflog_cap)
+			SELECT ?, commit_sha, last_seen, remotes_json, reflog_cap FROM sec_finding_commits WHERE finding_id = ?`, []any{survivor.id, loser.id}},
+		{`DELETE FROM sec_finding_commits WHERE finding_id = ?`, []any{loser.id}},
+	}
+	for _, s := range steps {
+		if _, err := tx.ExecContext(ctx, s.q, s.args...); err != nil {
+			return fmt.Errorf("store.secFoldFinding: %w", err)
+		}
+	}
+	if err := appendSecEvent(ctx, tx, loser.id, rootHash, SecEventClosed, SecClosedMerged, ts); err != nil {
+		return err
+	}
+	if loser.driver != "" && loser.driver != survivor.driver {
+		return noteSecEngine(ctx, tx, survivor.id, rootHash, loser.driver, loser.version, ts)
+	}
+	return nil
 }

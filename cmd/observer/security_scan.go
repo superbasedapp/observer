@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/marmutapp/superbased-observer/internal/componentstate"
@@ -22,6 +23,7 @@ import (
 	extrunhost "github.com/marmutapp/superbased-observer/internal/extrun/host"
 	"github.com/marmutapp/superbased-observer/internal/git"
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/secaffectedsvc"
 	"github.com/marmutapp/superbased-observer/internal/secfeed"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
 	"github.com/marmutapp/superbased-observer/internal/secposture"
@@ -102,12 +104,16 @@ func startSecurityScan(ctx context.Context, ng *gatedGroup, configPath string, s
 
 // depsScanEnv is what one pass opens.
 type depsScanEnv struct {
-	cfg      config.Config
-	st       *store.Store
-	dir      string
-	db       osvdb.Store
-	managed  bool
-	disclose secfeed.Disclosure
+	// affectedLast is the affected-functions matcher's last run in this
+	// env (affectedRan: a list was installed), for the CLI's summary.
+	affectedLast secaffectedsvc.Result
+	affectedRan  bool
+	cfg          config.Config
+	st           *store.Store
+	dir          string
+	db           osvdb.Store
+	managed      bool
+	disclose     secfeed.Disclosure
 	// consent is the one-time accept of the database download.
 	consent osvdb.Consent
 	// osConsent is the one accept of the OS release databases (ruling Q1
@@ -143,6 +149,10 @@ type depsScanEnv struct {
 	// security scan --online`, the dashboard's "Also check online"), never
 	// by the daemon's loop.
 	submodules depdriver.SubmoduleMatcher
+	// invHold, while drivers scan at the same time (scanDrivers), holds the
+	// dependency inventory each one writes, so it is written in the
+	// drivers' order after.
+	invHold *inventoryHold
 }
 
 func openDepsScanEnv(ctx context.Context, configPath string) (*depsScanEnv, error) {
@@ -171,7 +181,29 @@ func openDepsScanEnv(ctx context.Context, configPath string) (*depsScanEnv, erro
 	e.osConsent = osvdb.ReadOSConsent(dir, depsRecordKey(dir))
 	e.remoteConsent = osvdb.ReadRemoteConsent(dir, depsRecordKey(dir))
 	e.remotePrivate = osvdb.ReadRemotePrivateConsent(dir, depsRecordKey(dir))
+	e.rekeyDependencyFindings(ctx)
 	return e, nil
+}
+
+// rekeyDependencyFindings moves the dependency findings an older Observer
+// stored under the package name as an engine spelled it to the folded key
+// (depscan.RekeyOf), once per database, before any scan records: two
+// engines that spell one package two ways ("Jinja2", "jinja2") then key one
+// finding, and a pair already stored folds into one with its triage,
+// baseline and history (store.RekeyDependencyFindings). Fail-soft: a
+// failure leaves the rows as they are and is retried on the next env.
+func (e *depsScanEnv) rekeyDependencyFindings(ctx context.Context) {
+	res, err := e.st.RekeyDependencyFindings(ctx, func(root, rule, evidence string) (store.SecRekey, bool) {
+		rk, ok := depscan.RekeyOf(root, rule, evidence)
+		return store.SecRekey(rk), ok
+	}, time.Now())
+	switch {
+	case err != nil:
+		e.logger.Warn("security: dependency findings could not be moved to the folded package key", "err", err)
+	case !res.Done && res.Moved+res.Folded+res.Skipped > 0:
+		e.logger.Info("security: dependency findings moved to the folded package key",
+			"moved", res.Moved, "folded", res.Folded, "skipped", res.Skipped)
+	}
 }
 
 // depsGate is one ordered gate, walked top-down (CLAUDE.md module rule 5).
@@ -264,7 +296,7 @@ func (e *depsScanEnv) awaitingAccept() bool { return e.scanWaitReason() != "" }
 
 // depsAcceptHint is the one sentence every surface shows before the
 // accept: the size, the source and the two ways to accept.
-var depsAcceptHint = fmt.Sprintf("databases not downloaded: accept to download about %d MB from %s (`observer security scan db accept`, or the Scanners card on the dashboard's Code security page)", osvdb.ApproxDownloadMB, osvdb.Source)
+var depsAcceptHint = fmt.Sprintf("databases not downloaded: accept to download about %d MB from %s (`observer security scan db accept`%s)", osvdb.ApproxDownloadMB, osvdb.Source, orOnDashboard("Code security page, Scanners card"))
 
 // refreshDB refreshes every ecosystem's export when the gate is open,
 // from the first source of the node's order that can serve it
@@ -386,6 +418,7 @@ func (e *depsScanEnv) depsDriverWith(component string, runner *extrun.Runner, on
 	}
 	// Lookup mode remote matches no local database (lane RM-2).
 	epochs = e.matchEpochs(epochs)
+	unreadable := unreadableFor(e.db.Unreadable(), epochs)
 	switch component {
 	case depscan.ScalibrComponent:
 		exe, err := depsSelfExecutable()
@@ -394,7 +427,7 @@ func (e *depsScanEnv) depsDriverWith(component string, runner *extrun.Runner, on
 		}
 		env := depdriver.Env{
 			Runner: runner, Executable: exe, Compiled: scalibrfacade.Compiled, Extractors: facadeExtractorNames(),
-			DBDir: e.db.Dir(), Epochs: epochs, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Online: online,
+			DBDir: e.db.Dir(), Epochs: epochs, Unreadable: unreadable, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Online: online,
 			Submodules: e.submodules, ArtifactDirs: artifacts.On, ArtifactOff: artifacts.Off,
 		}
 		e.wireReachGo(&env)
@@ -407,13 +440,29 @@ func (e *depsScanEnv) depsDriverWith(component string, runner *extrun.Runner, on
 		}
 		return depdriver.NewScalibr(env), nil
 	case depscan.OSVComponent:
-		d := depsOSVDriver(runner, e.db.Dir(), epochs, filepath.Join(e.dir, "osv-canary"), e.inventorySink())
+		d := depsOSVDriver(runner, e.db.Dir(), epochs, unreadable, filepath.Join(e.dir, "osv-canary"), e.inventorySink())
 		if d == nil {
 			return nil, nil
 		}
 		return d, nil
 	}
 	return nil, fmt.Errorf("security scan: unknown driver component %q", component)
+}
+
+// unreadableFor keeps the unreadable-record counts (osvdb.Store.Unreadable)
+// of the databases a run matches against (epochs): a database the run does
+// not read (lookup mode remote) leaves nothing partly checked.
+func unreadableFor(counts map[string]int, epochs map[string]string) map[string]int {
+	var out map[string]int
+	for k, n := range counts {
+		if _, ok := epochs[k]; ok {
+			if out == nil {
+				out = map[string]int{}
+			}
+			out[k] = n
+		}
+	}
+	return out
 }
 
 // depsScanCacheRoot is the per-user directory the isolated scan child's
@@ -550,43 +599,131 @@ func (e *depsScanEnv) acquireDepsScan(ctx context.Context, wait bool, onWait fun
 }
 
 // scanOne scans one project with one driver, holding the scan lease, and
-// records the run: findings through secsvc.RecordRun (the one writer), and
-// every open finding of this driver the run no longer reports, in an
-// ecosystem it scanned in full, becomes not_reproduced. The run is also
-// remembered in the last-scan file, so a restarted daemon does not scan
-// the project again before it is due. online reports that the driver
-// carries an online matcher (depsRunMatchers, depsOnlineAttached): with
-// the online gate open it can match without a local database, so the
-// accept does not hold it back (lane sec-deps4 audit finding 2).
+// records the run (scanDrivers with one driver).
 func (e *depsScanEnv) scanOne(ctx context.Context, d secscan.Driver, root string, scope secscan.Target, wait bool, onWait func(), online bool) (secscan.Result, error) {
-	if why := e.scanWaitReason(); why != "" && !(online && e.onlineBlockedAt(root) == "") {
-		// Before the accept: no driver starts, nothing is recorded, and
-		// the result says why (PT-19 (2); lane RM-2's posture reasons).
-		return secscan.Result{
-			Coverage: secscan.Coverage{Outcome: secscan.OutcomeNotScanned, Reason: why},
-			Engine:   secscan.EngineIdentity{Name: d.Row().ID},
-		}, nil
+	runs := []depsRun{{Driver: d, Online: online}}
+	if err := e.scanDrivers(ctx, runs, root, scope, wait, onWait); err != nil {
+		return runs[0].Result, err
 	}
+	return runs[0].Result, runs[0].Err
+}
+
+// depsRun is one driver's part of a scan of one project (scanDrivers): the
+// driver and whether it carries an online matcher in, its result, the
+// findings its run created and its error out.
+type depsRun struct {
+	Driver secscan.Driver
+	// Online reports that the driver carries an online matcher
+	// (depsRunMatchers, depsOnlineAttached): with the online gate open it
+	// can match without a local database, so the accept does not hold it
+	// back (lane sec-deps4 audit finding 2).
+	Online bool
+	Result secscan.Result
+	// New is how many findings the run created (secsvc.RecordRun), the one
+	// honest "new" count: a finding another driver already recorded is not
+	// new.
+	New int
+	Err error
+}
+
+// scanDrivers scans one project with each driver of runs under one hold of
+// the scan lease and records each run, in the order of runs: findings
+// through secsvc.RecordRun (the one writer), and every open finding of the
+// driver the run no longer reports, in an ecosystem it scanned in full,
+// becomes not_reproduced. Each run is also remembered in the last-scan
+// file, so a restarted daemon does not scan the project again before it is
+// due. With two or more drivers and memory to spare (depsScanParallel) the
+// drivers scan at the same time and their runs are recorded after, in
+// order; otherwise each scans and records in turn. A driver's error is its
+// run's Err; the returned error is the lease's.
+func (e *depsScanEnv) scanDrivers(ctx context.Context, runs []depsRun, root string, scope secscan.Target, wait bool, onWait func()) error {
 	t := scope
 	t.ProjectRoot = root
-	if why := depsProjectDatabaseRefusal(e.cfg.Security, root, e.dbSource()); why != "" {
-		// The project's own floor asks for a database the node's one cannot
-		// be (lane SEC-P4 decision 10): unknown, never clean, and nothing
-		// closes.
-		res := secscan.Result{Coverage: secscan.Coverage{Outcome: secscan.OutcomeUnknown, Reason: why}, Engine: secscan.EngineIdentity{Name: d.Row().ID}}
-		_, err := secsvc.RecordRun(ctx, e.st, t, res, time.Now(), 0, secsvc.Gone{}, securityRT.notify)
-		return res, err
+	// Other checkouts inside the project (linked git worktrees) are not
+	// part of it: both engines skip them (internal/scanroot).
+	t.SkipDirs = securityOtherCheckouts(root)
+	var pending []int
+	for i := range runs {
+		d := runs[i].Driver
+		if why := e.scanWaitReason(); why != "" && !(runs[i].Online && e.onlineBlockedAt(root) == "") {
+			// Before the accept: no driver starts, nothing is recorded, and
+			// the result says why (PT-19 (2); lane RM-2's posture reasons).
+			runs[i].Result = secscan.Result{
+				Coverage: secscan.Coverage{Outcome: secscan.OutcomeNotScanned, Reason: why},
+				Engine:   secscan.EngineIdentity{Name: d.Row().ID},
+			}
+			continue
+		}
+		if why := depsProjectDatabaseRefusal(e.cfg.Security, root, e.dbSource()); why != "" {
+			// The project's own floor asks for a database the node's one
+			// cannot be (lane SEC-P4 decision 10): unknown, never clean, and
+			// nothing closes.
+			runs[i].Result = secscan.Result{Coverage: secscan.Coverage{Outcome: secscan.OutcomeUnknown, Reason: why}, Engine: secscan.EngineIdentity{Name: d.Row().ID}}
+			runs[i].New, runs[i].Err = secsvc.RecordRun(ctx, e.st, t, runs[i].Result, time.Now(), 0, secsvc.Gone{}, securityRT.notify)
+			continue
+		}
+		pending = append(pending, i)
+	}
+	if len(pending) == 0 {
+		return nil
 	}
 	release, err := e.acquireDepsScan(ctx, wait, onWait)
 	if err != nil {
-		return secscan.Result{}, err
+		return err
 	}
 	defer release()
-	started := time.Now()
-	res, err := d.Scan(ctx, t)
-	if err != nil {
-		return res, err
+	started := make([]time.Time, len(runs))
+	took := make([]time.Duration, len(runs))
+	scan := func(i int) {
+		started[i] = time.Now()
+		runs[i].Result, runs[i].Err = runs[i].Driver.Scan(ctx, t)
+		took[i] = time.Since(started[i])
 	}
+	if len(pending) > 1 && depsScanParallel() {
+		// Both engines at once (operator ruling: both stay on, but not one
+		// after the other when memory allows). The dependency inventory each
+		// writes is held and written after, in the drivers' order, so the
+		// result is what the serial order gives.
+		hold := &inventoryHold{}
+		e.invHold = hold
+		var wg sync.WaitGroup
+		for _, i := range pending {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				scan(i)
+			}(i)
+		}
+		wg.Wait()
+		e.invHold = nil
+		for _, i := range pending {
+			hold.replay(e, runs[i].Driver.Row().ID)
+		}
+	} else {
+		for k, i := range pending {
+			if k > 0 && runs[pending[k-1]].Err != nil {
+				// As before: a driver that failed stops the drivers after it.
+				break
+			}
+			scan(i)
+			if runs[i].Err == nil {
+				runs[i].New, runs[i].Err = e.recordDepsRun(ctx, runs[i].Driver, root, t, &runs[i].Result, started[i], took[i])
+			}
+		}
+		return nil
+	}
+	for _, i := range pending {
+		if runs[i].Err != nil {
+			break
+		}
+		runs[i].New, runs[i].Err = e.recordDepsRun(ctx, runs[i].Driver, root, t, &runs[i].Result, started[i], took[i])
+	}
+	return nil
+}
+
+// recordDepsRun records one driver's finished run (scanDrivers) and returns
+// how many findings it created.
+func (e *depsScanEnv) recordDepsRun(ctx context.Context, d secscan.Driver, root string, t secscan.Target, res *secscan.Result, started time.Time, took time.Duration) (int, error) {
 	if res.Engine.Name == "" {
 		res.Engine.Name = d.Row().ID
 	}
@@ -595,8 +732,17 @@ func (e *depsScanEnv) scanOne(ctx context.Context, d secscan.Driver, root string
 	if n := e.postureNote(d.Row().ID); n != "" {
 		res.Coverage.Notes = append(res.Coverage.Notes, n)
 	}
-	if _, err := secsvc.RecordRun(ctx, e.st, t, res, started, time.Since(started), secsvc.Gone{}, securityRT.notify); err != nil {
-		return res, err
+	// On a whole-project run, a lock file no checkout of the repository holds, or
+	// one in another checkout the scan now leaves out, closes its findings
+	// by the one file rule (security_gone_files.go), whether or not its
+	// ecosystem was scanned.
+	gone := secsvc.Gone{}
+	if len(t.Paths) == 0 && (t.CheckoutRoot == "" || filepath.Clean(t.CheckoutRoot) == filepath.Clean(root)) {
+		gone = withGone(gone, fullRunGone(ctx, e.st, root, res.Engine.Name, t.SkipDirs, store.SecRescanClass{Pack: depscan.RulePack})...)
+	}
+	created, err := secsvc.RecordRun(ctx, e.st, t, *res, started, took, gone, securityRT.notify)
+	if err != nil {
+		return created, err
 	}
 	if res.Coverage.Outcome == secscan.OutcomeFindings || res.Coverage.Outcome == secscan.OutcomeClean || res.Coverage.Outcome == secscan.OutcomeUnknown {
 		open, err := e.openDepFindings(ctx, secposture.ProjectRootHash(root))
@@ -607,11 +753,27 @@ func (e *depsScanEnv) scanOne(ctx context.Context, d secscan.Driver, root string
 				_, _ = e.st.CloseSecFindingNotReproduced(ctx, id, time.Now())
 			}
 		}
+		// The affected-functions matcher answers the open findings from
+		// the app's own files (security_affected.go): ranks and labels
+		// only, after the close above, never a close of its own.
+		e.affectedLast, e.affectedRan = e.runAffectedAfterScan(ctx, root)
 	}
 	if err := e.rememberScan(d.Row().ID, root, e.scanEpoch(ctx), time.Now()); err != nil {
 		e.logger.Debug("security: could not record the last dependency scan", "err", err)
 	}
-	return res, nil
+	return created, nil
+}
+
+// depsDistinctFindings is how many distinct findings runs reported: a
+// finding two drivers both report (one local key) counts once.
+func depsDistinctFindings(runs []depsRun) int {
+	keys := map[string]bool{}
+	for _, r := range runs {
+		for _, f := range r.Result.Findings {
+			keys[f.LocalKey] = true
+		}
+	}
+	return len(keys)
 }
 
 // depsScanLoop is one driver's loop: refresh the databases, then scan each
@@ -716,6 +878,15 @@ func depsScanPass(ctx context.Context, configPath, component string, lastDB *tim
 	// cadence under their own gate (security_osv_os.go); none installed makes
 	// no request.
 	e.maybeRefreshOS(ctx, time.Now())
+	// An export installed by an older Observer is checked and repaired once
+	// (osvdb.RepairInstalled): the matcher skips the records it cannot read,
+	// so until then that database answers for fewer advisories than it
+	// holds. Local only; nothing is fetched.
+	if done, err := e.db.RepairInstalled(time.Now()); err != nil {
+		e.logger.Warn("security: the installed OSV databases could not be checked", "err", err)
+	} else if len(done) > 0 {
+		e.logger.Info("security: installed OSV databases checked and repaired", "databases", len(done))
+	}
 	// Trivy's database for the Trivy image driver, behind its own gate (the
 	// components, an individual node, the Trivy accept) and its own
 	// cadence (trivydb.Due); fail-soft, the last good database stays.
@@ -818,7 +989,9 @@ func runScanChild(ctx context.Context, in io.Reader, out, errw io.Writer) error 
 // it StaleFindings skips every finding, so a fixed dependency was never
 // closed by a later complete scan.
 func (e *depsScanEnv) openDepFindings(ctx context.Context, rootHash string) ([]secfinding.Finding, error) {
-	open, err := e.st.ListSecFindings(ctx, store.SecFindingFilter{ProjectRootHash: rootHash, Status: policy.FindingStatusOpen, Limit: 1000})
+	// Read in pages: a host can hold more open findings than one page, and a
+	// finding left out here would never be closed by a later scan.
+	open, err := e.st.ListAllSecFindings(ctx, store.SecFindingFilter{ProjectRootHash: rootHash, Status: policy.FindingStatusOpen})
 	if err != nil {
 		return nil, err
 	}

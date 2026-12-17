@@ -510,3 +510,24 @@ func TestMaybeRunLazyRootCommit_FailsOpenOnStoreError(t *testing.T) {
 	// handle — Ingest's callers don't check maybeRunLazyRootCommit at all.
 	s.maybeRunLazyRootCommit(ctx, "/tmp/closed-db")
 }
+
+func TestWorktreeRootMovedTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		id   int64
+		ok   bool
+	}{
+		{"mark", WorktreeRootMovedMark(345), 345, true},
+		{"plain name", "superbased-observer", 0, false},
+		{"empty", "", 0, false},
+		{"no id", "worktree root moved to project  (x)", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, ok := WorktreeRootMovedTarget(tc.in)
+			if id != tc.id || ok != tc.ok {
+				t.Fatalf("got (%d,%v), want (%d,%v)", id, ok, tc.id, tc.ok)
+			}
+		})
+	}
+}

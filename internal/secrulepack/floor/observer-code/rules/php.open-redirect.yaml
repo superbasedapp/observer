@@ -7,17 +7,18 @@ rules:
       category: code_vuln
       cwe: CWE-601
     mode: taint
+    # Only values a third-party link can set. The current request's own URL
+    # (REQUEST_URI, PHP_SELF, PATH_INFO) and its headers (Host, Referer) are
+    # not sources here: a link cannot point them at another site, and a
+    # redirect back to the page the user came from sends them nowhere new.
     pattern-sources:
       - pattern: $_GET
       - pattern: $_POST
       - pattern: $_REQUEST
       - pattern: $_COOKIE
       - pattern: $_FILES
-      - patterns:
-          - pattern: $_SERVER[$KEY]
-          - metavariable-regex:
-              metavariable: $KEY
-              regex: ^["'](HTTP_\w+|QUERY_STRING|REQUEST_URI|PHP_SELF|PATH_INFO|ORIG_PATH_INFO|REDIRECT_URL)["']$
+      - pattern: $_SERVER['QUERY_STRING']
+      - pattern: $_SERVER["QUERY_STRING"]
       - pattern: file_get_contents("php://input")
       - pattern: file_get_contents('php://input')
       # Laravel and Symfony request objects.
@@ -32,12 +33,17 @@ rules:
               - pattern: Request::$GET(...)
           - metavariable-regex:
               metavariable: $GET
-              regex: ^(input|get|query|post|all|only|except|cookie|header|json|string|str|route|getContent|getQueryString|getRequestUri|getPathInfo)$
+              regex: ^(input|get|query|post|all|only|except|cookie|json|string|str|route|getContent|getQueryString)$
+          # route() with no argument is the matched route object, not a
+          # parameter of the request.
+          - pattern-not: $REQ->route()
+          - pattern-not: request()->route()
+          - pattern-not: Request::route()
       - patterns:
           - pattern: $REQ->$BAG->$GET(...)
           - metavariable-regex:
               metavariable: $BAG
-              regex: ^(query|request|cookies|headers|files|attributes)$
+              regex: ^(query|request|cookies|files|attributes)$
           - metavariable-regex:
               metavariable: $REQ
               regex: ^\$(this->)?(request|req|httpRequest)$
@@ -48,14 +54,69 @@ rules:
       - pattern: (bool) $X
       - pattern: intval(...)
       - pattern: floatval(...)
+      - pattern: absint(...)
+      - pattern: array_map('intval', ...)
+      - pattern: array_map('absint', ...)
+      - pattern: wp_parse_id_list(...)
+      - pattern: isset(...)
+      - pattern: empty(...)
+      # Arithmetic yields a number.
+      - pattern: $A - $B
+      - pattern: $A * $B
+      - pattern: $A / $B
+      - pattern: $A % $B
+      # An element looked up by a request key is the table's value, not the
+      # key (the array itself keeps its own taint).
+      - patterns:
+          - pattern: $TABLE[$KEY]
+          - focus-metavariable: $KEY
       - pattern: urlencode(...)
       - pattern: rawurlencode(...)
+      - pattern: http_build_query(...)
       - pattern: wp_validate_redirect(...)
+      - pattern: wp_sanitize_redirect(...)
       # Named routes and a model's own URL.
       - pattern: route(...)
       - pattern: action(...)
       - pattern: $MODEL->getUrl(...)
-      - pattern: wp_sanitize_redirect(...)
+      # WordPress URL builders: the host is the site's own whatever path or
+      # query the input adds.
+      - patterns:
+          - pattern: $BUILD(...)
+          - metavariable-regex:
+              metavariable: $BUILD
+              regex: ^(admin_url|self_admin_url|network_admin_url|user_admin_url|get_admin_url|home_url|get_home_url|site_url|get_site_url|network_home_url|network_site_url|wp_login_url|wp_logout_url|wp_registration_url|wp_lostpassword_url)$
+      # A fixed path on this site, a fixed host, a relative page with a
+      # separator before the input, or a query or fragment part: the input
+      # cannot change the host.
+      - patterns:
+          - pattern: $PREFIX . $X
+          - metavariable-regex:
+              metavariable: $PREFIX
+              regex: ^["'](/[^/\\"'{$]|https?://[^/"'#?{}$]+[/?#]|[\w.-]+[/?#]|[?&#])
+      # add_query_arg() and remove_query_arg() put their other arguments in
+      # the query string; only the URL argument (the last one) can set the
+      # host. The two-argument key and value form works on the current URL.
+      - patterns:
+          - pattern: add_query_arg($K, $V, $URL)
+          - focus-metavariable: $K
+      - patterns:
+          - pattern: add_query_arg($K, $V, $URL)
+          - focus-metavariable: $V
+      - patterns:
+          - pattern: add_query_arg($ARGS, $URL)
+          - focus-metavariable: $ARGS
+      - patterns:
+          - pattern: add_query_arg("...", $V)
+          - focus-metavariable: $V
+      - patterns:
+          - pattern: remove_query_arg($KEYS, ...)
+          - focus-metavariable: $KEYS
+      # A filter returns the value it filters; the extra arguments are
+      # context for the callbacks.
+      - patterns:
+          - pattern: apply_filters($HOOK, $V, ..., $EXTRA, ...)
+          - focus-metavariable: $EXTRA
     pattern-sinks:
       # A Location header whose value starts with the input (or with only a
       # scheme or slashes before it).
@@ -64,6 +125,17 @@ rules:
           - metavariable-regex:
               metavariable: $H
               regex: (?is)^["']\s*location\s*:\s*(/{0,2}|https?:/{0,2})(["']\s*\.|\{?\$)
+          # A WordPress nonce check dies on a forged request, so a link
+          # cannot carry the victim through to the redirect.
+          - pattern-not-inside: |
+              check_admin_referer(...);
+              ...
+          - pattern-not-inside: |
+              check_ajax_referer($ACTION);
+              ...
+          - pattern-not-inside: |
+              check_ajax_referer($ACTION, $ARG);
+              ...
           - focus-metavariable: $H
       - patterns:
           - pattern-either:
@@ -75,9 +147,19 @@ rules:
               - pattern: new RedirectResponse($U, ...)
               - pattern: $this->redirect($U, ...)
               - pattern: wp_redirect($U, ...)
-          # A fixed path on this site or a fixed host before the input.
+          # A fixed path on this site, a fixed host, a relative page or a
+          # query or fragment part before the input.
           - metavariable-pattern:
               metavariable: $U
               patterns:
-                - pattern-not-regex: ^["'](/[^/\\"'{$]|https?://[^/"'#?{}$]+[/?#])
+                - pattern-not-regex: ^["'](/[^/\\"'{$]|https?://[^/"'#?{}$]+[/?#]|[\w.-]+[/?#]|[?&#])
+          - pattern-not-inside: |
+              check_admin_referer(...);
+              ...
+          - pattern-not-inside: |
+              check_ajax_referer($ACTION);
+              ...
+          - pattern-not-inside: |
+              check_ajax_referer($ACTION, $ARG);
+              ...
           - focus-metavariable: $U

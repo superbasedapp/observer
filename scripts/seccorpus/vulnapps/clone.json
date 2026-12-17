@@ -1,0 +1,57 @@
+[
+  {
+    "repo": "https://github.com/juice-shop/juice-shop",
+    "commit": "9fdb1f8f09d13bf12b18219ace3d8f7c3d77222f",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/OWASP/NodeGoat",
+    "commit": "c5cb68a7084e4ae7dcc60e6a98768720a81841e8",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/appsecco/dvna",
+    "commit": "9ba473add536f66ac9007966acb2a775dd31277a",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/digininja/DVWA",
+    "commit": "5c41a21910ff71d9aabfa356193c2fb9af035661",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/WebGoat/WebGoat",
+    "commit": "c69994f6c9733eb98aa46d00a1fd6d42de1d6380",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/adeyosemanputra/pygoat",
+    "commit": "2aa4cc14f251e4a780e94e200aed6b36a5b15c21",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/anxolerd/dvpwa",
+    "commit": "4a8f4a43fafcc1b304f1b97d0f0a8dea755a7756",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/OWASP/railsgoat",
+    "commit": "f5951f13089d85c979de09e7da3c8c0fb982f94a",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/jerryhoff/WebGoat.NET",
+    "commit": "1c6cab19f9029673cd98ba8624bf9cc91d04bae9",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/0c34/govwa",
+    "commit": "4058f79f31eeb4a36d8f1e64bba1f0c899646e6f",
+    "cloned": true
+  },
+  {
+    "repo": "https://github.com/optiv/InsecureShop",
+    "commit": "b7db35458d67c0c5dde19c77c3cbce80adc2ab13",
+    "cloned": true
+  }
+]

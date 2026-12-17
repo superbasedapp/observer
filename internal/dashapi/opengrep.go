@@ -1,6 +1,10 @@
 package dashapi
 
-import "context"
+import (
+	"context"
+
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
+)
 
 // OpengrepStatus is the code rules' state for the Code security page's
 // Code rules card (component security.scan.opengrep, lane SEC-G2): the
@@ -40,6 +44,10 @@ type OpengrepStatus struct {
 	// Installing and LastError report the dashboard's install job.
 	Installing bool   `json:"installing"`
 	LastError  string `json:"last_error,omitempty"`
+	// Download is the dashboard install's download: bytes done of the
+	// total, or how it ended (done, failed, cancelled); nil when none ran
+	// in this process.
+	Download *dlprogress.Progress `json:"download,omitempty"`
 
 	// Engine is what the driver would run (empty: none found) and
 	// Verification its decision in plain words.
@@ -81,6 +89,9 @@ type OpengrepStatus struct {
 type Opengrep struct {
 	Status  func(ctx context.Context) (OpengrepStatus, error)
 	Install func(ctx context.Context, sha256 string) error
+	// Cancel stops the running install's download (POST {"cancel":true});
+	// nil answers 404 for it.
+	Cancel func(ctx context.Context) error
 }
 
 // OpengrepPinChanged is Install's refusal when the pin in force is not the

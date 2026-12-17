@@ -74,12 +74,6 @@ func nodeHeadRows() []Component {
 			Title:  "Core",
 			About:  "Capture framework (watcher, adapter interface, hook receiver runtime), store and migrations, scrubbing, config and its migrator, the cost engine, the session message derivation, the integration registry data, the CLI root and doctor. Never removable.",
 			Levels: lv(onlyL0, onlyL0, ""),
-			// Usage telemetry is not an Egress row here: core may declare only
-			// opt-in or user-triggered egress (TestComponentsEgressMatchesConfigDefaults),
-			// and the telemetry rail is on by default and not yet a removable
-			// component. The note discloses it instead (telemetry wording audit,
-			// 2026-11-15).
-			Note: "Includes usage telemetry (internal/telemetry and the cloud client's telemetry lane): on by default at the content-free baseline tier on a machine not signed in to SuperBased Cloud, once the one-time notice has been shown (a signed-in machine sends only after consent), sending event names, counts, sizes and timings, never prompt or output text, to the [telemetry] endpoint (default cloud.superbased.app). It cannot be compiled out yet; `observer telemetry consent off`, [telemetry] enabled = false or OBSERVER_TELEMETRY=off turns it off. PRIVACY.md and `observer privacy` list it. OBSERVER_TELEMETRY_ENDPOINT=<https URL> replaces the default endpoint (an explicit [telemetry] endpoint still wins); `observer telemetry show` names the endpoint in force and why.",
 			// The generic OTLP receiver (internal/ingest/otlp: grpc, the OTLP
 			// protos) and the neutral self-observability model
 			// (internal/selfobs/shape: OTel attribute values) are core (D-436).
@@ -108,6 +102,15 @@ func nodeHeadRows() []Component {
 				// internal/promptturn) tokenizes HTML with x/net/html: a
 				// parser, no network (v1.49.0 gate fix).
 				"golang.org/x/net",
+				// internal/secupgrade (the upgrade advice a dependency
+				// finding shows) compares versions with x/mod/semver and
+				// reads go.mod files with x/mod/modfile: parsers, no network
+				// (security gap closure, indirect upgrades lane).
+				"golang.org/x/mod",
+				// internal/secscan/osvrecord checks and repairs OSV advisory
+				// records against the binding the matcher reads them with: a
+				// data type, no network (L-517).
+				"github.com/ossf/osv-schema/bindings/go",
 			},
 			Surface: Surface{
 				FilesWritten: []string{
@@ -162,10 +165,10 @@ func nodeHeadRows() []Component {
 		{
 			ID: "ui.dashboard", Class: ClassFeature, Binary: BinaryNode,
 			Title:         "Local dashboard",
-			About:         "The node dashboard: the embedded web app and its JSON API on a loopback port. The version check is a browser fetch the user triggers.",
+			About:         "The node dashboard: its JSON API on a loopback port, which the CLI, observer api and the VS Code extension use, and the web app (ui.webapp) when the build carries it. The version check is a browser fetch the user triggers.",
 			Levels:        lv([]Level{L1, L3}, l1l2l3, "P2"),
 			DirectModules: []string{"github.com/BurntSushi/toml"},
-			Packages:      []string{"internal/intelligence/dashboard", "internal/intelligence/dashboard/webapp"},
+			Packages:      []string{"internal/intelligence/dashboard"},
 			Surface: Surface{
 				Listeners: []Listener{loopback("127.0.0.1:8081", "dashboard capability", "dashboard.addr", TriggerAutomatic)},
 				Egress:    []Egress{{Host: "registry.npmjs.org", Purpose: "Version check, fetched by the browser when the user asks", Gate: "user action", Trigger: TriggerUserTriggered}},
@@ -179,7 +182,24 @@ func nodeHeadRows() []Component {
 			Stability:    StabilityStable,
 			Distros:      dist(on, on, on, on),
 			RestartClass: "restart",
-			Note:         "Owns no third-party module itself: websocket and excelize are hosted here for terminals and ui.export-xlsx until phase PB splits them. L1 since lane MP-L1M (T-715): the types, seam interfaces and CLI compositions the rest of the node shares with the dashboard are core internal/dashapi (re-exported here), cmd/observer reaches the server only through the ui_dashboard.go constructor seam, and a build without it starts headless with one reason.",
+			Note:         "Owns no third-party module itself: websocket and excelize are hosted here for terminals and ui.export-xlsx until phase PB splits them. L1 since lane MP-L1M (T-715): the types, seam interfaces and CLI compositions the rest of the node shares with the dashboard are core internal/dashapi (re-exported here), cmd/observer reaches the server only through the ui_dashboard.go constructor seam, and a build without it starts headless with one reason. A build without it has no web app either, so a manifest that omits it omits ui.webapp too.",
+		},
+		{
+			ID: "ui.webapp", Class: ClassFeature, Binary: BinaryNode,
+			Title:  "Local web app",
+			About:  "The browser interface of the local dashboard: the embedded web app served at the dashboard address. Without it the dashboard's JSON API, observer api, the CLI's daemon verbs, the MCP server and the VS Code extension's views keep working, and a browser gets a short page that names the CLI and the online dashboard.",
+			Levels: lv([]Level{L1, L3}, l1l2l3, "P2"),
+			// The web app is served by the dashboard's listener, so it needs
+			// the dashboard's code. requires_compiled, not requires: removing
+			// the dashboard from the selection must not be overridden by the
+			// web app being selected (headless plan phase 2).
+			RequiresCompiled: []string{"ui.dashboard"},
+			Packages:         []string{"internal/intelligence/dashboard/webapp"},
+			Stability:        StabilityStable,
+			Distros:          dist(on, on, on, on),
+			RestartClass:     "hot",
+			Reach:            ReachOf(StabilityStable),
+			Note:             "Headless plan phase 2, option B (ruling L-490): -tags sbo_omit_ui_webapp leaves the embedded web app (about 3.8 MB of a download) out while the dashboard keeps its JSON API. The dashboard reaches the web app only through internal/intelligence/dashboard/webapp_on.go; webapp_omit.go is its twin and serves the no-web-app page. L3: with the component inactive in the selection, the dashboard serves that page instead of the app. No prebuilt distro omits it; docs/examples/headless-developer.toml is the custom manifest.",
 		},
 		{
 			ID: "ui.export-xlsx", Class: ClassFeature, Binary: BinaryNode,
@@ -760,6 +780,55 @@ func nodeTailRows() []Component {
 			Note:       "Stays on by default in developer (operator ruling D-374: a stale feed breaks budgets). Managed nodes use the org pricing rail.",
 		},
 		{
+			// Usage telemetry (ledger PSA-2, review item H2 of the
+			// 2026-12-14 platform surface-area review): the one default-on
+			// egress to the vendor, a removable component since operator
+			// ruling L-490 so TestComponentsEgressMatchesConfigDefaults holds
+			// it to the rule every other default egress follows. It stays in
+			// all four prebuilt editions, on by default as before; only a
+			// custom build leaves it out.
+			ID: "telemetry", Class: ClassFeature, Binary: BinaryNode,
+			Title: "Usage telemetry",
+			About: "Sends content-free usage events (event names, counts, sizes and timings, never prompt or output text) about every 15 minutes to SuperBased Cloud, or to a self-hosted reporter once `observer telemetry register` stored an install token. On by default at the baseline tier on a machine not signed in to SuperBased Cloud, once the one-time notice was shown; a signed-in machine sends only after consent.",
+			// L1 only, not L2 (operator ruling L-490: no behaviour change in
+			// any shipped edition): the component selection and an org's
+			// node.components policy never stop it, so the row owns no verb
+			// or route for the L2 gates to wrap. Its runtime switches are the
+			// L3 ones its Gate names.
+			Levels:   lv([]Level{L1, L3}, []Level{L1, L3}, ""),
+			Packages: []string{"internal/telemetry", "internal/telemetry/contract", "internal/telemetry/reporterhttp", "internal/telemetrygate"},
+			// The store's telemetry seam (internal/store/telemetry.go) and
+			// the cloud client's telemetry lane (internal/cloudgateway
+			// telemetry.go, owned by cloud.intelligence) hold its code.
+			HostedIn: []string{"internal/store", "internal/cloudgateway"},
+			Surface: Surface{
+				Egress: []Egress{
+					{
+						Host:    "cloud.superbased.app",
+						Purpose: "Usage telemetry: a batch of content-free events from the published telemetry contract (event names, counts, sizes, timings; never prompt or output text, code, file contents, paths, project names or commands at the baseline tier) about every 15 minutes ([telemetry] batch_interval_seconds, default 900), at most 256 KiB a batch, to the [telemetry] endpoint (default https://cloud.superbased.app; OBSERVER_TELEMETRY_ENDPOINT replaces the default), under a key this machine makes for usage telemetry only, no account",
+						Gate:    "default on at the baseline tier on a machine not signed in to SuperBased Cloud, after the one-time notice was shown and recorded; a signed-in machine and any tier above baseline need a recorded consent. Off with `observer telemetry consent off`, [telemetry] enabled = false or OBSERVER_TELEMETRY=off",
+						Trigger: TriggerAutomatic,
+					},
+					{
+						Host:    "<self-hosted telemetry reporter>",
+						Purpose: "Usage telemetry to a self-hosted observer_reporter instead of SuperBased Cloud: the same content-free batches, its consent config and registration",
+						Gate:    "`observer telemetry register` stored an install token, and the same telemetry decision as above",
+						Trigger: TriggerOptIn,
+					},
+				},
+				FilesWritten: []string{
+					"the telemetry records beside the database: telemetry_notice_v<N>, telemetry_consent, telemetry_collect_from, telemetry_key_v2, telemetry_cloud_registered, telemetry_install_token, telemetry_link_code, telemetry_pause_dropped, telemetry_nudge_rules.json",
+				},
+			},
+			Tables:     []string{"telemetry_staged", "telemetry_state", "telemetry_stage_keys", "telemetry_derive_state"},
+			ConfigKeys: []string{"telemetry"},
+			Ledger:     []string{"PSA-2", "TELEM-1"},
+			Stability:  StabilityStable,
+			Distros:    dist(on, on, on, on),
+			Reach:      ReachOf(StabilityStable),
+			Note:       "On by default in every prebuilt edition, minimal included (operator ruling L-490). Compiled out by -tags sbo_omit_telemetry (custom builds only): telemetry_omit.go stands in for the cmd/observer wiring and the store seam leaves with it, so the binary links none of internal/telemetry, its contract and reporterhttp, or internal/telemetrygate; `observer telemetry` then answers not in this build, the dashboard's /api/telemetry routes are absent and [telemetry] is never obeyed. Rows an earlier build staged stay in the database, unsent. PRIVACY.md and `observer privacy` list it; `observer telemetry show` names the endpoint in force and why.",
+		},
+		{
 			ID: "notify.email", Class: ClassFeature, Binary: BinaryNode,
 			Title:      "Email and digest",
 			About:      "Sends email notifications and the periodic digest over a configured SMTP server.",
@@ -910,10 +979,13 @@ func terminalRows() []Component {
 			// validators), internal/localipc (the owner-only socket / pipe
 			// transport the MCP relay shares) and internal/toolinstall (pure
 			// install / runtime planning the launch preflight and doctor read).
+			// internal/callerid and internal/peerproc are core since lane
+			// PSA-1: the dashboard's owner check (internal/dashauth) reads the
+			// owner of a write's socket in every edition, terminals or not.
 			Packages: []string{
 				"internal/termsession", "internal/termsvc", "internal/termrun", "internal/termfeed", "internal/termlease",
 				"internal/termoob", "internal/termscan", "internal/termstatus", "internal/attachsock",
-				"internal/workspace", "internal/guilaunch", "internal/launch", "internal/agentlaunch", "internal/callerid", "internal/peerproc",
+				"internal/workspace", "internal/guilaunch", "internal/launch", "internal/agentlaunch",
 			},
 			HostedIn:      []string{"internal/intelligence/dashboard"},
 			DirectModules: []string{"github.com/creack/pty", "github.com/coder/websocket", "golang.org/x/sys"},

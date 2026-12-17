@@ -14,6 +14,7 @@ import logging
 import os
 import threading
 import time
+import urllib.parse
 from typing import Any, Dict, Mapping, Optional, Sequence
 
 from opentelemetry.sdk.trace.export import SpanExporter
@@ -36,6 +37,9 @@ class _Stats:
         self.reset()
 
     def reset(self) -> None:
+        # A counter generation: an exporter thread that outlives a reset (an
+        # abandoned export still retrying) must not write into the new run.
+        self.generation = getattr(self, "generation", -1) + 1
         self.handed_spans = 0
         self.exported_spans = 0
         self.abandoned_spans = 0
@@ -50,8 +54,16 @@ class _Stats:
 STATS = _Stats()
 
 
+def _stale() -> bool:
+    """True on a thread whose export began before the last STATS.reset()."""
+    gen = getattr(_tls, "gen", None)
+    return gen is not None and gen != STATS.generation
+
+
 def _note_error(message: str) -> None:
     with STATS.lock:
+        if _stale():
+            return
         STATS.last_error = message[:500]
         STATS.last_error_at = time.time()
 
@@ -145,8 +157,30 @@ def last_answer() -> Dict[str, Any]:
         return dict(_LAST_ANSWER)
 
 
+# What a 401 from the organization's trace export says, by where the SDK key
+# came from (the plan's credential_source), instead of only the exporter's
+# "Failed to export spans batch code: 401" (review AE-13); contract
+# export_unauthorized. The other SDKs have the same table.
+_FIX_ORG_KEY = "check that it is a current key of this organization"
+_UNAUTHORIZED = {
+    "argument": "the key came from the app's init options: " + _FIX_ORG_KEY,
+    "env": "the key came from the environment (SUPERBASED_API_KEY): " + _FIX_ORG_KEY,
+    "file": "the key came from this machine's sign-in file: sign in again with `observer sdk sign-in`",
+    "sdk_file": "the key came from the SDK key file: run `uvx superbased-sdk setup --online --replace` "
+    "(or `npx @superbased/sdk setup --online --replace`)",
+    "": "no key was sent: set SUPERBASED_API_KEY, or sign in with `observer sdk sign-in`",
+}
+
+
+def unauthorized_text(key_source: str) -> str:
+    """The one line a 401 from the organization's trace export reads as."""
+    return "the organization refused the SDK key (HTTP 401); " + _UNAUTHORIZED.get(key_source, _UNAUTHORIZED[""])
+
+
 def _on_export_response(resp: Any, *args: Any, **kwargs: Any) -> None:
     try:
+        if resp.status_code == 401 and getattr(_tls, "inside", False):
+            _tls.unauthorized = True
         if resp.status_code in (401, 403, 429):
             _record_answer(resp.status_code, resp.content)
         if resp.status_code in (403, 429):
@@ -177,15 +211,17 @@ class CountingExporter(SpanExporter):
     """Wraps a SpanExporter: never raises, counts failures and dropped spans,
     and (when quiet) keeps the wrapped exporter's warnings out of host logs."""
 
-    def __init__(self, inner: Any, *, quiet: bool = True, name: str = "") -> None:
+    def __init__(self, inner: Any, *, quiet: bool = True, name: str = "", key_source: str = "") -> None:
         self._inner = inner
         self._quiet = quiet
         self._name = name  # the destination (local | online), for the first-trace line
+        self._key_source = key_source  # where the online key came from, for a 401's line
 
     def export(self, spans: Sequence[Any]) -> Any:
         from opentelemetry.sdk.trace.export import SpanExportResult
 
-        _tls.inside, _tls.quiet = True, self._quiet
+        _tls.inside, _tls.quiet, _tls.unauthorized = True, self._quiet, False
+        gen = _tls.gen = STATS.generation
         started = time.time()
         try:
             result = self._inner.export(spans)
@@ -195,6 +231,9 @@ class CountingExporter(SpanExporter):
         finally:
             _tls.inside = False
         _first_trace(self._name, spans, result == SpanExportResult.SUCCESS, started)
+        _tls.gen = None
+        if gen != STATS.generation:  # an export that outlived a reset counts toward nothing
+            return result
         n = len(spans)
         if result == SpanExportResult.SUCCESS:
             with STATS.lock:
@@ -204,6 +243,8 @@ class CountingExporter(SpanExporter):
                 STATS.dropped_spans -= late
                 STATS.exported_spans += n
         else:
+            if self._name == "online" and getattr(_tls, "unauthorized", False):
+                _note_error(unauthorized_text(self._key_source))
             with STATS.lock:
                 late = min(STATS.abandoned_spans, n)
                 STATS.abandoned_spans -= late
@@ -219,12 +260,14 @@ class CountingExporter(SpanExporter):
 
     def shutdown(self) -> None:
         _tls.inside, _tls.quiet = True, self._quiet
+        _tls.gen = STATS.generation
         try:
             self._inner.shutdown()
         except Exception:  # noqa: BLE001
             pass
         finally:
             _tls.inside = False
+            _tls.gen = None
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         fn = getattr(self._inner, "force_flush", None)
@@ -442,6 +485,27 @@ def _pending_locked() -> int:
     return max(0, STATS.handed_spans - STATS.exported_spans - STATS.dropped_spans - STATS.abandoned_spans)
 
 
+# Contract export_timeout_text: what a timed-out flush or shutdown adds.
+TIMEOUT_SETTING_TEXT = "; raise shutdown_timeout (SUPERBASED_SHUTDOWN_TIMEOUT_MS) for a longer wait"
+TIMEOUT_LOCALHOST_TEXT = (
+    "; an export address names localhost, which can try ::1 first and wait there "
+    "(about 2 s a connection on Windows when nothing listens on ::1): use 127.0.0.1"
+)
+_localhost_export = [False]  # an export address in use has the host localhost
+
+
+def note_export_addresses(urls: Any) -> None:
+    """init()'s exporters: remembers whether one of them names localhost,
+    for the timed-out line (only an organization address can by then)."""
+    found = False
+    for url in urls:
+        try:
+            found = found or (urllib.parse.urlsplit(url).hostname or "") == "localhost"
+        except ValueError:
+            continue
+    _localhost_export[0] = found
+
+
 def note_timeout(op: str, timeout: float) -> None:
     """A flush/shutdown ran out of time: count it as a failed export and the
     spans still unresolved as dropped (from the SDK's point of view)."""
@@ -451,8 +515,11 @@ def note_timeout(op: str, timeout: float) -> None:
         STATS.abandoned_spans += pending
         STATS.dropped_spans += pending
         STATS.unlogged_failures += 1
-        STATS.last_error = f"{op} timed out after {timeout:g}s with {pending} span(s) not exported" + (
-            f"; exporter: {STATS.last_error}" if STATS.last_error else ""
+        STATS.last_error = (
+            f"{op} timed out after {timeout:g}s with {pending} span(s) not exported"
+            + TIMEOUT_SETTING_TEXT
+            + (TIMEOUT_LOCALHOST_TEXT if _localhost_export[0] else "")
+            + (f"; exporter: {STATS.last_error}" if STATS.last_error else "")
         )
         STATS.last_error = STATS.last_error[:500]
         STATS.last_error_at = time.time()

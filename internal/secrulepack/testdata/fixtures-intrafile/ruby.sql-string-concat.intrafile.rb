@@ -27,4 +27,15 @@ class ReportsController < ApplicationController
   def numeric(value)
     value.to_i
   end
+
+  # The helper checks the value against an allow-list.
+  def sort_column(value)
+    raise ArgumentError, "bad sort" unless SORTABLE.include?(value)
+    value
+  end
+
+  def list
+    # ok: ruby.sql-string-concat
+    @rows = User.order("#{sort_column(params[:sort])} DESC")
+  end
 end

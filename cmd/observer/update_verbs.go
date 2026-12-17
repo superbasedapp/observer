@@ -249,7 +249,12 @@ func runUpdateVerb(cmd *cobra.Command, cfgPath string, req updateApplyRequest) e
 	// decides. A dry run changes nothing and still runs.
 	if lock, live := liveDaemonFor(cfg.Observer.DBPath); live && !req.DryRun {
 		addr := resolveDashboardAddr("", cfg.Dashboard.Addr, "127.0.0.1:8081")
-		msg := updateUnderDaemonRefusal(lock, cfg.Observer.DBPath, addr, req.Rollback)
+		var loop updateLoopView
+		if lock.UpdateLoop && !req.Rollback {
+			// The same resolver and inputs as the daemon's loop (T-727).
+			loop.AutoApply, loop.Why = updateStatusAutoApply(ctx, cfg)
+		}
+		msg := updateUnderDaemonRefusal(lock, cfg.Observer.DBPath, addr, req.Rollback, loop)
 		fmt.Fprintln(out, msg)
 		return fmt.Errorf("observer update: refused: a running daemon (pid %d) holds this database", lock.PID)
 	}
@@ -262,12 +267,23 @@ func runUpdateVerb(cmd *cobra.Command, cfgPath string, req updateApplyRequest) e
 	return runUpdateLocally(ctx, out, cfg, cfgPath, req)
 }
 
+// updateLoopView is what an apply refusal says about the running daemon's
+// own update loop: the effective [update].auto_apply and why, from the one
+// resolver the loop itself uses (resolveUpdateAutoApply). It is read only
+// when the daemon's lock records that it runs the loop
+// (diag.LockInfo.UpdateLoop).
+type updateLoopView struct {
+	AutoApply bool
+	Why       string
+}
+
 // updateUnderDaemonRefusal is the one reason an update verb prints when a
 // daemon holds this database but did not answer the update endpoint
 // (REVIEW-4 P4-09). Refusing is the D-514 data-safety exception, so it names
-// the cause and the fix: the daemon's own update loop for an apply, or stop
-// the daemon (route off first) and run the verb again.
-func updateUnderDaemonRefusal(lock diag.LockInfo, dbPath, addr string, rollback bool) string {
+// the cause and the fix: for an apply, the daemon's own update loop, worded
+// by whether that loop runs and whether it applies (lock.UpdateLoop, loop);
+// or stop the daemon (route off first) and run the verb again.
+func updateUnderDaemonRefusal(lock diag.LockInfo, dbPath, addr string, rollback bool, loop updateLoopView) string {
 	verb, effect := "apply", "swap the binary"
 	if rollback {
 		verb, effect = "rollback", "restore the previous binary (and, when the schema advanced, rename the database snapshot over the open database)"
@@ -280,9 +296,16 @@ func updateUnderDaemonRefusal(lock diag.LockInfo, dbPath, addr string, rollback 
 	fmt.Fprintf(&b, "observer update %s refused: an observer daemon (pid %d, lock %s) is running on this database, but %s.\n",
 		verb, lock.PID, diag.LockPath(filepath.Dir(dbPath), lock.PID), cause)
 	fmt.Fprintf(&b, "Running the %s in this process would %s underneath it, with no drain and no handshake.\n", verb, effect)
+	if !rollback && !lock.UpdateLoop {
+		b.WriteString("That daemon runs no update loop, so it will not apply the update itself: it started with [update].enabled off, or it is an older build whose update loop ran only beside its dashboard.\n")
+	}
 	b.WriteString("Fix:\n")
-	if !rollback {
-		b.WriteString("  - let the daemon apply it itself: its update loop applies an eligible update when [update].auto_apply is on; or\n")
+	switch {
+	case rollback || !lock.UpdateLoop:
+	case loop.AutoApply:
+		fmt.Fprintf(&b, "  - let the daemon apply it itself: its update loop checks every %d minutes and applies an eligible update, inside [update].window when one is set ([update].auto_apply: %s); or\n", int(updateAutoApplyInterval/time.Minute), loop.Why)
+	default:
+		fmt.Fprintf(&b, "  - let the daemon apply it itself: its update loop applies nothing now ([update].auto_apply: %s); turn auto-apply on and restart the daemon (`observer restart`), and the loop applies an eligible update; or\n", loop.Why)
 	}
 	if dashboardInBuild {
 		b.WriteString("  - if the daemon serves its dashboard on another address, point this command at it with OBSERVER_DASHBOARD_ADDR; or\n")
@@ -300,6 +323,7 @@ func updateUnderDaemonRefusal(lock diag.LockInfo, dbPath, addr string, rollback 
 // (daemon_handoff.go, L-125): another one would update its own binary.
 func askDaemonToUpdate(ctx context.Context, cfg config.Config, req updateApplyRequest) (updateApplyResponse, bool, error) {
 	target := daemonHandoffFor(ctx, cfg.Observer.DBPath, daemonDashboardAddrFor(cfg))
+	target.ClientToken = cliDashboardClientToken(cfg.Dashboard)
 	if !target.Use {
 		return updateApplyResponse{}, false, nil
 	}
@@ -315,7 +339,7 @@ func askDaemonToUpdate(ctx context.Context, cfg config.Config, req updateApplyRe
 		return updateApplyResponse{}, false, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	target.setDBIdentity(httpReq)
+	target.identify(httpReq)
 	client := &http.Client{Timeout: updateDaemonTimeout}
 	resp, err := client.Do(httpReq)
 	if err != nil {

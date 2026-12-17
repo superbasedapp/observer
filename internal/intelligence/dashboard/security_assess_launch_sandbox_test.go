@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -219,7 +220,7 @@ func TestSecurityAssessEligibilityRequest(t *testing.T) {
 				Kind: tc.kind, Target: tc.body.Target, ConfirmTarget: tc.body.ConfirmTarget, Sandbox: tc.sandbox,
 				Backend: tc.body.Backend, WorkspaceSource: tc.body.WorkspaceSource, TierRelax: tc.relax,
 			}
-			if got != want {
+			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("request\n got: %+v\nwant: %+v", got, want)
 			}
 		})

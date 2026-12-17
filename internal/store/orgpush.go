@@ -480,6 +480,12 @@ type PushBatch struct {
 	// componentPostureChanged: ComponentPosture differs from the last one the
 	// org server accepted from this process.
 	componentPostureChanged bool
+	// SettingsSnapshot is the per-machine settings snapshot (headless plan
+	// O2): allow-listed plain-tier bools and closed enums only, composed by
+	// Store.composeSettingsSnapshot in settingssnapshot.go through a func
+	// seam. Attached only when it changed or is due for a resend, and an
+	// attached one forces a push (hasPostures).
+	SettingsSnapshot *orgcontract.SettingsSnapshotRow
 	// AgentConfigState is a MANAGED node's applied state of the org's AI tool
 	// settings policy (adapter config P7). Composed by
 	// Store.composeAgentConfigState in agentconfigorg.go through a func seam
@@ -581,7 +587,8 @@ func (b PushBatch) hasControl() bool {
 // unable to tell "not enforcing" from "not reporting". Reporting rides the
 // EXISTING push loop; there is deliberately no second loop.
 func (b PushBatch) hasPostures() bool {
-	return b.BudgetPosture != nil || b.UpdatePosture != nil || b.agentConfigChanged || b.AgentConfigInventory != nil || b.componentPostureChanged
+	return b.BudgetPosture != nil || b.UpdatePosture != nil || b.agentConfigChanged || b.AgentConfigInventory != nil || b.componentPostureChanged ||
+		b.SettingsSnapshot != nil
 }
 
 // hasSessionAggregates is the SESSION-SCOPED half of hasAggregates, split
@@ -1476,6 +1483,10 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 	budgetHit := false
 	// A fresh compose: no snapshot family's staged page or fingerprint from
 	// an earlier, unaccepted compose may be promoted by this batch's commit.
+	// The audience (who the batch is for) keeps the gate's held memory to
+	// the enrolment, share posture and scope it was delivered under.
+	s.snap.useAudience(fmt.Sprintf("%s\x00%s\x00%s\x00%+v\x00%q\x00%q", s.enrolmentEpoch(ctx), orgID, userEmail,
+		share, scope.ProjectRootAllowlist, scope.ProjectRootDenylist))
 	s.snap.beginCompose(budget)
 	defer s.snap.endCompose()
 
@@ -2058,7 +2069,9 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 	// The composers live in internal/store/locsummary.go and own the
 	// node-local per-file read; this file names that table nowhere.
 	if s.snapChanged(ctx, snapFamSessionLOC) {
-		sl, err := s.SelectSessionLOCSummaries(ctx, scope, share.shipsRawContent())
+		sl, err := snapRows(ctx, s, snapFamSessionLOC, func(ctx context.Context) ([]orgcontract.SessionLOCRow, error) {
+			return s.SelectSessionLOCSummaries(ctx, scope, share.shipsRawContent())
+		})
 		if err != nil {
 			return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: session loc: %w", err)
 		}
@@ -2068,7 +2081,9 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 		batch.SessionLOC = fitSnapshot(s, budget, snapFamSessionLOC, sl)
 	}
 	if s.snapChanged(ctx, snapFamLOCDays) {
-		ld, err := s.SelectLOCDaySummaries(ctx, scope)
+		ld, err := snapRows(ctx, s, snapFamLOCDays, func(ctx context.Context) ([]orgcontract.LOCDayRow, error) {
+			return s.SelectLOCDaySummaries(ctx, scope)
+		})
 		if err != nil {
 			return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: loc days: %w", err)
 		}
@@ -2227,7 +2242,7 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 		}
 
 		if s.snapChanged(ctx, snapFamSessionCache) {
-			sc, err := s.SelectSessionCacheSummaries(ctx)
+			sc, err := snapRows(ctx, s, snapFamSessionCache, s.SelectSessionCacheSummaries)
 			if err != nil {
 				return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: session cache summaries: %w", err)
 			}
@@ -2246,7 +2261,9 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 		// recompute; these are two). The Select re-applies the
 		// shipsRawContent() gate itself.
 		if s.snapChanged(ctx, snapFamSessionCacheEvents) {
-			ce, err := s.SelectSessionCacheEvents(ctx, share)
+			ce, err := snapRows(ctx, s, snapFamSessionCacheEvents, func(ctx context.Context) ([]orgcontract.SessionCacheEventRow, error) {
+				return s.SelectSessionCacheEvents(ctx, share)
+			})
 			if err != nil {
 				return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: session cache events: %w", err)
 			}
@@ -2257,7 +2274,7 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 		}
 
 		if s.snapChanged(ctx, snapFamSessionProcess) {
-			sp, err := s.SelectSessionProcessRows(ctx)
+			sp, err := snapRows(ctx, s, snapFamSessionProcess, s.SelectSessionProcessRows)
 			if err != nil {
 				return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: session processes: %w", err)
 			}
@@ -2280,14 +2297,22 @@ func (s *Store) SelectUnpushedSince(ctx context.Context, cur PushCursor, maxByte
 		// truncated by the budget. The rollup Select re-applies the
 		// shipsRawContent() gate to its one content column itself.
 		if s.snapChanged(ctx, snapFamSessionProcessCapture) {
-			cs, err := s.SelectSessionProcessCaptureStatsRows(ctx)
+			// One read of the pair, so a page reuses both halves together.
+			pair, err := snapRows(ctx, s, snapFamSessionProcessCapture, func(ctx context.Context) ([]processCaptureRead, error) {
+				cs, err := s.SelectSessionProcessCaptureStatsRows(ctx)
+				if err != nil {
+					return nil, fmt.Errorf("session process capture stats: %w", err)
+				}
+				ru, err := s.SelectSessionProcessRollupRows(ctx, share)
+				if err != nil {
+					return nil, fmt.Errorf("session process rollups: %w", err)
+				}
+				return []processCaptureRead{{Stats: cs, Rollups: ru}}, nil
+			})
 			if err != nil {
-				return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: session process capture stats: %w", err)
+				return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: %w", err)
 			}
-			ru, err := s.SelectSessionProcessRollupRows(ctx, share)
-			if err != nil {
-				return PushBatch{}, fmt.Errorf("store.SelectUnpushedSince: session process rollups: %w", err)
-			}
+			cs, ru := pair[0].Stats, pair[0].Rollups
 			for i := range cs {
 				cs[i].OrgID, cs[i].UserEmail = orgID, userEmail
 			}
@@ -3423,12 +3448,14 @@ func dropProcessMetricSamplesIfOverBudget(b *envelopeBudget, rows []orgcontract.
 	total := int64(0)
 	for i := range rows {
 		total += jsonSize(rows[i])
-	}
-	if b.est+total <= b.snapshotLimit {
-		return
-	}
-	for i := range rows {
-		rows[i].MetricSamplesJSON = ""
+		if b.est+total > b.snapshotLimit {
+			// Over budget: the rest of the window need not be marshalled
+			// to know it (a busy node's window is thousands of rows).
+			for j := range rows {
+				rows[j].MetricSamplesJSON = ""
+			}
+			return
+		}
 	}
 }
 

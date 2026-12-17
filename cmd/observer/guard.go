@@ -155,7 +155,7 @@ func newGuardStatusCmd() *cobra.Command {
 				}
 			}
 			fmt.Fprintf(out, "Enforcement:  %d block-capable channel(s): %s\n", len(blockers), strings.Join(blockers, ", "))
-			fmt.Fprintf(out, "Coverage:     %d adapters captured post-hoc by the watcher (full matrix on the dashboard Security page)\n", watcherOnly)
+			fmt.Fprintf(out, "Coverage:     %d adapters captured post-hoc by the watcher%s\n", watcherOnly, onlyWithDashboard(" (full matrix on the dashboard Security page)"))
 
 			// DB-backed half: verdict counts + chain check. A missing/
 			// unopenable DB degrades to config-only output — status
@@ -447,9 +447,10 @@ func newGuardTestCmd() *cobra.Command {
 			// guardtest.Run evaluates under the configured mode AND in
 			// enforce ("would this block once you flip enforce?" - the
 			// pre-enforce confidence question this command exists for).
-			// The Security page's Test a command card runs the same call.
+			// The Security page's Test a command card runs the same call,
+			// both with the hook's install gate (guardTestExtras).
 			home, _ := os.UserHomeDir()
-			res, err := guardtest.Run(cfg.Guard, home, nil, ev)
+			res, err := guardtest.Run(cmd.Context(), cfg.Guard, home, nil, ev, guardTestExtras(configPath, cfg.Security))
 			if err != nil {
 				return err
 			}

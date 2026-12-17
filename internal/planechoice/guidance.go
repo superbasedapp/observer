@@ -101,8 +101,8 @@ var guidanceTable = []Guidance{
 	{
 		State:   GuidanceKeyNotBound,
 		Why:     "This app's SDK key is not bound to an app.",
-		Next:    "Run SDK setup again to mint a key bound to this app, or bind the key on the organization's Apps & SDKs page.",
-		Command: "superbased-sdk setup",
+		Next:    "Bind the key to this app: for your own key from observer sdk sign-in, run the command with the app's service.name (any member may); for a key from superbased-sdk setup, run setup again in the app; an admin can bind any key on the organization's Apps & SDKs page.",
+		Command: "observer sdk sign-in --app <service.name>",
 		Link:    "https://superbased.app/docs/sdk/quickstart-machine",
 	},
 	{

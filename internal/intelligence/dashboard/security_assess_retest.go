@@ -31,6 +31,11 @@ const (
 	codeRetestFindings    = "retest_findings"
 	codeRetestHelper      = "retest_helper"
 	codeRetestTooLarge    = "retest_too_large"
+	// codeRetestSeveral is the refusal of a retest of a pen test that tested
+	// several addresses (lane A7, beta): a retest sends stored requests to one
+	// address, and the stored request of a finding does not say which of the run's
+	// addresses it went to once it is replayed through a single-address helper.
+	codeRetestSeveral = "retest_several_addresses"
 	// codeRetestNoExport is the refusal of an export of a retest run: its labels
 	// are on the findings of the run it replayed, and it has no export of its own.
 	codeRetestNoExport = "retest_no_export"
@@ -40,6 +45,7 @@ const (
 const (
 	reasonRetestRunUnknown  = "The run to retest is not in the run history, so nothing was started. Open the penetration test or red team run again and start the retest from there."
 	reasonRetestRunMismatch = "That run belongs to another project, or it was not a penetration test or red team run, so it cannot be retested here. Nothing was started."
+	reasonRetestSeveral     = "That run tested several addresses, and a retest repeats a run of one address, so it cannot be retested here. Nothing was started. To repeat it, run a new pen test with the same addresses, or replay a finding in a clean box, which starts every address."
 	reasonRetestNoModel     = "That run has no checked model kept, so there are no stored requests to replay. Check the run's model first. Nothing was started."
 	reasonRetestChoose      = "Choose between 1 and 8 findings that have a stored request to replay. Nothing was started."
 	reasonRetestHelper      = "A retest needs the request helper: it sends the stored requests and logs them, and a label with no log behind it is not worth a run. The helper is off, or was left out because python3 was not found, so nothing was started. Turn on \"" + secassess.LabelProbeHelper + "\" in " + secassess.WhereSettings + ", and install python3 on this machine if it was left out."
@@ -94,6 +100,10 @@ func (s *Server) securityAssessRetestGroundOf(in securityAssessGroundIn, default
 		return g
 	}
 	g.of = of
+	if len(of.Addresses) > 1 {
+		g.code, g.reason = codeRetestSeveral, reasonRetestSeveral
+		return g
+	}
 	rec, ok := secassesssvc.ReadModel(runs.Side(), of.ID)
 	if !ok || rec.Result.PT == nil || rec.Result.Report.State == secassess.ValidationInvalid {
 		g.code, g.reason = codeRetestNoModel, reasonRetestNoModel

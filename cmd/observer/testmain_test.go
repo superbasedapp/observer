@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,6 +20,10 @@ import (
 // minimal edition) ran this package with no home pin and wrote into the
 // real home (found by the RB1 gate run as a non-root user).
 var testMainHelperDispatch func(args []string) (int, bool)
+
+// consentCallerAtInit is thisProcessCaller as init left it, before TestMain
+// stubs it (TestProductionConsentCallerIsTheAncestryOne).
+var consentCallerAtInit func(context.Context, string) consentCaller
 
 // TestMain first lets the test binary stand in for the observer binary as a
 // sandbox network helper where that module is compiled in
@@ -65,6 +70,12 @@ func TestMain(m *testing.M) {
 	// lane preflight (T-308): a developer machine's daemon would answer for
 	// it. Tests that exercise the daemon answer stub daemonLanes themselves.
 	daemonLanes = func(string) (map[string]bool, bool) { return nil, false }
+	// No consent verb under test is judged by the process that runs the
+	// suite: an AI agent's shell (a developer's or a CI agent's) would make
+	// every one refuse (person_consent.go). The refusal's own tests set the
+	// caller they need.
+	consentCallerAtInit = thisProcessCaller
+	thisProcessCaller = func(context.Context, string) consentCaller { return consentCaller{rule: "I5-cli"} }
 	// No launcher read of a system-wide settings file (the route gate's
 	// saved sign-in, the launch shadow check) may reach the real machine
 	// root: it resolves under a directory that does not exist.

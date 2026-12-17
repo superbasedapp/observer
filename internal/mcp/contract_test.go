@@ -289,6 +289,7 @@ var contractRequiredParams = map[string][]string{
 	"get_session_tasks":      {"session_id"},
 	"get_settings":           {},
 	"set_setting":            {"key", "value"},
+	"get_node_status":        {"topic"},
 	// experimental, the AI gateway module's (lane AIGW-D).
 	"aigateway_env":              {},
 	"aigateway_keys_mint":        {},

@@ -1,0 +1,29 @@
+# Rules rewritten after their results were labelled (lane S3, 2026-12-15). A rule listed
+# here drops its precision figure and its spot-check: the labels judged the old rule text.
+# results_before and results_after are the rule's results on the whole corpus run (Opengrep
+# 2.1.0, after every exclusion) with the old and the new rule. Remove a rule's row when it has
+# a figure from labelled results its rewrite was not made from.
+rule	date	results_before	results_after	why
+go.sql-string-concat	2026-12-15	52	2	52 labelled, 0 true by both reviewers: a web framework's request reader (c.Query("x")) taken as a database call; a PromQL engine's Query
+go.tls-verify-off	2026-12-15	6	3	6 labelled, 2 true by both reviewers: skip-verify behind a loopback or opt-in condition, a custom verification callback, a docs example
+java.insecure-token-randomness	2026-12-15	6	1	6 labelled, 0 true by both reviewers: Commons Lang's secure random helpers, a Random field holding a SecureRandom
+java.open-redirect	2026-12-15	7	2	7 labelled, 0 true by both reviewers: HATEOAS link building, targets checked against an allow-list or by equality
+java.path-traversal-request	2026-12-15	12	7	12 labelled, 0 true by both reviewers: identifier lookups through a method named resolve, paths checked after normalising
+java.ssrf-request-url	2026-12-15	4	1	4 labelled, 0 true by both reviewers: addresses parsed only to read a part, a parsed URI handed to a builder, numeric values
+java.unsafe-deserialization	2026-12-15	19	6	19 labelled, 0 true by both reviewers: filtering or class-checking streams, XStream allow-lists, test round trips
+java.xxe-parser	2026-12-15	26	2	26 labelled, 0 true by both reviewers: factories that only write XML or build an in-memory DOM, hardened factories, tests parsing their own strings
+js.open-redirect	2026-12-15	29	14	29 labelled, 0 true by both reviewers: a Location header on 201 Created, fixed same-site paths, URLSearchParams serialization, constant lookups
+js.path-traversal-request	2026-12-15	5	2	5 labelled, 0 true by both reviewers: paths resolved and then checked with startsWith against a base
+js.tls-verify-off	2026-12-15	13	10	13 labelled, 2 true by both reviewers: benchmarks and docs examples, an opt-in flag with an early exit, a CONNECT proxy hop
+js.unsafe-deserialization	2026-12-15	4	0	4 labelled, 0 true by both reviewers: a project's own function named unserialize (a query-string splitter), not node-serialize
+js.xss-request-input	2026-12-15	4	0	4 labelled, 0 true by both reviewers: a body read from a fetch response, which is the server's reply, not request input
+php.open-redirect	2026-12-15	64	5	60 labelled, 2 true by both reviewers: fixed hosts or page prefixes, WordPress URL builders, nonce-guarded handlers, the request's own URL and Referer
+php.path-traversal-request	2026-12-15	18	3	18 labelled, 0 true by both reviewers: values checked with ctype, an anchored preg_match, a dot-dot check or realpath against a base
+php.sql-string-concat	2026-12-15	9	8	9 labelled, 5 true by both reviewers: the same checks: ctype, an anchored preg_match, numeric casts
+php.xss-request-input	2026-12-15	103	26	60 labelled, 0 true by both reviewers: values escaped by WordPress helpers, numbers and counts, headers a link cannot set, non-HTML responses
+python.open-redirect	2026-12-15	26	7	26 labelled, 0 true by both reviewers: url_has_allowed_host_and_scheme and similar host checks, reverse_lazy, get_absolute_url, fixed prefixes
+python.xss-request-input	2026-12-15	25	2	25 labelled, 0 true by both reviewers: test views in Django and Sentry test suites, format_html, Django templates, non-HTML content types
+ruby.open-redirect	2026-12-15	45	15	45 labelled, 0 true by both reviewers: fixed or internal paths, route helpers, url_from, the Referer, allow-listed targets
+ruby.path-traversal-request	2026-12-15	13	4	13 labelled, 0 true by both reviewers: record lookups, upload temp paths, option keys, expand_path with a start_with? check
+ruby.sql-string-concat	2026-12-15	21	2	21 labelled, 0 true by both reviewers: exists? on non-database helpers (I18n, registries), bound parameters, hash conditions, counts
+ruby.xss-request-input	2026-12-15	11	1	11 labelled, 0 true by both reviewers: Rails test controllers with inline templates, record lookups, slug gsubs

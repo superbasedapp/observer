@@ -63,6 +63,14 @@ const sessionProcessRollupRowsQuery = `
 		 WHERE rn <= ?
 		 ORDER BY session_id, bucket_start DESC, count DESC, id DESC`
 
+// processCaptureRead is one read of the process capture pair the push
+// composes from one gated recompute: the per-session counters and the
+// rollups. Its fields are exported so snapRows' cached copy is a deep one.
+type processCaptureRead struct {
+	Stats   []orgcontract.SessionProcessCaptureStatsRow
+	Rollups []orgcontract.SessionProcessRollupRow
+}
+
 // SelectSessionProcessRollupRows reads the process capture rollups of every
 // session with a bucket in the trailing sessionProcessWindowDays window,
 // capped to sessionProcessRollupCap rows per session. example_argv_preview

@@ -67,6 +67,7 @@ func expandHomePaths(cfg *Config) error {
 		{"archive.path", &cfg.Archive.Path},
 		{"mcp_relay.ipc_path", &cfg.MCPRelay.IPCPath},
 		{"compression.conversation.stash.dir", &cfg.Compression.Conversation.Stash.Dir},
+		{"dashboard.client_token_file", &cfg.Dashboard.ClientTokenFile},
 		{"loc.editor_token_file", &cfg.Loc.EditorTokenFile},
 		{"proxy.client_token_file", &cfg.Proxy.ClientTokenFile},
 		{"update.state_dir", &cfg.Update.StateDir},

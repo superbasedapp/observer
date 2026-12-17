@@ -42,6 +42,7 @@ var daemonOnlyDashboardFields = map[string]string{
 	"RestartFunc":                "restarts the daemon",
 	"RestartPreflight":           "restarts the daemon",
 	"RestartHandover":            "restarts the daemon (L-168: reports its proxy socket hand-over)",
+	"RestartSelf":                "restarts the daemon (L-495: how it restarts itself, or why it cannot)",
 	"LiveSandboxRuns":            "the daemon's restart gate for live sandboxed runs",
 	"UpdateApplyFunc":            "the update handshake runs where the listeners live",
 	"UpdateStatusFunc":           "the daemon's update runtime",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -103,6 +104,21 @@ func (s *Server) remoteBackendHandler(rc RemoteController) http.Handler {
 // point, plan §4.4). It refuses to start unless the [remote] substrate is
 // Ready() and addr is an explicit loopback host:port.
 func (s *Server) ListenAndServeTailnetBackend(ctx context.Context, addr string) error {
+	if err := s.TailnetBackendAllowed(addr); err != nil {
+		return err
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	return s.ServeTailnetBackend(ctx, addr, ln)
+}
+
+// TailnetBackendAllowed reports whether the tailnet-serve backend may run on
+// addr: the [remote] substrate is Ready() and addr is an explicit loopback
+// host:port. A caller that binds the socket itself (the daemon, through its
+// listener seam; operator ruling L-495) asks first.
+func (s *Server) TailnetBackendAllowed(addr string) error {
 	rc := s.opts.Remote
 	if rc == nil || !rc.Ready() {
 		return errors.New("dashboard: refusing to start the tailscale backend without a Ready() [remote] substrate (auth + host allow-list + rate limit) - this closes the tailnet-serve-to-loopback trust trap (plan §4.4)")
@@ -110,13 +126,26 @@ func (s *Server) ListenAndServeTailnetBackend(ctx context.Context, addr string) 
 	if !hostIsLoopback(hostnameOnly(addr)) {
 		return fmt.Errorf("dashboard: tailscale backend addr %q must be an explicit loopback address - `tailscale serve` forwards to loopback and a non-loopback backend would be directly reachable (plan §4.4)", addr)
 	}
+	return nil
+}
+
+// ServeTailnetBackend runs the tailnet-serve backend on ln, already bound at
+// addr, until ctx is cancelled: ListenAndServeTailnetBackend after the bind.
+// The same checks run first; a refusal closes ln.
+func (s *Server) ServeTailnetBackend(ctx context.Context, addr string, ln net.Listener) error {
+	if err := s.TailnetBackendAllowed(addr); err != nil {
+		_ = ln.Close()
+		return err
+	}
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           s.remoteBackendHandler(rc),
+		Handler:           s.remoteBackendHandler(s.opts.Remote),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	s.trackHTTPServer(srv)
+	defer s.untrackHTTPServer(srv)
 	errCh := make(chan error, 1)
-	go func() { errCh <- srv.ListenAndServe() }()
+	go func() { errCh <- srv.Serve(ln) }()
 	select {
 	case <-ctx.Done():
 		stopHTTPServer(srv)

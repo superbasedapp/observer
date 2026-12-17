@@ -22,6 +22,7 @@ import { WATCHER_LINE_LABEL, WATCHER_LINE_TOOLTIP, watcherLineState } from "@/li
 import { useMessagesSummary } from "@/lib/useMessagesSummary";
 import { navBadge, showMessagesNav } from "@/lib/adminMessages";
 import { DisplayControls } from "@/components/TopBar";
+import { RestartControl } from "@/components/RestartControl";
 import { NavAdvancedToggle } from "@/components/NavAdvanced";
 import { layoutNav, readNavOpen, readNavPins, writeNavOpen, writeNavPins } from "@/lib/navLayout";
 
@@ -382,6 +383,16 @@ export function Sidebar({
         >
           <span className="text-[11px] text-fg-3">Theme</span>
           <DisplayControls />
+        </div>
+        {/* Restart (L-495): the top bar's Restart control, which the bar has
+            no room for below sm. */}
+        <div
+          className={clsx(
+            "border-t border-line-1 px-3 py-2 sm:hidden",
+            collapsed && "lg:hidden",
+          )}
+        >
+          <RestartControl variant="drawer" />
         </div>
         {/* Desktop-only collapse toggle — always reachable (visible in
             both expanded and collapsed states). Centered on the rail

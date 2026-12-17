@@ -54,6 +54,9 @@ export type SecurityProject = {
   counts: SecurityCount[];
   last_scan_at?: string;
   runs: SecurityRun[];
+  /** Set when the row is a container image rather than a repository: no
+   *  repository action (fix, baseline, commit check) applies to it. */
+  subject_kind?: string;
 };
 
 export type SecurityStatus = { module: string; projects: SecurityProject[] };
@@ -86,6 +89,18 @@ export type SecurityFinding = {
   reach?: FindingReach;
   /** The CISA KEV and FIRST EPSS labels; dependency rows only. */
   exploit?: FindingExploit;
+  /** A secret whose issuer said it still works at the last check; such a
+   *  finding comes first in every order. */
+  live?: boolean;
+  /** A dependency finding no advisory names a fixed version for yet: there
+   *  is nothing to upgrade to now. Counted apart from fixable ones; never
+   *  blocks a commit or an install by default. */
+  no_fix?: boolean;
+  /** Why a not_reproduced finding cleared, when its close named it:
+   *  "file_removed" (its file is in no checkout of the repository any more)
+   *  or "other_checkout" (its file is in a linked git worktree the scans
+   *  leave out). Absent for a plain rescan close and from an older daemon. */
+  closed_by?: string;
 };
 
 /** A dependency finding's reachability tier (view time). It ranks and
@@ -109,6 +124,18 @@ export type FindingReach = {
   /** Why a symbol check that covered the finding could not decide (the
    *  tier is then the import level's), e.g. "stripped_binary". */
   symbol_note?: string;
+  /** The function list's answer (source "affected-functions"): where the
+   *  app calls the listed function ("app.py:4") and the app function it is
+   *  in. */
+  at?: string;
+  in?: string;
+  /** "imported, no call found": the list can leave a function out, so it
+   *  never means "not affected". */
+  no_call_found?: boolean;
+  /** Why the function list was not checked, e.g. "list_stale". */
+  function_note?: string;
+  /** The function list's sources and licence, shown wherever its answer is. */
+  credit?: string;
   /** The tier in words, e.g. "imported (go imports)". */
   label: string;
 };
@@ -162,8 +189,10 @@ export function reachWords(r: FindingReach): string {
   const qual = (r.tests_only ? ", tests only" : "") + (r.approximate ? ", approximate" : "");
   switch (r.level) {
     case "called":
+      if (r.source === "affected-functions") return (r.tests_only ? "called from tests" : "your app calls this") + (r.at ? " at " + r.at : "");
       return "called" + qual;
     case "imported":
+      if (r.no_call_found) return "imported, no call found" + qual;
       return "imported" + qual;
     case "not_called":
       return "not called";
@@ -241,8 +270,25 @@ export type FindingDependency = {
   location?: DependencyLocation;
   fixed_versions?: string[];
   suggested_version?: string;
+  /** Why suggested_version: the smallest version that clears every known
+   *  advisory of the package (this finding, the package's other open
+   *  findings and the local advisory database), in words. */
+  package_fix?: DependencyPackageFix;
   advisory_source: AdvisorySource;
   advisories?: DependencyAdvisory[];
+};
+
+/** The version that clears every known advisory of a package. */
+export type DependencyPackageFix = {
+  words?: string;
+  /** The smallest version that fixes only this finding, when it differs. */
+  this_only?: string;
+  /** The other findings or advisories the suggested version also clears. */
+  clears?: string[];
+  /** Advisories no known version clears. */
+  stays?: string[];
+  /** The local advisory database was read. */
+  checked: boolean;
 };
 
 /** GET /api/security/findings/{id}. */
@@ -251,17 +297,33 @@ export type SecurityFindingDetail = {
   rule_pack?: string;
   driver_version?: string;
   fix_hint?: string;
+  /** The assessment run that found the finding, for a finding the assessments'
+   *  own import recorded; absent for any other (an uploaded file, a scanner). */
+  assessment?: { run: string; kind: string; kind_title: string; maker: string; at: string; item: string };
+  /** The rule's own documentation page from the engine's static rule
+   *  entry (https only, on the engine's own docs hosts); absent when none. */
+  help_url?: string;
   model?: string;
   attribution?: string;
   closed_at?: string;
   exception_id?: string;
   project?: { id: number; name: string; root_path: string };
+  /** Set when the finding is about a container image, a host, a cloud
+   *  account or a domain rather than a repository (lane T0). */
+  subject?: { kind: string; noun: string; label: string; page: string };
   sightings: string[];
   commits: { sha: string; last_seen: string; remotes?: string[] }[];
-  events: { kind: string; detail?: string; at: string }[];
+  /** `words` is the detail in plain words, set by the server for a close or reopen that rests on a replay or a newer test; the screen shows it in place of the stored detail. */
+  events: { kind: string; detail?: string; words?: string; at: string }[];
   exceptions: SecurityException[];
   /** Present only for a vulnerable_dependency finding. */
   dependency?: FindingDependency;
+  /** The last answer of "does this secret still work" (lane S9), when a
+   *  person checked it. Never the value. */
+  secret_check?: { issuer: string; verdict: string; reason: string; checked_at: string };
+  /** Every engine that reported the finding, the row's own first, each
+   *  with the version it last ran. Absent from an older daemon. */
+  seen_by?: { driver: string; version?: string }[];
 };
 
 /** One scanner "Scan now" can run. */
@@ -270,7 +332,18 @@ export type ScanStep = { id: string; label: string; ready: boolean; reason?: str
 /** One step's outcome on one project. online is set only on the step that
  *  can match online, when the job asked for online checks: "checked", or
  *  why it did not run (an online gate reason for that project). */
-export type ScanResult = { id: string; label: string; outcome: string; reason?: string; findings: number; new: number; online?: string };
+export type ScanResult = {
+  id: string;
+  label: string;
+  outcome: string;
+  reason?: string;
+  findings: number;
+  new: number;
+  online?: string;
+  /** Folders inside the project the step left out, each another checkout
+   *  of the repository (a linked git worktree), relative to the project. */
+  left_out?: string[];
+};
 
 export type ScanJob = {
   id: string;
@@ -284,6 +357,10 @@ export type ScanJob = {
   online?: boolean;
   current?: { project_root_hash: string; name: string; step: string };
   projects: { project_root_hash: string; project_id?: number; name: string; steps: ScanResult[] }[];
+  /** How many of the job's projects' findings it cleared (closed as not
+   *  reproduced since it started); set when the job ends, absent when it
+   *  could not be counted. */
+  cleared?: number;
 };
 
 /** The online dependency check's state (GET /api/security/scan online,
@@ -323,6 +400,193 @@ export function projectFilterLabel(hash: string, index: ReadonlyMap<string, Secu
   if (p) return projectLabel(p);
   if (index) return `Project no longer tracked (${hash.slice(0, HASH_CHARS)})`;
   return projectLabel({ project_root_hash: hash });
+}
+
+// ---- Project pickers (audit P2-11) ---------------------------------------
+//
+// Every project picker on the page (Baselines, the Scan dialog, SARIF
+// import, custom scanners, passive DAST, build artifact folders, the Go
+// source check, Project tools) lists the projects through pickerProjects,
+// so one rule decides what a picker offers: only a project with a real
+// folder on this machine (an unnamed, pathless hash or a pseudo root such as
+// "[cursor]" cannot be scanned, imported into or checked), its name, and its
+// path beside the name when two projects share a name. The rule reads data
+// only (the name and the path), never a name's wording.
+
+/** One project a picker offers: its root hash (what most requests send),
+ *  its folder (what the path-taking requests send), its name and the label
+ *  the picker shows. */
+export type PickerProject = {
+  project_root_hash: string;
+  name: string;
+  path: string;
+  label: string;
+  active: boolean;
+  /** The folder sits inside a dot-folder (".claude/projects", ".observer/workspaces"): a tool's own home, not a project's code. */
+  toolHome: boolean;
+  /** A scanner read the project at least once (a run that came back clean or with findings). */
+  scanned: boolean;
+  last_scan_at: string;
+  last_session_at: string;
+};
+
+/** A project row any read gives (the status read, a scanners read). */
+export type PickerSourceRow = {
+  project_root_hash: string;
+  name?: string;
+  root_path?: string;
+  active?: boolean;
+  last_scan_at?: string;
+  last_session_at?: string;
+  runs?: readonly { outcome: string }[];
+};
+
+/** PICKER_SEPARATOR stands between a shared name and its path. */
+export const PICKER_SEPARATOR = " · ";
+
+/** isRealPath reports an absolute folder path on this machine: POSIX
+ *  ("/home/me/app", not "/" alone) or Windows ("C:\\code\\app", "C:/code").
+ *  A pseudo root ("[cursor]"), a drive with no separator ("C:Users") or an
+ *  empty string is not one. */
+export function isRealPath(p: string | undefined | null): boolean {
+  const t = (p ?? "").trim();
+  return /^\/[^/\s]/.test(t) || /^[A-Za-z]:[\\/][^\\/\s]/.test(t);
+}
+
+/** isInToolHome reports a folder inside a dot-folder (a segment such as
+ *  ".claude" or ".observer"): where a tool keeps its own state, transcripts
+ *  or sandboxes, so never the project a picker should open on. */
+export function isInToolHome(p: string): boolean {
+  return p.split(/[\\/]+/).some((seg) => seg.length > 1 && seg.startsWith(".") && seg !== "..");
+}
+
+/** The run outcomes that mean a scanner actually read the project. */
+const SCANNED_OUTCOMES: ReadonlySet<string> = new Set(["clean", "findings"]);
+
+/**
+ * DEFAULT_PICK_RULES choose the project a picker opens on, top-down: the
+ * first rule on which two projects differ decides (higher key first), and
+ * the label breaks a full tie. Exported for the table test (one case per
+ * row).
+ */
+export const DEFAULT_PICK_RULES: readonly { id: string; key: (p: PickerProject) => number | string }[] = [
+  { id: "outside_tool_home", key: (p) => (p.toolHome ? 0 : 1) },
+  { id: "scanned", key: (p) => (p.scanned ? 1 : 0) },
+  { id: "active", key: (p) => (p.active ? 1 : 0) },
+  { id: "newest_scan", key: (p) => p.last_scan_at },
+  { id: "newest_session", key: (p) => p.last_session_at },
+];
+
+function byDefaultRules(a: PickerProject, b: PickerProject): number {
+  for (const r of DEFAULT_PICK_RULES) {
+    const ka = r.key(a);
+    const kb = r.key(b);
+    if (ka !== kb) return ka > kb ? -1 : 1;
+  }
+  return a.label.localeCompare(b.label);
+}
+
+/** defaultPickerProject is the project a picker opens on (DEFAULT_PICK_RULES):
+ *  a scanned project outside any tool home, active and most recently scanned
+ *  first. A project inside a tool home is chosen only when every project is
+ *  in one. Undefined for an empty list. */
+export function defaultPickerProject(list: readonly PickerProject[]): PickerProject | undefined {
+  return [...list].sort(byDefaultRules)[0];
+}
+
+/**
+ * pickerProjects is the one list every project picker shows: projects with
+ * a real path only, each once (by root hash), labelled by projectLabel, with
+ * the path added ("cx · /home/me/a/cx") when two kept projects share that
+ * label. The default project (defaultPickerProject) comes first, so a
+ * picker that opens on its first entry opens on it; then active projects,
+ * then idle ones, each alphabetical.
+ */
+export function pickerProjects(rows: readonly PickerSourceRow[]): PickerProject[] {
+  const seen = new Set<string>();
+  const kept = rows.filter((r) => isRealPath(r.root_path) && !seen.has(r.project_root_hash) && seen.add(r.project_root_hash));
+  const names = kept.map((r) => projectLabel(r));
+  const count = new Map<string, number>();
+  for (const n of names) count.set(n, (count.get(n) ?? 0) + 1);
+  const list = kept
+    .map((r, i): PickerProject => {
+      const path = (r.root_path ?? "").trim();
+      const name = names[i];
+      return {
+        project_root_hash: r.project_root_hash,
+        name,
+        path,
+        label: (count.get(name) ?? 0) > 1 ? `${name}${PICKER_SEPARATOR}${path}` : name,
+        active: r.active === true,
+        toolHome: isInToolHome(path),
+        scanned: (r.runs ?? []).some((run) => SCANNED_OUTCOMES.has(run.outcome)),
+        last_scan_at: r.last_scan_at ?? "",
+        last_session_at: r.last_session_at ?? "",
+      };
+    })
+    .sort((a, b) => (a.active === b.active ? 0 : a.active ? -1 : 1) || a.label.localeCompare(b.label));
+  const first = defaultPickerProject(list);
+  return first ? [first, ...list.filter((p) => p !== first)] : list;
+}
+
+// ---- The commit gate in words (audit P3-3) -------------------------------
+
+/** A project's commit gate state as the Projects table shows it: plain
+ *  words, the tone, and a sentence saying what the state means. */
+export type GateWords = { words: string; tone: "success" | "warn" | "danger" | "neutral"; title: string };
+
+/** GATE_STATES are the commit gate's states (internal/secposture state.go,
+ *  the section 4.8 state table) in words. "dirty" is NOT "has findings": an
+ *  AI agent changed files after the last scan (reason unscanned_activity),
+ *  so the gate scans or asks at the next commit. An unlisted state reads as
+ *  its own id. */
+const GATE_STATES: Readonly<Record<string, (blocking: number) => Omit<GateWords, "title"> & { means: string }>> = {
+  blocking: (n) => ({
+    words: n > 0 ? `blocks commits (${n})` : "blocks commits",
+    tone: "danger",
+    means: `${n > 0 ? `${n} open ${n === 1 ? "finding blocks" : "findings block"}` : "Open findings block"} a commit until each is fixed or has an exception.`,
+  }),
+  dirty: () => ({
+    words: "changes not scanned",
+    tone: "neutral",
+    means: "An AI agent changed files after the last scan, so the commit gate checks the next commit before it goes through.",
+  }),
+  clean: () => ({ words: "clean", tone: "success", means: "The last scan found nothing that blocks a commit." }),
+  unknown: () => ({
+    words: "not known",
+    tone: "warn",
+    means: "The commit gate has no current, verified scan record for this project, so it cannot tell whether a commit is clean.",
+  }),
+  absent: () => ({ words: "not checked", tone: "neutral", means: "The commit gate does not check this project." }),
+};
+
+/** GATE_REASONS say why, for the reasons a person can act on or should
+ *  know; any other reason is its id in words. */
+const GATE_REASONS: Readonly<Record<string, string>> = {
+  unscanned_activity: "",
+  blocking_findings: "",
+  clean: "",
+  posture_missing: "No scan record exists for this project yet.",
+  project_not_found: "Observer no longer finds this project's folder.",
+  not_a_repository: "A container image, not a repository: the commit gate does not check it.",
+  scan_stale: "The newest scan is older than the gate accepts.",
+  posture_expired: "The scan record has expired.",
+  dirty_unreadable: "The record of agent changes could not be read.",
+  module_inactive: "The security module is off.",
+};
+
+/** gateWords is a project's commit gate state in words, with its tone and
+ *  what it means (the reason first when it adds something). */
+export function gateWords(p: Pick<SecurityProject, "state" | "reason" | "blocking"> & Partial<Pick<SecurityProject, "last_scan_at" | "runs">>): GateWords {
+  // A project no scanner has run on is never "clean": nothing is known.
+  // Every other state already says so in its own words.
+  if ("runs" in p && !p.last_scan_at && (p.runs ?? []).length === 0 && p.state === "clean") {
+    return { words: "not scanned yet", tone: "warn", title: "No scanner has run on this project, so its commits are not checked against any finding yet." };
+  }
+  const known = Object.prototype.hasOwnProperty.call(GATE_STATES, p.state);
+  const row = known ? GATE_STATES[p.state](p.blocking) : { words: reasonWords(p.state) || "unknown", tone: "neutral" as const, means: "" };
+  const why = Object.prototype.hasOwnProperty.call(GATE_REASONS, p.reason) ? GATE_REASONS[p.reason] : reasonWords(p.reason);
+  return { words: row.words, tone: row.tone, title: [why, row.means].filter(Boolean).join(" ") };
 }
 
 /** projectHref is the Projects page detail of a project, null when the row
@@ -578,9 +842,9 @@ export function safeReference(ref: AdvisoryReference): { href: string; host: str
 export function advisorySourceNote(source: AdvisorySource | string): string {
   switch (source) {
     case "not_in_local_database":
-      return "This advisory is not in the local OSV database.";
+      return "This advisory is not in the local OSV database; refreshing the databases may add it.";
     case "database_not_installed":
-      return "The OSV database is not installed; accept its download on the Scanners card.";
+      return "The OSV database is not installed.";
     default:
       return "";
   }
@@ -733,7 +997,7 @@ export function findingGroupsQueryParams(
 }
 
 /** The filters that hold a list of values (the facet pickers and chips). */
-export type FindingsListFilter = "severity" | "category" | "driver" | "ecosystem" | "language" | "project" | "baseline";
+export type FindingsListFilter = "severity" | "category" | "driver" | "ecosystem" | "language" | "project" | "baseline" | "fix";
 
 export const FINDINGS_LIST_FILTERS: readonly FindingsListFilter[] = [
   "severity",
@@ -743,6 +1007,7 @@ export const FINDINGS_LIST_FILTERS: readonly FindingsListFilter[] = [
   "language",
   "project",
   "baseline",
+  "fix",
 ];
 
 /** toggleFindingsFilter adds a value to one list filter, or removes it when
@@ -767,7 +1032,7 @@ export function clearFindingsFilters(f: FindingsFilters): FindingsFilters {
 /** One active filter: what it is, and the filters with it removed. */
 export type ActiveFindingsFilter = {
   id: string;
-  field: FindingsListFilter | "status" | "rule" | "pkg" | "path" | "q";
+  field: FindingsListFilter | "status" | "rule" | "pkg" | "path" | "q" | "cleared";
   value: string;
   without: FindingsFilters;
 };
@@ -785,7 +1050,7 @@ export function activeFindingsFilters(f: FindingsFilters): ActiveFindingsFilter[
   if (f.status !== EMPTY_FINDINGS_FILTERS.status) {
     out.push({ id: "status", field: "status", value: f.status, without: { ...f, status: EMPTY_FINDINGS_FILTERS.status } });
   }
-  for (const key of ["rule", "pkg", "path", "q"] as const) {
+  for (const key of ["rule", "pkg", "path", "q", "cleared"] as const) {
     if (f[key]) out.push({ id: key, field: key, value: f[key], without: { ...f, [key]: "" } });
   }
   return out;

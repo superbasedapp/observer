@@ -86,6 +86,61 @@ export interface PlaneASpan {
   /** The refusal code of a call the AI gateway refused that this span
    *  stands for (CV3-11, org only): the tree shows it refused, not served. */
   gateway_refusal?: string;
+  /** The span's error type (`error.type`, else its first exception's). */
+  error_type?: string;
+  /** The span's status message where the view may show it inline (the
+   *  machine, whose content is its own). The org sends only
+   *  has_status_message; the text comes from the audited content read. */
+  status_message?: string;
+  /** True when a status message was kept for this span. */
+  has_status_message?: boolean;
+  /** What a generic span did, read from its attribute keys by the server
+   *  (http_server | http_client | http | database | rpc | messaging; org
+   *  only, lane L-497): the tree and the overview show it instead of the
+   *  stored kind. Display only. */
+  display_kind?: string;
+  /** The attributes the view may show without the content read (org: the
+   *  ones the gateway's classifier calls operational metadata). */
+  attributes?: Record<string, unknown>;
+  /** Metadata attributes stored only as a hash or cut, by state (hashed,
+   *  cut), never the hash (org: a request key stored before it was
+   *  promoted to metadata). */
+  not_kept_attributes?: Record<string, string>;
+  /** How many more attributes the span kept that come only from the
+   *  audited content read (org). */
+  content_attributes?: number;
+  /** The span's exception events, without message or stack (org). */
+  exceptions?: PlaneASpanException[];
+  /** Exception events past the per-span cap, not kept (org). */
+  exceptions_dropped?: number;
+}
+
+/** One exception a span recorded (an `exception` span event), metadata
+ *  only; message and stack come from PlaneASpanContent. */
+export interface PlaneASpanException {
+  time?: string;
+  /** The exception type; absent with type_hashed when only a hash was kept. */
+  type?: string;
+  type_hashed?: boolean;
+  /** The innermost frame "function (file:line)". */
+  top_frame?: string;
+  /** parsed | unparsed | hashed | cut | absent */
+  stack_state?: string;
+  /** kept | hashed | cut | absent */
+  message_state?: string;
+}
+
+/** One span's content-gated detail from the audited content read (org,
+ *  read:content): the status message, the content attributes and each
+ *  exception's message and stack, kept values only. */
+export interface PlaneASpanContent {
+  span_id: string;
+  status_message?: string;
+  attributes?: Record<string, unknown>;
+  /** Content attributes kept only as a hash or cut: never shown. */
+  attributes_not_kept?: number;
+  /** In the order of PlaneASpan.exceptions. */
+  exceptions?: { message?: string; stacktrace?: string }[];
 }
 
 /** The trace header line's fields. `email` (who pushed it) exists only on

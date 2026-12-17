@@ -31,7 +31,7 @@ func baseExport(t *testing.T, ids ...string) *zip.Reader {
 	return zr
 }
 
-func rec(id, v string) []byte { return []byte(`{"id":"` + id + `","v":"` + v + `"}`) }
+func rec(id, v string) []byte { return []byte(`{"id":"` + id + `","summary":"` + v + `"}`) }
 
 func entries(t *testing.T, b []byte) map[string]*zip.File {
 	t.Helper()

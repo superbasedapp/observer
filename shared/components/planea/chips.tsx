@@ -2,7 +2,7 @@ import { HostMark } from "../../primitives/BrandGlyphs";
 import { ModelId } from "../../primitives/ModelId";
 import { TooltipSpan } from "../../primitives/Tooltip";
 import { VocabDefPill as VocabPill } from "../../primitives/VocabDefPill";
-import { EVAL_VERDICT, evalLabelVerdict, SPAN_KIND } from "../../lib/obsVocab";
+import { EVAL_VERDICT, evalLabelVerdict, SPAN_CATEGORY, SPAN_KIND, spanCategoryOf } from "../../lib/obsVocab";
 import type { PlaneAEvalChip as ObsEvalChip } from "./types";
 
 // Shared chip helpers (promoted from web2/src/pages/obs/chips.tsx, B5-0;
@@ -11,7 +11,15 @@ import type { PlaneAEvalChip as ObsEvalChip } from "./types";
 // and the inspector panel.
 
 // KindChip: one span kind, tone + glyph from SPAN_KIND (lib/vocabs/obs.ts).
-export function KindChip({ kind }: { kind: string }) {
+// A generic span the server read as HTTP, database, RPC or messaging
+// (displayKind, lane L-497) shows that instead, its tooltip naming the
+// stored kind; the stored kind itself never changes.
+export function KindChip({ kind, displayKind }: { kind: string; displayKind?: string }) {
+  const category = spanCategoryOf(displayKind);
+  if (category) {
+    const hint = SPAN_CATEGORY.entries[category].hint;
+    return <VocabPill of={SPAN_CATEGORY} value={category} title={`${hint}. Recorded kind: ${kind || "none"}.`} />;
+  }
   return <VocabPill of={SPAN_KIND} value={kind || "other"}>{kind || "span"}</VocabPill>;
 }
 

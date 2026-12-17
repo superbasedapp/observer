@@ -26,7 +26,7 @@ const SECURITY_ROOT = "security";
 
 /** EXTRA_IDS are scanner-like components that neither start with the prefix
  *  nor are required by a scanner row. */
-export const EXTRA_IDS: readonly string[] = ["security.reach.go"];
+export const EXTRA_IDS: readonly string[] = ["security.reach.go", "security.feedback"];
 
 /** DISPLAY gives each known component its place and its one line. */
 const DISPLAY: Readonly<Record<string, { order: number; line: string }>> = {
@@ -43,6 +43,7 @@ const DISPLAY: Readonly<Record<string, { order: number; line: string }>> = {
   "security.scan.custom": { order: 11, line: "Runs scanners you configure, such as gosec, Bandit or Semgrep, and reads their results." },
   "security.scan.sarif-import": { order: 12, line: "Imports the results file of a scanner you ran yourself." },
   "security.reach.go": { order: 13, line: "Marks Go findings as called or not called, from the binary or the source." },
+  "security.feedback": { order: 14, line: "Tells the agent about a new finding after its write, and sorts findings with a model you choose." },
 };
 
 /** Which way a row's state is moving: the daemon applies a change at its next start. */
@@ -65,6 +66,9 @@ export type ScannerRow = {
   switchable: boolean;
   /** Why there is no switch, or null. */
   whyNot: string | null;
+  /** The organization's component policy blocks it, so the developer can
+   *  ask for it (the "Ask organization" link to a component request). */
+  askOrg: boolean;
   /** True when the scanner is selected and active on this machine. */
   on: boolean;
   pending: PendingChange;
@@ -144,6 +148,7 @@ export function buildScannerRows(
     const pills: RowPill[] = [];
     let switchable = true;
     let whyNot: string | null = null;
+    let askOrg = false;
     if (!compiled) {
       switchable = false;
       whyNot = "This build does not include it. Install a build that does, or ask your organization.";
@@ -153,6 +158,7 @@ export function buildScannerRows(
       if (rs?.state === "blocked") {
         switchable = false;
         whyNot = rs.reason ? rs.reason : "Blocked on this machine.";
+        askOrg = rs.reason === "policy_unlisted" || rs.reason === "policy_denied";
         pills.push({ text: "Blocked", tone: "danger" });
       } else if (!state) {
         switchable = false;
@@ -168,7 +174,7 @@ export function buildScannerRows(
       pills.push({ text: ARTIFACT_STATE_LABEL[art.state] ?? art.state, tone: art.state === "installed" || art.state === "connected" ? "success" : "neutral" });
     }
     for (const l of d?.labels ?? []) pills.push({ text: `Last run: ${l}`, tone: "warn" });
-    return { id, name: c.title, line: lineFor(c), switchable, whyNot, on, pending, pills };
+    return { id, name: c.title, line: lineFor(c), switchable, whyNot, askOrg, on, pending, pills };
   });
 }
 

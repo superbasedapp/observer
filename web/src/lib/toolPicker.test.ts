@@ -153,6 +153,8 @@ test("shell: disabled with a reason when allow_shell is off, selectable when on"
   assert.equal(off.disabled, true);
   assert.equal(off.status, "shell_off");
   assert.match(off.detail ?? "", /allow_shell/);
+  const allow = buildToolPickerItems(input({ shellEnabled: false, shellCanAllow: true })).find((i) => i.kind === "shell")!;
+  assert.equal(allow.disabled, false);
   const on = buildToolPickerItems(input({ shellEnabled: true })).find((i) => i.kind === "shell")!;
   assert.equal(on.disabled, false);
   assert.equal(on.status, null);

@@ -1,26 +1,10 @@
 {
   "rules": [
     {
-      "rule": "csharp.path-traversal-request",
+      "rule": "csharp.cors-credentials-any-origin",
       "labelled": 1,
       "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 1
-    },
-    {
-      "rule": "csharp.weak-cipher",
-      "labelled": 1,
-      "agreement": {
-        "both_true": 0,
+        "both_true": 1,
         "both_false": 0,
         "only_a": 0,
         "only_b": 0
@@ -29,15 +13,14 @@
       "figure": 1,
       "wilson_lower": 0.20654931437723742,
       "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 1
+      "kappa_defined": false
     },
     {
-      "rule": "csharp.weak-password-hash",
+      "rule": "csharp.insecure-token-randomness",
       "labelled": 1,
       "agreement": {
         "both_true": 0,
-        "both_false": 0,
+        "both_false": 1,
         "only_a": 0,
         "only_b": 0
       },
@@ -45,15 +28,14 @@
       "figure": 0,
       "wilson_lower": 0,
       "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 1
+      "kappa_defined": false
     },
     {
-      "rule": "go.path-traversal-request",
+      "rule": "csharp.open-redirect",
       "labelled": 1,
       "agreement": {
         "both_true": 0,
-        "both_false": 0,
+        "both_false": 1,
         "only_a": 0,
         "only_b": 0
       },
@@ -61,31 +43,14 @@
       "figure": 0,
       "wilson_lower": 0,
       "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 1
+      "kappa_defined": false
     },
     {
-      "rule": "go.sql-string-concat",
-      "labelled": 4,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 4
-    },
-    {
-      "rule": "go.tls-verify-off",
+      "rule": "csharp.path-traversal-request",
       "labelled": 1,
       "agreement": {
         "both_true": 0,
-        "both_false": 0,
+        "both_false": 1,
         "only_a": 0,
         "only_b": 0
       },
@@ -93,190 +58,28 @@
       "figure": 0,
       "wilson_lower": 0,
       "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 1
+      "kappa_defined": false
     },
     {
-      "rule": "java.cors-credentials-any-origin",
-      "labelled": 4,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 4,
-      "figure": 1,
-      "wilson_lower": 0.5101091635454027,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 4
-    },
-    {
-      "rule": "java.insecure-token-randomness",
+      "rule": "csharp.tls-verify-off",
       "labelled": 3,
       "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 3
-    },
-    {
-      "rule": "java.path-traversal-request",
-      "labelled": 2,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 2
-    },
-    {
-      "rule": "java.ssrf-request-url",
-      "labelled": 2,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 2
-    },
-    {
-      "rule": "java.tls-verify-off",
-      "labelled": 1,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 1
-    },
-    {
-      "rule": "java.unsafe-deserialization",
-      "labelled": 3,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 1,
-      "figure": 0.3333333333333333,
-      "wilson_lower": 0.061491944720396215,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 3
-    },
-    {
-      "rule": "java.weak-cipher",
-      "labelled": 3,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
+        "both_true": 2,
+        "both_false": 1,
         "only_a": 0,
         "only_b": 0
       },
       "true_positives": 2,
       "figure": 0.6666666666666666,
       "wilson_lower": 0.20765960080204768,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 3
+      "kappa": 1,
+      "kappa_defined": true
     },
     {
-      "rule": "js.insecure-token-randomness",
-      "labelled": 1,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 1
-    },
-    {
-      "rule": "js.path-traversal-request",
+      "rule": "csharp.weak-cipher",
       "labelled": 2,
       "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 2
-    },
-    {
-      "rule": "js.ssrf-request-url",
-      "labelled": 2,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 0,
-      "figure": 0,
-      "wilson_lower": 0,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 2
-    },
-    {
-      "rule": "js.tls-verify-off",
-      "labelled": 10,
-      "agreement": {
-        "both_true": 0,
-        "both_false": 0,
-        "only_a": 0,
-        "only_b": 0
-      },
-      "true_positives": 1,
-      "figure": 0.1,
-      "wilson_lower": 0.017876213095072934,
-      "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 10
-    },
-    {
-      "rule": "js.weak-cipher",
-      "labelled": 2,
-      "agreement": {
-        "both_true": 0,
+        "both_true": 2,
         "both_false": 0,
         "only_a": 0,
         "only_b": 0
@@ -285,23 +88,680 @@
       "figure": 1,
       "wilson_lower": 0.3423802275066531,
       "kappa": 0,
-      "kappa_defined": false,
-      "second_pass_pending": 2
+      "kappa_defined": false
+    },
+    {
+      "rule": "csharp.weak-password-hash",
+      "labelled": 3,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 3,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "csharp.xss-request-input",
+      "labelled": 1,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 1,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "go.open-redirect",
+      "labelled": 3,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 3,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "go.path-traversal-request",
+      "labelled": 2,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 2,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "go.sql-string-concat",
+      "labelled": 52,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 52,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "go.tls-verify-off",
+      "labelled": 6,
+      "agreement": {
+        "both_true": 2,
+        "both_false": 4,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 2,
+      "figure": 0.3333333333333333,
+      "wilson_lower": 0.09677141110578043,
+      "kappa": 1,
+      "kappa_defined": true
+    },
+    {
+      "rule": "go.weak-password-hash",
+      "labelled": 1,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 1,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "java.cors-credentials-any-origin",
+      "labelled": 4,
+      "agreement": {
+        "both_true": 4,
+        "both_false": 0,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 4,
+      "figure": 1,
+      "wilson_lower": 0.5101091635454027,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "java.insecure-token-randomness",
+      "labelled": 6,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 6,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "java.open-redirect",
+      "labelled": 7,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 7,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "java.path-traversal-request",
+      "labelled": 12,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 11,
+        "only_a": 1,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": true
+    },
+    {
+      "rule": "java.ssrf-request-url",
+      "labelled": 4,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 4,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "java.tls-verify-off",
+      "labelled": 3,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 3,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "java.unsafe-deserialization",
+      "labelled": 19,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 19,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "java.weak-cipher",
+      "labelled": 4,
+      "agreement": {
+        "both_true": 3,
+        "both_false": 1,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 3,
+      "figure": 0.75,
+      "wilson_lower": 0.3006418425824019,
+      "kappa": 1,
+      "kappa_defined": true
+    },
+    {
+      "rule": "java.xss-request-input",
+      "labelled": 4,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 4,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "java.xxe-parser",
+      "labelled": 26,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 26,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "js.insecure-token-randomness",
+      "labelled": 2,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 2,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "js.nosql-injection",
+      "labelled": 1,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 1,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "js.open-redirect",
+      "labelled": 29,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 28,
+        "only_a": 0,
+        "only_b": 1
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": true
+    },
+    {
+      "rule": "js.path-traversal-request",
+      "labelled": 5,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 5,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "js.ssrf-request-url",
+      "labelled": 2,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 2,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "js.tls-verify-off",
+      "labelled": 13,
+      "agreement": {
+        "both_true": 2,
+        "both_false": 11,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 2,
+      "figure": 0.15384615384615385,
+      "wilson_lower": 0.04325817835808117,
+      "kappa": 1,
+      "kappa_defined": true
+    },
+    {
+      "rule": "js.unsafe-deserialization",
+      "labelled": 4,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 4,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "js.weak-cipher",
+      "labelled": 2,
+      "agreement": {
+        "both_true": 2,
+        "both_false": 0,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 2,
+      "figure": 1,
+      "wilson_lower": 0.3423802275066531,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "js.weak-password-hash",
+      "labelled": 2,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 2,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "js.xss-request-input",
+      "labelled": 4,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 4,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "kotlin.ssrf-request-url",
+      "labelled": 1,
+      "agreement": {
+        "both_true": 1,
+        "both_false": 0,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 1,
+      "figure": 1,
+      "wilson_lower": 0.20654931437723742,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "kotlin.unsafe-deserialization",
+      "labelled": 2,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 2,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "kotlin.xxe-parser",
+      "labelled": 3,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 3,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "php.open-redirect",
+      "labelled": 60,
+      "agreement": {
+        "both_true": 2,
+        "both_false": 57,
+        "only_a": 1,
+        "only_b": 0
+      },
+      "true_positives": 2,
+      "figure": 0.03333333333333333,
+      "wilson_lower": 0.009189319256197863,
+      "kappa": 0.791666666666666,
+      "kappa_defined": true
+    },
+    {
+      "rule": "php.path-traversal-request",
+      "labelled": 18,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 18,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "php.shell-interpolation",
+      "labelled": 1,
+      "agreement": {
+        "both_true": 1,
+        "both_false": 0,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 1,
+      "figure": 1,
+      "wilson_lower": 0.20654931437723742,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "php.sql-string-concat",
+      "labelled": 9,
+      "agreement": {
+        "both_true": 5,
+        "both_false": 2,
+        "only_a": 1,
+        "only_b": 1
+      },
+      "true_positives": 5,
+      "figure": 0.5555555555555556,
+      "wilson_lower": 0.26665129349549305,
+      "kappa": 0.5,
+      "kappa_defined": true
+    },
+    {
+      "rule": "php.xss-request-input",
+      "labelled": 60,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 60,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "python.jwt-verification-off",
+      "labelled": 1,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 1,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "python.open-redirect",
+      "labelled": 26,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 26,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "python.tls-verify-off",
+      "labelled": 1,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 1,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "python.xss-request-input",
+      "labelled": 25,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 25,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "ruby.open-redirect",
+      "labelled": 45,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 45,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 6.393138804927032e-18,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "ruby.path-traversal-request",
+      "labelled": 13,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 13,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "ruby.sql-string-concat",
+      "labelled": 21,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 21,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "ruby.unsafe-deserialization",
+      "labelled": 1,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 1,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
+    },
+    {
+      "rule": "ruby.xss-request-input",
+      "labelled": 11,
+      "agreement": {
+        "both_true": 0,
+        "both_false": 11,
+        "only_a": 0,
+        "only_b": 0
+      },
+      "true_positives": 0,
+      "figure": 0,
+      "wilson_lower": 0,
+      "kappa": 0,
+      "kappa_defined": false
     }
   ],
   "overall": {
-    "both_true": 0,
-    "both_false": 0,
-    "only_a": 0,
-    "only_b": 0
+    "both_true": 27,
+    "both_false": 496,
+    "only_a": 3,
+    "only_b": 2
   },
-  "kappa": 0,
-  "kappa_defined": false,
+  "kappa": 0.910240718074255,
+  "kappa_defined": true,
   "passes": {
-    "results": 0,
-    "verdict_agreements": 0,
-    "reason_agreements": 0,
-    "second_pass_pending": 44
-  },
-  "one_effective_pass": true
+    "results": 528,
+    "verdict_agreements": 523,
+    "reason_agreements": 478
+  }
 }

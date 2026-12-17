@@ -426,6 +426,11 @@ func securityAssessAuditWord(v string) string {
 // a run and that the launch row's other sections do not carry, one row per
 // key, walked in order. A key added to the config block is one row here (the
 // coverage test fails until it is, or until it is named as carried elsewhere).
+// The three Due reminder settings (due_after_release, due_after_days,
+// due_without_run) are deliberately not rows: they decide whether a reminder is
+// shown and never shape a run, so they are not part of what a launch records,
+// and the line is already close to its cap (the coverage test names them as
+// settings of the reminder).
 var securityAssessAuditSettings = []struct {
 	Key string
 	Get func(a config.SecurityAssessmentsConfig) string
@@ -448,11 +453,19 @@ var securityAssessAuditSettings = []struct {
 	{"workspace_secret_mode", func(a config.SecurityAssessmentsConfig) string { return a.WorkspaceSecretMode }},
 	{"pentest_request_budget", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.PentestRequestBudget) }},
 	{"pentest_pace_rps", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.PentestPaceRPS) }},
+	{"pentest_second_pass", func(a config.SecurityAssessmentsConfig) string { return securityAssessOnOff(a.PentestSecondPass) }},
 	{"probe_helper", func(a config.SecurityAssessmentsConfig) string { return securityAssessOnOff(a.ProbeHelper) }},
 	{"display_redaction", func(a config.SecurityAssessmentsConfig) string { return securityAssessOnOff(a.DisplayRedaction) }},
 	{"diagram_max_nodes", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.DiagramMaxNodes) }},
 	{"diagram_label_chars", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.DiagramLabelChars) }},
 	{"box_extra_hosts", func(a config.SecurityAssessmentsConfig) string { return securityAssessOnOff(a.BoxExtraHosts) }},
+	{"replay_ready_wait_seconds", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.ReplayReadyWaitSeconds) }},
+	{"replay_copy_max_mib", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.ReplayCopyMaxMiB) }},
+	{"api_max_requests", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.APIMaxRequests) }},
+	{"api_timeout_seconds", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.APITimeoutSeconds) }},
+	{"api_max_body_kib", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.APIMaxBodyKiB) }},
+	{"record", func(a config.SecurityAssessmentsConfig) string { return securityAssessOnOff(a.Record) }},
+	{"record_max_mib", func(a config.SecurityAssessmentsConfig) string { return strconv.Itoa(a.RecordMaxMiB) }},
 }
 
 // securityAssessSettingsDetail is the effective values of those keys the run
@@ -540,7 +553,7 @@ func securityAssessRelaxPlanView(kind secassess.ID, plan securityAssessRelaxPlan
 	for _, r := range plan.Rows {
 		out.Rows = append(out.Rows, securityAssessRelaxRowJS{
 			Key: r.Key, Type: string(r.Type), Title: r.Title, Lifts: r.Lifts, Why: r.Why, Route: string(r.Route),
-			Row: r.Row, Code: r.Code, Reason: r.Reason, Ticked: sel.has(r.Key),
+			Row: r.Row, Code: r.Code, Reason: r.Reason, Setting: r.Setting, Ticked: sel.has(r.Key),
 		})
 	}
 	return out

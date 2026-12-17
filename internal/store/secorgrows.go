@@ -388,6 +388,15 @@ func SecurityFindingRef(id string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+// SecuritySubjectRef is the wire handle of a finding's subject (a container
+// image, a host): a domain-separated digest of the subject key's hash. Two
+// machines that scan the same subject send the same handle, so the
+// organization folds their findings; the subject's name is not in it.
+func SecuritySubjectRef(rootHash string) string {
+	sum := sha256.Sum256([]byte("sbo-secsubject-ref-v1\x00" + rootHash))
+	return hex.EncodeToString(sum[:16])
+}
+
 // secFreshnessBuckets is the scan-freshness table, walked top-down.
 var secFreshnessBuckets = []struct {
 	under  time.Duration

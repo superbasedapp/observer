@@ -1,9 +1,10 @@
 package secsbom
 
 import (
-	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/pkgname"
 )
 
 // purlRow is one ecosystem <-> purl type mapping with its name encoding.
@@ -273,12 +274,10 @@ func joinAction(segs []string, sub string) (string, bool) {
 	return name, true
 }
 
-var pypiSeparators = regexp.MustCompile(`[-_.]+`)
-
 // normalizePyPI is the PEP 503 name normalisation the pypi purl type
 // requires: lower case, runs of "-", "_" and "." become one "-".
 func normalizePyPI(name string) string {
-	return pypiSeparators.ReplaceAllString(strings.ToLower(name), "-")
+	return pkgname.PEP503(name)
 }
 
 const upperHex = "0123456789ABCDEF"

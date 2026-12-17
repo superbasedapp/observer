@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { FixActions } from "@/components/security/FixActions";
+import { useCodeIntelState } from "@/components/security/InlineFixes";
 import clsx from "clsx";
 import { Button, Pill } from "@/components/primitives";
 import { DefinitionRow } from "@shared/primitives/DefinitionList";
@@ -79,6 +81,17 @@ export function DependencyRows({ dep }: { dep: FindingDependency }) {
                   )}
                 </span>
               ))}
+            </span>
+          }
+        />
+      )}
+      {dep.suggested_version && (
+        <DefinitionRow
+          label="Upgrade to"
+          value={
+            <span className="space-y-0.5" data-testid="code-security-upgrade-to">
+              <strong className="block font-mono text-accent">{dep.suggested_version}</strong>
+              {dep.package_fix?.words && <span className="block text-fg-2">{dep.package_fix.words}</span>}
             </span>
           }
         />
@@ -216,9 +229,20 @@ function AdvisoryView({ a }: { a: DependencyAdvisory }) {
 
 /** AdvisorySections is the Advisory section (one block per advisory, labelled
  *  with its source), or the muted note saying why there is none. */
-export function AdvisorySections({ dep }: { dep: FindingDependency }) {
-  const note = advisorySourceNote(dep.advisory_source);
-  if (note) return <p className="m-0 text-fg-3" data-testid="code-security-advisory-note">{note}</p>;
+export function AdvisorySections({ dep, subject = false }: { dep: FindingDependency; subject?: boolean }) {
+  // A host or image finding's advisory comes from the OS database, which
+  // the drawer does not read yet, so the language-database notes would
+  // mislead there; it shows the advisories it has and nothing else.
+  const note = subject ? "" : advisorySourceNote(dep.advisory_source);
+  if (note) {
+    // Both notes are fixed in the same place: downloading (or refreshing)
+    // the vulnerability databases.
+    return (
+      <p className="m-0 text-fg-3" data-testid="code-security-advisory-note">
+        {note} <FixActions family="deps" code="database_missing" showWords={false} />
+      </p>
+    );
+  }
   const advisories = dep.advisories ?? [];
   if (dep.advisory_source !== "local_database" || advisories.length === 0) return null;
   return (
@@ -235,13 +259,21 @@ export function AdvisorySections({ dep }: { dep: FindingDependency }) {
 
 /** DependencySections are the lockfile and advisory sections of a finding's
  *  detail; nothing at all for a finding that is not a dependency. */
-export function DependencySections({ detail }: { detail: Pick<SecurityFindingDetail, "dependency"> }) {
+export function DependencySections({
+  detail,
+  subject = false,
+}: {
+  detail: Pick<SecurityFindingDetail, "dependency">;
+  /** subject is set for a finding on a host or a container image: it has
+   *  no lockfile in a repository, so the lockfile section is left out. */
+  subject?: boolean;
+}) {
   const dep = detail.dependency;
   if (!dep) return null;
   return (
     <>
-      {dep.location && <LockfileExcerpt loc={dep.location} />}
-      <AdvisorySections dep={dep} />
+      {dep.location && !subject && <LockfileExcerpt loc={dep.location} />}
+      <AdvisorySections dep={dep} subject={subject} />
     </>
   );
 }
@@ -262,6 +294,15 @@ export function SignalLabels({ finding }: { finding: Pick<SecurityFinding, "reac
       ))}
     </span>
   );
+}
+
+/** ReachFix is why a reach tier is unknown, with the way to fix it
+ *  (lib/codeSecurityFixes "reach:"). No code intelligence index reads as
+ *  "code intelligence is off" while it is off, with the switch right here. */
+function ReachFix({ code }: { code: string }) {
+  const ci = useCodeIntelState();
+  const shown = code === "no_codeintel_index" && ci.state === "off" ? "codeintel_off" : code;
+  return <FixActions family="reach" code={shown} className="block text-[11px] text-fg-2" onFixed={ci.reload} />;
 }
 
 /** DependencySignalRows are the drawer's rows for the ranking signals: the
@@ -293,8 +334,18 @@ export function DependencySignalRows({ finding }: { finding: Pick<SecurityFindin
               {reach.level === "not_called" && (
                 <span className="block text-[11px] text-fg-3">
                   No function the advisory lists is linked into this build. Tests, other build tags and other platforms are outside the check.
-                </span>
+                  {[reach.reason, reach.symbol_note, reach.function_note]
+                .filter((c): c is string => !!c)
+                .map((c) => (
+                  <ReachFix key={c} code={c} />
+                ))}
+            </span>
               )}
+              {[reach.reason, reach.symbol_note, reach.function_note]
+                .filter((c): c is string => !!c)
+                .map((c) => (
+                  <ReachFix key={c} code={c} />
+                ))}
             </span>
           }
         />
@@ -305,6 +356,13 @@ export function DependencySignalRows({ finding }: { finding: Pick<SecurityFindin
           value={
             <div className="space-y-1" data-testid="code-security-exploit">
               <SignalLabels finding={{ exploit }} />
+              {(!exploit.kev_available || !exploit.epss_available) && (
+                <FixActions
+                  family="exploit"
+                  code={!exploit.kev_available && !exploit.epss_available ? "unavailable" : !exploit.kev_available ? "kev_unavailable" : "epss_unavailable"}
+                  className="block text-[11px] text-fg-2"
+                />
+              )}
               {exploit.kev_notice && <p className="m-0 text-[11px] text-fg-3">{exploit.kev_notice}</p>}
               {exploit.epss_citation && (
                 <p className="m-0 text-[11px] text-fg-3" data-testid="code-security-epss-citation">

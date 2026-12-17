@@ -18,8 +18,9 @@
 #   scripts/cloudintel/cloudintel-azure.sh down                 delete the RG (typed confirm)
 #
 # HISTORICAL since the Azure exit (2026-10-19, D-775 / D-777): no Azure estate
-# exists and the hosted service runs from deploy/cloud-box on Hetzner
-# (D-838, D-843, D-864; docs/cloud-intelligence.md). Kept as the dated record.
+# exists. The hosted service ran from deploy/cloud-box on Hetzner (D-838,
+# D-843, D-864) and runs on OVH app-0 from deploy/saas-ovh/cloud-app since
+# 2026-11-14 (L-107; docs/cloud-intelligence.md). Kept as the dated record.
 #
 # To UPDATE the image after a code change (roll sbci-api + sbci-worker onto a
 # new tag), use scripts/roll-cloud.sh — this script provisions, it does not

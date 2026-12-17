@@ -65,7 +65,7 @@ func TestDaemonPushNow(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			got := daemonPushNow(context.Background(), srv.URL, "")
+			got := daemonPushNow(context.Background(), daemonTarget{Base: srv.URL})
 			if got.Answered != tc.wantAnswered {
 				t.Fatalf("answered = %v, want %v (%+v)", got.Answered, tc.wantAnswered, got)
 			}
@@ -100,7 +100,7 @@ func TestDaemonPushNow(t *testing.T) {
 		}
 		addr := ln.Addr().String()
 		_ = ln.Close()
-		if got := daemonPushNow(context.Background(), "http://"+addr, ""); got.Answered {
+		if got := daemonPushNow(context.Background(), daemonTarget{Base: "http://" + addr}); got.Answered {
 			t.Fatalf("a closed port answered: %+v", got)
 		}
 	})

@@ -136,6 +136,15 @@ on:
         required: false
         default: ''
         type: string
+      # Lane S1a: also run the opengrep-engines and opengrep-pins jobs (a
+      # real guided Opengrep install and scan on every platform GitHub
+      # hosts, and the online Rekor check of the five pins). They add to
+      # the run; nothing else changes, so a FULL run stays a full run.
+      opengrep_engines:
+        description: 'Also run the Opengrep engine checks (guided install and scan on Linux, macOS and Windows; the online signature check of every pin).'
+        required: false
+        default: false
+        type: boolean
 
 # The run describes itself: release.sh reads the base a narrowed run was
 # narrowed against from this title (cipkgs gate). Every other run keeps the
@@ -1061,6 +1070,66 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # ----------------------------------------------------------------
+  # Opengrep engines (lane S1a). Only on a workflow_dispatch with the
+  # opengrep_engines input ticked:
+  #   gh workflow run ci.yml --ref <branch> -f opengrep_engines=true
+  # opengrep-engines builds observer on each platform GitHub hosts and runs
+  # scripts/ci/opengrep-e2e.sh: the guided install of the pinned Opengrep
+  # (download, keyless signature and sha256 checked, unpacked, notices
+  # placed) and a real scan that must find a planted issue with the
+  # engine verified. opengrep-pins runs scripts/ci/opengrep-pins-verify.sh:
+  # the online cosign check of all five pins against Rekor, compared with
+  # internal/secengine/pins.go. Both download from github.com (about 165 MB
+  # a leg). Neither needs plan nor skips on a gate record; neither is in
+  # scripts/ci/gate-coverage.tsv (no local gate runs these runners).
+  # ----------------------------------------------------------------
+  opengrep-engines:
+    name: opengrep engine ${{ matrix.os }}
+    if: github.event_name == 'workflow_dispatch' && inputs.opengrep_engines
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, macos-15-intel, windows-latest]
+    steps:
+      - name: long paths (Windows)
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: 'go.mod'
+          cache: false # the restore collides with the go.mod toolchain download (D-612)
+
+      - name: guided install and scan
+        shell: bash
+        run: |
+          set -euo pipefail
+          ext=""
+          if [ "$RUNNER_OS" = Windows ]; then ext=.exe; fi
+          go build -o "$RUNNER_TEMP/observer$ext" ./cmd/observer
+          bash scripts/ci/opengrep-e2e.sh "$RUNNER_TEMP/observer$ext" 2.1.0
+
+  opengrep-pins:
+    name: opengrep pins (online signature check)
+    if: github.event_name == 'workflow_dispatch' && inputs.opengrep_engines
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: 'go.mod'
+          cache: false # the restore collides with the go.mod toolchain download (D-612)
+
+      - name: verify the five pins online
+        run: bash scripts/ci/opengrep-pins-verify.sh 2.1.0
+
+  # ----------------------------------------------------------------
   # Omit-tag variants (plan 5.9, risk R1 "stub rot"): every sbo_omit_*
   # tag a build line names, the no_obs alias and each distro's tag set
   # get `go vet ./...` (which type-checks every test file). The four
@@ -1294,8 +1363,8 @@ jobs:
   # SDK suites (review E-91): scripts/ci/sdk.sh, the one owner of the SDK
   # test commands (the ops gate's sdk:* units and npm-release.yml's
   # sdk_pack call it too), runs sdk/python's pytest and sdk/typescript's typecheck and npm
-  # test, sdk/java's mvn test, and sdk/go's gofmt, vet and go test -race, each
-  # against sdk/contract. The plan job's `sdk` output path-
+  # test, sdk/java's and sdk/java-apm's mvn test, and sdk/go's and sdk/go/apm's gofmt,
+  # vet and go test -race, each against sdk/contract. The plan job's `sdk` output path-
   # filters it: a push or PR runs it only when it touches sdk/** or
   # scripts/ci/sdk.sh; a full (dispatch) run always does. One Python and
   # one Node version here; the gate's sdk:* units run the whole version
@@ -1328,7 +1397,9 @@ jobs:
         uses: actions/setup-go@v6
         with:
           go-version-file: sdk/go/go.mod
-          cache-dependency-path: sdk/go/go.sum
+          cache-dependency-path: |
+            sdk/go/go.sum
+            sdk/go/apm/go.sum
       - if: matrix.mode == 'node'
         uses: actions/setup-node@v5
         with:
@@ -1339,6 +1410,8 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.java }}
           cache: maven
-          cache-dependency-path: sdk/java/pom.xml
+          cache-dependency-path: |
+            sdk/java/pom.xml
+            sdk/java-apm/pom.xml
       - name: scripts/ci/sdk.sh ${{ matrix.mode }}
         run: bash scripts/ci/sdk.sh "${{ matrix.mode }}"

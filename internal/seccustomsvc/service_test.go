@@ -70,7 +70,7 @@ func (m *memStore) SecLastDriverRun(_ context.Context, rootHash, driver string, 
 	return last, nil
 }
 
-func (m *memStore) ListSecFindings(_ context.Context, f store.SecFindingFilter) ([]secfinding.Finding, error) {
+func (m *memStore) ListAllSecFindings(_ context.Context, f store.SecFindingFilter) ([]secfinding.Finding, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []secfinding.Finding

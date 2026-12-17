@@ -1,4 +1,4 @@
-//go:build sbo_omit_cloud_intelligence
+//go:build sbo_omit_cloud_intelligence && !sbo_omit_telemetry
 
 package main
 

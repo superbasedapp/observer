@@ -162,6 +162,19 @@ func loadEnrolment(ctx context.Context, q querier) (*Enrolment, error) {
 	return &e, nil
 }
 
+// enrolmentEpoch names the enrolment in force (server, organization, user and
+// enrolment time) for the org push gate's held memory (orgsnapgate.go): a
+// re-enrolment, even to the same organization, starts a full re-ship. ""
+// when the node is not enrolled or the row cannot be read, which is an
+// audience of its own.
+func (s *Store) enrolmentEpoch(ctx context.Context) string {
+	e, err := loadEnrolment(ctx, s.db)
+	if err != nil || e == nil {
+		return ""
+	}
+	return e.OrgServerURL + "\x00" + e.OrgID + "\x00" + e.UserID + "\x00" + e.EnrolledAt
+}
+
 // SetEnrolmentConnection records the connection's display name and online
 // address on the enrolment in force (agent migration 255), only when that
 // enrolment is still for orgID: a connect that lost a race to another

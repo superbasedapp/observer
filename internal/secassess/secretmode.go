@@ -120,6 +120,18 @@ func MaskCapabilityOf(backends []BackendFact, id string, launcherReports bool) M
 	return MaskNoBackend
 }
 
+// RecordCapabilityOf says whether the backend with the given id can build the
+// box inside the recorder's network space (lane A3): false for an empty or
+// unknown id and for a row without the capability.
+func RecordCapabilityOf(backends []BackendFact, id string) bool {
+	for _, b := range backends {
+		if b.ID == id && id != "" {
+			return b.RecordsLoopback
+		}
+	}
+	return false
+}
+
 // SecretModeInput is what the effective mode depends on.
 type SecretModeInput struct {
 	// Configured is the setting.

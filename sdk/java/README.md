@@ -30,7 +30,7 @@ mvn -q -f /path/to/sdk/java install -DskipTests
 <dependency>
   <groupId>app.superbased</groupId>
   <artifactId>superbased-sdk</artifactId>
-  <version>0.5.0</version>
+  <version>0.6.0</version>
 </dependency>
 ```
 
@@ -206,7 +206,13 @@ plan detail when the plan is why.
 `maxContentChars` (8000), a `mask((value, key) -> ...)` hook and a
 `shouldExport(span -> ...)` hook apply to the exported copy of every span;
 `sampleRate` (or `SUPERBASED_SAMPLE_RATE`, `OTEL_TRACES_SAMPLER[_ARG]`)
-samples by trace id with the same rule as the other SDKs.
+samples by trace id with the same rule as the other SDKs. With
+`captureContent(false)` span errors go without their text too: an exception
+keeps its class name, the stack trace keeps that name and the frames, an
+ERROR status's description becomes the type (even one your code set), and
+attributes holding error text, such as `error.message`, are dropped
+([details](https://superbased.app/docs/sdk/java)). `mask` never sees
+exception text.
 
 ## Where `admit()` checks: the admission route
 
@@ -229,6 +235,17 @@ key, and `init()` throws with the next step. The route is logged once
 (`superbased: admission route in-sdk (sdk_file)`, then ` - policy v12` once a
 policy applies) and stamped on every verdict span (`sbo.admission.route`,
 `sbo.admission.route_source`, `sbo.admission.policy_version`).
+
+A machine whose Observer serves no admission check (started with
+`--no-dashboard`, or not running) is found out when `init()` asks the machine:
+it logs once `superbased: admission route edge asks this machine, but ...`
+with the fix, and while nothing answers there the `edge` route, and the
+machine half of `both`, makes no call. The verdict is allowed (denied with fail-closed),
+`degraded` is `admission-unavailable`, with no HTTP status, and the reason
+says why. Start Observer with its dashboard (`observer start`): `admit()`
+asks the machine again in the background, at most every 30 seconds and never
+on the call's path, and uses its check once it answers, so the app needs no
+restart. Or use the `org` route with an SDK key.
 
 `setup` binds the key it mints to your app, and writes `admission_route=in-sdk`,
 the organization's key pin (`policy_key_pin=`), its id (`org_id=`) and the app
@@ -336,11 +353,65 @@ out), `bad_request` (an environment name a command cannot take) and
 only sent in the `Authorization` header and never appears in an exception or
 in `toString()`.
 
+## Logs, exceptions and runtime metrics
+
+The SDK can also send your app's log records, its uncaught exceptions and a
+small set of JVM metrics. All three are off until you turn them on. They go
+only to your organization's gateway, never to the Observer on your machine.
+
+```java
+Superbased.init(InitOptions.builder()
+    .logs("trace")        // off (default), errors, trace or all
+    .metrics("runtime")   // needs superbased-sdk-apm
+    .build());
+```
+
+Or without code: `SUPERBASED_LOGS=trace` and `SUPERBASED_METRICS=runtime`.
+
+- Logs from `java.util.logging` need nothing extra. The SDK adds one handler
+  to the root logger. Your own handlers keep working, and the SDK never
+  changes a logger's level.
+- Logback and Log4j2 need the add-on `app.superbased:superbased-sdk-apm`
+  (see `../java-apm/README.md`). With it on the classpath, the SDK adds an
+  appender named `superbased` to the root logger of the one you use. You
+  write no appender configuration.
+- Uncaught exceptions are recorded in every mode except `off`. The SDK
+  installs a default uncaught exception handler and calls the one that was
+  there before. The JVM still prints and exits as it would without the SDK.
+- Runtime metrics (CPU, memory, GC, threads) also need the add-on. Without
+  it, `diagnostics()` says `addon_missing` and the SDK writes one note.
+
+The other settings: `logLevel`, `logRate` (records per minute, default 100,
+bursts to twice that, a fifth of the burst kept for ERROR and above),
+`logBodyMaxChars` (default 4096), `logAttributes` (send MDC fields, default
+off) and `metricsInterval` (default 60 s). `captureContent(false)` and `mask`
+apply to log messages and exception messages too. `captureContent(false)`
+drops the message, the exception message and every MDC field (even with
+`logAttributes`), and sends the stack trace without messages: each exception
+line, causes and suppressed exceptions included, keeps only its class name,
+and the frames stay, so errors group the same way. The SDK never sends its
+own log lines or OpenTelemetry's, so a failed export cannot loop.
+
+If you route `java.util.logging` into Logback or Log4j2 (a JUL-to-SLF4J
+bridge, say), a record can arrive twice: once from each side. Keep one.
+
+Full reference, shared by every SDK:
+[superbased.app/docs/sdk/logs-and-metrics](https://superbased.app/docs/sdk/logs-and-metrics)
+(source `docs/sdk/logs-and-metrics.md`).
+
 ## Build and test
 
 ```bash
 mvn -B test
 ```
+
+`CollectorCasesTest` runs the Java sections of
+`../contract/collector-cases.json` and fails when one has no runner.
+`InstallWeightTest` checks the runtime jars against the core's allow-list
+and size cap in the same file. To build the add-on too, install the core
+first (`mvn -B install -DskipTests`), then run `mvn -B test` in
+`../java-apm`. CI builds both in one Maven reactor (`scripts/ci/sdk.sh java`).
+
 
 `BehaviourCasesTest` runs every section of
 `../contract/sdk-behaviour-cases.json` (one parameterized test per section,
@@ -351,6 +422,24 @@ attribute-key list; `ApiTest` covers the rest. The contract directory is
 `-Dsuperbased.contract.dir=<repo>/sdk/contract`.
 
 ## Changelog
+
+### 0.6.0
+
+- Span errors with content off. With `captureContent(false)`, exported spans
+  no longer carry error text, an instrumentation's spans included. An
+  `exception` event keeps `exception.type` and `exception.escaped` and loses
+  `exception.message`; the stack trace keeps the class name and the frames.
+  An ERROR status's description becomes the exception's type (else
+  `error.type`, else empty), and that includes a description your own code
+  set. Attributes holding error text, such as `error.message`, are dropped.
+  An experiment item's error is posted as the exception's simple class
+  name; `result.items()` keeps the message. If you read status descriptions
+  from exported spans with content off, expect the type where the message
+  was. With content on nothing changes.
+- Logs, uncaught exceptions and runtime metrics (above), off by default.
+  `java.util.logging` is built in. Logback, Log4j2 and runtime metrics come
+  from the new add-on `app.superbased:superbased-sdk-apm` (`../java-apm`).
+  The core's runtime jars do not change.
 
 ### 0.2.0 (not yet published)
 

@@ -363,15 +363,15 @@ func fetchOSFeedArtifact(ctx context.Context, dir string, ent content.Entry, kee
 			return kept, none, nil
 		}
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // G703: the OS feed directory of the store in Observer's own data folder
 		return "", none, err
 	}
-	tmp, err := os.CreateTemp(dir, ".part-*")
+	tmp, err := os.CreateTemp(dir, ".part-*") //nolint:gosec // G703: the OS feed directory of the store in Observer's own data folder
 	if err != nil {
 		return "", none, err
 	}
 	name := tmp.Name()
-	drop := func() { _ = os.Remove(name) }
+	drop := func() { _ = os.Remove(name) } //nolint:gosec // G703: a temporary file os.CreateTemp made in the OS feed directory of Observer's own data folder
 	ferr := depsOSVFeed().StreamFeedArtifact(ctx, string(osvOSKind), ent.Name, ent.SizeBytes, tmp)
 	if cerr := tmp.Close(); ferr == nil {
 		ferr = cerr
@@ -386,7 +386,7 @@ func fetchOSFeedArtifact(ctx context.Context, dir string, ent content.Entry, kee
 	if !keep {
 		return name, drop, nil
 	}
-	if err := os.Rename(name, kept); err != nil {
+	if err := os.Rename(name, kept); err != nil { //nolint:gosec // G703: both in the OS feed directory of Observer's own data folder; kept's name is a signed manifest entry checked above to hold no separator
 		drop()
 		return "", none, err
 	}
@@ -396,7 +396,7 @@ func fetchOSFeedArtifact(ctx context.Context, dir string, ent content.Entry, kee
 // checkOSFile checks a file's exact size and sha256 against its signed
 // entry.
 func checkOSFile(path string, ent content.Entry) error {
-	fi, err := os.Lstat(path)
+	fi, err := os.Lstat(path) //nolint:gosec // G703: a file of the OS feed directory in Observer's own data folder, or a temporary file made there
 	if err != nil {
 		return err
 	}
@@ -489,7 +489,10 @@ func (e *depsScanEnv) installOSRelease(ctx context.Context, set osvOSSet, r osvd
 	if delta != nil {
 		rec.DeltaSHA256 = strings.ToLower(delta.SHA256)
 	}
-	if _, ok := e.db.OSInstalled(r); ok {
+	// A release marked to be downloaded again (osvdb.MarkRedownload, the
+	// "Download again" action for a database with unreadable records) is
+	// rebuilt from the set even when its signed bytes are unchanged.
+	if _, ok := e.db.OSInstalled(r); ok && !e.db.OSRedownload(r) {
 		if prev, ok := readOSInstalledRecord(e.db, r); ok && prev.BaseSHA256 == rec.BaseSHA256 && prev.DeltaSHA256 == rec.DeltaSHA256 && prev.Source == rec.Source {
 			if err := writeOSInstalledRecord(e.db, r, rec); err != nil {
 				return false, osReasonFeedUnavailable
@@ -504,7 +507,7 @@ func (e *depsScanEnv) installOSRelease(ctx context.Context, set osvOSSet, r osvd
 		return false, osReasonFeedUnavailable
 	}
 	if _, err := e.db.InstallOS(r, tmp, osvdb.OSInstall{IssuedAt: set.m.IssuedAt, Source: set.source}, now); err != nil {
-		_ = os.Remove(tmp)
+		_ = os.Remove(tmp) //nolint:gosec // G703: a temporary file os.CreateTemp made in the OS feed directory of Observer's own data folder
 		e.logger.Warn("security: an OS release database could not be installed; the installed one stays", "release", r.Artifact, "err", err)
 		return false, osReasonFeedUnavailable
 	}
@@ -519,7 +522,7 @@ func (e *depsScanEnv) installOSRelease(ctx context.Context, set osvOSSet, r osvd
 // link, a copy where refused).
 func (e *depsScanEnv) buildOSExport(ctx context.Context, set osvOSSet, base content.Entry, delta *content.Entry) (string, error) {
 	dir := e.db.OSFeedDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // G703: the OS feed directory of the store in Observer's own data folder
 		return "", err
 	}
 	bp, bclean, err := set.artifact(ctx, base, true)
@@ -527,28 +530,28 @@ func (e *depsScanEnv) buildOSExport(ctx context.Context, set osvOSSet, base cont
 		return "", fmt.Errorf("%s: %w", base.Name, err)
 	}
 	defer bclean()
-	tmp, err := os.CreateTemp(dir, ".install-*")
+	tmp, err := os.CreateTemp(dir, ".install-*") //nolint:gosec // G703: the OS feed directory of the store in Observer's own data folder
 	if err != nil {
 		return "", err
 	}
 	name := tmp.Name()
 	_ = tmp.Close()
 	if delta == nil {
-		_ = os.Remove(name)
+		_ = os.Remove(name) //nolint:gosec // G703: a temporary file os.CreateTemp made in the OS feed directory of Observer's own data folder
 		if err := osLinkOrCopy(bp, name); err != nil {
-			_ = os.Remove(name)
+			_ = os.Remove(name) //nolint:gosec // G703: a temporary file os.CreateTemp made in the OS feed directory of Observer's own data folder
 			return "", err
 		}
 		return name, nil
 	}
 	dp, dclean, err := set.artifact(ctx, *delta, false)
 	if err != nil {
-		_ = os.Remove(name)
+		_ = os.Remove(name) //nolint:gosec // G703: a temporary file os.CreateTemp made in the OS feed directory of Observer's own data folder
 		return "", fmt.Errorf("%s: %w", delta.Name, err)
 	}
 	defer dclean()
 	if err := mergeOSExport(bp, dp, *delta, name); err != nil {
-		_ = os.Remove(name)
+		_ = os.Remove(name) //nolint:gosec // G703: a temporary file os.CreateTemp made in the OS feed directory of Observer's own data folder
 		return "", err
 	}
 	return name, nil
@@ -591,7 +594,7 @@ func mergeOSExport(basePath, deltaPath string, de content.Entry, out string) err
 // osLinkOrCopy puts src at dst: a hard link, or a copy where the
 // filesystem refuses one.
 func osLinkOrCopy(src, dst string) error {
-	if err := os.Link(src, dst); err == nil {
+	if err := os.Link(src, dst); err == nil { //nolint:gosec // G703: a file of the store or the content channel linked to a temporary file of the OS feed directory, both in Observer's own data folder
 		return nil
 	}
 	in, err := os.Open(src) //nolint:gosec // G304: a file of the store or the content channel

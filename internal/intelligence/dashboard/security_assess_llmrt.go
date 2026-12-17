@@ -418,6 +418,10 @@ func (s *Server) securityAssessLLMRTLaunchRoute(w http.ResponseWriter, r *http.R
 		s.securityAssessBoxLaunch(w, r, k, body)
 		return true
 	}
+	if k.APITest() {
+		s.securityAssessAPITestLaunch(w, r, k, body)
+		return true
+	}
 	s.securityAssessLLMRTLaunch(w, r, k, body)
 	return true
 }
@@ -553,6 +557,9 @@ func (s *Server) securityAssessLaunchHeld(r *http.Request, body []byte) heldExtr
 	}
 	if kind.Box() {
 		return s.securityAssessBoxHeld(r, b)
+	}
+	if kind.APITest() {
+		return s.securityAssessAPITestHeld(r, b)
 	}
 	chk, refuse := s.securityAssessLLMRTCheck(r.Context(), b)
 	if refuse != nil {

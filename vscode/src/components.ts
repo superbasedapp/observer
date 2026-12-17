@@ -46,7 +46,7 @@ export function createComponentGate(daemon: DaemonManager): ComponentGate {
 
   const refresh = async (): Promise<void> => {
     if (disposed) return;
-    if (daemon.getState().status === 'idle') {
+    if (!daemon.servesDashboard()) {
       await apply(undefined);
       return;
     }

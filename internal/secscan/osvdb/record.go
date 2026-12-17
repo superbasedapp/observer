@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -51,8 +52,11 @@ type RecordReader struct {
 // was read from.
 type cachedExport struct {
 	r       *zip.Reader
+	ra      *reopenReaderAt
 	modTime time.Time
 	size    int64
+	// names is the by-package index (packageindex.go), built on first use.
+	names map[string][]string
 }
 
 // NewRecordReader returns a reader over the store's installed exports.
@@ -73,14 +77,25 @@ func (rr *RecordReader) Record(eco, id string) ([]byte, error) {
 	if !ValidID(id) {
 		return nil, ErrRecordNotFound
 	}
-	installed, err := rr.store.Installed()
-	if err != nil {
-		return nil, fmt.Errorf("osvdb.RecordReader: %w", err)
+	var path string
+	if r, ok := osReleaseForEcosystem(eco); ok {
+		// An OS package finding (a host or a container image): its records
+		// are in the release's own stripped export.
+		if _, ok := rr.store.OSInstalled(r); !ok {
+			return nil, ErrEcosystemNotInstalled
+		}
+		path = rr.store.OSZipPath(r)
+	} else {
+		installed, err := rr.store.Installed()
+		if err != nil {
+			return nil, fmt.Errorf("osvdb.RecordReader: %w", err)
+		}
+		if _, ok := installed[eco]; !ok {
+			return nil, ErrEcosystemNotInstalled
+		}
+		path = rr.store.zipPath("osv-scalibr", eco)
 	}
-	if _, ok := installed[eco]; !ok {
-		return nil, ErrEcosystemNotInstalled
-	}
-	zr, err := rr.export(eco)
+	zr, err := rr.export(eco, path)
 	if err != nil {
 		return nil, err
 	}
@@ -105,10 +120,21 @@ func (rr *RecordReader) Record(eco, id string) ([]byte, error) {
 	return b, nil
 }
 
-// export returns the ecosystem's cached zip directory, re-reading it when
-// the file changed.
-func (rr *RecordReader) export(eco string) (*zip.Reader, error) {
-	path := rr.store.zipPath("osv-scalibr", eco)
+// osReleaseForEcosystem returns the OS release whose stripped export
+// holds the records of an OS package finding's ecosystem ("Debian:12",
+// "Ubuntu:24.04:LTS", "Red Hat:enterprise_linux:9").
+func osReleaseForEcosystem(eco string) (OSRelease, bool) {
+	for _, r := range OSReleases {
+		if r.Ecosystem == eco || strings.TrimRight(r.Ecosystem, ":") == eco || r.Keep(eco) {
+			return r, true
+		}
+	}
+	return OSRelease{}, false
+}
+
+// export returns the cached zip directory of the export at path (eco's),
+// re-reading it when the file changed.
+func (rr *RecordReader) export(eco, path string) (*zip.Reader, error) {
 	st, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, ErrEcosystemNotInstalled
@@ -136,7 +162,7 @@ func (rr *RecordReader) export(eco string) (*zip.Reader, error) {
 	if err != nil {
 		return nil, fmt.Errorf("osvdb.RecordReader: %w", err)
 	}
-	rr.zips[eco] = &cachedExport{r: zr, modTime: st.ModTime(), size: st.Size()}
+	rr.zips[eco] = &cachedExport{r: zr, ra: ra, modTime: st.ModTime(), size: st.Size()}
 	return zr, nil
 }
 

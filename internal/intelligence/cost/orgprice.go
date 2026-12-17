@@ -77,6 +77,18 @@ type OrgPrice struct {
 	// from its EffectiveFrom on (the seed, else nothing, before it) when it
 	// is dated - see composeOrgRows.
 	History []OrgPrice
+
+	// FromPriceList marks a row that came from the public price list rather
+	// than from the organization's own pricing: a row of the standalone public
+	// feed, or an org document row its server marked as one the org's
+	// price-list feed imported (wire source "feed"). Such a row yields to the
+	// developer's own [intelligence.pricing] row for its model on EVERY node,
+	// including a managed one where the org's own rows are authoritative
+	// (lane L-495: a customer's own price always wins over the price list).
+	// The zero value is "the organization's own row", which is how a row from
+	// a server that does not mark them reads, so such a document composes
+	// exactly as it did before.
+	FromPriceList bool
 }
 
 // OrgPriceSet marks which fields of an [OrgPrice] the source actually quoted.
@@ -409,6 +421,7 @@ func composeOrgRows(t *Table, doc *OrgRows, localKeys map[string]bool, at time.T
 	}
 
 	apply := map[string]Pricing{}
+	listOwned := map[string]bool{}
 	keys := make([]string, 0, len(effective))
 	for key := range effective {
 		keys = append(keys, key)
@@ -416,12 +429,12 @@ func composeOrgRows(t *Table, doc *OrgRows, localKeys map[string]bool, at time.T
 	sort.Strings(keys)
 	for _, key := range keys {
 		p := effective[key]
-		// On an individual node the developer's explicit override wins, so
-		// the org's row is not applied at all for that key — and, crucially,
-		// the key is not marked org-owned either. Reporting it as "org" while
-		// serving the developer's number would be the surface lying about
-		// whose rate is in force.
-		if !doc.Authoritative && localKeys[key] {
+		// Where the developer's own row wins (orgRowYields), the org's row is
+		// not applied at all for that key — and, crucially, the key is not
+		// marked org-owned either. Reporting it as "org" while serving the
+		// developer's number would be the surface lying about whose rate is in
+		// force.
+		if orgRowYields(doc.Authoritative, p.FromPriceList, localKeys[key]) {
 			continue
 		}
 		// A row that carries a price HISTORY prices every instant from the
@@ -433,6 +446,9 @@ func composeOrgRows(t *Table, doc *OrgRows, localKeys map[string]bool, at time.T
 		// UNDATED row ("since forever") is applied flat across all of history
 		// (review finding 1 on PRICE-REPRICE-1: a single dated org row used to
 		// reach back before its own date, at capture and on a re-price).
+		if p.FromPriceList {
+			listOwned[key] = true
+		}
 		tl, hw := orgTimeline(t, key, historyOf(p, dated[key]))
 		warnings = append(warnings, hw...)
 		if tl != nil {
@@ -453,8 +469,40 @@ func composeOrgRows(t *Table, doc *OrgRows, localKeys map[string]bool, at time.T
 		orgOwned[key] = true
 	}
 	t.Merge(apply)
+	t.markPriceList(listOwned)
 	sort.Strings(warnings)
 	return orgOwned, timelines, warnings
+}
+
+// orgYieldRule is one row of the table that decides whether a document's row
+// yields to the developer's own row for the same model.
+type orgYieldRule struct {
+	name  string
+	match func(authoritative, fromPriceList, local bool) bool
+	yield bool
+}
+
+// orgYieldRules is walked top-down; the first row that matches decides. The
+// order is the precedence of lane L-495: built-in prices, then the price list,
+// then the developer's own, then the organization's own where it is
+// authoritative (a managed node holding enforce.budget) - and below the
+// developer's own everywhere else.
+var orgYieldRules = []orgYieldRule{
+	{"the developer has no row of their own for this model", func(_, _, local bool) bool { return !local }, false},
+	{"a price-list row always yields to the developer's own", func(_, fromPriceList, _ bool) bool { return fromPriceList }, true},
+	{"on an individual node the developer's own row wins", func(authoritative, _, _ bool) bool { return !authoritative }, true},
+	{"on an authoritative node the organization's own row wins", func(_, _, _ bool) bool { return true }, false},
+}
+
+// orgRowYields reports whether a document row is left out because the
+// developer's own row for the same model wins (orgYieldRules).
+func orgRowYields(authoritative, fromPriceList, local bool) bool {
+	for _, r := range orgYieldRules {
+		if r.match(authoritative, fromPriceList, local) {
+			return r.yield
+		}
+	}
+	return false
 }
 
 // historyOf is the dated statement a document makes about one model: the

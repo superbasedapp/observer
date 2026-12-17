@@ -2,7 +2,6 @@ package dashboard
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,10 +52,8 @@ func TestUnknownAPIPathIsJSON404(t *testing.T) {
 		t.Errorf("GET /api/n7-get-only: code=%d, want 200 from the mounted route", rr.Code)
 	}
 	for _, p := range []string{"/", "/settings", "/sessions/abc", "/apps"} {
-		rr := do(http.MethodGet, p)
-		body, _ := io.ReadAll(rr.Body)
-		if rr.Code != http.StatusOK || !strings.Contains(string(body), `<div id="root">`) {
-			t.Errorf("GET %s: code=%d, want the SPA shell", p, rr.Code)
-		}
+		// The SPA shell, or in a build without the web app the no-web-app
+		// page (headless phase 2).
+		wantRootPage(t, p, do(http.MethodGet, p))
 	}
 }

@@ -44,6 +44,12 @@ func ConfirmBlockLine(av ActionVerdict, sessionID string) string {
 		// No grant covers a rule that asks on every use (R-168, lane
 		// cli-2), so no approve command is offered: the developer does
 		// the thing themselves.
+		if !policy.DashboardInBuild() {
+			return fmt.Sprintf(
+				"observer: %s asks you before each launch an agent starts, and this tool cannot ask you, so %s was blocked. No approval covers it: the developer (not the agent) starts the run themselves, with `observer launch` in their own terminal.",
+				rule, what,
+			)
+		}
 		return fmt.Sprintf(
 			"observer: %s asks you before each launch an agent starts, and this tool cannot ask you, so %s was blocked. No approval covers it: the developer (not the agent) starts the run themselves, from the Observer dashboard's New Terminal or with `observer launch` in their own terminal.",
 			rule, what,

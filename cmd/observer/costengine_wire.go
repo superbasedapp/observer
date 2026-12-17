@@ -131,64 +131,68 @@ func orgPricingLoader(ctx context.Context, cfg config.Config, database *sql.DB, 
 			return cost.OrgRows{}, false
 		}
 
+		var fromOrg bool
 		if enr != nil {
-			// ENROLLED (individual or managed): prices arrive through the org
-			// rail ONLY, under the tenancy gate ([guard.budget].from_org via
-			// orgpricing.Mode). The public feed is never consulted for an
-			// enrolled node (orgpricing.FeedApplies, §C.3/D8). A node that
-			// declined its org's rates (from_org=false) prices at seed+local,
-			// NOT at a public list - the feed is the standalone case only.
-			fromOrg, authoritative := orgpricing.Mode(cfg.Guard.Budget, budgetEnforcementGranted(ctx, cfg, database, logger))
-			if !fromOrg {
-				return cost.OrgRows{}, false
+			// ENROLLED and taking its org's prices ([guard.budget].from_org via
+			// orgpricing.Mode): prices arrive through the org rail ONLY; the
+			// public feed is not consulted (orgpricing.FeedApplies, §C.3/D8).
+			var authoritative bool
+			fromOrg, authoritative = orgpricing.Mode(cfg.Guard.Budget, budgetEnforcementGranted(ctx, cfg, database, logger))
+			if fromOrg {
+				return enrolledOrgRows(ctx, st, authoritative, logger)
 			}
-			cached, err := st.LoadOrgPricing(ctx)
-			if err != nil {
-				if logger != nil {
-					logger.Warn("org pricing: stored document unreadable; pricing from the seed table", "err", err)
-				}
-				return cost.OrgRows{}, false
-			}
-			if !cached.Have {
-				return cost.OrgRows{}, false
-			}
-			// The row is a durable copy of one enrollment epoch. A stale or
-			// legacy unbound row may remain on disk after an external
-			// re-enrollment; it cannot seed the live table until the pricing
-			// client fetches and verifies a document for the current epoch.
-			identity, active, ierr := orgclient.CurrentBudgetIdentity(ctx, st)
-			if ierr != nil || !active || cached.Binding == "" || cached.Binding != identity.Binding {
-				if logger != nil && ierr != nil {
-					logger.Warn("pricing: current enrollment identity unavailable; stored org document ignored", "err", ierr)
-				}
-				return cost.OrgRows{}, false
-			}
-			if verr := orgclient.VerifyPersistedPricing(ctx, st, cached); verr != nil {
-				if logger != nil {
-					logger.Warn("pricing: stored org document failed current enrollment/signature verification; pricing from the seed table", "err", verr)
-				}
-				return cost.OrgRows{}, false
-			}
-			return cost.OrgRows{
-				Rows:          orgPriceRowsOf(cached.Body.Rows),
-				Version:       cached.Body.Version,
-				Authoritative: authoritative,
-				Binding:       cached.Binding,
-				Witness:       pricingDocumentWitness(cached.Witness),
-			}, true
 		}
 
-		// STANDALONE (not enrolled): only the PUBLIC feed may apply, and only
-		// because this node has no org rail to take prices from
-		// (orgpricing.FeedApplies - trivially true here, kept to document the
-		// ruling at the composition site). A node that LEFT its org has already
-		// had its org_pricing_cache cleared by DeleteEnrolment, so no stale org
-		// document ever reaches here.
-		if !orgpricing.FeedApplies(enr != nil) {
+		// The PUBLIC feed: a standalone node, or an individual node that
+		// declined its org's prices (orgpricing.FeedApplies, lane L-495; a
+		// managed node keeps its one source). A node that LEFT its org has
+		// already had its org_pricing_cache cleared by DeleteEnrolment, so no
+		// stale org document ever reaches here.
+		if !orgpricing.FeedApplies(orgpricing.FeedNode{Enrolled: enr != nil, Managed: enr.IsManaged(), FromOrg: fromOrg}) {
 			return cost.OrgRows{}, false
 		}
 		return feedOrgRows(ctx, st, logger)
 	}
+}
+
+// enrolledOrgRows composes the org rail's persisted, verified document into
+// the engine's org-rows input, for an enrolled node that takes its org's
+// prices. Every failure leaves the engine on seed + local (ok=false).
+func enrolledOrgRows(ctx context.Context, st *store.Store, authoritative bool, logger *slog.Logger) (cost.OrgRows, bool) {
+	cached, err := st.LoadOrgPricing(ctx)
+	if err != nil {
+		if logger != nil {
+			logger.Warn("org pricing: stored document unreadable; pricing from the seed table", "err", err)
+		}
+		return cost.OrgRows{}, false
+	}
+	if !cached.Have {
+		return cost.OrgRows{}, false
+	}
+	// The row is a durable copy of one enrollment epoch. A stale or
+	// legacy unbound row may remain on disk after an external
+	// re-enrollment; it cannot seed the live table until the pricing
+	// client fetches and verifies a document for the current epoch.
+	identity, active, ierr := orgclient.CurrentBudgetIdentity(ctx, st)
+	if ierr != nil || !active || cached.Binding == "" || cached.Binding != identity.Binding {
+		if logger != nil && ierr != nil {
+			logger.Warn("pricing: current enrollment identity unavailable; stored org document ignored", "err", ierr)
+		}
+		return cost.OrgRows{}, false
+	}
+	if verr := orgclient.VerifyPersistedPricing(ctx, st, cached); verr != nil {
+		if logger != nil {
+			logger.Warn("pricing: stored org document failed current enrollment/signature verification; pricing from the seed table", "err", verr)
+		}
+		return cost.OrgRows{}, false
+	}
+	return cost.OrgRows{
+		Rows:          orgPriceRowsOf(cached.Body.Rows),
+		Version:       cached.Body.Version,
+		Authoritative: authoritative,
+		Binding:       cached.Binding,
+		Witness:       pricingDocumentWitness(cached.Witness),
+	}, true
 }
 
 // pricingDocumentWitness converts the storage-owned witness into the neutral

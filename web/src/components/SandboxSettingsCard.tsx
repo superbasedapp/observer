@@ -17,6 +17,7 @@ import {
   type ComboOption,
 } from "@/components/primitives";
 import { Summary } from "@/components/Summary";
+import { HashTarget } from "@/components/HashTarget";
 import { SandboxOCIPanel, type SandboxOCIConfig } from "@/components/SandboxOCIPanel";
 import { SandboxOCITools } from "@/components/SandboxOCITools";
 import { SandboxContentCard } from "@/components/SandboxContentCard";
@@ -81,7 +82,7 @@ import { Link } from "react-router-dom";
 import { SandboxModuleOffCard } from "@/components/SandboxModuleOffCard";
 import { SandboxReturnsPanel } from "@/components/SandboxReturnsPanel";
 import { COMPONENTS_SETTINGS_PATH, backendState, classLabel, gatewayModeLabel, offerNotes } from "@/lib/sandboxIsolation";
-import { TERMINALS_SANDBOX_BACKENDS_HASH } from "@/lib/nodePageTabs";
+import { TERMINALS_SANDBOX_BACKENDS_HASH, TERMINALS_SANDBOX_NETWORK_HASH } from "@/lib/nodePageTabs";
 import type { SandboxAvailability, SandboxBackendAvail, SandboxOrgSettings } from "@/lib/types";
 
 // Sandbox home / network modes: the mode name on the first line (what the
@@ -221,6 +222,17 @@ export type TerminalSandboxConfig = {
 // SandboxSetupConfig is [terminal.sandbox.setup]. Local-only: an
 // organization can never turn it on.
 export type SandboxSetupConfig = { allow_elevated: boolean };
+
+// ScrollToAnchor brings the element whose id is the page address's hash into view
+// once, when it mounts: the page scrolls to an in-page anchor before this lazily
+// loaded card exists, so a field inside it scrolls itself.
+function ScrollToAnchor({ hash }: { hash: string }) {
+  useEffect(() => {
+    if (typeof window === "undefined" || window.location.hash !== hash) return;
+    document.getElementById(hash.slice(1))?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [hash]);
+  return null;
+}
 
 // SandboxSetupElevatedToggle edits [terminal.sandbox.setup].allow_elevated
 // (decision P-250, default off; the Settings control P-254 asked for).
@@ -1399,7 +1411,8 @@ export function SandboxSettingsCard() {
             )}
 
             <div className="grid gap-3 md:grid-cols-2">
-              <div className="space-y-1">
+              <div id={TERMINALS_SANDBOX_NETWORK_HASH.slice(1)} className="scroll-mt-6 space-y-1">
+                <ScrollToAnchor hash={TERMINALS_SANDBOX_NETWORK_HASH} />
                 <span id="sandbox-network-label" className="block font-medium text-fg-1">Network</span>
                 <ComboChip
                   label="Network"
@@ -1534,6 +1547,8 @@ export function SandboxSettingsCard() {
               onChange={(v) => update("egress_allow_cidrs", v)}
             />
 
+            {/* The Code security "Try this upgrade" fix links here (lib/codeSecurityFixes). */}
+            <HashTarget id="sandbox-egress-hosts">
             <SandboxListField
               label="Hosts a sandboxed agent may reach (internet mode)"
               hint="Restrictive: when set, the egress gateway lets a sandboxed agent reach only these hosts (one per line; *.example.com for every name below it), on ports 443 and 80, beside the model proxy. Empty keeps the internet mode as it is. Your organization's list, when it pins one, narrows yours."
@@ -1542,6 +1557,7 @@ export function SandboxSettingsCard() {
               orgSet={pinned.has("egress_allow_hosts")}
               onChange={(v) => update("egress_allow_hosts", v)}
             />
+            </HashTarget>
 
             <SandboxListField
               label="Extra variables a sandboxed agent may receive"

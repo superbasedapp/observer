@@ -4,10 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/secassess/standards"
 )
 
 // Validator row V15: the findings a developer can import are derived by
@@ -32,10 +33,19 @@ type DeriveOptions struct {
 	MinBand Band
 	// Cap is the most results imported, highest band first; 0 means no cap.
 	Cap int
+	// LLMEdition is the OWASP LLM Top 10 edition the run's AI categories are
+	// numbered by ("" reads as 2025). A threat's category id means a different
+	// risk in each edition, so a rule id made under another edition than 2025
+	// carries the year ("llm03-2026"); an id made under 2025 stays as it was
+	// ("llm03"), which keeps every earlier derivation and import intact.
+	LLMEdition string
 	// Dedup puts no run id in the rule id and fingerprints the content, so
 	// the store's own upsert collapses a re-run. Off, every run stands
 	// alone and the run id is in the rule id.
 	Dedup bool
+	// Maker is who made the run (Kind.Maker): it decides whose words a finding's
+	// title is built from (derive_words.go). The zero value reads as an agent.
+	Maker Maker
 }
 
 // DerivedResult is one result of the derivation.
@@ -48,6 +58,10 @@ type DerivedResult struct {
 	Band        Band   `json:"band"`
 	Score       int    `json:"score"`
 	Fingerprint string `json:"fingerprint"`
+	// FingerprintName is the partial-fingerprint name the result carries
+	// Fingerprint under: with it the import's local key can be predicted
+	// (secassessclose.LocalKeyFor) from the same inputs the import uses.
+	FingerprintName string `json:"fingerprint_name,omitempty"`
 	// Source is the id of the threat or finding the result comes from.
 	Source string `json:"source"`
 }
@@ -103,8 +117,8 @@ type candidate struct {
 	band   Band
 	score  int
 	ref    Ref
-	// what is the Observer-worded phrase for the message.
-	what string
+	// words is the title of the finding, in Observer's own words (derive_words.go).
+	words string
 }
 
 // bestRef returns the first reference that names an existing place,
@@ -151,9 +165,14 @@ func allUnchecked(refs []Ref) bool {
 
 // tmSuffix is the rule suffix of a threat: its first CWE, else the framework
 // category. It is never the agent's own id.
-func tmSuffix(t Threat) string {
+func tmSuffix(t Threat, edition string) string {
 	if len(t.CWE) > 0 {
 		return strings.ToLower(t.CWE[0])
+	}
+	if t.Framework == FrameworkOWASPLLM {
+		if ed := standards.ResolveLLMEdition(edition); ed != standards.DefaultLLMEdition {
+			return strings.ToLower(t.Category) + "-" + ed
+		}
 	}
 	if t.Framework == FrameworkSTRIDE {
 		if c, ok := StrideCategoryByID(t.Category); ok {
@@ -180,12 +199,12 @@ func levelOfBand(b Band) string { return levelFor(string(b)) }
 
 // candidates collects the importable candidates of a result and counts those
 // without a location.
-func candidates(res Result, minBand Band, ex *Excluded) (cands []candidate, considered int) {
+func candidates(res Result, minBand Band, ex *Excluded, edition string, maker Maker) (cands []candidate, considered int) {
 	floor := BandRank(minBand)
 	if floor == 0 {
 		floor = BandRank(BandLow)
 	}
-	add := func(src, suffix string, band Band, score int, refs []Ref, what string) {
+	add := func(src, suffix string, band Band, score int, refs []Ref, words func(Ref) string) {
 		considered++
 		ref, ok := bestRef(refs)
 		switch {
@@ -196,19 +215,19 @@ func candidates(res Result, minBand Band, ex *Excluded) (cands []candidate, cons
 		case !ok:
 			ex.NoLocation++
 		default:
-			cands = append(cands, candidate{order: len(cands), source: src, suffix: suffix, band: band, score: score, ref: ref, what: what})
+			cands = append(cands, candidate{order: len(cands), source: src, suffix: suffix, band: band, score: score, ref: ref, words: words(ref)})
 		}
 	}
 	if res.TM != nil {
 		for _, t := range res.TM.Threats {
 			for _, m := range t.Missing {
-				add(t.ID, tmSuffix(t), t.Band, t.Score, m.Refs, "a missing mitigation")
+				add(t.ID, tmSuffix(t, edition), t.Band, t.Score, m.Refs, func(r Ref) string { return tmWords(t, r) })
 			}
 		}
 	}
 	if res.PT != nil {
 		for _, f := range res.PT.Findings {
-			add(f.ID, ptSuffix(f), f.Band, f.Score, f.Where.Refs, "a reported weakness")
+			add(f.ID, ptSuffix(f), f.Band, f.Score, f.Where.Refs, func(r Ref) string { return ptWords(f, maker, r) })
 		}
 	}
 	return cands, considered
@@ -235,12 +254,12 @@ func fingerprint(c candidate, ruleID string, dedup bool) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// message builds a result's text from Observer's own words and ids that passed
-// the id grammar; nothing the agent wrote as prose is in it.
-func message(c candidate, runID string) string {
-	return fmt.Sprintf("Assessment %s (%s risk): the agent reports %s here (item %s). Open the assessment for the agent's own text.",
-		runID, c.band, c.what, c.source)
-}
+// message is a result's text: the finding's title in Observer's own words, built
+// from closed tables and values that passed the id grammar; nothing the agent
+// wrote as prose is in it. The run it belongs to is not in it: the Findings tab
+// reads which run found a row from the run records (secassessclose), so a later
+// run that finds the same row again leaves the title as it is.
+func message(c candidate) string { return c.words }
 
 // DeriveSARIF derives the importable results of a checked model and the SARIF
 // document that carries them. The document is already in the prepared shape
@@ -249,7 +268,7 @@ func message(c candidate, runID string) string {
 // it is.
 func DeriveSARIF(res Result, o DeriveOptions) Derivation {
 	var d Derivation
-	cands, considered := candidates(res, o.MinBand, &d.Excluded)
+	cands, considered := candidates(res, o.MinBand, &d.Excluded, o.LLMEdition, o.Maker)
 	d.Considered = considered
 	sort.SliceStable(cands, func(i, j int) bool {
 		if cands[i].score != cands[j].score {
@@ -289,13 +308,13 @@ func DeriveSARIF(res Result, o DeriveOptions) Derivation {
 		}
 		out = append(out, outResult{
 			RuleID: ruleID, Level: levelOfBand(c.band),
-			Message:   outText{Text: message(c, o.RunID)},
+			Message:   outText{Text: message(c)},
 			Locations: []outLocation{loc},
 			Partial:   map[string]string{fpName: fp},
 		})
 		d.Results = append(d.Results, DerivedResult{
 			RuleID: ruleID, Level: levelOfBand(c.band), Path: c.ref.Path, Line: c.ref.Line, EndLine: end,
-			Band: c.band, Score: c.score, Fingerprint: fp, Source: c.source,
+			Band: c.band, Score: c.score, Fingerprint: fp, FingerprintName: fpName, Source: c.source,
 		})
 	}
 	d.Kept = len(out)

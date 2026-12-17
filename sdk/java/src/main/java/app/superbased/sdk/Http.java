@@ -93,6 +93,8 @@ final class Http {
     final Map<String, String> headers;
     final String error;
     final boolean timedOut;
+    /** The connection was refused: nothing listens at the address. */
+    boolean refused;
 
     Response(int status, Object body, Map<String, String> headers, String error, boolean timedOut) {
       this.status = status;
@@ -104,6 +106,12 @@ final class Http {
 
     static Response failed(String error, boolean timedOut) {
       return new Response(0, null, Map.of(), error, timedOut);
+    }
+
+    static Response refusedOrFailed(Exception e) {
+      Response r = failed(e.getClass().getSimpleName() + ": " + e.getMessage(), false);
+      r.refused = connRefused(e);
+      return r;
     }
 
     boolean ok() {
@@ -201,6 +209,31 @@ final class Http {
     return url;
   }
 
+  private static final java.util.regex.Pattern AUTHORITY =
+      java.util.regex.Pattern.compile("^([A-Za-z][A-Za-z0-9+.-]*://)([^/?#]*@)?([^/?#:@]*)(?=[:/?#]|$)");
+
+  /** The host of a URL, lower case ("" when there is none). */
+  static String urlHost(String url) {
+    java.util.regex.Matcher m = AUTHORITY.matcher(url);
+    return m.find() ? m.group(3).toLowerCase(Locale.ROOT) : "";
+  }
+
+  /**
+   * {@code url} with a host of {@code localhost} (any case) replaced by
+   * {@code 127.0.0.1} (contract machine_address, review AE-17): on Windows
+   * localhost resolves to ::1 first, and a client that tries the addresses in
+   * turn waits there when the receiver listens on IPv4 only, as the Observer
+   * node does. Everything else in the URL is kept as it is; any other host is
+   * left alone.
+   */
+  static String machineAddress(String url) {
+    java.util.regex.Matcher m = AUTHORITY.matcher(url);
+    if (!m.find() || !m.group(3).equalsIgnoreCase("localhost")) {
+      return url;
+    }
+    return m.group(1) + (m.group(2) == null ? "" : m.group(2)) + "127.0.0.1" + url.substring(m.end());
+  }
+
   static String stripRight(String s, char c) {
     int end = s.length();
     while (end > 0 && s.charAt(end - 1) == c) {
@@ -244,8 +277,18 @@ final class Http {
       Thread.currentThread().interrupt();
       return Response.failed("interrupted", false);
     } catch (IOException | RuntimeException e) {
-      return Response.failed(e.getClass().getSimpleName() + ": " + e.getMessage(), false);
+      return Response.refusedOrFailed(e);
     }
+  }
+
+  /** Whether {@code e} (or a cause) is a refused connection: nothing listens at the address. */
+  static boolean connRefused(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+      if (t instanceof java.net.ConnectException) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Send through the current transport (tests may capture it). */

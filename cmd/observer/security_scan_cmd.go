@@ -20,10 +20,13 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/componentstate"
 	extrunhost "github.com/marmutapp/superbased-observer/internal/extrun/host"
+	"github.com/marmutapp/superbased-observer/internal/git"
 	"github.com/marmutapp/superbased-observer/internal/policy"
+	"github.com/marmutapp/superbased-observer/internal/scanroot"
 	"github.com/marmutapp/superbased-observer/internal/secscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/depscan"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
+	"github.com/marmutapp/superbased-observer/internal/store"
 )
 
 // OSVAttribution is depscan's one attribution string (security plan
@@ -52,7 +55,7 @@ func securityScanSubcommands() []*cobra.Command {
 	// The image verb carries the driver switch (security_scan_image_driver.go,
 	// lane OS-2 T); trivy-db is the Trivy image driver's database.
 	sbomCmd := newSecuritySBOMCmd()
-	scan.AddCommand(newSecurityScanArtifactsCmd(), newSecurityScanReachCmd(), newSecurityScanStatusCmd(), newSecurityScanDBCmd(), newSecurityScanInstallCmd(), withImageDriver(newSecurityScanImageCmd()), newSecurityScanTrivyDBCmd())
+	scan.AddCommand(newSecurityScanArtifactsCmd(), newSecurityScanReachCmd(), newSecurityScanStatusCmd(), newSecurityScanDBCmd(), newSecurityScanInstallCmd(), withImageDriver(newSecurityScanImageCmd()), newSecurityScanHostCmd(), newSecurityScanTrivyDBCmd())
 	child := &cobra.Command{
 		Use:    "scan-child",
 		Short:  "The dependency scan child process (started by the daemon through the runner)",
@@ -144,19 +147,11 @@ func runSecurityScanCmd(cmd *cobra.Command, args []string) error {
 	named, _ := cmd.Flags().GetStringArray("artifacts")
 	reach, _ := cmd.Flags().GetString("reach")
 	allowUnisolated, _ := cmd.Flags().GetBool("allow-unisolated")
-	switch {
-	case reach != "" && reach != reachSourceValue:
-		return fmt.Errorf("unknown --reach %q: use %s", reach, reachSourceValue)
-	case reach == "" && allowUnisolated:
-		return errors.New("--allow-unisolated goes with --reach go-source")
-	case reach != "" && (only != "" || refresh || online || len(named) > 0):
-		return errReachSourceFlags
-	case reach != "":
-		return runReachSourceCmd(cmd, configPath, root, allowUnisolated, asJSON)
-	}
-	artifactDirs, err := resolveArtifactDirs(root, named)
-	if err != nil {
+	if err := checkReachFlags(reach, allowUnisolated, only != "" || refresh || online || len(named) > 0); err != nil {
 		return err
+	}
+	if reach != "" {
+		return runReachSourceCmd(cmd, configPath, root, allowUnisolated, asJSON)
 	}
 	ctx := cmd.Context()
 	e, err := openDepsScanEnv(ctx, configPath)
@@ -164,6 +159,18 @@ func runSecurityScanCmd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	defer e.cleanup()
+	// The one scan-root rule the dashboard's "Scan a folder" uses
+	// (internal/scanroot): a folder inside a project is scanned as that
+	// project, so its findings are never recorded twice; the home folder and
+	// a filesystem root are scanned once and never recorded as a project.
+	// Otherwise the folder becomes a project (the one project seam), so the
+	// dashboard lists it with this scan's result, "not scanned" and its
+	// reason included, though no AI tool has had a session in it.
+	root = scanCmdRoot(ctx, cmd.ErrOrStderr(), e.st, root)
+	artifactDirs, err := resolveArtifactDirs(root, named)
+	if err != nil {
+		return err
+	}
 	ids, err := depsScanComponents(componentSnapshotForConfig(e.cfg), only)
 	if err != nil {
 		return err
@@ -192,18 +199,24 @@ func runSecurityScanCmd(cmd *cobra.Command, args []string) error {
 	}
 	matcher := run.matcher
 	var all []depsScanReport
+	var runs []depsRun
 	for _, id := range ids {
 		d, err := e.depsDriverAt(id, runner, matcher, root, artifactDirs)
 		if err != nil {
 			return err
 		}
-		res, err := e.scanOne(ctx, d, root, secscan.Target{Scope: policy.FindingScopeManual}, true, func() {
-			fmt.Fprintln(cmd.ErrOrStderr(), "waiting for another dependency scan (the daemon's or another command's) to finish...")
-		}, depsOnlineAttached(id, matcher))
-		if err != nil {
-			return fmt.Errorf("%s: %w", id, err)
+		runs = append(runs, depsRun{Driver: d, Online: depsOnlineAttached(id, matcher)})
+	}
+	if err := e.scanDrivers(ctx, runs, root, secscan.Target{Scope: policy.FindingScopeManual}, true, func() {
+		fmt.Fprintln(cmd.ErrOrStderr(), "waiting for another dependency scan (the daemon's or another command's) to finish...")
+	}); err != nil {
+		return err
+	}
+	for i, r := range runs {
+		if r.Err != nil {
+			return fmt.Errorf("%s: %w", ids[i], r.Err)
 		}
-		all = append(all, depsScanReport{Driver: d.Row().ID, Component: id, Beta: depscan.Beta(d.Row(), runtime.GOOS, runtime.GOARCH), Result: res})
+		all = append(all, depsScanReport{Driver: r.Driver.Row().ID, Component: ids[i], Beta: depscan.Beta(r.Driver.Row(), runtime.GOOS, runtime.GOARCH), Result: r.Result, New: r.New})
 	}
 	symbols := e.reachGoRunsAfterScan(root, ids)
 	if asJSON {
@@ -211,14 +224,110 @@ func runSecurityScanCmd(cmd *cobra.Command, args []string) error {
 		if symbols != nil {
 			out["symbol_checks"] = symbols
 		}
+		if e.affectedRan {
+			out["function_list"] = e.affectedLast.Answers
+		}
 		return writeSecurityJSON(w, out)
 	}
+	writeDepsScanText(w, all, runs)
+	writeReachGoSummary(w, symbols)
+	writeAffectedSummary(w, e.affectedLast, e.affectedRan)
+	fmt.Fprintf(w, "\n%s\n", OSVAttribution)
+	fmt.Fprintln(w, depsOnlyNote())
+	return nil
+}
+
+// checkReachFlags refuses a --reach value it does not know, and the flags
+// that do not go with it (other is any dependency-scan flag set).
+func checkReachFlags(reach string, allowUnisolated, other bool) error {
+	switch {
+	case reach != "" && reach != reachSourceValue:
+		return fmt.Errorf("unknown --reach %q: use %s", reach, reachSourceValue)
+	case reach == "" && allowUnisolated:
+		return errors.New("--allow-unisolated goes with --reach go-source")
+	case reach != "" && other:
+		return errReachSourceFlags
+	}
+	return nil
+}
+
+// writeDepsScanText prints each driver's report and, when more than one
+// ran, the total: one advisory both engines report is one finding, so the
+// total is the distinct findings, and new is what this scan created.
+func writeDepsScanText(w io.Writer, all []depsScanReport, runs []depsRun) {
 	for _, r := range all {
 		writeScanReport(w, r)
 	}
-	writeReachGoSummary(w, symbols)
-	fmt.Fprintf(w, "\n%s\n", OSVAttribution)
-	return nil
+	if len(runs) < 2 {
+		return
+	}
+	newN := 0
+	for _, r := range runs {
+		newN += r.New
+	}
+	fmt.Fprintf(w, "\nTogether: %d distinct finding(s), %d new.\n", depsDistinctFindings(runs), newN)
+}
+
+// scanCmdRoot resolves root (symlinks), applies the scan-root rule and
+// records the project when the rule allows, saying on w what it did.
+func scanCmdRoot(ctx context.Context, w io.Writer, st *store.Store, root string) string {
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = filepath.Clean(r)
+	}
+	home, _ := os.UserHomeDir()
+	in := scanroot.Input{Folder: root}
+	if home != "" {
+		if h, err := filepath.EvalSymlinks(home); err == nil {
+			in.Home = filepath.Clean(h)
+		}
+	}
+	if r, ok := git.FindRoot(root); ok {
+		in.GitRoot = r
+	}
+	if roots, err := st.ProjectRoots(ctx); err == nil {
+		in.Projects = roots
+	}
+	d := scanroot.Decide(in)
+	switch {
+	case !d.Register:
+		fmt.Fprintf(w, "note: %s is not recorded as a project (%s), so the dashboard does not list this scan and no scheduled scan picks it up\n", root, scanRootWords(d.Reason))
+		return root
+	case d.PartOf(root):
+		fmt.Fprintf(w, "note: %s is part of %s: scanning %s\n", filepath.Base(root), filepath.Base(d.Root), d.Root)
+	}
+	if _, err := st.UpsertProject(ctx, d.Root, ""); err != nil {
+		fmt.Fprintf(w, "note: the folder could not be recorded as a project (%v); the dashboard will not list this scan\n", err)
+	}
+	return d.Root
+}
+
+// scanRootWords says why a folder is not recorded as a project.
+func scanRootWords(reason string) string {
+	if reason == scanroot.ReasonHome {
+		return "it is your home folder"
+	}
+	return "it is a filesystem root"
+}
+
+// depsOnlyNote says what this command did not run: the dashboard's Scan
+// runs every scanner, this one only the dependency scan. It names only the
+// separate scans this build carries: codeScanVerb and actionlintScanVerb
+// are "" in an edition without the code rules or the workflow checks (the
+// developer edition has no actionlint), so the note never sends anyone to
+// a verb the binary lacks.
+func depsOnlyNote() string {
+	var others []string
+	for _, o := range []struct{ verb, what string }{
+		{codeScanVerb, "the code rules"},
+		{"`observer security iac scan --project DIR`", "infrastructure files"},
+		{actionlintScanVerb, "workflows"},
+	} {
+		if o.verb != "" {
+			others = append(others, o.verb+" ("+o.what+")")
+		}
+	}
+	return "\nThis command runs the dependency scan only. The other scanners are separate: " +
+		strings.Join(others, ", ") + ", or Scan on the Code security page runs every scanner that is on."
 }
 
 // resolveArtifactDirs turns the --artifacts directories into the child's
@@ -256,6 +365,9 @@ type depsScanReport struct {
 	Component string         `json:"component"`
 	Beta      bool           `json:"beta"`
 	Result    secscan.Result `json:"result"`
+	// New is how many findings this driver's run created; a finding the
+	// other driver recorded first is not new.
+	New int `json:"new"`
 }
 
 func writeScanReport(w io.Writer, r depsScanReport) {
@@ -412,21 +524,66 @@ func writeDBDownloadState(w io.Writer, e *depsScanEnv) {
 func newSecurityScanDBCmd() *cobra.Command {
 	db := &cobra.Command{Use: "db", Short: "The local OSV databases"}
 	db.AddCommand(newSecurityScanDBAcceptCmd(), newSecurityScanDBImportCmd())
-	db.AddCommand(&cobra.Command{
+	refresh := &cobra.Command{
 		Use:   "refresh",
 		Short: "Refresh the local OSV databases now (individual node, after the one-time accept)",
-		Args:  cobra.NoArgs,
+		Long: "Refresh the local OSV databases now (individual node, after the one-time accept).\n\n" +
+			"--again downloads every database holding advisory records that could not be read again whole, " +
+			"even when the source says it is unchanged (the \"Download again\" action of a partly checked scan).",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			configPath, _ := cmd.Flags().GetString("config")
+			again, _ := cmd.Flags().GetBool("again")
 			e, err := openSelectedDepsScanEnv(cmd.Context(), configPath)
 			if err != nil {
 				return err
 			}
 			defer e.cleanup()
+			if again {
+				return writeDBRedownload(cmd.Context(), cmd.OutOrStdout(), e)
+			}
 			return writeDBRefresh(cmd.Context(), cmd.OutOrStdout(), e)
 		},
-	})
+	}
+	refresh.Flags().Bool("again", false, "download the databases holding unreadable advisory records again, whole")
+	db.AddCommand(refresh)
 	return db
+}
+
+// writeDBRedownload is `scan db refresh --again`: every installed database
+// holding advisory records the matcher cannot read is marked to be
+// downloaded again whole (osvdb.MarkRedownload), then refreshed now, the
+// ecosystems' as writeDBRefresh does and the marked OS releases' too
+// (refreshOSReleases); the installed copy stays until a new one is
+// verified. The same gate as any refresh applies.
+func writeDBRedownload(ctx context.Context, w io.Writer, e *depsScanEnv) error {
+	if r := e.downloadBlocked(); r != "" {
+		return writeDBRefresh(ctx, w, e)
+	}
+	keys, err := e.db.MarkRedownload()
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		fmt.Fprintln(w, "no installed database holds unreadable advisory records; refreshing as usual")
+		return writeDBRefresh(ctx, w, e)
+	}
+	fmt.Fprintf(w, "downloading again: %s\n", strings.Join(keys, ", "))
+	ferr := writeDBRefresh(ctx, w, e)
+	for _, k := range keys {
+		if strings.HasPrefix(k, "os:") {
+			rep := e.refreshOSReleases(ctx, time.Now())
+			fmt.Fprintf(w, "OS release databases: %d updated, %d current, %d failed\n", len(rep.Changed), len(rep.Unchanged), len(rep.Failed))
+			for a, why := range rep.Failed {
+				fmt.Fprintf(w, "  %s: %s\n", a, why)
+			}
+			break
+		}
+	}
+	for k, n := range e.db.Unreadable() {
+		fmt.Fprintf(w, "  %s still holds %d unreadable records: its matches stay partly checked\n", k, n)
+	}
+	return ferr
 }
 
 func writeDBRefresh(ctx context.Context, w io.Writer, e *depsScanEnv) error {
@@ -535,7 +692,7 @@ func runDBAccept(w io.Writer, in io.Reader, e *depsScanEnv, yes, isTerminal bool
 		yes = depsReadYes(in)
 	}
 	if !yes {
-		fmt.Fprintln(w, "\nNothing recorded. Accept on the dashboard's Code security page (Scanners), or re-run with --yes.")
+		fmt.Fprintln(w, "\nNothing recorded. To accept, type `observer security scan db accept` in your own terminal and answer yes, or re-run with --yes"+orOnDashboard("Code security page, Scanners card")+".")
 		return nil
 	}
 	key, err := depsRecordSigningKey(e.dir)

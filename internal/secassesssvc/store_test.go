@@ -152,3 +152,39 @@ func TestNewRunID(t *testing.T) {
 		seen[id] = true
 	}
 }
+
+// TestRunEditionStamp: a new run is stamped with the current OWASP LLM edition
+// when it is recorded and keeps it; a run already in the file without a stamp
+// reads as 2025, whatever its date. The edition is never guessed from the date.
+func TestRunEditionStamp(t *testing.T) {
+	path := filepath.Join(t.TempDir(), Filename)
+	st := New(path)
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	got, err := st.Record(Run{ID: runID(1), Kind: "threat_model"}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.OWASPLLMEdition != "2026" || got.LLMEdition() != "2026" {
+		t.Errorf("a new run reads %q / %q, want 2026", got.OWASPLLMEdition, got.LLMEdition())
+	}
+	if again, _ := New(path).Get(runID(1)); again.LLMEdition() != "2026" {
+		t.Errorf("the stamp was not stored: %+v", again)
+	}
+	// A run written before the stamp existed: no field in the file.
+	old := `{"schema":1,"runs":[{"id":"` + runID(7) + `","created_at":"2026-12-10T10:00:00Z","kind":"threat_model","tool":"claude-code","project_root_hash":"h","seeded":false,"sandboxed":false,"confirmed_at":"2026-12-10T10:00:00Z"}]}`
+	oldPath := filepath.Join(t.TempDir(), Filename)
+	if err := os.WriteFile(oldPath, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, ok := New(oldPath).Get(runID(7))
+	if !ok {
+		t.Fatal("the old run did not load")
+	}
+	if r.OWASPLLMEdition != "" || r.LLMEdition() != "2025" {
+		t.Errorf("an old run reads %q / %q, want no stamp and 2025", r.OWASPLLMEdition, r.LLMEdition())
+	}
+	// A stamp this build does not know reads as 2025 too.
+	if (Run{OWASPLLMEdition: "2031"}).LLMEdition() != "2025" {
+		t.Error("an unknown stamp should read as 2025")
+	}
+}

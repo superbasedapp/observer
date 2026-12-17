@@ -1,6 +1,7 @@
 package componentstate
 
 import (
+	"slices"
 	"sort"
 	"strings"
 
@@ -53,6 +54,43 @@ func (s Snapshot) AnyModuleActive(ids ...string) bool {
 	return false
 }
 
+// orgChosenSources are the policy sources whose require list is the
+// organization's own choice of components. A legacy pin or an unauthorized
+// grant's pin requires every compiled component, which names no opt-in
+// choice, so it selects nothing opt-in.
+var orgChosenSources = []string{"policy", "last_known_good", "initial_grant"}
+
+// orgSelects reports that the organization governing this node names id
+// itself: its own node.components policy requires it, or a verified grant
+// switches it on.
+func (s Snapshot) orgSelects(id string) bool {
+	if !s.Governed.OrgManaged {
+		return false
+	}
+	if slices.Contains(s.Governed.OrgSelected, id) {
+		return true
+	}
+	g := s.Governed.Governance
+	return g != nil && g.Policy != nil && slices.Contains(orgChosenSources, g.Policy.Source) && slices.Contains(g.Policy.Require, id)
+}
+
+// OrgAllows reports whether the organization governing this node lets id
+// run by its own choice: its own node.components policy (not a legacy pin)
+// requires or allows id, or a verified grant switches it on. False on an
+// individual node. A component that sends something off the machine on a
+// person's click (the secret check, lane S9) asks it on a managed node, so
+// it stays off there until the organization allows it.
+func (s Snapshot) OrgAllows(id string) bool {
+	if !s.Governed.OrgManaged {
+		return false
+	}
+	if s.orgSelects(id) {
+		return true
+	}
+	g := s.Governed.Governance
+	return g != nil && g.Policy != nil && slices.Contains(orgChosenSources, g.Policy.Source) && slices.Contains(g.Policy.Allow, id)
+}
+
 // UnknownNodeIDs returns the ids that are not node catalog rows (an unknown
 // id, or an org server id), sorted and deduplicated; nil when every id is a
 // node row. A module's wiring test calls it on every id its tables name.
@@ -99,8 +137,16 @@ func init() {
 // component) switched on every opt-in sandbox driver, the evidence seal
 // and the opt-in security children (live macOS install 2026-10-29: 114 to
 // 129 active). On an org-managed node, where the block's distro is ignored
-// and the organization's policy decides, a block still selects as before.
+// and the organization's policy decides, a block still selects as before,
+// and the organization selects an opt-in id itself, with or without a
+// block, when its policy requires it or a verified grant (a component
+// access grant, or the security managed pull's drivers) switches it on:
+// before this a managed machine with no [components] block refused the
+// scanners its organization had switched on (lane S1b, 2026-12-15).
 func (s Snapshot) BlockSelects(id string) bool {
+	if s.orgSelects(id) {
+		return true
+	}
 	if !s.Configured {
 		return false
 	}

@@ -189,6 +189,11 @@ type Row struct {
 	// fallback rates. Empty when no row in the bucket was priced (e.g.
 	// every row had recorded estimated_cost_usd).
 	PricingSource string `json:"pricing_source,omitempty"`
+	// EstimatedFrom maps each model id in this group that has no price of
+	// its own, and was priced from a similar model's row, to that row's
+	// model (lane L-495): its cost is an estimate. Optional; empty when every
+	// model was priced by its own row.
+	EstimatedFrom map[string]string `json:"estimated_from,omitempty"`
 	// Compression aggregates conversation-layer compression savings over
 	// the turns in this group (spec §10 Layer 3 / §24). Only proxy rows
 	// contribute — JSONL doesn't see the pre-forward body.
@@ -1227,6 +1232,9 @@ type bucket struct {
 	sources          map[string]bool
 	reliabilities    map[string]bool
 	unknownModels    map[string]bool
+	// estimatedFrom is Row.EstimatedFrom: model -> the similar model whose
+	// row priced it.
+	estimatedFrom map[string]string
 	// pricingSources tracks which match path the pricing table took
 	// for each row contributing to this bucket: PricingSourceExact /
 	// DateStripped / Family / Miss. The dashboard surfaces a "~"
@@ -1275,6 +1283,17 @@ func (e *Engine) rollup(raws []rawRow, opts Options) Summary {
 	// zero dated entries (the default install) `dateAware` is false, no
 	// row pays a time.Parse, and every Lookup runs the pre-dated path.
 	dateAware := e.HasDatedPricing()
+	// similar caches Engine.SimilarModel per distinct model: the estimate
+	// test walks the ladder, and a window holds few models over many rows.
+	similar := map[string]string{}
+	similarOf := func(model string) string {
+		v, ok := similar[model]
+		if !ok {
+			v = e.SimilarModel(model)
+			similar[model] = v
+		}
+		return v
+	}
 
 	for _, r := range raws {
 		key := groupKey(r, opts.GroupBy, opts.BucketKey)
@@ -1331,6 +1350,16 @@ func (e *Engine) rollup(raws []rawRow, opts Options) Summary {
 			b.unpricedTurnCount++
 		} else {
 			b.pricingSources[pr.PricingSource] = true
+			// Only a row the price table priced can be an estimate: a free
+			// call and a recorded cost never consulted it (priceRow).
+			if !r.free && r.recordedUSD <= 0 {
+				if from := similarOf(r.model); from != "" {
+					if b.estimatedFrom == nil {
+						b.estimatedFrom = map[string]string{}
+					}
+					b.estimatedFrom[r.model] = from
+				}
+			}
 			// A table-priced model whose CACHE-READ rate the vendor never
 			// quoted: the cached tokens billed $0 as an UNPRICED
 			// dimension, not a known-free one. Record it as a miss
@@ -1456,6 +1485,7 @@ func (e *Engine) rollup(raws []rawRow, opts Options) Summary {
 			Reliability:       weakestReliability(b.reliabilities),
 			UnknownModels:     sortedKeys(b.unknownModels),
 			PricingSource:     collapsePricingSources(b.pricingSources),
+			EstimatedFrom:     b.estimatedFrom,
 			Compression:       b.compression,
 			FastTurnCount:     b.fastTurnCount,
 			FastCostUSD:       b.fastCost,

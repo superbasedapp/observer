@@ -85,9 +85,11 @@ export async function activate(ctx: vscode.ExtensionContext): Promise<void> {
     // editor/daemon skew. AFTER reconcile, because before it there may be no
     // daemon listening; best-effort and never awaited into a failure path -
     // this is a report about the editor, not a feature the user asked for.
-    void manager
-      .getClient()
-      .postExtensionVersion(ctx.extension.packageJSON.version ?? '')
+    // A daemon that serves no dashboard has no endpoint to report to.
+    void (manager.servesDashboard()
+      ? manager.getClient().postExtensionVersion(ctx.extension.packageJSON.version ?? '')
+      : Promise.resolve(true)
+    )
       .then((ok) => {
         if (!ok) {
           output.appendLine(

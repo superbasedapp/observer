@@ -16,6 +16,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/db/dbtemplate"
 	"github.com/marmutapp/superbased-observer/internal/intelligence/cost"
 	"github.com/marmutapp/superbased-observer/internal/orgcontract"
+	"github.com/marmutapp/superbased-observer/internal/orgpricing"
 	"github.com/marmutapp/superbased-observer/internal/pricingfeed"
 	"github.com/marmutapp/superbased-observer/internal/pricingfeedgate"
 	"github.com/marmutapp/superbased-observer/internal/store"
@@ -82,9 +83,23 @@ func TestPricingAutoSyncOnce_RePricesTheLiveEngine(t *testing.T) {
 }
 
 // TestPricingAutoSyncOnce_EnrolledRefusesAndDoesNotReprice pins that the
-// in-process tick inherits runPricingSync's enrolled refusal: an enrolled node
-// never writes the public-feed cache and never touches the engine.
+// in-process tick inherits runPricingSync's refusal: a node that takes its
+// organization's prices, and a managed node with from_org off, never write the
+// public-feed cache and never touch the engine (orgpricing.FeedApplies).
 func TestPricingAutoSyncOnce_EnrolledRefusesAndDoesNotReprice(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tenancy string
+		fromOrg bool
+	}{
+		{"individual, from_org on", "", true},
+		{"managed, from_org off", orgcontract.TenancyManaged, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { enrolledAutoSyncRefuses(t, tc.tenancy, tc.fromOrg) })
+	}
+}
+
+func enrolledAutoSyncRefuses(t *testing.T, tenancy string, fromOrg bool) {
 	ctx := context.Background()
 	keys, priv := feedTestKeys(t)
 
@@ -95,13 +110,14 @@ func TestPricingAutoSyncOnce_EnrolledRefusesAndDoesNotReprice(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = database.Close() })
 	if err := store.New(database).WriteEnrolment(ctx, store.Enrolment{
-		OrgID: "org-1", OrgServerURL: "https://org.example",
+		OrgID: "org-1", OrgServerURL: "https://org.example", Tenancy: tenancy,
 	}); err != nil {
 		t.Fatalf("enrol: %v", err)
 	}
 
 	cfg := config.Config{}
 	cfg.Observer.DBPath = dbPath
+	cfg.Guard.Budget.FromOrg = fromOrg
 	engine := acquireProcessCostEngine(ctx, cfg, database, slog.Default())
 
 	var errOut bytes.Buffer
@@ -365,7 +381,7 @@ func TestPricingFeed_CompiledFloorAtFetchAndConsumption(t *testing.T) {
 
 	t.Run("fresh node refuses a below-floor fetch", func(t *testing.T) {
 		st, _ := feedTestStore(t)
-		res, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		res, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, below, 7)},
 		})
 		if err != nil {
@@ -418,12 +434,12 @@ func TestPricingFeed_CompiledFloorAtFetchAndConsumption(t *testing.T) {
 
 	t.Run("same version, different digest is refused at fetch", func(t *testing.T) {
 		st, _ := feedTestStore(t)
-		if res, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		if res, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 4)},
 		}); err != nil || !res.Applied {
 			t.Fatalf("seed v5: %+v %v", res, err)
 		}
-		res, err := runPricingSync(ctx, st, false, pricingfeedgate.Options{
+		res, err := runPricingSync(ctx, st, orgpricing.FeedNode{}, pricingfeedgate.Options{
 			URL: "http://x", Keys: keys, Fetcher: &fakeFeedFetcher{env: signedFeed(t, priv, 5, 9)},
 		})
 		if err != nil {

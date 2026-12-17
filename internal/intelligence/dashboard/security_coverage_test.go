@@ -172,8 +172,8 @@ func TestSecurityCoverageSupported(t *testing.T) {
 	}
 }
 
-// TestSecurityCoverageProjects: the newest scalibr and osv run per project
-// (other drivers left out), skipped parts capped at 50 with the total, an
+// TestSecurityCoverageProjects: the newest run per project of each listed
+// driver (dependency, code, IaC and workflow scanners), skipped parts capped at 50 with the total, an
 // active project listed with no runs yet, a hash no project names listed
 // unnamed and idle, and the reasons' words (the legend's and every named
 // reason that has words).
@@ -211,10 +211,16 @@ func TestSecurityCoverageProjects(t *testing.T) {
 		by[p.ProjectRootHash] = p
 	}
 	p, ok := by[hash]
-	if !ok || !p.Active || p.Name != filepath.Base(root) || p.ProjectID == 0 || len(p.Runs) != 1 {
+	// The newest run per driver: scalibr's and opengrep's (a code scanner's
+	// run is listed too, for the files it could not parse).
+	if !ok || !p.Active || p.Name != filepath.Base(root) || p.ProjectID == 0 || len(p.Runs) != 2 {
 		t.Fatalf("project: %+v", p)
 	}
-	run := p.Runs[0]
+	i := slices.IndexFunc(p.Runs, func(r securityCoverageRunJS) bool { return r.Driver == depscan.ScalibrID })
+	if i < 0 || !slices.ContainsFunc(p.Runs, func(r securityCoverageRunJS) bool { return r.Driver == "opengrep" && len(r.Scanned) == 0 }) {
+		t.Fatalf("runs: %+v", p.Runs)
+	}
+	run := p.Runs[i]
 	if run.Driver != depscan.ScalibrID || run.Outcome != "unknown" || run.Reason != "partial_coverage" || run.FilesScanned != 61 ||
 		!slices.Equal(run.Scanned, []string{"Go", "npm"}) || len(run.Skipped) != securityCoverageMaxSkipped || run.SkippedTotal != 60 ||
 		run.Skipped[0].Path != "svc00/requirements.txt" || run.Skipped[0].Reason != depscan.ReasonUnpinned {

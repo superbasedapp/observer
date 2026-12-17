@@ -154,6 +154,10 @@ type Options struct {
 	// W2-8, ruling D19; tools_settings.go). The tools are always registered
 	// and answer honestly when it is nil.
 	Settings SettingsBackend
+	// NodeStatus, when non-nil, backs get_node_status (headless plan phase
+	// 1; tools_nodestatus.go): the read half of the node dashboard by topic.
+	// The tool is always registered and answers honestly when it is nil.
+	NodeStatus NodeStatusBackend
 }
 
 // SignalRecorder is the K43 retrieval-signal sink (v1.4.43+ / Tier 3).
@@ -233,6 +237,9 @@ func New(opts Options) (*Server, error) {
 	// applies the D19 gate.
 	s.Register(&getSettingsTool{b: opts.Settings})
 	s.Register(&setSettingTool{b: opts.Settings, client: s.initializedClient})
+	// get_node_status (headless phase 1): always registered, one schema for
+	// every topic; read-only.
+	s.Register(newGetNodeStatusTool(opts.NodeStatus))
 	if opts.Stash != nil && !opts.RetrieveStashedDisabled && shouldRegisterV7_12Tool(opts.Features, "retrieve_stashed") {
 		s.Register(newRetrieveStashedTool(opts.Stash, opts.SignalRecorder, opts.AuditWriter, opts.RetrieveStashedMaxShasPerCall))
 	}

@@ -16,6 +16,8 @@ import (
 
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/contentchan"
+	"github.com/marmutapp/superbased-observer/internal/guardposture"
+	"github.com/marmutapp/superbased-observer/internal/guardtest"
 	"github.com/marmutapp/superbased-observer/internal/hookctx"
 	"github.com/marmutapp/superbased-observer/internal/localipc"
 	"github.com/marmutapp/superbased-observer/internal/policy"
@@ -88,11 +90,21 @@ func TestHookInstallCheckerOffline(t *testing.T) {
 	if len(res.Checks) != 1 || res.Checks[0].Verdict != policy.InstallNearMiss {
 		t.Errorf("near miss without a registry flag: %+v", res)
 	}
-	// With no project root known, every name is private (X4, lane
-	// SEC-D1FIX2 milestone 1a): not a near miss, never asked about.
-	res, _ = check(context.Background(), hookctx.InstallRequest{Event: &policy.Event{Kind: policy.KindShellExec, Target: "npm install lodahs"}})
-	if len(res.Checks) != 1 || !res.Checks[0].Private || res.Checks[0].Verdict == policy.InstallNearMiss {
-		t.Errorf("no project root: %+v", res)
+	// With no project root known, nothing is asked online (X4, lane
+	// SEC-D1FIX2 milestone 1a), but the offline near-miss check still runs
+	// (lane sec-install-gate item 2), with and without a working folder.
+	for _, ev := range []*policy.Event{
+		{Kind: policy.KindShellExec, Target: "npm install lodahs"},
+		{Kind: policy.KindShellExec, Target: "npm install lodahs", Cwd: proj},
+	} {
+		res, _ = check(context.Background(), hookctx.InstallRequest{Event: ev})
+		if len(res.Checks) != 1 || res.Checks[0].Verdict != policy.InstallNearMiss {
+			t.Errorf("no project root (cwd %q): %+v", ev.Cwd, res)
+		}
+	}
+	res, _ = check(context.Background(), hookctx.InstallRequest{Event: &policy.Event{Kind: policy.KindShellExec, Target: "npm install brand-new-name"}})
+	if len(res.Checks) != 1 || res.Checks[0].Reason != secfeed.ReasonNoFolder {
+		t.Errorf("no project root, nothing against the name: %+v", res)
 	}
 	// Not an install: nothing to check, no index read.
 	if res, _ := check(context.Background(), hookctx.InstallRequest{Event: &policy.Event{Kind: policy.KindShellExec, Target: "ls"}}); len(res.Checks) != 0 {
@@ -329,5 +341,40 @@ func TestImportDepsIndex(t *testing.T) {
 	}
 	if _, err := importDepsIndex(t.TempDir(), dst); err == nil {
 		t.Error("an empty directory must be an error")
+	}
+}
+
+// TestGuardTestUsesTheInstallGate (lane sec-install-gate item 3): `observer
+// guard test` and the Test a command card run the hook's install check, so
+// a misspelled name asks there as it does in the hook, with or without a
+// working folder; with the module not active nothing is added.
+func TestGuardTestUsesTheInstallGate(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.toml")
+	installTestIndex(t, depsContentStore(cfgPath).Root)
+	active := true
+	prev := hookSecurityPostureLoad
+	hookSecurityPostureLoad = func(string, string) guardposture.Loaded {
+		return guardposture.Loaded{State: guardposture.StateValid, Posture: &guardposture.Posture{
+			SecurityRecorded: true, SecurityActive: active, SecurityPacks: []string{securityDepsComponent},
+		}}
+	}
+	t.Cleanup(func() { hookSecurityPostureLoad = prev })
+	cfg := config.Default()
+	home := t.TempDir()
+	for _, cwd := range []string{"", t.TempDir()} {
+		ev := guardtest.Command(guardtest.Base(cwd, "", time.Now()), "npm install lodahs")
+		res, err := guardtest.Run(context.Background(), cfg.Guard, home, nil, ev, guardTestExtras(cfgPath, cfg.Security))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.EnforceVerdict.RuleID != "S-742" || res.EnforceVerdict.Decision != policy.DecisionAsk {
+			t.Errorf("cwd %q: %+v", cwd, res.EnforceVerdict)
+		}
+	}
+	active = false
+	res, err := guardtest.Run(context.Background(), cfg.Guard, home, nil, guardtest.Command(guardtest.Base("", "", time.Now()), "npm install lodahs"), guardTestExtras(cfgPath, cfg.Security))
+	if err != nil || res.EnforceVerdict.RuleID == "S-742" {
+		t.Errorf("module off: %+v %v", res.EnforceVerdict, err)
 	}
 }

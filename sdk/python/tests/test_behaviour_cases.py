@@ -303,7 +303,7 @@ RUNNERS = {
     "literal_item_ids", "sampling_env", "pending_per_destination", "admit_degraded",
     "control_before_discovery", "experiment_snapshot_version", "llm_span_prompt",
     "experiment_create_id", "local_receiver_discovery", "vendor_self_tracing",
-    "set_usage_net_input",
+    "set_usage_net_input", "export_unauthorized",
 }
 
 
@@ -377,18 +377,25 @@ def test_admit_degraded(i, stub, dead_url, caplog):
     case = _cases("admit_degraded")["cases"][i]
     want = case["want"]
     if case["status"] == "transport":
-        url = dead_url + "/check"
+        url = dead_url + case.get("path", "/check")
     else:
-        stub.reply({"allowed": True, "decision": "allow"} if case["status"] == 200 else {}, status=case["status"])
+        stub.reply({"allowed": True, "decision": "allow"} if case["status"] == 200 else case.get("body", {}), status=case["status"])
         url = stub.url + case.get("path", "/check")
+    extra = {"api_key": case["key"]} if "key" in case else {}
     with caplog.at_level("WARNING", logger="superbased_sdk"):
-        vs = [sb.admit("hi", endpoint=url, timeout=1.0, fail_closed=case.get("fail_closed", False)) for _ in range(2)]
+        vs = [sb.admit("hi", endpoint=url, timeout=1.0, fail_closed=case.get("fail_closed", False), **extra) for _ in range(2)]
     for v in vs:
         assert (v.allowed, v.degraded) == (want["allowed"], want["degraded"])
+        if "not" in want:
+            assert want["not"] not in v.error
     lines = [r.getMessage() for r in caplog.records if "admit()" in r.getMessage()]
     assert len(lines) == want["warnings"], lines
     assert all("Fix:" in ln and want.get("fix", "") in ln for ln in lines), lines
-    assert sb.diagnostics()["admission_degraded"] == want["counted"]
+    assert all(want["not"] not in ln for ln in lines if "not" in want), lines
+    d = sb.diagnostics()
+    assert d["admission_degraded"] == want["counted"]
+    if want["warnings"]:
+        assert want.get("fix", "") in d["admission_last_error"]
 
 
 @pytest.mark.parametrize("i", _ids("control_before_discovery"))
@@ -589,3 +596,64 @@ def test_get_dataset_missing(i, stub, monkeypatch):
     else:
         with pytest.raises(sb.ExperimentError):
             sb.get_dataset(case["name"])
+
+
+@pytest.mark.parametrize("i", _ids("export_unauthorized"))
+def test_export_unauthorized(i, stub):
+    from superbased_sdk import _export
+
+    case = _cases("export_unauthorized")["cases"][i]
+    want = case["want"]["text"]
+    assert _export.unauthorized_text(case["credential_source"]) == want
+    if not case.get("flow"):
+        return
+    stub.reply({"error": "unauthorized"}, status=401)
+    sb.init(destination="online", org_url=stub.url, api_key=case["key"], export_timeout=5.0)
+    with sb.span("x"):
+        pass
+    sb.flush(5)
+    d = sb.diagnostics()
+    assert d["failed_exports"] >= 1, d
+    assert d["last_error"] == want, d["last_error"]
+    assert case["key"] not in d["last_error"]
+
+
+# --- lane L-497 n: machine addresses never name localhost (review AE-17) -------------
+
+RUNNERS |= {"machine_address", "export_timeout_text"}
+
+
+@pytest.mark.parametrize("i", _ids("machine_address"))
+def test_machine_address(i):
+    from superbased_sdk import _http
+
+    case = _cases("machine_address")["cases"][i]
+    assert _http.machine_address(case["in"]) == case["want"]
+
+
+def test_machine_address_flow():
+    if not os.path.exists(CASES):
+        pytest.skip("sdk/contract is not present (an sdist)")
+    flow = _cases("machine_address")["flow"]
+    env = {"SUPERBASED_DISCOVER": "0", "SUPERBASED_DESTINATION": "local"}
+    p = _destination.resolve(Settings.resolve(env), env, explicit_endpoint=flow["endpoint"])
+    assert [d.endpoint for d in p.exporters if d.name == "local"] == [flow["want"]]
+
+
+@pytest.mark.parametrize("i", _ids("export_timeout_text"))
+def test_export_timeout_text(i):
+    from superbased_sdk import _export
+
+    sec = _cases("export_timeout_text")
+    case = sec["cases"][i]
+    kwargs = {"destination": case["destination"], "discover": False}
+    if case.get("org_url"):
+        kwargs.update(org_url=case["org_url"], api_key="sbk_test_7f3a91c2")
+    if case.get("endpoint"):
+        kwargs["endpoint"] = case["endpoint"]
+    sb.init(**kwargs)
+    _export.note_timeout("shutdown", 2.0)
+    last = sb.diagnostics()["last_error"]
+    assert last.startswith("shutdown timed out after 2s"), last
+    assert sec["setting_text"].format(setting=sec["settings"]["python"]) in last
+    assert (sec["localhost_text"] in last) is case["want"]["localhost"], last

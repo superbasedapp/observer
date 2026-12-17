@@ -4,6 +4,16 @@ import type { StatusSnapshot } from "@/lib/types";
 import { confirmDialog } from "@shared/primitives/confirmDialogModel";
 import { probeUnsavedLive, restartConfirmBody, type RestartConfirm } from "@/lib/restartConfirm";
 import { isNewProcess, waitForNewProcess } from "@/lib/restartReconnect";
+import {
+  RESTART_COMMAND,
+  restartBodyText,
+  restartControlView,
+  restartFailureSince,
+  restartRefusalText,
+  type RestartControlView,
+} from "@/lib/restartControl";
+import { isRemoteView } from "@/lib/remote";
+import { writeClipboard } from "@/lib/clipboard";
 
 // useDaemonRestart owns the on-demand daemon-restart flow shared by the
 // RestartPendingBanner and the Settings → Health control: POST
@@ -54,6 +64,19 @@ export type RestartStatus = {
   update_deferred_live_sandbox?: boolean;
   update_question?: boolean;
   update_pending?: boolean;
+  /** How this daemon restarts itself (L-495): "in_place" (it re-executes
+   *  itself, Linux and macOS), "respawn" (it starts a second daemon and
+   *  hands over once that one serves, native Windows) or "" (it cannot).
+   *  Absent on an older daemon. */
+  self_restart?: "in_place" | "respawn" | "";
+  /** Why this dashboard cannot restart the daemon (with available false):
+   *  the standalone `observer dashboard`, or a refusal of this daemon. */
+  unavailable_reason?: string;
+  /** The command to run on the machine instead. */
+  unavailable_command?: string;
+  /** The last restart the daemon started that did not take: the daemon
+   *  kept running (a respawned daemon that never served). */
+  last_restart_failure?: { at: string; reason: string };
 };
 
 // The restart route's live-run answers (dashapi.LiveRuns*).
@@ -74,6 +97,29 @@ export function liveRunsFromError(e: unknown): LiveSandboxRun[] | null {
   }
 }
 
+// restartFailureText is a failed restart request in plain words: the
+// daemon's reason (and, for a restart it refuses, the command to run on the
+// machine), never the raw "api 501 ..." line.
+function restartFailureText(e: unknown, fallback: string): string {
+  if (e instanceof ApiError) return restartBodyText(e.body) ?? `${fallback} (the daemon answered ${e.status})`;
+  return e instanceof Error && e.message ? e.message : fallback;
+}
+
+/** explainRestartUnavailable says why this dashboard runs no restart and
+ *  names the command to run on the machine; its confirm copies the command.
+ *  The frame's Restart control and every other restart button share it. */
+export async function explainRestartUnavailable(view: RestartControlView): Promise<void> {
+  const command = view.command ?? RESTART_COMMAND;
+  const copy = await confirmDialog({
+    title: "Restart Observer on the machine",
+    body: [view.reason, `Run this in a terminal on the machine: ${command}`],
+    confirmLabel: "Copy command",
+    cancelLabel: "Close",
+    tone: "primary",
+  });
+  if (copy) await writeClipboard(command);
+}
+
 // postLiveRunsAnswer sends one answer to the restart route.
 export function postLiveRunsAnswer(answer: LiveRunsAnswer) {
   return fetchJSON<Record<string, unknown>>("/api/admin/restart", undefined, {
@@ -91,13 +137,33 @@ export function useDaemonRestart() {
   const beforeRef = useRef<string | null>(null);
 
   // While a restart is in flight, wait for the new process and reload into it.
+  // A restart the daemon reports did not take (a respawned daemon that never
+  // served, L-495) ends the wait: the old daemon kept running, so the overlay
+  // goes and the reason shows.
   useEffect(() => {
     if (!restarting) return;
     const ac = new AbortController();
     void waitForNewProcess((startedAt) => isNewProcess(startedAt, beforeRef.current, restartAtRef.current), {
       signal: ac.signal,
       sleep: (ms) => new Promise((resolve) => window.setTimeout(resolve, ms)),
-      probe: (signal) => fetchJSON<StatusSnapshot>("/api/status", undefined, { signal, cache: "no-store" }),
+      probe: async (signal) => {
+        const st = await fetchJSON<StatusSnapshot>("/api/status", undefined, { signal, cache: "no-store" });
+        if (st.started_at && !isNewProcess(st.started_at, beforeRef.current, restartAtRef.current)) {
+          // The old process still answers: did its restart fail?
+          try {
+            const rs = await fetchJSON<RestartStatus>("/api/admin/restart", undefined, { signal, cache: "no-store" });
+            const failed = restartFailureSince(rs, restartAtRef.current);
+            if (failed) {
+              ac.abort();
+              setError(`The restart did not take, and Observer kept running: ${failed}`);
+              setRestarting(false);
+            }
+          } catch {
+            // No report: keep waiting.
+          }
+        }
+        return st;
+      },
     }).then((ok) => {
       if (ok) window.location.reload();
     });
@@ -120,15 +186,31 @@ export function useDaemonRestart() {
   // restart optionally asks first (the shared confirmDialog, never a native
   // window.confirm); returns nothing - observe `restarting`/`error`. The
   // dialog's proxy line comes from the live-traffic probe (restartConfirm.ts).
+  //
+  // It first walks the same gate as the frame's Restart control and Settings
+  // > Health (lib/restartControl.ts, L-495): a restart this dashboard does
+  // not run (a remote view, or one the daemon's report says it refuses) is
+  // never posted; the reason and the command to run on the machine show
+  // instead, in the dialog and in `error`.
   async function restart(confirm?: RestartConfirm) {
-    if (confirm) {
-      let st: RestartStatus | null = null;
+    const remote = isRemoteView();
+    let st: RestartStatus | null = null;
+    if (!remote) {
       try {
         st = await fetchJSON<RestartStatus>("/api/admin/restart");
       } catch {
         // Status probe unavailable (older daemon, read-only surface): fall
-        // back to the generic warning rather than blocking the restart.
+        // back to the generic warning rather than blocking the restart; a
+        // refusal of the POST below still reads as plain words.
       }
+    }
+    const gate = restartControlView({ remote, status: st, pending: false, restarting: false });
+    if (gate.kind === "unavailable") {
+      setError(restartRefusalText(gate.reason, gate.command));
+      void explainRestartUnavailable(gate);
+      return;
+    }
+    if (confirm) {
       if (st?.live_sandboxed_runs && st.live_sandboxed_runs.length > 0) {
         // The live-run question replaces the plain confirm.
         window.dispatchEvent(new CustomEvent(LIVE_RUNS_EVENT, { detail: st.live_sandboxed_runs }));
@@ -140,7 +222,7 @@ export function useDaemonRestart() {
       const ok = await confirmDialog({
         title: confirm.title,
         body: restartConfirmBody(confirm.lead, st, unsaved),
-        confirmLabel: "Restart daemon",
+        confirmLabel: confirm.confirmLabel ?? "Restart daemon",
         tone: "danger",
       });
       if (!ok) return;
@@ -157,11 +239,7 @@ export function useDaemonRestart() {
         window.dispatchEvent(new CustomEvent(LIVE_RUNS_EVENT, { detail: runs }));
         return;
       }
-      setError(
-        e instanceof Error && e.message
-          ? e.message.replace(/^\d+\s*/, "")
-          : "restart failed",
-      );
+      setError(restartFailureText(e, "The restart did not start"));
     }
   }
 
@@ -176,7 +254,7 @@ export function useDaemonRestart() {
       if (answer === "end") setRestarting(true);
       return true;
     } catch (e) {
-      setError(e instanceof Error && e.message ? e.message.replace(/^\d+\s*/, "") : "the answer was not accepted");
+      setError(restartFailureText(e, "The answer was not accepted"));
       return false;
     }
   }

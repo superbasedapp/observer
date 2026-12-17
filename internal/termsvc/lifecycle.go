@@ -58,6 +58,14 @@ type CreateResult struct {
 	// Attach, which composes the argv (the bwrap driver hides the workspace's
 	// secret files there). Additive.
 	MaskWorkspaceSecrets bool
+	// Record carries PrepareRequest.Record to Attach (the bwrap driver starts
+	// the box inside the recorder's network space there); nil for a run that
+	// is not recorded. Additive.
+	Record *RecordSpec
+	// NarrowTier carries PrepareRequest.NarrowTier to Attach (the bwrap driver
+	// builds the box's network from it there): the tier this one run's box was
+	// narrowed to, "" for a run that kept the machine's. Additive.
+	NarrowTier string
 }
 
 // AttachResult is how the PTY child enters the run: the argv prefix the

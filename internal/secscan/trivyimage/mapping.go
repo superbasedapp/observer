@@ -322,7 +322,7 @@ func buildFinding(in MapInput, label string, row secscan.AdapterRow, v Vulnerabi
 		more = fmt.Sprintf(" and %d more", len(ids)-6)
 		ids = ids[:6]
 	}
-	msg := fmt.Sprintf("Known vulnerability in a %s OS package (%s%s), reported by Trivy.", label, strings.Join(ids, ", "), more)
+	msg := fmt.Sprintf("Known vulnerability in %s %s OS package (%s%s), reported by Trivy.", secfinding.Article(label), label, strings.Join(ids, ", "), more)
 	var fix string
 	if validVersion(v.FixedVersion) {
 		fix = "Fixed in " + v.FixedVersion + " in your distribution, not in your image: rebuild the image on an updated base image, or upgrade the package with the distribution's package manager."

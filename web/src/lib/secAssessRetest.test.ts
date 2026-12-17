@@ -44,6 +44,7 @@ import {
   retestChoices,
   retestChosenIds,
   retestCountLine,
+  retestBacked,
   retestEvidenceWords,
   retestKindOf,
   retestLimitWords,
@@ -468,6 +469,13 @@ test("retestEvidenceWords: the findings' own words for the log, the reason's sen
   assert.match(ev("reproduced", "unlogged")!.detail, /^Observer has no request log that backs this label\./);
   assert.equal(ev("reproduced")!.label, "No log");
   assert.match(ev("reproduced", "unlogged", "a_new_reason")!.detail, /^Observer has no request log that backs this finding \(a new reason\)\./);
+  // A "reproduced" label whose replay's logged answer does not meet the stored condition: the log does not back it, said in the findings' word.
+  const uns = ev("reproduced", "unsupported", "condition_not_met")!;
+  assert.deepEqual([uns.state, uns.label, uns.tone], ["unsupported", "Not supported", "warn"]);
+  assert.ok(uns.detail.startsWith(EVIDENCE_REASON_WORDS.condition_not_met), uns.detail);
+  assert.match(uns.detail, /stands as the agent's claim/);
+  assert.equal(retestBacked({ result: "reproduced", evidence_state: "unsupported", evidence_reason: "condition_not_met" }), false, "a label the log does not support is never backed");
+  assert.ok(ev("reproduced", "unsupported")!.detail.startsWith(EVIDENCE_REASON_WORDS.condition_not_met));
   const ns = ev("reproduced", "not_started")!;
   assert.deepEqual([ns.state, ns.label, ns.tone], ["not_started", "Not started", "neutral"]);
   assert.equal(ns.detail, EVIDENCE_REASON_WORDS.target_not_started);

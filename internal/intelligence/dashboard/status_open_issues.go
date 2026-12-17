@@ -27,7 +27,11 @@ import (
 // showing a fabricated zero.
 func (s *Server) statusOpenIssues(ctx context.Context, database *sql.DB) *diag.OpenIssueCounts {
 	page, err := store.New(database).SecFindingGroups(ctx,
-		store.SecFindingFilter{Status: policy.FindingStatusOpen},
+		store.SecFindingFilter{
+			Status: policy.FindingStatusOpen,
+			// The page leaves hosts, clouds and domains out (securityExcludedKinds).
+			ExcludeSubjectKinds: securityExcludedKinds(nil),
+		},
 		store.SecGroupQuery{By: store.SecGroupIssue, Limit: 1})
 	if err != nil {
 		s.opts.Logger.Warn("status: open security issue count failed", "err", err)

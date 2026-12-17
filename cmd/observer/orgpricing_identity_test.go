@@ -96,3 +96,38 @@ func TestOrgPricingPublicationFencesReenrollmentAndUnenrollment(t *testing.T) {
 		t.Fatal("unenrollment left org pricing in the live engine")
 	}
 }
+
+// TestDisabledOrgRailKeepsThePriceListOnADeclinedNode pins lane L-495 at the
+// daemon's publication fence: on an individual enrolled node with from_org off
+// the public price list (rows composed with no enrollment binding) stays in
+// force when the disabled org rail publishes; a managed node with from_org off
+// keeps its one source and drops them, as before.
+func TestDisabledOrgRailKeepsThePriceListOnADeclinedNode(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		tenancy  string
+		wantKeep bool
+	}{
+		{"individual keeps the price list", "", true},
+		{"managed drops the price list", orgcontract.TenancyManaged, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			st, _ := feedTestStore(t)
+			if err := st.WriteEnrolment(ctx, store.Enrolment{
+				OrgID: "org-1", OrgServerURL: "https://org.example.test",
+				UserID: "member-one", EnrolledAt: "2026-09-14T01:00:00Z", Tenancy: tc.tenancy,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			engine := cost.NewEngine(config.IntelligenceConfig{})
+			list := cost.OrgPrice{Model: "m", Pricing: cost.Pricing{Input: 3, Output: 9}, Set: cost.OrgPriceSet{Input: true, Output: true}, FromPriceList: true}
+			engine.SetOrgRows([]cost.OrgPrice{list}, 15, false)
+			h := newOrgPricingHandle(engine, config.Config{}, slog.Default(), st)
+			h.publish(orgclient.PricingFetchOutcome{State: orgcontract.PricingFetchDisabled})
+			if got := engine.HasOrgPricing(); got != tc.wantKeep {
+				t.Fatalf("price list in force after the disabled rail published = %v, want %v", got, tc.wantKeep)
+			}
+		})
+	}
+}

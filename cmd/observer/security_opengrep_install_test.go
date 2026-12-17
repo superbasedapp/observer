@@ -3,18 +3,21 @@
 package main
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,6 +25,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/config"
 	"github.com/marmutapp/superbased-observer/internal/contentchan"
 	"github.com/marmutapp/superbased-observer/internal/dashapi"
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
 	"github.com/marmutapp/superbased-observer/internal/orgclient"
 	"github.com/marmutapp/superbased-observer/internal/secengine"
 	"github.com/marmutapp/superbased-observer/internal/secscan/opengrep/opengrepnet"
@@ -97,7 +101,9 @@ func signEngine(t *testing.T, priv ed25519.PrivateKey, mv int64, entries []conte
 }
 
 // fakeRelease serves body at every release path through the real egress
-// client, counting requests.
+// client, counting requests, and a small .sig and .cert beside it; the
+// signature check passes unless a test swaps it (the real check runs
+// against the vendor's recorded files in internal/secengine).
 func fakeRelease(t *testing.T, body []byte) *atomic.Int32 {
 	t.Helper()
 	var n atomic.Int32
@@ -105,6 +111,10 @@ func fakeRelease(t *testing.T, body []byte) *atomic.Int32 {
 		n.Add(1)
 		if strings.HasPrefix(r.URL.Path, "/opengrep/opengrep/releases/download/") {
 			http.Redirect(w, r, "https://"+opengrepnet.AssetsHost+"/asset"+r.URL.Path, http.StatusFound)
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, ".sig") || strings.HasSuffix(r.URL.Path, ".cert") {
+			_, _ = w.Write([]byte("signature file"))
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/asset/") {
@@ -118,11 +128,14 @@ func fakeRelease(t *testing.T, body []byte) *atomic.Int32 {
 	for _, h := range opengrepnet.AllowedHosts() {
 		eps[h] = srv.URL
 	}
-	prev := codeInstallNet
+	prev, prevSig := codeInstallNet, codeSignatureCheck
 	codeInstallNet = func() codeDownloader {
 		return opengrepnet.New(opengrepnet.Options{Transport: srv.Client().Transport, Endpoints: eps})
 	}
-	t.Cleanup(func() { codeInstallNet = prev })
+	codeSignatureCheck = func(secengine.PrecheckInput) (secengine.PrecheckResult, error) {
+		return secengine.PrecheckResult{}, nil
+	}
+	t.Cleanup(func() { codeInstallNet, codeSignatureCheck = prev, prevSig })
 	return &n
 }
 
@@ -206,9 +219,17 @@ func TestGuidedInstallDownloadsChecksAndRenames(t *testing.T) {
 	if fi.Mode().Perm()&0o100 == 0 {
 		t.Errorf("the engine is not executable: %v", fi.Mode())
 	}
+	// Beside the engine: only its licence text and source link.
 	ents, _ := os.ReadDir(filepath.Dir(codeInstalledPath()))
-	if len(ents) != 1 {
-		t.Errorf("leftover files beside the engine: %v", ents)
+	var names []string
+	for _, en := range ents {
+		names = append(names, en.Name())
+	}
+	if strings.Join(names, ",") != "opengrep,"+secengine.LicenceFile+","+secengine.SourceFile {
+		t.Errorf("files beside the engine: %v", names)
+	}
+	if lic, _ := os.ReadFile(filepath.Join(filepath.Dir(codeInstalledPath()), secengine.LicenceFile)); !bytes.Contains(lic, []byte("GNU LESSER GENERAL PUBLIC LICENSE")) {
+		t.Error("the LGPL-2.1 text is not beside the engine")
 	}
 	c := readCodeInstallConsent(e.secDir)
 	if !c.Verified || c.Surface != codeSurfaceCLI || c.PinSHA256 != engineEntry("1.30.1", body).SHA256 {
@@ -236,6 +257,85 @@ func TestGuidedInstallRefusesAWrongDownload(t *testing.T) {
 	ents, _ := os.ReadDir(filepath.Dir(codeInstalledPath()))
 	if len(ents) != 0 {
 		t.Errorf("a temporary download was left behind: %v", ents)
+	}
+}
+
+// TestGuidedInstallRefusesABadSignature: the vendor's keyless signature is
+// checked over the downloaded digest with the pin's identity, and a
+// signature that does not check places nothing.
+func TestGuidedInstallRefusesABadSignature(t *testing.T) {
+	priv := codeTestKeys(t)
+	body := bytes.Repeat([]byte("opengrep"), 4096)
+	fakeRelease(t, body)
+	var seen secengine.PrecheckInput
+	codeSignatureCheck = func(in secengine.PrecheckInput) (secengine.PrecheckResult, error) {
+		seen = in
+		return secengine.PrecheckResult{}, errors.New("the certificate's identity is not the vendor's")
+	}
+	e := openSelected(t, priv, body)
+	if _, err := e.installEngine(context.Background(), codeSurfaceCLI, true); !errors.Is(err, secengine.ErrInstallRefused) {
+		t.Fatalf("a bad signature: %v", err)
+	}
+	if seen.Digest != engineEntry("1.30.1", body).SHA256 || seen.Identity != secengine.Identity("1.30.1") || seen.Issuer != secengine.Issuer || string(seen.SigB64) != "signature file" {
+		t.Errorf("checked %+v", seen)
+	}
+	if ents, _ := os.ReadDir(filepath.Dir(codeInstalledPath())); len(ents) != 0 {
+		t.Errorf("a refused install left files: %v", ents)
+	}
+}
+
+// TestUnpackArchiveTakesOnlyPinnedMembers: the Windows zip's members are
+// unpacked flat, each checked against its own pin; an entry the pin does
+// not name (a path escape, an extra library) is never written, and a
+// member that does not match refuses the whole unpack with nothing placed.
+func TestUnpackArchiveTakesOnlyPinnedMembers(t *testing.T) {
+	selectedCodeConfig(t)
+	dir := filepath.Dir(codeInstalledPath())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	prog, lib := []byte("the program"), []byte("a library")
+	member := func(name string, b []byte) secengine.Member {
+		sum := sha256.Sum256(b)
+		return secengine.Member{Name: name, SHA256: hex.EncodeToString(sum[:]), Bytes: int64(len(b))}
+	}
+	pin := secengine.Pin{Archive: secengine.ArchiveZip, Program: member("opengrep.exe", prog), Companions: []secengine.Member{member("lib.dll", lib)}}
+	zipOf := func(entries map[string][]byte) string {
+		var buf bytes.Buffer
+		zw := zip.NewWriter(&buf)
+		for n, b := range entries {
+			w, _ := zw.Create(n)
+			_, _ = w.Write(b)
+		}
+		_ = zw.Close()
+		p := filepath.Join(t.TempDir(), "a.zip")
+		_ = os.WriteFile(p, buf.Bytes(), 0o600)
+		return p
+	}
+	bad := zipOf(map[string][]byte{"opengrep.exe": prog, "lib.dll": []byte("a swapped library")})
+	if err := unpackArchive(bad, pin, dir); !errors.Is(err, secengine.ErrInstallRefused) {
+		t.Fatalf("a swapped member: %v", err)
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 0 {
+		t.Fatalf("a refused unpack left files: %v", ents)
+	}
+	good := zipOf(map[string][]byte{"opengrep.exe": prog, "lib.dll": lib, "../escape.dll": lib, "other.dll": lib})
+	if err := unpackArchive(good, pin, dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(codeInstalledPath()); !bytes.Equal(got, prog) {
+		t.Errorf("the program is %q", got)
+	}
+	var names []string
+	ents, _ := os.ReadDir(dir)
+	for _, en := range ents {
+		names = append(names, en.Name())
+	}
+	if strings.Join(names, ",") != "lib.dll,opengrep" {
+		t.Errorf("unpacked %v", names)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(dir), "escape.dll")); err == nil {
+		t.Error("an entry escaped the directory")
 	}
 }
 
@@ -404,12 +504,10 @@ func TestGuidedInstallDashboardSeam(t *testing.T) {
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		codeInstallJob.mu.Lock()
-		running, lastErr := codeInstallJob.running, codeInstallJob.lastErr
-		codeInstallJob.mu.Unlock()
-		if !running {
-			if lastErr != "" {
-				t.Fatalf("job: %s", lastErr)
+		p, _ := securityDownloads.Get(dlOpengrep)
+		if !p.Running() {
+			if p.State != dlprogress.StateDone || p.DoneBytes != int64(len(body)) {
+				t.Fatalf("job: %+v", p)
 			}
 			break
 		}
@@ -450,5 +548,98 @@ func TestCodeDoctorAndStatusRows(t *testing.T) {
 				t.Errorf("lacks %q:\n%s", want, text)
 			}
 		}
+	}
+}
+
+// TestGuidedInstallCancelKeepsEarlierInstall: Cancel on the page's job stops
+// the transfer mid-way; the job reads cancelled (never done or failed), the
+// bytes that arrived were counted against the pin's size, the partial file
+// is gone, and the engine already at the install path is untouched.
+func TestGuidedInstallCancelKeepsEarlierInstall(t *testing.T) {
+	priv := codeTestKeys(t)
+	body := bytes.Repeat([]byte("opengrep"), 64<<10)
+	half := len(body) / 2
+	arrived := make(chan struct{})
+	var once sync.Once
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/opengrep/opengrep/releases/download/"):
+			http.Redirect(w, r, "https://"+opengrepnet.AssetsHost+"/asset"+r.URL.Path, http.StatusFound)
+		case strings.HasPrefix(r.URL.Path, "/asset/"):
+			w.Header().Set("Content-Length", fmt.Sprint(len(body)))
+			_, _ = w.Write(body[:half])
+			w.(http.Flusher).Flush()
+			once.Do(func() { close(arrived) })
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	eps := map[string]string{}
+	for _, h := range opengrepnet.AllowedHosts() {
+		eps[h] = srv.URL
+	}
+	prev := codeInstallNet
+	codeInstallNet = func() codeDownloader {
+		return opengrepnet.New(opengrepnet.Options{Transport: srv.Client().Transport, Endpoints: eps})
+	}
+	t.Cleanup(func() { codeInstallNet = prev })
+
+	e := openSelected(t, priv, body)
+	dir := filepath.Dir(codeInstalledPath())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	earlier := []byte("the engine installed before")
+	if err := os.WriteFile(codeInstalledPath(), earlier, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	st0 := e.dashStatus(context.Background())
+	if err := startCodeInstallJob(context.Background(), e, st0.SHA256); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-arrived:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the download did not start")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for p, _ := securityDownloads.Get(dlOpengrep); p.DoneBytes < int64(half); p, _ = securityDownloads.Get(dlOpengrep) {
+		if time.Now().After(deadline) {
+			t.Fatalf("progress never reached the bytes sent: %+v", p)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p, _ := securityDownloads.Get(dlOpengrep); p.TotalBytes != int64(len(body)) || !p.Running() {
+		t.Fatalf("progress while running: %+v", p)
+	}
+	if err := cancelSecurityDownload(dlOpengrep); err != nil {
+		t.Fatal(err)
+	}
+	var p dlprogress.Progress
+	for p, _ = securityDownloads.Get(dlOpengrep); p.Running(); p, _ = securityDownloads.Get(dlOpengrep) {
+		if time.Now().After(deadline) {
+			t.Fatal("the cancelled job did not end")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p.State != dlprogress.StateCancelled || p.Error != "" {
+		t.Fatalf("after cancel: %+v", p)
+	}
+	if err := cancelSecurityDownload(dlOpengrep); !errors.Is(err, errNoDownload) {
+		t.Fatalf("a second cancel: %v", err)
+	}
+	if got, err := os.ReadFile(codeInstalledPath()); err != nil || !bytes.Equal(got, earlier) {
+		t.Fatalf("the earlier install changed: %q, %v", got, err)
+	}
+	ents, _ := os.ReadDir(dir)
+	for _, ent := range ents {
+		if strings.HasPrefix(ent.Name(), ".") {
+			t.Errorf("a partial file was left: %s", ent.Name())
+		}
+	}
+	if st := e.dashStatus(context.Background()); st.Installed || st.Installing || st.LastError != "" || st.Download == nil || st.Download.State != dlprogress.StateCancelled {
+		t.Fatalf("status after cancel: installed %v installing %v last error %q download %+v", st.Installed, st.Installing, st.LastError, st.Download)
 	}
 }

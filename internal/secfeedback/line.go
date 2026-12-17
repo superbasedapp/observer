@@ -77,6 +77,7 @@ var categoryWords = map[policy.FindingCategory]string{
 	policy.FindingGitBypass:            "a git hook bypass",
 	policy.FindingProvenance:           "a provenance gap",
 	policy.FindingLicense:              "a dependency licence outside the project's policy",
+	policy.FindingMisconfiguration:     "a weak setting on a server, cloud account or domain",
 }
 
 // categoryHints is the fix hint of each category, in Observer's own words.
@@ -96,6 +97,7 @@ var categoryHints = map[policy.FindingCategory]string{
 	policy.FindingGitBypass:            "Commit without skipping the hooks.",
 	policy.FindingProvenance:           "Record where this change came from.",
 	policy.FindingLicense:              "Replace the dependency or record an exception.",
+	policy.FindingMisconfiguration:     "Change the setting where it is configured, then scan again.",
 }
 
 // TestAskHint is the fix hint of a finding about untrusted input handling

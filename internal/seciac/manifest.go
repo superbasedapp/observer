@@ -83,3 +83,39 @@ func FromManifest(m content.Manifest, id EngineID) (ManifestPins, error) {
 	out.Revoked = secengine.RevocationsOf(m)
 	return out, nil
 }
+
+// CheckReleaseSet is the publish step's gate for an engine's entries in a
+// security.engine manifest (lane S1b, the Opengrep rule of
+// secengine.CheckReleaseSet for an IaC engine): a manifest that pins the
+// engine at all pins it, unrevoked, for every release platform, so a
+// manifest built for one platform never reaches the others. A manifest with
+// no entry of the engine passes (the engine is simply not published in it).
+func CheckReleaseSet(m content.Manifest, id EngineID) error {
+	if m.Kind != content.Engine {
+		return fmt.Errorf("seciac.CheckReleaseSet: kind %q", m.Kind)
+	}
+	have := map[string]bool{}
+	any := false
+	for _, e := range m.Entries {
+		if !strings.HasPrefix(e.Name, EntryPrefix(id)) {
+			continue
+		}
+		any = true
+		if !content.IsRevoked(m, e.SHA256) {
+			have[e.OS+"/"+e.Arch] = true
+		}
+	}
+	if !any {
+		return nil
+	}
+	var missing []string
+	for _, p := range secengine.ReleasePlatforms {
+		if !have[p.OS+"/"+p.Arch] {
+			missing = append(missing, p.OS+"/"+p.Arch)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("seciac.CheckReleaseSet: no %s pin for %s; every release platform needs one", id, strings.Join(missing, ", "))
+	}
+	return nil
+}

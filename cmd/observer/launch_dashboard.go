@@ -327,6 +327,12 @@ func (a *launchManagerAdapter) createFresh(spec dashapi.FreshLaunchSpec) (res te
 		// D32: the opt-in workspace secret mask (server-decided; a backend
 		// that cannot build it refuses the launch).
 		MaskWorkspaceSecrets: spec.MaskWorkspaceSecrets,
+		// A3: the box's live recording (server-decided; the sandbox refuses
+		// a backend or tier that cannot).
+		Record: recordSpecOf(spec.Record),
+		// F8: this one run's box starts on a tighter tier than the machine's
+		// (server-decided; the sandbox refuses a pair the table does not allow).
+		NarrowTier: spec.NarrowTier,
 		// SBXD-5: where a hosted row clones a clone-remote URL.
 		WorkspaceCloneWhere: spec.WorkspaceCloneWhere,
 		SandboxProfile:      spec.SandboxProfile,
@@ -1265,4 +1271,12 @@ func mapFreshErr(err error) error {
 // cli-2): only the closed set is kept (termrun.Origin.Normalized).
 func specOrigin(initiator, parentSession string) termrun.Origin {
 	return termrun.Origin{Initiator: termrun.Initiator(initiator), ParentSessionID: parentSession}.Normalized()
+}
+
+// recordSpecOf maps the dashboard's recording request onto the service's.
+func recordSpecOf(r *dashapi.RecordSpec) *termsvc.RecordSpec {
+	if r == nil {
+		return nil
+	}
+	return &termsvc.RecordSpec{Run: r.Run, File: r.File, LogFile: r.LogFile, Ports: append([]int(nil), r.Ports...), CapBytes: r.CapBytes}
 }

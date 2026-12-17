@@ -1,0 +1,227 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The superbased Java SDK's add-on (sdk/java-apm), artifact
+  app.superbased:superbased-sdk-apm. It adds runtime metrics and the Logback
+  and Log4j2 appenders (contracts/collectors.md section 1). The core
+  (sdk/java) never links it: the core loads app.superbased.sdk.apm.Apm by
+  name when a collector needs it.
+
+  Pins: the OpenTelemetry instrumentation 2.22.0-alpha line, built on the
+  core's OpenTelemetry 1.56.0. Logback and Log4j2 themselves are optional:
+  they are "provided", so the app brings its own and the add-on never pulls
+  either in. The two small OpenTelemetry appender jars come with the add-on
+  (they declare no dependency on the logging libraries), and an appender
+  starts only when its logging library is in use. Two upstream transitive
+  jars are left out (see the exclusions below), so the add-on adds only
+  names on the contract's addon_allowed list.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>app.superbased</groupId>
+  <artifactId>superbased-sdk-apm</artifactId>
+  <version>0.6.0</version>
+  <packaging>jar</packaging>
+
+  <name>superbased SDK for Java: APM add-on</name>
+  <description>Runtime metrics and Logback and Log4j2 log capture for the superbased Java SDK.</description>
+  <url>https://superbased.app</url>
+  <licenses>
+    <license>
+      <name>Apache-2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+  <developers>
+    <developer>
+      <name>superbased</name>
+      <organizationUrl>https://superbased.app</organizationUrl>
+    </developer>
+  </developers>
+  <scm>
+    <url>https://github.com/superbasedapp/observer</url>
+    <connection>scm:git:https://github.com/superbasedapp/observer.git</connection>
+  </scm>
+
+  <properties>
+    <maven.compiler.release>17</maven.compiler.release>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <!-- Must equal the core's otel.version (sdk/java/pom.xml); a test checks it. -->
+    <otel.version>1.56.0</otel.version>
+    <otel.instrumentation.version>2.22.0-alpha</otel.instrumentation.version>
+    <logback.version>1.5.18</logback.version>
+    <log4j.version>2.25.2</log4j.version>
+    <junit.version>5.13.4</junit.version>
+    <superbased.contract.dir>${project.basedir}/../contract</superbased.contract.dir>
+    <superbased.core.pom>${project.basedir}/../java/pom.xml</superbased.core.pom>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>io.opentelemetry</groupId>
+        <artifactId>opentelemetry-bom</artifactId>
+        <version>${otel.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+
+  <dependencies>
+    <dependency>
+      <groupId>app.superbased</groupId>
+      <artifactId>superbased-sdk</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+    <!-- Runtime metrics from JMX (JFR stays off). Each upstream artifact
+         below also brings opentelemetry-instrumentation-api-incubator: it
+         serves only the Java agent's configuration path, which the add-on
+         never takes, and it is not on addon_allowed, so it is left out. -->
+    <dependency>
+      <groupId>io.opentelemetry.instrumentation</groupId>
+      <artifactId>opentelemetry-runtime-telemetry-java17</artifactId>
+      <version>${otel.instrumentation.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>io.opentelemetry.instrumentation</groupId>
+          <artifactId>opentelemetry-instrumentation-api-incubator</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>io.opentelemetry.instrumentation</groupId>
+      <artifactId>opentelemetry-logback-appender-1.0</artifactId>
+      <version>${otel.instrumentation.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>io.opentelemetry.instrumentation</groupId>
+          <artifactId>opentelemetry-instrumentation-api-incubator</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <!-- The context-data jar puts trace ids into every Log4j2 event's
+         context data (a change to the app's own log output) and is not on
+         addon_allowed. The add-on's Log4j2 appender never reads it. -->
+    <dependency>
+      <groupId>io.opentelemetry.instrumentation</groupId>
+      <artifactId>opentelemetry-log4j-appender-2.17</artifactId>
+      <version>${otel.instrumentation.version}</version>
+      <exclusions>
+        <exclusion>
+          <groupId>io.opentelemetry.instrumentation</groupId>
+          <artifactId>opentelemetry-log4j-context-data-2.17-autoconfigure</artifactId>
+        </exclusion>
+        <exclusion>
+          <groupId>io.opentelemetry.instrumentation</groupId>
+          <artifactId>opentelemetry-instrumentation-api-incubator</artifactId>
+        </exclusion>
+      </exclusions>
+    </dependency>
+    <dependency>
+      <groupId>ch.qos.logback</groupId>
+      <artifactId>logback-classic</artifactId>
+      <version>${logback.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.logging.log4j</groupId>
+      <artifactId>log4j-core</artifactId>
+      <version>${log4j.version}</version>
+      <scope>provided</scope>
+    </dependency>
+
+    <dependency>
+      <groupId>io.opentelemetry</groupId>
+      <artifactId>opentelemetry-sdk-testing</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <version>${junit.version}</version>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <version>3.14.0</version>
+        <configuration>
+          <!-- log4j-core ships an annotation processor; the add-on needs none. -->
+          <proc>none</proc>
+          <compilerArgs>
+            <!-- -classfile: log4j-core's class files name findbugs
+                 annotations that are not on the class path. -->
+            <arg>-Xlint:all,-serial,-options,-try,-classfile</arg>
+          </compilerArgs>
+        </configuration>
+      </plugin>
+      <!-- The add-on's install weight (contracts/collectors.md section 7):
+           the names it adds over the core must be on addon_allowed. Logback
+           and Log4j2 are provided, so they are not in the runtime list. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-dependency-plugin</artifactId>
+        <version>3.7.0</version>
+        <executions>
+          <execution>
+            <id>install-weight</id>
+            <phase>generate-test-resources</phase>
+            <goals><goal>list</goal></goals>
+            <configuration>
+              <includeScope>runtime</includeScope>
+              <outputAbsoluteArtifactFilename>true</outputAbsoluteArtifactFilename>
+              <outputFile>${project.build.directory}/runtime-deps.txt</outputFile>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <version>3.5.3</version>
+        <configuration>
+          <systemPropertyVariables>
+            <superbased.contract.dir>${superbased.contract.dir}</superbased.contract.dir>
+            <superbased.deps.file>${project.build.directory}/runtime-deps.txt</superbased.deps.file>
+            <superbased.core.pom>${superbased.core.pom}</superbased.core.pom>
+            <superbased.apm.pom>${project.basedir}/pom.xml</superbased.apm.pom>
+          </systemPropertyVariables>
+          <forkCount>1</forkCount>
+          <reuseForks>true</reuseForks>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-jar-plugin</artifactId>
+        <version>3.4.2</version>
+        <configuration>
+          <archive>
+            <manifestEntries>
+              <Automatic-Module-Name>app.superbased.sdk.apm</Automatic-Module-Name>
+              <Implementation-Version>${project.version}</Implementation-Version>
+            </manifestEntries>
+          </archive>
+        </configuration>
+      </plugin>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-source-plugin</artifactId>
+        <version>3.3.1</version>
+        <executions>
+          <execution>
+            <id>attach-sources</id>
+            <goals><goal>jar-no-fork</goal></goals>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>

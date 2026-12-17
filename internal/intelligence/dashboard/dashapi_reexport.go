@@ -413,6 +413,9 @@ type RemoteWriterRequest = dashapi.RemoteWriterRequest
 // RepriceService re-exports dashapi.RepriceService.
 type RepriceService = dashapi.RepriceService
 
+// PricingService re-exports dashapi.PricingService.
+type PricingService = dashapi.PricingService
+
 // RequestService re-exports dashapi.RequestService.
 type RequestService = dashapi.RequestService
 
@@ -436,6 +439,9 @@ type SandboxAvailability = dashapi.SandboxAvailability
 
 // SandboxProber re-exports dashapi.SandboxProber.
 type SandboxProber = dashapi.SandboxProber
+
+// RecordProber re-exports dashapi.RecordProber.
+type RecordProber = dashapi.RecordProber
 
 // SandboxBackendAvail re-exports dashapi.SandboxBackendAvail.
 type SandboxBackendAvail = dashapi.SandboxBackendAvail

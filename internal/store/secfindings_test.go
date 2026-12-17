@@ -16,6 +16,7 @@ import (
 	"github.com/marmutapp/superbased-observer/internal/platform/xcodehost"
 	"github.com/marmutapp/superbased-observer/internal/policy"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
+	"github.com/marmutapp/superbased-observer/internal/secposture"
 )
 
 func secFinding(root, key string) secfinding.Finding {
@@ -140,13 +141,15 @@ func TestSecScanRunsAndBaselines(t *testing.T) {
 // (CLAUDE.md module rule 4: one owner per table). The findings store's
 // seam is secfindings.go and its exceptions half, secexceptions.go (lane
 // sec-c3), which moves a finding's status in the same transaction as the
-// exception that excepts it.
+// exception that excepts it, and its replay half, secfindings_replay.go
+// (lane A6), which closes a finding on a replay's reading and reuses a
+// moved finding's row by the second identity (context_key).
 func TestSecTablesHaveOneWriter(t *testing.T) {
 	t.Parallel()
 	re := regexp.MustCompile(`\bsec_(findings|finding_events|finding_exceptions|scan_runs|baselines)\b`)
 	files, _ := filepath.Glob("*.go")
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "secfindings.go" || f == "secexceptions.go" {
+		if strings.HasSuffix(f, "_test.go") || f == "secfindings.go" || f == "secexceptions.go" || f == "secfindings_replay.go" {
 			continue
 		}
 		b, err := os.ReadFile(f)
@@ -256,6 +259,36 @@ func TestSecActiveProjectRoots(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "/ended,/new,/started" {
 		t.Fatalf("active roots = %v", got)
+	}
+}
+
+// TestSecActiveProjectRootsCountOnlyAPersonsScan: a scan a person started
+// (scope manual) makes an idle project active; a scheduled run never does,
+// since the scheduled loops pick their projects from this same list.
+func TestSecActiveProjectRootsCountOnlyAPersonsScan(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	old := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	recent := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
+	since := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		root  string
+		scope secfinding.Scope
+	}{{"/scheduled", policy.FindingScopeScheduled}, {"/manual", policy.FindingScopeManual}} {
+		if _, err := s.db.ExecContext(ctx, `INSERT INTO projects (root_path, created_at) VALUES (?, ?)`, c.root, timestamp(old)); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.InsertSecScanRun(ctx, SecScanRun{ProjectRootHash: secposture.ProjectRootHash(c.root), Driver: "native", Scope: c.scope, Outcome: "clean", StartedAt: recent}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.SecActiveProjectRoots(ctx, since)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(got, ",") != "/manual" {
+		t.Fatalf("active roots = %v, want only the project a person scanned", got)
 	}
 }
 
@@ -718,5 +751,41 @@ func TestSecFindingReachedWhileSuppressed(t *testing.T) {
 	}
 	if got, _, _ := s.SecFindingByID(ctx, id2); got.Status != policy.FindingStatusFalsePositive {
 		t.Fatalf("status %s, want false_positive", got.Status)
+	}
+}
+
+// A dependency finding with no fix yet never blocks when the posture leaves
+// those out (the default), and blocks again once a rescan finds a fixed
+// version: the fix hint follows the latest scan.
+func TestSecNoFixFindingDoesNotBlockByDefault(t *testing.T) {
+	t.Parallel()
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC)
+	dep := func(hint string) secfinding.Finding {
+		return secfinding.Normalize(secfinding.Finding{
+			LocalKey: "d1", Rule: secfinding.Rule{ID: "UBUNTU-CVE-2026-1001"}, Category: policy.FindingVulnerableDependency,
+			Severity: policy.FindingSeverityHigh, Confidence: policy.FindingConfidenceHigh, Baseline: policy.FindingBaselineNew,
+			Project: secfinding.Project{RootHash: "p1"}, Location: secfinding.Location{RelPath: "var/lib/dpkg/status"},
+			EvidenceRedacted: "Ubuntu:26.04:LTS curl@8.18.0-1ubuntu2", FixHint: hint,
+		})
+	}
+	q := SecBlockingQuery{ProjectRootHash: "p1", Severities: []secfinding.Severity{policy.FindingSeverityHigh}, ExceptFixHint: secfinding.NoFixHint}
+	if _, _, err := s.UpsertSecFinding(ctx, dep(secfinding.NoFixHint), t0); err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := s.SecBlockingKeys(ctx, q, 10); err != nil || len(keys) != 0 {
+		t.Fatalf("a finding with no fix yet blocks: %v %v", keys, err)
+	}
+	all := q
+	all.ExceptFixHint = ""
+	if keys, _ := s.SecBlockingKeys(ctx, all, 10); len(keys) != 1 {
+		t.Fatalf("with no-fix findings counted it should block: %v", keys)
+	}
+	if _, _, err := s.UpsertSecFinding(ctx, dep("Upgrade curl to 8.18.0-1ubuntu3."), t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if keys, _ := s.SecBlockingKeys(ctx, q, 10); len(keys) != 1 {
+		t.Fatalf("a fix appeared, the finding blocks again: %v", keys)
 	}
 }

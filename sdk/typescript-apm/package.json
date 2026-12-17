@@ -1,0 +1,88 @@
+{
+  "name": "@superbased/sdk-apm",
+  "version": "0.6.0",
+  "description": "superbased SDK add-on: send your app's logs, uncaught exceptions and runtime metrics to superbased over OpenTelemetry (OTLP). Turned on by init({ logs, metrics }) in @superbased/sdk.",
+  "license": "Apache-2.0",
+  "author": "superbased <contact@superbased.app>",
+  "homepage": "https://superbased.app",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/superbasedapp/observer.git",
+    "directory": "sdk/typescript-apm"
+  },
+  "type": "module",
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.check.json",
+    "test": "npm run build && node --test test/collectors.test.mjs test/apm.test.mjs",
+    "prepublishOnly": "npm test",
+    "prepare": "node scripts/prepare.mjs"
+  },
+  "keywords": [
+    "observability",
+    "opentelemetry",
+    "logs",
+    "metrics",
+    "apm",
+    "llm"
+  ],
+  "engines": {
+    "node": ">=20.6.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/core": "^2.12.1",
+    "@opentelemetry/instrumentation-runtime-node": "0.36.1",
+    "@opentelemetry/otlp-transformer": "^0.223.2",
+    "@opentelemetry/resources": "^2.12.1",
+    "@opentelemetry/sdk-logs": "^0.223.2",
+    "@opentelemetry/sdk-metrics": "^2.12.1"
+  },
+  "peerDependencies": {
+    "@superbased/sdk": "^0.6.0",
+    "pino": ">=8.0.0",
+    "winston": ">=3.0.0"
+  },
+  "peerDependenciesMeta": {
+    "pino": {
+      "optional": true
+    },
+    "winston": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@superbased/sdk": "file:../typescript",
+    "@types/node": "^20.0.0",
+    "pino": "^10.4.0",
+    "typescript": "^5.9.0",
+    "winston": "^3.19.0"
+  }
+}

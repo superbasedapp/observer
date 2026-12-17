@@ -1,12 +1,15 @@
 package scalibrchild
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
 	"io"
+	"path/filepath"
 	"runtime"
 
 	"github.com/marmutapp/superbased-observer/internal/secscan/depscan"
+	"github.com/marmutapp/superbased-observer/internal/secscan/osvrecord"
 	"github.com/marmutapp/superbased-observer/internal/secscan/scalibrfacade"
 )
 
@@ -56,6 +59,9 @@ func runOS(ctx context.Context, req depscan.ChildRequest, log io.Writer, goos st
 			OtherRelease: p.Ecosystem != req.OS.Base,
 		})
 	}
+	// A host scan matches the packages of the kernel the host runs
+	// (OSImageRequest.RunningKernel); an image's are all left out.
+	depscan.MarkRunningKernel(resp.Packages, req.OS.RunningKernel)
 	keep, dropped := depscan.Prepare(resp.Packages)
 	resp.Dropped = dropped
 	idx := keep[eco]
@@ -66,19 +72,26 @@ func runOS(ctx context.Context, req depscan.ChildRequest, log io.Writer, goos st
 		return resp
 	}
 	if facts.HasCanary && facts.DatabaseInstalled {
-		m, err := scalibrfacade.MatchOS(ctx, inv, scalibrfacade.OSMatchRequest{
+		mreq := scalibrfacade.OSMatchRequest{
 			Indices: idx,
 			Canary:  &scalibrfacade.OSCanary{Kind: canary.Kind, Name: canary.Name, Source: canary.Source, Version: canary.Version},
-		}, scalibrfacade.MatchOptions{DBDir: req.DBDir})
+		}
+		// The second self-test: a record of the release's own file that
+		// carries a severity block must come back for a package it names.
+		if probe, id, ok := severityProbe(req.DBDir, req.OS.Base, eco, canary); ok {
+			mreq.Probe, mreq.ProbeID = &probe, id
+			facts.ProbeRan = true
+		}
+		m, err := scalibrfacade.MatchOS(ctx, inv, mreq, scalibrfacade.MatchOptions{DBDir: req.DBDir})
 		switch {
 		case errors.Is(err, scalibrfacade.ErrNoDatabase):
 			facts.NoDatabase = true
 		case err != nil:
 			facts.MatchError = true
 		default:
-			facts.CanaryHit = m.CanaryHit
+			facts.CanaryHit, facts.ProbeHit = m.CanaryHit, m.ProbeHit
 			for _, v := range m.Vulns {
-				res.Advisories = append(res.Advisories, depscan.Advisory{ID: v.ID, Aliases: v.Aliases, Severity: v.Severity, Index: v.Index})
+				res.Advisories = append(res.Advisories, depscan.Advisory{ID: v.ID, Aliases: v.Aliases, Severity: v.Severity, SeverityScored: v.SeverityScored, Index: v.Index, NoFix: v.NoFix})
 			}
 		}
 	}
@@ -90,6 +103,35 @@ func runOS(ctx context.Context, req depscan.ChildRequest, log io.Writer, goos st
 	}
 	resp.Ecosystems = []depscan.EcoResult{res}
 	return resp
+}
+
+// severityProbe builds the second self-test package from the release's
+// own file (<dbDir>/osv-scalibr/<base>/all.zip): the first record with a
+// severity block (osvrecord.SeveritySample), as a package of the canary's
+// kind named as the record names it, at a version the record lists, or at
+// the canary's version when the record names no fix (every version is
+// affected). ok is false when the file cannot be read or holds no such
+// record; then only the canary runs.
+func severityProbe(dbDir, base, eco string, canary depscan.OSCanary) (scalibrfacade.OSCanary, string, bool) {
+	zr, err := zip.OpenReader(filepath.Join(dbDir, "osv-scalibr", base, "all.zip"))
+	if err != nil {
+		return scalibrfacade.OSCanary{}, "", false
+	}
+	defer func() { _ = zr.Close() }()
+	s, ok := osvrecord.SeveritySample(&zr.Reader, eco)
+	if !ok {
+		return scalibrfacade.OSCanary{}, "", false
+	}
+	p := scalibrfacade.OSCanary{Kind: canary.Kind, Name: s.Package, Version: s.Version}
+	if p.Version == "" {
+		p.Version = canary.Version
+	}
+	// A deb record names the source package and an apk record the origin;
+	// an rpm record names the binary package.
+	if canary.Kind != "rpm" {
+		p.Source = s.Package
+	}
+	return p, s.ID, true
 }
 
 // childGOOS is the platform an image request is decided for.

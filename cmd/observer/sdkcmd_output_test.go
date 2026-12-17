@@ -25,3 +25,25 @@ func TestSDKStatusShowsTheWorkspaceAndCaptureLevel(t *testing.T) {
 		t.Fatalf("unknown workspace and level: %q", got)
 	}
 }
+
+// TestSDKStatusNamesTheKeysApp (finding AE-2): `observer sdk status` names
+// the app a sign-in key is bound to, and for an unbound one the command that
+// binds it.
+func TestSDKStatusNamesTheKeysApp(t *testing.T) {
+	var out bytes.Buffer
+	printSDKStatus(&out, sdkcredsvc.Discovery{
+		SignedIn: true,
+		Online:   sdkcredsvc.DiscoveryOnline{CredentialPresent: true, KeyID: "ik_1", KeyOrigin: sdkcredsvc.KeyOriginSignIn, BoundService: "checkout"},
+	})
+	if !strings.Contains(out.String(), "app:         checkout") {
+		t.Fatalf("bound status output:\n%s", out.String())
+	}
+	out.Reset()
+	printSDKStatus(&out, sdkcredsvc.Discovery{
+		SignedIn: true,
+		Online:   sdkcredsvc.DiscoveryOnline{CredentialPresent: true, KeyID: "ik_1", KeyOrigin: sdkcredsvc.KeyOriginSignIn},
+	})
+	if !strings.Contains(out.String(), "app:         none (bind it: observer sdk sign-in --app <service.name>)") {
+		t.Fatalf("unbound status output:\n%s", out.String())
+	}
+}

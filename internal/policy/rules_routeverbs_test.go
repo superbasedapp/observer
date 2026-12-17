@@ -57,8 +57,8 @@ func guardedRouteSamples(t *testing.T) []routeSample {
 	}
 	launch := []string{
 		"/api/terminal/launch", "/api/arena/runs", "/api/session/s1/launch", "/api/session/s1/resume", "/api/tools/launch",
-		"/api/security/fix/launch", "/api/setup/agent/launch", "/api/security/assessments/launch", "/api/security/assessments/fix",
-		"/api/terminal/pending/p1/confirm", "/api/benchmarks/run",
+		"/api/security/fix/launch", "/api/setup/agent/launch", "/api/security/assessments/launch", "/api/security/assessments/fix", "/api/security/assessments/replay", "/api/security/assessments/due/reminder", "/api/security/assessments/second-pass",
+		"/api/terminal/pending/p1/confirm", "/api/benchmarks/run", "/api/security/upgrade/run", "/api/security/upgrade/lookup",
 	}
 	for _, r := range agentLaunchRoutes {
 		reached := false

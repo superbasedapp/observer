@@ -23,6 +23,11 @@ type Scanned struct {
 	// error, a timeout on one file): they were not read in full, so they
 	// never close a finding.
 	Partial []string
+	// Read is Files as the engine reported it, never cleared: Files is
+	// emptied when the run may not close findings (a diff, another
+	// checkout, a run that failed its self-test), but a caller that checks
+	// the engine read every file it was given still needs the list.
+	Read []string
 	// Canary reports the canary file was among the scanned paths.
 	Canary bool
 	// TaintHold are files of Files whose taint-rule findings this run does
@@ -81,6 +86,7 @@ func ParseJSONCopy(b []byte, root, canary string) (Scanned, error) {
 		}
 	}
 	s.Files = sortedKeys(files)
+	s.Read = s.Files
 	s.Partial = sortedKeys(partial)
 	return s, nil
 }

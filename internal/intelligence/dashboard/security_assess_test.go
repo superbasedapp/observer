@@ -91,7 +91,7 @@ func TestSecurityAssessList(t *testing.T) {
 	if code := getAssessJSON(t, s.handleSecurityAssess, "/api/security/assessments", &out); code != http.StatusOK {
 		t.Fatalf("list: %d", code)
 	}
-	if len(out.Kinds) != 10 || !out.Launch || len(out.Runs) != 0 || out.ImportAvailable {
+	if len(out.Kinds) != 11 || !out.Launch || len(out.Runs) != 0 || out.ImportAvailable {
 		t.Fatalf("list = %+v", out)
 	}
 	byID := map[string]securityAssessKindJS{}
@@ -111,6 +111,11 @@ func TestSecurityAssessList(t *testing.T) {
 	// server has no box runner wired, so the card says why it cannot be planned.
 	if k := byID["box_assessment"]; !k.Box || k.Runner || k.Sandbox != "na" || k.Target != "none" || k.Blocked != "" || k.Disabled == "" || !k.Launchable {
 		t.Errorf("box_assessment = %+v", k)
+	}
+	// The API access test is Observer-run as well: no agent, no terminal, no
+	// sandbox. This server has no sender wired, so the card says why.
+	if k := byID["api_access_test"]; !k.APITest || k.Runner || k.Box || k.Sandbox != "na" || k.Target != "endpoint" || k.Blocked != "" || k.Disabled == "" || !k.Launchable {
+		t.Errorf("api_access_test = %+v", k)
 	}
 	if k := byID["pentest_local"]; k.Runner || k.Box || k.Disabled != "" {
 		t.Errorf("an agent kind reads as a runner or disabled: %+v", k)

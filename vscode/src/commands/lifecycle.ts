@@ -14,6 +14,10 @@ export function registerLifecycle(
     vscode.commands.registerCommand('observer.stop', async () => {
       await daemon.stop();
     }),
+    // L-495: the same restart as the dashboard's Restart control.
+    vscode.commands.registerCommand('observer.restart', async () => {
+      await daemon.restart();
+    }),
     vscode.commands.registerCommand('observer.openDashboard', () => {
       DashboardPanel.createOrShow(daemon);
     }),

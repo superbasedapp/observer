@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,9 +66,14 @@ const (
 var depsFeedKinds = []struct {
 	kind content.Kind
 	name string
+	// optional marks a kind the gate works without (the hijacked-versions
+	// list, lane sec-install-gate): not yet published, or not in the org
+	// mirror, is not a refresh failure.
+	optional bool
 }{
-	{content.MaliciousPackages, secfeed.MaliciousArtifact},
-	{content.PopularNames, secfeed.PopularArtifact},
+	{content.MaliciousPackages, secfeed.MaliciousArtifact, false},
+	{content.PopularNames, secfeed.PopularArtifact, false},
+	{content.HijackedVersions, secfeed.HijackedArtifact, true},
 }
 
 // startSecurityDeps starts the install gate's two loops on ng.
@@ -105,7 +111,7 @@ func (rt *depsRuntime) publicClient(provenanceOn ...func() bool) *online.Client 
 	if rt.client != nil {
 		return rt.client()
 	}
-	o := online.Options{}
+	o := online.Options{Attest: depsAttester{}}
 	if len(provenanceOn) > 0 {
 		o.ProvenanceOn = provenanceOn[0]
 	}
@@ -124,12 +130,16 @@ func (env *depsEnv) depsProvenanceOn() bool {
 
 // depsEnv is what both loops open.
 type depsEnv struct {
-	cfg      config.Config
-	st       *store.Store
-	dir      string
-	managed  bool
-	tenancy  func(context.Context) depsTenancy
-	lookup   secfeed.Lookup
+	cfg     config.Config
+	st      *store.Store
+	dir     string
+	managed bool
+	tenancy func(context.Context) depsTenancy
+	lookup  secfeed.Lookup
+	// verify checks the attestations of public answers after the verdict
+	// (lane S8); it only ever reaches the public client an individual
+	// node's lookup already built.
+	verify   func(context.Context, []secfeed.OnlineAnswer) []secfeed.OnlineAnswer
 	cleanup  func()
 	logger   *slog.Logger
 	disclose secfeed.Disclosure
@@ -152,7 +162,17 @@ func (rt *depsRuntime) open(ctx context.Context) (*depsEnv, error) {
 	env := &depsEnv{cfg: cfg, st: st, dir: secposture.LayoutFor(resolved).Dir, cleanup: cleanup, logger: newLogger(cfg.Observer.LogLevel)}
 	env.tenancy = depsTenancyOf(st)
 	env.managed = env.tenancy(ctx) == depsManaged
-	env.lookup = depsLookupFor(env.tenancy, func() secfeed.Lookup { return publicDepsLookup(rt.publicClient(env.depsProvenanceOn)) }, func() secfeed.Lookup { return relayDepsLookup(ctx, rt.configPath) })
+	pub := sync.OnceValue(func() *online.Client { return rt.publicClient(env.depsProvenanceOn) })
+	env.lookup = depsLookupFor(env.tenancy, func() secfeed.Lookup { return publicDepsLookup(pub()) }, func() secfeed.Lookup { return relayDepsLookup(ctx, rt.configPath) })
+	env.verify = func(vctx context.Context, as []secfeed.OnlineAnswer) []secfeed.OnlineAnswer {
+		// Only the public client names attestations, so a managed node's
+		// relay answers never reach here; the tenancy is read again so a
+		// node that enrolled as managed meanwhile is never verified for.
+		if env.tenancy(vctx) != depsIndividual {
+			return as
+		}
+		return pub().VerifyProvenance(vctx, as)
+	}
 	env.disclose = readDepsDisclosure(env.dir)
 	return env, nil
 }
@@ -464,7 +484,7 @@ func (e *depsEnv) showDisclosureOnTerminal(w io.Writer, isTerminal bool) {
 		return
 	}
 	if !isTerminal {
-		e.logger.Info("security: online package checks wait for you to read what they send; open the dashboard's Code security page or run `observer security deps disclosure`")
+		e.logger.Info("security: online package checks wait for you to read what they send; run `observer security deps disclosure` in your own terminal" + orOnDashboard("Code security page"))
 		return
 	}
 	text := secfeed.DisclosureText
@@ -472,7 +492,7 @@ func (e *depsEnv) showDisclosureOnTerminal(w io.Writer, isTerminal bool) {
 		text = secfeed.DisclosureTextManaged
 	}
 	fmt.Fprintf(w, "\nPackage checks (Code security): online checks are waiting for you.\n%s\n"+
-		"To turn them on, use the dashboard's Code security page or run `observer security deps disclosure`.\n\n", text)
+		"To turn them on, run `observer security deps disclosure` in your own terminal%s.\n\n", text, orOnDashboard("Code security page"))
 }
 
 // serveAsk runs the ask endpoint until ctx ends.
@@ -507,6 +527,7 @@ func (rt *depsRuntime) serveAsk(ctx context.Context) {
 			}
 			return env.onlineReadyFor(scope)
 		},
+		Verify:    env.verify,
 		Save:      func(ctx context.Context, es []secfeed.CacheEntry) { saveDepsCache(ctx, env.st, es) },
 		WriteFile: func(b []byte) error { return writeDepsFile(filepath.Join(env.dir, depsCacheFile), b) },
 		Initial:   initial,
@@ -514,7 +535,11 @@ func (rt *depsRuntime) serveAsk(ctx context.Context) {
 	if b, err := secfeed.EncodeCacheFile(initial, time.Now()); err == nil {
 		_ = writeDepsFile(filepath.Join(env.dir, depsCacheFile), b)
 	}
-	ln, _, err := secask.Listen(env.dir)
+	// L-495: through the daemon's listener seam (daemon_listeners.go).
+	ln, err := processDaemonListeners.listen(ctx, "package check endpoint", func() (net.Listener, error) {
+		ln, _, err := secask.Listen(env.dir)
+		return ln, err
+	})
 	if err != nil {
 		env.logger.Warn("security: package check endpoint not started", "err", err)
 		env.live.setServing(false)
@@ -653,6 +678,9 @@ func (rt *depsRuntime) feedOnce(ctx context.Context) error {
 		c := rt.publicClient()
 		for _, k := range depsFeedKinds {
 			if err := fetchAndInstallKind(ctx, c, store, k.kind, k.name); err != nil {
+				if k.optional && c.NotPublished(err) {
+					continue // not published yet: the gate works without it
+				}
 				errs = append(errs, fmt.Errorf("%s: %w", k.kind, err))
 			}
 		}
@@ -671,13 +699,20 @@ func (rt *depsRuntime) feedOnce(ctx context.Context) error {
 		if !depsMirrorNamedFor(ctx, env.cfg, env.st) || !depsScannerSourceAllowed(env.cfg.Security, depsScannerSourceOrgMirror) {
 			break
 		}
-		kinds := make([]content.Kind, 0, len(depsFeedKinds))
+		var kinds, optional []content.Kind
 		for _, k := range depsFeedKinds {
+			if k.optional {
+				optional = append(optional, k.kind)
+				continue
+			}
 			kinds = append(kinds, k.kind)
 		}
 		if err := fetchFromOrgMirror(ctx, rt.configPath, store, kinds, depsTrust()); err != nil {
 			errs = append(errs, err)
 		}
+		// An org mirror that does not carry an optional kind yet is not a
+		// failure: the gate works without it, and its status line says so.
+		_ = fetchFromOrgMirror(ctx, rt.configPath, store, optional, depsTrust())
 		_, _ = loadInstallIndexCached(store, depsTrust())
 	}
 	if env.onlineReady() {
@@ -850,14 +885,14 @@ func projectManifestSpecs(root string, limit int) []secfeed.InstallSpec {
 // Unlike Observer's own state files it follows a symlink (dotfile managers
 // link these), and still refuses anything that is not a regular file.
 func readDepsConfigFile(path string, limit int64) ([]byte, error) {
-	fi, err := os.Stat(path)
+	fi, err := os.Stat(path) //nolint:gosec // G703: one of the fixed package-manager config locations of the deps scope (project, HOME, XDG, CARGO_HOME, APPDATA, NPM_CONFIG_GLOBALCONFIG), read by the same user; regular files only, capped
 	if err != nil {
 		return nil, err
 	}
 	if !fi.Mode().IsRegular() || fi.Size() > limit {
 		return nil, os.ErrInvalid
 	}
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G703: one of the fixed package-manager config locations of the deps scope (project, HOME, XDG, CARGO_HOME, APPDATA, NPM_CONFIG_GLOBALCONFIG), read by the same user; regular files only, capped
 	if err != nil {
 		return nil, err
 	}
@@ -1024,28 +1059,28 @@ func depsRecordSigningKey(dir string) ([]byte, error) {
 // writeDepsFile writes one of the install gate's files atomically, 0600,
 // creating the security directory 0700.
 func writeDepsFile(path string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { //nolint:gosec // G703: the security directory of Observer's own data folder; every caller names a fixed file of it (a constant, or a kind from a closed table with a fixed suffix)
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-deps-*")
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-deps-*") //nolint:gosec // G703: the security directory of Observer's own data folder; every caller names a fixed file of it (a constant, or a kind from a closed table with a fixed suffix)
 	if err != nil {
 		return err
 	}
 	name := tmp.Name()
 	if _, err := tmp.Write(b); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(name)
+		_ = os.Remove(name) //nolint:gosec // G703: a temporary file os.CreateTemp made in the security directory of Observer's own data folder
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
+		_ = os.Remove(name) //nolint:gosec // G703: a temporary file os.CreateTemp made in the security directory of Observer's own data folder
 		return err
 	}
-	if err := os.Chmod(name, 0o600); err != nil {
-		_ = os.Remove(name)
+	if err := os.Chmod(name, 0o600); err != nil { //nolint:gosec // G703: a temporary file os.CreateTemp made in the security directory of Observer's own data folder
+		_ = os.Remove(name) //nolint:gosec // G703: a temporary file os.CreateTemp made in the security directory of Observer's own data folder
 		return err
 	}
-	return os.Rename(name, path)
+	return os.Rename(name, path) //nolint:gosec // G703: a temporary file of the security directory renamed to a fixed file name in it, all in Observer's own data folder
 }
 
 // depsConfigPath resolves the global config path ("" when unresolvable).

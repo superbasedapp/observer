@@ -341,3 +341,30 @@ func TestMalReadJobsRoundRobin(t *testing.T) {
 		t.Fatalf("the cap: %d jobs, want %d", n, maxMalReads)
 	}
 }
+
+// TestLookupReadsMaliciousCode pins lane sec-install-gate item 1: a GHSA
+// advisory naming CWE-506 (a hijacked release) is read in full and counted
+// as a malicious report; an ordinary advisory stays a vulnerability.
+func TestLookupReadsMaliciousCode(t *testing.T) {
+	f := &fakeNet{osv: osvEcho(map[string][]string{"ua-parser-js": {"GHSA-pjwm-rvh2-c87w", "GHSA-ordinary"}})}
+	f.reg = func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ua-parser-js":
+			_, _ = io.WriteString(w, `{"modified":"2021-10-22T00:00:00Z","versions":{"0.7.29":{}}}`)
+		case "/v1/vulns/GHSA-pjwm-rvh2-c87w":
+			_, _ = io.WriteString(w, `{"id":"GHSA-pjwm-rvh2-c87w","database_specific":{"cwe_ids":["CWE-506"]},"affected":[{"package":{"ecosystem":"npm","name":"ua-parser-js"},"versions":["0.7.29"]}]}`)
+		case "/v1/vulns/GHSA-ordinary":
+			_, _ = io.WriteString(w, `{"id":"GHSA-ordinary","database_specific":{"cwe_ids":["CWE-1333"]},"affected":[{"package":{"ecosystem":"npm","name":"ua-parser-js"},"versions":["0.7.29"]}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}
+	got := newFake(t, f).Lookup(context.Background(), []secfeed.InstallSpec{secfeed.ParseSpec(secfeed.EcoNpm, "ua-parser-js@0.7.29")})
+	if len(got) != 1 || !slices.Equal(got[0].MalIDs, []string{"GHSA-pjwm-rvh2-c87w"}) || !slices.Equal(got[0].VulnIDs, []string{"GHSA-ordinary"}) {
+		t.Fatalf("answer %+v", got)
+	}
+	c := secfeed.Decide(secfeed.DecideInput{Spec: secfeed.ParseSpec(secfeed.EcoNpm, "ua-parser-js@0.7.29"), Online: got[0], IndexFreshness: "fresh"})
+	if c.Verdict != policy.InstallMalicious {
+		t.Fatalf("verdict %s (%s), want malicious", c.Verdict, c.Reason)
+	}
+}

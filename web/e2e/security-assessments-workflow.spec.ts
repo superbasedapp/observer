@@ -1319,7 +1319,7 @@ test("the red team plan carries the objective into the launch, and a launch with
   await expect.poll(() => wire.launches.length).toBe(1);
   expect(wire.launches[0]).toMatchObject({ assessment: "red_team_local", target: "http://localhost:3000/", confirm_target: "http://localhost:3000/", objective: "Reach the export route without signing in" });
   // No objective typed: the launch has no objective member, and the exercise says the agent states its own.
-  await page.goto("/code-security?tab=overview", { waitUntil: "domcontentloaded" });
+  await page.goto("/code-security?tab=assessments", { waitUntil: "domcontentloaded" });
   await page.getByTestId("assess-card").waitFor();
   await openPlan(page, "Red team");
   await page.getByTestId("assess-target").getByRole("radio").first().click();

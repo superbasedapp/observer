@@ -36,3 +36,26 @@ func DetailLookup(dir string) func(eco, id string) ([]byte, error) {
 		return b, err
 	}
 }
+
+// PackageLookup returns the by-package lookup for the OSV store at dir
+// (RecordReader.PackageIDs), its errors mapped onto secdepdetail's like
+// DetailLookup's (a cut list keeps its ids, with
+// secdepdetail.ErrTooManyAdvisories). It shares DetailLookup's reader, so
+// the export directory is read once.
+func PackageLookup(dir string) func(eco, name string) ([]string, error) {
+	if dir == "" {
+		return func(string, string) ([]string, error) { return nil, secdepdetail.ErrDatabaseNotInstalled }
+	}
+	v, _ := detailReaders.LoadOrStore(dir, NewRecordReader(Open(dir)))
+	rr := v.(*RecordReader)
+	return func(eco, name string) ([]string, error) {
+		ids, err := rr.PackageIDs(eco, name)
+		switch {
+		case errors.Is(err, ErrEcosystemNotInstalled):
+			return nil, secdepdetail.ErrDatabaseNotInstalled
+		case errors.Is(err, ErrTooManyPackageIDs):
+			return ids, secdepdetail.ErrTooManyAdvisories
+		}
+		return ids, err
+	}
+}

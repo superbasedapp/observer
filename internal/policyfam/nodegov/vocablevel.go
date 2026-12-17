@@ -41,7 +41,7 @@ import (
 // add each new id to navSince / settingsSince at the new level, whenever
 // NavSectionIDs or SettingsSectionIDs grows. vocablevel_test.go fails when an
 // id is missing from both the first-level baseline and the since tables.
-const CurrentVocabLevel = 15
+const CurrentVocabLevel = 16
 
 // FirstTabVocabLevel is the level at which page TABS ("<page>/<tab>",
 // vocab.go) joined the nav vocabulary (per-tab visibility, T-132). Every tab
@@ -90,6 +90,9 @@ var (
 		// Your apps > Model calls (hosted AI gateway arc, lane L9, L-175):
 		// the machine's app lanes on the proxy. Level-13 builds lack it.
 		"app-model-calls": 14,
+		// The Infrastructure security page (cloud posture, scanned hosts and
+		// secret checks). Level-15 builds lack it.
+		"infrastructure-security": 16,
 	}
 	settingsSince = map[string]int{
 		"cloud": 2, // v1.33.0

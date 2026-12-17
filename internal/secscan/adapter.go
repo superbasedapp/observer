@@ -2,9 +2,12 @@ package secscan
 
 import (
 	"math"
+	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/marmutapp/superbased-observer/internal/policy"
 	"github.com/marmutapp/superbased-observer/internal/secfinding"
@@ -53,6 +56,15 @@ type AdapterRow struct {
 	Fingerprint string
 	// MaxResults caps the results kept per run; 0 means sarif.MaxResults.
 	MaxResults int
+	// RuleText: a finding's message is its rule's static title from the
+	// run's tool.driver.rules[] entry (RuleTitle), never the per-result
+	// message. Only for an engine Observer runs with its own bundled checks,
+	// never one whose rules a repository or a person can supply.
+	RuleText bool
+	// HelpHosts are the hosts a rule's helpUri may name to be kept as the
+	// finding's help link (HelpLink); none keeps no link, AnyHelpHost any
+	// https host.
+	HelpHosts []string
 }
 
 // sarifLevels is the common SARIF level mapping.
@@ -87,10 +99,14 @@ var adapterTable = map[string]AdapterRow{
 	"trivy-config": {
 		Name: "trivy-config", Category: policy.FindingIaC, SeverityFrom: SeverityFromSecuritySeverity,
 		LevelMap: sarifLevels, Default: policy.FindingSeverityMedium, Confidence: policy.FindingConfidenceMedium,
+		RuleText: true, HelpHosts: []string{"avd.aquasec.com"},
 	},
 	"kics": {
 		Name: "kics", Category: policy.FindingIaC, SeverityFrom: SeverityFromLevel,
 		LevelMap: sarifLevels, Default: policy.FindingSeverityMedium, Confidence: policy.FindingConfidenceMedium,
+		// KICS's help links are its pinned queries' descriptionUrl, on many
+		// vendors' documentation sites (all https at v2.2.0).
+		RuleText: true, HelpHosts: []string{AnyHelpHost},
 	},
 	"actionlint": {
 		Name: "actionlint", Category: policy.FindingCIConfig, SeverityFrom: SeverityFixed,
@@ -156,6 +172,74 @@ type AdaptOptions struct {
 	// caller wrote itself or an engine it ran itself (the box assessment); the
 	// zero value keeps every cap.
 	KeepAll bool
+	// NoRuleText keeps the generic message on a row that would read its
+	// rule's text: the run read a configuration the repository may carry
+	// (the org or the developer allowed it), so its rules may be the
+	// repository's own words.
+	NoRuleText bool
+	// ResultMessage reads each result's own message text as the finding's title
+	// (cleaned, one line, capped, never a link). Set only for a document
+	// Observer derived itself from a model it checked (the assessments' import),
+	// whose messages are built from closed tables; the message of any other
+	// file is the producing tool's text and is never read.
+	ResultMessage bool
+}
+
+// MaxRuleTitle caps a rule title in characters.
+const MaxRuleTitle = 160
+
+// maxHelpURL caps a help link in bytes.
+const maxHelpURL = 400
+
+// RuleTitle is a one-line title from an engine rule's static text: its
+// shortDescription, else its name, with control characters turned into
+// spaces, whitespace collapsed and the length capped. Text carrying a URL is
+// refused (a title is never a link). "" when the rule has no usable text.
+func RuleTitle(r sarif.Rule) string {
+	for _, s := range []string{r.ShortDescription, r.Name} {
+		if t := cleanTitle(s); t != "" && t != r.ID {
+			return t
+		}
+	}
+	return ""
+}
+
+func cleanTitle(s string) string {
+	if len(s) > 8*MaxRuleTitle {
+		s = s[:8*MaxRuleTitle]
+	}
+	s = strings.Map(func(r rune) rune {
+		if r == '\uFFFD' || unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if strings.Contains(s, "://") {
+		return ""
+	}
+	if r := []rune(s); len(r) > MaxRuleTitle {
+		s = strings.TrimSpace(string(r[:MaxRuleTitle-3])) + "..."
+	}
+	return s
+}
+
+// AnyHelpHost in AdapterRow.HelpHosts lets a help link name any host.
+const AnyHelpHost = "*"
+
+// HelpLink returns raw when it is an https link to one of hosts (or any
+// host when hosts holds AnyHelpHost), with no
+// user, port, quote, space or backslash, at most maxHelpURL bytes; "" otherwise.
+func HelpLink(raw string, hosts []string) string {
+	if raw == "" || len(raw) > maxHelpURL || strings.ContainsAny(raw, " \t\r\n\"'<>`\\") {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || u.Port() != "" || u.Opaque != "" || u.Hostname() == "" ||
+		!(slices.Contains(hosts, AnyHelpHost) || slices.Contains(hosts, strings.ToLower(u.Hostname()))) {
+		return ""
+	}
+	return u.String()
 }
 
 // maxRuleIDBytes and the rule id charset (section 4.5.3: a rule-id
@@ -235,10 +319,10 @@ func cweFromTags(tags []string) []string {
 }
 
 // Adapt maps one decoded SARIF run onto findings through an adapter row.
-// Engine messages and rule descriptions never reach the finding: its
-// message is templated from the row, the rule id and the engine name
-// (section 9 T8; SARIF messages are content-bearing, Bandit quotes the
-// password it found). A result whose location or rule id is refused is
+// A result's own message never reaches the finding (section 9 T8; SARIF
+// messages are content-bearing, Bandit quotes the password it found): the
+// message is the rule's static title on a RuleText row (RuleTitle), else it
+// is templated from the row, the rule id and the engine name. A result whose location or rule id is refused is
 // dropped and counted in the coverage.
 func Adapt(row AdapterRow, run sarif.Run, o AdaptOptions) ([]secfinding.Finding, Coverage) {
 	limit := row.MaxResults
@@ -285,6 +369,17 @@ func Adapt(row AdapterRow, run sarif.Run, o AdaptOptions) ([]secfinding.Finding,
 			Baseline: policy.FindingBaselineUnknown, Status: policy.FindingStatusOpen,
 		}
 		f.References.CWE = cweFromTags(rule.Tags)
+		if row.RuleText && !o.NoRuleText {
+			if t := RuleTitle(rule); t != "" {
+				f.Message = t
+			}
+			f.References.HelpURL = HelpLink(rule.HelpURI, row.HelpHosts)
+		}
+		if o.ResultMessage {
+			if t := cleanTitle(res.Message); t != "" {
+				f.Message = t
+			}
+		}
 		if len(res.Locations) > 0 {
 			l := res.Locations[0]
 			rel, why := NormalizeLocation(l.URI, o.ProjectRoot)
@@ -328,18 +423,28 @@ func adaptIdentity(row AdapterRow, res sarif.Result, rel string) secfinding.Matc
 		}
 	}
 	if len(res.PartialFingerprints) > 0 {
-		keys := make([]string, 0, len(res.PartialFingerprints))
-		for k := range res.PartialFingerprints {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		var b strings.Builder
-		for _, k := range keys {
-			b.WriteString(k + "=" + res.PartialFingerprints[k] + ";")
-		}
-		return secfinding.EngineIdentity(b.String())
+		return PartialFingerprintIdentity(res.PartialFingerprints)
 	}
 	return secfinding.TextIdentity("path:" + rel)
+}
+
+// PartialFingerprintIdentity is the identity a result with these partial
+// fingerprints takes when its row names no engine fingerprint: the names
+// and values, sorted by name, as one engine identity. It is the one owner
+// of that rule, so a caller that must predict the local key of an imported
+// finding (the assessment close, secassessclose.LocalKeyFor) builds the
+// identity here and cannot drift from the import.
+func PartialFingerprintIdentity(partial map[string]string) secfinding.MatchIdentity {
+	keys := make([]string, 0, len(partial))
+	for k := range partial {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k + "=" + partial[k] + ";")
+	}
+	return secfinding.EngineIdentity(b.String())
 }
 
 func adaptSeverity(row AdapterRow, res sarif.Result, rule sarif.Rule) secfinding.Severity {

@@ -211,7 +211,7 @@ func TestCVSSStoredScoreIsNeverTrustedByTheExport(t *testing.T) {
 		ID: "F-1", Title: "t", Category: "ATHN", Rating: Rating{Likelihood: 3, Impact: 3}, Basis: "observed",
 		CVSS: cvssMedium, CVSSScore: &score, CVSSBand: BandCritical,
 	}
-	line := mdCVSS(f)
+	line := mdCVSS(makerText[MakerAgent], f)
 	if !strings.Contains(line, "base score 5.2 (medium)") || strings.Contains(line, "10.0") || strings.Contains(line, "critical") {
 		t.Errorf("line = %q", line)
 	}
@@ -223,16 +223,16 @@ func TestCVSSStoredScoreIsNeverTrustedByTheExport(t *testing.T) {
 	}
 	// 0.0 keeps the vector and the score and says it has no band.
 	f.CVSS = cvssNone
-	if line := mdCVSS(f); !strings.Contains(line, "base score 0.0 (no band)") || !strings.Contains(line, mdText(cvssNone)) {
+	if line := mdCVSS(makerText[MakerAgent], f); !strings.Contains(line, "base score 0.0 (no band)") || !strings.Contains(line, mdText(cvssNone)) {
 		t.Errorf("line = %q", line)
 	}
 	// A vector Observer cannot score is shown as the agent's, without a score.
 	f.CVSS = "junk"
-	if line := mdCVSS(f); !strings.Contains(line, "could not score it") || strings.Contains(line, "base score") || strings.Contains(line, CVSSApart) {
+	if line := mdCVSS(makerText[MakerAgent], f); !strings.Contains(line, "could not score it") || strings.Contains(line, "base score") || strings.Contains(line, CVSSApart) {
 		t.Errorf("line = %q (no score, so nothing to set apart from the band)", line)
 	}
 	f.CVSS = ""
-	if mdCVSS(f) != "" {
+	if mdCVSS(makerText[MakerAgent], f) != "" {
 		t.Error("a finding with no vector has a CVSS line")
 	}
 }
@@ -345,7 +345,7 @@ func TestCVSSNoteMatchesTheWeb(t *testing.T) {
 
 func TestCVSSIsInTheSchemaExampleAndTheRulesOnlyForAPenTest(t *testing.T) {
 	for _, helper := range []bool{true, false} {
-		b, err := SchemaBlock(SchemaInput{Contract: ContractPentest, RunID: modelRun, PromptVersion: "pt.7", Helper: helper})
+		b, err := SchemaBlock(SchemaInput{Contract: ContractPentest, RunID: modelRun, PromptVersion: "pt.9", Helper: helper})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -353,7 +353,7 @@ func TestCVSSIsInTheSchemaExampleAndTheRulesOnlyForAPenTest(t *testing.T) {
 			t.Errorf("helper %v: the pen test block lacks the vector or its rule", helper)
 		}
 	}
-	tm, err := SchemaBlock(SchemaInput{Contract: ContractThreatModel, RunID: modelRun, PromptVersion: "tm.7"})
+	tm, err := SchemaBlock(SchemaInput{Contract: ContractThreatModel, RunID: modelRun, PromptVersion: "tm.8"})
 	if err != nil {
 		t.Fatal(err)
 	}

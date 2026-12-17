@@ -227,8 +227,10 @@ func (c *captured) install() {
 			c.mu.Lock()
 			c.calls = append(c.calls, capturedCall{r.URL.String(), r.Header.Clone(), body, loopback})
 			c.mu.Unlock()
-			return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
-				Body: io.NopCloser(bytes.NewReader([]byte(`{"allowed": true, "decision": "allow"}`))), Request: r}, nil
+			return &http.Response{
+				StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(bytes.NewReader([]byte(`{"allowed": true, "decision": "allow"}`))), Request: r,
+			}, nil
 		})
 	}
 	transportMu.Unlock()

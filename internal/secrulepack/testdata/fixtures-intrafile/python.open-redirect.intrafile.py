@@ -32,3 +32,16 @@ def quoted(value):
 def bounce():
     # ok: python.open-redirect
     return redirect(quoted(request.args.get("next")))
+
+
+# The helper runs Django's check and returns the value only when it passes,
+# else a fixed path.
+def checked_target(value, host):
+    if url_has_allowed_host_and_scheme(value, allowed_hosts={host}):
+        return value
+    return "/"
+
+
+def after_login():
+    # ok: python.open-redirect
+    return redirect(checked_target(request.args.get("next"), request.host))

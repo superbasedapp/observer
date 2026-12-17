@@ -1,0 +1,190 @@
+{
+  "schema": "observer.mitre-extract.v1",
+  "note": "Only the ids the security assessments module lists, with MITRE's own name and status for each, cut from the pinned releases below. Observer's own technique names are in mitre.go. See NOTICE.txt for the licences.",
+  "attack": {
+    "release": {
+      "family": "attack",
+      "name": "Enterprise ATT&CK v20.1",
+      "version": "20.1",
+      "file": "enterprise-attack-20.1.json",
+      "sha256": "539a843a7b53ed9749740b2123dddae3726b1a4831841c32aca740b011b910b5",
+      "source": "https://github.com/mitre-attack/attack-stix-data (enterprise-attack/enterprise-attack-20.1.json)",
+      "copyright": "© 2026 The MITRE Corporation. This work is reproduced and distributed with the permission of The MITRE Corporation.",
+      "licence": "MITRE ATT&CK terms of use (data/LICENSE-ATTACK.txt)"
+    },
+    "modified": "2026-11-05T15:11:27.678Z",
+    "techniques": [
+      {
+        "id": "T1190",
+        "name": "Exploit Public-Facing Application",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1078.001",
+        "name": "Default Accounts",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1110",
+        "name": "Brute Force",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1589",
+        "name": "Gather Victim Identity Information",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1594",
+        "name": "Search Victim-Owned Websites",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1539",
+        "name": "Steal Web Session Cookie",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1550.001",
+        "name": "Application Access Token",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1606.001",
+        "name": "Web Cookies",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1059",
+        "name": "Command and Scripting Interpreter",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1059.007",
+        "name": "JavaScript",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1505.003",
+        "name": "Web Shell",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1068",
+        "name": "Exploitation for Privilege Escalation",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1189",
+        "name": "Drive-by Compromise",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1557",
+        "name": "Adversary-in-the-Middle",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1552.001",
+        "name": "Credentials In Files",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "T1499.004",
+        "name": "Application or System Exploitation",
+        "revoked": false,
+        "deprecated": false
+      }
+    ]
+  },
+  "atlas": {
+    "release": {
+      "family": "atlas",
+      "name": "ATLAS 2026.11",
+      "version": "2026.11",
+      "file": "ATLAS-2026.11.yaml",
+      "sha256": "e35c866d6a8758643a81c0bb78b83516d96d60eb4f0a7044379ea9e4d500d3ce",
+      "source": "https://github.com/mitre-atlas/atlas-data (dist/v6/ATLAS-2026.11.yaml)",
+      "copyright": "Copyright 2021-2026 MITRE",
+      "licence": "Apache License, Version 2.0 (data/LICENSE-ATLAS.txt)"
+    },
+    "modified": "2026-11-27",
+    "techniques": [
+      {
+        "id": "AML.T0051",
+        "name": "LLM Prompt Injection",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0051.000",
+        "name": "Direct",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0051.001",
+        "name": "Indirect",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0054",
+        "name": "LLM Jailbreak",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0053",
+        "name": "AI Agent Tool Invocation",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0086",
+        "name": "Exfiltration via AI Agent Tool Invocation",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0069.002",
+        "name": "System Prompt",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0077",
+        "name": "LLM Response Rendering",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0085",
+        "name": "Data from AI Services",
+        "revoked": false,
+        "deprecated": false
+      },
+      {
+        "id": "AML.T0136",
+        "name": "Exfiltration via AI User Interface",
+        "revoked": false,
+        "deprecated": false
+      }
+    ]
+  }
+}

@@ -42,6 +42,35 @@ func TestEligibleRules(t *testing.T) {
 			r.Target = "http://localhost:3000/" + strings.Repeat("a", MaxLaunchTargetBytes)
 		}, "E3", CodeTargetRequired, "over 512 characters"},
 		{"E3 credentials in the URL", PentestLocal, func(_ *Facts, r *Request) { r.Target = "http://u:p@localhost:3000/" }, "E3", CodeTargetRequired, "user information"},
+		{"E3a a second address for a kind that tests one", RedTeamLocal, func(_ *Facts, r *Request) {
+			r.More = []AddressInput{{Name: "API", URL: "http://localhost:4000/"}}
+		}, "E3a", CodeTargetsSingleOnly, "tests one address"},
+		{"E3b a fourth address", PentestLocal, func(_ *Facts, r *Request) {
+			r.More = []AddressInput{{URL: "http://localhost:4000/"}, {URL: "http://localhost:5000/"}, {URL: "http://localhost:6000/"}}
+		}, "E3b", CodeTargetsTooMany, "every address shares one time box"},
+		{"E3 the second address is not on loopback", PentestLocal, func(_ *Facts, r *Request) {
+			r.More = []AddressInput{{Name: "API", URL: "http://example.com:4000/"}}
+		}, "E3", CodeTargetRequired, "Address 2 (API): The target must be localhost"},
+		{"E3c two addresses on one port", PentestLocal, func(_ *Facts, r *Request) {
+			r.More = []AddressInput{{Name: "API", URL: "http://127.0.0.1:3000/"}}
+		}, "E3c", CodeTargetsConflict, "both on port 3000"},
+		{"E3d sub-agents for a kind that has no switch for them", PentestRetest, func(_ *Facts, r *Request) { r.SubAgents = true }, "E3d", CodeSubAgentsNotOffered, "no switch for the agent's own sub-agents"},
+		{"E3c two addresses under one name", PentestLocal, func(_ *Facts, r *Request) {
+			r.TargetName = "app"
+			r.More = []AddressInput{{Name: "APP", URL: "http://localhost:4000/"}}
+		}, "E3c", CodeTargetsConflict, "two addresses are named"},
+		{"E3c IPv4 and IPv6 mixed", PentestLocal, func(_ *Facts, r *Request) {
+			r.More = []AddressInput{{Name: "API", URL: "http://[::1]:4000/"}}
+		}, "E3c", CodeTargetsConflict, "different loopback families"},
+		{"E4 confirmation of several addresses names them all", PentestLocal, func(_ *Facts, r *Request) {
+			r.TargetName = "frontend"
+			r.More = []AddressInput{{Name: "API", URL: "http://localhost:4000/"}}
+			r.ConfirmTarget = "http://localhost:3000/"
+		}, "E4", CodeTargetUnconfirmed, "Confirm every address shown, by name"},
+		{"E5 the proxy port is one of several addresses", PentestLocal, func(_ *Facts, r *Request) {
+			r.More = []AddressInput{{Name: "API", URL: "http://localhost:8820/"}}
+			r.ConfirmTarget = "address 1: http://localhost:3000/; API: http://localhost:8820/"
+		}, "E5", CodeTargetReservedPort, "API is on port 8820. Port 8820 is Observer's own proxy port"},
 		{"E4 confirmation differs", PentestLocal, func(_ *Facts, r *Request) { r.ConfirmTarget = "http://localhost:3001/" }, "E4", CodeTargetUnconfirmed, "does not match"},
 		{"E4 no confirmation", RedTeamLocal, func(_ *Facts, r *Request) { r.ConfirmTarget = "" }, "E4", CodeTargetUnconfirmed, "does not match"},
 		{"E5 the proxy port", PentestLocal, func(_ *Facts, r *Request) {
@@ -147,6 +176,39 @@ func TestEligiblePasses(t *testing.T) {
 			t.Fatalf("verdict = %+v", v)
 		}
 	})
+	t.Run("three addresses are confirmed by name, in order", func(t *testing.T) {
+		r := goodRequest(PentestLocal)
+		r.TargetName = "frontend"
+		r.More = []AddressInput{{Name: "API", URL: "http://localhost:4000/v1"}, {Name: "admin app", URL: "http://127.0.0.1:5000"}}
+		const want = "frontend: http://localhost:3000/; API: http://localhost:4000/v1; admin app: http://127.0.0.1:5000/"
+		r.ConfirmTarget = want
+		v := Eligible(PentestLocal, goodFacts(), r)
+		if !v.OK || len(v.Targets) != 3 || v.Target.String() != "http://localhost:3000/" || ConfirmText(v.Targets) != want {
+			t.Fatalf("verdict = %+v", v)
+		}
+		if got := TargetNames(v.Targets); !slices.Equal(got, []string{"frontend", "API", "admin app"}) {
+			t.Errorf("names = %v", got)
+		}
+		// A plan read needs no confirmation; a launch that echoes only the first address does not pass.
+		r.ConfirmTarget = "http://localhost:3000/"
+		if v := Eligible(PentestLocal, goodFacts(), r); v.OK || v.Rule != "E4" {
+			t.Errorf("echoing one of three addresses passed: %+v", v)
+		}
+	})
+	t.Run("an address without a name takes its position's default", func(t *testing.T) {
+		r := goodRequest(PentestLocal)
+		r.More = []AddressInput{{URL: "http://localhost:4000/"}}
+		r.ConfirmTarget = "address 1: http://localhost:3000/; address 2: http://localhost:4000/"
+		if v := Eligible(PentestLocal, goodFacts(), r); !v.OK {
+			t.Fatalf("verdict = %+v", v)
+		}
+	})
+	t.Run("one address keeps the confirmation it always had", func(t *testing.T) {
+		v := Eligible(PentestLocal, goodFacts(), goodRequest(PentestLocal))
+		if !v.OK || len(v.Targets) != 1 || ConfirmText(v.Targets) != "http://localhost:3000/" {
+			t.Fatalf("verdict = %+v", v)
+		}
+	})
 	t.Run("an unknown kind is refused as not agent-shaped", func(t *testing.T) {
 		if v := Eligible("nope", goodFacts(), Request{}); v.OK || v.Code != CodeNotLaunchable {
 			t.Fatalf("verdict = %+v", v)
@@ -156,7 +218,7 @@ func TestEligiblePasses(t *testing.T) {
 
 // TestRuleOrder: the first refusal wins, in table order.
 func TestRuleOrder(t *testing.T) {
-	want := []string{"E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "E8b", "E9", "E10"}
+	want := []string{"E1", "E2", "E3a", "E3b", "E3", "E3c", "E3d", "E4", "E5", "E6", "E7", "E8", "E8b", "E9", "E10"}
 	if got := RuleIDs(); !slices.Equal(got, want) {
 		t.Fatalf("rules = %v", got)
 	}
@@ -180,7 +242,7 @@ func TestGroundedBackends(t *testing.T) {
 	}
 }
 
-// TestAutoBackend: the backend the route picks when the caller names none is the
+// TestAutoBackend (autoBackend, which AutoBackendFor reads): the backend the route picks when the caller names none is the
 // first one rule E9 would accept, and "" when there is none. A plan refused before
 // E9 has chosen reads it, so the two never differ (they read one function).
 func TestAutoBackend(t *testing.T) {
@@ -204,8 +266,8 @@ func TestAutoBackend(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := goodFacts()
 			c.mutate(&f)
-			if got := AutoBackend(f, c.relax); got != c.want {
-				t.Errorf("AutoBackend = %q, want %q", got, c.want)
+			if got := autoBackend(f, RunTier{Live: confinedTier, Relaxed: c.relax}); got != c.want {
+				t.Errorf("autoBackend = %q, want %q", got, c.want)
 			}
 			// Rule E9 with no backend named chooses the same one, or refuses when there is none.
 			r := goodRequest(PentestLocal)
@@ -241,12 +303,34 @@ func TestBackendWhyNot(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			b := ok
 			c.mutate(&b)
-			if got := backendWhyNot(b, false); got != c.want {
+			rt := RunTier{Live: confinedTier}
+			if got := backendWhyNot(b, rt); got != c.want {
 				t.Errorf("backendWhyNot = %q, want %q", got, c.want)
 			}
-			if eligible := backendEligible(b, false); eligible != (c.want == "") {
+			if eligible := backendEligible(b, rt); eligible != (c.want == "") {
 				t.Errorf("backendEligible = %v for %q", eligible, c.want)
 			}
 		})
+	}
+}
+
+// TestRefusalCodesAreTheTableRowsInOrder: the list of refusal codes a screen
+// can show is the code of every row of the eligibility table, in the order the
+// table walks them, each once.
+func TestRefusalCodesAreTheTableRowsInOrder(t *testing.T) {
+	t.Parallel()
+	got := RefusalCodes()
+	if len(got) != len(rules) {
+		t.Fatalf("%d codes for %d rules", len(got), len(rules))
+	}
+	seen := map[string]bool{}
+	for i, r := range rules {
+		if got[i] != r.Code {
+			t.Errorf("code %d is %q, the rule %s has %q", i, got[i], r.ID, r.Code)
+		}
+		if seen[r.Code] {
+			t.Errorf("code %q appears twice", r.Code)
+		}
+		seen[r.Code] = true
 	}
 }

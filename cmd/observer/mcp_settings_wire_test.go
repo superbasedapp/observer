@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,6 +40,11 @@ func TestMCPSettingsBackendAppliesOrdinaryAndProposesSensitive(t *testing.T) {
 	res, err = b.SetSetting(ctx, mcp.SetSettingRequest{Key: "observability.sdk.destination", Value: "online", Client: "test-client", Note: "send to the team"})
 	if err != nil || res.Status != "proposed" || res.Proposal == 0 || res.Category != "destination_online" {
 		t.Fatalf("sensitive key: %+v %v", res, err)
+	}
+	// Headless phase 1: the proposal hands the person the exact command
+	// they type in their own terminal.
+	if want := fmt.Sprintf("observer config proposals approve %d --yes", res.Proposal); res.Command != want || !strings.Contains(res.Next, "`"+want+"` in their own terminal") {
+		t.Fatalf("proposal command = %q, next = %q, want %q", res.Command, res.Next, want)
 	}
 	cfg, err := config.Load(config.LoadOptions{GlobalPath: cfgPath})
 	if err != nil {
@@ -91,5 +97,22 @@ func TestMCPSettingsBackendAppliesOrdinaryAndProposesSensitive(t *testing.T) {
 	got, err := b.GetSettings(ctx, mcp.SettingsQuery{Key: "observability.sdk.destination"})
 	if err != nil || got.(settingView).Value != "online" {
 		t.Fatalf("GetSettings = %+v %v", got, err)
+	}
+}
+
+// TestProposalNextFollowsTheBuild pins the proposal's next step both ways:
+// the command first, and the dashboard card only in a build that has it.
+func TestProposalNextFollowsTheBuild(t *testing.T) {
+	with, without := proposalNext(7, true), proposalNext(7, false)
+	for _, got := range []string{with, without} {
+		if !strings.Contains(got, "`observer config proposals approve 7 --yes` in their own terminal") || !strings.Contains(got, "refused from an AI agent's process") {
+			t.Errorf("next = %q", got)
+		}
+	}
+	if !strings.Contains(with, "Changes waiting for you") {
+		t.Errorf("with the dashboard the card is not named: %q", with)
+	}
+	if strings.Contains(without, "dashboard") {
+		t.Errorf("without the dashboard the card is named: %q", without)
 	}
 }

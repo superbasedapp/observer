@@ -10,6 +10,7 @@ import {
   type AssessModelResponse,
 } from "@/lib/secAssessModel";
 import { retestNotLabelled, retestRows, retestSummaryLine, type RetestRow } from "@/lib/secAssessRetest";
+import { RecordingBlock } from "./AssessRecording";
 import { AssessRetestContext } from "./AssessRetestLabel";
 import { ProbeCard } from "./FindingEvidence";
 import { AgentText, SubHeading } from "./modelParts";
@@ -112,6 +113,8 @@ export function RetestResults({ data, run }: { data: AssessModelResponse; run: P
         <p className="m-0 text-[11.5px] text-fg-2">{RETEST_VIEW_LEAD}</p>
         <OpenReplayedButton run={run.retest_of} />
       </div>
+
+      <RecordingBlock />
 
       <div className="space-y-1.5">
         <div className="flex items-center">

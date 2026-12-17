@@ -163,6 +163,27 @@ type Tier struct {
 	// Go release the check evaluated it at (the go.mod's toolchain or go
 	// line, not the Go that builds); "" otherwise.
 	AssumedGo string
+	// At and In, on a Called tier from SourceAffectedFunctions (or its
+	// FunctionAnswer), are where the app calls the listed function
+	// ("app.py:4") and the app function that call is in; "" else.
+	At, In string
+	// NoCallFound, on an Imported tier from SourceAffectedFunctions: the
+	// app imports the package and no call to a listed function was found.
+	// A list can leave a function out, so it never means "not affected".
+	NoCallFound bool
+	// Looked names the listed functions looked for (a no-call-found
+	// answer), bounded: "a, b and others".
+	Looked string
+	// Credit names the sources and licence of the function list the tier
+	// rests on; set whenever a list's answer shows.
+	Credit string
+	// FunctionAnswer, on a tier the function list did not replace (its
+	// answer would rank lower), is that answer in words ("only tests call
+	// it"); FunctionMatch is the listed function it found.
+	FunctionAnswer, FunctionMatch string
+	// FunctionNote says why the function list was not checked for this
+	// finding; it never changes the tier or its rank.
+	FunctionNote Reason
 }
 
 // UnknownTier is the Unknown tier for reason r.
@@ -178,7 +199,7 @@ func UnknownTier(r Reason) Tier { return Tier{Level: Unknown, Reason: r} }
 // not decide adds "; symbol check unknown: stripped binary"; a source-mode
 // standard library tier adds "; stdlib at go1.27.0 from the go.mod".
 func (t Tier) Label() string {
-	return t.label() + t.noteText() + t.assumedText()
+	return t.label() + t.noteText() + t.assumedText() + t.functionText()
 }
 
 // assumedText names the Go release a source-mode stdlib tier assumed.
@@ -207,6 +228,16 @@ func (t Tier) label() string {
 	}
 	if t.Approximate {
 		qual += ", approximate"
+	}
+	if t.Source == SourceAffectedFunctions {
+		switch {
+		case t.Level == Called && t.TestsOnly:
+			return "only tests call this: " + whereText(t.Match, t.At, t.In) + src
+		case t.Level == Called:
+			return "your app calls this: " + whereText(t.Match, t.At, t.In) + src
+		case t.Level == Imported && t.NoCallFound:
+			return "imported, no call found" + qual + src
+		}
 	}
 	switch t.Level {
 	case Called:
@@ -357,5 +388,16 @@ func (s ImportSet) sortedPaths() []string {
 		out = append(out, p)
 	}
 	sort.Strings(out)
+	return out
+}
+
+// Reasons lists every reason that has words, sorted, so a surface's table of
+// fixes can be checked for a reason it does not cover.
+func Reasons() []Reason {
+	out := make([]Reason, 0, len(reasonText))
+	for r := range reasonText {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
 }

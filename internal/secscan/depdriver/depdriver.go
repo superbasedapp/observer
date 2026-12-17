@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -49,6 +50,9 @@ type Env struct {
 	// installed ecosystems' epochs (osvdb.Store).
 	DBDir  string
 	Epochs map[string]string
+	// Unreadable is Input.Unreadable for the installed databases
+	// (osvdb.Store.Unreadable).
+	Unreadable map[string]int
 	// GOOS and GOARCH select the Platforms cells.
 	GOOS, GOARCH string
 	// Digest is the caller's binary digest, when known.
@@ -206,7 +210,7 @@ func (d *Scalibr) Scan(ctx context.Context, t secscan.Target) (secscan.Result, e
 	if d.env.Runner == nil || d.env.Executable == "" {
 		return secscan.Result{}, errors.New("depdriver.Scan: runner not wired")
 	}
-	run, notes, refused, err := d.runChild(ctx, t.ProjectRoot)
+	run, notes, refused, err := d.runChild(ctx, t.ProjectRoot, t.SkipDirs)
 	if err != nil {
 		return secscan.Result{}, err
 	}
@@ -230,7 +234,7 @@ func (d *Scalibr) Scan(ctx context.Context, t secscan.Target) (secscan.Result, e
 	if d.env.Submodules != nil {
 		resp = d.env.Submodules(ctx, t.ProjectRoot, resp)
 	}
-	return Result(Input{DriverID: depscan.ScalibrID, Target: t, Engine: engine, Response: resp, Notes: notes}), nil
+	return Result(Input{DriverID: depscan.ScalibrID, Target: t, Engine: engine, Response: resp, Notes: notes, Unreadable: d.env.Unreadable}), nil
 }
 
 // runChild starts the scan child, isolated when a provider is available.
@@ -241,11 +245,15 @@ func (d *Scalibr) Scan(ctx context.Context, t secscan.Target) (secscan.Result, e
 // refuses the scan: refused true, no child started (lane SEC-DEPS3 item 5).
 // Notes carry fixed text only, never an error's or the engine's own text
 // (item 6).
-func (d *Scalibr) runChild(ctx context.Context, root string) (run extrun.Result, notes []string, refused bool, err error) {
+//
+// skip are the other checkouts inside root (secscan.Target.SkipDirs, slash
+// paths relative to it); the child's walk skips them under the root it is
+// handed, which an isolated run resolves.
+func (d *Scalibr) runChild(ctx context.Context, root string, skip []string) (run extrun.Result, notes []string, refused bool, err error) {
 	request := func(childRoot, dbDir, scratch string) (extrun.Request, error) {
 		return ScalibrRequest(d.env.Executable, root, depscan.ChildRequest{
 			Version: depscan.ProtocolVersion, Root: childRoot, DBDir: dbDir, Epochs: d.env.Epochs,
-			SkipDirs: d.env.SkipDirs, GOOS: d.env.GOOS, ArtifactDirs: d.env.ArtifactDirs, ArtifactOff: d.env.ArtifactOff,
+			SkipDirs: skipUnder(d.env.SkipDirs, childRoot, skip), GOOS: d.env.GOOS, ArtifactDirs: d.env.ArtifactDirs, ArtifactOff: d.env.ArtifactOff,
 			ReachGo: d.env.ReachGo, ScratchDir: scratch,
 		})
 	}
@@ -298,6 +306,18 @@ func (d *Scalibr) runChild(ctx context.Context, root string) (run extrun.Result,
 		return run, []string{notIsolated(whyNotWrapped)}, false, nil
 	}
 	return run, nil, false, nil
+}
+
+// skipUnder is base plus each slash path of rel joined under root.
+func skipUnder(base []string, root string, rel []string) []string {
+	if len(rel) == 0 {
+		return base
+	}
+	out := append([]string(nil), base...)
+	for _, r := range rel {
+		out = append(out, filepath.Join(root, filepath.FromSlash(r)))
+	}
+	return out
 }
 
 // ScalibrRequest is the runner request that starts the scan child.
@@ -365,11 +385,23 @@ type Input struct {
 	Failed bool
 	// Notes are the run's notes (secscan.Coverage.Notes).
 	Notes []string
+	// Unreadable maps an ecosystem (as EcoResult names it) to the advisory
+	// records its installed database holds that the matcher cannot read
+	// (osvdb.Epoch.Unreadable); a scanned ecosystem with any is partly
+	// checked (depscan.ReasonUnreadableRecords), never clean.
+	Unreadable map[string]int
 }
 
 // Result is the shared result path: the gaps (depscan.Finalize), grouped
 // findings, coverage and engine identity.
 func Result(in Input) secscan.Result {
+	if extra := depscan.UnreadableGaps(in.Response, in.Unreadable); len(extra) > 0 {
+		in.Response.Gaps = append(append([]depscan.Gap(nil), in.Response.Gaps...), extra...)
+		in.Notes = append([]string(nil), in.Notes...)
+		for _, g := range extra {
+			in.Notes = append(in.Notes, depscan.UnreadableNote(g))
+		}
+	}
 	resp, gaps := depscan.Finalize(in.Response)
 	epochs := map[string]string{}
 	var advs []depscan.Advisory

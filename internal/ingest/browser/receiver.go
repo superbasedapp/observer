@@ -48,6 +48,11 @@ type Handler func(ctx context.Context, body []byte) error
 
 // Options configures a Receiver. Handler is required.
 type Options struct {
+	// Listen, when non-nil, opens each listener in place of net.Listen.
+	// The node daemon passes its one listener seam, so a listener the daemon
+	// it replaces still holds is waited for rather than failed (operator
+	// ruling L-495). nil keeps net.Listen.
+	Listen func(network, addr string) (net.Listener, error)
 	// Addr is the host:port bind. Empty defaults to DefaultAddr.
 	Addr string
 	// AllowNonLoopback permits a non-loopback bind (default false).
@@ -61,6 +66,14 @@ type Options struct {
 	Token   string
 	Handler Handler
 	Logger  *slog.Logger
+}
+
+// listen opens a listener through Options.Listen, else net.Listen.
+func (o Options) listen(network, addr string) (net.Listener, error) {
+	if o.Listen != nil {
+		return o.Listen(network, addr)
+	}
+	return net.Listen(network, addr)
 }
 
 // Receiver owns the loopback HTTP listener and its lifecycle.
@@ -86,7 +99,7 @@ func New(opts Options) (*Receiver, error) {
 	if err := guardLoopback(opts.Addr, opts.AllowNonLoopback); err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", opts.Addr)
+	ln, err := opts.listen("tcp", opts.Addr)
 	if err != nil {
 		return nil, fmt.Errorf("ingest/browser: listen %s: %w", opts.Addr, err)
 	}

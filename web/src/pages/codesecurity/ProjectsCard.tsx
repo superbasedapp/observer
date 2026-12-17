@@ -5,9 +5,10 @@ import { DataTable, Pagination } from "@/components/DataTable";
 import { ChartState } from "@/components/ChartState";
 import type { ApiState } from "@/lib/useApi";
 import { fmtInt, fmtRelative } from "@/lib/format";
-import { isSetupReason } from "@/lib/scannerProblems";
+import { isSetupReason, quietWords } from "@/lib/scannerProblems";
 import { failureWords, problemRunText, problemRuns, capList } from "@/lib/secCoverage";
 import {
+  gateWords,
   lastPage,
   pageSlice,
   PROJECTS_PAGE_SIZE,
@@ -22,18 +23,22 @@ import {
 } from "@/lib/codeSecurity";
 import { toneOf, type Tone } from "../../../../shared/lib/tone";
 import { NodeLink } from "./NodeLink";
+import { FixActions } from "@/components/security/FixActions";
 import { SbomExportButton } from "./SbomExportButton";
 
 // ProjectsCard is the Projects tab's table: each row NAMES its project
 // (linked to its Projects-page detail; the root path in the tooltip), its
-// commit gate, open findings (worst severity, linking to the Findings tab),
-// the ecosystems scanned, last scan, the scanners that failed (in words;
-// setup facts such as "not installed" are one notice above the table, not a
-// pill per row), an Export SBOM button once a dependency scan stored the
-// project's packages (SbomExportButton), and a Scan button that opens the
-// page's Scan dialog. Rows
-// needing attention sort first. The list is paged on the client (25 a page);
-// a header sort orders ALL rows before paging, and returns to page 1.
+// commit gate in plain words (codeSecurity gateWords: "changes not scanned",
+// "clean", "blocks commits" in red, what it means in the tooltip), open
+// findings (worst severity, linking to the Findings tab), the ecosystems
+// scanned, last scan, the scanners that failed (in words; setup facts such
+// as "not installed" are one notice above the table, not a pill per row,
+// and a run with nothing to scan, "no dependency files", is muted text, not
+// a warning: audit P1-10), an Export SBOM button once a dependency scan
+// stored the project's packages (SbomExportButton), and a Scan button that
+// opens the page's Scan dialog. Rows needing attention sort first. The list
+// is paged on the client (25 a page); a header sort orders ALL rows before
+// paging, and returns to page 1.
 
 // One tone per posture state (the five states of section 4.8).
 export const STATE_TONE: Readonly<Record<string, Tone>> = {
@@ -104,10 +109,10 @@ export function ProjectsCard({
         header: "Commit gate",
         accessorFn: (p) => p.state,
         cell: ({ row }) => {
-          const p = row.original;
+          const g = gateWords(row.original);
           return (
-            <Pill variant={toneOf(STATE_TONE, p.state)} title={reasonWords(p.reason)}>
-              {p.state === "blocking" ? `blocking (${p.blocking})` : p.state}
+            <Pill variant={g.tone} title={g.title} case="none">
+              {g.words}
             </Pill>
           );
         },
@@ -167,10 +172,21 @@ export function ProjectsCard({
         header: "Scanners",
         enableSorting: false,
         cell: ({ row }) => {
-          const problems = problemRuns(row.original.runs ?? [], isSetupReason);
-          if (problems.length === 0) return <span className="text-fg-3">no problems</span>;
+          if (!row.original.last_scan_at && (row.original.runs ?? []).length === 0) {
+            return (
+              <Pill variant="warn" case="none" title="No scanner has run on this project: nothing about it is known yet.">
+                not scanned yet
+              </Pill>
+            );
+          }
+          const runs = problemRuns(row.original.runs ?? [], isSetupReason);
+          // A run with nothing to scan is a fact, said once in muted words.
+          const quiet = [...new Set(runs.map((r) => quietWords(r.reason)).filter(Boolean))];
+          const problems = runs.filter((r) => !quietWords(r.reason));
+          if (problems.length === 0) return <span className="text-fg-3">{quiet.length > 0 ? quiet.join(", ") : "no problems"}</span>;
           return (
             <div className="flex flex-col items-start gap-1">
+              {quiet.length > 0 && <span className="text-[12px] text-fg-3">{quiet.join(", ")}</span>}
               {problems.map((r) => (
                 <Pill
                   key={r.driver}
@@ -216,7 +232,13 @@ export function ProjectsCard({
     [ecosystems, scanning, onScanProject, onShowFindings],
   );
   return (
-    <Card title="Projects" sub={status.data ? `Security module: ${status.data.module}` : undefined} stale={status.isStale}>
+    <Card
+      title="Projects"
+      sub={
+        status.data && status.data.module !== "active" ? <FixActions family="module" code={status.data.module} className="mt-1" /> : undefined
+      }
+      stale={status.isStale}
+    >
       <ChartState
         kind="table"
         loading={status.loading && !status.data}
@@ -225,7 +247,7 @@ export function ProjectsCard({
         error={status.error}
         denied={status.denied}
         empty={!status.loading && all.length === 0}
-        emptyHint={emptyHint ?? "No projects yet: a project appears once an AI tool session runs in it."}
+        emptyHint={emptyHint ?? "No projects yet: scan a folder, or start an AI tool session in one."}
       >
         <div className="rounded-3 border border-line-2">
           <DataTable<SecurityProject>

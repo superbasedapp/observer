@@ -48,6 +48,7 @@ export function AssessStartPlan({
   onUse,
   onPrepare,
   note,
+  title,
 }: {
   start: AssessStart;
   /** The developer's choice: a plan's choice, a typed command, ASSESS_NONE, or undefined when the server's pick stands. */
@@ -66,6 +67,8 @@ export function AssessStartPlan({
   onPrepare?: (on: boolean) => void;
   /** The server's sentence for a project with no readable start command (the preflight note), said here and nowhere else. */
   note?: string;
+  /** The heading when it is not the usual one (a pen test of several addresses says which address this is for). */
+  title?: string;
 }) {
   const inForce = assessStartInForce(start, chosen);
   const inForceText = assessStartText(start, chosen);
@@ -78,7 +81,7 @@ export function AssessStartPlan({
   return (
     <section aria-labelledby="assess-start-h" className="space-y-2" data-testid="assess-start">
       <h3 id="assess-start-h" className="m-0 flex items-center text-[12px] font-medium text-fg-2">
-        How the application starts
+        {title ?? "How the application starts"}
         <HelpInd id="card.code_security_assess_start" />
       </h3>
 

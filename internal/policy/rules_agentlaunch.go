@@ -335,6 +335,11 @@ var agentLaunchRoutes = []struct {
 	{match: func(p string) bool { return p == "/api/setup/agent/launch" }, desc: "the Settings page's Set up with my agent route, which starts an agent on a setup task"},
 	{match: func(p string) bool { return p == "/api/security/assessments/launch" }, desc: "the Code security page's Security assessments route, which starts an agent on an assessment of a project, or a box assessment of it on a remote sandbox"},
 	{match: func(p string) bool { return p == "/api/security/assessments/fix" }, desc: "the Code security page's fix route for a security assessment item, which starts an agent that edits the project"},
+	{match: func(p string) bool { return p == "/api/security/assessments/replay" }, desc: "the Code security page's replay route for a security assessment finding, which starts a clean copy of the app in a box and sends the finding's stored requests (no agent runs, and a person confirms it)"},
+	{match: func(p string) bool { return p == "/api/security/assessments/due/reminder" }, desc: "the Code security page's Due reminder route, which hides or turns off the reminder to repeat a pen test for a project (it starts nothing, and a person confirms it)"},
+	{match: func(p string) bool { return p == "/api/security/assessments/second-pass" }, desc: "the Code security page's Run a second pass route, which types a follow-up task into a penetration test run's own agent terminal and spends model use (no new agent starts, and a person confirms it; R-165 also reads this route and is the stricter row in enforce mode)"},
+	{match: func(p string) bool { return p == "/api/security/upgrade/run" }, desc: "the Code security page's Try this upgrade route, which runs a project's own install, build and test commands in a sandbox copy"},
+	{match: func(p string) bool { return p == "/api/security/upgrade/lookup" }, desc: "the Code security page's Try this upgrade lookup route, which reads the package registry in a sandbox for what to upgrade"},
 	{match: pendingConfirmRoute.MatchString, desc: "the held launches' confirm route, which starts the held launch"},
 	{
 		match: func(p string) bool { return p == "/api/benchmarks/run" }, desc: "the Benchmarks spend run, which drives agent harnesses",
@@ -1004,7 +1009,7 @@ func AsksEveryUse(id string) bool { return id == agentLaunchRuleID }
 // agentLaunchRules returns the R-168 rows (appended to the boundary table).
 func agentLaunchRules() []Rule {
 	shell := []EventKind{KindShellExec}
-	const advice = "The developer decides each launch an agent starts. Ask the developer to start the run themselves (the dashboard's New Terminal or `observer launch` in their own terminal), or wait for them to answer this prompt; no standing approval covers it."
+	advice := "The developer decides each launch an agent starts. Ask the developer to start the run themselves (" + onlyWithDashboard("the dashboard's New Terminal or ") + "`observer launch` in their own terminal), or wait for them to answer this prompt; no standing approval covers it."
 	return []Rule{
 		{
 			ID: agentLaunchRuleID, Category: CategoryBoundary, Severity: SeverityHigh,

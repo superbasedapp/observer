@@ -34,4 +34,16 @@ class Previews {
         // ok: java.ssrf-request-url
         return new URL(encoded(request.getParameter("url")));
     }
+
+    // The helper turns the value into a number, which cannot carry a host.
+    String backend;
+
+    long pageNumber(String raw) {
+        return Long.parseLong(raw);
+    }
+
+    URL page(HttpServletRequest request) throws Exception {
+        // ok: java.ssrf-request-url
+        return new URL(backend + "/pages/" + pageNumber(request.getParameter("page")));
+    }
 }

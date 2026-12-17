@@ -171,3 +171,28 @@ func SelectStart(plans []StartPlan, choice string) StartSelection {
 	}
 	return StartSelection{}
 }
+
+// SelectStartAt is SelectStart for one address of a run of several (lane A7).
+// A start that was not chosen takes the one plan that listens on the address's
+// port, when its program is a well-known runner, and otherwise declares nothing
+// (the agent works it out and says so), so two addresses never both default to
+// the same command. A start the person chose or typed is resolved exactly as
+// SelectStart resolves it.
+func SelectStartAt(plans []StartPlan, choice string, port int) StartSelection {
+	if strings.TrimSpace(choice) != "" {
+		return SelectStart(plans, choice)
+	}
+	var match *StartPlan
+	for i := range plans {
+		if port > 0 && plans[i].Port == port {
+			if match != nil {
+				return StartSelection{}
+			}
+			match = &plans[i]
+		}
+	}
+	if match != nil && startRunnerKnown(match.Argv) {
+		return planSelection(match)
+	}
+	return StartSelection{}
+}

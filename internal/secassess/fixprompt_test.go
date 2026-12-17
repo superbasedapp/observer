@@ -129,7 +129,7 @@ func TestBuildFixPromptClassRows(t *testing.T) {
 		{FrameworkSTRIDE, "spoofing", "class: STRIDE, Spoofing ("},
 		{FrameworkSTRIDE, "elevation_of_privilege", "class: STRIDE, Elevation of privilege ("},
 		{FrameworkLINDDUN, "linkability", "class: LINDDUN, Linkability ("},
-		{FrameworkOWASPLLM, "LLM01", "class: OWASP Top 10 for LLM applications, category LLM01\n"},
+		{FrameworkOWASPLLM, "LLM01", "class: OWASP Top 10 for LLM applications, LLM01:2025 Prompt Injection\n"},
 		{FrameworkOWASPAgentic, "ASI04", "class: OWASP Top 10 for agentic applications, category ASI04\n"},
 	} {
 		th := fxThreat("T1", fxRef("a.go", 1, RefExists))
@@ -551,5 +551,24 @@ func TestBuildFixPromptDriftNamesAndUnread(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(b.Notes, "\n"), "could not re-read all of the files cited") || strings.Contains(strings.Join(a.Notes, "\n"), "could not re-read") {
 		t.Errorf("notes: %v / %v", a.Notes, b.Notes)
+	}
+}
+
+// TestBuildFixPromptNamesTheRunsLLMEdition: the same LLM03 is Supply Chain on a
+// 2025 run and Excessive Agency on a 2026 run, and the task says which.
+func TestBuildFixPromptNamesTheRunsLLMEdition(t *testing.T) {
+	for _, c := range []struct{ edition, want string }{
+		{"", "class: OWASP Top 10 for LLM applications, LLM03:2025 Supply Chain\n"},
+		{"2026", "class: OWASP Top 10 for LLM applications, LLM03:2026 Excessive Agency\n"},
+	} {
+		th := fxThreat("T1", fxRef("a.go", 1, RefExists))
+		th.Framework, th.Category = FrameworkOWASPLLM, "LLM03"
+		task, err := BuildFixPrompt(FixInput{RunID: "r", TM: fxTM(th), Item: "T1", LLMEdition: c.edition})
+		if err != nil {
+			t.Fatalf("edition %q: %v", c.edition, err)
+		}
+		if !strings.Contains(task.Prompt, c.want) {
+			t.Errorf("edition %q: the prompt lacks %q:\n%s", c.edition, c.want, task.Prompt)
+		}
 	}
 }

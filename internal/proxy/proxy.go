@@ -601,6 +601,8 @@ type AuthCredentials struct {
 
 // Proxy is the API reverse proxy. Safe for concurrent use.
 type Proxy struct {
+	// keepAlives is the hand-over's keep-alive switch (keepalive.go).
+	keepAlives keepAliveState
 	// requireLoopbackHost turns on the DNS-rebinding row of the browser
 	// provenance table (browserguard.go, SR27-B1). ListenAndServe sets it when
 	// the listener is bound to a loopback address; a deliberately exposed bind
@@ -1335,6 +1337,12 @@ func (p *Proxy) Prewarm(ctx context.Context, targets []string) {
 		return
 	}
 	for _, raw := range targets {
+		// A daemon that is shutting down (its context is cancelled, for
+		// instance because another listener failed to bind) stops warming:
+		// a request it cancelled itself is not a prewarm failure (L-495).
+		if ctx.Err() != nil {
+			return
+		}
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
 			continue
@@ -1349,6 +1357,9 @@ func (p *Proxy) Prewarm(ctx context.Context, targets []string) {
 		resp, err := p.client.Do(req)
 		if err != nil {
 			cancel()
+			if ctx.Err() != nil {
+				return
+			}
 			p.logger.Info("proxy: prewarm failed", "target", raw, "err", err)
 			continue
 		}
@@ -1455,6 +1466,8 @@ func (p *Proxy) Serve(ctx context.Context, ln net.Listener, addr string) error {
 		Handler:           p.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	p.trackHTTPServer(srv)
+	defer p.untrackHTTPServer(srv)
 	errCh := make(chan error, 1)
 	go func() { errCh <- srv.Serve(ln) }()
 	// V6-3 mitigation: pre-warm the http.Transport connection pool
@@ -1597,7 +1610,7 @@ func (p *Proxy) serve(w http.ResponseWriter, r *http.Request) {
 	// websocket block every update indefinitely.
 	if p.drainGate != nil {
 		if !p.drainGate.Enter() {
-			writeDrainRefusal(w, providerForPath(r.URL.Path), p.drainGate.RetryAfterSeconds())
+			writeDrainRefusal(w, providerForPath(r.URL.Path), p.drainGate.RetryAfterSeconds(), p.keepAlivesEnded())
 			return
 		}
 		defer p.drainGate.Leave()
@@ -3033,8 +3046,14 @@ func (p *Proxy) inspectResponseGuard(provider, sessionID string, body []byte, is
 	p.guard.InspectResponse(ctx, sessionID, apiTurnID, tools)
 }
 
+// turnInsertTimeout bounds one detached turn insert. It matches the store's
+// 30 s busy_timeout: right after a restart the watcher's catch-up batches can
+// hold the write lock past 10 s, and giving up before SQLite does lost the
+// turn (L-503).
+const turnInsertTimeout = 30 * time.Second
+
 // insertTurnDetached writes turn to the sink on a context derived from
-// context.Background() with a 10 s timeout, so a client that closes
+// context.Background() with a turnInsertTimeout, so a client that closes
 // its read side promptly after the stream ends doesn't cancel the SQL
 // insert mid-flight. Mirrors the proxy.go shutdownCtx idiom — when
 // persistence MUST complete even though the request-scoped context
@@ -3064,7 +3083,7 @@ func (p *Proxy) insertTurnDetached(r *http.Request, turn models.APITurn, routerT
 	// The gateway rail (review E-23): only a turn on an /up/<id> lane may
 	// later be enriched by an app's SDK span (store.MergeTurnByRequestID).
 	turn.UpstreamLane = obsUpstreamLane(r)
-	insertCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	insertCtx, cancel := context.WithTimeout(context.Background(), turnInsertTimeout)
 	defer cancel()
 	id, err := p.sink.InsertAPITurn(insertCtx, turn)
 	if err != nil {
@@ -3105,7 +3124,7 @@ func (p *Proxy) insertTurnAndCacheDetached(r *http.Request, turn models.APITurn,
 	// The gateway rail (review E-23): only a turn on an /up/<id> lane may
 	// later be enriched by an app's SDK span (store.MergeTurnByRequestID).
 	turn.UpstreamLane = obsUpstreamLane(r)
-	insertCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	insertCtx, cancel := context.WithTimeout(context.Background(), turnInsertTimeout)
 	defer cancel()
 	apiTurnID, err := p.sink.InsertAPITurn(insertCtx, turn)
 	if err != nil {

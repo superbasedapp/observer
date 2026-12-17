@@ -47,12 +47,14 @@ type SecurityContentKind struct {
 var SecurityContentKinds = []SecurityContentKind{
 	{content.MaliciousPackages, "the install gate's index (security.deps)"},
 	{content.PopularNames, "the install gate's index (security.deps)"},
+	{content.HijackedVersions, "the install gate's index (security.deps): hijacked versions"},
 	{content.OSVExport, "the dependency scanners' databases (security.scan.scalibr, security.scan.osv)"},
 	{content.OSVOSExport, "the image OS-package scanner's per-release databases (security.scan.os)"},
 	{content.OSVShards, "the remote lookup's shard set descriptors (security.deps match = remote, lane RM-2; the shard objects are mirrored by RM-3)"},
 	{content.KEV, "the exploit-likelihood labels and ranking of dependency findings (security.deps, CISA KEV)"},
 	{content.EPSS, "the exploit-likelihood labels and ranking of dependency findings (security.deps, FIRST EPSS)"},
 	{content.AgentCVETable, "the agent CVE table (not consumed yet)"},
+	{content.AffectedFunctions, "the affected-functions matcher's function lists (security.deps: npm and PyPI findings)"},
 	{content.RulePack, "the code rules' rule pack (SEC-G2)"},
 	{content.Engine, "the code rules' engine pins (SEC-G2)"},
 }
@@ -160,6 +162,10 @@ func (c *Client) EnrolmentManaged(ctx context.Context) (bool, error) {
 	return managed, nil
 }
 
+// securityArtifactTimeout bounds one mirrored artifact's download, as long as
+// the server lets one run (internal/orgserver/secrelay artifactWriteLimit).
+const securityArtifactTimeout = 20 * time.Minute
+
 // fetchSecurityContent GETs one file of kind into w (at most limit bytes)
 // with an optional If-None-Match, returning the response's ETag.
 func (c *Client) fetchSecurityContent(ctx context.Context, kind content.Kind, file, etag string, platform bool, w io.Writer, limit int64) (string, error) {
@@ -178,6 +184,17 @@ func (c *Client) fetchSecurityContent(ctx context.Context, kind content.Kind, fi
 	if platform {
 		u += "?os=" + url.QueryEscape(runtime.GOOS) + "&arch=" + url.QueryEscape(runtime.GOARCH)
 	}
+	client := c.httpClient
+	if file != orgcontract.SecurityContentManifestFile {
+		// An engine is up to 176 MB: the client's 30 s bound on a whole
+		// request would cut it on any link under about 45 Mbit/s.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, securityArtifactTimeout)
+		defer cancel()
+		unbounded := *c.httpClient
+		unbounded.Timeout = 0
+		client = &unbounded
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return "", err
@@ -186,7 +203,7 @@ func (c *Client) fetchSecurityContent(ctx context.Context, kind content.Kind, fi
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}
-	resp, err := c.httpClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("orgclient: security content: %w", err)
 	}

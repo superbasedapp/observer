@@ -337,6 +337,12 @@ func TestDriverKICSNeedsIsolation(t *testing.T) {
 		if p.Path != "/isolate" {
 			t.Fatalf("a KICS call ran unisolated: %v", p.Args)
 		}
+		// The canary self-test reads the one empty config in the run's
+		// output root, not one under its own canary directory (which is
+		// never written: every first scan failed as engine_crashed).
+		if i := slices.Index(p.Args, "--config"); i >= 0 && p.Args[i+1] != dOut+"/empty-config.json" {
+			t.Fatalf("a KICS call reads a config the run never wrote: %v", p.Args)
+		}
 	}
 	if !strings.Contains(strings.Join(res.Coverage.Notes, " "), DigestOnlyPrefix) {
 		t.Errorf("a digest-only pin is not labelled: %v", res.Coverage.Notes)

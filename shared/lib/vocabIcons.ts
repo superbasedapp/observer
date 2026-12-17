@@ -327,6 +327,8 @@ export const VOCAB_ICONS = {
   oauthClient: { active: I.CircleCheck, pending: I.Hourglass, revoked: I.Ban, expired: I.TimerOff, disabled: I.CircleSlash },
   // Plane A (hosted-app observability)
   spanKind: { llm: I.Brain, tool: I.Wrench, agent: I.Bot, retriever: I.Search, chain: I.Link2, embedding: I.Layers, other: I.Circle },
+  // shared/lib/obsVocab.ts SPAN_CATEGORY (display only, lane L-497)
+  spanCategory: { http_server: I.Server, http_client: I.ArrowUpRight, http: I.Globe, database: I.Database, rpc: I.Network, messaging: I.MessagesSquare },
   traceStatus: { ok: I.Check, error: I.CircleX, blocked: I.ShieldX },
   responseCheck: { flag: I.Flag, redact: I.EyeOff, would_block: I.ShieldAlert, deny: I.Ban },
   traceSource: { sdk_otlp: I.Package, otlp_trace: I.Radio, proxy_turn: I.Route },
@@ -354,7 +356,7 @@ export const VOCAB_ICONS = {
     manual: I.Pencil, rule: I.ListChecks, auto_remote: I.GitBranch, auto_upstream: I.Building2,
     auto_root_commit: I.GitCommitHorizontal, auto_root_path: I.Folder, auto_scm: I.FolderGit2, suggested_remote: I.Lightbulb,
   },
-  pricingSource: { negotiated: I.Handshake, list: I.Tags, imported: I.Import },
+  pricingSource: { negotiated: I.Handshake, list: I.Tags, imported: I.Import, price_list: I.Globe },
   pricingDiff: { added: I.Plus, changed: I.Pencil, removed: I.CircleMinus },
   assistantRole: { user: I.User, assistant: I.Bot, proposal: I.ClipboardCheck, system_note: I.Info },
   captureTier: { proxy: I.ShieldCheck, estimated: I.Calculator },

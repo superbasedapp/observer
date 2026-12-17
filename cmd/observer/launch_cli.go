@@ -168,9 +168,9 @@ func classifyControlErr(err error) (code, msg string) {
 
 // sessionWaitUnlinkedWords explains why a session wait is not offered for a
 // hosted box run (%s is the backend id).
-const sessionWaitUnlinkedWords = "a run in a hosted %s box gets no session id while it runs: " +
+var sessionWaitUnlinkedWords = "a run in a hosted %s box gets no session id while it runs: " +
 	"the box sends none back, and its transcript reaches this machine only at checkpoints and when the box ends. " +
-	"Wait for its exit instead, or follow the run on the dashboard's Terminals page."
+	"Wait for its exit instead, or follow the run with `observer terminals ls`" + orOnDashboard("Terminals page") + "."
 
 // newLaunchCmd builds `observer launch <tool>`.
 func newLaunchCmd() *cobra.Command {
@@ -204,13 +204,13 @@ func newLaunchCmd() *cobra.Command {
 			"no session id while it runs, so --wait session is refused for it; use --wait\n" +
 			"exit. Without --detach it waits for the run to end; Ctrl-C\n" +
 			"stops the run. The tool's own exit code is printed (exit_code), and the\n" +
-			"command exits 5 when it was not 0. To type into the run,\n" +
-			"open it from the dashboard's Terminals page. For an interactive terminal in\n" +
+			"command exits 5 when it was not 0." + onlyWithDashboard(" To type into the run,\n"+
+			"open it from the dashboard's Terminals page.") + " For an interactive terminal in\n" +
 			"this window use `observer <tool>` (and --observer-sandbox) instead.\n\n" +
 			"Run by an agent (its process descends from an agent session, or carries\n" +
 			"its session marker), the launch is held for a human instead: the command\n" +
 			"prints the hold's id and exits 6; a human runs `observer terminals confirm\n" +
-			"<id>` (or confirms it on the dashboard's Terminals page) within 10 minutes.\n" +
+			"<id>` in their own terminal" + orOnDashboard("Terminals page") + " within 10 minutes.\n" +
 			"An owner who accepts agents starting terminals on their own sets\n" +
 			"[terminal.launch].auto_confirm_agent = true in config.toml (off by default):\n" +
 			"the launch then starts at once, still recorded as the agent's.\n\n" +
@@ -288,7 +288,7 @@ func runLaunch(ctx context.Context, out launchOutput, configPath string, spec at
 	if run.State == attachsock.StatePending {
 		printRun(out, run, false)
 		if !out.json {
-			fmt.Fprintf(out.stderr, "observer launch: an agent asked for this launch, so it waits for a human: run `observer terminals confirm %s` in your own terminal, or confirm it on the dashboard's Terminals page, before %s\n", run.PendingID, run.ExpiresAt)
+			fmt.Fprintf(out.stderr, "observer launch: an agent asked for this launch, so it waits for a human: run `observer terminals confirm %s` in your own terminal%s, before %s\n", run.PendingID, orOnDashboard("Terminals page"), run.ExpiresAt)
 		}
 		return exitErr(launchExitPending)
 	}

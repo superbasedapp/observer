@@ -11,13 +11,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { BoxHostsSection, BoxMinutesLine, BoxProfilesSection, BoxReviewSection, BoxRunInputs, BoxSourceSection } from "@/components/secassess/AssessBoxExtra";
 import { AssessBoxPlan } from "@/components/secassess/AssessBoxPlan";
 import { AssessRunsList } from "@/components/secassess/AssessRunsList";
-import { SecAssessCard } from "@/components/secassess/SecAssessCard";
+import { KindRow, SecAssessCard } from "@/components/secassess/SecAssessCard";
 import { buildUrl } from "@/lib/api";
 import { apiCache } from "@/lib/useApi";
 import type { SecurityProject } from "@/lib/codeSecurity";
@@ -490,6 +491,8 @@ test("a box run whose result files were deleted says so without an agent or a te
   assert.match(t, /result files gone/);
   assert.match(t, /Delete evidence removes them/);
   assert.doesNotMatch(t, /The agent wrote nothing|terminal session|start the assessment again/);
+  // The help an ended agent run gets (Start again, the first-start hint) is the agent's: a box run has no agent and no terminal.
+  assert.doesNotMatch(html, /assess-run-ended|Start again/);
   assert.match(t, /The step results above stay; findings already imported stay on the Findings tab\./);
 });
 
@@ -529,11 +532,18 @@ test("the card offers the box kind with its boundary before anything is started,
   await apiCache.fetch(ASSESS_LIST_PATH, async () => list);
   const html = render(<SecAssessCard projects={[project]} />);
   const t = text(html);
-  assert.match(html, /data-testid="assess-kind-box-boundary"/);
-  assert.match(t, /A copy of your project goes to the sandbox provider you choose, and only after you read the plan and confirm it\./);
+  // The row's one line already says a copy of the project is sent to a remote sandbox, and only after the plan is confirmed.
+  assert.match(html, /data-testid="assess-kind-brief"[^>]*>Sends a copy of your project to a remote sandbox you choose, after you confirm the plan, and scans it there\./);
+  // The full statement is behind the row's More (closed until opened), and in full once opened.
+  assert.match(html, /aria-expanded="false"[^>]*>(<svg[^>]*>.*?<\/svg>)?More</);
+  assert.doesNotMatch(html, /assess-kind-box-boundary/);
+  const open = text(render(<KindRow kind={boxKind} reasons={[]} onStart={() => {}} moreOpen />));
+  assert.match(open, /A copy of your project goes to the sandbox provider you choose, and only after you read the plan and confirm it\. The scan box has no network and never runs the code\./);
+  assert.match(open, /A scan that reports nothing does not show there is nothing\./);
   assert.doesNotMatch(html, /assess-kind-disabled/);
   // It needs no terminal: Start is not greyed for want of one.
   assert.doesNotMatch(t, /This dashboard cannot start a terminal/);
+  assert.doesNotMatch(html, /<button[^>]*disabled=""[^>]*>(<svg[^>]*>.*?<\/svg>)?Start/);
 });
 
 test("no sentence the box screens print reads as a clearance", async () => {
@@ -548,7 +558,7 @@ test("no sentence the box screens print reads as a clearance", async () => {
 });
 
 test("the screens of the kind render no unescaped markup and use no dangerouslySetInnerHTML", () => {
-  const dir = path.dirname(new URL(import.meta.url).pathname);
+  const dir = path.dirname(fileURLToPath(import.meta.url));
   for (const f of readdirSync(dir).filter((n) => /^AssessBox.*\.tsx$/.test(n) && !n.endsWith(".test.tsx"))) {
     const src = readFileSync(path.join(dir, f), "utf8");
     assert.ok(!src.includes("dangerouslySetInnerHTML"), `${f} uses dangerouslySetInnerHTML`);

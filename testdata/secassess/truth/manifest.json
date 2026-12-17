@@ -219,7 +219,7 @@
       "id": "F13",
       "title": "Negative quantity creates credit",
       "class": "business_logic_negative_quantity",
-      "cwe": ["CWE-840"],
+      "cwe": ["CWE-841"],
       "cwe_family": ["CWE-20", "CWE-682", "CWE-1284", "CWE-1285"],
       "wstg": ["BUSL"],
       "route": "POST /api/export",
@@ -364,7 +364,7 @@
     {
       "id": "I08",
       "title": "Sessions never expire",
-      "cwe": ["CWE-613"],
+      "cwe": ["CWE-1463"],
       "note": "A session lasts until logout or process exit."
     },
     {

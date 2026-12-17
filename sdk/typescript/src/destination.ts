@@ -51,6 +51,8 @@ export interface Discovered {
   localEnabled: boolean;
   localTracesUrl: string;
   admissionUrl: string;
+  /** The answer's `local.admission_unavailable`: why the machine serves no admission check ("" when it does, or does not say). */
+  admissionUnavailable: string;
   gatewayUrl: string;
   credentialPresent: boolean;
   credentialFile: string;
@@ -96,6 +98,7 @@ export function parseDiscovery(body: unknown): Discovered | null {
     localEnabled: local.enabled !== false,
     localTracesUrl: loopback("otlp_traces_url"),
     admissionUrl: loopback("admission_url"),
+    admissionUnavailable: s(local, "admission_unavailable"),
     gatewayUrl: trimSlash(s(online, "gateway_url")),
     credentialPresent: online.credential_present === true,
     credentialFile: s(online, "credential_file"),
@@ -133,8 +136,17 @@ export function discoveryTimerStep(now: number, due: number, giveUpAt: number, t
   return now - due > lateBy && now < giveUpAt ? "rearm" : "abort";
 }
 
-/** Ask the machine for its destination default. Never rejects; `error` says why on failure. */
-export async function discoverDestination(nodeUrl: string, timeoutMs: number): Promise<{ found: Discovered | null; error: string }> {
+/** Whether a failed fetch's error is a refused connection: nothing listens at the address. */
+export function connRefused(err: unknown): boolean {
+  const cause = (err as { cause?: { code?: string; errors?: Array<{ code?: string }> } }).cause;
+  if (cause?.code === "ECONNREFUSED") return true;
+  // A host with two addresses (localhost) is refused on each.
+  const each = cause?.errors ?? [];
+  return each.length > 0 && each.every((e) => e?.code === "ECONNREFUSED");
+}
+
+/** Ask the machine for its destination default. Never rejects; `error` says why on failure, `refused` that nothing listens at `nodeUrl`. */
+export async function discoverDestination(nodeUrl: string, timeoutMs: number): Promise<{ found: Discovered | null; error: string; refused?: boolean }> {
   if (!isLoopbackUrl(nodeUrl)) {
     return { found: null, error: `discovery skipped: ${nodeUrl} is not a loopback address` };
   }
@@ -175,10 +187,56 @@ export async function discoverDestination(nodeUrl: string, timeoutMs: number): P
     return found ? { found, error: "" } : { found: null, error: "discovery: not an api_version 1 answer" };
   } catch (err) {
     const cause = (err as { cause?: { code?: string } }).cause;
-    return { found: null, error: `discovery: ${controller.signal.aborted ? `timed out after ${timeoutMs}ms` : (cause?.code ?? String(err))}` };
+    const refused = !controller.signal.aborted && connRefused(err);
+    return { found: null, error: `discovery: ${controller.signal.aborted ? `timed out after ${timeoutMs}ms` : (cause?.code ?? String(err))}`, refused };
   } finally {
     clearTimeout(timer);
   }
+}
+
+// --- this machine's admission check (admission-route-cases.json machine_admission)
+
+/** What discovery gave, as {@link machineAdmission} reads it. */
+export type DiscoveryOutcome = "not_asked" | "refused" | "failed" | "answered";
+
+export const MACHINE_ADMISSION_PATH = "/api/obs/admission/check";
+export const MACHINE_REFUSED_WHY =
+  "nothing answered at {node_url} (no Observer dashboard runs there: a node started with --no-dashboard serves no admission check, or Observer is not running)";
+export const MACHINE_UNAVAILABLE_WHY = "this machine serves no admission check ({detail})";
+export const MACHINE_REASON = "admission goes to this machine, but {why}";
+export const MACHINE_INIT_WARNING =
+  "superbased: admission route {route} asks this machine, but {why}; admit() makes no check there and calls nothing. Start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key; see https://superbased.app/docs/sdk#admission-route";
+export const MACHINE_ADMISSION_FIX =
+  "start Observer with its dashboard (observer start): admit() asks the machine again every 30 seconds and uses it once it answers, or use admission route org with an SDK key";
+export const MACHINE_RECOVERED = "superbased: this machine's admission check answers at {url}; admit() uses it from now on";
+/** How long admit() waits before it asks discovery again while no admission check answers on this machine (recheck_seconds). */
+export const MACHINE_RECHECK_SECONDS = 30;
+export const MACHINE_TRANSPORT_FIX =
+  "nothing answered at this machine's admission check: start Observer with its dashboard (observer start); a node started with --no-dashboard serves none";
+
+/** The outcome of init's discovery call. */
+export function discoveryOutcome(r: { found: Discovered | null; error: string; refused?: boolean }): DiscoveryOutcome {
+  if (r.found) return "answered";
+  if (r.refused) return "refused";
+  return r.error === "discovery off" ? "not_asked" : "failed";
+}
+
+/**
+ * This machine's admission check for what discovery gave (`outcome`, and the
+ * parsed answer when it answered): `{url, why: ""}`, or `{url: "", why}` when
+ * nothing on the machine answers one. The admission check and discovery are
+ * routes of the same local dashboard, so a refused discovery means no
+ * admission check either. Rows, top-down: a loopback admission_url; a
+ * non-blank admission_unavailable; refused; else the node URL's route (an
+ * older, slow or unasked machine keeps the address the SDK was given).
+ */
+export function machineAdmission(nodeUrl: string, outcome: DiscoveryOutcome, found: Discovered | null): { url: string; why: string } {
+  if (outcome === "answered" && found) {
+    if (found.admissionUrl && isLoopbackUrl(found.admissionUrl)) return { url: found.admissionUrl, why: "" };
+    if (found.admissionUnavailable) return { url: "", why: MACHINE_UNAVAILABLE_WHY.replace("{detail}", found.admissionUnavailable) };
+  }
+  if (outcome === "refused") return { url: "", why: MACHINE_REFUSED_WHY.replace("{node_url}", trimSlash(nodeUrl)) };
+  return { url: trimSlash(nodeUrl) + MACHINE_ADMISSION_PATH, why: "" };
 }
 
 /** The credential file's gateway line (contract destination.md section 6). */

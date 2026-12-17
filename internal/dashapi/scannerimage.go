@@ -1,5 +1,7 @@
 package dashapi
 
+import "github.com/marmutapp/superbased-observer/internal/dlprogress"
+
 // ScannerImageStatus is the image OS package driver's state for the
 // Scanners card (OS and CI vulnerability scanning plan section 6.7, lane
 // OS-2 T): which driver scans images ([security.scan.image] driver), what
@@ -73,4 +75,8 @@ type ScannerTrivyDBStatus struct {
 	// LastError is the last refresh's fixed reason ("" after a success);
 	// the installed database stays in use.
 	LastError string `json:"last_error,omitempty"`
+	// Download is the download the accept started (POST
+	// /api/security/scanners/trivydb): bytes done of the total, or how it
+	// ended; nil when none ran in this process.
+	Download *dlprogress.Progress `json:"download,omitempty"`
 }

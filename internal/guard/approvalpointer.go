@@ -1,6 +1,10 @@
 package guard
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/marmutapp/superbased-observer/internal/policy"
+)
 
 // Where a blocked call's approval is granted (control-coverage audit CG-16).
 //
@@ -29,8 +33,14 @@ func (g *Guard) SetApprovalPageHidden(fn func() bool) {
 	g.approvalPageHidden.Store(&fn)
 }
 
-// approvalPageIsHidden asks the wired lookup; false when none is wired.
+// approvalPageIsHidden asks the wired lookup; false when none is wired. In a
+// binary without the node dashboard (headless plan phase 1) the page does
+// not exist, so it is hidden whatever governance says, and every block text
+// names the CLI grant instead.
 func (g *Guard) approvalPageIsHidden() bool {
+	if !policy.DashboardInBuild() {
+		return true
+	}
 	p := g.approvalPageHidden.Load()
 	if p == nil || *p == nil {
 		return false

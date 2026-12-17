@@ -1344,7 +1344,7 @@ func (u *updateRuntime) releaseListenersNow() {
 		return
 	}
 	u.releaseOnce.Do(func() {
-		u.logger.Info("update: releasing the proxy and dashboard listeners for the new binary")
+		u.logger.Info("update: releasing the daemon's listeners for the new binary")
 		u.released.Store(true)
 		u.releaseListeners()
 		// A moment for the graceful shutdowns to actually let go of the

@@ -21,6 +21,7 @@ const (
 	flagChdir         = "--chdir"
 	flagDieWithParent = "--die-with-parent"
 	flagUnshareNet    = "--unshare-net"
+	flagCapDrop       = "--cap-drop"
 	flagUnsharePid    = "--unshare-pid"
 	// flagNewSession puts the program in a new terminal session (setsid),
 	// so it cannot push keystrokes into the caller's terminal through the
@@ -451,6 +452,9 @@ func BuildPlan(req Request) (Plan, error) {
 	prof, netFlags, guest, err := planNet(req)
 	if err != nil {
 		return Plan{}, fmt.Errorf("sandbox.BuildPlan: network: %w", err)
+	}
+	if err := validateRecordPlacement(req); err != nil {
+		return Plan{}, fmt.Errorf("sandbox.BuildPlan: recording: %w", err)
 	}
 
 	// 1. Whole host root, read-only — gives /etc, /usr, runtimes, symlink
@@ -967,8 +971,18 @@ func planNet(req Request) (EgressProfile, []string, []string, error) {
 		return EgressProfile{}, nil, nil, err
 	}
 	var flags, guest []string
-	if prof.UnshareNet {
+	// A recorded box runs in the network space its holder made (record.go),
+	// so bwrap must not make another one; the host helper's re-check holds
+	// the built box to that space (--private-net with the holder's own
+	// network link).
+	if prof.UnshareNet && req.Net.Record == nil {
 		flags = append(flags, flagUnshareNet)
+	}
+	// Nothing in a recorded box may hold a capability: a box that runs as
+	// root would otherwise be root in the holder's own user space, and with
+	// that a packet socket or the loopback's switch in the space it records.
+	if req.Net.Record != nil {
+		flags = append(flags, flagCapDrop, "ALL")
 	}
 	if prof.ForwardProxy || prof.Gateway {
 		if err := validateAbs(req.ObserverBin, false); err != nil {
@@ -976,7 +990,7 @@ func planNet(req Request) (EgressProfile, []string, []string, error) {
 		}
 		flags = append(flags, flagROBind, req.Net.HostSocketDir, GuestSocketDir)
 		guest = guestArgv(req.ObserverBin, prof, req.Net)
-	} else if req.Relay.Enabled() {
+	} else if req.Relay.Enabled() || req.Net.Record != nil {
 		// The relay socket and the launch record live in the socket dir
 		// whatever the tier forwards.
 		if err := validateSockDir(req.Net.HostSocketDir); err != nil {

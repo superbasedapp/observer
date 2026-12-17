@@ -12,6 +12,9 @@ import (
 func TestNoForbiddenImports(t *testing.T) {
 	importpin.Check(t, importpin.Spec{
 		StdlibOnly: true,
+		// internal/pkgname is itself pure (stdlib only): the one owner of
+		// the registry name rules.
+		Allowed: []string{"github.com/marmutapp/superbased-observer/internal/pkgname"},
 		Forbidden: []string{
 			"database/sql",
 			"net/http",

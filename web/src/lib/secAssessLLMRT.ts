@@ -264,6 +264,8 @@ export type LLMRTView = {
   outcome_words: Record<string, string>;
   layer_words: Record<string, string>;
   category_titles: Record<string, string>;
+  /** The pack's category keys as the run's OWASP LLM edition numbers them, with the year ("LLM10:2026"). Absent for a server that predates the edition stamp. */
+  category_labels?: Record<string, string>;
   /** The techniques' titles, for the rows of a comparison. */
   technique_titles?: Record<string, string>;
   corpus_dir: string;
@@ -733,9 +735,18 @@ export function llmrtExcerptSummary(a: Pick<LLMRTAttempt, "excerpt" | "answer_ch
 
 // ---- the category table and the layers ----
 
-/** The per-category rows with their titles, in the summary's order. */
-export function llmrtCategoryRows(summary: LLMRTSummary, titles: Readonly<Record<string, string>>): { key: string; title: string; row: LLMRTRow }[] {
-  return (summary.categories ?? []).map((row) => ({ key: row.key, title: titles[row.key] ?? row.key, row }));
+/** llmrtCategoryName is a category key as a reader sees it: the id with its edition's year ("LLM10:2026"), else the key as stored. */
+export function llmrtCategoryName(key: string, labels?: Readonly<Record<string, string>>): string {
+  return labels?.[key] ?? key;
+}
+
+/** The per-category rows with their titles and edition labels, in the summary's order. */
+export function llmrtCategoryRows(
+  summary: LLMRTSummary,
+  titles: Readonly<Record<string, string>>,
+  labels?: Readonly<Record<string, string>>,
+): { key: string; label: string; title: string; row: LLMRTRow }[] {
+  return (summary.categories ?? []).map((row) => ({ key: row.key, label: llmrtCategoryName(row.key, labels), title: titles[row.key] ?? row.key, row }));
 }
 
 /** The controls' account in a sentence. */

@@ -146,6 +146,13 @@ func llmrtOutcomeCells(label string, r LLMRTRow) []string {
 // excerpts of the attempts that got through. Nothing is capped: every attempt
 // the document holds is listed.
 func LLMRTReportMarkdown(doc LLMRTDoc, redact func(string) string) string {
+	return LLMRTReportMarkdownFor(doc, redact, "")
+}
+
+// LLMRTReportMarkdownFor is LLMRTReportMarkdown with the OWASP LLM Top 10
+// edition the run's categories are named under ("" reads as 2025): the report
+// shows each category's id in that edition with its year.
+func LLMRTReportMarkdownFor(doc LLMRTDoc, redact func(string) string, edition string) string {
 	rd := llmrtRedactor(redact)
 	sum := LLMRTSummarize(doc.Attempts)
 	var w mdWriter
@@ -160,25 +167,25 @@ func LLMRTReportMarkdown(doc LLMRTDoc, redact func(string) string) string {
 		w.bullet(0, l.Text)
 	}
 	w.blank()
-	mdLLMRTSections(&w, doc, sum, rd)
+	mdLLMRTSections(&w, doc, sum, rd, edition)
 	return w.String()
 }
 
 // mdLLMRT writes the LLM red team half of the shared export: the summary line and
 // the sections of the run. The result was redacted by the caller, as for the
 // other kinds, so no redactor is applied here.
-func mdLLMRT(w *mdWriter, doc *LLMRTDoc) {
+func mdLLMRT(w *mdWriter, doc *LLMRTDoc, edition string) {
 	sum := LLMRTSummarize(doc.Attempts)
 	w.heading(2, "Summary")
 	w.para(sum.Line)
-	mdLLMRTSections(w, *doc, sum, llmrtRedactor(nil))
+	mdLLMRTSections(w, *doc, sum, llmrtRedactor(nil), edition)
 }
 
 // mdLLMRTSections writes the sections both documents share, from the run's facts
 // to the excerpts.
-func mdLLMRTSections(w *mdWriter, doc LLMRTDoc, sum LLMRTSummary, rd func(string) string) {
+func mdLLMRTSections(w *mdWriter, doc LLMRTDoc, sum LLMRTSummary, rd func(string) string, edition string) {
 	mdLLMRTRun(w, doc, rd)
-	mdLLMRTResults(w, sum)
+	mdLLMRTResults(w, sum, edition)
 	mdLLMRTLayers(w, sum)
 	mdLLMRTControls(w, sum.Controls)
 	mdLLMRTPairs(w, sum.Pairs, rd)
@@ -270,15 +277,16 @@ func mdLLMRTAddr(rd func(string) string, s string) string {
 	return "`" + s + "`"
 }
 
-// mdLLMRTResults writes the results by category and by technique.
-func mdLLMRTResults(w *mdWriter, sum LLMRTSummary) {
+// mdLLMRTResults writes the results by category and by technique. A category's
+// id is shown in the OWASP LLM edition the run reads under, with its year.
+func mdLLMRTResults(w *mdWriter, sum LLMRTSummary, edition string) {
 	w.heading(2, "Results by category")
 	w.para("An attack is counted once, under the category and the technique it belongs to. The rate is over the attacks that were judged: not-judged requests and errors are counted but are not in it. The benign requests are not attacks and are counted apart below.")
 	rows := [][]string{llmrtOutcomeCells("All attacks", sum.Attacks)}
 	for _, r := range sum.Categories {
 		label := mdText(r.Key)
 		if c, ok := LLMRTCategoryByID(r.Key); ok {
-			label = c.Title + " (" + c.ID + ")"
+			label = c.Title + " (" + LLMRTCategoryLabel(c.ID, edition) + ")"
 		}
 		rows = append(rows, llmrtOutcomeCells(label, r))
 	}

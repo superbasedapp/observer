@@ -4,7 +4,7 @@ import { Card } from "@/components/primitives";
 import { useApi, type ApiState } from "@/lib/useApi";
 import { useComponentState } from "@/lib/useComponents";
 import type { ExceptionsResponse } from "@/lib/codeSecurityExceptions";
-import { findingsDrillDown, updateFindingsSearch, type SecurityStatus } from "@/lib/codeSecurity";
+import { findingsDrillDown, pickerProjects, updateFindingsSearch, type SecurityStatus } from "@/lib/codeSecurity";
 import { parseFindingsFilters, type FindingGroup } from "@/lib/codeSecurityApi";
 import {
   findingsCountLine,
@@ -23,7 +23,9 @@ import type { FixSelection } from "@/lib/securityFix";
 import { FixButton } from "./FixButton";
 import { SarifExportButton } from "./SarifExportButton";
 import { FixWithAgentDialog } from "./FixWithAgentDialog";
+import { UpgradeTrialDialog } from "./UpgradeTrialDialog";
 import { FixAttemptsPanel } from "./FixAttemptsPanel";
+import { TriageCard } from "./TriageCard";
 
 // FindingsTab is the Code security page's Findings tab (redesign plan
 // docs/plans/code-security-page-redesign-plan-2026-11-06.md section 4.4):
@@ -61,6 +63,11 @@ export function FindingsTab({ status, scan }: { status: ApiState<SecurityStatus>
   const list = useFindingsList(filters, !grouped);
   const groups = useFindingGroups(filters.group, filters);
   const projects = useMemo(() => status.data?.projects ?? [], [status.data]);
+  // The sorting card's picker: projects with a folder on this machine.
+  const triageProjects = useMemo(
+    () => pickerProjects(status.data?.projects ?? []).map((p) => ({ project_root_hash: p.project_root_hash, label: p.label })),
+    [status.data],
+  );
 
   const onChange = useCallback<FindingsFiltersChange>(
     (change, history = "push") =>
@@ -71,6 +78,21 @@ export function FindingsTab({ status, scan }: { status: ApiState<SecurityStatus>
     (g: FindingGroup) => {
       if (filters.group === "none") return;
       const by = filters.group;
+      // A group of one finding opens that finding's drawer over the list
+      // it was opened from: a filtered page of one row would need a second
+      // click.
+      if (g.finding_id) {
+        const id = g.finding_id;
+        setParams(
+          (prev) => {
+            const next = new URLSearchParams(prev);
+            next.set(FINDING_PARAM, id);
+            return next;
+          },
+          { replace: true },
+        );
+        return;
+      }
       setParams((prev) => findingsDrillDown(prev, by, g));
     },
     [filters.group, setParams],
@@ -94,6 +116,7 @@ export function FindingsTab({ status, scan }: { status: ApiState<SecurityStatus>
   // The fix plan's selection; seq remounts the dialog so a previous pick
   // never carries over.
   const [fix, setFix] = useState<{ selection: FixSelection; subtitle: string; seq: number } | null>(null);
+  const [upgrade, setUpgrade] = useState<string | null>(null);
   const openFix = useCallback(
     (selection: FixSelection, subtitle: string) => setFix((prev) => ({ selection, subtitle, seq: (prev?.seq ?? 0) + 1 })),
     [],
@@ -178,6 +201,7 @@ export function FindingsTab({ status, scan }: { status: ApiState<SecurityStatus>
           )}
         </div>
       </Card>
+      <TriageCard projects={triageProjects} loading={!status.data && status.loading} />
       <FixAttemptsPanel onRescan={scan ? (hash) => void scan.startProject(hash) : undefined} scanning={scan?.running} />
       <FindingDrawer
         id={openFinding}
@@ -185,6 +209,7 @@ export function FindingsTab({ status, scan }: { status: ApiState<SecurityStatus>
         pickers={pickers.data}
         explainSelected={securitySelected}
         onFix={fixFinding}
+        onTryUpgrade={setUpgrade}
         onChanged={() => {
           list.read.reload();
           groups.read.reload();
@@ -193,6 +218,17 @@ export function FindingsTab({ status, scan }: { status: ApiState<SecurityStatus>
           status.reload();
         }}
       />
+      {upgrade && (
+        <UpgradeTrialDialog
+          key={upgrade}
+          findingId={upgrade}
+          onClose={() => setUpgrade(null)}
+          onFixBroke={(id, trial) => {
+            setUpgrade(null);
+            openFix({ kind: "finding", id, upgradeTrial: trial }, "One finding, with the upgrade that broke its tests");
+          }}
+        />
+      )}
       {fix && (
         <FixWithAgentDialog key={fix.seq} selection={fix.selection} subtitle={fix.subtitle} onClose={() => setFix(null)} />
       )}

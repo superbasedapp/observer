@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/marmutapp/superbased-observer/internal/dlprogress"
 	"github.com/marmutapp/superbased-observer/internal/secscan/osvdb"
 )
 
@@ -99,7 +100,13 @@ func (a allowList) RoundTrip(r *http.Request) (*http.Response, error) {
 	if !ok || (r.URL.Scheme != "https" && !a.test) {
 		return nil, fmt.Errorf("osvnet: %s://%s is not on the allow-list", r.URL.Scheme, host)
 	}
-	return a.base.RoundTrip(r)
+	resp, err := a.base.RoundTrip(r)
+	if err == nil && r.Method == http.MethodGet {
+		// A download the Code security page shows counts its bytes on the
+		// request context's job (dlprogress); no job, no change.
+		resp.Body = dlprogress.CountBody(r.Context(), resp.Body, resp.ContentLength)
+	}
+	return resp, err
 }
 
 // HTTPClient is the client handed to SCALIBR's osvdev enricher (api.osv.dev
@@ -163,6 +170,7 @@ func (c *Client) Get(ctx context.Context, eco string) (osvdb.Meta, io.ReadCloser
 	if err != nil {
 		return osvdb.Meta{}, nil, err
 	}
+	dlprogress.SetItem(ctx, eco)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return osvdb.Meta{}, nil, err

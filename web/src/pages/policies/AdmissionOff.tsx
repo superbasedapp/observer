@@ -98,12 +98,14 @@ export function AdmissionOffNote({ what }: { what: string }) {
   );
 }
 
-// restartErrorText words a failed restart without its raw API text: a
-// standalone dashboard cannot re-exec itself.
+// restartErrorText words a restart that did not happen after a save. The
+// restart hook's error is already plain words (lib/useDaemonRestart): for a
+// restart this dashboard does not run (the standalone dashboard, a daemon
+// that refuses it here), the reason and the exact command to run on the
+// machine; otherwise the daemon's own reason, and the banner at the top
+// keeps its Restart now.
 export function restartErrorText(error: string): string {
-  return /501|not\s|unavailable/i.test(error)
-    ? "Saved. This dashboard cannot restart the daemon; restart it from the command line to apply."
-    : "Saved, but the restart did not start. Use Restart now in the banner at the top.";
+  return `Saved, but the daemon did not restart. ${error}`;
 }
 
 // LiveUnsaved is the U-27 honesty state: the live admission policy did not

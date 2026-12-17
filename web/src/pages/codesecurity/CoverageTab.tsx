@@ -5,7 +5,10 @@ import { DataTable } from "@/components/DataTable";
 import { ChartState } from "@/components/ChartState";
 import { useApi, type ApiState } from "@/lib/useApi";
 import { fmtInt, fmtRelative } from "@/lib/format";
+import { SecurityJobButton } from "@/components/security/SecurityJobButton";
+import { SCAN_DB_REFRESH_PATH } from "@/lib/securityTwins";
 import {
+  DOWNLOAD_AGAIN_REASONS,
   NEEDS_ONLINE,
   driverLabel,
   reasonGroups,
@@ -15,6 +18,7 @@ import {
   hasCoverage,
   latestRuns,
   needsOnline,
+  rescanBody,
   onlineCheckAction,
   supportedOnlineAction,
   supportNote,
@@ -23,18 +27,34 @@ import {
   type ProjectRef,
 } from "@/lib/secCoverage";
 import { projectLabel, reasonWords, type SecurityStatus } from "@/lib/codeSecurity";
+import { FixActions } from "@/components/security/FixActions";
+import { fixFor } from "@/lib/codeSecurityFixes";
 import type { CoverageProject, CoverageResponse, CoverageRun } from "@/lib/codeSecurityApi";
-import { CheckFamiliesCard } from "./CheckFamiliesCard";
+import { componentAvailability, familyRunState } from "@/lib/scannerProblems";
+import { useComponentCatalog } from "@/lib/useComponents";
+import { CheckFamiliesCard, type CheckFamily } from "./CheckFamiliesCard";
+import { DAST_ROUTE, type DastResponse } from "./DastCard";
+import { FrameworkReportCard } from "./FrameworkReportCard";
 import { NamedLoading } from "./NamedLoading";
+import { LOOKUP_ROUTE, type PackageLookupResponse } from "@/lib/packageLookup";
 import type { SecurityScan } from "./useSecurityScan";
 
 // CoverageTab answers "what is checked" (CheckFamiliesCard: one row per
 // checking family and its state) and "which languages and package types are supported,
-// found and scanned" (redesign plan sections 3.8 and 4.5): the supported
-// table, what each ecosystem did in your projects, the files that were found
-// but not read (grouped by reason, with what to do), and one project's runs.
-// Everything comes from GET /api/security/coverage, the latest dependency
-// run's recorded coverage per project; nothing is captured anew.
+// found and scanned" (redesign plan sections 3.8 and 4.5). The user's own
+// data comes first (audit P2-7): what each ecosystem did in your projects,
+// what is checked, the files that were found but not read (grouped by
+// reason, with what to do) and one project's runs; then the supported
+// ecosystems reference table, folded until opened, and the framework mapping
+// (moved here from the Overview, audit P2-1). The coverage comes from GET
+// /api/security/coverage, the latest dependency run's recorded coverage per
+// project; nothing is captured anew.
+//
+// "On" means it runs (audit P1-7): a family's real state is worked out from
+// reads the page already holds or shares (the projects' runs and the scan
+// steps for what is not installed or blocked, the passive DAST read for its
+// accept) by lib/scannerProblems familyRunState, and each component is
+// named by its catalog title, the key kept as secondary text.
 //
 // Files only the online check can read (needs_online_lookup) carry a
 // "Check online" control, on their group and on one project's runs
@@ -71,6 +91,11 @@ function CheckOnline({
         {act.label}
       </Button>
     );
+  }
+  if (act.kind === "setup" && act.fix === "none" && scan.view?.online?.reason) {
+    // No Scanners control turns this on: the fix table names where it is
+    // fixed, or says plainly that nothing here can.
+    return <FixActions family="online" code={scan.view.online.reason} className="text-[12px]" />;
   }
   if (act.kind === "setup") {
     return (
@@ -252,15 +277,41 @@ function ReasonGroupBlock({ group, scan, onOpenScanners }: { group: ReasonGroup;
   const [open, setOpen] = useState(false);
   const { shown, more } = capList(group.entries, FILES_SHOWN);
   const hidden = more + group.hidden;
+  // A reason fixed file by file (a lockfile to write) gets each file's own
+  // terminal in its project; the group's other actions sit under its words.
+  const perFile = !!fixFor("deps", group.reason)?.actions.some((a) => a.kind === "project_terminal");
+  const one = group.entries.length === 1 && group.hidden === 0 ? group.entries[0] : null;
   return (
     <li className="rounded-2 border border-line-2 bg-bg-1 px-3 py-2.5" data-testid="reason-group">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
         <div className="min-w-0">
           <div className="text-[13px] font-medium text-fg-1">{group.words.charAt(0).toUpperCase() + group.words.slice(1)}</div>
           {group.action && <div className="text-[12px] text-fg-2">{group.action}</div>}
+          {DOWNLOAD_AGAIN_REASONS.has(group.reason) && (
+            <div className="mt-1">
+              <SecurityJobButton label="Download again" path={SCAN_DB_REFRESH_PATH} body={{ again: true }} testId="coverage-download-again" />
+            </div>
+          )}
+          <FixActions family="deps" code={group.reason} showWords={false} className="text-[12px]" />
+          {perFile && one && (
+            <FixActions family="deps" code={group.reason} showWords={false} only={["project_terminal"]} folder={one.root} file={one.path} className="text-[12px]" />
+          )}
           {group.reason === NEEDS_ONLINE && (
             <div className="mt-1">
               <CheckOnline scan={scan} projects={group.projectHashes} onOpenScanners={onOpenScanners} testId="coverage-check-online" />
+            </div>
+          )}
+          {scan && rescanBody(group) && (
+            <div className="mt-1">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={scan.sending || scan.running}
+                onClick={() => void scan.start(rescanBody(group)!)}
+                data-testid="coverage-rescan-unparsed"
+              >
+                Scan again
+              </Button>
             </div>
           )}
         </div>
@@ -271,7 +322,7 @@ function ReasonGroupBlock({ group, scan, onOpenScanners }: { group: ReasonGroup;
           </span>
           {group.entries.length > 0 && (
             <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="text-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">
-              {open ? "Hide files" : "Show files"}
+              {open ? "Hide files" : perFile && !one ? "Show files and their fixes" : "Show files"}
             </button>
           )}
         </div>
@@ -282,6 +333,7 @@ function ReasonGroupBlock({ group, scan, onOpenScanners }: { group: ReasonGroup;
             <li key={`${e.hash}|${e.path}`} className="flex flex-wrap gap-x-2">
               <span className="text-fg-2">{e.project}</span>
               <span className="break-all font-mono text-[11.5px] text-fg-3">{e.path}</span>
+              {perFile && <FixActions family="deps" code={group.reason} showWords={false} only={["project_terminal"]} folder={e.root} file={e.path} className="text-[11.5px]" />}
             </li>
           ))}
           {hidden > 0 && <li className="text-fg-3">{`and ${fmtInt(hidden)} more`}</li>}
@@ -316,9 +368,15 @@ function runColumns(): ColumnDef<CoverageRun>[] {
     },
     {
       id: "scanned",
-      header: "Ecosystems scanned",
+      header: "Scanned",
       enableSorting: false,
-      cell: ({ row }) => <span className="text-fg-2">{row.original.scanned.length > 0 ? row.original.scanned.join(", ") : "none"}</span>,
+      // A dependency run names its ecosystems; a code, IaC or workflow run
+      // counts the files it read.
+      cell: ({ row }) => {
+        const r = row.original;
+        const text = r.scanned.length > 0 ? r.scanned.join(", ") : r.files_scanned > 0 ? `${fmtInt(r.files_scanned)} ${r.files_scanned === 1 ? "file" : "files"}` : "none";
+        return <span className="text-fg-2">{text}</span>;
+      },
     },
     {
       id: "skipped",
@@ -389,6 +447,22 @@ export function CoverageTab({
 }) {
   const cov = useApi<CoverageResponse>("/api/security/coverage");
   const data = cov.data;
+  const catalog = useComponentCatalog();
+  // The passive DAST read answers 404 while it is off: no accept is owed then.
+  const dast = useApi<DastResponse>(DAST_ROUTE);
+  // Why the dependency scan does not run yet (no lookup chosen and so on):
+  // "run a scan" alone would not help, so the empty state names the fix.
+  const lookup = useApi<PackageLookupResponse>(LOOKUP_ROUTE);
+  const depsBlocked = lookup.data?.status?.blocked ?? "";
+  const [supportedOpen, setSupportedOpen] = useState(false);
+  const statusProjects = status.data?.projects;
+  const steps = scan?.view?.steps;
+  const availability = useMemo(() => componentAvailability(statusProjects ?? [], steps ?? []), [statusProjects, steps]);
+  const dastState = dast.data?.state;
+  const waiting = useMemo(() => new Set(dastState?.selected && !dastState.accepted ? ["security.dast"] : []), [dastState]);
+  const titles = useMemo(() => new Map((catalog.data?.components ?? []).map((c) => [c.id, c.title])), [catalog.data]);
+  const nameOf = (id: string) => titles.get(id) ?? id;
+  const runState = (f: CheckFamily) => familyRunState(f, availability, waiting, nameOf);
   const projectCount = status.data?.projects.length;
   const rows = useMemo(() => (data ? ecosystemRows(data) : []), [data]);
   const groups = useMemo(() => (data ? reasonGroups(data) : []), [data]);
@@ -416,29 +490,24 @@ export function CoverageTab({
     );
   }
   const scanned = hasCoverage(data);
+  const supported = [...rows].sort((a, b) => a.ecosystem.localeCompare(b.ecosystem)).filter((r) => r.supported);
   return (
     <div className="space-y-4">
-      <CheckFamiliesCard families={data.families} stale={cov.isStale} />
-      <Card
-        title="Supported"
-        sub="Languages and package types the dependency scanners read, and where their vulnerability data comes from."
-        stale={cov.isStale}
-      >
-        <SupportedTable
-          rows={[...rows].sort((a, b) => a.ecosystem.localeCompare(b.ecosystem)).filter((r) => r.supported)}
-          scan={scan}
-          onOpenScanners={onOpenScanners}
-        />
-      </Card>
       <Card
         title="In your projects"
         sub={summary && scanned ? `${summary.ecosystemsScanned} ecosystems scanned across ${summary.projectsWithRuns} projects` : undefined}
         stale={cov.isStale}
       >
-        <ChartState kind="table" loading={false} error={null} empty={!scanned} emptyHint="No dependency scan has run yet. Run a scan to see coverage.">
+        <ChartState kind="table" loading={false} error={null} empty={!scanned} emptyHint={depsBlocked && !scanned ? "No dependency scan has run yet, and a scan cannot run one until this is set:" : "No dependency scan has run yet. Run a scan to see coverage."}>
           <InProjects rows={rows} />
         </ChartState>
+        {!scanned && depsBlocked && (
+          <div className="mt-2 text-center text-[12.5px]" data-testid="coverage-deps-blocked">
+            <FixActions family="deps" code={depsBlocked} />
+          </div>
+        )}
       </Card>
+      <CheckFamiliesCard families={data.families} stale={cov.isStale} runState={runState} nameOf={catalog.data ? nameOf : undefined} />
       <Card title="Files we found but did not read" sub={scanned && summary ? `${fmtInt(summary.filesSkipped)} files` : undefined} stale={cov.isStale}>
         <ChartState kind="list" loading={false} error={null} empty={!scanned || groups.length === 0} emptyHint={scanned ? "Every supported file that was found was read." : "No dependency scan has run yet. Run a scan to see coverage."}>
           <ul className="space-y-2">
@@ -453,6 +522,28 @@ export function CoverageTab({
           <ProjectRuns cov={data} scan={scan} onOpenScanners={onOpenScanners} />
         </ChartState>
       </Card>
+      <Card
+        title={`Supported ecosystems (${fmtInt(supported.length)})`}
+        sub="Languages and package types the dependency scanners read, and where their vulnerability data comes from."
+        stale={cov.isStale}
+        actions={
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={supportedOpen}
+            aria-controls="coverage-supported-table"
+            onClick={() => setSupportedOpen((v) => !v)}
+            data-testid="coverage-supported-toggle"
+          >
+            {supportedOpen ? "Hide" : "Show"}
+          </Button>
+        }
+      >
+        <div id="coverage-supported-table" hidden={!supportedOpen}>
+          {supportedOpen && <SupportedTable rows={supported} scan={scan} onOpenScanners={onOpenScanners} />}
+        </div>
+      </Card>
+      <FrameworkReportCard title="Framework mapping" />
     </div>
   );
 }

@@ -82,6 +82,12 @@ type Service struct {
 	// commitHook replaces commitFile in the L1 fan-out (tests only: it is how
 	// a mid-fan-out failure is reproduced); nil uses commitFile.
 	commitHook func(pinnedTarget, Preview) (written, error)
+	// links is the project-link memo of one whole-node read (withLinkMemo);
+	// nil everywhere else, where every check goes to the file system.
+	links *linkMemo
+	// inv shares the guidance scans of one Inventory call (inventoryMemo);
+	// nil everywhere else.
+	inv *inventoryMemo
 }
 
 // New builds a Service.
@@ -280,7 +286,7 @@ func (s *Service) snapshot(f agentconfig.FileRow, env agentconfig.PathEnv) agent
 		snap.State = agentconfig.FileUnresolved
 		return snap
 	}
-	if isProjectScope(f.Scope) && projectLinkEscapes(snap.Resolved.Path, env.Project) {
+	if isProjectScope(f.Scope) && s.projectLinkEscapes(snap.Resolved.Path, env.Project) {
 		snap.State, snap.Reason = agentconfig.FileUnreadable, errProjectLinkEscapes.Error()
 		return snap
 	}
@@ -297,8 +303,17 @@ func (s *Service) snapshot(f agentconfig.FileRow, env agentconfig.PathEnv) agent
 }
 
 // readFile reads a regular file under the size cap (ReadRegularFile; a
-// missing file is not present, never an error).
+// missing file is not present, never an error). Within an Inventory call
+// each path is read once (inventoryMemo.readFile).
 func (s *Service) readFile(path string) ([]byte, bool, error) {
+	if m := s.inv; m != nil {
+		return m.readFile(path, s.readFileDisk)
+	}
+	return s.readFileDisk(path)
+}
+
+// readFileDisk is readFile without an Inventory call's memo.
+func (s *Service) readFileDisk(path string) ([]byte, bool, error) {
 	b, err := ReadRegularFile(path, s.o.MaxFileBytes)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, false, nil

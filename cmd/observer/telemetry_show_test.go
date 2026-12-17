@@ -1,8 +1,11 @@
+//go:build !sbo_omit_telemetry
+
 package main
 
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -187,6 +190,50 @@ func TestTelemetryShowReportsTheRunningDaemon(t *testing.T) {
 				if strings.Contains(got, w) {
 					t.Errorf("output has %q:\n%s", w, got)
 				}
+			}
+		})
+	}
+}
+
+// TestTelemetryShowFallbackAdviceFollowsTheDashboard pins headless plan
+// phase 1 for `telemetry show`'s own answer (the running daemon could not be
+// read): its advice names the dashboard only when one serves this machine
+// (noLocalDashboardReason), so not in a build without the dashboard and not
+// while a daemon started with --no-dashboard runs; with no daemon running
+// in a build that has the dashboard it names it, as before.
+func TestTelemetryShowFallbackAdviceFollowsTheDashboard(t *testing.T) {
+	t.Setenv(config.KillSwitchEnv, "")
+	saved := telemetrySignedIn
+	t.Cleanup(func() { telemetrySignedIn = saved })
+	telemetrySignedIn = func(config.Config) (bool, error) { return false, nil }
+	cfgPath := switchHome(t, "tier = \"baseline\"\nenabled = true\n")
+	cfg, err := config.Load(config.LoadOptions{GlobalPath: cfgPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The notice was never shown here, so the state is the notice row.
+	const dashboardStep = "open the dashboard, "
+	for _, tc := range []struct {
+		name          string
+		headlessPID   int // a daemon without a dashboard runs (0: none runs)
+		wantDashboard bool
+	}{
+		{"no daemon running", 0, dashboardInBuild},
+		{"a daemon started with --no-dashboard", 4242, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withHeadlessDaemon(t, tc.headlessPID)
+			var out bytes.Buffer
+			printTelemetryShow(&out, cfg, telemetrySettingsView{}, errors.New("no daemon"), false)
+			got := out.String()
+			if !strings.Contains(got, "state:         waiting:") {
+				t.Fatalf("state is not the notice row:\n%s", got)
+			}
+			if !strings.Contains(got, "run observer telemetry consent with the tier you want") {
+				t.Errorf("state lost the CLI step:\n%s", got)
+			}
+			if strings.Contains(got, dashboardStep) != tc.wantDashboard {
+				t.Errorf("names the dashboard = %v, want %v:\n%s", !tc.wantDashboard, tc.wantDashboard, got)
 			}
 		})
 	}

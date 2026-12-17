@@ -529,3 +529,60 @@ func TestSecurityAssessRunThatEndedWithNothingReadsAsEnded(t *testing.T) {
 		})
 	}
 }
+
+// TestSecurityAssessEndedRunSaysWhetherASessionWasRecorded: an agent that ended
+// with no result carries when it started and, when Observer recorded a session
+// from it inside its own window, which one, so the row can link the session or
+// say plainly that none was recorded (the run list tells the person what to do
+// from those facts). Only that one state is looked up, and a read that was not
+// made is never reported as "none".
+func TestSecurityAssessEndedRunSaysWhetherASessionWasRecorded(t *testing.T) {
+	base := time.Now().UTC().Add(-10 * time.Minute).Truncate(time.Second)
+	stamp := func(d time.Duration) string { return base.Add(d).Format(time.RFC3339) }
+	for _, tc := range []struct {
+		name        string
+		ended       bool
+		sessionAt   time.Duration // 0 records no session
+		wantSession string
+		wantChecked bool
+	}{
+		{"ended with a session recorded inside the run", true, 3 * time.Second, "sess-1", true},
+		{"ended with no session recorded", true, 0, "", true},
+		{"a session that began before the run is not its session", true, -time.Minute, "", true},
+		{"a session that began after the run ended is not its session", true, 2 * time.Minute, "", true},
+		{"a run that is still going is not looked up", false, 3 * time.Second, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newRelaxHarness(t, "")
+			id := secassesssvc.NewRunID()
+			if code, body := h.launch(h.launchBody(id, nil)); code != http.StatusOK {
+				t.Fatalf("launch: %d %v", code, body)
+			}
+			if _, found, err := h.runs.Mutate(id, func(r *secassesssvc.Run) error {
+				r.ConfirmedAt = base
+				if tc.ended {
+					r.EndedAt, r.EndWhy = base.Add(20*time.Second), secassess.EndGone
+				}
+				return nil
+			}); err != nil || !found {
+				t.Fatalf("mutate: found %v err %v", found, err)
+			}
+			if tc.sessionAt != 0 {
+				var pid int64
+				if err := h.s.db().QueryRow(`SELECT id FROM projects ORDER BY id LIMIT 1`).Scan(&pid); err != nil {
+					t.Fatalf("project: %v", err)
+				}
+				if _, err := h.s.db().Exec(`INSERT INTO sessions (id, project_id, tool, started_at) VALUES ('sess-1', ?, 'claude-code', ?)`, pid, stamp(tc.sessionAt)); err != nil {
+					t.Fatalf("session: %v", err)
+				}
+			}
+			v := h.runView(id)
+			if v.StartedAt == nil || !v.StartedAt.Equal(base) {
+				t.Fatalf("started_at %v, want %v", v.StartedAt, base)
+			}
+			if v.SessionID != tc.wantSession || v.SessionChecked != tc.wantChecked {
+				t.Fatalf("session %q checked %v, want %q %v", v.SessionID, v.SessionChecked, tc.wantSession, tc.wantChecked)
+			}
+		})
+	}
+}

@@ -74,6 +74,8 @@ var notALaunch = map[string]string{
 	"config backup restore":       "swaps config.toml with its backup; starts no agent (R-165's: policy.observerRouteVerbs reads it as the route it sends)",
 	"guard policy backup restore": "swaps the guard policy file with its backup; starts no agent (R-165's: policy.observerRouteVerbs)",
 	"security dast run":           "runs the local DAST check against the developer's own URL; starts no agent (R-165's dast rows)",
+	"security triage run":         "sends findings to the configured model endpoint; starts no agent (R-165's sorting card routes)",
+	"security surface run":        "checks the web hosts of a domain the person proved they own; starts no agent (R-165's surface rows)",
 	"security scan reach run":     "runs the Go source reachability check on a project; starts no agent (R-165's: policy.observerRouteVerbs)",
 	"remote tailscale serve":      "publishes the remote-access port through tailscale serve; starts no agent",
 	"update terminal open":        "opens a setup terminal running the update command the page shows; starts no agent",

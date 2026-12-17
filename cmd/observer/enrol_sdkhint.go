@@ -57,7 +57,8 @@ var sdkKeyHintRules = []sdkKeyHintRule{
 	{name: "has_key", when: func(f sdkKeyHintFacts) bool { return f.holdsKey }},
 	{name: "member_keys", when: func(f sdkKeyHintFacts) bool { return f.sdkKeys == orgcontract.SDKKeysMember }, lines: []string{
 		"AI Apps: your SDK key is separate from this enrolment. To send your apps' data to this organization,",
-		"  run `observer sdk sign-in`, or use Settings > AI Apps > Get my SDK key in the dashboard.",
+		"  run `observer sdk sign-in --app <your app's service.name>`, or use Settings > AI Apps > Get my SDK key in the dashboard.",
+		"  The key is bound to the app you name; an organization may refuse checks sent with a key bound to no app.",
 	}},
 	{name: "admin_only", when: func(f sdkKeyHintFacts) bool { return f.sdkKeys == orgcontract.SDKKeysAdminOnly }, lines: []string{
 		"AI Apps: this organization does not give members their own SDK keys yet. To send your apps' data to it,",

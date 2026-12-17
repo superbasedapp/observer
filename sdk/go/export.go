@@ -28,6 +28,8 @@ type exportStats struct {
 	lastErrorAt   time.Time
 	lastLoggedAt  time.Time
 	unlogged      int64
+	// localhostExport: an export address in use has the host localhost.
+	localhostExport bool
 }
 
 var stats = &exportStats{}
@@ -36,6 +38,7 @@ func (s *exportStats) reset() {
 	s.mu.Lock()
 	s.handed, s.exported, s.abandoned, s.failedExports, s.dropped, s.unlogged = 0, 0, 0, 0, 0, 0
 	s.lastError, s.lastErrorAt, s.lastLoggedAt = "", time.Time{}, time.Time{}
+	s.localhostExport = false
 	s.mu.Unlock()
 }
 
@@ -58,9 +61,35 @@ func clip(s string, n int) string {
 // counts exported and dropped spans and failed exports, and (when quiet)
 // keeps the error away from the OpenTelemetry error handler.
 type countingExporter struct {
-	inner sdktrace.SpanExporter
-	quiet bool
-	dest  string // the destination it exports to: local or online
+	inner     sdktrace.SpanExporter
+	quiet     bool
+	dest      string // the destination it exports to: local or online
+	keySource string // where the online key came from, for a 401's line
+}
+
+// What a 401 from the organization's trace export says, by where the SDK key
+// came from (the plan's credential source), instead of only the exporter's
+// "401 Unauthorized" (review AE-13); contract export_unauthorized. The other
+// SDKs have the same table.
+const fixOrgKey = "check that it is a current key of this organization"
+
+var unauthorizedWhy = map[string]string{
+	"argument": "the key came from the app's init options: " + fixOrgKey,
+	"env":      "the key came from the environment (SUPERBASED_API_KEY): " + fixOrgKey,
+	"file":     "the key came from this machine's sign-in file: sign in again with `observer sdk sign-in`",
+	"sdk_file": "the key came from the SDK key file: run `uvx superbased-sdk setup --online --replace` " +
+		"(or `npx @superbased/sdk setup --online --replace`)",
+	"": "no key was sent: set SUPERBASED_API_KEY, or sign in with `observer sdk sign-in`",
+}
+
+// unauthorizedText is the one line a 401 from the organization's trace
+// export reads as.
+func unauthorizedText(keySource string) string {
+	why, ok := unauthorizedWhy[keySource]
+	if !ok {
+		why = unauthorizedWhy[""]
+	}
+	return "the organization refused the SDK key (HTTP 401); " + why
 }
 
 func (c *countingExporter) ExportSpans(ctx context.Context, spans []sdktrace.ReadOnlySpan) (err error) {
@@ -73,6 +102,13 @@ func (c *countingExporter) ExportSpans(ctx context.Context, spans []sdktrace.Rea
 		err = c.inner.ExportSpans(ctx, spans)
 	}()
 	n := int64(len(spans))
+	errText := ""
+	if err != nil {
+		errText = err.Error()
+		if c.dest == "online" && exportErrorStatus(err) == 401 {
+			errText = unauthorizedText(c.keySource)
+		}
+	}
 	stats.mu.Lock()
 	late := min(stats.abandoned, n)
 	stats.abandoned -= late
@@ -85,7 +121,7 @@ func (c *countingExporter) ExportSpans(ctx context.Context, spans []sdktrace.Rea
 			stats.unlogged++
 		}
 		stats.dropped += n - late
-		stats.lastError = clip(err.Error(), 500)
+		stats.lastError = clip(errText, 500)
 		stats.lastErrorAt = time.Now()
 	}
 	stats.mu.Unlock()
@@ -266,7 +302,7 @@ func (p *switchableProcessor) setPipeline(pp *pipeline) {
 }
 
 func sameValue(a, b attribute.Value) bool {
-	return a.Type() == b.Type() && a.Emit() == b.Emit()
+	return a.Type() == b.Type() && a.Emit() == b.Emit() //nolint:staticcheck // SA1019: Value.String renders bool slices and floats differently from Emit; moving to it is a separate, reviewed change
 }
 
 func (p *switchableProcessor) OnStart(ctx context.Context, s sdktrace.ReadWriteSpan) {
@@ -358,6 +394,26 @@ func (p *switchableProcessor) ForceFlush(ctx context.Context) error {
 	return d.ForceFlush(ctx)
 }
 
+// Contract export_timeout_text: what a timed-out flush or shutdown adds.
+const (
+	timeoutSettingText   = "; raise ShutdownTimeout (SUPERBASED_SHUTDOWN_TIMEOUT_MS) for a longer wait"
+	timeoutLocalhostText = "; an export address names localhost, which can try ::1 first and wait there " +
+		"(about 2 s a connection on Windows when nothing listens on ::1): use 127.0.0.1"
+)
+
+// noteExportAddresses: Init's exporters; remembers whether one of them
+// names localhost, for the timed-out line (only an organization address can
+// by then).
+func noteExportAddresses(targets []exportTarget) {
+	found := false
+	for _, t := range targets {
+		found = found || urlHost(t.endpoint) == "localhost"
+	}
+	stats.mu.Lock()
+	stats.localhostExport = found
+	stats.mu.Unlock()
+}
+
 // noteTimeout: a flush or shutdown ran out of time; the spans still
 // unresolved count as dropped (they may still arrive: abandoned).
 func noteTimeout(op string, timeout time.Duration) {
@@ -367,7 +423,10 @@ func noteTimeout(op string, timeout time.Duration) {
 	stats.abandoned += pending
 	stats.dropped += pending
 	stats.unlogged++
-	msg := fmt.Sprintf("%s timed out after %s with %d span(s) not exported", op, timeout, pending)
+	msg := fmt.Sprintf("%s timed out after %s with %d span(s) not exported", op, timeout, pending) + timeoutSettingText
+	if stats.localhostExport {
+		msg += timeoutLocalhostText
+	}
 	if stats.lastError != "" {
 		msg += "; exporter: " + stats.lastError
 	}

@@ -46,6 +46,9 @@ export type SdkDiscovery = {
      *  an app's trace (`<dashboard_url>/trajectories?trace=<id>`); "" when
      *  unknown, absent from an older daemon. Never where the key goes. */
     dashboard_url?: string;
+    /** The app (service.name) the held sign-in key is bound to; "" when
+     *  unbound or unknown, absent from an older daemon (finding AE-2). */
+    bound_service?: string;
   };
   warnings: string[];
 };
@@ -56,6 +59,45 @@ export type SdkDiscovery = {
  *  not Revoke. */
 export function adminIssued(d: Pick<SdkDiscovery, "signed_in" | "online"> | null | undefined): boolean {
   return !!d?.signed_in && d.online.key_origin === "admin_issued";
+}
+
+/** The body POST /api/sdk/credential takes to sign in: the app the key is
+ *  bound to (its service.name), "" for a key bound to no app. */
+export type SignInBody = { app: string };
+
+/** signInBody validates the "App this key is for" field the way `observer
+ *  sdk sign-in --app` does (sdkcredsvc.SignInApp; the daemon checks again):
+ *  one app per key (a machine holds one key, and the organization refuses
+ *  a bound key's data for any other app), names compared trimmed and in
+ *  lower case, at most 200 characters. */
+export function signInBody(app: string): { body: SignInBody } | { error: string } {
+  const names = new Set(
+    app
+      .split(",")
+      .map((n) => n.trim().toLowerCase())
+      .filter((n) => n !== ""),
+  );
+  if (names.size > 1) {
+    return { error: "Name one app: this machine holds one SDK key, and a key speaks for one app. Give each other app its own key." };
+  }
+  if ([...names].some((n) => n.length > 200)) return { error: "The app name is longer than 200 characters; use the app's service.name." };
+  return { body: { app: app.trim() } };
+}
+
+/** keyAppText says which app the held sign-in key speaks for, and for an
+ *  unbound one what to do; null for an admin-issued key (its binding is the
+ *  admin's) or when no key is held. */
+export function keyAppText(d: { signed_in: boolean; online: Partial<SdkDiscovery["online"]> } | null | undefined): string | null {
+  if (!d?.signed_in || d.online.key_origin === "admin_issued") return null;
+  const app = d.online.bound_service ?? "";
+  if (app) return `Bound to the app ${app}.`;
+  return "This key is not bound to an app, so your organization may refuse its admission checks (key_not_bound), and policy pulls and budget leases need a bound key. Enter the app's service.name and get a new key.";
+}
+
+/** signInNote is what the card says after a sign-in: the plain line, then
+ *  the daemon's notes about the key's app (sdkcredsvc.SignInNotes). */
+export function signInNote(notes: string[] | undefined): string {
+  return ["Signed in: your SDK key is on this machine.", ...(notes ?? [])].join(" ");
 }
 
 /** The body POST /api/sdk/credential/key takes. */

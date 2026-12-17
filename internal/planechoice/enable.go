@@ -147,7 +147,7 @@ var enableRules = []struct {
 		outcome: OutcomeNoAnswer,
 		message: func(EnableFacts) (string, string) {
 			return "AI Apps is set to on, but the receiver did not report that it is listening.",
-				"Run `observer doctor` (the otlp.receiver row), or restart `observer start`."
+				"Run `observer doctor` (the otlp.receiver row), or restart the daemon (`observer restart`)."
 		},
 	},
 	{

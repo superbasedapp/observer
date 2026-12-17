@@ -438,7 +438,13 @@ func (s *Store) applyOrgAttribution(ctx context.Context, b *PushBatch, dest orgD
 	}
 	keep := func(id string) bool {
 		key, found := keys[id]
-		return keepAttributedRow(id, found, key, dest)
+		if keepAttributedRow(id, found, key, dest) {
+			return true
+		}
+		// The row never reaches the server: the snapshot gate must not
+		// remember it as delivered (orgsnapgate.go, held memory).
+		s.snap.dropSession(id)
+		return false
 	}
 	for _, f := range attributedFamilies {
 		f.filter(b, keep)

@@ -484,9 +484,15 @@ const RequestAccessMaxBytes = 200
 // RequestAccessLink).
 var requestAccessVariants = []func(head, cli string) string{
 	func(h, c string) string {
+		if !policy.DashboardInBuild() {
+			return h + " Ask your admin: run " + c + "."
+		}
 		return h + " Ask your admin: Observer dashboard, Requests page, or run " + c + "."
 	},
 	func(h, _ string) string {
+		if !policy.DashboardInBuild() {
+			return h + " Ask your admin for an exception."
+		}
 		return h + " Ask your admin for an exception from the Observer dashboard, Requests page."
 	},
 	func(h, _ string) string { return h + " Ask your admin for an exception." },

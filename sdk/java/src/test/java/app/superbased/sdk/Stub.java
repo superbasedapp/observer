@@ -76,7 +76,12 @@ final class Stub implements AutoCloseable {
   final String url;
 
   Stub() throws IOException {
-    server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    this(0);
+  }
+
+  /** A stub on {@code port} (0: any free port). */
+  Stub(int port) throws IOException {
+    server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
     server.createContext("/", this::handle);
     server.setExecutor(Executors.newCachedThreadPool(r -> {
       Thread t = new Thread(r, "stub");

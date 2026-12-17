@@ -259,6 +259,8 @@ func TestFileReadersFindTheKnownReaders(t *testing.T) {
 		// an SDK-only carried gate still runs them.
 		{"tests/sdkcontract", "sdk/contract/org-admit-response.json"},
 		{"tests/sdkcontract", "sdk/contract/verdict-cases.json"},
+		{"tests/sdkcontract", "sdk/contract/collector-cases.json"},
+		{"tests/sdkcontract", "sdk/contract/span-content-cases.json"},
 		{"internal/promptreg", "sdk/contract/prompt-compile-cases.json"},
 		{"internal/promptreg", "sdk/contract/prompt-rollout-cases.json"},
 		{"internal/sdkcredsvc", "sdk/contract/credential-file-cases.json"},

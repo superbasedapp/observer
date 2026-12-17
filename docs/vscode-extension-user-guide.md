@@ -216,6 +216,15 @@ fire).
 - **SuperBased: Stop Daemon**: only kills daemons the extension
   spawned (status `managed`); never touches attached daemons.
   SIGTERM with a 5-second grace before SIGKILL.
+- **SuperBased: Restart Daemon**: asks first, then runs
+  `observer restart`, the same restart as the dashboard's Restart
+  control, whichever way the daemon was started (by the extension, by
+  you, or by a service). AI sessions routed through the proxy stay
+  connected where the daemon can hand its proxy port to the new
+  process; the Output channel shows what the command did. With no
+  daemon running it offers Start instead. On native Windows the daemon
+  restarts by starting a new copy and exiting; the extension attaches
+  to the new copy rather than counting the exit as a crash.
 
 In `managed` and `auto` modes, daemon crashes trigger automatic
 restart with backoff `[1 s, 2 s, 5 s]`. After three failed
@@ -521,6 +530,16 @@ goroutine logged the cause at startup. Common cases:
 
 - The port is bound by another process.
 - The watcher panicked at startup and took the dashboard with it.
+
+### Dashboard webview says "No web app in this Observer"
+
+The daemon serves its dashboard API but no web app: its build leaves the
+web app out (for example `docs/examples/headless-developer.toml`), or the
+`ui.webapp` component is off. The sidebar views and the status bar keep
+working. The panel names the CLI command that shows the same thing, such
+as `observer status` or `observer components status`. To get the web app
+back, install a build that has it, or run `observer components add
+ui.webapp` when it is only off.
 
 ### "Refresh All Trees" returns "Failed to load"
 

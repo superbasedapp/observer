@@ -11,8 +11,11 @@ import {
   adminIssued,
   destinationLabel,
   installKeyBody,
+  keyAppText,
   sdkKeyNudge,
   sendsOnline,
+  signInBody,
+  signInNote,
   sourceText,
   type SdkDestinationChoice,
   type SdkDiscovery,
@@ -36,6 +39,12 @@ import type { ConfigResponse, EnrolmentStatus } from "@/lib/types";
 // /api/sdk/credential/key (never a URL), the field is cleared as soon as the
 // request is sent, and the answer never carries it. An admin-issued key is
 // removed, never revoked, by sign-out.
+//
+// "App this key is for" (finding AE-2) is the form of `observer sdk sign-in
+// --app`: the member's own key is bound to the app named, through the same
+// daemon path (sdkcredsvc.Service.SignInAs). An organization in the require
+// binding mode refuses an unbound key's admission checks (key_not_bound), so
+// the card says so for an unbound key and offers a new key for the app.
 
 /** The field paths the schema-driven "More settings" card must not repeat. */
 export const SDK_DESTINATION_FIELDS = ["Observability.SDK.Destination", "Observability.SDK.GatewayURL"];
@@ -78,10 +87,14 @@ export function SdkDestinationCard({
   const [note, setNote] = useState<string | null>(null);
   const [useKeyOpen, setUseKeyOpen] = useState(false);
   const fromAdmin = adminIssued(d);
+  const boundApp = d?.signed_in && !fromAdmin ? (d.online.bound_service ?? "") : "";
+  const [app, setApp] = useState(boundApp);
+  const appText = keyAppText(d);
   useEffect(() => {
     setChoice(saved.destination);
     setGateway(saved.gateway);
   }, [saved.destination, saved.gateway]);
+  useEffect(() => setApp(boundApp), [boundApp]);
 
   const dirty = choice !== saved.destination || gateway.trim() !== saved.gateway;
 
@@ -113,6 +126,16 @@ export function SdkDestinationCard({
   };
 
   const signInOut = async (signIn: boolean) => {
+    let reqBody = "{}";
+    if (signIn) {
+      const built = signInBody(app);
+      if ("error" in built) {
+        setNote(null);
+        setErr(built.error);
+        return;
+      }
+      reqBody = JSON.stringify(built.body);
+    }
     if (
       !signIn &&
       !(await confirmDialog(
@@ -139,13 +162,13 @@ export function SdkDestinationCard({
       const r = await fetch("/api/sdk/credential", {
         method: signIn ? "POST" : "DELETE",
         headers: await localConfirmHeaders(),
-        body: "{}",
+        body: reqBody,
       });
-      const body = (await r.json().catch(() => ({}))) as { message?: string; warning?: string };
+      const body = (await r.json().catch(() => ({}))) as { message?: string; warning?: string; notes?: string[] };
       if (!r.ok) throw new Error(body.message || `HTTP ${r.status}`);
       setNote(
         signIn
-          ? "Signed in: your SDK key is on this machine."
+          ? signInNote(body.notes)
           : body.warning || (fromAdmin ? "Removed: the SDK key is no longer on this machine." : "Signed out: your SDK key was revoked."),
       );
       res.reload();
@@ -209,14 +232,31 @@ export function SdkDestinationCard({
           onChange={(e) => setGateway(e.target.value)}
         />
       </div>
+      {!fromAdmin && (
+        <div className="mt-3">
+          <SdkKeyAppField value={app} disabled={readOnly || busy} onChange={setApp} />
+          {appText && (
+            <p data-testid="sdk-key-app" className={`mt-1 text-[11px] ${boundApp ? "text-fg-3" : "text-warn"}`}>
+              {appText}
+            </p>
+          )}
+        </div>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
         <Button size="sm" variant="primary" disabled={readOnly || busy || !dirty} title={dirty ? undefined : "Change the destination or the address to save."} onClick={() => void save()}>
           Save
         </Button>
         {d?.signed_in ? (
-          <Button size="sm" variant="secondary" disabled={readOnly || busy} onClick={() => void signInOut(false)}>
-            {fromAdmin ? "Remove this SDK key" : "Sign out (revoke my SDK key)"}
-          </Button>
+          <>
+            {!fromAdmin && app.trim().toLowerCase() !== boundApp && (
+              <Button size="sm" variant="secondary" disabled={readOnly || busy} onClick={() => void signInOut(true)}>
+                {app.trim() ? "Get a new key for this app" : "Get a new key bound to no app"}
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" disabled={readOnly || busy} onClick={() => void signInOut(false)}>
+              {fromAdmin ? "Remove this SDK key" : "Sign out (revoke my SDK key)"}
+            </Button>
+          </>
         ) : (
           <>
             {!nudge && (
@@ -282,10 +322,30 @@ export function SdkDestinationCard({
         <HelpTooltip
           technical
           subject="the command-line twins"
-          content="observer sdk status; observer sdk sign-in; observer sdk use-key --gateway-url <address> (the key on stdin); observer config set observability.sdk.destination both --yes"
+          content="observer sdk status; observer sdk sign-in --app <service.name>; observer sdk use-key --gateway-url <address> (the key on stdin); observer config set observability.sdk.destination both --yes"
         />
       </p>
     </Card>
+  );
+}
+
+/**
+ * SdkKeyAppField is "App this key is for": the app (its service.name) the
+ * member's own SDK key is bound to, the form of `observer sdk sign-in
+ * --app`. One app per key; empty asks for a key bound to no app.
+ */
+export function SdkKeyAppField({ value, disabled, onChange }: { value: string; disabled: boolean; onChange: (v: string) => void }) {
+  return (
+    <Input
+      label="App this key is for"
+      help="The service name your app's SDK sends. One app per key: the key speaks only for that app. Empty gets a key bound to no app, whose admission checks your organization may refuse."
+      mono
+      spellCheck={false}
+      placeholder="checkout"
+      value={value}
+      disabled={disabled}
+      onChange={(e) => onChange(e.target.value)}
+    />
   );
 }
 

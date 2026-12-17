@@ -3,6 +3,8 @@ package secassess
 import (
 	"fmt"
 	"strings"
+
+	"github.com/marmutapp/superbased-observer/internal/secassess/standards"
 )
 
 // The threat-model method as data (depth plan W3.1). Each step is a row; the
@@ -81,11 +83,19 @@ func strideLogStoreExtra() string {
 	return strings.Join(extra, ", ")
 }
 
-// aiCategoryRanges is "owasp_llm (LLM01 to LLM10) or owasp_agentic (ASI01 to
-// ASI10)", read from the AI framework table.
+// aiCategoryRanges is "owasp_llm (LLM01 to LLM10, the 2026 list: LLM01 Prompt
+// Injection, ...) or owasp_agentic (ASI01 to ASI10)", read from the AI
+// framework table and the standards package's OWASP LLM table. A new run is
+// made under the current edition, so the prompt names that edition's numbers:
+// the same id means a different risk in the 2025 list.
 func aiCategoryRanges() string {
 	var parts []string
 	for _, f := range AIFrameworks {
+		if f.ID == FrameworkOWASPLLM {
+			ed := standards.CurrentLLMEdition
+			parts = append(parts, fmt.Sprintf("%s (%s01 to %s10, the %s list: %s)", f.ID, f.IDPrefix, f.IDPrefix, ed, standards.LLMPromptList(ed)))
+			continue
+		}
 		parts = append(parts, fmt.Sprintf("%s (%s01 to %s10)", f.ID, f.IDPrefix, f.IDPrefix))
 	}
 	return strings.Join(parts, " or ")

@@ -20,7 +20,7 @@ import (
 // osAcceptHint is the one sentence every surface shows before the OS
 // accept.
 var osAcceptHint = "OS release databases not downloaded: accept once to let Observer fetch, on demand, the release databases your scanned images use from " +
-	osvdb.OSSource + " (`observer security scan db accept --os`, or the Scanners card on the dashboard's Code security page)"
+	osvdb.OSSource + " (`observer security scan db accept --os`" + orOnDashboard("Code security page, Scanners card") + ")"
 
 // runDBAcceptOS shows the OS accept text and records the accept on a yes:
 // it asks on a terminal, records with yes, and without a terminal and
@@ -40,7 +40,7 @@ func runDBAcceptOS(w io.Writer, in io.Reader, e *depsScanEnv, yes, isTerminal bo
 		yes = depsReadYes(in)
 	}
 	if !yes {
-		fmt.Fprintln(w, "\nNothing recorded. Accept on the dashboard's Code security page (Scanners), or re-run with --os --yes.")
+		fmt.Fprintln(w, "\nNothing recorded. To accept, type `observer security scan db accept --os` in your own terminal and answer yes, or re-run with --os --yes"+orOnDashboard("Code security page, Scanners card")+".")
 		return nil
 	}
 	key, err := depsRecordSigningKey(e.dir)

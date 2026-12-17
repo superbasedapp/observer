@@ -9,6 +9,8 @@
 // security code install`; a new pin asks again. A managed node installs
 // only from its org mirror and asks nothing. Copy rule: no em dashes.
 
+import type { DownloadProgress } from "./downloadProgress.ts";
+
 /** GET /api/security/code/install `status`. */
 export type OpengrepStatus = {
   selected: boolean;
@@ -34,6 +36,8 @@ export type OpengrepStatus = {
   installed_at?: string;
   installing: boolean;
   last_error?: string;
+  /** The install's download (megabytes and Cancel); absent before the first one. */
+  download?: DownloadProgress;
   engine?: string;
   verification?: string;
   pack_version?: string;
@@ -77,11 +81,21 @@ export function mb(n: number | undefined): string {
   return `about ${Math.round(n / 1_000_000)} MB`;
 }
 
+/**
+ * opengrepSizes names what an install puts on disk: the download, and what
+ * it unpacks when it unpacks anything (2.x on Linux and macOS is one
+ * program; the Windows zip and the 1.30.1 bundle unpack files).
+ */
+export function opengrepSizes(s: OpengrepStatus): string {
+  const dl = `${mb(s.download_bytes)} download`;
+  return s.tree_bytes && s.tree_bytes > 0 ? `${dl}, ${mb(s.tree_bytes)} unpacked` : dl;
+}
+
 /** opengrepInstallLine is the card's one line for the install state. */
 export function opengrepInstallLine(s: OpengrepStatus): string {
   switch (opengrepStage(s)) {
     case "installing":
-      return "Installing: downloading and checking the pinned release.";
+      return `Installing Opengrep ${s.version ?? ""}: the pinned release is downloaded, then checked before it is used.`.replace("  ", " ");
     case "installed":
       return `Opengrep ${s.version ?? ""} is installed.`.replace("  ", " ");
     case "blocked":
@@ -89,7 +103,7 @@ export function opengrepInstallLine(s: OpengrepStatus): string {
     case "managed":
       return `Managed node: Opengrep ${s.version ?? ""} comes from your organization's mirror, never the public release.`;
     default:
-      return `Not installed: no process starts. The install downloads ${mb(s.download_bytes)} and unpacks ${mb(s.tree_bytes)} on first run, after you accept once.`;
+      return `Not installed: no process starts. The install is a ${opengrepSizes(s)}, after you accept once.`;
   }
 }
 

@@ -13,8 +13,9 @@ import { InMemorySpanExporter } from "@opentelemetry/sdk-trace-base";
 
 import * as sb from "../dist/esm/index.js";
 import { targets } from "../dist/esm/control.js";
-import { resolveSampling } from "../dist/esm/config.js";
+import { machineAddress, resolveSampling } from "../dist/esm/config.js";
 import { literalRows } from "../dist/esm/experiments.js";
+import { noteTimeout, unauthorizedText } from "../dist/esm/export.js";
 import { parsePrompt } from "../dist/esm/prompts.js";
 import { deadUrl, reset, startStub } from "./helpers.mjs";
 
@@ -38,7 +39,9 @@ test("every section of the case file has a runner here", { skip }, () => {
     "literal_item_ids", "sampling_env", "pending_per_destination", "admit_degraded",
     "control_before_discovery", "experiment_snapshot_version", "llm_span_prompt",
     "experiment_create_id", "local_receiver_discovery", "vendor_self_tracing",
-    "set_usage_net_input",
+    "set_usage_net_input", "export_unauthorized",
+    // lane L-497 n (review AE-17)
+    "machine_address", "export_timeout_text",
     // lane D3 (ruling D29)
     "admit_org_off", "experiment_strict_gate", "get_dataset_missing",
     // the SDK quickstart (sdk-api-surface.md sections 14 to 16): contract030.test.mjs
@@ -345,15 +348,22 @@ test("admit_degraded", { skip }, async () => {
     console.warn = (m) => lines.push(String(m));
     try {
       let url = `${stub.url}${c.path ?? "/check"}`;
-      if (c.status === "transport") url = `${await deadUrl()}/check`;
-      else stub.reply(c.status === 200 ? { allowed: true, decision: "allow" } : {}, c.status);
+      if (c.status === "transport") url = `${await deadUrl()}${c.path ?? "/check"}`;
+      else stub.reply(c.status === 200 ? { allowed: true, decision: "allow" } : (c.body ?? {}), c.status);
       const vs = [];
-      for (let i = 0; i < 2; i++) vs.push(await sb.admit("hi", { endpoint: url, timeoutMs: 1000, failClosed: c.fail_closed ?? false }));
-      for (const v of vs) assert.deepEqual([v.allowed, v.degraded], [c.want.allowed, c.want.degraded], JSON.stringify(c));
+      const key = c.key !== undefined ? { apiKey: c.key } : {};
+      for (let i = 0; i < 2; i++) vs.push(await sb.admit("hi", { endpoint: url, timeoutMs: 1000, failClosed: c.fail_closed ?? false, ...key }));
+      for (const v of vs) {
+        assert.deepEqual([v.allowed, v.degraded], [c.want.allowed, c.want.degraded], JSON.stringify(c));
+        if (c.want.not !== undefined) assert.ok(!(v.error ?? "").includes(c.want.not), v.error);
+      }
       const admitLines = lines.filter((l) => l.includes("admit()"));
       assert.equal(admitLines.length, c.want.warnings, JSON.stringify([c, admitLines]));
       assert.ok(admitLines.every((l) => l.includes("Fix:") && l.includes(c.want.fix ?? "")), admitLines.join("\n"));
-      assert.equal(sb.diagnostics().admissionDegraded, c.want.counted);
+      if (c.want.not !== undefined) assert.ok(admitLines.every((l) => !l.includes(c.want.not)), admitLines.join("\n"));
+      const d = sb.diagnostics();
+      assert.equal(d.admissionDegraded, c.want.counted);
+      if (c.want.warnings) assert.ok(d.admissionLastError.includes(c.want.fix ?? ""), d.admissionLastError);
     } finally {
       console.warn = warn;
       await stub.close();
@@ -581,6 +591,65 @@ test("get_dataset_missing", { skip }, async () => {
       console.warn = warn;
       await sb.shutdown(500);
       await stub.close();
+    }
+  }
+});
+
+test("export_unauthorized", { skip }, async () => {
+  for (const c of section("export_unauthorized")) {
+    assert.equal(unauthorizedText(c.credential_source), c.want.text, c.name);
+    if (!c.flow) continue;
+    await reset();
+    const stub = await startStub();
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      stub.reply({ error: "unauthorized" }, 401);
+      sb.init({ destination: "online", discover: false, orgUrl: stub.url, apiKey: c.key, shutdownTimeoutMs: 5000 });
+      sb.withSpan("x", () => {});
+      await sb.flush(5000);
+      const d = sb.diagnostics();
+      assert.ok(d.failedExports >= 1, JSON.stringify(d));
+      assert.equal(d.lastError, c.want.text);
+      assert.ok(!d.lastError.includes(c.key));
+    } finally {
+      console.warn = warn;
+      await sb.shutdown(500);
+      await stub.close();
+    }
+  }
+});
+
+// lane L-497 n: machine addresses never name localhost (review AE-17).
+test("machine_address", { skip }, async () => {
+  for (const c of section("machine_address")) assert.equal(machineAddress(c.in), c.want, c.in);
+  const flow = CASES.machine_address.flow;
+  await reset();
+  try {
+    sb.init({ destination: "local", discover: false, endpoint: flow.endpoint });
+    const local = sb.diagnostics().destinations.filter((d) => d.name === "local").map((d) => d.endpoint);
+    assert.deepEqual(local, [flow.want]);
+  } finally {
+    await sb.shutdown(500);
+  }
+});
+
+test("export_timeout_text", { skip }, async () => {
+  const sec = CASES.export_timeout_text;
+  for (const c of sec.cases) {
+    await reset();
+    try {
+      const opts = { destination: c.destination, discover: false };
+      if (c.org_url) Object.assign(opts, { orgUrl: c.org_url, apiKey: "sbk_test_7f3a91c2" });
+      if (c.endpoint) opts.endpoint = c.endpoint;
+      sb.init(opts);
+      noteTimeout("shutdown", 2000);
+      const last = sb.diagnostics().lastError;
+      assert.ok(last.startsWith("shutdown timed out after 2000ms"), last);
+      assert.ok(last.includes(sec.setting_text.replace("{setting}", sec.settings.typescript)), last);
+      assert.equal(last.includes(sec.localhost_text), c.want.localhost, `${c.name}: ${last}`);
+    } finally {
+      await sb.shutdown(500);
     }
   }
 });

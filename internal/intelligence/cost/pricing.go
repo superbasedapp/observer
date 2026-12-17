@@ -203,6 +203,11 @@ type Table struct {
 	// a number. It is PROVENANCE ONLY: the pricing math never reads it, and
 	// composing the ladder is the engine's job, not the table's.
 	org map[string]bool
+	// list is the subset of org whose winning row carried the public price
+	// list rather than a rate the organization set itself. Provenance only,
+	// like org: it tells a lookup that such a row is a provider's price, not
+	// a custom one (modelform.go's guessing rule).
+	list map[string]bool
 	// familyCache is familyKeys(exact), built on the first family-ladder
 	// lookup and reused by every later one (lane PROJ-PERF, v1.49.1: built
 	// per lookup it was ~120 us a row and most of the Projects page's cost
@@ -289,6 +294,20 @@ func (t *Table) markLocal(keys map[string]bool) {
 	}
 }
 
+// markPriceList records which org-owned keys carry the public price list
+// rather than a rate the organization set itself. Provenance only.
+func (t *Table) markPriceList(keys map[string]bool) {
+	if len(keys) == 0 {
+		return
+	}
+	if t.list == nil {
+		t.list = make(map[string]bool, len(keys))
+	}
+	for k := range keys {
+		t.list[k] = true
+	}
+}
+
 func (t *Table) markOrg(keys map[string]bool) {
 	if len(keys) == 0 {
 		return
@@ -354,6 +373,20 @@ func (t *Table) Merge(overrides map[string]Pricing) {
 	}
 	for k, v := range overrides {
 		t.exact[k] = v
+	}
+}
+
+// mergeOwn lays the developer's own flat rows over the table. Unlike Merge it
+// also drops the built-in dated timeline of each key: one price with no date is
+// that model's price at every instant, so a leftover built-in period would
+// answer LookupAt (the capture-time stamp, every per-session cost) with the
+// price list's rate while Lookup answers with the developer's. A developer who
+// wants different prices over time writes [intelligence.pricing.dated] rows,
+// which the engine merges after this.
+func (t *Table) mergeOwn(own map[string]Pricing) {
+	t.Merge(own)
+	for k := range own {
+		delete(t.dated, k)
 	}
 }
 
@@ -457,13 +490,27 @@ func (t *Table) LookupWithSourceAt(model string, at time.Time) (Pricing, Pricing
 			return t.priced(stripped, at, PricingSourceDateStripped)
 		}
 	}
+	if key, ok := t.guessKey(model); ok {
+		return t.priced(key, at, PricingSourceFamily)
+	}
+	return Pricing{}, PricingSourceMiss, false
+}
+
+// guessKey is the ladder's two GUESSING rungs, shared by LookupWithSourceAt
+// and ResolveModelKey so the two cannot drift: the longest family prefix,
+// then the same id with its router or provider prefix stripped, retried
+// against the exact rows and the family prefixes once. Which rows a guess may
+// land on is the model id form's (modelform.go): a local runtime's tag
+// ("qwen2.5:1.5b-instruct") never takes a price from a row nobody set for it.
+func (t *Table) guessKey(model string) (string, bool) {
+	policy := formOf(model).policy
 	// Longest-prefix fallback: try progressively shorter family prefixes.
 	// e.g. "claude-opus-4-1-20250805" → "claude-opus-4-1" → "claude-opus-4"
 	// → "claude-opus".
 	lower := strings.ToLower(model)
 	for _, family := range t.families() {
-		if strings.HasPrefix(lower, family) {
-			return t.priced(family, at, PricingSourceFamily)
+		if strings.HasPrefix(lower, family) && t.guessAllowed(policy, family) {
+			return family, true
 		}
 	}
 	// Last-resort normalization: strip router/provider prefixes the family
@@ -475,17 +522,17 @@ func (t *Table) LookupWithSourceAt(model string, at time.Time) (Pricing, Pricing
 	// "auto"/"" name no real model, so normalizeUnpricedModel returns "" and
 	// they correctly fall through to MISS (their cure is adapter-side).
 	if norm := normalizeUnpricedModel(model); norm != "" {
-		if _, ok := t.exact[norm]; ok {
-			return t.priced(norm, at, PricingSourceFamily)
+		if _, ok := t.exact[norm]; ok && t.guessAllowed(policy, norm) {
+			return norm, true
 		}
 		lnorm := strings.ToLower(norm)
 		for _, family := range t.families() {
-			if strings.HasPrefix(lnorm, family) {
-				return t.priced(family, at, PricingSourceFamily)
+			if strings.HasPrefix(lnorm, family) && t.guessAllowed(policy, family) {
+				return family, true
 			}
 		}
 	}
-	return Pricing{}, PricingSourceMiss, false
+	return "", false
 }
 
 // ResolveModelKey returns the TABLE KEY `model` prices against, and whether the
@@ -523,23 +570,7 @@ func (t *Table) ResolveModelKey(model string) (string, bool) {
 			return stripped, true
 		}
 	}
-	for _, family := range t.families() {
-		if strings.HasPrefix(lower, family) {
-			return family, true
-		}
-	}
-	if norm := normalizeUnpricedModel(model); norm != "" {
-		if _, ok := t.exact[norm]; ok {
-			return norm, true
-		}
-		lnorm := strings.ToLower(norm)
-		for _, family := range t.families() {
-			if strings.HasPrefix(lnorm, family) {
-				return family, true
-			}
-		}
-	}
-	return "", false
+	return t.guessKey(model)
 }
 
 // sourceFor reports the provenance of a resolved key: PricingSourceOrg when

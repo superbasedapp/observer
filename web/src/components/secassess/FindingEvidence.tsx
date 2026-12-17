@@ -6,7 +6,6 @@ import { HelpInd } from "@/components/HelpInd";
 import { fmtDateTime } from "@/lib/format";
 import {
   DEFAULT_FINDING_SORT,
-  EVIDENCE_AGENT_WRITABLE,
   MIT_STATE_WORDS,
   PROBE_REQUEST_BODY_CAPTION,
   basisWords,
@@ -15,10 +14,10 @@ import {
   cvssLeftOutIds,
   cvssReading,
   findingsLegend,
-  CVSS_APART,
   CVSS_LEFT_OUT_NOTE,
   CVSS_NOTE,
   evidenceReasonLines,
+  evidenceState,
   evidenceSummaryLine,
   evidenceWords,
   filterFindings,
@@ -39,6 +38,7 @@ import {
   requestLine,
   sortFindings,
   findingStatusNote,
+  findingTechniquesLine,
   statusWords,
   toggleOpenKey,
   unlistedWords,
@@ -46,6 +46,7 @@ import {
   type CitedProbe,
   type EvidenceReport,
   type FindingFilter,
+  type FindingTechniques,
   type FindingSort,
   type FindingSortKey,
   type ModelBand,
@@ -55,11 +56,15 @@ import {
   type ProbeLogInfo,
   type ProbeRecord,
   type PTFinding,
+  type StandardsView,
 } from "@/lib/secAssessModel";
 import { AssessFixButton } from "./AssessFixButton";
+import { RecordingLabel, RecordingProbeLine } from "./AssessRecording";
+import { AssessReplayBlock, ReplayLine } from "./AssessReplay";
 import { RetestHistory, RetestLine } from "./AssessRetestLabel";
+import { AssessUnsupportedNext } from "./AssessUnsupported";
 import { RefList } from "./RefList";
-import { AgentText, ExpandedFit, SortButton, SubHeading, useSortFocus } from "./modelParts";
+import { AgentText, ExpandedFit, SortButton, SubHeading, useMaker, useMakerWords, useSortFocus } from "./modelParts";
 
 // FindingEvidence is the pen test's findings: one row for each finding with the
 // agent's claim set beside Observer's evidence. The agent's basis ("seen in a
@@ -89,7 +94,9 @@ function bandText(f: PTFinding): string {
 
 /** FindingEvidence is the part of a finding every reader sees once it is open: where in the code, and the agent's basis beside Observer's evidence. `evidence` is the run's evidence report, which names the reason a finding with none of its own is not logged. */
 export function FindingEvidence({ finding, evidence }: { finding: PTFinding; evidence?: EvidenceReport }) {
-  const ev = evidenceWords(finding, evidence);
+  const maker = useMaker();
+  const mw = useMakerWords();
+  const ev = evidenceWords(finding, evidence, maker);
   return (
     <div className="space-y-2">
       <div className="space-y-1">
@@ -97,10 +104,12 @@ export function FindingEvidence({ finding, evidence }: { finding: PTFinding; evi
         <RefList refs={finding.where?.refs} />
       </div>
       <div className="grid gap-2 sm:grid-cols-2" data-testid="assess-finding-evidence">
-        <div className="space-y-1 rounded-2 border border-line-2 bg-bg-2 p-2">
-          <SubHeading>Basis</SubHeading>
-          <p className="m-0 text-[12px] text-fg-1">{basisWords(finding.basis)}</p>
-        </div>
+        {mw.claims && (
+          <div className="space-y-1 rounded-2 border border-line-2 bg-bg-2 p-2">
+            <SubHeading>Basis</SubHeading>
+            <p className="m-0 text-[12px] text-fg-1">{basisWords(finding.basis)}</p>
+          </div>
+        )}
         <div className="space-y-1 rounded-2 border border-line-2 bg-bg-2 p-2">
           <SubHeading>{"Observer's evidence"}</SubHeading>
           <p className="m-0 flex flex-wrap items-center gap-2 text-[12px] text-fg-1">
@@ -111,6 +120,12 @@ export function FindingEvidence({ finding, evidence }: { finding: PTFinding; evi
               {ev.detail}
             </span>
           </p>
+          {finding.evidence_address && (
+            <p className="m-0 text-[11.5px] text-fg-2" data-testid="assess-finding-address">
+              {`Address: ${finding.evidence_address}`}
+            </p>
+          )}
+          <RecordingLabel />
         </div>
       </div>
     </div>
@@ -132,6 +147,7 @@ function CodeLines({ label, children, className }: { label: string; children: st
 
 /** ProbeCard is one request of the helper's log, as the log wrote it: the request line, what became of it, the facts the agent gave the helper, the headers and the redacted response excerpt. All of it is text from a file the agent can write; none of it is a finding of Observer's about the target. `role` is why the finding names the request. */
 export function ProbeCard({ p, role, vocab }: { p: ProbeRecord; role: CitedProbe["role"]; vocab?: ModelVocab }) {
+  const mw = useMakerWords();
   const out = probeOutcome(p);
   const line = requestLine({ method: p.method, path: p.path });
   const reqHeaders = (p.req_headers ?? []).filter((h) => !!h?.n).map((h) => `${h.n}: ${h.v ?? ""}`);
@@ -160,10 +176,11 @@ export function ProbeCard({ p, role, vocab }: { p: ProbeRecord; role: CitedProbe
         </div>
       )}
       <p className="m-0 break-words text-[11.5px] text-fg-2">{out.text}</p>
+      <RecordingProbeLine id={p.id} />
       {facts.length > 0 && <p className="m-0 break-words text-[11px] text-fg-3">{facts.join(" · ")}</p>}
       {p.note && (
         <p className="m-0 break-words text-[11.5px] text-fg-2">
-          {"The agent's note: "}
+          {mw.noteLead}
           <span className="whitespace-pre-wrap">{p.note}</span>
         </p>
       )}
@@ -224,6 +241,7 @@ export function FindingBody({
   /** The check left out a CVSS vector the agent wrote for this finding (the report's issue names it). */
   cvssLeftOut?: boolean;
 }) {
+  const mw = useMakerWords();
   const steps = f.reproduction ?? [];
   const indicator = f.indicator;
   const probeIds = f.evidence ?? [];
@@ -238,6 +256,8 @@ export function FindingBody({
       <FindingEvidence finding={f} evidence={evidence} />
       <AssessFixButton itemId={f.id} itemKind="finding" refs={f.where?.refs} />
       <RetestHistory finding={f.id} />
+      {evidenceState(f) === "unsupported" && <AssessUnsupportedNext />}
+      <AssessReplayBlock finding={f.id} />
       {(indicator?.control || indicator?.attack || probeIds.length > 0 || when) && (
         <div className="space-y-1">
           <SubHeading agent>Indicator</SubHeading>
@@ -249,16 +269,16 @@ export function FindingBody({
           </p>
           {when && (
             <p className="m-0 break-words text-[11.5px] text-fg-2" data-testid="assess-finding-condition">
-              {`The agent says the attack response meets this condition and the control response does not: ${when}.`}
+              {mw.indicatorWhen(when)}
             </p>
           )}
         </div>
       )}
       {cited.length > 0 && hasLog && (
         <div className="space-y-1.5" data-testid="assess-finding-probes">
-          <SubHeading>Requests in the helper log</SubHeading>
+          <SubHeading>{mw.logHeading}</SubHeading>
           <p className="m-0 text-[11.5px] text-fg-3">
-            What the helper wrote down about each request this finding names. {EVIDENCE_AGENT_WRITABLE}
+            {mw.logIntro} {mw.logWritable}
           </p>
           <div className="grid gap-2 lg:grid-cols-2">
             {cited.map((c) => {
@@ -272,7 +292,7 @@ export function FindingBody({
       <div className="space-y-1">
         <SubHeading agent>Reproduction</SubHeading>
         {steps.length === 0 ? (
-          <p className="m-0 text-[11.5px] text-fg-3">The agent gave no reproduction steps.</p>
+          <p className="m-0 text-[11.5px] text-fg-3">{mw.noRepro}</p>
         ) : (
           <ol className="m-0 list-decimal space-y-1.5 pl-5">
             {steps.map((st, i) => {
@@ -297,11 +317,11 @@ export function FindingBody({
       </div>
       <div className="space-y-1">
         <SubHeading agent>Impact</SubHeading>
-        {f.impact ? <AgentText>{f.impact}</AgentText> : <p className="m-0 text-[11.5px] text-fg-3">The agent stated no impact.</p>}
+        {f.impact ? <AgentText>{f.impact}</AgentText> : <p className="m-0 text-[11.5px] text-fg-3">{mw.noImpact}</p>}
       </div>
       <div className="space-y-1">
         <SubHeading agent>Fix</SubHeading>
-        {f.fix ? <AgentText>{f.fix}</AgentText> : <p className="m-0 text-[11.5px] text-fg-3">The agent suggested no fix.</p>}
+        {f.fix ? <AgentText>{f.fix}</AgentText> : <p className="m-0 text-[11.5px] text-fg-3">{mw.noFix}</p>}
       </div>
       {cvss && (
         <div className="space-y-1" data-testid="assess-finding-cvss">
@@ -309,7 +329,7 @@ export function FindingBody({
           <code className="block break-all font-mono text-[11px] text-fg-2">{cvss.vector}</code>
           <p className="m-0 text-[11.5px] text-fg-2">{`${cvss.text} ${CVSS_NOTE}`}</p>
           <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-finding-cvss-apart">
-            {CVSS_APART}
+            {mw.cvssApart}
           </p>
         </div>
       )}
@@ -319,7 +339,7 @@ export function FindingBody({
           <p className="m-0 text-[11.5px] text-fg-2">{CVSS_LEFT_OUT_NOTE}</p>
         </div>
       )}
-      <p className="m-0 text-[11.5px] text-fg-3">{`Rating, as the agent judged it: likelihood ${f.rating?.likelihood ?? "?"} x impact ${f.rating?.impact ?? "?"}.`}</p>
+      <p className="m-0 text-[11.5px] text-fg-3">{mw.rating(String(f.rating?.likelihood ?? "?"), String(f.rating?.impact ?? "?"))}</p>
     </div>
   );
 }
@@ -387,6 +407,7 @@ export function FindingList({
   probeLog,
   evidence,
   issues,
+  standards,
   initialExpanded,
   initialFilter,
   initialSort,
@@ -404,6 +425,8 @@ export function FindingList({
   issues?: readonly ModelIssue[];
   /** What the check did with the findings the agent wrote (the report's count): an empty list says what became of them. */
   counts?: { read: number; refused: number; leftOut: number; kept: number };
+  /** The run's technique view: each finding's row names the techniques Observer mapped it to, filled in by Observer from its own tables. */
+  standards?: StandardsView;
   /** The row key of the finding to open at first (its id). For a deep link and for tests. */
   initialExpanded?: string;
   /** The filters set at first (a deep link, and tests). */
@@ -413,6 +436,8 @@ export function FindingList({
   /** Rows rendered at first and added by each Show more. */
   batchSize?: number;
 }) {
+  const maker = useMaker();
+  const mw = useMakerWords();
   const list = useMemo(() => findings ?? [], [findings]);
   const [filter, setFilter] = useState<FindingFilter>(initialFilter ?? NO_FILTER);
   const [sort, setSort] = useState<FindingSort>(initialSort ?? DEFAULT_FINDING_SORT);
@@ -420,13 +445,14 @@ export function FindingList({
   const keys = useMemo(() => rowKeys(list), [list]);
   const prefix = useId().replace(/[^A-Za-z0-9_-]/g, "");
   const detailId = `${prefix}-detail`;
-  const facets = useMemo(() => findingFacets(list, vocab), [list, vocab]);
+  const facets = useMemo(() => findingFacets(list, vocab, maker), [list, vocab, maker]);
   const probeById = useMemo(() => probeIndex(probes), [probes]);
-  const summary = evidenceSummaryLine(evidence);
-  const reasons = useMemo(() => evidenceReasonLines(evidence), [evidence]);
+  const summary = evidenceSummaryLine(evidence, maker);
+  const reasons = useMemo(() => evidenceReasonLines(evidence, maker), [evidence, maker]);
+  const mapped = useMemo(() => new Map<string, FindingTechniques>((standards?.findings ?? []).map((f) => [f.finding, f])), [standards]);
   const leftOut = useMemo(() => cvssLeftOutIds(issues), [issues]);
   // When every finding states the same status, the Status column is one repeated word: it is said once below the count instead, and the column is left out (UX-15).
-  const statusNote = useMemo(() => findingStatusNote(list), [list]);
+  const statusNote = useMemo(() => findingStatusNote(list, maker), [list, maker]);
   const shown = useMemo(() => sortFindings(filterFindings(list, filter, vocab), sort, vocab), [list, filter, sort, vocab]);
 
   const toggle = useCallback((key: string) => setOpenKey((cur) => toggleOpenKey(cur, key)), []);
@@ -472,6 +498,7 @@ export function FindingList({
               </div>
             )}
             <RetestLine finding={row.original.id} />
+            <ReplayLine finding={row.original.id} />
           </>
         ),
       },
@@ -493,20 +520,29 @@ export function FindingList({
         meta: { width: FINDING_COLUMN_WIDTHS.category },
         cell: ({ row }) => (
           <>
-            <div className="break-words text-fg-2" title="The test category, from the OWASP Web Security Testing Guide, as the agent filed it">
+            <div className="break-words text-fg-2" title={mw.categoryTitle}>
               {wstgTitle(row.original.category, vocab)}
             </div>
             {(row.original.cwe ?? []).length > 0 && <div className="mt-0.5 break-words text-[11px] text-fg-3">{(row.original.cwe ?? []).join(", ")}</div>}
+            {findingTechniquesLine(mapped.get(row.original.id), standards) !== "" && (
+              <div className="mt-0.5 break-words text-[11px] text-fg-3" data-testid="assess-finding-techniques" title={mw.techniquesTitle}>
+                {findingTechniquesLine(mapped.get(row.original.id), standards)}
+              </div>
+            )}
           </>
         ),
       },
-      {
-        id: "basis",
-        enableSorting: false,
-        header: "The agent's basis",
-        meta: { width: FINDING_COLUMN_WIDTHS.basis },
-        cell: ({ row }) => <span className="text-fg-2">{basisWords(row.original.basis)}</span>,
-      },
+      ...(mw.claims
+        ? [
+            {
+              id: "basis",
+              enableSorting: false,
+              header: mw.basisHeader,
+              meta: { width: FINDING_COLUMN_WIDTHS.basis },
+              cell: ({ row }: { row: { original: PTFinding } }) => <span className="text-fg-2">{basisWords(row.original.basis)}</span>,
+            } as ColumnDef<PTFinding>,
+          ]
+        : []),
       {
         id: "evidence",
         enableSorting: false,
@@ -518,13 +554,13 @@ export function FindingList({
         ),
         meta: { width: FINDING_COLUMN_WIDTHS.evidence },
         cell: ({ row }) => {
-          const ev = evidenceWords(row.original, evidence);
+          const ev = evidenceWords(row.original, evidence, maker);
           return (
             <div className="space-y-0.5">
               <Pill variant={ev.tone} case="none">
                 {ev.label}
               </Pill>
-              {ev.state === "logged" && <div className="text-[11px] text-fg-3">{EVIDENCE_AGENT_WRITABLE}</div>}
+              {ev.state === "logged" && <div className="text-[11px] text-fg-3">{mw.logWritable}</div>}
             </div>
           );
         },
@@ -532,13 +568,13 @@ export function FindingList({
       ...(statusNote === "" ? [status] : []),
       { id: "places", enableSorting: false, header: "Cited places", meta: { width: FINDING_COLUMN_WIDTHS.places }, cell: ({ row }) => <CitedPlaces f={row.original} /> },
     ];
-  }, [sort, onSort, keys, detailId, toggle, vocab, evidence, statusNote]);
+  }, [sort, onSort, keys, detailId, toggle, vocab, evidence, statusNote, mapped, standards, maker, mw]);
   // The table's least width is the sum of its columns' widths, so it cannot drift from them (it was typed by hand, and was 30 px wider than the dialog's room at 1280).
   const tableWidth = useMemo(() => columns.reduce((n, c) => n + (c.meta?.width ?? 0), 0), [columns]);
 
   const set = (patch: Partial<FindingFilter>) => setFilter((cur) => ({ ...cur, ...patch }));
   const total = list.length;
-  const gone = unlistedWords("findings", counts ?? { read: total, refused: 0, leftOut: 0, kept: total });
+  const gone = unlistedWords("findings", counts ?? { read: total, refused: 0, leftOut: 0, kept: total }, maker);
 
   if (total === 0) {
     return (
@@ -548,8 +584,8 @@ export function FindingList({
         ) : (
           <EmptyState
             variant="inline"
-            title="The agent reported no findings"
-            body="That says what the agent wrote. It does not say the target has no weakness: read the coverage matrix to see what was tested."
+            title={mw.noFindingsTitle}
+            body={mw.noFindingsBody}
           />
         )}
       </div>
@@ -575,14 +611,16 @@ export function FindingList({
           onChange={(e) => set({ category: e.target.value || undefined })}
           options={[{ value: "", label: "All" }, ...facets.categories.map((c) => ({ value: c.value, label: `${c.label} (${c.n})` }))]}
         />
-        <Select
-          label="Basis"
-          aria-label="Filter findings by basis"
-          className="w-full sm:w-48"
-          value={filter.basis ?? ""}
-          onChange={(e) => set({ basis: e.target.value || undefined })}
-          options={[{ value: "", label: "All" }, ...facets.bases.map((b) => ({ value: b.value, label: `${basisWords(b.value).replace(/^The agent says: /, "")} (${b.n})` }))]}
-        />
+        {mw.claims && (
+          <Select
+            label="Basis"
+            aria-label="Filter findings by basis"
+            className="w-full sm:w-48"
+            value={filter.basis ?? ""}
+            onChange={(e) => set({ basis: e.target.value || undefined })}
+            options={[{ value: "", label: "All" }, ...facets.bases.map((b) => ({ value: b.value, label: `${basisWords(b.value).replace(/^The agent says: /, "")} (${b.n})` }))]}
+          />
+        )}
         <Select
           label="Evidence"
           aria-label="Filter findings by evidence"
@@ -636,7 +674,7 @@ export function FindingList({
           </details>
         )}
         <p className="m-0 text-[11.5px] text-fg-3" data-testid="assess-findings-legend">
-          {findingsLegend(list)}
+          {findingsLegend(list, maker)}
         </p>
         {gone && (
           <p className="m-0 text-[11.5px] text-fg-1" data-testid="assess-findings-unlisted">

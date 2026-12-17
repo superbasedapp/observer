@@ -640,6 +640,19 @@ var forbiddenCacheTables = []string{
 	// names an agent tried to install and what the online check said.
 	// NODE-LOCAL; internal/store/secpkgcache.go is the one owner.
 	"sec_pkg_cache",
+	// The subjects of findings that are not about a repository (agent
+	// migration 273, security gap closure plan lane T0): an image, host,
+	// cloud account or domain, its label and how it was reached (an SSH
+	// alias, a folder). NODE-LOCAL; internal/store/secsubjects.go is the one
+	// owner; a subject's kind and label reach the org only through the
+	// security wire's finding reads (secorgrows_reads.go), the label
+	// stripped unless raw content ships.
+	"sec_subjects",
+	// The last answer of "does this leaked secret still work" per secret
+	// finding (agent migration 279, security gap closure plan lane S9):
+	// the issuer asked, the verdict, why and when; never the value.
+	// NODE-LOCAL; internal/store/secsecretchecks.go is the one owner.
+	"sec_secret_checks",
 	// Code-intelligence tables (internal/codeintel, migrations 050+,
 	// docs/codeintel/) are NODE-LOCAL: they hold a project's source
 	// paths, symbol names, signatures, import specifiers, and the
@@ -1178,6 +1191,10 @@ var forbiddenCacheTables = []string{
 	// no org share key for it and no paired server migration (the org server
 	// consumes the feed through its own importer, a separate wave).
 	"pricing_feed_cache",
+	// Lane L-495 (agent migration 272): the last price check per source, so
+	// a surface can say when this machine last asked for prices. NODE-LOCAL
+	// by table name; one store seam, internal/store/pricingcheck.go.
+	"pricing_source_checks",
 	// --- PRIV-3 / PRIV-4 (codebase audit 2026-09-16) ---
 	//
 	// Seventeen node-local tables that had never been enumerated here. None
@@ -1991,6 +2008,11 @@ var forbiddenOrgControlPlaneTables = []string{
 	// at ingest from the enum-only component_posture ENVELOPE field, the same
 	// direction as org_node_budget_posture.
 	"org_node_component_posture",
+	// The per-machine SETTINGS snapshot board (headless plan O2, PostgreSQL
+	// step 0715): upserted at ingest from the settings_snapshot ENVELOPE
+	// field (allow-listed plain-tier bools and closed enums only), the same
+	// direction as the component posture.
+	"org_node_settings_snapshot",
 	// Org Dashboard Enterprise Sign-In server-only tables (server migration
 	// 128, docs/plans/org-enterprise-sign-in-plan-2026-09-07.md §3.6).
 	// org_auth_settings is the dashboard-editable identity singleton (enabled
@@ -2439,6 +2461,8 @@ func TestForbiddenOrgControlPlaneTablesExpectedSet(t *testing.T) {
 		// from the sentinel would stop the orgpush.go guard from noticing a
 		// seam that named it.
 		"org_node_budget_posture",
+		// The per-machine settings snapshot board (headless plan O2).
+		"org_node_settings_snapshot",
 		// Org Dashboard Enterprise Sign-In server-only tables (server
 		// migration 128). org_auth_rail_setting in particular carries
 		// secret_ref, pointing at a SEALED org_secret body: dropping it from

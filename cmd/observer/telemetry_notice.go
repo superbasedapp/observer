@@ -1,3 +1,5 @@
+//go:build !sbo_omit_telemetry
+
 package main
 
 import (
@@ -113,6 +115,18 @@ func telemetryNoticeSent(tier string) string {
 	return wrapTelemetryNotice("  ", text)
 }
 
+// telemetryNoticeShowIt is the waiting daemon's "show_it" hint: how a person
+// gets the notice shown. It names the dashboard first only when this daemon
+// serves one; a build without the dashboard, or a daemon started with
+// --no-dashboard, names the CLI steps alone (headless plan phase 1).
+func telemetryNoticeShowIt(dashboard bool) string {
+	const cli = "start the daemon in a terminal, or run observer telemetry consent with the tier you want"
+	if !dashboard {
+		return cli
+	}
+	return "open the dashboard, " + cli
+}
+
 // telemetryNoticeIsTerminal reports whether w is a terminal a person is
 // looking at (a var so tests can set it).
 var telemetryNoticeIsTerminal = func(w io.Writer) bool {
@@ -155,17 +169,19 @@ func telemetryNoticeText(cfg config.Config) string {
 // prints the notice and records it as shown, so telemetry may start. Anywhere
 // else (a service, a daemon VS Code spawned) printing is not showing: it logs
 // that telemetry waits, records nothing, and the dashboard banner, VS Code or
-// `observer telemetry consent` shows it instead. No batch leaves before the
-// notice is recorded (TEL-S1). Best-effort: a record that cannot be written
-// leaves telemetry waiting.
-func offerTelemetryNotice(configPath string, out io.Writer, logger *slog.Logger) {
+// `observer telemetry consent` shows it instead. dashboard says whether this
+// daemon serves the dashboard; the log names it only then
+// (telemetryNoticeShowIt). No batch leaves before the notice is recorded
+// (TEL-S1). Best-effort: a record that cannot be written leaves telemetry
+// waiting.
+func offerTelemetryNotice(configPath string, out io.Writer, logger *slog.Logger, dashboard bool) {
 	cfg, err := config.Load(config.LoadOptions{GlobalPath: configPath})
 	if err != nil || telemetryDecision(cfg).Rule != telemetrygate.RuleNoticePending {
 		return
 	}
 	if !telemetryNoticeIsTerminal(out) {
 		logger.Info("telemetry: usage telemetry waits for this version's notice; nothing is collected or sent until a person has seen it",
-			"show_it", "open the dashboard, start the daemon in a terminal, or run observer telemetry consent with the tier you want",
+			"show_it", telemetryNoticeShowIt(dashboard),
 			"turn_off", "observer telemetry consent off")
 		return
 	}

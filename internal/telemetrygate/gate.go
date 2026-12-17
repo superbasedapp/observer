@@ -158,22 +158,52 @@ func NeedsSignIn(f Facts) bool {
 	return !f.KillSwitch && f.Enabled && normalize(f.Tier) != off && !f.Consented()
 }
 
-// Text is the rule in plain words, for `observer telemetry show`, the
-// dashboard and logs.
-func (r Rule) Text() string { return ruleText[r] }
+// Text is the rule in plain words, for `observer telemetry show`, `observer
+// privacy`, the dashboard and logs. dashboard says whether a node dashboard
+// serves the person who reads it: then the text names the dashboard's place
+// beside the CLI step, as it always did; else it names the CLI step alone,
+// so no text sends anyone to a page this build or this daemon does not have
+// (headless plan phase 1). The package cannot see the build or the daemon's
+// mode, so the caller says.
+func (r Rule) Text(dashboard bool) string {
+	w := ruleText[r]
+	if !dashboard && w.cli != "" {
+		return w.cli
+	}
+	return w.text
+}
 
-var ruleText = map[Rule]string{
-	RuleKillSwitch:        "off: the OBSERVER_TELEMETRY kill switch is set",
-	RuleLoopDisabled:      "off: [telemetry] enabled = false",
-	RuleTierOff:           "off: the consent tier is off",
-	RuleAboveDefault:      "off: the deep and enrichment tiers run only on your recorded consent (observer telemetry consent deep or enrichment, or the switch in Settings, Account)",
-	RuleSignedInNoConsent: "off: this machine is signed in to SuperBased Cloud, so usage telemetry waits for your consent (observer telemetry consent baseline, or the switch in Settings, Account)",
-	RuleSignInUnknown:     "off: the SuperBased Cloud sign-in on this machine could not be read, so usage telemetry waits for your consent (observer telemetry consent baseline, or the switch in Settings, Account)",
-	RuleNoticePending:     "waiting: nothing is collected or sent until this version's notice has been shown to you, even if you turned telemetry on before (start the daemon in a terminal, open the dashboard, or run observer telemetry consent with the tier you want; observer telemetry consent off turns it off)",
-	RuleStoppedByServer:   "stopped: the telemetry server refused this install, so nothing is sent until you change the consent or the config, or restart Observer",
-	RulePausedByServer:    "paused: the telemetry server is not accepting usage telemetry right now, so nothing is collected or sent; Observer asks again every cycle and resumes on its own",
-	RuleOnByConsent:       "on: you turned it on",
-	RuleOnByDefault:       "on by default (not signed in to SuperBased Cloud); turn it off with observer telemetry consent off",
+// ruleWords are a rule's words: text, and cli for a reader no dashboard
+// serves ("" when text names no dashboard place).
+type ruleWords struct {
+	text string
+	cli  string
+}
+
+var ruleText = map[Rule]ruleWords{
+	RuleKillSwitch:   {text: "off: the OBSERVER_TELEMETRY kill switch is set"},
+	RuleLoopDisabled: {text: "off: [telemetry] enabled = false"},
+	RuleTierOff:      {text: "off: the consent tier is off"},
+	RuleAboveDefault: {
+		text: "off: the deep and enrichment tiers run only on your recorded consent (observer telemetry consent deep or enrichment, or the switch in Settings, Account)",
+		cli:  "off: the deep and enrichment tiers run only on your recorded consent (observer telemetry consent deep or enrichment)",
+	},
+	RuleSignedInNoConsent: {
+		text: "off: this machine is signed in to SuperBased Cloud, so usage telemetry waits for your consent (observer telemetry consent baseline, or the switch in Settings, Account)",
+		cli:  "off: this machine is signed in to SuperBased Cloud, so usage telemetry waits for your consent (observer telemetry consent baseline)",
+	},
+	RuleSignInUnknown: {
+		text: "off: the SuperBased Cloud sign-in on this machine could not be read, so usage telemetry waits for your consent (observer telemetry consent baseline, or the switch in Settings, Account)",
+		cli:  "off: the SuperBased Cloud sign-in on this machine could not be read, so usage telemetry waits for your consent (observer telemetry consent baseline)",
+	},
+	RuleNoticePending: {
+		text: "waiting: nothing is collected or sent until this version's notice has been shown to you, even if you turned telemetry on before (start the daemon in a terminal, open the dashboard, or run observer telemetry consent with the tier you want; observer telemetry consent off turns it off)",
+		cli:  "waiting: nothing is collected or sent until this version's notice has been shown to you, even if you turned telemetry on before (start the daemon in a terminal, or run observer telemetry consent with the tier you want; observer telemetry consent off turns it off)",
+	},
+	RuleStoppedByServer: {text: "stopped: the telemetry server refused this install, so nothing is sent until you change the consent or the config, or restart Observer"},
+	RulePausedByServer:  {text: "paused: the telemetry server is not accepting usage telemetry right now, so nothing is collected or sent; Observer asks again every cycle and resumes on its own"},
+	RuleOnByConsent:     {text: "on: you turned it on"},
+	RuleOnByDefault:     {text: "on by default (not signed in to SuperBased Cloud); turn it off with observer telemetry consent off"},
 }
 
 const off = "off"

@@ -280,12 +280,12 @@ func (e *depsScanEnv) scanImage(ctx context.Context, in, dockerfile string, onWa
 			res = notScanned(label, depscan.ReasonDatabaseLinkFailed, true, notes)
 			break
 		}
-		res, inv = e.runImageChild(ctx, run, r, label, epoch, img, loc, t, engine, notes)
+		res, inv = e.runImageChild(ctx, run, r, label, epoch, img, loc, t, engine, notes, childKernel{})
 	}
 	if res.Engine.Name == "" {
 		res.Engine.Name = depscan.ScalibrID
 	}
-	if _, err := secsvc.RecordRun(ctx, e.st, t, res, started, time.Since(started), secsvc.Gone{}, securityRT.notify); err != nil {
+	if err := recordImageRun(ctx, e.st, t.ProjectRoot, in, res, started, secsvc.PartOf{Of: depscan.EcosystemOfFinding, Evidence: true}); err != nil {
 		return rep, err
 	}
 	e.closeStaleImageFindings(ctx, t, res)
@@ -298,9 +298,18 @@ func (e *depsScanEnv) scanImage(ctx context.Context, in, dockerfile string, onWa
 	return rep, nil
 }
 
+// childKernel is how the scan child treats kernel packages: an image's are
+// left out (a container does not run its own kernel); a host's running
+// kernel is checked (the host scan, lane C1).
+type childKernel struct {
+	host    bool
+	running string
+}
+
 // runImageChild runs the scan child over the extracted root and builds the
-// result; it also returns the image's OS packages for the inventory.
-func (e *depsScanEnv) runImageChild(ctx context.Context, run imageRun, r osvdb.OSRelease, label, epoch string, img secimage.Result, loc imageLocation, t secscan.Target, engine secscan.EngineIdentity, notes []string) (secscan.Result, []depscan.Package) {
+// result; it also returns the image's OS packages for the inventory. An
+// empty loc.RelPath keeps the package database path the child read.
+func (e *depsScanEnv) runImageChild(ctx context.Context, run imageRun, r osvdb.OSRelease, label, epoch string, img secimage.Result, loc imageLocation, t secscan.Target, engine secscan.EngineIdentity, notes []string, k childKernel) (secscan.Result, []depscan.Package) {
 	fail := func(reason string, extra []string) (secscan.Result, []depscan.Package) {
 		return depdriver.Result(depdriver.Input{DriverID: depscan.ScalibrID, Target: t, Engine: engine, Failed: true, RunReason: reason, Notes: append(notes, extra...)}), nil
 	}
@@ -317,7 +326,7 @@ func (e *depsScanEnv) runImageChild(ctx context.Context, run imageRun, r osvdb.O
 	}
 	child := depscan.ChildRequest{
 		Version: depscan.ProtocolVersion, Kind: depscan.KindOSImage, Root: childRoot, DBDir: dbDir, GOOS: runtime.GOOS,
-		OS: &depscan.OSImageRequest{Ecosystem: label, Base: r.Base, RPM: r.RPM, Epoch: epoch},
+		OS: &depscan.OSImageRequest{Ecosystem: label, Base: r.Base, RPM: r.RPM, Epoch: epoch, RunningKernel: k.running},
 	}
 	req, err := depdriver.ScalibrRequest(exe, childRoot, child)
 	if err != nil {
@@ -344,8 +353,10 @@ func (e *depsScanEnv) runImageChild(ctx context.Context, run imageRun, r osvdb.O
 		// something else: nothing it said is about this image.
 		return fail(depscan.ReasonEngineFailed, nil)
 	}
-	for i := range resp.Packages {
-		resp.Packages[i].Path, resp.Packages[i].Line = loc.RelPath, loc.Line
+	if loc.RelPath != "" {
+		for i := range resp.Packages {
+			resp.Packages[i].Path, resp.Packages[i].Line = loc.RelPath, loc.Line
+		}
 	}
 	for _, p := range img.RefusedWanted {
 		resp.Gaps = append(resp.Gaps, depscan.Gap{Ecosystem: label, Path: p, Reason: depscan.ReasonImageEntryRefused})
@@ -354,11 +365,46 @@ func (e *depsScanEnv) runImageChild(ctx context.Context, run imageRun, r osvdb.O
 	if len(resp.Packages) == 0 && len(resp.Ecosystems) == 0 && len(resp.Gaps) == 0 {
 		runReason = depscan.ReasonNoImagePackages
 	}
-	if n := depscan.KernelNote(resp.Packages); n != "" {
-		notes = append(notes, n)
+	kernelNote := depscan.KernelNote(resp.Packages)
+	if k.host {
+		kernelNote = depscan.HostKernelNote(resp.Packages, k.running)
 	}
-	res := depdriver.Result(depdriver.Input{DriverID: depscan.ScalibrID, Target: t, Engine: engine, Response: resp, RunReason: runReason, Notes: notes})
+	if kernelNote != "" {
+		notes = append(notes, kernelNote)
+	}
+	// A release database holding records the matcher cannot read leaves the
+	// release partly checked (depscan.ReasonUnreadableRecords), never clean.
+	var unreadable map[string]int
+	if n := e.db.Unreadable()[osvdb.OSEpochKey(r)]; n > 0 {
+		unreadable = map[string]int{label: n}
+	}
+	res := depdriver.Result(depdriver.Input{DriverID: depscan.ScalibrID, Target: t, Engine: engine, Response: resp, RunReason: runReason, Notes: notes, Unreadable: unreadable})
+	// A release database that failed its self-test is downloaded whole by
+	// the next "Download again" (refresh --again), whatever the source says.
+	if selfTestFailed(resp) {
+		_ = e.db.MarkSelfTestFailed(r)
+	}
 	return res, depscan.SortedOSPackages(resp.Packages)
+}
+
+// selfTestFailed reports whether the child said the release database failed
+// a self-test (the canary was not found, or a record from the file's own
+// severity sample was not loaded).
+func selfTestFailed(resp depscan.ChildResponse) bool {
+	failed := func(reason string) bool {
+		return reason == depscan.ReasonSelfTestFailed || reason == depscan.ReasonRecordsDropped
+	}
+	for _, e := range resp.Ecosystems {
+		if failed(e.Reason) {
+			return true
+		}
+	}
+	for _, g := range resp.Gaps {
+		if failed(g.Reason) {
+			return true
+		}
+	}
+	return false
 }
 
 // imageRunner returns the runner for the image child: isolated when a

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
 import os
 import sys
@@ -373,6 +374,108 @@ class ChildEnv(unittest.TestCase):
             self.assertEqual(env["OPENAI_API_KEY"], DUMMY_KEY)
 
 
+class OrgAdmission(unittest.TestCase):
+    """Finding AE-2: an online admit() must get a real verdict from the org,
+    on a key the runner bound to the case's app."""
+
+    SDK = next(e for e in e2e.CATALOG if e.path == "sdk-direct/python")
+    OTHER = next(e for e in e2e.CATALOG if e.special != "sdk-direct" and not e.machine_only)
+
+    class FakeOrg:
+        gateway_url = "http://127.0.0.1:1"
+        credential = "ik_unbound.secret"
+
+        def __init__(self):
+            self.minted = []
+
+        def bound_key(self, service):
+            self.minted.append(service)
+            return "ik_bound." + service
+
+    def test_which_cases_check_the_org(self):
+        self.assertTrue(e2e.org_admission_case(self.SDK, "online"))
+        self.assertTrue(e2e.org_admission_case(self.SDK, "both"))
+        self.assertFalse(e2e.org_admission_case(self.SDK, "local"))
+        self.assertFalse(e2e.org_admission_case(self.OTHER, "online"))
+
+    def test_online_sends_a_key_bound_to_the_case_app(self):
+        org = self.FakeOrg()
+        with tempfile.TemporaryDirectory() as d:
+            m = e2e.Machine(Path("/nonexistent/observer"), Path(d))
+            env, _ = e2e.case_env(self.SDK, "online", m, org, Path(d) / "run.json", "1", with_key=False)
+            service = env["SUPERBASED_SERVICE_NAME"]
+            self.assertEqual(env["SUPERBASED_API_KEY"], "ik_bound." + service)
+            self.assertEqual(org.minted, [service])
+            self.assertEqual(e2e.org_read_key(self.SDK, "online", m, org), "ik_bound." + service)
+            # Not signed in, both: the destination env and the bound key.
+            env, _ = e2e.case_env(self.SDK, "both", m, org, Path(d) / "run.json", "1", with_key=False)
+            self.assertEqual(env["SUPERBASED_DESTINATION"], "both")
+            self.assertTrue(env["SUPERBASED_API_KEY"].startswith("ik_bound."))
+            # Another example keeps the unbound workspace key: no admission.
+            env, _ = e2e.case_env(self.OTHER, "online", m, org, Path(d) / "run.json", "1", with_key=False)
+            self.assertEqual(env["SUPERBASED_API_KEY"], org.credential)
+            self.assertNotIn("SUPERBASED_ADMISSION_ROUTE", env)
+
+    def test_signed_in_both_routes_admission_through_the_org(self):
+        org = self.FakeOrg()
+        with tempfile.TemporaryDirectory() as d:
+            m = e2e.Machine(Path("/nonexistent/observer"), Path(d))
+            m.signed_in, m.sdk_key = True, "ik_machine.secret"
+            env, _ = e2e.case_env(self.SDK, "both", m, org, Path(d) / "run.json", "1", with_key=False)
+            self.assertEqual(env["SUPERBASED_ADMISSION_ROUTE"], "both")
+            self.assertNotIn("SUPERBASED_API_KEY", env)
+            self.assertEqual(org.minted, [])
+            self.assertEqual(e2e.machine_app_for(self.SDK, "both", m), env["SUPERBASED_SERVICE_NAME"])
+            self.assertEqual(e2e.machine_app_for(self.OTHER, "both", m), "")
+            self.assertEqual(e2e.org_read_key(self.SDK, "both", m, org), "ik_machine.secret")
+
+    def test_the_verdict_must_be_the_orgs(self):
+        good = {"probe": e2e.ADMIT_PROBE, "decision": "deny", "allowed": False, "mode": "enforce", "degraded": "",
+                "criterion": e2e.ORG_CRITERION, "http_status": 200}
+        ok = lambda vs, mode="dry-run": all(c["ok"] for c in e2e.org_admission_checks({"verdicts": vs}, mode))  # noqa: E731
+        self.assertTrue(ok([good]))
+        # Failed open: the org refused the key (key_not_bound), the SDK admitted.
+        self.assertFalse(ok([dict(good, decision="allow", allowed=True, degraded="admission-unavailable", http_status=403)]))
+        # Refused: fail-closed on an unreachable org is not a verdict either.
+        self.assertFalse(ok([dict(good, decision="", degraded="admission-unavailable")]))
+        # Decided by the machine, not the org.
+        self.assertFalse(ok([dict(good, criterion="topics")]))
+        # A deterministic criterion decided without a judge: the org's verdict.
+        self.assertTrue(ok([dict(good, degraded="prefiltered")]))
+        # An unnamed criterion is spelled "" by the Go and Java canaries, None by Python.
+        self.assertTrue(ok([dict(good, criterion="")]))
+        self.assertTrue(ok([dict(good, criterion=None)]))
+        # Nothing checked.
+        self.assertFalse(ok([dict(good, decision="allow", allowed=True, degraded="route_not_configured")]))
+        self.assertFalse(ok([]))
+        turns = [{"turn": 1, "decision": "allow", "allowed": True, "mode": "enforce", "degraded": ""},
+                 {"turn": 2, "decision": "allow", "allowed": True, "mode": "enforce", "degraded": ""},
+                 {"turn": 3, "decision": "deny", "allowed": False, "mode": "enforce", "degraded": ""}]
+        self.assertTrue(ok(turns, "live"))
+        self.assertTrue(ok(turns[:2] + [dict(turns[2], degraded="prefiltered")], "live"))
+        self.assertFalse(ok([dict(turns[0], degraded="admission-unavailable")] + turns[1:], "live"))
+        self.assertFalse(ok(turns[:2] + [dict(turns[2], decision="allow", allowed=True)], "live"))
+
+    def test_the_org_policy_matches_the_probe(self):
+        body = e2e.ORG_ADMISSION_POLICY
+        self.assertEqual(body["mode"], "enforce")
+        c = body["criteria"][0]
+        self.assertEqual(c["id"], e2e.ORG_CRITERION)
+        self.assertNotEqual(c["id"], "topics")  # the machine's criterion id
+        self.assertEqual(c["type"], "denied_topics")
+        self.assertIn("competitor pricing", e2e.ADMIT_PROBE.lower())
+        self.assertIn("competitor pricing", c["topics"])
+
+    def test_the_org_config_names_a_policy_signer(self):
+        self.assertIn("[policy]", e2e.ORG_CONFIG)
+        self.assertIn('signing_key_path = "{dir}/policy-signing.pem"', e2e.ORG_CONFIG)
+        with tempfile.TemporaryDirectory() as d:
+            e2e.write_org_secrets(Path(d))
+            pem = (Path(d) / "policy-signing.pem").read_text()
+            self.assertTrue(pem.startswith("-----BEGIN PRIVATE KEY-----"))
+            self.assertEqual((Path(d) / "policy-signing.pem").stat().st_mode & 0o777, 0o600)
+
+
 class PostgresDSN(unittest.TestCase):
     def setUp(self):
         e2e._SECRETS.clear()
@@ -427,21 +530,28 @@ class HostGuard(unittest.TestCase):
         # P-30.
         ex = self._ts()
         no = lambda p: False  # noqa: E731
-        self.assertEqual(e2e.host_refusals([ex], False, platform="linux", homes=[], port_open=no), [])
-        self.assertEqual(e2e.host_refusals([ex], False, platform="darwin", homes=[], port_open=no), [])
-        out = e2e.host_refusals([ex], True, platform="win32", homes=[], port_open=no)
+        self.assertEqual(e2e.host_refusals([ex], False, platform="linux", port_open=no), [])
+        self.assertEqual(e2e.host_refusals([ex], False, platform="darwin", port_open=no), [])
+        out = e2e.host_refusals([ex], True, platform="win32", port_open=no)
         self.assertTrue(out and "Linux or macOS" in out[0])
+        live = lambda p: p == 8820  # noqa: E731
+        out = e2e.host_refusals([ex], False, platform="linux", port_open=live)
+        self.assertEqual(len(out), 1)
+        self.assertIn("127.0.0.1:8820 answers", out[0])
+        self.assertEqual(e2e.host_refusals([ex], True, platform="linux", port_open=live), [])
+        live = lambda p: p == 8081  # noqa: E731
+        self.assertIn("127.0.0.1:8081 answers", e2e.host_refusals([ex], False, platform="linux", port_open=live)[0])
+
+    def test_a_database_file_alone_is_not_a_live_host(self):
+        # AE-14: a leftover ~/.observer/observer.db (an image that once ran
+        # superbased, a stopped install) is no live daemon; only a superbased
+        # answering on :8081 or :8820 is.
+        ex = self._ts()
         with tempfile.TemporaryDirectory() as h:
             (Path(h) / ".observer").mkdir()
             (Path(h) / ".observer" / "observer.db").write_text("")
-            out = e2e.host_refusals([ex], False, platform="linux", homes=[h], port_open=no)
-            self.assertTrue(any("observer.db exists" in x for x in out), out)
-            self.assertEqual(e2e.host_refusals([ex], True, platform="linux", homes=[h], port_open=no), [])
-        live = lambda p: p == 8820  # noqa: E731
-        out = e2e.host_refusals([ex], False, platform="linux", homes=[], port_open=live)
-        self.assertEqual(len(out), 1)
-        self.assertIn("127.0.0.1:8820 answers", out[0])
-        self.assertEqual(e2e.host_refusals([ex], True, platform="linux", homes=[], port_open=live), [])
+            with mock.patch.dict(os.environ, {"HOME": h}):
+                self.assertEqual(e2e.host_refusals([ex], False, platform="linux", port_open=lambda p: False), [])
 
     def test_symlinked_node_modules_is_always_refused(self):
         ex = self._ts()
@@ -453,7 +563,7 @@ class HostGuard(unittest.TestCase):
             lang = dataclasses.replace(e2e.LANGS["typescript"], install_dirs=lambda e: [link])
             with mock.patch.dict(e2e.LANGS, {"typescript": lang}):
                 for allow in (False, True):
-                    out = e2e.host_refusals([ex], allow, platform="linux", homes=[], port_open=lambda p: False)
+                    out = e2e.host_refusals([ex], allow, platform="linux", port_open=lambda p: False)
                     self.assertEqual(len(out), 1, out)
                     self.assertIn("is a symlink", out[0])
 
@@ -627,6 +737,199 @@ class CrewAIOrg(unittest.TestCase):
         checks = e2e.crewai_org_checks(org, "crewai-1", None, wait_s=0, sleep=lambda s: None)
         self.assertEqual(len(checks), 1)
         self.assertFalse(checks[0]["ok"])
+
+
+class LogsMetrics(unittest.TestCase):
+    """The logs-and-metrics scenario (run_logs_metrics): where it runs and what it checks."""
+
+    EX = next(e for e in e2e.CATALOG if e.path == e2e.LOGS_METRICS_EXAMPLE)
+    SPANS = {"agent": "a" * 16, "llm": "b" * 16}
+    REC = {
+        "trace_ids": ["c" * 32],
+        "diagnostics": {"collectors": {"logs": "on", "exceptions": "on", "metrics": "on"}, "logs_exported": 2,
+                        "logs_failed_exports": 0, "metrics_exports": 1, "metrics_failed_exports": 0},
+        "logs_metrics": {"logger": "planea_e2e.orders", "span_ids": SPANS, "exception_type": "LookupError",
+                         "top_function": "lookup_order"},
+    }
+
+    @classmethod
+    def answers(cls, logs=None, groups=None, series=None):
+        logs = [{"logger": "planea_e2e.orders", "severity": "info", "span_id": cls.SPANS["agent"]},
+                {"logger": "planea_e2e.orders", "severity": "error", "span_id": cls.SPANS["llm"],
+                 "exception_type": "LookupError", "has_exception": True}] if logs is None else logs
+        groups = [{"type": "LookupError", "count": 1, "top_frame": "lookup_order (canary.py:48)"}] \
+            if groups is None else groups
+        series = [{"name": "memory.rss", "points": [{"value": 1}]}, {"name": "threads", "points": [{"value": 3}]},
+                  {"name": "cpu.time", "points": []}] if series is None else series
+
+        def api(method, path):
+            if path.startswith("/api/org/obs/logs/exceptions?"):
+                return 200, json.dumps({"groups": groups})
+            if path.startswith("/api/org/obs/logs?"):
+                return 200, json.dumps({"records": logs})
+            if path.startswith("/api/org/obs/runtime?"):
+                return 200, json.dumps({"instances": ["0" * 16], "series": series})
+            return 404, ""
+
+        return mock.Mock(api=mock.Mock(side_effect=api))
+
+    def check(self, org, rec=None):
+        return e2e.logs_metrics_checks(org, rec or self.REC, "e2e-logs-metrics-1", wait_s=0, sleep=lambda s: None)
+
+    def test_plan(self):
+        ex = self.EX
+        self.assertEqual(e2e.logs_metrics_plan([ex], ["online"], False), (ex, "online", ""))
+        self.assertEqual(e2e.logs_metrics_plan([ex], ["local", "both"], False)[:2], (ex, "online"))
+        self.assertIsNone(e2e.logs_metrics_plan([ex], ["local"], False)[0])
+        self.assertIsNone(e2e.logs_metrics_plan([ex], ["online"], True)[0])
+        other = next(e for e in e2e.CATALOG if e.path != e2e.LOGS_METRICS_EXAMPLE)
+        self.assertIsNone(e2e.logs_metrics_plan([other], ["online"], False)[0])
+        self.assertEqual(ex.lang, "python")  # run_logs_metrics runs the Python canary
+        self.assertIn("apm", e2e.PY_EXTRAS[ex.framework].split(","))  # runtime metrics need the add-on
+
+    def test_exports_with_the_unbound_workspace_key(self):
+        # Its service is no case's app and it does no admit(): a key bound to
+        # the sdk-direct online case's app would have its exports refused.
+        org = OrgAdmission.FakeOrg()
+        with tempfile.TemporaryDirectory() as d:
+            m = e2e.Machine(Path("/nonexistent/observer"), Path(d))
+            env, _ = e2e.logs_metrics_env(self.EX, "online", m, org, Path(d) / "run.json", "1")
+            self.assertEqual(env["SUPERBASED_API_KEY"], org.credential)
+            self.assertEqual(org.minted, [])
+            self.assertEqual(env["SUPERBASED_DESTINATION"], "online")
+            for k, v in e2e.LOGS_METRICS_ENV.items():
+                self.assertEqual(env[k], v, k)
+
+    def test_all_pass(self):
+        checks, notes = self.check(self.answers())
+        self.assertTrue(all(c["ok"] for c in checks), [c for c in checks if not c["ok"]])
+        self.assertEqual(len(checks), 3 + 2 + 1 + len(e2e.LOGS_METRICS_GAUGES))
+        self.assertTrue(any("cpu.time 0" in n for n in notes), notes)
+
+    def test_each_failure_is_named(self):
+        def failed(org, rec=None):
+            return [c["what"] for c in self.check(org, rec)[0] if not c["ok"]]
+
+        moved = [{"logger": "planea_e2e.orders", "severity": "info", "span_id": self.SPANS["llm"]},
+                 {"severity": "error", "span_id": self.SPANS["agent"], "exception_type": "LookupError"}]
+        bad = failed(self.answers(logs=moved))
+        self.assertEqual(len(bad), 2, bad)
+        self.assertTrue(any("agent span" in w for w in bad) and any("LLM span" in w for w in bad), bad)
+        bad = failed(self.answers(groups=[{"type": "LookupError", "count": 1, "top_frame": "main (canary.py:9)"}]))
+        self.assertEqual(len(bad), 1)
+        self.assertIn("exception group", bad[0])
+        bad = failed(self.answers(series=[]))
+        self.assertEqual(len(bad), len(e2e.LOGS_METRICS_GAUGES))
+        rec = json.loads(json.dumps(self.REC))
+        rec["diagnostics"].update({"collectors": {"logs": "signal_refused", "metrics": "addon_missing"},
+                                   "logs_exported": 0, "metrics_exports": 0})
+        self.assertEqual(len(failed(self.answers(), rec)), 3)
+
+    def test_polls_until_the_records_arrive(self):
+        full = self.answers()
+        calls = {"n": 0}
+
+        def api(method, path):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return 200, json.dumps({"records": []})
+            return full.api(method, path)
+
+        checks, _ = e2e.logs_metrics_checks(mock.Mock(api=mock.Mock(side_effect=api)), self.REC, "s",
+                                            wait_s=5, sleep=lambda s: None)
+        self.assertTrue(all(c["ok"] for c in checks), checks)
+        self.assertGreaterEqual(calls["n"], 4)
+
+    def test_org_down_fails_not_raises(self):
+        checks, _ = self.check(mock.Mock(api=mock.Mock(return_value=(502, "bad gateway"))))
+        self.assertEqual([c["target"] for c in checks if not c["ok"]].count("org"), 3 + len(e2e.LOGS_METRICS_GAUGES))
+
+    def test_canary_verify_args(self):
+        args = e2e.canary_verify_args(self.EX)
+        prov = e2e.PROVIDERS[self.EX.provider]
+        for flag, want in (("--llm-spans", "1"), ("--model", prov["model"]),
+                           ("--price", ",".join(str(x) for x in prov["rates"]))):
+            self.assertEqual(args.count(flag), 1, args)
+            self.assertEqual(args[args.index(flag) + 1], want)
+        self.assertNotIn("--ignore-span", args)
+
+    def test_canary_has_the_scenario(self):
+        src = (e2e.HERE / "canary.py").read_text()
+        self.assertIn('"--logs-metrics"', src)
+        for key in ("logger", "span_ids", "exception_type", "top_function"):
+            self.assertIn(f'"{key}"', src)
+
+
+class AppMetrics(unittest.TestCase):
+    """The Metrics page check (app_metrics_checks): an app's own counter and
+    histogram, sent with a stock OpenTelemetry meter provider."""
+
+    REC = {"counter": "e2e.orders", "counter_attr": "payment.method", "counter_totals": {"card": 4, "cash": 3},
+           "histogram": "e2e.checkout.duration", "histogram_count": 6, "histogram_sum": 210, "exports": ["SUCCESS"]}
+
+    @staticmethod
+    def answers(metrics=None, counter_lines=None, hist_lines=None):
+        metrics = [{"id": "11", "name": "e2e.orders", "type": "counter"},
+                   {"id": "22", "name": "e2e.checkout.duration", "type": "histogram"}] if metrics is None else metrics
+        counter_lines = [{"group": "card", "points": [{"total": 4}]},
+                         {"group": "cash", "points": [{"total": 3}]}] if counter_lines is None else counter_lines
+        hist_lines = [{"group": "", "points": [{"total": 6, "mean": 35}]}] if hist_lines is None else hist_lines
+
+        def api(method, path):
+            if path.startswith("/api/org/obs/metrics/chart?"):
+                lines = counter_lines if "metric=11" in path else hist_lines
+                return 200, json.dumps({"chart": {"lines": lines}})
+            if path.startswith("/api/org/obs/metrics?"):
+                return 200, json.dumps({"metrics": metrics})
+            return 404, ""
+
+        return mock.Mock(api=mock.Mock(side_effect=api))
+
+    def check(self, org, rec=None):
+        return e2e.app_metrics_checks(org, rec or self.REC, "e2e-app-metrics-1", wait_s=0, sleep=lambda s: None)
+
+    def test_all_pass(self):
+        checks = self.check(self.answers())
+        self.assertTrue(all(c["ok"] for c in checks), [c for c in checks if not c["ok"]])
+        self.assertEqual(len(checks), 1 + 2 + 2)
+
+    def test_each_failure_is_named(self):
+        def failed(org, rec=None):
+            return [c["what"] for c in self.check(org, rec) if not c["ok"]]
+
+        bad = failed(self.answers(counter_lines=[{"group": "card", "points": [{"total": 4}]},
+                                                 {"group": "cash", "points": [{"total": 2}]}]))
+        self.assertEqual(len(bad), 1)
+        self.assertIn("split by payment.method", bad[0])
+        bad = failed(self.answers(hist_lines=[{"group": "", "points": [{"total": 6, "mean": 30}]}]))
+        self.assertEqual(len(bad), 1)
+        self.assertIn("e2e.checkout.duration", bad[0])
+        bad = failed(self.answers(metrics=[{"id": "11", "name": "e2e.orders", "type": "gauge"}]))
+        self.assertEqual(len(bad), 2, bad)  # the wrong type and the missing histogram
+        rec = dict(self.REC, exports=["FAILURE"])
+        self.assertEqual(len(failed(self.answers(), rec)), 1)
+
+    def test_org_down_fails_not_raises(self):
+        checks = self.check(mock.Mock(api=mock.Mock(return_value=(502, "bad gateway"))))
+        self.assertEqual([c["target"] for c in checks if not c["ok"]], ["org", "org"])
+
+    def test_env_is_the_plain_opentelemetry_settings(self):
+        org = mock.Mock(gateway_url="http://127.0.0.1:9999/")
+        env = e2e.app_metrics_env({"PATH": "/bin"}, org, "k-secret", "svc")
+        self.assertEqual(env["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"], "http://127.0.0.1:9999/v1/metrics")
+        self.assertEqual(env["OTEL_EXPORTER_OTLP_METRICS_HEADERS"], "Authorization=Bearer%20k-secret")
+        self.assertEqual(env["OTEL_SERVICE_NAME"], "svc")
+        self.assertEqual([k for k, v in env.items() if "k-secret" in v], ["OTEL_EXPORTER_OTLP_METRICS_HEADERS"])
+
+    def test_script_records_what_the_checks_read(self):
+        src = (e2e.HERE / e2e.APP_METRICS_SCRIPT).read_text()
+        for key in ("counter", "counter_attr", "counter_totals", "histogram", "histogram_count", "histogram_sum",
+                    "exports"):
+            self.assertIn(f'"{key}"', src)
+        self.assertNotIn("superbased_sdk", src)  # the stock OpenTelemetry way, no SDK
+        run_src = inspect.getsource(e2e.run_logs_metrics)
+        self.assertIn("APP_METRICS_SCRIPT", run_src)
+        self.assertIn("app_metrics_checks", run_src)
 
 
 class DryRunReport(unittest.TestCase):

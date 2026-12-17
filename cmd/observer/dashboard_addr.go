@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"net"
 	"os"
 	"strings"
 	"sync"
 
 	"github.com/marmutapp/superbased-observer/internal/components"
+	"github.com/marmutapp/superbased-observer/internal/componentstate"
 	"github.com/marmutapp/superbased-observer/internal/config"
 )
 
@@ -22,7 +24,23 @@ import (
 // ui_dashboard_omit.go never does.
 type daemonDashboard interface {
 	ListenAndServe(ctx context.Context, addr string) error
+	// ServeListener serves on a socket the daemon bound itself (the
+	// respawn restart, restart_respawn.go).
+	ServeListener(ctx context.Context, addr string, ln net.Listener) error
+	// AllowsListen reports whether the dashboard may serve on addr (the
+	// remote-exposure rule ListenAndServe and ServeListener apply), so the
+	// daemon checks before it binds the socket itself.
+	AllowsListen(addr string) error
 	ListenAndServeTailnetBackend(ctx context.Context, addr string) error
+	// TailnetBackendAllowed and ServeTailnetBackend are the tailnet backend
+	// for a socket the daemon binds itself, through its listener seam
+	// (daemon_listeners.go).
+	TailnetBackendAllowed(addr string) error
+	ServeTailnetBackend(ctx context.Context, addr string, ln net.Listener) error
+	// EndKeepAlives makes every client open a new connection for its next
+	// request, which then reaches the daemon that took the port over
+	// (the respawn restart's hand-over, restart_respawn.go).
+	EndKeepAlives()
 	OnStandingLocalTakeover(handle, revokedHolder string)
 }
 
@@ -57,6 +75,16 @@ func dashboardNotInBuildNote() string {
 		return ""
 	}
 	return "the local dashboard (ui.dashboard) is not in this build; " + components.DistrosHaving("ui.dashboard")
+}
+
+// webAppNote says why a running dashboard serves no web app (headless plan
+// phase 2): ui.webapp is compiled out or inactive. "" when it serves one.
+// The JSON API is unaffected, so this only changes what a browser gets.
+func webAppNote(snap componentstate.Snapshot) string {
+	if snap.Active("ui.webapp") {
+		return ""
+	}
+	return loopSkipReason(snap, []string{"ui.webapp"}) + "; use the CLI (observer --help) or your online dashboard"
 }
 
 // processDashboardListen is the address this process's dashboard listens on,

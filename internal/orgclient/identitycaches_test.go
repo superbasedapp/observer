@@ -69,6 +69,9 @@ func TestEnrollClearsEveryIdentityBoundCache(t *testing.T) {
 			if err := s.SaveOrgPolicyETag(ctx, `"etag-1"`); err != nil {
 				t.Fatal(err)
 			}
+			if err := s.RecordPricingCheck(ctx, store.PricingCheckSourceOrganization, store.PricingCheckOK, "", now); err != nil {
+				t.Fatal(err)
+			}
 			for _, p := range []string{bundle, sidecar, features} {
 				if err := os.WriteFile(p, []byte("{}"), 0o600); err != nil {
 					t.Fatal(err)
@@ -86,6 +89,8 @@ func TestEnrollClearsEveryIdentityBoundCache(t *testing.T) {
 			_, kept["display policy"], _ = s.GetOrgDisplayPolicy(ctx)
 			_, kept["routing policy"], _ = s.GetOrgRoutingPolicy(ctx)
 			_, kept["announcement"], _ = s.GetOrgAnnouncement(ctx)
+			checks, _ := s.LoadPricingChecks(ctx)
+			_, kept["organization price check"] = checks[store.PricingCheckSourceOrganization]
 			etag, _ := s.LoadOrgPolicyETag(ctx)
 			kept["guard bundle ETag"] = etag != ""
 			for name, p := range map[string]string{"guard bundle file": bundle, "governance sidecar": sidecar, "features sidecar": features} {
@@ -132,6 +137,7 @@ var orgclientStoreWriters = map[string]writerDecision{
 	"UpsertOrgIntelResult":        {clearedBy: store.IdentityDocIntel},
 	"MarkOrgIntelSubmission":      {clearedBy: store.IdentityDocIntel},
 	"SaveOrgPricingRaw":           {clearedBy: store.IdentityDocPricing},
+	"RecordPricingCheck":          {clearedBy: store.IdentityDocPricing},
 	"SaveOrgBudgetWithWitness":    {clearedBy: store.IdentityDocBudget},
 	"TouchOrgBudgetConfirmed":     {clearedBy: store.IdentityDocBudget},
 	"SaveOrgPolicyETag":           {clearedBy: store.IdentityDocGuardETag},
@@ -161,6 +167,7 @@ var orgclientStoreWriters = map[string]writerDecision{
 	"CommitPushedSnapshots":           {reason: "push re-send tracking, the node's own data"},
 	"SetBudgetPostureProvider":        {reason: "an in-process provider, not a cache"},
 	"SetComponentPostureProvider":     {reason: "an in-process provider, not a cache; its delivered digest is re-sent at least every 6h, so a re-enrolment converges"},
+	"SetSettingsSnapshotProvider":     {reason: "an in-process provider, not a cache; an unchanged snapshot is re-sent at least every 6h, so a re-enrolment converges"},
 }
 
 // writerCall matches a store call this package makes; writerVerb keeps the

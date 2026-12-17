@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The add-on's tests: every level reaches the root logger, nothing is printed. -->
+<Configuration status="OFF">
+  <Appenders/>
+  <Loggers>
+    <Root level="ALL"/>
+  </Loggers>
+</Configuration>

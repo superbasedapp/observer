@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -37,6 +36,10 @@ import (
 // managed and full distros.
 
 const actionlintComponent = actionlint.ComponentID
+
+// actionlintScanVerb is the workflow checks' own run, as the dependency
+// scan's closing note names it (depsOnlyNote); "" in a build without them.
+const actionlintScanVerb = "`observer security actionlint --project DIR`"
 
 // actionlintMaxFiles caps the workflow files one run reads.
 const actionlintMaxFiles = 200
@@ -91,23 +94,6 @@ func readWorkflowFiles(_ context.Context, checkout string) ([]actionlint.File, [
 	return files, skipped, nil
 }
 
-// readCapped reads one file under r whole, or names why not.
-func readCapped(r *os.Root, rel string, limit int) ([]byte, error) {
-	f, err := r.Open(rel)
-	if err != nil {
-		return nil, errors.New("unreadable")
-	}
-	defer func() { _ = f.Close() }()
-	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
-	switch {
-	case err != nil:
-		return nil, errors.New("unreadable")
-	case len(b) > limit:
-		return nil, errors.New("too_large")
-	}
-	return b, nil
-}
-
 // actionlintReport is what one run reports (`--json`).
 type actionlintReport struct {
 	Project  string   `json:"project_root_hash"`
@@ -137,6 +123,11 @@ func runActionlint(ctx context.Context, st *store.Store, root, checkout string) 
 	gone := secsvc.Gone{Pack: actionlint.RulePack, Paths: res.Coverage.Scanned}
 	if linked {
 		gone = secsvc.Gone{}
+	} else {
+		// A workflow file no checkout of the repository holds closes too
+		// (security_gone_files.go); actionlint reads only the root's
+		// .github/workflows, so no other checkout is in its way.
+		gone = withGone(gone, fullRunGone(ctx, st, root, actionlint.DriverID, nil, store.SecRescanClass{Pack: actionlint.RulePack})...)
 	}
 	rep := actionlintReport{
 		Project: secposture.ProjectRootHash(root), Outcome: string(res.Coverage.Outcome), Reason: res.Coverage.Reason,

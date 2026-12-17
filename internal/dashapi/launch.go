@@ -185,6 +185,18 @@ type LaunchSpec struct {
 	ParentSessionID string
 }
 
+// RecordSpec is a launch's request to record the box's loopback traffic
+// (termsvc.RecordSpec, flattened so dashapi imports no service package): the
+// recording and the holder's log are files in the run's private folder, Ports
+// the app under test's TCP ports, CapBytes the size cap (0: the default).
+type RecordSpec struct {
+	Run      string
+	File     string
+	LogFile  string
+	Ports    []int
+	CapBytes int64
+}
+
 // FreshLaunchSpec is the dashboard's server-derived FRESH-launch request (F1).
 // Tool is the client-chosen tool NAME (validated against the operator's
 // allow-list by the application service); Subcommand is resolved server-side
@@ -266,6 +278,21 @@ type FreshLaunchSpec struct {
 	// that asks otherwise is refused by the application service. Ignored when
 	// Sandbox is false. Additive.
 	MaskWorkspaceSecrets bool
+	// Record asks for the box to be recorded (lane A3 of the security gap
+	// closure plan; termsvc.FreshRequest.Record): the box is built inside a
+	// network space the daemon owns, with a passive recorder of the app's
+	// loopback traffic the box cannot reach. Server-decided only: no client body
+	// field sets it, only the assessments launch. A backend that cannot record
+	// or a tier that shares the host's network refuses the launch. Ignored when
+	// Sandbox is false. Additive.
+	Record *RecordSpec
+	// NarrowTier asks the sandbox to start this one run's box on proxy only
+	// while the machine's setting is internet and stays as it is
+	// (termsvc.FreshRequest.NarrowTier; security assessments, F8).
+	// Server-decided only: no client body field sets it, only the assessments
+	// launch, from its verdict. Any other value is refused by the sandbox.
+	// Ignored when Sandbox is false. Additive.
+	NarrowTier string
 	// Initiator and ParentSessionID are who started this launch (lane
 	// cli-2, migration 220): one of termrun's closed Initiator set and, for
 	// an agent, its parent session. The dashboard handler fills them from

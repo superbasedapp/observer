@@ -44,7 +44,7 @@ func newCloudEnableCmd() *cobra.Command {
 		Long: "Records the standing consent that lets background enrichment name and tag your\n" +
 			"finished sessions automatically, plus your own choice of level (titles only, or\n" +
 			"titles and short excerpts) and whether it runs unattended. Every send is still\n" +
-			"listed in `observer cloud consent list` and the dashboard's What we sent ledger.\n" +
+			"listed in `observer cloud consent list`" + onlyWithDashboard(" and the dashboard's What we sent ledger") + ".\n" +
 			"Turn it off any time with `observer cloud disable`.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -173,7 +173,7 @@ func cloudPrintEnableExplanation(w io.Writer, background bool, level store.Cloud
 		fmt.Fprintln(w, "- what is sent per session: a structural summary and your first prompt, nothing else; plus a daily zero-content activity summary")
 	}
 	fmt.Fprintf(w, "- %s (privacy policy v%s)\n", cloudcontract.ProviderPostureDisclosure, cloudcontract.ProviderPosturePolicyVersion)
-	fmt.Fprintln(w, "Every send is listed in `observer cloud consent list` and on the dashboard's What we sent ledger; turn off any time with `observer cloud disable`.")
+	fmt.Fprintln(w, "Every send is listed in `observer cloud consent list`"+onlyWithDashboard(" and on the dashboard's What we sent ledger")+"; turn off any time with `observer cloud disable`.")
 }
 
 // newCloudDisableCmd builds `observer cloud disable`.
