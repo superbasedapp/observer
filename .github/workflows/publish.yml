@@ -318,7 +318,7 @@ jobs:
       contents: read   # read the release and this checkout
       id-token: write  # npm trusted publishing and provenance (OIDC)
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -371,7 +371,7 @@ jobs:
           rm -f assets.txt
           ls -l
 
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           registry-url: 'https://registry.npmjs.org'
@@ -527,7 +527,7 @@ jobs:
       # failure: the upload step failed and pypi_retry tries again.
       upload: ${{ steps.pypi_upload.outcome }}
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -575,7 +575,7 @@ jobs:
         # run in one job. Nothing reaches PyPI without its attestation: the
         # action signs every file before it uploads any.
         continue-on-error: true
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: publish-dist/observer/
           # A re-run skips the files PyPI already has (PyPI never replaces
@@ -631,7 +631,7 @@ jobs:
       contents: read   # read the release and this checkout
       id-token: write  # PyPI trusted publishing and attestations (OIDC)
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -685,7 +685,7 @@ jobs:
 
       - name: Upload superbased-observer to PyPI (trusted publishing)
         id: pypi_retry_upload
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: publish-dist/observer/
           # A re-run skips the files PyPI already has (PyPI never replaces
@@ -736,7 +736,7 @@ jobs:
       # failure: the upload step failed and pypi_sdk_retry tries again.
       upload: ${{ steps.pypi_sdk_upload.outcome }}
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -783,7 +783,7 @@ jobs:
         # run in one job. Nothing reaches PyPI without its attestation: the
         # action signs every file before it uploads any.
         continue-on-error: true
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: publish-dist/sdk/
           skip-existing: true
@@ -839,7 +839,7 @@ jobs:
       contents: read   # read the release and this checkout
       id-token: write  # PyPI trusted publishing and attestations (OIDC)
     steps:
-      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -892,7 +892,7 @@ jobs:
 
       - name: Upload superbased-sdk to PyPI (trusted publishing)
         id: pypi_sdk_retry_upload
-        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # v1.14.2
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: publish-dist/sdk/
           skip-existing: true
